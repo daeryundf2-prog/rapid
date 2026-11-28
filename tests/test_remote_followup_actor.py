@@ -18,6 +18,7 @@ import tempfile
 import threading
 import time
 import unittest
+from contextlib import closing
 from pathlib import Path
 from unittest import mock
 
@@ -353,7 +354,7 @@ class CaseDbImportAttributionTests(_Sandbox):
         response = self.lee.post(f"/api/runs/{run_id}/case-db/ensure", json={"database": str(output_dir / "review.db")})
         self.assertEqual(response.status_code, 200, response.text)
         self.assertTrue(response.json()["imported"])
-        with sqlite3.connect(response.json()["database"]) as connection:
+        with closing(sqlite3.connect(response.json()["database"])) as connection:
             actors = connection.execute("SELECT actor FROM audit_event WHERE action = 'run.imported'").fetchall()
         self.assertEqual(actors, [("lee",)])
 
