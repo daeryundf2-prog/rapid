@@ -288,6 +288,14 @@ kbd {
   letter-spacing: 0.08em;
 }
 
+/* The toast stack (bottom-right, U-V7) keeps clear of the rail (36px, VIEWER_RAIL): an error
+   toast stays until it is closed, and over the rail's foot it took the clicks meant for
+   되돌리기 while the viewer lives in its own window. */
+.shell:has(.pane-frame[data-collapsed]) .toast-region {
+  right: calc(36px + var(--space-4));
+  max-width: min(400px, calc(100vw - 36px - 2 * var(--space-4)));
+}
+
 .resize-handle {
   width: 4px;
   background: transparent;

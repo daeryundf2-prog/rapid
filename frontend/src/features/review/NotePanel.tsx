@@ -61,7 +61,16 @@ function HistoryItem({ entry, timezone }: { entry: ReviewHistoryEntry; timezone:
   const statusChanged = entry.changed_fields.includes("status");
   const undone =
     entry.kind === "undo" && typeof entry.undone_version === "number"
-      ? undoText(entry.undone_reviewer, entry.undone_version)
+      ? undoText(
+          {
+            undoneVersion: entry.undone_version,
+            undoneReviewer: entry.undone_reviewer,
+            restoredVersion: entry.restored_version,
+            restoredReviewer: entry.restored_reviewer,
+            actor: entry.author,
+          },
+          entry.restored_at ? formatTimestamp(entry.restored_at, timezone) : "",
+        )
       : "";
   return (
     <li className="note-history-item" data-testid="note-history-item">

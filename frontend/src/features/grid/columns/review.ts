@@ -128,9 +128,18 @@ function mapCaseDbMark(raw: RawRow, index: number) {
       markUpdatedAt: str(raw.updated_at),
       markCreatedAt: str(raw.created_at),
       changeCount: typeof raw.change_count === "number" ? raw.change_count : 0,
-      // The verdict was set by Z (re-review P2): which verdict it undid.
+      // The verdict was set by Z (re-review P2-D1): the verdict it cancelled and the one it put back.
       ...(isRecord(raw.undo_of) && typeof raw.undo_of.undone_version === "number"
-        ? { undoneVersion: raw.undo_of.undone_version, undoneReviewer: str(raw.undo_of.undone_reviewer) }
+        ? {
+            undoneVersion: raw.undo_of.undone_version,
+            undoneReviewer: str(raw.undo_of.undone_reviewer),
+            ...(typeof raw.undo_of.restored_version === "number"
+              ? { restoredVersion: raw.undo_of.restored_version }
+              : {}),
+            restoredReviewer: str(raw.undo_of.restored_reviewer),
+            restoredAt: str(raw.undo_of.restored_at),
+            undoActor: str(raw.undo_of.actor),
+          }
         : {}),
       ...(typeof raw.version === "number" ? { markVersion: raw.version } : {}),
       source: boardSource(collection, targetType, targetKind),
@@ -208,7 +217,19 @@ export function reviewerTooltip(row: GridRow): string {
   const by = decidedByText(row);
   const parts = [by ? `판정자 ${by}` : "판정 없음"];
   if (by && typeof row.fields.undoneVersion === "number") {
-    parts.push(undoText(fieldStr(row, "undoneReviewer"), row.fields.undoneVersion));
+    const restoredVersion = row.fields.restoredVersion;
+    parts.push(
+      undoText(
+        {
+          undoneVersion: row.fields.undoneVersion,
+          undoneReviewer: fieldStr(row, "undoneReviewer"),
+          restoredVersion: typeof restoredVersion === "number" ? restoredVersion : null,
+          restoredReviewer: fieldStr(row, "restoredReviewer"),
+          actor: fieldStr(row, "undoActor") || fieldStr(row, "reviewer"),
+        },
+        minuteText(row, "restoredAt"),
+      ),
+    );
   }
   const last = minuteText(row, "markUpdatedAt");
   if (last) parts.push(`마지막 변경 ${reviewerLabel(fieldStr(row, "lastBy"))} ${last}`);

@@ -126,13 +126,15 @@ describe("Z expects the version the verdict wrote (review P1-1)", () => {
     expect(bodies[1]?.targets[0]).toMatchObject({ expected_version: 1, undo_of_version: 1 });
   });
 
-  it("내 판정으로 바꾸기 on a Z conflict still says it is an undo", async () => {
+  it("내 판정으로 바꾸기 on a Z conflict overwrites lee's verdict as an ordinary write (no undo_of_version; P3-D1)", async () => {
     server({ 2: leeConflict(1, 2) });
     await runCommand("review.mark.relevant");
     const undo = runCommand("review.undo");
     await answerPrompt("mine");
     expect(await undo).toEqual({ ok: true });
-    expect(bodies[2]?.targets[0]).toMatchObject({ expected_version: 2, undo_of_version: 1 });
+    expect(bodies[1]?.targets[0]).toMatchObject({ expected_version: 1, undo_of_version: 1 });
+    expect(bodies[2]?.targets[0]).toMatchObject({ expected_version: 2 });
+    expect(bodies[2]?.targets[0]?.undo_of_version).toBeUndefined();
   });
 
   it("someone changed the row since: 409, 그대로 두기 leaves it, says so, and the entry is gone", async () => {

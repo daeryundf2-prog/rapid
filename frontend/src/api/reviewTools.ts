@@ -211,10 +211,14 @@ export interface ReviewHistoryEntry {
   tags_after: string[];
   status_before: string;
   status_after: string;
-  /** "undo" for a Z write ("" otherwise), the verdict version it undid and that version's reviewer. */
+  /** "undo" for a Z write ("" otherwise), the verdict version it cancelled and that version's reviewer, and the
+   * verdict it put back with its reviewer and time (`restored_version` null = no verdict before). */
   kind?: string;
   undone_version?: number | null;
   undone_reviewer?: string;
+  restored_version?: number | null;
+  restored_reviewer?: string;
+  restored_at?: string;
 }
 
 export function getReviewHistory(

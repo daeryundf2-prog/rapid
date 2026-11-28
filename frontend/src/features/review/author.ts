@@ -33,11 +33,29 @@ export function reviewerLabel(name: string | null | undefined): string {
   return UNNAMED_REVIEWERS.has(clean) ? UNNAMED_REVIEWER_LABEL : clean;
 }
 
+/** A Z write as the server records it (`review_mark_history` undo columns; re-review P2-D1). */
+export interface UndoRecord {
+  /** The verdict version Z cancelled and its reviewer. */
+  undoneVersion: number;
+  undoneReviewer: string | null | undefined;
+  /** The verdict Z put back and its reviewer; `null` when the row had no verdict before. */
+  restoredVersion: number | null | undefined;
+  restoredReviewer: string | null | undefined;
+  /** Who pressed Z (the actor of the undo write). */
+  actor: string | null | undefined;
+}
+
 /**
- * "되돌림 (원래 판정: lee v3)": a write made by Z (re-review P2). Its actor is whoever pressed Z; this
- * names the verdict it undid — that verdict's reviewer and history version. The 메모·이력 list and
- * the review board's 판정자 tooltip both say it.
+ * "kim v2 취소 → lee v1 판정(2026-11-28 16:03 KST) 복원 (되돌린 사람 kim)": a write made by Z. Its actor is
+ * whoever pressed Z; the restored verdict keeps its own author, version and time (`restoredWhen`, already
+ * formatted; "" leaves it out). A Z back to no verdict reads "… → 판정 없음으로 복원 …". The 메모·이력 list
+ * and the review board's 판정자 tooltip both say it.
  */
-export function undoText(undoneReviewer: string | null | undefined, undoneVersion: number): string {
-  return `되돌림 (원래 판정: ${reviewerLabel(undoneReviewer)} v${undoneVersion})`;
+export function undoText(undo: UndoRecord, restoredWhen = ""): string {
+  const cancelled = `${reviewerLabel(undo.undoneReviewer)} v${undo.undoneVersion} 취소`;
+  const restored =
+    typeof undo.restoredVersion === "number"
+      ? `${reviewerLabel(undo.restoredReviewer)} v${undo.restoredVersion} 판정${restoredWhen ? `(${restoredWhen})` : ""} 복원`
+      : "판정 없음으로 복원";
+  return `${cancelled} → ${restored} (되돌린 사람 ${reviewerLabel(undo.actor)})`;
 }

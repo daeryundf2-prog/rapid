@@ -118,6 +118,10 @@ test("Q-F3/Q-F4: Ctrl+Shift+V opens the viewer window; it follows J/K; closing i
     "검토 표시: 관련 있음",
     { timeout: 5000 },
   );
+  // The mark's toast (bottom-right) keeps clear of the rail: over the rail's foot a toast took the
+  // click meant for 되돌리기, and an error toast stays there until it is closed.
+  await expect(page.getByTestId("toast").first()).toBeVisible();
+  await page.getByTestId("viewer-popout-return").click({ trial: true, timeout: 2000 });
   // The token reached the window by postMessage (its sessionStorage copy had none), never the URL.
   const stored = await popup.evaluate(() => window.sessionStorage.getItem("rapidtriage.authToken"));
   expect(stored).toBe(TOKEN);

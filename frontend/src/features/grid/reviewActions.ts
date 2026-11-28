@@ -514,10 +514,14 @@ function openConflictPrompt(
           noteSeenVersion(runId, markAddress(target), target.expected_version, conflict.current.version);
       }
       if (picked === "mine") {
-        // Overwrite exactly the versions the conflict reported; a third change conflicts again.
+        // Overwrite exactly the versions the conflict reported; a third change conflicts again. A Z
+        // write no longer undoes the current verdict there (another examiner's is), so it goes out as an
+        // ordinary write without `undo_of_version` (the server takes only the current version; P3-D1).
         const again = targets.map((target) => {
           const conflict = conflictOf(target);
-          return conflict ? { ...target, expected_version: conflict.current.version } : target;
+          if (!conflict) return target;
+          const { undo_of_version: _undone, ...rest } = target;
+          return { ...rest, expected_version: conflict.current.version };
         });
         followed = true;
         try {
@@ -678,9 +682,10 @@ export interface RestoreResult extends ApplyResult {
  * `written` (per row, same order) is the version the verdict itself stored (`ApplyResult.versions`):
  * each row expects it, so a row another examiner changed since answers 409 and the conflict prompt
  * asks (review #106 P1-1); the undo waits for the answer. "그대로 두기" leaves those rows (they come
- * back in `kept`), "내 판정으로 바꾸기" restores them anyway. The same version goes out as
- * `undo_of_version`, so the history row of the write says it was an undo of that verdict; the actor
- * is whoever pressed Z.
+ * back in `kept`), "내 판정으로 바꾸기" restores them anyway as an ordinary write (it overwrites the
+ * other examiner's verdict, not the one Z undoes). The same version goes out as `undo_of_version`,
+ * so the history row of the write says it was an undo of that verdict and names the verdict it put
+ * back; the actor is whoever pressed Z.
  */
 export async function restoreReviewState(
   runId: string,

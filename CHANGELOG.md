@@ -28,11 +28,18 @@
   never fire inside text entry; the hex read-out says "값 0x51"; the timeline 같은 원본 파일
   count uses the list's path rule.
   Z in the review history (#106 re-review): a Z write sends `undo_of_version` per target and its
-  `review_mark_history` row records `kind = "undo"`, `undone_version` and `undone_reviewer`
-  (schema extension, no backfill; `review-history` returns them, the review map names
-  `undo_of`); the actor stays whoever pressed Z. 메모·이력 and the 검토 보드 판정자 tooltip say
-  "되돌림 (원래 판정: lee v3)"; the Z help says the undo list is per tab and lost on refresh
-  (`docs/rapidtriage-user-guide.md`, `tests/test_review_undo_history.py`).
+  `review_mark_history` row records `kind = "undo"`, `undone_version` / `undone_reviewer` (the
+  verdict it cancelled) and `restored_version` / `restored_reviewer` / `restored_at` (the verdict
+  it put back, with its original author; schema extension, no backfill; `review-history` returns
+  them, the review map names `undo_of`); the actor stays whoever pressed Z. `undo_of_version` must
+  be the mark's current version, else 422 and nothing is written; "내 판정으로 바꾸기" after a Z
+  conflict is an ordinary write. 메모·이력 and the 검토 보드 판정자 tooltip say "kim v2 취소 →
+  lee v1 판정(…) 복원 (되돌린 사람 kim)"; the Z help says the undo list is per tab and lost on
+  refresh (`docs/rapidtriage-user-guide.md`, `tests/test_review_undo_history.py`).
+  While the viewer pane is a 36px rail (collapsed, or the viewer in its own window), the toast
+  stack sits left of it: an error toast (it stays until closed) covered the rail's
+  되돌리기 button and took its clicks (e2e Q-A3; `viewer-families.spec.ts` checks the button stays
+  clickable under a toast).
 - Console review board and report (design review F12/F13/F14/F16/F21): the
   review map returns each mark's `reviewer`, `created_at`, `updated_at` and
   `change_count` (file targets also `file_modified_at`); review and
