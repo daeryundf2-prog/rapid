@@ -732,8 +732,10 @@ def review_mark_history_entries(
 ) -> list[dict[str, object]]:
     """A mark's change history, newest first: author, time, changed fields, note/tags before and after.
 
-    A Z (undo) write says so: ``kind`` ``"undo"``, the ``undone_version`` it put back and that
-    version's ``undone_reviewer``; ``kind`` is ``""`` for every other write."""
+    A Z (undo) write says so: ``kind`` ``"undo"``, the ``undone_version`` it cancelled and that
+    version's ``undone_reviewer``, and the verdict it put back (``restored_version`` /
+    ``restored_reviewer`` / ``restored_at``; ``None`` / ``""`` when it put back no verdict);
+    ``kind`` is ``""`` for every other write."""
     rows = connection.execute(
         "SELECT version, changed_at, actor, changed_fields_json, previous_json, current_json, "
         f"{history_undo_select_sql(connection)} "
@@ -769,6 +771,9 @@ def review_mark_history_entries(
                 "kind": str(row[6] or ""),
                 "undone_version": int(row[7]) if row[7] is not None else None,
                 "undone_reviewer": str(row[8] or ""),
+                "restored_version": int(row[9]) if row[9] is not None else None,
+                "restored_reviewer": str(row[10] or ""),
+                "restored_at": str(row[11] or ""),
             }
         )
     return entries

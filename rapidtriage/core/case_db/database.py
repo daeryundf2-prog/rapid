@@ -129,7 +129,7 @@ from .review_schema import (
     sync_review_mark_tag_ids,
     tag_names_for_ids,
 )
-from .review_undo import UNDO_OF_VERSION_KEY, undo_detail
+from .review_undo import UNDO_OF_VERSION_KEY, check_undo_versions, undo_detail
 from .review_verdict import verdict_changed
 from .schema import (
     apply_schema,
@@ -1130,6 +1130,8 @@ class CaseDatabase:
         conflicts = review_conflicts(connection, normalized_case_id, targets)
         if conflicts:
             raise ReviewConflictError(conflicts)
+        # Z writes undo only the mark's current version (re-review P3-D1): else 422, nothing written.
+        check_undo_versions(connection, normalized_case_id, targets)
         add_tags = list(add_tags or [])
         tags = list(tags) if tags is not None else None
         marks: list[dict[str, object]] = []
@@ -2452,8 +2454,16 @@ def insert_review_history(
         "changed_at, actor, changed_fields_json, previous_json, current_json"
     )
     if undo:
-        columns += ", kind, undone_version, undone_reviewer"
-        values = (*values, str(undo["kind"]), undo["undone_version"], str(undo["undone_reviewer"]))
+        columns += ", kind, undone_version, undone_reviewer, restored_version, restored_reviewer, restored_at"
+        values = (
+            *values,
+            str(undo["kind"]),
+            undo["undone_version"],
+            str(undo["undone_reviewer"]),
+            undo["restored_version"],
+            str(undo["restored_reviewer"]),
+            str(undo["restored_at"]),
+        )
     connection.execute(
         f"INSERT INTO review_mark_history ({columns}) VALUES ({', '.join('?' * len(values))})",
         values,

@@ -21,6 +21,7 @@ from ...core.case_db import (
     CaseDatabase,
     CaseDatabaseError,
     ReviewConflictError,
+    ReviewUndoVersionError,
 )
 from ...core.case_db.run_locator import (
     RunLocatorIndex,
@@ -459,8 +460,9 @@ def build_case_db_router(
         """Marks on every target in one transaction. A target may carry ``expected_version`` (the
         mark's ``version`` from the review map or a write answer, ``0`` = no mark; the older
         ``expected_updated_at`` still works): when any stored mark changed since, the answer is 409
-        with every conflict and nothing is written (F14). Each answered mark carries its new
-        ``version`` and the ``previous_version`` it replaced."""
+        with every conflict and nothing is written (F14). A Z write's ``undo_of_version`` must be
+        the mark's current version, else 422 and nothing is written. Each answered mark carries
+        its new ``version`` and the ``previous_version`` it replaced."""
         try:
             database = open_request_case_database(request.database)
             targets, located = split_batch_targets(request.targets)
@@ -485,6 +487,8 @@ def build_case_db_router(
             )
         except ReviewConflictError as exc:
             raise review_conflict_http_error(exc) from exc
+        except ReviewUndoVersionError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
         except CaseDatabaseError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
 
