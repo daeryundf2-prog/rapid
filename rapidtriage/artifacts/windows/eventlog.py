@@ -31,7 +31,7 @@ from ...core.safe_xml import (
     safe_xml_fromstring,
     safe_xml_parse,
 )
-from .._walk import iter_evidence_paths
+from .._walk import iter_evidence_paths, sorted_evidence_files
 from .antiforensics import redact_recovery_passwords, redact_recovery_passwords_in
 from .evtx_engine import (
     EVTX_ENGINE_AUTO,
@@ -1525,10 +1525,10 @@ def discover_event_message_catalogs(root: Path) -> dict[str, dict[str, dict[str,
     """Find bounded provider message catalogs that travel with a case folder."""
 
     catalogs: list[dict[str, dict[str, dict[str, object]]]] = []
-    for path in sorted(iter_evidence_paths(root, "*"), key=lambda item: str(item).lower()):
+    for path in sorted_evidence_files(root):
         if len(catalogs) >= MAX_AUTO_MESSAGE_CATALOGS:
             break
-        if not path.is_file() or not looks_like_event_message_catalog(path):
+        if not looks_like_event_message_catalog(path):
             continue
         try:
             if path.stat().st_size > MAX_AUTO_MESSAGE_CATALOG_BYTES:
@@ -1998,8 +1998,8 @@ def candidate_eventlog_paths(root: Path) -> Iterable[Path]:
             key=lambda item: str(item).lower(),
         )
 
-    for path in sorted(iter_evidence_paths(root, "*"), key=lambda item: str(item).lower()):
-        if not path.is_file() or path.suffix.lower() not in EVENTLOG_SUFFIXES:
+    for path in sorted_evidence_files(root):
+        if path.suffix.lower() not in EVENTLOG_SUFFIXES:
             continue
         lowered = str(path.relative_to(root)).lower()
         if path.suffix.lower() in ETL_SUFFIXES | {".evt"} or any(hint in lowered for hint in EVENT_EXPORT_HINTS):

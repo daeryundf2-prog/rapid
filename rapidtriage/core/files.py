@@ -40,7 +40,7 @@ from .hash_cache import (
     hash_cache_assessment,
 )
 from .input_root import InputRoot, resolve_input_root
-from .link_safe_walk import RootLinkGuard, info_is_link
+from .link_safe_walk import RootLinkGuard, info_is_link, iter_files_no_links
 from .models import FileCandidate
 from .recovery import (
     CANDIDATE_KIND_EXISTING,
@@ -259,6 +259,47 @@ def iter_evidence_paths(root: Path, pattern: str = "*") -> Iterable[Path]:
         yield path
 
 
+def iter_evidence_files(root: Path) -> Iterable[Path]:
+    """Files below ``root`` (run-output folders pruned) **without a stat per path**.
+
+    ``iter_evidence_paths(root, "*")`` yields every path and callers then ask each one
+    ``is_file()``. On a mounted volume that is one stat per entry: over WSL's drvfs the same
+    subtree took 2.56 s that way and 0.16 s through a directory walk (16x), and a C: drive has
+    millions of entries. ``iter_files_no_links`` already knows which names are files and skips
+    links that would lead out of ``root``.
+    """
+    root_path = Path(root)
+
+    def prune(path: Path) -> bool:
+        try:
+            relative_parts = path.relative_to(root_path).parts
+        except ValueError:
+            relative_parts = path.parts
+        return _relative_has_tool_output_dir(root_path, relative_parts)
+
+    yield from iter_files_no_links(root_path, prune_dir=prune)
+
+
+def sorted_evidence_files(root: Path) -> list[Path]:
+    """``iter_evidence_files`` in the case-insensitive path order collectors scan in.
+
+    Inside a run (the evidence path cache is on) the list is built once per root: a dozen
+    collectors ask for the same files and a mounted volume is slow to walk even once.
+    """
+    root_key = _evidence_cache_key(root)
+    with _EVIDENCE_PATH_CACHE_LOCK:
+        enabled = _EVIDENCE_PATH_CACHE_ENABLED
+        cached = _EVIDENCE_FILE_CACHE.get(root_key) if enabled else None
+    if cached is not None:
+        return list(cached)
+    files = sorted(iter_evidence_files(root), key=lambda item: str(item).lower())
+    if enabled:
+        with _EVIDENCE_PATH_CACHE_LOCK:
+            if _EVIDENCE_PATH_CACHE_ENABLED:
+                _EVIDENCE_FILE_CACHE[root_key] = files
+    return list(files)
+
+
 def _walk_evidence_paths(
     root: Path, pattern: str, *, on_lstat: Callable[[str, os.stat_result], None] | None = None
 ) -> Iterable[tuple[Path, Path]]:
@@ -304,6 +345,8 @@ class _EvidencePathSnapshot:
 # behavior; run_triage_mode enables it after preparing the input root and
 # disables (and clears) it in a ``finally``.
 _EVIDENCE_PATH_CACHE: dict[str, _EvidencePathSnapshot] = {}
+#: Per-run sorted file list per root (``sorted_evidence_files``).
+_EVIDENCE_FILE_CACHE: dict[str, list[Path]] = {}
 _EVIDENCE_PATH_CACHE_ENABLED = False
 # Concurrent runs in one server process each enable/disable the cache; it is
 # only switched off (and cleared) when the last active run disables it.
@@ -320,6 +363,7 @@ def enable_evidence_path_cache() -> None:
     with _EVIDENCE_PATH_CACHE_LOCK:
         if _EVIDENCE_PATH_CACHE_USERS == 0:
             _EVIDENCE_PATH_CACHE.clear()
+            _EVIDENCE_FILE_CACHE.clear()
         _EVIDENCE_PATH_CACHE_USERS += 1
         _EVIDENCE_PATH_CACHE_ENABLED = True
 
@@ -332,6 +376,7 @@ def disable_evidence_path_cache() -> None:
         if _EVIDENCE_PATH_CACHE_USERS == 0:
             _EVIDENCE_PATH_CACHE_ENABLED = False
             _EVIDENCE_PATH_CACHE.clear()
+            _EVIDENCE_FILE_CACHE.clear()
             _EVIDENCE_STAT_MEMO.clear()
             _EVIDENCE_RESOLVE_MEMO.clear()
 
@@ -441,21 +486,28 @@ def _cached_evidence_paths(root: Path, pattern: str) -> list[Path] | None:
         if not _EVIDENCE_PATH_CACHE_ENABLED:
             return None
         located = _locate_evidence_snapshot(root, root_key)
-        if located is None:
-            if not root.is_dir():
+    if located is None:
+        if not root.is_dir():
+            return None
+        # Walked outside the lock: on a mounted volume this takes minutes, and holding the lock
+        # here left the other scheduler workers waiting on one thread instead of collecting.
+        entries = [
+            (_SnapshotPath(path), str(relative))
+            for path, relative in _walk_evidence_paths(root, "*", on_lstat=_memo_walk_lstat)
+        ]
+        with _EVIDENCE_PATH_CACHE_LOCK:
+            if not _EVIDENCE_PATH_CACHE_ENABLED:
                 return None
-            entries = [
-                (_SnapshotPath(path), str(relative))
-                for path, relative in _walk_evidence_paths(root, "*", on_lstat=_memo_walk_lstat)
-            ]
-            snapshot = _EvidencePathSnapshot(str(root), entries)
-            # An ancestor snapshot answers every sub-root, so drop snapshots
-            # this one now covers to keep memory bounded to one tree.
-            prefix = root_key.rstrip(os.sep) + os.sep
-            for key in [key for key in _EVIDENCE_PATH_CACHE if key.startswith(prefix)]:
-                del _EVIDENCE_PATH_CACHE[key]
-            _EVIDENCE_PATH_CACHE[root_key] = snapshot
-            located = (snapshot, "")
+            located = _locate_evidence_snapshot(root, root_key)
+            if located is None:
+                snapshot = _EvidencePathSnapshot(str(root), entries)
+                # An ancestor snapshot answers every sub-root, so drop snapshots
+                # this one now covers to keep memory bounded to one tree.
+                prefix = root_key.rstrip(os.sep) + os.sep
+                for key in [key for key in _EVIDENCE_PATH_CACHE if key.startswith(prefix)]:
+                    del _EVIDENCE_PATH_CACHE[key]
+                _EVIDENCE_PATH_CACHE[root_key] = snapshot
+                located = (snapshot, "")
     snapshot, sub_relative = located
     matcher = None if pattern == "*" else _evidence_name_matcher(pattern)
     if not sub_relative:

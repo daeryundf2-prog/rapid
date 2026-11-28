@@ -16,7 +16,7 @@ from ...core.forensic_accuracy import build_accuracy_gate
 from ...core.models import ArtifactRecord
 from ...core.safe_xml import UnsafeXmlError, safe_xml_parse
 from ...core.sqlite_snapshot import sqlite_snapshot_reference
-from .._walk import iter_evidence_paths
+from .._walk import iter_evidence_paths, sorted_evidence_files
 from .antiforensics import collect_bitlocker_recovery_key_files
 from .common import (
     build_forensic_review,
@@ -255,8 +255,8 @@ class WindowsSystemArtifactsProvider:
 
 
 def collect_print_spooler_artifacts(root: Path) -> Iterable[ArtifactRecord]:
-    for path in sorted(iter_evidence_paths(root, "*"), key=lambda item: str(item).lower()):
-        if not path.is_file() or path.suffix.lower() not in {".spl", ".shd"}:
+    for path in sorted_evidence_files(root):
+        if path.suffix.lower() not in {".spl", ".shd"}:
             continue
         lower = str(path).lower()
         if "spool" not in lower and "printer" not in lower:
@@ -537,8 +537,8 @@ def remote_control_risk_flags(product: str, profile: Mapping[str, object]) -> li
 
 def collect_windows_recall_artifacts(root: Path) -> Iterable[ArtifactRecord]:
     emitted = 0
-    for path in sorted(iter_evidence_paths(root, "*"), key=lambda item: str(item).lower()):
-        if not path.is_file() or emitted >= 2000:
+    for path in sorted_evidence_files(root):
+        if emitted >= 2000:
             continue
         role = windows_recall_path_role(path)
         if not role:
@@ -781,9 +781,7 @@ def remote_control_product_for_path(path: Path) -> str:
 
 
 def collect_bits_qmgr_artifacts(root: Path) -> Iterable[ArtifactRecord]:
-    for path in sorted(iter_evidence_paths(root, "*"), key=lambda item: str(item).lower()):
-        if not path.is_file():
-            continue
+    for path in sorted_evidence_files(root):
         lower = str(path).lower().replace("\\", "/")
         if path.name.lower() not in BITS_QMGR_NAMES and not (
             "network/downloader" in lower and path.suffix.lower() in {".dat", ".db"}
@@ -1061,8 +1059,8 @@ def bits_qmgr_risk_flags(
 
 
 def collect_setupapi_usb_artifacts(root: Path) -> Iterable[ArtifactRecord]:
-    for path in sorted(iter_evidence_paths(root, "*"), key=lambda item: str(item).lower()):
-        if not path.is_file() or path.name.lower() != "setupapi.dev.log":
+    for path in sorted_evidence_files(root):
+        if path.name.lower() != "setupapi.dev.log":
             continue
         stat_result = path.stat()
         scanned = [0]
@@ -1318,8 +1316,8 @@ def setupapi_usb_risk_flags(profile: Mapping[str, object]) -> list[str]:
 
 
 def collect_wifi_profile_artifacts(root: Path) -> Iterable[ArtifactRecord]:
-    for path in sorted(iter_evidence_paths(root, "*"), key=lambda item: str(item).lower()):
-        if not path.is_file() or path.suffix.lower() != ".xml":
+    for path in sorted_evidence_files(root):
+        if path.suffix.lower() != ".xml":
             continue
         normalized = str(path).lower().replace("\\", "/")
         if WIFI_PROFILE_ROOT_MARKER not in normalized and "wlan" not in path.name.lower():
@@ -1480,9 +1478,7 @@ def decode_best_effort(blob: bytes) -> str:
 
 
 def collect_explorer_cache_artifacts(root: Path) -> Iterable[ArtifactRecord]:
-    for path in sorted(iter_evidence_paths(root, "*"), key=lambda item: str(item).lower()):
-        if not path.is_file():
-            continue
+    for path in sorted_evidence_files(root):
         name = path.name.lower()
         if not (name.startswith("thumbcache_") or name.startswith("iconcache_")):
             continue
@@ -1977,11 +1973,9 @@ def profile_sid_candidates(root: Path | None, profile_name: str, *, max_files: i
     profile_token = rf"\\users\\{re.escape(profile_name.lower())}"
     sid_candidates: list[dict[str, object]] = []
     scanned = 0
-    for candidate in sorted(iter_evidence_paths(root, "*"), key=lambda item: str(item).lower()):
+    for candidate in sorted_evidence_files(root):
         if scanned >= max_files:
             break
-        if not candidate.is_file():
-            continue
         lowered_name = candidate.name.lower()
         lowered_path = str(candidate).lower()
         if not (
@@ -3086,10 +3080,10 @@ def correlate_web_requests_to_files(root: Path, parsed_log: Mapping[str, object]
     basenames = set(basename_sources)
     matches: list[dict[str, object]] = []
     if basenames:
-        for candidate in sorted(iter_evidence_paths(root, "*"), key=lambda item: str(item).lower()):
+        for candidate in sorted_evidence_files(root):
             if len(matches) >= 50:
                 break
-            if not candidate.is_file() or candidate.name.lower() not in basenames:
+            if candidate.name.lower() not in basenames:
                 continue
             basename_source = basename_sources.get(candidate.name.lower(), {})
             matches.append(
@@ -3129,9 +3123,7 @@ def web_request_basename_sources(uri_samples: Sequence[object]) -> dict[str, dic
 
 
 def collect_webshell_and_server_log_artifacts(root: Path) -> Iterable[ArtifactRecord]:
-    for path in sorted(iter_evidence_paths(root, "*"), key=lambda item: str(item).lower()):
-        if not path.is_file():
-            continue
+    for path in sorted_evidence_files(root):
         lowered = str(path).lower()
         suffix = path.suffix.lower()
         if suffix in {".asp", ".aspx", ".ashx", ".asmx", ".php", ".jsp", ".jspx", ".cshtml"}:
@@ -3520,8 +3512,8 @@ def correlate_webshell_to_web_logs(root: Path, path: Path, *, max_logs: int = 80
     normalized_times: list[str] = []
     suspicious_count = 0
     scanned_logs = 0
-    for log_path in sorted(iter_evidence_paths(root, "*"), key=lambda item: str(item).lower()):
-        if scanned_logs >= max_logs or not log_path.is_file():
+    for log_path in sorted_evidence_files(root):
+        if scanned_logs >= max_logs:
             continue
         lowered = str(log_path).lower()
         if log_path.suffix.lower() not in {".log", ".txt"} or not any(token in lowered for token in ("inetpub", "logfiles", "apache", "nginx")):
@@ -3937,7 +3929,7 @@ def collect_task_scheduler(root: Path) -> Iterable[ArtifactRecord]:
     tasks_root = root.joinpath(*TASKS_ROOT)
     if not tasks_root.is_dir():
         return
-    for path in sorted((item for item in iter_evidence_paths(tasks_root, "*") if item.is_file()), key=lambda item: str(item).lower()):
+    for path in sorted_evidence_files(tasks_root):
         try:
             xml_root = safe_xml_parse(path).getroot()
         except (ET.ParseError, UnsafeXmlError, OSError):
@@ -4062,8 +4054,8 @@ def collect_task_scheduler(root: Path) -> Iterable[ArtifactRecord]:
 
 
 def collect_defender_policy_artifacts(root: Path) -> Iterable[ArtifactRecord]:
-    for path in sorted(iter_evidence_paths(root, "*"), key=lambda item: str(item).lower()):
-        if not path.is_file() or path.suffix.lower() not in DEFENDER_POLICY_SUFFIXES:
+    for path in sorted_evidence_files(root):
+        if path.suffix.lower() not in DEFENDER_POLICY_SUFFIXES:
             continue
         lower_path = str(path).lower().replace("/", "\\")
         if not any(term in lower_path for term in DEFENDER_POLICY_PATH_TERMS):
@@ -4455,7 +4447,7 @@ def collect_wmi_repository(root: Path) -> Iterable[ArtifactRecord]:
     repository = root.joinpath(*WMI_REPOSITORY_ROOT)
     if not repository.is_dir():
         return
-    for path in sorted((item for item in iter_evidence_paths(repository, "*") if item.is_file()), key=lambda item: str(item).lower()):
+    for path in sorted_evidence_files(repository):
         if path.name.upper() not in WMI_REPOSITORY_NAMES and path.suffix.upper() not in WMI_REPOSITORY_SUFFIXES:
             continue
         stat_result = path.stat()
