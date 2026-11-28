@@ -1,7 +1,6 @@
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_SEARCH_OPTIONS, searchQueryString } from "../../api/keywordPacks";
-import { KEY_MAP } from "../../contracts/command";
 import { DeleteCaseDialog } from "./CasePicker";
 import { buildCaseCommands } from "./commands";
 import { DoctorDialog } from "./DoctorDialog";
@@ -288,9 +287,9 @@ describe("ReportDialog / export commands", () => {
     const withZero = buildCaseCommands({ reportCandidates: 0 });
     const reason = (id: string, over = {}) =>
       withZero.find((c) => c.id === id)?.disabledReason?.({ ...ctx, ...over });
-    // The reason names both ways to include: the Shift+R key and the row menu entry (F16).
-    expect(NO_CANDIDATES_REASON).toContain(KEY_MAP.markIncludeInReport);
+    // The three gated exports share one reason, and that reason names the key that lifts it.
     expect(reason("export.case-report")).toBe(NO_CANDIDATES_REASON);
+    expect(reason("export.case-report")).toContain("Shift R");
     expect(reason("export.reviewer-bundle")).toBe(NO_CANDIDATES_REASON);
     expect(reason("export.submission-manifest")).toBe(NO_CANDIDATES_REASON);
     expect(reason("export.validation-package")).toBeUndefined();
