@@ -39,6 +39,7 @@ from ..archive_image import (
 from ..artifact_profiles import iter_payload_records, resolve_records_path
 from ..artifact_store import artifact_record_with_fields, write_jsonl_artifacts
 from ..artifacts import (
+    UNREADABLE_PARTIAL_STATUS,
     finalize_artifact_payload,
     materialize_artifact_payload,
     run_artifact_collection,
@@ -1973,7 +1974,9 @@ def build_columnar_artifacts_sidecar(
     return manifest_core
 
 
-NON_REUSABLE_COLLECTION_STATUSES = frozenset({"cancelled-partial", "failed-isolated"})
+NON_REUSABLE_COLLECTION_STATUSES = frozenset(
+    {"cancelled-partial", "failed-isolated", UNREADABLE_PARTIAL_STATUS}
+)
 
 
 def artifact_output_ref(artifact_path: Path) -> dict[str, str]:
@@ -2438,12 +2441,16 @@ def artifact_payload_cancelled(payload: Mapping[str, object]) -> bool:
 
 
 def artifact_payload_progress_status(payload: Mapping[str, object], status: str) -> str:
-    """``error`` for scheduler errors and isolated collector failures."""
+    """``error`` for scheduler errors and isolated collector failures, ``partial`` for a
+    collection an unreadable path cut short after it had already found rows."""
     if status == "error":
         return "error"
     summary = payload.get("summary")
-    if isinstance(summary, Mapping) and summary.get("collection_status") == "failed-isolated":
+    collection_status = summary.get("collection_status") if isinstance(summary, Mapping) else None
+    if collection_status == "failed-isolated":
         return "error"
+    if collection_status == UNREADABLE_PARTIAL_STATUS:
+        return "partial"
     return "completed"
 
 

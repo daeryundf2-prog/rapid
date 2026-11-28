@@ -14,7 +14,8 @@ from rapidtriage.artifacts import (
     plugin_search_dirs,
 )
 from rapidtriage.artifacts.generic import GenericDocumentArtifactProvider
-from rapidtriage.core.artifacts import run_artifact_collection
+from rapidtriage.core.artifacts import UNREADABLE_PARTIAL_STATUS, run_artifact_collection
+from rapidtriage.core.run import artifact_payload_progress_status
 
 VALID_PLUGIN = '''\
 from pathlib import Path
@@ -75,6 +76,36 @@ class CrashingProvider:
 
     def collect(self, root):
         raise RuntimeError("plugin exploded")
+'''
+
+#: A live Windows profile tree: the collector reads a few things, then hits a folder whose ACL
+#: keeps it out (another user's AppData, C:\\Windows\\Prefetch, a locked hive).
+UNREADABLE_PATH_PLUGIN = '''\
+from pathlib import Path
+from typing import Iterable
+
+from rapidtriage.core.models import ArtifactRecord
+
+
+class UnreadablePathProvider:
+    collector_kind = "unreadable-path-plugin"
+    name = "unreadable-path-plugin"
+    description = "yields rows, then cannot read a path"
+    target_platform = "any"
+
+    def supported(self) -> bool:
+        return True
+
+    def collect(self, root: Path) -> Iterable[ArtifactRecord]:
+        for index in range(3):
+            yield ArtifactRecord(
+                provider=self.name,
+                artifact_type="browser-history",
+                path=str(root / f"user-{index}"),
+                supported=True,
+                details={"parser": "unreadable-path-plugin", "parser_version": "1"},
+            )
+        raise PermissionError(13, "Permission denied", str(root / "OtherUser" / "AppData"))
 '''
 
 
@@ -176,6 +207,30 @@ class ProviderPluginDiscoveryTests(unittest.TestCase):
         self.assertEqual(payload["summary"]["parser_error_count"], 1)
         self.assertEqual(payload["parser_errors"][0]["error_type"], "RuntimeError")
         self.assertEqual(payload["artifacts"], [])
+
+    def test_unreadable_path_keeps_the_rows_found_before_it(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            plugin_dir = Path(tmp_dir) / "plugins"
+            plugin_dir.mkdir()
+            (plugin_dir / "unreadable_provider.py").write_text(UNREADABLE_PATH_PLUGIN, encoding="utf-8")
+            with patch.dict(os.environ, {"RAPIDTRIAGE_PLUGIN_DIRS": str(plugin_dir)}):
+                payload = run_artifact_collection(Path(tmp_dir), kind="unreadable-path-plugin")
+                records_path = Path(tmp_dir) / "rows.jsonl"
+                streamed = run_artifact_collection(
+                    Path(tmp_dir), kind="unreadable-path-plugin", records_path=records_path
+                )
+                written = records_path.read_text(encoding="utf-8").splitlines()
+
+        self.assertEqual(payload["summary"]["collection_status"], UNREADABLE_PARTIAL_STATUS)
+        self.assertEqual(payload["summary"]["parser_error_count"], 1)
+        self.assertEqual(payload["parser_errors"][0]["error_type"], "PermissionError")
+        self.assertEqual(len(payload["artifacts"]), 3)
+
+        # The streaming path (what a run uses) keeps the written rows too.
+        self.assertEqual(streamed["summary"]["collection_status"], UNREADABLE_PARTIAL_STATUS)
+        self.assertEqual(streamed["summary"]["artifact_count"], 3)
+        self.assertEqual(len(written), 3)
+        self.assertEqual(artifact_payload_progress_status(streamed, "completed"), "partial")
 
 
 if __name__ == "__main__":
