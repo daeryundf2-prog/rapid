@@ -13,6 +13,7 @@ from pathlib import Path
 from fastapi import HTTPException
 from pydantic import BaseModel
 
+from ...core.browse import foreign_path_message
 from ...core.case import (
     CaseBookmarkError,
     build_case_summary,
@@ -158,6 +159,9 @@ def run_not_finished_message(job: RunJob) -> str:
 
 
 def validate_run_evidence_source(raw_root: str) -> None:
+    foreign = foreign_path_message(raw_root)
+    if foreign:
+        raise HTTPException(status_code=400, detail=foreign)
     source = Path(raw_root).expanduser()
     # Folders always run, so identifying one (a snapshot walk of the tree) would be discarded work.
     if source.is_dir():
