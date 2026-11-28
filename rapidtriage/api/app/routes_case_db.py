@@ -236,7 +236,8 @@ def build_case_db_router(
         try:
             database = open_request_case_database(request.database)
             return database.import_run_output(
-                summary, case_id=request.case_id, case_name=request.name, source_allowed=allowed
+                summary, case_id=request.case_id, case_name=request.name, source_allowed=allowed,
+                actor=resolve_request_reviewer(None) or "local-user",
             )
         except (CaseDatabaseError, SearchError, OSError, json.JSONDecodeError) as exc:
             raise HTTPException(status_code=400, detail=str(exc))
@@ -259,7 +260,8 @@ def build_case_db_router(
             import_result = None
             if not already_imported:
                 import_result = database.import_run_output(
-                    output_dir, case_id=case_id, case_name=case_name, source_allowed=run_source_filter(job.summary)
+                    output_dir, case_id=case_id, case_name=case_name, source_allowed=run_source_filter(job.summary),
+                    actor=resolve_request_reviewer(None) or "local-user",
                 )
                 storage = database.case_storage_summary(case_id)
             return {
