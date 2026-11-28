@@ -45,7 +45,7 @@ test("workbench shell renders the tree, grid and viewer regions and switches the
 
   // The top-bar colour-mode menu sets the document mode attribute.
   await page.getByTestId("theme-menu").click();
-  await page.getByRole("menuitemradio", { name: "라이트" }).click();
+  await page.getByRole("menuitemradio", { name: "라이트", exact: true }).click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
   await page.getByTestId("theme-menu").click();
   await page.getByRole("menuitemradio", { name: /시스템 설정 따르기/ }).click();

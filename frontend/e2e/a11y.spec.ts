@@ -297,11 +297,7 @@ test("colour mode: follows the OS until chosen; the top-bar menu and 화면 설�
   await page.evaluate(() => window.localStorage.setItem("rapidtriage.v2.theme", "dim"));
   await page.reload();
   await page.emulateMedia({ media: "print" });
-  expect(
-    await page.evaluate(() =>
-      getComputedStyle(document.documentElement).getPropertyValue("--surface-0").trim(),
-    ),
-  ).toBe("#ffffff");
+  expect(await background()).toBe("rgb(255, 255, 255)");
   await page.emulateMedia({ media: "screen" });
   await page.evaluate(() => window.localStorage.removeItem("rapidtriage.v2.theme"));
 });
