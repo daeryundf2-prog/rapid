@@ -39,13 +39,21 @@ export function viewerPaneCollapsed(
 /** Narrow layout: "1" while the analyst left the stage panel (tree) drawer open (localStorage). */
 export const TREE_DRAWER_KEY = "rapidtriage.v2.treeDrawer";
 
-export type OverlayName = "palette" | "help" | "runDialog" | "viewerDrawer" | "treeDrawer";
+export type OverlayName = "palette" | "help" | "settings" | "runDialog" | "viewerDrawer" | "treeDrawer";
 
-type OverlayFlag = "paletteOpen" | "helpOpen" | "runDialogOpen" | "viewerDrawerOpen" | "treeDrawerOpen";
+type OverlayFlag =
+  | "paletteOpen"
+  | "helpOpen"
+  | "settingsOpen"
+  | "runDialogOpen"
+  | "viewerDrawerOpen"
+  | "treeDrawerOpen";
 
 export interface OverlaySlice {
   paletteOpen: boolean;
   helpOpen: boolean;
+  /** 화면 설정 dialog (colour mode). */
+  settingsOpen: boolean;
   runDialogOpen: boolean;
   /** Below 1200 px the viewer is an overlay drawer; this is its open state. */
   viewerDrawerOpen: boolean;
@@ -75,13 +83,21 @@ export interface OverlaySlice {
 const FLAG: Record<OverlayName, OverlayFlag> = {
   palette: "paletteOpen",
   help: "helpOpen",
+  settings: "settingsOpen",
   runDialog: "runDialogOpen",
   viewerDrawer: "viewerDrawerOpen",
   treeDrawer: "treeDrawerOpen",
 };
 
 /** Topmost first. */
-const STACK: readonly OverlayName[] = ["palette", "help", "runDialog", "viewerDrawer", "treeDrawer"];
+const STACK: readonly OverlayName[] = [
+  "palette",
+  "help",
+  "settings",
+  "runDialog",
+  "viewerDrawer",
+  "treeDrawer",
+];
 
 /** The two drawers cover the same narrow window: opening one closes the other. */
 const OTHER_DRAWER: Partial<Record<OverlayName, OverlayFlag>> = {
@@ -96,6 +112,7 @@ export function topOverlay(state: Pick<AppState, OverlayFlag>): OverlayName | nu
 export const createOverlaySlice: StateCreator<AppState, [], [], OverlaySlice> = (set, get) => ({
   paletteOpen: false,
   helpOpen: false,
+  settingsOpen: false,
   runDialogOpen: false,
   viewerDrawerOpen: false,
   viewerIsDrawer: false,

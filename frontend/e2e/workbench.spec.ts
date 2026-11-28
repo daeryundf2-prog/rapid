@@ -24,7 +24,9 @@ test.beforeAll(async ({ request }) => {
   expect(runId).not.toBe("");
 });
 
-test("workbench shell renders the tree, grid and viewer regions and toggles theme", async ({ page }) => {
+test("workbench shell renders the tree, grid and viewer regions and switches the colour mode", async ({
+  page,
+}) => {
   await page.goto(`/v2/#token=${TOKEN}`);
 
   // Token fragment must be captured and removed from the address bar.
@@ -41,9 +43,12 @@ test("workbench shell renders the tree, grid and viewer regions and toggles them
   await expect(page.getByTestId("viewer-region")).toBeVisible();
   await expect(page.getByTestId("statusbar")).toBeVisible();
 
-  // Light/dark toggle flips the document theme attribute.
-  await page.getByTestId("theme-toggle").click();
-  await expect(page.locator("html")).toHaveAttribute("data-theme", /light|dark/);
+  // The top-bar colour-mode menu sets the document mode attribute.
+  await page.getByTestId("theme-menu").click();
+  await page.getByRole("menuitemradio", { name: "라이트" }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  await page.getByTestId("theme-menu").click();
+  await page.getByRole("menuitemradio", { name: /시스템 설정 따르기/ }).click();
 });
 
 test("collection tree drives the grid and a row opens the viewer", async ({ page }) => {

@@ -19,6 +19,8 @@ export const ICON_PATHS = {
   ],
   moon: ["M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"],
   monitor: ["M3 4h18v12H3z", "M8 20h8M12 16v4"],
+  /** Colour mode (Lucide contrast). */
+  contrast: [circle(12, 12, 9), "M12 17a5 5 0 0 0 0-10z"],
   help: [circle(12, 12, 9), "M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6V14", "M12 17h.01"],
   close: ["M6 6l12 12M18 6L6 18"],
   menu: ["M4 6h16M4 12h16M4 18h16"],

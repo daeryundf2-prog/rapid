@@ -9,11 +9,12 @@ afterEach(cleanup);
 describe("StatusChip", () => {
   const css = readFileSync(resolve(__dirname, "../tokens/tokens.css"), "utf8");
 
-  it("defines every status token and its -on foreground in dark, light and print blocks", () => {
+  it("defines every status token and its -on foreground in every colour-mode block and print", () => {
+    // dark, light, hc-dark, hc-light, cvd, dim + print (scripts/check-contrast.mjs MODES).
     for (const meta of Object.values(STATUS_META)) {
       for (const token of [meta.token, meta.onToken]) {
         const count = css.split(`${token}:`).length - 1;
-        expect(count, token).toBe(3);
+        expect(count, token).toBe(7);
       }
     }
   });

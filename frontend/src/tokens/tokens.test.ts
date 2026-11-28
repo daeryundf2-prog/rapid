@@ -4,7 +4,17 @@ import { describe, expect, it } from "vitest";
 // @ts-expect-error untyped node script (the check:contrast gate); its checks are reused here
 import * as gate from "../../scripts/check-contrast.mjs";
 
-const { cvdDelta, deltaE2000, parseThemes, STATUS_SEPARATION, statusSeparation } = gate;
+const {
+  contrastChecks,
+  contrastMinimum,
+  cvdDelta,
+  deltaE2000,
+  dimViolations,
+  MODES,
+  parseThemes,
+  STATUS_SEPARATION,
+  statusSeparation,
+} = gate;
 
 const read = (path: string) => readFileSync(resolve(__dirname, path), "utf8");
 const tokens = read("./tokens.css");
@@ -14,28 +24,74 @@ interface Separation {
   a: string;
   b: string;
   ok: boolean;
+  margin: number;
   delta: Record<string, number>;
 }
 
-describe("review-status colours (F1)", () => {
-  it("every theme keeps the statuses apart (normal, deutan, protan; tritan between statuses) and from --ok / tags", () => {
-    expect(Object.keys(themes).sort()).toEqual(["dark", "light", "print"]);
-    for (const [theme, vars] of Object.entries(themes)) {
-      const results = statusSeparation(vars) as Separation[];
-      // 5 statuses: 10 status pairs + 15 status × danger/warn/accent + 45 status × --ok/--tag-1…8.
-      expect(results, theme).toHaveLength(70);
-      const failing = results.filter((r) => !r.ok).map((r) => `${theme} ${r.a}/${r.b}`);
-      expect(failing).toEqual([]);
+const failingPairs = (vars: Record<string, string>, mode = "dark") =>
+  (statusSeparation(vars, mode) as Separation[]).filter((r) => !r.ok).map((r) => `${r.a}/${r.b}`);
+
+describe("colour modes", () => {
+  it("tokens.css has one complete block per mode (dark, light, high contrast ×2, 색약 안전, 저조도) plus print", () => {
+    expect(Object.keys(themes).sort()).toEqual([...MODES].sort());
+    const colours = Object.keys(themes.dark ?? {}).filter((k) =>
+      /^#[0-9a-f]{6}$/i.test(themes.dark?.[k] ?? ""),
+    );
+    for (const [mode, vars] of Object.entries(themes)) {
+      const missing = colours.filter((k) => !/^#[0-9a-f]{6}$/i.test(vars[k] ?? ""));
+      expect(missing, mode).toEqual([]);
     }
   });
 
-  it("관련 있음 is not the danger red in any theme", () => {
-    for (const [theme, vars] of Object.entries(themes)) {
-      expect(vars["--status-relevant"], theme).not.toBe(vars["--danger"]);
-      const pair = (statusSeparation(vars) as Separation[]).find(
+  it("every mode passes its contrast gate; high-contrast modes hold text to 7:1 and lines to 4.5:1", () => {
+    for (const [mode, vars] of Object.entries(themes)) {
+      const failing = (contrastChecks(vars, mode) as { ok: boolean; label: string; bgTok: string }[])
+        .filter((c) => !c.ok)
+        .map((c) => `${mode} ${c.label} on ${c.bgTok}`);
+      expect(failing).toEqual([]);
+    }
+    expect(contrastMinimum("hc-dark", "text")).toBe(7);
+    expect(contrastMinimum("hc-light", "line")).toBe(4.5);
+    expect(contrastMinimum("dark", "text")).toBe(4.5);
+  });
+
+  it("저조도 stays dim and warm; the dark palette would not", () => {
+    expect(dimViolations(themes.dim)).toEqual([]);
+    expect(dimViolations(themes.dark).length).toBeGreaterThan(0);
+  });
+
+  it("the print palette is the light palette on white paper", () => {
+    const hexes = (vars: Record<string, string> = {}) =>
+      Object.fromEntries(
+        Object.entries(vars).filter(([k, v]) => k !== "--surface-0" && /^#[0-9a-f]{6}$/i.test(v)),
+      );
+    expect(themes.print?.["--surface-0"]).toBe("#ffffff");
+    expect(hexes(themes.print)).toEqual(hexes(themes.light));
+  });
+});
+
+describe("review-status colours (F1)", () => {
+  it("every mode keeps the statuses apart from each other, danger/warn/accent, --ok and the tags for every vision", () => {
+    for (const [mode, vars] of Object.entries(themes)) {
+      const results = statusSeparation(vars, mode) as Separation[];
+      // 5 statuses: 10 status pairs + 15 status × danger/warn/accent + 45 status × --ok/--tag-1…8.
+      expect(results, mode).toHaveLength(70);
+      expect(failingPairs(vars, mode).map((p) => `${mode} ${p}`)).toEqual([]);
+      // ΔE00 10 is the floor: every pair clears it by at least 1 for normal, deutan, protan and tritan.
+      for (const r of results) {
+        for (const vision of ["normal", "deutan", "protan", "tritan"])
+          expect(r.delta[vision], `${mode} ${r.a}/${r.b} ${vision}`).toBeGreaterThanOrEqual(11);
+      }
+    }
+  });
+
+  it("관련 있음 is not the danger red in any mode", () => {
+    for (const [mode, vars] of Object.entries(themes)) {
+      expect(vars["--status-relevant"], mode).not.toBe(vars["--danger"]);
+      const pair = (statusSeparation(vars, mode) as Separation[]).find(
         (r) => r.a === "--status-relevant" && r.b === "--danger",
       );
-      expect(pair?.delta.normal ?? 0, theme).toBeGreaterThanOrEqual(STATUS_SEPARATION.relevantVsDanger);
+      expect(pair?.delta.normal ?? 0, mode).toBeGreaterThanOrEqual(STATUS_SEPARATION.relevantVsDanger);
     }
   });
 
@@ -46,35 +102,42 @@ describe("review-status colours (F1)", () => {
       "--status-report": "#6c4bbf",
       "--status-excluded": "#a5520c",
     };
-    const failing = (statusSeparation(old) as Separation[]).filter((r) => !r.ok).map((r) => `${r.a}/${r.b}`);
+    const failing = failingPairs(old);
     expect(failing).toContain("--status-relevant/--danger");
     expect(failing).toContain("--status-report/--accent");
   });
 
-  it("the gate covers tritan status pairs, --ok and the tag colours (review #99 P3)", () => {
-    // The PR's first dark palette: 북마크 / 재검토 only ΔE 8.2 apart for tritanopes, --ok and
-    // --tag-3 a near-twin of 북마크, and (light) --tag-7 a near-twin of 관련 있음.
-    const oldDark = {
+  it("the margin rule fails the #99 palette that sat 0.5–0.9 above the floor (review #99 P3)", () => {
+    const pr99Dark = {
       ...themes.dark,
-      "--status-needs-review": "#00cfeb",
-      "--ok": "#45c07a",
-      "--tag-3": "#45c07a",
+      "--status-relevant": "#e024b7",
+      "--status-bookmark": "#38bd92",
+      "--status-needs-review": "#00dcf8",
+      "--status-report": "#7c65fa",
+      "--ok": "#4cc468",
+      "--tag-3": "#4cc468",
     };
-    const failingDark = (statusSeparation(oldDark) as Separation[])
-      .filter((r) => !r.ok)
-      .map((r) => `${r.a}/${r.b}`);
-    expect(failingDark).toEqual(
+    expect(failingPairs(pr99Dark)).toEqual(
       expect.arrayContaining([
-        "--status-bookmark/--status-needs-review",
-        "--status-bookmark/--ok",
+        "--status-relevant/--status-report", // protan 10.9
+        "--status-bookmark/--status-needs-review", // tritan 10.9
+        "--status-bookmark/--ok", // normal 10.5, tritan 2.1
         "--status-bookmark/--tag-3",
       ]),
     );
-    const oldLight = { ...themes.light, "--tag-7": "#a03e8e" };
-    const failingLight = (statusSeparation(oldLight) as Separation[])
-      .filter((r) => !r.ok)
-      .map((r) => `${r.a}/${r.b}`);
-    expect(failingLight).toEqual(["--status-relevant/--tag-7"]);
+  });
+
+  it("색약 안전 asks red-green viewers for the same ΔE 20 between verdicts that normal vision gets", () => {
+    const cvd = themes.cvd ?? {};
+    const strict = (statusSeparation(cvd, "cvd") as (Separation & { kind: string })[]).filter(
+      (r) => r.kind !== "neighbour",
+    );
+    for (const r of strict) {
+      expect(r.delta.deutan, `${r.a}/${r.b}`).toBeGreaterThanOrEqual(STATUS_SEPARATION.cvdMode);
+      expect(r.delta.protan, `${r.a}/${r.b}`).toBeGreaterThanOrEqual(STATUS_SEPARATION.cvdMode);
+    }
+    // The default dark palette does not meet that bar.
+    expect(failingPairs(themes.dark ?? {}, "cvd").length).toBeGreaterThan(0);
   });
 
   it("CIEDE2000 matches the Sharma et al. reference pairs and the simulation keeps greys grey", () => {
