@@ -11,7 +11,9 @@ import subprocess
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
+from ...core import collection_index
 from ...core.extraction_failures import ADS_SOURCE_ID, iter_recovered_ads_rows
+from ...core.files import sorted_evidence_paths
 from ...core.filetime import filetime_to_iso_7
 from ...core.forensic_accuracy import build_accuracy_gate
 from ...core.models import ArtifactRecord
@@ -233,7 +235,7 @@ class WindowsFilesystemProvider:
         # R5 L2: $Boot VBR + $MFT record 3 ($Volume) -> ntfs-volume-information.
         yield from collect_ntfs_volume_information(root, self.name)
         report_provider_progress("MFT·USN 내보내기 파일(CSV/JSON) 검사 중")
-        for path in sorted(iter_evidence_paths(root, "*"), key=lambda item: str(item).lower()):
+        for path in sorted_evidence_paths(root):
             if not path.is_file() or path.suffix.lower() not in SUPPORTED_SUFFIXES:
                 continue
             family = artifact_family(path)
@@ -249,7 +251,7 @@ class WindowsFilesystemProvider:
 def collect_ads_stream_artifacts(root: Path) -> Iterable[ArtifactRecord]:
     yield from collect_native_ads_stream_artifacts(root)
     scanned = 0
-    for path in sorted((item for item in iter_evidence_paths(root, "*") if item.is_file()), key=lambda item: str(item).lower()):
+    for path in sorted_evidence_paths(root, files_only=True):
         scanned += 1
         if scanned > ADS_SCAN_FILE_LIMIT:
             break
@@ -934,7 +936,7 @@ def collect_signature_mismatch_artifacts(root: Path) -> Iterable[ArtifactRecord]
     }
     by_extension: dict[str, int] = {}
     pending: list[ArtifactRecord] = []
-    paths = sorted((item for item in iter_evidence_paths(root, "*") if item.is_file()), key=lambda item: str(item).lower())
+    paths = sorted_evidence_paths(root, files_only=True)
     for checked, path in enumerate(paths):
         if checked and checked % PROVIDER_SCAN_REPORT_EVERY == 0:
             # Mismatch rows are buffered until the totals are known: this message is the
@@ -1233,7 +1235,7 @@ def collect_native_ntfs_artifacts(root: Path) -> Iterable[ArtifactRecord]:
     # attribute-list resolution, the USN cursor window), so this collector always
     # parses with Python; a RAPIDTRIAGE_NTFS_ENGINE=rust request is recorded with why.
     engine = resolve_ntfs_engine(reads_python_only=PYTHON_ONLY_FIELDS)
-    candidate_paths = sorted((path for path in iter_evidence_paths(root, "*") if path.is_file()), key=lambda item: str(item).lower())
+    candidate_paths = sorted_evidence_paths(root, files_only=True)
     mft_records_by_path: dict[Path, list[dict[str, object]]] = {}
     mft_path_caches_by_volume: dict[Path, dict[int, dict[str, object]]] = {}
     for path in candidate_paths:
@@ -1270,7 +1272,7 @@ def collect_native_ntfs_artifacts(root: Path) -> Iterable[ArtifactRecord]:
 
 
 def collect_ntfs_logfile_artifacts(root: Path) -> Iterable[ArtifactRecord]:
-    for path in sorted((item for item in iter_evidence_paths(root, "*") if item.is_file()), key=lambda item: str(item).lower()):
+    for path in sorted_evidence_paths(root, files_only=True):
         if not is_native_logfile_path(path):
             continue
         yield build_ntfs_logfile_inventory_record(path)
@@ -5743,6 +5745,10 @@ def truthy(value: object) -> bool:
 def file_hashes(path: Path) -> dict[str, str]:
     digest = hashlib.sha256()
     try:
+        if collection_index.index_for(path) is not None:
+            cached = collection_index.indexed_hashes(path, path.stat())
+            if cached is not None:
+                return {"sha256": cached["sha256"]}
         with path.open("rb") as handle:
             for chunk in iter(lambda: handle.read(1024 * 1024), b""):
                 digest.update(chunk)
@@ -5753,8 +5759,7 @@ def file_hashes(path: Path) -> dict[str, str]:
 
 def read_prefix(path: Path, limit: int) -> bytes:
     try:
-        with path.open("rb") as handle:
-            return handle.read(limit)
+        return collection_index.read_head(path, limit)
     except OSError:
         return b""
 

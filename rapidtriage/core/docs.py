@@ -23,6 +23,7 @@ from xml.etree import ElementTree as ET
 from ..artifacts import all_providers, collect_cached
 from ..artifacts.windows.antiforensics import redact_recovery_key_text
 from ..artifacts.windows.system_extras import redact_secret_store_text
+from . import collection_index
 from .doc_text import (
     OLE_SIGNATURE,
     DocumentText,
@@ -149,7 +150,7 @@ def scan_document_candidates(
     candidates: list[DocumentCandidate] = []
     seen = 0
     guard = RootLinkGuard(input_root.root_path)
-    for dirpath, dirnames, files in os.walk(input_root.root_path):
+    for dirpath, dirnames, files in collection_index.document_walk(input_root.root_path):
         dirnames[:] = [name for name in dirnames if not is_tool_output_dir(Path(dirpath) / name)]
         for name in files:
             seen += 1

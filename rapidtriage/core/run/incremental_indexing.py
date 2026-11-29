@@ -12,6 +12,7 @@ from collections.abc import (
 )
 from pathlib import Path
 
+from .. import collection_index
 from ..files import iter_evidence_paths
 from ..forensic_accuracy import build_accuracy_gate
 from ..incremental import fingerprint_file_index
@@ -229,7 +230,7 @@ def build_run_input_fingerprint(
     root: Path,
     *,
     evidence_identity: Mapping[str, object] | None = None,
-    max_files: int = 5000,
+    max_files: int = collection_index.FINGERPRINT_FILE_LIMIT,
     max_content_hash_bytes: int = DEFAULT_INCREMENTAL_HASH_MAX_BYTES,
 ) -> dict[str, object]:
     """Build the bounded input fingerprint used for ``--resume`` decisions.
@@ -722,6 +723,10 @@ def hash_incremental_file_content(
         return None, "size-excluded"
     digest = hashlib.sha256()
     try:
+        if collection_index.index_for(path) is not None:
+            cached = collection_index.indexed_hashes(path, path.stat())
+            if cached is not None:
+                return cached["sha256"], "hashed"
         with path.open("rb") as handle:
             for chunk in iter(lambda: handle.read(1024 * 1024), b""):
                 digest.update(chunk)

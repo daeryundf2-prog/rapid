@@ -5,6 +5,7 @@ import json
 from collections.abc import Mapping
 from pathlib import Path
 
+from . import collection_index
 from .forensic_accuracy import build_accuracy_gate
 
 HASH_ALGORITHMS = ("md5", "sha1", "sha256")
@@ -88,7 +89,9 @@ def compute_hashes_cached(path: Path, *, chunk_size: int = 8 * 1024 * 1024) -> d
         return dict(cached)
     _HASH_CACHE_STATS["misses"] += 1
     append_hash_cache_event("miss", resolved, key, cache_hit=False)
-    hashes = compute_hashes_fresh(resolved, chunk_size=chunk_size)
+    hashes = collection_index.indexed_hashes(resolved, stat_result)
+    if hashes is None:
+        hashes = compute_hashes_fresh(resolved, chunk_size=chunk_size)
     _HASH_CACHE[key] = hashes
     _HASH_CACHE_PATH_INDEX.setdefault(resolved_text, set()).add(key)
     return dict(hashes)

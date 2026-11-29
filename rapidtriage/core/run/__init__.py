@@ -587,12 +587,23 @@ def run_triage_mode(
         progress.complete_stage("prepare")
         # Every provider walks the same evidence tree; the run-scoped path
         # cache makes each tree walk happen once per run (see core/files.py).
-        enable_evidence_path_cache()
         # R6 S2: this run's own adb copy folder is the only ``mobile-inner`` pruned from walks.
         own_inner_dir = output_dir / MOBILE_INNER_DIR_NAME
         register_tool_output_dir(own_inner_dir)
         register_run_output_dir(output_dir)
+        cache_enabled = False
         try:
+            enable_evidence_path_cache(
+                input_root.root_path, scan_root=resolve_scan_root(input_root.root_path, profile),
+                known_good_limit=known_good_max_hash_bytes if known_good_hash_feeds else -1,
+                media_hashes=progress.task_should_run("media-image"),
+                files_enabled=progress.task_should_run("files"),
+                scratch_parent=output_dir.parent,
+                categories=profile.file_scan_categories,
+                path_contains=profile.file_scan_path_contains,
+                signature_scan=progress.task_should_run("windows-filesystem"),
+            )
+            cache_enabled = True
             summary_payload = _run_triage_stages(
                 input_root,
                 image_result,
@@ -629,7 +640,8 @@ def run_triage_mode(
         finally:
             unregister_tool_output_dir(own_inner_dir)
             unregister_run_output_dir(output_dir)
-            disable_evidence_path_cache()
+            if cache_enabled:
+                disable_evidence_path_cache(input_root.root_path)
     except BaseException as exc:
         control_watcher.stop()
         progress.fail(exc)

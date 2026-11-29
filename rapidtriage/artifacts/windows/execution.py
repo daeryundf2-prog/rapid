@@ -11,6 +11,7 @@ import re
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 
+from ...core.files import sorted_evidence_paths
 from ...core.forensic_accuracy import build_accuracy_gate
 from ...core.models import ArtifactRecord
 from .._walk import iter_evidence_paths
@@ -742,7 +743,7 @@ def build_execution_registry_record(path: Path, key: str, values: Mapping[str, s
 
 def collect_native_amcache_hives(root: Path) -> Iterable[ArtifactRecord]:
     seen: set[Path] = set()
-    for path in sorted(iter_evidence_paths(root, "*"), key=lambda item: str(item).lower()):
+    for path in sorted_evidence_paths(root):
         if not path.is_file() or path.name.upper() != AMCACHE_HIVE_NAME:
             continue
         resolved = path.resolve()
@@ -754,7 +755,7 @@ def collect_native_amcache_hives(root: Path) -> Iterable[ArtifactRecord]:
 
 def collect_native_shimcache_system_hives(root: Path) -> Iterable[ArtifactRecord]:
     seen: set[Path] = set()
-    for path in sorted(iter_evidence_paths(root, "*"), key=lambda item: str(item).lower()):
+    for path in sorted_evidence_paths(root):
         if not path.is_file() or path.name.upper() != SYSTEM_HIVE_NAME:
             continue
         resolved = path.resolve()
@@ -1155,7 +1156,7 @@ def build_shimcache_schema_entry_record(
 
 def collect_native_bam_dam_system_hives(root: Path) -> Iterable[ArtifactRecord]:
     seen: set[Path] = set()
-    for path in sorted(iter_evidence_paths(root, "*"), key=lambda item: str(item).lower()):
+    for path in sorted_evidence_paths(root):
         if not path.is_file() or path.name.upper() != SYSTEM_HIVE_NAME:
             continue
         resolved = path.resolve()
@@ -1468,7 +1469,7 @@ def build_bam_dam_schema_entry_record(
 
 def collect_native_userassist_ntuser_hives(root: Path) -> Iterable[ArtifactRecord]:
     seen: set[Path] = set()
-    for path in sorted(iter_evidence_paths(root, "*"), key=lambda item: str(item).lower()):
+    for path in sorted_evidence_paths(root):
         if not path.is_file() or path.name.upper() != NTUSER_HIVE_NAME:
             continue
         resolved = path.resolve()
@@ -2374,7 +2375,7 @@ def srum_export_row_has_required_columns(row: Mapping[str, object]) -> bool:
 
 
 def collect_srum_imports(root: Path) -> Iterable[ArtifactRecord]:
-    for path in sorted(iter_evidence_paths(root, "*"), key=lambda item: str(item).lower()):
+    for path in sorted_evidence_paths(root):
         if not path.is_file() or path.suffix.lower() not in SRUM_IMPORT_SUFFIXES:
             continue
         if "srum" not in str(path).lower() and "srudb" not in str(path).lower():

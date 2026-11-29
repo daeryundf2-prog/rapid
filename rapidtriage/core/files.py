@@ -18,6 +18,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
 from typing import NamedTuple
 
+from . import collection_index
 from .extraction_failures import (
     ADS_SOURCE_ID,
     FLS_LISTING_NAME,
@@ -286,12 +287,35 @@ def _memo_walk_lstat(path: str, info: os.stat_result) -> None:
 
 
 class _EvidencePathSnapshot:
-    __slots__ = ("entries", "root_text")
+    __slots__ = ("entries", "root_text", "sorted_all", "sorted_files")
 
     def __init__(self, root_text: str, entries: list[tuple[Path, str]]) -> None:
         self.root_text = root_text
         # (path as yielded by the walk, path relative to the snapshot root)
         self.entries = entries
+        self.sorted_all: tuple[Path, ...] | None = None
+        self.sorted_files: tuple[Path, ...] | None = None
+
+
+def sorted_evidence_paths(root: Path, *, files_only: bool = False) -> Sequence[Path]:
+    """Paths in stable, case-insensitive order, shared by passes over the same run root."""
+    if _EVIDENCE_PATH_CACHE_ENABLED:
+        with _EVIDENCE_PATH_CACHE_LOCK:
+            snapshot = _EVIDENCE_PATH_CACHE.get(_evidence_cache_key(root))
+            # Aliases and subroots retain the path spelling of the caller.
+            if snapshot is not None and snapshot.root_text == str(root):
+                if snapshot.sorted_all is None:
+                    paths = (path for path, _ in snapshot.entries)
+                    snapshot.sorted_all = tuple(sorted(paths, key=lambda path: str(path).lower()))
+                if not files_only:
+                    return snapshot.sorted_all
+                if snapshot.sorted_files is None:
+                    snapshot.sorted_files = tuple(path for path in snapshot.sorted_all if path.is_file())
+                return snapshot.sorted_files
+    entries = iter_evidence_paths(root, "*")
+    if files_only:
+        entries = (path for path in entries if path.is_file())
+    return sorted(entries, key=lambda path: str(path).lower())
 
 
 # Run-scoped evidence path cache. A single run calls iter_evidence_paths(root,
@@ -308,32 +332,102 @@ _EVIDENCE_PATH_CACHE_ENABLED = False
 # Concurrent runs in one server process each enable/disable the cache; it is
 # only switched off (and cleared) when the last active run disables it.
 _EVIDENCE_PATH_CACHE_USERS = 0
+_INDEX_USERS: Counter[str] = Counter()
 _EVIDENCE_PATH_CACHE_LOCK = threading.Lock()
 # pathlib matches glob patterns case-insensitively exactly when the path
 # flavour normalizes case (Windows); mirror that decision for cache filters.
 _EVIDENCE_PATH_CASE_SENSITIVE = os.path.normcase("Aa") == "Aa"
 
 
-def enable_evidence_path_cache() -> None:
-    """Turn the run-scoped evidence path cache on (cleared on first enable)."""
+def enable_evidence_path_cache(
+    root: Path | None = None,
+    *,
+    scan_root: Path | None = None,
+    known_good_limit: int = -1,
+    media_hashes: bool = True,
+    files_enabled: bool = True,
+    scratch_parent: Path | None = None,
+    categories: Sequence[str] = (),
+    path_contains: Sequence[str] = (),
+    signature_scan: bool = True,
+) -> None:
+    """Start a collection for a run root. Rootless callers retain the lazy path-only cache."""
     global _EVIDENCE_PATH_CACHE_ENABLED, _EVIDENCE_PATH_CACHE_USERS
     with _EVIDENCE_PATH_CACHE_LOCK:
-        if _EVIDENCE_PATH_CACHE_USERS == 0:
-            _EVIDENCE_PATH_CACHE.clear()
+        if root is not None and root.is_dir():
+            root = root.absolute()
+            key = _evidence_cache_key(root)
+            if not _INDEX_USERS[key]:
+                index = collection_index.CollectionIndex(root)
+                try:
+                    scratch = collection_index.scratch_directory(root, scratch_parent)
+                    path_filters = normalize_text_filters(path_contains)
+                    selected = set(categories)
+                    selected_extensions = {ext for cat in selected for ext in CATEGORY_RULES[cat]["extensions"]}
+
+                    def hash_candidate(path: Path) -> bool:
+                        if path_filters and normalized_path_mismatch(str(path), path_filters):
+                            return False
+                        extension = path.suffix.lower()
+                        # An ambiguous extension can qualify by its header after opening.
+                        if (not selected or extension in selected_extensions or extension in MAGIC_PROBE_EXTENSIONS
+                                or extension not in _KNOWN_CATEGORY_EXTENSIONS):
+                            return True
+                        matched, _, _ = classify_file_categories(path, root=scan_root or root)
+                        return not selected.isdisjoint(matched)
+
+                    def signature_candidate(path: Path) -> bool:
+                        return signature_scan and not _signature_skip_reason(path.name, path.suffix.lower())
+
+                    index.build(
+                        is_tool_output_dir, scan_root=scan_root or root, known_good_limit=known_good_limit,
+                        media_hashes=media_hashes, files_enabled=files_enabled, scratch_dir=scratch,
+                        hash_candidate=hash_candidate if categories or path_filters else None,
+                        signature_candidate=signature_candidate,
+                    )
+                    entries = []
+                    for entry in index.glob_entries():
+                        path = _SnapshotPath(entry.path)
+                        entries.append((path, str(path.relative_to(root))))
+                        if entry.info is not None:
+                            _memo_walk_lstat(entry.path, entry.info)
+                    _EVIDENCE_PATH_CACHE[key] = _EvidencePathSnapshot(str(root), entries)
+                    collection_index.publish(index)
+                except BaseException:
+                    index.close()
+                    raise
+            _INDEX_USERS[key] += 1
         _EVIDENCE_PATH_CACHE_USERS += 1
         _EVIDENCE_PATH_CACHE_ENABLED = True
 
 
-def disable_evidence_path_cache() -> None:
-    """Release one enable; the last release turns the cache off and frees it."""
+def disable_evidence_path_cache(root: Path | None = None) -> None:
+    """Release a run's index. The last release also clears the shared path memos."""
     global _EVIDENCE_PATH_CACHE_ENABLED, _EVIDENCE_PATH_CACHE_USERS
     with _EVIDENCE_PATH_CACHE_LOCK:
         _EVIDENCE_PATH_CACHE_USERS = max(0, _EVIDENCE_PATH_CACHE_USERS - 1)
         if _EVIDENCE_PATH_CACHE_USERS == 0:
             _EVIDENCE_PATH_CACHE_ENABLED = False
             _EVIDENCE_PATH_CACHE.clear()
+            _INDEX_USERS.clear()
             _EVIDENCE_STAT_MEMO.clear()
             _EVIDENCE_RESOLVE_MEMO.clear()
+            collection_index.clear()
+        elif root is not None:
+            key = _evidence_cache_key(root)
+            if _INDEX_USERS[key] > 1:
+                _INDEX_USERS[key] -= 1
+            elif _INDEX_USERS.pop(key, None):
+                _EVIDENCE_PATH_CACHE.pop(key, None)
+                index = collection_index.remove(root.absolute())
+                if index is not None:
+                    index.close()
+                spellings = (key, index.root_text) if index is not None else (key,)
+                prefixes = tuple(spelling.rstrip(os.sep) + os.sep for spelling in spellings)
+                for memo in (_EVIDENCE_STAT_MEMO, _EVIDENCE_RESOLVE_MEMO):
+                    for item in list(memo):
+                        if item[0].startswith(prefixes):
+                            memo.pop(item, None)
 
 
 # Per-run memo of stat()/resolve() answers for snapshot paths. Every provider
@@ -427,7 +521,9 @@ def _evidence_pattern_is_cacheable(pattern: str) -> bool:
 
 
 def _evidence_cache_key(path: Path) -> str:
-    return os.path.normcase(os.path.abspath(str(path)))
+    # GetFinalPathNameByHandle retains distinct names in a case-sensitive NTFS
+    # directory and canonicalizes aliases on an ordinary case-insensitive volume.
+    return os.path.realpath(path) if os.name == "nt" else os.path.abspath(path)
 
 
 def _cached_evidence_paths(root: Path, pattern: str) -> list[Path] | None:
@@ -464,12 +560,11 @@ def _cached_evidence_paths(root: Path, pattern: str) -> list[Path] | None:
         else:
             candidates = (_SnapshotPath(root, relative) for _path, relative in snapshot.entries)
     else:
-        prefix = os.path.normcase(sub_relative) + os.sep
-        prefix_length = len(prefix)
+        prefix = sub_relative + os.sep
         candidates = (
-            _SnapshotPath(root, relative[prefix_length:])
+            _SnapshotPath(root, relative[len(prefix):])
             for _path, relative in snapshot.entries
-            if len(relative) > prefix_length and os.path.normcase(relative[:prefix_length]) == prefix
+            if relative.startswith(prefix)
         )
     if matcher is None:
         return list(candidates)
@@ -502,9 +597,9 @@ def _locate_evidence_snapshot(root: Path, root_key: str) -> tuple[_EvidencePathS
     snapshot = _EVIDENCE_PATH_CACHE.get(root_key)
     if snapshot is not None:
         return snapshot, ""
-    absolute = Path(os.path.abspath(str(root)))
+    absolute = Path(root_key)
     for ancestor in absolute.parents:
-        snapshot = _EVIDENCE_PATH_CACHE.get(_evidence_cache_key(ancestor))
+        snapshot = _EVIDENCE_PATH_CACHE.get(str(ancestor))
         if snapshot is None:
             continue
         relative = absolute.relative_to(ancestor)
@@ -1071,7 +1166,7 @@ def scan_file_candidates(
     while pending:
         current = pending.pop()
         try:
-            with os.scandir(current) as entries:
+            with collection_index.scandir(current) as entries:
                 for entry in entries:
                     try:
                         if entry.is_dir(follow_symlinks=False):
@@ -2020,8 +2115,9 @@ def apply_file_signature_profile(
         if not expected and rules["sniff"] is None:
             return signature
         try:
-            with Path(path_text).open("rb") as handle:
-                header = handle.read(SHARED_SIGNATURE_SCAN_BYTES if rules["sniff"] is not None else MAX_SIGNATURE_HEADER_BYTES)
+            header = collection_index.read_head(
+                Path(path_text), SHARED_SIGNATURE_SCAN_BYTES if rules["sniff"] is not None else MAX_SIGNATURE_HEADER_BYTES
+            )
         except OSError as exc:
             read_error_count += 1
             return {**signature, "status": "read-error", "error": exc.__class__.__name__}
@@ -2277,6 +2373,14 @@ def probe_category_magic(path: Path, extension: str) -> str | None:
     so a PE needs ``e_lfanew`` pointing at a ``PE`` signature header.
     """
     try:
+        head = collection_index.magic_head(path)
+        if head is not None:
+            magic_id = detect_category_magic(head[:CATEGORY_MAGIC_HEADER_BYTES], extension)
+            if magic_id == "windows-pe":
+                offset = int.from_bytes(head[60:64], "little")
+                if not 0x40 <= offset <= 0x10000 or head[offset:offset + 4] != b"PE\x00\x00":
+                    return None
+            return magic_id
         with open(path, "rb") as handle:
             header = handle.read(CATEGORY_MAGIC_HEADER_BYTES)
             magic_id = detect_category_magic(header, extension) if header else None
@@ -2556,7 +2660,7 @@ def first_contains(text: str, values: Iterable[str]) -> str | None:
 def build_duplicate_content_groups(
     candidates: Sequence[FileCandidate],
     *,
-    max_hash_bytes: int = 50 * 1024 * 1024,
+    max_hash_bytes: int = collection_index.DUPLICATE_HASH_LIMIT,
     max_files_to_hash: int = 0,
     max_groups: int = 0,
     stats: dict[str, object] | None = None,
