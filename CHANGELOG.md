@@ -366,9 +366,9 @@
   `rust` request that fell back keep `native_*_engine` = `python` and
   `native_*_engine_requested`. Known limit: registry rows written by the Rust
   engine before this change carried `native_registry_engine_notice_ko` (empty
-  when Rust ran), so a replay does not carry a review decision recorded on
-  such a row (reported as row changed), and `--resume` over such an output
-  keeps those rows as they are. The stale-build
+  when Rust ran), so `--resume` over such an output keeps those rows as they
+  are (a replay carries their review decisions since the row match leaves the
+  engine keys out, see Fixed). The stale-build
   tests no longer leave a cached stale NTFS/E01 load behind for later tests
   under pytest (`tests/test_native_engines.py`, `tests/test_d16_run.py`,
   `tests/test_native_engines_parity.py`: a run with every build refused as
@@ -455,6 +455,46 @@
 
 ### Fixed
 
+- `--replay-audit` warned about another native engine build (`빌드 SHA-256
+  기록 …, 현재 …`) for an engine whose build made no row on either side: an
+  engine pinned to `python` (the audit still records the loaded build) and
+  NTFS, whose run collectors are Python-only. The build is now compared only
+  when the recorded or the current engine is `rust`; a switch between engines
+  (`active`) still warns
+  (`tests/test_d16_run.py::RunAuditReceiptTests::test_replay_engine_differences_ignores_builds_no_row_used`).
+- `python -m pytest tests` stopped at collection (`No module named
+  'evtx_engine_corpus'`): `tests/test_eventlog_lone_surrogates.py` and
+  `tests/test_evtx_engine_rows_diff.py` imported the shared EVTX corpus by
+  bare name, which resolved only after `tests/test_evtx_engine_diff.py` had put
+  `tests/` on `sys.path`. The three modules now import `tests.…` like the rest
+  of the suite, and `test_evtx_engine_diff.py` no longer edits `sys.path`.
+- A replay (`--replay-audit`) on an installation that decodes EVTX or registry
+  hives with another engine than the audited run did (Rust vs Python, a stale
+  build) did not carry the review decisions on the rows that name their engine
+  (`eventlog-file`, `registry-hive`, ShellBags, execution, SAM rows): the row
+  match compared the `native_*_engine*` keys and reported `row-changed`. The
+  match now leaves those keys of the row's `details` out, as artifact ids do
+  (evidence values nested deeper, such as EventData names, still count); this
+  also carries decisions on registry rows written before the engine notice
+  left rows
+  (`tests/test_d26_submission.py::ReplayHandOffTests::test_replay_on_another_native_engine_carries_review_decisions`,
+  `…::test_carry_match_leaves_out_only_the_row_engine_keys`).
+- `rapidtriage run ROOT --replay-audit ROOT/rapidtriage-run-<mode>/rapidtriage-run-audit.json`
+  without `--output-dir` (or with the audited folder as `--output-dir`)
+  replayed into the audited run's own folder: the run rebuilt its case DB and
+  audit before the carry read them, so the examiner's review marks were gone
+  (0 of 10 left, exit 0). A replay now writes only into a new or empty folder:
+  an output folder that already holds files (the audited folder, the folder an
+  audit handed over alone records, a copy) stops it before anything is written,
+  asking for another `--output-dir`; `--print-plan` still previews
+  (`tests/test_d16_run.py::RunAuditReceiptTests::test_replay_writes_only_into_an_empty_or_new_folder`).
+- A replay carried a case-JSON bookmark by its pointer alone: when the audited
+  output had been rewritten after the bookmark was saved (another row now at
+  that pointer), the replay saved the note and report flag on that other row
+  with a fresh digest. A bookmark whose saved `row_sha256` no longer matches the
+  row at its pointer is now not carried (`original-row-stale` in
+  `rapidtriage-review-carryover.json`)
+  (`tests/test_d26_submission.py::ReplayHandOffTests::test_stale_bookmark_is_not_carried`).
 - `windows-os-account-summary` rows from `.reg` exports could differ between
   runs on the same evidence. Merging account hints for
   `windows-account-lifecycle` copied each hint shallowly, so it wrote the

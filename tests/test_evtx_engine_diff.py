@@ -21,7 +21,6 @@ import math
 import os
 import random
 import struct
-import sys
 import tempfile
 import types
 import unittest
@@ -29,31 +28,6 @@ import unittest.mock
 from collections.abc import Iterable, Mapping
 from datetime import datetime, timezone
 from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-
-from carving_r3_fixtures import evtx as carving_evtx
-from evtx_engine_corpus import (
-    CHUNK_SIZE,
-    Chunk,
-    Event,
-    add_event,
-    ansi,
-    build_edge_corpus,
-    file_bytes,
-    iter_mixed_chunks,
-    mutate_chunks,
-    real64,
-    wstr,
-)
-from windows_artifact_fixtures import (
-    build_chunk_template_evtx,
-    build_corrupt_evtx_record_candidate,
-    build_evtx_with_checked_chunk,
-    build_evtx_with_slack_record,
-    build_minimal_evtx,
-    build_template_evtx,
-)
 
 from rapidtriage.artifacts.windows import evtx_engine
 from rapidtriage.artifacts.windows.eventlog import (
@@ -68,6 +42,28 @@ from rapidtriage.cli.helpers import eventlog_collector_options
 from rapidtriage.core import native_engines
 from rapidtriage.core.artifacts import _dump_row, _row_dumper
 from rapidtriage.core.json_safe import json_default
+from tests.carving_r3_fixtures import evtx as carving_evtx
+from tests.evtx_engine_corpus import (
+    CHUNK_SIZE,
+    Chunk,
+    Event,
+    add_event,
+    ansi,
+    build_edge_corpus,
+    file_bytes,
+    iter_mixed_chunks,
+    mutate_chunks,
+    real64,
+    wstr,
+)
+from tests.windows_artifact_fixtures import (
+    build_chunk_template_evtx,
+    build_corrupt_evtx_record_candidate,
+    build_evtx_with_checked_chunk,
+    build_evtx_with_slack_record,
+    build_minimal_evtx,
+    build_template_evtx,
+)
 
 NATIVE, NATIVE_REASON = evtx_engine.load_native_evtx_decoder()
 REQUIRE_NATIVE = os.environ.get("RAPIDTRIAGE_REQUIRE_NATIVE_EVTX") == "1"
