@@ -10,9 +10,12 @@ Select with ``RAPIDTRIAGE_REGISTRY_ENGINE`` or the CLI's ``--registry-engine``; 
 (see :mod:`rapidtriage.core.native_engines`): Rust when the extension loads, else Python with a
 warning logged once and the rows of ``python``. Both engines produce identical rows
 (``tests/test_registry_rust_differential.py``). When ``rust`` is requested but the extension is
-missing or built for another contract, or the value is unknown, the Python engine is used and a
-Korean notice is recorded on each ``registry-hive`` row (``native_registry_engine*`` fields, present
-whenever the Rust engine ran or a requested one could not).
+missing or built for another contract or from other sources (a stale build), or the value is
+unknown, the Python engine is used and a Korean notice is recorded. The ``native_registry_engine*``
+fields (present whenever the Rust engine ran or a requested one could not) are on each
+``registry-hive`` row and on the rows decoded from a hive by the ShellBags, execution (Amcache,
+ShimCache, BAM/DAM, UserAssist), SAM account and media-player collectors
+(:func:`with_registry_engine_fields`).
 """
 
 from __future__ import annotations
@@ -21,13 +24,16 @@ import importlib
 import logging
 import os
 import sys
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 
 from ...core.native_engines import (
     AUTO,
     ENGINE_CHOICES,
     requested_engine,
+    stale_build_problem,
     warn_auto_fallback,
 )
 
@@ -58,6 +64,9 @@ def load_registry_extension() -> tuple[ModuleType | None, str]:
         if module is not None and getattr(module, "ABI_VERSION", None) != REGISTRY_NATIVE_ABI_VERSION:
             problem = f"abi-mismatch: built {getattr(module, 'ABI_VERSION', None)}, expected {REGISTRY_NATIVE_ABI_VERSION}"
             module = None
+        if module is not None:
+            problem = stale_build_problem("rapid-registry", module)
+            module = None if problem else module
         _extension = (module, problem)
     return _extension
 
@@ -95,6 +104,15 @@ def registry_engine_row_fields(status: dict[str, str]) -> dict[str, str]:
         "native_registry_engine_requested": status.get("requested", ""),
         "native_registry_engine_notice_ko": status.get("notice_ko", ""),
     }
+
+
+def with_registry_engine_fields(records: Iterable[Any], status: dict[str, str]) -> Iterator[Any]:
+    """``records`` (``ArtifactRecord``) decoded from one hive, each given the provenance fields of the
+    engine that read the hive (``status``: its ``NativeRegistryHive.engine_status``)."""
+    fields = registry_engine_row_fields(status)
+    for record in records:
+        record.details.update(fields)
+        yield record
 
 
 def _fallback(requested: str, notice: str) -> dict[str, str]:

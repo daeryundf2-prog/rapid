@@ -13,15 +13,24 @@ registry engines also by a CLI option):
 - ``rust``: the Rust engine; when it cannot load, the Python engine with a Korean notice in the
   rows or run metadata (each engine module documents where).
 
-:func:`engine_statuses` is what ``rapidtriage doctor`` reports.
+A build is stale when it was compiled from other Rust sources than this checkout's: version
+strings and ABI numbers do not change with every Rust edit, so ``build-native-accel.py`` compiles
+:func:`crate_source_digest` into each module (``SOURCE_DIGEST``) and every loader refuses a build
+whose digest differs from the checkout (:func:`stale_build_problem`). An installed wheel carries no
+Rust sources; its engines were built with it and are not compared.
+
+:func:`engine_statuses` is what ``rapidtriage doctor`` reports and what the run audit records
+(``tool_build.native_engines``).
 """
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 from dataclasses import dataclass
 from functools import cache
+from pathlib import Path
 from types import ModuleType
 
 AUTO = "auto"
@@ -31,6 +40,17 @@ ENGINE_CHOICES = (AUTO, PYTHON, RUST)
 BUILD_HINT = "python scripts/build-native-accel.py"
 LOGGER = logging.getLogger(__name__)
 
+# Rust workspace of a checkout (absent from an installed wheel).
+RUST_WORKSPACE = Path(__file__).resolve().parents[2] / "engines" / "rust"
+# scripts/build-native-accel.py hands a crate's source digest to its build.rs through this variable;
+# build.rs compiles it into the module as SOURCE_DIGEST (empty for a plain cargo build).
+SOURCE_DIGEST_ENV = "RAPID_NATIVE_SOURCE_DIGEST"
+# Why a loaded rapid-ntfs build does not decode the rows of a run.
+NTFS_RUN_NOTE = (
+    "런의 $MFT·$UsnJrnl 수집기는 Rust 레코드에 없는 필드(Python 전용)를 읽어 항상 Python 파서로 처리합니다. "
+    "Rust NTFS 엔진은 웹 콘솔의 NTFS 메타 분석에서만 씁니다."
+)
+
 
 @dataclass(frozen=True)
 class EngineSpec:
@@ -39,12 +59,14 @@ class EngineSpec:
     crate: str
     module: str
     env_var: str
+    # Set when the run's collector keeps the Python engine even with a usable build (why).
+    run_note: str = ""
 
 
 ENGINES = (
     EngineSpec("evtx", "EVTX", "rapidcore", "rapidcore_native", "RAPIDTRIAGE_EVTX_ENGINE"),
     EngineSpec("registry", "레지스트리", "rapid-registry", "rapid_registry_native", "RAPIDTRIAGE_REGISTRY_ENGINE"),
-    EngineSpec("ntfs", "NTFS", "rapid-ntfs", "rapid_ntfs_native", "RAPIDTRIAGE_NTFS_ENGINE"),
+    EngineSpec("ntfs", "NTFS", "rapid-ntfs", "rapid_ntfs_native", "RAPIDTRIAGE_NTFS_ENGINE", run_note=NTFS_RUN_NOTE),
     EngineSpec("e01-extract", "E01 추출", "rapid-extract", "rapid_extract_native", "RAPIDTRIAGE_E01_EXTRACT_ENGINE"),
 )
 
@@ -63,6 +85,55 @@ def warn_auto_fallback(label: str, reason: str) -> None:
         label,
         reason,
         BUILD_HINT,
+    )
+
+
+def crate_source_digest(crate: str, workspace: Path = RUST_WORKSPACE) -> str | None:
+    """sha256 of the sources ``cargo build -p crate`` compiles; ``None`` without them (installed wheel).
+
+    Covers the workspace ``Cargo.toml`` and ``Cargo.lock``, the crate's ``Cargo.toml`` and
+    ``build.rs`` and every non-hidden file under its ``src/``: relative path, length and bytes, CRLF
+    read as LF so that a Windows checkout gives the digest of the CI build it installs.
+    """
+    crate_dir = workspace / "crates" / crate
+    if not (crate_dir / "Cargo.toml").is_file():
+        return None
+    files = [workspace / "Cargo.toml", workspace / "Cargo.lock", crate_dir / "Cargo.toml", crate_dir / "build.rs"]
+    files += [
+        path
+        for path in (crate_dir / "src").rglob("*")
+        if path.is_file() and not any(part.startswith(".") for part in path.relative_to(crate_dir).parts)
+    ]
+    digest = hashlib.sha256()
+    for relative, path in sorted((path.relative_to(workspace).as_posix(), path) for path in files if path.is_file()):
+        data = path.read_bytes().replace(b"\r\n", b"\n")
+        digest.update(f"{relative}\0{len(data)}\0".encode())
+        digest.update(data)
+    return digest.hexdigest()
+
+
+@cache
+def checkout_source_digest(crate: str) -> str | None:
+    """:func:`crate_source_digest` of this checkout, computed once per process."""
+    return crate_source_digest(crate)
+
+
+def stale_build_problem(crate: str, module: ModuleType) -> str:
+    """Why the loaded build of ``crate`` is not this checkout's; ``""`` when it is (or no sources ship)."""
+    expected = checkout_source_digest(crate)
+    if expected is None:
+        return ""
+    built = str(getattr(module, "SOURCE_DIGEST", "") or "")
+    if built == expected:
+        return ""
+    if not built:
+        return (
+            f"stale-build: {crate} 빌드에 소스 다이제스트가 없어 이 체크아웃의 소스로 만든 빌드인지 알 수 없습니다"
+            f"(`{BUILD_HINT}`로 다시 빌드)"
+        )
+    return (
+        f"stale-build: {crate} 빌드의 소스({built[:12]})가 이 체크아웃의 소스({expected[:12]})와 다릅니다"
+        f"(`{BUILD_HINT}`로 다시 빌드)"
     )
 
 
@@ -94,14 +165,25 @@ def _module_version(module: ModuleType) -> str | None:
         return None
 
 
+def _file_sha256(path: str | None) -> str | None:
+    if not path:
+        return None
+    try:
+        return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+
 def engine_statuses() -> list[dict[str, object]]:
-    """One entry per engine: requested/active engine, the loaded build, and why Python runs."""
+    """One entry per engine: requested engine, the engine the run's rows use (``active``), the loaded
+    build (file, sha256, version, source digest), why Python runs and, for NTFS, where Rust runs."""
     statuses: list[dict[str, object]] = []
     for spec in ENGINES:
         module, problem = load_engine(spec.key)
         requested = requested_engine(os.environ.get(spec.env_var))
-        active = RUST if module is not None and requested in (AUTO, RUST) else PYTHON
-        if active == RUST:
+        usable = module is not None and requested in (AUTO, RUST)
+        active = RUST if usable and not spec.run_note else PYTHON
+        if usable:
             reason = ""
         elif requested not in ENGINE_CHOICES:
             reason = f"알 수 없는 값 {spec.env_var}={requested!r}"
@@ -109,6 +191,7 @@ def engine_statuses() -> list[dict[str, object]]:
             reason = f"{spec.env_var}=python"
         else:
             reason = problem
+        path = getattr(module, "__file__", None) if module is not None else None
         statuses.append(
             {
                 "engine": spec.key,
@@ -121,8 +204,11 @@ def engine_statuses() -> list[dict[str, object]]:
                 "loaded": module is not None,
                 "version": _module_version(module) if module is not None else None,
                 "abi_version": getattr(module, "ABI_VERSION", None) if module is not None else None,
-                "path": getattr(module, "__file__", None) if module is not None else None,
+                "source_digest": (str(getattr(module, "SOURCE_DIGEST", "") or "") or None) if module is not None else None,
+                "path": path,
+                "sha256": _file_sha256(path),
                 "fallback_reason": reason,
+                "note": spec.run_note if usable else "",
             }
         )
     return statuses

@@ -116,6 +116,7 @@ from ..input_root import (
     derive_child_input_root,
     resolve_input_root,
 )
+from ..native_engines import engine_statuses
 from ..reporting import (
     build_run_report_context,
     render_run_markdown_report,
@@ -1815,9 +1816,20 @@ def archive_known_good_feeds(feeds: Sequence[str | Path], archive_dir: Path) -> 
     return records
 
 
-@functools.cache
 def run_tool_build_identity() -> dict[str, object]:
-    """Version and source digest of the rapidtriage package that ran.
+    """Version and source digest of the rapidtriage package that ran, and its native engines.
+
+    ``native_engines`` (:func:`~rapidtriage.core.native_engines.engine_statuses`) names, per
+    engine, the one this run's rows use (``active``: Rust or Python, and why Python) and the loaded
+    Rust build (file, sha256, version, source digest): the package digest covers no compiled
+    engine. The eventlog collector option ``evtx_engine`` (``collector_options``) overrides the
+    environment for EVTX; the eventlog-file rows record the engine that decoded them."""
+    return {**package_source_identity(), "native_engines": engine_statuses()}
+
+
+@functools.cache
+def package_source_identity() -> dict[str, object]:
+    """Version and source digest of the rapidtriage package.
 
     The digest covers every ``.py``/``.yaml``/``.yml`` file of the package
     (relative path and bytes), so two runs with the same version string but

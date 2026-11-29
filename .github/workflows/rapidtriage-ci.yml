@@ -432,6 +432,10 @@ jobs:
     # -NativeWheel / --native-wheel) on machines without a Rust toolchain.
     name: Native wheel (${{ matrix.os }}, Python ${{ matrix.python-version }})
     runs-on: ${{ matrix.os }}
+    env:
+      # macOS: the engines' minimum OS (cargo) and the wheel's platform tag (hatch_build.py) both
+      # follow this, so the wheel installs on macOS 11+ rather than only on the runner's version.
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
     strategy:
       fail-fast: false
       matrix:
@@ -464,6 +468,8 @@ jobs:
         run: |
           python -m build --wheel --outdir native-dist
           python -c "import glob, zipfile; wheels = glob.glob('native-dist/*.whl'); assert len(wheels) == 1 and not wheels[0].endswith('-py3-none-any.whl'), wheels; engines = [n for n in zipfile.ZipFile(wheels[0]).namelist() if n.startswith('rapidtriage/native/')]; print(wheels[0], engines); assert len(engines) == 4, engines"
+          # macOS: tagged for the deployment target, not the runner's OS version.
+          if [ "$RUNNER_OS" = "macOS" ]; then ls native-dist/*-macosx_11_0_arm64.whl; fi
 
       - name: Install the wheel in a clean venv and require its engines
         shell: bash

@@ -86,7 +86,8 @@ step "Installing rapidtriage web dependencies"
 "$VENV_PYTHON" -m pip install -U pip
 "$VENV_PYTHON" -m pip install -e '.[web]'
 
-# Rust engines: already staged, else from --native-wheel, else built when cargo is installed.
+# Rust engines: built when cargo is installed (also over a loading build, which may be stale), else
+# copied from --native-wheel when one does not load.
 # Without them every parser still runs on its Python engine (same rows, slower) and doctor
 # says so; the setup never blocks the install.
 step "Installing Rust acceleration engines"

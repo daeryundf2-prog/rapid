@@ -282,6 +282,8 @@ fn redact_recovery_passwords_in(
 
 #[pymodule]
 fn rapidcore_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    // Source digest from scripts/build-native-accel.py (build.rs); the loader refuses a stale build.
+    module.add("SOURCE_DIGEST", env!("RAPID_NATIVE_SOURCE_DIGEST"))?;
     module.add_function(wrap_pyfunction!(scan_evtx, module)?)?;
     module.add_function(wrap_pyfunction!(engine_version, module)?)?;
     module.add_function(wrap_pyfunction!(evtx_decoder_version, module)?)?;

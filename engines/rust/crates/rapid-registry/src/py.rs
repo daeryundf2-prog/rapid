@@ -704,6 +704,8 @@ fn filetime_to_iso_ticks(ticks: u64) -> String {
 #[pymodule]
 fn rapid_registry_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("ABI_VERSION", crate::ABI_VERSION)?;
+    // Source digest from scripts/build-native-accel.py (build.rs); the loader refuses a stale build.
+    module.add("SOURCE_DIGEST", env!("RAPID_NATIVE_SOURCE_DIGEST"))?;
     module.add("__version__", env!("CARGO_PKG_VERSION"))?;
     module.add_class::<PyReader>()?;
     module.add_class::<PyKey>()?;

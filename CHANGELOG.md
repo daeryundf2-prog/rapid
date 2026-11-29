@@ -176,21 +176,38 @@
 - Rust engines are installed and used by default. The EVTX decoder,
   registry hive reader, $MFT/$UsnJrnl parser and E01 extraction default to
   `auto` (`RAPIDTRIAGE_*_ENGINE`, `--eventlog-evtx-engine`,
-  `--registry-engine`): the Rust build when it loads, else Python with a
-  warning logged once and the rows of `python` (a requested `rust` still
-  records a notice). `rapidtriage doctor` reports each engine (`native-engines`:
-  Rust or Python, file, version, why Python). The start scripts install the
-  engines (`scripts/install-native-engines.py`: keep a loading build, else copy
-  them from a CI wheel with `-NativeWheel`/`--native-wheel`, else build with
-  cargo, else warn and go on). `scripts/build-native-accel.py` builds every
-  engine for the running interpreter (`PYO3_PYTHON`, tagged file names) and
-  replaces `build-rapid-ntfs.py` and `build-e01-extract-native.py`; a wheel
-  built after it is platform-tagged and carries the engines (`hatch_build.py`).
-  CI builds the wheels per OS and Python, installs each outside the checkout
-  and fails unless every engine loads and is the default; the Windows 3.12 test
-  job runs the whole suite on the Rust engines. Artifact ids leave out the
-  engine provenance keys, so both engines give the same id
-  (`tests/test_native_engines.py`, `tests/test_native_engines_parity.py`).
+  `--registry-engine`): the Rust build when it loads and was built from the
+  checkout's Rust sources, else Python with a warning logged once and the rows
+  of `python` (a requested `rust` still records a notice). A build carries the
+  digest of its crate's sources (`SOURCE_DIGEST`, compiled in by
+  `scripts/build-native-accel.py`); a build whose digest is not the
+  checkout's, or that has none, is stale and refused even when its version
+  string matches (an installed wheel ships no sources and keeps its engines).
+  `rapidtriage doctor` reports each engine (`native-engines`: Rust or Python
+  for a run's rows, file, version, why Python; NTFS rows are always Python's
+  because the run collector reads Python-only fields, Rust serves the NTFS
+  metadata analysis). The start scripts install the engines
+  (`scripts/install-native-engines.py`: build with cargo whenever it is
+  available, also over a loading build, since cargo rebuilds only what
+  changed; else copy them from a CI wheel with `-NativeWheel`/`--native-wheel`
+  when one does not load; else warn and go on). `scripts/build-native-accel.py`
+  builds every engine with `--locked` for the running interpreter
+  (`PYO3_PYTHON`, tagged file names) and replaces `build-rapid-ntfs.py` and
+  `build-e01-extract-native.py`; a wheel built after it is platform-tagged and
+  carries the engines (`hatch_build.py`; on macOS tagged for
+  `MACOSX_DEPLOYMENT_TARGET`, else rustc's default, e.g. `macosx_11_0_arm64`,
+  not the build machine's OS version). CI builds the wheels per OS and Python,
+  installs each outside the checkout and fails unless every engine loads and
+  is the default; the Windows 3.12 test job runs the whole suite on the Rust
+  engines. Artifact ids leave out the engine provenance keys, so both engines
+  give the same id. Rows decoded from a registry hive by the ShellBags,
+  execution (Amcache, ShimCache, BAM/DAM, UserAssist), SAM and media-player
+  collectors carry `native_registry_engine*` like `registry-hive` rows, and the
+  run audit records every engine (`tool_build.native_engines`: requested and
+  active engine, why Python, loaded file, sha256, version, source digest)
+  (`tests/test_native_engines.py`, `tests/test_native_engines_parity.py`,
+  `tests/test_registry_engine_provenance.py`,
+  `tests/test_native_engine_scripts.py`).
 - Console layout: toolbar buttons no longer wrap their label ("조건" split
   into two lines at 390 px), a narrow timeline keeps 요약 next to 시각, the
   stage rail is 48 px on phones, 실행 is icon-only there so the global search

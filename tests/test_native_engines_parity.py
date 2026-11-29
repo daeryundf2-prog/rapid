@@ -45,7 +45,8 @@ def run_outputs(root: Path, output_dir: Path, engine_env: dict[str, str]) -> dic
     for path in sorted((output_dir / "artifacts").glob("*.jsonl")):
         summary = json.loads(path.with_suffix(".json").read_text(encoding="utf-8"))
         outputs[path.name] = {
-            "rows": [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()],
+            # split("\n"), not splitlines(): a value may hold U+2028 (registry fixtures do).
+            "rows": [json.loads(line) for line in path.read_text(encoding="utf-8").split("\n") if line.strip()],
             "profiles": summary.get("artifact_type_profiles") or {},
         }
     return outputs
@@ -91,6 +92,9 @@ class RunEngineParityTests(unittest.TestCase):
                 ("rapidtriage-artifacts-eventlog.jsonl", "native_evtx_engine_requested", "auto"),
                 ("rapidtriage-artifacts-windows-registry.jsonl", "native_registry_engine", "rust"),
                 ("rapidtriage-artifacts-windows-registry.jsonl", "native_registry_engine_requested", "auto"),
+                # Rows other collectors decode from a hive name the engine too (Amcache, ShellBags).
+                ("rapidtriage-artifacts-windows-execution.jsonl", "native_registry_engine", "rust"),
+                ("rapidtriage-artifacts-windows-shellbags.jsonl", "native_registry_engine", "rust"),
             },
             provenance_seen,
         )

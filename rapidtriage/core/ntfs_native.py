@@ -28,7 +28,12 @@ from functools import cache
 from pathlib import Path
 from typing import Any
 
-from .native_engines import AUTO, requested_engine, warn_auto_fallback
+from .native_engines import (
+    AUTO,
+    requested_engine,
+    stale_build_problem,
+    warn_auto_fallback,
+)
 
 ENGINE_ENV = "RAPIDTRIAGE_NTFS_ENGINE"
 AUTO_ENGINE = AUTO
@@ -67,6 +72,9 @@ def load_native_ntfs_parser() -> tuple[Any, str]:
             f"rapid_ntfs_native 버전({version})이 Python 파서 기준 버전({RAPID_NTFS_VERSION})과 다릅니다"
             "(scripts/build-native-accel.py로 다시 빌드 필요)"
         )
+    stale = stale_build_problem("rapid-ntfs", rapid_ntfs_native)
+    if stale:
+        return None, stale
     return rapid_ntfs_native, ""
 
 

@@ -24,17 +24,24 @@ Build and stage the extension once per checkout (it lands in the gitignored nati
 python scripts/build-native-accel.py --crate rapid-registry
 ```
 
-When `rust` is requested but the extension is missing, fails to import, or was built for another
-contract (`ABI_VERSION`), or the value is unknown, the Python engine is used, a warning is logged
-once, and every `registry-hive` row records the outcome:
+When `rust` is requested but the extension is missing, fails to import, was built for another
+contract (`ABI_VERSION`) or from other Rust sources than the checkout's (a stale build: its
+`SOURCE_DIGEST`, compiled in by `build-native-accel.py`, differs from the crate's source digest), or
+the value is unknown, the Python engine is used, a warning is logged once, and the rows record the
+outcome:
 
 - `native_registry_engine` — engine that actually read the hive (`rust` / `python`);
 - `native_registry_engine_requested` — the requested value;
 - `native_registry_engine_notice_ko` — Korean fallback notice (empty when the request was honoured).
 
 These three provenance fields appear whenever the Rust engine read the hive or a requested one
-could not; a run on Python as requested (including `auto` without a usable build) writes no
-engine fields, so its output is unchanged. Selection logic: `rapidtriage/artifacts/windows/registry_engine.py`.
+could not, on every `registry-hive` row and on the rows other collectors decode from a hive:
+ShellBags, execution (Amcache, ShimCache, BAM/DAM, UserAssist), SAM accounts and groups, and the
+media players' NTUSER rows. A run on Python as requested (including `auto` without a usable build)
+writes no engine fields, so its output is unchanged. The run audit records every engine of the run
+(`provenance.options.tool_build.native_engines`: requested and active engine, why Python, the loaded
+file with its sha256, version and source digest). Selection logic:
+`rapidtriage/artifacts/windows/registry_engine.py`.
 
 ## Design choice: own port, not an existing crate
 

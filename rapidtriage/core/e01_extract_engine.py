@@ -39,7 +39,13 @@ from pathlib import Path
 from types import MappingProxyType, ModuleType
 from typing import Any
 
-from .native_engines import AUTO, ENGINE_CHOICES, requested_engine, warn_auto_fallback
+from .native_engines import (
+    AUTO,
+    ENGINE_CHOICES,
+    requested_engine,
+    stale_build_problem,
+    warn_auto_fallback,
+)
 
 E01_EXTRACT_ENGINE_ENV = "RAPIDTRIAGE_E01_EXTRACT_ENGINE"
 E01_EXTRACT_THREADS_ENV = "RAPIDTRIAGE_E01_EXTRACT_THREADS"
@@ -82,6 +88,9 @@ def load_extract_extension() -> tuple[ModuleType | None, str]:
             if version != E01_EXTRACT_NATIVE_VERSION:
                 problem = f"stale-build: built {version}, expected {E01_EXTRACT_NATIVE_VERSION}"
                 module = None
+        if module is not None:
+            problem = stale_build_problem("rapid-extract", module)
+            module = None if problem else module
         _extension = (module, problem)
     return _extension
 

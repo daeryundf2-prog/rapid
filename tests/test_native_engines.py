@@ -11,17 +11,22 @@ checkout so that ``rapidtriage`` is the installed wheel.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 import struct
+import sys
 import tempfile
+import types
 import unittest
 import unittest.mock
 from pathlib import Path
 
 import rapidtriage
 from rapidtriage.artifacts.windows import evtx_engine, registry_engine
+from rapidtriage.artifacts.windows.eventlog import EVTX_NATIVE_DECODER_VERSION
 from rapidtriage.core import (
+    doctor,
     e01_extract_engine,
     native_accel,
     native_engines,
@@ -140,6 +145,142 @@ class AutoSelectionTests(unittest.TestCase):
         )
         self.assertEqual((statuses["registry"]["version"], statuses["registry"]["path"]), ("9.9.9", str(NATIVE_DIR / "x.so")))
 
+    def test_doctor_reports_ntfs_rows_as_python_with_where_rust_runs(self) -> None:
+        def fake_load(key: str) -> tuple[object, str]:
+            return types.SimpleNamespace(engine_version=lambda: "0.1.0", __file__=str(NATIVE_DIR / f"{key}.so")), ""
+
+        with unittest.mock.patch.object(native_engines, "load_engine", side_effect=fake_load):
+            statuses = {status["engine"]: status for status in native_engines.engine_statuses()}
+            check = doctor.check_native_engines()
+        # The run's $MFT/$J collector reads Python-only fields: its rows are Python's, whatever loads.
+        ntfs = statuses["ntfs"]
+        self.assertEqual((ntfs["loaded"], ntfs["active"], ntfs["fallback_reason"], ntfs["note"]), (True, "python", "", native_engines.NTFS_RUN_NOTE))
+        self.assertEqual({key: s["active"] for key, s in statuses.items() if key != "ntfs"}, {"evtx": "rust", "registry": "rust", "e01-extract": "rust"})
+        self.assertEqual(check.status, doctor.OK)
+        self.assertIn("Rust 엔진 3/4 사용 중", check.summary)
+        self.assertIn(f"NTFS: {native_engines.NTFS_RUN_NOTE}", check.summary)
+        text = doctor.format_doctor_text(
+            {
+                "status": "ok",
+                "summary": {"ok": 1, "warn": 0, "error": 0},
+                "platform": {"system": "", "release": "", "machine": "", "python": "", "executable": ""},
+                "paths": {"app_data_dir": "", "static_dir": ""},
+                "checks": [check.to_dict()],
+            }
+        )
+        self.assertIn(f"NTFS (rapid_ntfs_native): python — {native_engines.NTFS_RUN_NOTE} ({NATIVE_DIR / 'ntfs.so'})", text)
+
+
+class StaleBuildTests(unittest.TestCase):
+    """A build compiled from other Rust sources than the checkout's is refused, whatever its version."""
+
+    CHECKOUT_DIGEST = "a" * 64
+
+    def setUp(self) -> None:
+        native_engines.warn_auto_fallback.cache_clear()
+        self.addCleanup(native_engines.warn_auto_fallback.cache_clear)
+        patcher = default_engine_env()
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_source_digest_covers_what_cargo_compiles(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            workspace = Path(tmp)
+            crate = workspace / "crates" / "demo"
+            (crate / "src" / "nested").mkdir(parents=True)
+            (workspace / "Cargo.toml").write_bytes(b"[workspace]\n")
+            (workspace / "Cargo.lock").write_bytes(b"version = 4\n")
+            (crate / "Cargo.toml").write_bytes(b"[package]\nname = 'demo'\n")
+            (crate / "build.rs").write_bytes(b"fn main() {}\n")
+            module = crate / "src" / "nested" / "mod.rs"
+            module.write_bytes(b"pub const TIE: f64 = 0.25;\n")
+            digest = native_engines.crate_source_digest("demo", workspace)
+            self.assertRegex(str(digest), "^[0-9a-f]{64}$")
+
+            module.write_bytes(b"pub const TIE: f64 = 0.25;\r\n")  # a CRLF (Windows) checkout of the same source
+            (crate / "src" / ".mod.rs.swp").write_bytes(b"editor state")
+            self.assertEqual(native_engines.crate_source_digest("demo", workspace), digest)
+
+            changed = []
+            for path, edit in (
+                (module, b"pub const TIE: f64 = 0.2;\n"),
+                (workspace / "Cargo.lock", b"version = 3\n"),
+                (crate / "build.rs", b"fn main() { }\n"),
+            ):
+                before = path.read_bytes()
+                path.write_bytes(edit)
+                changed.append(native_engines.crate_source_digest("demo", workspace))
+                path.write_bytes(before)
+            self.assertNotIn(digest, changed)
+            self.assertEqual(native_engines.crate_source_digest("demo", workspace), digest)
+            self.assertIsNone(native_engines.crate_source_digest("absent", workspace))
+
+    def install_build(self, key: str, digest: str | None) -> types.SimpleNamespace:
+        """A loadable build of engine ``key`` that passes its version/ABI gate, carrying ``digest``."""
+        module = types.SimpleNamespace(engine_version=lambda: "0.1.0", __file__=str(NATIVE_DIR / f"{key}.so"))
+        if digest is not None:
+            module.SOURCE_DIGEST = digest
+        if key == "evtx":
+            for name in ("EvtxChunkDecoder", *evtx_engine.NATIVE_ENGINE_FUNCTIONS):
+                setattr(module, name, object())
+            module.evtx_decoder_version = lambda: EVTX_NATIVE_DECODER_VERSION
+            patchers = [unittest.mock.patch.object(native_accel, "_EXTENSION", module)]
+        elif key == "registry":
+            module.ABI_VERSION = registry_engine.REGISTRY_NATIVE_ABI_VERSION
+            patchers = [
+                unittest.mock.patch.dict(sys.modules, {registry_engine.REGISTRY_NATIVE_MODULE: module}),
+                unittest.mock.patch.object(registry_engine, "_extension", None),
+            ]
+        elif key == "ntfs":
+            module.engine_version = lambda: ntfs_native.RAPID_NTFS_VERSION
+            ntfs_native.load_native_ntfs_parser.cache_clear()
+            self.addCleanup(ntfs_native.load_native_ntfs_parser.cache_clear)
+            patchers = [unittest.mock.patch.dict(sys.modules, {"rapid_ntfs_native": module})]
+        else:
+            module.ABI_VERSION = e01_extract_engine.E01_EXTRACT_NATIVE_ABI_VERSION
+            module.engine_version = lambda: e01_extract_engine.E01_EXTRACT_NATIVE_VERSION
+            patchers = [
+                unittest.mock.patch.dict(sys.modules, {e01_extract_engine.E01_EXTRACT_NATIVE_MODULE: module}),
+                unittest.mock.patch.object(e01_extract_engine, "_extension", None),
+            ]
+        for patcher in patchers:
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        return module
+
+    def test_every_loader_refuses_a_build_of_other_sources_with_the_same_version(self) -> None:
+        checkout = unittest.mock.patch.object(native_engines, "checkout_source_digest", return_value=self.CHECKOUT_DIGEST)
+        for spec in native_engines.ENGINES:
+            for digest, expected in (
+                (self.CHECKOUT_DIGEST, ""),
+                ("b" * 64, f"stale-build: {spec.crate} 빌드의 소스(bbbbbbbbbbbb)가 이 체크아웃의 소스(aaaaaaaaaaaa)와 다릅니다"),
+                (None, f"stale-build: {spec.crate} 빌드에 소스 다이제스트가 없어"),
+            ):
+                with self.subTest(engine=spec.key, digest=digest), checkout:
+                    module = self.install_build(spec.key, digest)
+                    loaded, problem = native_engines.load_engine(spec.key)
+                    if expected:
+                        self.assertIsNone(loaded)
+                        self.assertTrue(problem.startswith(expected), problem)
+                    else:
+                        self.assertEqual((loaded, problem), (module, ""))
+                    self.doCleanups()
+
+    def test_auto_runs_python_and_warns_on_a_stale_build(self) -> None:
+        self.install_build("registry", "b" * 64)
+        with unittest.mock.patch.object(native_engines, "checkout_source_digest", return_value=self.CHECKOUT_DIGEST):
+            with self.assertLogs(WARN_LOGGER, logging.WARNING) as logs:
+                status = registry_engine.registry_engine_status()
+            registry = next(entry for entry in native_engines.engine_statuses() if entry["engine"] == "registry")
+        self.assertEqual((status["active"], registry["loaded"], registry["active"]), ("python", False, "python"))
+        self.assertIn("stale-build: rapid-registry", logs.records[0].getMessage())
+        self.assertTrue(str(registry["fallback_reason"]).startswith("stale-build: rapid-registry"))
+
+    def test_an_installed_wheel_without_sources_keeps_its_engines(self) -> None:
+        module = self.install_build("registry", "b" * 64)
+        with unittest.mock.patch.object(native_engines, "checkout_source_digest", return_value=None):
+            self.assertEqual(native_engines.load_engine("registry"), (module, ""))
+
 
 def _all_engines_load() -> bool:
     return all(native_engines.load_engine(spec.key)[0] is not None for spec in native_engines.ENGINES)
@@ -173,9 +314,16 @@ class InstalledEnginesTests(unittest.TestCase):
         for status in native_engines.engine_statuses():
             with self.subTest(engine=status["engine"]):
                 self.assertTrue(status["loaded"], f"{status['module']} did not load: {status['fallback_reason']}")
-                self.assertEqual((status["requested"], status["active"]), ("auto", "rust"))
+                # NTFS: the run collector stays on Python (Python-only fields); NTFS-meta analysis uses Rust.
+                self.assertEqual((status["requested"], status["active"]), ("auto", "python" if status["engine"] == "ntfs" else "rust"))
                 self.assertEqual(Path(str(status["path"])).resolve().parent, NATIVE_DIR)
                 self.assertTrue(status["version"] or status["abi_version"])
+                # The build is identified by its bytes and by the sources it was compiled from (the
+                # checkout's when this is one; an installed wheel ships no sources to compare).
+                self.assertEqual(status["sha256"], hashlib.sha256(Path(str(status["path"])).read_bytes()).hexdigest())
+                self.assertRegex(str(status["source_digest"]), "^[0-9a-f]{64}$")
+                checkout = native_engines.checkout_source_digest(str(status["crate"]))
+                self.assertIn(checkout, (None, status["source_digest"]))
 
     def test_default_selection_hands_each_parser_its_rust_engine(self) -> None:
         self.assertIsNotNone(evtx_engine.resolve_evtx_engine(None).native_module)

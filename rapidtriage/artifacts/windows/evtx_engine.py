@@ -23,7 +23,12 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from ...core.native_engines import AUTO, requested_engine, warn_auto_fallback
+from ...core.native_engines import (
+    AUTO,
+    requested_engine,
+    stale_build_problem,
+    warn_auto_fallback,
+)
 
 EVTX_ENGINE_ENV = "RAPIDTRIAGE_EVTX_ENGINE"
 EVTX_ENGINE_AUTO = AUTO
@@ -94,6 +99,9 @@ def load_native_evtx_decoder() -> tuple[Any, str]:
             f"rapidcore_native 디코더 버전({native_version})이 Python 디코더 버전"
             f"({EVTX_NATIVE_DECODER_VERSION})과 다릅니다(다시 빌드 필요)"
         )
+    stale = stale_build_problem("rapidcore", module)
+    if stale:
+        return None, stale
     return module, ""
 
 

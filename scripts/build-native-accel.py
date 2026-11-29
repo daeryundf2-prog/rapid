@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Build the Rust (PyO3) engines and stage them under rapidtriage/native/.
 
-Runs `cargo build -p <crate> --features python --release` in `engines/rust/` for each selected
-crate against the interpreter running this script (``PYO3_PYTHON``), then copies the cdylib to
-`rapidtriage/native/<module><EXT_SUFFIX>`. The suffix carries the interpreter tag
+Runs `cargo build --locked -p <crate> --features python --release` in `engines/rust/` for each
+selected crate against the interpreter running this script (``PYO3_PYTHON``), then copies the
+cdylib to `rapidtriage/native/<module><EXT_SUFFIX>`. The suffix carries the interpreter tag
 (`.cp312-win_amd64.pyd`, `.cpython-312-darwin.so`), so another Python version never imports
-the build. `rapidtriage.core.native_engines` lists the engines; each is used by default
-(``auto``) when it loads, and `rapidtriage doctor` shows which one runs:
+the build. Each build carries the digest of the crate's sources (``RAPID_NATIVE_SOURCE_DIGEST``
+-> ``SOURCE_DIGEST``), and rapidtriage refuses a build whose digest is not the checkout's (stale).
+`rapidtriage.core.native_engines` lists the engines; each is used by default (``auto``) when it
+loads, and `rapidtriage doctor` shows which one runs:
 
 - `rapidcore` -> `rapidcore_native`: EVTX decoder (`RAPIDTRIAGE_EVTX_ENGINE`);
 - `rapid-registry` -> `rapid_registry_native`: registry hive reader (`RAPIDTRIAGE_REGISTRY_ENGINE`);
@@ -23,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import filecmp
 import json
 import os
 import shutil
@@ -34,6 +37,10 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 RUST_ROOT = REPO_ROOT / "engines" / "rust"
 NATIVE_DIR = REPO_ROOT / "rapidtriage" / "native"
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from rapidtriage.core.native_engines import SOURCE_DIGEST_ENV, crate_source_digest
 
 # crate -> (cdylib stem, Python module name); mirrors rapidtriage.core.native_engines.ENGINES.
 EXTENSION_CRATES = {
@@ -59,7 +66,8 @@ def staged_name(crate: str) -> str:
 
 def build_crate(crate: str) -> dict[str, object]:
     build = subprocess.run(
-        ["cargo", "build", "-p", crate, "--features", "python", "--release"],
+        # --locked: build the dependency versions of the committed Cargo.lock, never re-resolve them.
+        ["cargo", "build", "--locked", "-p", crate, "--features", "python", "--release"],
         cwd=RUST_ROOT,
         capture_output=True,
         # cargo writes UTF-8; the locale codec (cp949 on Korean Windows) crashed the reader thread.
@@ -67,7 +75,7 @@ def build_crate(crate: str) -> dict[str, object]:
         errors="replace",
         # pyo3 otherwise links against whichever `python` is first on PATH (another version, or
         # one newer than pyo3 supports), and the staged module would not import here.
-        env={**os.environ, "PYO3_PYTHON": sys.executable},
+        env={**os.environ, "PYO3_PYTHON": sys.executable, SOURCE_DIGEST_ENV: crate_source_digest(crate, RUST_ROOT) or ""},
     )
     if build.returncode != 0:
         return {"crate": crate, "ok": False, "stage": "cargo", "stderr": build.stderr[-4000:]}
@@ -89,6 +97,9 @@ def build_crate(crate: str) -> dict[str, object]:
         if legacy != target:
             with contextlib.suppress(OSError):
                 legacy.unlink(missing_ok=True)
+    if target.is_file() and filecmp.cmp(produced, target, shallow=False):
+        # Already staged (cargo rebuilt nothing): leave a loaded module alone (Windows locks it).
+        return {"crate": crate, "ok": True, "staged": str(target), "bytes": target.stat().st_size}
     # Stage through a new file and an atomic rename: overwriting a loaded, signed Mach-O in place
     # makes macOS kill every process that maps it afterwards (CODESIGNING "Invalid Page").
     staging = target.with_name(f".{target.name}.staging")

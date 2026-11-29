@@ -782,6 +782,7 @@ def collect_native_shellbag_hive(path: Path, *, context: object = None) -> Itera
         registry_hive_mount,
         registry_transaction_disclosure,
     )
+    from .registry_engine import registry_engine_row_fields, with_registry_engine_fields
 
     hive = NativeRegistryHive.open(path)
     if hive is None:
@@ -809,15 +810,18 @@ def collect_native_shellbag_hive(path: Path, *, context: object = None) -> Itera
         kind_counts: Counter[str] = Counter()
         reconciliation: Counter[str] = Counter()
         for components, root_key in roots:
-            for record in iter_bagmru_entries(
-                path,
-                hive,
-                root_key,
-                components,
-                mount=mount,
-                source_hashes=source_hashes,
-                transaction_disclosure=disclosure,
-                reconciliation=reconciliation,
+            for record in with_registry_engine_fields(
+                iter_bagmru_entries(
+                    path,
+                    hive,
+                    root_key,
+                    components,
+                    mount=mount,
+                    source_hashes=source_hashes,
+                    transaction_disclosure=disclosure,
+                    reconciliation=reconciliation,
+                ),
+                hive.engine_status,
             ):
                 if not record.details.get("bagmru_root"):
                     entry_count += 1
@@ -859,6 +863,7 @@ def collect_native_shellbag_hive(path: Path, *, context: object = None) -> Itera
                 "transaction_log_disclosure": disclosure["message_ko"],
                 "walk_errors": dict(hive.errors),
                 "raw_preview": f"{path.name}: BagMRU {entry_count}개",
+                **registry_engine_row_fields(hive.engine_status),
             },
         )
     finally:

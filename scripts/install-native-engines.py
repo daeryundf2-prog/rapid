@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
 """Install the Rust engines into this checkout (run by the start scripts after `pip install -e`).
 
-Order, stopping at the first that leaves every engine loadable:
+Steps, stopping when every engine loads:
 
-1. the engines already staged under rapidtriage/native/ load -> nothing to do;
-2. ``--wheel PATH`` (or ``RAPIDTRIAGE_NATIVE_WHEEL``): copy the engines of a platform wheel built by
-   CI (the ``native-wheels`` job of .github/workflows/rapidtriage-ci.yml) for this Python into
-   rapidtriage/native/;
-3. cargo on PATH (or in ~/.cargo/bin): build them (``scripts/build-native-accel.py``);
-4. otherwise warn: rapidtriage runs the parsers whose engine is missing on Python (same rows,
-   slower) and logs that at run time; ``rapidtriage doctor`` shows it.
+1. cargo on PATH (or in ~/.cargo/bin): build the engines (``scripts/build-native-accel.py``), even
+   when they load already: a loading build may predate this checkout's Rust sources, and cargo
+   rebuilds only what changed (an unchanged build is left as it is);
+2. ``--wheel PATH`` (or ``RAPIDTRIAGE_NATIVE_WHEEL``) when an engine still does not load: copy the
+   engines of a platform wheel built by CI (the ``native-wheels`` job of
+   .github/workflows/rapidtriage-ci.yml) for this Python into rapidtriage/native/;
+3. otherwise warn: rapidtriage runs the parsers whose engine is missing or stale (built from other
+   Rust sources than this checkout's) on Python (same rows, slower) and logs that at run time;
+   ``rapidtriage doctor`` shows it.
 
 Each step is checked in a fresh interpreter (``rapidtriage.core.native_engines.engine_statuses``).
 Exit status 0 unless ``--require`` is given and some engine still does not load (CI).
@@ -119,19 +121,17 @@ def main() -> int:
     args = parser.parse_args()
 
     steps: list[dict[str, str]] = []
+    cargo = None if args.no_build else find_cargo()
+    if cargo is not None:
+        problem = build_with_cargo(cargo)
+        steps.append({"step": "cargo", "source": cargo, "problem": problem})
     statuses = engine_statuses()
     if missing_engines(statuses) and args.wheel:
         problem = install_from_wheel(Path(args.wheel))
         steps.append({"step": "wheel", "source": str(args.wheel), "problem": problem})
         statuses = engine_statuses()
-    if missing_engines(statuses) and not args.no_build:
-        cargo = find_cargo()
-        if cargo is None:
-            steps.append({"step": "cargo", "problem": "cargo를 찾지 못했습니다(Rust 툴체인 없음)"})
-        else:
-            problem = build_with_cargo(cargo)
-            steps.append({"step": "cargo", "source": cargo, "problem": problem})
-            statuses = engine_statuses()
+    if missing_engines(statuses) and cargo is None and not args.no_build:
+        steps.append({"step": "cargo", "problem": "cargo를 찾지 못했습니다(Rust 툴체인 없음)"})
 
     missing = missing_engines(statuses)
     payload = {"ok": not missing, "python": sys.executable, "steps": steps, "engines": statuses}

@@ -42,13 +42,17 @@ The launcher will:
 
 The EVTX decoder, registry hive reader, $MFT/$UsnJrnl parser and E01 extraction have Rust builds
 (staged in the gitignored `native` folder of the `rapidtriage` package) that produce the same rows as the Python engines, faster. Each is used by
-default when it loads; otherwise that parser runs on Python and a warning is logged once. Step 3
-keeps engines that already load, else copies them from `-NativeWheel`, else builds them when
-`cargo` is installed, else warns and continues on Python. The doctor check `native-engines` shows,
-per engine, whether Rust or Python runs, the loaded file and version, or why Python runs:
+default when it loads and was built from this checkout's Rust sources (a build that predates them is
+stale and refused); otherwise that parser runs on Python and a warning is logged once. Step 3
+builds the engines when `cargo` is installed (also when they load: cargo rebuilds only what
+changed), else copies them from `-NativeWheel` when one does not load, else warns and continues on
+Python. The doctor check `native-engines` shows, per engine, whether a run's rows come from Rust or
+Python, the loaded file and version, or why Python runs. The run's $MFT/$UsnJrnl collector always
+uses Python (it reads fields the Rust records do not have); the Rust NTFS engine serves the web
+console's NTFS metadata analysis:
 
 ```text
-- [OK] native-engines: Rust 엔진 4/4 사용 중: EVTX 0.1.0, 레지스트리 ABI 1, NTFS 0.1.0, E01 추출 0.1.0
+- [OK] native-engines: Rust 엔진 3/4 사용 중: EVTX 0.1.0, 레지스트리 ABI 1, E01 추출 0.1.0. NTFS: 런의 $MFT·$UsnJrnl 수집기는 …
   EVTX (rapidcore_native): rust — C:\rapid\rapidtriage\native\rapidcore_native.cp312-win_amd64.pyd
   ...
 ```
