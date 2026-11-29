@@ -4,15 +4,69 @@ import { COLLECTION_LABEL } from "../app/collections";
 import { focusGridWhenReady, GLOBAL_SEARCH_ID, NO_RUN_REASON } from "../commands/builtin";
 import { CommandButton } from "../commands/CommandButton";
 import { useCommandState } from "../commands/registry";
+import { MenuButton, type MenuItem } from "../components/MenuButton";
 import { SearchOptionsButton } from "../features/case/SearchOptionsPopover";
 import { useSearchState } from "../features/case/searchState";
 import { Icon } from "../icons";
 import { keyLabel } from "../shortcuts";
 import { useRoute } from "../state/hooks";
+import { effectiveTheme, THEME_LABEL, THEMES, type Theme, themeAnnouncement } from "../state/slices/prefs";
 import { useAppStore } from "../state/store";
 import { Brand } from "./BrandMark";
 import { CasePickerCombobox } from "./CasePickerCombobox";
 import { Slot } from "./slots";
+
+/**
+ * 색상 모드 menu (top bar): one radio item per mode plus "시스템 설정 따르기", then 화면 설정….
+ * Keyboard: Tab to the trigger, Enter/↓ opens, ↑/↓ move, Enter picks, Esc closes.
+ */
+function ThemeMenu() {
+  const theme = useAppStore((s) => s.theme);
+  const system = useAppStore((s) => s.systemTheme);
+  const setTheme = useAppStore((s) => s.setTheme);
+  const setOverlay = useAppStore((s) => s.setOverlay);
+  const choose = (value: Theme | null) => {
+    setTheme(value);
+    announce(themeAnnouncement(value, system));
+  };
+  const items: MenuItem[] = [
+    {
+      id: "system",
+      label: `시스템 설정 따르기 (${THEME_LABEL[system]})`,
+      radio: true,
+      checked: theme === null,
+      icon: "monitor",
+      command: "app.theme.system",
+      onSelect: () => choose(null),
+    },
+    ...THEMES.map(
+      (value, index): MenuItem => ({
+        id: value,
+        label: THEME_LABEL[value],
+        radio: true,
+        checked: theme === value,
+        icon: "contrast",
+        command: `app.theme.${value}`,
+        separator: index === 0,
+        onSelect: () => choose(value),
+      }),
+    ),
+    {
+      id: "settings",
+      label: "화면 설정…",
+      icon: "settings",
+      command: "app.settings",
+      separator: true,
+      onSelect: () => setOverlay("settings", true),
+    },
+  ];
+  const shown = THEME_LABEL[effectiveTheme(theme, system)];
+  return (
+    <MenuButton label={`색상 모드: ${shown}`} items={items} testId="theme-menu">
+      <Icon name="contrast" />
+    </MenuButton>
+  );
+}
 
 /** Default case picker (S4 may register a richer "case-picker" slot): the case combobox (review #5). */
 export function CasePickerFallback() {
@@ -126,7 +180,7 @@ function useSearchOptionsDismissal(): void {
 
 /**
  * Top bar (visual-polish S7): brand mark · case (+ run/import) · global search with its
- * options folded in · ⌘K — and only theme + help on the right. The review board and the
+ * options folded in · ⌘K — and only colour mode + help on the right. The review board and the
  * report are rail stages; density lives in the grid's column menu.
  */
 export function TopBar() {
@@ -149,7 +203,7 @@ export function TopBar() {
         <PaletteButton />
       </div>
       <div className="topbar-actions">
-        <CommandButton command="app.theme.toggle" iconOnly variant="ghost" testId="theme-toggle" />
+        <ThemeMenu />
         <CommandButton command="app.help" iconOnly variant="ghost" testId="help-button" />
       </div>
       <Slot

@@ -61,6 +61,29 @@ describe("MenuButton (visual-polish S5/S6)", () => {
     expect(mark.getAttribute("aria-checked")).toBe("true");
   });
 
+  it("radio items (one choice of a group, e.g. the colour mode) are menuitemradio", () => {
+    const pick = vi.fn();
+    render(
+      <MenuButton
+        label="색상 모드"
+        items={[
+          { id: "dark", label: "다크", radio: true, checked: true, onSelect: vi.fn() },
+          { id: "dim", label: "저조도", radio: true, checked: false, onSelect: pick },
+        ]}
+      >
+        ◐
+      </MenuButton>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "색상 모드" }));
+    expect(screen.getByRole("menuitemradio", { name: "다크" }).getAttribute("aria-checked")).toBe("true");
+    const dim = screen.getByRole("menuitemradio", { name: "저조도" });
+    expect(dim.getAttribute("aria-checked")).toBe("false");
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "ArrowDown" });
+    expect(document.activeElement).toBe(dim);
+    fireEvent.click(dim);
+    expect(pick).toHaveBeenCalledTimes(1);
+  });
+
   it("a disabled item stays listed with its reason and says it instead of running", () => {
     const onDisabled = vi.fn();
     fireEvent.click(renderMenu(onDisabled));

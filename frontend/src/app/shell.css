@@ -201,7 +201,7 @@ kbd {
   text-overflow: ellipsis;
 }
 
-:root[data-theme="light"] .tree-strip {
+:root:is([data-theme="light"], [data-theme="hc-light"]) .tree-strip {
   background: var(--surface-0);
 }
 
@@ -315,21 +315,22 @@ kbd {
   background: var(--accent);
 }
 
-/* Light theme surface tiers (review #23): navigation (stage rail, tree) sits on surface-0,
-   the working panes (grid, viewer) on white surface-1, split by 1px line-subtle dividers. */
-:root[data-theme="light"] .stage-rail,
-:root[data-theme="light"] [data-testid="tree-region"] {
+/* Light-surfaced modes (라이트, 고대비 라이트) surface tiers (review #23): navigation (stage rail,
+   tree) sits on surface-0, the working panes (grid, viewer) on white surface-1, split by 1px
+   line-subtle dividers. */
+:root:is([data-theme="light"], [data-theme="hc-light"]) .stage-rail,
+:root:is([data-theme="light"], [data-theme="hc-light"]) [data-testid="tree-region"] {
   background: var(--surface-0);
 }
 
 /* The grid paints its rows with --bg: re-point it at white inside the working panes. */
-:root[data-theme="light"] [data-testid="grid-region"],
-:root[data-theme="light"] [data-testid="viewer-region"] {
+:root:is([data-theme="light"], [data-theme="hc-light"]) [data-testid="grid-region"],
+:root:is([data-theme="light"], [data-theme="hc-light"]) [data-testid="viewer-region"] {
   --bg: var(--surface-1);
   background: var(--surface-1);
 }
 
-:root[data-theme="light"] .resize-handle::after {
+:root:is([data-theme="light"], [data-theme="hc-light"]) .resize-handle::after {
   inset: 0 auto 0 0;
   width: 1px;
 }
@@ -1153,6 +1154,58 @@ kbd {
   font-weight: 600;
 }
 
+/* 화면 설정 (colour mode): one radio row per mode, name over a one-line hint. */
+.settings-modes {
+  margin: 0;
+  padding: var(--space-2) var(--space-3) var(--space-3);
+  border: none;
+  overflow: auto;
+}
+
+.settings-modes legend {
+  padding: var(--space-2) 0;
+  font-size: var(--fs-panel-title);
+  font-weight: 600;
+}
+
+.settings-mode {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.settings-mode:hover {
+  background: var(--bg-hover);
+}
+
+.settings-mode:has(input:checked) {
+  background: var(--bg-selected);
+}
+
+.settings-mode input {
+  margin: var(--space-1) 0 0;
+  accent-color: var(--accent);
+}
+
+.settings-mode-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.settings-mode-label {
+  font-size: var(--fs-body);
+  color: var(--text);
+}
+
+.settings-mode-hint {
+  font-size: var(--fs-aux);
+  color: var(--text-muted);
+}
+
 .drawer-scrim {
   position: absolute;
   inset: 0;
@@ -1338,19 +1391,19 @@ kbd {
 
 .badge.ok {
   color: var(--ok);
-  background: color-mix(in srgb, var(--ok) 16%, transparent);
+  background: var(--badge-ok-bg);
 }
 .badge.warn {
   color: var(--warn);
-  background: color-mix(in srgb, var(--warn) 18%, transparent);
+  background: var(--badge-warn-bg);
 }
 .badge.danger {
   color: var(--danger);
-  background: color-mix(in srgb, var(--danger) 16%, transparent);
+  background: var(--badge-danger-bg);
 }
 .badge.info {
   color: var(--info);
-  background: color-mix(in srgb, var(--info) 16%, transparent);
+  background: var(--badge-info-bg);
 }
 .badge.muted {
   color: var(--text-muted);

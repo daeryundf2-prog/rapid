@@ -20,7 +20,14 @@ import { treeEmptyCommand } from "../features/tree/treePrefs";
 import { focusPopout } from "../features/viewer/popout/host";
 import { NO_VIEWER_REASON, stageHasViewer, stageOf } from "../router";
 import { topOverlay, viewerPaneCollapsed } from "../state/slices/overlays";
-import { DENSITIES, DENSITY_LABEL, treePanelHidden } from "../state/slices/prefs";
+import {
+  DENSITIES,
+  DENSITY_LABEL,
+  THEME_LABEL,
+  THEMES,
+  themeAnnouncement,
+  treePanelHidden,
+} from "../state/slices/prefs";
 import { anyRunActive, currentRun } from "../state/slices/runs";
 import { useAppStore } from "../state/store";
 import { CANCEL_ALL_CONFIRM, confirmAction, NO_RUN_REASON } from "./reasons";
@@ -31,6 +38,12 @@ import { focusInViewer } from "./verdict";
 export { NO_RUN_REASON };
 
 const needsRun = (ctx: CommandContext) => (ctx.runId ? undefined : NO_RUN_REASON);
+
+/** Say the mode now on screen (after a palette / top-bar colour-mode change). */
+function announceTheme(): void {
+  const s = useAppStore.getState();
+  announce(themeAnnouncement(s.theme, s.systemTheme));
+}
 
 /** Ids of DOM landmarks the commands move focus to (Layout renders them). */
 export const MAIN_ID = "main";
@@ -336,18 +349,47 @@ export function appCommands(): Command[] {
     },
     {
       id: "app.theme.toggle",
-      label: "테마 전환 (다크/라이트)",
+      label: "색상 모드 전환 (다크/라이트)",
       group: "app",
       icon: "sun",
-      run: () => store().toggleTheme(),
+      run: () => {
+        store().toggleTheme();
+        announceTheme();
+      },
     },
     {
       id: "app.theme.system",
-      label: "테마: 기본(다크)으로 되돌리기",
+      label: "색상 모드: 시스템 설정 따르기",
       group: "app",
       icon: "monitor",
-      disabledReason: () => (store().theme === null ? "이미 기본 테마(다크)입니다" : undefined),
-      run: () => store().setTheme(null),
+      disabledReason: () => (store().theme === null ? "이미 시스템 설정을 따릅니다" : undefined),
+      run: () => {
+        store().setTheme(null);
+        announceTheme();
+      },
+    },
+    ...THEMES.map(
+      (theme): Command => ({
+        id: `app.theme.${theme}`,
+        label: `색상 모드: ${THEME_LABEL[theme]}`,
+        group: "app",
+        icon: "contrast",
+        disabledReason: () => (store().theme === theme ? "현재 색상 모드입니다" : undefined),
+        run: () => {
+          store().setTheme(theme);
+          announceTheme();
+        },
+      }),
+    ),
+    {
+      id: "app.settings",
+      label: "화면 설정 (색상 모드)",
+      group: "app",
+      icon: "settings",
+      run: () => {
+        store().setOverlay("palette", false);
+        store().setOverlay("settings", true);
+      },
     },
     {
       id: "app.density.cycle",

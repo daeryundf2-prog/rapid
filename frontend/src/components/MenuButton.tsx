@@ -17,8 +17,10 @@ export interface MenuItem {
   label: string;
   /** Korean reason the item cannot run; the item stays listed. */
   disabledReason?: string;
-  /** Toggle items (menuitemcheckbox): current state. */
+  /** Toggle items (menuitemcheckbox, or menuitemradio with `radio`): current state. */
   checked?: boolean;
+  /** One choice of a group (colour mode): role menuitemradio. */
+  radio?: boolean;
   /** `data-command` of the item (tests, e2e). */
   command?: string;
   /** Colour hint for review-status items (status dot). */
@@ -213,6 +215,10 @@ export function MenuButton({
                 ) : null}
                 {item.checked === undefined ? (
                   <button role="menuitem" {...common}>
+                    {content}
+                  </button>
+                ) : item.radio ? (
+                  <button role="menuitemradio" aria-checked={item.checked} {...common}>
                     {content}
                   </button>
                 ) : (
