@@ -761,8 +761,9 @@ class RunJobStore:
                 job.created_at = existing.created_at
                 job.started_at = existing.started_at
                 job.completed_at = existing.completed_at
-                job.owner = existing.owner or owner
+                job.owner = existing.owner  # ownership stays with the first import (also when it named nobody)
                 job.transition_log = list(existing.transition_log)
+                revision_id = uuid.uuid4().hex
                 append_job_transition(
                     job,
                     event_type="job-reimported",
@@ -772,9 +773,10 @@ class RunJobStore:
                         if prior_digest is not None
                         else "Completed run re-imported; the registered summary had no recorded digest"
                     ),
-                    details={**details, "prior_summary_sha256": prior_digest},
+                    details={**details, "prior_summary_sha256": prior_digest, "revision_id": revision_id},
                 )
-                # The replaced summary is on disk before runs.json names the new one.
+                # The replaced summary is on disk before runs.json names the new one; a record
+                # whose transition never reached runs.json is reported uncommitted.
                 self._append_jsonl_locked(
                     self.import_revisions_log_path,
                     self._import_revisions,
@@ -786,6 +788,7 @@ class RunJobStore:
                             "superseded_at": imported_at,
                             "superseded_by": owner,
                             "superseded_by_sha256": digest,
+                            "revision_id": revision_id,
                         }
                     ],
                 )
@@ -806,9 +809,27 @@ class RunJobStore:
         """Summaries a changed re-import replaced for ``run_id``, oldest first, with who replaced them and when.
 
         ``summary_sha256`` is ``None`` for a summary imported before digests were recorded.
+        ``committed``: whether the registered run's transition log holds the
+        ``job-reimported`` entry with the record's ``revision_id`` (``False``: that
+        re-import failed before ``runs.json`` was written, or the run was removed and
+        imported again; ``None``: the run is not registered).
         """
+        with self._lock:
+            job = self._jobs.get(run_id)
+            committed = {
+                entry["details"].get("revision_id")
+                for entry in (job.transition_log if job is not None else [])
+                if entry.get("event_type") == "job-reimported" and isinstance(entry.get("details"), Mapping)
+            }
         return [
-            record
+            {
+                **record,
+                "committed": (
+                    None
+                    if job is None
+                    else record.get("revision_id") in committed
+                ),
+            }
             for record in self._read_jsonl(self.import_revisions_log_path, self._import_revisions)
             if record.get("run_id") == run_id
         ]
@@ -847,16 +868,17 @@ class RunJobStore:
             if log_path is None:
                 return [dict(record) for record in memory]
             try:
-                # LF only: a record keeps U+2028 / U+2029 inside its strings (ensure_ascii=False).
-                lines = log_path.read_text(encoding="utf-8").split("\n")
+                # LF-framed bytes: a record keeps U+2028 / U+2029 inside its strings
+                # (ensure_ascii=False), and a torn record cannot hide the others.
+                lines = log_path.read_bytes().split(b"\n")
             except FileNotFoundError:
                 return []
         records: builtins.list[dict[str, object]] = []
         for line in lines:
             try:
-                record = json.loads(line)
-            except json.JSONDecodeError:
-                continue  # a torn last line (crash mid-append) is skipped, the rest stays readable
+                record = json.loads(line.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                continue  # a torn line (crash mid-append) is skipped, the rest stays readable
             if isinstance(record, dict):
                 records.append(record)
         return records

@@ -169,6 +169,30 @@ class ReimportRevisionTests(_Sandbox):
         retried = self.store.import_completed_run(run_dir, owner="operator-b")  # recorded, not a no-op
         self.assertEqual(retried.summary["file_count"], 2)
         self.assertEqual(RunJobStore(state_path=self.state).get(run_id).summary["file_count"], 2)
+        # The failed attempt's archive record is reported uncommitted, the retry's committed.
+        self.assertEqual([record["committed"] for record in self.store.import_revisions(run_id)], [False, True])
+
+    def test_unnamed_owner_is_kept_on_reimport(self) -> None:
+        run_dir = self.output_root / "shared"
+        write_summary(run_dir, file_count=1)
+        run_id = self.store.import_completed_run(run_dir, owner=None).run_id  # shared token: nobody named
+        write_summary(run_dir, file_count=2)
+        job = self.store.import_completed_run(run_dir, owner="operator-b")
+        self.assertIsNone(job.owner)
+        self.assertEqual(job.transition_log[-1]["details"]["actor"], "operator-b")
+        self.assertEqual(self.store.get(run_id).owner, None)
+
+    def test_torn_log_line_does_not_hide_other_revisions(self) -> None:
+        run_dir = self.output_root / "torn"
+        write_summary(run_dir, file_count=1)
+        run_id = self.store.import_completed_run(run_dir, owner="operator-a").run_id
+        log = self.state.parent / IMPORT_REVISIONS_LOG_NAME
+        log.parent.mkdir(parents=True, exist_ok=True)
+        log.write_bytes('{"run_id": "x", "note": "\uac00'.encode()[:-1])  # cut inside a UTF-8 character
+        write_summary(run_dir, file_count=2)
+        self.store.import_completed_run(run_dir, owner="operator-b")
+        revisions = self.store.import_revisions(run_id)
+        self.assertEqual([(record["summary"]["file_count"], record["committed"]) for record in revisions], [(1, True)])
 
     def test_digestless_run_is_recorded_as_a_revision_even_when_equal_in_python(self) -> None:
         run_dir = self.output_root / "legacy"
