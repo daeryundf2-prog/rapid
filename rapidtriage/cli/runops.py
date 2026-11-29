@@ -303,20 +303,12 @@ def apply_replay_audit(args: argparse.Namespace, parser: argparse.ArgumentParser
     return rule_set
 
 
-def _replays_into_audited_run(output_dir: Path, replay_of: Mapping[str, object]) -> bool:
-    """Whether the replay's output folder holds the audited run, which the run would rebuild
-    (case DB with its review marks, audit) before the decisions are carried: the audit's own
-    folder, or the output folder the audit records when a run audit is there (only the audit was
-    handed over). A folder this host cannot inspect is not the audited run."""
-    recorded = str(replay_of.get("recorded_output_dir") or "")
+def _holds_files(folder: Path) -> bool:
+    """Whether ``folder`` exists with any entry in it (one this user cannot list counts as holding)."""
     try:
-        if not output_dir.is_dir():
-            return False
-        if output_dir.samefile(str(replay_of["output_dir"])):
-            return True
-        return bool(recorded) and (Path(recorded) / "rapidtriage-run-audit.json").is_file() and output_dir.samefile(recorded)
+        return folder.is_dir() and next(folder.iterdir(), None) is not None
     except OSError:
-        return False
+        return True
 
 
 def _short_sha256(value: object) -> str:
@@ -423,10 +415,13 @@ def handle_run(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_s
                 parser.error(f"--source-image: 원본 이미지 파일이 없습니다: {image}")
             source_image = {"path": str(image), "sha256": known_good_feed_sha256(image), "size": image.stat().st_size}
         replay_of = getattr(args, "replay_of", None)
-        if replay_of and _replays_into_audited_run(output_dir, replay_of):
+        if replay_of and _holds_files(output_dir):
+            # A replay writes a fresh folder: a folder holding files may be the audited run (its
+            # own, the one the audit records, a copy), whose case DB and review marks the run
+            # would rebuild before the decisions are carried.
             parser.error(
-                f"--replay-audit: 출력 폴더 {output_dir}는 감사한 실행의 폴더입니다. 그대로 재생하면 원본 출력과 검토 결정을 "
-                "덮어씁니다. --output-dir로 다른 폴더를 지정하세요."
+                f"--replay-audit: 출력 폴더 {output_dir}에 이미 파일이 있습니다(감사한 실행의 폴더일 수 있습니다). "
+                "재생은 원본 출력과 검토 결정을 덮어쓰지 않도록 비어 있거나 없는 폴더에만 씁니다. --output-dir로 다른 폴더를 지정하세요."
             )
         previous_handlers = _install_cancel_handlers(output_dir)
         try:
