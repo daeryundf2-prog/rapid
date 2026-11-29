@@ -1043,12 +1043,15 @@ def build_system_security_records(path: Path, hints: dict[str, object], source_h
 def build_account_lifecycle_records(path: Path, hints: dict[str, object], source_hashes: dict[str, str]) -> Iterable[ArtifactRecord]:
     accounts = hints.get("account_lifecycle_hints") if isinstance(hints.get("account_lifecycle_hints"), dict) else {}
     groups = hints.get("group_memberships") if isinstance(hints.get("group_memberships"), dict) else {}
-    for index, account in enumerate(
-        sorted(consolidate_account_lifecycle_hints(accounts), key=lambda item: (str(item.get("user_name") or ""), str(item.get("rid") or "")))
-    ):
+    accounts = sorted(consolidate_account_lifecycle_hints(accounts),
+                      key=lambda item: (str(item.get("user_name") or ""), str(item.get("rid") or "")))
+    name_counts = Counter(str(account.get("user_name") or "").lower() for account in accounts)
+    for index, account in enumerate(accounts):
         user_name = str(account.get("user_name") or "")
         rid = str(account.get("rid") or "")
-        group_rows = group_memberships_for_account(groups, user_name, rid)
+        sid = str(account.get("sid") or "")
+        unique_name = name_counts[user_name.lower()] == 1
+        group_rows, unresolved_reasons = group_memberships_for_account(groups, user_name, rid, sid, unique_name)
         security_context = account_security_context(account, group_rows, hints)
         security_context_rows = normalized_account_security_context_rows(
             account=account,
@@ -1124,6 +1127,7 @@ def build_account_lifecycle_records(path: Path, hints: dict[str, object], source
                 "user_name": user_name,
                 "rid": rid_decimal(rid),
                 "rid_hex": rid,
+                "sid": sid,
                 "profile_path": account.get("profile_path", ""),
                 "admin_hint": bool(account.get("admin_hint")),
                 "account_disabled_hint": bool(account.get("account_disabled_hint")),
@@ -1190,6 +1194,8 @@ def build_account_lifecycle_records(path: Path, hints: dict[str, object], source
                 "user_name": user_name,
                 "rid": rid,
                 "rid_decimal": rid_decimal(rid),
+                "sid": sid,
+                "group_membership_unresolved_reasons": unresolved_reasons,
                 "profile_path": account.get("profile_path", ""),
                 "created_at": account.get("created_at", ""),
                 "last_logon_at": account.get("last_logon_at", ""),
@@ -1263,13 +1269,15 @@ def build_account_lifecycle_records(path: Path, hints: dict[str, object], source
 def consolidate_account_lifecycle_hints(accounts: object) -> list[dict[str, object]]:
     if not isinstance(accounts, dict):
         return []
-    merged: dict[str, dict[str, object]] = {}
+    merged: dict[tuple[str, str], dict[str, object]] = {}
     for account in accounts.values():
         if not isinstance(account, dict):
             continue
-        key = str(account.get("user_name") or account.get("rid") or account.get("key") or "")
-        if not key:
-            continue
+        # ProfileList and SAM name/RID keys are separate evidence. A shared name
+        # alone cannot establish that they belong to the same security principal.
+        key = (str(account.get("key") or ""), "")
+        if is_sam_user_key(key[0]) and account.get("rid") and account.get("user_name"):
+            key = (str(account["rid"]), str(account["user_name"]).lower())
         target = merged.get(key)
         if target is None:
             # Deep copy: the summary row has already yielded these hints; the merges below must not reach them.
@@ -1351,6 +1359,7 @@ def add_structural_value_hint(hints: dict[str, object], key: str, name: str, val
         )
         if lowered_name in {"members", "member", "membersids", "sids"}:
             group["member_sids"] = split_sid_list(value)
+            group["member_sids_supplied"] = bool(value.strip())
         elif lowered_name in {"membernames", "names", "membername"}:
             group["member_names"] = split_name_list(value)
     if key.lower().endswith("\\select") and lowered_name in {"current", "default", "lastknowngood"}:
@@ -2218,8 +2227,16 @@ def group_name_from_key(key: str) -> str:
     return group_match.group(1) if group_match else ""
 
 
+def canonical_sid(value: str) -> str:
+    if not re.fullmatch(r"S-1-[0-9]{1,15}(?:-[0-9]{1,10}){1,15}", value, re.IGNORECASE):
+        return ""
+    authority, *parts = map(int, value[4:].split("-"))
+    return value.upper() if authority < 2**48 and all(part < 2**32 for part in parts) else ""
+
+
 def split_sid_list(value: str) -> list[str]:
-    return sorted(set(re.findall(r"S-\d(?:-\d+)+", value)))
+    tokens = re.split(r"[,;|\s]+", value)
+    return sorted({sid for token in tokens if (sid := canonical_sid(token.removeprefix("*")))})
 
 
 def split_name_list(value: str) -> list[str]:
@@ -2289,24 +2306,41 @@ def privilege_principal_hints(item: Mapping[str, object]) -> list[dict[str, str]
     return hints
 
 
-def group_memberships_for_account(groups: object, user_name: str, rid: str) -> list[dict[str, object]]:
+def group_memberships_for_account(
+    groups: object, user_name: str, rid: str, sid: str, unique_name: bool,
+) -> tuple[list[dict[str, object]], list[str]]:
     if not isinstance(groups, dict):
-        return []
+        return [], []
+    unresolved: set[str] = set()
     matches: list[dict[str, object]] = []
-    sid_tail = f"-{rid_decimal(rid)}" if rid else ""
+    rid_number = rid_decimal(rid)
     for group in groups.values():
         if not isinstance(group, dict):
             continue
         member_sids = list(group.get("member_sids") or [])
         member_names = list(group.get("member_names") or [])
         name_match = user_name and any(str(item).lower() == user_name.lower() for item in member_names)
-        rid_match = sid_tail != "-0" and any(str(item).endswith(sid_tail) for item in member_sids)
         match_types = []
-        if name_match:
+        if sid:
+            if sid in member_sids:
+                match_types.append("sid")
+            elif name_match:
+                unresolved.add("group-member-sid-unconfirmed")
+        elif name_match and not unique_name:
+            unresolved.add("account-name-ambiguous")
+        elif name_match and not group.get("member_sids_supplied") and not member_sids and rid_number:
             match_types.append("name")
-        if rid_match:
-            match_types.append("rid-sid-tail")
-        if name_match or rid_match:
+        elif member_sids or group.get("member_sids_supplied"):
+            # A RID is local to its account domain. Only credit the tail as
+            # corroboration of an independently named, single exported member.
+            if (name_match and len(member_names) == len(member_sids) == 1
+                    and rid_number and member_sids[0].endswith(f"-{rid_number}")):
+                match_types.extend(["name", "rid-sid-tail"])
+            else:
+                unresolved.add("account-sid-unavailable")
+        elif name_match:
+            unresolved.add("account-identifier-incomplete")
+        if match_types:
             matches.append(
                 {
                     "group_name": group.get("group_name", ""),
@@ -2319,7 +2353,7 @@ def group_memberships_for_account(groups: object, user_name: str, rid: str) -> l
                     "privileged_group": is_privileged_group_name(str(group.get("group_name") or "")),
                 }
             )
-    return sorted(matches, key=lambda item: str(item.get("group_name") or ""))
+    return sorted(matches, key=lambda item: str(item.get("group_name") or "")), sorted(unresolved)
 
 
 def account_security_context(
@@ -2490,6 +2524,7 @@ def sam_security_context_manifest(
             "user_name": str(account.get("user_name") or ""),
             "rid": str(account.get("rid") or ""),
             "rid_decimal": rid_decimal(str(account.get("rid") or "")),
+            "sid": str(account.get("sid") or ""),
             "profile_path": str(account.get("profile_path") or ""),
             "account_disabled_hint": bool(account.get("account_disabled_hint")),
             "admin_hint": bool(account.get("admin_hint")),
@@ -2736,6 +2771,15 @@ def privilege_risk_flags(item: dict[str, object]) -> list[str]:
     return flags
 
 
+def profile_sid_from_key(key: str) -> str:
+    match = re.search(r"\\ProfileList\\([^\\]+)$", key, re.IGNORECASE)
+    return canonical_sid(match[1]) if match else ""
+
+
+def is_sam_user_key(key: str) -> bool:
+    return "\\sam\\domains\\account\\users\\" in key.lower()
+
+
 def account_name_from_key(key: str) -> str:
     match = re.search(r"\\Users\\Names\\([^\\\]]+)$", key, flags=re.IGNORECASE)
     return match.group(1) if match else ""
@@ -2755,12 +2799,12 @@ def account_hint_for_key(hints: dict[str, object], key: str) -> dict[str, object
     account_hints = hints["account_lifecycle_hints"]
     if not isinstance(account_hints, dict):
         return {}
-    account_key = account_name_from_key(key) or account_rid_from_key(key) or key
     hint = account_hints.setdefault(
-        account_key,
+        key,
         {
             "key": key,
             "rid": account_rid_from_key(key),
+            "sid": profile_sid_from_key(key),
             "user_name": account_name_from_key(key),
             "profile_path": "",
             "created_at": "",
