@@ -4,6 +4,36 @@
 
 ### Added
 
+- Console review board and report (design review F12/F13/F14/F16/F21): the
+  review map returns each mark's `reviewer`, `created_at`, `updated_at` and
+  `change_count` (file targets also `file_modified_at`); review and
+  review-batch writes take an optional `expected_updated_at` per target and
+  answer 409 `review-conflict` with the current mark (status, reviewer,
+  updated_at) instead of overwriting another examiner's decision; a batch is
+  all-or-nothing (one transaction). The console sends the version it read and
+  asks "○○가 HH:MM에 ‘재검토’로 바꿈 — [내 판정으로 바꾸기] [그대로 두기]".
+  The 검토 보드 shows 판정 · 보고서 · 대상 · 사건 시각 · 판정 시각 · 판정자 ·
+  출처 · 경로 · 메모, with a 판정자 filter ("이름 없음" for empty/`web-ui`/
+  `local-user`). The 보고 page is a checklist, a preview of the included items
+  and one primary export; the run's output files fold into a closed section
+  (`tests/test_review_mark_conflict.py`).
+  Review follow-ups: the version token is the mark's history version
+  (`version` in the review map and in every write answer, with
+  `previous_version`; requests send `expected_version`, 0 = no mark), not the
+  `updated_at` clock text, so two writes in one clock tick no longer share a
+  token (`expected_updated_at` is still honoured for older clients). The
+  console pins the version when an edit begins (note form, 메모·이력 panel, the
+  row drawn in the viewer or grid), so a review-map reload while typing gives a
+  409 instead of a silent overwrite; its own tag writes and answered conflicts
+  do not conflict with themselves. `review_mark` gains `status_by` /
+  `status_at` (who set the verdict and when; migrated from
+  `review_mark_history`), which the 판정자 / 판정 시각 columns, the 판정자 filter
+  and the conflict prompt use instead of the last writer of a note, tag or
+  report flag. A 409 lists what changed since (`current.changes`: actor, time,
+  fields) and the prompt shows the stored verdict, tags and note beside the
+  examiner's unsaved note. The 보고서 column filter matches 포함 / 미포함
+  exactly; the report preview drops the 판정자 column the exported report does
+  not carry.
 - `omp-pi` collector for oh-my-pi (omp), pi, senpi and OmO: session JSONL
   under `<home>/agent/sessions` (subagent transcripts included, linked by
   `parent_session`), sessions in other folders recognized by their `session`
@@ -151,6 +181,28 @@
   case number and full name, then last activity, then the evidence path
   (`frontend/src/shell/treeDrawer.test.tsx`, `features/case/Landing.test.tsx`,
   `features/tree/domainMapping.test.ts`).
+- Console tables read without opening rows: the timeline's 요약 column is now
+  대상 (file name, URL host and path, executable or key from the event's
+  fields, no "Artifact event: <family>" prefix; the original summary is the
+  tooltip). Search shows the match context with the hit marked (never the
+  record's JSON), which field matched (본문/이름/경로/메타), Korean source and
+  type labels. In the default column set, a column whose loaded rows are all
+  empty or all the same value is hidden and named once above the table
+  ("모든 행 같은 값: 일치 = invoice", "불러온 n행 기준" on paged lists); a
+  click shows it again. Files mark acquisition-copy times with "사본" and the
+  수정 header says so; the NTFS run link moved from the header to that note.
+  Paths keep the last two folders and the file name and elide the middle,
+  without a gap. 선별 column headers read 판정. The timeline overview strip
+  labels each day (or clock-aligned hour), names its whole span in the
+  display zone, and the histogram view bins days and labels bars in the
+  display zone instead of UTC; server buckets that straddle a display-zone
+  midnight (coarse UTC day buckets) stay as the server's own bars so a bar's
+  count equals its click filter. The 대상 value (copy, filter, sort, CSV)
+  stays the whole URL with its query, the full executable path and the full
+  registry key with its hive; only the cell shortens it. Hidden same-value
+  and empty columns still go to the selection CSV, and a column with an
+  active filter or sort is never auto-hidden.
+
 - Console layout: toolbar buttons no longer wrap their label ("조건" split
   into two lines at 390 px), a narrow timeline keeps 요약 next to 시각, the
   stage rail is 48 px on phones, 실행 is icon-only there so the global search
