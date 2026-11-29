@@ -5,19 +5,22 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="dark light" />
     <title>RapidForensic</title>
-    <!-- Apply a stored light theme before first paint (no dark flash); keep the key in sync with
-         state/slices/prefs.ts THEME_KEY. Dark (no attribute) is the default. -->
+    <!-- Apply the colour mode before first paint (no flash): the stored choice, else the OS
+         light/dark preference. Keep the key and the mode list in sync with
+         state/slices/prefs.ts THEME_KEY / THEMES. Without the attribute :root is dark. -->
     <script id="theme-boot">
       (() => {
         try {
           const t = localStorage.getItem("rapidtriage.v2.theme");
-          if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t);
+          const modes = ["dark", "light", "hc-dark", "hc-light", "cvd", "dim"];
+          const os = matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+          document.documentElement.setAttribute("data-theme", modes.includes(t) ? t : os);
         } catch {}
       })();
     </script>
-    <script type="module" crossorigin src="/v2/assets/index-DV2D_OAA.js"></script>
-    <link rel="stylesheet" crossorigin href="/v2/assets/index-DVY_T3UH.css">
-    <meta name="rapidtriage-console-source" content="sha256:61c9e29ea36e697a2fc3b43e62145155d86d5b5bd274848c4f0ac45654f76ec6">
+    <script type="module" crossorigin src="/v2/assets/index-Cqm65ScY.js"></script>
+    <link rel="stylesheet" crossorigin href="/v2/assets/index-9TLhCeNV.css">
+    <meta name="rapidtriage-console-source" content="sha256:a82a83c9a5f84b5bddee7f234f27c3ee86c928a0cfa07d967090720d4bf4bbc3">
   </head>
   <body>
     <div id="root"></div>

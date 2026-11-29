@@ -215,6 +215,32 @@
   instant it was applied to while the narrowed list moves the cursor
   (`frontend/src/features/filters/caseRanges.ts`, `CaseQuickRanges.tsx`).
 
+- Console colour modes: the top bar's 색상 모드 menu (keyboard: Tab, Enter or
+  ↓, arrows, Enter) and a 화면 설정 dialog (radio group, also `app.settings`
+  in the palette) offer 시스템 설정 따르기 (the default: the OS light/dark
+  preference, followed live), 다크, 라이트, 고대비 다크, 고대비 라이트 (text
+  ≥ 7:1, lines and focus ≥ 4.5:1, a 3 px focus ring), 색약 안전 (verdict,
+  danger, warn and accent colours ΔE00 ≥ 20 apart under deuteranopia and
+  protanopia) and 저조도 (dim, warm, low-blue neutrals for night sessions).
+  The choice is remembered per browser (`rapidtriage.v2.theme`, applied
+  before first paint, also in the viewer window); print stays light. Every
+  mode is a complete token block with the same meanings, and verdicts keep
+  their glyphs. `npm run check:contrast` now checks every mode and every
+  status × status, × danger/warn/accent and × `--ok`/tag pair under normal,
+  deutan, protan and tritan vision at ΔE00 ≥ 11 (1 above the floor; review
+  #99 P3), plus the per-mode contrast and the dim limits; the dark and
+  light palettes were retuned to that margin
+  (`frontend/src/tokens/tokens.test.ts`, `shell/settingsOverlay.test.tsx`).
+  The palette's 테마 전환 keeps working (다크 ↔ 라이트); 기본(다크)으로 되돌리기
+  became 시스템 설정 따르기. The gate also checks the text on component
+  tints (status badges, text selection, the viewer's search hit, hex and
+  table highlights; review #109): 저조도 search hits and selection use a
+  20 % tint (the 35 % hit was 3.7:1 on the viewer pane), badges a 12 % tint
+  (16–18 % left light and print 정보 badges at 4.4:1 and high-contrast badges
+  under 7:1). The viewer window follows an OS light/dark change at once
+  while 시스템 설정 따르기 is on, and the folded tree strip keeps the nav
+  surface in 고대비 라이트 as in 라이트
+  (`frontend/src/features/viewer/popout/popout.test.tsx`).
 - Console verdicts and type (design PR ①, F1–F5): every review verdict has one
   glyph, a shape plus a short word (◆ 관련, ◐ 재검토, ⊘ 제외, a bookmark
   ribbon for 북마크, a page for 보고서), shared by the grid, cards, thumbnails,

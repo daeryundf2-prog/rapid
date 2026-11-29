@@ -2,7 +2,14 @@ import type { StateCreator } from "zustand";
 import { readStored, readStoredJson, writeStored } from "../storage";
 import type { AppState } from "../store";
 
-export type Theme = "dark" | "light";
+/**
+ * Colour modes (each a complete token set in tokens.css with the same meanings): the default dark
+ * and light, high-contrast dark / light (AAA text), 색약 안전 (status colours chosen for red-green
+ * and blue-yellow colour-vision deficiency) and 저조도 (dim, warm, low blue for night sessions).
+ */
+export type Theme = "dark" | "light" | "hc-dark" | "hc-light" | "cvd" | "dim";
+/** The OS preference (`prefers-color-scheme`), used while the user has not chosen a mode. */
+export type SystemTheme = "dark" | "light";
 /** Row height tokens: compact 24 px · default 28 px · comfortable 32 px. */
 export type Density = "compact" | "default" | "comfortable";
 /** react-resizable-panels layout: panel id → percentage. */
@@ -58,11 +65,32 @@ export const DENSITY_LABEL: Record<Density, string> = {
   default: "기본 (28px)",
   comfortable: "넓게 (32px)",
 };
-export const THEME_LABEL: Record<Theme, string> = { dark: "다크", light: "라이트" };
+export const THEMES: readonly Theme[] = ["dark", "light", "hc-dark", "hc-light", "cvd", "dim"];
+export const THEME_LABEL: Record<Theme, string> = {
+  dark: "다크",
+  light: "라이트",
+  "hc-dark": "고대비 다크",
+  "hc-light": "고대비 라이트",
+  cvd: "색약 안전",
+  dim: "저조도 (야간)",
+};
+/** One line per mode for the settings dialog. */
+export const THEME_HINT: Record<Theme, string> = {
+  dark: "기본 어두운 화면",
+  light: "밝은 사무실, 보고서 검토",
+  "hc-dark": "검은 바탕, 글자 7:1 이상, 굵은 테두리",
+  "hc-light": "흰 바탕, 검은 글자 7:1 이상, 굵은 테두리",
+  cvd: "적록·청황 색약에서도 판정 색이 갈림",
+  dim: "어둡고 따뜻한 색, 파란빛을 줄인 긴 야간 작업용",
+};
+
+export function isTheme(value: unknown): value is Theme {
+  return (THEMES as readonly unknown[]).includes(value);
+}
 
 function storedTheme(): Theme | null {
   const value = readStored(THEME_KEY);
-  return value === "dark" || value === "light" ? value : null;
+  return isTheme(value) ? value : null;
 }
 
 function storedDensity(): Density {
@@ -84,24 +112,23 @@ function isPanelLayout(value: unknown): value is PanelLayout {
   );
 }
 
-export function systemTheme(): Theme {
+export function systemTheme(): SystemTheme {
   return typeof window !== "undefined" && window.matchMedia?.("(prefers-color-scheme: light)").matches
     ? "light"
     : "dark";
 }
 
-/** The theme shown when the user has not chosen one: dark, whatever the OS says (visual-polish U-V1). */
-export const DEFAULT_THEME: Theme = "dark";
-
-/** Theme on screen: the user's choice, else dark. */
-export function effectiveTheme(theme: Theme | null): Theme {
-  return theme ?? DEFAULT_THEME;
+/** Mode on screen: the user's choice, else the OS light/dark preference. */
+export function effectiveTheme(theme: Theme | null, system: SystemTheme = systemTheme()): Theme {
+  return theme ?? system;
 }
 
-/** `data-theme` only when the user chose one; without it tokens.css :root is the dark theme. */
-export function applyThemeAttribute(theme: Theme | null): void {
-  if (theme) document.documentElement.dataset.theme = theme;
-  else delete document.documentElement.dataset.theme;
+/**
+ * `data-theme` is always the mode on screen (tokens.css has one block per mode; without the
+ * attribute, i.e. before any script ran, :root is the dark mode). Print uses the light palette.
+ */
+export function applyThemeAttribute(theme: Theme | null, system: SystemTheme = systemTheme()): void {
+  document.documentElement.dataset.theme = effectiveTheme(theme, system);
 }
 
 export function applyDensityAttribute(density: Density): void {
@@ -109,10 +136,10 @@ export function applyDensityAttribute(density: Density): void {
 }
 
 export interface PrefsSlice {
-  /** Explicit user choice (persisted); null = the default dark theme. */
+  /** Explicit user choice (persisted per browser); null = follow the OS light/dark preference. */
   theme: Theme | null;
-  /** Current OS preference (kept live by the shell's media listener); informational only — it never picks the theme. */
-  systemTheme: Theme;
+  /** Current OS preference, kept live by the shell's media listener (useSystemThemeSync). */
+  systemTheme: SystemTheme;
   density: Density;
   panelLayout: PanelLayout | null;
   /** Explicit display timezone ("utc" | "local" | IANA); null = default (evidence tz, else local). */
@@ -120,7 +147,8 @@ export interface PrefsSlice {
   setTimezone: (timezone: string | null) => void;
   setTheme: (theme: Theme | null) => void;
   toggleTheme: () => void;
-  setSystemTheme: (theme: Theme) => void;
+  /** OS preference changed: re-applies the attribute while no mode is chosen. */
+  setSystemTheme: (theme: SystemTheme) => void;
   setDensity: (density: Density) => void;
   cycleDensity: () => void;
   setPanelLayout: (layout: PanelLayout | null) => void;
@@ -149,13 +177,17 @@ export const createPrefsSlice: StateCreator<AppState, [], [], PrefsSlice> = (set
   },
   setTheme: (theme) => {
     writeStored(THEME_KEY, theme);
-    applyThemeAttribute(theme);
+    applyThemeAttribute(theme, get().systemTheme);
     set({ theme });
   },
+  /** 다크 ↔ 라이트 by the brightness of the mode on screen (light-surfaced modes → dark). */
   toggleTheme: () => {
-    get().setTheme(effectiveTheme(get().theme) === "dark" ? "light" : "dark");
+    get().setTheme(isLightTheme(effectiveTheme(get().theme, get().systemTheme)) ? "dark" : "light");
   },
-  setSystemTheme: (theme) => set({ systemTheme: theme }),
+  setSystemTheme: (theme) => {
+    set({ systemTheme: theme });
+    if (get().theme === null) applyThemeAttribute(null, theme);
+  },
   setDensity: (density) => {
     writeStored(DENSITY_KEY, density);
     applyDensityAttribute(density);
@@ -171,7 +203,18 @@ export const createPrefsSlice: StateCreator<AppState, [], [], PrefsSlice> = (set
   },
 });
 
-/** Apply persisted theme/density attributes before first paint. */
+/** Modes with light surfaces (dark text). */
+export function isLightTheme(theme: Theme): boolean {
+  return theme === "light" || theme === "hc-light";
+}
+
+/** Screen-reader confirmation after a colour-mode change ("색상 모드: 고대비 다크"). */
+export function themeAnnouncement(theme: Theme | null, system: SystemTheme): string {
+  const shown = THEME_LABEL[effectiveTheme(theme, system)];
+  return theme === null ? `색상 모드: 시스템 설정 따르기 (${shown})` : `색상 모드: ${shown}`;
+}
+
+/** Apply the persisted (or OS) mode and density attributes before first paint. */
 export function initPrefs(): void {
   applyThemeAttribute(storedTheme());
   applyDensityAttribute(storedDensity());

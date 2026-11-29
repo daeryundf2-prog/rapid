@@ -41,6 +41,7 @@ import { treePanelHidden } from "../state/slices/prefs";
 import { useAppStore } from "../state/store";
 import { CommandPalette } from "./CommandPalette";
 import { HelpOverlay } from "./HelpOverlay";
+import { SettingsOverlay } from "./SettingsOverlay";
 import { StatusBar } from "./StatusBar";
 import { Slot } from "./slots";
 import { TopBar } from "./TopBar";
@@ -672,6 +673,10 @@ export function Layout() {
   const columns = !hasCase ? "landing" : withViewer ? "three" : "two";
   // 클래식 분할 (AXIOM E3): grid above, viewer below — wide 탐색·검토 only.
   const classic = useViewPrefs((s) => s.classicSplit);
+  // No mode chosen: follow the OS light/dark preference live (prefs.setSystemTheme).
+  const osLight = useMediaQuery("(prefers-color-scheme: light)");
+  const setSystemTheme = useAppStore((s) => s.setSystemTheme);
+  useEffect(() => setSystemTheme(osLight ? "light" : "dark"), [osLight, setSystemTheme]);
 
   return (
     <div
@@ -704,6 +709,7 @@ export function Layout() {
       <ToastRegion />
       <CommandPalette />
       <HelpOverlay />
+      <SettingsOverlay />
       <ReviewToolsHost />
       <ActionsHost />
     </div>

@@ -365,6 +365,46 @@ describe("viewer window (PopoutApp)", () => {
     window.history.replaceState(null, "", "/");
   });
 
+  it("시스템 설정 따르기: an OS light/dark change switches the window at once; a chosen mode stays (review #109)", async () => {
+    window.history.replaceState(null, "", "/?popout=viewer&host=h1");
+    installFetch({
+      "source-preview": () => preview({}),
+      "source-metadata": () => ({ path: "x", size: 1, hashes: {} }),
+    });
+    setAuthToken("t");
+    const listeners = new Set<() => void>();
+    const media = {
+      matches: false,
+      addEventListener: (_type: string, listener: () => void) => listeners.add(listener),
+      removeEventListener: (_type: string, listener: () => void) => listeners.delete(listener),
+    };
+    vi.stubGlobal("matchMedia", () => media);
+    const osChange = (light: boolean) => {
+      media.matches = light;
+      act(() => {
+        for (const listener of listeners) listener();
+      });
+    };
+    const bus = makeBus();
+    setChannelFactory(bus.factory);
+    vi.stubGlobal("opener", {} as Window);
+    const main = bus.peer("h1");
+    renderWithQuery(<PopoutApp />);
+    main.postMessage({ type: "state", target, row, tz: "utc", theme: null, runId: "r1" });
+    await waitFor(() => expect(getViewerTarget()?.ref.locator).toBe("/files/1"));
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    // No new state message from the main window: the window reads the OS change itself.
+    osChange(true);
+    expect(document.documentElement.dataset.theme).toBe("light");
+    main.postMessage({ type: "state", target, row, tz: "utc", theme: "cvd", runId: "r1" });
+    expect(document.documentElement.dataset.theme).toBe("cvd");
+    osChange(false);
+    expect(document.documentElement.dataset.theme).toBe("cvd");
+    useAppStore.setState({ theme: null });
+    useAppStore.getState().setSystemTheme("dark");
+    window.history.replaceState(null, "", "/");
+  });
+
   it("without an opener it explains instead of showing a viewer", () => {
     vi.stubGlobal("opener", null);
     setChannelFactory(makeBus().factory);
