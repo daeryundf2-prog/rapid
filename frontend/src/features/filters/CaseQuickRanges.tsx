@@ -8,7 +8,7 @@
  */
 
 import { useQuery } from "@tanstack/react-query";
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect } from "react";
 import type { GridRow } from "../../contracts/collection";
 import { useTimezone } from "../../state/hooks";
 import { useAppStore } from "../../state/store";
@@ -58,6 +58,18 @@ export function CaseQuickRanges() {
     staleTime: 60_000,
     retry: false,
   });
+  const cursor = cursorOf(focusedRow, timezone);
+  // The applied cursor range: around the instant it was applied to (kept while the narrowed list
+  // moves the cursor to another row), or around the live cursor (a reloaded URL — then that instant
+  // becomes the anchor, so moving the cursor later still leaves the press clearing it). Pressing it
+  // clears it; any other span narrows around the live cursor.
+  const applied = [appliedCursorMs, cursor.ms]
+    .flatMap((at) => (at === null ? [] : CURSOR_SPANS.map((span) => ({ at, span }))))
+    .find(({ at, span }) => isRange(from, to, cursorRange(at, span.ms)));
+  const appliedAt = applied?.at ?? null;
+  useEffect(() => {
+    if (appliedAt !== null) appliedCursorMs = appliedAt;
+  }, [appliedAt]);
   if (!runId) return null;
   const { ranges, days, unit } = caseRanges(histogram.data, timezone);
   // Pressed while the range is this one; a second press clears the range.
@@ -65,14 +77,6 @@ export function CaseQuickRanges() {
     isRange(from, to, range)
       ? patch({ from: undefined, to: undefined })
       : patch({ from: range.from, to: range.to });
-
-  const cursor = cursorOf(focusedRow, timezone);
-  // The applied cursor range: around the instant it was applied to (kept while the narrowed list
-  // moves the cursor to another row), or around the live cursor (a reloaded URL). Pressing it
-  // clears it; any other span narrows around the live cursor.
-  const applied = [appliedCursorMs, cursor.ms]
-    .flatMap((at) => (at === null ? [] : CURSOR_SPANS.map((span) => ({ at, span }))))
-    .find(({ at, span }) => isRange(from, to, cursorRange(at, span.ms)));
   const elsewhere = applied && applied.at !== cursor.ms ? applied.at : null;
 
   let rangeBody: ReactNode;

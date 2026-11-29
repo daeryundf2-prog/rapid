@@ -14,7 +14,7 @@ import { installFetch, jsonResponse, renderWithClient } from "../grid/testSuppor
 import type { TimelineHistogramPayload } from "../views/histogram";
 import { caseRanges, cursorLabel, cursorRange, isRange } from "./caseRanges";
 import { FilterBar } from "./FilterBar";
-import { EMPTY_FILTERS, rowMatchesFilters } from "./filterModel";
+import { EMPTY_FILTERS, rowMatchesFilters, timeRangeText } from "./filterModel";
 import { useFilterStore } from "./filterStore";
 
 const HOUR = 3_600_000;
@@ -127,6 +127,22 @@ describe("caseRanges", () => {
     // New York's repeated hour: the same wall clock, two zones.
     expect(cursorLabel(Date.parse("2026-11-01T05:30:00Z"), "America/New_York")).toBe("11-01 01:30:00 EDT");
     expect(cursorLabel(Date.parse("2026-11-01T06:30:00Z"), "America/New_York")).toBe("11-01 01:30:00 EST");
+  });
+
+  it("the 시간 chip shows seconds for a range off whole minutes, each end as far as it reaches", () => {
+    const tz = "Asia/Seoul";
+    expect(timeRangeText("2026-10-22T05:05:27.000Z", "2026-10-22T05:15:27.000Z", tz)).toBe(
+      "2026-10-22 14:05:27 ~ 14:15:27 KST",
+    );
+    // Only the end edited to a minute: it covers that whole minute.
+    expect(timeRangeText("2026-10-22T05:05:27.000Z", "2026-10-22T05:16Z", tz)).toBe(
+      "2026-10-22 14:05:27 ~ 14:16:59 KST",
+    );
+    // Whole minutes (and a brush's `…:59.999Z` end) stay minutes.
+    expect(timeRangeText("2026-10-21T15:00Z", "2026-10-22T14:59Z", tz)).toBe("2026-10-22 00:00 ~ 23:59 KST");
+    expect(timeRangeText("2026-10-21T15:00:00.000Z", "2026-10-22T14:59:59.999Z", tz)).toBe(
+      "2026-10-22 00:00 ~ 23:59 KST",
+    );
   });
 
   it("isRange compares what the bounds select, at the precision each `to` is written in", () => {
@@ -262,6 +278,9 @@ describe("조건 panel quick ranges on a past case", () => {
     const group = await openPanel();
     focus(rows[9] ?? null);
     await waitFor(() => expect(spanButton(group, "±5분").getAttribute("aria-pressed")).toBe("true"));
+    // The examiner then moves the cursor to another row: the press still clears the range.
+    focus(rows[10] ?? null);
+    expect(spanButton(group, "±5분").getAttribute("aria-pressed")).toBe("true");
     fireEvent.click(spanButton(group, "±5분"));
     expect(useFilterStore.getState().filters.from).toBeUndefined();
   });

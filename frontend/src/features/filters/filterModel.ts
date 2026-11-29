@@ -582,7 +582,9 @@ export function timeRangeText(
     return `${range.from?.replace("T", " ") ?? "…"} ~ ${range.to?.replace("T", " ") ?? "…"}`;
   const { until } = timeWindow(range.from, range.to);
   const seconds = (fromMs !== null && fromMs % 60_000 !== 0) || (until !== null && until % 60_000 !== 0);
-  return formatTimeRange(fromMs, toMs, tz, { seconds });
+  // With seconds, the end reads as the last second the range covers: a `to` written to the minute
+  // ("14:16") covers through 14:16:59.
+  return formatTimeRange(fromMs, seconds && until !== null ? until - 1 : toMs, tz, { seconds });
 }
 
 function listText(names: string[], unit: string): string {
