@@ -90,6 +90,7 @@ from ..files import (
     MOBILE_INNER_INDEX_NAME,
     disable_evidence_path_cache,
     enable_evidence_path_cache,
+    inner_dir_pruned_below,
     path_is_within,
     register_run_output_dir,
     register_tool_output_dir,
@@ -591,18 +592,27 @@ def run_triage_mode(
         own_inner_dir = output_dir / MOBILE_INNER_DIR_NAME
         register_tool_output_dir(own_inner_dir)
         register_run_output_dir(output_dir)
+        # A writable run can intentionally include its own changing output as evidence.
+        # Retain the original lazy provider snapshot and live files/docs reads in this layout.
+        live_output = (
+            path_is_within(output_dir, input_root.root_path)
+            and not inner_dir_pruned_below(input_root.root_path, output_dir)
+        )
         cache_enabled = False
         try:
-            enable_evidence_path_cache(
-                input_root.root_path, scan_root=resolve_scan_root(input_root.root_path, profile),
-                known_good_limit=known_good_max_hash_bytes if known_good_hash_feeds else -1,
-                media_hashes=progress.task_should_run("media-image"),
-                files_enabled=progress.task_should_run("files"),
-                scratch_parent=output_dir.parent,
-                categories=profile.file_scan_categories,
-                path_contains=profile.file_scan_path_contains,
-                signature_scan=progress.task_should_run("windows-filesystem"),
-            )
+            if live_output:
+                enable_evidence_path_cache()
+            else:
+                enable_evidence_path_cache(
+                    input_root.root_path, scan_root=resolve_scan_root(input_root.root_path, profile),
+                    known_good_limit=known_good_max_hash_bytes if known_good_hash_feeds else -1,
+                    media_hashes=progress.task_should_run("media-image"),
+                    files_enabled=progress.task_should_run("files"),
+                    scratch_parent=output_dir.parent,
+                    categories=profile.file_scan_categories,
+                    path_contains=profile.file_scan_path_contains,
+                    signature_scan=progress.task_should_run("windows-filesystem"),
+                )
             cache_enabled = True
             summary_payload = _run_triage_stages(
                 input_root,
@@ -631,6 +641,7 @@ def run_triage_mode(
                 collector_options=collector_options,
                 case_db=case_db,
                 stage_reuse_blocked=stage_reuse_blocked,
+                live_output=live_output,
                 skip_groups=plan["options"]["skip_groups"],
                 skip_tasks=plan["options"]["skip_tasks"],
                 e01_partition_start_sector=e01_partition_start_sector,
@@ -641,7 +652,7 @@ def run_triage_mode(
             unregister_tool_output_dir(own_inner_dir)
             unregister_run_output_dir(output_dir)
             if cache_enabled:
-                disable_evidence_path_cache(input_root.root_path)
+                disable_evidence_path_cache(None if live_output else input_root.root_path)
     except BaseException as exc:
         control_watcher.stop()
         progress.fail(exc)
@@ -743,6 +754,7 @@ def _run_triage_stages(
     collector_options: Mapping[str, Mapping[str, object]] | None = None,
     case_db: bool = True,
     stage_reuse_blocked: bool = False,
+    live_output: bool = False,
     skip_groups: Sequence[str] = (),
     skip_tasks: Sequence[str] = (),
     e01_partition_start_sector: int | None = None,
@@ -1754,7 +1766,9 @@ def _run_triage_stages(
                 for key, value in (getattr(image_result, "recovered_root_manifest", None) or {}).items()
                 if key.startswith("native_e01_extract_engine")
             },
-            "tool_build": run_tool_build_identity(((collector_options or {}).get("eventlog") or {}).get("evtx_engine")),
+            "tool_build": run_tool_build_identity(
+                ((collector_options or {}).get("eventlog") or {}).get("evtx_engine"), live_output=live_output
+            ),
         },
         input_root=input_root,
         notes=[
@@ -1828,7 +1842,7 @@ def archive_known_good_feeds(feeds: Sequence[str | Path], archive_dir: Path) -> 
     return records
 
 
-def run_tool_build_identity(evtx_engine: object = None) -> dict[str, object]:
+def run_tool_build_identity(evtx_engine: object = None, *, live_output: bool = False) -> dict[str, object]:
     """Version and source digest of the rapidtriage package that ran, and its native engines.
 
     ``native_engines`` (:func:`~rapidtriage.core.native_engines.engine_statuses`) names, per
@@ -1836,7 +1850,13 @@ def run_tool_build_identity(evtx_engine: object = None) -> dict[str, object]:
     Rust build (file, sha256, version, source digest): the package digest covers no compiled
     engine. ``evtx_engine`` is the eventlog collector option (``collector_options``), which
     overrides the environment for EVTX, so the EVTX entry is the selection the rows got."""
-    return {**package_source_identity(), "native_engines": engine_statuses(str(evtx_engine) if evtx_engine else None)}
+    statuses = engine_statuses(str(evtx_engine) if evtx_engine else None)
+    if live_output:
+        for status in statuses:
+            if status["engine"] == "collect":
+                status["active"] = "python"
+                status["fallback_reason"] = "live-output-in-evidence: Python reads the changing run output"
+    return {**package_source_identity(), "native_engines": statuses}
 
 
 @functools.cache

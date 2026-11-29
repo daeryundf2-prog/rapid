@@ -43,7 +43,9 @@ The launcher will:
 The EVTX decoder, registry hive reader, $MFT/$UsnJrnl parser, E01 extraction and collection scan have Rust builds
 (staged in the gitignored `native` folder of the `rapidtriage` package) that produce the same rows as the Python engines, faster. Each is used by
 default when it loads and was built from this checkout's Rust sources (a build that predates them is
-stale and refused). If the collection engine falls back, the doctor and the run audit record the reason.
+stale and refused). If the collection extension cannot load, the doctor and the run audit record the reason.
+Writable runs that include their own changing output in the input use the live Python walk.
+The run audit records this choice under `tool_build.native_engines`.
 The other parsers also log a fallback warning. Step 3
 builds the engines when `cargo` is installed (also when they load: cargo rebuilds only what
 changed), else copies them from `-NativeWheel` when one does not load, else warns and continues on
