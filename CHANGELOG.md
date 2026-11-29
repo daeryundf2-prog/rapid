@@ -232,7 +232,8 @@
   midnight the panel says so and offers the buckets, with their exact edges), the range chip
   keeps the zone ("시간 2026-10-22 00:00 ~ 23:59 KST"), and the counts come from
   `GET /api/runs/{id}/timeline-histogram?instants=1` — new opt-in: only the events a time
-  condition can select, so a range's count is the list it opens; the zone-undetermined wall
+  condition can select, so with no other condition a range's count is the timeline list it opens
+  (the counts are the whole case's; other conditions still narrow the list); the zone-undetermined wall
   clocks it leaves out are reported as `zone_undetermined_events` and named under the ranges (the
   default response is unchanged). A pressed range clears on a second press; a cursor range stays
   pressed on the instant it was applied to while the narrowed list moves the cursor

@@ -328,7 +328,8 @@ describe("조건 panel outside the timeline listing", () => {
     window.location.hash = "";
   });
 
-  for (const collection of ["files", "docs", "artifacts", "search", "analysis", "indicators", "registry"]) {
+  // The explorers that mount the 조건 panel (the registry explorer has its own key pane).
+  for (const collection of ["files", "docs", "artifacts", "search", "analysis", "indicators"]) {
     it(`${collection}: no 사건 기간 ranges or day chips, no histogram request, the reason instead`, () => {
       const hash = `#/case/r1/${collection}`;
       window.location.hash = hash;

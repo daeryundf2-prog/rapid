@@ -401,4 +401,12 @@ describe("날짜별 활동 (F6)", () => {
     expect(activityBars(undefined, "utc").busiest).toBeNull();
     expect(activityBars(payload([["2026-01-01T00:00:00Z", 0]]), "utc").bars).toEqual([]);
   });
+
+  it("a bucket in a repeated midnight hour (Asia/Amman 2021-10-29) falls back to the server buckets", () => {
+    // Amman's clocks went back at 01:00 → 00:00 on 10-29: midnight happens at 21:00Z and 22:00Z.
+    // The 21:00Z bucket precedes the day the zone resolves (22:00Z); it must not crash.
+    const activity = activityBars(payload([["2021-10-28T21:00:00Z", 1]]), "Asia/Amman");
+    expect(activity.total).toBe(1);
+    expect(activity.bars.reduce((sum, bar) => sum + bar.count, 0)).toBe(1);
+  });
 });
