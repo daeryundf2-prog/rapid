@@ -460,9 +460,13 @@
   (`dimension_source: image-header`) with `decode_status: decoder-pixel-limit`,
   metadata only — a 160 KB PNG of 15000×11000 cost ~1.5 GB — and the PNG EXIF
   fallback no longer calls `getexif()` (which decodes the canvas) past it.
-  `Image.open` is limited to JPEG, PNG, GIF, BMP, TIFF and WebP (a renamed
-  XBM/TGA/EPS gets 415 from `source-thumbnail`). The mac/Linux start and smoke
-  scripts pick a Python 3.11+ interpreter and refuse an older existing venv.
+  WebP sizes come from the RIFF header (`VP8 `/`VP8L`/`VP8X`) and Pillow never
+  opens a WebP above the ceiling: its opener commits the W×H×4 canvas (a 3 KB
+  lossless 9000×9000 file held ~650 MB; the other formats allocate nothing on
+  open, measured at 9000×9000). `Image.open` is limited to JPEG, PNG, GIF, BMP,
+  TIFF and WebP (a renamed XBM/TGA/EPS gets 415 from `source-thumbnail`). The
+  mac/Linux start and smoke scripts take the first Python 3.11+ among `python3`,
+  `python3.20` … `python3.11` and `python`, and refuse an older existing venv.
 
 - `windows-os-account-summary` rows from `.reg` exports could differ between
   runs on the same evidence. Merging account hints for

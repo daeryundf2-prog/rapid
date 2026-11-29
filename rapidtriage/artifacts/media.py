@@ -28,7 +28,7 @@ except ImportError:
     Image = None  # type: ignore[assignment]
 
 from ..core.forensic_accuracy import build_accuracy_gate
-from ..core.image_io import PILLOW_OPEN_FORMATS, imread_unicode_safe
+from ..core.image_io import PILLOW_OPEN_FORMATS, imread_unicode_safe, webp_header_size
 from ..core.models import ArtifactRecord
 from ..core.submission import compute_hashes
 
@@ -65,14 +65,23 @@ def decode_pixel_limit(image_module) -> int:
 
 
 def header_pixel_size(path: Path) -> tuple[int, int] | None:
-    """(width, height) from the format plugin's header parse: no pixels decoded, and taken before
-    Pillow's decompression-bomb check, so an image over every limit still reports its size."""
-    image_module = pillow_image()
-    if image_module is None:
-        return None
+    """(width, height) from the header alone: no pixels decoded, and taken before Pillow's
+    decompression-bomb check, so an image over every limit still reports its size. WebP is parsed
+    natively (Pillow's WebP opener allocates the canvas); other formats by their plugin's header
+    parse, which allocates nothing (audited per format at 9000×9000)."""
     try:
         with open(path, "rb") as handle:
             prefix = handle.read(16)
+    except OSError:
+        return None
+    if prefix[:4] == b"RIFF" and prefix[8:12] == b"WEBP":
+        return webp_header_size(path)
+    image_module = pillow_image()
+    # A stand-in Image module without the plugin registry (tests) has no header parser to offer.
+    if image_module is None or not hasattr(image_module, "OPEN"):
+        return None
+    try:
+        with open(path, "rb") as handle:
             for format_id in PILLOW_OPEN_FORMATS:
                 if format_id not in image_module.OPEN:
                     image_module.init()
@@ -89,6 +98,12 @@ def header_pixel_size(path: Path) -> tuple[int, int] | None:
     except OSError:
         return None
     return None
+
+
+def pixels_over_ceiling(path: Path, image_module) -> bool:
+    """Header says more pixels than decode_pixel_limit: Pillow must not open (or decode) the file."""
+    size = header_pixel_size(path)
+    return size is not None and size[0] * size[1] > decode_pixel_limit(image_module)
 
 
 def pixel_limit_reason(size: tuple[int, int] | None) -> str:
@@ -313,10 +328,10 @@ class PillowCv2Compat:
         image_module = pillow_image()
         if image_module is None:
             return None
+        if pixels_over_ceiling(Path(path), image_module):
+            return None
         try:
             with open_evidence_image(image_module, path) as image:
-                if image.width * image.height > decode_pixel_limit(image_module):
-                    return None
                 if image.mode not in {"L", "RGB", "RGBA"}:
                     image = image.convert("RGBA" if "A" in image.getbands() else "RGB")
                 return PillowMatrix(image.copy())
@@ -556,6 +571,10 @@ def preview_image_profile(path: Path) -> dict[str, object]:
     image_module = pillow_image()
     if image_module is None:
         profile["parse_status"] = "pillow-unavailable"
+        return profile
+    if pixels_over_ceiling(path, image_module):
+        profile["parse_status"] = "pixel-limit"
+        profile["width"], profile["height"] = header_pixel_size(path) or (None, None)
         return profile
     try:
         with open_evidence_image(image_module, path) as image:
@@ -1945,11 +1964,12 @@ def pillow_exif_gps_profile(path: Path) -> dict[str, object] | None:
     image_module = pillow_image()
     if image_module is None:
         return None
+    # Header size first: PNG keeps eXIf after the pixels (getexif() would decode the canvas) and
+    # Pillow's WebP opener allocates it — over the ceiling, Pillow does not touch the file.
+    if pixels_over_ceiling(path, image_module):
+        return None
     try:
         with open_evidence_image(image_module, path) as image:
-            # PNG keeps eXIf after the pixels: getexif() would decode the whole canvas (ceiling first).
-            if image.width * image.height > decode_pixel_limit(image_module):
-                return None
             exif = image.getexif() if hasattr(image, "getexif") else {}
             if not exif:
                 return None

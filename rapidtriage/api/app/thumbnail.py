@@ -16,7 +16,7 @@ from pathlib import Path
 
 from fastapi import HTTPException
 
-from ...core.image_io import PILLOW_OPEN_FORMATS
+from ...core.image_io import PILLOW_OPEN_FORMATS, webp_header_size
 
 THUMBNAIL_DEFAULT_SIZE = 160
 THUMBNAIL_MAX_SIZE = 512
@@ -59,6 +59,11 @@ def render_thumbnail_jpeg(source_path: Path, size: int) -> bytes:
     limit = THUMBNAIL_MAX_PIXELS
     if Image.MAX_IMAGE_PIXELS:
         limit = min(limit, int(Image.MAX_IMAGE_PIXELS))
+    # Pillow's WebP opener commits the W×H×4 canvas before any size check: read a WebP's size from
+    # its RIFF header and refuse it here (other plugins parse only the header on open).
+    webp_size = webp_header_size(source_path)
+    if webp_size is not None and webp_size[0] * webp_size[1] > limit:
+        raise HTTPException(status_code=413, detail="source image has too many pixels for a thumbnail")
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("error", Image.DecompressionBombWarning)

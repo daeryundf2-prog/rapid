@@ -138,6 +138,44 @@ class WebOnlyImageDecodingTests(unittest.TestCase):
             self.assertIsNone(media.pillow_exif_gps_profile(png))
         self.assertEqual(load.call_count, 0)
 
+    def test_webp_sizes_come_from_the_riff_header(self) -> None:
+        # Re-review 2 P2: VP8 (lossy), VP8L (lossless) and VP8X (lossy + alpha) read without Pillow.
+        from rapidtriage.core.image_io import webp_header_size
+
+        cases = {
+            "lossy.webp": (Image.new("RGB", (37, 23), (9, 90, 200)), {"quality": 60}),
+            "lossless.webp": (Image.new("RGB", (37, 23), (9, 90, 200)), {"lossless": True}),
+            "alpha.webp": (Image.new("RGBA", (37, 23), (9, 90, 200, 128)), {"quality": 60}),
+        }
+        chunks = set()
+        for name, (image, options) in cases.items():
+            path = self.photo.with_name(name)
+            image.save(path, format="WEBP", **options)
+            chunks.add(path.read_bytes()[12:16])
+            self.assertEqual(webp_header_size(path), (37, 23), name)
+        self.assertEqual(chunks, {b"VP8 ", b"VP8L", b"VP8X"})
+        self.assertIsNone(webp_header_size(self.photo))
+
+    def test_a_webp_over_the_ceiling_is_never_opened_by_pillow(self) -> None:
+        # Re-review 2 P2: Pillow's WebP opener commits the W×H×4 canvas (3 KB 9000×9000 → ~650 MB).
+        from PIL import WebPImagePlugin
+
+        from rapidtriage.api.app import thumbnail
+
+        webp = self.photo.with_name("wide.webp")
+        Image.new("RGB", (40, 20)).save(webp, format="WEBP", lossless=True)
+        real_open = WebPImagePlugin.WebPImageFile._open
+        with patch.object(media, "cv2", PillowCv2Compat()), patch.object(media, "IMAGE_DECODE_MAX_PIXELS", 100), patch.object(
+            thumbnail, "THUMBNAIL_MAX_PIXELS", 100
+        ), patch.object(WebPImagePlugin.WebPImageFile, "_open", autospec=True, side_effect=real_open) as opened:
+            details = build_image_record(webp).details
+            with self.assertRaises(HTTPException) as raised:
+                render_thumbnail_jpeg(webp, 64)
+        self.assertEqual(opened.call_count, 0)
+        self.assertEqual(details["decode_status"], "decoder-pixel-limit")
+        self.assertEqual((details["width"], details["height"]), (40, 20))
+        self.assertEqual(raised.exception.status_code, 413)
+
     def test_a_renamed_non_decodable_format_is_refused(self) -> None:
         # Review #116 P3: Image.open is limited to the formats Rapid decodes.
         renamed = self.photo.with_name("renamed.jpg")

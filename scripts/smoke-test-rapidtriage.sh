@@ -77,7 +77,9 @@ python_ok() {
 }
 
 system_python() {
-  for candidate in python3 python3.13 python3.12 python3.11 python; do
+  # python3 first, then every python3.N newest first (3.20 … 3.11), so a 3.9 `python3` beside an
+  # installed 3.14 still finds 3.14.
+  for candidate in python3 $(seq -f 'python3.%g' 20 -1 11) python; do
     if command -v "$candidate" >/dev/null 2>&1 && python_ok "$candidate"; then
       "$candidate" "$@"
       return $?
