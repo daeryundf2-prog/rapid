@@ -13,6 +13,8 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from .wsl import WSL_DRIVE_WARNING, warn_wsl_drive_paths
+
 ToolResolver = Callable[[str], str | None]
 
 OK = "ok"
@@ -62,6 +64,8 @@ def run_doctor(
     port: int = 8765,
     app_data_dir: Path | None = None,
     static_dir: Path | None = None,
+    input_path: Path | None = None,
+    output_dir: Path | None = None,
     tool_resolver: ToolResolver = shutil.which,
     include_port_check: bool = True,
     write_probe: bool = True,
@@ -80,6 +84,23 @@ def run_doctor(
         check_email_tools(tool_resolver),
         check_native_engines(),
     ]
+    source = input_path if input_path is not None else Path(".")
+    windows_command = warn_wsl_drive_paths(source, output_dir)
+    if windows_command:
+        checks.append(
+            DoctorCheck(
+                name="wsl-drive-io",
+                category="storage",
+                status=WARN,
+                summary=WSL_DRIVE_WARNING,
+                details={
+                    "input_path": str(source),
+                    "output_dir": str(output_dir) if output_dir else None,
+                    "windows_command": windows_command,
+                },
+                remediation=f"In native Windows PowerShell, fill in any path variables: {windows_command}",
+            )
+        )
     if include_port_check:
         checks.append(check_port_available(host, port))
 

@@ -119,6 +119,20 @@ http://127.0.0.1:8765
 
 ## Evidence Input Guidance
 
+When either the evidence or the output is on a Windows drive, opening many files through
+WSL paths such as `/mnt/c` can slow a scan. Check both paths before starting in WSL:
+
+```bash
+python -m rapidtriage doctor --input-path /mnt/c/evidence --output-dir /mnt/d/results
+```
+
+The warning is advisory and the run continues. For direct drive access, activate the
+Windows virtual environment in PowerShell and use the same run options with Windows paths:
+
+```powershell
+python -m rapidtriage run 'C:\evidence' --mode fraud --read-only --output-dir 'D:\results'
+```
+
 Recommended first workflow:
 
 1. Mount or extract the evidence image using your trusted forensic workflow.
