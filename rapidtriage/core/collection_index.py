@@ -17,7 +17,7 @@ from itertools import islice
 from pathlib import Path
 from typing import NamedTuple
 
-from .collect_engine import selected_module
+from .collect_engine import ENGINE_ENV, selected_module
 from .link_safe_walk import info_is_link
 
 HEAD_BYTES = 4096
@@ -229,6 +229,7 @@ class CollectionIndex:
         scratch_dir: Path | None,
         hash_candidate: Callable[[Path], bool] | None = None,
         signature_candidate: Callable[[Path], bool] | None = None,
+        prefetch_hashes: bool = True,
     ) -> None:
         from ..artifacts.media import (
             AUDIO_EXTENSIONS,
@@ -239,12 +240,16 @@ class CollectionIndex:
 
         media = (
             IMAGE_EXTENSIONS | PSD_EXTENSIONS | AUDIO_EXTENSIONS | VIDEO_EXTENSIONS
-            if media_hashes
+            if prefetch_hashes and media_hashes
             else set()
         )
         module = selected_module()
         workers = _worker_count()
-        pool = nullcontext() if module else ThreadPoolExecutor(max_workers=workers)
+        # Auto can use the native walker, but OpenSSL's triple hash is faster
+        # than the native implementation on arm64. Explicit Rust stays available.
+        auto_hashing = prefetch_hashes and os.environ.get(ENGINE_ENV, "").strip().lower() == "auto"
+        native_scan = module if not auto_hashing else None
+        pool = nullcontext() if native_scan else ThreadPoolExecutor(max_workers=workers)
         sizes: Counter[int] = Counter()
         junctions: dict[str, str] = {}
         link_files: dict[str, os.stat_result] = {}
@@ -297,7 +302,7 @@ class CollectionIndex:
                             if stat.S_ISDIR(info.st_mode):
                                 pending.append(path)
                             elif (
-                                files_enabled
+                                prefetch_hashes and files_enabled
                                 and stat.S_ISREG(info.st_mode)
                                 and path.is_relative_to(scan_root)
                             ):
@@ -311,7 +316,7 @@ class CollectionIndex:
                     if info is None or not original.visible or not stat.S_ISREG(info.st_mode):
                         continue
                     link_names.setdefault(identity(original.path, info), []).append(original.path)
-                    if original.path not in link_files and files_enabled and Path(alias).is_relative_to(scan_root):
+                    if prefetch_hashes and files_enabled and original.path not in link_files and Path(alias).is_relative_to(scan_root):
                         if hash_candidate is None or hash_candidate(Path(alias)):
                             sizes[info.st_size] += 1
                     # Prefer the physical path for the one-open job for this file.
@@ -334,7 +339,7 @@ class CollectionIndex:
                     path = Path(entry.path)
                     size = info.st_size
                     in_scope = files_enabled and path.is_relative_to(scan_root)
-                    full = (
+                    full = prefetch_hashes and (
                         glob_match and number <= FINGERPRINT_FILE_LIMIT
                         and size <= FINGERPRINT_HASH_LIMIT
                         or path.suffix.lower() in media
@@ -368,8 +373,8 @@ class CollectionIndex:
             while batch := list(islice(stream, BATCH_SIZE)):
                 requests = [(path, full) for path, full, _ in batch]
                 rows = (
-                    module.scan_files(requests, workers)
-                    if module
+                    native_scan.scan_files(requests, workers)
+                    if native_scan
                     else executor.map(_scan_file, requests)
                 )
                 for (path, _, info), (head, hashes, head_error, hash_error) in zip(

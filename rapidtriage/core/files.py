@@ -350,6 +350,7 @@ def enable_evidence_path_cache(
     categories: Sequence[str] = (),
     path_contains: Sequence[str] = (),
     signature_scan: bool = True,
+    prefetch_hashes: bool = True,
 ) -> None:
     """Start a collection for a run root. Rootless callers retain the lazy path-only cache."""
     global _EVIDENCE_PATH_CACHE_ENABLED, _EVIDENCE_PATH_CACHE_USERS
@@ -383,7 +384,7 @@ def enable_evidence_path_cache(
                         is_tool_output_dir, scan_root=scan_root or root, known_good_limit=known_good_limit,
                         media_hashes=media_hashes, files_enabled=files_enabled, scratch_dir=scratch,
                         hash_candidate=hash_candidate if categories or path_filters else None,
-                        signature_candidate=signature_candidate,
+                        signature_candidate=signature_candidate, prefetch_hashes=prefetch_hashes,
                     )
                     entries = []
                     for entry in index.glob_entries():

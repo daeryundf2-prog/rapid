@@ -605,12 +605,11 @@ def run_triage_mode(
             else:
                 enable_evidence_path_cache(
                     input_root.root_path, scan_root=resolve_scan_root(input_root.root_path, profile),
-                    known_good_limit=known_good_max_hash_bytes if known_good_hash_feeds else -1,
-                    media_hashes=progress.task_should_run("media-image"),
+                    # Fingerprint, media and duplicate digests belong to their tasks,
+                    # where progress and cooperative cancellation are available.
+                    prefetch_hashes=False,
                     files_enabled=progress.task_should_run("files"),
                     scratch_parent=output_dir.parent,
-                    categories=profile.file_scan_categories,
-                    path_contains=profile.file_scan_path_contains,
                     signature_scan=progress.task_should_run("windows-filesystem"),
                 )
             cache_enabled = True
