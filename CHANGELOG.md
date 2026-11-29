@@ -445,9 +445,12 @@
   transition log, appends `job-reimported` with `prior_summary_sha256`, and
   keeps the replaced summary in the append-only `runs-import-revisions.jsonl`
   beside `runs.json` (`RunJobStore.import_revisions`); re-importing the same
-  bytes records nothing. `POST /api/runs/import` now rechecks the
+  bytes records nothing (a run imported before digests were recorded cannot be
+  compared: its next import is a revision with `prior_summary_sha256: null`).
+  `POST /api/runs/import` now rechecks the
   `rapidtriage-run-summary.json` inside the named folder like the case-DB and
-  catalog importers (a link out of the output roots or into evidence is 422)
+  catalog importers (a link out of the output roots or into evidence, or a
+  folder under the summary's name, is 422)
   and both it and `load_run_summary` read only a regular file up to 64 MiB
   (`rapidtriage/core/run_summary_file.py`). `GET /api/case-catalog` and
   `POST /api/case-catalog/add-run` without `catalog` resolve the default

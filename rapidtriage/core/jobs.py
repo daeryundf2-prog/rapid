@@ -754,8 +754,10 @@ class RunJobStore:
                 )
             else:
                 prior_digest = imported_summary_sha256(existing)
-                if prior_digest == digest or (prior_digest is None and existing.summary == summary):
-                    return existing  # the same summary again: nothing to record
+                if prior_digest == digest:
+                    return existing  # the same bytes again: nothing to record
+                # A run imported before digests were recorded cannot be shown to hold the
+                # same bytes, so its next import is recorded as a revision too.
                 job.created_at = existing.created_at
                 job.started_at = existing.started_at
                 job.completed_at = existing.completed_at
@@ -765,7 +767,11 @@ class RunJobStore:
                     job,
                     event_type="job-reimported",
                     status="completed",
-                    message="Completed run re-imported with a changed summary",
+                    message=(
+                        "Completed run re-imported with a changed summary"
+                        if prior_digest is not None
+                        else "Completed run re-imported; the registered summary had no recorded digest"
+                    ),
                     details={**details, "prior_summary_sha256": prior_digest},
                 )
                 # The replaced summary is on disk before runs.json names the new one.
@@ -784,7 +790,15 @@ class RunJobStore:
                     ],
                 )
             self._jobs[run_id] = job
-            self._write_state_locked()
+            try:
+                self._write_state_locked()
+            except BaseException:
+                # runs.json still names the earlier summary: so does the store.
+                if existing is None:
+                    self._jobs.pop(run_id, None)
+                else:
+                    self._jobs[run_id] = existing
+                raise
         _invalidate_summary_outputs(summary)
         return job
 
@@ -833,7 +847,8 @@ class RunJobStore:
             if log_path is None:
                 return [dict(record) for record in memory]
             try:
-                lines = log_path.read_text(encoding="utf-8").splitlines()
+                # LF only: a record keeps U+2028 / U+2029 inside its strings (ensure_ascii=False).
+                lines = log_path.read_text(encoding="utf-8").split("\n")
             except FileNotFoundError:
                 return []
         records: builtins.list[dict[str, object]] = []

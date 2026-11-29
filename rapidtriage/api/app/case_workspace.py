@@ -115,11 +115,14 @@ def checked_run_summary_path(raw: str, *, label: str) -> Path:
     for a folder, its ``rapidtriage-run-summary.json`` each pass :func:`checked_output_path`.
 
     The child is checked again: a summary that is a link out of the output roots
-    or into evidence is refused (422) like the folder itself.
+    or into evidence is refused (422) like the folder itself. The result is never a
+    folder (422), so no reader descends a second, unchecked level.
     """
     path = Path(checked_output_path(raw, label=label))
     if path.is_dir():
         path = Path(checked_output_path(str(path / RUN_SUMMARY_NAME), label=label))
+    if path.is_dir():
+        raise HTTPException(status_code=422, detail=f"{label} 경로를 허용하지 않습니다: {RUN_SUMMARY_NAME}이(가) 폴더입니다")
     return path
 
 

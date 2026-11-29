@@ -148,6 +148,46 @@ class ReimportRevisionTests(_Sandbox):
         self.assertEqual(updated.transition_log[-1]["details"]["actor"], "operator-b")
         self.assertEqual([record["summary"]["file_count"] for record in store.import_revisions(job.run_id)], [1])
 
+    def test_unicode_line_separators_survive_the_revision_log(self) -> None:
+        run_dir = self.output_root / "sep"
+        write_summary(run_dir, note="line\u2028para\u2029end")
+        run_id = self.import_as("operator-a", run_dir).json()["run_id"]
+        write_summary(run_dir, note="changed")
+        self.assertEqual(self.import_as("operator-b", run_dir).status_code, 201)
+        revisions = RunJobStore(state_path=self.state).import_revisions(run_id)
+        self.assertEqual([record["summary"]["note"] for record in revisions], ["line\u2028para\u2029end"])
+
+    def test_failed_state_write_keeps_the_registered_summary(self) -> None:
+        run_dir = self.output_root / "fail"
+        write_summary(run_dir, file_count=1)
+        run_id = self.store.import_completed_run(run_dir, owner="operator-a").run_id
+        write_summary(run_dir, file_count=2)
+        with mock.patch.object(self.store, "_write_state_locked", side_effect=OSError("disk full")):
+            with self.assertRaises(OSError):
+                self.store.import_completed_run(run_dir, owner="operator-b")
+        self.assertEqual(self.store.get(run_id).summary["file_count"], 1)  # matches runs.json
+        retried = self.store.import_completed_run(run_dir, owner="operator-b")  # recorded, not a no-op
+        self.assertEqual(retried.summary["file_count"], 2)
+        self.assertEqual(RunJobStore(state_path=self.state).get(run_id).summary["file_count"], 2)
+
+    def test_digestless_run_is_recorded_as_a_revision_even_when_equal_in_python(self) -> None:
+        run_dir = self.output_root / "legacy"
+        write_summary(run_dir, verified=True)
+        run_id = self.store.import_completed_run(run_dir, owner="operator-a").run_id
+        # A runs.json written before digests were recorded.
+        state = json.loads(self.state.read_text(encoding="utf-8"))
+        for entry in state["runs"][0]["transition_log"]:
+            entry["details"] = {}
+        self.state.write_text(json.dumps(state), encoding="utf-8")
+        store = RunJobStore(state_path=self.state)
+        write_summary(run_dir, verified=1)  # == True in Python, different bytes and type
+        job = store.import_completed_run(run_dir, owner="operator-b")
+        self.assertIs(type(job.summary["verified"]), int)
+        self.assertEqual(job.transition_log[-1]["event_type"], "job-reimported")
+        self.assertIsNone(job.transition_log[-1]["details"]["prior_summary_sha256"])
+        self.assertEqual(job.transition_log[-1]["details"]["actor"], "operator-b")
+        self.assertIs(store.import_revisions(run_id)[0]["summary"]["verified"], True)
+
 
 class GenericImportConfinementTests(_Sandbox):
     """Item 4: the generic import rechecks the final summary file and reads it bounded."""
@@ -177,6 +217,26 @@ class GenericImportConfinementTests(_Sandbox):
         response = self.import_as("operator-a", run_dir)
         self.assertEqual(response.status_code, 422, response.text)
         self.assertEqual(self.store.list(), [])
+
+    def test_folder_under_the_summary_name_is_not_descended(self) -> None:
+        # run/rapidtriage-run-summary.json/ is a folder whose own summary links outside.
+        target = write_summary(self.home / "elsewhere", secret=SECRET_MARK)
+        nested = self.output_root / "nested" / run_summary_file.RUN_SUMMARY_NAME
+        nested.mkdir(parents=True)
+        try:
+            os.symlink(target, nested / run_summary_file.RUN_SUMMARY_NAME)
+        except (OSError, NotImplementedError) as exc:
+            self.skipTest(f"symlinks unavailable: {exc}")
+        response = self.import_as("operator-a", nested.parent)
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertNotIn(SECRET_MARK, response.text)
+        self.assertEqual(self.store.list(), [])
+        case_db = self.client.post(
+            "/api/case-db/import-run",
+            json={"database": str(self.output_root / "n.db"), "run_output": str(nested.parent), "case_id": "n"},
+        )
+        self.assertEqual(case_db.status_code, 422, case_db.text)
+        self.assertFalse((self.output_root / "n.db").exists())
 
     def test_oversized_summary_is_refused_before_parsing(self) -> None:
         run_dir = self.output_root / "big"
