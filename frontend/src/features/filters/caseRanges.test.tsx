@@ -12,7 +12,7 @@ import { useGridLocalStore } from "../grid/adapter";
 import { makeRef, makeRow } from "../grid/columns/common";
 import { installFetch, jsonResponse, renderWithClient } from "../grid/testSupport";
 import type { TimelineHistogramPayload } from "../views/histogram";
-import { caseRanges, cursorRange, isRange } from "./caseRanges";
+import { caseRanges, cursorLabel, cursorRange, isRange } from "./caseRanges";
 import { FilterBar } from "./FilterBar";
 import { EMPTY_FILTERS, rowMatchesFilters } from "./filterModel";
 import { useFilterStore } from "./filterStore";
@@ -28,18 +28,21 @@ const EVENTS: readonly string[] = [
   "2026-10-26T14:30:00Z",
 ];
 
-/** Hourly server buckets over the events, as GET …/timeline-histogram returns them. */
-function histogramOf(events: readonly string[]): TimelineHistogramPayload {
+/**
+ * Server buckets over the events, as GET …/timeline-histogram returns them: hourly by default, or
+ * `width` ms from `origin` (the server widens odd spans to buckets like 301 s).
+ */
+function histogramOf(events: readonly string[], width = HOUR, origin?: number): TimelineHistogramPayload {
   const times = events.map((at) => Date.parse(at));
-  const start = Math.floor(Math.min(...times) / HOUR) * HOUR;
-  const end = Math.floor(Math.max(...times) / HOUR) * HOUR;
+  const start = origin ?? Math.floor(Math.min(...times) / width) * width;
+  const end = Math.max(...times);
   const buckets: TimelineHistogramPayload["buckets"] = [];
-  for (let at = start, index = 0; at <= end; at += HOUR, index += 1) {
-    const count = times.filter((t) => t >= at && t < at + HOUR).length;
+  for (let at = start, index = 0; at <= end; at += width, index += 1) {
+    const count = times.filter((t) => t >= at && t < at + width).length;
     buckets.push({
       index,
       start: new Date(at).toISOString(),
-      end: new Date(at + HOUR).toISOString(),
+      end: new Date(at + width).toISOString(),
       count,
       by_source: count ? { artifacts: count } : {},
     });
@@ -48,7 +51,7 @@ function histogramOf(events: readonly string[]): TimelineHistogramPayload {
     total_events: events.length,
     parsed_events: events.length,
     unparsed_events: 0,
-    bucket_seconds: 3600,
+    bucket_seconds: width / 1000,
     bucket_count: buckets.length,
     range_start: buckets[0]?.start ?? null,
     range_end: buckets.at(-1)?.end ?? null,
@@ -57,11 +60,13 @@ function histogramOf(events: readonly string[]): TimelineHistogramPayload {
   };
 }
 
-const rows: GridRow[] = EVENTS.map((timestamp, index) =>
-  makeRow(makeRef("timeline", `/events/${index}`), { title: `e${index}`, timestamp }),
-);
-const selected = (from: string | undefined, to: string | undefined) =>
-  rows.filter((row) => rowMatchesFilters(row, { ...EMPTY_FILTERS, from, to }, "Asia/Seoul")).length;
+const rowsOf = (events: readonly string[]): GridRow[] =>
+  events.map((timestamp, index) =>
+    makeRow(makeRef("timeline", `/events/${index}`), { title: `e${index}`, timestamp }),
+  );
+const rows = rowsOf(EVENTS);
+const selected = (from: string | undefined, to: string | undefined, list: readonly GridRow[] = rows) =>
+  list.filter((row) => rowMatchesFilters(row, { ...EMPTY_FILTERS, from, to }, "Asia/Seoul")).length;
 
 describe("caseRanges", () => {
   it("names the case span, the busiest / first / last day and each active day, in the display zone", () => {
@@ -88,14 +93,45 @@ describe("caseRanges", () => {
   it("one active day: only 사건 전체; no events: nothing", () => {
     const one = caseRanges(histogramOf(["2026-10-22T05:10:00Z", "2026-10-22T06:20:00Z"]), "utc");
     expect(one.ranges.map((r) => r.label)).toEqual(["사건 전체"]);
-    expect(caseRanges(undefined, "utc")).toEqual({ ranges: [], days: [], total: 0 });
+    expect(caseRanges(undefined, "utc")).toEqual({ ranges: [], days: [], total: 0, unit: "day" });
   });
 
-  it("cursor ± spans are minute bounds; isRange compares instants", () => {
+  it("odd-width server buckets keep their exact edges: a range selects exactly what it counts", () => {
+    // 301 s buckets; one crosses UTC midnight, so the bars are the server buckets themselves.
+    // The busiest bucket starts at 00:04:33 — a minute bound would pull in the 00:04:32 event.
+    const events = [
+      "2026-10-21T22:00:00Z",
+      "2026-10-22T00:04:32Z",
+      "2026-10-22T00:04:33Z",
+      "2026-10-22T00:04:34Z",
+      "2026-10-22T18:00:00Z",
+    ];
+    const origin = Date.parse("2026-10-22T00:04:33Z") - 25 * 301_000;
+    const { ranges, days, unit } = caseRanges(histogramOf(events, 301_000, origin), "utc");
+    expect(unit).toBe("range");
+    expect(days).toEqual([]);
+    const busiest = ranges.find((r) => r.id === "busiest");
+    expect(busiest?.count).toBe(2);
+    for (const range of ranges) expect(selected(range.from, range.to, rowsOf(events))).toBe(range.count);
+  });
+
+  it("cursor ± spans are exact instants, labelled with the zone at that instant", () => {
     const at = Date.parse("2026-10-22T05:10:27Z");
-    expect(cursorRange(at, 5 * 60_000)).toEqual({ from: "2026-10-22T05:05Z", to: "2026-10-22T05:15Z" });
-    expect(isRange("2026-10-22T05:05:00.000Z", "2026-10-22T05:15Z", cursorRange(at, 5 * 60_000))).toBe(true);
-    expect(isRange(undefined, "2026-10-22T05:15Z", cursorRange(at, 5 * 60_000))).toBe(false);
+    const five = cursorRange(at, 5 * 60_000);
+    expect(five).toEqual({ from: "2026-10-22T05:05:27.000Z", to: "2026-10-22T05:15:27.000Z" });
+    const around = rowsOf(["2026-10-22T05:05:10Z", "2026-10-22T05:10:27Z", "2026-10-22T05:15:40Z"]);
+    expect(selected(five.from, five.to, around)).toBe(1);
+    // New York's repeated hour: the same wall clock, two zones.
+    expect(cursorLabel(Date.parse("2026-11-01T05:30:00Z"), "America/New_York")).toBe("11-01 01:30:00 EDT");
+    expect(cursorLabel(Date.parse("2026-11-01T06:30:00Z"), "America/New_York")).toBe("11-01 01:30:00 EST");
+  });
+
+  it("isRange compares what the bounds select, at the precision each `to` is written in", () => {
+    const day = { from: "2026-10-21T15:00Z", to: "2026-10-22T14:59Z" };
+    expect(isRange("2026-10-21T15:00:00.000Z", "2026-10-22T14:59Z", day)).toBe(true);
+    // A shared link ending at the minute's first millisecond selects less than the whole minute.
+    expect(isRange("2026-10-21T15:00Z", "2026-10-22T14:59:00.000Z", day)).toBe(false);
+    expect(isRange(undefined, "2026-10-22T14:59Z", day)).toBe(false);
   });
 });
 
@@ -108,14 +144,14 @@ describe("조건 panel quick ranges on a past case", () => {
     window.location.hash = hash;
     useAppStore.setState({ route: parseHash(hash) });
     useFilterStore.setState({ filters: EMPTY_FILTERS, report: null });
-    useGridLocalStore.setState({ focusedRow: null });
+    useGridLocalStore.setState({ focusedRow: null, focusedRowKey: null });
     installFetch({ "timeline-histogram": () => jsonResponse(histogramOf(EVENTS)) });
   });
   afterEach(() => {
     cleanup();
     vi.useRealTimers();
     vi.unstubAllGlobals();
-    useGridLocalStore.setState({ focusedRow: null });
+    useGridLocalStore.setState({ focusedRow: null, focusedRowKey: null });
     window.location.hash = "";
   });
 
@@ -165,21 +201,51 @@ describe("조건 panel quick ranges on a past case", () => {
     expect(useFilterStore.getState().filters.from).toBeUndefined();
   });
 
+  const focus = (row: GridRow | null) =>
+    act(() => useGridLocalStore.setState({ focusedRow: row, focusedRowKey: row?.rowKey ?? null }));
+  const cursorGroup = (group: HTMLElement) => within(group).getByRole("group", { name: "커서 행 기준 범위" });
+  const spanButton = (group: HTMLElement, label: string) =>
+    within(cursorGroup(group)).getByRole("button", { name: `커서 행 ${label}` }) as HTMLButtonElement;
+
   it("커서 ± needs a focused row with a time; then it narrows around that row", async () => {
     const group = await openPanel();
-    const cursor = within(group).getByRole("group", { name: "커서 행 기준 범위" });
-    expect((within(cursor).getByRole("button", { name: "커서 행 ±5분" }) as HTMLButtonElement).disabled).toBe(
-      true,
-    );
-    act(() => useGridLocalStore.setState({ focusedRow: rows[1] ?? null }));
-    expect(cursor.textContent).toContain("커서 10-22 14:10:00 ±");
-    fireEvent.click(within(cursor).getByRole("button", { name: "커서 행 ±1시간" }));
+    expect(spanButton(group, "±5분").disabled).toBe(true);
+    focus(rows[1] ?? null);
+    expect(cursorGroup(group).textContent).toContain("커서 10-22 14:10:00 KST ±");
+    fireEvent.click(spanButton(group, "±1시간"));
     expect(useFilterStore.getState().filters).toMatchObject({
-      from: "2026-10-22T04:10Z",
-      to: "2026-10-22T06:10Z",
+      from: "2026-10-22T04:10:00.000Z",
+      to: "2026-10-22T06:10:00.000Z",
     });
     // 05:10 ×5 inside, 06:20 outside.
     const { from, to } = useFilterStore.getState().filters;
     expect(selected(from, to)).toBe(5);
+  });
+
+  it("the cursor range stays pressed when the narrowed list moves the cursor; a second press clears", async () => {
+    const group = await openPanel();
+    focus(rows[1] ?? null);
+    fireEvent.click(spanButton(group, "±5분"));
+    // The list refreshed and its focus clamped to another row (06:20).
+    focus(rows[7] ?? null);
+    await waitFor(() => expect(spanButton(group, "±5분").getAttribute("aria-pressed")).toBe("true"));
+    expect(cursorGroup(group).textContent).toContain("커서 10-22 14:10:00 KST ±");
+    fireEvent.click(spanButton(group, "±5분"));
+    expect(useFilterStore.getState().filters.from).toBeUndefined();
+  });
+
+  it("no cursor from a row the grid no longer names, or from a wall clock of undetermined zone", async () => {
+    const group = await openPanel();
+    // An empty list clears the focus key but keeps the last row object (maybe another case's).
+    act(() => useGridLocalStore.setState({ focusedRow: rows[1] ?? null, focusedRowKey: null }));
+    expect(spanButton(group, "±5분").disabled).toBe(true);
+    const wallClock = makeRow(
+      makeRef("timeline", "/events/usb"),
+      { title: "USB 설치", timestamp: "2026-10-22T05:10:00" },
+      { tsZone: "local-unknown" },
+    );
+    focus(wallClock);
+    expect(spanButton(group, "±5분").disabled).toBe(true);
+    expect(spanButton(group, "±5분").title).toContain("시간대가 정해지지 않은 현지 시각");
   });
 });

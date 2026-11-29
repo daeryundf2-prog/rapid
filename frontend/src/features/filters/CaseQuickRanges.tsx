@@ -9,15 +9,36 @@
 
 import { useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
+import type { GridRow } from "../../contracts/collection";
 import { useTimezone } from "../../state/hooks";
 import { useAppStore } from "../../state/store";
-import { parseInstant } from "../../utils/time";
+import { exactEvidenceTime, parseInstant } from "../../utils/time";
 import { useGridLocalStore } from "../grid/adapter";
+import { rowTimeZone } from "../grid/columns/common";
 import { fetchTimelineHistogram } from "../views/HistogramView";
 import { CURSOR_SPANS, caseRanges, cursorLabel, cursorRange, isRange } from "./caseRanges";
 import { useFilterStore } from "./filterStore";
 
 const n = (value: number) => value.toLocaleString("ko-KR");
+
+/** The instant the applied cursor range was anchored on (the panel remounts on every open). */
+let appliedCursorMs: number | null = null;
+
+/**
+ * The cursor row's instant, or why there is none: no row, no time, or a wall clock whose zone the
+ * evidence does not establish (shown as written, never turned into an instant).
+ */
+function cursorOf(row: GridRow | null, tz: string): { ms: number | null; reason: string } {
+  if (!row) return { ms: null, reason: "표에서 시각이 있는 행을 고르면 그 시각 앞뒤로 좁힙니다" };
+  const reading = exactEvidenceTime(row.timestamp, tz, { sourceZone: rowTimeZone(row) });
+  if (reading?.zoneStatus === "wall-clock-zone-undetermined")
+    return {
+      ms: null,
+      reason: "커서 행의 시각은 시간대가 정해지지 않은 현지 시각이라 범위를 만들 수 없습니다",
+    };
+  const ms = parseInstant(row.timestamp)?.getTime() ?? null;
+  return ms === null ? { ms, reason: "커서 행에 시각이 없습니다" } : { ms, reason: "" };
+}
 
 export function CaseQuickRanges() {
   const runId = useAppStore((s) => s.route.runId);
@@ -25,7 +46,11 @@ export function CaseQuickRanges() {
   const from = useFilterStore((s) => s.filters.from);
   const to = useFilterStore((s) => s.filters.to);
   const patch = useFilterStore((s) => s.patchFilters);
-  const focusedRow = useGridLocalStore((s) => s.focusedRow);
+  // The grid's cursor row: only while the grid still names it (an empty list clears the key but
+  // keeps the last row object, which may belong to another case).
+  const focusedRow = useGridLocalStore((s) =>
+    s.focusedRowKey !== null && s.focusedRow?.rowKey === s.focusedRowKey ? s.focusedRow : null,
+  );
   const histogram = useQuery({
     queryKey: ["timeline-histogram", runId] as const,
     queryFn: ({ signal }) => fetchTimelineHistogram(runId ?? "", signal),
@@ -34,18 +59,21 @@ export function CaseQuickRanges() {
     retry: false,
   });
   if (!runId) return null;
-  const { ranges, days } = caseRanges(histogram.data, timezone);
+  const { ranges, days, unit } = caseRanges(histogram.data, timezone);
   // Pressed while the range is this one; a second press clears the range.
   const toggle = (range: { from: string; to: string }) =>
     isRange(from, to, range)
       ? patch({ from: undefined, to: undefined })
       : patch({ from: range.from, to: range.to });
 
-  const cursorMs = parseInstant(focusedRow?.timestamp)?.getTime() ?? null;
-  const cursorRanges = CURSOR_SPANS.map((span) => ({
-    ...span,
-    ...(cursorMs === null ? { from: "", to: "" } : cursorRange(cursorMs, span.ms)),
-  }));
+  const cursor = cursorOf(focusedRow, timezone);
+  // A cursor range stays pressed around the instant it was applied to, even after the narrowed
+  // list moved the cursor to another row: the second press clears it instead of re-anchoring.
+  const applied =
+    appliedCursorMs === null
+      ? undefined
+      : CURSOR_SPANS.find((span) => isRange(from, to, cursorRange(appliedCursorMs as number, span.ms)));
+  const anchorMs = applied ? appliedCursorMs : cursor.ms;
 
   let rangeBody: ReactNode;
   if (histogram.isPending) rangeBody = <span className="filter-empty">사건 기간을 읽는 중…</span>;
@@ -74,20 +102,33 @@ export function CaseQuickRanges() {
   return (
     <div className="filter-quick">
       {rangeBody}
+      {unit === "range" && ranges.length ? (
+        <span className="filter-empty">
+          서버 집계 구간이 표시 시간대의 날짜 경계를 넘어 날짜 대신 구간으로 나눕니다.
+        </span>
+      ) : null}
       <div className="filter-cursor" role="group" aria-label="커서 행 기준 범위">
         <span className="filter-range-label">
-          {cursorMs === null ? "커서 행 ±" : `커서 ${cursorLabel(cursorMs, timezone)} ±`}
+          {anchorMs === null ? "커서 행 ±" : `커서 ${cursorLabel(anchorMs, timezone)} ±`}
         </span>
         <div className="segmented filter-segment">
-          {cursorRanges.map((span) => (
+          {CURSOR_SPANS.map((span) => (
             <button
               key={span.id}
               type="button"
-              disabled={cursorMs === null}
-              aria-pressed={cursorMs !== null && isRange(from, to, span)}
+              disabled={anchorMs === null}
+              aria-pressed={applied?.id === span.id}
               aria-label={`커서 행 ${span.label}`}
-              title={cursorMs === null ? "표에서 시각이 있는 행을 고르면 그 시각 앞뒤로 좁힙니다" : undefined}
-              onClick={() => toggle(span)}
+              title={anchorMs === null ? cursor.reason : undefined}
+              onClick={() => {
+                if (applied?.id === span.id) {
+                  appliedCursorMs = null;
+                  patch({ from: undefined, to: undefined });
+                } else if (anchorMs !== null) {
+                  appliedCursorMs = anchorMs;
+                  patch(cursorRange(anchorMs, span.ms));
+                }
+              }}
             >
               {span.label}
             </button>

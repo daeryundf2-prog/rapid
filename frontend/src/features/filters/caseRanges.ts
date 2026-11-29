@@ -5,13 +5,15 @@
  * per active day, and 커서 ±5분 / ±1시간 / ±1일 around the grid's focused row.
  *
  * The days are the 날짜별 활동 days of the intake overview (`activityBars`: display-zone days, a
- * month past 62 days, the server buckets themselves when they cross a day). Bounds are minute
- * bounds like every other range (`minuteBound`: a `to` covers its whole minute).
+ * month past 62 days, the server buckets themselves when they cross a day). Day and month bounds
+ * are minute bounds like every other range (`minuteBound`: a `to` covers its whole minute); odd
+ * server buckets and the cursor spans are exact instants.
  */
 
-import { formatTimestamp, minuteBound, type TimezoneChoice } from "../../utils/time";
+import { formatTimestamp, minuteBound, type TimezoneChoice, zoneShort } from "../../utils/time";
 import { type Activity, type ActivityBar, activityBars } from "../dashboard/overviewModel";
 import type { TimelineHistogramPayload } from "../views/histogram";
+import { timeWindow } from "./rowConditions";
 
 export interface QuickRange {
   id: string;
@@ -31,13 +33,21 @@ export interface CaseRanges {
   /** One chip per day (month) with events; empty when the bars are raw server ranges. */
   days: QuickRange[];
   total: number;
+  /** "range": the server buckets cross display-zone days, so there are no day presets. */
+  unit: Activity["unit"];
 }
 
 const UNIT_WORD: Record<Activity["unit"], string> = { day: "날", month: "달", range: "구간" };
 
+/**
+ * Bounds of `[startMs, endMs)`: minute bounds when both edges sit on a minute (display-zone days,
+ * months; a `to` minute covers its whole minute), else exact instants — a server bucket of odd
+ * width (301 s) must not pull in the seconds around it.
+ */
 function bounds(startMs: number, endMs: number): { from: string; to: string } {
-  // `endMs` is exclusive: the last minute before it, which the `to` bound covers whole.
-  return { from: minuteBound(startMs), to: minuteBound(endMs - 1) };
+  if (startMs % 60_000 === 0 && endMs % 60_000 === 0)
+    return { from: minuteBound(startMs), to: minuteBound(endMs - 1) };
+  return { from: new Date(startMs).toISOString(), to: new Date(endMs - 1).toISOString() };
 }
 
 function barRange(id: string, label: string, bar: ActivityBar, withDetail = true): QuickRange {
@@ -56,7 +66,7 @@ export function caseRanges(payload: TimelineHistogramPayload | undefined, tz: Ti
   const active = activity.bars.filter((bar) => bar.count > 0);
   const first = active[0];
   const last = active.at(-1);
-  if (!first || !last || !activity.busiest) return { ranges: [], days: [], total: 0 };
+  if (!first || !last || !activity.busiest) return { ranges: [], days: [], total: 0, unit: activity.unit };
   const word = UNIT_WORD[activity.unit];
   const ranges: QuickRange[] = [
     {
@@ -77,7 +87,7 @@ export function caseRanges(payload: TimelineHistogramPayload | undefined, tz: Ti
     activity.unit === "range"
       ? []
       : active.map((bar) => barRange(`day:${bar.startMs}`, bar.label, bar, false));
-  return { ranges, days, total: activity.total };
+  return { ranges, days, total: activity.total, unit: activity.unit };
 }
 
 export interface CursorSpan {
@@ -92,25 +102,31 @@ export const CURSOR_SPANS: readonly CursorSpan[] = [
   { id: "1d", label: "±1일", ms: 86_400_000 },
 ];
 
-/** `atMs` ± `spanMs` as minute bounds. */
+/**
+ * `atMs` ± `spanMs` as exact instants, like the viewer's 타임라인 ±5분 pivot: a minute bound would
+ * stretch "±5분" by up to a minute on each side.
+ */
 export function cursorRange(atMs: number, spanMs: number): { from: string; to: string } {
-  return { from: minuteBound(atMs - spanMs), to: minuteBound(atMs + spanMs) };
+  return { from: new Date(atMs - spanMs).toISOString(), to: new Date(atMs + spanMs).toISOString() };
 }
 
-/** "10-22 14:03:27": the cursor row's time in the display zone (the zone is in the legend). */
+/** "10-22 14:03:27 KST": the cursor row's time in the display zone, its zone at that instant (DST). */
 export function cursorLabel(atMs: number, tz: TimezoneChoice): string {
-  return formatTimestamp(new Date(atMs), tz, { precision: "second" }).slice(5);
+  const date = new Date(atMs);
+  return `${formatTimestamp(date, tz, { precision: "second" }).slice(5)} ${zoneShort(tz, date)}`;
 }
 
-/** The filter's range is `range` (same instants; a bound written another way still matches). */
+/**
+ * The filter's range selects what `range` selects: the same start and the same exclusive end, each
+ * `to` read at the precision it is written in (`14:59Z` covers the minute, `14:59:00.000Z` does not).
+ */
 export function isRange(
   from: string | undefined,
   to: string | undefined,
   range: { from: string; to: string },
 ): boolean {
-  return (
-    Boolean(from && to) &&
-    Date.parse(from ?? "") === Date.parse(range.from) &&
-    Date.parse(to ?? "") === Date.parse(range.to)
-  );
+  if (!from || !to) return false;
+  const applied = timeWindow(from, to);
+  const offered = timeWindow(range.from, range.to);
+  return applied.from === offered.from && applied.until === offered.until;
 }
