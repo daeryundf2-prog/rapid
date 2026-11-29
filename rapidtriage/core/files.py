@@ -19,6 +19,7 @@ from pathlib import Path, PurePosixPath
 from typing import NamedTuple
 
 from . import collection_index
+from .collection_scope import CollectionScope, current_scope, scopes
 from .extraction_failures import (
     ADS_SOURCE_ID,
     FLS_LISTING_NAME,
@@ -251,7 +252,7 @@ def iter_evidence_paths(root: Path, pattern: str = "*") -> Iterable[Path]:
     for the same root, a sub-root, or a simple name pattern are answered from
     that snapshot with results identical to the uncached walk.
     """
-    if _EVIDENCE_PATH_CACHE_ENABLED and _evidence_pattern_is_cacheable(pattern):
+    if current_scope() is not None and _evidence_pattern_is_cacheable(pattern):
         cached = _cached_evidence_paths(root, pattern)
         if cached is not None:
             yield from cached
@@ -281,9 +282,12 @@ def _walk_evidence_paths(
 
 def _memo_walk_lstat(path: str, info: os.stat_result) -> None:
     """Seed the run's stat memo with the walk's ``lstat`` (a non-link stats the same followed)."""
-    _EVIDENCE_STAT_MEMO[(path, False)] = info
+    scope = current_scope()
+    if scope is None:
+        return
+    scope.stats[(path, False)] = info
     if not info_is_link(info):
-        _EVIDENCE_STAT_MEMO.setdefault((path, True), info)
+        scope.stats.setdefault((path, True), info)
 
 
 class _EvidencePathSnapshot:
@@ -299,9 +303,10 @@ class _EvidencePathSnapshot:
 
 def sorted_evidence_paths(root: Path, *, files_only: bool = False) -> Sequence[Path]:
     """Paths in stable, case-insensitive order, shared by passes over the same run root."""
-    if _EVIDENCE_PATH_CACHE_ENABLED:
-        with _EVIDENCE_PATH_CACHE_LOCK:
-            snapshot = _EVIDENCE_PATH_CACHE.get(_evidence_cache_key(root))
+    scope = current_scope()
+    if scope is not None:
+        with scope.lock:
+            snapshot = scope.snapshots.get(_evidence_cache_key(root))
             # Aliases and subroots retain the path spelling of the caller.
             if snapshot is not None and snapshot.root_text == str(root):
                 if snapshot.sorted_all is None:
@@ -318,22 +323,22 @@ def sorted_evidence_paths(root: Path, *, files_only: bool = False) -> Sequence[P
     return sorted(entries, key=lambda path: str(path).lower())
 
 
-# Run-scoped evidence path cache. A single run calls iter_evidence_paths(root,
-# "*") ~100 times across providers; on a 600k-file tree each walk costs
-# minutes. While enabled, the first call for a root materializes the pruned
-# ``rglob("*")`` walk once and every later call for that root (or any
-# sub-root below it) filters the snapshot instead of walking the disk again.
-# The evidence tree is treated as immutable for the duration of a run. The
-# cache is OFF by default so CLI collectors and unit tests keep the uncached
-# behavior; run_triage_mode enables it after preparing the input root and
-# disables (and clears) it in a ``finally``.
-_EVIDENCE_PATH_CACHE: dict[str, _EvidencePathSnapshot] = {}
-_EVIDENCE_PATH_CACHE_ENABLED = False
-# Concurrent runs in one server process each enable/disable the cache; it is
-# only switched off (and cleared) when the last active run disables it.
-_EVIDENCE_PATH_CACHE_USERS = 0
-_INDEX_USERS: Counter[str] = Counter()
-_EVIDENCE_PATH_CACHE_LOCK = threading.Lock()
+# Compatibility for callers inspecting the current run's cache diagnostics.
+def __getattr__(name: str):
+    scope = current_scope()
+    if name == "_EVIDENCE_PATH_CACHE_ENABLED":
+        return scope is not None
+    if name == "_EVIDENCE_PATH_CACHE_USERS":
+        return len(scopes.get())
+    if name == "_EVIDENCE_PATH_CACHE":
+        return scope.snapshots if scope else {}
+    if name == "_EVIDENCE_STAT_MEMO":
+        return scope.stats if scope else {}
+    if name == "_EVIDENCE_RESOLVE_MEMO":
+        return scope.resolves if scope else {}
+    raise AttributeError(name)
+
+
 # pathlib matches glob patterns case-insensitively exactly when the path
 # flavour normalizes case (Windows); mirror that decision for cache filters.
 _EVIDENCE_PATH_CASE_SENSITIVE = os.path.normcase("Aa") == "Aa"
@@ -353,92 +358,70 @@ def enable_evidence_path_cache(
     prefetch_hashes: bool = True,
 ) -> None:
     """Start a collection for a run root. Rootless callers retain the lazy path-only cache."""
-    global _EVIDENCE_PATH_CACHE_ENABLED, _EVIDENCE_PATH_CACHE_USERS
-    with _EVIDENCE_PATH_CACHE_LOCK:
-        if root is not None and root.is_dir():
-            root = root.absolute()
-            key = _evidence_cache_key(root)
-            if not _INDEX_USERS[key]:
-                index = collection_index.CollectionIndex(root)
-                try:
-                    scratch = collection_index.scratch_directory(root, scratch_parent)
-                    path_filters = normalize_text_filters(path_contains)
-                    selected = set(categories)
-                    selected_extensions = {ext for cat in selected for ext in CATEGORY_RULES[cat]["extensions"]}
+    root = root.absolute() if root is not None and root.is_dir() else None
+    scope = CollectionScope(root)
+    scopes.set((*scopes.get(), scope))
+    if root is None:
+        return
+    index = None
+    try:
+        index = collection_index.CollectionIndex(root)
+        scratch = collection_index.scratch_directory(root, scratch_parent)
+        path_filters = normalize_text_filters(path_contains)
+        selected = set(categories)
+        selected_extensions = {ext for cat in selected for ext in CATEGORY_RULES[cat]["extensions"]}
 
-                    def hash_candidate(path: Path) -> bool:
-                        if path_filters and normalized_path_mismatch(str(path), path_filters):
-                            return False
-                        extension = path.suffix.lower()
-                        # An ambiguous extension can qualify by its header after opening.
-                        if (not selected or extension in selected_extensions or extension in MAGIC_PROBE_EXTENSIONS
-                                or extension not in _KNOWN_CATEGORY_EXTENSIONS):
-                            return True
-                        matched, _, _ = classify_file_categories(path, root=scan_root or root)
-                        return not selected.isdisjoint(matched)
+        def hash_candidate(path: Path) -> bool:
+            if path_filters and normalized_path_mismatch(str(path), path_filters):
+                return False
+            extension = path.suffix.lower()
+            # An ambiguous extension can qualify by its header after opening.
+            if (not selected or extension in selected_extensions or extension in MAGIC_PROBE_EXTENSIONS
+                    or extension not in _KNOWN_CATEGORY_EXTENSIONS):
+                return True
+            matched, _, _ = classify_file_categories(path, root=scan_root or root)
+            return not selected.isdisjoint(matched)
 
-                    def signature_candidate(path: Path) -> bool:
-                        return signature_scan and not _signature_skip_reason(path.name, path.suffix.lower())
+        def signature_candidate(path: Path) -> bool:
+            return signature_scan and not _signature_skip_reason(path.name, path.suffix.lower())
 
-                    index.build(
-                        is_tool_output_dir, scan_root=scan_root or root, known_good_limit=known_good_limit,
-                        media_hashes=media_hashes, files_enabled=files_enabled, scratch_dir=scratch,
-                        hash_candidate=hash_candidate if categories or path_filters else None,
-                        signature_candidate=signature_candidate, prefetch_hashes=prefetch_hashes,
-                    )
-                    entries = []
-                    for entry in index.glob_entries():
-                        path = _SnapshotPath(entry.path)
-                        entries.append((path, str(path.relative_to(root))))
-                        if entry.info is not None:
-                            _memo_walk_lstat(entry.path, entry.info)
-                    _EVIDENCE_PATH_CACHE[key] = _EvidencePathSnapshot(str(root), entries)
-                    collection_index.publish(index)
-                except BaseException:
-                    index.close()
-                    raise
-            _INDEX_USERS[key] += 1
-        _EVIDENCE_PATH_CACHE_USERS += 1
-        _EVIDENCE_PATH_CACHE_ENABLED = True
+        index.build(
+            is_tool_output_dir, scan_root=scan_root or root, known_good_limit=known_good_limit,
+            media_hashes=media_hashes, files_enabled=files_enabled, scratch_dir=scratch,
+            hash_candidate=hash_candidate if categories or path_filters else None,
+            signature_candidate=signature_candidate, prefetch_hashes=prefetch_hashes,
+        )
+        entries = []
+        for entry in index.glob_entries():
+            path = _SnapshotPath(entry.path)
+            entries.append((path, str(path.relative_to(root))))
+            if entry.info is not None:
+                _memo_walk_lstat(entry.path, entry.info)
+        scope.snapshots[_evidence_cache_key(root)] = _EvidencePathSnapshot(str(root), entries)
+        scope.index = index
+    except BaseException:
+        if index is not None:
+            index.close()
+        disable_evidence_path_cache(root)
+        raise
 
 
 def disable_evidence_path_cache(root: Path | None = None) -> None:
-    """Release a run's index. The last release also clears the shared path memos."""
-    global _EVIDENCE_PATH_CACHE_ENABLED, _EVIDENCE_PATH_CACHE_USERS
-    with _EVIDENCE_PATH_CACHE_LOCK:
-        _EVIDENCE_PATH_CACHE_USERS = max(0, _EVIDENCE_PATH_CACHE_USERS - 1)
-        if _EVIDENCE_PATH_CACHE_USERS == 0:
-            _EVIDENCE_PATH_CACHE_ENABLED = False
-            _EVIDENCE_PATH_CACHE.clear()
-            _INDEX_USERS.clear()
-            _EVIDENCE_STAT_MEMO.clear()
-            _EVIDENCE_RESOLVE_MEMO.clear()
-            collection_index.clear()
-        elif root is not None:
-            key = _evidence_cache_key(root)
-            if _INDEX_USERS[key] > 1:
-                _INDEX_USERS[key] -= 1
-            elif _INDEX_USERS.pop(key, None):
-                _EVIDENCE_PATH_CACHE.pop(key, None)
-                index = collection_index.remove(root.absolute())
-                if index is not None:
-                    index.close()
-                spellings = (key, index.root_text) if index is not None else (key,)
-                prefixes = tuple(spelling.rstrip(os.sep) + os.sep for spelling in spellings)
-                for memo in (_EVIDENCE_STAT_MEMO, _EVIDENCE_RESOLVE_MEMO):
-                    for item in list(memo):
-                        if item[0].startswith(prefixes):
-                            memo.pop(item, None)
-
-
-# Per-run memo of stat()/resolve() answers for snapshot paths. Every provider
-# filters the shared snapshot with ``path.is_file()`` and many call
-# ``path.resolve()`` per candidate; on Windows each of those is a metadata
-# syscall costing milliseconds, repeated ~50 times per file per run. Like the
-# path snapshot itself, the memo assumes the evidence tree is immutable for
-# the duration of a run and is cleared when the cache is disabled.
-_EVIDENCE_STAT_MEMO: dict[tuple[str, bool], object] = {}
-_EVIDENCE_RESOLVE_MEMO: dict[tuple[str, bool], str] = {}
+    """Release a run's caches, including any references its workers inherited."""
+    stack = scopes.get()
+    if not stack:
+        return
+    scope = stack[-1]
+    if root is not None and scope.root != root.absolute():
+        scope = next((item for item in reversed(stack) if item.root == root.absolute()), scope)
+    scopes.set(tuple(item for item in stack if item is not scope))
+    scope.active = False
+    if scope.index is not None:
+        scope.index.close()
+        scope.index = None
+    scope.snapshots.clear()
+    scope.stats.clear()
+    scope.resolves.clear()
 
 
 class _StatError(NamedTuple):
@@ -459,10 +442,11 @@ class _SnapshotPath(type(Path())):  # type: ignore[misc]
     __slots__ = ()
 
     def stat(self, *, follow_symlinks: bool = True):  # type: ignore[override]
-        if not _EVIDENCE_PATH_CACHE_ENABLED:
+        scope = current_scope()
+        if scope is None:
             return super().stat(follow_symlinks=follow_symlinks)
         key = (str(self), follow_symlinks)
-        cached = _EVIDENCE_STAT_MEMO.get(key)
+        cached = scope.stats.get(key)
         if cached is None:
             try:
                 cached = super().stat(follow_symlinks=follow_symlinks)
@@ -471,7 +455,7 @@ class _SnapshotPath(type(Path())):  # type: ignore[misc]
                 # would pin its traceback (and every caller frame's locals,
                 # e.g. decoded images) for the rest of the run.
                 cached = _StatError(exc.errno, exc.strerror, exc.filename)
-            _EVIDENCE_STAT_MEMO[key] = cached
+            scope.stats[key] = cached
         if isinstance(cached, _StatError):
             # A fresh instance per raise (OSError(errno, ...) maps to the
             # matching subclass, e.g. FileNotFoundError).
@@ -485,30 +469,31 @@ class _SnapshotPath(type(Path())):  # type: ignore[misc]
             return None
 
     def is_file(self, *args: object, **kwargs: object) -> bool:  # type: ignore[override]
-        if args or kwargs or not _EVIDENCE_PATH_CACHE_ENABLED:
+        if args or kwargs or current_scope() is None:
             return super().is_file(*args, **kwargs)
         mode = self._memo_mode()
         return mode is not None and stat_module.S_ISREG(mode)
 
     def is_dir(self, *args: object, **kwargs: object) -> bool:  # type: ignore[override]
-        if args or kwargs or not _EVIDENCE_PATH_CACHE_ENABLED:
+        if args or kwargs or current_scope() is None:
             return super().is_dir(*args, **kwargs)
         mode = self._memo_mode()
         return mode is not None and stat_module.S_ISDIR(mode)
 
     def exists(self, *args: object, **kwargs: object) -> bool:  # type: ignore[override]
-        if args or kwargs or not _EVIDENCE_PATH_CACHE_ENABLED:
+        if args or kwargs or current_scope() is None:
             return super().exists(*args, **kwargs)
         return self._memo_mode() is not None
 
     def resolve(self, strict: bool = False):  # type: ignore[override]
-        if not _EVIDENCE_PATH_CACHE_ENABLED:
+        scope = current_scope()
+        if scope is None:
             return super().resolve(strict=strict)
         key = (str(self), strict)
-        cached = _EVIDENCE_RESOLVE_MEMO.get(key)
+        cached = scope.resolves.get(key)
         if cached is None:
             cached = str(super().resolve(strict=strict))
-            _EVIDENCE_RESOLVE_MEMO[key] = cached
+            scope.resolves[key] = cached
         return type(self)(cached)
 
 
@@ -534,10 +519,11 @@ def _cached_evidence_paths(root: Path, pattern: str) -> list[Path] | None:
     or ``root`` is not an existing directory) so the caller walks normally.
     """
     root_key = _evidence_cache_key(root)
-    with _EVIDENCE_PATH_CACHE_LOCK:
-        if not _EVIDENCE_PATH_CACHE_ENABLED:
-            return None
-        located = _locate_evidence_snapshot(root, root_key)
+    scope = current_scope()
+    if scope is None:
+        return None
+    with scope.lock:
+        located = _locate_evidence_snapshot(root, root_key, scope)
         if located is None:
             if not root.is_dir():
                 return None
@@ -549,9 +535,9 @@ def _cached_evidence_paths(root: Path, pattern: str) -> list[Path] | None:
             # An ancestor snapshot answers every sub-root, so drop snapshots
             # this one now covers to keep memory bounded to one tree.
             prefix = root_key.rstrip(os.sep) + os.sep
-            for key in [key for key in _EVIDENCE_PATH_CACHE if key.startswith(prefix)]:
-                del _EVIDENCE_PATH_CACHE[key]
-            _EVIDENCE_PATH_CACHE[root_key] = snapshot
+            for key in [key for key in scope.snapshots if key.startswith(prefix)]:
+                del scope.snapshots[key]
+            scope.snapshots[root_key] = snapshot
             located = (snapshot, "")
     snapshot, sub_relative = located
     matcher = None if pattern == "*" else _evidence_name_matcher(pattern)
@@ -593,14 +579,14 @@ def _literal_pattern_uses_pattern_casing() -> bool:
     return sys.version_info < (3, 12)
 
 
-def _locate_evidence_snapshot(root: Path, root_key: str) -> tuple[_EvidencePathSnapshot, str] | None:
+def _locate_evidence_snapshot(root: Path, root_key: str, scope: CollectionScope) -> tuple[_EvidencePathSnapshot, str] | None:
     """Find the cached snapshot covering ``root`` and ``root``'s path below it."""
-    snapshot = _EVIDENCE_PATH_CACHE.get(root_key)
+    snapshot = scope.snapshots.get(root_key)
     if snapshot is not None:
         return snapshot, ""
     absolute = Path(root_key)
     for ancestor in absolute.parents:
-        snapshot = _EVIDENCE_PATH_CACHE.get(str(ancestor))
+        snapshot = scope.snapshots.get(str(ancestor))
         if snapshot is None:
             continue
         relative = absolute.relative_to(ancestor)

@@ -48,6 +48,7 @@ from ..audit import (
     write_audit_record,
 )
 from ..carving import CarvingError, run_bounded_carving
+from ..collection_scope import scopes as collection_scopes
 from ..columnar_store import (
     ColumnarStoreUnavailable,
     convert_jsonl_to_parquet,
@@ -2357,7 +2358,10 @@ def collect_artifact_stages(
         check_memory(kind)
 
     if pending or delta_pending:
-        executor = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="rapidtriage-artifact")
+        executor = ThreadPoolExecutor(
+            max_workers=max_workers, thread_name_prefix="rapidtriage-artifact",
+            initializer=collection_scopes.set, initargs=(collection_scopes.get(),),
+        )
         try:
             futures: dict[object, tuple[str, str, Path, object]] = {}
             # Run plan (P2 §3.3 b): only ``max_workers`` providers are submitted

@@ -24,6 +24,7 @@ from ..artifacts import all_providers, collect_cached
 from ..artifacts.windows.antiforensics import redact_recovery_key_text
 from ..artifacts.windows.system_extras import redact_secret_store_text
 from . import collection_index
+from .collection_scope import scopes as collection_scopes
 from .doc_text import (
     OLE_SIGNATURE,
     DocumentText,
@@ -343,6 +344,7 @@ def build_manifest(
     with ThreadPoolExecutor(
         max_workers=manifest_collect_workers(len(providers)),
         thread_name_prefix="rapidtriage-manifest",
+        initializer=collection_scopes.set, initargs=(collection_scopes.get(),),
     ) as executor:
         # executor.map yields in submission order, keeping the manifest
         # provider order deterministic regardless of completion order.

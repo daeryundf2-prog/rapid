@@ -22,6 +22,7 @@ from .artifact_store import (
     artifact_record_contract_summary,
     attach_artifact_record_contracts,
 )
+from .collection_scope import scopes as collection_scopes
 from .eventlog_channels import EVENTLOG_KIND, ChannelCounter
 from .input_root import InputRoot, resolve_input_root
 from .json_safe import json_default
@@ -287,12 +288,14 @@ class _ProviderPump:
         self._done = False
         self._error: BaseException | None = None
         self.cancelled = False
+        self._collection_scopes = collection_scopes.get()
         self.thread = threading.Thread(target=self._produce, name=f"{PROVIDER_THREAD_PREFIX}{kind}", daemon=True)
 
     def start(self) -> None:
         self.thread.start()
 
     def _produce(self) -> None:
+        collection_scopes.set(self._collection_scopes)
         with provider_progress_sink(self._on_message):
             self._produce_rows()
 

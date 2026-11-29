@@ -3,7 +3,10 @@ from __future__ import annotations
 import hashlib
 import os
 import tempfile
+import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -37,6 +40,36 @@ class CollectionHashTaskTests(unittest.TestCase):
         ) as stages:
             run.run_triage_mode(self.root, mode="seizure", output_dir=self.work / "output", overwrite=True)
         stages.assert_called_once()
+
+    def test_build_io_does_not_hold_the_global_path_cache_lock(self):
+        entered, resume = threading.Event(), threading.Event()
+        ready = self.work / "ready"
+        ready.mkdir()
+        data = ready / "file.txt"
+        data.touch()
+        files.enable_evidence_path_cache(ready)
+        self.addCleanup(files.disable_evidence_path_cache, ready)
+        original = collect.CollectionIndex.build
+
+        def wait_for_reader(index, *args, **kwargs):
+            entered.set()
+            if not resume.wait(10):
+                raise AssertionError("build did not resume")
+            return original(index, *args, **kwargs)
+
+        def build():
+            files.enable_evidence_path_cache(self.root)
+            files.disable_evidence_path_cache(self.root)
+
+        with patch.object(collect.CollectionIndex, "build", wait_for_reader), ThreadPoolExecutor(2) as pool:
+            builder = pool.submit(build)
+            try:
+                self.assertTrue(entered.wait(5))
+                reader = pool.submit(copy_context().run, files.sorted_evidence_paths, ready)
+                self.assertEqual(list(reader.result(timeout=2)), [data])
+            finally:
+                resume.set()
+                builder.result(timeout=5)
 
     def test_auto_keeps_python_hashing_with_native_listing(self):
         path = self.root / "sample.mp4"

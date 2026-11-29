@@ -13,11 +13,13 @@ from collections import Counter, deque
 from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
+from contextvars import ContextVar
 from itertools import islice
 from pathlib import Path
 from typing import NamedTuple
 
 from .collect_engine import ENGINE_ENV, selected_module
+from .collection_scope import current_scope
 from .link_safe_walk import REPARSE_TAG_NAME_SURROGATE, info_is_link
 
 HEAD_BYTES = 4096
@@ -562,31 +564,43 @@ class CollectionIndex:
         return None
 
 
-# Immutable indexes are published only after a successful build. Workers serving
-# providers can look up a path even when they run in a different thread.
-_indexes: dict[str, CollectionIndex] = {}
+# Low-level callers can publish independent indexes without starting a run.
+# Replace the mapping on each change so copies of a context stay independent.
+_standalone: ContextVar[dict[str, CollectionIndex]] = ContextVar("standalone_indexes")
 
 
 def publish(index: CollectionIndex):
-    _indexes[index.real_root if os.name == "nt" else index.root_text] = index
+    key = index.real_root if os.name == "nt" else index.root_text
+    _standalone.set({**_standalone.get({}), key: index})
 
 
 def remove(root: Path) -> CollectionIndex | None:
     key = os.path.realpath(root) if os.name == "nt" else str(root.absolute())
-    return _indexes.pop(key, None)
+    indexes = _standalone.get({}).copy()
+    index = indexes.pop(key, None)
+    _standalone.set(indexes)
+    return index
 
 
 def clear():
-    for index in _indexes.values():
+    for index in _standalone.get({}).values():
         index.close()
-    _indexes.clear()
+    _standalone.set({})
+
+
+def _active_indexes():
+    scope = current_scope()
+    if scope is not None:
+        return (scope.index,) if scope.index is not None else ()
+    return tuple(reversed(_standalone.get({}).values()))
 
 
 def index_for(path: Path) -> CollectionIndex | None:
-    if not _indexes:
+    indexes = _active_indexes()
+    if not indexes:
         return None
     key = _absolute(path)
-    for index in reversed(_indexes.copy().values()):
+    for index in indexes:
         if _below(key, index.root_text) or _below(key, index.real_root):
             return index
         if os.name == "nt":
@@ -603,10 +617,11 @@ def index_for(path: Path) -> CollectionIndex | None:
 
 
 def _content(path: Path):
-    if not _indexes:
+    indexes = _active_indexes()
+    if not indexes:
         return None, None
     key = _absolute(path)
-    for index in reversed(_indexes.copy().values()):
+    for index in indexes:
         record = index.content.get(index.key(key))
         if record is not None:
             return index, record
