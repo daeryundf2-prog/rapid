@@ -799,6 +799,19 @@ export function DataGrid(props: DataGridProps = {}) {
     }
     if (lastPublished.current !== focusedRow) publishNow(focusedRow);
   }, [focusedRow, runId, setFocused, publishNow, publishFocusedRow]);
+  // The viewer's "12 / 720" (craft-study S3): the focused row's place in this list as filtered now;
+  // `more` when the total is a lower bound (pages past the loaded ones, or no server total yet).
+  const positionMore = compactMode ? cq.canLoadMore : cq.total === null;
+  useEffect(() => {
+    useGridLocalStore
+      .getState()
+      .setListPosition(
+        focusedRow
+          ? { rowKey: focusedRow.rowKey, index: clampedFocus, count: displayCount, more: positionMore }
+          : null,
+      );
+  }, [focusedRow, clampedFocus, displayCount, positionMore]);
+  useEffect(() => () => useGridLocalStore.getState().setListPosition(null), []);
 
   // Server-sorted deep link: the locator is the JSONL record_index, not the display position;
   // ask the server where that record sits in the sorted order (`locate=` → `sort.position`).

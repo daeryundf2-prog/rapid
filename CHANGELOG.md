@@ -4,6 +4,15 @@
 
 ### Added
 
+- Console detail head (craft-study S3): under the viewer header, the row's place in the list on
+  screen under the current conditions ("5 / 720", "+" when the list has unloaded pages; ↑ ↓ run
+  K / J) and one line of its verdict — glyph · verdict · who set it · when (display zone) ·
+  변경 n회, "Z로 되돌림" when Z put it back — that unfolds into the mark's change history (GET
+  /review-history, loaded only when unfolded). The verdict facts are the case-DB mark the grid
+  lays over the row (`fields.reviewMark`, from GET /review-map; never listed as a record field);
+  a verdict not yet read back says "저장 확인 중" instead of naming the stored author
+  (`frontend/src/features/viewer/DetailContext.tsx`).
+
 - Console verdict keys (design-viewer-keys F15–F26): R/I/X/B, the batch bar, the row menu and
   the viewer header act on one scope (`reviewScope`: two or more selected rows, else the
   viewer's row) that the status bar names before and announces after; after a verdict the

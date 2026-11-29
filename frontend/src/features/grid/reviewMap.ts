@@ -38,8 +38,9 @@ export function rowReviewKey(row: GridRow): string | null {
 
 /**
  * Row with the stored status/tags/note and the mark's version (`fields.markVersion`, what a write
- * from this row expects; F14). A row without a mark in a complete map gets version 0 ("no mark");
- * otherwise rows without a mark are returned as-is.
+ * from this row expects; F14), and the mark itself (`fields.reviewMark`: who set the verdict, when,
+ * how many changes — the viewer's 판정 이력 line, craft-study S3). A row without a mark in a complete
+ * map gets version 0 ("no mark"); otherwise rows without a mark are returned as-is.
  */
 export function overlayReview(row: GridRow, map: ReviewMap | undefined): GridRow {
   if (!map) return row;
@@ -63,6 +64,7 @@ export function overlayReview(row: GridRow, map: ReviewMap | undefined): GridRow
       ...(mark.note ? { note: mark.note } : {}),
       includeInReport: mark.include_in_report,
       ...(typeof mark.version === "number" ? { markVersion: mark.version } : {}),
+      reviewMark: mark,
     },
   };
 }
