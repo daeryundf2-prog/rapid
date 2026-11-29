@@ -461,6 +461,13 @@
   left rows
   (`tests/test_d26_submission.py::ReplayHandOffTests::test_replay_on_another_native_engine_carries_review_decisions`,
   `…::test_carry_match_leaves_out_only_the_row_engine_keys`).
+- `rapidtriage run ROOT --replay-audit ROOT/rapidtriage-run-<mode>/rapidtriage-run-audit.json`
+  without `--output-dir` (or with the audited folder as `--output-dir`)
+  replayed into the audited run's own folder: the run rebuilt its case DB and
+  audit before the carry read them, so the examiner's review marks were gone
+  (0 of 10 left, exit 0). A replay whose output folder is the audited folder
+  now stops before writing anything and asks for another `--output-dir`
+  (`tests/test_d16_run.py::RunAuditReceiptTests::test_replay_refuses_the_audited_output_folder`).
 - `windows-os-account-summary` rows from `.reg` exports could differ between
   runs on the same evidence. Merging account hints for
   `windows-account-lifecycle` copied each hint shallowly, so it wrote the

@@ -40,6 +40,7 @@ from pathlib import Path
 from rapidtriage.artifacts.windows import browser, eventlog, execution, system
 from rapidtriage.cli import main
 from rapidtriage.cli.runops import replay_engine_differences
+from rapidtriage.core.jobs import default_run_output_dir
 from tests.test_d12_eventlog import collect, finalized
 from tests.test_d14_artefacts import (
     URL,
@@ -487,6 +488,19 @@ class RunAuditReceiptTests(unittest.TestCase):
             main(["run", str(self.source), "--output-dir", str(refused), "--replay-audit", str(self.output / "rapidtriage-run-audit.json")])
         self.assertIn(feed_sha, errors.getvalue())
         self.assertFalse(refused.exists())
+
+    def test_replay_refuses_the_audited_output_folder(self) -> None:
+        # Replaying into the audited folder would rebuild its case DB (the review marks) and audit
+        # before the decisions are carried: the replay stops before writing anything.
+        audited = default_run_output_dir(self.source, "seizure", read_only=True)
+        run_cli(self.source, audited, *self.args)
+        audit_path = audited / "rapidtriage-run-audit.json"
+        before = {path: sha256(path) for path in (audit_path, audited / "rapidtriage-case.db")}
+        for destination in ([], ["--output-dir", str(audited)]):
+            with self.subTest(destination=destination), redirect_stderr(io.StringIO()) as errors, self.assertRaises(SystemExit):
+                main(["run", str(self.source), "--replay-audit", str(audit_path), *destination])
+            self.assertIn("--output-dir", errors.getvalue())
+            self.assertEqual({path: sha256(path) for path in before}, before)
 
     def test_replay_warns_when_a_recorded_native_engine_differs(self) -> None:
         run_cli(self.source, self.output, *self.args)

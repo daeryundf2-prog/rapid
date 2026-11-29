@@ -379,6 +379,14 @@ def handle_run(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_s
             if args.output_dir
             else default_run_output_dir(root, args.mode, read_only=args.read_only)
         )
+        replay_of = getattr(args, "replay_of", None)
+        if replay_of and output_dir.is_dir() and output_dir.samefile(str(replay_of["output_dir"])):
+            # The run would rebuild the audited folder's case DB (its review marks) and audit
+            # before the decisions are carried.
+            parser.error(
+                f"--replay-audit: 출력 폴더 {output_dir}는 감사한 실행의 폴더입니다. 그대로 재생하면 원본 출력과 검토 결정을 "
+                "덮어씁니다. --output-dir로 다른 폴더를 지정하세요."
+            )
         skip_groups = list(getattr(args, "skip_group", None) or [])
         skip_tasks = list(getattr(args, "skip_task", None) or [])
         if not getattr(args, "kakaotalk_memory", True) and "kakaotalk-memory" not in skip_tasks:
