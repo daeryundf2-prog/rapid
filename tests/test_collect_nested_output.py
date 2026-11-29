@@ -102,3 +102,22 @@ class NestedOutputTests(unittest.TestCase):
         with collect.scandir(directory) as entries:
             self.assertEqual([Path(entry.path).name for entry in entries], ["data.pdf"])
         self.assertEqual(list(collect.document_walk(directory)), list(os.walk(directory)))
+
+    def test_new_subroot_below_a_replaced_indexed_directory_stays_confined(self):
+        indexed = self.root / "indexed"
+        indexed.mkdir()
+        outside = self.root.parent / "outside"
+        (outside / "new").mkdir(parents=True)
+        (outside / "new" / "marker").write_bytes(b"synthetic")
+        files.enable_evidence_path_cache(self.root)
+        self.addCleanup(files.disable_evidence_path_cache, self.root)
+        indexed.rmdir()
+        try:
+            indexed.symlink_to(outside, target_is_directory=True)
+        except OSError as exc:
+            if getattr(exc, "winerror", None) == 1314:
+                self.skipTest("Windows directory symlinks require the create-symlink privilege")
+            raise
+        with collect.scandir(indexed / "new") as entries:
+            self.assertEqual(list(entries), [])
+        self.assertEqual(list(collect.document_walk(indexed / "new")), [])

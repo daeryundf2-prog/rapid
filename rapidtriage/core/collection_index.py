@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from .collect_engine import ENGINE_ENV, selected_module
-from .link_safe_walk import info_is_link
+from .link_safe_walk import REPARSE_TAG_NAME_SURROGATE, info_is_link
 
 HEAD_BYTES = 4096
 BATCH_SIZE = 256
@@ -55,20 +55,33 @@ def _worker_count() -> int:
 
 
 def _os_error(code: int, path: str) -> OSError:
-    if os.name == "nt":
+    # Both listing backends encode Windows CRT errno as a negative number,
+    # keeping it distinct from Win32 error codes.
+    if os.name == "nt" and code >= 0:
         # Windows converts the native code to the corresponding errno/subclass.
         from ctypes import FormatError
 
         return OSError(0, FormatError(code).strip(), path, code)
-    return OSError(code, os.strerror(code), path)
+    number = -code if os.name == "nt" else code
+    return OSError(number, os.strerror(number), path)
 
 
 def _code(exc: OSError) -> int:
-    return getattr(exc, "winerror", None) or exc.errno or errno.EIO
+    winerror = getattr(exc, "winerror", None)
+    if winerror is not None:
+        return winerror
+    number = exc.errno or errno.EIO
+    return -number if os.name == "nt" else number
+
+
+class _DirectoryListing(list):
+    def __init__(self):
+        super().__init__()
+        self.inventory: dict[str, os.DirEntry[str]] = {}
 
 
 def _list_dir(directory: Path):
-    entries = []
+    entries = _DirectoryListing()
     try:
         with os.scandir(directory) as iterator:
             for item in iterator:
@@ -77,11 +90,33 @@ def _list_dir(directory: Path):
                     # expect the complete result that the old snapshot's lstat supplied.
                     info = os.lstat(item.path) if os.name == "nt" else item.stat(follow_symlinks=False)
                     entries.append((item.name, info, None))
+                    if os.name == "nt":
+                        entries.inventory[item.name] = item
                 except OSError as exc:
                     entries.append((item.name, None, _code(exc)))
+                    entries.inventory[item.name] = item
         return entries, None
     except OSError as exc:
         return entries, _code(exc)
+
+
+def _inventory_dirents(directory: Path, names):
+    # The providers need full lstat results, but the files stage used FindFirstFile
+    # metadata on Windows, and d_type on Unix even when lstat failed. Python
+    # already has those DirEntries; native listing rows carry only lstat.
+    if isinstance(names, _DirectoryListing):
+        return names.inventory
+    needed = {name for name, info, _ in names if info is None or os.name == "nt"}
+    entries = {}
+    if needed:
+        try:
+            with os.scandir(directory) as listing:
+                for item in listing:
+                    if item.name in needed:
+                        entries[item.name] = item
+        except OSError:
+            pass  # Retain any entries returned before the listing failed.
+    return entries
 
 
 def _scan_file(job: tuple[Path, bool]):
@@ -115,23 +150,44 @@ def _scan_file(job: tuple[Path, bool]):
 
 
 class Entry(NamedTuple):
+    """Provider lstat and, where it differs, the files walk's directory entry."""
+
     path: str
     info: os.stat_result | None
     error: int | None
     visible: bool
+    dirent: os.DirEntry[str] | None = None
 
     def stat(self, *, follow_symlinks: bool = False) -> os.stat_result:
+        if self.dirent is not None and (not follow_symlinks or self.info is None):
+            return self.dirent.stat(follow_symlinks=follow_symlinks)
         if self.info is None:
-            raise _os_error(self.error or errno.EIO, self.path)
+            if self.error is None:
+                raise OSError(errno.EIO, os.strerror(errno.EIO), self.path)
+            raise _os_error(self.error, self.path)
         if follow_symlinks and info_is_link(self.info):
             return os.stat(self.path)
         return self.info
 
+    def _dirent_is_link(self) -> bool:
+        if self.info is not None:
+            return info_is_link(self.info)
+        # On Unix the no-follow d_type check already excludes symlinks.
+        return os.name == "nt" and info_is_link(self.dirent.stat(follow_symlinks=False))
+
     def is_dir(self, *, follow_symlinks: bool = False) -> bool:
+        if self.dirent is not None:
+            return self.dirent.is_dir(follow_symlinks=follow_symlinks) and (
+                follow_symlinks or not self._dirent_is_link()
+            )
         info = self.stat(follow_symlinks=follow_symlinks)
         return stat.S_ISDIR(info.st_mode) and (follow_symlinks or not info_is_link(info))
 
     def is_file(self, *, follow_symlinks: bool = False) -> bool:
+        if self.dirent is not None:
+            return self.dirent.is_file(follow_symlinks=follow_symlinks) and (
+                follow_symlinks or not self._dirent_is_link()
+            )
         info = self.stat(follow_symlinks=follow_symlinks)
         return stat.S_ISREG(info.st_mode) and (follow_symlinks or not info_is_link(info))
 
@@ -172,6 +228,11 @@ def _absolute(path: Path) -> str:
 def _below(path: str, root: str) -> bool:
     # Path equality on Windows folds case even inside a case-sensitive NTFS directory.
     return path == root or path.startswith(root.rstrip(os.sep) + os.sep)
+
+
+def _data_reparse_directory(info: os.stat_result) -> bool:
+    tag = getattr(info, "st_reparse_tag", 0)
+    return stat.S_ISDIR(info.st_mode) and bool(tag) and not tag & REPARSE_TAG_NAME_SURROGATE
 
 
 class CollectionIndex:
@@ -271,12 +332,19 @@ class CollectionIndex:
                 )
                 for directory, (names, directory_error) in zip(batch, results):
                     entries = []
+                    dirents = _inventory_dirents(directory, names)
                     self.directories[str(directory)] = entries, directory_error
                     for name, info, error in names:
                         path = directory / name
                         visible = not prune(path)
                         if info is None:
-                            entries.append(Entry(str(path), None, error, visible))
+                            entry = Entry(str(path), None, error, visible, dirents.get(name))
+                            entries.append(entry)
+                            try:
+                                if visible and entry.dirent is not None and entry.is_dir():
+                                    pending.append(path)
+                            except OSError:
+                                pass
                             continue
                         if visible and info_is_link(info):
                             # Preserve internal file links for providers; external targets and
@@ -293,11 +361,20 @@ class CollectionIndex:
                                     if stat.S_ISREG(followed.st_mode):
                                         link_files[str(path)] = followed
                                         link_names.setdefault(identity(str(path), followed), []).append(self.key(target))
-                                    elif stat.S_ISDIR(followed.st_mode) and getattr(info, "st_reparse_tag", 0) == 0xA0000003:
-                                        # Windows DirEntry treats a mount-point junction as a
-                                        # directory even for is_dir(follow_symlinks=False).
-                                        junctions[str(path)] = self.key(target)
-                        entries.append(Entry(str(path), info, None, visible))
+                                    elif stat.S_ISDIR(followed.st_mode):
+                                        tag = getattr(info, "st_reparse_tag", 0)
+                                        if tag == 0xA0000003:
+                                            junctions[str(path)] = self.key(target)
+                                        elif _data_reparse_directory(info):
+                                            # A data-carrying reparse directory can have ordinary
+                                            # children. Redirected targets still use cycle-safe replay.
+                                            physical = os.path.join(self.real_root, path.relative_to(self.root))
+                                            if target == physical:
+                                                pending.append(path)
+                                                self.has_junctions = True
+                                            else:
+                                                junctions[str(path)] = self.key(target)
+                        entries.append(Entry(str(path), info, None, visible, dirents.get(name)))
                         if visible and not info_is_link(info):
                             if stat.S_ISDIR(info.st_mode):
                                 pending.append(path)
@@ -592,19 +669,34 @@ def indexed_hashes(path: Path, stat_result: os.stat_result) -> dict[str, str] | 
 
 
 def _can_list_live(index: CollectionIndex, directory: Path) -> bool:
-    # A pruned or newly created directory has no listing. Keep directory links
-    # opaque, including links created since the build and children of such links.
+    # A directory present at build time may itself have been replaced by a
+    # link. Check the whole route before opening an omitted directory live.
     key = Path(index.key(_absolute(directory)))
-    while str(key) not in index.directories:
-        if str(key) in index.link_paths or key == key.parent:
+    root = next((p for p in (index.root, Path(index.real_root)) if key.is_relative_to(p)), None)
+    if root is None or os.path.realpath(root) != index.real_root:
+        return False
+    current = root
+    physical = index.real_root
+    visited = {physical}
+    for part in key.relative_to(root).parts:
+        current /= part
+        path_key = index.key(str(current))
+        if path_key in index.link_paths and path_key not in index.directories:
             return False
+        physical = os.path.join(physical, part)
         try:
-            if info_is_link(os.lstat(key)):
-                return False
+            info = os.lstat(current)
         except OSError:
-            pass  # scandir reports a missing or unreadable directory to its caller
-        key = key.parent
-    return True
+            continue  # scandir reports a missing or unreadable directory to its caller
+        if info_is_link(info):
+            target = os.path.realpath(current)
+            plain_data_dir = _data_reparse_directory(info) and target == physical
+            admitted_junction = path_key in index.link_paths and path_key in index.directories
+            if not (plain_data_dir or admitted_junction) or not _below(target, index.real_root) or target in visited:
+                return False
+            physical = target
+        visited.add(physical)
+    return _below(os.path.realpath(directory), index.real_root)
 
 
 def scandir(directory: Path):

@@ -20,8 +20,20 @@ fn python_stat(py: Python<'_>, lstat: &PyObject, path: &Path) -> PyResult<StatRo
     match lstat.call1(py, (path.as_os_str(),)) {
         Ok(info) => Ok((Some(info), None)),
         Err(err) if err.is_instance_of::<PyOSError>(py) => {
-            let key = if cfg!(windows) { "winerror" } else { "errno" };
-            let code = err.value_bound(py).getattr(key)?.extract::<i32>()?;
+            let value = err.value_bound(py);
+            let errno = value
+                .getattr("errno")?
+                .extract::<Option<i32>>()?
+                .unwrap_or(5);
+            // Windows CRT errors can lack a winerror. The Python collection
+            // index keeps their errno in a separate (negative) number space.
+            #[cfg(windows)]
+            let code = value
+                .getattr("winerror")?
+                .extract::<Option<i32>>()?
+                .unwrap_or(-errno);
+            #[cfg(not(windows))]
+            let code = errno;
             Ok((None, Some(code)))
         }
         Err(err) => Err(err),
