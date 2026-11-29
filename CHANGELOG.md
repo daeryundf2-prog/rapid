@@ -5,12 +5,15 @@
 ### Added
 
 - Console detail head (craft-study S3): under the viewer header, the row's place in the list on
-  screen under the current conditions ("5 / 720", "+" when the list has unloaded pages; ↑ ↓ run
-  K / J) and one line of its verdict — glyph · verdict · who set it · when (display zone) ·
-  변경 n회, "Z로 되돌림" when Z put it back — that unfolds into the mark's change history (GET
-  /review-history, loaded only when unfolded). The verdict facts are the case-DB mark the grid
-  lays over the row (`fields.reviewMark`, from GET /review-map; never listed as a record field);
-  a verdict not yet read back says "저장 확인 중" instead of naming the stored author
+  screen under the current conditions ("5 / 720", "+" when the count is a lower bound — unloaded
+  pages, or filters run on the loaded pages; ↑ ↓ run K / J) and one line of its verdict — glyph ·
+  verdict · who set it · when (display zone) · 변경 n회; a verdict Z put back names that verdict's
+  author and time and who pressed Z; a bookmark or report flag names the mark's 마지막 변경 —
+  that unfolds into the mark's change history (GET /review-history by the mark's own case-DB
+  target, or by the row's locator when it has no active mark; loaded only when unfolded). The
+  verdict facts are the case-DB mark the grid lays over the row (`fields.reviewMark`, from GET
+  /review-map; never listed as a record field); a verdict this console wrote and the map has not
+  read back says "저장 확인 중" instead of naming the stored author
   (`frontend/src/features/viewer/DetailContext.tsx`).
 
 - Console verdict keys (design-viewer-keys F15–F26): R/I/X/B, the batch bar, the row menu and

@@ -800,8 +800,9 @@ export function DataGrid(props: DataGridProps = {}) {
     if (lastPublished.current !== focusedRow) publishNow(focusedRow);
   }, [focusedRow, runId, setFocused, publishNow, publishFocusedRow]);
   // The viewer's "12 / 720" (craft-study S3): the focused row's place in this list as filtered now;
-  // `more` when the total is a lower bound (pages past the loaded ones, or no server total yet).
-  const positionMore = compactMode ? cq.canLoadMore : cq.total === null;
+  // `more` when the total is a lower bound (pages past the loaded ones, client filters on the
+  // loaded pages, or no server total yet).
+  const positionMore = compactMode ? cq.canLoadMore : cq.total === null || cq.capped;
   useEffect(() => {
     useGridLocalStore
       .getState()

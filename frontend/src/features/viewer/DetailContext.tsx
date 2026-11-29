@@ -24,6 +24,7 @@ import { type ListPosition, useGridLocalStore } from "../grid/adapter";
 import { currentTimezone, rowMark, toReviewStatus } from "../grid/columns/common";
 import { reviewLocatorTarget } from "../grid/reviewActions";
 import { reviewerLabel, undoText } from "../review/author";
+import { currentVersion } from "../review/markVersions";
 import { HistoryItem } from "../review/NotePanel";
 import { useAsync } from "./useAsync";
 
@@ -37,15 +38,25 @@ export function positionText(position: ListPosition): string {
 export interface VerdictLine {
   /** The row's verdict word ("관련 있음", "북마크"); null when it has none. */
   status: { id: string; label: string } | null;
-  /** Who set the current verdict ("이름 없음" for an unnamed one); "" when unknown. */
+  /**
+   * Who set the current verdict ("이름 없음" for an unnamed one) — for a verdict Z put back, the
+   * author of that verdict, not whoever pressed Z; "" when unknown.
+   */
   by: string;
   /** When ("2026-11-27 12:28 KST"); "" when unknown. */
   at: string;
+  /**
+   * `by` / `at` are the mark's last change, not a verdict: a bookmark or a report flag is a tag or
+   * a flag, which nobody "sets" in the verdict's author.
+   */
+  lastChange: boolean;
   /** The mark's change count (its history versions). */
   changes: number;
-  /** Set when Z set the current verdict: "kim v2 취소 → lee v1 판정 복원 (되돌린 사람 kim)". */
+  /** Who pressed Z when Z put the current verdict back; "" otherwise. */
+  undoBy: string;
+  /** The whole Z record: "kim v2 취소 → lee v1 판정 복원 (되돌린 사람 kim)". */
   undo: string;
-  /** The row's verdict differs from the stored mark (a write not yet read back). */
+  /** The row's verdict is not the stored mark yet (a write not read back): nobody is named. */
   pending: boolean;
 }
 
@@ -53,43 +64,63 @@ function isMark(value: unknown): value is ReviewMapMark {
   return typeof value === "object" && value !== null && typeof (value as ReviewMapMark).status === "string";
 }
 
+/** The case-DB mark the grid (or the review board) laid over the row, if any. */
+export function rowReviewMark(row: GridRow): ReviewMapMark | null {
+  return isMark(row.fields.reviewMark) ? row.fields.reviewMark : null;
+}
+
 function minute(value: string | undefined, tz: string): string {
   const ms = value ? Date.parse(value) : Number.NaN;
   return Number.isNaN(ms) ? "" : formatMinute(ms, tz);
 }
 
-/** The verdict line of a row from its review mark (none: the row's own status, unattributed). */
-export function verdictLine(row: GridRow, tz: string = currentTimezone()): VerdictLine {
+/**
+ * The verdict line of a row from its review mark (none: the row's own status, unattributed).
+ * `knownVersion`: the newest mark version this console knows (its own writes included); newer than
+ * the mark on the row means the row's verdict is a write the review map has not read back yet.
+ */
+export function verdictLine(
+  row: GridRow,
+  tz: string = currentTimezone(),
+  knownVersion?: number,
+): VerdictLine {
   const status = rowMark(row);
-  const mark = isMark(row.fields.reviewMark) ? row.fields.reviewMark : null;
+  const mark = rowReviewMark(row);
   const changes = typeof mark?.change_count === "number" ? mark.change_count : 0;
-  if (!mark) return { status, by: "", at: "", changes, undo: "", pending: false };
+  const none = { status, by: "", at: "", lastChange: false, changes, undoBy: "", undo: "", pending: false };
+  if (!mark) return none;
   const stored = mark.status === "unreviewed" ? null : toReviewStatus(mark.status);
-  // A bookmark or a report flag is no verdict: nobody "set" it in status_by.
   const verdict = row.reviewStatus !== null && row.reviewStatus !== "include-in-report";
-  const pending = verdict && stored !== row.reviewStatus;
-  const decided = verdict && !pending && Boolean(mark.status_at || mark.status_by);
-  const undo =
-    decided && mark.undo_of
-      ? undoText(
-          {
-            undoneVersion: mark.undo_of.undone_version,
-            undoneReviewer: mark.undo_of.undone_reviewer,
-            restoredVersion: mark.undo_of.restored_version,
-            restoredReviewer: mark.undo_of.restored_reviewer,
-            actor: mark.undo_of.actor ?? mark.status_by,
-          },
-          minute(mark.undo_of.restored_at, tz),
-        )
-      : "";
-  return {
-    status,
-    by: decided ? reviewerLabel(mark.status_by) : "",
-    at: decided ? minute(mark.status_at, tz) : "",
-    changes,
-    undo,
-    pending,
-  };
+  const unread =
+    typeof mark.version === "number" && knownVersion !== undefined && knownVersion > mark.version;
+  if ((verdict && stored !== row.reviewStatus) || unread) return { ...none, pending: true };
+  if (!verdict) {
+    // 북마크 / 보고서 포함 only: name the mark's last change, said as such.
+    return status
+      ? { ...none, by: reviewerLabel(mark.reviewer), at: minute(mark.updated_at, tz), lastChange: true }
+      : none;
+  }
+  const undo = mark.undo_of;
+  if (undo && typeof undo.restored_version === "number") {
+    const actor = undo.actor ?? mark.status_by;
+    return {
+      ...none,
+      by: reviewerLabel(undo.restored_reviewer),
+      at: minute(undo.restored_at, tz),
+      undoBy: reviewerLabel(actor),
+      undo: undoText(
+        {
+          undoneVersion: undo.undone_version,
+          undoneReviewer: undo.undone_reviewer,
+          restoredVersion: undo.restored_version,
+          restoredReviewer: undo.restored_reviewer,
+          actor,
+        },
+        minute(undo.restored_at, tz),
+      ),
+    };
+  }
+  return { ...none, by: reviewerLabel(mark.status_by), at: minute(mark.status_at, tz) };
 }
 
 export function DetailContext({ row, runId }: { row: GridRow; runId: string }) {
@@ -97,18 +128,25 @@ export function DetailContext({ row, runId }: { row: GridRow; runId: string }) {
   const position = useGridLocalStore((s) => (s.listPosition?.rowKey === row.rowKey ? s.listPosition : null));
   const [open, setOpen] = useState(false);
   const historyId = useId();
-  const line = verdictLine(row, timezone);
-  const locator = reviewLocatorTarget(row);
-  const canUnfold = line.changes > 0 && locator !== null;
-  // Keyed by the change count: a new verdict while unfolded reloads the list.
-  const history = useAsync(open && canUnfold ? `${runId}|${row.rowKey}|${line.changes}` : null, (signal) =>
-    getReviewHistory(runId, locator ?? { collection: "", locator: "" }, signal),
+  const mark = rowReviewMark(row);
+  const target = mark ? `${mark.target_type}:${mark.target_id}` : null;
+  const line = verdictLine(row, timezone, target ? currentVersion(runId, { target }) : undefined);
+  // The mark's own case-DB target when the row carries one (a review-board row's locator can name
+  // another target with the same path); else the row's run-output locator. A row whose mark was
+  // cleared (Z back to nothing) still has its history there.
+  const historyTarget = mark
+    ? { target_type: mark.target_type, target_id: mark.target_id }
+    : reviewLocatorTarget(row);
+  // Keyed by the mark's version and change count: a new write while unfolded reloads the list.
+  const history = useAsync(
+    open && historyTarget ? `${runId}|${row.rowKey}|${mark?.version ?? ""}|${line.changes}` : null,
+    (signal) => getReviewHistory(runId, historyTarget ?? { collection: "", locator: "" }, signal),
   );
 
   const words: string[] = [];
   if (line.pending) words.push("저장 확인 중");
-  else if (line.status && line.by) words.push(line.by, line.at);
-  if (line.undo) words.push("Z로 되돌림");
+  else if (line.by) words.push(line.lastChange ? `마지막 변경 ${line.by}` : line.by, line.at);
+  if (line.undoBy) words.push(`Z로 되돌림(${line.undoBy})`);
   if (line.changes > 0) words.push(`변경 ${n(line.changes)}회`);
   const summary = [line.status?.label ?? "판정 없음", ...words.filter(Boolean)].join(" · ");
 
@@ -119,7 +157,7 @@ export function DetailContext({ row, runId }: { row: GridRow; runId: string }) {
           {line.status && isVerdictStatus(line.status.id) ? <VerdictShape status={line.status.id} /> : null}
           <span>{summary}</span>
         </p>
-        {canUnfold ? (
+        {historyTarget ? (
           <button
             type="button"
             className="viewer-button detail-history-toggle"
@@ -160,7 +198,7 @@ export function DetailContext({ row, runId }: { row: GridRow; runId: string }) {
           </div>
         ) : null}
       </div>
-      {open && canUnfold ? (
+      {open && historyTarget ? (
         <div id={historyId} className="detail-history">
           {history.status === "loading" || history.status === "idle" ? (
             <p className="detail-history-note">판정 이력을 읽는 중…</p>

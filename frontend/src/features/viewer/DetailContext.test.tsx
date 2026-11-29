@@ -10,7 +10,9 @@ import type { ReviewMapMark } from "../../api/caseDb";
 import { registerCommand } from "../../commands/registry";
 import type { GridRow } from "../../contracts/collection";
 import { useAppStore } from "../../state/store";
+import { useFilterStore } from "../filters/filterStore";
 import { useGridLocalStore } from "../grid/adapter";
+import { COLLECTIONS } from "../grid/columns";
 import { makeRef, makeRow } from "../grid/columns/common";
 import { DataGrid } from "../grid/DataGrid";
 import { buildReviewMap, overlayReview } from "../grid/reviewMap";
@@ -64,7 +66,9 @@ describe("verdictLine", () => {
       status: { id: "relevant", label: "관련 있음" },
       by: "kim",
       at: "2026-11-27 12:28 KST",
+      lastChange: false,
       changes: 2,
+      undoBy: "",
       undo: "",
       pending: false,
     });
@@ -79,25 +83,55 @@ describe("verdictLine", () => {
     // The row was just marked 제외 (optimistic); the map still says kim's 관련 있음.
     const row = { ...marked(), reviewStatus: "excluded" as const };
     expect(verdictLine(row, KST)).toMatchObject({ by: "", at: "", pending: true });
+    // X then R back to the stored 관련 있음: the status matches, but this console wrote v3 since.
+    expect(verdictLine(marked(), KST, 3)).toMatchObject({ by: "", at: "", pending: true });
+    expect(verdictLine(marked(), KST, 2)).toMatchObject({ by: "kim", pending: false });
   });
 
-  it("a verdict Z put back names the undo", () => {
+  it("a verdict Z put back names its own author and time, and who pressed Z", () => {
+    // lee set 제외 (v1), kim pressed R (v2), then Z (v3, actor kim): the verdict is lee's again.
     const line = verdictLine(
-      marked(
-        mark({
-          status_by: "lee",
-          undo_of: {
-            undone_version: 2,
-            undone_reviewer: "kim",
-            restored_version: 1,
-            restored_reviewer: "lee",
-            actor: "kim",
-          },
-        }),
+      overlayReview(
+        baseRow(),
+        buildReviewMap(
+          [
+            mark({
+              status: "excluded",
+              status_by: "kim",
+              status_at: "2026-11-27T03:00:00Z",
+              undo_of: {
+                undone_version: 2,
+                undone_reviewer: "kim",
+                restored_version: 1,
+                restored_reviewer: "lee",
+                restored_at: "2026-11-27T01:00:00Z",
+                actor: "kim",
+              },
+            }),
+          ],
+          true,
+        ),
       ),
       KST,
     );
-    expect(line.undo).toBe("kim v2 취소 → lee v1 판정 복원 (되돌린 사람 kim)");
+    expect(line).toMatchObject({ by: "lee", at: "2026-11-27 10:00 KST", undoBy: "kim" });
+    expect(line.undo).toBe("kim v2 취소 → lee v1 판정(2026-11-27 10:00 KST) 복원 (되돌린 사람 kim)");
+  });
+
+  it("a bookmark-only mark names its last change, said as such", () => {
+    const row = overlayReview(
+      baseRow(),
+      buildReviewMap(
+        [mark({ status: "unreviewed", status_by: "", status_at: "", tags: ["북마크"], reviewer: "kim" })],
+        true,
+      ),
+    );
+    expect(verdictLine(row, KST)).toMatchObject({
+      status: { id: "bookmark" },
+      by: "kim",
+      at: "2026-11-27 12:40 KST",
+      lastChange: true,
+    });
   });
 
   it("the mark rides on the row but never shows as a record field", () => {
@@ -167,17 +201,45 @@ describe("DetailContext", () => {
     const items = within(list).getAllByRole("listitem");
     expect(items).toHaveLength(2);
     expect(items[0]?.textContent).toContain("상태: 재검토 → 관련 있음");
-    expect(calls[0]?.url).toBe(
-      "/api/runs/run-1/review-history?collection=artifacts&locator=%2Fartifacts%2F3&kind=browser",
-    );
+    // The mark's own case-DB target, not the row's locator (another target can share it).
+    expect(calls[0]?.url).toBe("/api/runs/run-1/review-history?target_type=artifact&target_id=7");
     expect(calls[0]?.method).toBe("GET");
   });
 
-  it("a row without a mark says 판정 없음 and offers no history", () => {
+  it("a row without an active mark says 판정 없음 and still opens its history by locator", async () => {
+    // R then Z on an unmarked row: the map drops the cleared mark, both writes stay in history.
+    const calls = installFetch({ "/review-history": () => jsonResponse({ entries: [] }) });
     render(<DetailContext row={baseRow()} runId="run-1" />);
     const head = screen.getByTestId("detail-context");
     expect(head.textContent).toContain("판정 없음");
-    expect(within(head).queryByRole("button", { name: /판정 이력/ })).toBeNull();
+    fireEvent.click(within(head).getByRole("button", { name: /판정 이력/ }));
+    expect(await screen.findByText("기록된 이력이 없습니다.")).toBeTruthy();
+    expect(calls[0]?.url).toBe(
+      "/api/runs/run-1/review-history?collection=artifacts&locator=%2Fartifacts%2F3&kind=browser",
+    );
+  });
+
+  it("a review-board row unfolds its own mark's history, not another target at the same path", async () => {
+    // A document and a file share `/candidates/0`; the board row is the document's mark.
+    const calls = installFetch({ "/review-history": () => jsonResponse({ entries: [] }) });
+    const board = COLLECTIONS.review.mapRow(
+      {
+        _store: "case-db",
+        ...mark({
+          target_type: "indexed_document",
+          target_id: "12",
+          collection: "files",
+          kind: "",
+          locator: "/candidates/0",
+        }),
+      },
+      0,
+      { ref: { id: "review" } },
+    );
+    render(<DetailContext row={board} runId="run-1" />);
+    fireEvent.click(within(screen.getByTestId("detail-context")).getByRole("button", { name: /판정 이력/ }));
+    await screen.findByText("기록된 이력이 없습니다.");
+    expect(calls[0]?.url).toBe("/api/runs/run-1/review-history?target_type=indexed_document&target_id=12");
   });
 
   it("shows the list position only for the row the grid has focused; ↑ ↓ run K / J", () => {
@@ -241,5 +303,35 @@ describe("DataGrid publishes the focused row's place in the list", () => {
     );
     view.unmount();
     expect(useGridLocalStore.getState().listPosition).toBeNull();
+  });
+
+  it("a status filter on the loaded pages of a longer list is a lower bound (n / m+)", async () => {
+    // 3,000 files, 관련 있음 filtered on the rows loaded so far: one match there, more pages unseen.
+    installFetch({
+      "/files": filesHandler(3000),
+      "/review-map": () =>
+        jsonResponse({
+          marks: [
+            mark({
+              target_type: "file_record",
+              target_id: "1",
+              collection: "files",
+              kind: "",
+              locator: "/candidates/0",
+            }),
+          ],
+          exists: true,
+          truncated: false,
+        }),
+    });
+    act(() => useFilterStore.getState().patchFilters({ statuses: ["relevant"] }));
+    try {
+      renderWithClient(<DataGrid />);
+      await waitFor(() =>
+        expect(useGridLocalStore.getState().listPosition).toMatchObject({ index: 0, count: 1, more: true }),
+      );
+    } finally {
+      act(() => useFilterStore.getState().clearFilters());
+    }
   });
 });
