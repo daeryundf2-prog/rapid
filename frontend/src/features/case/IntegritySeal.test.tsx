@@ -34,7 +34,12 @@ function item(overrides: Partial<CaseEvidence>): CaseEvidence {
   };
 }
 
-function routes(evidence: CaseEvidence[], linked = true, evidenceCitationId: string | null = null) {
+// The run's snapshot names its own evidence item (C-EVID-000001) unless a test says otherwise.
+function routes(
+  evidence: CaseEvidence[],
+  linked = true,
+  evidenceCitationId: string | null = "C-EVID-000001",
+) {
   return {
     "GET /api/runs/r1/processing-snapshot": linked
       ? {
@@ -92,7 +97,8 @@ describe("IntegritySeal (F8)", () => {
     expect(seal.getAttribute("title")).toMatch(/^마지막 검증 2026-11-01/);
     expect(seal.querySelector(".seal-word-long")?.textContent).toBe("대조 일치");
     expect(seal.querySelector(".seal-word-short")?.textContent).toBe("일치");
-    expect(seal.querySelector(".seal-stamp")?.textContent).toBe("a1b2c3d4");
+    // The stamp names the algorithm the expected value was compared with (audit #9).
+    expect(seal.querySelector(".seal-stamp")?.textContent).toBe("SHA-256 a1b2c3d4");
     // A shape, not only a colour.
     expect(seal.querySelector("svg")).toBeTruthy();
 
@@ -192,8 +198,8 @@ describe("IntegritySeal (F8)", () => {
     expect(within(dialog).queryByRole("button", { name: /검증/ })).toBeNull();
     cleanup();
 
-    // An older snapshot without the citation: the whole case, still not matched.
-    mockFetch(routes([folder, zip]));
+    // An older snapshot without the citation: no evidence is this run's, so 미검증 (audit #1).
+    mockFetch(routes([folder, zip], true, null));
     renderWithQuery(<IntegritySeal />);
     expect((await screen.findByTestId("integrity-seal")).getAttribute("data-seal")).toBe("unverified");
   });

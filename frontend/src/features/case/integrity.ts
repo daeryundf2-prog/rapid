@@ -97,13 +97,14 @@ export function digestLabel(algorithm: "md5" | "sha1" | "sha256"): string {
 export function comparedAlgorithm(item: CaseEvidence): "md5" | "sha1" | "sha256" | undefined {
   if (item.hash_status !== "matched" && item.hash_status !== "mismatched") return undefined;
   if (item.hash_compared_algorithm) return item.hash_compared_algorithm;
-  return EXPECTED_LENGTH[item.hash_expected.length];
+  // Older or partial payloads may omit the expected value (or the digests).
+  return EXPECTED_LENGTH[(item.hash_expected ?? "").length];
 }
 
 /** First 8 hex characters of the digest the match compared (its computed value, else the expected one). */
 export function sealStamp(item: CaseEvidence): string {
   const algorithm = comparedAlgorithm(item);
-  const digest = algorithm ? item.hashes[algorithm] || item.hash_expected : "";
+  const digest = algorithm ? item.hashes?.[algorithm] || item.hash_expected || "" : "";
   return digest.slice(0, 8).toLowerCase();
 }
 
