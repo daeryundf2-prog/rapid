@@ -52,7 +52,7 @@ import re
 import threading
 from array import array
 from collections import OrderedDict
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -861,6 +861,30 @@ def matched_indices(
         cache_key,
         lambda: (index for index, row in enumerate(rows) if isinstance(row, Mapping) and predicate(row)),
     )
+
+
+ROWS_AT_GAP = 64
+ROWS_AT_RUN = 4096
+
+
+def rows_at(rows: Sequence[object], positions: Iterable[int]) -> Iterator[tuple[int, object]]:
+    """``(position, row)`` for ascending ``positions``, read in contiguous runs (gaps of at most
+    :data:`ROWS_AT_GAP`, at most :data:`ROWS_AT_RUN` rows): an indexed output (``LazyRows``) parses
+    one slice per run instead of one file read per row."""
+    run: list[int] = []
+
+    def flush() -> Iterator[tuple[int, object]]:
+        window = rows[run[0] : run[-1] + 1]
+        for position in run:
+            yield position, window[position - run[0]]
+
+    for position in positions:
+        if run and (position - run[-1] > ROWS_AT_GAP or position - run[0] >= ROWS_AT_RUN):
+            yield from flush()
+            run = []
+        run.append(position)
+    if run:
+        yield from flush()
 
 
 def filter_rows_page(

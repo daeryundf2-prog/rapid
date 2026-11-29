@@ -13,6 +13,7 @@ import { VerdictShape } from "../../components/VerdictGlyph";
 import type { ReviewStatus } from "../../contracts/collection";
 import { Icon } from "../../icons";
 import { useTimezone } from "../../state/hooks";
+import { useAppStore } from "../../state/store";
 import { toZonedInput, zonedInputToBound, zoneShort } from "../../utils/time";
 import { type Grade, useCatalog } from "../flags/catalog";
 import { REVIEW_LABELS } from "../grid/columns/common";
@@ -732,8 +733,18 @@ export function FilterBar(props: FilterBarProps) {
             {variant === "explore" ? (
               <SavedConditions
                 onApply={(saved) => {
-                  setFilters({ ...saved.filters, columns: filters.columns });
-                  announce(`저장한 조건을 적용했습니다: ${saved.name}`);
+                  // 계열 is the timeline listing's condition (`family=`): elsewhere it would show a
+                  // chip no request applies, so it is left out there and said so.
+                  const offTimeline = useAppStore.getState().route.collection !== "timeline";
+                  const dropFamily = offTimeline && Boolean(saved.filters.family?.length);
+                  setFilters({
+                    ...saved.filters,
+                    columns: filters.columns,
+                    ...(dropFamily ? { family: undefined } : {}),
+                  });
+                  announce(
+                    `저장한 조건을 적용했습니다: ${saved.name}${dropFamily ? " (계열 조건은 타임라인에서만 적용됩니다)" : ""}`,
+                  );
                 }}
               />
             ) : null}

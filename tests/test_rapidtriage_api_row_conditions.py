@@ -27,6 +27,7 @@ try:
         row_coordinates,
         row_is_partial,
         row_time,
+        rows_at,
     )
 
     HAS_FASTAPI = True
@@ -336,6 +337,27 @@ class RowConditionApiTests(unittest.TestCase):
         self.assertEqual([e["event_type"] for e in page["events"]], ["e2"])
         self.assertEqual(scan.call_count, 0)  # no event re-read against the time conditions
         self.assertEqual(len(MATCH_CACHE), 3)
+        # A later page of a cached family never rebuilds its span (even once the span is evicted).
+        for key in [key for key in MATCH_CACHE._entries if key[-1][-1] is None]:
+            del MATCH_CACHE._entries[key]
+        with mock.patch.object(RowConditions, "matches", autospec=True, side_effect=RowConditions.matches) as scan:
+            again = self.call("timeline", f"limit=5&offset=0&{window}&family=eventlog")
+        self.assertEqual([e["event_type"] for e in again["events"]], ["e2"])
+        self.assertEqual(scan.call_count, 0)
+
+    def test_rows_at_reads_contiguous_runs(self) -> None:
+        reads: list[slice] = []
+
+        class Rows(list):
+            def __getitem__(self, item):  # type: ignore[override]
+                if isinstance(item, slice):
+                    reads.append(item)
+                return super().__getitem__(item)
+
+        rows = Rows(range(6000))
+        got = list(rows_at(rows, [0, 1, 2, 100, 101, 5000]))
+        self.assertEqual(got, [(0, 0), (1, 1), (2, 2), (100, 100), (101, 101), (5000, 5000)])
+        self.assertEqual([(s.start, s.stop) for s in reads], [(0, 3), (100, 102), (5000, 5001)])
 
     # --- review fixes (r4 V3 adversarial review) -------------------------------------------
 

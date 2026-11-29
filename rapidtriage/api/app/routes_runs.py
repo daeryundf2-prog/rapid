@@ -123,6 +123,7 @@ from .row_conditions import (
     needs_ntfs_time,
     output_stamp,
     parse_row_conditions,
+    rows_at,
     rows_page,
 )
 from .run_wait import RunWaits
@@ -756,14 +757,20 @@ def build_runs_router(
         def match(conds: RowConditions) -> array:
             # A family condition narrows the time / other conditions' matches, cached apart: the
             # 계열 개요 opens several families of one span, and each must not rescan the timeline.
+            # The span is computed only on a miss of the family entry (a page of a cached family
+            # never rebuilds it), and its rows are read in contiguous runs (an indexed timeline
+            # parses each run once, not each row).
             base = conds.without_family()
             if conds.family is None or base is None:
                 return matched_indices(events, conds.predicate("timeline"), cache_key(conds.cache_key()))
-            within = match(base)
             family = conds.family
             return MATCH_CACHE.get_or_compute(
                 cache_key(conds.cache_key()),
-                lambda: (index for index in within if isinstance(row := events[index], Mapping) and event_family(row) in family),
+                lambda: (
+                    index
+                    for index, row in rows_at(events, match(base))
+                    if isinstance(row, Mapping) and event_family(row) in family
+                ),
             )
 
         matched = match(conditions) if conditions is not None else None
