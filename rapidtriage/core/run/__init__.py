@@ -490,6 +490,17 @@ def run_triage_mode(
         available = ", ".join(sorted(IMPLEMENTED_RUN_MODES))
         raise RunModeError(f"run mode '{normalized_mode}' is not implemented yet (currently available: {available})")
 
+    eventlog_options = (collector_options or {}).get("eventlog") or {}
+    if eventlog_options.get("message_catalog_path"):
+        catalog_path = Path(str(eventlog_options["message_catalog_path"])).expanduser().resolve()
+        revision = known_good_feed_sha256(catalog_path)
+        if not revision or eventlog_options.get("message_catalog_sha256", revision) != revision:
+            raise RunModeError(f"message_catalog_path: cannot verify the message catalog at {catalog_path}")
+        collector_options = {
+            **collector_options,
+            "eventlog": {**eventlog_options, "message_catalog_path": str(catalog_path), "message_catalog_sha256": revision},
+        }
+
     profile = RUN_PROFILES[normalized_mode]
     if not extract_enabled:
         # Extraction is opt-in (--extract). RUN_PROFILES still documents the
