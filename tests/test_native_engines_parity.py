@@ -194,9 +194,9 @@ class StaleBuildRunTests(unittest.TestCase):
                 with self.subTest(audit=name, engine=key):
                     entry = entries[key]
                     if name == "fresh":
-                        self.assertEqual((entry["requested"], entry["active"], entry["fallback_reason"]), ("rust", "rust", ""))
+                        self.assertEqual((entry["requested"], entry["selected"], entry["fallback_reason"]), ("rust", "rust", ""))
                     else:
-                        self.assertEqual((entry["requested"], entry["active"]), ("rust", "python"))
+                        self.assertEqual((entry["requested"], entry["selected"]), ("rust", "python"))
                         self.assertTrue(str(entry["fallback_reason"]).startswith(f"stale-build: {entry['crate']} "), entry["fallback_reason"])
                         self.assertIn(native_engines.STALE_BUILD_REMEDY, str(entry["fallback_reason"]))
 

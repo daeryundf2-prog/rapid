@@ -194,8 +194,9 @@ def _file_sha256(path: str | None) -> str | None:
 
 
 def engine_statuses(evtx_option: str | None = None) -> list[dict[str, object]]:
-    """One entry per engine: requested engine, the engine the run's rows use (``active``), the loaded
-    build (file, sha256, version, source digest), why Python runs and, for NTFS, where Rust runs.
+    """One entry per engine: requested engine, the engine selected from it and the build (``active``;
+    a run's audit calls it ``selected`` and adds the engine that ran, see ``run_tool_build_identity``),
+    the loaded build (file, sha256, version, source digest), why Python runs and, for NTFS, where Rust runs.
 
     ``evtx_option``: the eventlog collector's ``evtx_engine`` option, which overrides
     ``RAPIDTRIAGE_EVTX_ENGINE`` for the run's EVTX rows (as :func:`requested_evtx_engine` does)."""

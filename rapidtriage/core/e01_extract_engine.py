@@ -60,6 +60,8 @@ E01_EXTRACT_NATIVE_ABI_VERSION = 5
 E01_EXTRACT_NATIVE_VERSION = "0.1.0"
 # Run-metadata field prefix (cf. native_mft_engine* of the rapid-ntfs bridge).
 E01_EXTRACT_METADATA_PREFIX = "native_e01_extract_engine"
+# ``engine`` of the recovered-root manifest when the Python engine (pyewf + dissect.ntfs) recovered the files.
+E01_PYTHON_EXTRACT_ENGINE_LABEL = "pyewf+dissect.ntfs"
 E01_EXTRACT_BUILD_HINT = "python scripts/build-native-accel.py --crate rapid-extract"
 # Error prefix of the extension when the free-space reserve would be reached (extract.rs).
 E01_EXTRACT_SPACE_RESERVE_ERROR = "free-space-reserve"

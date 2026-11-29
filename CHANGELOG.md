@@ -455,6 +455,20 @@
 
 ### Fixed
 
+- Merge audit 2026-11-29 group B (`tests/test_audit_1129_engine.py`):
+  - #10 `artifact_record.artifact_id` scheme is `content-sha256-v3`. PR #113 removed the
+    decoder-engine keys (`native_*_engine*`) from the id material but kept writing
+    `content-sha256-v2`, so rows a Rust engine touched changed id under an unchanged scheme.
+    Only those rows differ between v2 and v3; `scripts/artifact-id-rekey.py` lists each such
+    stored row's v2 and v3 id and which one it holds (`rekey_artifact_ids`).
+  - #11 the run audit's `tool_build.native_engines` no longer says `active: rust` after a Rust
+    engine failed on the input and Python redid it: each entry has `selected` (build + request)
+    and `executed` (the engine that processed the run's input: the E01 extraction, with
+    `executed_fallback_reason`; `null` where rows carry the engine). `--replay-audit` compares
+    the engine that ran (old audits: their `active`).
+  - #12 the Pillow decoders (shim and OpenCV fallback) scale 16-bit grayscale to 8 bits before
+    converting it, so its colour signature and average hash are no longer clipped to white.
+
 - `windows-os-account-summary` rows from `.reg` exports could differ between
   runs on the same evidence. Merging account hints for
   `windows-account-lifecycle` copied each hint shallowly, so it wrote the

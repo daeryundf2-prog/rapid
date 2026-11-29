@@ -499,27 +499,27 @@ class RunAuditReceiptTests(unittest.TestCase):
         audit = read_json(audit_path)
         engines = audit["provenance"]["options"]["tool_build"]["native_engines"]
         registry = next(entry for entry in engines if entry["engine"] == "registry")
-        registry["active"] = "python" if registry["active"] == "rust" else "rust"
+        registry["selected"] = "python" if registry["selected"] == "rust" else "rust"
         registry["sha256"] = "f" * 64
         audit_path.write_text(json.dumps(audit), encoding="utf-8")
         with redirect_stderr(io.StringIO()) as errors:
             run_cli(self.source, self.base / "replay-other-engine", "--replay-audit", str(audit_path))
         warnings = [line for line in errors.getvalue().splitlines() if "다른 네이티브 엔진" in line]
         self.assertEqual(len(warnings), 1, errors.getvalue())
-        self.assertIn(f"{registry['label']}: 사용 엔진 기록 {registry['active']}", warnings[0])
+        self.assertIn(f"{registry['label']}: 사용 엔진 기록 {registry['selected']}", warnings[0])
         self.assertIn("빌드 SHA-256 기록 ffffffffffff", warnings[0])
 
     def test_replay_engine_differences_compares_active_and_build_per_recorded_engine(self) -> None:
         current = [
-            {"engine": "evtx", "label": "EVTX", "active": "rust", "sha256": "1" * 64},
-            {"engine": "registry", "label": "레지스트리", "active": "python", "sha256": None},
+            {"engine": "evtx", "label": "EVTX", "selected": "rust", "executed": None, "sha256": "1" * 64},
+            {"engine": "registry", "label": "레지스트리", "selected": "python", "executed": None, "sha256": None},
         ]
         self.assertEqual(replay_engine_differences(current, current), [])
         self.assertEqual(replay_engine_differences(None, current), [])  # an audit from before the record
         recorded = [
-            {"engine": "evtx", "label": "EVTX", "active": "rust", "sha256": "2" * 64},
-            {"engine": "registry", "label": "레지스트리", "active": "rust", "sha256": "3" * 64},
-            {"engine": "retired", "label": "old", "active": "rust", "sha256": "4" * 64},
+            {"engine": "evtx", "label": "EVTX", "selected": "rust", "executed": None, "sha256": "2" * 64},
+            {"engine": "registry", "label": "레지스트리", "selected": "rust", "executed": None, "sha256": "3" * 64},
+            {"engine": "retired", "label": "old", "selected": "rust", "executed": None, "sha256": "4" * 64},
         ]
         self.assertEqual(
             replay_engine_differences(recorded, current),

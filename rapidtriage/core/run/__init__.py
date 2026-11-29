@@ -77,6 +77,10 @@ from ..e01 import (
     extract_e01_to_directory,
     is_e01_path,
 )
+from ..e01_extract_engine import (
+    E01_EXTRACT_METADATA_PREFIX,
+    E01_PYTHON_EXTRACT_ENGINE_LABEL,
+)
 from ..extract import (
     DEFAULT_EXTRACT_MANIFEST_NAME,
     SUPPORTED_DOC_KINDS,
@@ -116,7 +120,7 @@ from ..input_root import (
     derive_child_input_root,
     resolve_input_root,
 )
-from ..native_engines import engine_statuses
+from ..native_engines import PYTHON, engine_statuses
 from ..reporting import (
     build_run_report_context,
     render_run_markdown_report,
@@ -1742,7 +1746,10 @@ def _run_triage_stages(
                 for key, value in (getattr(image_result, "recovered_root_manifest", None) or {}).items()
                 if key.startswith("native_e01_extract_engine")
             },
-            "tool_build": run_tool_build_identity(((collector_options or {}).get("eventlog") or {}).get("evtx_engine")),
+            "tool_build": run_tool_build_identity(
+                ((collector_options or {}).get("eventlog") or {}).get("evtx_engine"),
+                executed=native_engine_executions(getattr(image_result, "recovered_root_manifest", None)),
+            ),
         },
         input_root=input_root,
         notes=[
@@ -1816,15 +1823,47 @@ def archive_known_good_feeds(feeds: Sequence[str | Path], archive_dir: Path) -> 
     return records
 
 
-def run_tool_build_identity(evtx_engine: object = None) -> dict[str, object]:
+def native_engine_executions(image_manifest: Mapping[str, object] | None) -> dict[str, dict[str, str]]:
+    """Per native engine that processed a run-level input, the engine that ran and why not Rust.
+
+    The E01 extraction is the run's one such input (``recovered_root_manifest`` of the image):
+    ``native_e01_extract_engine*`` when the Rust engine ran or a requested/attempted one fell back
+    (also at run time, on this image), else Python when the in-process extractor ran. Other
+    extraction tools and directory inputs give no entry. Every other engine decodes per file and
+    names itself in the rows (``native_*_engine``)."""
+    manifest = image_manifest or {}
+    prefix = E01_EXTRACT_METADATA_PREFIX
+    if manifest.get(prefix):
+        return {"e01-extract": {"engine": str(manifest[prefix]), "fallback_reason": str(manifest.get(f"{prefix}_fallback_reason") or "")}}
+    if manifest.get("engine") == E01_PYTHON_EXTRACT_ENGINE_LABEL:
+        return {"e01-extract": {"engine": PYTHON, "fallback_reason": ""}}
+    return {}
+
+
+def run_tool_build_identity(
+    evtx_engine: object = None, *, executed: Mapping[str, Mapping[str, str]] | None = None
+) -> dict[str, object]:
     """Version and source digest of the rapidtriage package that ran, and its native engines.
 
-    ``native_engines`` (:func:`~rapidtriage.core.native_engines.engine_statuses`) names, per
-    engine, the one this run's rows use (``active``: Rust or Python, and why Python) and the loaded
-    Rust build (file, sha256, version, source digest): the package digest covers no compiled
-    engine. ``evtx_engine`` is the eventlog collector option (``collector_options``), which
-    overrides the environment for EVTX, so the EVTX entry is the selection the rows got."""
-    return {**package_source_identity(), "native_engines": engine_statuses(str(evtx_engine) if evtx_engine else None)}
+    ``native_engines`` names per engine (:func:`~rapidtriage.core.native_engines.engine_statuses`)
+    the loaded Rust build (file, sha256, version, source digest: the package digest covers no
+    compiled engine) and the engine selected from it and the request (``selected``; why Python in
+    ``fallback_reason``). ``executed`` (:func:`native_engine_executions`) is the engine that
+    processed the run's input and why it is not the selected one (``executed_fallback_reason``):
+    a Rust engine that fails on an input hands it to Python while its build still loads. ``None``
+    when the engine had no run-level input; its rows name the engine that decoded them.
+    ``evtx_engine`` is the eventlog collector option (``collector_options``), which overrides the
+    environment for EVTX, so the EVTX entry is the selection the rows got."""
+    outcomes = executed or {}
+    engines = []
+    for status in engine_statuses(str(evtx_engine) if evtx_engine else None):
+        entry = {key: value for key, value in status.items() if key != "active"}
+        outcome = outcomes.get(str(status["engine"]))
+        entry["selected"] = status["active"]
+        entry["executed"] = outcome["engine"] if outcome else None
+        entry["executed_fallback_reason"] = outcome["fallback_reason"] if outcome else ""
+        engines.append(entry)
+    return {**package_source_identity(), "native_engines": engines}
 
 
 @functools.cache

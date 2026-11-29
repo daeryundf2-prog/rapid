@@ -307,10 +307,17 @@ def _short_sha256(value: object) -> str:
     return str(value)[:12] if value else "없음"
 
 
+def _engine_of_rows(entry: Mapping[str, object]) -> object:
+    """The engine an audit entry says processed the run: ``executed`` when the run had an input
+    for it, else ``selected`` (``active`` in audits written before the two were split)."""
+    return entry.get("executed") or entry.get("selected") or entry.get("active")
+
+
 def replay_engine_differences(recorded: object, current: object) -> list[str]:
     """Per engine recorded in the audit (``tool_build.native_engines``), how the current engine
-    differs: the engine the rows use (``active``) or the loaded build's sha256. An audit that
-    predates the record, or an engine it does not name, is not compared."""
+    differs: the engine that processed the recorded run (``executed``, else ``selected``) against
+    the current selection, or the loaded build's sha256. An audit that predates the record, or an
+    engine it does not name, is not compared."""
     if not isinstance(recorded, list) or not isinstance(current, list):
         return []
     now = {str(entry.get("engine")): entry for entry in current if isinstance(entry, Mapping)}
@@ -320,8 +327,8 @@ def replay_engine_differences(recorded: object, current: object) -> list[str]:
             continue
         present = now[str(entry.get("engine"))]
         parts = []
-        if entry.get("active") != present.get("active"):
-            parts.append(f"사용 엔진 기록 {entry.get('active')}, 현재 {present.get('active')}")
+        if _engine_of_rows(entry) != _engine_of_rows(present):
+            parts.append(f"사용 엔진 기록 {_engine_of_rows(entry)}, 현재 {_engine_of_rows(present)}")
         if entry.get("sha256") != present.get("sha256"):
             parts.append(f"빌드 SHA-256 기록 {_short_sha256(entry.get('sha256'))}, 현재 {_short_sha256(present.get('sha256'))}")
         if parts:
