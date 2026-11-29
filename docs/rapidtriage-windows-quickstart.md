@@ -72,6 +72,16 @@ To pin an engine, set `RAPIDTRIAGE_EVTX_ENGINE`, `RAPIDTRIAGE_REGISTRY_ENGINE`,
 `python` or `rust` (`auto` is the default). `RAPIDTRIAGE_MEMSCAN_THREADS` sets the threads of the
 Rust residue scan (default: CPU count, at most 8).
 
+`python -m rapidtriage doctor --json` reports the build and checkout Git commits for each
+engine. A commit can differ after a documentation-only change. The loader compares Rust
+source digests to decide whether an extension is stale. EVTX reports its decoder contract
+as its ABI and NTFS reports its parser version. A wheel installed outside a checkout has
+no checkout commit to compare.
+
+지표 엔진은 별도 실행 파일입니다. `python scripts/build-native-accel.py --crate rapid-indicators`로
+빌드한 뒤 `$env:RAPIDTRIAGE_RUST_INDICATORS = "1"`로 선택합니다. Doctor는 빈 입력으로
+통신 규약을 확인합니다. 이전 빌드처럼 커밋 정보를 제공하지 않으면 `unknown`으로 표시합니다.
+
 ## Useful Options
 
 Run diagnostics only:

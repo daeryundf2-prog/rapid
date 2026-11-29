@@ -230,6 +230,10 @@ fn rapid_memscan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("ABI_VERSION", crate::ABI_VERSION)?;
     // Source digest from scripts/build-native-accel.py (build.rs); the loader refuses a stale build.
     module.add("SOURCE_DIGEST", env!("RAPID_NATIVE_SOURCE_DIGEST"))?;
+    module.add(
+        "BUILD_COMMIT",
+        option_env!("RAPID_NATIVE_BUILD_COMMIT").unwrap_or(""),
+    )?;
     module.add_class::<ResidueReader>()?;
     module.add_class::<PyPatternScanner>()?;
     module.add_function(wrap_pyfunction!(xpress_huffman_decompress, module)?)?;

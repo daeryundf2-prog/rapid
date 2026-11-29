@@ -41,7 +41,11 @@ NATIVE_DIR = REPO_ROOT / "rapidtriage" / "native"
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from rapidtriage.core.native_engines import SOURCE_DIGEST_ENV, crate_source_digest
+from rapidtriage.core.native_engines import (
+    SOURCE_DIGEST_ENV,
+    checkout_commit,
+    crate_source_digest,
+)
 
 # crate -> (cdylib stem, Python module name); mirrors rapidtriage.core.native_engines.ENGINES.
 EXTENSION_CRATES = {
@@ -67,9 +71,11 @@ def staged_name(crate: str) -> str:
 
 
 def build_crate(crate: str) -> dict[str, object]:
+    worker = crate == "rapid-indicators"
+    features = [] if worker else ["--features", "python"]
     build = subprocess.run(
         # --locked: build the dependency versions of the committed Cargo.lock, never re-resolve them.
-        ["cargo", "build", "--locked", "-p", crate, "--features", "python", "--release"],
+        ["cargo", "build", "--locked", "-p", crate, *features, "--release"],
         cwd=RUST_ROOT,
         capture_output=True,
         # cargo writes UTF-8; the locale codec (cp949 on Korean Windows) crashed the reader thread.
@@ -77,7 +83,11 @@ def build_crate(crate: str) -> dict[str, object]:
         errors="replace",
         # pyo3 otherwise links against whichever `python` is first on PATH (another version, or
         # one newer than pyo3 supports), and the staged module would not import here.
-        env={**os.environ, "PYO3_PYTHON": sys.executable, SOURCE_DIGEST_ENV: crate_source_digest(crate, RUST_ROOT) or ""},
+        env={
+            **os.environ, "PYO3_PYTHON": sys.executable,
+            SOURCE_DIGEST_ENV: crate_source_digest(crate, RUST_ROOT) or "",
+            "RAPID_NATIVE_BUILD_COMMIT": checkout_commit(REPO_ROOT) or "",
+        },
     )
     if build.returncode != 0:
         return {"crate": crate, "ok": False, "stage": "cargo", "stderr": build.stderr[-4000:]}
@@ -86,9 +96,12 @@ def build_crate(crate: str) -> dict[str, object]:
     # the MinGW linker cannot write to such a path). cargo resolves a relative value against its
     # cwd (RUST_ROOT); joining onto RUST_ROOT does the same and leaves absolute values unchanged.
     target_dir = RUST_ROOT / (os.environ.get("CARGO_TARGET_DIR") or "target")
-    produced = target_dir / "release" / cargo_output_name(crate)
+    name = crate + (".exe" if os.name == "nt" else "") if worker else cargo_output_name(crate)
+    produced = target_dir / "release" / name
     if not produced.exists():
         return {"crate": crate, "ok": False, "stage": "locate", "expected": str(produced)}
+    if worker:
+        return {"crate": crate, "ok": True, "staged": str(produced), "bytes": produced.stat().st_size}
 
     NATIVE_DIR.mkdir(parents=True, exist_ok=True)
     module = EXTENSION_CRATES[crate][1]
@@ -116,8 +129,8 @@ def main() -> int:
     parser.add_argument(
         "--crate",
         action="append",
-        choices=sorted(EXTENSION_CRATES),
-        help="Crate to build (repeatable; default: every engine)",
+        choices=sorted([*EXTENSION_CRATES, "rapid-indicators"]),
+        help="Crate to build (repeatable; default: all Python extensions)",
     )
     args = parser.parse_args()
 
