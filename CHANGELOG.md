@@ -199,6 +199,24 @@
   `docs/ai-agent-artifacts.md` (`tests/test_ai_agent_dori.py`).
 - Cataly lane history entries are now `status-changed` events in the
   timeline, the event kind dori lane history uses.
+- Memory residue scan in one pass, with a Rust engine (`rapid-memscan`,
+  default `auto`). The KakaoTalk memory carve, SQLCipher probe and key-store
+  check read hiberfil.sys/pagefile.sys/swapfile.sys (and dumps over the
+  in-memory cap) once per run instead of three times, keep each segment in
+  memory instead of a temporary file, and look up every pattern once per
+  segment. The Rust engine (`rapid_memscan_native`, built by
+  `scripts/build-native-accel.py`) reads and decompresses hiberfil
+  compression sets on several threads (`RAPIDTRIAGE_MEMSCAN_THREADS`) and finds
+  every pattern in one Aho-Corasick pass, without the GIL; it gives the
+  analyses the same segments, statuses and offsets as the Python engine, so
+  rows and artifact ids are unchanged. Rows of a Rust pass carry
+  `native_memscan_engine*` (not part of the artifact id); why Python runs is
+  in `rapidtriage doctor` and the run audit only. Evidence is read with
+  positional reads, not memory-mapped (an I/O error ends the source, never
+  the process). `RAPIDTRIAGE_MEMSCAN_ENGINE` pins the engine;
+  `scripts/memscan-benchmark.py` times both
+  (`docs/architecture/memscan-rust-engine.md`,
+  `tests/test_memscan_rust_parity.py`).
 
 ### Changed
 
@@ -469,6 +487,30 @@
   without a thread for at most `RAPIDTRIAGE_RUN_WAIT_SECONDS` (default 60);
   past that it answers with the run still `queued`/`running` and
   `wait_timed_out: true` (`tests/test_rapidtriage_run_wait.py`).
+- Image viewer readings (메이린 adversarial review 2026-11-29; labels and
+  derived values only — new runs add `color_signature`, so `parser_version`
+  becomes media-image-v6 and the content-hash `artifact_id` of media rows
+  changes; `frontend/src/features/viewer/views/imageLabels.test.tsx`,
+  `tests/test_image_viewer_labels.py`):
+  - `ocr_plan.status: queued-not-run` (set at parse time) read as "no OCR
+    sidecar"; the OCR panel now says OCR 미실행 when no OCR ran, and OCR
+    실행됨 — 텍스트를 찾지 못했습니다 when a 처리-stage OCR batch ran and found
+    nothing.
+  - `visual_classification` (a 0.45 dimension rule) read as a plain label; the
+    caption and the 메타 tab show `… 추정 (신뢰도 0.45, 크기·채널 규칙)`
+    below 0.8.
+  - Equal pHashes (brightness only) put a blue and a red gradient in one
+    similarity bucket. media-image-v6 adds a derived `color_signature` (mean
+    RGB of the 2×2 quadrants); `GET /media/similar` items carry `color_match`
+    and `similarity` (`same-hash` · `phash-and-color` · `phash-color-differs`
+    · `phash-only`); every pHash match reads 검증 필요 and only the same
+    SHA-256 reads 같은 해시, the bucket caption says pHash만 — 검증 필요, and
+    the `media.phash_dup_cross_folder` flag (v2) keeps every pair (greyscale
+    and sepia copies differ in colour) with the colour reading as `color_check`.
+  - `source_file_mtime` was labelled 취득 사본 수정 시각 and shown as raw UTC
+    text beside a KST grid; it now reads 파일 수정 시각(파일 시스템 mtime,
+    분석한 파일 기준 — 사본이면 복사 시각일 수 있음) as a time with its zone,
+    UTC and the 수정 kind.
 - Remote-use follow-ups, availability (`tests/test_remote_followup_robust.py`):
   - Request bodies had no size cap (audit GAP-6): a few 65 MiB JSON bodies
     were read and parsed whole. Bodies are now capped at 8 MiB

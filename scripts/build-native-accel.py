@@ -13,7 +13,8 @@ loads, and `rapidtriage doctor` shows which one runs:
 - `rapidcore` -> `rapidcore_native`: EVTX decoder (`RAPIDTRIAGE_EVTX_ENGINE`);
 - `rapid-registry` -> `rapid_registry_native`: registry hive reader (`RAPIDTRIAGE_REGISTRY_ENGINE`);
 - `rapid-ntfs` -> `rapid_ntfs_native`: $MFT / $UsnJrnl:$J parsers (`RAPIDTRIAGE_NTFS_ENGINE`);
-- `rapid-extract` -> `rapid_extract_native`: E01 -> NTFS extraction (`RAPIDTRIAGE_E01_EXTRACT_ENGINE`).
+- `rapid-extract` -> `rapid_extract_native`: E01 -> NTFS extraction (`RAPIDTRIAGE_E01_EXTRACT_ENGINE`);
+- `rapid-memscan` -> `rapid_memscan_native`: hiberfil/pagefile residue scan (`RAPIDTRIAGE_MEMSCAN_ENGINE`).
 
 The staged files are gitignored (rebuild after checkout); a wheel built afterwards carries them
 (hatch_build.py). Without `--crate`, every engine is built.
@@ -48,6 +49,7 @@ EXTENSION_CRATES = {
     "rapid-registry": ("rapid_registry", "rapid_registry_native"),
     "rapid-ntfs": ("rapid_ntfs", "rapid_ntfs_native"),
     "rapid-extract": ("rapid_extract", "rapid_extract_native"),
+    "rapid-memscan": ("rapid_memscan", "rapid_memscan_native"),
 }
 
 

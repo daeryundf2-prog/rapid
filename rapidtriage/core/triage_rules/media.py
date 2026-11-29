@@ -7,6 +7,7 @@ import re
 from collections import defaultdict
 from collections.abc import Iterator, Mapping
 
+from ..image_color import colors_agree, parse_color_signature
 from .base import (
     FlagContext,
     RowRef,
@@ -174,15 +175,29 @@ class ExifStripped(Rule):
         return RuleResult(evidence(file=base_name(row.path()), format=image_format(row)))
 
 
+# ``color_check`` evidence of media.phash_dup_cross_folder: what the 2×2 colour comparison says,
+# never a verdict (documents and templates agree even when different; derived copies differ).
+COLOR_CHECK_READINGS: dict[bool | None, str] = {
+    True: "색 분포 일치(2×2 평균 — 문서·템플릿은 다른 이미지도 일치, 검증 필요)",
+    False: "색 분포 다름(흑백·세피아·색 보정 사본이거나 다른 이미지 — 검증 필요)",
+    None: "색 미비교(pHash만, 검증 필요)",
+}
+
+
 @register("media.phash_dup_cross_folder")
 class PhashDuplicate(Rule):
-    """Images in different folders whose perceptual hashes are within ``max_distance`` bits."""
+    """Images in different folders whose perceptual hashes are within ``max_distance`` bits.
+
+    pHash is brightness-only. Every such pair stays flagged (a greyscale, sepia or colour-graded
+    copy keeps the pHash but not the colours); ``color_check`` records what the coarse colour
+    comparison (``core.image_color``) found, and none of its readings settles the pair.
+    """
 
     selector = IMAGES
 
     def __init__(self, params=None) -> None:
         super().__init__(params)
-        self.images: list[tuple[int, str, RowRef, str]] = []
+        self.images: list[tuple[int, str, RowRef, str, str]] = []
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         value = hex_hash(row.get("perceptual_hash", "phash"))
@@ -190,7 +205,8 @@ class PhashDuplicate(Rule):
         if value is None or value == 0 or (width and height and width * height < float(self.param("min_pixels", 10000))):
             return None
         _drive, rest = split_windows_path(row.path())
-        self.images.append((value, rest.rsplit("\\", 1)[0], row.ref, base_name(row.path())))
+        color = parse_color_signature(row.get("color_signature"))
+        self.images.append((value, rest.rsplit("\\", 1)[0], row.ref, base_name(row.path()), color))
         return None
 
     def finalize(self, ctx: FlagContext) -> Iterator[tuple[RowRef, RuleResult]]:
@@ -198,10 +214,10 @@ class PhashDuplicate(Rule):
         bands = max_distance + 1
         width = max(1, 64 // bands)
         buckets: dict[tuple[int, int], list[int]] = defaultdict(list)
-        for position, (value, _folder, _ref, _name) in enumerate(self.images):
+        for position, (value, _folder, _ref, _name, _color) in enumerate(self.images):
             for band in range(bands):
                 buckets[(band, (value >> (band * width)) & ((1 << width) - 1))].append(position)
-        partners: dict[int, tuple[int, str]] = {}
+        partners: dict[int, tuple[int, str, bool | None]] = {}
         max_bucket = int(self.param("max_bucket", 500))
         for members in buckets.values():
             if len(members) < 2 or len(members) > max_bucket:
@@ -212,13 +228,18 @@ class PhashDuplicate(Rule):
                     if a[1] == b[1]:
                         continue
                     distance = hamming64(a[0], b[0])
-                    if distance <= max_distance:
-                        for mine, other in ((left, b), (right, a)):
-                            if mine not in partners or distance < partners[mine][0]:
-                                partners[mine] = (distance, other[3])
-        for position, (distance, other) in partners.items():
-            _value, folder, ref, name = self.images[position]
-            yield ref, RuleResult(evidence(file=name, folder=folder, similar_file=other, distance=distance))
+                    if distance > max_distance:
+                        continue
+                    color_match = colors_agree(a[4], b[4])
+                    for mine, other in ((left, b), (right, a)):
+                        if mine not in partners or distance < partners[mine][0]:
+                            partners[mine] = (distance, other[3], color_match)
+        for position, (distance, other, color_match) in partners.items():
+            _value, folder, ref, name, _color = self.images[position]
+            color_check = COLOR_CHECK_READINGS[color_match]
+            yield ref, RuleResult(
+                evidence(file=name, folder=folder, similar_file=other, distance=distance, color_check=color_check)
+            )
 
 
 @register("media.thumb_mismatch")

@@ -28,6 +28,7 @@ from rapidtriage.artifacts.windows.eventlog import EVTX_NATIVE_DECODER_VERSION
 from rapidtriage.core import (
     doctor,
     e01_extract_engine,
+    memscan,
     native_accel,
     native_engines,
     ntfs_native,
@@ -89,6 +90,12 @@ class AutoSelectionTests(unittest.TestCase):
         self.assert_one_warning(logs, "E01 추출", "no-extract")
         self.assertEqual({(s["requested"], s["active"], s["notice_ko"]) for s in statuses}, {("auto", "python", "")})
 
+        with unittest.mock.patch.object(memscan, "load_memscan_extension", return_value=(None, "no-memscan")):
+            with self.assertLogs(WARN_LOGGER, logging.WARNING) as logs:
+                memscan_engines = [memscan.resolve_memscan_engine() for _ in range(2)]
+        self.assert_one_warning(logs, "메모리 잔재 스캔", "no-memscan")
+        self.assertEqual({(e.requested, e.active, tuple(e.row_fields())) for e in memscan_engines}, {("auto", "python", ())})
+
     def test_auto_with_a_build_uses_rust_and_records_it(self) -> None:
         module = object()
         with unittest.mock.patch.object(evtx_engine, "load_native_evtx_decoder", return_value=(module, "")):
@@ -116,6 +123,19 @@ class AutoSelectionTests(unittest.TestCase):
         self.assertEqual((status["requested"], status["active"]), ("auto", "rust"))
         metadata = e01_extract_engine.extract_engine_metadata(status)
         self.assertEqual((metadata["native_e01_extract_engine"], metadata["native_e01_extract_engine_version"]), ("rust", e01_extract_engine.E01_EXTRACT_NATIVE_VERSION))
+
+        with unittest.mock.patch.object(memscan, "load_memscan_extension", return_value=(module, "")):
+            memscan_engine = memscan.resolve_memscan_engine()
+        self.assertIs(memscan_engine.module, module)
+        self.assertEqual(memscan_engine.row_fields(), {"native_memscan_engine": "rust", "native_memscan_engine_requested": "auto"})
+
+    def test_rows_of_the_residue_scan_carry_no_notice_when_python_runs(self) -> None:
+        # Why the Rust residue scan is not used is reported by doctor and the run audit, not in rows.
+        with unittest.mock.patch.dict(os.environ, {"RAPIDTRIAGE_MEMSCAN_ENGINE": "rust"}):
+            with unittest.mock.patch.object(memscan, "load_memscan_extension", return_value=(None, "no-memscan")):
+                with self.assertLogs(memscan.LOGGER.name, logging.WARNING):
+                    engine = memscan.resolve_memscan_engine()
+        self.assertEqual((engine.requested, engine.active, engine.row_fields()), ("rust", "python", {}))
 
     def test_explicit_rust_without_a_build_logs_the_notice_and_keeps_it_out_of_the_rows(self) -> None:
         ntfs_native._warn_once.cache_clear()
@@ -164,6 +184,7 @@ class AutoSelectionTests(unittest.TestCase):
                 "registry": ("auto", "rust", ""),
                 "ntfs": ("python", "python", "RAPIDTRIAGE_NTFS_ENGINE=python"),
                 "e01-extract": ("fortran", "python", "알 수 없는 값 RAPIDTRIAGE_E01_EXTRACT_ENGINE='fortran'"),
+                "memscan": ("auto", "python", "memscan-missing"),
             },
         )
         self.assertEqual((statuses["registry"]["version"], statuses["registry"]["path"]), ("9.9.9", str(NATIVE_DIR / "x.so")))
@@ -197,9 +218,12 @@ class AutoSelectionTests(unittest.TestCase):
         # The run's $MFT/$J collector reads Python-only fields: its rows are Python's, whatever loads.
         ntfs = statuses["ntfs"]
         self.assertEqual((ntfs["loaded"], ntfs["active"], ntfs["fallback_reason"], ntfs["note"]), (True, "python", "", native_engines.NTFS_RUN_NOTE))
-        self.assertEqual({key: s["active"] for key, s in statuses.items() if key != "ntfs"}, {"evtx": "rust", "registry": "rust", "e01-extract": "rust"})
+        self.assertEqual(
+            {key: s["active"] for key, s in statuses.items() if key != "ntfs"},
+            {"evtx": "rust", "registry": "rust", "e01-extract": "rust", "memscan": "rust"},
+        )
         self.assertEqual(check.status, doctor.OK)
-        self.assertIn("Rust 엔진 3/4 사용 중", check.summary)
+        self.assertIn("Rust 엔진 4/5 사용 중", check.summary)
         self.assertIn(f"NTFS: {native_engines.NTFS_RUN_NOTE}", check.summary)
         text = doctor.format_doctor_text(
             {
@@ -285,6 +309,13 @@ class StaleBuildTests(unittest.TestCase):
             ntfs_native.load_native_ntfs_parser.cache_clear()
             self.addCleanup(ntfs_native.load_native_ntfs_parser.cache_clear)
             patchers = [unittest.mock.patch.dict(sys.modules, {"rapid_ntfs_native": module})]
+        elif key == "memscan":
+            module.ABI_VERSION = memscan.MEMSCAN_NATIVE_ABI_VERSION
+            module.engine_version = lambda: memscan.MEMSCAN_NATIVE_VERSION
+            patchers = [
+                unittest.mock.patch.dict(sys.modules, {memscan.MEMSCAN_NATIVE_MODULE: module}),
+                unittest.mock.patch.object(memscan, "_extension", None),
+            ]
         else:
             module.ABI_VERSION = e01_extract_engine.E01_EXTRACT_NATIVE_ABI_VERSION
             module.engine_version = lambda: e01_extract_engine.E01_EXTRACT_NATIVE_VERSION
@@ -320,6 +351,14 @@ class StaleBuildTests(unittest.TestCase):
 
     def test_auto_runs_python_and_warns_on_a_stale_build(self) -> None:
         self.install_build("registry", "b" * 64)
+        # engine_statuses() loads every engine under the patched checkout digest: keep the other
+        # loaders' caches from holding those "stale" results for later tests.
+        ntfs_native.load_native_ntfs_parser.cache_clear()
+        self.addCleanup(ntfs_native.load_native_ntfs_parser.cache_clear)
+        for module, attribute in ((e01_extract_engine, "_extension"), (memscan, "_extension")):
+            cache = unittest.mock.patch.object(module, attribute, None)
+            cache.start()
+            self.addCleanup(cache.stop)
         with unittest.mock.patch.object(native_engines, "checkout_source_digest", return_value=self.CHECKOUT_DIGEST):
             with self.assertLogs(WARN_LOGGER, logging.WARNING) as logs:
                 status = registry_engine.registry_engine_status()
@@ -327,6 +366,25 @@ class StaleBuildTests(unittest.TestCase):
         self.assertEqual((status["active"], registry["loaded"], registry["active"]), ("python", False, "python"))
         self.assertIn("stale-build: rapid-registry", logs.records[0].getMessage())
         self.assertTrue(str(registry["fallback_reason"]).startswith("stale-build: rapid-registry"))
+
+    def test_a_stale_memscan_build_runs_python_and_doctor_reports_it(self) -> None:
+        self.install_build("memscan", "b" * 64)
+        ntfs_native.load_native_ntfs_parser.cache_clear()
+        self.addCleanup(ntfs_native.load_native_ntfs_parser.cache_clear)
+        memscan._warn_once.cache_clear()
+        self.addCleanup(memscan._warn_once.cache_clear)
+        with unittest.mock.patch.dict(os.environ, {"RAPIDTRIAGE_MEMSCAN_ENGINE": "rust"}):
+            with unittest.mock.patch.object(native_engines, "checkout_source_digest", return_value=self.CHECKOUT_DIGEST):
+                with self.assertLogs(memscan.LOGGER.name, logging.WARNING) as logs:
+                    engine = memscan.resolve_memscan_engine()
+                entry = next(entry for entry in native_engines.engine_statuses() if entry["engine"] == "memscan")
+                check = doctor.check_native_engines()
+        self.assertEqual((engine.requested, engine.active, engine.row_fields()), ("rust", "python", {}))
+        self.assertIn("stale-build: rapid-memscan", logs.records[0].getMessage())
+        self.assertEqual((entry["loaded"], entry["requested"], entry["active"]), (False, "rust", "python"))
+        self.assertTrue(str(entry["fallback_reason"]).startswith("stale-build: rapid-memscan "), entry["fallback_reason"])
+        self.assertEqual(check.status, doctor.WARN)
+        self.assertIn(entry["label"], check.summary.partition("Python으로 처리: ")[2].split(", "))
 
     def test_an_installed_wheel_without_sources_keeps_its_engines(self) -> None:
         module = self.install_build("registry", "b" * 64)
@@ -382,6 +440,7 @@ class InstalledEnginesTests(unittest.TestCase):
         self.assertEqual(registry_engine.registry_engine_status()["active"], "rust")
         self.assertEqual(ntfs_native.resolve_ntfs_engine().active, "rust")
         self.assertEqual(e01_extract_engine.e01_extract_engine_status()["active"], "rust")
+        self.assertEqual(memscan.resolve_memscan_engine().active, "rust")
 
     def test_rust_evtx_scan_runs_and_matches_python(self) -> None:
         self.assertEqual(native_accel.engine(), "pyo3-rapidcore")
