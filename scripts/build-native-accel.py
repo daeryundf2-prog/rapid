@@ -22,6 +22,7 @@ Usage: python scripts/build-native-accel.py [--crate rapid-registry ...] [--json
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import shutil
@@ -82,10 +83,12 @@ def build_crate(crate: str) -> dict[str, object]:
     NATIVE_DIR.mkdir(parents=True, exist_ok=True)
     module = EXTENSION_CRATES[crate][1]
     target = NATIVE_DIR / staged_name(crate)
-    # Untagged copies staged by earlier versions of this script would be imported by any Python.
+    # Untagged copies staged by earlier versions of this script would be imported by any Python
+    # (a tagged file wins the import when one stays behind, e.g. locked by a running process).
     for legacy in (NATIVE_DIR / f"{module}.pyd", NATIVE_DIR / f"{module}.so"):
         if legacy != target:
-            legacy.unlink(missing_ok=True)
+            with contextlib.suppress(OSError):
+                legacy.unlink(missing_ok=True)
     # Stage through a new file and an atomic rename: overwriting a loaded, signed Mach-O in place
     # makes macOS kill every process that maps it afterwards (CODESIGNING "Invalid Page").
     staging = target.with_name(f".{target.name}.staging")

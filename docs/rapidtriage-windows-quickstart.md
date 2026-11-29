@@ -41,7 +41,7 @@ The launcher will:
 ### Rust acceleration engines
 
 The EVTX decoder, registry hive reader, $MFT/$UsnJrnl parser and E01 extraction have Rust builds
-(`rapidtriage/native/`) that produce the same rows as the Python engines, faster. Each is used by
+(staged in the gitignored `native` folder of the `rapidtriage` package) that produce the same rows as the Python engines, faster. Each is used by
 default when it loads; otherwise that parser runs on Python and a warning is logged once. Step 3
 keeps engines that already load, else copies them from `-NativeWheel`, else builds them when
 `cargo` is installed, else warns and continues on Python. The doctor check `native-engines` shows,
