@@ -72,14 +72,17 @@ fn bounded_text<'py>(
     limit: usize,
 ) -> Kernel<(Bound<'py, PyString>, bool)> {
     let raw = text.to_str()?;
-    let text = if raw.bytes().any(is_removed_control) {
-        let kept: String = raw
-            .chars()
-            .filter(|character| !(character.is_ascii() && is_removed_control(*character as u8)))
-            .collect();
-        PyString::new_bound(text.py(), &kept)
-    } else {
-        text
+    let cleaned = crate::py::string_work(text.py(), raw, |value| {
+        value.bytes().any(is_removed_control).then(|| {
+            value
+                .chars()
+                .filter(|character| !(character.is_ascii() && is_removed_control(*character as u8)))
+                .collect::<String>()
+        })
+    });
+    let text = match cleaned {
+        Some(kept) => PyString::new_bound(text.py(), &kept),
+        None => text,
     };
     if str_len(&text)? <= limit {
         return Ok((text, false));
@@ -344,7 +347,8 @@ impl EventlogTriageProjector {
         let mut cut_fields: Vec<Bound<'_, PyString>> = Vec::new();
         let bounded = PyDict::new_bound(py);
         let str_type = self.str_type.bind(py);
-        for (key, value) in data.iter().take(self.event_data_max_items) {
+        let entries: Vec<_> = data.iter().take(self.event_data_max_items).collect();
+        for (key, value) in entries {
             let value = match kind(&value) {
                 Kind::Dict | Kind::List => {
                     let mut out = String::new();

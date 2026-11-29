@@ -49,11 +49,13 @@ JsonlHit = tuple[str, str, dict[str, str], list[Span] | None]
 JsonlLine = tuple[int, int | None, str]
 
 _WORKER_ERRORS = (OSError, subprocess.SubprocessError, ValueError)
+WORKER_ENV = "RAPIDTRIAGE_RUST_INDICATORS"
+_RELEASE_DIR = Path(__file__).resolve().parents[2] / "engines" / "rust" / "target" / "release"
 
 
 def worker_path() -> Path | None:
     name = "rapid-indicators.exe" if os.name == "nt" else "rapid-indicators"
-    local = Path(__file__).resolve().parents[2] / "engines" / "rust" / "target" / "release" / name
+    local = _RELEASE_DIR / name
     if local.is_file():
         return local
     installed = shutil.which(name)
@@ -73,7 +75,7 @@ def failure_reason(error: BaseException) -> str:
     return "invalid-worker-response"
 
 
-def scan_batch(texts: list[str]) -> dict[int, list[Span]]:
+def scan_batch(texts: list[str], *, timeout: float = _TIMEOUT) -> dict[int, list[Span]]:
     """Return sparse (family, start, end) spans in Python string offsets."""
     worker = worker_path()
     if worker is None:
@@ -87,7 +89,7 @@ def scan_batch(texts: list[str]) -> dict[int, list[Span]]:
     ))
     reply = subprocess.run(
         [str(worker)], input=request, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-        check=True, timeout=_TIMEOUT,
+        check=True, timeout=timeout,
     ).stdout
     # The trailer proves the worker finished the entire batch, even when
     # there were no hits. Validate everything before exposing any spans.
@@ -109,6 +111,42 @@ def scan_batch(texts: list[str]) -> dict[int, list[Span]]:
         hits.setdefault(row, []).append((family, start, end))
         previous_row, previous_family, previous_end = row, family, end
     return hits
+
+
+def worker_diagnostics() -> dict[str, object]:
+    """Probe the opted-in worker with an empty batch, including builds older than --engine-info."""
+    worker = worker_path()
+    value = os.environ.get(WORKER_ENV)
+    requested = value == "1"
+    loaded = False
+    problem = ""
+    version = commit = digest = None
+    if worker is None:
+        problem = "worker-unavailable"
+    elif requested or worker.parent == _RELEASE_DIR:
+        # A workspace build can be inspected. Executing a worker found on PATH requires opt-in.
+        try:
+            scan_batch([], timeout=3)
+            loaded = True
+        except _WORKER_ERRORS as exc:
+            problem = failure_reason(exc)
+        if loaded:
+            try:
+                info = subprocess.run(
+                    [str(worker), "--engine-info"], stdin=subprocess.DEVNULL, capture_output=True,
+                    encoding="ascii", check=True, timeout=3,
+                )
+                version, commit, digest = info.stdout.splitlines()
+            except _WORKER_ERRORS:
+                pass  # A legacy worker can pass the protocol probe without exposing build metadata.
+    return {
+        "engine": "indicators", "label": "Indicators", "crate": "rapid-indicators", "module": "rapid-indicators",
+        "env_var": WORKER_ENV, "env_value": value, "requested": "rust" if requested else "python",
+        "active": "rust" if requested and loaded else "python", "built": worker is not None, "loaded": loaded,
+        "version": version, "abi_version": _MAGIC.decode("ascii").strip() if loaded else None,
+        "build_commit": commit or None, "source_digest": digest or None, "path": str(worker) if worker else None,
+        "load_problem": problem, "fallback_reason": problem if requested else f"{WORKER_ENV} != 1", "note": "",
+    }
 
 
 @dataclass(frozen=True)

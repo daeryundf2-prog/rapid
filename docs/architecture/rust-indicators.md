@@ -3,7 +3,7 @@
 The `indicators` command and the indicators stage of `run` use Python by default. Build the workspace worker and set the switch to the literal value `1` in the environment of the process running the analysis.
 
 ```sh
-cargo build --manifest-path engines/rust/Cargo.toml --release --locked -p rapid-indicators
+python scripts/build-native-accel.py --crate rapid-indicators
 export RAPIDTRIAGE_RUST_INDICATORS=1
 ```
 

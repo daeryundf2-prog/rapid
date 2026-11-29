@@ -631,6 +631,8 @@ def handle_doctor(args: argparse.Namespace, parser: argparse.ArgumentParser, rul
             host=args.host,
             port=args.port,
             app_data_dir=Path(args.app_data_dir).expanduser().resolve() if args.app_data_dir else None,
+            input_path=args.input_path,
+            output_dir=args.output_dir,
             write_probe=not args.no_write_probe,
         )
         if args.json:
