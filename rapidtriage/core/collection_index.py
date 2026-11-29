@@ -181,6 +181,7 @@ class CollectionIndex:
         self.link_paths: set[str] = set()
         self.has_junctions = False
         self.scratch = None
+        self.spill_failed = False
         self.lock = threading.Lock()
         self.head_bytes = 0
 
@@ -377,8 +378,6 @@ class CollectionIndex:
                     if link_names:
                         for alias in link_names.get(identity(str(path), info), ()):
                             self.content[alias] = record
-        if self.scratch is not None:
-            self.scratch.flush()
 
     def _junction_entries(self, targets: dict[str, str]):
         """Share physical directory listings under each acyclic, in-scope junction spelling."""
@@ -447,15 +446,22 @@ class CollectionIndex:
         if self.head_bytes + len(head) <= MEMORY_HEAD_LIMIT:
             self.head_bytes += len(head)
             return head
-        if scratch_dir is None:
+        if scratch_dir is None or self.spill_failed:
             # The evidence may cover the only available temp volume. Keep RAM bounded
             # and let a consumer read that prefix on demand.
             return None
-        if self.scratch is None:
-            self.scratch = tempfile.TemporaryFile(dir=scratch_dir)
-        offset = self.scratch.tell()
-        self.scratch.write(head)
-        return offset
+        try:
+            if self.scratch is None:
+                # Publish only complete writes. A later disk-full error must leave
+                # all previously recorded offsets readable.
+                self.scratch = tempfile.TemporaryFile(dir=scratch_dir, buffering=0)
+            offset = self.scratch.tell()
+            if self.scratch.write(head) == len(head):
+                return offset
+        except OSError:
+            pass
+        self.spill_failed = True
+        return None
 
     def prefix(self, record: Content, length: int):
         if isinstance(record.head, bytes):
@@ -591,7 +597,7 @@ def scandir(directory: Path):
         # omitted name directly could follow a junction outside the evidence.
         return nullcontext(())
     entries, error = index.directories[key]
-    if error is not None:
+    if error is not None and not entries:
         raise _os_error(error, str(directory))
     if index.has_junctions:
         entries = (
@@ -600,6 +606,12 @@ def scandir(directory: Path):
         )
     if key != str(directory):
         entries = (entry._replace(path=os.path.join(directory, os.path.basename(entry.path))) for entry in entries)
+    if error is not None:
+        def interrupted():
+            yield from entries
+            raise _os_error(error, str(directory))
+
+        return nullcontext(interrupted())
     return nullcontext(entries)
 
 
