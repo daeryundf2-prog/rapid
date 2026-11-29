@@ -129,6 +129,22 @@ Direct E01 input is supported only when the required external tools are availabl
 
 When sharing results from Windows, prefer the Review board's reviewer bundle export. The ZIP contains static reviewer HTML, selected evidence JSON, report exports, hash manifests, and a bundle manifest, but it does not include the original image. Verify the ZIP SHA256 from `rapidtriage-bundle-manifest.json` before external handoff.
 
+### Inspect an acquired NTFS volume image
+
+Use the image inspector to list allocated files or verify a byte range in one file without mounting or extracting the volume. Supply a regular file whose first sector is the NTFS boot sector. On Windows, use a local drive path without reparse points, such as `D:\images\volume.raw`. For a BitLocker source, use a decrypted volume image from the authorized acquisition. The inspector needs read permission on that file and runs as an ordinary user. A VSS snapshot, if used, belongs to the acquisition workflow. Keep its identifier and acquisition hash with the image.
+
+From a checkout with the virtual environment active, build the reader and inspect the image.
+
+```powershell
+python scripts/build-native-accel.py --crate rapid-extract
+python scripts/inspect-ntfs-image.py volume.raw
+python scripts/inspect-ntfs-image.py volume.raw --file samples/notes.txt --offset 0 --length 4096
+```
+
+Use the exact slash-separated spelling from the listing. Each long-name hard link has its own path. The listing includes allocated user files reachable from the root through matching parent record and sequence numbers. It omits directories, reserved NTFS metadata, DOS aliases, reparse subtrees and alternate streams. Reads select the unnamed data stream. Each request accepts up to 8 MiB and stops at logical EOF.
+
+Save stdout alongside the image's acquisition record. JSON records identify the image path, engine build and reason. `image_byte_ranges` contains coalesced `[offset, length]` pairs in bytes from the start of the image, including metadata reads completed before a lookup failure. Metadata read-ahead can cover more bytes than the selected file occupies. A successful selected-file record also gives the logical offset, requested and returned lengths, and SHA-256 of the returned bytes. Each invocation scans the MFT. Use this command for individual checks and run it separately from `rapidtriage run`.
+
 ## Try The Synthetic Sample
 
 After the launcher finishes installing dependencies, you can create and run a small sample case:

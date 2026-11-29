@@ -1,0 +1,284 @@
+"""Selective reads and allocated-file listing on a generated, unpartitioned NTFS volume."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import random
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from rapidtriage.core.e01_extract_engine import load_extract_extension
+from rapidtriage.core.files import iter_evidence_paths
+from tests.ntfs_volume_gen import (
+    CLUSTER,
+    Link,
+    VolumeBuilder,
+    nonresident_attr,
+    resident_attr,
+)
+
+
+class NtfsImageMediaTests(unittest.TestCase):
+    long_name = "quarterly-observations-" + "0123456789" * 4 + "-資料.txt"
+    resident = b"synthetic default stream\n"
+    fragmented = random.Random(46).randbytes(12 * CLUSTER + 29)
+    sparse = b"A" * CLUSTER + bytes(CLUSTER) + b"Z" * CLUSTER
+    compressed = b"expanded fixture line\n" * 3200
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.engine, problem = load_extract_extension()
+        if cls.engine is None:
+            if os.environ.get("RAPIDTRIAGE_REQUIRE_RUST_E01_EXTRACT") == "1":
+                raise AssertionError(problem)
+            raise unittest.SkipTest(problem)
+
+        temp = tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parents[1])
+        cls.addClassCleanup(temp.cleanup)
+        cls.tree = Path(temp.name) / "reference"
+        (cls.tree / "samples").mkdir(parents=True)
+        (cls.tree / "links").mkdir()
+        reference = {
+            cls.long_name: cls.resident,
+            "fragments.bin": cls.fragmented,
+            "extents.bin": cls.fragmented[::-1],
+            "holes.bin": cls.sparse,
+            "packed.log": cls.compressed,
+        }
+        for name, payload in reference.items():
+            (cls.tree / "samples" / name).write_bytes(payload)
+        os.link(cls.tree / "samples" / cls.long_name, cls.tree / "links" / "second.txt")
+
+        volume = VolumeBuilder(seed=17)
+        # Separate boot and MFT reads by more than a metadata-cache block.
+        volume.alloc(512)
+        samples = volume.add_dir(volume.root, "samples")
+        links = volume.add_dir(volume.root, "links")
+        volume.add_file(
+            samples, cls.long_name, cls.resident, ads={"detail": b"named stream"},
+            dos_name="QUARTE~1.TXT", links=[Link(links, "second.txt")],
+        )
+        volume.add_file(samples, "fragments.bin", cls.fragmented, layout="backward")
+        volume.add_file(samples, "extents.bin", cls.fragmented[::-1], layout="attrlist")
+        volume.add_file(samples, "holes.bin", cls.sparse, layout="sparse")
+        volume.add_file(samples, "packed.log", cls.compressed, layout="compressed")
+        retired = volume.add_file(samples, "retired.txt", b"deleted fixture", deleted=True)
+        volume.stale_index.append((retired, Link(samples, "retired.txt")))
+        junction = volume.add_dir(volume.root, "junction")
+        volume.entries[junction].layout = "junction"
+        volume.add_file(junction, "hidden.txt", b"outside the walk")
+        cls.image = Path(temp.name) / "volume.raw"
+        cls.image.write_bytes(volume.build_volume())
+
+    def test_allocated_file_listing_matches_evidence_walk(self) -> None:
+        expected = [p.relative_to(self.tree).as_posix() for p in iter_evidence_paths(self.tree) if p.is_file()]
+        paths, _ = self.engine.list_ntfs_image(self.image)
+        self.assertCountEqual(paths, expected)
+
+    def test_both_hard_link_paths_read_the_resident_default_stream(self) -> None:
+        for name in (f"samples/{self.long_name}", "links/second.txt"):
+            with self.subTest(name=name):
+                data, _ = self.engine.read_ntfs_image(self.image, name, 0, len(self.resident))
+                self.assertEqual(data, self.resident)
+
+    def test_resident_data_at_the_end_of_a_record_is_read_through_both_names(self) -> None:
+        volume = VolumeBuilder()
+        long_name = "a" * 240
+        other_name = "b" * 68
+        payload = b"content"
+        volume.add_file(volume.root, long_name, payload, links=[Link(volume.root, other_name)])
+        image = self.image.with_name("long-links.raw")
+        image.write_bytes(volume.build_volume())
+        self.addCleanup(image.unlink)
+        for name in (long_name, other_name):
+            with self.subTest(name=name):
+                data, _ = self.engine.read_ntfs_image(image, name, 0, len(payload))
+                self.assertEqual(data, payload)
+
+    def test_compressed_final_cluster_reads_at_eof(self) -> None:
+        volume = VolumeBuilder()
+        files = {
+            "one.bin": b"x" * CLUSTER,
+            "seventeen.bin": b"a" * (16 * CLUSTER) + b"x" * CLUSTER,
+        }
+        for name, payload in files.items():
+            volume.add_file(volume.root, name, payload, layout="compressed")
+        image = self.image.with_name("compressed-tail.raw")
+        image.write_bytes(volume.build_volume())
+        self.addCleanup(image.unlink)
+        for name, payload in files.items():
+            tail = len(payload) - CLUSTER
+            for start, length in ((0, len(payload)), (max(0, tail - 7), 29), (len(payload) - 7, 29)):
+                with self.subTest(name=name, offset=start, length=length):
+                    data, _ = self.engine.read_ntfs_image(image, name, start, length)
+                    self.assertEqual(data, payload[start:start + length])
+
+    def test_nonresident_reads_match_known_bytes(self) -> None:
+        for name, expected in (
+            ("fragments.bin", self.fragmented),
+            ("extents.bin", self.fragmented[::-1]),
+            ("holes.bin", self.sparse),
+            ("packed.log", self.compressed),
+        ):
+            with self.subTest(name=name):
+                data, _ = self.engine.read_ntfs_image(self.image, "samples/" + name, 0, len(expected))
+                self.assertEqual(data, expected)
+
+    def test_unaligned_ranges_and_end_of_stream(self) -> None:
+        end = len(self.fragmented)
+        for offset, length in ((CLUSTER - 7, CLUSTER + 30), (end - 3, 19), (end, 7), (end + 5, 7), (8, 0)):
+            with self.subTest(offset=offset, length=length):
+                data, _ = self.engine.read_ntfs_image(self.image, "samples/fragments.bin", offset, length)
+                self.assertEqual(data, self.fragmented[offset:offset + length])
+
+    def test_only_allocated_ordinary_file_paths_can_be_selected(self) -> None:
+        for name in (
+            "samples/retired.txt", f"samples/{self.long_name}:detail",
+            "samples/QUARTE~1.TXT", "junction/hidden.txt", "$MFT",
+        ):
+            with self.subTest(name=name), self.assertRaises((ValueError, OSError, RuntimeError)):
+                self.engine.read_ntfs_image(self.image, name, 0, 8)
+
+    def test_reads_over_the_per_request_limit_are_rejected(self) -> None:
+        with self.assertRaises((ValueError, OSError, RuntimeError)):
+            self.engine.read_ntfs_image(self.image, "links/second.txt", 0, 8 * 1024 * 1024 + 1)
+
+    def test_damaged_allocated_records_prevent_a_complete_listing(self) -> None:
+        damaged = VolumeBuilder()
+        record = damaged.add_file(damaged.root, "damaged.txt", b"fixture")
+        damaged.broken_fixup.add(record)
+        image = self.image.with_name("damaged.raw")
+        image.write_bytes(damaged.build_volume())
+        self.addCleanup(image.unlink)
+        with self.assertRaises((ValueError, OSError, RuntimeError)):
+            self.engine.list_ntfs_image(image)
+
+    def test_uninitialized_bytes_read_as_zero(self) -> None:
+        volume = VolumeBuilder()
+        on_disk = b"P" * (CLUSTER + 53)
+        initialized = CLUSTER - 2
+        volume.add_file(volume.root, "partial.bin", on_disk, layout="contiguous")
+
+        def with_initialized_size(kind, runs, size, **options):
+            attr = bytearray(nonresident_attr(kind, runs, size, **options))
+            if kind == 0x80 and size == len(on_disk):
+                struct.pack_into("<Q", attr, 0x38, initialized)
+            return bytes(attr)
+
+        image = self.image.with_name("partial.raw")
+        with patch("tests.ntfs_volume_gen.nonresident_attr", side_effect=with_initialized_size):
+            image.write_bytes(volume.build_volume())
+        self.addCleanup(image.unlink)
+        data, _ = self.engine.read_ntfs_image(image, "partial.bin", initialized - 5, 27)
+        self.assertEqual(data, b"P" * 5 + bytes(22))
+
+    def test_attribute_list_must_identify_the_correct_data_extent(self) -> None:
+        volume = VolumeBuilder()
+        volume.add_file(volume.root, "split.bin", self.fragmented, layout="attrlist")
+
+        def with_stale_instance(kind, value, **options):
+            if kind == 0x20:
+                value = bytearray(value)
+                for position in range(0, len(value), 0x20):
+                    if struct.unpack_from("<I", value, position)[0] == 0x80:
+                        struct.pack_into("<H", value, position + 24, 0x1234)
+            return resident_attr(kind, value, **options)
+
+        image = self.image.with_name("stale-extent.raw")
+        with patch("tests.ntfs_volume_gen.resident_attr", side_effect=with_stale_instance):
+            image.write_bytes(volume.build_volume())
+        self.addCleanup(image.unlink)
+        with self.assertRaisesRegex(RuntimeError, "extent not found"):
+            self.engine.read_ntfs_image(image, "split.bin", 0, 1)
+
+    def test_encrypted_volume_signature_has_an_audited_error(self) -> None:
+        sector = bytearray(512)
+        sector[3:11] = b"-FVE-FS-"
+        image = self.image.with_name("encrypted-signature.raw")
+        image.write_bytes(sector)
+        self.addCleanup(image.unlink)
+        with self.assertRaisesRegex(RuntimeError, "bitlocker-encrypted") as caught:
+            self.engine.list_ntfs_image(image)
+        self.assertTrue(any(start <= 3 and start + count >= 11 for start, count in caught.exception.image_byte_ranges))
+
+    def test_image_audit_covers_physical_reads(self) -> None:
+        image = self.image.read_bytes()
+        _, listing_ranges = self.engine.list_ntfs_image(self.image)
+        length = 37
+        offset = 3 * CLUSTER + 19
+        data, file_ranges = self.engine.read_ntfs_image(self.image, "samples/fragments.bin", offset, length)
+        expected = self.fragmented[offset:offset + length]
+        self.assertEqual(data, expected)
+        physical = image.index(expected)
+        self.assertEqual(image.count(expected), 1)
+        self.assertTrue(any(start <= physical and start + count >= physical + length for start, count in file_ranges))
+        for ranges in (listing_ranges, file_ranges):
+            self.assertTrue(any(start == 0 and count >= 512 for start, count in ranges))
+            previous_end = -1
+            for start, count in ranges:
+                self.assertGreater(start, previous_end)  # sorted and coalesced
+                self.assertGreater(count, 0)
+                previous_end = start + count
+                self.assertLessEqual(previous_end, len(image))
+                self.assertFalse(start <= 1536 * 1024 < previous_end)  # untouched fixture gap
+
+    def test_list_and_read_leave_image_bytes_intact(self) -> None:
+        original = hashlib.sha256(self.image.read_bytes()).digest()
+        self.engine.list_ntfs_image(self.image)
+        self.engine.read_ntfs_image(self.image, "samples/packed.log", 501, 37)
+        self.assertEqual(hashlib.sha256(self.image.read_bytes()).digest(), original)
+
+    @unittest.skipUnless(os.name == "nt", "Windows path syntax")
+    def test_device_names_are_rejected_before_opening(self) -> None:
+        for name in (r"\\.\synthetic-image-only", r"\\?\GLOBALROOT\synthetic-image-only"):
+            with self.subTest(name=name), self.assertRaisesRegex(RuntimeError, "regular image path"):
+                self.engine.list_ntfs_image(name)
+
+    @unittest.skipUnless(os.name == "posix", "POSIX symbolic link")
+    def test_image_symlinks_are_rejected(self) -> None:
+        alias = self.image.with_name("symlink.raw")
+        alias.symlink_to(self.image)
+        self.addCleanup(alias.unlink)
+        with self.assertRaisesRegex(RuntimeError, "regular offline NTFS"):
+            self.engine.list_ntfs_image(alias)
+
+    def inspect_image(self, *arguments: str) -> tuple[int, dict]:
+        script = Path(__file__).resolve().parents[1] / "scripts" / "inspect-ntfs-image.py"
+        run = subprocess.run(
+            [sys.executable, str(script), str(self.image), *arguments],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertTrue(run.stdout, run.stderr)
+        return run.returncode, json.loads(run.stdout)
+
+    def test_cli_listing_reports_image_and_read_ranges(self) -> None:
+        code, row = self.inspect_image()
+        files, ranges = self.engine.list_ntfs_image(self.image)
+        self.assertEqual((code, row["status"], row["reason"]), (0, "ok", "listing"))
+        self.assertEqual(row["image"], str(self.image))
+        self.assertEqual(row["files"], files)
+        self.assertEqual(row["image_byte_ranges"], [list(pair) for pair in ranges])
+
+    def test_cli_reports_the_selected_file_range_digest(self) -> None:
+        target = "samples/fragments.bin"
+        code, row = self.inspect_image("--file", target, "--offset", "7", "--length", "33")
+        self.assertEqual((code, row["status"], row["reason"]), (0, "ok", "selected-file"))
+        self.assertEqual((row["file"], row["file_offset"], row["requested_length"]), (target, 7, 33))
+        self.assertEqual(row["bytes_read"], 33)
+        self.assertEqual(row["sha256"], hashlib.sha256(self.fragmented[7:40]).hexdigest())
+        self.assertTrue(row["image_byte_ranges"])
+
+    def test_cli_reports_a_failed_lookup(self) -> None:
+        code, row = self.inspect_image("--file", "absent", "--length", "2")
+        self.assertNotEqual(code, 0)
+        self.assertEqual((row["status"], row["reason"], row["file"]), ("error", "selected-file", "absent"))
+        self.assertTrue(row["error"])
+        self.assertTrue(any(start == 0 and count >= 512 for start, count in row["image_byte_ranges"]))
+        self.assertNotIn("sha256", row)

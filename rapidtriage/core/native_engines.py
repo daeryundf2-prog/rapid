@@ -106,19 +106,24 @@ def warn_fallback_notice(notice: str) -> None:
 def crate_source_digest(crate: str, workspace: Path = RUST_WORKSPACE) -> str | None:
     """sha256 of the sources ``cargo build -p crate`` compiles; ``None`` without them (installed wheel).
 
-    Covers the workspace ``Cargo.toml`` and ``Cargo.lock``, the crate's ``Cargo.toml`` and
-    ``build.rs`` and every non-hidden file under its ``src/``: relative path, length and bytes, CRLF
+    Covers the workspace manifests and the manifests, build scripts and sources of the crate
+    and its local Rust dependencies: relative path, length and bytes, CRLF
     read as LF so that a Windows checkout gives the digest of the CI build it installs.
     """
     crate_dir = workspace / "crates" / crate
     if not (crate_dir / "Cargo.toml").is_file():
         return None
-    files = [workspace / "Cargo.toml", workspace / "Cargo.lock", crate_dir / "Cargo.toml", crate_dir / "build.rs"]
-    files += [
-        path
-        for path in (crate_dir / "src").rglob("*")
-        if path.is_file() and not any(part.startswith(".") for part in path.relative_to(crate_dir).parts)
-    ]
+    files = [workspace / "Cargo.toml", workspace / "Cargo.lock"]
+    source_dirs = [crate_dir]
+    if crate == "rapid-extract":
+        source_dirs.append(workspace / "crates" / "rapid-ntfs")
+    for directory in source_dirs:
+        files.extend([directory / "Cargo.toml", directory / "build.rs"])
+        files.extend(
+            path
+            for path in (directory / "src").rglob("*")
+            if path.is_file() and not any(part.startswith(".") for part in path.relative_to(directory).parts)
+        )
     digest = hashlib.sha256()
     for relative, path in sorted((path.relative_to(workspace).as_posix(), path) for path in files if path.is_file()):
         data = path.read_bytes().replace(b"\r\n", b"\n")

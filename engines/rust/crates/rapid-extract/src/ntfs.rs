@@ -9,6 +9,8 @@ use std::sync::Arc;
 
 use crate::lznt1;
 
+mod image_stream;
+
 pub type Res<T> = Result<T, String>;
 
 /// Byte source of the whole media (Rust EWF reader, raw file, pyewf handle, or a test buffer).
@@ -180,6 +182,7 @@ enum Kind {
     Compressed {
         cu_blocks: Vec<Vec<Run>>,
         cu_size: i128,
+        classify_full_unit: bool,
     },
 }
 
@@ -261,7 +264,11 @@ impl Stream {
         }
         let cu_size = cluster << unit;
         Stream {
-            kind: Kind::Compressed { cu_blocks, cu_size },
+            kind: Kind::Compressed {
+                cu_blocks,
+                cu_size,
+                classify_full_unit: false,
+            },
             size,
             align: cu_size,
             block_size: cluster,
@@ -352,7 +359,11 @@ impl Stream {
                 }
                 Ok(out)
             }
-            Kind::Compressed { cu_blocks, cu_size } => {
+            Kind::Compressed {
+                cu_blocks,
+                cu_size,
+                classify_full_unit,
+            } => {
                 let cu_size = *cu_size;
                 let mut out = Vec::new();
                 let mut cu_block = offset.div_euclid(cu_size);
@@ -379,7 +390,10 @@ impl Stream {
                         }
                         buf.push(self.volume_read(vol, start, run_len)?);
                         buf_len += run_len;
-                        if buf_len == total_remaining {
+                        // The recovery reader reproduces dissect's logical-EOF shortcut.
+                        // Selected image reads inspect the trailing sparse runs as well: they
+                        // identify a compressed unit even when a partial unit fills one cluster.
+                        if !classify_full_unit && buf_len == total_remaining {
                             break;
                         }
                     }
@@ -1003,7 +1017,7 @@ impl<M: Media> Ntfs<M> {
     }
 
     fn parse_attributes(&self, record: &Record, expand_list: bool) -> Res<AttrMap> {
-        self.parse_attributes_depth(record, expand_list, 0)
+        self.parse_attributes_depth(record, expand_list, 0, false)
     }
 
     fn parse_attributes_depth(
@@ -1011,27 +1025,81 @@ impl<M: Media> Ntfs<M> {
         record: &Record,
         expand_list: bool,
         depth: u32,
+        image_bounds: bool,
     ) -> Res<AttrMap> {
         if depth > 32 {
             return Err("attribute list recursion".into());
         }
         let data = &record.data;
+        let limit = if image_bounds {
+            let used = u32_at(data, 0x18) as usize;
+            if used > data.len() {
+                return Err("invalid used MFT size".into());
+            }
+            used
+        } else {
+            data.len()
+        };
         let mut map = AttrMap::default();
         let mut offset = record.first_attribute;
         let mut list_segments: Option<Vec<u64>> = None;
         loop {
-            if offset + 0x48 > data.len() {
+            if image_bounds {
+                if offset + 4 > limit {
+                    return Err("missing MFT attribute end marker".into());
+                }
+            } else if offset + 0x48 > limit {
                 break;
             }
             let type_code = u32_at(data, offset);
             if type_code == 0xFFFF_FFFF {
                 break;
             }
+            if image_bounds && offset + 16 > limit {
+                return Err("truncated attribute header".into());
+            }
             let record_length = u32_at(data, offset + 4) as usize;
             if record_length == 0 {
                 return Err("Attribute RecordLength is 0 but end not yet reached".into());
             }
             let resident = data[offset + 8] == 0;
+            if image_bounds {
+                let header = if resident { 24 } else { 64 };
+                if record_length < header
+                    || !record_length.is_multiple_of(8)
+                    || record_length > limit - offset
+                {
+                    return Err("invalid attribute bounds".into());
+                }
+                let name_length = data[offset + 9] as usize;
+                let name_offset = u16_at(data, offset + 10) as usize;
+                if name_length != 0
+                    && (name_offset < header || name_offset + 2 * name_length > record_length)
+                {
+                    return Err("invalid attribute name bounds".into());
+                }
+                if resident {
+                    let start = u16_at(data, offset + 0x14) as usize;
+                    let size = u32_at(data, offset + 0x10) as usize;
+                    if start < header || start > record_length || size > record_length - start {
+                        return Err("invalid resident attribute value".into());
+                    }
+                }
+            }
+            // The recovery reader exposes the dissect-compatible header view. An image
+            // resident attribute can legitimately have only its 24-byte header at this offset.
+            let (lowest_vcn, mapping_offset, compression_unit, allocated, file_size) =
+                if image_bounds && resident {
+                    (0, 0, 0, 0, 0)
+                } else {
+                    (
+                        u64_at(data, offset + 0x10),
+                        u16_at(data, offset + 0x20) as usize,
+                        data[offset + 0x22],
+                        u64_at(data, offset + 0x28) as i64 as i128,
+                        u64_at(data, offset + 0x30) as i64 as i128,
+                    )
+                };
             let mut attr = Attr {
                 data: data.clone(),
                 offset,
@@ -1042,11 +1110,11 @@ impl<M: Media> Ntfs<M> {
                 name_offset: u16_at(data, offset + 0x0A) as usize,
                 value_length: u32_at(data, offset + 0x10) as i128,
                 value_offset: u16_at(data, offset + 0x14) as usize,
-                lowest_vcn: u64_at(data, offset + 0x10),
-                mapping_offset: u16_at(data, offset + 0x20) as usize,
-                compression_unit: data[offset + 0x22],
-                allocated: u64_at(data, offset + 0x28) as i64 as i128,
-                file_size: u64_at(data, offset + 0x30) as i64 as i128,
+                lowest_vcn,
+                mapping_offset,
+                compression_unit,
+                allocated,
+                file_size,
                 parsed: Parsed::Other,
             };
             if matches!(type_code, 0x10 | 0x20 | 0x30 | 0xC0) {
@@ -1072,7 +1140,7 @@ impl<M: Media> Ntfs<M> {
                     continue;
                 }
                 let ext = self.mft_record(segment)?;
-                let ext_attrs = self.parse_attributes_depth(&ext, true, depth + 1)?;
+                let ext_attrs = self.parse_attributes_depth(&ext, true, depth + 1, image_bounds)?;
                 for (_, group) in ext_attrs.groups {
                     for attr in group {
                         map.add(attr);

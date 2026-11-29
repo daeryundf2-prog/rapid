@@ -304,6 +304,57 @@ fn ewf_read(
     Ok(PyBytes::new_bound(py, &data).unbind())
 }
 
+fn image_result<T>(
+    py: Python<'_>,
+    result: crate::image::Audited<T>,
+) -> PyResult<(T, crate::image::Ranges)> {
+    match result {
+        Ok(output) => Ok(output),
+        Err((message, ranges)) => {
+            let category = message
+                .split_once(':')
+                .map(|(prefix, _)| prefix)
+                .filter(|prefix| {
+                    matches!(
+                        *prefix,
+                        "sharing-violation"
+                            | "access-denied"
+                            | "bitlocker-locked"
+                            | "bitlocker-encrypted"
+                    )
+                });
+            let error = PyRuntimeError::new_err(message.clone());
+            error.value_bound(py).setattr("image_byte_ranges", ranges)?;
+            if let Some(category) = category {
+                error.value_bound(py).setattr("error_category", category)?;
+            }
+            Err(error)
+        }
+    }
+}
+
+/// Exact relative names in a regular, offline volume image and the physical ranges read.
+#[pyfunction]
+fn list_ntfs_image(py: Python<'_>, path: PathBuf) -> PyResult<(Vec<String>, crate::image::Ranges)> {
+    image_result(py, py.allow_threads(|| crate::image::list(&path)))
+}
+
+/// A bounded slice of the unnamed stream and the physical ranges read, including metadata.
+#[pyfunction]
+fn read_ntfs_image(
+    py: Python<'_>,
+    path: PathBuf,
+    relative_path: String,
+    offset: u64,
+    length: usize,
+) -> PyResult<(Py<PyBytes>, crate::image::Ranges)> {
+    let (data, ranges) = image_result(
+        py,
+        py.allow_threads(|| crate::image::read(&path, &relative_path, offset, length)),
+    )?;
+    Ok((PyBytes::new_bound(py, &data).unbind(), ranges))
+}
+
 /// Crate version; rapidtriage.core.e01_extract_engine refuses a build whose version differs from
 /// E01_EXTRACT_NATIVE_VERSION (a stale extension left in rapidtriage/native).
 #[pyfunction]
@@ -319,5 +370,7 @@ fn rapid_extract_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(engine_version, m)?)?;
     m.add_function(wrap_pyfunction!(extract_tree, m)?)?;
     m.add_function(wrap_pyfunction!(ewf_read, m)?)?;
+    m.add_function(wrap_pyfunction!(list_ntfs_image, m)?)?;
+    m.add_function(wrap_pyfunction!(read_ntfs_image, m)?)?;
     Ok(())
 }
