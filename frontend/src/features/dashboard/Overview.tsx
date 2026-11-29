@@ -280,10 +280,11 @@ export function ActivityByDate({
   const headingId = useId();
   const { route, navigate } = useRoute();
   const { timezone } = useTimezone();
-  // Same key as the histogram view: one request serves both.
+  // The same request as 계열 개요 below (`group=kind`: the same buckets, per-family keys), so the
+  // intake dashboard aggregates the timeline once.
   const histogram = useQuery({
-    queryKey: ["timeline-histogram", runId],
-    queryFn: ({ signal }) => fetchTimelineHistogram(runId, signal),
+    queryKey: ["timeline-histogram", runId, "kind"],
+    queryFn: ({ signal }) => fetchTimelineHistogram(runId, signal, undefined, "kind"),
     enabled,
     staleTime: 60_000,
     retry: false,

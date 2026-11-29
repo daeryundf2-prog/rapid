@@ -294,8 +294,9 @@ class ActionApiTests(unittest.TestCase):
         expected: dict[str, int] = {}
         for index, _ in self.timed:
             event = self.events[index]
+            source = event.get("source") or event.get("event_type") or "unknown"
             details = event.get("details") if isinstance(event.get("details"), dict) else {}
-            key = details.get("kind") or event.get("source") or event.get("event_type") or "unknown"
+            key = (details.get("kind") if source == "artifacts" else None) or source
             expected[key] = expected.get(key, 0) + 1
         url = f"/api/runs/{self.run_id}/timeline-histogram"
         by_kind = self.client.get(url, params={"group": "kind"})
@@ -310,7 +311,7 @@ class ActionApiTests(unittest.TestCase):
         self.assertEqual(per_bucket, expected)
         # The default grouping and the buckets themselves are unchanged.
         whole = self.client.get(url).json()
-        self.assertEqual(whole["group"], "source")
+        self.assertNotIn("group", whole)
         self.assertEqual([b["count"] for b in whole["buckets"]], [b["count"] for b in body["buckets"]])
         bad = self.client.get(url, params={"group": "path"})
         self.assertEqual(bad.status_code, 422)

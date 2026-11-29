@@ -73,14 +73,16 @@ def choose_bucket_seconds(span_seconds: float) -> int:
 def event_family(event: Mapping[str, object]) -> str:
     """The artifact family (``details.kind``, e.g. ``browser``) of an artifact event, else its source.
 
-    The ``group=kind`` histogram key: one row per family in the console's 계열 개요; file and
-    document events keep their source (``files`` / ``docs``).
+    The ``group=kind`` histogram key: one row per family in the console's 계열 개요. Only artifact
+    events (``source == "artifacts"``) take their ``details.kind``; file and document events keep
+    their source (``files`` / ``docs``) — a document's ``details.kind`` is its file type.
     """
+    source = str(event.get("source") or event.get("event_type") or "unknown")
     details = event.get("details")
-    kind = details.get("kind") if isinstance(details, Mapping) else None
+    kind = details.get("kind") if source == "artifacts" and isinstance(details, Mapping) else None
     if isinstance(kind, str) and kind.strip():
         return kind.strip()
-    return str(event.get("source") or event.get("event_type") or "unknown")
+    return source
 
 
 def build_timeline_histogram(
@@ -135,7 +137,7 @@ def build_timeline_histogram(
         return {
             **oor_info,
             "profile_version": HISTOGRAM_VERSION,
-            "group": group,
+            **({"group": group} if group != "source" else {}),
             "total_events": len(events),
             "parsed_events": 0,
             "unparsed_events": unparsed,
@@ -202,7 +204,13 @@ def build_timeline_histogram(
     return {
         **oor_info,
         "profile_version": HISTOGRAM_VERSION,
-        "group": group,
+        # The default (source) response keeps its shape; an opt-in grouping says so, and names the
+        # keys folded into `__other__` (the console's 기타 계열 preview and untimed list use them).
+        **(
+            {"group": group, "other_sources": sorted(set(source_totals) - set(source_names))}
+            if group != "source"
+            else {}
+        ),
         "total_events": len(events),
         "parsed_events": len(parsed_events),
         "unparsed_events": unparsed,

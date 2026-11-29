@@ -16,7 +16,7 @@ import { VERDICT_META, VerdictShape } from "../../components/VerdictGlyph";
 import { useRoute, useTimezone } from "../../state/hooks";
 import { formatTimeRange, formatTimestamp, zoneShort } from "../../utils/time";
 import { fetchTimelineHistogram } from "../views/HistogramView";
-import { eventFamily, FAMILY_VERDICTS, type FamilyRow, familyOverview } from "./familyModel";
+import { FAMILY_VERDICTS, type FamilyRow, familyOverview, inFamily } from "./familyModel";
 
 const n = (value: number) => value.toLocaleString("ko-KR");
 /** Timeline events read for one preview: the busiest bucket may hold other families' events too. */
@@ -31,7 +31,18 @@ interface TimelineEvent {
   details?: Record<string, unknown>;
 }
 
-function FamilyPreview({ runId, row }: { runId: string; row: FamilyRow }) {
+/**
+ * The inclusive `to` of `[…, endMs)` for the listing APIs: the last whole second (`…:59Z`, which
+ * the server reads as covering that entire second) when the end sits on a second, else the last
+ * millisecond — an event at 14:59:59.9995 belongs to a bucket ending at 15:00.
+ */
+export function inclusiveTo(endMs: number): string {
+  return endMs % 1000 === 0
+    ? `${new Date(endMs - 1000).toISOString().slice(0, 19)}Z`
+    : new Date(endMs - 1).toISOString();
+}
+
+function FamilyPreview({ runId, row, other }: { runId: string; row: FamilyRow; other: ReadonlySet<string> }) {
   const { timezone } = useTimezone();
   const busiest = row.busiest;
   const preview = useQuery({
@@ -39,7 +50,7 @@ function FamilyPreview({ runId, row }: { runId: string; row: FamilyRow }) {
     queryFn: ({ signal }) => {
       const params = new URLSearchParams({
         from: new Date(busiest?.startMs ?? 0).toISOString(),
-        to: new Date((busiest?.endMs ?? 1) - 1).toISOString(),
+        to: inclusiveTo(busiest?.endMs ?? 1000),
         limit: String(PREVIEW_SCAN),
       });
       return api<{ events?: TimelineEvent[] }>(
@@ -54,7 +65,7 @@ function FamilyPreview({ runId, row }: { runId: string; row: FamilyRow }) {
   if (preview.isPending) return <p className="dash-note">미리보기를 불러오는 중…</p>;
   if (preview.isError)
     return <p className="dash-note">미리보기를 불러오지 못했습니다: {preview.error.message}</p>;
-  const events = (preview.data.events ?? []).filter((event) => eventFamily(event) === row.key);
+  const events = (preview.data.events ?? []).filter((event) => inFamily(event, row.key, other));
   if (!events.length)
     return <p className="dash-note">이 구간의 앞 {PREVIEW_SCAN}건에는 이 계열 이벤트가 없습니다.</p>;
   return (
@@ -79,19 +90,23 @@ export function FamilyOverview({
   completed,
   events,
   tree,
-  marks,
+  review,
+  reviewFailed,
 }: {
   runId: string;
   completed: boolean;
   /** The run's timeline event count (summary); 0 = nothing to draw, undefined = unknown yet. */
   events: number | undefined;
   tree: RunTree | undefined;
-  marks: readonly ReviewMapMark[] | undefined;
+  /** The run's review-map marks (undefined while loading); `truncated`: counts are lower bounds. */
+  review: { marks: readonly ReviewMapMark[]; truncated: boolean } | undefined;
+  reviewFailed: boolean;
 }) {
   const enabled = completed && Boolean(events);
   const headingId = useId();
   const { route, navigate } = useRoute();
   const { timezone } = useTimezone();
+  // The same request as 날짜별 활동 above (its buckets are the same; only the keys differ).
   const histogram = useQuery({
     queryKey: ["timeline-histogram", runId, "kind"],
     queryFn: ({ signal }) => fetchTimelineHistogram(runId, signal, undefined, "kind"),
@@ -99,18 +114,19 @@ export function FamilyOverview({
     staleTime: 60_000,
     retry: false,
   });
-  const overview = familyOverview(histogram.data, timezone, tree, marks);
+  const overview = familyOverview(histogram.data, timezone, tree, review?.marks);
   // The largest family's preview starts open; the others load when opened.
   const [opened, setOpened] = useState<ReadonlySet<string> | null>(null);
   const open = opened ?? new Set(overview.rows.slice(0, 1).map((row) => row.key));
   const zone = zoneShort(timezone, new Date(overview.axis[0]?.startMs ?? Date.now()));
   const tz = route.tz ? { tz: route.tz } : {};
+  const unitWord = overview.unit === "day" ? "날" : overview.unit === "month" ? "달" : "구간";
   const openTimeline = (fromMs: number, toMs: number) =>
     navigate({
       runId,
       collection: "timeline",
       from: new Date(fromMs).toISOString(),
-      to: new Date(toMs - 1).toISOString(),
+      to: inclusiveTo(toMs),
       ...tz,
     });
 
@@ -151,7 +167,7 @@ export function FamilyOverview({
                   <span
                     className="dash-family-bars"
                     role="img"
-                    aria-label={`날짜별 이벤트, 가장 많은 ${overview.unit === "day" ? "날" : "구간"} ${peak?.label ?? ""} ${n(row.bars[row.peak] ?? 0)}건`}
+                    aria-label={`${unitWord}별 이벤트, 가장 많은 ${unitWord} ${peak?.label ?? ""} ${n(row.bars[row.peak] ?? 0)}건`}
                   >
                     {row.bars.map((value, index) => (
                       <span
@@ -164,21 +180,26 @@ export function FamilyOverview({
                     ))}
                   </span>
                   <span className="dash-family-verdicts">
-                    {verdicts.length ? (
+                    {!review ? (
+                      <span className="dash-family-none">
+                        {reviewFailed ? "판정 수를 읽지 못함" : "판정 읽는 중…"}
+                      </span>
+                    ) : verdicts.length ? (
                       verdicts.map((verdict) => (
                         <span
                           key={verdict}
                           className="verdict"
                           data-verdict={verdict}
-                          title={`${VERDICT_META[verdict].label} ${row.verdicts[verdict]}건`}
+                          title={`${VERDICT_META[verdict].label} ${row.verdicts[verdict]}건${review.truncated ? " 이상 (판정 목록이 상한에서 잘림)" : ""}`}
                         >
                           <VerdictShape status={verdict} />
                           <span className="visually-hidden">{VERDICT_META[verdict].label}</span>
                           {n(row.verdicts[verdict])}
+                          {review.truncated ? "+" : ""}
                         </span>
                       ))
                     ) : (
-                      <span className="dash-family-none">판정 없음</span>
+                      <span className="dash-family-none">{review.truncated ? "판정 0+" : "판정 없음"}</span>
                     )}
                   </span>
                   <span className="dash-family-actions">
@@ -196,7 +217,8 @@ export function FamilyOverview({
                       type="button"
                       className="button ghost"
                       disabled={!peak}
-                      aria-label={`${row.label} 가장 많은 날 ${peak?.label ?? ""} 타임라인에서 보기`}
+                      title={peak ? `가장 많은 ${unitWord} ${peak.label}` : undefined}
+                      aria-label={`${row.label} 가장 많은 ${unitWord} ${peak?.label ?? ""} 타임라인에서 보기`}
                       onClick={() => peak && openTimeline(peak.startMs, peak.endMs)}
                     >
                       타임라인에서 보기
@@ -222,24 +244,13 @@ export function FamilyOverview({
                 ) : null}
                 {isOpen && row.busiest ? (
                   <div id={previewId}>
-                    <FamilyPreview runId={runId} row={row} />
+                    <FamilyPreview runId={runId} row={row} other={overview.other} />
                   </div>
                 ) : null}
               </li>
             );
           })}
         </ol>
-        {overview.empty.length || overview.untimed.length ? (
-          <details className="dash-family-empty">
-            <summary>
-              {overview.empty.length ? `결과 없는 계열 ${n(overview.empty.length)}` : ""}
-              {overview.empty.length && overview.untimed.length ? " · " : ""}
-              {overview.untimed.length ? `시각 이벤트 없는 계열 ${n(overview.untimed.length)}` : ""}
-            </summary>
-            {overview.empty.length ? <p>결과 없음: {overview.empty.join(", ")}</p> : null}
-            {overview.untimed.length ? <p>시각 이벤트 없음: {overview.untimed.join(", ")}</p> : null}
-          </details>
-        ) : null}
       </>
     );
   }
@@ -249,6 +260,18 @@ export function FamilyOverview({
         계열 개요 <span className="dash-section-meta">타임라인 이벤트 · {zone} 기준</span>
       </h2>
       {body}
+      {/* From the run tree, apart from the chart: a run with no timed event still lists them. */}
+      {completed && (overview.empty.length || overview.untimed.length) ? (
+        <details className="dash-family-empty">
+          <summary>
+            {overview.empty.length ? `결과 없는 계열 ${n(overview.empty.length)}` : ""}
+            {overview.empty.length && overview.untimed.length ? " · " : ""}
+            {overview.untimed.length ? `시각 이벤트 없는 계열 ${n(overview.untimed.length)}` : ""}
+          </summary>
+          {overview.empty.length ? <p>결과 없음: {overview.empty.join(", ")}</p> : null}
+          {overview.untimed.length ? <p>시각 이벤트 없음: {overview.untimed.join(", ")}</p> : null}
+        </details>
+      ) : null}
     </section>
   );
 }

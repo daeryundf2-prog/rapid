@@ -40,22 +40,35 @@ export interface FamilyOverview {
   rows: FamilyRow[];
   /** Tree families with no record ("결과 없는 계열"). */
   empty: string[];
-  /** Tree families with records but no timed event (not on the axis). */
+  /** Tree families with records but no timed event (not on the axis, nor folded into 기타 계열). */
   untimed: string[];
+  /** Family keys the server folded into 기타 계열 (`other_sources`). */
+  other: ReadonlySet<string>;
 }
 
 /**
  * The family of a timeline event, as the server's `group=kind` histogram keys it
- * (timeline_hist.py `event_family`): `details.kind`, else the source.
+ * (timeline_hist.py `event_family`): an artifact event's `details.kind`, else the source (a
+ * document's `details.kind` is its file type, not a family).
  */
 export function eventFamily(event: {
   source?: string;
   event_type?: string;
   details?: Record<string, unknown>;
 }): string {
-  const kind = event.details?.kind;
-  if (typeof kind === "string" && kind.trim()) return kind.trim();
-  return event.source || event.event_type || "unknown";
+  const source = event.source || event.event_type || "unknown";
+  const kind = source === "artifacts" ? event.details?.kind : undefined;
+  return typeof kind === "string" && kind.trim() ? kind.trim() : source;
+}
+
+/** The event belongs to the row: its family, or for 기타 계열 any family folded into it. */
+export function inFamily(
+  event: Parameters<typeof eventFamily>[0],
+  key: string,
+  other: ReadonlySet<string>,
+): boolean {
+  const family = eventFamily(event);
+  return key === OTHER_FAMILY ? other.has(family) : family === key;
 }
 
 function parseMs(value: string | null | undefined): number | null {
@@ -121,9 +134,11 @@ export function familyOverview(
       if (!entry.busiest || count > entry.busiest.count) entry.busiest = { startMs, endMs, count };
     }
   }
+  const other: ReadonlySet<string> = new Set(payload?.other_sources ?? []);
   const verdicts = new Map<string, Record<FamilyVerdict, number>>();
   for (const mark of marks ?? []) {
-    const family = markFamily(mark);
+    const own = markFamily(mark);
+    const family = own !== null && other.has(own) ? OTHER_FAMILY : own;
     const verdict = markVerdict(mark);
     if (!family || !verdict) continue;
     let counts = verdicts.get(family);
@@ -166,7 +181,7 @@ export function familyOverview(
   );
   const empty = kinds.filter((node) => !node.count).map((node) => node.label);
   const untimed = kinds
-    .filter((node) => node.count && !totals.has(node.kind as string))
+    .filter((node) => node.count && !totals.has(node.kind as string) && !other.has(node.kind as string))
     .map((node) => node.label);
-  return { unit: activity.unit, axis, rows, empty, untimed };
+  return { unit: activity.unit, axis, rows, empty, untimed, other };
 }

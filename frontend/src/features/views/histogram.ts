@@ -20,6 +20,9 @@ export interface TimelineHistogramPayload {
   range_end: string | null;
   max_bucket_count?: number;
   sources: Array<{ name: string; count: number }>;
+  /** `group=kind` only: the grouping, and the family keys folded into `__other__`. */
+  group?: string;
+  other_sources?: string[];
   buckets: Array<{
     index: number;
     start: string;

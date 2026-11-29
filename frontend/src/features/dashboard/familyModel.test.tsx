@@ -12,8 +12,8 @@ import { parseHash } from "../../router";
 import { useAppStore } from "../../state/store";
 import { installFetch, jsonResponse, renderWithClient } from "../grid/testSupport";
 import type { TimelineHistogramPayload } from "../views/histogram";
-import { FamilyOverview } from "./FamilyOverview";
-import { eventFamily, familyOverview, OTHER_FAMILY } from "./familyModel";
+import { FamilyOverview, inclusiveTo } from "./FamilyOverview";
+import { eventFamily, familyOverview, inFamily, OTHER_FAMILY } from "./familyModel";
 
 const HOUR = 3_600_000;
 const T0 = Date.parse("2026-10-17T23:00:00Z"); // 10-18 08:00 KST
@@ -161,6 +161,27 @@ describe("familyOverview", () => {
     expect(eventFamily({ source: "artifacts", details: { kind: " " } })).toBe("artifacts");
     expect(eventFamily({ source: "files" })).toBe("files");
     expect(eventFamily({ event_type: "x" })).toBe("x");
+    // A document's details.kind is its file type, not a family.
+    expect(eventFamily({ source: "docs", details: { kind: "pdf" } })).toBe("docs");
+  });
+
+  it("기타 계열: the server's folded families feed its verdicts and leave the untimed list", () => {
+    const payload = { ...PAYLOAD, other_sources: ["eventlog"] };
+    const marks = [...MARKS, mark({ kind: "eventlog", status: "relevant" })];
+    const overview = familyOverview(payload, "Asia/Seoul", TREE, marks);
+    expect(overview.untimed).toEqual([]);
+    expect(overview.rows.find((row) => row.key === OTHER_FAMILY)?.verdicts.relevant).toBe(1);
+    expect(
+      inFamily({ source: "artifacts", details: { kind: "eventlog" } }, OTHER_FAMILY, overview.other),
+    ).toBe(true);
+    expect(
+      inFamily({ source: "artifacts", details: { kind: "browser" } }, OTHER_FAMILY, overview.other),
+    ).toBe(false);
+  });
+
+  it("inclusiveTo: a whole-second end becomes that last second, read whole by the server", () => {
+    expect(inclusiveTo(Date.parse("2026-10-18T15:00:00Z"))).toBe("2026-10-18T14:59:59Z");
+    expect(inclusiveTo(Date.parse("2026-10-18T15:00:00.500Z"))).toBe("2026-10-18T15:00:00.499Z");
   });
 });
 
@@ -214,7 +235,16 @@ describe("FamilyOverview (접수)", () => {
       "/timeline-histogram": () => jsonResponse(PAYLOAD),
       "/timeline": () => jsonResponse({ events }),
     });
-    renderWithClient(<FamilyOverview runId="r1" completed events={16} tree={TREE} marks={MARKS} />);
+    renderWithClient(
+      <FamilyOverview
+        runId="r1"
+        completed
+        events={16}
+        tree={TREE}
+        review={{ marks: MARKS, truncated: false }}
+        reviewFailed={false}
+      />,
+    );
     const section = await screen.findByTestId("dash-families");
     await waitFor(() => expect(within(section).getAllByTestId("dash-family")).toHaveLength(5));
     expect(calls[0]?.url).toBe("/api/runs/r1/timeline-histogram?group=kind");
@@ -233,7 +263,7 @@ describe("FamilyOverview (접수)", () => {
     ]);
     const previewCall = calls.find((call) => call.url.startsWith("/api/runs/r1/timeline?"));
     expect(previewCall?.url).toContain("from=2026-10-18T19%3A00%3A00.000Z");
-    expect(previewCall?.url).toContain("to=2026-10-18T19%3A59%3A59.999Z");
+    expect(previewCall?.url).toContain("to=2026-10-18T19%3A59%3A59Z");
     expect(calls.every((call) => call.method === "GET")).toBe(true);
     // The other families' previews load only when opened.
     expect(calls.filter((call) => call.url.startsWith("/api/runs/r1/timeline?"))).toHaveLength(1);
@@ -248,7 +278,16 @@ describe("FamilyOverview (접수)", () => {
       "/timeline-histogram": () => jsonResponse(PAYLOAD),
       "/timeline": () => jsonResponse({ events }),
     });
-    renderWithClient(<FamilyOverview runId="r1" completed events={16} tree={TREE} marks={MARKS} />);
+    renderWithClient(
+      <FamilyOverview
+        runId="r1"
+        completed
+        events={16}
+        tree={TREE}
+        review={{ marks: MARKS, truncated: false }}
+        reviewFailed={false}
+      />,
+    );
     const section = await screen.findByTestId("dash-families");
     await waitFor(() => expect(within(section).getAllByTestId("dash-family")).toHaveLength(5));
     const files = within(section).getAllByTestId("dash-family")[3] as HTMLElement;
@@ -257,7 +296,43 @@ describe("FamilyOverview (접수)", () => {
     expect(useAppStore.getState().route).toMatchObject({
       collection: "timeline",
       from: "2026-10-17T15:00:00.000Z",
-      to: "2026-10-18T14:59:59.999Z",
+      to: "2026-10-18T14:59:59Z",
     });
+  });
+
+  it("verdict counts from a truncated review map are lower bounds; a run without timed events still lists its families", async () => {
+    installFetch({
+      "/timeline-histogram": () => jsonResponse(PAYLOAD),
+      "/timeline": () => jsonResponse({ events }),
+    });
+    renderWithClient(
+      <FamilyOverview
+        runId="r1"
+        completed
+        events={16}
+        tree={TREE}
+        review={{ marks: MARKS, truncated: true }}
+        reviewFailed={false}
+      />,
+    );
+    const section = await screen.findByTestId("dash-families");
+    await waitFor(() => expect(within(section).getAllByTestId("dash-family")).toHaveLength(5));
+    const [browser] = within(section).getAllByTestId("dash-family");
+    expect(browser?.textContent).toContain("1+");
+    cleanup();
+    renderWithClient(
+      <FamilyOverview
+        runId="r1"
+        completed
+        events={0}
+        tree={TREE}
+        review={{ marks: [], truncated: false }}
+        reviewFailed={false}
+      />,
+    );
+    const empty = await screen.findByTestId("dash-families");
+    expect(empty.textContent).toContain("시각이 있는 이벤트가 없습니다.");
+    // No timed event at all: every family with records is "시각 이벤트 없음" (browser, EVTX).
+    expect(within(empty).getByText("결과 없는 계열 1 · 시각 이벤트 없는 계열 2")).toBeTruthy();
   });
 });

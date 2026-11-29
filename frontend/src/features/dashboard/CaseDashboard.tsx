@@ -281,7 +281,8 @@ export function CaseDashboard({ runId }: { runId: string }) {
         completed={completed}
         events={counts?.timeline_events}
         tree={tree.data}
-        marks={marks.data?.marks}
+        review={marks.data}
+        reviewFailed={marks.isError}
       />
 
       <div className="dash-grid">
