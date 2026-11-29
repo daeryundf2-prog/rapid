@@ -105,7 +105,9 @@ describe("IntegritySeal (F8)", () => {
     fireEvent.click(seal);
     const dialog = screen.getByRole("dialog", { name: "증거 무결성" });
     expect(within(dialog).getAllByText(SHA).length).toBeGreaterThan(0);
-    expect(within(dialog).getByText("MD5")).toBeTruthy();
+    // The compared digest says so; the others are computed values (audit #9).
+    expect(within(dialog).getByText("SHA-256 (기대값과 대조)")).toBeTruthy();
+    expect(within(dialog).getByText("MD5 (계산값)")).toBeTruthy();
     expect(within(dialog).getByRole("button", { name: "증거 E-01 SHA-256 복사" })).toBeTruthy();
     // A past result with its time, never a timeless present-tense claim.
     expect(within(dialog).getByTestId("seal-checked").textContent).toMatch(/^마지막 검증 2026-11-01/);
