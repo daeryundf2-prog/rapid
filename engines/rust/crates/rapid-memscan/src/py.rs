@@ -66,8 +66,8 @@ struct ResidueReader {
 impl ResidueReader {
     /// pagefile.sys / swapfile.sys / a large process dump.
     #[staticmethod]
-    fn raw(path: PathBuf, size: u64, segment_bytes: u64) -> PyResult<Self> {
-        let file = File::open(path).map_err(os_error)?;
+    fn raw(py: Python<'_>, path: PathBuf, size: u64, segment_bytes: u64) -> PyResult<Self> {
+        let file = py.allow_threads(|| File::open(path)).map_err(os_error)?;
         Ok(ResidueReader {
             reader: Reader::Raw(RawReader::new(file, size, segment_bytes)),
             failed_read: None,
@@ -78,6 +78,7 @@ impl ResidueReader {
     #[staticmethod]
     #[pyo3(signature = (path, size, segment_bytes, is_32bit, restore_sets, threads = 1))]
     fn hiberfil(
+        py: Python<'_>,
         path: PathBuf,
         size: u64,
         segment_bytes: u64,
@@ -85,7 +86,7 @@ impl ResidueReader {
         restore_sets: Vec<(u64, u64)>,
         threads: usize,
     ) -> PyResult<Self> {
-        let file = File::open(path).map_err(os_error)?;
+        let file = py.allow_threads(|| File::open(path)).map_err(os_error)?;
         Ok(ResidueReader {
             reader: Reader::Hiber(Box::new(HiberReader::new(
                 file,
@@ -168,22 +169,25 @@ impl PyPatternScanner {
     #[new]
     #[pyo3(signature = (patterns, caps, counted, key_literals, threads = 1))]
     fn new(
+        py: Python<'_>,
         patterns: Vec<Vec<u8>>,
         caps: Vec<i64>,
         counted: Vec<bool>,
         key_literals: bool,
         threads: usize,
     ) -> PyResult<Self> {
-        let collect: Vec<Collect> = caps
-            .iter()
-            .map(|&cap| match cap {
-                cap if cap < 0 => Collect::Nothing,
-                0 => Collect::All,
-                cap => Collect::First(usize::try_from(cap).unwrap_or(usize::MAX)),
-            })
-            .collect();
-        let scanner = PatternScanner::new(&patterns, &collect, &counted, key_literals)
-            .map_err(PyValueError::new_err)?;
+        let scanner = without_gil(py, move || {
+            let collect: Vec<Collect> = caps
+                .iter()
+                .map(|&cap| match cap {
+                    cap if cap < 0 => Collect::Nothing,
+                    0 => Collect::All,
+                    cap => Collect::First(usize::try_from(cap).unwrap_or(usize::MAX)),
+                })
+                .collect();
+            PatternScanner::new(&patterns, &collect, &counted, key_literals)
+        })?
+        .map_err(PyValueError::new_err)?;
         Ok(PyPatternScanner { scanner, threads })
     }
 

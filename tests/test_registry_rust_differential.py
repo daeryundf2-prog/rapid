@@ -148,6 +148,17 @@ class RegistryRustDifferentialTests(unittest.TestCase):
         finally:
             hive.close()
 
+    def test_readonly_view_observes_edits_between_scans(self) -> None:
+        data = bytearray("ALPHA".encode("utf-16-le"))
+        with memoryview(data).toreadonly() as view:
+            reader = rust_module().RegistryReader(view, {}, len(view), 4, 0)
+            try:
+                self.assertEqual(reader.utf16le_strings(len(view), max_strings=1), ["ALPHA"])
+                data[:] = "BRAVO".encode("utf-16-le")
+                self.assertEqual(reader.utf16le_strings(len(view), max_strings=1), ["BRAVO"])
+            finally:
+                reader.close()
+
     def test_fixture_hives_reader_parity(self) -> None:
         for label, blob in fixture_hives():
             with self.subTest(label):
