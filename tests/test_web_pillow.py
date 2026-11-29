@@ -57,13 +57,15 @@ class WebOnlyImageDecodingTests(unittest.TestCase):
             record = build_image_record(self.photo)
             preview = build_image_preview(self.photo, image_url="/x")
         details = record.details
-        # Not "unreadable" and not "possibly damaged": the server simply has no decoder.
+        # Not "unreadable": the server simply has no decoder — and integrity is unknown, not "undamaged".
         self.assertEqual(record.artifact_type, "media-image")
         self.assertFalse(details["decoded"])
         self.assertEqual(details["decode_status"], "decoder-unavailable")
         self.assertEqual(details["coverage_status"], "container-metadata-only")
         self.assertIn(OFF_LABEL, str(details["decode_reason"]))
         self.assertNotIn("손상·절단 가능성", str(details["decode_reason"]))
+        self.assertIn("픽셀 무결성(손상 여부)은 검사하지 않았습니다", str(details["decode_reason"]))
+        self.assertNotIn("무관", str(details["decode_reason"]))
         # Hashes come from the bytes, never from a decoder.
         self.assertEqual(len(str(details["hashes"]["sha256"])), 64)
         self.assertEqual(preview["image"]["decode_status"], "decoder-unavailable")
@@ -82,6 +84,51 @@ class WebOnlyImageDecodingTests(unittest.TestCase):
         self.assertEqual(raised.exception.status_code, 503)
         self.assertIn(OFF_LABEL, str(raised.exception.detail))
         self.assertIn("rapidtriage[web]", str(raised.exception.detail))
+
+    def test_without_a_decoder_a_truncated_container_stays_unreadable_and_says_why(self) -> None:
+        # Review #116 P2-a: the structure scan's finding is not hidden behind "no decoder".
+        truncated = self.photo.with_name("trunc.jpg")
+        truncated.write_bytes(self.photo.read_bytes()[:-2])  # EOI removed
+        with patch.object(media, "cv2", PillowCv2Compat()), patch.object(media, "Image", None), patch.dict(
+            sys.modules, NO_PILLOW
+        ):
+            record = build_image_record(truncated)
+        details = record.details
+        self.assertEqual(details["decode_status"], "decoder-unavailable")
+        self.assertEqual(record.artifact_type, "media-image-unreadable")
+        self.assertIn("컨테이너 구조 검사: eoi-missing", str(details["decode_reason"]))
+
+    def test_one_decompression_bomb_does_not_drop_the_other_media_records(self) -> None:
+        # Review #116 P1: a DecompressionBombError from the EXIF fallback stopped the whole collector.
+        root = self.photo.parent
+        Image.new("L", (100, 100)).save(root / "bomb.png")  # 10,000 px > 2 × the patched 1,000
+        Image.new("RGB", (20, 20)).save(root / "small.png")
+        with patch.object(media, "cv2", PillowCv2Compat()), patch.object(Image, "MAX_IMAGE_PIXELS", 1000):
+            records = list(media.MediaImageProvider().collect(root))
+        by_name = {Path(record.path).name: record for record in records}
+        self.assertEqual(set(by_name), {"photo.jpg", "bomb.png", "small.png"})
+        self.assertEqual(by_name["bomb.png"].details["decode_status"], "decoder-pixel-limit")
+        self.assertEqual(by_name["bomb.png"].artifact_type, "media-image")
+        self.assertTrue(by_name["small.png"].details["decoded"])
+
+    def test_images_over_the_pixel_ceiling_are_not_decoded(self) -> None:
+        # Review #116 P2-b: a small file with a huge canvas cost ~1.5 GB per decode.
+        with patch.object(media, "cv2", PillowCv2Compat()), patch.object(media, "IMAGE_DECODE_MAX_PIXELS", 100):
+            record = build_image_record(self.photo)
+        details = record.details
+        self.assertFalse(details["decoded"])
+        self.assertEqual(details["decode_status"], "decoder-pixel-limit")
+        self.assertEqual(details["coverage_status"], "container-metadata-only")
+        self.assertIn("40×20", str(details["decode_reason"]))
+        self.assertEqual(len(str(details["hashes"]["sha256"])), 64)
+
+    def test_a_renamed_non_decodable_format_is_refused(self) -> None:
+        # Review #116 P3: Image.open is limited to the formats Rapid decodes.
+        renamed = self.photo.with_name("renamed.jpg")
+        Image.new("1", (8, 8)).save(renamed, format="XBM")
+        with self.assertRaises(HTTPException) as raised:
+            render_thumbnail_jpeg(renamed, 64)
+        self.assertEqual(raised.exception.status_code, 415)
 
 
 class DoctorThumbnailCheckTests(unittest.TestCase):

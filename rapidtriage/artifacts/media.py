@@ -11,6 +11,7 @@ import mmap
 import os
 import re
 import struct
+import warnings
 from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
@@ -28,7 +29,7 @@ except ImportError:
     Image = None  # type: ignore[assignment]
 
 from ..core.forensic_accuracy import build_accuracy_gate
-from ..core.image_io import imread_unicode_safe
+from ..core.image_io import PILLOW_OPEN_FORMATS, imread_unicode_safe
 from ..core.models import ArtifactRecord
 from ..core.submission import compute_hashes
 
@@ -49,6 +50,33 @@ def pillow_image():
             return None
         Image = image_module
     return Image
+
+
+def open_evidence_image(image_module, path):
+    """``Image.open`` limited to the formats Rapid decodes (a renamed XBM/TGA/EPS is refused)."""
+    return image_module.open(path, formats=PILLOW_OPEN_FORMATS)
+
+
+def pixel_limit_reason(path: Path) -> str:
+    """Why the pixels are not decoded, from the header alone; "" within IMAGE_DECODE_MAX_PIXELS or unknown."""
+    image_module = pillow_image()
+    if image_module is None:
+        return ""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", image_module.DecompressionBombWarning)
+        try:
+            with open_evidence_image(image_module, path) as image:
+                width, height = int(image.width), int(image.height)
+        except image_module.DecompressionBombError:
+            return f"픽셀 수가 Pillow 압축 폭탄 상한을 넘어 디코딩하지 않았습니다(메모리 보호). {PIXEL_INTEGRITY_NOT_CHECKED}"
+        except Exception:  # an unreadable header is the decoder's to report
+            return ""
+    if width * height <= IMAGE_DECODE_MAX_PIXELS:
+        return ""
+    return (
+        f"픽셀 수 {width}×{height}가 상한 {IMAGE_DECODE_MAX_PIXELS:,}을 넘어 디코딩하지 않았습니다(메모리 보호). "
+        f"{PIXEL_INTEGRITY_NOT_CHECKED}"
+    )
 
 
 PARSER_VERSION = "media-image-v5"
@@ -92,13 +120,19 @@ EXTENSION_FORMATS = {
 FORMAT_FAMILIES = {"heic": "heif", "heif": "heif"}
 # Formats the bundled decoders (OpenCV, Pillow fallback) can turn into pixels.
 DECODABLE_IMAGE_FORMATS = {"jpeg", "png", "bmp", "gif", "tiff", "webp"}
+# Decoded-pixel ceiling for records and previews (memory guard; thumbnail.THUMBNAIL_MAX_PIXELS):
+# a 160 KB palette PNG of 15000×11000 otherwise costs ~1.5 GB per decode.
+IMAGE_DECODE_MAX_PIXELS = 64_000_000
+PIXEL_INTEGRITY_NOT_CHECKED = "픽셀 무결성(손상 여부)은 검사하지 않았습니다."
 # Images read where neither OpenCV nor Pillow is installed (web-only install before Pillow was in
-# the [web] extra): metadata only, not "unreadable" — the file is not damaged.
+# the [web] extra): metadata only — and pixel integrity unknown, not "undamaged".
 DECODER_UNAVAILABLE_REASON = (
     "썸네일 꺼짐(Pillow 없음): 이미지 디코더가 설치되지 않아 픽셀(크기·pHash·썸네일)을 읽지 않았습니다. "
-    "파일 손상과는 무관합니다. 설치: pip install 'rapidtriage[web]'"
+    f"{PIXEL_INTEGRITY_NOT_CHECKED} 설치: pip install 'rapidtriage[web]'"
 )
-METADATA_ONLY_DECODE_STATUSES = frozenset({"decoder-unsupported-format", "decoder-unavailable"})
+METADATA_ONLY_DECODE_STATUSES = frozenset({"decoder-unsupported-format", "decoder-unavailable", "decoder-pixel-limit"})
+# Statuses that never looked at the pixels: a damaged container (structure scan) keeps them unreadable.
+PIXELS_NOT_READ_STATUSES = frozenset({"decoder-unavailable", "decoder-pixel-limit"})
 HEIC_BRANDS = {"heic", "heix", "hevc", "hevx", "heim", "heis"}
 HEIF_GENERIC_BRANDS = {"mif1", "msf1", "mif2"}
 AVIF_BRANDS = {"avif", "avis"}
@@ -253,7 +287,9 @@ class PillowCv2Compat:
         if image_module is None:
             return None
         try:
-            with image_module.open(path) as image:
+            with open_evidence_image(image_module, path) as image:
+                if image.width * image.height > IMAGE_DECODE_MAX_PIXELS:
+                    return None
                 if image.mode not in {"L", "RGB", "RGBA"}:
                     image = image.convert("RGBA" if "A" in image.getbands() else "RGB")
                 return PillowMatrix(image.copy())
@@ -495,7 +531,7 @@ def preview_image_profile(path: Path) -> dict[str, object]:
         profile["parse_status"] = "pillow-unavailable"
         return profile
     try:
-        with image_module.open(path) as image:
+        with open_evidence_image(image_module, path) as image:
             profile.update(
                 {
                     "decoded": True,
@@ -505,7 +541,7 @@ def preview_image_profile(path: Path) -> dict[str, object]:
                     "parse_status": "decoded",
                 }
             )
-    except OSError as exc:
+    except Exception as exc:  # incl. DecompressionBombError: one sidecar never stops the video record
         profile["parse_status"] = "decode-failed"
         profile["error"] = str(exc)[:120]
     return profile
@@ -1883,7 +1919,7 @@ def pillow_exif_gps_profile(path: Path) -> dict[str, object] | None:
     if image_module is None:
         return None
     try:
-        with image_module.open(path) as image:
+        with open_evidence_image(image_module, path) as image:
             exif = image.getexif() if hasattr(image, "getexif") else {}
             if not exif:
                 return None
@@ -1939,7 +1975,7 @@ def pillow_exif_gps_profile(path: Path) -> dict[str, object] | None:
             gps = {name: gps_ifd[tag] for tag, name in EXIF_GPS_TAGS.items() if tag in gps_ifd}
             apply_gps_fields(profile, gps, label=path.name)
             return profile
-    except (OSError, AttributeError, TypeError, ValueError):
+    except Exception:  # incl. DecompressionBombError: a fallback never stops the media collector
         return None
 
 
@@ -2305,9 +2341,11 @@ def build_image_record(path: Path) -> ArtifactRecord:
     if isinstance(structure.get("psd"), Mapping):
         details.update(psd_detail_fields(structure["psd"]))  # type: ignore[arg-type]
     content_format = str(structure.get("content_format") or "")
-    image, decoder, decode_error = decode_image(resolved, content_format)
+    # Header-only size check first: a small file can hold a huge canvas (memory guard).
+    pixel_limit = pixel_limit_reason(resolved) if content_format in DECODABLE_IMAGE_FORMATS else ""
+    image, decoder, decode_error = (None, "", "") if pixel_limit else decode_image(resolved, content_format)
     if image is None:
-        decode_status, decode_reason = undecoded_reason(content_format, structure, decode_error)
+        decode_status, decode_reason = undecoded_reason(content_format, structure, decode_error, pixel_limit)
         details.update(
             {
                 "decoded": False,
@@ -2325,9 +2363,12 @@ def build_image_record(path: Path) -> ArtifactRecord:
             details["width"] = int(structure["ispe_width"])  # type: ignore[call-overload]
             details["height"] = int(structure["ispe_height"])  # type: ignore[call-overload]
             details["dimension_source"] = "heif-ispe"
-        # Unsupported-but-valid containers (HEIC/AVIF without a plugin) and images read where no
-        # decoder is installed are not "unreadable": they keep the image type and say why pixels are missing.
-        artifact_type = "media-image" if decode_status in METADATA_ONLY_DECODE_STATUSES else "media-image-unreadable"
+        # Unsupported-but-valid containers (HEIC/AVIF without a plugin), images read where no decoder is
+        # installed and images over the pixel ceiling are not "unreadable": they keep the image type and
+        # say why pixels are missing — unless the structure scan already found the container damaged.
+        damaged = decode_status in PIXELS_NOT_READ_STATUSES and bool(structure_problem(structure))
+        metadata_only = decode_status in METADATA_ONLY_DECODE_STATUSES and not damaged
+        artifact_type = "media-image" if metadata_only else "media-image-unreadable"
         details["coverage_status"] = (
             "container-metadata-only" if artifact_type == "media-image" else "unreadable-image-content"
         )
@@ -2447,7 +2488,7 @@ def pillow_decode_as_bgr(path: Path) -> tuple[object | None, str]:
     except ImportError:
         return None, "numpy unavailable for Pillow fallback"
     try:
-        with pillow_image().open(path) as handle:
+        with open_evidence_image(pillow_image(), path) as handle:
             handle.load()
             bands = handle.getbands()
             if "A" in bands:
@@ -2466,7 +2507,9 @@ def pillow_decode_as_bgr(path: Path) -> tuple[object | None, str]:
     return array, ""
 
 
-def undecoded_reason(content_format: str, structure: Mapping[str, object], error: str) -> tuple[str, str]:
+def undecoded_reason(
+    content_format: str, structure: Mapping[str, object], error: str, pixel_limit: str = ""
+) -> tuple[str, str]:
     if not content_format:
         status = str(structure.get("structure_status") or "")
         if status == "empty-or-unreadable":
@@ -2477,10 +2520,23 @@ def undecoded_reason(content_format: str, structure: Mapping[str, object], error
             "decoder-unsupported-format",
             f"{content_format.upper()} 컨테이너는 정상 인식했으나 내장 디코더가 이 형식을 지원하지 않아 픽셀(pHash·썸네일)을 만들지 않았습니다.",
         )
+    if pixel_limit:
+        return "decoder-pixel-limit", pixel_limit + structure_problem_note(structure)
     if not image_decoder_available():
-        return "decoder-unavailable", DECODER_UNAVAILABLE_REASON
+        return "decoder-unavailable", DECODER_UNAVAILABLE_REASON + structure_problem_note(structure)
     detail = f" ({error})" if error else ""
     return "decode-failed", f"{content_format.upper()} 시그니처는 맞지만 디코더가 픽셀을 복원하지 못했습니다(손상·절단 가능성){detail}."
+
+
+def structure_problem(structure: Mapping[str, object]) -> str:
+    """The container structure scan's finding when it is not a clean parse ("eoi-missing" …), else ""."""
+    status = str(structure.get("structure_status") or "")
+    return "" if status in {"", "parsed", "not-scanned"} else status
+
+
+def structure_problem_note(structure: Mapping[str, object]) -> str:
+    problem = structure_problem(structure)
+    return f" 컨테이너 구조 검사: {problem}(절단·손상 가능성)." if problem else ""
 
 
 def image_exif_top_level_fields(profile: Mapping[str, object]) -> dict[str, object]:

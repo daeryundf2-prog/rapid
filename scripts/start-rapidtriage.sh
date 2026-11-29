@@ -55,7 +55,7 @@ system_python() {
     python "$@"
     return $?
   fi
-  echo "Python 3.9+ was not found. Install Python, then rerun this script." >&2
+  echo "Python 3.11+ was not found (the web console's Pillow 13 needs 3.11). Install Python, then rerun this script." >&2
   exit 1
 }
 

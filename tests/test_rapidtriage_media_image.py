@@ -63,7 +63,7 @@ class RapidTriageExifGpsProfileTests(unittest.TestCase):
 
         class FakeImageModule:
             @staticmethod
-            def open(path: Path) -> FakeImageHandle:
+            def open(path: Path, formats: tuple[str, ...] | None = None) -> FakeImageHandle:
                 return FakeImageHandle()
 
         with tempfile.TemporaryDirectory() as tmp_dir:

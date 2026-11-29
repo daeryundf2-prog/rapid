@@ -144,6 +144,13 @@ describe("ImageView — a server without an image decoder", () => {
     expect(caption).not.toContain("디코딩 실패");
   });
 
+  it("says the pixel ceiling, not a decoding failure, for an image too large to decode", () => {
+    renderJpeg({ decoded: false, decode_status: "decoder-pixel-limit" });
+    const caption = document.querySelector("figcaption")?.textContent ?? "";
+    expect(caption).toContain("픽셀 수 상한 초과");
+    expect(caption).not.toContain("디코딩 실패");
+  });
+
   it("keeps 디코딩 실패 for a file the decoder could not read", () => {
     renderJpeg({ decoded: false, decode_status: "decode-failed" });
     expect(document.querySelector("figcaption")?.textContent).toContain("디코딩 실패(메타데이터만)");

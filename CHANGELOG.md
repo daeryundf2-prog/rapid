@@ -287,17 +287,26 @@
 
 - A web-only install (`pip install -e ".[web]"`, the start scripts) had no
   Pillow: `source-thumbnail` answered 503 and, without OpenCV, every image
-  became `media-image-unreadable` with "손상·절단 가능성". Pillow is now in
-  the `web` extra (and `full`, `test`): `>=13` on Python 3.11+ (the oldest
-  release pip-audit reports clean), `>=12.3` on Python 3.10 (Pillow 13 needs
-  3.11). Without any decoder an image is
+  became `media-image-unreadable` with "손상·절단 가능성". Pillow `>=13` (the
+  oldest release pip-audit reports clean; it needs Python 3.11, so a 3.10
+  `.[web]` install fails on purpose and the start scripts look for 3.11+) is
+  now in the `web` extra (and `full`, `test`). Without any decoder an image is
   `media-image` with `decode_status: decoder-unavailable` and the reason
-  "썸네일 꺼짐(Pillow 없음)"; `rapidtriage doctor` has a `web:thumbnails`
+  "썸네일 꺼짐(Pillow 없음) … 픽셀 무결성(손상 여부)은 검사하지 않았습니다" —
+  `media-image-unreadable` with the structure scan's finding when the
+  container is truncated; `rapidtriage doctor` has a `web:thumbnails`
   check, the thumbnail grid and the image viewer say 썸네일 꺼짐 instead of a
   decoding failure. `media.py` looks for Pillow again on each image while it
   is missing, so a server started before Pillow was installed decodes
   previews as soon as it is there (it already served thumbnails)
   (`tests/test_web_pillow.py`, e2e `review-tools.spec.ts`).
+- Pillow on evidence images (review of the above): one image over Pillow's
+  decompression-bomb limit raised out of the EXIF fallback and dropped every
+  image and video record of the run; the fallbacks now catch it. Records and
+  previews no longer decode images over 64 Mpx (header check first;
+  `decode_status: decoder-pixel-limit`, metadata only — a 160 KB PNG of
+  15000×11000 cost ~1.5 GB), and `Image.open` is limited to JPEG, PNG, GIF,
+  BMP, TIFF and WebP (a renamed XBM/TGA/EPS gets 415 from `source-thumbnail`).
 
 - `wait: true` on `POST /api/runs` and `POST /api/cases/{id}/runs` ran the
   whole run inside a request thread, so 40 concurrent requests exhausted the

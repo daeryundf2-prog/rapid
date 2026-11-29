@@ -16,6 +16,8 @@ from pathlib import Path
 
 from fastapi import HTTPException
 
+from ...core.image_io import PILLOW_OPEN_FORMATS
+
 THUMBNAIL_DEFAULT_SIZE = 160
 THUMBNAIL_MAX_SIZE = 512
 THUMBNAIL_MAX_SOURCE_BYTES = 64 * 1024 * 1024
@@ -60,7 +62,7 @@ def render_thumbnail_jpeg(source_path: Path, size: int) -> bytes:
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("error", Image.DecompressionBombWarning)
-            with Image.open(source_path) as image:
+            with Image.open(source_path, formats=PILLOW_OPEN_FORMATS) as image:
                 width, height = image.size
                 if width * height > limit:
                     raise HTTPException(status_code=413, detail="source image has too many pixels for a thumbnail")

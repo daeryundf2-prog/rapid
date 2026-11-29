@@ -11,6 +11,11 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+# Pillow plugins evidence images may be opened with (``Image.open(path, formats=...)``): the
+# formats Rapid decodes (media DECODABLE_IMAGE_FORMATS; the JPEG opener also yields MPO files).
+# A renamed XBM/TGA/PCX/JPEG2000/WMF/EPS file never reaches a plugin Rapid does not need.
+PILLOW_OPEN_FORMATS = ("JPEG", "PNG", "GIF", "BMP", "TIFF", "WEBP")
+
 
 def imread_unicode_safe(cv2_module: Any, path: str | Path, flags: int | None = None) -> Any:
     """``cv2.imread(path, flags)`` that also works for non-ASCII paths."""
