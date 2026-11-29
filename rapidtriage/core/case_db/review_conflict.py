@@ -2,15 +2,18 @@
 
 Every mark has a version token: its newest ``review_mark_history`` version (a
 per-target counter every write bumps inside the write transaction), or ``0``
-when there is no mark or the mark is cleared. A console write may carry, per
-target, the token of the mark the examiner saw (``expected_version``; ``0`` =
-"I saw no mark"). When the stored mark changed since, the write is refused with
+when the target was never marked. The token is monotonic across every persisted
+change: a cleared mark, or one that only carries an assignment / priority / due
+date, keeps the version of its last write (audit 2026-11-29 #6/#8). Whether the
+review board lists the mark is a separate flag (``exists``, ``ACTIVE_MARK_SQL``).
+A console write may carry, per target, the token of the mark the examiner saw
+(``expected_version``; ``0`` = "I saw no mark"). When the stored mark changed since, the write is refused with
 the current mark and what changed, instead of silently overwriting another
 examiner's decision. A batch is all-or-nothing: every expectation is checked
 inside the write transaction before anything is written. Writes without an
 expectation behave as before.
 
-``expected_updated_at`` (the mark's ``updated_at`` text, ``""`` = no mark) is
+``expected_updated_at`` (the mark's ``updated_at`` text, ``""`` = never marked) is
 still accepted from older clients; the counter is preferred because two writes
 within one clock tick share an ``updated_at`` (review P3-1).
 """
@@ -92,9 +95,9 @@ def _mark_row(connection: sqlite3.Connection, case_id: str, target_type: str, ta
 
 
 def mark_version(connection: sqlite3.Connection, case_id: str, target_type: str, target_id: str) -> int:
-    """The mark's version token: its newest history version, ``0`` for no mark or a cleared one."""
+    """The mark's version token: its newest history version (cleared or hidden marks too), ``0`` for no mark."""
     row = _mark_row(connection, case_id, target_type, target_id)
-    return int(row["history_version"] or 0) if row is not None and row["active"] else 0
+    return int(row["history_version"] or 0) if row is not None else 0
 
 
 def _current_mark(connection: sqlite3.Connection, case_id: str, target_type: str, target_id: str) -> dict[str, object]:
@@ -121,7 +124,8 @@ def _current_mark(connection: sqlite3.Connection, case_id: str, target_type: str
     active = bool(row["active"])
     updated_at = str(row["updated_at"] or "")
     return {
-        # A cleared mark is "no mark" for the board (it is not in the review map), so its token is 0 / "".
+        # A cleared or assignment-only mark is not on the board (``exists``), but its token stays the
+        # version of its last write so a stale write still conflicts (audit 2026-11-29 #6/#8).
         "exists": active,
         "status": str(row["status"] or "unreviewed"),
         "include_in_report": bool(row["include_in_report"]),
@@ -131,20 +135,9 @@ def _current_mark(connection: sqlite3.Connection, case_id: str, target_type: str
         "updated_at": updated_at,
         "status_by": str(row["status_by"] or ""),
         "status_at": str(row["status_at"] or ""),
-        "version": int(row["history_version"] or 0) if active else 0,
-        EXPECTED_UPDATED_AT_KEY: updated_at if active else "",
+        "version": int(row["history_version"] or 0),
+        EXPECTED_UPDATED_AT_KEY: updated_at,
     }
-
-
-def _snapshot_active(snapshot: Mapping[str, object]) -> bool:
-    """``ACTIVE_MARK_SQL`` over a history ``current_json`` snapshot."""
-    return not (
-        str(snapshot.get("status") or "unreviewed") == "unreviewed"
-        and not snapshot.get("include_in_report")
-        and not str(snapshot.get("note") or "")
-        and not snapshot.get("tags")
-        and str(snapshot.get("verification_status") or "unverified") in ("unverified", "")
-    )
 
 
 def _changes_since(
@@ -156,13 +149,13 @@ def _changes_since(
 ) -> list[dict[str, object]]:
     """History versions after ``after_version``, newest first: who, when, which fields (review P3-4).
 
-    ``0`` ("no mark seen") lists the versions since the mark was last cleared; ``None``
+    ``0`` ("no mark seen") lists every version (the newest ``_CHANGES_LIMIT``); ``None``
     (an ``expected_updated_at`` the history does not know) lists nothing.
     """
     if after_version is None:
         return []
     rows = connection.execute(
-        "SELECT version, actor, changed_at, changed_fields_json, current_json FROM review_mark_history "
+        "SELECT version, actor, changed_at, changed_fields_json FROM review_mark_history "
         "WHERE case_id = ? AND target_type = ? AND target_id = ? AND version > ? ORDER BY version DESC LIMIT ?",
         (case_id, target_type, target_id, after_version, _CHANGES_LIMIT),
     ).fetchall()
@@ -170,11 +163,8 @@ def _changes_since(
     for row in rows:
         try:
             fields = json.loads(str(row["changed_fields_json"] or "[]"))
-            snapshot = json.loads(str(row["current_json"] or "{}"))
         except json.JSONDecodeError:
-            fields, snapshot = [], {}
-        if after_version == 0 and isinstance(snapshot, Mapping) and not _snapshot_active(snapshot):
-            break
+            fields = []
         changes.append(
             {
                 "version": int(row["version"]),

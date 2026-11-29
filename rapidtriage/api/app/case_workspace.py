@@ -336,14 +336,17 @@ class CaseWorkspace:
                 source_path=path, output_dir=self.hash_dir(case_id, citation_id), overwrite=True
             )
             digests = {str(k): str(v) for k, v in dict(payload.get("digests") or {}).items()}
+            algorithm = HASH_LENGTHS.get(len(expected), "") if expected else ""
             if expected:
-                algorithm = HASH_LENGTHS.get(len(expected), "")
                 actual = digests.get(algorithm, "")
                 status = "matched" if actual and actual.lower() == expected else "mismatched"
                 message = f"파일 바이트 {algorithm.upper()} 기대값 {expected} / 계산값 {actual or '없음'}"
             else:
                 status, message = "computed", "기대 해시가 없어 계산값만 기록했습니다 (파일·컨테이너 바이트 기준)"
-            self.intake.set_evidence_hash(citation_id, status=status, message=message, digests=digests)
+            # The compared algorithm is stored with the outcome: the seal names it (audit 2026-11-29 #9).
+            self.intake.set_evidence_hash(
+                citation_id, status=status, message=message, digests=digests, algorithm=algorithm
+            )
         except Exception as exc:  # recorded on the evidence row, never raised into the server
             LOGGER.warning("evidence hash failed for %s: %s", citation_id, exc)
             try:

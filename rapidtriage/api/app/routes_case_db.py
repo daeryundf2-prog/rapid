@@ -69,6 +69,7 @@ from .models import (
 )
 from .routes_review_tools import apply_review_tag_batch
 from .run_review import (
+    hidden_mark_versions,
     review_conflict_http_error,
     review_map_entries,
     split_batch_targets,
@@ -380,7 +381,9 @@ def build_case_db_router(
 
         Read-only (never creates the DB). The console overlays ``status``/
         ``tags``/``note`` on grid rows by ``collection|kind|locator`` and lists
-        the marks on the review board.
+        the marks on the review board. ``hidden`` gives the version tokens of
+        marks the board leaves out (cleared or assignment-only), so a write to
+        such a row still expects the version it saw (audit 2026-11-29 #6/#8).
         """
         job = get_job(store, run_id)
         if job.summary is None:
@@ -394,6 +397,8 @@ def build_case_db_router(
             "exists": database_path.is_file(),
             "marks": [],
             "truncated": False,
+            "hidden": [],
+            "hidden_truncated": False,
         }
         if not database_path.is_file():
             return payload
@@ -402,12 +407,13 @@ def build_case_db_router(
             connection = sqlite3.connect(f"{database_path.as_uri()}?mode=ro", uri=True)
             connection.row_factory = sqlite3.Row
             try:
+                located_outputs = outputs if isinstance(outputs, dict) else {}
+                output_dir = _summary_output_dir(job.summary)
                 marks, truncated = review_map_entries(
-                    connection,
-                    case_id,
-                    outputs if isinstance(outputs, dict) else {},
-                    limit=limit,
-                    output_dir=_summary_output_dir(job.summary),
+                    connection, case_id, located_outputs, limit=limit, output_dir=output_dir
+                )
+                hidden, hidden_truncated = hidden_mark_versions(
+                    connection, case_id, located_outputs, limit=limit, output_dir=output_dir
                 )
             finally:
                 connection.close()
@@ -416,6 +422,8 @@ def build_case_db_router(
             return payload
         payload["marks"] = marks
         payload["truncated"] = truncated
+        payload["hidden"] = hidden
+        payload["hidden_truncated"] = hidden_truncated
         return payload
 
 

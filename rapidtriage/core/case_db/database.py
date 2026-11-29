@@ -1130,8 +1130,19 @@ class CaseDatabase:
         conflicts = review_conflicts(connection, normalized_case_id, targets)
         if conflicts:
             raise ReviewConflictError(conflicts)
-        # Z writes undo only the mark's current version (re-review P3-D1): else 422, nothing written.
-        check_undo_versions(connection, normalized_case_id, targets)
+        # Z writes undo only the mark's current version (re-review P3-D1) and put back exactly the
+        # state before it (audit 2026-11-29 #2): else 422, nothing written.
+        check_undo_versions(
+            connection,
+            normalized_case_id,
+            targets,
+            {
+                "status": status,
+                "include_in_report": include_in_report,
+                "verification_status": verification_status,
+                "note": note,
+            },
+        )
         add_tags = list(add_tags or [])
         tags = list(tags) if tags is not None else None
         marks: list[dict[str, object]] = []

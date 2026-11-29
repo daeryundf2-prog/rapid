@@ -19,6 +19,12 @@ the newest history version of the mark at the write, else :class:`ReviewUndoVers
 (422) and nothing is written -- the append-only history never records an undo of a version
 that does not exist or was already superseded.
 
+The write must also put back exactly the state before ``undo_of_version`` (audit 2026-11-29 #2):
+a status, report flag, verification or note that differs from that version's ``previous_json``,
+or a status the undone version changed but the write leaves as it is, is refused with the same
+422 before any target of the batch is written -- the restored verdict the history names is the
+one the write stores.
+
 Schema extension (idempotent): the columns are added to existing DBs; older rows keep the
 defaults (no backfill: an undo was not recorded before). A read-only DB not migrated yet
 reads as if every row were an ordinary write.
@@ -112,8 +118,56 @@ def _undo_version(raw: object) -> int | None:
     return int(raw)
 
 
-def check_undo_versions(connection: sqlite3.Connection, case_id: str, targets: Iterable[Mapping[str, object]]) -> None:
-    """Every ``undo_of_version`` names its mark's current version (checked before the first write)."""
+# Review fields an undo puts back, with the value a target without a mark has.
+_RESTORED_DEFAULTS: Mapping[str, object] = {
+    "status": "unreviewed",
+    "include_in_report": False,
+    "verification_status": "unverified",
+    "note": "",
+}
+
+
+def _review_fields(snapshot: object) -> dict[str, object]:
+    """The undo-restored review fields of a history snapshot (defaults for a target without a mark)."""
+    data = snapshot if isinstance(snapshot, dict) else {}
+    return {
+        field: (bool(data.get(field)) if field == "include_in_report" else str(data.get(field) or default))
+        for field, default in _RESTORED_DEFAULTS.items()
+    }
+
+
+def _undone_state(
+    connection: sqlite3.Connection, case_id: str, target_type: str, target_id: str, version: int
+) -> tuple[dict[str, object], dict[str, object]]:
+    """The review fields just before ``version`` (its ``previous_json``) and as it stored them."""
+    row = connection.execute(
+        "SELECT previous_json, current_json FROM review_mark_history "
+        "WHERE case_id = ? AND target_type = ? AND target_id = ? AND version = ? LIMIT 1",
+        (case_id, target_type, target_id, version),
+    ).fetchone()
+    try:
+        before = json.loads(str(row[0] or "{}")) if row is not None else {}
+        after = json.loads(str(row[1] or "{}")) if row is not None else {}
+    except json.JSONDecodeError:
+        before, after = {}, {}
+    return _review_fields(before), _review_fields(after)
+
+
+def check_undo_versions(
+    connection: sqlite3.Connection,
+    case_id: str,
+    targets: Iterable[Mapping[str, object]],
+    requested: Mapping[str, object] | None = None,
+) -> None:
+    """Every Z write undoes its mark's current version and restores exactly the state before it.
+
+    Checked for every target before the first write. ``requested`` holds the review fields the
+    write sets (``None`` = left as stored): a value that differs from the one before the undone
+    version, or a status the undone version changed but the write leaves as it is, is refused
+    (audit 2026-11-29 #2) -- the history row of an undo must never name a restored verdict the
+    write did not put back.
+    """
+    requested = requested or {}
     for target in targets:
         version = _undo_version(target.get(UNDO_OF_VERSION_KEY))
         if version is None:
@@ -125,6 +179,22 @@ def check_undo_versions(connection: sqlite3.Connection, case_id: str, targets: I
                 f"되돌릴 수 있는 것은 지금 판정(v{current})뿐입니다: {target_type}:{target_id}의 "
                 f"undo_of_version v{version}은 현재 버전이 아니라 아무것도 바꾸지 않았습니다."
             )
+        prior, undone = _undone_state(connection, case_id, target_type, target_id, version)
+        for field, before in prior.items():
+            value = requested.get(field)
+            if value is None and field == "status" and undone["status"] != before:
+                raise ReviewUndoVersionError(
+                    f"{target_type}:{target_id}의 v{version} 되돌리기는 그 전 판정 '{before}'을(를) 다시 "
+                    "저장해야 하는데 요청에 판정이 없어 아무것도 바꾸지 않았습니다."
+                )
+            if value is None:
+                continue
+            asked = bool(value) if field == "include_in_report" else str(value)
+            if asked != before:
+                raise ReviewUndoVersionError(
+                    f"{target_type}:{target_id}의 v{version} 되돌리기는 {field}를 그 전 값 {before!r}(으)로 "
+                    f"되돌려야 하는데 요청은 {asked!r}이라 아무것도 바꾸지 않았습니다."
+                )
 
 
 def _sets_verdict(changed_fields: str, previous: str, current: str) -> bool:

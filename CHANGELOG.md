@@ -437,6 +437,22 @@
 
 ### Fixed
 
+- Review writes and the integrity seal (Codex audit 2026-11-29 #1, #2, #6, #7, #8, #9).
+  A run's seal speaks only for the evidence the run processed: a run linked by force to
+  evidence at another path, or whose citation the case cannot resolve, reads 해시 미검증
+  with the reason, and the registered evidence's own check is listed separately instead of
+  showing its match as the run's (#1; the old fallback to every evidence item of the case is
+  gone). A match is labelled with the algorithm the expected value was compared with
+  (`hash_compared_algorithm`, stored with the outcome; e.g. "대조 일치, MD5 9d5ed678"), and the
+  other digests in the details read as computed values (#9). A Z write must restore exactly
+  the state before the version it undoes; a different requested status answers 422 before any
+  row is written, so the history never credits a verdict the write did not store (#2). The
+  mark version is monotonic across every persisted change: a cleared or assignment-only mark
+  keeps its version (listed in the review map's `hidden`), so a stale assignment write answers
+  409 (#6) and Z can undo a clear (#8). Renaming an applied tag appends a history version to
+  each mark that carries it and the console re-reads the review map, so an edit read before
+  the rename answers 409 instead of creating a second tag with the old name (#7)
+  (`tests/test_audit_1129_integrity_review.py`, `frontend/src/features/case/integrity.test.ts`).
 - `windows-os-account-summary` rows from `.reg` exports could differ between
   runs on the same evidence. Merging account hints for
   `windows-account-lifecycle` copied each hint shallowly, so it wrote the

@@ -16,7 +16,7 @@ import type { IconName } from "../../icons";
 import { useRoute } from "../../state/hooks";
 import { isRunActive } from "../../state/slices/runs";
 import { useRunCaseLink } from "../case/caseLink";
-import { runEvidence, sealState } from "../case/integrity";
+import { runSeal } from "../case/integrity";
 import { useSearchState } from "../case/searchState";
 import { reviewMapKey } from "../grid/reviewMap";
 import { Card, CardEmpty, CardError, CardLoading, useCardLayout } from "./Card";
@@ -126,10 +126,10 @@ export function CaseDashboard({ runId }: { runId: string }) {
     () => keywordRows(dashboard.data?.profile.keywords ?? [], saved.data ?? []),
     [dashboard.data, saved.data],
   );
+  // The run's own evidence only: a forced or unresolved link never borrows a check (audit #1).
   const seal = useMemo(
-    () =>
-      caseDetail ? sealState(runEvidence(caseDetail.evidence, snapshot.data?.evidence_citation_id)) : null,
-    [caseDetail, snapshot.data?.evidence_citation_id],
+    () => (caseDetail ? runSeal(caseDetail.evidence, snapshot.data) : null),
+    [caseDetail, snapshot.data],
   );
   const todo = useMemo(
     () =>
