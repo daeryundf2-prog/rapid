@@ -506,6 +506,20 @@
   values on every path (web runs, CLI `run`, `artifacts`); lifecycle rows are
   unchanged
   (`tests/test_rapidtriage_windows_artifacts.py::test_windows_os_account_reg_export_rows_do_not_change_after_yield`).
+- A run's `rules` file and its `known_good_hash_feeds` were taken from
+  anywhere on the server when neither root list was set (and from any
+  evidence root otherwise): the rule file is read and parsed, and every feed's
+  bytes are copied into the run output folder
+  (`rapidtriage-known-good-feeds/<sha256>`), where the output-file API hands
+  them to whoever holds a token. `POST /api/runs`, `POST
+  /api/cases/{id}/runs` and retry now take these two only from under the run's
+  own evidence root or output folder, `RAPIDTRIAGE_ANALYSIS_ROOTS` or
+  `RAPIDTRIAGE_ANALYSIS_OUTPUT_ROOTS` (422 with a Korean reason, no run
+  created), and only files their reader parses: rule files `.yaml`, `.yml`,
+  `.json`, `.yar`, `.yara`; feeds `.txt`, `.hash`, `.hashes`, `.md5`,
+  `.sha1`, `.sha256`, `.csv`, `.json`, `.zip` or a folder of them (400
+  otherwise). The CLI is unchanged: it reads the examiner's own files
+  (`tests/test_rapidtriage_remote_path_confinement.py`).
 - `wait: true` on `POST /api/runs` and `POST /api/cases/{id}/runs` ran the
   whole run inside a request thread, so 40 concurrent requests exhausted the
   server's thread pool and `/api/health`, `/` and the run list stopped
