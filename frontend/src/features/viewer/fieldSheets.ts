@@ -1487,6 +1487,14 @@ export function isProvenanceKey(key: string): boolean {
   return PROVENANCE_PATTERN.test(key);
 }
 
+/**
+ * Keys outside a sheet that hold a file-system time: shown as a time (display zone and UTC named,
+ * kind chip), never as the raw UTC ISO text beside a grid that reads KST (메이린 review ⑤).
+ */
+const LOOSE_TIME_KINDS: Record<string, string> = {
+  source_file_mtime: "modified",
+};
+
 /** Grid-derived fields the record view never lists (internal or shown elsewhere). */
 const HIDDEN_KEYS = new Set([
   "highlight",
@@ -1904,7 +1912,8 @@ export function recordLayout(row: GridRow | null): RecordLayout {
       key,
       label: fieldLabel(key),
       raw,
-      format: "text",
+      format: LOOSE_TIME_KINDS[key] ? "time" : "text",
+      ...(LOOSE_TIME_KINDS[key] ? { timeKind: LOOSE_TIME_KINDS[key] } : {}),
       aliases: [],
       fromDetails: Object.hasOwn(details, key),
     };

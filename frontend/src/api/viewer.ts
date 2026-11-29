@@ -83,13 +83,24 @@ export interface ImageSidecar {
   analysis_id?: string;
 }
 
+/** media.classify_image: a rule-based hint (dimension-channel-rule), not a forensic classifier. */
+export interface VisualClassification {
+  label?: string;
+  confidence?: number;
+  method?: string;
+}
+
 export interface ImagePreviewPayload {
   decoded?: boolean;
   width?: number | null;
   height?: number | null;
   hashes?: Record<string, string>;
   perceptual_hash?: string;
+  /** pHash's first 8 hex digits: brightness only, a grouping hint — never a duplicate finding. */
   similarity_bucket?: string;
+  visual_classification?: VisualClassification;
+  /** `status: "queued-not-run"` = OCR never ran for this image (no text is not "empty"). */
+  ocr_plan?: { status?: string };
   ocr_sidecar?: ImageSidecar;
   translation_sidecar?: ImageSidecar;
   korean_ocr_translation_profile?: { has_ocr_sidecar?: boolean; has_translation_sidecar?: boolean };
