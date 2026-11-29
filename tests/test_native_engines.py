@@ -26,6 +26,7 @@ import rapidtriage
 from rapidtriage.artifacts.windows import evtx_engine, registry_engine
 from rapidtriage.artifacts.windows.eventlog import EVTX_NATIVE_DECODER_VERSION
 from rapidtriage.core import (
+    collect_engine,
     doctor,
     e01_extract_engine,
     native_accel,
@@ -117,6 +118,22 @@ class AutoSelectionTests(unittest.TestCase):
         metadata = e01_extract_engine.extract_engine_metadata(status)
         self.assertEqual((metadata["native_e01_extract_engine"], metadata["native_e01_extract_engine_version"]), ("rust", e01_extract_engine.E01_EXTRACT_NATIVE_VERSION))
 
+    def test_collect_backend_follows_the_reported_selection(self) -> None:
+        module = types.ModuleType("rapid_collect_native")
+        for requested in ("auto", "rust", "python", "unknown"):
+            for build in (module, None):
+                reason = "" if build else "import-failed"
+                with self.subTest(requested=requested, installed=bool(build)), unittest.mock.patch.dict(
+                    os.environ, {collect_engine.ENGINE_ENV: requested}
+                ), unittest.mock.patch.object(collect_engine, "load_collect_extension", return_value=(build, reason)):
+                    selected = collect_engine.selected_module()
+                    status = next(entry for entry in native_engines.engine_statuses() if entry["engine"] == "collect")
+                    expected = build if requested in ("auto", "rust") else None
+                    self.assertIs(selected, expected)
+                    self.assertEqual(status["active"], "rust" if selected else "python")
+                    if requested in ("auto", "rust"):
+                        self.assertEqual(status["fallback_reason"], reason)
+
     def test_explicit_rust_without_a_build_logs_the_notice_and_keeps_it_out_of_the_rows(self) -> None:
         ntfs_native._warn_once.cache_clear()
         self.addCleanup(ntfs_native._warn_once.cache_clear)
@@ -164,6 +181,7 @@ class AutoSelectionTests(unittest.TestCase):
                 "registry": ("auto", "rust", ""),
                 "ntfs": ("python", "python", "RAPIDTRIAGE_NTFS_ENGINE=python"),
                 "e01-extract": ("fortran", "python", "알 수 없는 값 RAPIDTRIAGE_E01_EXTRACT_ENGINE='fortran'"),
+                "collect": ("auto", "python", "collect-missing"),
             },
         )
         self.assertEqual((statuses["registry"]["version"], statuses["registry"]["path"]), ("9.9.9", str(NATIVE_DIR / "x.so")))
@@ -197,9 +215,9 @@ class AutoSelectionTests(unittest.TestCase):
         # The run's $MFT/$J collector reads Python-only fields: its rows are Python's, whatever loads.
         ntfs = statuses["ntfs"]
         self.assertEqual((ntfs["loaded"], ntfs["active"], ntfs["fallback_reason"], ntfs["note"]), (True, "python", "", native_engines.NTFS_RUN_NOTE))
-        self.assertEqual({key: s["active"] for key, s in statuses.items() if key != "ntfs"}, {"evtx": "rust", "registry": "rust", "e01-extract": "rust"})
+        self.assertEqual({key: s["active"] for key, s in statuses.items() if key != "ntfs"}, {"evtx": "rust", "registry": "rust", "e01-extract": "rust", "collect": "rust"})
         self.assertEqual(check.status, doctor.OK)
-        self.assertIn("Rust 엔진 3/4 사용 중", check.summary)
+        self.assertIn("Rust 엔진 4/5 사용 중", check.summary)
         self.assertIn(f"NTFS: {native_engines.NTFS_RUN_NOTE}", check.summary)
         text = doctor.format_doctor_text(
             {
@@ -228,6 +246,8 @@ class StaleBuildTests(unittest.TestCase):
         # stale; their loaders cache that result, so keep it from leaking into later tests.
         ntfs_native.load_native_ntfs_parser.cache_clear()
         self.addCleanup(ntfs_native.load_native_ntfs_parser.cache_clear)
+        collect_engine.load_collect_extension.cache_clear()
+        self.addCleanup(collect_engine.load_collect_extension.cache_clear)
         e01_cache = unittest.mock.patch.object(e01_extract_engine, "_extension", None)
         e01_cache.start()
         self.addCleanup(e01_cache.stop)
@@ -285,6 +305,12 @@ class StaleBuildTests(unittest.TestCase):
             ntfs_native.load_native_ntfs_parser.cache_clear()
             self.addCleanup(ntfs_native.load_native_ntfs_parser.cache_clear)
             patchers = [unittest.mock.patch.dict(sys.modules, {"rapid_ntfs_native": module})]
+        elif key == "collect":
+            module.ABI_VERSION = collect_engine.ABI_VERSION
+            module.list_entries = module.scan_files = unittest.mock.Mock()
+            collect_engine.load_collect_extension.cache_clear()
+            self.addCleanup(collect_engine.load_collect_extension.cache_clear)
+            patchers = [unittest.mock.patch.dict(sys.modules, {collect_engine.NATIVE_MODULE: module})]
         else:
             module.ABI_VERSION = e01_extract_engine.E01_EXTRACT_NATIVE_ABI_VERSION
             module.engine_version = lambda: e01_extract_engine.E01_EXTRACT_NATIVE_VERSION
@@ -378,6 +404,7 @@ class InstalledEnginesTests(unittest.TestCase):
                 self.assertIn(checkout, (None, status["source_digest"]))
 
     def test_default_selection_hands_each_parser_its_rust_engine(self) -> None:
+        self.assertIsNotNone(collect_engine.selected_module())
         self.assertIsNotNone(evtx_engine.resolve_evtx_engine(None).native_module)
         self.assertEqual(registry_engine.registry_engine_status()["active"], "rust")
         self.assertEqual(ntfs_native.resolve_ntfs_engine().active, "rust")
@@ -392,6 +419,24 @@ class InstalledEnginesTests(unittest.TestCase):
             python = native_accel._scan_evtx_python(path, 100_000)
         self.assertEqual(native, python)
         self.assertEqual([(r["record_id"], r["allocation_status"]) for r in native["records"]], [(1, "allocated"), (9, "slack")])
+
+    def test_installed_collect_engine_reads_a_head_and_full_hashes(self) -> None:
+        module = collect_engine.selected_module()
+        self.assertIsNotNone(module)
+        payload = bytes(range(256)) * 17
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / "sample.bin"
+            path.write_bytes(payload)
+            [(entries, directory_error)] = module.list_entries([root], 2)
+            [(name, info, stat_error)] = entries
+            self.assertEqual((name, stat_error, directory_error), (path.name, None, None))
+            # stat_result equality compares only ten tuple fields. Include the platform's
+            # named fields (e.g. nanoseconds, birth time and Windows reparse attributes).
+            self.assertIsInstance(info, os.stat_result)
+            self.assertEqual(info.__reduce__()[1], path.lstat().__reduce__()[1])
+            hashes = tuple(hashlib.new(algo, payload).hexdigest() for algo in ("md5", "sha1", "sha256"))
+            self.assertEqual(module.scan_files([(path, True)], 2), [(payload[:4096], hashes, None, None)])
 
 
 if __name__ == "__main__":

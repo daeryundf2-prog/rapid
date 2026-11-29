@@ -467,7 +467,7 @@ jobs:
         shell: bash
         run: |
           python -m build --wheel --outdir native-dist
-          python -c "import glob, zipfile; wheels = glob.glob('native-dist/*.whl'); assert len(wheels) == 1 and not wheels[0].endswith('-py3-none-any.whl'), wheels; engines = [n for n in zipfile.ZipFile(wheels[0]).namelist() if n.startswith('rapidtriage/native/')]; print(wheels[0], engines); assert len(engines) == 4, engines"
+          python -c "import glob, sysconfig, zipfile; from rapidtriage.core.native_engines import ENGINES; wheels = glob.glob('native-dist/*.whl'); assert len(wheels) == 1 and not wheels[0].endswith('-py3-none-any.whl'), wheels; engines = [n for n in zipfile.ZipFile(wheels[0]).namelist() if n.startswith('rapidtriage/native/')]; expected = ['rapidtriage/native/' + spec.module + sysconfig.get_config_var('EXT_SUFFIX') for spec in ENGINES]; print(wheels[0], engines); assert sorted(engines) == sorted(expected), engines"
           # macOS: tagged for the deployment target, not the runner's OS version.
           if [ "$RUNNER_OS" = "macOS" ]; then ls native-dist/*-macosx_11_0_arm64.whl; fi
 
