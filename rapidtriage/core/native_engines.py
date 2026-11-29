@@ -38,6 +38,11 @@ PYTHON = "python"
 RUST = "rust"
 ENGINE_CHOICES = (AUTO, PYTHON, RUST)
 BUILD_HINT = "python scripts/build-native-accel.py"
+# How to replace a stale build: another commit's wheel carries other sources and is refused too.
+STALE_BUILD_REMEDY = (
+    f"`{BUILD_HINT}`로 다시 빌드. cargo가 없으면 체크아웃한 커밋과 같은 커밋의 CI 실행"
+    "(native-wheels 작업)이 만든 wheel을 설치"
+)
 LOGGER = logging.getLogger(__name__)
 
 # Rust workspace of a checkout (absent from an installed wheel).
@@ -129,11 +134,11 @@ def stale_build_problem(crate: str, module: ModuleType) -> str:
     if not built:
         return (
             f"stale-build: {crate} 빌드에 소스 다이제스트가 없어 이 체크아웃의 소스로 만든 빌드인지 알 수 없습니다"
-            f"(`{BUILD_HINT}`로 다시 빌드)"
+            f"({STALE_BUILD_REMEDY})"
         )
     return (
         f"stale-build: {crate} 빌드의 소스({built[:12]})가 이 체크아웃의 소스({expected[:12]})와 다릅니다"
-        f"(`{BUILD_HINT}`로 다시 빌드)"
+        f"({STALE_BUILD_REMEDY})"
     )
 
 

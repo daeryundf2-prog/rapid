@@ -249,6 +249,16 @@
   (`tests/test_native_engines.py`, `tests/test_native_engines_parity.py`,
   `tests/test_registry_engine_provenance.py`,
   `tests/test_native_engine_scripts.py`).
+- Native engine follow-ups: a stale build's reason now also says that,
+  without cargo, the wheel must come from the CI run of the checked-out
+  commit (the Windows quickstart says the same for `-NativeWheel`; another
+  commit's wheel built from other Rust sources is refused as stale).
+  `--replay-audit` warns, without stopping, when an engine recorded in
+  `tool_build.native_engines` now runs another engine (`active`) or another
+  build (`sha256`), like it already warned for another package digest. The
+  stale-build tests no longer leave a cached stale NTFS/E01 load behind for
+  later tests under pytest (`tests/test_native_engines.py`,
+  `tests/test_d16_run.py`).
 - Console layout: toolbar buttons no longer wrap their label ("조건" split
   into two lines at 390 px), a narrow timeline keeps 요약 next to 시각, the
   stage rail is 48 px on phones, 실행 is icon-only there so the global search

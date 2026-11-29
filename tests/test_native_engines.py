@@ -182,6 +182,13 @@ class StaleBuildTests(unittest.TestCase):
         patcher = default_engine_env()
         patcher.start()
         self.addCleanup(patcher.stop)
+        # engine_statuses() under a patched checkout digest loads the real NTFS and E01 builds as
+        # stale; their loaders cache that result, so keep it from leaking into later tests.
+        ntfs_native.load_native_ntfs_parser.cache_clear()
+        self.addCleanup(ntfs_native.load_native_ntfs_parser.cache_clear)
+        e01_cache = unittest.mock.patch.object(e01_extract_engine, "_extension", None)
+        e01_cache.start()
+        self.addCleanup(e01_cache.stop)
 
     def test_source_digest_covers_what_cargo_compiles(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -262,6 +269,9 @@ class StaleBuildTests(unittest.TestCase):
                     if expected:
                         self.assertIsNone(loaded)
                         self.assertTrue(problem.startswith(expected), problem)
+                        # Rebuild, or without cargo the CI wheel of the checked-out commit (not any CI run).
+                        self.assertIn("`python scripts/build-native-accel.py`로 다시 빌드", problem)
+                        self.assertIn("cargo가 없으면 체크아웃한 커밋과 같은 커밋의 CI 실행", problem)
                     else:
                         self.assertEqual((loaded, problem), (module, ""))
                     self.doCleanups()
