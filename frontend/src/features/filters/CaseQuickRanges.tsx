@@ -9,13 +9,14 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useEffect } from "react";
+import { api } from "../../api/client";
 import type { GridRow } from "../../contracts/collection";
 import { useTimezone } from "../../state/hooks";
 import { useAppStore } from "../../state/store";
 import { exactEvidenceTime, parseInstant } from "../../utils/time";
 import { useGridLocalStore } from "../grid/adapter";
 import { rowTimeZone } from "../grid/columns/common";
-import { fetchTimelineHistogram } from "../views/HistogramView";
+import type { TimelineHistogramPayload } from "../views/histogram";
 import { CURSOR_SPANS, caseRanges, cursorLabel, cursorRange, isRange } from "./caseRanges";
 import { useFilterStore } from "./filterStore";
 
@@ -42,6 +43,9 @@ function cursorOf(row: GridRow | null, tz: string): { ms: number | null; reason:
 
 export function CaseQuickRanges() {
   const runId = useAppStore((s) => s.route.runId);
+  // The case's days are its timeline events' days: only the timeline listing selects exactly them
+  // (files, documents, artifacts … filter on their own row times, which the timeline may leave out).
+  const onTimeline = useAppStore((s) => s.route.collection === "timeline");
   const { timezone } = useTimezone();
   const from = useFilterStore((s) => s.filters.from);
   const to = useFilterStore((s) => s.filters.to);
@@ -51,10 +55,16 @@ export function CaseQuickRanges() {
   const focusedRow = useGridLocalStore((s) =>
     s.focusedRowKey !== null && s.focusedRow?.rowKey === s.focusedRowKey ? s.focusedRow : null,
   );
+  // The events a time condition can select (`instants=1`: zone-undetermined wall clocks counted
+  // apart), so a range's count is the timeline list it opens.
   const histogram = useQuery({
-    queryKey: ["timeline-histogram", runId] as const,
-    queryFn: ({ signal }) => fetchTimelineHistogram(runId ?? "", signal),
-    enabled: Boolean(runId),
+    queryKey: ["timeline-histogram", runId, "instants"] as const,
+    queryFn: ({ signal }) =>
+      api<TimelineHistogramPayload>(
+        `/api/runs/${encodeURIComponent(runId ?? "")}/timeline-histogram?instants=1`,
+        { signal },
+      ),
+    enabled: Boolean(runId) && onTimeline,
     staleTime: 60_000,
     retry: false,
   });
@@ -79,8 +89,16 @@ export function CaseQuickRanges() {
       : patch({ from: range.from, to: range.to });
   const elsewhere = applied && applied.at !== cursor.ms ? applied.at : null;
 
+  const undetermined = histogram.data?.zone_undetermined_events ?? 0;
   let rangeBody: ReactNode;
-  if (histogram.isPending) rangeBody = <span className="filter-empty">사건 기간을 읽는 중…</span>;
+  if (!onTimeline)
+    rangeBody = (
+      <span className="filter-empty">
+        사건 기간 빠른 범위(사건 전체·날짜별)는 타임라인 목록에서 씁니다 — 타임라인 이벤트의 시각으로 센
+        범위라 이 목록의 행 시각과 맞지 않습니다.
+      </span>
+    );
+  else if (histogram.isPending) rangeBody = <span className="filter-empty">사건 기간을 읽는 중…</span>;
   else if (histogram.isError) rangeBody = <span className="filter-empty">사건 기간을 읽지 못했습니다.</span>;
   else if (!ranges.length) rangeBody = <span className="filter-empty">시각이 있는 이벤트가 없습니다.</span>;
   else
@@ -106,7 +124,13 @@ export function CaseQuickRanges() {
   return (
     <div className="filter-quick">
       {rangeBody}
-      {unit === "range" && ranges.length ? (
+      {onTimeline && undetermined > 0 ? (
+        <span className="filter-empty" data-testid="quick-undetermined">
+          시간대가 정해지지 않은 현지 시각 {n(undetermined)}건은 시간 범위에 들지 않습니다(위 건수에서
+          뺐습니다).
+        </span>
+      ) : null}
+      {onTimeline && unit === "range" && ranges.length ? (
         <span className="filter-empty">
           서버 집계 구간이 표시 시간대의 날짜 경계를 넘어 날짜 대신 구간으로 나눕니다.
         </span>
@@ -151,7 +175,7 @@ export function CaseQuickRanges() {
           <span className="filter-empty">적용 중: {cursorLabel(elsewhere, timezone)} 기준</span>
         ) : null}
       </div>
-      {days.length > 1 ? (
+      {onTimeline && days.length > 1 ? (
         <div className="filter-days" role="group" aria-label="활동 있는 날짜">
           {days.map((day) => (
             <button

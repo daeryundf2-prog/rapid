@@ -839,9 +839,12 @@ def build_runs_router(
         run_id: str,
         time_from: str | None = Query(default=None, alias="from"),
         time_to: str | None = Query(default=None, alias="to"),
+        instants: str | None = Query(default=None, pattern="^1$"),
     ) -> dict[str, object]:
         """Time x source buckets of the whole timeline; ``from``/``to`` (inclusive ISO instants)
-        bucket only that window, so a zoomed range gets its own finer buckets (console 시간 개요)."""
+        bucket only that window, so a zoomed range gets its own finer buckets (console 시간 개요).
+        ``instants=1`` buckets only the events a time condition can select (zone-undetermined wall
+        clocks left out, counted as ``zone_undetermined_events``; console 사건 기간 quick ranges)."""
         payload = get_named_output(store, run_id, "timeline")
         window: dict[str, dt.datetime] = {}
         for key, raw, shift in (("window_start", time_from, dt.timedelta(0)), ("window_end", time_to, dt.timedelta(microseconds=1))):
@@ -850,7 +853,7 @@ def build_runs_router(
                 if parsed is None:
                     raise HTTPException(status_code=422, detail=f"히스토그램 범위 시각을 읽을 수 없습니다: {raw}")
                 window[key] = parsed + shift
-        return build_timeline_histogram(payload, **window)
+        return build_timeline_histogram(payload, **window, instants_only=instants == "1")
 
 
     @router.get("/api/runs/{run_id}/indicators")

@@ -299,4 +299,54 @@ describe("조건 panel quick ranges on a past case", () => {
     expect(spanButton(group, "±5분").disabled).toBe(true);
     expect(spanButton(group, "±5분").title).toContain("시간대가 정해지지 않은 현지 시각");
   });
+
+  it("asks for the time-condition population and says how many zone-undetermined events it left out", async () => {
+    const calls = installFetch({
+      "timeline-histogram": () => jsonResponse({ ...histogramOf(EVENTS), zone_undetermined_events: 4 }),
+    });
+    const group = await openPanel();
+    expect(calls.map((call) => call.url)).toContain("/api/runs/r1/timeline-histogram?instants=1");
+    expect(within(group).getByTestId("quick-undetermined").textContent).toContain(
+      "현지 시각 4건은 시간 범위에 들지 않습니다",
+    );
+    // 사건 전체 counts what the list will hold (the zone-undetermined 4 are not in it).
+    expect(
+      within(group)
+        .getByRole("button", { name: /^사건 전체/ })
+        .getAttribute("aria-label"),
+    ).toContain(`${EVENTS.length}건`);
+  });
+});
+
+describe("조건 panel outside the timeline listing", () => {
+  // Files, documents, artifacts … filter on their own row times, which the timeline's days do not
+  // describe (review #122 P1: 사건 전체 emptied files 9 → 0): only the cursor spans are offered.
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+    useGridLocalStore.setState({ focusedRow: null, focusedRowKey: null });
+    window.location.hash = "";
+  });
+
+  for (const collection of ["files", "docs", "artifacts", "search", "analysis", "indicators", "registry"]) {
+    it(`${collection}: no 사건 기간 ranges or day chips, no histogram request, the reason instead`, () => {
+      const hash = `#/case/r1/${collection}`;
+      window.location.hash = hash;
+      useAppStore.setState({ route: parseHash(hash) });
+      useFilterStore.setState({ filters: EMPTY_FILTERS, report: null });
+      const calls = installFetch({ "timeline-histogram": () => jsonResponse(histogramOf(EVENTS)) });
+      renderWithClient(
+        <FilterBar filterRef={{ current: null }} query="" onQuery={() => {}} onReturnToGrid={() => {}} />,
+      );
+      fireEvent.click(screen.getByTestId("filter-popover-button"));
+      const group = within(screen.getByRole("dialog", { name: "조건" })).getByRole("group", {
+        name: "시간 범위",
+      });
+      expect(within(group).queryByRole("group", { name: "사건 기간" })).toBeNull();
+      expect(within(group).queryByRole("group", { name: "활동 있는 날짜" })).toBeNull();
+      expect(group.textContent).toContain("타임라인 목록에서 씁니다");
+      expect(within(group).getByRole("group", { name: "커서 행 기준 범위" })).toBeTruthy();
+      expect(calls.some((call) => call.url.includes("timeline-histogram"))).toBe(false);
+    });
+  }
 });

@@ -288,6 +288,15 @@ class ActionApiTests(unittest.TestCase):
         bad = self.client.get(f"/api/runs/{self.run_id}/timeline-histogram", params={"from": "어제"})
         self.assertEqual(bad.status_code, 422)
         self.assertIn("범위 시각", bad.json()["detail"])
+        # instants=1 (사건 기간 quick ranges): the time-condition population, the zone-undetermined
+        # count beside it; any other value is a 422, and the default carries no new key.
+        instants = self.client.get(f"/api/runs/{self.run_id}/timeline-histogram", params={"instants": "1"})
+        self.assertEqual(instants.status_code, 200, instants.text)
+        body = instants.json()
+        self.assertEqual(body["parsed_events"] + body["zone_undetermined_events"], whole["parsed_events"])
+        self.assertNotIn("zone_undetermined_events", whole)
+        refused = self.client.get(f"/api/runs/{self.run_id}/timeline-histogram", params={"instants": "yes"})
+        self.assertEqual(refused.status_code, 422)
 
     def test_mark_refusals(self) -> None:
         selection = {"timeline": {}}

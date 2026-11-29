@@ -222,16 +222,22 @@
 
 - Console time ranges follow the case, not the clock (craft-study S2): the 조건 panel's
   오늘 / 최근 1 · 7 · 30일 ended now, so on a past case (events 2026-10-18 … 26 opened on
-  11-29) every one of them selected nothing. They are replaced by 사건 전체 · 가장 붐빈 날 ·
-  첫 활동 날 · 마지막 활동 날 with their event counts, 커서 ±5분 / ±1시간 / ±1일 around the
-  grid's focused row (exact instants like the viewer's ±5분 pivot, its zone named; none for a
-  wall clock of undetermined zone or a row the grid no longer shows), and one chip per active
-  day; the days are the intake overview's 날짜별 활동 days in the display zone (the run's
-  timeline histogram; when its buckets cross local midnight the panel says so and offers the
-  buckets, with their exact edges), and the range chip keeps the zone ("시간 2026-10-22 00:00
-  ~ 23:59 KST"). A pressed range clears on a second press; a cursor range stays pressed on the
-  instant it was applied to while the narrowed list moves the cursor
-  (`frontend/src/features/filters/caseRanges.ts`, `CaseQuickRanges.tsx`).
+  11-29) every one of them selected nothing. On the timeline listing they are replaced by 사건
+  전체 · 가장 붐빈 날 · 첫 활동 날 · 마지막 활동 날 with their event counts and one chip per
+  active day; every listing keeps 커서 ±5분 / ±1시간 / ±1일 around the grid's focused row (exact
+  instants like the viewer's ±5분 pivot, its zone named; none for a wall clock of undetermined
+  zone or a row the grid no longer shows). The other listings say why the case ranges are the
+  timeline's: their days are timeline events' days, and files / documents / artifacts filter on
+  their own row times. The days are the display zone's (when the server buckets cross local
+  midnight the panel says so and offers the buckets, with their exact edges), the range chip
+  keeps the zone ("시간 2026-10-22 00:00 ~ 23:59 KST"), and the counts come from
+  `GET /api/runs/{id}/timeline-histogram?instants=1` — new opt-in: only the events a time
+  condition can select, so a range's count is the list it opens; the zone-undetermined wall
+  clocks it leaves out are reported as `zone_undetermined_events` and named under the ranges (the
+  default response is unchanged). A pressed range clears on a second press; a cursor range stays
+  pressed on the instant it was applied to while the narrowed list moves the cursor
+  (`frontend/src/features/filters/caseRanges.ts`, `CaseQuickRanges.tsx`,
+  `rapidtriage/api/app/timeline_hist.py`).
 
 - Console colour modes: the top bar's 색상 모드 menu (keyboard: Tab, Enter or
   ↓, arrows, Enter) and a 화면 설정 dialog (radio group, also `app.settings`

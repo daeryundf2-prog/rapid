@@ -28,6 +28,12 @@ function row(over: Partial<GridRow> & { title: string }, fields: Record<string, 
 
 const HASH = "#/case/r1/files";
 
+/** The 사건 기간 quick ranges are the timeline listing's (its events are what they count). */
+function onTimeline() {
+  window.location.hash = "#/case/r1/timeline";
+  useAppStore.setState({ route: parseHash("#/case/r1/timeline") });
+}
+
 beforeEach(() => {
   window.location.hash = HASH;
   useAppStore.setState({ route: parseHash(HASH) });
@@ -181,6 +187,7 @@ describe("chips", () => {
   });
 
   it("FilterBar adds a status chip, removes it, and resets", async () => {
+    onTimeline();
     renderWithClient(
       <FilterBar filterRef={{ current: null }} query="" onQuery={() => {}} onReturnToGrid={() => {}} />,
     );
@@ -209,6 +216,7 @@ describe("조건 줄 (visual-polish S1/S2, viewer-families U-F1)", () => {
     );
 
   it("keeps every condition in the 필터 popover; applied ones show as chips on the one line", async () => {
+    onTimeline();
     bar();
     const search = document.querySelector("search.filter-bar") as HTMLElement;
     // One line: search + 필터 button, no time inputs until the popover opens.
@@ -235,6 +243,7 @@ describe("조건 줄 (visual-polish S1/S2, viewer-families U-F1)", () => {
   });
 
   it("popover keyboard: opening focuses the heading (not the first quick range), Tab cycles inside, Esc closes and returns focus", async () => {
+    onTimeline();
     bar();
     const trigger = screen.getByRole("button", { name: /^조건/ });
     trigger.focus();
