@@ -188,21 +188,26 @@ def _file_sha256(path: str | None) -> str | None:
         return None
 
 
-def engine_statuses() -> list[dict[str, object]]:
+def engine_statuses(evtx_option: str | None = None) -> list[dict[str, object]]:
     """One entry per engine: requested engine, the engine the run's rows use (``active``), the loaded
-    build (file, sha256, version, source digest), why Python runs and, for NTFS, where Rust runs."""
+    build (file, sha256, version, source digest), why Python runs and, for NTFS, where Rust runs.
+
+    ``evtx_option``: the eventlog collector's ``evtx_engine`` option, which overrides
+    ``RAPIDTRIAGE_EVTX_ENGINE`` for the run's EVTX rows (as :func:`requested_evtx_engine` does)."""
     statuses: list[dict[str, object]] = []
     for spec in ENGINES:
         module, problem = load_engine(spec.key)
-        requested = requested_engine(os.environ.get(spec.env_var))
+        option = evtx_option if spec.key == "evtx" else None
+        requested = requested_engine(option or os.environ.get(spec.env_var))
+        source = "--eventlog-evtx-engine" if option else spec.env_var
         usable = module is not None and requested in (AUTO, RUST)
         active = RUST if usable and not spec.run_note else PYTHON
         if usable:
             reason = ""
         elif requested not in ENGINE_CHOICES:
-            reason = f"알 수 없는 값 {spec.env_var}={requested!r}"
+            reason = f"알 수 없는 값 {source}={requested!r}"
         elif requested == PYTHON:
-            reason = f"{spec.env_var}=python"
+            reason = f"{source}=python"
         else:
             reason = problem
         path = getattr(module, "__file__", None) if module is not None else None

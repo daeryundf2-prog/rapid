@@ -289,7 +289,8 @@ def apply_replay_audit(args: argparse.Namespace, parser: argparse.ArgumentParser
         "recorded_scan_scope_root": str(options.get("scan_scope_root") or ""),
     }
     recorded_build = options.get("tool_build") if isinstance(options.get("tool_build"), Mapping) else {}
-    current_build = run_tool_build_identity()
+    # The replay runs with the audited eventlog option (set above), so compare that selection.
+    current_build = run_tool_build_identity(args.eventlog_evtx_engine)
     if recorded_build and recorded_build.get("package_source_sha256") != current_build["package_source_sha256"]:
         print(
             "경고: 감사 기록과 다른 rapidtriage 빌드로 재생합니다 "

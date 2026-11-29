@@ -256,7 +256,11 @@
   commit's wheel built from other Rust sources is refused as stale).
   `--replay-audit` warns, without stopping, when an engine recorded in
   `tool_build.native_engines` now runs another engine (`active`) or another
-  build (`sha256`), like it already warned for another package digest. Why a
+  build (`sha256`), like it already warned for another package digest. The
+  EVTX entry of `tool_build.native_engines` now follows the eventlog option
+  `--eventlog-evtx-engine` over `RAPIDTRIAGE_EVTX_ENGINE`, as the decoder
+  does, so the audit names the engine the EVTX rows got and a replay no
+  longer warns about an EVTX switch that did not happen. Why a
   requested engine fell back (a stale or missing build, an unknown value, a
   Python-only NTFS consumer, a Rust NTFS error) is no longer a row field
   (`native_registry_engine_notice_ko`, `native_evtx_engine_notice_ko`,
@@ -266,8 +270,11 @@
   (`tool_build.native_engines` `fallback_reason`); doctor shows it as before;
   E01 extraction keeps its notice in run metadata and run warnings. Rows of a
   `rust` request that fell back keep `native_*_engine` = `python` and
-  `native_*_engine_requested`; a review decision recorded on such a row before
-  this change is not carried by a replay (the row changed). The stale-build
+  `native_*_engine_requested`. Known limit: registry rows written by the Rust
+  engine before this change carried `native_registry_engine_notice_ko` (empty
+  when Rust ran), so a replay does not carry a review decision recorded on
+  such a row (reported as row changed), and `--resume` over such an output
+  keeps those rows as they are. The stale-build
   tests no longer leave a cached stale NTFS/E01 load behind for later tests
   under pytest (`tests/test_native_engines.py`, `tests/test_d16_run.py`,
   `tests/test_native_engines_parity.py`: a run with every build refused as

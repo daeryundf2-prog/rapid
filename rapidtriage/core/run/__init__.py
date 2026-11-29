@@ -1742,7 +1742,7 @@ def _run_triage_stages(
                 for key, value in (getattr(image_result, "recovered_root_manifest", None) or {}).items()
                 if key.startswith("native_e01_extract_engine")
             },
-            "tool_build": run_tool_build_identity(),
+            "tool_build": run_tool_build_identity(((collector_options or {}).get("eventlog") or {}).get("evtx_engine")),
         },
         input_root=input_root,
         notes=[
@@ -1816,15 +1816,15 @@ def archive_known_good_feeds(feeds: Sequence[str | Path], archive_dir: Path) -> 
     return records
 
 
-def run_tool_build_identity() -> dict[str, object]:
+def run_tool_build_identity(evtx_engine: object = None) -> dict[str, object]:
     """Version and source digest of the rapidtriage package that ran, and its native engines.
 
     ``native_engines`` (:func:`~rapidtriage.core.native_engines.engine_statuses`) names, per
     engine, the one this run's rows use (``active``: Rust or Python, and why Python) and the loaded
     Rust build (file, sha256, version, source digest): the package digest covers no compiled
-    engine. The eventlog collector option ``evtx_engine`` (``collector_options``) overrides the
-    environment for EVTX; the eventlog-file rows record the engine that decoded them."""
-    return {**package_source_identity(), "native_engines": engine_statuses()}
+    engine. ``evtx_engine`` is the eventlog collector option (``collector_options``), which
+    overrides the environment for EVTX, so the EVTX entry is the selection the rows got."""
+    return {**package_source_identity(), "native_engines": engine_statuses(str(evtx_engine) if evtx_engine else None)}
 
 
 @functools.cache

@@ -147,7 +147,8 @@ class StaleBuildRunTests(unittest.TestCase):
 
         self.assertEqual(sorted(fresh), sorted(python))
         self.assertEqual(sorted(stale), sorted(python))
-        engines_seen: dict[str, set[object]] = {"fresh": set(), "stale": set()}
+        # (run, output, engine key) -> {(engine used, engine requested)} on the rows of that output.
+        engines_seen: dict[tuple[str, str, str], set[tuple[object, object]]] = {}
         for output, expected in python.items():
             with self.subTest(output=output):
                 for name, run in (("fresh", fresh), ("stale", stale)):
@@ -159,9 +160,20 @@ class StaleBuildRunTests(unittest.TestCase):
                         self.assertEqual([canonical(item) for item, _ in stripped], [canonical(item) for item in python_items], f"{name} {output}")
                         for _, provenance in stripped:
                             self.assertFalse([key for key in provenance if key.endswith("_notice_ko")], f"{name} {output}")
-                            engines_seen[name].update(provenance.get(key) for key in ("native_evtx_engine", "native_registry_engine") if key in provenance)
-        # Both runs requested Rust; the fresh one ran it, the stale one fell back to Python.
-        self.assertEqual(engines_seen, {"fresh": {"rust"}, "stale": {"python"}})
+                            for key in ("native_evtx_engine", "native_registry_engine"):
+                                if key in provenance:
+                                    engines_seen.setdefault((name, output, key), set()).add((provenance[key], provenance.get(f"{key}_requested")))
+        # Both runs requested Rust; the fresh one ran it, the stale one fell back to Python, per collector.
+        for output, key in (
+            ("rapidtriage-artifacts-eventlog.jsonl", "native_evtx_engine"),
+            ("rapidtriage-artifacts-windows-registry.jsonl", "native_registry_engine"),
+            ("rapidtriage-artifacts-windows-execution.jsonl", "native_registry_engine"),
+            ("rapidtriage-artifacts-windows-shellbags.jsonl", "native_registry_engine"),
+        ):
+            for name in ("fresh", "stale"):
+                self.assertIn((name, output, key), engines_seen)
+        for (name, output, key), pairs in engines_seen.items():
+            self.assertEqual(pairs, {("rust" if name == "fresh" else "python", "rust")}, f"{name} {output} {key}")
         for path_name, data in stale_bytes.items():
             self.assertNotIn(b"stale-build", data, path_name)
             self.assertNotIn("다시 빌드".encode(), data, path_name)

@@ -12,9 +12,10 @@ environment variable; ``auto`` when neither is set (see
 :mod:`rapidtriage.core.native_engines`): Rust when the module loads, else
 Python with a warning logged once and the rows of ``python``. A requested
 ``rust`` engine that cannot load (module not built, stale build) falls back to
-Python with a Korean notice logged once; the eventlog-file row names the engine
-used and the one requested, and the run audit records why
-(``tool_build.native_engines``). The notice is not a row field.
+Python with a Korean notice (:attr:`EvtxEngineSelection.notice_ko`), which the
+eventlog collector logs once; the eventlog-file row names the engine used and
+the one requested, and the run audit records why (``tool_build.native_engines``).
+The notice is not a row field.
 """
 
 from __future__ import annotations
@@ -30,7 +31,6 @@ from ...core.native_engines import (
     requested_engine,
     stale_build_problem,
     warn_auto_fallback,
-    warn_fallback_notice,
 )
 
 EVTX_ENGINE_ENV = "RAPIDTRIAGE_EVTX_ENGINE"
@@ -169,9 +169,15 @@ class EvtxEngineSelection:
 
 
 def resolve_evtx_engine(option: str | None) -> EvtxEngineSelection:
+    """The engine for ``option``; a requested engine that cannot run carries its notice (logged by the
+    collector, not here: row readers such as profile expansion resolve too and must stay quiet)."""
     requested = requested_evtx_engine(option)
     if requested not in EVTX_ENGINES:
-        return _fallback(requested, f"알 수 없는 EVTX 엔진 값({requested})이라 Python 디코더로 처리했습니다(auto|python|rust).")
+        return EvtxEngineSelection(
+            requested,
+            EVTX_ENGINE_PYTHON,
+            notice_ko=f"알 수 없는 EVTX 엔진 값({requested})이라 Python 디코더로 처리했습니다(auto|python|rust).",
+        )
     if requested == EVTX_ENGINE_PYTHON:
         return EvtxEngineSelection(requested, EVTX_ENGINE_PYTHON)
     module, reason = load_native_evtx_decoder()
@@ -179,13 +185,12 @@ def resolve_evtx_engine(option: str | None) -> EvtxEngineSelection:
         warn_auto_fallback("EVTX", reason)
         return EvtxEngineSelection(requested, EVTX_ENGINE_PYTHON)
     if module is None:
-        return _fallback(requested, f"Rust EVTX 디코더를 쓸 수 없어 Python 디코더로 처리했습니다: {reason}.")
+        return EvtxEngineSelection(
+            requested,
+            EVTX_ENGINE_PYTHON,
+            notice_ko=f"Rust EVTX 디코더를 쓸 수 없어 Python 디코더로 처리했습니다: {reason}.",
+        )
     return EvtxEngineSelection(requested, EVTX_ENGINE_RUST, native_module=module)
-
-
-def _fallback(requested: str, notice: str) -> EvtxEngineSelection:
-    warn_fallback_notice(notice)
-    return EvtxEngineSelection(requested, EVTX_ENGINE_PYTHON, notice_ko=notice)
 
 
 def native_row_kernels(option: str | None) -> Any:

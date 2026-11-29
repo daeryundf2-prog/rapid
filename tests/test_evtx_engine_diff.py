@@ -65,6 +65,7 @@ from rapidtriage.artifacts.windows.eventlog import (
     render_evtx_element_xml,
 )
 from rapidtriage.cli.helpers import eventlog_collector_options
+from rapidtriage.core import native_engines
 from rapidtriage.core.artifacts import _dump_row, _row_dumper
 from rapidtriage.core.json_safe import json_default
 
@@ -435,13 +436,17 @@ class EngineSelectionTests(unittest.TestCase):
             path = Path(tmp) / "Windows" / "System32" / "winevt" / "Logs" / "Security.evtx"
             path.parent.mkdir(parents=True)
             path.write_bytes(corpus["inline-names.evtx"])
-            with unittest.mock.patch("rapidtriage.core.native_accel.extension", return_value=None):
+            native_engines.warn_fallback_notice.cache_clear()
+            self.addCleanup(native_engines.warn_fallback_notice.cache_clear)
+            with unittest.mock.patch("rapidtriage.core.native_accel.extension", return_value=None), self.assertLogs(native_engines.LOGGER.name, "WARNING") as logs:
                 rows = [row_payload(row) for row in WindowsEventLogProvider(evtx_engine="rust").collect(Path(tmp))]
             baseline = [row_payload(row) for row in WindowsEventLogProvider(evtx_engine="python").collect(Path(tmp))]
         file_row = next(row for row in rows if row["artifact_type"] == "eventlog-file")
         self.assertEqual(file_row["details"].pop("native_evtx_engine"), "python")
         self.assertEqual(file_row["details"].pop("native_evtx_engine_requested"), "rust")
+        # Why Python ran is the console's (logged by the collector), never a row field.
         self.assertNotIn("native_evtx_engine_notice_ko", file_row["details"])
+        self.assertTrue(any("빌드되지 않았습니다" in line for line in logs.output), logs.output)
         self.assertEqual(rows, baseline)
 
 

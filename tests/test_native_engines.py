@@ -123,8 +123,11 @@ class AutoSelectionTests(unittest.TestCase):
         fresh_registry_log = unittest.mock.patch.object(registry_engine, "_logged_notices", set())
         with fresh_registry_log, unittest.mock.patch.dict(os.environ, {spec.env_var: "rust" for spec in native_engines.ENGINES}):
             with unittest.mock.patch.object(evtx_engine, "load_native_evtx_decoder", return_value=(None, "no-evtx")):
-                with self.assertLogs(WARN_LOGGER, logging.WARNING) as evtx_logs:
+                # Row readers resolve the EVTX engine too (profile expansion behind GET routes): quiet.
+                # The eventlog collector logs the notice (tests/test_evtx_engine_diff.py).
+                with self.assertNoLogs(WARN_LOGGER, logging.WARNING):
                     selection = evtx_engine.resolve_evtx_engine(None)
+                    self.assertIsNone(evtx_engine.native_row_kernels(None))
             with unittest.mock.patch.object(registry_engine, "load_registry_extension", return_value=(None, "no-registry")):
                 with self.assertLogs(registry_engine.LOGGER.name, logging.WARNING) as registry_logs:
                     status = registry_engine.registry_engine_status()
@@ -132,7 +135,7 @@ class AutoSelectionTests(unittest.TestCase):
                 with self.assertLogs(ntfs_native._LOG.name, logging.WARNING) as ntfs_logs:
                     engine = ntfs_native.resolve_ntfs_engine()
         # The console sees why Python runs ...
-        self.assertIn("no-evtx", evtx_logs.records[0].getMessage())
+        self.assertIn("no-evtx", selection.notice_ko)
         self.assertIn("no-registry", registry_logs.records[0].getMessage())
         self.assertIn("no-ntfs", ntfs_logs.records[0].getMessage())
         # ... the rows only which engine decoded them and which was requested: the same evidence and
@@ -164,6 +167,25 @@ class AutoSelectionTests(unittest.TestCase):
             },
         )
         self.assertEqual((statuses["registry"]["version"], statuses["registry"]["path"]), ("9.9.9", str(NATIVE_DIR / "x.so")))
+
+    def test_the_eventlog_option_overrides_the_environment_for_the_evtx_entry(self) -> None:
+        # The run audit and the replay comparison name the selection the EVTX rows got: the collector
+        # option (--eventlog-evtx-engine) wins over RAPIDTRIAGE_EVTX_ENGINE, as in resolve_evtx_engine.
+        def fake_load(key: str) -> tuple[object, str]:
+            return None, f"stale-build: {key}"
+
+        with unittest.mock.patch.object(native_engines, "load_engine", side_effect=fake_load), unittest.mock.patch.dict(
+            os.environ, {"RAPIDTRIAGE_EVTX_ENGINE": "python"}
+        ):
+            by_env = next(s for s in native_engines.engine_statuses() if s["engine"] == "evtx")
+            by_option = next(s for s in native_engines.engine_statuses("rust") if s["engine"] == "evtx")
+            pinned = next(s for s in native_engines.engine_statuses("python") if s["engine"] == "evtx")
+            registry = next(s for s in native_engines.engine_statuses("python") if s["engine"] == "registry")
+        self.assertEqual((by_env["requested"], by_env["fallback_reason"]), ("python", "RAPIDTRIAGE_EVTX_ENGINE=python"))
+        # A stale build behind a requested rust is recorded even when the environment says python.
+        self.assertEqual((by_option["requested"], by_option["active"], by_option["fallback_reason"]), ("rust", "python", "stale-build: evtx"))
+        self.assertEqual((pinned["requested"], pinned["fallback_reason"]), ("python", "--eventlog-evtx-engine=python"))
+        self.assertEqual(registry["requested"], "auto")  # the option is the eventlog collector's only
 
     def test_doctor_reports_ntfs_rows_as_python_with_where_rust_runs(self) -> None:
         def fake_load(key: str) -> tuple[object, str]:
