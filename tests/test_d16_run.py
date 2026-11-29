@@ -33,7 +33,7 @@ import shutil
 import sqlite3
 import tempfile
 import unittest
-from contextlib import closing, redirect_stderr
+from contextlib import closing, redirect_stderr, redirect_stdout
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -495,12 +495,24 @@ class RunAuditReceiptTests(unittest.TestCase):
         audited = default_run_output_dir(self.source, "seizure", read_only=True)
         run_cli(self.source, audited, *self.args)
         audit_path = audited / "rapidtriage-run-audit.json"
+        # Only the audit handed over: the default output is still the recorded run folder.
+        handoff = self.base / "handoff" / "rapidtriage-run-audit.json"
+        handoff.parent.mkdir()
+        shutil.copyfile(audit_path, handoff)
         before = {path: sha256(path) for path in (audit_path, audited / "rapidtriage-case.db")}
-        for destination in ([], ["--output-dir", str(audited)]):
-            with self.subTest(destination=destination), redirect_stderr(io.StringIO()) as errors, self.assertRaises(SystemExit):
-                main(["run", str(self.source), "--replay-audit", str(audit_path), *destination])
-            self.assertIn("--output-dir", errors.getvalue())
-            self.assertEqual({path: sha256(path) for path in before}, before)
+        for audit, destination in ((audit_path, []), (audit_path, ["--output-dir", str(audited)]), (handoff, [])):
+            with self.subTest(audit=audit, destination=destination):
+                with redirect_stderr(io.StringIO()) as errors, self.assertRaises(SystemExit):
+                    main(["run", str(self.source), "--replay-audit", str(audit), *destination])
+                self.assertIn("--output-dir", errors.getvalue())
+                self.assertEqual({path: sha256(path) for path in before}, before)
+        # A plan preview writes nothing and stays available.
+        with redirect_stdout(io.StringIO()) as plan:
+            self.assertEqual(
+                main(["run", str(self.source), "--replay-audit", str(audit_path), "--output-dir", str(audited), "--print-plan", "json"]), 0
+            )
+        self.assertTrue(json.loads(plan.getvalue()))
+        self.assertEqual({path: sha256(path) for path in before}, before)
 
     def test_replay_warns_when_a_recorded_native_engine_differs(self) -> None:
         run_cli(self.source, self.output, *self.args)

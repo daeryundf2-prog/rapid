@@ -466,7 +466,9 @@
   replayed into the audited run's own folder: the run rebuilt its case DB and
   audit before the carry read them, so the examiner's review marks were gone
   (0 of 10 left, exit 0). A replay whose output folder is the audited folder
-  now stops before writing anything and asks for another `--output-dir`
+  (the audit's folder, or the output folder the audit records when only the
+  audit was handed over) now stops before writing anything and asks for
+  another `--output-dir`; `--print-plan` still previews
   (`tests/test_d16_run.py::RunAuditReceiptTests::test_replay_refuses_the_audited_output_folder`).
 - `windows-os-account-summary` rows from `.reg` exports could differ between
   runs on the same evidence. Merging account hints for
