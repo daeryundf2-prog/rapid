@@ -273,6 +273,31 @@ describe("FamilyOverview (접수)", () => {
     expect(useAppStore.getState().route).toMatchObject({ collection: "artifacts", kind: "browser" });
   });
 
+  it("untimed families wait for the histogram; its answer seeds the timeline's default histogram", async () => {
+    let answer: (value: Response) => void = () => {};
+    installFetch({
+      "/timeline-histogram": () => new Promise<Response>((resolve) => (answer = resolve)),
+      "/timeline": () => jsonResponse({ events }),
+    });
+    const { client } = renderWithClient(
+      <FamilyOverview
+        runId="r1"
+        completed
+        events={16}
+        tree={TREE}
+        review={{ marks: MARKS, truncated: false }}
+        reviewFailed={false}
+      />,
+    );
+    const section = await screen.findByTestId("dash-families");
+    // While the histogram is on its way, browser (timed, 6 records) must not read as untimed.
+    expect(within(section).getByText("결과 없는 계열 1")).toBeTruthy();
+    answer(jsonResponse(PAYLOAD));
+    await waitFor(() => expect(within(section).getAllByTestId("dash-family")).toHaveLength(5));
+    expect(within(section).getByText("결과 없는 계열 1 · 시각 이벤트 없는 계열 1")).toBeTruthy();
+    expect(client.getQueryData(["timeline-histogram", "r1"])).toMatchObject({ buckets: PAYLOAD.buckets });
+  });
+
   it("타임라인에서 보기 opens the family's busiest day in the display zone", async () => {
     installFetch({
       "/timeline-histogram": () => jsonResponse(PAYLOAD),
@@ -296,7 +321,7 @@ describe("FamilyOverview (접수)", () => {
     expect(useAppStore.getState().route).toMatchObject({
       collection: "timeline",
       from: "2026-10-17T15:00:00.000Z",
-      to: "2026-10-18T14:59:59Z",
+      to: "2026-10-18T14:59:59.999Z",
     });
   });
 

@@ -7,8 +7,8 @@
  * the review map (verdicts) and, per opened preview, `GET …/timeline?from&to` (read-only).
  */
 
-import { useQuery } from "@tanstack/react-query";
-import { type ReactNode, useId, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { type ReactNode, useEffect, useId, useState } from "react";
 import type { ReviewMapMark } from "../../api/caseDb";
 import { api } from "../../api/client";
 import type { RunTree } from "../../api/runs";
@@ -114,19 +114,33 @@ export function FamilyOverview({
     staleTime: 60_000,
     retry: false,
   });
+  // No console consumer reads the default response's per-bucket keys (the 시간 개요 띠 and the
+  // 히스토그램 view use the buckets only), and its buckets are these: seed it, so opening the
+  // timeline after 접수 does not aggregate the whole timeline again.
+  const queryClient = useQueryClient();
+  useEffect(() => {
+    const defaultKey = ["timeline-histogram", runId];
+    if (histogram.data && queryClient.getQueryData(defaultKey) === undefined)
+      queryClient.setQueryData(defaultKey, histogram.data);
+  }, [histogram.data, queryClient, runId]);
   const overview = familyOverview(histogram.data, timezone, tree, review?.marks);
+  // Families with records but no timed event are known only once the histogram answered (or the
+  // run has no timed event at all); until then every family would look untimed.
+  const untimed = histogram.isSuccess || events === 0 ? overview.untimed : [];
   // The largest family's preview starts open; the others load when opened.
   const [opened, setOpened] = useState<ReadonlySet<string> | null>(null);
   const open = opened ?? new Set(overview.rows.slice(0, 1).map((row) => row.key));
   const zone = zoneShort(timezone, new Date(overview.axis[0]?.startMs ?? Date.now()));
   const tz = route.tz ? { tz: route.tz } : {};
   const unitWord = overview.unit === "day" ? "날" : overview.unit === "month" ? "달" : "구간";
+  // The timeline link ends on the bucket's last millisecond, like 날짜별 활동's and the 시간 개요
+  // 띠's own bounds (which read `to` as an exact instant).
   const openTimeline = (fromMs: number, toMs: number) =>
     navigate({
       runId,
       collection: "timeline",
       from: new Date(fromMs).toISOString(),
-      to: inclusiveTo(toMs),
+      to: new Date(toMs - 1).toISOString(),
       ...tz,
     });
 
@@ -261,15 +275,15 @@ export function FamilyOverview({
       </h2>
       {body}
       {/* From the run tree, apart from the chart: a run with no timed event still lists them. */}
-      {completed && (overview.empty.length || overview.untimed.length) ? (
+      {completed && (overview.empty.length || untimed.length) ? (
         <details className="dash-family-empty">
           <summary>
             {overview.empty.length ? `결과 없는 계열 ${n(overview.empty.length)}` : ""}
-            {overview.empty.length && overview.untimed.length ? " · " : ""}
-            {overview.untimed.length ? `시각 이벤트 없는 계열 ${n(overview.untimed.length)}` : ""}
+            {overview.empty.length && untimed.length ? " · " : ""}
+            {untimed.length ? `시각 이벤트 없는 계열 ${n(untimed.length)}` : ""}
           </summary>
           {overview.empty.length ? <p>결과 없음: {overview.empty.join(", ")}</p> : null}
-          {overview.untimed.length ? <p>시각 이벤트 없음: {overview.untimed.join(", ")}</p> : null}
+          {untimed.length ? <p>시각 이벤트 없음: {untimed.join(", ")}</p> : null}
         </details>
       ) : null}
     </section>
