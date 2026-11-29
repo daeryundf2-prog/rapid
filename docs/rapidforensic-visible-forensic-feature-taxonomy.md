@@ -1145,7 +1145,7 @@ GUI 노출 계약:
 
 | capability | 새 필드 | 구현 내용 | 남은 상용급 보강 |
 | --- | --- | --- | --- |
-| VSS/APFS 스냅샷 | `recovery_unlock_profile.snapshot_workflow` | 폴더 입력에서는 `System Volume Information`, `vss`, `shadow`, `.snapshots`, Time Machine local snapshot 경로 후보를 목록화하고, E01/RAW/VM container 입력에서는 추출 후 VSC/APFS handoff를 고정 표시한다. | E01 내부 VSS 직접 mount, APFS snapshot native mount, snapshot별 삭제 파일 diff 자동화 |
+| VSS/APFS 스냅샷 | `recovery_unlock_profile.snapshot_workflow` | 폴더 입력에서는 `System Volume Information`, `vss`, `shadow`, `.snapshots`, Time Machine local snapshot 경로 후보를 목록화하고(항목 5,000개 상한, 상한에서 끊기면 `scan_truncated`와 `unknown-scan-limit` 상태), E01/RAW/VM container 입력에서는 추출 후 VSC/APFS handoff를 고정 표시한다. | E01 내부 VSS 직접 mount, APFS snapshot native mount, snapshot별 삭제 파일 diff 자동화 |
 | BitLocker/FileVault/LUKS unlock | `recovery_unlock_profile.fde_unlock_workflow` | 파일 입력 prefix에서 BitLocker `-FVE-FS-`, LUKS magic 후보를 bounded scan하고 필요한 복구키/패스워드/decrypted export/권한 기록을 사용자에게 표시한다. | 키 vault, lawful unlock UI, on-the-fly decryption, FileVault/APFS encrypted volume deep detection |
 | 비할당 영역 카빙 | `recovery_unlock_profile.unallocated_carving_workflow` | 내장 bounded carving 엔진의 JPEG/PNG/PDF/ZIP signature, cap, 추천 CLI command, report blocker를 preflight에서 보여준다. | filesystem unallocated map, SQLite record carving, 대용량 checkpoint queue, trusted carving tool diff |
 

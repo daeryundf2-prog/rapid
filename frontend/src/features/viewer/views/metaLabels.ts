@@ -423,6 +423,7 @@ export const META_VALUE_LABELS: Record<string, string> = {
   "triage-only": "선별 전용",
   detected: "탐지됨",
   "not-detected": "탐지 안 됨",
+  "unknown-scan-limit": "알 수 없음 (탐색 제한)",
   "parsed-common-header": "공통 헤더 해석",
   "parsed-header": "헤더 해석",
   "parsed-full": "전체 해석",

@@ -303,6 +303,16 @@
   `runs.json` to the append-only `runs-removed.jsonl` beside it, so
   `runs.json` no longer grows with every removal; an existing `removed_runs`
   list moves there on the next start (`tests/test_remote_followup_actor.py`).
+- Snapshot discovery during evidence identification no longer reports
+  "not-detected" (탐지 안 됨) when its 5,000-entry budget cut the walk: a VSS
+  export folder past the budget then reads `unknown-scan-limit`
+  ("알 수 없음 (탐색 제한)"), `snapshot_workflow` carries `scan_truncated`,
+  `scanned_entries` and `scan_entry_budget`, and a `탐색 제한` warning shows in
+  `POST /api/evidence/identify` and `rapidtriage evidence`. The walk reads
+  folders entry by entry (`os.scandir`), so one folder of 200k files stops at
+  the budget too, and run creation (`POST /api/runs`, case runs) no longer
+  identifies folder evidence at all (`tests/test_rapidtriage_evidence.py`,
+  `tests/test_rapidtriage_api.py`).
 - Browser storage (Local Storage, IndexedDB) matches AI service hosts only at
   a host boundary, so GitHub Copilot storage (`api.githubcopilot.com`) is no
   longer labelled Microsoft Copilot and `box.ai` / `bayou.com` no longer read

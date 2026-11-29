@@ -159,13 +159,14 @@ def run_not_finished_message(job: RunJob) -> str:
 
 def validate_run_evidence_source(raw_root: str) -> None:
     source = Path(raw_root).expanduser()
+    # Folders always run, so identifying one (a snapshot walk of the tree) would be discarded work.
+    if source.is_dir():
+        return
     try:
         evidence = identify_evidence(source)
     except OSError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     result = evidence.to_dict()
-    if source.is_dir():
-        return
     if source.is_file() and not bool(result.get("can_extract")):
         detail = str(result.get("message") or "This evidence file cannot be scanned directly.")
         raise HTTPException(

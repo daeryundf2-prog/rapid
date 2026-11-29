@@ -1494,6 +1494,36 @@ class RapidTriageApiTests(unittest.TestCase):
             self.assertEqual(payload["result"]["can_extract"], False)
             self.assertTrue(any(".ad1" in item["suffixes"] for item in payload["formats"]))
 
+    def test_evidence_identify_api_marks_budget_cut_snapshot_scan_unknown(self) -> None:
+        from rapidtriage.core import evidence as evidence_module
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            for index in range(20):
+                (root / f"dir-{index:02d}").mkdir()
+            (root / "zzz" / "Volume Shadow Copies").mkdir(parents=True)
+            client = api_test_client(RunJobStore())
+
+            with patch.object(evidence_module, "SNAPSHOT_SCAN_ENTRY_BUDGET", 5):
+                response = client.post("/api/evidence/identify", json={"path": str(root)})
+
+            self.assertEqual(response.status_code, 200, response.text)
+            result = response.json()["result"]
+            workflow = result["recovery_unlock_profile"]["snapshot_workflow"]
+            self.assertEqual(workflow["status"], "unknown-scan-limit")
+            self.assertTrue(workflow["scan_truncated"])
+            self.assertTrue(any("탐색 제한" in warning for warning in result["warnings"]))
+
+    def test_run_evidence_check_does_not_identify_folders(self) -> None:
+        # Folders always run; identifying one walked up to 5,000 entries and threw the result away.
+        from rapidtriage.api.app.helpers import validate_run_evidence_source
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            with patch("rapidtriage.api.app.helpers.identify_evidence") as identify:
+                validate_run_evidence_source(tmp_dir)
+
+        identify.assert_not_called()
+
     def test_collect_plan_api_previews_profile_targets(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir) / "case-root"

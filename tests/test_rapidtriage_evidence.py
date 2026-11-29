@@ -4,12 +4,14 @@ import contextlib
 import hashlib
 import io
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 from rapidtriage.cli import main
+from rapidtriage.core import evidence as evidence_module
 from rapidtriage.core.e01 import (
     DIRECT_IMAGE_HASH_LIMIT_BYTES,
     build_e01_partition_browser_contract,
@@ -685,19 +687,79 @@ class RapidTriageEvidenceAdapterTests(unittest.TestCase):
             for index in range(40):
                 (root / f"dir-{index:02d}").mkdir()
                 (root / f"dir-{index:02d}" / "notes.txt").write_text("x", encoding="utf-8")
-            (root / "zzz-last" / "HarddiskVolumeShadowCopy1").mkdir(parents=True)
+            (root / "zzz-last" / "Volume Shadow Copies").mkdir(parents=True)
 
-            visited: list[Path] = []
-            real_rglob = Path.rglob
+            cut = discover_snapshot_candidates(root, entry_budget=10)
+            whole = discover_snapshot_candidates(root)
 
-            def counting_rglob(self: Path, pattern: str):
-                for path in real_rglob(self, pattern):
-                    visited.append(path)
-                    yield path
+        self.assertEqual(cut.candidates, [])
+        self.assertTrue(cut.truncated)
+        self.assertEqual(cut.entries_seen, 10)
+        self.assertFalse(whole.truncated)
+        self.assertEqual([item["relative_path"] for item in whole.candidates], [str(Path("zzz-last", "Volume Shadow Copies"))])
 
-            with patch.object(Path, "rglob", counting_rglob):
-                self.assertEqual(discover_snapshot_candidates(root, entry_budget=10), [])
-            self.assertLessEqual(len(visited), 11)
+    def test_snapshot_discovery_stops_inside_one_large_folder(self) -> None:
+        # A single folder of 200k files used to be listed whole (0.86 s, 49 MB) before the budget
+        # was ever checked: the walk must stop reading the folder itself at the budget.
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            for index in range(200):
+                (root / f"file-{index:03d}.txt").write_text("x", encoding="utf-8")
+
+            read: list[str] = []
+            real_scandir = os.scandir
+
+            class CountingScandir:
+                def __init__(self, path: object) -> None:
+                    self._entries = real_scandir(path)
+
+                def __enter__(self) -> CountingScandir:
+                    return self
+
+                def __exit__(self, *exc_info: object) -> None:
+                    self._entries.close()
+
+                def __iter__(self):
+                    for entry in self._entries:
+                        read.append(entry.name)
+                        yield entry
+
+            with patch.object(os, "scandir", CountingScandir):
+                scan = discover_snapshot_candidates(root, entry_budget=10)
+
+        self.assertLessEqual(len(read), 11)
+        self.assertTrue(scan.truncated)
+        self.assertEqual(scan.entries_seen, 10)
+
+    def test_budget_cut_snapshot_scan_reports_unknown_instead_of_not_detected(self) -> None:
+        # A VSS export folder past the budget was reported "not-detected" (탐지 안 됨): the analyst
+        # read "no shadow copies" for a tree that has them.
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            for index in range(40):
+                (root / f"dir-{index:02d}").mkdir()
+            (root / "zzz" / "exports" / "Volume Shadow Copies" / "vsc2").mkdir(parents=True)
+
+            with patch.object(evidence_module, "SNAPSHOT_SCAN_ENTRY_BUDGET", 10):
+                cut = identify_evidence(root).to_dict()
+                stdout = io.StringIO()
+                with contextlib.redirect_stdout(stdout):
+                    exit_code = main(["evidence", tmp_dir])
+            whole = identify_evidence(root).to_dict()
+
+        workflow = cut["recovery_unlock_profile"]["snapshot_workflow"]
+        self.assertEqual(workflow["status"], "unknown-scan-limit")
+        self.assertTrue(workflow["scan_truncated"])
+        self.assertEqual(workflow["scanned_entries"], 10)
+        self.assertEqual(workflow["scan_entry_budget"], 10)
+        self.assertTrue(any("탐색 제한" in warning for warning in cut["warnings"]))
+        self.assertEqual(exit_code, 0)
+        self.assertIn("탐색 제한", stdout.getvalue())
+
+        whole_workflow = whole["recovery_unlock_profile"]["snapshot_workflow"]
+        self.assertEqual(whole_workflow["status"], "candidates-found")
+        self.assertFalse(whole_workflow["scan_truncated"])
+        self.assertFalse(any("탐색 제한" in warning for warning in whole["warnings"]))
 
 
 if __name__ == "__main__":
