@@ -11,6 +11,7 @@ import "../../review/review.css";
 import { useViewPrefs } from "../../review/viewPrefs";
 import { errorText, useAsync } from "../useAsync";
 import { EvidenceImage } from "./EvidenceImage";
+import { classificationText, ocrPlanNote } from "./imageLabels";
 import { latestOcrFailure } from "./ocrFailure";
 import { Unavailable } from "./Unavailable";
 
@@ -60,6 +61,7 @@ export function ImageView({ runId, preview, onOpenPath, onOpenOriginal }: ImageV
   const ocrFailure = failure.status === "ok" ? failure.data : null;
   // Examiner protection (AXIOM E3): the same 미디어 흐리게 preference as the gallery (Shift+B).
   const blur = useViewPrefs((s) => s.mediaBlur);
+  const classification = classificationText(image.visual_classification);
 
   return (
     <div className="image-view" data-media-blur={blur ? "on" : undefined}>
@@ -86,8 +88,9 @@ export function ImageView({ runId, preview, onOpenPath, onOpenOriginal }: ImageV
           <figcaption className="viewer-note">
             {image.width && image.height ? `${image.width}×${image.height}` : "크기 알 수 없음"}
             {image.decoded === false ? " · 디코딩 실패(메타데이터만)" : ""}
-            {image.similarity_bucket ? ` · 유사 버킷 ${image.similarity_bucket}` : ""}
+            {image.similarity_bucket ? ` · 유사 묶음 ${image.similarity_bucket}(pHash만 — 검증 필요)` : ""}
             {image.perceptual_hash ? ` · 지각 해시 ${image.perceptual_hash}` : ""}
+            {classification ? ` · 분류 ${classification}` : ""}
           </figcaption>
         </figure>
         <aside className="image-ocr" aria-label="OCR 텍스트">
@@ -129,7 +132,9 @@ export function ImageView({ runId, preview, onOpenPath, onOpenOriginal }: ImageV
               {` (분석 ${ocrFailure.analysisId.slice(0, 8)}): ${ocrFailure.reason}`}
             </p>
           ) : (
-            <p className="viewer-note">이 이미지 옆에 OCR 사이드카가 없습니다.</p>
+            <p className="viewer-note" data-testid="ocr-none">
+              {ocrPlanNote(image.ocr_plan?.status) ?? "이 이미지 옆에 OCR 사이드카가 없습니다."}
+            </p>
           )}
           {translation.status === "error" ? (
             <p className="viewer-error">번역 검토를 불러오지 못했습니다: {translation.error}</p>

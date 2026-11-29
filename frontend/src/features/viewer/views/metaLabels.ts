@@ -72,7 +72,8 @@ export const META_LABELS: Record<string, string> = {
   timestamp_timezone: "시각 시간대",
   timestamp_source: "시각 출처",
   timestamp_status: "시각 상태",
-  source_file_mtime: "취득 사본 수정 시각(원본 아님)",
+  // Time kind (수정) and basis named; the value shows with its zone (TimeValue: KST+09:00 · UTC …).
+  source_file_mtime: "파일 수정 시각(파일 시스템 mtime, 분석한 사본 기준)",
   source_row_id: "원본 행 ID",
   source_table: "원본 테이블",
   sourceRecord: "원본 레코드 위치",
@@ -263,8 +264,10 @@ export const META_LABELS: Record<string, string> = {
   ocr_plan: "OCR 계획",
   translation_plan: "번역 계획",
   thumbnail_preview: "썸네일 미리보기",
-  visual_classification: "시각 분류",
-  similarity_bucket: "유사도 묶음",
+  visual_classification: "자동 분류(규칙 기반 추정)",
+  similarity_bucket: "유사도 묶음(pHash 앞 8자리 — 검증 필요)",
+  color_signature: "색 분포 서명(2×2 평균 RGB)",
+  color_signature_method: "색 분포 서명 방식",
   gallery_review_mode: "갤러리 검토 방식",
   // Grid row fields the console derives (GridRow.fields)
   eventId: "이벤트 ID",
@@ -463,6 +466,17 @@ export const META_VALUE_LABELS: Record<string, string> = {
   "heuristic-sqlite": "DB 표·열 이름 추정(형식 미확인)",
   "heuristic-lines": "줄 패턴(형식 미확인)",
   "local-unknown": "현지 시각(시간대 미상)",
+  // Image hints (메이린 review 2026-11-29): planned ≠ done, a rule guess ≠ a finding.
+  "queued-not-run": "미실행(OCR 돌리지 않음)",
+  "requires-ocr-run": "OCR 실행 필요",
+  "sidecar-imported": "사이드카 반영",
+  "review-sidecar-text": "사이드카 텍스트 검토",
+  "photo-or-image-candidate": "사진·일반 이미지 추정",
+  "screenshot-candidate": "스크린샷 추정",
+  "document-scan-candidate": "문서 스캔 추정",
+  "dimension-channel-rule": "크기·채널 규칙",
+  "triage-hint": "선별 힌트(검증 안 됨)",
+  "rgb-mean-2x2": "2×2 평균 RGB",
 };
 
 /**
