@@ -24,6 +24,7 @@ import {
 } from "../../api/explorers";
 import { getRelatedMedia } from "../../api/reviewTools";
 import { errorText } from "../viewer/useAsync";
+import { similarityLabel } from "../viewer/views/imageLabels";
 import "./explorers.css";
 
 export type MediaPanelMode = "related" | "similar" | "groups";
@@ -131,7 +132,12 @@ export function parentFolder(path: string): string {
 }
 
 function similarDetail(item: SimilarMediaItem): string {
-  const parts = [item.same_hash ? "같은 해시" : `pHash 거리 ${item.distance}`];
+  // pHash is brightness-only: never a duplicate on it alone (the colour check or 검증 필요 says so).
+  const parts = [
+    item.same_hash
+      ? similarityLabel(item.similarity, true)
+      : `${similarityLabel(item.similarity, false)} · pHash 거리 ${item.distance}`,
+  ];
   const folder = parentFolder(item.path);
   if (folder) parts.push(`폴더 ${folder}`);
   if (item.camera) parts.push(item.camera);
