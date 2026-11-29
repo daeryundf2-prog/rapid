@@ -143,20 +143,21 @@ pub fn decompress_into(
                 continue;
             }
             symbol -= 256;
-            let mut match_length = (symbol & 0x0F) as usize;
+            // u64 like Python's int: a u32 extended length plus 18 must not wrap on 32-bit targets.
+            let mut match_length = u64::from(symbol & 0x0F);
             let offset_bits = symbol >> 4;
             if match_length == 15 {
-                match_length = input.byte()? as usize;
+                match_length = u64::from(input.byte()?);
                 if match_length == 255 {
                     let low = input.byte()?;
                     let high = input.byte()?;
-                    match_length = (low | high << 8) as usize;
+                    match_length = u64::from(low | high << 8);
                     if match_length == 0 {
                         let mut value = 0u32;
                         for shift in [0, 8, 16, 24] {
                             value |= input.byte()? << shift;
                         }
-                        match_length = value as usize;
+                        match_length = u64::from(value);
                     }
                     if match_length < 15 {
                         return Err("확장 일치 길이가 15보다 작습니다".to_string());
@@ -182,9 +183,8 @@ pub fn decompress_into(
                 return Err("일치 오프셋이 출력 시작보다 앞을 가리킵니다".to_string());
             }
             let start = out.len() - offset;
-            if produced + match_length > output_size {
-                match_length = output_size - produced;
-            }
+            // Clamp in u64, then narrow: the clamped length fits the output.
+            let match_length = match_length.min((output_size - produced) as u64) as usize;
             copy_match(out, start, offset, match_length);
         }
     }

@@ -25,17 +25,17 @@ pub const HIBR_MAX_COMPRESSED_BYTES: u64 = HIBR_MAX_PAGES_PER_SET * PAGE_SIZE;
 /// Compression sets read and decompressed per batch (at most 64 KiB of input each).
 const SETS_PER_BATCH: usize = 512;
 
-/// Why a source ends: a format error (the Python `ResidueFormatError` text) or an I/O error.
+/// Why a source ends: a format error (the Python `ResidueFormatError` text) or an I/O error in
+/// the read of `length` bytes at `offset` (the caller repeats that read in Python, so that the
+/// source status carries the text of Python's own error).
 #[derive(Debug)]
 pub enum ReadError {
     Format(String),
-    Io(io::Error),
-}
-
-impl From<io::Error> for ReadError {
-    fn from(error: io::Error) -> Self {
-        ReadError::Io(error)
-    }
+    Io {
+        error: io::Error,
+        offset: u64,
+        length: u64,
+    },
 }
 
 /// One segment: bytes, `(segment offset, source offset, page number)` per 4 KiB page, owned range.
@@ -48,7 +48,7 @@ pub struct Segment {
 }
 
 /// Read at `offset` until `buffer` is full or the file ends (Python's buffered `read(n)`).
-pub fn read_at(file: &File, offset: u64, buffer: &mut [u8]) -> io::Result<usize> {
+pub fn read_at(file: &File, offset: u64, buffer: &mut [u8]) -> Result<usize, ReadError> {
     let mut filled = 0;
     while filled < buffer.len() {
         #[cfg(unix)]
@@ -65,7 +65,13 @@ pub fn read_at(file: &File, offset: u64, buffer: &mut [u8]) -> io::Result<usize>
             Ok(0) => break,
             Ok(read) => filled += read,
             Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
-            Err(error) => return Err(error),
+            Err(error) => {
+                return Err(ReadError::Io {
+                    error,
+                    offset,
+                    length: buffer.len() as u64,
+                })
+            }
         }
     }
     Ok(filled)
@@ -244,10 +250,15 @@ impl HiberReader {
         let read = read_at(&self.file, offset_u64, &mut header)?;
         header.truncate(read);
         if header.len() < 4 {
-            return Err(ReadError::Io(io::Error::new(
-                io::ErrorKind::UnexpectedEof,
-                "compression set header is shorter than the file size read before",
-            )));
+            // The file shrank after it was measured (the Python reader fails to unpack here).
+            return Err(ReadError::Io {
+                error: io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "compression set header is shorter than the file size read before",
+                ),
+                offset: offset_u64,
+                length: header.capacity() as u64,
+            });
         }
         let status = u32::from_le_bytes([header[0], header[1], header[2], header[3]]);
         let descriptor_count = (status & 0xFF) as usize;

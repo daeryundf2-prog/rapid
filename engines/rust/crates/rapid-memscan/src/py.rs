@@ -48,23 +48,18 @@ fn os_error(error: io::Error) -> PyErr {
     }
 }
 
-fn read_error(error: ReadError) -> PyErr {
-    match error {
-        ReadError::Format(message) => PyValueError::new_err(message),
-        ReadError::Io(error) => os_error(error),
-    }
-}
-
 enum Reader {
     Raw(RawReader),
     Hiber(Box<HiberReader>),
 }
 
 /// Iterator over the segments of one residue source: `(bytes, pages, owned_start, owned_end)`.
-/// A format error is a `ValueError` carrying the Python reader's message, an I/O error an `OSError`.
+/// A format error is a `ValueError` carrying the Python reader's message, an I/O error an `OSError`
+/// (`failed_read` then names the read that failed, `(offset, length)`).
 #[pyclass(module = "rapid_memscan_native")]
 struct ResidueReader {
     reader: Reader,
+    failed_read: Option<(u64, u64)>,
 }
 
 #[pymethods]
@@ -75,6 +70,7 @@ impl ResidueReader {
         let file = File::open(path).map_err(os_error)?;
         Ok(ResidueReader {
             reader: Reader::Raw(RawReader::new(file, size, segment_bytes)),
+            failed_read: None,
         })
     }
 
@@ -99,6 +95,7 @@ impl ResidueReader {
                 restore_sets,
                 threads,
             ))),
+            failed_read: None,
         })
     }
 
@@ -108,6 +105,11 @@ impl ResidueReader {
             Reader::Raw(reader) => reader.pages_read,
             Reader::Hiber(reader) => reader.pages_read,
         }
+    }
+
+    #[getter]
+    fn failed_read(&self) -> Option<(u64, u64)> {
+        self.failed_read
     }
 
     fn __iter__(slf: PyRef<'_, Self>) -> PyRef<'_, Self> {
@@ -124,7 +126,18 @@ impl ResidueReader {
             Reader::Raw(reader) => reader.next_segment(),
             Reader::Hiber(reader) => reader.next_segment(),
         })?;
-        match next.map_err(read_error)? {
+        let next = next.map_err(|error| match error {
+            ReadError::Format(message) => PyValueError::new_err(message),
+            ReadError::Io {
+                error,
+                offset,
+                length,
+            } => {
+                self.failed_read = Some((offset, length));
+                os_error(error)
+            }
+        })?;
+        match next {
             None => Ok(None),
             Some(Segment {
                 data,

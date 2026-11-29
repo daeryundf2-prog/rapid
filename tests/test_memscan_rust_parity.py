@@ -19,9 +19,11 @@ from __future__ import annotations
 import os
 import random
 import tempfile
+import types
 import unittest
 import unittest.mock
 from pathlib import Path
+from typing import Any, BinaryIO
 
 from rapidtriage.artifacts import kakaotalk_memory
 from rapidtriage.artifacts.windows import xpress_huffman, xpress_lz77
@@ -145,7 +147,11 @@ class SegmentReaderParityTests(unittest.TestCase):
 class ScannerParityTests(unittest.TestCase):
     def test_offsets_counts_and_key_literals_match_python(self) -> None:
         rng = random.Random(7)
-        data = synthetic.residue_bytes(3 * 1024 * 1024 + 5, 12, hits_per_mib=120) + b"aaaa ikm-wrap" + b"x'" + b"a" * 64 + b"'"
+        long_pattern = random.Random(3).randbytes(memscan.MAX_SCANNER_PATTERN_BYTES + 1)
+        data = (
+            synthetic.residue_bytes(3 * 1024 * 1024 + 5, 12, hits_per_mib=120)
+            + b"aaaa ikm-wrap" + b"x'" + b"a" * 64 + b"'" + long_pattern * 2
+        )
         plan = memscan.PatternPlan()
         for marker in CHAT_MESSAGE_MARKERS:
             plan.find(marker, 4)
@@ -156,6 +162,11 @@ class ScannerParityTests(unittest.TestCase):
             plan.count(pattern)
         plan.find(b"", 5)
         plan.count(b"\0" * 9)
+        # Kept out of the automaton (searched by Python), and caps a limit can produce.
+        plan.find(long_pattern, 1)
+        plan.count(long_pattern)
+        plan.find(b"text", 2**63)
+        plan.find(b"page", -4)
         plan.find_key_literals()
         python = memscan.segment_scanner(memscan.python_engine(), plan)(data)
         expected = (
@@ -246,6 +257,97 @@ class AnalysisParityTests(unittest.TestCase):
         fields = returned.row_fields() if returned else {}
         self.assertEqual(fields["native_memscan_engine"], "python")
         self.assertIn("panicked: boom", fields["native_memscan_engine_fallback_reason"])
+
+
+class NativeReadErrorTests(unittest.TestCase):
+    """A read the Rust engine fails is reported with the error of Python's own read (no build needed)."""
+
+    def status_after_failed_read(self, python_read_fails: bool) -> ResidueSourceStatus:
+        class FailingReader:
+            pages_read = 0
+            failed_read = (4096, 8192)
+
+            def __iter__(self) -> FailingReader:
+                return self
+
+            def __next__(self) -> object:
+                raise OSError(1117, "native wording")
+
+        module = types.SimpleNamespace(ResidueReader=types.SimpleNamespace(raw=lambda *args: FailingReader()))
+        engine = memscan.MemscanEngine(memscan.RUST, memscan.RUST, module=module)
+        real_open = Path.open
+        replayed: list[tuple[int, int]] = []
+        opens: list[Path] = []
+
+        class DeviceErrorHandle:
+            """An open file whose reads fail like a device error."""
+
+            def __init__(self, handle: BinaryIO) -> None:
+                self.handle = handle
+
+            def __enter__(self) -> DeviceErrorHandle:
+                return self
+
+            def __exit__(self, *exc: object) -> None:
+                self.handle.close()
+
+            def seek(self, offset: int) -> None:
+                self.handle.seek(offset)
+
+            def read(self, length: int) -> bytes:
+                replayed.append((self.handle.tell(), length))
+                raise OSError(5, os.strerror(5))
+
+        def open_path(path: Path, *args: Any, **kwargs: Any) -> object:
+            opens.append(path)
+            handle = real_open(path, *args, **kwargs)
+            # The first open checks that the source opens; the second repeats the read Rust failed.
+            return DeviceErrorHandle(handle) if python_read_fails and len(opens) > 1 else handle
+
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "pagefile.sys"
+            source.write_bytes(bytes(3 * 4096))
+            statuses: list[ResidueSourceStatus] = []
+            with unittest.mock.patch.object(Path, "open", open_path):
+                self.assertEqual(list(iter_residue_segments([source], statuses=statuses, engine=engine)), [])
+        self.assertEqual(len(opens), 2)
+        self.assertEqual(replayed, [(4096, 8192)] if python_read_fails else [])
+        return statuses[0]
+
+    def test_the_status_carries_the_python_read_error(self) -> None:
+        status = self.status_after_failed_read(python_read_fails=True)
+        self.assertEqual((status.status, status.errors), ("error", [str(OSError(5, os.strerror(5)))]))
+
+    def test_the_native_error_stays_when_python_reads_the_range(self) -> None:
+        status = self.status_after_failed_read(python_read_fails=False)
+        self.assertEqual((status.status, status.errors), ("error", [str(OSError(1117, "native wording"))]))
+
+
+class ProbeKeyLimitTests(unittest.TestCase):
+    """The probe keeps at most ``key_limit`` key candidates during the pass and still returns the keys
+    it would return keeping all of them (no build needed)."""
+
+    def test_a_bounded_probe_returns_the_keys_of_an_unbounded_one(self) -> None:
+        from rapidtriage.core.kakaotalk import ResidueProbeAnalysis
+
+        rng = random.Random(4)
+        literals = [b"x'" + bytes(rng.choice(b"0123456789abcdef") for _ in range(64)) + b"'" for _ in range(40)]
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "pagefile.sys"
+            source.write_bytes(b" ".join(literals * 2) + bytes(4096))
+            unbounded = ResidueProbeAnalysis(max_messages=0, include_message_preview=False, key_limit=0)
+            run_residue_pass([source], [unbounded], engine=memscan.python_engine())
+            digests = [str(candidate["candidate_sha256"]) for candidate in unbounded.key_candidates]
+            self.assertEqual(len(digests), 40)
+            for max_keys, known in ((5, set()), (5, set(digests[:3])), (5, set(digests[1:9:2])), (1, set(digests[:4]))):
+                bounded = ResidueProbeAnalysis(max_messages=0, include_message_preview=False, key_limit=max_keys + len(known))
+                run_residue_pass([source], [bounded], engine=memscan.python_engine())
+                with self.subTest(max_keys=max_keys, known=len(known)):
+                    self.assertLessEqual(len(bounded.key_candidates), max_keys + len(known))
+                    self.assertEqual(
+                        bounded.result(collect_keys=True, max_keys=max_keys, known_digests=known)[0],
+                        unbounded.result(collect_keys=True, max_keys=max_keys, known_digests=known)[0],
+                    )
 
 
 if __name__ == "__main__":

@@ -59,6 +59,8 @@ MEMSCAN_NATIVE_ABI_VERSION = 1
 MEMSCAN_NATIVE_VERSION = "0.1.0"
 MEMSCAN_ROW_PREFIX = "native_memscan_engine"
 MAX_DEFAULT_THREADS = 8
+# Longest pattern handed to the Rust automaton (longer ones: lazy Python search, same offsets).
+MAX_SCANNER_PATTERN_BYTES = 1024
 NATIVE_DIR = Path(__file__).resolve().parents[1] / "native"
 LOGGER = logging.getLogger(__name__)
 # A SQLCipher raw key literal (``x'<64 or 96 hex digits>'``); the Rust scanner checks the same form.
@@ -217,6 +219,9 @@ class PatternPlan:
     key_literals: bool = False
 
     def find(self, pattern: bytes, cap: int = 0) -> None:
+        # A cap below zero comes from a negative limit: the analysis stops at the first offset. A cap
+        # past sys.maxsize cannot be reached (and itertools.islice would refuse it): all offsets.
+        cap = 1 if cap < 0 else 0 if cap >= sys.maxsize else cap
         current = self.caps.get(pattern)
         if current is None:
             self.caps[pattern] = cap
@@ -326,8 +331,10 @@ def segment_scanner(engine: MemscanEngine, plan: PatternPlan) -> Callable[[bytes
     """``data -> SegmentHits`` of ``plan`` for every segment of a pass on ``engine``."""
     if engine.active != RUST:
         return lambda data: PythonSegmentHits(data, plan)
-    found = [pattern for pattern in plan.caps if pattern]
-    counted = [pattern for pattern in sorted(plan.counted) if pattern and pattern not in plan.caps]
+    # Long patterns (an appstate blob) stay with the lazy Python search: an automaton costs memory
+    # in proportion to its patterns' length, and one bytes.find per segment is cheap for them.
+    found = [pattern for pattern in plan.caps if 0 < len(pattern) <= MAX_SCANNER_PATTERN_BYTES]
+    counted = [pattern for pattern in sorted(plan.counted) if pattern and pattern not in found]
     patterns = [*found, *counted]
     caps = [plan.caps[pattern] for pattern in found] + [-1] * len(counted)
     try:

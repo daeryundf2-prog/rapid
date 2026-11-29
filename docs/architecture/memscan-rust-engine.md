@@ -22,9 +22,11 @@ with hiberfil compression sets decompressed in pure Python each time. Now:
   `ResidueProbeAnalysis`, `ResidueKeyStoreAnalysis`), runs one pass, and hands each to its payload
   function (`residue_analysis=`), which checks that it was set up with the options it would use
   itself. The CLI commands run a pass of their own analysis.
-- The SQLCipher probe keeps every distinct key candidate of the pass in order and decides which to
-  use (not found in a process dump, at most `max_keys`) after reading the dumps, which gives the
-  same keys as filtering during the pass.
+- The SQLCipher probe keeps distinct key candidates of the pass in order, at most its own
+  `max_keys`, and decides which to use (not found in a process dump, at most what remains of
+  `max_keys`) after reading the dumps. The dumps hold at most `max_keys - room` known digests, so
+  the first `max_keys` candidates contain every key the probe can return: the same keys as
+  filtering during the pass, with bounded memory.
 
 Analyses read at most their cap of offsets, so an engine may stop there: the carve needs
 `max_hits` SQLite headers (owned offsets come first), `4 × max_messages` chat markers and
@@ -53,8 +55,24 @@ fails mid-read must end that source with an I/O error (status `error` / `partial
 reader does, not raise `SIGBUS` / an in-page exception that kills the process. The segment has to
 become a Python `bytes` object for the analyses anyway, so a mapping would save no copy.
 
-Known difference: the text of an I/O error in the middle of a source on Windows (Python reports the
-C runtime's `errno`, Rust the Win32 error code). On POSIX both read `[Errno N] <strerror>`.
+When the Rust engine fails a read, Python repeats that read (same offset and length) and the source
+status carries Python's error when Python fails it too, so the text matches the Python engine on
+Windows as well (Python reports the C runtime's `errno`, Rust the Win32 code). Patterns longer than
+`MAX_SCANNER_PATTERN_BYTES` (an appstate blob) stay out of the automaton and are searched by
+Python's `bytes.find`, which keeps the automaton small whatever key stores the evidence holds.
+
+## Known limits
+
+- `tool_build.native_engines` in the run audit records the configured engine (`active: rust`); when
+  a Rust failure made Python redo a pass, the rows of that pass say so
+  (`native_memscan_engine: python` and the reason), the audit entry does not.
+- The Rust reader reopens the hiberfil path after Python parsed its header; a file replaced between
+  the two opens is read with the old header's restoration sets.
+- With `--write-carves`, SQLite files carved before a Rust failure stay in the carve folder; the
+  Python pass that follows writes the same names again.
+- A file that shrinks after it was measured ends that source with an I/O error on Rust; the Python
+  reader fails the collector (`struct.error` on a short compression-set header, before this change
+  too).
 
 ## Provenance and fallback
 

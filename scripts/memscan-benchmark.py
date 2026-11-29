@@ -25,6 +25,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from rapidtriage.core import memscan
 from rapidtriage.core.kakaotalk import (
+    DEFAULT_MEMORY_SQLCIPHER_KEY_RESIDUE_LIMIT,
     DEFAULT_MEMORY_SQLITE_MAX_CARVE_BYTES,
     DEFAULT_MEMORY_SQLITE_MAX_HITS,
     ResidueCarveAnalysis,
@@ -51,7 +52,7 @@ def analyses(root: Path) -> list[object]:
             include_message_preview=True,
             write_carves=False,
         ),
-        ResidueProbeAnalysis(max_messages=1, include_message_preview=False),
+        ResidueProbeAnalysis(max_messages=1, include_message_preview=False, key_limit=DEFAULT_MEMORY_SQLCIPHER_KEY_RESIDUE_LIMIT),
         ResidueKeyStoreAnalysis(find_kakaotalk_key_store_files(root)),
     ]
 
@@ -60,7 +61,7 @@ def results(passes: list[object]) -> object:
     carve, probe, key_store = passes
     return (
         carve.result(),  # type: ignore[attr-defined]
-        probe.result(collect_keys=True, max_keys=0, known_digests=set()),  # type: ignore[attr-defined]
+        probe.result(collect_keys=True, max_keys=DEFAULT_MEMORY_SQLCIPHER_KEY_RESIDUE_LIMIT, known_digests=set()),  # type: ignore[attr-defined]
         key_store.result(),  # type: ignore[attr-defined]
     )
 

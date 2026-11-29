@@ -1633,6 +1633,7 @@ def run_kakaotalk_sqlcipher_probe(
         include_message_preview=include_message_preview,
         residue_sources=residue_sources,
         residue_analysis=residue_analysis,
+        key_limit=max_keys,
     )
     key_candidates.extend(residue_keys)
     residue_digests = {
@@ -3550,16 +3551,20 @@ def build_kakaotalk_residue_memory_carve(
 class ResidueProbeAnalysis:
     """SQLCipher probe material in residue segments: key literals and chat JSON.
 
-    Every distinct key candidate is kept in pass order; which of them the probe uses (not already
-    found in a process dump, at most ``max_keys``) is decided once the dumps are read (:meth:`result`).
+    Distinct key candidates are kept in pass order, at most ``key_limit`` (0: all); which of them
+    the probe uses (not already found in a process dump, at most ``max_keys``) is decided once the
+    dumps are read (:meth:`result`). ``key_limit`` = the probe's own ``max_keys`` is enough: the
+    dumps hold at most ``max_keys - key_room`` known digests, so the first ``max_keys`` distinct
+    candidates contain the first ``key_room`` unknown ones.
     """
 
     wants_pass = True
 
-    def __init__(self, *, max_messages: int, include_message_preview: bool) -> None:
+    def __init__(self, *, max_messages: int, include_message_preview: bool, key_limit: int) -> None:
         self.max_messages = max_messages
         self.include_message_preview = include_message_preview
-        self.options = (max_messages, include_message_preview)
+        self.key_limit = key_limit
+        self.options = (max_messages, include_message_preview, key_limit)
         self.statuses: list[ResidueSourceStatus] = []
         self.reset()
 
@@ -3577,21 +3582,24 @@ class ResidueProbeAnalysis:
         hits = segment.hits
         assert hits is not None
         data = segment.data
-        segment_keys: list[dict[str, object]] = []
-        segment_digests: set[str] = set()
-        for start, end in hits.key_literals():
-            candidate = sqlcipher_key_literal_candidate(data, start, end, source_path=segment.name)
-            digest = str(candidate["candidate_sha256"])
-            if digest in segment_digests:
-                continue
-            segment_digests.add(digest)
-            segment_keys.append(candidate)
-        for candidate in remap_residue_hits(segment, segment_keys):
-            digest = str(candidate.get("candidate_sha256") or "")
-            if digest in self.key_digests:
-                continue
-            self.key_digests.add(digest)
-            self.key_candidates.append(candidate)
+        if not self.key_limit or len(self.key_candidates) < self.key_limit:
+            segment_keys: list[dict[str, object]] = []
+            segment_digests: set[str] = set()
+            for start, end in hits.key_literals():
+                candidate = sqlcipher_key_literal_candidate(data, start, end, source_path=segment.name)
+                digest = str(candidate["candidate_sha256"])
+                if digest in segment_digests:
+                    continue
+                segment_digests.add(digest)
+                segment_keys.append(candidate)
+            for candidate in remap_residue_hits(segment, segment_keys):
+                digest = str(candidate.get("candidate_sha256") or "")
+                if digest in self.key_digests:
+                    continue
+                self.key_digests.add(digest)
+                self.key_candidates.append(candidate)
+                if self.key_limit and len(self.key_candidates) >= self.key_limit:
+                    break
         message_limit = self.max_messages - len(self.messages) if self.max_messages else 0
         if not self.max_messages or message_limit > 0:
             segment_messages = memory_chat_message_residues(
@@ -3626,8 +3634,18 @@ def collect_kakaotalk_residue_probe_material(
     include_message_preview: bool,
     residue_sources: Sequence[Path] | None = None,
     residue_analysis: ResidueProbeAnalysis | None = None,
+    key_limit: int | None = None,
 ) -> tuple[list[dict[str, object]], list[dict[str, object]], list[dict[str, object]]]:
-    analysis = ResidueProbeAnalysis(max_messages=max_messages, include_message_preview=include_message_preview)
+    """Residue key candidates (at most ``max_keys``, none of ``known_digests``) and chat JSON.
+
+    ``key_limit``: the probe's own key limit (``max_keys`` here is what remains of it after the
+    process dumps); default ``max_keys + len(known_digests)``, or 0 (no limit) when ``max_keys`` is 0.
+    """
+    if key_limit is None:
+        key_limit = max_keys + len(known_digests) if max_keys else 0
+    analysis = ResidueProbeAnalysis(
+        max_messages=max_messages, include_message_preview=include_message_preview, key_limit=key_limit
+    )
     if residue_analysis is not None:
         analysis = adopt_residue_analysis(residue_analysis, analysis)
     else:

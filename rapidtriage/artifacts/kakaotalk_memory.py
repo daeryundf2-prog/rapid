@@ -223,6 +223,7 @@ def run_kakaotalk_memory_analyses(
 ) -> dict[str, dict[str, object]]:
     # core.kakaotalk -> core.docs -> artifacts would be circular at module import time.
     from ..core.kakaotalk import (
+        DEFAULT_MEMORY_SQLCIPHER_KEY_RESIDUE_LIMIT,
         DEFAULT_MEMORY_SQLITE_MAX_CARVE_BYTES,
         DEFAULT_MEMORY_SQLITE_MAX_HITS,
         ResidueCarveAnalysis,
@@ -248,7 +249,12 @@ def run_kakaotalk_memory_analyses(
     # One read of the residue sources serves all three analyses below; each checks that the
     # analysis it is handed was set up exactly as it would set up its own.
     residue_carve = ResidueCarveAnalysis(**carve_options)
-    residue_probe = ResidueProbeAnalysis(max_messages=PROBE_MESSAGE_RESIDUES, include_message_preview=False)
+    # key_limit: the probe's max_keys (run_kakaotalk_sqlcipher_probe's default).
+    residue_probe = ResidueProbeAnalysis(
+        max_messages=PROBE_MESSAGE_RESIDUES,
+        include_message_preview=False,
+        key_limit=DEFAULT_MEMORY_SQLCIPHER_KEY_RESIDUE_LIMIT,
+    )
     residue_key_store = ResidueKeyStoreAnalysis(find_kakaotalk_key_store_files(root.expanduser().resolve()))
     engine = run_residue_pass(residue_sources, [residue_carve, residue_probe, residue_key_store])
     with tempfile.TemporaryDirectory(prefix="rapidtriage-kakao-memory-") as temp_dir:

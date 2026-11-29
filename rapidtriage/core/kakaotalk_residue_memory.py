@@ -267,9 +267,9 @@ def iter_native_segments(
             item = next(reader)
         except StopIteration:
             break
-        except OSError:
+        except OSError as exc:
             status.pages_read = reader.pages_read
-            raise
+            raise python_read_error(source, reader.failed_read) or exc from None
         except ValueError as exc:
             # A corrupt compression set: the Python reader's ResidueFormatError, word for word.
             status.pages_read = reader.pages_read
@@ -283,6 +283,22 @@ def iter_native_segments(
         yield item
     status.pages_read = reader.pages_read
     status.status = "read"
+
+
+def python_read_error(source: Path, failed_read: tuple[int, int] | None) -> OSError | None:
+    """The error of Python's own read of ``failed_read`` (``(offset, length)``) in ``source``, the
+    read the Rust engine failed: the source status then carries the Python reader's error text
+    (Windows reports C runtime errno values to Python, Win32 codes to Rust). None when Python reads it."""
+    if failed_read is None:
+        return None
+    offset, length = failed_read
+    try:
+        with source.open("rb") as handle:
+            handle.seek(offset)
+            handle.read(length)
+    except OSError as exc:
+        return exc
+    return None
 
 
 class ResidueAnalysis(Protocol):

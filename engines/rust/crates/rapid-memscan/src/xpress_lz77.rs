@@ -97,7 +97,8 @@ pub fn decompress_into(data: &[u8], output_size: i64, out: &mut Vec<u8>) -> Resu
             return Err("match offset points before the start of the output".to_string());
         }
         let start = out.len() - offset;
-        let length = (length as usize).min(output_size - produced);
+        // Clamp in u64, then narrow (a u32 extended length must not truncate on 32-bit targets).
+        let length = length.min((output_size - produced) as u64) as usize;
         copy_match(out, start, offset, length);
     }
     Ok(())
