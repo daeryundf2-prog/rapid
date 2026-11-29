@@ -76,6 +76,7 @@ ENGINES = (
     EngineSpec("registry", "레지스트리", "rapid-registry", "rapid_registry_native", "RAPIDTRIAGE_REGISTRY_ENGINE"),
     EngineSpec("ntfs", "NTFS", "rapid-ntfs", "rapid_ntfs_native", "RAPIDTRIAGE_NTFS_ENGINE", run_note=NTFS_RUN_NOTE),
     EngineSpec("e01-extract", "E01 추출", "rapid-extract", "rapid_extract_native", "RAPIDTRIAGE_E01_EXTRACT_ENGINE"),
+    EngineSpec("memscan", "메모리 잔재 스캔", "rapid-memscan", "rapid_memscan_native", "RAPIDTRIAGE_MEMSCAN_ENGINE"),
     EngineSpec("collect", "파일 수집", "rapid-collect", "rapid_collect_native", "RAPIDTRIAGE_COLLECT_ENGINE"),
 )
 
@@ -170,6 +171,10 @@ def load_engine(key: str) -> tuple[ModuleType | None, str]:
         from .e01_extract_engine import load_extract_extension
 
         return load_extract_extension()
+    if key == "memscan":
+        from .memscan import load_memscan_extension
+
+        return load_memscan_extension()
     if key == "collect":
         from .collect_engine import load_collect_extension
 

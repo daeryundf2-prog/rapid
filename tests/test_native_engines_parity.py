@@ -1,12 +1,12 @@
 """Same synthetic evidence through `run`, Python engines vs the default engines (Rust when built).
 
-The synthetic Windows run fixture (EVTX, registry hives, $MFT/$J, browser SQLite, documents, ...)
-is triaged twice: every native engine pinned to ``python``, then on its default (``auto``, which
-picks the Rust build). Every artifact row must be identical — values, hashes, timestamps,
-artifact ids and row order — apart from the decoder-engine provenance keys the Rust run records.
-The NTFS and E01 extraction engines are diffed by their own suites (test_rapid_ntfs_parity,
-test_e01_extract_rust_parity): the run collector reads Python-only NTFS fields and the fixture is a
-folder, not an image.
+The synthetic Windows run fixture (EVTX, registry hives, $MFT/$J, browser SQLite, documents, ...,
+and hiberfil.sys / pagefile.sys residue for the memory residue scan) is triaged twice: every native
+engine pinned to ``python``, then on its default (``auto``, which picks the Rust build). Every
+artifact row must be identical — values, hashes, timestamps, artifact ids and row order — apart
+from the decoder-engine provenance keys the Rust run records. The NTFS and E01 extraction engines
+are diffed by their own suites (test_rapid_ntfs_parity, test_e01_extract_rust_parity): the run
+collector reads Python-only NTFS fields and the fixture is a folder, not an image.
 
 A stale build (compiled from other Rust sources than the checkout's) changes nothing in the rows
 either: with ``rust`` requested, the run with this checkout's builds and the run with every build
@@ -32,15 +32,17 @@ from rapidtriage.artifacts.windows import registry_engine
 from rapidtriage.core import (
     collect_engine,
     e01_extract_engine,
+    memscan,
     native_engines,
     ntfs_native,
 )
 from rapidtriage.core.artifact_store import ARTIFACT_ID_ENGINE_PROVENANCE_PREFIXES
 from rapidtriage.core.run import run_triage_mode
+from tests.memscan_synthetic import write_case
 from tests.test_rapidtriage_run import build_run_fixture
 
 REQUIRE = os.environ.get("RAPIDTRIAGE_REQUIRE_NATIVE_ENGINES") == "1"
-RUN_ENGINES = ("evtx", "registry")
+RUN_ENGINES = ("evtx", "registry", "memscan")
 ENGINE_ENV_VARS = {spec.env_var for spec in native_engines.ENGINES}
 
 
@@ -85,7 +87,7 @@ def stale_builds() -> Iterator[None]:
     """Every loader sees its build as compiled from other sources than this checkout's (stale), with
     the loaders' cached results set aside for the duration and restored after."""
     with ExitStack() as stack:
-        for module in (registry_engine, e01_extract_engine):
+        for module in (registry_engine, e01_extract_engine, memscan):
             stack.enter_context(unittest.mock.patch.object(module, "_extension", None))
         ntfs_native.load_native_ntfs_parser.cache_clear()
         stack.callback(ntfs_native.load_native_ntfs_parser.cache_clear)
@@ -95,12 +97,13 @@ def stale_builds() -> Iterator[None]:
         yield
 
 
-@unittest.skipUnless(REQUIRE or _run_engines_load(), "Rust EVTX/registry engines not built (python scripts/build-native-accel.py)")
+@unittest.skipUnless(REQUIRE or _run_engines_load(), "Rust EVTX/registry/memscan engines not built (python scripts/build-native-accel.py)")
 class RunEngineParityTests(unittest.TestCase):
     def test_default_rust_run_writes_the_rows_of_the_python_run(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "case-root"
             build_run_fixture(root)
+            write_case(root / "residue", 31, pagefile_bytes=1024 * 1024, hiberfil_pages=120, hits_per_mib=40)
             python = run_outputs(root, Path(tmp) / "python", {spec.env_var: "python" for spec in native_engines.ENGINES})
             default = run_outputs(root, Path(tmp) / "default", {})
 
@@ -128,20 +131,29 @@ class RunEngineParityTests(unittest.TestCase):
                 # Rows other collectors decode from a hive name the engine too (Amcache, ShellBags).
                 ("rapidtriage-artifacts-windows-execution.jsonl", "native_registry_engine", "rust"),
                 ("rapidtriage-artifacts-windows-shellbags.jsonl", "native_registry_engine", "rust"),
+                ("rapidtriage-artifacts-kakaotalk-memory.jsonl", "native_memscan_engine", "rust"),
+                ("rapidtriage-artifacts-kakaotalk-memory.jsonl", "native_memscan_engine_requested", "auto"),
             },
             provenance_seen,
         )
         self.assertTrue(python["rapidtriage-artifacts-eventlog.jsonl"]["rows"])
         self.assertTrue(python["rapidtriage-artifacts-windows-registry.jsonl"]["rows"])
+        self.assertGreater(len(python["rapidtriage-artifacts-kakaotalk-memory.jsonl"]["rows"]), 50)
 
 
-@unittest.skipUnless(REQUIRE or _run_engines_load(), "Rust EVTX/registry engines not built (python scripts/build-native-accel.py)")
+@unittest.skipUnless(REQUIRE or _run_engines_load(), "Rust EVTX/registry/memscan engines not built (python scripts/build-native-accel.py)")
 class StaleBuildRunTests(unittest.TestCase):
     def test_a_stale_build_writes_the_rows_of_a_fresh_one_and_its_notice_only_in_the_run_audit(self) -> None:
+        # Also verify the collection audit when its optional build is present.
+        # CI requires it. A partial local build still exercises the other engines.
+        audited_engines = RUN_ENGINES
+        if REQUIRE or native_engines.load_engine("collect")[0] is not None:
+            audited_engines += ("collect",)
         rust = {spec.env_var: "rust" for spec in native_engines.ENGINES}
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "case-root"
             build_run_fixture(root)
+            write_case(root / "residue", 31, pagefile_bytes=1024 * 1024, hiberfil_pages=120, hits_per_mib=40)
             fresh = run_outputs(root, Path(tmp) / "fresh", rust)
             with stale_builds():
                 stale = run_outputs(root, Path(tmp) / "stale", rust)
@@ -167,7 +179,7 @@ class StaleBuildRunTests(unittest.TestCase):
                         self.assertEqual([canonical(item) for item, _ in stripped], [canonical(item) for item in python_items], f"{name} {output}")
                         for _, provenance in stripped:
                             self.assertFalse([key for key in provenance if key.endswith("_notice_ko")], f"{name} {output}")
-                            for key in ("native_evtx_engine", "native_registry_engine"):
+                            for key in ("native_evtx_engine", "native_registry_engine", "native_memscan_engine"):
                                 if key in provenance:
                                     engines_seen.setdefault((name, output, key), set()).add((provenance[key], provenance.get(f"{key}_requested")))
         # Both runs requested Rust; the fresh one ran it, the stale one fell back to Python, per collector.
@@ -179,6 +191,10 @@ class StaleBuildRunTests(unittest.TestCase):
         ):
             for name in ("fresh", "stale"):
                 self.assertIn((name, output, key), engines_seen)
+        # The residue scan's rows name only the Rust engine: Python rows carry no engine keys.
+        residue = ("rapidtriage-artifacts-kakaotalk-memory.jsonl", "native_memscan_engine")
+        self.assertIn(("fresh", *residue), engines_seen)
+        self.assertNotIn(("stale", *residue), engines_seen)
         for (name, output, key), pairs in engines_seen.items():
             self.assertEqual(pairs, {("rust" if name == "fresh" else "python", "rust")}, f"{name} {output} {key}")
         for path_name, data in stale_bytes.items():
@@ -187,7 +203,7 @@ class StaleBuildRunTests(unittest.TestCase):
 
         for name, audit in audits.items():
             entries = {entry["engine"]: entry for entry in audit["provenance"]["options"]["tool_build"]["native_engines"]}
-            for key in RUN_ENGINES:
+            for key in audited_engines:
                 with self.subTest(audit=name, engine=key):
                     entry = entries[key]
                     if name == "fresh":

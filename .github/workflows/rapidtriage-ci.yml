@@ -49,6 +49,7 @@ jobs:
           RAPIDTRIAGE_REQUIRE_NATIVE_EVTX: ${{ matrix.os == 'windows-latest' && matrix.python-version == '3.12' && '1' || '' }}
           RAPIDTRIAGE_REQUIRE_RUST_REGISTRY: ${{ matrix.os == 'windows-latest' && matrix.python-version == '3.12' && '1' || '' }}
           RAPIDTRIAGE_REQUIRE_RAPID_NTFS: ${{ matrix.os == 'windows-latest' && matrix.python-version == '3.12' && '1' || '' }}
+          RAPIDTRIAGE_REQUIRE_RUST_MEMSCAN: ${{ matrix.os == 'windows-latest' && matrix.python-version == '3.12' && '1' || '' }}
         run: python -m unittest discover -s tests
 
       - name: Show the engines doctor reports
@@ -423,6 +424,71 @@ jobs:
 
       - name: Benchmark smoke
         run: python scripts/e01-extract-benchmark.py --files 2000 --dirs 20 --repeat 1 --json
+
+  rust-memscan:
+    # Rust memory residue scan (engines/rust/crates/rapid-memscan; default `auto`): crate checks and
+    # fuzz tests, the PyO3 extension build, the Python-vs-Rust differential suite (decompressors,
+    # segment readers and scanner on intact, damaged and fuzzed synthetic sources, provider rows,
+    # failure fallback; zero differences and no panic required), the residue suites on the Rust
+    # engine, and a benchmark smoke.
+    name: Rust memory residue scan (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - windows-latest
+          - macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Check crate formatting
+        working-directory: engines/rust
+        run: cargo fmt -p rapid-memscan -- --check
+
+      - name: Clippy
+        working-directory: engines/rust
+        run: |
+          cargo clippy -p rapid-memscan --all-targets --locked -- -D warnings
+          cargo clippy -p rapid-memscan --lib --features python --locked -- -D warnings
+
+      - name: Test crate (unit and fuzz tests)
+        working-directory: engines/rust
+        run: cargo test -p rapid-memscan --locked --release
+
+      - name: Install package
+        run: |
+          python -m pip install -U pip
+          python -m pip install -e ".[web,test]"
+
+      - name: Build and stage rapid_memscan_native
+        run: python scripts/build-native-accel.py --crate rapid-memscan --json
+
+      - name: Differential and fuzz tests (Python vs Rust engine)
+        env:
+          RAPIDTRIAGE_REQUIRE_RUST_MEMSCAN: "1"
+          RAPIDTRIAGE_MEMSCAN_FUZZ_CASES: "5000"
+        run: python -m unittest -v tests.test_memscan_rust_parity
+
+      - name: Residue suites on the Rust engine
+        env:
+          RAPIDTRIAGE_MEMSCAN_ENGINE: rust
+        run: python -m unittest tests.test_kakaotalk_residue_memory tests.test_kakaotalk_memory_auto
+
+      - name: Benchmark smoke
+        run: python scripts/memscan-benchmark.py --sizes 16 --threads 1,4 --json
 
   native-wheels:
     # Platform wheels carrying the Rust engines (hatch_build.py). Each wheel is installed into a

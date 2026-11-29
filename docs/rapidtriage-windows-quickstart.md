@@ -40,7 +40,8 @@ The launcher will:
 
 ### Rust acceleration engines
 
-The EVTX decoder, registry hive reader, $MFT/$UsnJrnl parser, E01 extraction and collection scan have Rust builds
+The EVTX decoder, registry hive reader, $MFT/$UsnJrnl parser, E01 extraction, memory residue scan
+(hiberfil.sys/pagefile.sys/swapfile.sys) and collection scan have Rust builds
 (staged in the gitignored `native` folder of the `rapidtriage` package) that produce the same rows as the Python engines, faster. Each is used by
 default when it loads and was built from this checkout's Rust sources (a build that predates them is
 stale and refused). If the collection extension cannot load, the doctor and the run audit record the reason.
@@ -55,7 +56,7 @@ uses Python (it reads fields the Rust records do not have); the Rust NTFS engine
 console's NTFS metadata analysis:
 
 ```text
-- [OK] native-engines: Rust 엔진 4/5 사용 중: EVTX 0.1.0, 레지스트리 ABI 1, E01 추출 0.1.0, 파일 수집 0.1.0. NTFS: 런의 $MFT·$UsnJrnl 수집기는 …
+- [OK] native-engines: Rust 엔진 5/6 사용 중: EVTX 0.1.0, 레지스트리 ABI 1, E01 추출 0.1.0, 메모리 잔재 스캔 0.1.0, 파일 수집 0.1.0. NTFS: 런의 $MFT·$UsnJrnl 수집기는 …
   EVTX (rapidcore_native): rust — C:\rapid\rapidtriage\native\rapidcore_native.cp312-win_amd64.pyd
   ...
 ```
@@ -70,8 +71,10 @@ Rust sources than the checkout's (for example the latest run of another branch) 
 ```
 
 To pin an engine, set `RAPIDTRIAGE_EVTX_ENGINE`, `RAPIDTRIAGE_REGISTRY_ENGINE`,
-`RAPIDTRIAGE_NTFS_ENGINE`, `RAPIDTRIAGE_E01_EXTRACT_ENGINE` or `RAPIDTRIAGE_COLLECT_ENGINE` to `python` or `rust` (`auto` is the
-default). Set `RAPIDTRIAGE_COLLECT_THREADS` to limit collection workers (1–64, default 8).
+`RAPIDTRIAGE_NTFS_ENGINE`, `RAPIDTRIAGE_E01_EXTRACT_ENGINE`, `RAPIDTRIAGE_MEMSCAN_ENGINE` or
+`RAPIDTRIAGE_COLLECT_ENGINE` to `python` or `rust` (`auto` is the default).
+`RAPIDTRIAGE_MEMSCAN_THREADS` limits Rust residue scan workers (CPU count by default, capped at 8).
+`RAPIDTRIAGE_COLLECT_THREADS` limits collection workers (1–64, default 8).
 
 ## Useful Options
 
