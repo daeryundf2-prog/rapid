@@ -236,6 +236,10 @@ export interface SimilarMediaItem {
   locator: string;
   distance: number;
   same_hash: boolean;
+  /** Coarse colour layouts agree; null when either image has no colour signature (older runs). */
+  color_match?: boolean | null;
+  /** "same-hash" · "phash-and-color" · "phash-color-differs" · "phash-only" (absent on older servers). */
+  similarity?: string;
   sha256: string | null;
   camera: string | null;
   captured_at: string | null;
