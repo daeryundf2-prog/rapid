@@ -437,6 +437,25 @@
 
 ### Fixed
 
+- Run import provenance and confinement (Codex audit 2026-11-29 items 3–5).
+  Re-importing a run folder whose summary changed replaced the registered
+  summary and transition log without naming who imported the new bytes. Each
+  import now records the server actor, the summary's SHA-256 and byte count; a
+  re-import of changed bytes keeps the first import's owner, times and
+  transition log, appends `job-reimported` with `prior_summary_sha256`, and
+  keeps the replaced summary in the append-only `runs-import-revisions.jsonl`
+  beside `runs.json` (`RunJobStore.import_revisions`); re-importing the same
+  bytes records nothing. `POST /api/runs/import` now rechecks the
+  `rapidtriage-run-summary.json` inside the named folder like the case-DB and
+  catalog importers (a link out of the output roots or into evidence is 422)
+  and both it and `load_run_summary` read only a regular file up to 64 MiB
+  (`rapidtriage/core/run_summary_file.py`). `GET /api/case-catalog` and
+  `POST /api/case-catalog/add-run` without `catalog` resolve the default
+  catalog through the same evidence-root check as a named one (403 inside
+  evidence), and `--remote` refuses to start when the server account's default
+  catalog lies inside an evidence root
+  (`tests/test_run_import_confinement.py`).
+
 - `windows-os-account-summary` rows from `.reg` exports could differ between
   runs on the same evidence. Merging account hints for
   `windows-account-lifecycle` copied each hint shallowly, so it wrote the

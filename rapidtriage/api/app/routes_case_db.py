@@ -46,7 +46,7 @@ from ...core.search import (
     SearchError,
     load_run_summary,
 )
-from .case_workspace import checked_output_path
+from .case_workspace import checked_output_path, checked_run_summary_path
 from .helpers import (
     get_job,
     resolve_request_reviewer,
@@ -90,10 +90,7 @@ def confined_run_summary(raw: str) -> tuple[dict[str, object], Callable[[str], b
     so the answer never tells whether a server path exists.
     """
     try:
-        path = Path(checked_output_path(raw, label="런 출력(run_output)"))
-        if path.is_dir():
-            path = Path(checked_output_path(str(path / "rapidtriage-run-summary.json"), label="런 출력(run_output)"))
-        summary = load_run_summary(path)
+        summary = load_run_summary(checked_run_summary_path(raw, label="런 출력(run_output)"))
         if not isinstance(summary, Mapping):
             raise ValueError("run summary is not a JSON object")
         allowed = run_source_filter(summary)
@@ -542,7 +539,7 @@ def build_case_db_router(
     @router.get("/api/case-catalog")
     def list_case_catalog(catalog: str | None = Query(None)) -> dict[str, object]:
         try:
-            catalog_path = resolve_request_catalog_path(catalog) if catalog else default_case_catalog_path()
+            catalog_path = resolve_request_catalog_path(catalog or default_case_catalog_path())
             case_catalog = CaseCatalog(catalog_path)
             return {"catalog": str(case_catalog.path), "cases": case_catalog.list_cases()}
         except CaseCatalogError as exc:
@@ -552,7 +549,7 @@ def build_case_db_router(
     @router.post("/api/case-catalog/add-run")
     def add_case_catalog_run(request: CaseCatalogAddRunRequest) -> dict[str, object]:
         try:
-            catalog_path = resolve_request_catalog_path(request.catalog) if request.catalog else default_case_catalog_path()
+            catalog_path = resolve_request_catalog_path(request.catalog or default_case_catalog_path())
             summary, _allowed = confined_run_summary(request.run_output)
             case_catalog = CaseCatalog(catalog_path)
             case = case_catalog.add_run(

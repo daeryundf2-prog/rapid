@@ -29,6 +29,7 @@ from ...core.evidence import discover_raw_parts_for_guidance, identify_evidence
 from ...core.jobs import RunJob, RunJobStore, RunRequest
 from ...core.local_paths import configured_root_entries, path_within
 from ...core.run.profiles import RUN_PROFILES
+from ...core.run_summary_file import RUN_SUMMARY_NAME
 from .analyses import (
     ANALYSIS_OUTPUT_ROOTS_ENV,
     ANALYSIS_ROOTS_ENV,
@@ -107,6 +108,19 @@ def checked_output_path(raw: str, *, label: str) -> str:
             detail=f"{label} 경로를 허용하지 않습니다: 증거 루트({ANALYSIS_ROOTS_ENV}) 안에는 출력을 쓸 수 없습니다",
         )
     return lexical
+
+
+def checked_run_summary_path(raw: str, *, label: str) -> Path:
+    """The run summary file an import reads: ``raw`` (a run output folder or its summary) and,
+    for a folder, its ``rapidtriage-run-summary.json`` each pass :func:`checked_output_path`.
+
+    The child is checked again: a summary that is a link out of the output roots
+    or into evidence is refused (422) like the folder itself.
+    """
+    path = Path(checked_output_path(raw, label=label))
+    if path.is_dir():
+        path = Path(checked_output_path(str(path / RUN_SUMMARY_NAME), label=label))
+    return path
 
 
 def run_output_write_problem(output_dir: str | Path) -> str | None:

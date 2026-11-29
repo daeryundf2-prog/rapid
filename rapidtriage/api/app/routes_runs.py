@@ -55,7 +55,11 @@ from .artifact_filter import (
     parse_field_filters,
 )
 from .artifact_sort import SORT_ORDERS, paginate_sorted_artifact_output
-from .case_workspace import checked_local_path, checked_output_path
+from .case_workspace import (
+    checked_local_path,
+    checked_output_path,
+    checked_run_summary_path,
+)
 from .dashboard import (
     build_run_dashboard,
     notes_output_dir,
@@ -435,10 +439,11 @@ def build_runs_router(
     @router.post("/api/runs/import", status_code=201)
     def import_run(request: RunImportRequest) -> dict[str, Any]:
         # Output roots only: an imported run's folder is written to (extract,
-        # notes, reports, analyses), so it may never be an evidence folder.
-        output_dir = checked_output_path(request.output_dir, label="가져올 런 출력 폴더")
+        # notes, reports, analyses), so it may never be an evidence folder. The
+        # summary file inside it is checked too and read bounded (audit 1129 #4).
+        summary_path = checked_run_summary_path(request.output_dir, label="가져올 런 출력 폴더")
         try:
-            job = store.import_completed_run(output_dir, owner=server_actor())
+            job = store.import_completed_run(summary_path, owner=server_actor())
         except (FileNotFoundError, OSError, json.JSONDecodeError, ValueError) as exc:
             raise HTTPException(status_code=400, detail=str(exc))
         return job.to_dict(include_summary=True)

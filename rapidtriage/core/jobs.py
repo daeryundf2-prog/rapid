@@ -30,6 +30,7 @@ from .run.plan import (
     report_started,
 )
 from .run.progress import active_run_progress, load_run_progress_view
+from .run_summary_file import RUN_SUMMARY_NAME, read_run_summary_bytes
 
 # ``cancelled`` is the only spelling written; ``canceled`` from older state
 # files is normalized on load (plan P2 §3.3). ``interrupted`` = the server
@@ -52,6 +53,8 @@ RUN_WORKERS_ENV = "RAPIDTRIAGE_RUN_WORKERS"
 DEFAULT_RUN_WORKERS = 2
 #: Append-only removal records beside ``runs.json`` (one JSON object per line).
 REMOVED_RUNS_LOG_NAME = "runs-removed.jsonl"
+#: Append-only log of imported run summaries a changed re-import replaced (one JSON object per line).
+IMPORT_REVISIONS_LOG_NAME = "runs-import-revisions.jsonl"
 
 
 def run_workers_from_env() -> int:
@@ -461,6 +464,8 @@ class RunJobStore:
         # ``runs-removed.jsonl`` beside ``runs.json`` (``runs.json`` stays bounded); an in-memory
         # store keeps them here.
         self._removed: list[dict[str, object]] = []
+        # Summaries a changed re-import replaced (``runs-import-revisions.jsonl`` when persisted).
+        self._import_revisions: list[dict[str, object]] = []
         self._executor = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="rapidtriage-run")
         self._lock = threading.Lock()
         self._state_path = state_path.expanduser().resolve() if state_path is not None else None
@@ -676,15 +681,30 @@ class RunJobStore:
             )
         return files
 
+    @property
+    def import_revisions_log_path(self) -> Path | None:
+        """Append-only log of superseded imported summaries beside ``runs.json`` (``None`` = in-memory store)."""
+        return self._state_path.with_name(IMPORT_REVISIONS_LOG_NAME) if self._state_path is not None else None
+
     def import_completed_run(self, output_dir_or_summary: str | Path, *, owner: str | None = None) -> RunJob:
-        """Register a finished run folder; a re-import keeps the first import's times and owner."""
+        """Register a finished run folder; ``owner`` is who imports it (the server actor).
+
+        Each import records the SHA-256 of the summary bytes it read. A re-import of
+        the same bytes changes nothing (the registered run is returned). A re-import
+        of changed bytes keeps the first import's times, owner and transition log,
+        appends a ``job-reimported`` transition naming the importer, the new digest
+        and the digest it replaced, and keeps the replaced summary in
+        :meth:`import_revisions` before the new one is registered.
+        """
         summary_path = resolve_run_summary_path(Path(output_dir_or_summary).expanduser())
-        summary = json.loads(summary_path.read_text(encoding="utf-8"))
+        data = read_run_summary_bytes(summary_path)
+        summary = json.loads(data.decode("utf-8"))
         if not isinstance(summary, dict):
             raise ValueError("run summary must be a JSON object")
         outputs = summary.get("outputs")
         if not isinstance(outputs, Mapping):
             raise ValueError("run summary does not include outputs")
+        digest = hashlib.sha256(data).hexdigest()
 
         run_id = uuid.uuid5(uuid.NAMESPACE_URL, str(summary_path.resolve())).hex[:12]
         safety = summary.get("safety")
@@ -720,18 +740,64 @@ class RunJobStore:
             summary=summary,
             owner=owner,
         )
-        append_job_transition(job, event_type="job-imported", status="completed", message="Completed run imported")
+        details: dict[str, object] = {
+            "actor": owner,
+            "summary_path": str(summary_path),
+            "summary_sha256": digest,
+            "summary_bytes": len(data),
+        }
         with self._lock:
             existing = self._jobs.get(run_id)
-            if existing is not None:
+            if existing is None:
+                append_job_transition(
+                    job, event_type="job-imported", status="completed", message="Completed run imported", details=details
+                )
+            else:
+                prior_digest = imported_summary_sha256(existing)
+                if prior_digest == digest or (prior_digest is None and existing.summary == summary):
+                    return existing  # the same summary again: nothing to record
                 job.created_at = existing.created_at
                 job.started_at = existing.started_at
                 job.completed_at = existing.completed_at
                 job.owner = existing.owner or owner
+                job.transition_log = list(existing.transition_log)
+                append_job_transition(
+                    job,
+                    event_type="job-reimported",
+                    status="completed",
+                    message="Completed run re-imported with a changed summary",
+                    details={**details, "prior_summary_sha256": prior_digest},
+                )
+                # The replaced summary is on disk before runs.json names the new one.
+                self._append_jsonl_locked(
+                    self.import_revisions_log_path,
+                    self._import_revisions,
+                    [
+                        {
+                            "run_id": run_id,
+                            "summary_sha256": prior_digest,
+                            "summary": existing.summary,
+                            "superseded_at": imported_at,
+                            "superseded_by": owner,
+                            "superseded_by_sha256": digest,
+                        }
+                    ],
+                )
             self._jobs[run_id] = job
             self._write_state_locked()
         _invalidate_summary_outputs(summary)
         return job
+
+    def import_revisions(self, run_id: str) -> builtins.list[dict[str, object]]:
+        """Summaries a changed re-import replaced for ``run_id``, oldest first, with who replaced them and when.
+
+        ``summary_sha256`` is ``None`` for a summary imported before digests were recorded.
+        """
+        return [
+            record
+            for record in self._read_jsonl(self.import_revisions_log_path, self._import_revisions)
+            if record.get("run_id") == run_id
+        ]
 
     def remove(self, run_id: str, *, actor: str | None = None) -> None:
         """Drop the run from the list (its folder stays) and keep a removal record (:meth:`removed_runs`)."""
@@ -751,16 +817,21 @@ class RunJobStore:
                 "removed_by": actor,
             }
             # The record is on disk before the run leaves runs.json.
-            self._append_removed_locked([record])
+            self._append_jsonl_locked(self.removed_runs_log_path, self._removed, [record])
             self._write_state_locked()
         _invalidate_summary_outputs(job.summary)
 
     def removed_runs(self) -> builtins.list[dict[str, object]]:
         """Removal records, oldest first: run id, status, owner, root, output folder, when and by whom."""
-        log_path = self.removed_runs_log_path
+        return self._read_jsonl(self.removed_runs_log_path, self._removed)
+
+    def _read_jsonl(
+        self, log_path: Path | None, memory: builtins.list[dict[str, object]]
+    ) -> builtins.list[dict[str, object]]:
+        """Records of an append-only log beside ``runs.json`` (``memory`` for an in-memory store)."""
         with self._lock:
             if log_path is None:
-                return [dict(record) for record in self._removed]
+                return [dict(record) for record in memory]
             try:
                 lines = log_path.read_text(encoding="utf-8").splitlines()
             except FileNotFoundError:
@@ -775,10 +846,14 @@ class RunJobStore:
                 records.append(record)
         return records
 
-    def _append_removed_locked(self, records: builtins.list[dict[str, object]]) -> None:
-        log_path = self.removed_runs_log_path
+    @staticmethod
+    def _append_jsonl_locked(
+        log_path: Path | None,
+        memory: builtins.list[dict[str, object]],
+        records: builtins.list[dict[str, object]],
+    ) -> None:
         if log_path is None:
-            self._removed.extend(records)
+            memory.extend(records)
             return
         log_path.parent.mkdir(parents=True, exist_ok=True)
         payload = "".join(json.dumps(record, ensure_ascii=False) + "\n" for record in records).encode("utf-8")
@@ -1081,7 +1156,7 @@ class RunJobStore:
         changed = bool(legacy_removed)
         if legacy_removed:
             with self._lock:
-                self._append_removed_locked(legacy_removed)
+                self._append_jsonl_locked(self.removed_runs_log_path, self._removed, legacy_removed)
         records = payload.get("runs")
         for record in records if isinstance(records, list) else []:
             if not isinstance(record, Mapping):
@@ -2371,10 +2446,20 @@ def default_run_output_dir(root: Path, mode: str, *, run_id: str | None = None, 
 def resolve_run_summary_path(output_dir_or_summary: Path) -> Path:
     candidate = output_dir_or_summary.expanduser().resolve()
     if candidate.is_dir():
-        candidate = candidate / "rapidtriage-run-summary.json"
+        candidate = candidate / RUN_SUMMARY_NAME
     if not candidate.is_file():
         raise FileNotFoundError(str(candidate))
     return candidate
+
+
+def imported_summary_sha256(job: RunJob) -> str | None:
+    """SHA-256 of the summary bytes the run's latest import read (``None``: imported before digests were recorded)."""
+    for entry in reversed(job.transition_log):
+        if entry.get("event_type") in {"job-imported", "job-reimported"}:
+            details = entry.get("details")
+            digest = details.get("summary_sha256") if isinstance(details, Mapping) else None
+            return str(digest) if digest else None
+    return None
 
 
 def summary_evidence_root(summary: Mapping[str, object]) -> str:
