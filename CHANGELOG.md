@@ -443,6 +443,15 @@
   name and its divider now step aside so the run facts stay whole (F22); at
   wider widths it shows as before
   (`frontend/e2e/workbench.spec.ts`, status bar at 390, 768 and 1280).
+- Console status badges (정상·경고·오류·정보) on a hovered table row or a
+  selected row fell under the mode's text minimum: their 12 % tint was
+  transparent, so a hovered row (surface-2) darkened or lightened it — light
+  정보 4.03:1, 저조도 정보 4.30:1, 고대비 다크 6.15–6.83:1, 고대비 라이트
+  5.98–6.69:1. The tint is now mixed over the panel surface, so a badge reads
+  the same on every background, and `npm run check:contrast` checks badges on
+  all four surfaces and selected rows. Printing in 저조도 no longer carries its
+  lighter 20 % search-hit and selection tints onto paper: the print block sets
+  every token a mode block sets (`frontend/src/tokens/tokens.test.ts`).
 - `windows-os-account-summary` rows from `.reg` exports could differ between
   runs on the same evidence. Merging account hints for
   `windows-account-lifecycle` copied each hint shallowly, so it wrote the
