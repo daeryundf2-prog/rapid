@@ -49,6 +49,8 @@ class AutoSelectionTests(unittest.TestCase):
     def setUp(self) -> None:
         native_engines.warn_auto_fallback.cache_clear()
         self.addCleanup(native_engines.warn_auto_fallback.cache_clear)
+        native_engines.warn_fallback_notice.cache_clear()
+        self.addCleanup(native_engines.warn_fallback_notice.cache_clear)
         patcher = default_engine_env()
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -99,7 +101,7 @@ class AutoSelectionTests(unittest.TestCase):
             status = registry_engine.registry_engine_status()
         self.assertEqual(
             registry_engine.registry_engine_row_fields(status),
-            {"native_registry_engine": "rust", "native_registry_engine_requested": "auto", "native_registry_engine_notice_ko": ""},
+            {"native_registry_engine": "rust", "native_registry_engine_requested": "auto"},
         )
 
         with unittest.mock.patch.object(ntfs_native, "load_native_ntfs_parser", return_value=(module, "")):
@@ -115,14 +117,32 @@ class AutoSelectionTests(unittest.TestCase):
         metadata = e01_extract_engine.extract_engine_metadata(status)
         self.assertEqual((metadata["native_e01_extract_engine"], metadata["native_e01_extract_engine_version"]), ("rust", e01_extract_engine.E01_EXTRACT_NATIVE_VERSION))
 
-    def test_explicit_rust_without_a_build_still_records_a_notice(self) -> None:
-        with unittest.mock.patch.dict(os.environ, {spec.env_var: "rust" for spec in native_engines.ENGINES}):
+    def test_explicit_rust_without_a_build_logs_the_notice_and_keeps_it_out_of_the_rows(self) -> None:
+        ntfs_native._warn_once.cache_clear()
+        self.addCleanup(ntfs_native._warn_once.cache_clear)
+        fresh_registry_log = unittest.mock.patch.object(registry_engine, "_logged_notices", set())
+        with fresh_registry_log, unittest.mock.patch.dict(os.environ, {spec.env_var: "rust" for spec in native_engines.ENGINES}):
             with unittest.mock.patch.object(evtx_engine, "load_native_evtx_decoder", return_value=(None, "no-evtx")):
-                selection = evtx_engine.resolve_evtx_engine(None)
+                with self.assertLogs(WARN_LOGGER, logging.WARNING) as evtx_logs:
+                    selection = evtx_engine.resolve_evtx_engine(None)
             with unittest.mock.patch.object(registry_engine, "load_registry_extension", return_value=(None, "no-registry")):
-                status = registry_engine.registry_engine_status()
-        self.assertIn("no-evtx", selection.file_row_fields({})["native_evtx_engine_notice_ko"])
-        self.assertIn("no-registry", registry_engine.registry_engine_row_fields(status)["native_registry_engine_notice_ko"])
+                with self.assertLogs(registry_engine.LOGGER.name, logging.WARNING) as registry_logs:
+                    status = registry_engine.registry_engine_status()
+            with unittest.mock.patch.object(ntfs_native, "load_native_ntfs_parser", return_value=(None, "no-ntfs")):
+                with self.assertLogs(ntfs_native._LOG.name, logging.WARNING) as ntfs_logs:
+                    engine = ntfs_native.resolve_ntfs_engine()
+        # The console sees why Python runs ...
+        self.assertIn("no-evtx", evtx_logs.records[0].getMessage())
+        self.assertIn("no-registry", registry_logs.records[0].getMessage())
+        self.assertIn("no-ntfs", ntfs_logs.records[0].getMessage())
+        # ... the rows only which engine decoded them and which was requested: the same evidence and
+        # code give the same rows whatever builds this installation has (the run audit keeps why).
+        self.assertEqual(selection.file_row_fields({}), {"native_evtx_engine": "python", "native_evtx_engine_requested": "rust"})
+        self.assertEqual(
+            registry_engine.registry_engine_row_fields(status),
+            {"native_registry_engine": "python", "native_registry_engine_requested": "rust"},
+        )
+        self.assertEqual(engine.provenance("mft"), {"native_mft_engine": "python", "native_mft_engine_requested": "rust"})
 
     def test_engine_statuses_report_why_python_runs(self) -> None:
         loaded = unittest.mock.Mock(engine_version=lambda: "9.9.9", __file__=str(NATIVE_DIR / "x.so"))

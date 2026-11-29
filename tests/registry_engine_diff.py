@@ -32,7 +32,7 @@ from rapidtriage.artifacts.windows.registry_engine import (
 # Provenance fields that name the engine on registry-hive rows (present only when a non-default
 # engine was requested); everything else must be identical.
 ENGINE_PROVENANCE_FIELDS = frozenset(
-    {"native_registry_engine", "native_registry_engine_requested", "native_registry_engine_notice_ko"}
+    {"native_registry_engine", "native_registry_engine_requested"}
 )
 KEY_FIELDS = (
     "offset", "name", "name_encoding", "flags", "last_written_filetime", "last_written_at", "parent_offset",

@@ -10,8 +10,11 @@ registry engines also by a CLI option):
   reason is logged once per engine (never a silent fallback). An ``auto`` run that falls back
   writes the rows of ``python``; one that uses Rust records the engine like ``rust`` does.
 - ``python``: always the Python engine.
-- ``rust``: the Rust engine; when it cannot load, the Python engine with a Korean notice in the
-  rows or run metadata (each engine module documents where).
+- ``rust``: the Rust engine; when it cannot load, the Python engine and a Korean notice logged once
+  (E01 extraction also keeps it in its run metadata and run warnings). Rows never carry the
+  notice: the same evidence and code give the same rows whatever builds this installation has. Rows
+  name only the engine that decoded them and the one requested (``native_*_engine*``), and the run
+  audit records each engine's status and fallback reason (``tool_build.native_engines``).
 
 A build is stale when it was compiled from other Rust sources than this checkout's: version
 strings and ABI numbers do not change with every Rust edit, so ``build-native-accel.py`` compiles
@@ -91,6 +94,12 @@ def warn_auto_fallback(label: str, reason: str) -> None:
         reason,
         BUILD_HINT,
     )
+
+
+@cache
+def warn_fallback_notice(notice: str) -> None:
+    """Log once the Korean notice of a requested engine that fell back to Python (never a row field)."""
+    LOGGER.warning(notice)
 
 
 def crate_source_digest(crate: str, workspace: Path = RUST_WORKSPACE) -> str | None:
