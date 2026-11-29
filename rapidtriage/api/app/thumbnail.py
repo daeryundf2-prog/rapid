@@ -41,8 +41,11 @@ def render_thumbnail_jpeg(source_path: Path, size: int) -> bytes:
     """Decode ``source_path`` with Pillow and return a JPEG no larger than ``size`` px on either side."""
     try:
         from PIL import Image, ImageOps, UnidentifiedImageError
-    except ModuleNotFoundError as exc:  # Pillow is optional for the server
-        raise HTTPException(status_code=503, detail="thumbnail support requires Pillow") from exc
+    except ImportError as exc:  # Pillow ships in the [web] extra; an older web-only install lacks it
+        raise HTTPException(
+            status_code=503,
+            detail="썸네일 꺼짐(Pillow 없음): 서버에 pip install 'rapidtriage[web]'로 Pillow를 설치하세요.",
+        ) from exc
 
     try:
         source_bytes = source_path.stat().st_size

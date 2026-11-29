@@ -41,7 +41,7 @@ dashcam = [
   "numpy>=1.23",
 ]
 full = [
-  "rapidtriage[dashcam,columnar,kakaotalk,native-e01]",
+  "rapidtriage[dashcam,columnar,kakaotalk,native-e01,web]",
 ]
 # In-process E01/Ex01 decoding: pyewf reads the segment set and
 # dissect.ntfs walks NTFS — no ewfmount/FUSE/Sleuth Kit required.
@@ -49,22 +49,29 @@ native-e01 = [
   "dissect.ntfs>=3.10",
   "libewf-python>=20240506",
 ]
-web = []
+# Console image decoding: source-thumbnail JPEGs and source-preview pixels
+# (size, pHash). Without it the console shows 썸네일 꺼짐(Pillow 없음).
+# Pillow parses evidence images (untrusted input): the floor is the oldest
+# release pip-audit reports clean (13.0, 2026-11; Python 3.11+). Python 3.10
+# gets its newest line, 12.3, which still has advisories fixed only in 13.
+web = [
+  "Pillow>=13; python_version >= '3.11'",
+  "Pillow>=12.3; python_version < '3.11'",
+]
 test = [
   "build>=1.0",
   "coverage>=7.0",
   "fastapi>=0.110",
   "httpx>=0.27",
   "jsonschema>=4.0",
-  "Pillow>=10",
   "pip-audit>=2.7",
   "pycryptodome>=3.20",
   # `python -m pytest` runner; the suites are unittest-style and also run under unittest discover.
   "pytest>=8",
   "ruff==0.16.*",
   "vulture>=2.11",
-  # dashcam_tools tests exercise cv2/numpy/tesseract paths.
-  "rapidtriage[dashcam]",
+  # dashcam_tools tests exercise cv2/numpy/tesseract paths; thumbnail tests need Pillow.
+  "rapidtriage[dashcam,web]",
 ]
 columnar = [
   "pyarrow>=15",

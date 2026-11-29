@@ -91,6 +91,8 @@ Recommended first workflow:
 
 Direct E01 input is supported only when the required external tools are available. On Windows, a Sleuth Kit build with EWF support can read E01/Ex01 directly; `rapidtriage evidence IMAGE.E01 --json` reports which path is available. If `rapidtriage doctor` warns that E01 tools are missing, install an EWF-capable Sleuth Kit build, use WSL2, or scan a mounted/extracted folder instead.
 
+Image thumbnails and image previews (size, perceptual hash) need Pillow, which ships in the `web` extra. If `rapidtriage doctor` shows `web:thumbnails` as `썸네일 꺼짐(Pillow 없음)`, rerun `python -m pip install -e ".[web]"` (the start scripts do this on every start). Until then the console's thumbnail grid loads the originals and says 썸네일 꺼짐.
+
 When sharing results from Windows, prefer the Review board's reviewer bundle export. The ZIP contains static reviewer HTML, selected evidence JSON, report exports, hash manifests, and a bundle manifest, but it does not include the original image. Verify the ZIP SHA256 from `rapidtriage-bundle-manifest.json` before external handoff.
 
 ## Try The Synthetic Sample

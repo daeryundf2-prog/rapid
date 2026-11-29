@@ -85,7 +85,11 @@ export function ImageView({ runId, preview, onOpenPath, onOpenOriginal }: ImageV
           </EvidenceImage>
           <figcaption className="viewer-note">
             {image.width && image.height ? `${image.width}×${image.height}` : "크기 알 수 없음"}
-            {image.decoded === false ? " · 디코딩 실패(메타데이터만)" : ""}
+            {image.decoded === false
+              ? image.decode_status === "decoder-unavailable"
+                ? " · 썸네일 꺼짐(Pillow 없음)"
+                : " · 디코딩 실패(메타데이터만)"
+              : ""}
             {image.similarity_bucket ? ` · 유사 버킷 ${image.similarity_bucket}` : ""}
             {image.perceptual_hash ? ` · 지각 해시 ${image.perceptual_hash}` : ""}
           </figcaption>

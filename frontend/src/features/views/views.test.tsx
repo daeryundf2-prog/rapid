@@ -16,7 +16,7 @@ import { ChatView } from "./ChatView";
 import { groupConversations, highlightParts, highlightTerms, isMessageRow } from "./chat";
 import { HistogramView } from "./HistogramView";
 import { barsFromRows, barsFromTree, rangeOf, rebucket, type TimelineHistogramPayload } from "./histogram";
-import { loadThumbBlob, THUMB_CONCURRENCY, THUMB_SIZE, ThumbnailView } from "./ThumbnailView";
+import { loadThumbBlob, THUMB_CONCURRENCY, THUMB_SIZE, ThumbnailView, useThumbsOff } from "./ThumbnailView";
 import { createLimiter, gridMove, isImageRow, sortThumbs } from "./thumbnails";
 import { useToolbarLead } from "./toolbarSlot";
 
@@ -273,6 +273,23 @@ describe("thumbnail loading", () => {
     const svg = await loadThumbBlob("run-1", "C:/x/bad.svg", new AbortController().signal);
     expect(typeof svg).toBe("string");
     expect(String(svg)).toMatch(/^data:image\/svg\+xml;base64,/);
+  });
+
+  it("names 썸네일 꺼짐 from the server's 503 (no Pillow), shows the original, and clears once a thumbnail loads", async () => {
+    const off = "썸네일 꺼짐(Pillow 없음): 서버에 pip install 'rapidtriage[web]'로 Pillow를 설치하세요.";
+    let pillow = false;
+    installFetch({
+      "/source-thumbnail": () =>
+        pillow ? new Response("thumb", { status: 200 }) : jsonResponse({ detail: off }, 503),
+      "/source-file": () => new Response("original", { status: 200 }),
+    });
+    useThumbsOff.setState({ reason: null });
+    const fallback = await loadThumbBlob("run-1", "C:/x/a.jpg", new AbortController().signal);
+    expect(await (fallback as Blob).text()).toBe("original");
+    expect(useThumbsOff.getState().reason).toBe(off);
+    pillow = true;
+    await loadThumbBlob("run-1", "C:/x/b.jpg", new AbortController().signal);
+    expect(useThumbsOff.getState().reason).toBeNull();
   });
 });
 

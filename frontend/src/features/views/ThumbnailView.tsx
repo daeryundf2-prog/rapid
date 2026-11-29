@@ -28,7 +28,9 @@ import {
   useRef,
   useState,
 } from "react";
+import { create } from "zustand";
 import { announce, DisabledReason } from "../../a11y";
+import { ApiError } from "../../api/client";
 import { fetchSourceImage, fetchSourceThumbnailBlob, isArchiveEntryPath } from "../../api/viewer";
 import type { CollectionRef, GridRow } from "../../contracts/collection";
 import { encodeRowRef } from "../../contracts/rowRef";
@@ -75,13 +77,22 @@ export const THUMB_CONCURRENCY = 6;
 export const THUMB_SIZE = 160;
 const thumbSlots = createLimiter(THUMB_CONCURRENCY);
 
+/**
+ * The server's 503 message while it cannot make thumbnails (썸네일 꺼짐(Pillow 없음)); null once one loads.
+ * Tiles then show the originals, so the grid says why instead of silently loading full-size files.
+ */
+export const useThumbsOff = create<{ reason: string | null }>(() => ({ reason: null }));
+
 /** Thumbnail first; the original only if the thumbnail call fails (not when aborted), an SVG as a data: URL. */
 export function loadThumbBlob(runId: string, path: string, signal: AbortSignal): Promise<Blob | string> {
   return thumbSlots(signal, async () => {
     try {
-      return await fetchSourceThumbnailBlob(runId, path, THUMB_SIZE, signal);
+      const thumb = await fetchSourceThumbnailBlob(runId, path, THUMB_SIZE, signal);
+      if (useThumbsOff.getState().reason !== null) useThumbsOff.setState({ reason: null });
+      return thumb;
     } catch (error) {
       if (signal.aborted) throw error;
+      if (error instanceof ApiError && error.status === 503) useThumbsOff.setState({ reason: error.message });
       return fetchSourceImage(runId, path, signal);
     }
   });
@@ -343,6 +354,7 @@ export function ThumbnailView() {
   );
   // Examiner protection (AXIOM E3): blurred thumbnails, Shift+B / toolbar toggle, kept across reloads.
   const mediaBlur = useViewPrefs((s) => s.mediaBlur);
+  const thumbsOff = useThumbsOff((s) => s.reason);
 
   if (cq.error && cq.loadedCount === 0) {
     return (
@@ -468,6 +480,11 @@ export function ThumbnailView() {
           }
         />
       </div>
+      {thumbsOff ? (
+        <p className="explorer-note" role="status" data-testid="thumbs-off">
+          {thumbsOff} 지금은 원본 이미지를 그대로 불러와 표시합니다.
+        </p>
+      ) : null}
       {panel && runId ? (
         <div id={panelId}>
           <MediaExplorerPanel

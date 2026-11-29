@@ -108,6 +108,48 @@ describe("ImageView — an SVG original", () => {
   });
 });
 
+describe("ImageView — a server without an image decoder", () => {
+  const renderJpeg = (image: Record<string, unknown>) => {
+    installFetch({
+      "source-file": () => new Response("jpeg", { headers: { "content-type": "image/jpeg" } }),
+      "source-image-gallery": () => ({
+        offset: 0,
+        limit: 12,
+        returned: 0,
+        total: 0,
+        has_next: false,
+        items: [],
+      }),
+    });
+    render(
+      <ImageView
+        runId="run-1"
+        preview={preview({
+          path: "C:/evidence/a.jpg",
+          name: "a.jpg",
+          extension: ".jpg",
+          preview_type: "image",
+          image,
+        })}
+        onOpenPath={() => undefined}
+        onOpenOriginal={() => undefined}
+      />,
+    );
+  };
+
+  it("says 썸네일 꺼짐(Pillow 없음), not a decoding failure of the file", () => {
+    renderJpeg({ decoded: false, decode_status: "decoder-unavailable" });
+    const caption = document.querySelector("figcaption")?.textContent ?? "";
+    expect(caption).toContain("썸네일 꺼짐(Pillow 없음)");
+    expect(caption).not.toContain("디코딩 실패");
+  });
+
+  it("keeps 디코딩 실패 for a file the decoder could not read", () => {
+    renderJpeg({ decoded: false, decode_status: "decode-failed" });
+    expect(document.querySelector("figcaption")?.textContent).toContain("디코딩 실패(메타데이터만)");
+  });
+});
+
 describe("MediaView — a codec the browser cannot play", () => {
   it("replaces the player with the reason and 원본 열기", async () => {
     installFetch({ "source-file": () => new Response("mp4v") });

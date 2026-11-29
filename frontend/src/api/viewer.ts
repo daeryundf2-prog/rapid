@@ -85,6 +85,8 @@ export interface ImageSidecar {
 
 export interface ImagePreviewPayload {
   decoded?: boolean;
+  /** Why `decoded` is false; "decoder-unavailable" = the server has no Pillow (썸네일 꺼짐), not a damaged file. */
+  decode_status?: string;
   width?: number | null;
   height?: number | null;
   hashes?: Record<string, string>;

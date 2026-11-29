@@ -24,13 +24,32 @@ except ModuleNotFoundError:
 
 try:
     from PIL import Image
-except ModuleNotFoundError:
+except ImportError:
     Image = None  # type: ignore[assignment]
 
 from ..core.forensic_accuracy import build_accuracy_gate
 from ..core.image_io import imread_unicode_safe
 from ..core.models import ArtifactRecord
 from ..core.submission import compute_hashes
+
+
+def pillow_image():
+    """``PIL.Image``, or None while Pillow is not installed.
+
+    Retried on every call while missing: a server started before ``pip install
+    'rapidtriage[web]'`` otherwise kept decoding nothing (source-preview
+    ``decoded=false``) while ``source-thumbnail``, which imports Pillow per
+    request, already answered 200.
+    """
+    global Image
+    if Image is None:
+        try:
+            from PIL import Image as image_module
+        except ImportError:
+            return None
+        Image = image_module
+    return Image
+
 
 PARSER_VERSION = "media-image-v5"
 IMAGE_EXTENSIONS = {
@@ -73,6 +92,13 @@ EXTENSION_FORMATS = {
 FORMAT_FAMILIES = {"heic": "heif", "heif": "heif"}
 # Formats the bundled decoders (OpenCV, Pillow fallback) can turn into pixels.
 DECODABLE_IMAGE_FORMATS = {"jpeg", "png", "bmp", "gif", "tiff", "webp"}
+# Images read where neither OpenCV nor Pillow is installed (web-only install before Pillow was in
+# the [web] extra): metadata only, not "unreadable" — the file is not damaged.
+DECODER_UNAVAILABLE_REASON = (
+    "썸네일 꺼짐(Pillow 없음): 이미지 디코더가 설치되지 않아 픽셀(크기·pHash·썸네일)을 읽지 않았습니다. "
+    "파일 손상과는 무관합니다. 설치: pip install 'rapidtriage[web]'"
+)
+METADATA_ONLY_DECODE_STATUSES = frozenset({"decoder-unsupported-format", "decoder-unavailable"})
 HEIC_BRANDS = {"heic", "heix", "hevc", "hevx", "heim", "heis"}
 HEIF_GENERIC_BRANDS = {"mif1", "msf1", "mif2"}
 AVIF_BRANDS = {"avif", "avis"}
@@ -223,10 +249,11 @@ class PillowCv2Compat:
     INTER_AREA = 3
 
     def imread(self, path: str, flags: int = -1):
-        if Image is None:
+        image_module = pillow_image()
+        if image_module is None:
             return None
         try:
-            with Image.open(path) as image:
+            with image_module.open(path) as image:
                 if image.mode not in {"L", "RGB", "RGBA"}:
                     image = image.convert("RGBA" if "A" in image.getbands() else "RGB")
                 return PillowMatrix(image.copy())
@@ -463,11 +490,12 @@ def preview_image_profile(path: Path) -> dict[str, object]:
         "height": None,
         "parse_status": "not-decoded",
     }
-    if Image is None:
+    image_module = pillow_image()
+    if image_module is None:
         profile["parse_status"] = "pillow-unavailable"
         return profile
     try:
-        with Image.open(path) as image:
+        with image_module.open(path) as image:
             profile.update(
                 {
                     "decoded": True,
@@ -1851,10 +1879,11 @@ def extract_exif_gps_profile(path: Path, structure: Mapping[str, object] | None 
 
 
 def pillow_exif_gps_profile(path: Path) -> dict[str, object] | None:
-    if Image is None:
+    image_module = pillow_image()
+    if image_module is None:
         return None
     try:
-        with Image.open(path) as image:
+        with image_module.open(path) as image:
             exif = image.getexif() if hasattr(image, "getexif") else {}
             if not exif:
                 return None
@@ -2284,7 +2313,7 @@ def build_image_record(path: Path) -> ArtifactRecord:
                 "decoded": False,
                 "decode_status": decode_status,
                 "decode_reason": decode_reason,
-                "parser_confidence": 0.35 if decode_status != "decoder-unsupported-format" else 0.6,
+                "parser_confidence": 0.35 if decode_status not in METADATA_ONLY_DECODE_STATUSES else 0.6,
                 "ocr_candidate": True,
                 "note": decode_reason,
             }
@@ -2296,9 +2325,9 @@ def build_image_record(path: Path) -> ArtifactRecord:
             details["width"] = int(structure["ispe_width"])  # type: ignore[call-overload]
             details["height"] = int(structure["ispe_height"])  # type: ignore[call-overload]
             details["dimension_source"] = "heif-ispe"
-        # Unsupported-but-valid containers (HEIC/AVIF without a plugin) are not
-        # "unreadable": they keep the image type and say why pixels are missing.
-        artifact_type = "media-image" if decode_status == "decoder-unsupported-format" else "media-image-unreadable"
+        # Unsupported-but-valid containers (HEIC/AVIF without a plugin) and images read where no
+        # decoder is installed are not "unreadable": they keep the image type and say why pixels are missing.
+        artifact_type = "media-image" if decode_status in METADATA_ONLY_DECODE_STATUSES else "media-image-unreadable"
         details["coverage_status"] = (
             "container-metadata-only" if artifact_type == "media-image" else "unreadable-image-content"
         )
@@ -2387,9 +2416,14 @@ def image_format_fields(path: Path, structure: Mapping[str, object]) -> dict[str
     return fields
 
 
+def image_decoder_available() -> bool:
+    """OpenCV, or Pillow behind the PillowCv2Compat shim (the web-only install)."""
+    return not isinstance(cv2, PillowCv2Compat) or pillow_image() is not None
+
+
 def decode_image(path: Path, content_format: str) -> tuple[object | None, str, str]:
     """Decode pixels by content (not extension); OpenCV first, then Pillow."""
-    if content_format not in DECODABLE_IMAGE_FORMATS:
+    if content_format not in DECODABLE_IMAGE_FORMATS or not image_decoder_available():
         return None, "", ""
     error = ""
     try:
@@ -2399,10 +2433,10 @@ def decode_image(path: Path, content_format: str) -> tuple[object | None, str, s
         error = f"{type(exc).__name__}: {exc}"[:200]
     if image is not None:
         return image, "pillow" if isinstance(cv2, PillowCv2Compat) else "opencv", ""
-    if Image is not None and not isinstance(cv2, PillowCv2Compat):
-        pillow_image, pillow_error = pillow_decode_as_bgr(path)
-        if pillow_image is not None:
-            return pillow_image, "pillow", ""
+    if not isinstance(cv2, PillowCv2Compat) and pillow_image() is not None:
+        fallback, pillow_error = pillow_decode_as_bgr(path)
+        if fallback is not None:
+            return fallback, "pillow", ""
         error = error or pillow_error
     return None, "", error or "decoder returned no image"
 
@@ -2413,7 +2447,7 @@ def pillow_decode_as_bgr(path: Path) -> tuple[object | None, str]:
     except ImportError:
         return None, "numpy unavailable for Pillow fallback"
     try:
-        with Image.open(path) as handle:
+        with pillow_image().open(path) as handle:
             handle.load()
             bands = handle.getbands()
             if "A" in bands:
@@ -2443,6 +2477,8 @@ def undecoded_reason(content_format: str, structure: Mapping[str, object], error
             "decoder-unsupported-format",
             f"{content_format.upper()} 컨테이너는 정상 인식했으나 내장 디코더가 이 형식을 지원하지 않아 픽셀(pHash·썸네일)을 만들지 않았습니다.",
         )
+    if not image_decoder_available():
+        return "decoder-unavailable", DECODER_UNAVAILABLE_REASON
     detail = f" ({error})" if error else ""
     return "decode-failed", f"{content_format.upper()} 시그니처는 맞지만 디코더가 픽셀을 복원하지 못했습니다(손상·절단 가능성){detail}."
 
