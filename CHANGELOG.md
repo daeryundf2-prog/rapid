@@ -444,6 +444,12 @@
   when the recorded or the current engine is `rust`; a switch between engines
   (`active`) still warns
   (`tests/test_d16_run.py::RunAuditReceiptTests::test_replay_engine_differences_ignores_builds_no_row_used`).
+- `python -m pytest tests` stopped at collection (`No module named
+  'evtx_engine_corpus'`): `tests/test_eventlog_lone_surrogates.py` and
+  `tests/test_evtx_engine_rows_diff.py` imported the shared EVTX corpus by
+  bare name, which resolved only after `tests/test_evtx_engine_diff.py` had put
+  `tests/` on `sys.path`. The three modules now import `tests.…` like the rest
+  of the suite, and `test_evtx_engine_diff.py` no longer edits `sys.path`.
 - `windows-os-account-summary` rows from `.reg` exports could differ between
   runs on the same evidence. Merging account hints for
   `windows-account-lifecycle` copied each hint shallowly, so it wrote the
