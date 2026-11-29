@@ -455,9 +455,12 @@
   build) did not carry the review decisions on the rows that name their engine
   (`eventlog-file`, `registry-hive`, ShellBags, execution, SAM rows): the row
   match compared the `native_*_engine*` keys and reported `row-changed`. The
-  match now leaves those keys out, as artifact ids do; this also carries
-  decisions on registry rows written before the engine notice left rows
-  (`tests/test_d26_submission.py::ReplayHandOffTests::test_replay_on_another_native_engine_carries_review_decisions`).
+  match now leaves those keys of the row's `details` out, as artifact ids do
+  (evidence values nested deeper, such as EventData names, still count); this
+  also carries decisions on registry rows written before the engine notice
+  left rows
+  (`tests/test_d26_submission.py::ReplayHandOffTests::test_replay_on_another_native_engine_carries_review_decisions`,
+  `…::test_carry_match_leaves_out_only_the_row_engine_keys`).
 - `windows-os-account-summary` rows from `.reg` exports could differ between
   runs on the same evidence. Merging account hints for
   `windows-account-lifecycle` copied each hint shallowly, so it wrote the

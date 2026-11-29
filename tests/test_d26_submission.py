@@ -34,6 +34,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from rapidtriage.cli import main
+from rapidtriage.core import review_carryover
 from rapidtriage.core.artifact_store import ARTIFACT_ID_ENGINE_PROVENANCE_PREFIXES
 from rapidtriage.core.case import (
     CASE_SOURCE_SCHEMAS,
@@ -513,6 +514,19 @@ class ReplayHandOffTests(unittest.TestCase):
             self.assertEqual(
                 carryover["summary"]["case_db_marks"], {"found": 2, "carried": 2, "not_carried": 0}, carryover["case_db_marks"]
             )
+
+    def test_carry_match_leaves_out_only_the_row_engine_keys(self) -> None:
+        # Only the engine keys of the row's details (where artifact ids leave them out) are
+        # provenance; an evidence value nested deeper keeps counting whatever its name.
+        rows = review_carryover._Rows(Path("/out"), "/out", "/root")
+        row = {
+            "artifact_type": "eventlog-event",
+            "details": {"native_evtx_engine": "rust", "native_evtx_engine_requested": "auto", "data": {"native_evtx_engine_mode": "on"}},
+        }
+        other_engine = {**row, "details": {**row["details"], "native_evtx_engine": "python", "native_evtx_engine_requested": "python"}}
+        self.assertEqual(rows.identity(row), rows.identity(other_engine))
+        other_value = {**row, "details": {**row["details"], "data": {"native_evtx_engine_mode": "off"}}}
+        self.assertNotEqual(rows.identity(row), rows.identity(other_value))
 
     def test_replay_stops_when_recorded_image_is_missing(self) -> None:
         with tempfile.TemporaryDirectory() as temp:

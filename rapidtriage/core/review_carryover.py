@@ -85,7 +85,8 @@ class _Rows:
         yield from enumerate(rows if isinstance(rows, list) else [])
 
     def identity(self, row: object) -> str:
-        return json.dumps(self._normalize(row), ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str)
+        normalized = self._normalize(_without_engine_provenance(row))
+        return json.dumps(normalized, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str)
 
     def _normalize(self, value: object) -> object:
         if isinstance(value, str):
@@ -106,17 +107,26 @@ class _Rows:
 
 # Row fields that differ between two copies of the same selection: digests the
 # parsers derive over row text that includes absolute paths, and the host
-# file times of the acquisition copy (icat/copy writes new ones). Which engine
-# decoded the row (another installation may run the other engine) is provenance,
-# not content, and is left out as artifact ids leave it out.
+# file times of the acquisition copy (icat/copy writes new ones).
 DERIVED_DIGEST_KEY_RE = re.compile(r"^(artifact_id|source_row_hashes|source_rows_head_hash)$|manifest_(hash|sha256)$")
 COPY_TIME_KEYS = frozenset({"source_file_atime", "source_file_ctime", "source_file_mtime"})
 
 
 def _location_bound(key: str, copy_times: bool) -> bool:
-    if DERIVED_DIGEST_KEY_RE.search(key) or key in COPY_TIME_KEYS or key.startswith(ARTIFACT_ID_ENGINE_PROVENANCE_PREFIXES):
+    if DERIVED_DIGEST_KEY_RE.search(key) or key in COPY_TIME_KEYS:
         return True
     return copy_times and key in ("modified_at", "modified_epoch")
+
+
+def _without_engine_provenance(row: object) -> object:
+    """``row`` without the keys of its ``details`` naming the engine that decoded it (another
+    installation may run the other engine): provenance, not content, left out where artifact ids
+    leave it out. Evidence values nested deeper (EventData names) keep counting."""
+    details = row.get("details") if isinstance(row, Mapping) else None
+    if not isinstance(details, Mapping):
+        return row
+    kept = {key: value for key, value in details.items() if not str(key).startswith(ARTIFACT_ID_ENGINE_PROVENANCE_PREFIXES)}
+    return {**row, "details": kept}
 
 
 def carry_review_decisions(
