@@ -587,15 +587,29 @@ def indexed_hashes(path: Path, stat_result: os.stat_result) -> dict[str, str] | 
     )
 
 
+def _can_list_live(index: CollectionIndex, directory: Path) -> bool:
+    # A pruned or newly created directory has no listing. Keep directory links
+    # opaque, including links created since the build and children of such links.
+    key = Path(index.key(_absolute(directory)))
+    while str(key) not in index.directories:
+        if str(key) in index.link_paths or key == key.parent:
+            return False
+        try:
+            if info_is_link(os.lstat(key)):
+                return False
+        except OSError:
+            pass  # scandir reports a missing or unreadable directory to its caller
+        key = key.parent
+    return True
+
+
 def scandir(directory: Path):
     index = index_for(directory)
     if index is None:
         return os.scandir(directory)
     key = index.directory_key(directory)
     if key not in index.directories:
-        # The immutable walk omitted links and pruned directories. Scanning an
-        # omitted name directly could follow a junction outside the evidence.
-        return nullcontext(())
+        return os.scandir(directory) if _can_list_live(index, directory) else nullcontext(())
     entries, error = index.directories[key]
     if error is not None and not entries:
         raise _os_error(error, str(directory))
@@ -621,6 +635,11 @@ def document_walk(root: Path):
         yield from os.walk(root)
         return
     if index.directory_key(root) not in index.directories:
+        if _can_list_live(index, root):
+            for directory, dirs, names in os.walk(root):
+                # os.walk can follow Windows junctions even with followlinks=False.
+                yield directory, dirs, names
+                dirs[:] = [name for name in dirs if _can_list_live(index, Path(directory) / name)]
         return
     pending = [root]
     while pending:
