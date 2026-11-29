@@ -437,6 +437,12 @@
 
 ### Fixed
 
+- On phones (≤ 720 px) the console status bar drew "기록 이름 …" (the server's
+  recording name) over the run facts "완료 · 오류 n" once the verdict-key
+  status hint and zone menu sat in the same bar. Below 720 px the recording
+  name and its divider now step aside so the run facts stay whole (F22); at
+  wider widths it shows as before
+  (`frontend/e2e/workbench.spec.ts`, status bar at 390, 768 and 1280).
 - `windows-os-account-summary` rows from `.reg` exports could differ between
   runs on the same evidence. Merging account hints for
   `windows-account-lifecycle` copied each hint shallowly, so it wrote the

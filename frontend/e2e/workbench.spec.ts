@@ -51,6 +51,50 @@ test("workbench shell renders the tree, grid and viewer regions and switches the
   await page.getByRole("menuitemradio", { name: /시스템 설정 따르기/ }).click();
 });
 
+test("status bar at 390, 768 and 1280: run facts, 기록 이름, zone and connection never overlap (F22)", async ({
+  page,
+}) => {
+  await page.goto(`/v2/#token=${TOKEN}`);
+  await page.evaluate((run) => {
+    window.location.hash = `#/case/${run}/timeline`;
+  }, runId);
+  const bar = page.getByTestId("statusbar");
+  for (const width of [390, 768, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    await expect(bar.getByTestId("status-connection")).toHaveText("연결됨");
+    await expect(bar.getByText("오류 0")).toBeVisible();
+    // Every visible leaf fact in the bar, cut to its clipping ancestors (ContextHint yields by
+    // clipping its own box): inside the bar, and no two overlapping.
+    const boxes = await bar.evaluate((el) => {
+      const barBox = el.getBoundingClientRect();
+      const visible = (n: HTMLElement) => {
+        const box = n.getBoundingClientRect();
+        let [left, right] = [box.left, box.right];
+        for (let p = n.parentElement; p && p !== el; p = p.parentElement) {
+          if (getComputedStyle(p).overflowX === "visible") continue;
+          const clip = p.getBoundingClientRect();
+          [left, right] = [Math.max(left, clip.left), Math.min(right, clip.right)];
+        }
+        return { left, right, height: box.height };
+      };
+      return [...el.querySelectorAll<HTMLElement>("span, button, a, time")]
+        .filter((n) => n.childElementCount === 0 && n.textContent?.trim())
+        .map((n) => ({ text: n.textContent?.trim() ?? "", ...visible(n) }))
+        .filter((b) => b.right - b.left > 0 && b.height > 0)
+        .map((b) => ({ ...b, inside: b.left >= barBox.left - 0.5 && b.right <= barBox.right + 0.5 }));
+    });
+    expect(boxes.filter((b) => !b.inside).map((b) => `${width}: ${b.text}`)).toEqual([]);
+    const overlaps: string[] = [];
+    boxes.forEach((a, i) => {
+      for (const b of boxes.slice(i + 1)) {
+        if (a.left < b.right - 0.5 && b.left < a.right - 0.5)
+          overlaps.push(`${width}: ${a.text} × ${b.text}`);
+      }
+    });
+    expect(overlaps).toEqual([]);
+  }
+});
+
 test("collection tree drives the grid and a row opens the viewer", async ({ page }) => {
   await page.goto(`/v2/#token=${TOKEN}`);
   await page.evaluate((run) => {

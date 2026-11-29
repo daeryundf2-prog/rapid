@@ -920,8 +920,12 @@ kbd {
 }
 
 @media (max-width: 720px) {
+  /* Phones (F22): the run facts stay whole, so 기록 이름 (ServerActor) and its divider step aside;
+     with ContextHint and the zone menu it drew over "완료 · 오류 n" at 390. */
   .statusbar .status-hint,
   .statusbar .status-tz,
+  .statusbar .status-actor,
+  .statusbar .status-actor + .status-sep,
   .status-progress,
   .status-run .status-text,
   .status-run [data-testid="run-plan-open"] {
