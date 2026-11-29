@@ -64,6 +64,16 @@
   paths with either separator, and reads `.jsonl` chat logs one message per
   line: a Jan `messages.jsonl` line becomes a user or assistant prompt
   candidate at the line's byte offset (`tests/test_ai_service_domains.py`).
+- A failed collection records why it failed, not just the exception name: every
+  `parser_errors` entry carries `reason` (`locked`, `permission`, `io`,
+  `corrupt`, `unknown`), decided from the exception type, `errno` and Windows
+  `winerror` (never from the message text, which Windows localizes). A locked
+  file also carries the next action — read it from a volume shadow copy — and
+  the per-kind summary, the artifact step and the run summary's `processing`
+  block count the failures per reason (`parser_error_reasons`), so 잠긴 하이브
+  12건 no longer sits in the same bucket as 12 corrupt files
+  (`GET /api/runs/{id}/problems` groups them apart;
+  `tests/test_collector_error_reasons.py`).
 
 ### Changed
 
