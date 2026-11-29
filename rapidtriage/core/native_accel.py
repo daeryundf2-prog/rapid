@@ -221,7 +221,7 @@ def engine_info() -> dict[str, Any]:
     info: dict[str, Any] = {"engine": engine(), "available": available()}
     if _EXTENSION is not None:
         info["version"] = _EXTENSION.engine_version()
-        info["path"] = str(_NATIVE_DIR / "rapidcore_native.pyd")
+        info["path"] = str(getattr(_EXTENSION, "__file__", "") or _NATIVE_DIR)
     else:
         worker = _worker_binary()
         if worker is not None:

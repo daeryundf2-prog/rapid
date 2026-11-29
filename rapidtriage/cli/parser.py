@@ -149,8 +149,9 @@ def build_parser() -> argparse.ArgumentParser:
         choices=REGISTRY_ENGINES,
         default=None,
         help=(
-            f"Registry hive reader: python (default) or rust (rapid_registry_native; overrides {REGISTRY_ENGINE_ENV}). "
-            "An unavailable Rust build falls back to Python with a notice on each registry-hive row"
+            f"Registry hive reader: auto (default: rust when rapid_registry_native loads, else python with a "
+            f"warning), python, or rust (overrides {REGISTRY_ENGINE_ENV}). "
+            "A requested but unavailable Rust build falls back to Python with a notice on each registry-hive row"
         ),
     )
     sub = parser.add_subparsers(dest="command", required=True)

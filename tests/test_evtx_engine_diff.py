@@ -371,14 +371,26 @@ class ProviderEngineSwitchTests(NativeEvtxTestCase):
 
 
 class EngineSelectionTests(unittest.TestCase):
-    def test_default_is_python_without_provenance_fields(self) -> None:
-        with unittest.mock.patch.dict(os.environ, {}, clear=False):
+    def test_default_without_module_is_python_without_provenance_fields(self) -> None:
+        with unittest.mock.patch.dict(os.environ, {}, clear=False), unittest.mock.patch(
+            "rapidtriage.core.native_accel.extension", return_value=None
+        ):
             os.environ.pop(evtx_engine.EVTX_ENGINE_ENV, None)
             selection = evtx_engine.resolve_evtx_engine(None)
             self.assertEqual(WindowsEventLogProvider().options_key, "")
-        self.assertEqual((selection.requested, selection.active), ("python", "python"))
+        self.assertEqual((selection.requested, selection.active), ("auto", "python"))
         self.assertIsNone(selection.native_module)
         self.assertEqual(selection.file_row_fields({}), {})
+
+    def test_default_with_module_is_rust_and_keys_the_collect_cache(self) -> None:
+        with unittest.mock.patch.dict(os.environ, {}, clear=False), unittest.mock.patch.object(
+            evtx_engine, "load_native_evtx_decoder", return_value=(object(), "")
+        ):
+            os.environ.pop(evtx_engine.EVTX_ENGINE_ENV, None)
+            selection = evtx_engine.resolve_evtx_engine(None)
+            # Same rows, but the eventlog-file row names the engine: cached python rows must not be reused.
+            self.assertEqual(WindowsEventLogProvider().options_key, "evtx_engine=auto")
+        self.assertEqual((selection.requested, selection.active), ("auto", "rust"))
 
     def test_rust_without_module_falls_back_with_notice(self) -> None:
         with unittest.mock.patch("rapidtriage.core.native_accel.extension", return_value=None):
