@@ -22,6 +22,7 @@ from collections.abc import Iterator, Mapping
 from pathlib import Path
 
 from .artifact_profiles import iter_payload_records
+from .artifact_store import ARTIFACT_ID_ENGINE_PROVENANCE_PREFIXES
 from .case import (
     CASE_SOURCE_EXTRA_ROWS,
     CASE_SOURCE_ROWS,
@@ -105,13 +106,15 @@ class _Rows:
 
 # Row fields that differ between two copies of the same selection: digests the
 # parsers derive over row text that includes absolute paths, and the host
-# file times of the acquisition copy (icat/copy writes new ones).
+# file times of the acquisition copy (icat/copy writes new ones). Which engine
+# decoded the row (another installation may run the other engine) is provenance,
+# not content, and is left out as artifact ids leave it out.
 DERIVED_DIGEST_KEY_RE = re.compile(r"^(artifact_id|source_row_hashes|source_rows_head_hash)$|manifest_(hash|sha256)$")
 COPY_TIME_KEYS = frozenset({"source_file_atime", "source_file_ctime", "source_file_mtime"})
 
 
 def _location_bound(key: str, copy_times: bool) -> bool:
-    if DERIVED_DIGEST_KEY_RE.search(key) or key in COPY_TIME_KEYS:
+    if DERIVED_DIGEST_KEY_RE.search(key) or key in COPY_TIME_KEYS or key.startswith(ARTIFACT_ID_ENGINE_PROVENANCE_PREFIXES):
         return True
     return copy_times and key in ("modified_at", "modified_epoch")
 

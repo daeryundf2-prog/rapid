@@ -348,9 +348,9 @@
   `rust` request that fell back keep `native_*_engine` = `python` and
   `native_*_engine_requested`. Known limit: registry rows written by the Rust
   engine before this change carried `native_registry_engine_notice_ko` (empty
-  when Rust ran), so a replay does not carry a review decision recorded on
-  such a row (reported as row changed), and `--resume` over such an output
-  keeps those rows as they are. The stale-build
+  when Rust ran), so `--resume` over such an output keeps those rows as they
+  are (a replay carries their review decisions since the row match leaves the
+  engine keys out, see Fixed). The stale-build
   tests no longer leave a cached stale NTFS/E01 load behind for later tests
   under pytest (`tests/test_native_engines.py`, `tests/test_d16_run.py`,
   `tests/test_native_engines_parity.py`: a run with every build refused as
@@ -450,6 +450,14 @@
   bare name, which resolved only after `tests/test_evtx_engine_diff.py` had put
   `tests/` on `sys.path`. The three modules now import `tests.…` like the rest
   of the suite, and `test_evtx_engine_diff.py` no longer edits `sys.path`.
+- A replay (`--replay-audit`) on an installation that decodes EVTX or registry
+  hives with another engine than the audited run did (Rust vs Python, a stale
+  build) did not carry the review decisions on the rows that name their engine
+  (`eventlog-file`, `registry-hive`, ShellBags, execution, SAM rows): the row
+  match compared the `native_*_engine*` keys and reported `row-changed`. The
+  match now leaves those keys out, as artifact ids do; this also carries
+  decisions on registry rows written before the engine notice left rows
+  (`tests/test_d26_submission.py::ReplayHandOffTests::test_replay_on_another_native_engine_carries_review_decisions`).
 - `windows-os-account-summary` rows from `.reg` exports could differ between
   runs on the same evidence. Merging account hints for
   `windows-account-lifecycle` copied each hint shallowly, so it wrote the
