@@ -12,7 +12,10 @@ environment variable; ``auto`` when neither is set (see
 :mod:`rapidtriage.core.native_engines`): Rust when the module loads, else
 Python with a warning logged once and the rows of ``python``. A requested
 ``rust`` engine that cannot load (module not built, stale build) falls back to
-Python and the eventlog-file row records why (``native_evtx_engine_notice_ko``).
+Python with a Korean notice (:attr:`EvtxEngineSelection.notice_ko`), which the
+eventlog collector logs once; the eventlog-file row names the engine used and
+the one requested, and the run audit records why (``tool_build.native_engines``).
+The notice is not a row field.
 """
 
 from __future__ import annotations
@@ -152,7 +155,8 @@ class EvtxEngineSelection:
     notice_ko: str = ""
 
     def file_row_fields(self, native_stats: Mapping[str, int]) -> dict[str, object]:
-        """eventlog-file provenance; empty when the Python engine runs as requested (rows unchanged)."""
+        """eventlog-file provenance; empty when the Python engine runs as requested (rows unchanged).
+        A fallback's notice is logged, not recorded here (rows do not depend on the installed builds)."""
         if self.native_module is None and not self.notice_ko:
             return {}
         fields: dict[str, object] = {
@@ -161,12 +165,12 @@ class EvtxEngineSelection:
         }
         if self.native_module is not None:
             fields.update(python_fallback_fields(native_stats))
-        if self.notice_ko:
-            fields["native_evtx_engine_notice_ko"] = self.notice_ko
         return fields
 
 
 def resolve_evtx_engine(option: str | None) -> EvtxEngineSelection:
+    """The engine for ``option``; a requested engine that cannot run carries its notice (logged by the
+    collector, not here: row readers such as profile expansion resolve too and must stay quiet)."""
     requested = requested_evtx_engine(option)
     if requested not in EVTX_ENGINES:
         return EvtxEngineSelection(

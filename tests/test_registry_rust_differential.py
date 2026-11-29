@@ -203,7 +203,7 @@ class RegistryRustDifferentialTests(unittest.TestCase):
                 default_rows = [r for r in collect_registry_hive(path, context=RegistryCollectionContext(None)) if r.artifact_type == "registry-hive"]
         self.assertEqual(hive_rows[0].details["native_registry_engine"], "rust")
         self.assertEqual(hive_rows[0].details["native_registry_engine_requested"], "rust")
-        self.assertEqual(hive_rows[0].details["native_registry_engine_notice_ko"], "")
+        self.assertNotIn("native_registry_engine_notice_ko", hive_rows[0].details)
         self.assertNotIn("native_registry_engine", default_rows[0].details)
 
 
@@ -232,7 +232,7 @@ class RegistryEngineSwitchTests(unittest.TestCase):
             path.write_bytes(build_system_hive())
             with registry_engine("rust"), unittest.mock.patch.object(
                 engine_module, "load_registry_extension", return_value=(None, "import-failed: test")
-            ), self.assertLogs("rapidtriage.artifacts.windows.registry_engine", "WARNING"):
+            ), self.assertLogs("rapidtriage.artifacts.windows.registry_engine", "WARNING") as logs:
                 engine_module._logged_notices.clear()
                 hive = NativeRegistryHive.open(path)
                 self.assertIs(type(hive), NativeRegistryHive)
@@ -240,7 +240,9 @@ class RegistryEngineSwitchTests(unittest.TestCase):
                 details = self.hive_row(path)
         self.assertEqual(details["native_registry_engine"], "python")
         self.assertEqual(details["native_registry_engine_requested"], "rust")
-        self.assertIn("import-failed: test", str(details["native_registry_engine_notice_ko"]))
+        # The notice is logged (and the run audit keeps the reason), never a row field.
+        self.assertIn("import-failed: test", logs.output[0])
+        self.assertNotIn("native_registry_engine_notice_ko", details)
 
     def test_unknown_engine_value_falls_back_with_notice(self) -> None:
         with registry_engine("gpu"), self.assertLogs("rapidtriage.artifacts.windows.registry_engine", "WARNING"):

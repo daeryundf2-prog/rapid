@@ -388,6 +388,13 @@ class NtfsEngineSwitchTests(unittest.TestCase):
     def setUp(self) -> None:
         self.mft_blob = synth.build_mft(synth.parity_mft_specs())
         self.journal, _ = synth.parity_usn_journal()
+        # Each test reads the notice it causes from the log (logged once per message).
+        ntfs_native._warn_once.cache_clear()
+        self.addCleanup(ntfs_native._warn_once.cache_clear)
+
+    def assert_no_notice(self, fields: dict[str, object]) -> None:
+        # Why Python runs depends on this installation, not the evidence: logged, never recorded.
+        self.assertFalse([key for key in fields if key.endswith("_notice_ko")], fields)
 
     def rust_with(self, module: object, reason: str = "") -> unittest.mock._patch:  # type: ignore[type-arg]
         return unittest.mock.patch.object(ntfs_native, "load_native_ntfs_parser", return_value=(module, reason))
@@ -400,13 +407,13 @@ class NtfsEngineSwitchTests(unittest.TestCase):
         summary, _rows = run_ntfs_meta(self.mft_blob, self.journal, "python")
         self.assertFalse([key for key in summary if key.startswith("native_")])
 
-    def test_missing_extension_falls_back_and_records_why(self) -> None:
-        with self.rust_with(None, "rapid_ntfs_native 확장 모듈이 빌드되지 않았습니다"):
+    def test_missing_extension_falls_back_and_logs_why(self) -> None:
+        with self.rust_with(None, "rapid_ntfs_native 확장 모듈이 빌드되지 않았습니다"), self.assertLogs(ntfs_native._LOG.name, "WARNING") as logs:
             summary, rows = run_ntfs_meta(self.mft_blob, self.journal, "rust")
         self.assertEqual(summary["native_mft_engine"], "python")
         self.assertEqual(summary["native_mft_engine_requested"], "rust")
-        self.assertIn("빌드되지 않았습니다", str(summary["native_mft_engine_notice_ko"]))
-        self.assertIn("빌드되지 않았습니다", str(summary["native_usn_engine_notice_ko"]))
+        self.assertIn("빌드되지 않았습니다", logs.output[0])
+        self.assert_no_notice(summary)
         self.assertEqual(rows, run_ntfs_meta(self.mft_blob, self.journal, "python")[1])
 
     def test_stale_build_is_refused(self) -> None:
@@ -419,7 +426,7 @@ class NtfsEngineSwitchTests(unittest.TestCase):
     def test_rust_error_falls_back_for_the_rest_of_the_input_and_is_recorded(self) -> None:
         broken = unittest.mock.Mock(side_effect=RuntimeError("rapid-ntfs panicked: synthetic"))
         module = _module(parse_mft_record_headers=broken, parse_usn_record_scan=filesystem.parse_usn_record_scan)
-        with self.rust_with(module):
+        with self.rust_with(module), self.assertLogs(ntfs_native._LOG.name, "WARNING") as logs:
             summary, rows = run_ntfs_meta(self.mft_blob, self.journal, "rust")
             with unittest.mock.patch.dict(os.environ, {ntfs_native.ENGINE_ENV: "rust"}):
                 engine = ntfs_native.resolve_ntfs_engine()
@@ -429,15 +436,18 @@ class NtfsEngineSwitchTests(unittest.TestCase):
         self.assertEqual(engine.python_fallback_count, 2)
         self.assertEqual(summary["native_mft_engine"], "python")
         self.assertEqual(summary["native_mft_engine_python_fallback_count"], 1)
-        self.assertIn("panicked: synthetic", str(summary["native_mft_engine_notice_ko"]))
+        # The error message (which may name the build machine's paths) is logged, not recorded.
+        self.assertIn("panicked: synthetic", logs.output[0])
+        self.assert_no_notice(summary)
         self.assertEqual((summary["native_usn_engine"], summary["native_usn_engine_python_fallback_count"]), ("rust", 0))
         self.assertEqual(rows, run_ntfs_meta(self.mft_blob, self.journal, "python")[1])
 
-    def test_unknown_engine_value_keeps_python_and_is_recorded(self) -> None:
-        with unittest.mock.patch.dict(os.environ, {ntfs_native.ENGINE_ENV: "fortran"}):
+    def test_unknown_engine_value_keeps_python_and_logs_why(self) -> None:
+        with unittest.mock.patch.dict(os.environ, {ntfs_native.ENGINE_ENV: "fortran"}), self.assertLogs(ntfs_native._LOG.name, "WARNING") as logs:
             engine = ntfs_native.resolve_ntfs_engine()
         self.assertEqual(engine.active, "python")
-        self.assertIn("fortran", str(engine.provenance("usn")["native_usn_engine_notice_ko"]))
+        self.assertIn("fortran", logs.output[0])
+        self.assertEqual(engine.provenance("usn"), {"native_usn_engine": "python", "native_usn_engine_requested": "fortran"})
 
     def test_consumer_reading_python_only_fields_keeps_python(self) -> None:
         loader = unittest.mock.Mock()
@@ -450,9 +460,10 @@ class NtfsEngineSwitchTests(unittest.TestCase):
         loader.assert_not_called()
         fields = engine.provenance("mft")
         self.assertEqual(fields["native_mft_engine"], "python")
-        self.assertIn("cursor_window_profile, hashes", str(fields["native_mft_engine_notice_ko"]))
+        self.assertIn("cursor_window_profile, hashes", engine.notice_ko)
+        self.assert_no_notice(fields)
 
-    def test_filesystem_collector_stays_python_and_records_why(self) -> None:
+    def test_filesystem_collector_stays_python_and_names_the_engines(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / "$MFT").write_bytes(self.mft_blob)
             (Path(tmp) / "$J").write_bytes(self.journal)
@@ -463,7 +474,8 @@ class NtfsEngineSwitchTests(unittest.TestCase):
         inventories = {record.artifact_type: record.details for record in outputs["rust"] if record.artifact_type in {"mft-file", "usn-journal-file"}}
         self.assertEqual(set(inventories), {"mft-file", "usn-journal-file"})
         self.assertEqual(inventories["mft-file"]["native_mft_engine"], "python")
-        self.assertIn("hashes", str(inventories["usn-journal-file"]["native_usn_engine_notice_ko"]))
+        self.assertEqual(inventories["usn-journal-file"]["native_usn_engine_requested"], "rust")
+        self.assert_no_notice(inventories["usn-journal-file"])
         for record in outputs["python"]:
             self.assertFalse([key for key in record.details if key.startswith("native_mft_engine") or key.startswith("native_usn_engine")])
         self.assertEqual(len(outputs["python"]), len(outputs["rust"]))

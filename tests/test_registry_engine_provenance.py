@@ -2,8 +2,9 @@
 names the engine (and loaded build) of each native-accelerated parser.
 
 Build independent: the registry engine is requested as ``rust`` while the extension is reported
-missing, so every hive is read by the Python engine with a recorded notice (the provenance path a
-Rust read takes too; tests/test_native_engines_parity.py checks the rows of a real Rust run).
+missing, so every hive is read by the Python engine (the provenance path a Rust read takes too;
+tests/test_native_engines_parity.py checks the rows of a real Rust run and of a stale build). Why
+Rust was not used is in the run audit only: the rows are the Python run's apart from the engine keys.
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ from pathlib import Path
 from rapidtriage.artifacts.windows import registry_engine
 from rapidtriage.core import native_engines
 from rapidtriage.core.run import run_triage_mode
+from tests.test_native_engines_parity import canonical, without_engine_provenance
 from tests.test_registry_rust_differential import build_evidence_tree, write
 from tests.windows_artifact_fixtures import build_minimal_userassist_registry_hive
 
@@ -73,7 +75,7 @@ class RegistryEngineProvenanceTests(unittest.TestCase):
                 if variant:
                     write(root, "Users/dave/NTUSER.DAT", build_minimal_userassist_registry_hive(datetime(2024, 5, 1, tzinfo=timezone.utc)))
                 with missing:
-                    rows, _ = run_rows(root, Path(tmp) / f"rust-{variant}", {"RAPIDTRIAGE_REGISTRY_ENGINE": "rust"})
+                    rows, audit = run_rows(root, Path(tmp) / f"rust-{variant}", {"RAPIDTRIAGE_REGISTRY_ENGINE": "rust"})
                 for name, items in rows.items():
                     outputs.setdefault(name, []).extend(items)
                 python_rows, _ = run_rows(root, Path(tmp) / f"python-{variant}", {"RAPIDTRIAGE_REGISTRY_ENGINE": "python"})
@@ -81,6 +83,20 @@ class RegistryEngineProvenanceTests(unittest.TestCase):
                     for row in python_rows.get(name, []):
                         # Python as requested: no provenance keys, the rows of before.
                         self.assertNotIn("native_registry_engine", row["details"], f"{name} {row['artifact_type']}")
+                # Same evidence and code: the fallback run writes the Python run's rows byte for byte apart
+                # from the engine keys, and the reason Rust was not used is in the run audit only.
+                self.assertEqual(sorted(rows), sorted(python_rows))
+                for name, items in rows.items():
+                    self.assertEqual(
+                        [canonical(without_engine_provenance(row)[0]) for row in items],
+                        [canonical(row) for row in python_rows[name]],
+                        name,
+                    )
+                artifact_text = "".join(path.read_text(encoding="utf-8") for path in (Path(tmp) / f"rust-{variant}" / "artifacts").iterdir())
+                self.assertNotIn("test-missing", artifact_text)
+                self.assertNotIn("_notice_ko", artifact_text)
+                registry = next(entry for entry in audit["provenance"]["options"]["tool_build"]["native_engines"] if entry["engine"] == "registry")
+                self.assertEqual((registry["requested"], registry["active"], registry["fallback_reason"]), ("rust", "python", "test-missing"))
 
         for name, types in HIVE_ROW_TYPES.items():
             with self.subTest(output=name):
@@ -93,7 +109,7 @@ class RegistryEngineProvenanceTests(unittest.TestCase):
                         ("python", "rust"),
                         f"{name} {row['artifact_type']}",
                     )
-                    self.assertIn("test-missing", str(details.get("native_registry_engine_notice_ko")))
+                    self.assertNotIn("native_registry_engine_notice_ko", details)
 
     def test_run_audit_names_each_engine_and_its_build(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

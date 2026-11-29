@@ -269,7 +269,8 @@
   `auto` (`RAPIDTRIAGE_*_ENGINE`, `--eventlog-evtx-engine`,
   `--registry-engine`): the Rust build when it loads and was built from the
   checkout's Rust sources, else Python with a warning logged once and the rows
-  of `python` (a requested `rust` still records a notice). A build carries the
+  of `python` (a requested `rust` logs a notice; the rows name only the engine
+  used and requested). A build carries the
   digest of its crate's sources (`SOURCE_DIGEST`, compiled in by
   `scripts/build-native-accel.py`); a build whose digest is not the
   checkout's, or that has none, is stale and refused even when its version
@@ -299,6 +300,35 @@
   (`tests/test_native_engines.py`, `tests/test_native_engines_parity.py`,
   `tests/test_registry_engine_provenance.py`,
   `tests/test_native_engine_scripts.py`).
+- Native engine follow-ups: a stale build's reason now also says that,
+  without cargo, the wheel must come from the CI run of the checked-out
+  commit (the Windows quickstart says the same for `-NativeWheel`; another
+  commit's wheel built from other Rust sources is refused as stale).
+  `--replay-audit` warns, without stopping, when an engine recorded in
+  `tool_build.native_engines` now runs another engine (`active`) or another
+  build (`sha256`), like it already warned for another package digest. The
+  EVTX entry of `tool_build.native_engines` now follows the eventlog option
+  `--eventlog-evtx-engine` over `RAPIDTRIAGE_EVTX_ENGINE`, as the decoder
+  does, so the audit names the engine the EVTX rows got and a replay no
+  longer warns about an EVTX switch that did not happen. Why a
+  requested engine fell back (a stale or missing build, an unknown value, a
+  Python-only NTFS consumer, a Rust NTFS error) is no longer a row field
+  (`native_registry_engine_notice_ko`, `native_evtx_engine_notice_ko`,
+  `native_mft_engine_notice_ko`, `native_usn_engine_notice_ko`): the same
+  evidence and code give the same rows whatever builds the installation has.
+  It is logged once (console) and the run audit keeps it
+  (`tool_build.native_engines` `fallback_reason`); doctor shows it as before;
+  E01 extraction keeps its notice in run metadata and run warnings. Rows of a
+  `rust` request that fell back keep `native_*_engine` = `python` and
+  `native_*_engine_requested`. Known limit: registry rows written by the Rust
+  engine before this change carried `native_registry_engine_notice_ko` (empty
+  when Rust ran), so a replay does not carry a review decision recorded on
+  such a row (reported as row changed), and `--resume` over such an output
+  keeps those rows as they are. The stale-build
+  tests no longer leave a cached stale NTFS/E01 load behind for later tests
+  under pytest (`tests/test_native_engines.py`, `tests/test_d16_run.py`,
+  `tests/test_native_engines_parity.py`: a run with every build refused as
+  stale writes the rows of a fresh-build run apart from the engine keys).
 - Console layout: toolbar buttons no longer wrap their label ("조건" split
   into two lines at 390 px), a narrow timeline keeps 요약 next to 시각, the
   stage rail is 48 px on phones, 실행 is icon-only there so the global search
