@@ -255,6 +255,17 @@
 
 ### Fixed
 
+- `windows-os-account-summary` rows from `.reg` exports could differ between
+  runs on the same evidence. Merging account hints for
+  `windows-account-lifecycle` copied each hint shallowly, so it wrote the
+  other keys' `raw_fields` and `sam_binary_fields` (for example the
+  `Users\<RID>` key's F/V) into the account's first hint, which the summary
+  row had already yielded; whether the written row had them depended on when
+  the run's writer thread serialized it (`artifact_id` too).
+  The merge now deep-copies, so each summary hint keeps only its own key's
+  values on every path (web runs, CLI `run`, `artifacts`); lifecycle rows are
+  unchanged
+  (`tests/test_rapidtriage_windows_artifacts.py::test_windows_os_account_reg_export_rows_do_not_change_after_yield`).
 - `wait: true` on `POST /api/runs` and `POST /api/cases/{id}/runs` ran the
   whole run inside a request thread, so 40 concurrent requests exhausted the
   server's thread pool and `/api/health`, `/` and the run list stopped

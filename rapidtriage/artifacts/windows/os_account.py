@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import datetime as dt
 import hashlib
 import json
@@ -1269,7 +1270,10 @@ def consolidate_account_lifecycle_hints(accounts: object) -> list[dict[str, obje
         key = str(account.get("user_name") or account.get("rid") or account.get("key") or "")
         if not key:
             continue
-        target = merged.setdefault(key, dict(account))
+        target = merged.get(key)
+        if target is None:
+            # Deep copy: the summary row has already yielded these hints; the merges below must not reach them.
+            target = merged[key] = copy.deepcopy(account)
         for field in ("user_name", "rid", "profile_path", "created_at", "last_logon_at", "password_last_set_at"):
             if not target.get(field) and account.get(field):
                 target[field] = account[field]
