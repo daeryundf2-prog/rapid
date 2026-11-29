@@ -138,7 +138,8 @@ export function runSeal(evidence: readonly CaseEvidence[], link: RunEvidenceLink
   const seal = sealState(own);
   const forced = link?.snapshot?.forced_link;
   if (!forced) return seal;
-  const { stamp: _stamp, stampText: _text, ...rest } = seal;
+  // The registered item's check time stays on that item in the details, not on the run's seal.
+  const { stamp: _stamp, stampText: _text, checkedAt: _checked, ...rest } = seal;
   return { ...rest, kind: "unverified", association: "forced", forced };
 }
 

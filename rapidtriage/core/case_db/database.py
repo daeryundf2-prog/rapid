@@ -1131,8 +1131,9 @@ class CaseDatabase:
         if conflicts:
             raise ReviewConflictError(conflicts)
         # Z writes undo only the mark's current version (re-review P3-D1) and put back exactly the
-        # state before it (audit 2026-11-29 #2): else 422, nothing written.
-        check_undo_versions(
+        # state before it (audit 2026-11-29 #2): else 422, nothing written. ``restores`` holds the
+        # exact prior values each undo target stores.
+        restores = check_undo_versions(
             connection,
             normalized_case_id,
             targets,
@@ -1169,20 +1170,27 @@ class CaseDatabase:
             ).fetchone()
             previous_review = review_mark_to_dict(existing) if existing is not None else {}
             previous_version = mark_version(connection, normalized_case_id, target_type, target_id)
-            effective_status = str(status if status is not None else previous_review.get("status", "unreviewed"))
+            restore = restores.get((target_type, target_id), {})
+            effective_status = str(
+                restore.get("status", status if status is not None else previous_review.get("status", "unreviewed"))
+            )
             effective_verification = str(
-                verification_status
-                if verification_status is not None
-                else previous_review.get("verification_status", "unverified")
+                restore.get(
+                    "verification_status",
+                    verification_status
+                    if verification_status is not None
+                    else previous_review.get("verification_status", "unverified"),
+                )
             )
             effective_tags = normalize_tags(
                 [*(tags if tags is not None else previous_review.get("tags", [])), *(add_tags or [])]
             )
-            effective_note = str(note if note is not None else previous_review.get("note", ""))
+            effective_note = str(restore.get("note", note if note is not None else previous_review.get("note", "")))
             effective_include = bool(
-                include_in_report
-                if include_in_report is not None
-                else previous_review.get("include_in_report", False)
+                restore.get(
+                    "include_in_report",
+                    include_in_report if include_in_report is not None else previous_review.get("include_in_report", False),
+                )
             )
             effective_reviewer = str(reviewer if reviewer is not None else previous_review.get("reviewer", ""))
             effective_assignee = str(assignee if assignee is not None else previous_review.get("assignee", ""))

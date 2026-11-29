@@ -81,12 +81,31 @@ class AuditReviewWriteTests(unittest.TestCase):
         self.assertEqual(_history_count(self.path), before)
         self.assertEqual(_row(self.path, "1")["status"], "relevant")
 
-    def test_undo_that_omits_the_status_its_version_changed_is_refused(self) -> None:
-        first = self._mark("1", status="excluded", reviewer="operator-a")
+    def test_undo_that_omits_fields_its_version_changed_restores_them_from_history(self) -> None:
+        first = self._mark("1", status="excluded", include_in_report=True, reviewer="operator-a")
+        second = self._mark("1", first["version"], status="relevant", include_in_report=False, reviewer="operator-b")
+        undone = self._mark("1", second["version"], second["version"], reviewer="operator-b")
+        self.assertEqual((undone["status"], undone["include_in_report"]), ("excluded", True))
+        undo = self._history("1")[0]
+        self.assertEqual((undo["status_after"], undo["restored_reviewer"]), ("excluded", "operator-a"))
+
+    def test_undo_naming_the_console_reading_of_a_stored_verdict_stores_the_exact_value(self) -> None:
+        # The console shows a stored ``not-relevant`` as 제외 and sends ``excluded`` back on Z.
+        first = self._mark("1", status="not-relevant", reviewer="operator-a")
         second = self._mark("1", first["version"], status="relevant", reviewer="operator-b")
+        undone = self._mark("1", second["version"], second["version"], status="excluded", reviewer="operator-b")
+        self.assertEqual(undone["status"], "not-relevant")
+
+    def test_a_target_undone_twice_in_one_batch_is_refused(self) -> None:
+        marked = self._mark("1", status="relevant", reviewer="operator-a")
+        target = {"target_type": "file_record", "target_id": "1", "expected_version": marked["version"],
+                  "undo_of_version": marked["version"]}
+        before = _history_count(self.path)
         with self.assertRaises(ReviewUndoVersionError):
-            self._mark("1", second["version"], second["version"], note="", reviewer="operator-b")
-        self.assertEqual(_row(self.path, "1")["status"], "relevant")
+            self.database.mark_reviews_batch(
+                case_id=CASE_ID, targets=[target, dict(target)], keep_tags=True, status="unreviewed"
+            )
+        self.assertEqual(_history_count(self.path), before)
 
     def test_undo_restoring_the_prior_status_names_that_verdict_and_its_author(self) -> None:
         first = self._mark("1", status="excluded", reviewer="operator-a")
@@ -171,7 +190,8 @@ class AuditReviewWriteTests(unittest.TestCase):
         history = self._history("4")
         self.assertEqual(history[0]["author"], "lee")
         self.assertEqual(history[0]["tags_after"], ["second-label"])
-        self.assertEqual(_row(self.path, "4")["reviewer"], "kim")
+        # The renamer is the mark's last writer; the verdict (status_by) is untouched.
+        self.assertEqual(_row(self.path, "4")["reviewer"], "lee")
         with self.assertRaises(ReviewConflictError):
             self._mark("4", tagged["version"], tags=["first-label"], reviewer="kim")
         with contextlib.closing(sqlite3.connect(self.path)) as connection:

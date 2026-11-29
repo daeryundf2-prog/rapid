@@ -199,7 +199,8 @@ def _rewrite_mark_names(connection: sqlite3.Connection, case_id: str, tag_id: in
     """Re-derive ``tags_json`` names of every mark that carries ``tag_id`` (after a rename).
 
     The rename changes what each mark says, so every affected mark gets a history version by the
-    renamer (its ``reviewer`` stays): an edit read before the rename then conflicts instead of
+    renamer, who becomes its last writer (``reviewer`` / ``updated_at``, as for any tag write; the
+    verdict's ``status_by`` stays): an edit read before the rename then conflicts instead of
     re-adding the old name as a second tag (audit 2026-11-29 #7).
     """
     rows = connection.execute(
@@ -209,12 +210,13 @@ def _rewrite_mark_names(connection: sqlite3.Connection, case_id: str, tag_id: in
         (case_id, tag_id),
     ).fetchall()
     timestamp = now_iso()
+    writer = actor or "local-user"
     for row in rows:
         previous = review_mark_to_dict(row)
         names = tag_names_for_ids(connection, _tag_ids_of(row["tag_ids_json"]))
         connection.execute(
-            "UPDATE review_mark SET tags_json = ?, updated_at = ? WHERE id = ?",
-            (json.dumps(names, ensure_ascii=False), timestamp, int(row["id"])),
+            "UPDATE review_mark SET tags_json = ?, reviewer = ?, updated_at = ? WHERE id = ?",
+            (json.dumps(names, ensure_ascii=False), writer, timestamp, int(row["id"])),
         )
         insert_review_history(
             connection,
@@ -223,8 +225,8 @@ def _rewrite_mark_names(connection: sqlite3.Connection, case_id: str, tag_id: in
             target_type=str(row["target_type"]),
             target_id=str(row["target_id"]),
             previous_review=previous,
-            current_review=_snapshot(previous, tags=names, updated_at=timestamp),
-            actor=actor or "local-user",
+            current_review=_snapshot(previous, tags=names, reviewer=writer, updated_at=timestamp),
+            actor=writer,
             changed_at=timestamp,
         )
     return len(rows)
