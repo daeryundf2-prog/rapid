@@ -32,6 +32,7 @@ from .case import (
     load_source_payload,
     resolve_case_source_row,
     save_case_payload,
+    source_row_sha256,
 )
 from .case_db import CaseDatabase, CaseDatabaseError
 from .case_db.review_conflict import ACTIVE_MARK_SQL
@@ -342,6 +343,16 @@ def _carry_case_bookmarks(original: _Rows, replay: _Rows, original_output: Path,
             entry["reason"] = "original-source-outside-output"
             continue
         replay_path = replay_output / relative
+        # A bookmark whose saved row digest no longer matches the row at its pointer (the output was
+        # rewritten after it was saved) names a row nobody reviewed: it is not carried.
+        expected = str(reference.get("row_sha256") or "")
+        try:
+            stale = bool(expected) and source_row_sha256(original.row(original_path, pointer)) != expected
+        except (OSError, CaseBookmarkError):
+            stale = False  # _find_row reports the unreadable row
+        if stale:
+            entry["reason"] = "original-row-stale"
+            continue
         new_pointer, how = _find_row(original, replay, original_path, replay_path, pointer)
         if new_pointer is None:
             entry["reason"] = how

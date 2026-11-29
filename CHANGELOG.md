@@ -470,6 +470,13 @@
   audit handed over alone records, a copy) stops it before anything is written,
   asking for another `--output-dir`; `--print-plan` still previews
   (`tests/test_d16_run.py::RunAuditReceiptTests::test_replay_writes_only_into_an_empty_or_new_folder`).
+- A replay carried a case-JSON bookmark by its pointer alone: when the audited
+  output had been rewritten after the bookmark was saved (another row now at
+  that pointer), the replay saved the note and report flag on that other row
+  with a fresh digest. A bookmark whose saved `row_sha256` no longer matches the
+  row at its pointer is now not carried (`original-row-stale` in
+  `rapidtriage-review-carryover.json`)
+  (`tests/test_d26_submission.py::ReplayHandOffTests::test_stale_bookmark_is_not_carried`).
 - `windows-os-account-summary` rows from `.reg` exports could differ between
   runs on the same evidence. Merging account hints for
   `windows-account-lifecycle` copied each hint shallowly, so it wrote the

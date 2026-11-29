@@ -528,6 +528,35 @@ class ReplayHandOffTests(unittest.TestCase):
         other_value = {**row, "details": {**row["details"], "data": {"native_evtx_engine_mode": "off"}}}
         self.assertNotEqual(rows.identity(row), rows.identity(other_value))
 
+    def test_stale_bookmark_is_not_carried(self) -> None:
+        # The output was rewritten after the bookmark was saved: the row at its pointer is no
+        # longer the reviewed one (its saved digest differs), so the replay must not certify it.
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            write_selection(base / "selected")
+            original = base / "run"
+            self.assertEqual(run_cli(str(base / "selected"), "--output-dir", str(original), *RUN_ARGS), 0)
+            client = api_test_client(RunJobStore(), case_db_roots=[temp])
+            with client:
+                response = client.post("/api/runs/import", json={"output_dir": str(original)})
+                run_id = response.json().get("run_id") or response.json()["run"]["run_id"]
+                for pointer in ("/events/0", "/events/1"):
+                    response = client.post(f"/api/runs/{run_id}/bookmarks", json={"source": "timeline", "pointer": pointer, "note": pointer})
+                    self.assertEqual(response.status_code, 200, response.text)
+            case_path = original / "rapidtriage-case.json"
+            case_payload = json.loads(case_path.read_text(encoding="utf-8"))
+            case_payload["bookmarks"][0]["reference"]["row_sha256"] = "0" * 64
+            case_path.write_text(json.dumps(case_payload), encoding="utf-8")
+            replay = base / "replay"
+            self.assertEqual(
+                run_cli(str(base / "selected"), "--replay-audit", str(original / "rapidtriage-run-audit.json"), "--output-dir", str(replay)), 0
+            )
+            carryover = json.loads((replay / "rapidtriage-review-carryover.json").read_text(encoding="utf-8"))
+            self.assertEqual(carryover["summary"]["case_bookmarks"], {"found": 2, "carried": 1, "not_carried": 1})
+            self.assertEqual([entry.get("reason") for entry in carryover["case_bookmarks"]], ["original-row-stale", None])
+            replayed = json.loads((replay / "rapidtriage-case.json").read_text(encoding="utf-8"))
+            self.assertEqual([item["note"] for item in replayed["bookmarks"]], ["/events/1"])
+
     def test_replay_stops_when_recorded_image_is_missing(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             base = Path(temp)
