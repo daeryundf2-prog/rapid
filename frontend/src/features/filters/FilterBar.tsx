@@ -17,6 +17,7 @@ import { toZonedInput, zonedInputToBound, zoneShort } from "../../utils/time";
 import { type Grade, useCatalog } from "../flags/catalog";
 import { REVIEW_LABELS } from "../grid/columns/common";
 import { DEFAULT_PRESET, DENSITY_LABELS, type Density, type GridPreset, PRESET_LABELS } from "../grid/types";
+import { CaseQuickRanges } from "./CaseQuickRanges";
 import { ClockSection, IncidentRange, ResultSection } from "./ConditionSections";
 import {
   recentRanges,
@@ -28,17 +29,7 @@ import {
   type TimeRange,
 } from "./conditionMemory";
 import { useConditionPanel } from "./conditionPanel";
-import {
-  activeChips,
-  activePreset,
-  type FilterChip,
-  hasActiveFilters,
-  presetRange,
-  removeChip,
-  TIME_PRESET_LABELS,
-  type TimePreset,
-  timeRangeText,
-} from "./filterModel";
+import { activeChips, type FilterChip, hasActiveFilters, removeChip, timeRangeText } from "./filterModel";
 import { type FilterReport, useFilterStore } from "./filterStore";
 import { orderedRange } from "./rowConditions";
 import "./filters.css";
@@ -147,7 +138,6 @@ function FilterPopoverBody({ tagListId }: { tagListId: string }) {
   const typeCounts = useFilterStore((s) => s.typeCounts);
   const [typeQuery, setTypeQuery] = useState("");
   const { timezone } = useTimezone();
-  const preset = activePreset(filters, timezone);
   const types = [...new Set([...typeOptions, ...filters.types])].sort((a, b) => a.localeCompare(b, "ko"));
   const shownTypes = typeOptionsFor(types, typeCounts, typeQuery);
   return (
@@ -155,20 +145,7 @@ function FilterPopoverBody({ tagListId }: { tagListId: string }) {
       <fieldset className="popover-section" aria-label="시간 범위">
         {/* The inputs read and show the display zone, like the grid's 시각 column. */}
         <legend className="popover-title">시간 범위 ({zoneShort(timezone, new Date())})</legend>
-        <div className="segmented filter-segment">
-          {(Object.keys(TIME_PRESET_LABELS) as TimePreset[]).map((id) => (
-            <button
-              key={id}
-              type="button"
-              aria-pressed={preset === id}
-              onClick={() =>
-                preset === id ? patch({ from: undefined, to: undefined }) : patch(presetRange(id, timezone))
-              }
-            >
-              {TIME_PRESET_LABELS[id]}
-            </button>
-          ))}
-        </div>
+        <CaseQuickRanges />
         <IncidentRange />
         <RecentRanges onPick={(range) => patch({ from: range.from, to: range.to })} />
         {/* One column (review #10): a datetime field needs the popover's full width. */}
@@ -721,7 +698,7 @@ export function FilterBar(props: FilterBarProps) {
             // Opens leftwards from the button: the grid pane clips anything past its right edge.
             align="start"
             className="filter-popover"
-            // Opening lands on the heading, not on "오늘" (review #10): one Tab reaches the presets.
+            // Opening lands on the heading, not on the first quick range (review #10): one Tab reaches it.
             initialFocus=".filter-popover-title"
           >
             <h2 className="filter-popover-title" tabIndex={-1}>

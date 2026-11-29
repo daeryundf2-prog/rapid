@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GridRow } from "../../contracts/collection";
 import { parseHash, serializeRoute } from "../../router";
@@ -7,6 +7,7 @@ import { COLLECTIONS, presetColumnIds } from "../grid/columns";
 import { setAxiomMode } from "../grid/columns/axiom";
 import { makeRef, makeRow } from "../grid/columns/common";
 import { displayText } from "../grid/gridUtils";
+import { installFetch, jsonResponse, renderWithClient } from "../grid/testSupport";
 import { FilterBar } from "./FilterBar";
 import {
   activeChips,
@@ -31,9 +32,25 @@ beforeEach(() => {
   window.location.hash = HASH;
   useAppStore.setState({ route: parseHash(HASH) });
   useFilterStore.setState({ filters: EMPTY_FILTERS, report: null });
+  // The 조건 panel's quick ranges read the case's timeline histogram: one hour of events.
+  installFetch({
+    "timeline-histogram": () =>
+      jsonResponse({
+        total_events: 3,
+        parsed_events: 3,
+        unparsed_events: 0,
+        bucket_seconds: 3600,
+        bucket_count: 1,
+        range_start: "2026-01-05T00:00:00Z",
+        range_end: "2026-01-05T01:00:00Z",
+        sources: [{ name: "artifacts", count: 3 }],
+        buckets: [{ index: 0, start: "2026-01-05T00:00:00Z", end: "2026-01-05T01:00:00Z", count: 3 }],
+      }),
+  });
 });
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   window.location.hash = "";
 });
 
@@ -163,14 +180,16 @@ describe("chips", () => {
     expect(next.ext).toEqual(["docx"]);
   });
 
-  it("FilterBar adds a status chip, removes it, and resets", () => {
-    render(<FilterBar filterRef={{ current: null }} query="" onQuery={() => {}} onReturnToGrid={() => {}} />);
+  it("FilterBar adds a status chip, removes it, and resets", async () => {
+    renderWithClient(
+      <FilterBar filterRef={{ current: null }} query="" onQuery={() => {}} onReturnToGrid={() => {}} />,
+    );
     fireEvent.click(screen.getByRole("button", { name: /^조건/ }));
     fireEvent.click(screen.getByRole("button", { name: "상태 필터: 재검토" }));
     expect(useFilterStore.getState().filters.statuses).toEqual(["needs-review"]);
     fireEvent.click(screen.getByRole("button", { name: /상태 재검토 조건 제거/ }));
     expect(useFilterStore.getState().filters.statuses).toEqual([]);
-    fireEvent.click(screen.getByRole("button", { name: "최근 7일" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^사건 전체/ }));
     expect(useFilterStore.getState().filters.from).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "조건 지우기" }));
     expect(useFilterStore.getState().filters.from).toBeUndefined();
@@ -179,7 +198,7 @@ describe("chips", () => {
 
 describe("조건 줄 (visual-polish S1/S2, viewer-families U-F1)", () => {
   const bar = (props: Partial<Parameters<typeof FilterBar>[0]> = {}) =>
-    render(
+    renderWithClient(
       <FilterBar
         filterRef={{ current: null }}
         query=""
@@ -189,7 +208,7 @@ describe("조건 줄 (visual-polish S1/S2, viewer-families U-F1)", () => {
       />,
     );
 
-  it("keeps every condition in the 필터 popover; applied ones show as chips on the one line", () => {
+  it("keeps every condition in the 필터 popover; applied ones show as chips on the one line", async () => {
     bar();
     const search = document.querySelector("search.filter-bar") as HTMLElement;
     // One line: search + 필터 button, no time inputs until the popover opens.
@@ -208,14 +227,14 @@ describe("조건 줄 (visual-polish S1/S2, viewer-families U-F1)", () => {
     for (const field of ["태그", "확장자", "경로 포함"])
       expect(within(popover).getByLabelText(field)).toBeTruthy();
     fireEvent.click(within(popover).getByRole("button", { name: "상태 필터: 제외" }));
-    fireEvent.click(within(popover).getByRole("button", { name: "최근 30일" }));
+    fireEvent.click(await within(popover).findByRole("button", { name: /^사건 전체/ }));
     // The trigger counts the applied conditions; each is a removable chip.
     expect(trigger.textContent).toContain("2");
     const chips = screen.getByRole("list", { name: "적용된 조건" });
     expect(within(chips).getAllByRole("listitem")).toHaveLength(2);
   });
 
-  it("popover keyboard: opening focuses the heading (not 오늘), Tab cycles inside, Esc closes and returns focus", () => {
+  it("popover keyboard: opening focuses the heading (not the first quick range), Tab cycles inside, Esc closes and returns focus", async () => {
     bar();
     const trigger = screen.getByRole("button", { name: /^조건/ });
     trigger.focus();
@@ -223,7 +242,7 @@ describe("조건 줄 (visual-polish S1/S2, viewer-families U-F1)", () => {
     const popover = screen.getByRole("dialog", { name: "조건" });
     // Review #10: focus lands on the popover heading so the first preset is not pre-armed.
     expect(document.activeElement).toBe(within(popover).getByRole("heading", { name: "조건" }));
-    const first = within(popover).getByRole("button", { name: "오늘" });
+    const first = await within(popover).findByRole("button", { name: /^사건 전체/ });
     const close = within(popover).getByRole("button", { name: /^닫기/ });
     close.focus();
     fireEvent.keyDown(close, { key: "Tab" });

@@ -34,13 +34,7 @@ import {
   recordFieldsKey,
 } from "../../contracts/collection";
 import type { Route } from "../../router";
-import {
-  formatTimeRange,
-  minuteBound,
-  parseInstant,
-  startOfDayMs,
-  type TimezoneChoice,
-} from "../../utils/time";
+import { formatTimeRange, parseInstant, type TimezoneChoice } from "../../utils/time";
 import { CARVE_KINDS } from "../analysis/analysisForm";
 import { type Grade, isGrade } from "../flags/catalog";
 import { rowMatchesFlagFilter, ruleLabel } from "../flags/flags";
@@ -179,49 +173,6 @@ export function filtersEqual(a: FilterState, b: FilterState): boolean {
 
 export function hasActiveFilters(filters: FilterState): boolean {
   return !filtersEqual(filters, EMPTY_FILTERS);
-}
-
-// --- time presets -----------------------------------------------------------
-
-/** Relative ranges (r4 §2.3): 오늘 and 최근 1 / 7 / 30일, ending now. */
-export type TimePreset = "today" | "1d" | "7d" | "30d";
-
-export const TIME_PRESET_LABELS: Record<TimePreset, string> = {
-  today: "오늘",
-  "1d": "최근 1일",
-  "7d": "최근 7일",
-  "30d": "최근 30일",
-};
-
-const PRESET_DAYS: Record<Exclude<TimePreset, "today">, number> = { "1d": 1, "7d": 7, "30d": 30 };
-
-/** 오늘 = from the display zone's midnight; 최근 n일 = the last n×24 h; both minute bounds ending now. */
-export function presetRange(
-  preset: TimePreset,
-  tz: TimezoneChoice,
-  now: Date = new Date(),
-): { from: string; to: string } {
-  const start =
-    preset === "today" ? startOfDayMs(now.getTime(), tz) : now.getTime() - PRESET_DAYS[preset] * 86_400_000;
-  return { from: minuteBound(start), to: minuteBound(now.getTime()) };
-}
-
-/** Which preset (if any) the current range equals, with a minute of slack. */
-export function activePreset(
-  filters: FilterState,
-  tz: TimezoneChoice,
-  now: Date = new Date(),
-): TimePreset | null {
-  if (!filters.from || !filters.to) return null;
-  for (const preset of ["today", "1d", "7d", "30d"] as const) {
-    const range = presetRange(preset, tz, now);
-    if (
-      Math.abs(Date.parse(range.from) - Date.parse(filters.from)) <= 60_000 &&
-      Math.abs(Date.parse(range.to) - Date.parse(filters.to)) <= 60_000
-    )
-      return preset;
-  }
-  return null;
 }
 
 // --- partitioning -----------------------------------------------------------

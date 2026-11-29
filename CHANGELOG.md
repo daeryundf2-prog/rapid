@@ -202,6 +202,15 @@
 
 ### Changed
 
+- Console time ranges follow the case, not the clock (craft-study S2): the 조건 panel's
+  오늘 / 최근 1 · 7 · 30일 ended now, so on a past case (events 2026-10-18 … 26 opened on
+  11-29) every one of them selected nothing. They are replaced by 사건 전체 · 가장 붐빈 날 ·
+  첫 활동 날 · 마지막 활동 날 with their event counts, 커서 ±5분 / ±1시간 / ±1일 around the
+  grid's focused row, and one chip per active day; the days are the intake overview's 날짜별
+  활동 days in the display zone (the run's timeline histogram), and the range chip keeps the
+  zone ("시간 2026-10-22 00:00 ~ 23:59 KST"). A pressed range clears on a second press
+  (`frontend/src/features/filters/caseRanges.ts`, `CaseQuickRanges.tsx`).
+
 - Console verdicts and type (design PR ①, F1–F5): every review verdict has one
   glyph, a shape plus a short word (◆ 관련, ◐ 재검토, ⊘ 제외, a bookmark
   ribbon for 북마크, a page for 보고서), shared by the grid, cards, thumbnails,
