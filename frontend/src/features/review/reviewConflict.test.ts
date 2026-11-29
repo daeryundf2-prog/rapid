@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type ReviewConflict, type ReviewMapMark, reviewConflictsOf } from "../../api/caseDb";
 import type { GridRow } from "../../contracts/collection";
+import { HINT_GROUPS } from "../../shell/ContextHint";
+import { KEY_DESCRIPTIONS } from "../../shortcuts";
 import { matchesColumnFilter } from "../filters/columnFilters";
 import { makeRef, makeRow } from "../grid/columns/common";
 import { boardTargetTitle, noteFirstLine, reviewCollection, reviewerTooltip } from "../grid/columns/review";
@@ -15,7 +17,7 @@ import {
 import { buildReviewMap, overlayReview } from "../grid/reviewMap";
 import { installFetch, jsonResponse } from "../grid/testSupport";
 import type { ColumnSpec } from "../grid/types";
-import { reviewerLabel } from "./author";
+import { reviewerLabel, undoText } from "./author";
 import { hashCheck, NOT_IN_REPORT_FILTER, reportChecklist, reviewerCounts } from "./boardModel";
 import {
   currentVersion,
@@ -360,6 +362,48 @@ describe("board model (F12/F16, P2-1, P3-6)", () => {
     });
     expect(column("reviewer").value(noteOnly)).toBe("");
     expect(reviewerCounts([board, noteOnly])).toEqual([{ label: "lee", count: 1 }]);
+  });
+
+  it("lee 판정 → kim R → kim Z: the tooltip names lee's restored verdict, kim's cancelled one and who undid (re-review P2-D1)", () => {
+    // The review map of lee 제외 v1 → kim 관련 있음 v2 → kim Z v3 (what the server answers for that scenario).
+    const board = boardRow({
+      target_type: "file_record",
+      target_id: "12",
+      status: "excluded",
+      reviewer: "kim",
+      status_by: "kim",
+      status_at: "2026-11-28T05:05:00+00:00",
+      undo_of: {
+        undone_version: 2,
+        undone_reviewer: "kim",
+        restored_version: 1,
+        restored_reviewer: "lee",
+        restored_at: "2026-11-28T05:01:00+00:00",
+        actor: "kim",
+      },
+    });
+    // The actor stays the one who pressed Z; the restored 제외 is lee's, not kim's.
+    expect(column("reviewer").value(board)).toBe("kim");
+    expect(reviewerTooltip(board)).toMatch(
+      /^판정자 kim, kim v2 취소 → lee v1 판정\(2026-11-28 \d\d:01 \S+\) 복원 \(되돌린 사람 kim\)$/,
+    );
+    expect(reviewerTooltip(board)).not.toContain("원래 판정");
+    // Z back to a row that had no verdict before.
+    expect(
+      undoText({
+        undoneVersion: 1,
+        undoneReviewer: "kim",
+        restoredVersion: null,
+        restoredReviewer: "",
+        actor: "kim",
+      }),
+    ).toBe("kim v1 취소 → 판정 없음으로 복원 (되돌린 사람 kim)");
+    expect(KEY_DESCRIPTIONS.undoVerdict).toBe(
+      "직전 판정을 되돌림 — 이전 판정을 다시 적용하고 작업자는 되돌린 사람으로 기록. 되돌리기 목록은 이 탭에만 있고 새로고침하면 사라짐",
+    );
+    expect(HINT_GROUPS.find((group) => group.ids.includes("review.undo"))?.title).toBe(
+      `Z: ${KEY_DESCRIPTIONS.undoVerdict}`,
+    );
   });
 
   it("P3-6: the 보고서 filter 포함 does not match 미포함", () => {

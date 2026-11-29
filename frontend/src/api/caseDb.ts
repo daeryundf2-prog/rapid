@@ -80,6 +80,16 @@ export interface ReviewMapMark {
   status_at?: string;
   /** Times the mark changed (its history versions). */
   change_count?: number;
+  /** The current verdict was set by Z: the verdict version it cancelled and that version's reviewer, the
+   * verdict it put back (`restored_version` null = no verdict before) with its reviewer and time, and who pressed Z. */
+  undo_of?: {
+    undone_version: number;
+    undone_reviewer: string;
+    restored_version?: number | null;
+    restored_reviewer?: string;
+    restored_at?: string;
+    actor?: string;
+  };
   /** The mark's version token: a write sends it back as `expected_version` (F14). */
   version?: number;
   /** File targets: the copy's modification time (a file has no event time). */

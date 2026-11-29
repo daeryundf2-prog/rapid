@@ -61,6 +61,54 @@ describe("메모·이력 panel (P1-1)", () => {
     await waitFor(() => expect(bodies).toHaveLength(1));
     expect(bodies[0]?.targets[0]?.expected_version).toBe(1);
   });
+
+  it("lee 판정 → kim R → kim Z: the undo row names kim's cancelled v2, lee's restored v1 and who undid (re-review P2-D1)", async () => {
+    const entry = (version: number, author: string, changedAt: string, over: Record<string, unknown>) => ({
+      version,
+      changed_at: changedAt,
+      author,
+      changed_fields: ["status", "reviewer"],
+      note_before: "",
+      note_after: "",
+      tags_before: [],
+      tags_after: [],
+      kind: "",
+      undone_version: null,
+      restored_version: null,
+      ...over,
+    });
+    installFetch({
+      "/review-history": () =>
+        jsonResponse({
+          entries: [
+            entry(3, "kim", "2026-11-28T02:10:00+00:00", {
+              status_before: "relevant",
+              status_after: "excluded",
+              kind: "undo",
+              undone_version: 2,
+              undone_reviewer: "kim",
+              restored_version: 1,
+              restored_reviewer: "lee",
+              restored_at: "2026-11-28T02:00:00+00:00",
+            }),
+            entry(2, "kim", "2026-11-28T02:05:00+00:00", {
+              status_before: "excluded",
+              status_after: "relevant",
+            }),
+            entry(1, "lee", "2026-11-28T02:00:00+00:00", { status_before: "", status_after: "excluded" }),
+          ],
+        }),
+    });
+    renderWithClient(<NotePanel target={{ runId: RUN, row }} onClose={() => {}} />);
+    const items = await screen.findAllByTestId("note-history-item");
+    expect(items).toHaveLength(3);
+    expect(items[0]?.textContent).toMatch(
+      /kim v2 취소 → lee v1 판정\(2026-11-28 \d\d:00:00\) 복원 \(되돌린 사람 kim\)/,
+    );
+    expect(items[0]?.textContent).not.toContain("원래 판정");
+    expect(items[1]?.textContent).not.toContain("취소");
+    expect(items[2]?.textContent).not.toContain("복원");
+  });
 });
 
 describe("conflict prompt (P3-4)", () => {
