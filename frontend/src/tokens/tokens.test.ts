@@ -92,11 +92,45 @@ describe("colour modes", () => {
     expect(failing(dim35, "dim")).toEqual(["search hit text (.viewer-hit)"]);
     const print16 = {
       ...themes.print,
-      "--badge-info-bg": "color-mix(in srgb, var(--info) 16%, transparent)",
+      "--badge-info-bg": "color-mix(in srgb, var(--info) 16%, var(--surface-1))",
     };
-    expect(failing(print16, "print")).toEqual(["badge info text"]);
+    expect([...new Set(failing(print16, "print"))]).toEqual(["badge info text"]);
     const hit = (contrastChecks(themes.dim, "dim") as Check[]).find((c) => c.label.startsWith("search hit"));
     expect(hit?.ratio).toBeGreaterThan(5);
+    // Review #109 follow-up: a transparent 12% badge tint over a hovered row (surface-2) or a
+    // selected row fell under the minimum in light, 저조도 and both high-contrast modes.
+    const transparent = (vars: Record<string, string> = {}) => ({
+      ...vars,
+      ...Object.fromEntries(
+        ["ok", "warn", "danger", "info"].map((n) => [
+          `--badge-${n}-bg`,
+          `color-mix(in srgb, var(--${n}) 12%, transparent)`,
+        ]),
+      ),
+    });
+    const onRows = (mode: string) =>
+      (contrastChecks(transparent(themes[mode]), mode) as (Check & { bgTok: string })[])
+        .filter((c) => !c.ok && c.label.startsWith("badge"))
+        .map((c) => `${c.label} on ${c.bgTok}`);
+    expect(onRows("light")).toContain("badge info text on --badge-info-bg@--surface-2");
+    expect(onRows("dim")).toContain("badge info text on --badge-info-bg@--surface-2");
+    expect(onRows("hc-dark")).toContain("badge ok text on --badge-ok-bg@--surface-2");
+    expect(onRows("hc-light")).toContain("badge warn text on --badge-warn-bg@--surface-2");
+  });
+
+  it("print redeclares every token a mode block sets, so no mode's tint reaches paper (review #109 follow-up)", () => {
+    const css = tokens.replace(/\/\*[\s\S]*?\*\//g, "");
+    const declared = (body: string) => [...body.matchAll(/(--[\w-]+)\s*:/g)].map((m) => m[1]);
+    const print = css.slice(css.indexOf("@media print"));
+    const printBody = print.slice(print.indexOf("{", print.indexOf(":root")) + 1, print.indexOf("}"));
+    const onPaper = new Set(declared(printBody));
+    const leaks = [...css.matchAll(/:root\[data-theme="([\w-]+)"\]\s*\{([^}]*)\}/g)].flatMap(
+      ([, mode, body]) =>
+        declared(body ?? "")
+          .filter((name) => !onPaper.has(name))
+          .map((name) => `${mode} ${name}`),
+    );
+    expect(leaks).toEqual([]);
   });
 
   it("light-surface rules outside tokens.css cover 고대비 라이트 too (review #109: #98's folded tree strip)", () => {
