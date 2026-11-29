@@ -41,9 +41,10 @@ NATIVE_DIR = Path(rapidtriage.__file__).resolve().parent / "native"
 WARN_LOGGER = native_engines.LOGGER.name
 
 
-def default_engine_env() -> unittest.mock._patch_dict:  # type: ignore[name-defined]
-    """No RAPIDTRIAGE_*_ENGINE variable set: every engine on its default (auto)."""
+def auto_engine_env() -> unittest.mock._patch_dict:  # type: ignore[name-defined]
+    """Exercise auto selection for each engine, including the opt-in collector."""
     kept = {key: value for key, value in os.environ.items() if key not in ENGINE_ENV_VARS}
+    kept[collect_engine.ENGINE_ENV] = "auto"
     return unittest.mock.patch.dict(os.environ, kept, clear=True)
 
 
@@ -53,7 +54,7 @@ class AutoSelectionTests(unittest.TestCase):
         self.addCleanup(native_engines.warn_auto_fallback.cache_clear)
         native_engines.warn_fallback_notice.cache_clear()
         self.addCleanup(native_engines.warn_fallback_notice.cache_clear)
-        patcher = default_engine_env()
+        patcher = auto_engine_env()
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -263,7 +264,7 @@ class StaleBuildTests(unittest.TestCase):
     def setUp(self) -> None:
         native_engines.warn_auto_fallback.cache_clear()
         self.addCleanup(native_engines.warn_auto_fallback.cache_clear)
-        patcher = default_engine_env()
+        patcher = auto_engine_env()
         patcher.start()
         self.addCleanup(patcher.stop)
         # engine_statuses() under a patched checkout digest loads the real NTFS and E01 builds as
@@ -442,11 +443,11 @@ def _write_one_record_evtx(path: Path) -> None:
 @unittest.skipUnless(REQUIRE or _all_engines_load(), "Rust engines not built (python scripts/build-native-accel.py)")
 class InstalledEnginesTests(unittest.TestCase):
     def setUp(self) -> None:
-        patcher = default_engine_env()
+        patcher = auto_engine_env()
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def test_every_engine_loads_from_this_package_and_is_the_default(self) -> None:
+    def test_every_engine_loads_from_this_package_in_auto_mode(self) -> None:
         for status in native_engines.engine_statuses():
             with self.subTest(engine=status["engine"]):
                 self.assertTrue(status["loaded"], f"{status['module']} did not load: {status['fallback_reason']}")
@@ -461,7 +462,7 @@ class InstalledEnginesTests(unittest.TestCase):
                 checkout = native_engines.checkout_source_digest(str(status["crate"]))
                 self.assertIn(checkout, (None, status["source_digest"]))
 
-    def test_default_selection_hands_each_parser_its_rust_engine(self) -> None:
+    def test_auto_selection_hands_each_parser_its_rust_engine(self) -> None:
         self.assertIsNotNone(collect_engine.selected_module())
         self.assertIsNotNone(evtx_engine.resolve_evtx_engine(None).native_module)
         self.assertEqual(registry_engine.registry_engine_status()["active"], "rust")

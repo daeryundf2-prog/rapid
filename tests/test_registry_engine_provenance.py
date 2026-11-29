@@ -117,12 +117,19 @@ class RegistryEngineProvenanceTests(unittest.TestCase):
             build_evidence_tree(root, 1)
             _, audit = run_rows(root, Path(tmp) / "python", {var: "python" for var in ENGINE_ENV_VARS})
             _, default_audit = run_rows(root, Path(tmp) / "default", {})
+            _, auto_audit = run_rows(root, Path(tmp) / "auto", {"RAPIDTRIAGE_COLLECT_ENGINE": "auto"})
 
         engines = {entry["engine"]: entry for entry in audit["provenance"]["options"]["tool_build"]["native_engines"]}
         self.assertEqual(set(engines), {spec.key for spec in native_engines.ENGINES})
         for key, entry in engines.items():
             self.assertEqual((entry["requested"], entry["active"]), ("python", "python"), key)
-        for entry in default_audit["provenance"]["options"]["tool_build"]["native_engines"]:
+        defaults = {row["engine"]: row for row in default_audit["provenance"]["options"]["tool_build"]["native_engines"]}
+        auto = auto_audit["provenance"]["options"]["tool_build"]["native_engines"]
+        self.assertEqual(set(defaults), {row["engine"] for row in auto})
+        self.assertEqual((defaults["collect"]["requested"], defaults["collect"]["active"]), ("python", "python"))
+        for entry in auto:
+            if entry["engine"] != "collect":
+                self.assertEqual(defaults[entry["engine"]], entry)
             with self.subTest(engine=entry["engine"]):
                 self.assertEqual(entry["requested"], "auto")
                 if entry["loaded"]:

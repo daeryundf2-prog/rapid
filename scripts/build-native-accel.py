@@ -7,8 +7,8 @@ cdylib to `rapidtriage/native/<module><EXT_SUFFIX>`. The suffix carries the inte
 (`.cp312-win_amd64.pyd`, `.cpython-312-darwin.so`), so another Python version never imports
 the build. Each build carries the digest of the crate's sources (``RAPID_NATIVE_SOURCE_DIGEST``
 -> ``SOURCE_DIGEST``), and rapidtriage refuses a build whose digest is not the checkout's (stale).
-`rapidtriage.core.native_engines` lists the engines; each is used by default (``auto``) when it
-loads, and `rapidtriage doctor` shows which one runs:
+Collection defaults to Python. The other engines use auto selection.
+`rapidtriage.core.native_engines` lists the engines and `rapidtriage doctor` shows which one runs.
 
 - `rapidcore` -> `rapidcore_native`: EVTX decoder (`RAPIDTRIAGE_EVTX_ENGINE`);
 - `rapid-registry` -> `rapid_registry_native`: registry hive reader (`RAPIDTRIAGE_REGISTRY_ENGINE`);

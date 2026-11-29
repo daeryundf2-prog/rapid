@@ -44,6 +44,7 @@ from .hash_cache import (
 from .input_root import InputRoot, resolve_input_root
 from .link_safe_walk import RootLinkGuard, info_is_link
 from .models import FileCandidate
+from .native_engines import collection_index_enabled
 from .recovery import (
     CANDIDATE_KIND_EXISTING,
     build_recovery_record,
@@ -304,7 +305,7 @@ class _EvidencePathSnapshot:
 def sorted_evidence_paths(root: Path, *, files_only: bool = False) -> Sequence[Path]:
     """Paths in stable, case-insensitive order, shared by passes over the same run root."""
     scope = current_scope()
-    if scope is not None:
+    if scope is not None and not scope.legacy:
         with scope.lock:
             snapshot = scope.snapshots.get(_evidence_cache_key(root))
             # Aliases and subroots retain the path spelling of the caller.
@@ -359,9 +360,9 @@ def enable_evidence_path_cache(
 ) -> None:
     """Start a collection for a run root. Rootless callers retain the lazy path-only cache."""
     root = root.absolute() if root is not None and root.is_dir() else None
-    scope = CollectionScope(root)
+    scope = CollectionScope(root, legacy=not collection_index_enabled())
     scopes.set((*scopes.get(), scope))
-    if root is None:
+    if root is None or scope.legacy:
         return
     index = None
     try:
@@ -509,6 +510,9 @@ def _evidence_pattern_is_cacheable(pattern: str) -> bool:
 def _evidence_cache_key(path: Path) -> str:
     # GetFinalPathNameByHandle retains distinct names in a case-sensitive NTFS
     # directory and canonicalizes aliases on an ordinary case-insensitive volume.
+    scope = current_scope()
+    if scope is not None and scope.legacy:
+        return os.path.normcase(os.path.abspath(path))
     return os.path.realpath(path) if os.name == "nt" else os.path.abspath(path)
 
 
@@ -547,11 +551,11 @@ def _cached_evidence_paths(root: Path, pattern: str) -> list[Path] | None:
         else:
             candidates = (_SnapshotPath(root, relative) for _path, relative in snapshot.entries)
     else:
-        prefix = sub_relative + os.sep
+        prefix = (os.path.normcase(sub_relative) if scope.legacy else sub_relative) + os.sep
         candidates = (
             _SnapshotPath(root, relative[len(prefix):])
             for _path, relative in snapshot.entries
-            if relative.startswith(prefix)
+            if (os.path.normcase(relative) if scope.legacy else relative).startswith(prefix)
         )
     if matcher is None:
         return list(candidates)
@@ -584,9 +588,9 @@ def _locate_evidence_snapshot(root: Path, root_key: str, scope: CollectionScope)
     snapshot = scope.snapshots.get(root_key)
     if snapshot is not None:
         return snapshot, ""
-    absolute = Path(root_key)
+    absolute = root.absolute() if scope.legacy else Path(root_key)
     for ancestor in absolute.parents:
-        snapshot = scope.snapshots.get(str(ancestor))
+        snapshot = scope.snapshots.get(os.path.normcase(str(ancestor)) if scope.legacy else str(ancestor))
         if snapshot is None:
             continue
         relative = absolute.relative_to(ancestor)

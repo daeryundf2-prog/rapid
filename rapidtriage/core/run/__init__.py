@@ -118,7 +118,7 @@ from ..input_root import (
     derive_child_input_root,
     resolve_input_root,
 )
-from ..native_engines import engine_statuses
+from ..native_engines import collection_index_enabled, engine_statuses
 from ..reporting import (
     build_run_report_context,
     render_run_markdown_report,
@@ -599,9 +599,10 @@ def run_triage_mode(
             path_is_within(output_dir, input_root.root_path)
             and not inner_dir_pruned_below(input_root.root_path, output_dir)
         )
+        use_index = not live_output and collection_index_enabled()
         cache_enabled = False
         try:
-            if live_output:
+            if not use_index:
                 enable_evidence_path_cache()
             else:
                 enable_evidence_path_cache(
@@ -652,7 +653,7 @@ def run_triage_mode(
             unregister_tool_output_dir(own_inner_dir)
             unregister_run_output_dir(output_dir)
             if cache_enabled:
-                disable_evidence_path_cache(None if live_output else input_root.root_path)
+                disable_evidence_path_cache(input_root.root_path if use_index else None)
     except BaseException as exc:
         control_watcher.stop()
         progress.fail(exc)

@@ -16,6 +16,7 @@ if TYPE_CHECKING:
 @dataclass(eq=False)
 class CollectionScope:
     root: Path | None
+    legacy: bool
     snapshots: dict[str, _EvidencePathSnapshot] = field(default_factory=dict)
     stats: dict[tuple[str, bool], object] = field(default_factory=dict)
     resolves: dict[tuple[str, bool], str] = field(default_factory=dict)

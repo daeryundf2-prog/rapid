@@ -39,6 +39,7 @@ from types import ModuleType
 AUTO = "auto"
 PYTHON = "python"
 RUST = "rust"
+COLLECT_DEFAULT = PYTHON
 ENGINE_CHOICES = (AUTO, PYTHON, RUST)
 BUILD_HINT = "python scripts/build-native-accel.py"
 # How to replace a stale build: another commit's wheel carries other sources and is refused too.
@@ -81,9 +82,13 @@ ENGINES = (
 )
 
 
-def requested_engine(value: str | None) -> str:
-    """The requested engine: ``value`` (an option or environment value) lower-cased, else ``auto``."""
-    return str(value or AUTO).strip().lower() or AUTO
+def collection_index_enabled() -> bool:
+    return os.environ.get("RAPIDTRIAGE_COLLECTION_INDEX", "").strip() != "0"
+
+
+def requested_engine(value: str | None, *, default: str = AUTO) -> str:
+    """The requested engine: ``value`` (an option or environment value) lower-cased, else the engine default."""
+    return str(value or default).strip().lower() or default
 
 
 @cache
@@ -208,16 +213,20 @@ def engine_statuses(evtx_option: str | None = None) -> list[dict[str, object]]:
     for spec in ENGINES:
         module, problem = load_engine(spec.key)
         option = evtx_option if spec.key == "evtx" else None
-        requested = requested_engine(option or os.environ.get(spec.env_var))
+        value = option or os.environ.get(spec.env_var)
+        requested = requested_engine(value, default=COLLECT_DEFAULT if spec.key == "collect" else AUTO)
         source = "--eventlog-evtx-engine" if option else spec.env_var
         usable = module is not None and requested in (AUTO, RUST)
         active = RUST if usable and not spec.run_note else PYTHON
-        if usable:
+        if spec.key == "collect" and not collection_index_enabled():
+            active = PYTHON
+            reason = "RAPIDTRIAGE_COLLECTION_INDEX=0"
+        elif usable:
             reason = ""
         elif requested not in ENGINE_CHOICES:
             reason = f"알 수 없는 값 {source}={requested!r}"
         elif requested == PYTHON:
-            reason = f"{source}=python"
+            reason = f"{source}=python" if value and value.strip() else "default: python"
         else:
             reason = problem
         path = getattr(module, "__file__", None) if module is not None else None
