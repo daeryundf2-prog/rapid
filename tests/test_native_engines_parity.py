@@ -175,10 +175,13 @@ class StaleBuildRunTests(unittest.TestCase):
             ("rapidtriage-artifacts-windows-registry.jsonl", "native_registry_engine"),
             ("rapidtriage-artifacts-windows-execution.jsonl", "native_registry_engine"),
             ("rapidtriage-artifacts-windows-shellbags.jsonl", "native_registry_engine"),
-            ("rapidtriage-artifacts-kakaotalk-memory.jsonl", "native_memscan_engine"),
         ):
             for name in ("fresh", "stale"):
                 self.assertIn((name, output, key), engines_seen)
+        # The residue scan's rows name only the Rust engine: Python rows carry no engine keys.
+        residue = ("rapidtriage-artifacts-kakaotalk-memory.jsonl", "native_memscan_engine")
+        self.assertIn(("fresh", *residue), engines_seen)
+        self.assertNotIn(("stale", *residue), engines_seen)
         for (name, output, key), pairs in engines_seen.items():
             self.assertEqual(pairs, {("rust" if name == "fresh" else "python", "rust")}, f"{name} {output} {key}")
         for path_name, data in stale_bytes.items():
