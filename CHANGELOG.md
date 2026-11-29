@@ -199,6 +199,24 @@
   `docs/ai-agent-artifacts.md` (`tests/test_ai_agent_dori.py`).
 - Cataly lane history entries are now `status-changed` events in the
   timeline, the event kind dori lane history uses.
+- Memory residue scan in one pass, with a Rust engine (`rapid-memscan`,
+  default `auto`). The KakaoTalk memory carve, SQLCipher probe and key-store
+  check read hiberfil.sys/pagefile.sys/swapfile.sys (and dumps over the
+  in-memory cap) once per run instead of three times, keep each segment in
+  memory instead of a temporary file, and look up every pattern once per
+  segment. The Rust engine (`rapid_memscan_native`, built by
+  `scripts/build-native-accel.py`) reads and decompresses hiberfil
+  compression sets on several threads (`RAPIDTRIAGE_MEMSCAN_THREADS`) and finds
+  every pattern in one Aho-Corasick pass, without the GIL; it gives the
+  analyses the same segments, statuses and offsets as the Python engine, so
+  rows and artifact ids are unchanged. Rows of a Rust pass carry
+  `native_memscan_engine*` (not part of the artifact id); why Python runs is
+  in `rapidtriage doctor` and the run audit only. Evidence is read with
+  positional reads, not memory-mapped (an I/O error ends the source, never
+  the process). `RAPIDTRIAGE_MEMSCAN_ENGINE` pins the engine;
+  `scripts/memscan-benchmark.py` times both
+  (`docs/architecture/memscan-rust-engine.md`,
+  `tests/test_memscan_rust_parity.py`).
 
 ### Changed
 

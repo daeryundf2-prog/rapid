@@ -1,11 +1,14 @@
 """Residue memory sources for the KakaoTalk memory analyses: hiberfil.sys, pagefile.sys, swapfile.sys.
 
 The KakaoTalk memory analyses read whole process dumps. Residue sources are
-often many gigabytes, so they are streamed as bounded segments: each segment
-is written to a temporary file (at most ``segment_bytes``), the existing
-per-source analysis runs on it, and every hit is mapped back to the original
-file, byte offset and page number. Hits are marked as residue evidence with
-``triage`` confidence, below a live process dump.
+often many gigabytes, so they are read once per run as bounded segments held
+in memory (at most ``segment_bytes`` plus an overlap): every analysis runs on
+each segment (:func:`run_residue_pass`), and every hit is mapped back to the
+original file, byte offset and page number. Hits are marked as residue
+evidence with ``triage`` confidence, below a live process dump. The segments
+and the offsets of the byte patterns the analyses look up come from the
+Python readers below or from the Rust engine (:mod:`rapidtriage.core.memscan`),
+which yield the same bytes, page maps and errors.
 
 hiberfil.sys: Windows 8+ layout (``HIBR``/``WAKE`` header, boot and kernel
 restoration sets of compression sets, plain Xpress or Xpress-Huffman),
@@ -23,12 +26,23 @@ page reader, but its hits keep the process-memory evidence class.
 from __future__ import annotations
 
 import struct
-import tempfile
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import BinaryIO, Protocol
 
 from ..artifacts.windows import xpress_huffman, xpress_lz77
+from .memscan import (
+    RUST,
+    MemscanEngine,
+    NativeMemscanError,
+    PatternPlan,
+    SegmentHits,
+    is_engine_failure,
+    python_engine,
+    resolve_memscan_engine,
+    segment_scanner,
+)
 
 RESIDUE_SOURCE_KINDS = {
     "hiberfil.sys": "hiberfil",
@@ -112,14 +126,18 @@ class ResidueSourceStatus:
 
 @dataclass
 class ResidueSegment:
-    """One bounded slice of a residue source, materialised at ``path`` while it is scanned."""
+    """One bounded slice of a residue source, held in memory while every analysis scans it."""
 
-    path: Path
+    # ``<source stem>-<source index>-seg<segment index>.mem``: carved SQLite files are named after it.
+    name: str
+    data: bytes
     source: ResidueSourceStatus
     # (segment offset, source file offset, page number) for each 4 KiB page, ascending.
     pages: list[tuple[int, int, int]]
     owned_start: int
     owned_end: int
+    # Offsets of the patterns of the pass (set by run_residue_pass).
+    hits: SegmentHits | None = None
 
     def locate(self, segment_offset: int) -> dict[str, object] | None:
         """Provenance for a hit at ``segment_offset``, or None when a neighbouring segment owns it."""
@@ -175,52 +193,163 @@ def find_residue_memory_sources(root: Path) -> list[Path]:
 
 
 def iter_residue_segments(
-    sources: list[Path],
+    sources: Sequence[Path],
     *,
     statuses: list[ResidueSourceStatus],
     segment_bytes: int = DEFAULT_RESIDUE_SEGMENT_BYTES,
+    engine: MemscanEngine | None = None,
 ) -> Iterator[ResidueSegment]:
-    """Yield bounded segments of every source; one temporary segment file exists at a time.
+    """Yield bounded segments of every source, read by ``engine`` (default: the configured one).
 
     A status per source is appended to ``statuses`` (unsupported and corrupt
-    files are reported there and never raise).
+    files are reported there and never raise). A failure of the Rust engine
+    itself raises :class:`NativeMemscanError`.
     """
-    with tempfile.TemporaryDirectory(prefix="rapidtriage-kakao-residue-") as temp_dir:
-        for index, source in enumerate(sources):
-            kind = RESIDUE_SOURCE_KINDS.get(source.name.lower(), SEGMENTED_DUMP_KIND)
-            status = ResidueSourceStatus(path=source.resolve(), kind=kind, size=0)
-            statuses.append(status)
-            try:
-                status.size = source.stat().st_size
-            except OSError as exc:
-                status.errors.append(str(exc))
-                status.status = "error"
-                continue
-            reader = (
-                iter_hiberfil_segments if kind == "hiberfil" else iter_raw_page_segments
+    engine = engine or resolve_memscan_engine()
+    for index, source in enumerate(sources):
+        kind = RESIDUE_SOURCE_KINDS.get(source.name.lower(), SEGMENTED_DUMP_KIND)
+        status = ResidueSourceStatus(path=source.resolve(), kind=kind, size=0)
+        statuses.append(status)
+        try:
+            status.size = source.stat().st_size
+        except OSError as exc:
+            status.errors.append(str(exc))
+            status.status = "error"
+            continue
+        if engine.active == RUST:
+            segments = iter_native_segments(engine, source, status, segment_bytes)
+        elif kind == "hiberfil":
+            segments = iter_hiberfil_segments(source, status, segment_bytes)
+        else:
+            segments = iter_raw_page_segments(source, status, segment_bytes)
+        try:
+            for data, pages, owned_start, owned_end in segments:
+                name = f"{source.stem}-{index:03d}-seg{status.segments_scanned:05d}.mem"
+                status.segments_scanned += 1
+                yield ResidueSegment(name, data, status, pages, owned_start, owned_end)
+        except (OSError, ResidueFormatError) as exc:
+            status.errors.append(str(exc))
+            status.status = "partial" if status.pages_read else "error"
+
+
+def iter_native_segments(
+    engine: MemscanEngine, source: Path, status: ResidueSourceStatus, segment_bytes: int
+) -> Iterator[tuple[bytes, list[tuple[int, int, int]], int, int]]:
+    """The segments of the Python readers, read and decompressed by the Rust engine.
+
+    The file is opened here first, so that an unreadable source fails with Python's own error
+    text, and the hiberfil header page is parsed by :func:`read_hiberfil_header`.
+    """
+    readers = engine.module.ResidueReader
+    header: HiberfilHeader | None = None
+    if status.kind == "hiberfil":
+        with source.open("rb") as handle:
+            header = read_hiberfil_header(handle, status)
+    else:
+        status.layout = "raw-pages"
+        with source.open("rb"):
+            pass
+    try:
+        if header is None:
+            reader = readers.raw(str(source), status.size, segment_bytes)
+        else:
+            reader = readers.hiberfil(
+                str(source), status.size, segment_bytes, header.is_32bit, header.restore_sets, engine.threads
             )
-            segment_path: Path | None = None
-            try:
-                for data, pages, owned_start, owned_end in reader(
-                    source, status, segment_bytes
-                ):
-                    if segment_path is not None:
-                        segment_path.unlink(missing_ok=True)
-                    segment_path = (
-                        Path(temp_dir)
-                        / f"{source.stem}-{index:03d}-seg{status.segments_scanned:05d}.mem"
-                    )
-                    segment_path.write_bytes(data)
-                    status.segments_scanned += 1
-                    yield ResidueSegment(
-                        segment_path, status, pages, owned_start, owned_end
-                    )
-            except (OSError, ResidueFormatError) as exc:
-                status.errors.append(str(exc))
-                status.status = "partial" if status.pages_read else "error"
-            finally:
-                if segment_path is not None:
-                    segment_path.unlink(missing_ok=True)
+    except OSError:
+        raise
+    except BaseException as exc:
+        if not is_engine_failure(exc):
+            raise
+        raise NativeMemscanError(f"ResidueReader: {exc!r}") from exc
+    while True:
+        try:
+            item = next(reader)
+        except StopIteration:
+            break
+        except OSError:
+            status.pages_read = reader.pages_read
+            raise
+        except ValueError as exc:
+            # A corrupt compression set: the Python reader's ResidueFormatError, word for word.
+            status.pages_read = reader.pages_read
+            raise ResidueFormatError(str(exc)) from None
+        except BaseException as exc:
+            if not is_engine_failure(exc):
+                raise
+            raise NativeMemscanError(f"ResidueReader: {exc!r}") from exc
+        status.pages_read = reader.pages_read
+        status.status = "read"
+        yield item
+    status.pages_read = reader.pages_read
+    status.status = "read"
+
+
+class ResidueAnalysis(Protocol):
+    """An analysis fed every segment of a residue pass."""
+
+    statuses: list[ResidueSourceStatus]
+
+    @property
+    def wants_pass(self) -> bool:
+        """False when the analysis has nothing to look for (no pass is needed for it)."""
+
+    def plan(self, plan: PatternPlan) -> None:
+        """Add the patterns (and how many offsets of each) the analysis reads."""
+
+    def feed(self, segment: ResidueSegment) -> None:
+        """Analyse one segment (``segment.hits`` holds the offsets of the planned patterns)."""
+
+    def reset(self) -> None:
+        """Forget every result, before the pass is redone."""
+
+
+def run_residue_pass(
+    sources: Sequence[Path],
+    analyses: Sequence[ResidueAnalysis],
+    *,
+    segment_bytes: int = DEFAULT_RESIDUE_SEGMENT_BYTES,
+    engine: MemscanEngine | None = None,
+) -> MemscanEngine | None:
+    """Read every source once and hand each segment to every analysis that wants a pass.
+
+    Each such analysis gets the same ``statuses``. Returns the engine that produced the segments
+    (None when nothing was read). When the Rust engine itself fails, the pass is redone from the
+    start on the Python engine (the returned engine records why).
+    """
+    active = [analysis for analysis in analyses if analysis.wants_pass]
+    if not sources or not active:
+        return None
+    engine = engine or resolve_memscan_engine()
+    plan = PatternPlan()
+    for analysis in active:
+        analysis.plan(plan)
+    try:
+        statuses = _scan_sources(sources, active, plan, engine, segment_bytes)
+    except NativeMemscanError as exc:
+        engine.fail(exc)
+        for analysis in active:
+            analysis.reset()
+        statuses = _scan_sources(sources, active, plan, python_engine(), segment_bytes)
+    for analysis in active:
+        analysis.statuses = statuses
+    return engine
+
+
+def _scan_sources(
+    sources: Sequence[Path],
+    analyses: Sequence[ResidueAnalysis],
+    plan: PatternPlan,
+    engine: MemscanEngine,
+    segment_bytes: int,
+) -> list[ResidueSourceStatus]:
+    statuses: list[ResidueSourceStatus] = []
+    scan = segment_scanner(engine, plan)
+    for segment in iter_residue_segments(sources, statuses=statuses, segment_bytes=segment_bytes, engine=engine):
+        segment.hits = scan(segment.data)
+        for analysis in analyses:
+            analysis.feed(segment)
+    return statuses
 
 
 def iter_raw_page_segments(
@@ -298,17 +427,23 @@ def parse_hiberfil_header(header: bytes) -> HiberfilHeader:
     )
 
 
+def read_hiberfil_header(handle: BinaryIO, status: ResidueSourceStatus) -> HiberfilHeader:
+    """Parse the header page of an open hiberfil and record its layout in ``status``."""
+    header = handle.read(RESIDUE_PAGE_SIZE)
+    if len(header) < RESIDUE_PAGE_SIZE:
+        raise ResidueFormatError("hiberfil is shorter than one header page")
+    parsed = parse_hiberfil_header(header)
+    status.layout = parsed.layout
+    status.status = "read"
+    return parsed
+
+
 def iter_hiberfil_pages(
     source: Path, status: ResidueSourceStatus
 ) -> Iterator[tuple[int, int, bytes]]:
     """Yield ``(physical page number, compression set file offset, page bytes)``."""
     with source.open("rb") as handle:
-        header = handle.read(RESIDUE_PAGE_SIZE)
-        if len(header) < RESIDUE_PAGE_SIZE:
-            raise ResidueFormatError("hiberfil is shorter than one header page")
-        parsed = parse_hiberfil_header(header)
-        status.layout = parsed.layout
-        status.status = "read"
+        parsed = read_hiberfil_header(handle, status)
         descriptor_size = 4 if parsed.is_32bit else 8
         for first_page, page_total in parsed.restore_sets:
             offset = first_page * RESIDUE_PAGE_SIZE

@@ -59,6 +59,7 @@ ARTIFACT_ID_ENGINE_PROVENANCE_PREFIXES = (
     "native_mft_engine",
     "native_usn_engine",
     "native_e01_extract_engine",
+    "native_memscan_engine",
 )
 
 
