@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import datetime as dt
 import hashlib
 import json
@@ -1269,7 +1270,10 @@ def consolidate_account_lifecycle_hints(accounts: object) -> list[dict[str, obje
         key = str(account.get("user_name") or account.get("rid") or account.get("key") or "")
         if not key:
             continue
-        target = merged.setdefault(key, dict(account))
+        target = merged.get(key)
+        if target is None:
+            # Deep copy: the summary row has already yielded these hints; the merges below must not reach them.
+            target = merged[key] = copy.deepcopy(account)
         for field in ("user_name", "rid", "profile_path", "created_at", "last_logon_at", "password_last_set_at"):
             if not target.get(field) and account.get(field):
                 target[field] = account[field]
@@ -3369,6 +3373,7 @@ def sam_domain_sid(hive: object) -> str:
 def collect_native_sam_records(path: Path) -> tuple[list[ArtifactRecord], bool]:
     """Decode SAM accounts and groups natively; returns (records, structure_found)."""
     from .registry import NativeRegistryHive
+    from .registry_engine import with_registry_engine_fields
 
     hive = NativeRegistryHive.open(path)
     if hive is None:
@@ -3530,6 +3535,6 @@ def collect_native_sam_records(path: Path) -> tuple[list[ArtifactRecord], bool]:
                     },
                 )
             )
-        return records, True
+        return list(with_registry_engine_fields(records, hive.engine_status)), True
     finally:
         hive.close()

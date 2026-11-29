@@ -34,6 +34,17 @@
   examiner's unsaved note. The 보고서 column filter matches 포함 / 미포함
   exactly; the report preview drops the 판정자 column the exported report does
   not carry.
+- Console 접수 = 사건 개요 (design overhaul F6–F9): an evidence integrity seal
+  in the top bar after the case picker (깨짐 / 미검증 / 검증 중 / 대조 일치 with
+  the SHA-256 prefix / 계산만 됨, shape + word, compact on phones; nothing for
+  caseless runs or folder evidence) with per-evidence hashes and 검증 실행; a
+  먼저 할 일 list (hash, processing problems, unreviewed indicator candidates,
+  관련 있음 not in the report); key numbers that name what they count; activity
+  by date from the timeline histogram with the busiest day opening the
+  timeline; statuses with their subject (처리 / 처리 오류 / 사건); the settings
+  snapshot folded to one line; detail cards in balanced columns, folded by
+  default on a first visit.
+
 - `omp-pi` collector for oh-my-pi (omp), pi, senpi and OmO: session JSONL
   under `<home>/agent/sessions` (subagent transcripts included, linked by
   `parent_session`), sessions in other folders recognized by their `session`
@@ -203,6 +214,41 @@
   and empty columns still go to the selection CSV, and a column with an
   active filter or sort is never auto-hidden.
 
+- Rust engines are installed and used by default. The EVTX decoder,
+  registry hive reader, $MFT/$UsnJrnl parser and E01 extraction default to
+  `auto` (`RAPIDTRIAGE_*_ENGINE`, `--eventlog-evtx-engine`,
+  `--registry-engine`): the Rust build when it loads and was built from the
+  checkout's Rust sources, else Python with a warning logged once and the rows
+  of `python` (a requested `rust` still records a notice). A build carries the
+  digest of its crate's sources (`SOURCE_DIGEST`, compiled in by
+  `scripts/build-native-accel.py`); a build whose digest is not the
+  checkout's, or that has none, is stale and refused even when its version
+  string matches (an installed wheel ships no sources and keeps its engines).
+  `rapidtriage doctor` reports each engine (`native-engines`: Rust or Python
+  for a run's rows, file, version, why Python; NTFS rows are always Python's
+  because the run collector reads Python-only fields, Rust serves the NTFS
+  metadata analysis). The start scripts install the engines
+  (`scripts/install-native-engines.py`: build with cargo whenever it is
+  available, also over a loading build, since cargo rebuilds only what
+  changed; else copy them from a CI wheel with `-NativeWheel`/`--native-wheel`
+  when one does not load; else warn and go on). `scripts/build-native-accel.py`
+  builds every engine with `--locked` for the running interpreter
+  (`PYO3_PYTHON`, tagged file names) and replaces `build-rapid-ntfs.py` and
+  `build-e01-extract-native.py`; a wheel built after it is platform-tagged and
+  carries the engines (`hatch_build.py`; on macOS tagged for
+  `MACOSX_DEPLOYMENT_TARGET`, else rustc's default, e.g. `macosx_11_0_arm64`,
+  not the build machine's OS version). CI builds the wheels per OS and Python,
+  installs each outside the checkout and fails unless every engine loads and
+  is the default; the Windows 3.12 test job runs the whole suite on the Rust
+  engines. Artifact ids leave out the engine provenance keys, so both engines
+  give the same id. Rows decoded from a registry hive by the ShellBags,
+  execution (Amcache, ShimCache, BAM/DAM, UserAssist), SAM and media-player
+  collectors carry `native_registry_engine*` like `registry-hive` rows, and the
+  run audit records every engine (`tool_build.native_engines`: requested and
+  active engine, why Python, loaded file, sha256, version, source digest)
+  (`tests/test_native_engines.py`, `tests/test_native_engines_parity.py`,
+  `tests/test_registry_engine_provenance.py`,
+  `tests/test_native_engine_scripts.py`).
 - Console layout: toolbar buttons no longer wrap their label ("조건" split
   into two lines at 390 px), a narrow timeline keeps 요약 next to 시각, the
   stage rail is 48 px on phones, 실행 is icon-only there so the global search
@@ -285,6 +331,17 @@
 
 ### Fixed
 
+- `windows-os-account-summary` rows from `.reg` exports could differ between
+  runs on the same evidence. Merging account hints for
+  `windows-account-lifecycle` copied each hint shallowly, so it wrote the
+  other keys' `raw_fields` and `sam_binary_fields` (for example the
+  `Users\<RID>` key's F/V) into the account's first hint, which the summary
+  row had already yielded; whether the written row had them depended on when
+  the run's writer thread serialized it (`artifact_id` too).
+  The merge now deep-copies, so each summary hint keeps only its own key's
+  values on every path (web runs, CLI `run`, `artifacts`); lifecycle rows are
+  unchanged
+  (`tests/test_rapidtriage_windows_artifacts.py::test_windows_os_account_reg_export_rows_do_not_change_after_yield`).
 - `wait: true` on `POST /api/runs` and `POST /api/cases/{id}/runs` ran the
   whole run inside a request thread, so 40 concurrent requests exhausted the
   server's thread pool and `/api/health`, `/` and the run list stopped

@@ -7,7 +7,7 @@ allocated/deleted split (``_deleted_mft/``). Alternate data streams are not part
 recovered tree in either engine; the tests pin that too.
 
 Set ``RAPIDTRIAGE_REQUIRE_RUST_E01_EXTRACT=1`` (CI) to fail instead of skip when the extension
-(``python scripts/build-e01-extract-native.py``) or ``dissect.ntfs`` is missing.
+(``python scripts/build-native-accel.py --crate rapid-extract``) or ``dissect.ntfs`` is missing.
 """
 
 from __future__ import annotations

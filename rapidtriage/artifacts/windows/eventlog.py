@@ -28,6 +28,7 @@ from ...core.safe_xml import UnsafeXmlError, safe_xml_fromstring, safe_xml_parse
 from .._walk import iter_evidence_paths
 from .antiforensics import redact_recovery_passwords, redact_recovery_passwords_in
 from .evtx_engine import (
+    EVTX_ENGINE_AUTO,
     NativeEvtxChunkDecoder,
     count_python_fallback,
     requested_evtx_engine,
@@ -1810,7 +1811,7 @@ class WindowsEventLogProvider:
         self.message_catalog_path = message_catalog_path
         self.structure_rows = bool(structure_rows)
         self.record_detail = record_detail
-        # None: RAPIDTRIAGE_EVTX_ENGINE decides at collect time (default python).
+        # None: RAPIDTRIAGE_EVTX_ENGINE decides at collect time (default auto).
         self.evtx_engine = validate_evtx_engine(evtx_engine) if evtx_engine is not None else None
         self._message_catalog: dict[str, dict[str, dict[str, object]]] | None = None
 
@@ -1821,6 +1822,8 @@ class WindowsEventLogProvider:
         if not self.structure_rows or self.record_detail != EVENTLOG_RECORD_DETAIL_FULL:
             parts.append(f"structure_rows={int(self.structure_rows)};record_detail={self.record_detail}")
         engine = requested_evtx_engine(self.evtx_engine)
+        if engine == EVTX_ENGINE_AUTO and resolve_evtx_engine(self.evtx_engine).native_module is None:
+            engine = "python"  # auto without the Rust module writes the rows of python
         if engine != "python":
             # Same rows, but the eventlog-file row records the decoder engine.
             parts.append(f"evtx_engine={engine}")

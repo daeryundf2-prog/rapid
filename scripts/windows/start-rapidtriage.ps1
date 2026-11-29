@@ -4,7 +4,9 @@ param(
     [int]$Port = 8765,
     [switch]$Reinstall,
     [switch]$DoctorOnly,
-    [switch]$NoBrowser
+    [switch]$NoBrowser,
+    # CI-built platform wheel (rapidtriage-*-cp3XX-win_amd64.whl) whose Rust engines to install.
+    [string]$NativeWheel = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -13,6 +15,10 @@ Set-StrictMode -Version Latest
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 $VenvPython = Join-Path $RepoRoot ".venv\Scripts\python.exe"
 $WebUrl = "http://${HostName}:${Port}"
+# Relative to where the script was started, not the repo root it moves to.
+if ($NativeWheel) {
+    $NativeWheel = (Resolve-Path -LiteralPath $NativeWheel).Path
+}
 
 function Write-Step {
     param([string]$Message)
@@ -95,6 +101,20 @@ if ($code -ne 0) {
 $code = Invoke-VenvPython @("-m", "pip", "install", "-e", ".[web]")
 if ($code -ne 0) {
     exit $code
+}
+
+# Rust engines: built when cargo is installed (also over a loading build, which may be stale), else
+# copied from -NativeWheel when one does not load.
+# Without them every parser still runs on its Python engine (same rows, slower) and doctor
+# says so; the setup never blocks the install.
+Write-Step "Installing Rust acceleration engines"
+$nativeArgs = @("scripts/install-native-engines.py")
+if ($NativeWheel) {
+    $nativeArgs += @("--wheel", $NativeWheel)
+}
+$code = Invoke-VenvPython $nativeArgs
+if ($code -ne 0) {
+    Write-Host "Rust engine setup failed (exit $code); continuing with the Python engines." -ForegroundColor Yellow
 }
 
 Write-Step "Running rapidtriage doctor"
