@@ -40,14 +40,18 @@ export interface CaseRanges {
 const UNIT_WORD: Record<Activity["unit"], string> = { day: "날", month: "달", range: "구간" };
 
 /**
- * Bounds of `[startMs, endMs)`: minute bounds when both edges sit on a minute (display-zone days,
- * months; a `to` minute covers its whole minute), else exact instants — a server bucket of odd
- * width (301 s) must not pull in the seconds around it.
+ * Bounds of `[startMs, endMs)` with a `to` the server reads as covering exactly up to `endMs`:
+ * the last minute (`…T14:59Z`) when both edges sit on a minute (display-zone days, months), else
+ * the last second (`…T00:04:32Z`, the server's second-precision `to`) — a server bucket of odd
+ * width (301 s) must neither pull in the seconds around it nor drop a fraction of its last second.
  */
 function bounds(startMs: number, endMs: number): { from: string; to: string } {
   if (startMs % 60_000 === 0 && endMs % 60_000 === 0)
     return { from: minuteBound(startMs), to: minuteBound(endMs - 1) };
-  return { from: new Date(startMs).toISOString(), to: new Date(endMs - 1).toISOString() };
+  return {
+    from: new Date(startMs).toISOString(),
+    to: `${new Date(endMs - 1).toISOString().slice(0, 19)}Z`,
+  };
 }
 
 function barRange(id: string, label: string, bar: ActivityBar, withDetail = true): QuickRange {

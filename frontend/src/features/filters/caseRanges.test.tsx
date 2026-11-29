@@ -112,6 +112,9 @@ describe("caseRanges", () => {
     expect(days).toEqual([]);
     const busiest = ranges.find((r) => r.id === "busiest");
     expect(busiest?.count).toBe(2);
+    // The bucket's last whole second as a second-precision `to`: the server includes that entire
+    // second (no fraction of 00:09:33 dropped), nothing past it.
+    expect(busiest).toMatchObject({ from: "2026-10-22T00:04:33.000Z", to: "2026-10-22T00:09:33Z" });
     for (const range of ranges) expect(selected(range.from, range.to, rowsOf(events))).toBe(range.count);
   });
 
@@ -159,7 +162,7 @@ describe("조건 panel quick ranges on a past case", () => {
     renderWithClient(
       <FilterBar filterRef={{ current: null }} query="" onQuery={() => {}} onReturnToGrid={() => {}} />,
     );
-    fireEvent.click(screen.getByRole("button", { name: /^조건/ }));
+    fireEvent.click(screen.getByTestId("filter-popover-button"));
     const group = within(screen.getByRole("dialog", { name: "조건" })).getByRole("group", {
       name: "시간 범위",
     });
@@ -220,6 +223,10 @@ describe("조건 panel quick ranges on a past case", () => {
     // 05:10 ×5 inside, 06:20 outside.
     const { from, to } = useFilterStore.getState().filters;
     expect(selected(from, to)).toBe(5);
+    // Exact instants: the chip names the seconds, so it never claims rows of the edge minutes.
+    expect(
+      screen.getByRole("button", { name: "시간 2026-10-22 13:10:00 ~ 15:10:00 KST 조건 제거" }),
+    ).toBeTruthy();
   });
 
   it("the cursor range stays pressed when the narrowed list moves the cursor; a second press clears", async () => {
@@ -229,7 +236,32 @@ describe("조건 panel quick ranges on a past case", () => {
     // The list refreshed and its focus clamped to another row (06:20).
     focus(rows[7] ?? null);
     await waitFor(() => expect(spanButton(group, "±5분").getAttribute("aria-pressed")).toBe("true"));
-    expect(cursorGroup(group).textContent).toContain("커서 10-22 14:10:00 KST ±");
+    expect(cursorGroup(group).textContent).toContain("커서 10-22 15:20:00 KST ±");
+    expect(cursorGroup(group).textContent).toContain("적용 중: 10-22 14:10:00 KST 기준");
+    fireEvent.click(spanButton(group, "±5분"));
+    expect(useFilterStore.getState().filters.from).toBeUndefined();
+  });
+
+  it("another span narrows around the live cursor, not the one the last range was applied to", async () => {
+    const group = await openPanel();
+    focus(rows[1] ?? null);
+    fireEvent.click(spanButton(group, "±5분"));
+    focus(rows[7] ?? null);
+    fireEvent.click(spanButton(group, "±1시간"));
+    expect(useFilterStore.getState().filters).toMatchObject({
+      from: "2026-10-22T05:20:00.000Z",
+      to: "2026-10-22T07:20:00.000Z",
+    });
+  });
+
+  it("a cursor range restored from the URL (reload) is pressed on the live cursor and clears", async () => {
+    // Applied before a reload: only the URL bounds are left; the grid's cursor is the same row.
+    act(() =>
+      useFilterStore.getState().patchFilters(cursorRange(Date.parse("2026-10-24T01:00:00Z"), 300_000)),
+    );
+    const group = await openPanel();
+    focus(rows[9] ?? null);
+    await waitFor(() => expect(spanButton(group, "±5분").getAttribute("aria-pressed")).toBe("true"));
     fireEvent.click(spanButton(group, "±5분"));
     expect(useFilterStore.getState().filters.from).toBeUndefined();
   });

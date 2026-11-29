@@ -67,13 +67,13 @@ export function CaseQuickRanges() {
       : patch({ from: range.from, to: range.to });
 
   const cursor = cursorOf(focusedRow, timezone);
-  // A cursor range stays pressed around the instant it was applied to, even after the narrowed
-  // list moved the cursor to another row: the second press clears it instead of re-anchoring.
-  const applied =
-    appliedCursorMs === null
-      ? undefined
-      : CURSOR_SPANS.find((span) => isRange(from, to, cursorRange(appliedCursorMs as number, span.ms)));
-  const anchorMs = applied ? appliedCursorMs : cursor.ms;
+  // The applied cursor range: around the instant it was applied to (kept while the narrowed list
+  // moves the cursor to another row), or around the live cursor (a reloaded URL). Pressing it
+  // clears it; any other span narrows around the live cursor.
+  const applied = [appliedCursorMs, cursor.ms]
+    .flatMap((at) => (at === null ? [] : CURSOR_SPANS.map((span) => ({ at, span }))))
+    .find(({ at, span }) => isRange(from, to, cursorRange(at, span.ms)));
+  const elsewhere = applied && applied.at !== cursor.ms ? applied.at : null;
 
   let rangeBody: ReactNode;
   if (histogram.isPending) rangeBody = <span className="filter-empty">사건 기간을 읽는 중…</span>;
@@ -109,31 +109,43 @@ export function CaseQuickRanges() {
       ) : null}
       <div className="filter-cursor" role="group" aria-label="커서 행 기준 범위">
         <span className="filter-range-label">
-          {anchorMs === null ? "커서 행 ±" : `커서 ${cursorLabel(anchorMs, timezone)} ±`}
+          {cursor.ms === null ? "커서 행 ±" : `커서 ${cursorLabel(cursor.ms, timezone)} ±`}
         </span>
         <div className="segmented filter-segment">
-          {CURSOR_SPANS.map((span) => (
-            <button
-              key={span.id}
-              type="button"
-              disabled={anchorMs === null}
-              aria-pressed={applied?.id === span.id}
-              aria-label={`커서 행 ${span.label}`}
-              title={anchorMs === null ? cursor.reason : undefined}
-              onClick={() => {
-                if (applied?.id === span.id) {
-                  appliedCursorMs = null;
-                  patch({ from: undefined, to: undefined });
-                } else if (anchorMs !== null) {
-                  appliedCursorMs = anchorMs;
-                  patch(cursorRange(anchorMs, span.ms));
+          {CURSOR_SPANS.map((span) => {
+            const pressed = applied?.span.id === span.id;
+            return (
+              <button
+                key={span.id}
+                type="button"
+                disabled={!pressed && cursor.ms === null}
+                aria-pressed={pressed}
+                aria-label={`커서 행 ${span.label}`}
+                title={
+                  pressed && elsewhere !== null
+                    ? `${cursorLabel(elsewhere, timezone)} ${span.label} 적용 중 — 누르면 풉니다`
+                    : cursor.ms === null
+                      ? cursor.reason
+                      : undefined
                 }
-              }}
-            >
-              {span.label}
-            </button>
-          ))}
+                onClick={() => {
+                  if (pressed) {
+                    appliedCursorMs = null;
+                    patch({ from: undefined, to: undefined });
+                  } else if (cursor.ms !== null) {
+                    appliedCursorMs = cursor.ms;
+                    patch(cursorRange(cursor.ms, span.ms));
+                  }
+                }}
+              >
+                {span.label}
+              </button>
+            );
+          })}
         </div>
+        {elsewhere !== null ? (
+          <span className="filter-empty">적용 중: {cursorLabel(elsewhere, timezone)} 기준</span>
+        ) : null}
       </div>
       {days.length > 1 ? (
         <div className="filter-days" role="group" aria-label="활동 있는 날짜">

@@ -566,7 +566,9 @@ export interface ChipLabelOptions {
 /**
  * "2026-10-22 13:45 ~ 14:59 KST": a time range read in the display zone, like the grid, the
  * 시간 개요 띠 and the palette. A bound is read as the server reads it (`Date.parse`: ISO as
- * written, `YYYY-MM-DDTHH:mm` as browser local); an unreadable one is shown as written.
+ * written, `YYYY-MM-DDTHH:mm` as browser local); an unreadable one is shown as written. Seconds
+ * show when the range does not start or end on a whole minute (커서 ±5분 around 14:10:27): a
+ * minute label would name rows the range leaves out.
  */
 export function timeRangeText(
   from: string | undefined,
@@ -578,7 +580,9 @@ export function timeRangeText(
   const toMs = range.to ? Date.parse(range.to) : null;
   if (Number.isNaN(fromMs) || Number.isNaN(toMs))
     return `${range.from?.replace("T", " ") ?? "…"} ~ ${range.to?.replace("T", " ") ?? "…"}`;
-  return formatTimeRange(fromMs, toMs, tz);
+  const { until } = timeWindow(range.from, range.to);
+  const seconds = (fromMs !== null && fromMs % 60_000 !== 0) || (until !== null && until % 60_000 !== 0);
+  return formatTimeRange(fromMs, toMs, tz, { seconds });
 }
 
 function listText(names: string[], unit: string): string {
