@@ -23,6 +23,7 @@ from .link_safe_walk import info_is_link
 HEAD_BYTES = 4096
 BATCH_SIZE = 256
 MEMORY_HEAD_LIMIT = 8 * 1024 * 1024
+SCRATCH_HEAD_LIMIT = 64 * 1024 * 1024
 DUPLICATE_HASH_LIMIT = 50 * 1024 * 1024
 FINGERPRINT_FILE_LIMIT = 5000
 FINGERPRINT_HASH_LIMIT = 16 * 1024 * 1024
@@ -86,6 +87,7 @@ def _list_dir(directory: Path):
 def _scan_file(job: tuple[Path, bool]):
     path, hash_full = job
     head = b""
+    head_complete = False
     try:
         with path.open("rb") as handle:
             head = handle.read(HEAD_BYTES)
@@ -93,6 +95,7 @@ def _scan_file(job: tuple[Path, bool]):
                 end = int.from_bytes(head[60:64], "little") + 4
                 if len(head) == HEAD_BYTES and HEAD_BYTES < end <= 65540:
                     head += handle.read(end - len(head))
+            head_complete = True
             if not hash_full:
                 return head, None, None, None
             hashers = (
@@ -108,7 +111,7 @@ def _scan_file(job: tuple[Path, bool]):
             return head, tuple(hasher.hexdigest() for hasher in hashers), None, None
     except OSError as exc:
         code = _code(exc)
-        return head, None, None if head else code, code if hash_full else None
+        return head, None, None if head_complete else code, code if hash_full else None
 
 
 class Entry(NamedTuple):
@@ -456,6 +459,8 @@ class CollectionIndex:
                 # all previously recorded offsets readable.
                 self.scratch = tempfile.TemporaryFile(dir=scratch_dir, buffering=0)
             offset = self.scratch.tell()
+            if offset + len(head) > SCRATCH_HEAD_LIMIT:
+                return None
             if self.scratch.write(head) == len(head):
                 return offset
         except OSError:
@@ -535,9 +540,7 @@ def _content(path: Path):
 def read_head(path: Path, size: int) -> bytes:
     if 0 <= size <= HEAD_BYTES:
         index, record = _content(path)
-        if record is not None:
-            if record.head_error is not None:
-                raise _os_error(record.head_error, str(path))
+        if record is not None and record.head_error is None:
             head = index.prefix(record, size)
             if head is not None:
                 return head
@@ -547,16 +550,14 @@ def read_head(path: Path, size: int) -> bytes:
 
 def magic_head(path: Path) -> bytes | None:
     index, record = _content(path)
-    if record is None:
+    if record is None or record.head_error is not None:
         return None
-    if record.head_error is not None:
-        raise _os_error(record.head_error, str(path))
     return index.prefix(record, record.length)
 
 
 def indexed_hashes(path: Path, stat_result: os.stat_result) -> dict[str, str] | None:
     index, record = _content(path)
-    if record is None:
+    if record is None or record.hash_error is not None:
         return None
     # A changed file is a miss even during a run. Fresh integrity verification
     # never goes through this lookup.
@@ -568,7 +569,7 @@ def indexed_hashes(path: Path, stat_result: os.stat_result) -> dict[str, str] | 
         stat_result.st_ino,
     ):
         return None
-    if record.hashes is None and record.hash_error is None and record.length == old.st_size:
+    if record.hashes is None and record.length == old.st_size:
         # A provider can select a short sidecar from parsing the parent. Its
         # captured head already contains every byte required for the digest.
         head = index.prefix(record, record.length)
@@ -578,8 +579,6 @@ def indexed_hashes(path: Path, stat_result: os.stat_result) -> dict[str, str] | 
                 "sha1": hashlib.sha1(head, usedforsecurity=False).hexdigest(),
                 "sha256": hashlib.sha256(head).hexdigest(),
             }
-    if record.hash_error is not None:
-        raise _os_error(record.hash_error, str(path))
     return (
         dict(zip(("md5", "sha1", "sha256"), record.hashes))
         if record.hashes is not None

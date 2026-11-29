@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from rapidtriage.core import collection_index as collect
-from rapidtriage.core import files
+from rapidtriage.core import files, hash_cache
 
 
 class CollectIOErrorTests(unittest.TestCase):
@@ -67,6 +67,40 @@ class CollectIOErrorTests(unittest.TestCase):
             payloads[path] = data
         return payloads
 
+    def test_consumers_retry_after_build_time_open_error(self):
+        path = self.root / "locked.bin"
+        data = b"SQLite format 3\x00synthetic"
+        path.write_bytes(data)
+        with patch.object(Path, "open", side_effect=PermissionError(errno.EACCES, "locked")):
+            self.build()
+        with self.subTest(consumer="signature"):
+            self.assertEqual(collect.read_head(path, 8), data[:8])
+        with self.subTest(consumer="magic"):
+            self.assertEqual(files.probe_category_magic(path, ".bin"), "sqlite")
+        with self.subTest(consumer="hash"):
+            self.assertEqual(hash_cache.compute_hashes_cached(path)["sha256"], hashlib.sha256(data).hexdigest())
+
+    def test_consumers_retry_after_interrupted_extended_prefix(self):
+        path = self.root / "synthetic.bin"
+        data = bytearray(8192)
+        data[:2] = b"MZ"
+        data[60:64] = (8000).to_bytes(4, "little")
+        data[8000:8004] = b"PE\x00\x00"
+        path.write_bytes(data)
+
+        class InterruptedPrefix(io.BytesIO):
+            def read(self, size):
+                if self.tell() >= collect.HEAD_BYTES:
+                    raise OSError(errno.EIO, "interrupted read")
+                return super().read(size)
+
+        with patch.object(Path, "open", side_effect=lambda *args: InterruptedPrefix(data)):
+            self.build()
+        with self.subTest(consumer="magic"):
+            self.assertEqual(files.probe_category_magic(path, ".bin"), "windows-pe")
+        with self.subTest(consumer="hash"):
+            self.assertEqual(hash_cache.compute_hashes_cached(path)["sha256"], hashlib.sha256(data).hexdigest())
+
     def assert_hashes_cached(self, payloads):
         with patch.object(Path, "open", side_effect=AssertionError("reopened evidence for its digest")):
             for path, data in payloads.items():
@@ -85,6 +119,23 @@ class CollectIOErrorTests(unittest.TestCase):
         for path, data in payloads.items():
             self.assertIsNone(self.index.content[str(path)].head)
             self.assertEqual(collect.read_head(path, 19), data[:19])
+
+    def test_spill_cap_preserves_saved_heads_and_releases_temporary_file(self):
+        payloads = self.make_files()
+        cap = collect.HEAD_BYTES + 10
+        with patch.object(collect, "MEMORY_HEAD_LIMIT", 0), patch.object(collect, "SCRATCH_HEAD_LIMIT", cap):
+            self.build()
+        scratch = self.index.scratch
+        self.assertEqual(os.fstat(scratch.fileno()).st_size, collect.HEAD_BYTES)
+        saved = [p for p in payloads if self.index.content[str(p)].head is not None]
+        self.assertEqual(len(saved), 1)
+        with patch.object(Path, "open", side_effect=AssertionError("lost a completed spill")):
+            self.assertEqual(collect.read_head(saved[0], 24), payloads[saved[0]][:24])
+        for path, data in payloads.items():
+            self.assertEqual(collect.read_head(path, 24), data[:24])
+        self.index.close()
+        self.assertTrue(scratch.closed)
+        self.assertEqual(list(self.work.iterdir()), [self.root])
 
     def check_failed_write(self, *, short_write):
         payloads = self.make_files()

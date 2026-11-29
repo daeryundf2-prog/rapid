@@ -131,7 +131,9 @@ fn scan_reader(mut reader: impl Read, hash_full: bool) -> FileScan {
                 .read_to_end(&mut scan.head)
             {
                 scan.head.truncate(HEAD_BYTES);
-                scan.hash_error = hash_full.then_some(error_code(&error));
+                let code = error_code(&error);
+                scan.head_error = Some(code);
+                scan.hash_error = hash_full.then_some(code);
                 return scan;
             }
         }
@@ -254,6 +256,12 @@ mod tests {
             (None, Some(5))
         );
         assert!(tail_fail.hashes.is_none());
+        let mut mz = vec![0; HEAD_BYTES];
+        mz[..2].copy_from_slice(b"MZ");
+        mz[60..64].copy_from_slice(&8000_u32.to_le_bytes());
+        let extended_fail = scan_reader(mz.as_slice().chain(Fails), false);
+        assert_eq!(extended_fail.head_error, Some(5));
+        assert_eq!(extended_fail.hash_error, None);
     }
 
     #[test]
