@@ -137,7 +137,9 @@ export function verdictLine(
 
 export function DetailContext({ row, runId }: { row: GridRow; runId: string }) {
   const { timezone } = useTimezone();
-  const position = useGridLocalStore((s) => (s.listPosition?.rowKey === row.rowKey ? s.listPosition : null));
+  // The grid's list position (any row: see the group below), and whether it is this row's.
+  const position = useGridLocalStore((s) => s.listPosition);
+  const here = position?.rowKey === row.rowKey;
   const [open, setOpen] = useState(false);
   const historyId = useId();
   const mark = rowReviewMark(row);
@@ -186,32 +188,34 @@ export function DetailContext({ row, runId }: { row: GridRow; runId: string }) {
           </button>
         ) : null}
         {position ? (
+          // Mounted for as long as the grid lists rows, whatever row it names: the viewer row and the
+          // grid's position arrive in different renders after ↑ / ↓, and an unmounted group would
+          // drop the keyboard focus on the pressed button to <body>. The count shows only while it
+          // is this row's.
           // biome-ignore lint/a11y/useSemanticElements: a labelled group of two buttons and a count, not a form fieldset
           <div className="detail-position" role="group" aria-label="지금 조건의 목록에서 위치">
             <span className="detail-position-text" title="지금 조건(필터·정렬)의 목록에서 이 행의 위치">
-              {positionText(position)}
+              {here ? positionText(position) : `– / ${n(position.count)}${position.more ? "+" : ""}`}
             </span>
-            <button
-              type="button"
-              className="viewer-icon-button"
-              aria-label={`이전 행 (${keyLabel(KEY_MAP.rowUp)})`}
-              title={`이전 행 (${keyLabel(KEY_MAP.rowUp)})`}
-              disabled={position.index === 0}
-              onClick={() => void runCommand("navigate.row.prev")}
-            >
-              <Icon name="chevron-up" />
-            </button>
-            <button
-              type="button"
-              className="viewer-icon-button"
-              aria-label={`다음 행 (${keyLabel(KEY_MAP.rowDown)})`}
-              title={`다음 행 (${keyLabel(KEY_MAP.rowDown)})`}
+            <StepButton
+              label={`이전 행 (${keyLabel(KEY_MAP.rowUp)})`}
+              icon="chevron-up"
+              reason={here && position.index === 0 ? "첫 행입니다" : undefined}
+              command="navigate.row.prev"
+            />
+            <StepButton
+              label={`다음 행 (${keyLabel(KEY_MAP.rowDown)})`}
+              icon="chevron-down"
               // At the loaded end of a lower-bound count ("1 / 1+") J cannot load the rest here.
-              disabled={position.index + 1 >= position.count}
-              onClick={() => void runCommand("navigate.row.next")}
-            >
-              <Icon name="chevron-down" />
-            </button>
+              reason={
+                here && position.index + 1 >= position.count
+                  ? position.more
+                    ? "불러온 행의 끝입니다 — 표에서 아래로 스크롤하거나 조건을 좁히세요"
+                    : "마지막 행입니다"
+                  : undefined
+              }
+              command="navigate.row.next"
+            />
           </div>
         ) : null}
       </div>
@@ -237,5 +241,38 @@ export function DetailContext({ row, runId }: { row: GridRow; runId: string }) {
         </div>
       ) : null}
     </div>
+  );
+}
+
+/**
+ * ↑ / ↓ of the position group: always the same button node. At an end it is `aria-disabled` with
+ * the reason (never natively `disabled`, which would push the keyboard focus out of it).
+ */
+function StepButton(props: {
+  label: string;
+  icon: "chevron-up" | "chevron-down";
+  reason?: string;
+  command: string;
+}) {
+  const reasonId = useId();
+  return (
+    <button
+      type="button"
+      className="viewer-icon-button"
+      aria-label={props.label}
+      aria-disabled={props.reason ? true : undefined}
+      aria-describedby={props.reason ? reasonId : undefined}
+      title={props.reason ?? props.label}
+      onClick={() => {
+        if (!props.reason) void runCommand(props.command);
+      }}
+    >
+      <Icon name={props.icon} />
+      {props.reason ? (
+        <span id={reasonId} className="visually-hidden">
+          {props.reason}
+        </span>
+      ) : null}
+    </button>
   );
 }

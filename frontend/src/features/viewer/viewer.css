@@ -1453,7 +1453,7 @@ dd:focus-within .meta-colbtn,
   white-space: nowrap;
 }
 
-.detail-position .viewer-icon-button:disabled {
+.detail-position .viewer-icon-button[aria-disabled="true"] {
   color: var(--disabled-text);
   cursor: not-allowed;
 }

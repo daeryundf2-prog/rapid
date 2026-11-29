@@ -6,7 +6,8 @@
 
 - Console detail head (craft-study S3): under the viewer header, the row's place in the list on
   screen under the current conditions ("5 / 720", "+" when the count is a lower bound — unloaded
-  pages, or filters run on the loaded pages; ↑ ↓ run K / J, ↓ off at the loaded end) and one line
+  pages, or filters run on the loaded pages; ↑ ↓ run K / J and keep the keyboard focus — the same
+  buttons stay while the grid lists rows, aria-disabled with the reason at an end) and one line
   of its verdict — glyph · verdict · who set it · when (display zone) · 변경 n회; a verdict Z put
   back names that verdict's author and time (when the record has them) and who pressed Z; a
   bookmark or report flag says when the mark last changed (마지막 변경, no name) — that unfolds

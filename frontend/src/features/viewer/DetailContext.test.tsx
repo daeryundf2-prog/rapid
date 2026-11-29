@@ -290,7 +290,7 @@ describe("DetailContext", () => {
     expect(calls[0]?.url).toBe("/api/runs/run-1/review-history?target_type=indexed_document&target_id=12");
   });
 
-  it("shows the list position only for the row the grid has focused; ↑ ↓ run K / J", () => {
+  it("counts the row only when the grid focuses it; ↑ ↓ run K / J and keep the keyboard focus", () => {
     const row = marked();
     const next = vi.fn();
     const prev = vi.fn();
@@ -303,18 +303,27 @@ describe("DetailContext", () => {
         useGridLocalStore.getState().setListPosition({ rowKey: "other", index: 4, count: 10, more: false }),
       );
       render(<DetailContext row={row} runId="run-1" />);
-      expect(screen.queryByRole("group", { name: "지금 조건의 목록에서 위치" })).toBeNull();
+      const nav = screen.getByRole("group", { name: "지금 조건의 목록에서 위치" });
+      // Another row's place: no count for this one, the group (and a focused button) stays.
+      expect(nav.textContent).toContain("– / 10");
+      const down = within(nav).getByRole("button", { name: "다음 행 (J)" });
+      down.focus();
       act(() =>
         useGridLocalStore
           .getState()
           .setListPosition({ rowKey: row.rowKey, index: 0, count: 10, more: false }),
       );
-      const nav = screen.getByRole("group", { name: "지금 조건의 목록에서 위치" });
+      expect(screen.getByRole("group", { name: "지금 조건의 목록에서 위치" })).toBe(nav);
+      expect(document.activeElement).toBe(down);
       expect(nav.textContent).toContain("1 / 10");
-      expect((within(nav).getByRole("button", { name: "이전 행 (K)" }) as HTMLButtonElement).disabled).toBe(
-        true,
-      );
-      fireEvent.click(within(nav).getByRole("button", { name: "다음 행 (J)" }));
+      // At the first row ↑ is aria-disabled (still focusable), says why and runs nothing.
+      const up = within(nav).getByRole("button", { name: "이전 행 (K)" });
+      expect(up.getAttribute("aria-disabled")).toBe("true");
+      expect((up as HTMLButtonElement).disabled).toBe(false);
+      expect(up.textContent).toContain("첫 행입니다");
+      fireEvent.click(up);
+      expect(prev).not.toHaveBeenCalled();
+      fireEvent.click(down);
       return waitFor(() => expect(next).toHaveBeenCalledTimes(1));
     } finally {
       for (const unregister of off) unregister();
@@ -383,9 +392,9 @@ describe("DataGrid publishes the focused row's place in the list", () => {
       render(<DetailContext row={useGridLocalStore.getState().focusedRow as GridRow} runId="run-1" />);
       const nav = screen.getByRole("group", { name: "지금 조건의 목록에서 위치" });
       expect(nav.textContent).toContain("1 / 1+");
-      expect((within(nav).getByRole("button", { name: "다음 행 (J)" }) as HTMLButtonElement).disabled).toBe(
-        true,
-      );
+      const down = within(nav).getByRole("button", { name: "다음 행 (J)" });
+      expect(down.getAttribute("aria-disabled")).toBe("true");
+      expect(down.textContent).toContain("불러온 행의 끝입니다");
     } finally {
       act(() => useFilterStore.getState().clearFilters());
     }
