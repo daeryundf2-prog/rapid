@@ -304,9 +304,14 @@ describe("DetailContext", () => {
       );
       render(<DetailContext row={row} runId="run-1" />);
       const nav = screen.getByRole("group", { name: "지금 조건의 목록에서 위치" });
-      // Another row's place: no count for this one, the group (and a focused button) stays.
-      expect(nav.textContent).toContain("– / 10");
+      // Another row's place: no count for this one and both buttons inert; the group (and a
+      // focused button) stays.
+      expect(nav.textContent).toContain("–");
+      expect(nav.textContent).not.toContain("/ 10");
       const down = within(nav).getByRole("button", { name: "다음 행 (J)" });
+      expect(down.getAttribute("aria-disabled")).toBe("true");
+      fireEvent.click(down);
+      expect(next).not.toHaveBeenCalled();
       down.focus();
       act(() =>
         useGridLocalStore

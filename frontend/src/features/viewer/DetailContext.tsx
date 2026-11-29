@@ -29,6 +29,7 @@ import { HistoryItem } from "../review/NotePanel";
 import { useAsync } from "./useAsync";
 
 const n = (value: number) => value.toLocaleString("ko-KR");
+const NOT_CURSOR_ROW = "이 행은 지금 표의 커서 행이 아닙니다 — 표에서 행을 고르세요";
 
 /** "12 / 720" · "12 / 250+" (the list has pages past the loaded ones). */
 export function positionText(position: ListPosition): string {
@@ -190,17 +191,23 @@ export function DetailContext({ row, runId }: { row: GridRow; runId: string }) {
         {position ? (
           // Mounted for as long as the grid lists rows, whatever row it names: the viewer row and the
           // grid's position arrive in different renders after ↑ / ↓, and an unmounted group would
-          // drop the keyboard focus on the pressed button to <body>. The count shows only while it
-          // is this row's.
+          // drop the keyboard focus on the pressed button to <body>. While the grid's cursor is on
+          // another row (a moment after a step, or the viewer kept a row the filter left out) the
+          // count is "–" and both buttons are inert: a step would move a cursor the viewer does not show.
           // biome-ignore lint/a11y/useSemanticElements: a labelled group of two buttons and a count, not a form fieldset
           <div className="detail-position" role="group" aria-label="지금 조건의 목록에서 위치">
-            <span className="detail-position-text" title="지금 조건(필터·정렬)의 목록에서 이 행의 위치">
-              {here ? positionText(position) : `– / ${n(position.count)}${position.more ? "+" : ""}`}
+            <span
+              className="detail-position-text"
+              title={
+                here ? "지금 조건(필터·정렬)의 목록에서 이 행의 위치" : "이 행은 지금 표의 커서 행이 아닙니다"
+              }
+            >
+              {here ? positionText(position) : "–"}
             </span>
             <StepButton
               label={`이전 행 (${keyLabel(KEY_MAP.rowUp)})`}
               icon="chevron-up"
-              reason={here && position.index === 0 ? "첫 행입니다" : undefined}
+              reason={!here ? NOT_CURSOR_ROW : position.index === 0 ? "첫 행입니다" : undefined}
               command="navigate.row.prev"
             />
             <StepButton
@@ -208,11 +215,13 @@ export function DetailContext({ row, runId }: { row: GridRow; runId: string }) {
               icon="chevron-down"
               // At the loaded end of a lower-bound count ("1 / 1+") J cannot load the rest here.
               reason={
-                here && position.index + 1 >= position.count
-                  ? position.more
-                    ? "불러온 행의 끝입니다 — 표에서 아래로 스크롤하거나 조건을 좁히세요"
-                    : "마지막 행입니다"
-                  : undefined
+                !here
+                  ? NOT_CURSOR_ROW
+                  : position.index + 1 >= position.count
+                    ? position.more
+                      ? "불러온 행의 끝입니다 — 뒤에 행이 더 있을 수 있습니다"
+                      : "마지막 행입니다"
+                    : undefined
               }
               command="navigate.row.next"
             />
