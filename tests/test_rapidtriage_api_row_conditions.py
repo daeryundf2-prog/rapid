@@ -19,6 +19,7 @@ try:
     from rapidtriage.api.app.row_conditions import (
         MATCH_CACHE,
         MatchedIndexCache,
+        RowConditions,
         in_geo_box,
         parse_row_conditions,
         parse_tz,
@@ -322,6 +323,19 @@ class RowConditionApiTests(unittest.TestCase):
         for endpoint in ("artifacts", "files"):
             detail = self.call(endpoint, "limit=10&family=prefetch", expect=422)["detail"]
             self.assertEqual(detail["unsupported_filters"], ["family"])
+
+    def test_timeline_family_reuses_the_span_matches(self) -> None:
+        # The 계열 개요 opens several families of one span: the span is scanned once, each family
+        # only narrows its matches (review #125 round 4).
+        MATCH_CACHE.clear()
+        window = "from=2025-05-26T00:00:00Z&to=2025-05-31T23:59:59Z"
+        self.assertEqual([e["event_type"] for e in self.call("timeline", f"limit=5&{window}&family=lnk")["events"]], ["e0"])
+        self.assertEqual(len(MATCH_CACHE), 2)  # the span, and lnk within it
+        with mock.patch.object(RowConditions, "matches", autospec=True, side_effect=RowConditions.matches) as scan:
+            page = self.call("timeline", f"limit=5&{window}&family=eventlog")
+        self.assertEqual([e["event_type"] for e in page["events"]], ["e2"])
+        self.assertEqual(scan.call_count, 0)  # no event re-read against the time conditions
+        self.assertEqual(len(MATCH_CACHE), 3)
 
     # --- review fixes (r4 V3 adversarial review) -------------------------------------------
 

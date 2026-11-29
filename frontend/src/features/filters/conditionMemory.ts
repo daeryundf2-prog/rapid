@@ -86,6 +86,9 @@ export function normalizeFilters(raw: unknown): FilterState {
   const hours = normalizeHours(src.hours);
   const content = normalizeContent(stringList(src.content));
   const geo = text(src.geo);
+  // Timeline families (계열 개요 → 타임라인): kept so a saved "계열 EVTX" set reapplies its family
+  // (the server's family= limit, row_conditions.MAX_FAMILIES).
+  const family = stringList(src.family).slice(0, 512);
   return {
     ...EMPTY_FILTERS,
     ...(text(src.from) ? { from: text(src.from) } : {}),
@@ -107,6 +110,7 @@ export function normalizeFilters(raw: unknown): FilterState {
     ...(src.partial === true ? { partial: true } : {}),
     ...(content.length ? { content } : {}),
     ...(geo && parseGeo(geo) ? { geo } : {}),
+    ...(family.length ? { family } : {}),
   };
 }
 

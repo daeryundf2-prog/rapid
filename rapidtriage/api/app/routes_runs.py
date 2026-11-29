@@ -8,6 +8,7 @@ import json
 import logging
 import re
 import zipfile
+from array import array
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -117,6 +118,7 @@ from .query_filters import strict_query_filters, with_applied_filters
 from .row_conditions import (
     MATCH_CACHE,
     RowConditions,
+    event_family,
     matched_indices,
     needs_ntfs_time,
     output_stamp,
@@ -751,11 +753,20 @@ def build_runs_router(
         def cache_key(*parts: object) -> tuple[object, ...] | None:
             return (*scope, *parts) if scope is not None else None
 
-        matched = (
-            matched_indices(events, conditions.predicate("timeline"), cache_key(conditions.cache_key()))
-            if conditions is not None
-            else None
-        )
+        def match(conds: RowConditions) -> array:
+            # A family condition narrows the time / other conditions' matches, cached apart: the
+            # 계열 개요 opens several families of one span, and each must not rescan the timeline.
+            base = conds.without_family()
+            if conds.family is None or base is None:
+                return matched_indices(events, conds.predicate("timeline"), cache_key(conds.cache_key()))
+            within = match(base)
+            family = conds.family
+            return MATCH_CACHE.get_or_compute(
+                cache_key(conds.cache_key()),
+                lambda: (index for index in within if isinstance(row := events[index], Mapping) and event_family(row) in family),
+            )
+
+        matched = match(conditions) if conditions is not None else None
         if sort_order is None:
             positions: Sequence[int] = matched if matched is not None else range(len(events))
         else:

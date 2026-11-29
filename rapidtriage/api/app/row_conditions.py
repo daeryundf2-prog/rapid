@@ -53,7 +53,7 @@ import threading
 from array import array
 from collections import OrderedDict
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from ...core.filetime import LOCAL_TIMEZONE_LABELS
@@ -695,6 +695,12 @@ class RowConditions:
 
     def predicate(self, collection: str, ntfs_time: NtfsTime | None = None) -> Callable[[Mapping[str, object]], bool]:
         return lambda row: self.matches(row, collection, ntfs_time)
+
+    def without_family(self) -> RowConditions | None:
+        """The same conditions minus ``family``; ``None`` when nothing else is left."""
+        rest = replace(self, family=None)
+        active = rest.uses_time or rest.partial or rest.content is not None or rest.geo is not None
+        return rest if active else None
 
     def cache_key(self) -> tuple[object, ...]:
         """Hashable identity of the conditions (matched-index caches)."""
