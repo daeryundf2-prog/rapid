@@ -437,6 +437,13 @@
 
 ### Fixed
 
+- `--replay-audit` warned about another native engine build (`빌드 SHA-256
+  기록 …, 현재 …`) for an engine whose build made no row on either side: an
+  engine pinned to `python` (the audit still records the loaded build) and
+  NTFS, whose run collectors are Python-only. The build is now compared only
+  when the recorded or the current engine is `rust`; a switch between engines
+  (`active`) still warns
+  (`tests/test_d16_run.py::RunAuditReceiptTests::test_replay_engine_differences_ignores_builds_no_row_used`).
 - `windows-os-account-summary` rows from `.reg` exports could differ between
   runs on the same evidence. Merging account hints for
   `windows-account-lifecycle` copied each hint shallowly, so it wrote the

@@ -309,7 +309,9 @@ def _short_sha256(value: object) -> str:
 
 def replay_engine_differences(recorded: object, current: object) -> list[str]:
     """Per engine recorded in the audit (``tool_build.native_engines``), how the current engine
-    differs: the engine the rows use (``active``) or the loaded build's sha256. An audit that
+    differs: the engine the rows use (``active``) or, when a Rust build made the rows on either
+    side, the loaded build's sha256. A build loaded while Python made the rows on both sides (an
+    engine pinned to python, NTFS's Python-only run collectors) is not compared. An audit that
     predates the record, or an engine it does not name, is not compared."""
     if not isinstance(recorded, list) or not isinstance(current, list):
         return []
@@ -322,7 +324,7 @@ def replay_engine_differences(recorded: object, current: object) -> list[str]:
         parts = []
         if entry.get("active") != present.get("active"):
             parts.append(f"사용 엔진 기록 {entry.get('active')}, 현재 {present.get('active')}")
-        if entry.get("sha256") != present.get("sha256"):
+        if entry.get("sha256") != present.get("sha256") and "rust" in (entry.get("active"), present.get("active")):
             parts.append(f"빌드 SHA-256 기록 {_short_sha256(entry.get('sha256'))}, 현재 {_short_sha256(present.get('sha256'))}")
         if parts:
             differences.append(f"{entry.get('label') or entry.get('engine')}: {'; '.join(parts)}")

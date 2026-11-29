@@ -529,6 +529,19 @@ class RunAuditReceiptTests(unittest.TestCase):
             ],
         )
 
+    def test_replay_engine_differences_ignores_builds_no_row_used(self) -> None:
+        # Python made the rows on both sides: an engine loaded only for the audit (pinned to python,
+        # or NTFS, whose run collectors are Python-only) or a rebuilt one does not change them.
+        recorded = [
+            {"engine": "evtx", "label": "EVTX", "requested": "python", "active": "python", "sha256": "1" * 64},
+            {"engine": "ntfs", "label": "NTFS", "requested": "auto", "active": "python", "sha256": "2" * 64},
+        ]
+        current = [
+            {"engine": "evtx", "label": "EVTX", "requested": "python", "active": "python", "sha256": "3" * 64},
+            {"engine": "ntfs", "label": "NTFS", "requested": "auto", "active": "python", "sha256": None},
+        ]
+        self.assertEqual(replay_engine_differences(recorded, current), [])
+
     def test_mode_is_required_without_replay(self) -> None:
         with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             main(["run", str(self.source), "--output-dir", os.fspath(self.output)])
