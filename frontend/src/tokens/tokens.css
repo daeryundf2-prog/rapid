@@ -392,6 +392,10 @@
   --status-needs-review-on: #100e0c;
   --status-report: #8770b1;
   --status-report-on: #100e0c;
+  /* Dim text sits close to the surfaces, so the tints under body text are lighter (review #109
+     P2: the 35% search hit was 3.7:1 on the viewer pane; 20% gives ≥ 4.5 on every surface). */
+  --hit-bg: color-mix(in srgb, var(--warn) 20%, transparent);
+  --selection-bg: color-mix(in srgb, var(--accent) 20%, transparent);
 
   --shadow-pop: 0 8px 24px rgb(0 0 0 / 0.5), 0 0 0 1px rgb(0 0 0 / 0.25);
 }
@@ -448,7 +452,9 @@
 
 /* Aliases — same values, older names (no new colours). Derived tints are colour-mix of
    theme tokens (no literal colour of their own; scripts/check-contrast.mjs resolves them):
-   selected row/tree item = accent 12% over surface-0; hover = text 4% over whatever is below. */
+   selected row/tree item = accent 12% over surface-0; hover = text 4% over whatever is below.
+   Component tints (badges, text selection, search hit and highlights) live here too, so the
+   contrast gate checks the text drawn on them in every mode (review #109). */
 :root {
   --bg-selected: color-mix(in srgb, var(--accent) 12%, var(--surface-0));
   --bg-hover: color-mix(in srgb, var(--text) 4%, transparent);
@@ -456,6 +462,19 @@
   --caution-bg: color-mix(in srgb, var(--warn) 10%, var(--surface-1));
   /* Input / select / textarea edge (F5): the full control line, ≥ 3:1 on every surface. */
   --field-edge: var(--line);
+  /* Search keyword in the viewer (`.viewer-hit`): 35% warn under body text (저조도: 20%). */
+  --hit-bg: color-mix(in srgb, var(--warn) 35%, transparent);
+  /* Hex byte / char highlight and the highlighted table row in the viewer. */
+  --hl-bg: color-mix(in srgb, var(--accent) 30%, transparent);
+  --hl-row-bg: color-mix(in srgb, var(--accent) 22%, transparent);
+  /* Text selection (::selection) under body text (저조도: 20%). */
+  --selection-bg: color-mix(in srgb, var(--accent) 35%, transparent);
+  /* Status badges (.badge.ok/warn/danger/info): the semantic colour as text on its own 12% tint
+     (16–18% put high-contrast and light/print badges under their text minimum, review #109). */
+  --badge-ok-bg: color-mix(in srgb, var(--ok) 12%, transparent);
+  --badge-warn-bg: color-mix(in srgb, var(--warn) 12%, transparent);
+  --badge-danger-bg: color-mix(in srgb, var(--danger) 12%, transparent);
+  --badge-info-bg: color-mix(in srgb, var(--info) 12%, transparent);
   --bg: var(--surface-0);
   --bg-panel: var(--surface-1);
   --bg-raised: var(--surface-2);

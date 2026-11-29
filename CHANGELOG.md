@@ -219,7 +219,15 @@
   light palettes were retuned to that margin
   (`frontend/src/tokens/tokens.test.ts`, `shell/settingsOverlay.test.tsx`).
   The palette's 테마 전환 keeps working (다크 ↔ 라이트); 기본(다크)으로 되돌리기
-  became 시스템 설정 따르기.
+  became 시스템 설정 따르기. The gate also checks the text on component
+  tints (status badges, text selection, the viewer's search hit, hex and
+  table highlights; review #109): 저조도 search hits and selection use a
+  20 % tint (the 35 % hit was 3.7:1 on the viewer pane), badges a 12 % tint
+  (16–18 % left light and print 정보 badges at 4.4:1 and high-contrast badges
+  under 7:1). The viewer window follows an OS light/dark change at once
+  while 시스템 설정 따르기 is on, and the folded tree strip keeps the nav
+  surface in 고대비 라이트 as in 라이트
+  (`frontend/src/features/viewer/popout/popout.test.tsx`).
 - Console verdicts and type (design PR ①, F1–F5): every review verdict has one
   glyph, a shape plus a short word (◆ 관련, ◐ 재검토, ⊘ 제외, a bookmark
   ribbon for 북마크, a page for 보고서), shared by the grid, cards, thumbnails,

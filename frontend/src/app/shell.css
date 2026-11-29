@@ -201,7 +201,7 @@ kbd {
   text-overflow: ellipsis;
 }
 
-:root[data-theme="light"] .tree-strip {
+:root:is([data-theme="light"], [data-theme="hc-light"]) .tree-strip {
   background: var(--surface-0);
 }
 
@@ -1391,19 +1391,19 @@ kbd {
 
 .badge.ok {
   color: var(--ok);
-  background: color-mix(in srgb, var(--ok) 16%, transparent);
+  background: var(--badge-ok-bg);
 }
 .badge.warn {
   color: var(--warn);
-  background: color-mix(in srgb, var(--warn) 18%, transparent);
+  background: var(--badge-warn-bg);
 }
 .badge.danger {
   color: var(--danger);
-  background: color-mix(in srgb, var(--danger) 16%, transparent);
+  background: var(--badge-danger-bg);
 }
 .badge.info {
   color: var(--info);
-  background: color-mix(in srgb, var(--info) 16%, transparent);
+  background: var(--badge-info-bg);
 }
 .badge.muted {
   color: var(--text-muted);

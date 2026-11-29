@@ -28,7 +28,7 @@ body {
 }
 
 ::selection {
-  background: color-mix(in srgb, var(--accent) 35%, transparent);
+  background: var(--selection-bg);
   color: var(--text);
 }
 

@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 // @ts-expect-error untyped node script (the check:contrast gate); its checks are reused here
@@ -67,6 +67,36 @@ describe("colour modes", () => {
       );
     expect(themes.print?.["--surface-0"]).toBe("#ffffff");
     expect(hexes(themes.print)).toEqual(hexes(themes.light));
+  });
+
+  it("text on component tints is gated: the 35% search hit in 저조도 and a 16% print info badge fail (review #109)", () => {
+    type Check = { ok: boolean; label: string; ratio: number };
+    const failing = (vars: Record<string, string>, mode: string) =>
+      (contrastChecks(vars, mode) as Check[]).filter((c) => !c.ok).map((c) => c.label);
+    const dim35 = { ...themes.dim, "--hit-bg": "color-mix(in srgb, var(--warn) 35%, transparent)" };
+    expect(failing(dim35, "dim")).toEqual(["search hit text (.viewer-hit)"]);
+    const print16 = {
+      ...themes.print,
+      "--badge-info-bg": "color-mix(in srgb, var(--info) 16%, transparent)",
+    };
+    expect(failing(print16, "print")).toEqual(["badge info text"]);
+    const hit = (contrastChecks(themes.dim, "dim") as Check[]).find((c) => c.label.startsWith("search hit"));
+    expect(hit?.ratio).toBeGreaterThan(5);
+  });
+
+  it("light-surface rules outside tokens.css cover 고대비 라이트 too (review #109: #98's folded tree strip)", () => {
+    const src = resolve(__dirname, "..");
+    const lightOnly = (readdirSync(src, { recursive: true }) as string[])
+      .filter((file) => file.endsWith(".css") && !file.endsWith("tokens.css"))
+      .flatMap((file) =>
+        readFileSync(resolve(src, file), "utf8")
+          .split("\n")
+          .filter(
+            (line) => line.includes('[data-theme="light"]') && !line.includes('[data-theme="hc-light"]'),
+          )
+          .map((line) => `${file}: ${line.trim()}`),
+      );
+    expect(lightOnly).toEqual([]);
   });
 });
 

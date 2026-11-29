@@ -88,6 +88,19 @@ const PAIRS = [
     ["status chip text", `--status-${n}-on`, `--status-${n}`, "text"],
   ]),
   ...[1, 2, 3, 4, 5, 6, 7, 8].flatMap((n) => ROWS.map((b) => [`tag-${n}`, `--tag-${n}`, b, "ui"])),
+  // Component tints (tokens.css, review #109): text drawn on them. Badges sit on panels, cards
+  // and dialogs (surface-1); text selection can be on any surface; the viewer's search hit and
+  // highlights sit on its pane (surface-1).
+  ...["ok", "warn", "danger", "info"].map((n) => [
+    `badge ${n} text`,
+    `--${n}`,
+    `--badge-${n}-bg@--surface-1`,
+    "text",
+  ]),
+  ...SURFACES.map((b) => ["selected text (::selection)", "--text", `--selection-bg@${b}`, "text"]),
+  ["search hit text (.viewer-hit)", "--text", "--hit-bg@--surface-1", "text"],
+  ["highlighted hex byte text", "--text", "--hl-bg@--surface-1", "text"],
+  ["highlighted table row text", "--text", "--hl-row-bg@--surface-1", "text"],
 ];
 
 function stripComments(s) {
