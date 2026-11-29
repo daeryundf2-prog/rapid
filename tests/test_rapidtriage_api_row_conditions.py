@@ -358,6 +358,19 @@ class RowConditionApiTests(unittest.TestCase):
         got = list(rows_at(rows, [0, 1, 2, 100, 101, 5000]))
         self.assertEqual(got, [(0, 0), (1, 1), (2, 2), (100, 100), (101, 101), (5000, 5000)])
         self.assertEqual([(s.start, s.stop) for s in reads], [(0, 3), (100, 102), (5000, 5001)])
+        # Sparse matches (one in 64) are read one by one, not through the rows between them.
+        reads.clear()
+        self.assertEqual([p for p, _ in rows_at(rows, [0, 64, 128])], [0, 64, 128])
+        self.assertEqual(sum(s.stop - s.start for s in reads), 3)
+
+    def test_match_cache_touch_keeps_an_entry_without_computing(self) -> None:
+        cache = MatchedIndexCache(max_entries=2)
+        cache.get_or_compute(("span",), lambda: [1, 2])
+        cache.get_or_compute(("other",), lambda: [3])
+        cache.touch(("span",))
+        cache.touch(("absent",))
+        cache.get_or_compute(("third",), lambda: [4])
+        self.assertEqual(list(cache._entries), [("span",), ("third",)])
 
     # --- review fixes (r4 V3 adversarial review) -------------------------------------------
 

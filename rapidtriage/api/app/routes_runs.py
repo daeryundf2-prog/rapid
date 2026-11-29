@@ -764,6 +764,9 @@ def build_runs_router(
             if conds.family is None or base is None:
                 return matched_indices(events, conds.predicate("timeline"), cache_key(conds.cache_key()))
             family = conds.family
+            # Paging a cached family keeps its span as warm as itself (the next family of the span
+            # finds it), without rebuilding a span already evicted.
+            MATCH_CACHE.touch(cache_key(base.cache_key()))
             return MATCH_CACHE.get_or_compute(
                 cache_key(conds.cache_key()),
                 lambda: (

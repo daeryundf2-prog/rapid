@@ -816,6 +816,14 @@ class MatchedIndexCache:
     def __len__(self) -> int:
         return len(self._entries)
 
+    def touch(self, key: tuple[object, ...] | None) -> None:
+        """Mark ``key`` recently used when cached (never computes it)."""
+        if key is None:
+            return
+        with self._lock:
+            if key in self._entries:
+                self._entries.move_to_end(key)
+
     def get_or_compute(self, key: tuple[object, ...] | None, compute: Callable[[], Iterable[int]]) -> array:
         if key is not None:
             with self._lock:
@@ -863,7 +871,9 @@ def matched_indices(
     )
 
 
-ROWS_AT_GAP = 64
+# A gap this short is read through (its rows parsed and dropped) rather than split into another
+# read: sparse matches (one in 64 rows) must not decode the rows between them.
+ROWS_AT_GAP = 8
 ROWS_AT_RUN = 4096
 
 
