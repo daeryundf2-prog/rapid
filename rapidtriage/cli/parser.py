@@ -2146,11 +2146,14 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="TASK",
         help="Leave one run-plan task (provider kind or stage) out before the run starts (repeatable)",
     )
-    run.add_argument(
-        "--no-kakaotalk-memory",
-        dest="kakaotalk_memory",
-        action="store_false",
-        help="Do not run the automatic KakaoTalk memory analyses (dumps found anywhere, hiberfil/pagefile residue); same as --skip-task kakaotalk-memory",
+    residue = run.add_mutually_exclusive_group()
+    residue.add_argument(
+        "--memory-residue", dest="kakaotalk_memory", action="store_true", default=None,
+        help="Include the memory residue task (default in seizure, hacking and recovery modes)",
+    )
+    residue.add_argument(
+        "--no-memory-residue", "--no-kakaotalk-memory", dest="kakaotalk_memory", action="store_false", default=None,
+        help="Omit the memory residue task in any mode",
     )
     run.add_argument(
         "--print-plan",

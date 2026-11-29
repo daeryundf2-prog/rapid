@@ -167,6 +167,7 @@ class RunRequest:
     case_db: bool = True
     skip_groups: tuple[str, ...] = ()
     skip_tasks: tuple[str, ...] = ()
+    memory_residue: bool | None = None
     media_hash_profile: str | None = None
 
     def to_dict(self) -> dict[str, object]:
@@ -192,10 +193,13 @@ class RunRequest:
             "media_hash_profile": self.media_hash_profile,
             "skip_groups": list(self.skip_groups),
             "skip_tasks": list(self.skip_tasks),
+            "memory_residue": self.memory_residue,
         }
 
     @classmethod
     def from_dict(cls, payload: Mapping[str, object]) -> RunRequest:
+        # Saved requests predating the option scheduled this task in every mode.
+        residue = payload.get("memory_residue", True)
         media_profile = payload.get("media_hash_profile", "full")
         return cls(
             root=str(payload.get("root") or ""),
@@ -226,6 +230,7 @@ class RunRequest:
             media_hash_profile=None if media_profile is None else str(media_profile),
             skip_groups=string_tuple(payload.get("skip_groups", [])),
             skip_tasks=string_tuple(payload.get("skip_tasks", [])),
+            memory_residue=None if residue is None else bool(residue),
         )
 
 
@@ -700,7 +705,10 @@ class RunJobStore:
             input_kind=str(summary["input_kind"]) if summary.get("input_kind") else None,
             dry_run=bool(safety_options.get("dry_run", False)),
             read_only=bool(safety_options.get("read_only", False)),
+            memory_residue=bool(safety_options.get("memory_residue", True)),
             media_hash_profile=str(safety_options.get("media_hash_profile", "full")),
+            skip_groups=string_tuple(safety_options.get("skip_groups", [])),
+            skip_tasks=string_tuple(safety_options.get("skip_tasks", [])),
             max_extract_size_bytes=int(safety_options.get("max_extract_size_bytes") or 0),
             max_file_count=int(safety_options.get("max_file_count") or 0),
             memory_cap_bytes=int(safety_options.get("memory_cap_bytes") or 0),
@@ -2335,6 +2343,7 @@ def execute_run_request(
             media_hash_profile=request.media_hash_profile,
             skip_groups=request.skip_groups,
             skip_tasks=request.skip_tasks,
+            memory_residue=request.memory_residue,
             actor=actor,
             control_since=control_since,
         )

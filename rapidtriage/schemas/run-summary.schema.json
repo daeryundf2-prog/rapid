@@ -255,6 +255,9 @@
           "description": "Run-plan groups skipped before the run started (r4 run plan).",
           "items": {"type": "string"}
         },
+        "memory_residue": {
+          "type": "boolean"
+        },
         "skip_tasks": {
           "type": "array",
           "description": "Run-plan tasks skipped before the run started (r4 run plan).",

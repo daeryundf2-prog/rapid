@@ -234,6 +234,7 @@ def apply_replay_audit(args: argparse.Namespace, parser: argparse.ArgumentParser
     args.e01_partition_start_sector = options.get("e01_partition_start_sector")
     args.skip_group = list(options.get("skip_groups") or [])
     args.skip_task = list(options.get("skip_tasks") or [])
+    args.kakaotalk_memory = bool(options.get("memory_residue", True))  # older runs included it in every mode
     args.resume = False
     eventlog_options = (options.get("collector_options") or {}).get("eventlog") or {}
     args.eventlog_structure_rows = bool(eventlog_options.get("structure_rows"))
@@ -385,8 +386,6 @@ def handle_run(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_s
         )
         skip_groups = list(getattr(args, "skip_group", None) or [])
         skip_tasks = list(getattr(args, "skip_task", None) or [])
-        if not getattr(args, "kakaotalk_memory", True) and "kakaotalk-memory" not in skip_tasks:
-            skip_tasks.append("kakaotalk-memory")
         if getattr(args, "print_plan", None):
             try:
                 plan = build_run_plan(
@@ -396,6 +395,7 @@ def handle_run(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_s
                     case_db=getattr(args, "case_db", True),
                     skip_groups=skip_groups,
                     skip_tasks=skip_tasks,
+                    memory_residue=args.kakaotalk_memory,
                 )
             except PlanTargetError as exc:
                 parser.error(str(exc))
@@ -442,6 +442,7 @@ def handle_run(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_s
                 case_db=getattr(args, "case_db", True),
                 skip_groups=skip_groups,
                 skip_tasks=skip_tasks,
+                memory_residue=args.kakaotalk_memory,
                 actor="cli",
                 source_image=source_image,
                 replay_of=replay_of,

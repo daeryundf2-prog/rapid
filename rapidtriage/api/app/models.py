@@ -33,6 +33,7 @@ class RunCreateRequest(BaseModel):
     #: Run plan groups/tasks left out before the run starts (``GET /api/run-plan/preview`` ids).
     skip_groups: list[str] = Field(default_factory=list, max_length=64)
     skip_tasks: list[str] = Field(default_factory=list, max_length=256)
+    memory_residue: bool | None = None
 
 
 class RunRetryRequest(BaseModel):

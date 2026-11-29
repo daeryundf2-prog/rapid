@@ -392,6 +392,7 @@ def run_request_from_body(request: RunCreateRequest, *, root: str | None = None,
         known_good_max_hash_bytes=request.known_good_max_hash_bytes,
         skip_groups=skip_groups,
         skip_tasks=skip_tasks,
+        memory_residue=request.memory_residue,
     )
 
 
