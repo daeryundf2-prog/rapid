@@ -325,6 +325,10 @@ test("Q-A3: every visible control does something (request, URL/aria change, or d
   const unresponsive: string[] = [];
   for (const collection of COLLECTIONS) {
     await openRoute(page, collection);
+    // openRoute is a same-document hash change, so focus left by the previous collection's controls
+    // stays put (observed: on #main when 출력물 opened after 검토). Start each collection the way a fresh
+    // load does, from <body>: else the skip link (control 0) would focus the #main it is already on.
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     const total = await page.locator("button,[role=button],a[href]").count();
     for (let i = 0; i < total; i++) {
       // Re-open every few controls: an earlier click may have navigated or opened an overlay.

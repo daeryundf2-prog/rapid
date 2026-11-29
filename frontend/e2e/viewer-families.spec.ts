@@ -118,6 +118,10 @@ test("Q-F3/Q-F4: Ctrl+Shift+V opens the viewer window; it follows J/K; closing i
     "검토 표시: 관련 있음",
     { timeout: 5000 },
   );
+  // The mark's toast (bottom-right) keeps clear of the rail: over the rail's foot a toast took the
+  // click meant for 되돌리기, and an error toast stays there until it is closed.
+  await expect(page.getByTestId("toast").first()).toBeVisible();
+  await page.getByTestId("viewer-popout-return").click({ trial: true, timeout: 2000 });
   // The token reached the window by postMessage (its sessionStorage copy had none), never the URL.
   const stored = await popup.evaluate(() => window.sessionStorage.getItem("rapidtriage.authToken"));
   expect(stored).toBe(TOKEN);
@@ -287,10 +291,13 @@ test("Q-F14/Q-F15: R/X/B marks show one verdict glyph each, never a row tint; th
   await row.focus();
   await page.keyboard.press("r");
   await expect(row).toHaveAttribute("data-mark", "relevant");
+  // A verdict moves the list to the next row (판정 후 이동: 다음 행, F17); K comes back to judge it again.
+  await page.keyboard.press("k");
   await expect(row).toHaveAttribute("aria-description", "검토 표시: 관련 있음");
   await expect.poll(() => rowVerdict(row)).toBe("relevant");
   await page.keyboard.press("x");
   await expect(row).toHaveAttribute("data-mark", "excluded");
+  await page.keyboard.press("k");
   await expect(row).toHaveAttribute("aria-description", "검토 표시: 제외");
   await expect.poll(() => rowVerdict(row)).toBe("excluded");
   await page.mouse.move(0, 0);
