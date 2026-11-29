@@ -1,7 +1,7 @@
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 
 // Smoke tests for the redesigned console (Layout.tsx testids: workbench-shell, tree-region,
 // grid-region, viewer-region; viewer region is named "원본 뷰어"). Rewritten from the
@@ -51,49 +51,142 @@ test("workbench shell renders the tree, grid and viewer regions and switches the
   await page.getByRole("menuitemradio", { name: /시스템 설정 따르기/ }).click();
 });
 
-test("status bar at 390, 768 and 1280: run facts, 기록 이름, zone and connection never overlap (F22)", async ({
-  page,
-}) => {
+// The status bar (F22, #121 review): with the server's 기록 이름 unset ("미지정") and set to a long
+// name (RAPIDTRIAGE_REVIEWER, mocked through /api/whoami), in every colour mode.
+const MODES = ["dark", "light", "hc-dark", "hc-light", "cvd", "dim"] as const;
+const ACTORS = [null, "kim.minsu-analyst"] as const;
+
+async function openTimeline(page: Page, actor: string | null, mode = "dark") {
+  await page.route("**/api/whoami", (route) =>
+    route.fulfill({ json: { actor, source: actor ? "env" : null, per_user_tokens: false } }),
+  );
+  await page.addInitScript((value) => window.localStorage.setItem("rapidtriage.v2.theme", value), mode);
   await page.goto(`/v2/#token=${TOKEN}`);
   await page.evaluate((run) => {
     window.location.hash = `#/case/${run}/timeline`;
   }, runId);
-  const bar = page.getByTestId("statusbar");
-  for (const width of [390, 768, 1280]) {
-    await page.setViewportSize({ width, height: 844 });
-    await expect(bar.getByTestId("status-connection")).toHaveText("연결됨");
-    await expect(bar.getByText("오류 0")).toBeVisible();
-    // Every visible leaf fact in the bar, cut to its clipping ancestors (ContextHint yields by
-    // clipping its own box): inside the bar, and no two overlapping.
-    const boxes = await bar.evaluate((el) => {
-      const barBox = el.getBoundingClientRect();
-      const visible = (n: HTMLElement) => {
-        const box = n.getBoundingClientRect();
-        let [left, right] = [box.left, box.right];
-        for (let p = n.parentElement; p && p !== el; p = p.parentElement) {
-          if (getComputedStyle(p).overflowX === "visible") continue;
-          const clip = p.getBoundingClientRect();
-          [left, right] = [Math.max(left, clip.left), Math.min(right, clip.right)];
+  await expect(page.locator("html")).toHaveAttribute("data-theme", mode);
+  return page.getByTestId("statusbar");
+}
+
+for (const actor of ACTORS) {
+  for (const mode of MODES) {
+    test(`status bar at 390, 721, 768 and 1280 (기록 이름 ${actor ?? "미지정"}, ${mode}): nothing overlaps or spills (F22)`, async ({
+      page,
+    }) => {
+      const bar = await openTimeline(page, actor, mode);
+      for (const width of [390, 721, 768, 1280]) {
+        await page.setViewportSize({ width, height: 844 });
+        await expect(bar.getByTestId("status-connection")).toHaveText("연결됨");
+        await expect(bar.getByText("오류 0")).toBeVisible();
+        // Measure with 기록 이름 drawn: the text on wide bars, the person button on phones.
+        await expect(bar.getByTestId(width > 720 ? "status-actor" : "status-actor-trigger")).toBeVisible();
+        // The bar's items (ContextHint with its divider, 기록 이름, zone, connection) as boxes, and every
+        // visible leaf fact cut to its clipping ancestors: no two items overlap, no fact spills out
+        // of its item (the run facts drew past their box at 721), none leaves the bar.
+        const found = await bar.evaluate((el) => {
+          const visible = (n: HTMLElement) => {
+            const box = n.getBoundingClientRect();
+            let [left, right] = [box.left, box.right];
+            for (let p = n.parentElement; p && p !== el; p = p.parentElement) {
+              if (getComputedStyle(p).overflowX === "visible") continue;
+              const clip = p.getBoundingClientRect();
+              [left, right] = [Math.max(left, clip.left), Math.min(right, clip.right)];
+            }
+            return { left, right, height: box.height };
+          };
+          const items = [...el.children]
+            .map((n, index) => {
+              const { left, right, height } = n.getBoundingClientRect();
+              return { index, text: n.textContent?.trim() || n.className, left, right, height };
+            })
+            .filter((b) => b.right - b.left > 0 && b.height > 0);
+          const leaves = [...el.querySelectorAll<HTMLElement>("span, button, a, time")]
+            .filter((n) => n.childElementCount === 0 && n.textContent?.trim())
+            .filter((n) => getComputedStyle(n).clipPath === "none") // .visually-hidden text
+            .map((n) => {
+              const item = [...el.children].findIndex((child) => child.contains(n));
+              return { item, text: n.textContent?.trim() ?? "", ...visible(n) };
+            })
+            .filter((b) => b.right - b.left > 0 && b.height > 0);
+          const { left, right } = el.getBoundingClientRect();
+          return { bar: { left, right }, items, leaves };
+        });
+        const within = (a: { left: number; right: number }, b: { left: number; right: number }) =>
+          a.left >= b.left - 0.5 && a.right <= b.right + 0.5;
+        const problems: string[] = [];
+        for (const leaf of found.leaves) {
+          if (!within(leaf, found.bar)) problems.push(`${width}: ${leaf.text} leaves the bar`);
+          const item = found.items.find((b) => b.index === leaf.item);
+          if (item && !within(leaf, item)) problems.push(`${width}: ${leaf.text} spills out of ${item.text}`);
         }
-        return { left, right, height: box.height };
-      };
-      return [...el.querySelectorAll<HTMLElement>("span, button, a, time")]
-        .filter((n) => n.childElementCount === 0 && n.textContent?.trim())
-        .map((n) => ({ text: n.textContent?.trim() ?? "", ...visible(n) }))
-        .filter((b) => b.right - b.left > 0 && b.height > 0)
-        .map((b) => ({ ...b, inside: b.left >= barBox.left - 0.5 && b.right <= barBox.right + 0.5 }));
-    });
-    expect(boxes.filter((b) => !b.inside).map((b) => `${width}: ${b.text}`)).toEqual([]);
-    const overlaps: string[] = [];
-    boxes.forEach((a, i) => {
-      for (const b of boxes.slice(i + 1)) {
-        if (a.left < b.right - 0.5 && b.left < a.right - 0.5)
-          overlaps.push(`${width}: ${a.text} × ${b.text}`);
+        for (const [list, label] of [
+          [found.items, "item"],
+          [found.leaves, "text"],
+        ] as const) {
+          list.forEach((a, i) => {
+            for (const b of list.slice(i + 1)) {
+              if (a.left < b.right - 0.5 && b.left < a.right - 0.5)
+                problems.push(`${width}: ${label} ${a.text} × ${b.text}`);
+            }
+          });
+        }
+        expect(problems).toEqual([]);
       }
     });
-    expect(overlaps).toEqual([]);
   }
-});
+}
+
+for (const actor of ACTORS) {
+  test(`at 390 기록 이름 (${actor ?? "미지정"}) is a person button whose popover names it; menus open above the bar (#121 P3)`, async ({
+    page,
+  }) => {
+    const bar = await openTimeline(page, actor);
+    const text = `기록 이름 ${actor ?? "미지정"}`;
+    await page.setViewportSize({ width: 1280, height: 844 });
+    await expect(bar.getByTestId("status-actor")).toHaveText(text);
+    await expect(bar.getByTestId("status-actor")).toHaveAttribute("title", new RegExp(`^${text}\\n`));
+    await expect(bar.getByTestId("status-actor-trigger")).toBeHidden();
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(bar.getByTestId("status-actor")).toBeHidden();
+    const trigger = bar.getByRole("button", { name: text, exact: true });
+    await expect(trigger).toBeVisible();
+    await expect(trigger).toHaveAttribute("title", new RegExp(`^${text}\\n`));
+    await expect(trigger).toHaveAttribute("aria-expanded", "false");
+
+    // Painted, not cut off by the 28px bar: the point at the panel's centre belongs to it.
+    const painted = (selector: string) =>
+      page.locator(selector).evaluate((n) => {
+        const b = n.getBoundingClientRect();
+        const hit = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
+        return hit !== null && n.contains(hit);
+      });
+
+    // Keyboard: Enter on the focused button opens the popover, Esc closes it and returns focus.
+    await trigger.focus();
+    await page.keyboard.press("Enter");
+    const popover = page.getByRole("dialog", { name: text });
+    await expect(popover).toBeVisible();
+    await expect(trigger).toHaveAttribute("aria-expanded", "true");
+    await expect(popover.getByTestId("status-actor-name")).toHaveText(actor ?? "미지정");
+    await expect(popover).toContainText(actor ? "RAPIDTRIAGE_REVIEWER" : "local-user");
+    expect(await painted(".status-actor-popover")).toBe(true);
+    await page.keyboard.press("Escape");
+    await expect(popover).toBeHidden();
+    await expect(trigger).toBeFocused();
+    await page.keyboard.press("Space");
+    await expect(popover).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(popover).toBeHidden();
+
+    // The zone menu next to it opens above the bar too.
+    await bar.getByTestId("status-tz-menu").getByRole("button").click();
+    await expect(page.getByRole("menu")).toBeVisible();
+    expect(await painted('[data-testid="status-tz-menu"] [role="menu"]')).toBe(true);
+    await page.keyboard.press("Escape");
+  });
+}
 
 test("collection tree drives the grid and a row opens the viewer", async ({ page }) => {
   await page.goto(`/v2/#token=${TOKEN}`);

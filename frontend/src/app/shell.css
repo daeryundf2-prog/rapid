@@ -757,7 +757,10 @@ kbd {
   color: var(--text-muted);
   flex: none;
   white-space: nowrap;
-  overflow: hidden;
+  /* Clip sideways only: the zone menu and the 기록 이름 popover open upwards out of the bar. */
+  position: relative;
+  overflow-x: clip;
+  overflow-y: visible;
 }
 
 .statusbar .mono {
@@ -769,13 +772,13 @@ kbd {
   padding: 0 var(--space-2);
 }
 
-/* The run facts never clip (F22): id, status and 오류 n stay whole; only the plan text yields. */
+/* The run facts never clip or shrink (F22): id, status and 오류 n stay whole, and the box holds
+   them, so nothing after it (ContextHint's divider, 기록 이름) draws over "오류 n". */
 .status-run {
   display: flex;
   align-items: center;
   gap: var(--space-3);
-  flex: 0 1 auto;
-  min-width: 0;
+  flex: none;
 }
 
 /* One run fact group ("런 … · 완료 · 오류 0"), then the run actions behind a divider. */
@@ -790,9 +793,11 @@ kbd {
   flex: none;
 }
 
+/* The plan text ("그룹 7/23 · 태스크 19/36 · 실행 중: …") is the one run fact that clips; 진행 상세 has it all. */
 .status-group > .status-text {
   flex: 0 1 auto;
   min-width: 0;
+  max-width: 40ch;
 }
 
 .status-sep {
@@ -849,6 +854,49 @@ kbd {
 
 .status-connection.error {
   color: var(--danger);
+}
+
+/* 기록 이름 yields before the run facts (#121 review P2): a long name ends in "…", the tooltip keeps it. */
+.status-actor {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Phones fold 기록 이름 into a person button (#121 review P3); the popover opens above the bar's end. */
+.status-actor-compact {
+  display: none;
+  flex: none;
+}
+
+.statusbar .button.status-actor-trigger {
+  width: 22px;
+  padding: 0;
+  justify-content: center;
+  color: var(--text);
+}
+
+.statusbar .status-actor-popover {
+  left: auto;
+  right: var(--space-2);
+  gap: var(--space-1);
+  min-width: 220px;
+  max-width: min(360px, calc(100vw - 2 * var(--space-2)));
+  font-family: var(--font-ui);
+  white-space: normal;
+}
+
+.status-actor-name {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: var(--fs-body);
+  overflow-wrap: anywhere;
+}
+
+.status-actor-note {
+  margin: 0;
+  color: var(--text-muted);
 }
 
 .status-connection-wrap,
@@ -934,16 +982,20 @@ kbd {
 }
 
 @media (max-width: 720px) {
-  /* Phones (F22): the run facts stay whole, so 기록 이름 (ServerActor) and its divider step aside;
-     with ContextHint and the zone menu it drew over "완료 · 오류 n" at 390. */
+  /* Phones (F22): the run facts stay whole, so 기록 이름 (ServerActor) folds into its person
+     button and the zone into its menu; as text they drew over "완료 · 오류 n" at 390. */
   .statusbar .status-hint,
   .statusbar .status-tz,
   .statusbar .status-actor,
-  .statusbar .status-actor + .status-sep,
+  .statusbar .status-actor-sep,
   .status-progress,
   .status-run .status-text,
   .status-run [data-testid="run-plan-open"] {
     display: none;
+  }
+
+  .statusbar .status-actor-compact {
+    display: inline-flex;
   }
 
   .status-hint + .statusbar-spacer {
@@ -957,6 +1009,18 @@ kbd {
   .statusbar {
     gap: var(--space-2);
     padding: 0 var(--space-2);
+  }
+}
+
+@media (max-width: 480px) {
+  /* Narrowest phones (F22): "연결됨" leaves its dot on screen so the person button fits; screen
+     readers still read it, and 연결 중… / 연결 끊김 stay written. */
+  .statusbar .status-connection.ok {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
 }
 
