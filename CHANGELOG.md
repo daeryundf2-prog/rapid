@@ -466,10 +466,12 @@
   replayed into the audited run's own folder: the run rebuilt its case DB and
   audit before the carry read them, so the examiner's review marks were gone
   (0 of 10 left, exit 0). A replay whose output folder is the audited folder
-  (the audit's folder, or the output folder the audit records when only the
-  audit was handed over) now stops before writing anything and asks for
-  another `--output-dir`; `--print-plan` still previews
-  (`tests/test_d16_run.py::RunAuditReceiptTests::test_replay_refuses_the_audited_output_folder`).
+  (the audit's folder, or the output folder the audit records when a run audit
+  is there, for an audit handed over alone) now stops before writing anything
+  and asks for another `--output-dir`; `--print-plan` still previews, and a
+  recorded folder this host cannot enter or that holds no run does not stop it
+  (`tests/test_d16_run.py::RunAuditReceiptTests::test_replay_refuses_the_audited_output_folder`,
+  `…::test_replay_on_another_host_runs_beside_a_same_spelling_or_closed_recorded_folder`).
 - `windows-os-account-summary` rows from `.reg` exports could differ between
   runs on the same evidence. Merging account hints for
   `windows-account-lifecycle` copied each hint shallowly, so it wrote the

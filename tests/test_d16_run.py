@@ -514,6 +514,30 @@ class RunAuditReceiptTests(unittest.TestCase):
         self.assertTrue(json.loads(plan.getvalue()))
         self.assertEqual({path: sha256(path) for path in before}, before)
 
+    def test_replay_on_another_host_runs_beside_a_same_spelling_or_closed_recorded_folder(self) -> None:
+        # The audit handed over alone, replayed on a host where the recorded output path is an
+        # empty folder of its own, or sits under a folder this user may not enter.
+        run_cli(self.source, self.output, *self.args)
+        audit = read_json(self.output / "rapidtriage-run-audit.json")
+        handoff = self.base / "handoff" / "rapidtriage-run-audit.json"
+        handoff.parent.mkdir()
+        same_spelling = self.base / "same-spelling"
+        same_spelling.mkdir()
+        closed = self.base / "closed"
+        (closed / "run").mkdir(parents=True)
+        closed.chmod(0)
+        replay = self.base / "replay"
+        replay.mkdir()
+        try:
+            for recorded, destination in ((same_spelling, same_spelling), (closed / "run", replay)):
+                with self.subTest(recorded=recorded):
+                    audit["provenance"]["options"]["output_dir"] = str(recorded)
+                    handoff.write_text(json.dumps(audit), encoding="utf-8")
+                    run_cli(self.source, destination, "--replay-audit", str(handoff))
+                    self.assertTrue((destination / "rapidtriage-run-audit.json").is_file())
+        finally:
+            closed.chmod(0o700)
+
     def test_replay_warns_when_a_recorded_native_engine_differs(self) -> None:
         run_cli(self.source, self.output, *self.args)
         audit_path = self.output / "rapidtriage-run-audit.json"

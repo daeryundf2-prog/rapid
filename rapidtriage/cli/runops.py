@@ -303,6 +303,22 @@ def apply_replay_audit(args: argparse.Namespace, parser: argparse.ArgumentParser
     return rule_set
 
 
+def _replays_into_audited_run(output_dir: Path, replay_of: Mapping[str, object]) -> bool:
+    """Whether the replay's output folder holds the audited run, which the run would rebuild
+    (case DB with its review marks, audit) before the decisions are carried: the audit's own
+    folder, or the output folder the audit records when a run audit is there (only the audit was
+    handed over). A folder this host cannot inspect is not the audited run."""
+    recorded = str(replay_of.get("recorded_output_dir") or "")
+    try:
+        if not output_dir.is_dir():
+            return False
+        if output_dir.samefile(str(replay_of["output_dir"])):
+            return True
+        return bool(recorded) and (Path(recorded) / "rapidtriage-run-audit.json").is_file() and output_dir.samefile(recorded)
+    except OSError:
+        return False
+
+
 def _short_sha256(value: object) -> str:
     return str(value)[:12] if value else "없음"
 
@@ -407,12 +423,7 @@ def handle_run(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_s
                 parser.error(f"--source-image: 원본 이미지 파일이 없습니다: {image}")
             source_image = {"path": str(image), "sha256": known_good_feed_sha256(image), "size": image.stat().st_size}
         replay_of = getattr(args, "replay_of", None)
-        if replay_of and output_dir.is_dir() and any(
-            folder and Path(folder).is_dir() and output_dir.samefile(folder)
-            for folder in (str(replay_of["output_dir"]), str(replay_of.get("recorded_output_dir") or ""))
-        ):
-            # The audit's folder, or the output folder it records when only the audit was copied:
-            # the run would rebuild that folder's case DB (its review marks) and audit.
+        if replay_of and _replays_into_audited_run(output_dir, replay_of):
             parser.error(
                 f"--replay-audit: 출력 폴더 {output_dir}는 감사한 실행의 폴더입니다. 그대로 재생하면 원본 출력과 검토 결정을 "
                 "덮어씁니다. --output-dir로 다른 폴더를 지정하세요."
