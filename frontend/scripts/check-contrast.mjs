@@ -1,8 +1,9 @@
 #!/usr/bin/env node
-// WCAG 2.1 contrast gate for src/tokens/tokens.css (plan §4.4 / Q-A6).
-// Text pairs need >= 4.5:1; large text, UI borders, focus rings and status/tag
-// indicators (non-text) need >= 3:1. Status colours must also stay apart under colour-vision
-// deficiency (F1, see STATUS_SEPARATION below). Exit code 1 when any check fails.
+// WCAG 2.1 contrast gate for src/tokens/tokens.css (plan §4.4 / Q-A6), run on every colour mode.
+// Text pairs need >= 4.5:1 (high-contrast modes: 7:1, WCAG AAA); UI borders, focus rings and
+// status/tag indicators (non-text) need >= 3:1 (high-contrast modes: 4.5:1). Status colours must
+// also stay apart under colour-vision deficiency (F1, see STATUS_SEPARATION below), and the dim
+// mode must stay dim and warm (DIM_LIMITS). Exit code 1 when any check fails.
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -13,7 +14,40 @@ const cssPath = resolve(here, process.argv[2] ?? "../src/tokens/tokens.css");
 const TEXT = 4.5;
 const UI = 3;
 
-/** [label, foreground token, background token, minimum ratio, kind] */
+/** Colour modes: one complete token block each (`:root[data-theme="<mode>"]`), plus print. */
+export const MODES = ["dark", "light", "hc-dark", "hc-light", "cvd", "dim", "print"];
+/**
+ * Minimum ratios per pair kind: "text" (4.5:1), "ui" (status dots, tags, icons; 3:1) and "line"
+ * (control borders, input edges, the focus ring; 3:1). High-contrast modes ask for AAA text and
+ * 4.5:1 lines; their status and tag colours keep 3:1 (WCAG 1.4.11) so five verdicts, three
+ * semantic colours and eight tags still fit apart in the gamut.
+ */
+const DEFAULT_CONTRAST = { text: TEXT, ui: UI, line: UI };
+export const MODE_CONTRAST = {
+  "hc-dark": { text: 7, ui: UI, line: 4.5 },
+  "hc-light": { text: 7, ui: UI, line: 4.5 },
+};
+export function contrastMinimum(mode, kind) {
+  return (MODE_CONTRAST[mode] ?? DEFAULT_CONTRAST)[kind];
+}
+/**
+ * 저조도 (dim): every colour token at most this relative luminance (dark mode text is ≈ 0.81),
+ * and the text / surface neutrals warm (blue channel below red), for long night sessions.
+ */
+export const DIM_LIMITS = {
+  maxLuminance: 0.42,
+  warm: [
+    "--surface-0",
+    "--surface-1",
+    "--surface-2",
+    "--surface-3",
+    "--text",
+    "--text-muted",
+    "--text-subtle",
+    "--line",
+  ],
+};
+
 const STATUSES = ["relevant", "bookmark", "excluded", "needs-review", "report"];
 // Forensic Slate surfaces (U-V1): app bg, panels, raised controls, popovers/toasts.
 const SURFACES = ["--surface-0", "--surface-1", "--surface-2", "--surface-3"];
@@ -24,48 +58,60 @@ const HOVERS = ["--bg-hover@--surface-0", "--bg-hover@--surface-1"];
 const ROWS = [...SURFACES, "--bg-selected", ...HOVERS];
 // Dialog caution box (tokens.css --caution-bg): body text, its title and the warn icon.
 const CAUTION = "--caution-bg";
+/** [label, foreground token, background token, kind ("text" | "ui" | "line", see MODE_CONTRAST)] */
 const PAIRS = [
-  ...ROWS.map((b) => ["text", "--text", b, TEXT, "text"]),
-  ...ROWS.map((b) => ["muted text", "--text-muted", b, TEXT, "text"]),
-  ...ROWS.map((b) => ["subtle text (placeholders, hints)", "--text-subtle", b, TEXT, "text"]),
-  ...SURFACES.map((b) => ["accent (links)", "--accent", b, TEXT, "text"]),
-  ...ROWS.map((b) => ["focus ring / selected-row bar", "--focus", b, UI, "ui"]),
+  ...ROWS.map((b) => ["text", "--text", b, "text"]),
+  ...ROWS.map((b) => ["muted text", "--text-muted", b, "text"]),
+  ...ROWS.map((b) => ["subtle text (placeholders, hints)", "--text-subtle", b, "text"]),
+  ...SURFACES.map((b) => ["accent (links)", "--accent", b, "text"]),
+  ...ROWS.map((b) => ["focus ring / selected-row bar", "--focus", b, "line"]),
   ...["--accent", "--accent-hover", "--accent-active", "--danger"].map((b) => [
     "on-accent text",
     "--on-accent",
     b,
-    TEXT,
     "text",
   ]),
-  ["disabled text", "--disabled-text", "--disabled-bg", TEXT, "text"],
+  ["disabled text", "--disabled-text", "--disabled-bg", "text"],
   // Disabled outlined buttons (controls.css) sit on the bare surface, not on a fill.
-  ...SURFACES.map((b) => ["disabled text (outlined button)", "--disabled-text", b, TEXT, "text"]),
-  ["caution text", "--text", CAUTION, TEXT, "text"],
-  ["caution muted text", "--text-muted", CAUTION, TEXT, "text"],
-  ["caution icon / bar", "--warn", CAUTION, UI, "ui"],
-  ...SURFACES.map((b) => ["border/line (controls)", "--line", b, UI, "ui"]),
+  ...SURFACES.map((b) => ["disabled text (outlined button)", "--disabled-text", b, "text"]),
+  ["caution text", "--text", CAUTION, "text"],
+  ["caution muted text", "--text-muted", CAUTION, "text"],
+  ["caution icon / bar", "--warn", CAUTION, "ui"],
+  ...SURFACES.map((b) => ["border/line (controls)", "--line", b, "line"]),
   // Input / select / textarea edges (tokens.css --field-edge, F5).
-  ...SURFACES.map((b) => ["input edge", "--field-edge", b, UI, "ui"]),
+  ...SURFACES.map((b) => ["input edge", "--field-edge", b, "line"]),
   ...["--ok", "--warn", "--danger", "--info", "--deleted"].flatMap((f) =>
-    ROWS.map((b) => [`status ${f.slice(2)}`, f, b, TEXT, "text"]),
+    ROWS.map((b) => [`status ${f.slice(2)}`, f, b, "text"]),
   ),
   ...STATUSES.flatMap((n) => [
-    ...ROWS.map((b) => [`status-${n} (dot / UI colour)`, `--status-${n}`, b, UI, "ui"]),
-    ["status chip text", `--status-${n}-on`, `--status-${n}`, TEXT, "text"],
+    ...ROWS.map((b) => [`status-${n} (dot / UI colour)`, `--status-${n}`, b, "ui"]),
+    ["status chip text", `--status-${n}-on`, `--status-${n}`, "text"],
   ]),
-  ...[1, 2, 3, 4, 5, 6, 7, 8].flatMap((n) => ROWS.map((b) => [`tag-${n}`, `--tag-${n}`, b, UI, "ui"])),
+  ...[1, 2, 3, 4, 5, 6, 7, 8].flatMap((n) => ROWS.map((b) => [`tag-${n}`, `--tag-${n}`, b, "ui"])),
+  // Component tints (tokens.css, review #109): text drawn on them. Badges sit on panels, cards
+  // and dialogs (surface-1); text selection can be on any surface; the viewer's search hit and
+  // highlights sit on its pane (surface-1).
+  ...["ok", "warn", "danger", "info"].map((n) => [
+    `badge ${n} text`,
+    `--${n}`,
+    `--badge-${n}-bg@--surface-1`,
+    "text",
+  ]),
+  ...SURFACES.map((b) => ["selected text (::selection)", "--text", `--selection-bg@${b}`, "text"]),
+  ["search hit text (.viewer-hit)", "--text", "--hit-bg@--surface-1", "text"],
+  ["highlighted hex byte text", "--text", "--hl-bg@--surface-1", "text"],
+  ["highlighted table row text", "--text", "--hl-row-bg@--surface-1", "text"],
 ];
 
 function stripComments(s) {
   return s.replace(/\/\*[\s\S]*?\*\//g, "");
 }
 
-/** Theme of one rule: `@media print` → print, `:not([data-theme])` → light-os, `[data-theme="light"]` → light, else dark. */
+/** Mode of one rule: `@media print` → print, `[data-theme="<mode>"]` → that mode, else dark. */
 function themeOf(selector, ancestors) {
   if (ancestors.some((a) => /^@media\s+print\b/.test(a))) return "print";
-  if (selector.includes(":not([data-theme])")) return "light-os";
-  if (selector.includes('data-theme="light"')) return "light";
-  return "dark";
+  const named = /data-theme="([\w-]+)"/.exec(selector.replace('data-theme="dark"', ""));
+  return named ? named[1] : "dark";
 }
 
 /**
@@ -103,7 +149,7 @@ export function parseThemes(css) {
     Object.entries(raw.dark ?? {}).filter(([, v]) => /^var\(--[\w-]+\)$/.test(v) || /^color-mix\(/.test(v)),
   );
   const themes = {};
-  for (const name of ["dark", "light", "light-os", "print"]) {
+  for (const name of MODES) {
     if (raw[name]) themes[name] = name === "dark" ? raw[name] : { ...aliases, ...raw[name] };
   }
   return themes;
@@ -192,19 +238,20 @@ export function contrast(fg, bg) {
 }
 
 // --- Status separation under colour-vision deficiency (F1) -------------------------------
-// The five review-status colours must be told apart from each other and from the semantic
-// danger / warn / accent colours, also by deuteranopes and protanopes. Each pair is simulated
-// with the Machado, Oliveira & Fernandes (2009) matrices at severity 1.0 (applied to linear
-// sRGB) and compared with CIEDE2000 ΔE00:
-//   - normal vision ≥ 20 (clearly different hues side by side),
-//   - deuteranopia and protanopia ≥ 10 (a small glyph still reads as a different colour; ΔE00
-//     ≈ 2 is a just-noticeable difference, ≈ 10 a plainly different swatch at 13–14px),
-//   - tritanopia ≥ 10 between two statuses (two verdicts never share a colour for anyone),
-//   - 관련 있음 vs danger ≥ 25 under normal vision (red stays the error colour).
-// Neighbours (--ok and the --tag-* palette) always come with their own text (the 완료 tone chip,
-// the tag name), so they need only be no near-twin of a status: normal vision ≥ 10.
-// Tritanopia against danger / warn / accent and CVD against the neighbours are printed for
-// information only (rare; the glyph shapes carry the meaning).
+// The five review-status colours must be told apart from each other, from the semantic
+// danger / warn / accent colours and from --ok and the --tag-* palette, by everyone. Each pair
+// is simulated with the Machado, Oliveira & Fernandes (2009) matrices at severity 1.0 (applied
+// to linear sRGB) for deuteranopia, protanopia and tritanopia, and compared with CIEDE2000 ΔE00.
+// ΔE00 ≈ 2 is a just-noticeable difference and ≈ 10 a plainly different swatch at 13–14px;
+// 10 is the floor, so every rule asks for at least 1 above it (review #99 P3: pairs tuned to
+// 10.5 flip with a one-step hex tweak):
+//   - status / status and status / danger·warn·accent: normal vision ≥ 20, every CVD ≥ 11,
+//   - status / --ok and status / --tag-*: ≥ 11 for normal vision and every CVD (a tag dot or the
+//     완료 tone never reads as a verdict colour, even though both always carry their own text),
+//   - 관련 있음 vs danger ≥ 25 under normal vision (red stays the error colour),
+//   - 색약 안전 mode (cvd): status / status and status / danger·warn·accent ≥ 20 also under
+//     deuteranopia and protanopia — the same separation a viewer with normal vision gets.
+// The verdict glyph's shape and word carry the meaning in every mode; colour only repeats it.
 export const CVD_MATRICES = {
   deutan: [
     [0.367322, 0.860646, -0.227968],
@@ -224,11 +271,13 @@ export const CVD_MATRICES = {
 };
 export const STATUS_SEPARATION = {
   normal: 20,
-  deutan: 10,
-  protan: 10,
-  tritan: 10,
+  deutan: 11,
+  protan: 11,
+  tritan: 11,
   relevantVsDanger: 25,
-  neighbour: 10,
+  neighbour: 11,
+  /** 색약 안전 mode: status / status and status / other pairs under deutan and protan. */
+  cvdMode: 20,
 };
 const SEPARATION_OTHERS = ["--danger", "--warn", "--accent"];
 const SEPARATION_NEIGHBOURS = ["--ok", ...[1, 2, 3, 4, 5, 6, 7, 8].map((n) => `--tag-${n}`)];
@@ -309,12 +358,28 @@ export function cvdDelta(hexA, hexB, kind) {
   return deltaE2000(toLab(simulateCvd(hexToRgb(hexA), kind)), toLab(simulateCvd(hexToRgb(hexB), kind)));
 }
 
+/** Minimum ΔE00 per vision for one pair (`kind` "status" | "other" | "neighbour") in `mode`. */
+export function separationMinimum(a, b, kind, mode = "dark") {
+  const S = STATUS_SEPARATION;
+  if (kind === "neighbour") {
+    return { normal: S.neighbour, deutan: S.neighbour, protan: S.neighbour, tritan: S.neighbour };
+  }
+  const redCvd = mode === "cvd" ? S.cvdMode : undefined;
+  return {
+    normal: a === "--status-relevant" && b === "--danger" ? S.relevantVsDanger : S.normal,
+    deutan: redCvd ?? S.deutan,
+    protan: redCvd ?? S.protan,
+    tritan: S.tritan,
+  };
+}
+
 /**
  * Every status pair, every status × danger/warn/accent pair and every status × --ok/--tag-* pair
- * of one theme, with ΔE00 per vision and whether it meets STATUS_SEPARATION (`kind`: "status",
- * "other" or "neighbour"). A missing token gives `missing: true`.
+ * of one mode, with ΔE00 per vision, the minimum per vision, the smallest margin over it and
+ * whether every vision meets it (`kind`: "status", "other" or "neighbour"). A missing token
+ * gives `missing: true`.
  */
-export function statusSeparation(vars) {
+export function statusSeparation(vars, mode = "dark") {
   const statuses = STATUSES.map((n) => `--status-${n}`);
   const pairs = [];
   statuses.forEach((a, i) => {
@@ -326,28 +391,56 @@ export function statusSeparation(vars) {
     const ha = resolveToken(vars, a);
     const hb = resolveToken(vars, b);
     if (!ha || !hb) return { a, b, kind, missing: true, ok: false };
-    const delta = Object.fromEntries(
-      ["normal", "deutan", "protan", "tritan"].map((k) => [k, cvdDelta(ha, hb, k)]),
-    );
-    const relevantDanger = a === "--status-relevant" && b === "--danger";
-    const ok =
-      kind === "neighbour"
-        ? delta.normal >= STATUS_SEPARATION.neighbour
-        : delta.normal >= (relevantDanger ? STATUS_SEPARATION.relevantVsDanger : STATUS_SEPARATION.normal) &&
-          delta.deutan >= STATUS_SEPARATION.deutan &&
-          delta.protan >= STATUS_SEPARATION.protan &&
-          (kind !== "status" || delta.tritan >= STATUS_SEPARATION.tritan);
-    return { a, b, kind, ha, hb, delta, ok };
+    const visions = ["normal", "deutan", "protan", "tritan"];
+    const delta = Object.fromEntries(visions.map((k) => [k, cvdDelta(ha, hb, k)]));
+    const need = separationMinimum(a, b, kind, mode);
+    const margin = Math.min(...visions.map((k) => delta[k] - need[k]));
+    return { a, b, kind, ha, hb, delta, need, margin, ok: margin >= 0 };
   });
 }
+
+/** Contrast pairs of one mode with the mode's minimum ratio; a missing token gives `missing: true`. */
+export function contrastChecks(vars, mode) {
+  return PAIRS.map(([label, fgTok, bgTok, kind]) => {
+    const fg = resolveToken(vars, fgTok);
+    const bg = resolveToken(vars, bgTok);
+    const min = contrastMinimum(mode, kind);
+    if (!fg || !bg) return { label, fgTok, bgTok, min, kind, missing: true, ok: false };
+    const ratio = contrast(fg, bg);
+    return { label, fgTok, bgTok, min, kind, fg, bg, ratio, ok: ratio >= min };
+  });
+}
+
+/** 저조도 limits (DIM_LIMITS): failures as strings. */
+export function dimViolations(vars) {
+  const out = [];
+  for (const [name, value] of Object.entries(vars)) {
+    if (!/^#[0-9a-f]{3,8}$/i.test(value)) continue;
+    const lum = luminance(hexToRgb(value));
+    if (lum > DIM_LIMITS.maxLuminance)
+      out.push(`${name} ${value} luminance ${lum.toFixed(3)} > ${DIM_LIMITS.maxLuminance}`);
+  }
+  for (const name of DIM_LIMITS.warm) {
+    const [r, , b] = hexToRgb(vars[name] ?? "#000");
+    if (b >= r) out.push(`${name} ${vars[name]} is not warm (blue ≥ red)`);
+  }
+  return out;
+}
+
 function main() {
   const themes = parseThemes(readFileSync(cssPath, "utf8"));
-  // Every non-dark theme must redefine every literal colour token of the dark theme.
+  // Every non-dark mode must redefine every literal colour token of the dark mode.
   let failures = 0;
   let missing = 0;
   const colours = Object.entries(themes.dark ?? {})
     .filter(([, v]) => /^#[0-9a-f]{3,8}$/i.test(v))
     .map(([k]) => k);
+  for (const mode of MODES) {
+    if (!themes[mode]) {
+      missing++;
+      console.log(`MISSING  mode ${mode} has no token block`);
+    }
+  }
   for (const [theme, vars] of Object.entries(themes)) {
     for (const name of colours) {
       if (!/^#[0-9a-f]{3,8}$/i.test(vars[name] ?? "")) {
@@ -357,44 +450,52 @@ function main() {
     }
   }
   for (const [theme, vars] of Object.entries(themes)) {
-    console.log(`\n== ${theme} ==`);
+    console.log(
+      `\n== ${theme} (text ≥ ${contrastMinimum(theme, "text")}, ui ≥ ${contrastMinimum(theme, "ui")}) ==`,
+    );
     console.log("status  ratio  min   kind  pair");
-    for (const [label, fgTok, bgTok, min, kind] of PAIRS) {
-      const fg = resolveToken(vars, fgTok);
-      const bg = resolveToken(vars, bgTok);
-      if (!fg || !bg) {
+    for (const c of contrastChecks(vars, theme)) {
+      if (c.missing) {
         missing++;
-        console.log(`MISSING  -     ${min}   ${kind}  ${label}: ${fgTok} on ${bgTok}`);
+        console.log(`MISSING  -     ${c.min}   ${c.kind}  ${c.label}: ${c.fgTok} on ${c.bgTok}`);
         continue;
       }
-      const ratio = contrast(fg, bg);
-      const ok = ratio >= min;
-      if (!ok) failures++;
+      if (!c.ok) failures++;
       console.log(
-        `${ok ? "PASS   " : "FAIL   "} ${ratio.toFixed(2).padStart(5)}  ${min.toFixed(1)}   ${kind.padEnd(4)}  ${label}: ${fgTok} ${fg} on ${bgTok} ${bg}`,
+        `${c.ok ? "PASS   " : "FAIL   "} ${c.ratio.toFixed(2).padStart(5)}  ${c.min.toFixed(1)}   ${c.kind.padEnd(4)}  ${c.label}: ${c.fgTok} ${c.fg} on ${c.bgTok} ${c.bg}`,
       );
     }
+    if (theme === "dim") {
+      for (const v of dimViolations(vars)) {
+        failures++;
+        console.log(`FAIL    dim: ${v}`);
+      }
+    }
   }
+  const S = STATUS_SEPARATION;
   for (const [theme, vars] of Object.entries(themes)) {
-    console.log(`\n== ${theme}: status separation (ΔE00; normal ≥ ${STATUS_SEPARATION.normal}, `);
+    console.log(`\n== ${theme}: status separation (ΔE00 for normal / deutan / protan / tritan vision;`);
     console.log(
-      `   deutan/protan ≥ ${STATUS_SEPARATION.deutan}, tritan between statuses ≥ ${STATUS_SEPARATION.tritan}, relevant vs danger ≥ ${STATUS_SEPARATION.relevantVsDanger};`,
+      `   status and danger·warn·accent pairs: normal ≥ ${S.normal} (relevant vs danger ≥ ${S.relevantVsDanger}), every CVD ≥ ${S.deutan}${theme === "cvd" ? ` (deutan / protan ≥ ${S.cvdMode} in this mode)` : ""};`,
     );
     console.log(
-      `   --ok / --tag-* normal ≥ ${STATUS_SEPARATION.neighbour}; other CVD columns informative) ==`,
+      `   --ok / --tag-* pairs: every vision ≥ ${S.neighbour}. 10 is the floor, not the target) ==`,
     );
-    for (const r of statusSeparation(vars)) {
+    let smallest = Number.POSITIVE_INFINITY;
+    for (const r of statusSeparation(vars, theme)) {
       if (r.missing) {
         missing++;
         console.log(`MISSING  ${r.a} / ${r.b}`);
         continue;
       }
       if (!r.ok) failures++;
+      smallest = Math.min(smallest, r.margin);
       const d = r.delta;
       console.log(
-        `${r.ok ? "PASS   " : "FAIL   "} normal ${d.normal.toFixed(1).padStart(5)}  deutan ${d.deutan.toFixed(1).padStart(5)}  protan ${d.protan.toFixed(1).padStart(5)}  tritan ${d.tritan.toFixed(1).padStart(5)}  ${r.a} ${r.ha} / ${r.b} ${r.hb}`,
+        `${r.ok ? "PASS   " : "FAIL   "} normal ${d.normal.toFixed(1).padStart(5)}  deutan ${d.deutan.toFixed(1).padStart(5)}  protan ${d.protan.toFixed(1).padStart(5)}  tritan ${d.tritan.toFixed(1).padStart(5)}  margin ${r.margin.toFixed(1).padStart(4)}  ${r.a} ${r.ha} / ${r.b} ${r.hb}`,
       );
     }
+    console.log(`   smallest margin over the minimum: ${smallest.toFixed(1)}`);
   }
   console.log(`\n${failures} failing check(s), ${missing} missing token(s).`);
   process.exit(failures > 0 || missing > 0 ? 1 : 0);

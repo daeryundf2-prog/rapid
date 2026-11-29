@@ -11,11 +11,13 @@ Select with ``RAPIDTRIAGE_REGISTRY_ENGINE`` or the CLI's ``--registry-engine``; 
 warning logged once and the rows of ``python``. Both engines produce identical rows
 (``tests/test_registry_rust_differential.py``). When ``rust`` is requested but the extension is
 missing or built for another contract or from other sources (a stale build), or the value is
-unknown, the Python engine is used and a Korean notice is recorded. The ``native_registry_engine*``
-fields (present whenever the Rust engine ran or a requested one could not) are on each
-``registry-hive`` row and on the rows decoded from a hive by the ShellBags, execution (Amcache,
-ShimCache, BAM/DAM, UserAssist), SAM account and media-player collectors
-(:func:`with_registry_engine_fields`).
+unknown, the Python engine is used and a Korean notice is logged once; the run audit records why
+(``tool_build.native_engines``). The notice stays out of the rows: the same evidence and code give
+the same rows whatever this installation's builds are. The ``native_registry_engine*`` fields (the
+engine that read the hive and the one requested, present whenever the Rust engine ran or a requested
+one could not) are on each ``registry-hive`` row and on the rows decoded from a hive by the
+ShellBags, execution (Amcache, ShimCache, BAM/DAM, UserAssist), SAM account and media-player
+collectors (:func:`with_registry_engine_fields`).
 """
 
 from __future__ import annotations
@@ -96,13 +98,13 @@ def registry_engine_status() -> dict[str, str]:
 
 
 def registry_engine_row_fields(status: dict[str, str]) -> dict[str, str]:
-    """Provenance fields for a ``registry-hive`` row; empty when Python runs as requested."""
+    """Provenance fields for a ``registry-hive`` row (engine used and requested); empty when Python
+    runs as requested. The fallback notice is not a row field (logged, and in the run audit)."""
     if status.get("active", "python") == "python" and not status.get("notice_ko"):
         return {}
     return {
         "native_registry_engine": status.get("active", "python"),
         "native_registry_engine_requested": status.get("requested", ""),
-        "native_registry_engine_notice_ko": status.get("notice_ko", ""),
     }
 
 

@@ -5,13 +5,16 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="dark light" />
     <title>RapidForensic</title>
-    <!-- Apply a stored light theme before first paint (no dark flash); keep the key in sync with
-         state/slices/prefs.ts THEME_KEY. Dark (no attribute) is the default. -->
+    <!-- Apply the colour mode before first paint (no flash): the stored choice, else the OS
+         light/dark preference. Keep the key and the mode list in sync with
+         state/slices/prefs.ts THEME_KEY / THEMES. Without the attribute :root is dark. -->
     <script id="theme-boot">
       (() => {
         try {
           const t = localStorage.getItem("rapidtriage.v2.theme");
-          if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t);
+          const modes = ["dark", "light", "hc-dark", "hc-light", "cvd", "dim"];
+          const os = matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+          document.documentElement.setAttribute("data-theme", modes.includes(t) ? t : os);
         } catch {}
       })();
     </script>

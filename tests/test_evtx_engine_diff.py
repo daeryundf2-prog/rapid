@@ -65,6 +65,7 @@ from rapidtriage.artifacts.windows.eventlog import (
     render_evtx_element_xml,
 )
 from rapidtriage.cli.helpers import eventlog_collector_options
+from rapidtriage.core import native_engines
 from rapidtriage.core.artifacts import _dump_row, _row_dumper
 from rapidtriage.core.json_safe import json_default
 
@@ -75,7 +76,6 @@ ENGINE_FIELDS = (
     "native_evtx_engine",
     "native_evtx_engine_requested",
     *evtx_engine.python_fallback_fields({}),
-    "native_evtx_engine_notice_ko",
 )
 WHEN = datetime(2025, 5, 27, 1, 51, 29, tzinfo=timezone.utc)
 
@@ -396,9 +396,9 @@ class EngineSelectionTests(unittest.TestCase):
         with unittest.mock.patch("rapidtriage.core.native_accel.extension", return_value=None):
             selection = evtx_engine.resolve_evtx_engine("rust")
         self.assertEqual((selection.requested, selection.active), ("rust", "python"))
-        fields = selection.file_row_fields({})
-        self.assertEqual(fields["native_evtx_engine"], "python")
-        self.assertIn("빌드되지 않았습니다", fields["native_evtx_engine_notice_ko"])
+        self.assertIn("빌드되지 않았습니다", selection.notice_ko)
+        # The notice is logged, never a row field: the row names only the engines.
+        self.assertEqual(selection.file_row_fields({}), {"native_evtx_engine": "python", "native_evtx_engine_requested": "rust"})
 
     def test_stale_module_falls_back_with_notice(self) -> None:
         stale = types.SimpleNamespace(
@@ -418,7 +418,8 @@ class EngineSelectionTests(unittest.TestCase):
         with unittest.mock.patch.dict(os.environ, {evtx_engine.EVTX_ENGINE_ENV: "Cython"}):
             selection = evtx_engine.resolve_evtx_engine(None)
         self.assertEqual((selection.requested, selection.active), ("cython", "python"))
-        self.assertIn("알 수 없는", selection.file_row_fields({})["native_evtx_engine_notice_ko"])
+        self.assertIn("알 수 없는", selection.notice_ko)
+        self.assertNotIn("native_evtx_engine_notice_ko", selection.file_row_fields({}))
 
     def test_option_validation_and_cli_flag(self) -> None:
         with self.assertRaises(ValueError):
@@ -435,13 +436,17 @@ class EngineSelectionTests(unittest.TestCase):
             path = Path(tmp) / "Windows" / "System32" / "winevt" / "Logs" / "Security.evtx"
             path.parent.mkdir(parents=True)
             path.write_bytes(corpus["inline-names.evtx"])
-            with unittest.mock.patch("rapidtriage.core.native_accel.extension", return_value=None):
+            native_engines.warn_fallback_notice.cache_clear()
+            self.addCleanup(native_engines.warn_fallback_notice.cache_clear)
+            with unittest.mock.patch("rapidtriage.core.native_accel.extension", return_value=None), self.assertLogs(native_engines.LOGGER.name, "WARNING") as logs:
                 rows = [row_payload(row) for row in WindowsEventLogProvider(evtx_engine="rust").collect(Path(tmp))]
             baseline = [row_payload(row) for row in WindowsEventLogProvider(evtx_engine="python").collect(Path(tmp))]
         file_row = next(row for row in rows if row["artifact_type"] == "eventlog-file")
         self.assertEqual(file_row["details"].pop("native_evtx_engine"), "python")
         self.assertEqual(file_row["details"].pop("native_evtx_engine_requested"), "rust")
-        self.assertTrue(file_row["details"].pop("native_evtx_engine_notice_ko"))
+        # Why Python ran is the console's (logged by the collector), never a row field.
+        self.assertNotIn("native_evtx_engine_notice_ko", file_row["details"])
+        self.assertTrue(any("빌드되지 않았습니다" in line for line in logs.output), logs.output)
         self.assertEqual(rows, baseline)
 
 

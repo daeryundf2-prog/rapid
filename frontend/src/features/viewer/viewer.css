@@ -570,7 +570,7 @@
 }
 
 .viewer-hit {
-  background: color-mix(in srgb, var(--warn) 35%, transparent);
+  background: var(--hit-bg);
   color: var(--text);
   box-shadow: inset 0 -2px 0 var(--warn);
 }
@@ -625,7 +625,7 @@
 }
 
 .viewer-table .is-hl-row td {
-  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  background: var(--hl-row-bg);
 }
 
 /* Source / document ------------------------------------------------------- */
@@ -816,7 +816,7 @@
 
 .hex-byte.is-hl,
 .hex-char.is-hl {
-  background: color-mix(in srgb, var(--accent) 30%, transparent);
+  background: var(--hl-bg);
   color: var(--text);
 }
 

@@ -8,6 +8,11 @@ The NTFS and E01 extraction engines are diffed by their own suites (test_rapid_n
 test_e01_extract_rust_parity): the run collector reads Python-only NTFS fields and the fixture is a
 folder, not an image.
 
+A stale build (compiled from other Rust sources than the checkout's) changes nothing in the rows
+either: with ``rust`` requested, the run with this checkout's builds and the run with every build
+refused as stale write the Python run's rows apart from the engine keys, and why Python ran is in
+the run audit (``tool_build.native_engines``) only.
+
 Needs the Rust engines (python scripts/build-native-accel.py); skipped otherwise, and a failure
 with ``RAPIDTRIAGE_REQUIRE_NATIVE_ENGINES=1`` (CI).
 """
@@ -19,9 +24,12 @@ import os
 import tempfile
 import unittest
 import unittest.mock
+from collections.abc import Iterator
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
-from rapidtriage.core import native_engines
+from rapidtriage.artifacts.windows import registry_engine
+from rapidtriage.core import e01_extract_engine, native_engines, ntfs_native
 from rapidtriage.core.artifact_store import ARTIFACT_ID_ENGINE_PROVENANCE_PREFIXES
 from rapidtriage.core.run import run_triage_mode
 from tests.test_rapidtriage_run import build_run_fixture
@@ -62,6 +70,24 @@ def without_engine_provenance(row: dict[str, object]) -> tuple[dict[str, object]
     return {**row, "details": stripped}, provenance
 
 
+def canonical(row: dict[str, object]) -> bytes:
+    """A row's JSON bytes in its own key order, to compare rows byte for byte."""
+    return json.dumps(row, ensure_ascii=False).encode("utf-8")
+
+
+@contextmanager
+def stale_builds() -> Iterator[None]:
+    """Every loader sees its build as compiled from other sources than this checkout's (stale), with
+    the loaders' cached results set aside for the duration and restored after."""
+    with ExitStack() as stack:
+        for module in (registry_engine, e01_extract_engine):
+            stack.enter_context(unittest.mock.patch.object(module, "_extension", None))
+        ntfs_native.load_native_ntfs_parser.cache_clear()
+        stack.callback(ntfs_native.load_native_ntfs_parser.cache_clear)
+        stack.enter_context(unittest.mock.patch.object(native_engines, "checkout_source_digest", return_value="a" * 64))
+        yield
+
+
 @unittest.skipUnless(REQUIRE or _run_engines_load(), "Rust EVTX/registry engines not built (python scripts/build-native-accel.py)")
 class RunEngineParityTests(unittest.TestCase):
     def test_default_rust_run_writes_the_rows_of_the_python_run(self) -> None:
@@ -100,6 +126,69 @@ class RunEngineParityTests(unittest.TestCase):
         )
         self.assertTrue(python["rapidtriage-artifacts-eventlog.jsonl"]["rows"])
         self.assertTrue(python["rapidtriage-artifacts-windows-registry.jsonl"]["rows"])
+
+
+@unittest.skipUnless(REQUIRE or _run_engines_load(), "Rust EVTX/registry engines not built (python scripts/build-native-accel.py)")
+class StaleBuildRunTests(unittest.TestCase):
+    def test_a_stale_build_writes_the_rows_of_a_fresh_one_and_its_notice_only_in_the_run_audit(self) -> None:
+        rust = {spec.env_var: "rust" for spec in native_engines.ENGINES}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "case-root"
+            build_run_fixture(root)
+            fresh = run_outputs(root, Path(tmp) / "fresh", rust)
+            with stale_builds():
+                stale = run_outputs(root, Path(tmp) / "stale", rust)
+            python = run_outputs(root, Path(tmp) / "python", {spec.env_var: "python" for spec in native_engines.ENGINES})
+            audits = {name: json.loads((Path(tmp) / name / "rapidtriage-run-audit.json").read_text(encoding="utf-8")) for name in ("fresh", "stale")}
+            # Every file of the stale run but its audit: nothing says the build was stale.
+            stale_dir = Path(tmp) / "stale"
+            stale_files = [path for path in stale_dir.rglob("*") if path.is_file() and path.name != "rapidtriage-run-audit.json"]
+            stale_bytes = {str(path.relative_to(stale_dir)): path.read_bytes() for path in stale_files}
+
+        self.assertEqual(sorted(fresh), sorted(python))
+        self.assertEqual(sorted(stale), sorted(python))
+        # (run, output, engine key) -> {(engine used, engine requested)} on the rows of that output.
+        engines_seen: dict[tuple[str, str, str], set[tuple[object, object]]] = {}
+        for output, expected in python.items():
+            with self.subTest(output=output):
+                for name, run in (("fresh", fresh), ("stale", stale)):
+                    actual = run[output]
+                    self.assertEqual(list(actual["profiles"]), list(expected["profiles"]), name)
+                    pairs = [(expected["rows"], actual["rows"]), (list(expected["profiles"].values()), list(actual["profiles"].values()))]
+                    for python_items, items in pairs:
+                        stripped = [without_engine_provenance(item) for item in items]
+                        self.assertEqual([canonical(item) for item, _ in stripped], [canonical(item) for item in python_items], f"{name} {output}")
+                        for _, provenance in stripped:
+                            self.assertFalse([key for key in provenance if key.endswith("_notice_ko")], f"{name} {output}")
+                            for key in ("native_evtx_engine", "native_registry_engine"):
+                                if key in provenance:
+                                    engines_seen.setdefault((name, output, key), set()).add((provenance[key], provenance.get(f"{key}_requested")))
+        # Both runs requested Rust; the fresh one ran it, the stale one fell back to Python, per collector.
+        for output, key in (
+            ("rapidtriage-artifacts-eventlog.jsonl", "native_evtx_engine"),
+            ("rapidtriage-artifacts-windows-registry.jsonl", "native_registry_engine"),
+            ("rapidtriage-artifacts-windows-execution.jsonl", "native_registry_engine"),
+            ("rapidtriage-artifacts-windows-shellbags.jsonl", "native_registry_engine"),
+        ):
+            for name in ("fresh", "stale"):
+                self.assertIn((name, output, key), engines_seen)
+        for (name, output, key), pairs in engines_seen.items():
+            self.assertEqual(pairs, {("rust" if name == "fresh" else "python", "rust")}, f"{name} {output} {key}")
+        for path_name, data in stale_bytes.items():
+            self.assertNotIn(b"stale-build", data, path_name)
+            self.assertNotIn("다시 빌드".encode(), data, path_name)
+
+        for name, audit in audits.items():
+            entries = {entry["engine"]: entry for entry in audit["provenance"]["options"]["tool_build"]["native_engines"]}
+            for key in RUN_ENGINES:
+                with self.subTest(audit=name, engine=key):
+                    entry = entries[key]
+                    if name == "fresh":
+                        self.assertEqual((entry["requested"], entry["active"], entry["fallback_reason"]), ("rust", "rust", ""))
+                    else:
+                        self.assertEqual((entry["requested"], entry["active"]), ("rust", "python"))
+                        self.assertTrue(str(entry["fallback_reason"]).startswith(f"stale-build: {entry['crate']} "), entry["fallback_reason"])
+                        self.assertIn(native_engines.STALE_BUILD_REMEDY, str(entry["fallback_reason"]))
 
 
 if __name__ == "__main__":

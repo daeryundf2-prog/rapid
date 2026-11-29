@@ -265,8 +265,19 @@ test("Q-F14/Q-F15: R/X/B marks show one verdict glyph each, never a row tint; th
 }) => {
   await open(page, `#/case/${runId}/explore/files`);
   const row = page.locator('[role="grid"] [role="row"][aria-rowindex="2"]').first();
-  // The page background a row keeps whatever its verdict (F2: no review tint).
-  const pageBg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+  // The pane background a row keeps whatever its verdict (F2: no review tint): the first opaque
+  // background behind the grid (light-surfaced modes paint the working pane white, review #23).
+  const pageBg = await page.evaluate(() => {
+    for (
+      let el: Element | null = document.querySelector('[data-testid="grid-region"]');
+      el;
+      el = el.parentElement
+    ) {
+      const bg = getComputedStyle(el).backgroundColor;
+      if (bg !== "rgba(0, 0, 0, 0)" && bg !== "transparent") return bg;
+    }
+    return getComputedStyle(document.body).backgroundColor;
+  });
   // B on an unmarked row (other specs mark rows of this run, and a review status wins over the
   // 북마크 tag): a 북마크 glyph and its accessible name. Pinned by its key: once marked it no
   // longer matches :not([data-mark]).

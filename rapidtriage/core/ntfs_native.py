@@ -13,8 +13,11 @@ A consumer resolves the engine once per input with :func:`resolve_ntfs_engine`
 and names the Python-only fields it reads. An unknown engine value, a consumer
 that reads a Python-only field, a missing or stale build and a Rust-side error
 all get the Python parser, and :meth:`NtfsEngine.provenance` records which
-engine ran and why in the run metadata (nothing when Python runs as requested,
-including ``auto`` without a usable build or for a Python-only consumer).
+engine ran (nothing when Python runs as requested, including ``auto`` without a
+usable build or for a Python-only consumer). The Korean notice saying why is
+logged once and never recorded with the records: it depends on this
+installation (and a Rust error message on the build), not on the evidence. A
+Rust-side error still shows as ``python`` with its ``python_fallback_count``.
 """
 
 from __future__ import annotations
@@ -139,7 +142,8 @@ class NtfsEngine:
         _warn_once(f"Rust {artifact} parser failed ({exc!r}); using the Python NTFS parser")
 
     def provenance(self, artifact: str) -> dict[str, object]:
-        """``native_<artifact>_engine*`` run-metadata fields; empty when Python runs as requested."""
+        """``native_<artifact>_engine*`` fields; empty when Python runs as requested. The notice
+        (:attr:`notice_ko`) is logged, not recorded here."""
         if self.active == PYTHON_ENGINE and not self.notice_ko:
             return {}
         prefix = f"native_{artifact}_engine"
@@ -147,8 +151,6 @@ class NtfsEngine:
         if self.active == RUST_ENGINE or self.native_failed:
             fields[f"{prefix}_version"] = RAPID_NTFS_VERSION
             fields[f"{prefix}_python_fallback_count"] = self.python_fallback_count
-        if self.notice_ko:
-            fields[f"{prefix}_notice_ko"] = self.notice_ko
         return fields
 
 
@@ -165,29 +167,25 @@ def resolve_ntfs_engine(*, reads_python_only: Iterable[str] = ()) -> NtfsEngine:
         raise ValueError(f"unknown Python-only NTFS field groups: {unknown}")
     requested = requested_engine(os.environ.get(ENGINE_ENV))
     if requested not in ENGINES:
-        return NtfsEngine(
-            requested,
-            PYTHON_ENGINE,
-            notice_ko=f"알 수 없는 NTFS 엔진 값({requested})이라 Python 파서로 처리했습니다(auto|python|rust).",
-        )
+        return _fallback(requested, f"알 수 없는 NTFS 엔진 값({requested})이라 Python 파서로 처리했습니다(auto|python|rust).")
     if requested == PYTHON_ENGINE:
         return NtfsEngine(requested, PYTHON_ENGINE)
     if needed and requested == AUTO_ENGINE:
         # auto picks Python for a consumer of Python-only fields: the expected engine, no notice.
         return NtfsEngine(requested, PYTHON_ENGINE)
     if needed:
-        return NtfsEngine(
-            requested,
-            PYTHON_ENGINE,
-            notice_ko=f"Rust 파서 레코드에 없는 필드({', '.join(needed)})를 읽는 처리라 Python 파서로 처리했습니다.",
+        return _fallback(
+            requested, f"Rust 파서 레코드에 없는 필드({', '.join(needed)})를 읽는 처리라 Python 파서로 처리했습니다."
         )
     module, reason = load_native_ntfs_parser()
     if module is None and requested == AUTO_ENGINE:
         warn_auto_fallback("NTFS", reason)
         return NtfsEngine(requested, PYTHON_ENGINE)
     if module is None:
-        _warn_once(reason)
-        return NtfsEngine(
-            requested, PYTHON_ENGINE, notice_ko=f"Rust NTFS 파서를 쓸 수 없어 Python 파서로 처리했습니다: {reason}."
-        )
+        return _fallback(requested, f"Rust NTFS 파서를 쓸 수 없어 Python 파서로 처리했습니다: {reason}.")
     return NtfsEngine(requested, RUST_ENGINE, native_module=module)
+
+
+def _fallback(requested: str, notice: str) -> NtfsEngine:
+    _warn_once(notice)
+    return NtfsEngine(requested, PYTHON_ENGINE, notice_ko=notice)

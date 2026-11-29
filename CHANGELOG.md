@@ -202,6 +202,32 @@
 
 ### Changed
 
+- Console colour modes: the top bar's 색상 모드 menu (keyboard: Tab, Enter or
+  ↓, arrows, Enter) and a 화면 설정 dialog (radio group, also `app.settings`
+  in the palette) offer 시스템 설정 따르기 (the default: the OS light/dark
+  preference, followed live), 다크, 라이트, 고대비 다크, 고대비 라이트 (text
+  ≥ 7:1, lines and focus ≥ 4.5:1, a 3 px focus ring), 색약 안전 (verdict,
+  danger, warn and accent colours ΔE00 ≥ 20 apart under deuteranopia and
+  protanopia) and 저조도 (dim, warm, low-blue neutrals for night sessions).
+  The choice is remembered per browser (`rapidtriage.v2.theme`, applied
+  before first paint, also in the viewer window); print stays light. Every
+  mode is a complete token block with the same meanings, and verdicts keep
+  their glyphs. `npm run check:contrast` now checks every mode and every
+  status × status, × danger/warn/accent and × `--ok`/tag pair under normal,
+  deutan, protan and tritan vision at ΔE00 ≥ 11 (1 above the floor; review
+  #99 P3), plus the per-mode contrast and the dim limits; the dark and
+  light palettes were retuned to that margin
+  (`frontend/src/tokens/tokens.test.ts`, `shell/settingsOverlay.test.tsx`).
+  The palette's 테마 전환 keeps working (다크 ↔ 라이트); 기본(다크)으로 되돌리기
+  became 시스템 설정 따르기. The gate also checks the text on component
+  tints (status badges, text selection, the viewer's search hit, hex and
+  table highlights; review #109): 저조도 search hits and selection use a
+  20 % tint (the 35 % hit was 3.7:1 on the viewer pane), badges a 12 % tint
+  (16–18 % left light and print 정보 badges at 4.4:1 and high-contrast badges
+  under 7:1). The viewer window follows an OS light/dark change at once
+  while 시스템 설정 따르기 is on, and the folded tree strip keeps the nav
+  surface in 고대비 라이트 as in 라이트
+  (`frontend/src/features/viewer/popout/popout.test.tsx`).
 - Console verdicts and type (design PR ①, F1–F5): every review verdict has one
   glyph, a shape plus a short word (◆ 관련, ◐ 재검토, ⊘ 제외, a bookmark
   ribbon for 북마크, a page for 보고서), shared by the grid, cards, thumbnails,
@@ -269,7 +295,8 @@
   `auto` (`RAPIDTRIAGE_*_ENGINE`, `--eventlog-evtx-engine`,
   `--registry-engine`): the Rust build when it loads and was built from the
   checkout's Rust sources, else Python with a warning logged once and the rows
-  of `python` (a requested `rust` still records a notice). A build carries the
+  of `python` (a requested `rust` logs a notice; the rows name only the engine
+  used and requested). A build carries the
   digest of its crate's sources (`SOURCE_DIGEST`, compiled in by
   `scripts/build-native-accel.py`); a build whose digest is not the
   checkout's, or that has none, is stale and refused even when its version
@@ -299,6 +326,35 @@
   (`tests/test_native_engines.py`, `tests/test_native_engines_parity.py`,
   `tests/test_registry_engine_provenance.py`,
   `tests/test_native_engine_scripts.py`).
+- Native engine follow-ups: a stale build's reason now also says that,
+  without cargo, the wheel must come from the CI run of the checked-out
+  commit (the Windows quickstart says the same for `-NativeWheel`; another
+  commit's wheel built from other Rust sources is refused as stale).
+  `--replay-audit` warns, without stopping, when an engine recorded in
+  `tool_build.native_engines` now runs another engine (`active`) or another
+  build (`sha256`), like it already warned for another package digest. The
+  EVTX entry of `tool_build.native_engines` now follows the eventlog option
+  `--eventlog-evtx-engine` over `RAPIDTRIAGE_EVTX_ENGINE`, as the decoder
+  does, so the audit names the engine the EVTX rows got and a replay no
+  longer warns about an EVTX switch that did not happen. Why a
+  requested engine fell back (a stale or missing build, an unknown value, a
+  Python-only NTFS consumer, a Rust NTFS error) is no longer a row field
+  (`native_registry_engine_notice_ko`, `native_evtx_engine_notice_ko`,
+  `native_mft_engine_notice_ko`, `native_usn_engine_notice_ko`): the same
+  evidence and code give the same rows whatever builds the installation has.
+  It is logged once (console) and the run audit keeps it
+  (`tool_build.native_engines` `fallback_reason`); doctor shows it as before;
+  E01 extraction keeps its notice in run metadata and run warnings. Rows of a
+  `rust` request that fell back keep `native_*_engine` = `python` and
+  `native_*_engine_requested`. Known limit: registry rows written by the Rust
+  engine before this change carried `native_registry_engine_notice_ko` (empty
+  when Rust ran), so a replay does not carry a review decision recorded on
+  such a row (reported as row changed), and `--resume` over such an output
+  keeps those rows as they are. The stale-build
+  tests no longer leave a cached stale NTFS/E01 load behind for later tests
+  under pytest (`tests/test_native_engines.py`, `tests/test_d16_run.py`,
+  `tests/test_native_engines_parity.py`: a run with every build refused as
+  stale writes the rows of a fresh-build run apart from the engine keys).
 - Console layout: toolbar buttons no longer wrap their label ("조건" split
   into two lines at 390 px), a narrow timeline keeps 요약 next to 시각, the
   stage rail is 48 px on phones, 실행 is icon-only there so the global search

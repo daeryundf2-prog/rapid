@@ -20,7 +20,9 @@ export {
   type Density,
   initPrefs,
   type PanelLayout,
+  THEME_HINT,
   THEME_LABEL,
+  THEMES,
   type Theme,
 } from "./slices/prefs";
 export type { NavigateOptions, OpenCollectionOptions } from "./slices/route";
