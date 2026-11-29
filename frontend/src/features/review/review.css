@@ -152,7 +152,7 @@
   inset: 1px 0;
 }
 
-:root[data-theme="light"] .resize-handle.resize-handle-rows::after {
+:root:is([data-theme="light"], [data-theme="hc-light"]) .resize-handle.resize-handle-rows::after {
   inset: 0 0 auto;
   width: auto;
   height: 1px;

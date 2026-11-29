@@ -24,6 +24,7 @@ from ...core.filetime import event_timestamp_utc_ticks
 from ...core.forensic_accuracy import build_accuracy_gate
 from ...core.json_safe import escape_lone_surrogates, json_default
 from ...core.models import ArtifactRecord
+from ...core.native_engines import warn_fallback_notice
 from ...core.safe_xml import UnsafeXmlError, safe_xml_fromstring, safe_xml_parse
 from .._walk import iter_evidence_paths
 from .antiforensics import redact_recovery_passwords, redact_recovery_passwords_in
@@ -1873,6 +1874,9 @@ class WindowsEventLogProvider:
         seen: set[Path] = set()
         message_catalog = self.message_catalog_for_root(root)
         engine = resolve_evtx_engine(self.evtx_engine)
+        if engine.notice_ko:
+            # Why a requested engine fell back: the console's, never a row's (the audit keeps why).
+            warn_fallback_notice(engine.notice_ko)
         triage_projector = native_triage_projector(engine.native_module) if triage else None
         with tempfile.TemporaryFile("w+", encoding="utf-8") as detection_spool:
 

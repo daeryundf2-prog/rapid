@@ -10,8 +10,11 @@ registry engines also by a CLI option):
   reason is logged once per engine (never a silent fallback). An ``auto`` run that falls back
   writes the rows of ``python``; one that uses Rust records the engine like ``rust`` does.
 - ``python``: always the Python engine.
-- ``rust``: the Rust engine; when it cannot load, the Python engine with a Korean notice in the
-  rows or run metadata (each engine module documents where).
+- ``rust``: the Rust engine; when it cannot load, the Python engine and a Korean notice logged once
+  (E01 extraction also keeps it in its run metadata and run warnings). Rows never carry the
+  notice: the same evidence and code give the same rows whatever builds this installation has. Rows
+  name only the engine that decoded them and the one requested (``native_*_engine*``), and the run
+  audit records each engine's status and fallback reason (``tool_build.native_engines``).
 
 A build is stale when it was compiled from other Rust sources than this checkout's: version
 strings and ABI numbers do not change with every Rust edit, so ``build-native-accel.py`` compiles
@@ -38,6 +41,11 @@ PYTHON = "python"
 RUST = "rust"
 ENGINE_CHOICES = (AUTO, PYTHON, RUST)
 BUILD_HINT = "python scripts/build-native-accel.py"
+# How to replace a stale build: another commit's wheel carries other sources and is refused too.
+STALE_BUILD_REMEDY = (
+    f"`{BUILD_HINT}`로 다시 빌드. cargo가 없으면 체크아웃한 커밋과 같은 커밋의 CI 실행"
+    "(native-wheels 작업)이 만든 wheel을 설치"
+)
 LOGGER = logging.getLogger(__name__)
 
 # Rust workspace of a checkout (absent from an installed wheel).
@@ -88,6 +96,12 @@ def warn_auto_fallback(label: str, reason: str) -> None:
     )
 
 
+@cache
+def warn_fallback_notice(notice: str) -> None:
+    """Log once the Korean notice of a requested engine that fell back to Python (never a row field)."""
+    LOGGER.warning(notice)
+
+
 def crate_source_digest(crate: str, workspace: Path = RUST_WORKSPACE) -> str | None:
     """sha256 of the sources ``cargo build -p crate`` compiles; ``None`` without them (installed wheel).
 
@@ -129,11 +143,11 @@ def stale_build_problem(crate: str, module: ModuleType) -> str:
     if not built:
         return (
             f"stale-build: {crate} 빌드에 소스 다이제스트가 없어 이 체크아웃의 소스로 만든 빌드인지 알 수 없습니다"
-            f"(`{BUILD_HINT}`로 다시 빌드)"
+            f"({STALE_BUILD_REMEDY})"
         )
     return (
         f"stale-build: {crate} 빌드의 소스({built[:12]})가 이 체크아웃의 소스({expected[:12]})와 다릅니다"
-        f"(`{BUILD_HINT}`로 다시 빌드)"
+        f"({STALE_BUILD_REMEDY})"
     )
 
 
@@ -174,21 +188,26 @@ def _file_sha256(path: str | None) -> str | None:
         return None
 
 
-def engine_statuses() -> list[dict[str, object]]:
+def engine_statuses(evtx_option: str | None = None) -> list[dict[str, object]]:
     """One entry per engine: requested engine, the engine the run's rows use (``active``), the loaded
-    build (file, sha256, version, source digest), why Python runs and, for NTFS, where Rust runs."""
+    build (file, sha256, version, source digest), why Python runs and, for NTFS, where Rust runs.
+
+    ``evtx_option``: the eventlog collector's ``evtx_engine`` option, which overrides
+    ``RAPIDTRIAGE_EVTX_ENGINE`` for the run's EVTX rows (as :func:`requested_evtx_engine` does)."""
     statuses: list[dict[str, object]] = []
     for spec in ENGINES:
         module, problem = load_engine(spec.key)
-        requested = requested_engine(os.environ.get(spec.env_var))
+        option = evtx_option if spec.key == "evtx" else None
+        requested = requested_engine(option or os.environ.get(spec.env_var))
+        source = "--eventlog-evtx-engine" if option else spec.env_var
         usable = module is not None and requested in (AUTO, RUST)
         active = RUST if usable and not spec.run_note else PYTHON
         if usable:
             reason = ""
         elif requested not in ENGINE_CHOICES:
-            reason = f"알 수 없는 값 {spec.env_var}={requested!r}"
+            reason = f"알 수 없는 값 {source}={requested!r}"
         elif requested == PYTHON:
-            reason = f"{spec.env_var}=python"
+            reason = f"{source}=python"
         else:
             reason = problem
         path = getattr(module, "__file__", None) if module is not None else None

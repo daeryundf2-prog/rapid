@@ -673,7 +673,6 @@ ENGINE_FIELDS = (
     "native_evtx_engine",
     "native_evtx_engine_requested",
     *evtx_engine.python_fallback_fields({}),
-    "native_evtx_engine_notice_ko",
 )
 
 

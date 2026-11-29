@@ -101,6 +101,15 @@ export function PopoutApp() {
   useShortcuts();
   // The server catalogue (rules added after this bundle): loaded once the token is in.
   useFamilyCatalogLoader(phase === "ready");
+  // 시스템 설정 따르기: the window follows an OS light/dark change itself, at once (the main
+  // window only sends its state again on its next change; review #109).
+  useEffect(() => {
+    if (!window.matchMedia) return;
+    const list = window.matchMedia("(prefers-color-scheme: light)");
+    const onChange = () => useAppStore.getState().setSystemTheme(list.matches ? "light" : "dark");
+    list.addEventListener?.("change", onChange);
+    return () => list.removeEventListener?.("change", onChange);
+  }, []);
 
   const post = (message: PopoutToMain) => {
     try {

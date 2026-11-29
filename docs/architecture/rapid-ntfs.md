@@ -52,7 +52,10 @@ artifact (`mft`, `usn`):
 | `native_<artifact>_engine_requested` | the `RAPIDTRIAGE_NTFS_ENGINE` value |
 | `native_<artifact>_engine_version` | rapid-ntfs version, when the extension was used |
 | `native_<artifact>_engine_python_fallback_count` | parser calls Python served after a Rust error |
-| `native_<artifact>_engine_notice_ko` | why Python was used |
+
+Why Python was used (and a Rust error's message) is logged once, never recorded with the records:
+it depends on the installation's build, not on the evidence. The run audit keeps the engine status
+(`tool_build.native_engines`).
 
 ## Build
 
