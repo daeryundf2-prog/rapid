@@ -535,6 +535,7 @@ class WindowsMediaPlayersProvider:
                             "extraction": "gom-recentmedia-hash",
                             "hash_note_ko": "곰플레이어는 최근 재생 파일을 경로 대신 32자리 16진 식별자로 남깁니다(해시 알고리즘·입력 미확인). "
                             "파일 경로는 알 수 없으며, 후보 파일 경로의 해시와 대조해야 합니다.",
+                            **hive.engine_fields,
                         },
                     )
                     continue
@@ -562,6 +563,7 @@ class WindowsMediaPlayersProvider:
                             "registry_value_name": str(name),
                             "raw_value": text[:512],
                             "extraction": "path-like-value-scan",
+                            **hive.engine_fields,
                         },
                     )
             if depth < MAX_REGISTRY_DEPTH:
@@ -616,6 +618,8 @@ class _UserHive:
         self._hive: object | None = None
         self._source: object | None = None
         self._opened = False
+        # native_registry_engine* of the engine that reads the hive (for the rows decoded from it).
+        self.engine_fields: dict[str, str] = {}
 
     def source(self):
         if not self._opened:
@@ -623,12 +627,14 @@ class _UserHive:
             if self.path is not None:
                 from .registry import NativeRegistryHive
                 from .registry_depth import HiveKeySource
+                from .registry_engine import registry_engine_row_fields
 
                 hive = NativeRegistryHive.open(self.path)
                 if hive is None:
                     raise ValueError("NTUSER.DAT is not a regf hive (signature missing or unreadable)")
                 self._hive = hive
                 self._source = HiveKeySource(hive, "NTUSER")
+                self.engine_fields = registry_engine_row_fields(hive.engine_status)
         return self._source
 
     def close(self) -> None:

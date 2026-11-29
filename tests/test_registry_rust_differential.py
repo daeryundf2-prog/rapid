@@ -213,11 +213,18 @@ class RegistryEngineSwitchTests(unittest.TestCase):
     def hive_row(self, path: Path) -> dict[str, object]:
         return next(r.details for r in collect_registry_hive(path, context=RegistryCollectionContext(None)) if r.artifact_type == "registry-hive")
 
-    def test_default_is_python_without_provenance_fields(self) -> None:
-        with registry_engine(""):
-            hive = NativeRegistryHive.from_bytes(build_system_hive())
+    def test_default_without_extension_is_python_without_provenance_fields(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "SYSTEM"
+            path.write_bytes(build_system_hive())
+            with registry_engine(""), unittest.mock.patch.object(
+                engine_module, "load_registry_extension", return_value=(None, "import-failed: test")
+            ):
+                hive = NativeRegistryHive.from_bytes(build_system_hive())
+                details = self.hive_row(path)
         self.assertIs(type(hive), NativeRegistryHive)
-        self.assertEqual(hive.engine_status, {"requested": "python", "active": "python", "notice_ko": ""})
+        self.assertEqual(hive.engine_status, {"requested": "auto", "active": "python", "notice_ko": ""})
+        self.assertFalse([key for key in details if key.startswith("native_registry_engine")])
 
     def test_missing_extension_falls_back_with_notice(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

@@ -4812,7 +4812,7 @@ class NativeRegistryHive:
     """Read-only regf reader over ``mmap`` (bytes for in-memory blobs).
 
     ``open``/``from_bytes`` return a :class:`RustRegistryHive` when the Rust engine is selected
-    (``RAPIDTRIAGE_REGISTRY_ENGINE=rust``, see ``registry_engine.py``); ``engine_status`` records
+    (``RAPIDTRIAGE_REGISTRY_ENGINE``, default ``auto``, see ``registry_engine.py``); ``engine_status`` records
     the requested/active engine and any fallback notice."""
 
     def __init__(self, data: object, *, path: Path | None = None, handle: object = None) -> None:

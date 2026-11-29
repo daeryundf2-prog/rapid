@@ -3369,6 +3369,7 @@ def sam_domain_sid(hive: object) -> str:
 def collect_native_sam_records(path: Path) -> tuple[list[ArtifactRecord], bool]:
     """Decode SAM accounts and groups natively; returns (records, structure_found)."""
     from .registry import NativeRegistryHive
+    from .registry_engine import with_registry_engine_fields
 
     hive = NativeRegistryHive.open(path)
     if hive is None:
@@ -3530,6 +3531,6 @@ def collect_native_sam_records(path: Path) -> tuple[list[ArtifactRecord], bool]:
                     },
                 )
             )
-        return records, True
+        return list(with_registry_engine_fields(records, hive.engine_status)), True
     finally:
         hive.close()

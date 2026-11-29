@@ -3,21 +3,24 @@
 ``extract_e01_native`` recovers files with one of two engines that produce the same tree and
 the same stats:
 
-- ``python`` (default): ``_recover_priority_paths`` / ``_walk_ntfs_dir`` /
-  ``_sweep_deleted_mft_records`` over dissect.ntfs;
-- ``rust`` (opt-in): the ``rapid_extract_native`` PyO3 extension built from
-  ``engines/rust/crates/rapid-extract`` (``python scripts/build-e01-extract-native.py``). Python
+- ``python``: ``_recover_priority_paths`` / ``_walk_ntfs_dir`` /
+  ``_sweep_deleted_mft_records`` over dissect.ntfs (the reference);
+- ``rust``: the ``rapid_extract_native`` PyO3 extension built from
+  ``engines/rust/crates/rapid-extract`` (``python scripts/build-native-accel.py --crate rapid-extract``). Python
   still opens the image (pyewf or a raw file) and selects the partition; the extension reads the
   media itself (its own EWF v1 reader with parallel chunk decoding, or the raw file), walks NTFS,
   and copies the files on worker threads, in one call. Reads it cannot serve go through the pyewf
   handle, and any copy that fails makes it redo the whole walk sequentially.
 
-Select with ``RAPIDTRIAGE_E01_EXTRACT_ENGINE=rust``; ``RAPIDTRIAGE_E01_EXTRACT_THREADS`` sets the
+Select with ``RAPIDTRIAGE_E01_EXTRACT_ENGINE``; unset means ``auto`` (see
+:mod:`rapidtriage.core.native_engines`): Rust when the extension loads, else Python with a warning
+logged once and the output of ``python``. ``RAPIDTRIAGE_E01_EXTRACT_THREADS`` sets the
 copy/decode threads (default: CPU count, at most 8; ``1`` copies during the walk) and
 ``RAPIDTRIAGE_E01_EXTRACT_READER=python`` keeps every media read on pyewf. Both engines produce identical output
 (``tests/test_e01_extract_rust_parity.py``). When ``rust`` is requested but the extension is
-missing, built for another contract, or fails on the image, the Python engine runs instead and
-the fallback is recorded (``extract_engine`` in the result, a Korean notice in the warnings).
+missing or built for another contract, or the Rust engine fails on the image (``rust`` or ``auto``),
+the Python engine runs instead and the fallback is recorded (``extract_engine`` in the result, a
+Korean notice in the warnings).
 The Rust engine never skips files for the output drive's free-space reserve
 (``RAPIDTRIAGE_NATIVE_MIN_FREE_GB``): when the reserve would be reached it stops, and the Python
 engine, whose ``ExtractSpaceGuard`` decides what is written, redoes the image.
@@ -36,10 +39,18 @@ from pathlib import Path
 from types import MappingProxyType, ModuleType
 from typing import Any
 
+from .native_engines import (
+    AUTO,
+    ENGINE_CHOICES,
+    requested_engine,
+    stale_build_problem,
+    warn_auto_fallback,
+)
+
 E01_EXTRACT_ENGINE_ENV = "RAPIDTRIAGE_E01_EXTRACT_ENGINE"
 E01_EXTRACT_THREADS_ENV = "RAPIDTRIAGE_E01_EXTRACT_THREADS"
 E01_EXTRACT_READER_ENV = "RAPIDTRIAGE_E01_EXTRACT_READER"
-E01_EXTRACT_ENGINES = ("python", "rust")
+E01_EXTRACT_ENGINES = ENGINE_CHOICES
 E01_EXTRACT_NATIVE_MODULE = "rapid_extract_native"
 # Must equal ABI_VERSION in engines/rust/crates/rapid-extract/src/lib.rs.
 E01_EXTRACT_NATIVE_ABI_VERSION = 5
@@ -49,7 +60,7 @@ E01_EXTRACT_NATIVE_ABI_VERSION = 5
 E01_EXTRACT_NATIVE_VERSION = "0.1.0"
 # Run-metadata field prefix (cf. native_mft_engine* of the rapid-ntfs bridge).
 E01_EXTRACT_METADATA_PREFIX = "native_e01_extract_engine"
-E01_EXTRACT_BUILD_HINT = "python scripts/build-e01-extract-native.py"
+E01_EXTRACT_BUILD_HINT = "python scripts/build-native-accel.py --crate rapid-extract"
 # Error prefix of the extension when the free-space reserve would be reached (extract.rs).
 E01_EXTRACT_SPACE_RESERVE_ERROR = "free-space-reserve"
 NATIVE_DIR = Path(__file__).resolve().parents[1] / "native"
@@ -77,6 +88,9 @@ def load_extract_extension() -> tuple[ModuleType | None, str]:
             if version != E01_EXTRACT_NATIVE_VERSION:
                 problem = f"stale-build: built {version}, expected {E01_EXTRACT_NATIVE_VERSION}"
                 module = None
+        if module is not None:
+            problem = stale_build_problem("rapid-extract", module)
+            module = None if problem else module
         _extension = (module, problem)
     return _extension
 
@@ -95,8 +109,8 @@ def _is_engine_failure(exc: BaseException) -> bool:
 
 
 def extract_engine_metadata(status: Mapping[str, Any]) -> dict[str, Any]:
-    """``native_e01_extract_engine*`` run-metadata fields for an ``extract_engine`` status (empty for
-    the default Python engine, whose output stays unchanged)."""
+    """``native_e01_extract_engine*`` run-metadata fields for an ``extract_engine`` status (empty when
+    the Python engine ran as requested, whose output stays unchanged)."""
     if not status:
         return {}
     prefix = E01_EXTRACT_METADATA_PREFIX
@@ -112,10 +126,10 @@ def extract_engine_metadata(status: Mapping[str, Any]) -> dict[str, Any]:
 
 def e01_extract_engine_status() -> dict[str, str]:
     """``requested`` / ``active`` engine and the Korean fallback notice (empty when none)."""
-    requested = (os.environ.get(E01_EXTRACT_ENGINE_ENV) or "").strip().lower() or "python"
+    requested = requested_engine(os.environ.get(E01_EXTRACT_ENGINE_ENV))
     if requested == "python":
         return {"requested": "python", "active": "python", "notice_ko": ""}
-    if requested != "rust":
+    if requested not in E01_EXTRACT_ENGINES:
         return _fallback(
             requested,
             f"알 수 없는 E01 추출 엔진 값({E01_EXTRACT_ENGINE_ENV}={requested!r})이어서 Python 엔진으로 처리했습니다"
@@ -123,6 +137,9 @@ def e01_extract_engine_status() -> dict[str, str]:
             f"unknown-engine: {requested}",
         )
     module, problem = load_extract_extension()
+    if module is None and requested == AUTO:
+        warn_auto_fallback("E01 추출", problem)
+        return {"requested": AUTO, "active": "python", "notice_ko": ""}
     if module is None:
         return _fallback(
             requested,
@@ -130,7 +147,7 @@ def e01_extract_engine_status() -> dict[str, str]:
             f"({problem}). `{E01_EXTRACT_BUILD_HINT}`로 빌드하십시오.",
             f"extension-unavailable: {problem}",
         )
-    return {"requested": "rust", "active": "rust", "notice_ko": ""}
+    return {"requested": requested, "active": "rust", "notice_ko": ""}
 
 
 def e01_extract_threads() -> int:
@@ -207,7 +224,7 @@ def run_rust_extraction(
             panicked = not isinstance(exc, Exception) or "panicked" in str(exc)
             reason = f"{'panic' if panicked else 'engine-error'}: {type(exc).__name__}: {exc}"
             notice = f"Rust E01 추출 엔진이 이 이미지에서 실패해 Python 엔진으로 다시 처리했습니다({exc})."
-        status.update(_fallback("rust", notice, reason))
+        status.update(_fallback(str(status.get("requested") or "rust"), notice, reason))
         return False
     stats.update({key: int(value) for key, value in dict(result["stats"]).items()})
     collisions.extend(dict(entry) for entry in result["output_name_collisions"])

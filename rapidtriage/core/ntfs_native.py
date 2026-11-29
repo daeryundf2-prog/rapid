@@ -1,17 +1,20 @@
-"""Opt-in Rust engine for the native $MFT / $UsnJrnl:$J parsers (rapid-ntfs).
+"""Rust engine for the native $MFT / $UsnJrnl:$J parsers (rapid-ntfs).
 
-The Python parsers in :mod:`rapidtriage.artifacts.windows.filesystem` stay the
-default and the reference. ``RAPIDTRIAGE_NTFS_ENGINE=rust`` swaps in
-``rapid_ntfs_native`` (the PyO3 build of ``engines/rust/crates/rapid-ntfs``,
-staged by ``scripts/build-rapid-ntfs.py``). Its records carry every field of
-the Python records, with the same values and types, except the Python-only
-fields named in :data:`PYTHON_ONLY_FIELDS` (docs/architecture/rapid-ntfs.md).
+The Python parsers in :mod:`rapidtriage.artifacts.windows.filesystem` are the
+reference. ``RAPIDTRIAGE_NTFS_ENGINE=rust`` swaps in ``rapid_ntfs_native``
+(the PyO3 build of ``engines/rust/crates/rapid-ntfs``, staged by
+``scripts/build-native-accel.py --crate rapid-ntfs``); unset means ``auto``
+(:mod:`rapidtriage.core.native_engines`): Rust when the build loads, else
+Python with a warning logged once. Its records carry every field of the Python
+records, with the same values and types, except the Python-only fields named
+in :data:`PYTHON_ONLY_FIELDS` (docs/architecture/rapid-ntfs.md).
 
 A consumer resolves the engine once per input with :func:`resolve_ntfs_engine`
 and names the Python-only fields it reads. An unknown engine value, a consumer
 that reads a Python-only field, a missing or stale build and a Rust-side error
 all get the Python parser, and :meth:`NtfsEngine.provenance` records which
-engine ran and why in the run metadata (nothing for the default engine).
+engine ran and why in the run metadata (nothing when Python runs as requested,
+including ``auto`` without a usable build or for a Python-only consumer).
 """
 
 from __future__ import annotations
@@ -25,10 +28,18 @@ from functools import cache
 from pathlib import Path
 from typing import Any
 
+from .native_engines import (
+    AUTO,
+    requested_engine,
+    stale_build_problem,
+    warn_auto_fallback,
+)
+
 ENGINE_ENV = "RAPIDTRIAGE_NTFS_ENGINE"
+AUTO_ENGINE = AUTO
 PYTHON_ENGINE = "python"
 RUST_ENGINE = "rust"
-ENGINES = (PYTHON_ENGINE, RUST_ENGINE)
+ENGINES = (AUTO_ENGINE, PYTHON_ENGINE, RUST_ENGINE)
 
 # engines/rust/crates/rapid-ntfs version the Python reference is diffed against
 # (tests/test_rapid_ntfs_parity.py). A build reporting another version is stale
@@ -54,13 +65,16 @@ def load_native_ntfs_parser() -> tuple[Any, str]:
     try:
         import rapid_ntfs_native  # type: ignore[import-not-found]
     except ImportError as exc:
-        return None, f"rapid_ntfs_native 확장 모듈이 빌드되지 않았습니다(scripts/build-rapid-ntfs.py): {exc}"
+        return None, f"rapid_ntfs_native 확장 모듈이 빌드되지 않았습니다(scripts/build-native-accel.py): {exc}"
     version = str(rapid_ntfs_native.engine_version())
     if version != RAPID_NTFS_VERSION:
         return None, (
             f"rapid_ntfs_native 버전({version})이 Python 파서 기준 버전({RAPID_NTFS_VERSION})과 다릅니다"
-            "(scripts/build-rapid-ntfs.py로 다시 빌드 필요)"
+            "(scripts/build-native-accel.py로 다시 빌드 필요)"
         )
+    stale = stale_build_problem("rapid-ntfs", rapid_ntfs_native)
+    if stale:
+        return None, stale
     return rapid_ntfs_native, ""
 
 
@@ -125,8 +139,8 @@ class NtfsEngine:
         _warn_once(f"Rust {artifact} parser failed ({exc!r}); using the Python NTFS parser")
 
     def provenance(self, artifact: str) -> dict[str, object]:
-        """``native_<artifact>_engine*`` run-metadata fields; empty for the default engine."""
-        if self.requested == PYTHON_ENGINE and not self.notice_ko:
+        """``native_<artifact>_engine*`` run-metadata fields; empty when Python runs as requested."""
+        if self.active == PYTHON_ENGINE and not self.notice_ko:
             return {}
         prefix = f"native_{artifact}_engine"
         fields: dict[str, object] = {prefix: self.active, f"{prefix}_requested": self.requested}
@@ -139,7 +153,7 @@ class NtfsEngine:
 
 
 def resolve_ntfs_engine(*, reads_python_only: Iterable[str] = ()) -> NtfsEngine:
-    """Engine for one input from ``RAPIDTRIAGE_NTFS_ENGINE`` (default ``python``).
+    """Engine for one input from ``RAPIDTRIAGE_NTFS_ENGINE`` (default ``auto``).
 
     ``reads_python_only`` names the :data:`PYTHON_ONLY_FIELDS` groups the
     consumer reads; any of them keeps the Python parser (Rust records would
@@ -149,14 +163,17 @@ def resolve_ntfs_engine(*, reads_python_only: Iterable[str] = ()) -> NtfsEngine:
     unknown = [name for name in needed if name not in PYTHON_ONLY_FIELDS]
     if unknown:
         raise ValueError(f"unknown Python-only NTFS field groups: {unknown}")
-    requested = (os.environ.get(ENGINE_ENV) or PYTHON_ENGINE).strip().lower()
+    requested = requested_engine(os.environ.get(ENGINE_ENV))
     if requested not in ENGINES:
         return NtfsEngine(
             requested,
             PYTHON_ENGINE,
-            notice_ko=f"알 수 없는 NTFS 엔진 값({requested})이라 Python 파서로 처리했습니다(python|rust).",
+            notice_ko=f"알 수 없는 NTFS 엔진 값({requested})이라 Python 파서로 처리했습니다(auto|python|rust).",
         )
     if requested == PYTHON_ENGINE:
+        return NtfsEngine(requested, PYTHON_ENGINE)
+    if needed and requested == AUTO_ENGINE:
+        # auto picks Python for a consumer of Python-only fields: the expected engine, no notice.
         return NtfsEngine(requested, PYTHON_ENGINE)
     if needed:
         return NtfsEngine(
@@ -165,6 +182,9 @@ def resolve_ntfs_engine(*, reads_python_only: Iterable[str] = ()) -> NtfsEngine:
             notice_ko=f"Rust 파서 레코드에 없는 필드({', '.join(needed)})를 읽는 처리라 Python 파서로 처리했습니다.",
         )
     module, reason = load_native_ntfs_parser()
+    if module is None and requested == AUTO_ENGINE:
+        warn_auto_fallback("NTFS", reason)
+        return NtfsEngine(requested, PYTHON_ENGINE)
     if module is None:
         _warn_once(reason)
         return NtfsEngine(

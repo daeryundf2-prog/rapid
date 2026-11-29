@@ -80,7 +80,7 @@ def differences(left: object, right: object, path: str = "$") -> list[str]:
     return [] if left == right else [f"{path}: {left!r} != {right!r}"]
 
 
-@unittest.skipIf(EXTENSION is None and not REQUIRED, "rapid_ntfs_native not built (scripts/build-rapid-ntfs.py)")
+@unittest.skipIf(EXTENSION is None and not REQUIRED, "rapid_ntfs_native not built (scripts/build-native-accel.py --crate rapid-ntfs)")
 class RapidNtfsParityTests(unittest.TestCase):
     def setUp(self) -> None:
         self.assertIsNotNone(EXTENSION, f"RAPIDTRIAGE_REQUIRE_RAPID_NTFS=1 but rapid_ntfs_native is unusable: {EXTENSION_REASON}")
@@ -392,11 +392,11 @@ class NtfsEngineSwitchTests(unittest.TestCase):
     def rust_with(self, module: object, reason: str = "") -> unittest.mock._patch:  # type: ignore[type-arg]
         return unittest.mock.patch.object(ntfs_native, "load_native_ntfs_parser", return_value=(module, reason))
 
-    def test_default_engine_is_python_and_leaves_the_summary_unchanged(self) -> None:
-        with unittest.mock.patch.dict(os.environ, {}, clear=False):
+    def test_default_engine_without_a_build_is_python_and_leaves_the_summary_unchanged(self) -> None:
+        with unittest.mock.patch.dict(os.environ, {}, clear=False), self.rust_with(None, "not built"):
             os.environ.pop(ntfs_native.ENGINE_ENV, None)
             engine = ntfs_native.resolve_ntfs_engine()
-            self.assertEqual((engine.active, engine.provenance("mft")), ("python", {}))
+            self.assertEqual((engine.requested, engine.active, engine.provenance("mft")), ("auto", "python", {}))
         summary, _rows = run_ntfs_meta(self.mft_blob, self.journal, "python")
         self.assertFalse([key for key in summary if key.startswith("native_")])
 
