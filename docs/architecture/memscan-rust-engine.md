@@ -73,6 +73,12 @@ Python's `bytes.find`, which keeps the automaton small whatever key stores the e
 - A file that shrinks after it was measured ends that source with an I/O error on Rust; the Python
   reader fails the collector (`struct.error` on a short compression-set header, before this change
   too).
+- Python holds the source open while Rust opens it again: a process with exactly one file
+  descriptor left reads the source on Python but fails to open it on Rust (that source's status
+  becomes an I/O error).
+- A failed Rust read is repeated on Python's buffered handle; if a device fails right after
+  Python's first buffered read and the failed range lies inside that buffer, the replay succeeds and
+  the status keeps Rust's error text (the Python engine would have read the buffered bytes).
 
 ## Provenance and fallback
 

@@ -142,6 +142,21 @@ class SegmentReaderParityTests(unittest.TestCase):
                         with self.subTest(source=relative, segment_bytes=segment_bytes, threads=threads):
                             self.assertEqual(segments(path, rust(threads), segment_bytes), expected)
 
+    @unittest.skipIf(os.name == "nt" or getattr(os, "geteuid", lambda: 0)() == 0, "mode 000 does not block reads here")
+    def test_an_unreadable_source_gets_the_same_status(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in ("pagefile.sys", "hiberfil.sys"):
+                path = Path(tmp) / name
+                path.write_bytes(bytes(8192))
+                path.chmod(0)
+                try:
+                    expected = segments(path, memscan.python_engine(), 4096)
+                    with self.subTest(source=name):
+                        self.assertEqual(expected[1][0]["status"], "error")
+                        self.assertEqual(segments(path, rust(), 4096), expected)
+                finally:
+                    path.chmod(0o600)
+
 
 @unittest.skipUnless(REQUIRE or MODULE is not None, f"rapid_memscan_native not usable: {PROBLEM}")
 class ScannerParityTests(unittest.TestCase):
