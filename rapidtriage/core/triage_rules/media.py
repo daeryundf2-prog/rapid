@@ -175,13 +175,22 @@ class ExifStripped(Rule):
         return RuleResult(evidence(file=base_name(row.path()), format=image_format(row)))
 
 
+# ``color_check`` evidence of media.phash_dup_cross_folder: what the 2×2 colour comparison says,
+# never a verdict (documents and templates agree even when different; derived copies differ).
+COLOR_CHECK_READINGS: dict[bool | None, str] = {
+    True: "색 분포 일치(2×2 평균 — 문서·템플릿은 다른 이미지도 일치, 검증 필요)",
+    False: "색 분포 다름(흑백·세피아·색 보정 사본이거나 다른 이미지 — 검증 필요)",
+    None: "색 미비교(pHash만, 검증 필요)",
+}
+
+
 @register("media.phash_dup_cross_folder")
 class PhashDuplicate(Rule):
     """Images in different folders whose perceptual hashes are within ``max_distance`` bits.
 
-    pHash is brightness-only, so a pair whose colour signatures (``core.image_color``) are known
-    and differ is not flagged (a blue and a red copy of one gradient); a pair without them is
-    flagged with ``color_check`` saying the colours were not compared.
+    pHash is brightness-only. Every such pair stays flagged (a greyscale, sepia or colour-graded
+    copy keeps the pHash but not the colours); ``color_check`` records what the coarse colour
+    comparison (``core.image_color``) found, and none of its readings settles the pair.
     """
 
     selector = IMAGES
@@ -222,14 +231,12 @@ class PhashDuplicate(Rule):
                     if distance > max_distance:
                         continue
                     color_match = colors_agree(a[4], b[4])
-                    if color_match is False:
-                        continue
                     for mine, other in ((left, b), (right, a)):
                         if mine not in partners or distance < partners[mine][0]:
                             partners[mine] = (distance, other[3], color_match)
         for position, (distance, other, color_match) in partners.items():
             _value, folder, ref, name, _color = self.images[position]
-            color_check = "색 분포 일치" if color_match else "색 미비교(pHash만, 검증 필요)"
+            color_check = COLOR_CHECK_READINGS[color_match]
             yield ref, RuleResult(
                 evidence(file=name, folder=folder, similar_file=other, distance=distance, color_check=color_check)
             )

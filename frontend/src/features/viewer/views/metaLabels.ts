@@ -73,7 +73,7 @@ export const META_LABELS: Record<string, string> = {
   timestamp_source: "시각 출처",
   timestamp_status: "시각 상태",
   // Time kind (수정) and basis named; the value shows with its zone (TimeValue: KST+09:00 · UTC …).
-  source_file_mtime: "파일 수정 시각(파일 시스템 mtime, 분석한 사본 기준)",
+  source_file_mtime: "파일 수정 시각(파일 시스템 mtime, 분석한 파일 기준 — 사본이면 복사 시각일 수 있음)",
   source_row_id: "원본 행 ID",
   source_table: "원본 테이블",
   sourceRecord: "원본 레코드 위치",
@@ -467,7 +467,7 @@ export const META_VALUE_LABELS: Record<string, string> = {
   "heuristic-lines": "줄 패턴(형식 미확인)",
   "local-unknown": "현지 시각(시간대 미상)",
   // Image hints (메이린 review 2026-11-29): planned ≠ done, a rule guess ≠ a finding.
-  "queued-not-run": "미실행(OCR 돌리지 않음)",
+  "queued-not-run": "파싱 시점 미실행(이후 OCR 일괄 결과는 OCR 패널)",
   "requires-ocr-run": "OCR 실행 필요",
   "sidecar-imported": "사이드카 반영",
   "review-sidecar-text": "사이드카 텍스트 검토",

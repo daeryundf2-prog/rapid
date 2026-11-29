@@ -11,7 +11,7 @@ import "../../review/review.css";
 import { useViewPrefs } from "../../review/viewPrefs";
 import { errorText, useAsync } from "../useAsync";
 import { EvidenceImage } from "./EvidenceImage";
-import { classificationText, ocrPlanNote } from "./imageLabels";
+import { classificationText, ocrEmptyNote } from "./imageLabels";
 import { latestOcrFailure } from "./ocrFailure";
 import { Unavailable } from "./Unavailable";
 
@@ -133,7 +133,8 @@ export function ImageView({ runId, preview, onOpenPath, onOpenOriginal }: ImageV
             </p>
           ) : (
             <p className="viewer-note" data-testid="ocr-none">
-              {ocrPlanNote(image.ocr_plan?.status) ?? "이 이미지 옆에 OCR 사이드카가 없습니다."}
+              {ocrEmptyNote(image.ocr_plan?.status, image.ocr_sidecar) ??
+                "이 이미지 옆에 OCR 사이드카가 없습니다."}
             </p>
           )}
           {translation.status === "error" ? (

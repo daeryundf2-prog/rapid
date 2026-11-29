@@ -6,11 +6,21 @@ import type { VisualClassification } from "../../../api/viewer";
  * text", a 0.45 rule guess does not read as a fact, and an equal pHash does not read as a duplicate.
  */
 
-/** ocr_plan.status: OCR was planned but never run for this image. */
+/** ocr_plan.status at parse time: no sidecar next to the image (a later OCR batch never updates it). */
 export const OCR_NOT_RUN = "queued-not-run";
 
-/** The 2nd OCR-panel line when there is no text: "미실행" for a queued image, else null. */
-export function ocrPlanNote(status: string | undefined): string | null {
+/**
+ * The OCR-panel line when there is no text: a 처리-stage OCR batch that ran and found nothing (its
+ * stored row, `source: "analysis"`) wins over the parse-time plan; "미실행" only when neither ran.
+ */
+export function ocrEmptyNote(
+  status: string | undefined,
+  sidecar: { source?: string; analysis_id?: string } | undefined,
+): string | null {
+  if (sidecar?.source === "analysis") {
+    const id = (sidecar.analysis_id ?? "").slice(0, 8);
+    return `OCR 실행됨 — 텍스트를 찾지 못했습니다${id ? ` (분석 ${id})` : ""}.`;
+  }
   if (status !== OCR_NOT_RUN) return null;
   return "OCR 미실행 — 이 이미지는 아직 OCR을 돌리지 않았습니다. 텍스트가 없다는 뜻이 아닙니다.";
 }
@@ -41,7 +51,8 @@ const PHASH_ONLY = "유사(검증 필요)";
 /** similar-media `similarity`: a pHash match is never a duplicate unless the file hashes agree. */
 export const SIMILARITY_LABELS: Record<string, string> = {
   "same-hash": SAME_HASH,
-  "phash-and-color": "유사(pHash·색 분포 일치)",
+  // The 2×2 colour check cannot tell two pages of one template apart: still 검증 필요.
+  "phash-and-color": "유사(pHash·색 분포 일치 — 검증 필요)",
   "phash-color-differs": "유사(검증 필요) — 색 분포 다름",
   "phash-only": PHASH_ONLY,
 };

@@ -6,6 +6,7 @@ signature tells them apart, and the similar-media endpoint labels every pHash ma
 
 from __future__ import annotations
 
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -14,6 +15,11 @@ from unittest.mock import patch
 from rapidtriage.api.app.media_similar import MediaEntry, MediaIndex, similar_media
 from rapidtriage.artifacts import media
 from rapidtriage.core.image_color import colors_agree, parse_color_signature
+from rapidtriage.core.triage_rules.engine import (
+    FLAGS_FILE_NAME,
+    TriageInputs,
+    run_triage_flags,
+)
 
 try:
     from PIL import Image
@@ -91,6 +97,46 @@ class SimilarMediaLabelTests(unittest.TestCase):
         self.assertEqual(parse_color_signature("zz" * 12), "")
         self.assertEqual(parse_color_signature(self.BLUE.upper()), self.BLUE)
         self.assertIsNone(colors_agree(parse_color_signature(None), self.BLUE))
+
+
+class PhashFlagEvidenceTests(unittest.TestCase):
+    """#117 review P1-b: a pHash pair is never dropped on colour; the colour reading is evidence."""
+
+    def color_checks(self, signatures: dict[str, str]) -> dict[str, str]:
+        rows = []
+        for index, (name, signature) in enumerate(signatures.items()):
+            path = f"C:\\Users\\a\\folder{index}\\{name}"
+            details = {"source_path": path, "perceptual_hash": "c3a5f00f1e2d3c4b", "width": 800, "height": 600}
+            if signature:
+                details["color_signature"] = signature
+            rows.append({"artifact_type": "media-image", "path": path, "details": details})
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            payload = root / "artifacts_media-image.json"
+            payload.write_text(json.dumps({"artifacts": rows, "record_count": len(rows)}), encoding="utf-8")
+            run_triage_flags(TriageInputs(output_dir=root, artifact_payloads={"media-image": payload}), root / "out", source_label="test")
+            found: dict[str, str] = {}
+            for line in (root / "out" / FLAGS_FILE_NAME).read_text(encoding="utf-8").splitlines():
+                entry = json.loads(line)
+                for flag in entry["flags"]:
+                    if flag["id"] == "media.phash_dup_cross_folder":
+                        found[list(signatures)[entry["record_index"]]] = str(flag["evidence"]["color_check"])
+        return found
+
+    def test_a_greyscale_copy_stays_flagged_and_says_the_colours_differ(self) -> None:
+        grey = "5a5a5a5a5a5a5a5a5a5a5a5a"
+        colour = "c04020" * 4
+        checks = self.color_checks({"orig.jpg": colour, "grey.jpg": grey})
+        self.assertEqual(set(checks), {"orig.jpg", "grey.jpg"})
+        self.assertTrue(checks["grey.jpg"].startswith("색 분포 다름"))
+        self.assertIn("검증 필요", checks["grey.jpg"])
+
+    def test_agreeing_or_unknown_colours_still_read_as_needing_review(self) -> None:
+        page = "f8f8f8f8f8f8f8f8f8f8f8f8"
+        same = self.color_checks({"docA.png": page, "docB.png": page})
+        self.assertTrue(all(text.startswith("색 분포 일치") and "검증 필요" in text for text in same.values()))
+        unknown = self.color_checks({"old1.jpg": "", "old2.jpg": ""})
+        self.assertEqual(set(unknown.values()), {"색 미비교(pHash만, 검증 필요)"})
 
 
 if __name__ == "__main__":

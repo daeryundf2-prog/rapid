@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GridRow } from "../../../contracts/collection";
 import { installFetch, preview } from "../testSupport";
 import { ImageView } from "./ImageView";
-import { classificationText, ocrPlanNote, similarityLabel } from "./imageLabels";
+import { classificationText, ocrEmptyNote, similarityLabel } from "./imageLabels";
 import { MetaView } from "./MetaView";
 
 beforeEach(() => {
@@ -71,9 +71,17 @@ describe("② OCR queued but never run", () => {
   });
 
   it("keeps the sidecar note for any other plan state", () => {
-    expect(ocrPlanNote("sidecar-imported")).toBeNull();
+    expect(ocrEmptyNote("sidecar-imported", undefined)).toBeNull();
     showImage({ ...HINTS, ocr_plan: {} });
     expect(screen.getByTestId("ocr-none").textContent).toBe("이 이미지 옆에 OCR 사이드카가 없습니다.");
+  });
+
+  it("says OCR ran and found nothing once a batch stored an empty result (#117 review P1-a)", () => {
+    // The plan stays queued-not-run (parse time); the stored batch row is what happened since.
+    showImage({ ...HINTS, ocr_sidecar: { text: "", source: "analysis", analysis_id: "abcdef1234567" } });
+    const note = screen.getByTestId("ocr-none").textContent ?? "";
+    expect(note).toBe("OCR 실행됨 — 텍스트를 찾지 못했습니다 (분석 abcdef12).");
+    expect(note).not.toContain("미실행");
   });
 });
 
@@ -106,7 +114,8 @@ describe("④ an equal pHash is not a duplicate", () => {
     expect(similarityLabel("phash-color-differs", false)).toBe("유사(검증 필요) — 색 분포 다름");
     expect(similarityLabel("phash-only", false)).toBe("유사(검증 필요)");
     expect(similarityLabel(undefined, false)).toBe("유사(검증 필요)");
-    expect(similarityLabel("phash-and-color", false)).toBe("유사(pHash·색 분포 일치)");
+    // #117 review P3-b: the 2×2 check cannot tell two pages of one template apart.
+    expect(similarityLabel("phash-and-color", false)).toBe("유사(pHash·색 분포 일치 — 검증 필요)");
     expect(similarityLabel("phash-only", true)).toBe("같은 해시(동일 내용)");
   });
 });
@@ -139,7 +148,10 @@ describe("⑤ the file-system time names its kind and zone", () => {
       />,
     );
     const text = document.body.textContent ?? "";
-    expect(text).toContain("파일 수정 시각(파일 시스템 mtime, 분석한 사본 기준)");
+    // #117 review P3-a: a run usually reads the evidence in place, so not "사본".
+    expect(text).toContain(
+      "파일 수정 시각(파일 시스템 mtime, 분석한 파일 기준 — 사본이면 복사 시각일 수 있음)",
+    );
     expect(text).not.toContain("취득 사본 수정 시각");
     expect(text).not.toContain("2026-11-29T03:17:41.781792+00:00");
     const time = document.querySelector('.meta-time[data-iso^="2026-11-29T03:17:41"]');
