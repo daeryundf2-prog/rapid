@@ -150,19 +150,17 @@ pub(crate) fn encode_json(
                     if kind(key) != Kind::Str {
                         return Err(Fallback);
                     }
-                    sorted.push((key.downcast::<PyString>()?.to_str()?, item.clone().unbind()));
+                    sorted.push((key.downcast::<PyString>()?.to_str()?, item));
                 }
                 // UTF-8 byte order is code point order (Python's str ordering).
-                value
-                    .py()
-                    .allow_threads(|| sorted.sort_by(|a, b| a.0.cmp(b.0)));
+                sorted.sort_by(|a, b| a.0.cmp(b.0));
                 for (index, (key, item)) in sorted.into_iter().enumerate() {
                     if index > 0 {
                         out.push_str(style.item_separator);
                     }
                     push_json_string(value.py(), out, key);
                     out.push_str(style.key_separator);
-                    encode_json(out, item.bind(value.py()), default, style, depth + 1)?;
+                    encode_json(out, item, default, style, depth + 1)?;
                 }
             } else {
                 for (index, (key, item)) in items.iter().enumerate() {

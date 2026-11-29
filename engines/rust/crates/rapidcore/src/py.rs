@@ -128,11 +128,11 @@ struct EvtxChunkDecoder {
 impl EvtxChunkDecoder {
     #[new]
     #[pyo3(signature = (chunk, render_xml = true))]
-    fn new(py: Python<'_>, chunk: &[u8], render_xml: bool) -> Self {
-        py.allow_threads(|| Self {
+    fn new(chunk: &[u8], render_xml: bool) -> Self {
+        Self {
             inner: ChunkDecoder::new(chunk.to_vec()),
             render_xml,
-        })
+        }
     }
 
     #[getter]
@@ -146,10 +146,9 @@ impl EvtxChunkDecoder {
         record_offset: i64,
         record_size: i64,
     ) -> PyResult<(u8, PyObject)> {
-        let result = py.allow_threads(|| {
-            self.inner
-                .decode_record(record_offset, record_size, self.render_xml)
-        });
+        let result = self
+            .inner
+            .decode_record(record_offset, record_size, self.render_xml);
         Ok(match result {
             Ok(decoded) => (0, decoded_to_py(py, &decoded)?.into_any().unbind()),
             Err(DecodeError::Decode(message)) => (1, message.into_py(py)),
