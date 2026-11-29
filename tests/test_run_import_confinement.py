@@ -117,8 +117,9 @@ class ReimportRevisionTests(_Sandbox):
         self.assertEqual(len(revisions), 1)
         self.assertEqual(revisions[0]["summary_sha256"], first_digest)
         self.assertEqual(revisions[0]["summary"]["file_count"], 1)
-        self.assertEqual(revisions[0]["superseded_by"], "operator-b")
-        self.assertEqual(revisions[0]["superseded_by_sha256"], second_digest)
+        self.assertEqual(revisions[0]["reimport_actor"], "operator-b")
+        self.assertEqual(revisions[0]["reimport_summary_sha256"], second_digest)
+        self.assertEqual(revisions[0]["revision_id"], reimported["details"]["revision_id"])
         self.assertTrue((self.state.parent / IMPORT_REVISIONS_LOG_NAME).is_file())
 
         reloaded = RunJobStore(state_path=self.state)
@@ -169,8 +170,13 @@ class ReimportRevisionTests(_Sandbox):
         retried = self.store.import_completed_run(run_dir, owner="operator-b")  # recorded, not a no-op
         self.assertEqual(retried.summary["file_count"], 2)
         self.assertEqual(RunJobStore(state_path=self.state).get(run_id).summary["file_count"], 2)
-        # The failed attempt's archive record is reported uncommitted, the retry's committed.
-        self.assertEqual([record["committed"] for record in self.store.import_revisions(run_id)], [False, True])
+        # The failed attempt's archive record has no job-reimported entry; the retry's has.
+        taken = {
+            entry["details"]["revision_id"]
+            for entry in self.store.get(run_id).transition_log
+            if entry["event_type"] == "job-reimported"
+        }
+        self.assertEqual([record["revision_id"] in taken for record in self.store.import_revisions(run_id)], [False, True])
 
     def test_unnamed_owner_is_kept_on_reimport(self) -> None:
         run_dir = self.output_root / "shared"
@@ -192,7 +198,7 @@ class ReimportRevisionTests(_Sandbox):
         write_summary(run_dir, file_count=2)
         self.store.import_completed_run(run_dir, owner="operator-b")
         revisions = self.store.import_revisions(run_id)
-        self.assertEqual([(record["summary"]["file_count"], record["committed"]) for record in revisions], [(1, True)])
+        self.assertEqual([record["summary"]["file_count"] for record in revisions], [1])
 
     def test_digestless_run_is_recorded_as_a_revision_even_when_equal_in_python(self) -> None:
         run_dir = self.output_root / "legacy"

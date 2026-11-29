@@ -775,8 +775,9 @@ class RunJobStore:
                     ),
                     details={**details, "prior_summary_sha256": prior_digest, "revision_id": revision_id},
                 )
-                # The replaced summary is on disk before runs.json names the new one; a record
-                # whose transition never reached runs.json is reported uncommitted.
+                # The registered summary is archived before runs.json names the new one. The
+                # archive says which re-import it was taken for (``revision_id``); whether that
+                # re-import took effect is the run's ``job-reimported`` entry with the same id.
                 self._append_jsonl_locked(
                     self.import_revisions_log_path,
                     self._import_revisions,
@@ -785,10 +786,10 @@ class RunJobStore:
                             "run_id": run_id,
                             "summary_sha256": prior_digest,
                             "summary": existing.summary,
-                            "superseded_at": imported_at,
-                            "superseded_by": owner,
-                            "superseded_by_sha256": digest,
+                            "archived_at": imported_at,
                             "revision_id": revision_id,
+                            "reimport_actor": owner,
+                            "reimport_summary_sha256": digest,
                         }
                     ],
                 )
@@ -806,30 +807,17 @@ class RunJobStore:
         return job
 
     def import_revisions(self, run_id: str) -> builtins.list[dict[str, object]]:
-        """Summaries a changed re-import replaced for ``run_id``, oldest first, with who replaced them and when.
+        """Summaries archived for ``run_id`` before a changed re-import, oldest first.
 
-        ``summary_sha256`` is ``None`` for a summary imported before digests were recorded.
-        ``committed``: whether the registered run's transition log holds the
-        ``job-reimported`` entry with the record's ``revision_id`` (``False``: that
-        re-import failed before ``runs.json`` was written, or the run was removed and
-        imported again; ``None``: the run is not registered).
+        Each record is the summary registered when the re-import began
+        (``summary_sha256`` is ``None`` for one imported before digests were recorded),
+        with the re-import's ``revision_id``, actor and new digest. The re-import took
+        effect when the run's transition log holds a ``job-reimported`` entry with
+        that ``revision_id``; none is there when its ``runs.json`` write failed (or the
+        run was since removed and registered again).
         """
-        with self._lock:
-            job = self._jobs.get(run_id)
-            committed = {
-                entry["details"].get("revision_id")
-                for entry in (job.transition_log if job is not None else [])
-                if entry.get("event_type") == "job-reimported" and isinstance(entry.get("details"), Mapping)
-            }
         return [
-            {
-                **record,
-                "committed": (
-                    None
-                    if job is None
-                    else record.get("revision_id") in committed
-                ),
-            }
+            record
             for record in self._read_jsonl(self.import_revisions_log_path, self._import_revisions)
             if record.get("run_id") == run_id
         ]
