@@ -235,6 +235,9 @@
         "memory_cap_bytes": {
           "type": "integer"
         },
+        "media_hash_profile": {
+          "enum": ["evidence", "full"]
+        },
         "memory_cap_source": {
           "type": "string"
         },

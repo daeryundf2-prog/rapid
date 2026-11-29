@@ -119,6 +119,7 @@ def write_audit_record(
     input_files: Sequence[tuple[str, Path]] | None = None,
     output_files: Sequence[tuple[str, Path]] | None = None,
     notes: Sequence[str] | None = None,
+    media_hash_files: Sequence[Mapping[str, object]] | None = None,
     input_root_inventory_max_files: int | None = DEFAULT_AUDIT_ROOT_FILE_LIMIT,
     input_root_inventory_max_dirs: int | None = DEFAULT_AUDIT_ROOT_DIR_LIMIT,
 ) -> dict[str, object]:
@@ -127,6 +128,7 @@ def write_audit_record(
         "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
         "provenance": {
             "options": dict(options or {}),
+            **({"media_hash_files": media_hash_files} if media_hash_files is not None else {}),
             "input_root": (
                 build_input_root_record(
                     input_root,

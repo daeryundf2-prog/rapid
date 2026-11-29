@@ -45,7 +45,9 @@ def reset_hash_cache() -> None:
     ).hexdigest()
 
 
-def compute_hashes_fresh(path: Path, *, chunk_size: int = 8 * 1024 * 1024) -> dict[str, str]:
+def compute_hashes_fresh(
+    path: Path, *, chunk_size: int = 8 * 1024 * 1024, algorithms: tuple[str, ...] = HASH_ALGORITHMS
+) -> dict[str, str]:
     """Hash file bytes directly, bypassing the metadata-keyed cache.
 
     Use this for explicit integrity/submission verification paths where a
@@ -54,11 +56,7 @@ def compute_hashes_fresh(path: Path, *, chunk_size: int = 8 * 1024 * 1024) -> di
     using :func:`compute_hashes_cached`.
     """
     resolved = path.expanduser().resolve()
-    hashers = {
-        "md5": hashlib.md5(usedforsecurity=False),
-        "sha1": hashlib.sha1(usedforsecurity=False),
-        "sha256": hashlib.sha256(),
-    }
+    hashers = {name: hashlib.new(name, usedforsecurity=name == "sha256") for name in algorithms}
     with resolved.open("rb") as handle:
         for chunk in iter(lambda: handle.read(chunk_size), b""):
             for hasher in hashers.values():

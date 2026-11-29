@@ -87,6 +87,7 @@ extract?: boolean
 max_extract_size_bytes: number
 max_file_count: number
 memory_cap_bytes: number
+media_hash_profile?: ("evidence" | "full")
 memory_cap_source: string
 overwrite: boolean
 resume: boolean

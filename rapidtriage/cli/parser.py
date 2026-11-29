@@ -59,6 +59,7 @@ from ..core.sample_case import DEFAULT_SAMPLE_DIR, DEFAULT_SAMPLE_MODE
 from ..core.validation_diff_runners import VERSION_PROBE_TIMEOUT_SECONDS
 from .helpers import (
     add_eventlog_output_arguments,
+    add_media_hash_argument,
     add_rules_argument,
     add_web_arguments,
 )
@@ -237,6 +238,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="JSON provider/event message catalog for --kind eventlog rendering",
     )
     add_eventlog_output_arguments(artifacts)
+    add_media_hash_argument(artifacts)
     add_rules_argument(artifacts)
 
     email_external = sub.add_parser(
@@ -2158,6 +2160,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Print the run plan (groups -> tasks) for these options and exit without running",
     )
     add_eventlog_output_arguments(run)
+    add_media_hash_argument(run)
     add_rules_argument(run)
 
     run_plan = sub.add_parser(

@@ -30,6 +30,7 @@ from pathlib import Path
 
 from ... import __version__
 from ...artifacts import all_providers, clear_collect_cache
+from ...artifacts.media import MEDIA_HASH_PROFILES
 from ..archive_image import (
     ArchiveImageExtractionError,
     ArchiveImageExtractionResult,
@@ -41,6 +42,7 @@ from ..artifact_store import artifact_record_with_fields, write_jsonl_artifacts
 from ..artifacts import (
     finalize_artifact_payload,
     materialize_artifact_payload,
+    media_hash_audit_files,
     run_artifact_collection,
 )
 from ..audit import (
@@ -448,6 +450,7 @@ def run_triage_mode(
     columnar_store: bool = False,
     carve: bool = False,
     collector_options: Mapping[str, Mapping[str, object]] | None = None,
+    media_hash_profile: str | None = None,
     case_db: bool = True,
     skip_groups: Sequence[str] = (),
     skip_tasks: Sequence[str] = (),
@@ -491,6 +494,13 @@ def run_triage_mode(
         raise RunModeError(f"run mode '{normalized_mode}' is not implemented yet (currently available: {available})")
 
     profile = RUN_PROFILES[normalized_mode]
+    media_options = dict((collector_options or {}).get("media-image", {}))
+    if media_hash_profile is None:
+        media_hash_profile = str(media_options.get("media_hash_profile", profile.media_hash_profile))
+    if media_hash_profile not in MEDIA_HASH_PROFILES:
+        raise RunModeError(f"unsupported media hash profile: {media_hash_profile}")
+    media_options["media_hash_profile"] = media_hash_profile
+    collector_options = {**(collector_options or {}), "media-image": media_options}
     if not extract_enabled:
         # Extraction is opt-in (--extract). RUN_PROFILES still documents the
         # extraction kinds/categories each mode uses when it is enabled; with
@@ -1554,6 +1564,7 @@ def _run_triage_stages(
             "max_file_count": max_file_count,
             "memory_cap_bytes": effective_memory_cap,
             "memory_cap_source": memory_cap_source(memory_cap_bytes),
+            "media_hash_profile": collector_options["media-image"]["media_hash_profile"],
             "overwrite": overwrite,
             "resume": resume,
             "extract": extract_enabled,
@@ -1699,8 +1710,14 @@ def _run_triage_stages(
     write_audit_record(
         audit_output,
         command="run",
+        media_hash_files=media_hash_audit_files(
+            artifact_payloads.get("media-image", {}),
+            payload_path=artifact_outputs.get("media-image"),
+            reused="artifacts-media-image" in reused_outputs,
+        ),
         options={
             "mode": normalized_mode,
+            "media_hash_profile": collector_options["media-image"]["media_hash_profile"],
             "output_dir": str(output_dir),
             "input_kind": input_root.kind,
             "scan_scope_root": str(scan_input_root.root_path),
