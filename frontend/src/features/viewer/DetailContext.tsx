@@ -92,12 +92,12 @@ export function verdictLine(
   const stored = mark.status === "unreviewed" ? null : toReviewStatus(mark.status);
   const verdict = row.reviewStatus !== null && row.reviewStatus !== "include-in-report";
   const bookmarked = (tags: readonly string[]) => tags.some((tag) => tag === "북마크" || tag === "bookmark");
-  // What the row shows and the stored mark disagree (a verdict, a bookmark or the report flag this
-  // console just wrote), or this console wrote a newer version: not read back yet, nobody named.
+  // What the row shows and the stored mark disagree (a verdict or a bookmark this console just
+  // wrote), or this console wrote a newer version: not read back yet, nobody named. (The report
+  // flag is left out: a verdict that clears it on the server keeps the optimistic flag on the row.)
   const unread =
     (verdict && stored !== row.reviewStatus) ||
     bookmarked(row.tags) !== bookmarked(mark.tags) ||
-    (row.fields.includeInReport === true) !== mark.include_in_report ||
     (typeof mark.version === "number" && knownVersion !== undefined && knownVersion > mark.version);
   if (unread) return { ...none, pending: true };
   if (!verdict) {
@@ -116,16 +116,20 @@ export function verdictLine(
       by: restored ? reviewerLabel(undo.restored_reviewer) : "",
       at: restored ? minute(undo.restored_at, tz) : "",
       undoBy: reviewerLabel(actor),
-      undo: undoText(
-        {
-          undoneVersion: undo.undone_version,
-          undoneReviewer: undo.undone_reviewer,
-          restoredVersion: undo.restored_version,
-          restoredReviewer: undo.restored_reviewer,
-          actor,
-        },
-        minute(undo.restored_at, tz),
-      ),
+      // An older undo record has no restored verdict: say who pressed Z, claim nothing about what
+      // came back (`undoText` would read the missing version as "판정 없음으로 복원").
+      undo: restored
+        ? undoText(
+            {
+              undoneVersion: undo.undone_version,
+              undoneReviewer: undo.undone_reviewer,
+              restoredVersion: undo.restored_version,
+              restoredReviewer: undo.restored_reviewer,
+              actor,
+            },
+            minute(undo.restored_at, tz),
+          )
+        : `${reviewerLabel(undo.undone_reviewer)} v${undo.undone_version} 취소 (되돌린 사람 ${reviewerLabel(actor)})`,
     };
   }
   return { ...none, by: reviewerLabel(mark.status_by), at: minute(mark.status_at, tz) };
@@ -202,7 +206,8 @@ export function DetailContext({ row, runId }: { row: GridRow; runId: string }) {
               className="viewer-icon-button"
               aria-label={`다음 행 (${keyLabel(KEY_MAP.rowDown)})`}
               title={`다음 행 (${keyLabel(KEY_MAP.rowDown)})`}
-              disabled={position.index + 1 >= position.count && !position.more}
+              // At the loaded end of a lower-bound count ("1 / 1+") J cannot load the rest here.
+              disabled={position.index + 1 >= position.count}
               onClick={() => void runCommand("navigate.row.next")}
             >
               <Icon name="chevron-down" />

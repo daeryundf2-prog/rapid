@@ -24,7 +24,6 @@ import {
   renderWithClient,
   resetGridStore,
 } from "../grid/testSupport";
-import { currentRowSource } from "../review/rowSource";
 import { DetailContext, positionText, verdictLine } from "./DetailContext";
 import { layoutFields } from "./fieldSheets";
 
@@ -150,7 +149,20 @@ describe("verdictLine", () => {
         true,
       ),
     );
-    expect(verdictLine(row, KST)).toMatchObject({ by: "", at: "", undoBy: "kim" });
+    const line = verdictLine(row, KST);
+    expect(line).toMatchObject({ by: "", at: "", undoBy: "kim" });
+    // No restored version on record: the tooltip claims nothing about what came back.
+    expect(line.undo).toBe("kim v2 취소 (되돌린 사람 kim)");
+  });
+
+  it("a verdict that cleared the report flag on the server is attributed once read back", () => {
+    // The row keeps an earlier optimistic 보고서 포함 flag; the stored 제외 mark has none.
+    const row = {
+      ...marked(mark({ status: "excluded", include_in_report: false })),
+      reviewStatus: "excluded" as const,
+    };
+    row.fields = { ...row.fields, includeInReport: true };
+    expect(verdictLine(row, KST)).toMatchObject({ by: "kim", pending: false });
   });
 
   it("the mark rides on the row but never shows as a record field", () => {
@@ -366,8 +378,14 @@ describe("DataGrid publishes the focused row's place in the list", () => {
       await waitFor(() =>
         expect(useGridLocalStore.getState().listPosition).toMatchObject({ index: 0, count: 1, more: true }),
       );
-      // ↓ / J at that row: more matches may sit in unloaded pages — not "마지막 행".
-      expect(currentRowSource()?.moveFocus?.({ step: 1, domFocus: false })).toBe("unloaded");
+      // The count is a lower bound: ↓ / J cannot reach the rest from here, so ↓ is off at the
+      // loaded end rather than promising more.
+      render(<DetailContext row={useGridLocalStore.getState().focusedRow as GridRow} runId="run-1" />);
+      const nav = screen.getByRole("group", { name: "지금 조건의 목록에서 위치" });
+      expect(nav.textContent).toContain("1 / 1+");
+      expect((within(nav).getByRole("button", { name: "다음 행 (J)" }) as HTMLButtonElement).disabled).toBe(
+        true,
+      );
     } finally {
       act(() => useFilterStore.getState().clearFilters());
     }
