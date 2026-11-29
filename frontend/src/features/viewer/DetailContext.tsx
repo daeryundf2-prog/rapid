@@ -46,8 +46,8 @@ export interface VerdictLine {
   /** When ("2026-11-27 12:28 KST"); "" when unknown. */
   at: string;
   /**
-   * `by` / `at` are the mark's last change, not a verdict: a bookmark or a report flag is a tag or
-   * a flag, which nobody "sets" in the verdict's author.
+   * `at` is the mark's last change, not a verdict (a bookmark or the report flag); `by` stays
+   * empty — the stored `reviewer` is not always who made that change.
    */
   lastChange: boolean;
   /** The mark's change count (its history versions). */
@@ -91,22 +91,30 @@ export function verdictLine(
   if (!mark) return none;
   const stored = mark.status === "unreviewed" ? null : toReviewStatus(mark.status);
   const verdict = row.reviewStatus !== null && row.reviewStatus !== "include-in-report";
+  const bookmarked = (tags: readonly string[]) => tags.some((tag) => tag === "북마크" || tag === "bookmark");
+  // What the row shows and the stored mark disagree (a verdict, a bookmark or the report flag this
+  // console just wrote), or this console wrote a newer version: not read back yet, nobody named.
   const unread =
-    typeof mark.version === "number" && knownVersion !== undefined && knownVersion > mark.version;
-  if ((verdict && stored !== row.reviewStatus) || unread) return { ...none, pending: true };
+    (verdict && stored !== row.reviewStatus) ||
+    bookmarked(row.tags) !== bookmarked(mark.tags) ||
+    (row.fields.includeInReport === true) !== mark.include_in_report ||
+    (typeof mark.version === "number" && knownVersion !== undefined && knownVersion > mark.version);
+  if (unread) return { ...none, pending: true };
   if (!verdict) {
-    // 북마크 / 보고서 포함 only: name the mark's last change, said as such.
-    return status
-      ? { ...none, by: reviewerLabel(mark.reviewer), at: minute(mark.updated_at, tz), lastChange: true }
-      : none;
+    // 북마크 / 보고서 포함 only: when the mark last changed. No name — the mark's `reviewer` is
+    // not always who made that change (a tag deleted in the tag manager keeps the old one).
+    return status ? { ...none, at: minute(mark.updated_at, tz), lastChange: true } : none;
   }
   const undo = mark.undo_of;
-  if (undo && typeof undo.restored_version === "number") {
+  if (undo) {
+    // Z set the current verdict: name who pressed Z, and the restored verdict's own author and
+    // time when the record has them (older undo records do not).
     const actor = undo.actor ?? mark.status_by;
+    const restored = typeof undo.restored_version === "number";
     return {
       ...none,
-      by: reviewerLabel(undo.restored_reviewer),
-      at: minute(undo.restored_at, tz),
+      by: restored ? reviewerLabel(undo.restored_reviewer) : "",
+      at: restored ? minute(undo.restored_at, tz) : "",
       undoBy: reviewerLabel(actor),
       undo: undoText(
         {
@@ -132,11 +140,14 @@ export function DetailContext({ row, runId }: { row: GridRow; runId: string }) {
   const target = mark ? `${mark.target_type}:${mark.target_id}` : null;
   const line = verdictLine(row, timezone, target ? currentVersion(runId, { target }) : undefined);
   // The mark's own case-DB target when the row carries one (a review-board row's locator can name
-  // another target with the same path); else the row's run-output locator. A row whose mark was
-  // cleared (Z back to nothing) still has its history there.
+  // another target with the same path); else a run-output row's locator — a row whose mark was
+  // cleared (Z back to nothing) still has its history there. A review-board row without a case-DB
+  // mark (a case.json bookmark) has no case-DB history.
   const historyTarget = mark
     ? { target_type: mark.target_type, target_id: mark.target_id }
-    : reviewLocatorTarget(row);
+    : row.ref.collection === "review"
+      ? null
+      : reviewLocatorTarget(row);
   // Keyed by the mark's version and change count: a new write while unfolded reloads the list.
   const history = useAsync(
     open && historyTarget ? `${runId}|${row.rowKey}|${mark?.version ?? ""}|${line.changes}` : null,
@@ -145,7 +156,8 @@ export function DetailContext({ row, runId }: { row: GridRow; runId: string }) {
 
   const words: string[] = [];
   if (line.pending) words.push("저장 확인 중");
-  else if (line.by) words.push(line.lastChange ? `마지막 변경 ${line.by}` : line.by, line.at);
+  else if (line.lastChange) words.push(`마지막 변경 ${line.at}`);
+  else if (line.by) words.push(line.by, line.at);
   if (line.undoBy) words.push(`Z로 되돌림(${line.undoBy})`);
   if (line.changes > 0) words.push(`변경 ${n(line.changes)}회`);
   const summary = [line.status?.label ?? "판정 없음", ...words.filter(Boolean)].join(" · ");

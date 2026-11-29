@@ -1153,8 +1153,9 @@ export function DataGrid(props: DataGridProps = {}) {
     getSelectedCount: () => selectedKeys.size,
     moveFocus: (request) => {
       const target = rowFocusTarget(request, clampedFocus, displayCount, getDisplayRow);
-      // The loaded end of a compact list with more pages is not the end of the list.
-      if (target === "end") return compactMode && cq.canLoadMore ? "unloaded" : "end";
+      // The loaded end of a list with more pages (compact, or filters run on the loaded pages) is
+      // not the end of the list.
+      if (target === "end") return (compactMode && cq.canLoadMore) || cq.capped ? "unloaded" : "end";
       if (target === "unloaded") return target;
       const key = getDisplayRow(target)?.rowKey;
       moveFocus(target, false);

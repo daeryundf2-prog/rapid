@@ -24,6 +24,7 @@ import {
   renderWithClient,
   resetGridStore,
 } from "../grid/testSupport";
+import { currentRowSource } from "../review/rowSource";
 import { DetailContext, positionText, verdictLine } from "./DetailContext";
 import { layoutFields } from "./fieldSheets";
 
@@ -118,7 +119,8 @@ describe("verdictLine", () => {
     expect(line.undo).toBe("kim v2 취소 → lee v1 판정(2026-11-27 10:00 KST) 복원 (되돌린 사람 kim)");
   });
 
-  it("a bookmark-only mark names its last change, said as such", () => {
+  it("a bookmark-only mark says when it last changed, naming nobody", () => {
+    // The stored `reviewer` is not always who changed it (a tag deleted in the tag manager).
     const row = overlayReview(
       baseRow(),
       buildReviewMap(
@@ -128,10 +130,27 @@ describe("verdictLine", () => {
     );
     expect(verdictLine(row, KST)).toMatchObject({
       status: { id: "bookmark" },
-      by: "kim",
+      by: "",
       at: "2026-11-27 12:40 KST",
       lastChange: true,
     });
+    // B pressed, the write not read back yet: the row shows the bookmark, the stored mark not.
+    const pressed = {
+      ...marked(mark({ status: "unreviewed", status_by: "", status_at: "" })),
+      tags: ["북마크"],
+    };
+    expect(verdictLine(pressed, KST)).toMatchObject({ by: "", at: "", pending: true });
+  });
+
+  it("an older undo record without the restored verdict names only who pressed Z", () => {
+    const row = overlayReview(
+      baseRow(),
+      buildReviewMap(
+        [mark({ status_by: "kim", undo_of: { undone_version: 2, undone_reviewer: "kim", actor: "kim" } })],
+        true,
+      ),
+    );
+    expect(verdictLine(row, KST)).toMatchObject({ by: "", at: "", undoBy: "kim" });
   });
 
   it("the mark rides on the row but never shows as a record field", () => {
@@ -217,6 +236,23 @@ describe("DetailContext", () => {
     expect(calls[0]?.url).toBe(
       "/api/runs/run-1/review-history?collection=artifacts&locator=%2Fartifacts%2F3&kind=browser",
     );
+  });
+
+  it("a case.json bookmark on the review board has no case-DB history to unfold", () => {
+    const legacy = COLLECTIONS.review.mapRow(
+      {
+        bookmark_id: "b1",
+        summary: "문서",
+        reference: { command: "docs", pointer: "/candidates/0" },
+        review: { status: "relevant" },
+      },
+      0,
+      { ref: { id: "review" } },
+    );
+    render(<DetailContext row={legacy} runId="run-1" />);
+    expect(
+      within(screen.getByTestId("detail-context")).queryByRole("button", { name: /판정 이력/ }),
+    ).toBeNull();
   });
 
   it("a review-board row unfolds its own mark's history, not another target at the same path", async () => {
@@ -330,6 +366,8 @@ describe("DataGrid publishes the focused row's place in the list", () => {
       await waitFor(() =>
         expect(useGridLocalStore.getState().listPosition).toMatchObject({ index: 0, count: 1, more: true }),
       );
+      // ↓ / J at that row: more matches may sit in unloaded pages — not "마지막 행".
+      expect(currentRowSource()?.moveFocus?.({ step: 1, domFocus: false })).toBe("unloaded");
     } finally {
       act(() => useFilterStore.getState().clearFilters());
     }
