@@ -196,6 +196,35 @@ rapidtriage sample --run --overwrite
 python -m rapidtriage --help
 ```
 
+### 미디어 해시와 메모리 수집
+
+`run`과 `artifacts --kind media-image`의 기본 프로필은 `evidence`입니다.
+이미지와 동영상의 전체 바이트에 대해 SHA-256을 계산합니다. 보고서에서 MD5나
+SHA-1로 기존 목록과 대조하려면 다음과 같이 `full`을 선택하세요.
+
+```bash
+rapidtriage run ./source --mode fraud --media-hash-profile full --output-dir ./run
+rapidtriage artifacts ./source --kind media-image --media-hash-profile full --output ./media.json
+```
+
+기본 프로필은 64 MiB 또는 64,000,000픽셀을 초과한 이미지의 픽셀 파생 작업을
+건너뜁니다. Pillow의 픽셀 한도가 더 낮으면 그 한도를 적용합니다. 보고서에 원본
+SHA-256과 `perceptual_hash_status` 값 `skipped: too large`가 남고, 해당 이미지는
+지각 해시 기반 유사도 비교에서 제외됩니다. `full`은 기존 이미지·동영상 행의
+MD5, SHA-1, SHA-256과 기존 픽셀 처리 방식을 재현합니다. 오디오 원본에는 두
+프로필 모두 세 해시를 기록합니다.
+이 설정의 적용 범위는 미디어 수집기입니다. 별도 파일 스캔, 중복 파일 대조,
+제출물 무결성 검증에는 각 단계의 해시 정책이 적용됩니다.
+
+`rapidtriage-run-audit.json`의 `provenance.options.media_hash_profile`에서 선택한
+프로필을, `provenance.media_hash_files`에서 파일 경로별 알고리즘·지각 해시 상태·
+체크포인트 재사용 여부를 확인할 수 있습니다.
+
+메모리 덤프를 수집하는 `seizure`, `hacking`, `recovery` 모드는 메모리 잔류
+흔적 분석을 기본으로 포함합니다. `fraud`에서는 실행 계획의 메모리 그룹이나
+`--memory-residue`로 켤 수 있고, 모든 모드에서 `--no-memory-residue`로 끌 수
+있습니다. `--print-plan`으로 실행 전에 선택 결과를 확인할 수 있습니다.
+
 ## 지원 입력 범위
 
 | 입력 | 현재 처리 방식 | 주의사항 |
