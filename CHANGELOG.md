@@ -173,6 +173,24 @@
   and empty columns still go to the selection CSV, and a column with an
   active filter or sort is never auto-hidden.
 
+- Rust engines are installed and used by default. The EVTX decoder,
+  registry hive reader, $MFT/$UsnJrnl parser and E01 extraction default to
+  `auto` (`RAPIDTRIAGE_*_ENGINE`, `--eventlog-evtx-engine`,
+  `--registry-engine`): the Rust build when it loads, else Python with a
+  warning logged once and the rows of `python` (a requested `rust` still
+  records a notice). `rapidtriage doctor` reports each engine (`native-engines`:
+  Rust or Python, file, version, why Python). The start scripts install the
+  engines (`scripts/install-native-engines.py`: keep a loading build, else copy
+  them from a CI wheel with `-NativeWheel`/`--native-wheel`, else build with
+  cargo, else warn and go on). `scripts/build-native-accel.py` builds every
+  engine for the running interpreter (`PYO3_PYTHON`, tagged file names) and
+  replaces `build-rapid-ntfs.py` and `build-e01-extract-native.py`; a wheel
+  built after it is platform-tagged and carries the engines (`hatch_build.py`).
+  CI builds the wheels per OS and Python, installs each outside the checkout
+  and fails unless every engine loads and is the default; the Windows 3.12 test
+  job runs the whole suite on the Rust engines. Artifact ids leave out the
+  engine provenance keys, so both engines give the same id
+  (`tests/test_native_engines.py`, `tests/test_native_engines_parity.py`).
 - Console layout: toolbar buttons no longer wrap their label ("조건" split
   into two lines at 390 px), a narrow timeline keeps 요약 next to 시각, the
   stage rail is 48 px on phones, 실행 is icon-only there so the global search

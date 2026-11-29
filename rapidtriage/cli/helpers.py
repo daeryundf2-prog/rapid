@@ -101,12 +101,12 @@ def add_eventlog_output_arguments(command: argparse.ArgumentParser) -> None:
     )
     command.add_argument(
         "--eventlog-evtx-engine",
-        choices=("python", "rust"),
+        choices=("auto", "python", "rust"),
         default=None,
         help=(
-            "EVTX BinXML decoder: python (default) or rust (rapidcore_native, same rows; "
-            "falls back to python with a notice on the eventlog-file row when the module is not built). "
-            "Unset: RAPIDTRIAGE_EVTX_ENGINE"
+            "EVTX BinXML decoder: auto (default: rust when rapidcore_native loads, else python with a warning), "
+            "python, or rust (same rows; falls back to python with a notice on the eventlog-file row when the "
+            "module is not built). Unset: RAPIDTRIAGE_EVTX_ENGINE"
         ),
     )
 

@@ -1,10 +1,10 @@
-# Registry hive reader: opt-in Rust engine
+# Registry hive reader: Rust engine
 
 The hive-reading layer of the Windows registry collectors — `NativeRegistryHive` in
 `rapidtriage/artifacts/windows/registry.py`, plus the whole-hive free-cell allocator walk and the
-UTF-16LE string pivot — has a second, opt-in engine written in Rust:
+UTF-16LE string pivot — has a second engine written in Rust:
 `engines/rust/crates/rapid-registry`, exposed to Python as the PyO3 extension module
-`rapid_registry_native`. Python stays the default.
+`rapid_registry_native`. It is used by default when it loads (`auto`); Python is the reference.
 
 Everything built on the reader uses it unchanged: key-tree rows, hive completeness
 (hbin reconciliation), free-cell recovery candidates, the SYSTEM/SOFTWARE/NTUSER plugins
@@ -15,8 +15,8 @@ Amcache/UserAssist/BAM/ShimCache, SAM accounts, media-player MRUs and the regist
 
 | How | Value |
 | --- | --- |
-| Environment | `RAPIDTRIAGE_REGISTRY_ENGINE=rust` (or `python`, the default) |
-| CLI | `rapidtriage --registry-engine rust <command> ...` (sets the variable for the process and its children) |
+| Environment | `RAPIDTRIAGE_REGISTRY_ENGINE=auto` (the default, also when unset: Rust when the extension loads, else Python with one logged warning), `rust` or `python` |
+| CLI | `rapidtriage --registry-engine auto\|rust\|python <command> ...` (sets the variable for the process and its children) |
 
 Build and stage the extension once per checkout (it lands in the gitignored native folder under the `rapidtriage` package):
 
@@ -32,8 +32,9 @@ once, and every `registry-hive` row records the outcome:
 - `native_registry_engine_requested` — the requested value;
 - `native_registry_engine_notice_ko` — Korean fallback notice (empty when the request was honoured).
 
-These three provenance fields appear only when a non-default engine was requested, so default
-output is unchanged. Selection logic: `rapidtriage/artifacts/windows/registry_engine.py`.
+These three provenance fields appear whenever the Rust engine read the hive or a requested one
+could not; a run on Python as requested (including `auto` without a usable build) writes no
+engine fields, so its output is unchanged. Selection logic: `rapidtriage/artifacts/windows/registry_engine.py`.
 
 ## Design choice: own port, not an existing crate
 

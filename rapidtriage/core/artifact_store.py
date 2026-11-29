@@ -50,6 +50,16 @@ ARTIFACT_ID_VOLATILE_DETAIL_KEYS = frozenset(
         "elapsed_ms",
     }
 )
+# Which engine decoded a row (python or a Rust build, see rapidtriage.core.native_engines) is
+# provenance, not content: the same evidence gets the same id whichever engine this installation
+# runs (both engines produce identical rows otherwise).
+ARTIFACT_ID_ENGINE_PROVENANCE_PREFIXES = (
+    "native_evtx_engine",
+    "native_registry_engine",
+    "native_mft_engine",
+    "native_usn_engine",
+    "native_e01_extract_engine",
+)
 
 
 class ArtifactIdAllocator:
@@ -638,7 +648,9 @@ def artifact_content_digest(record_core: Mapping[str, Any], details: Mapping[str
     """sha256 over the row content that identifies it (no row position)."""
     source = record_core.get("source") if isinstance(record_core.get("source"), Mapping) else {}
     stable_details = {
-        str(key): value for key, value in (details or {}).items() if str(key) not in ARTIFACT_ID_VOLATILE_DETAIL_KEYS
+        str(key): value
+        for key, value in (details or {}).items()
+        if str(key) not in ARTIFACT_ID_VOLATILE_DETAIL_KEYS and not str(key).startswith(ARTIFACT_ID_ENGINE_PROVENANCE_PREFIXES)
     }
     material = {
         "family": record_core.get("artifact_family"),

@@ -1218,7 +1218,10 @@ def extract_e01_native(
                 system_artifacts["mft"] = str(mft_path)
             except Exception:
                 stats["errors"] += 1
-        engine_fields = {"extract_engine": extract_engine} if extract_engine["requested"] != "python" else {}
+        # Recorded when the Rust engine ran or a requested/attempted one could not (auto without a
+        # build runs Python as requested and leaves the result unchanged).
+        engine_ran_or_fell_back = extract_engine["active"] == "rust" or bool(extract_engine.get("notice_ko"))
+        engine_fields = {"extract_engine": extract_engine} if engine_ran_or_fell_back else {}
         return {
             **engine_fields,
             "media_size_bytes": int(handle.get_media_size()),

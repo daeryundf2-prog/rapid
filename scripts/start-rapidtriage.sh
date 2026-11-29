@@ -6,6 +6,7 @@ PORT="${RAPIDTRIAGE_PORT:-8765}"
 DOCTOR_ONLY=0
 NO_BROWSER=0
 REINSTALL=0
+NATIVE_WHEEL=""
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -29,13 +30,23 @@ while [ "$#" -gt 0 ]; do
       REINSTALL=1
       shift
       ;;
+    --native-wheel)
+      NATIVE_WHEEL="$2"
+      shift 2
+      ;;
     *)
       echo "Unknown option: $1" >&2
-      echo "Usage: scripts/start-rapidtriage.sh [--host 127.0.0.1] [--port 8765] [--doctor-only] [--no-browser] [--reinstall]" >&2
+      echo "Usage: scripts/start-rapidtriage.sh [--host 127.0.0.1] [--port 8765] [--doctor-only] [--no-browser] [--reinstall] [--native-wheel rapidtriage-*.whl]" >&2
       exit 2
       ;;
   esac
 done
+
+# Relative to where the script was started, not the repo root it moves to.
+case "$NATIVE_WHEEL" in
+  "" | /*) ;;
+  *) NATIVE_WHEEL="$PWD/$NATIVE_WHEEL" ;;
+esac
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 REPO_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)
@@ -74,6 +85,17 @@ fi
 step "Installing rapidtriage web dependencies"
 "$VENV_PYTHON" -m pip install -U pip
 "$VENV_PYTHON" -m pip install -e '.[web]'
+
+# Rust engines: already staged, else from --native-wheel, else built when cargo is installed.
+# Without them every parser still runs on its Python engine (same rows, slower) and doctor
+# says so; the setup never blocks the install.
+step "Installing Rust acceleration engines"
+if [ -n "$NATIVE_WHEEL" ]; then
+  set -- --wheel "$NATIVE_WHEEL"
+else
+  set --
+fi
+"$VENV_PYTHON" scripts/install-native-engines.py "$@" || echo "Rust engine setup failed; continuing with the Python engines." >&2
 
 step "Running rapidtriage doctor"
 "$VENV_PYTHON" -m rapidtriage doctor --host "$HOST_NAME" --port "$PORT"

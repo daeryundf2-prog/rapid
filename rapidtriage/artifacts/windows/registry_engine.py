@@ -2,15 +2,17 @@
 
 The hive-reading layer (``NativeRegistryHive``) has two interchangeable engines:
 
-- ``python`` (default): the pure-Python reader in ``registry.py``;
-- ``rust`` (opt-in): the ``rapid_registry_native`` PyO3 extension built from
+- ``python``: the pure-Python reader in ``registry.py`` (the reference);
+- ``rust``: the ``rapid_registry_native`` PyO3 extension built from
   ``engines/rust/crates/rapid-registry`` (``python scripts/build-native-accel.py --crate rapid-registry``).
 
-Select with ``RAPIDTRIAGE_REGISTRY_ENGINE=rust`` or the CLI's ``--registry-engine rust``. Both
-engines produce identical rows (``tests/test_registry_rust_differential.py``). When ``rust`` is
-requested but the extension is missing or built for another contract, or the value is unknown,
-the Python engine is used and a Korean notice is recorded on each ``registry-hive`` row
-(``native_registry_engine*`` fields, present only when a non-default engine was requested).
+Select with ``RAPIDTRIAGE_REGISTRY_ENGINE`` or the CLI's ``--registry-engine``; unset means ``auto``
+(see :mod:`rapidtriage.core.native_engines`): Rust when the extension loads, else Python with a
+warning logged once and the rows of ``python``. Both engines produce identical rows
+(``tests/test_registry_rust_differential.py``). When ``rust`` is requested but the extension is
+missing or built for another contract, or the value is unknown, the Python engine is used and a
+Korean notice is recorded on each ``registry-hive`` row (``native_registry_engine*`` fields, present
+whenever the Rust engine ran or a requested one could not).
 """
 
 from __future__ import annotations
@@ -22,8 +24,15 @@ import sys
 from pathlib import Path
 from types import ModuleType
 
+from ...core.native_engines import (
+    AUTO,
+    ENGINE_CHOICES,
+    requested_engine,
+    warn_auto_fallback,
+)
+
 REGISTRY_ENGINE_ENV = "RAPIDTRIAGE_REGISTRY_ENGINE"
-REGISTRY_ENGINES = ("python", "rust")
+REGISTRY_ENGINES = ENGINE_CHOICES
 REGISTRY_NATIVE_MODULE = "rapid_registry_native"
 # Must equal ABI_VERSION in engines/rust/crates/rapid-registry/src/lib.rs.
 REGISTRY_NATIVE_ABI_VERSION = 1
@@ -55,28 +64,31 @@ def load_registry_extension() -> tuple[ModuleType | None, str]:
 
 def registry_engine_status() -> dict[str, str]:
     """``requested`` / ``active`` engine and the Korean fallback notice (empty when none)."""
-    requested = (os.environ.get(REGISTRY_ENGINE_ENV) or "").strip().lower() or "python"
+    requested = requested_engine(os.environ.get(REGISTRY_ENGINE_ENV))
     if requested == "python":
         return {"requested": "python", "active": "python", "notice_ko": ""}
-    if requested != "rust":
+    if requested not in REGISTRY_ENGINES:
         notice = (
             f"알 수 없는 레지스트리 엔진 값({REGISTRY_ENGINE_ENV}={requested!r})이어서 Python 엔진으로 처리했습니다"
             f"(사용 가능: {', '.join(REGISTRY_ENGINES)})."
         )
         return _fallback(requested, notice)
     module, problem = load_registry_extension()
+    if module is None and requested == AUTO:
+        warn_auto_fallback("레지스트리", problem)
+        return {"requested": AUTO, "active": "python", "notice_ko": ""}
     if module is None:
         notice = (
             f"Rust 레지스트리 엔진({REGISTRY_NATIVE_MODULE})을 사용할 수 없어 Python 엔진으로 처리했습니다"
             f"({problem}). `{REGISTRY_NATIVE_BUILD_HINT}`로 빌드하십시오."
         )
         return _fallback(requested, notice)
-    return {"requested": "rust", "active": "rust", "notice_ko": ""}
+    return {"requested": requested, "active": "rust", "notice_ko": ""}
 
 
 def registry_engine_row_fields(status: dict[str, str]) -> dict[str, str]:
-    """Provenance fields for a ``registry-hive`` row; empty for the default Python engine."""
-    if status.get("requested", "python") == "python":
+    """Provenance fields for a ``registry-hive`` row; empty when Python runs as requested."""
+    if status.get("active", "python") == "python" and not status.get("notice_ko"):
         return {}
     return {
         "native_registry_engine": status.get("active", "python"),

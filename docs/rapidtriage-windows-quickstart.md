@@ -13,6 +13,7 @@ Optional tools:
 
 - Tesseract OCR enables image OCR.
 - `ewfmount`, `mmls`, and `tsk_recover` enable direct E01 extraction when available. On Windows, a native Sleuth Kit build compiled with libewf can read E01/Ex01 directly without `ewfmount`; WSL2 or a pre-mounted/extracted evidence folder also work.
+- A Rust toolchain ([rustup](https://rustup.rs) with the Visual Studio Build Tools C++ workload) lets the launcher build the Rust acceleration engines; a CI-built platform wheel installs them without one (see below).
 
 ## One-Command Start
 
@@ -32,9 +33,36 @@ The launcher will:
 
 1. Create `.venv` if it does not exist.
 2. Install RapidTriage with the web dependencies.
-3. Run `rapidtriage doctor`.
-4. Open `http://127.0.0.1:8765`.
-5. Start the local FastAPI web server.
+3. Install the Rust acceleration engines (`scripts/install-native-engines.py`).
+4. Run `rapidtriage doctor`.
+5. Open `http://127.0.0.1:8765`.
+6. Start the local FastAPI web server.
+
+### Rust acceleration engines
+
+The EVTX decoder, registry hive reader, $MFT/$UsnJrnl parser and E01 extraction have Rust builds
+(`rapidtriage/native/`) that produce the same rows as the Python engines, faster. Each is used by
+default when it loads; otherwise that parser runs on Python and a warning is logged once. Step 3
+keeps engines that already load, else copies them from `-NativeWheel`, else builds them when
+`cargo` is installed, else warns and continues on Python. The doctor check `native-engines` shows,
+per engine, whether Rust or Python runs, the loaded file and version, or why Python runs:
+
+```text
+- [OK] native-engines: Rust 엔진 4/4 사용 중: EVTX 0.1.0, 레지스트리 ABI 1, NTFS 0.1.0, E01 추출 0.1.0
+  EVTX (rapidcore_native): rust — C:\rapid\rapidtriage\native\rapidcore_native.cp312-win_amd64.pyd
+  ...
+```
+
+Without a Rust toolchain, download the `rapidtriage-wheel-windows-latest-py3XX` artifact of the
+CI run (`native-wheels` job) for your Python version and pass the wheel:
+
+```powershell
+.\scripts\windows\start-rapidtriage.ps1 -NativeWheel .\rapidtriage-0.2.0-cp312-cp312-win_amd64.whl
+```
+
+To pin an engine, set `RAPIDTRIAGE_EVTX_ENGINE`, `RAPIDTRIAGE_REGISTRY_ENGINE`,
+`RAPIDTRIAGE_NTFS_ENGINE` or `RAPIDTRIAGE_E01_EXTRACT_ENGINE` to `python` or `rust` (`auto` is the
+default).
 
 ## Useful Options
 

@@ -1,16 +1,18 @@
-"""Opt-in native (Rust) EVTX chunk decoder.
+"""Native (Rust) EVTX chunk decoder, used by default when its build loads.
 
-The Python ``EvtxChunkDecoder`` in :mod:`eventlog` stays the default and the
-reference. ``rust`` swaps in ``rapidcore_native.EvtxChunkDecoder`` (built from
+The Python ``EvtxChunkDecoder`` in :mod:`eventlog` is the reference.
+``rust`` swaps in ``rapidcore_native.EvtxChunkDecoder`` (built from
 ``engines/rust/crates/rapidcore``, ``src/evtx_binxml.rs``), a port that
 returns the same ``decoded`` dicts, error types and messages, so the rows built
 from it are identical (``tests/test_evtx_engine_diff.py``).
 
 Selection: the eventlog collector option ``evtx_engine`` (CLI
 ``--eventlog-evtx-engine``) or, when unset, the ``RAPIDTRIAGE_EVTX_ENGINE``
-environment variable; ``python`` when neither is set. A requested ``rust``
-engine that cannot load (module not built, stale build) falls back to Python
-and the eventlog-file row records why (``native_evtx_engine_notice_ko``).
+environment variable; ``auto`` when neither is set (see
+:mod:`rapidtriage.core.native_engines`): Rust when the module loads, else
+Python with a warning logged once and the rows of ``python``. A requested
+``rust`` engine that cannot load (module not built, stale build) falls back to
+Python and the eventlog-file row records why (``native_evtx_engine_notice_ko``).
 """
 
 from __future__ import annotations
@@ -21,10 +23,13 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from ...core.native_engines import AUTO, requested_engine, warn_auto_fallback
+
 EVTX_ENGINE_ENV = "RAPIDTRIAGE_EVTX_ENGINE"
+EVTX_ENGINE_AUTO = AUTO
 EVTX_ENGINE_PYTHON = "python"
 EVTX_ENGINE_RUST = "rust"
-EVTX_ENGINES = (EVTX_ENGINE_PYTHON, EVTX_ENGINE_RUST)
+EVTX_ENGINES = (EVTX_ENGINE_AUTO, EVTX_ENGINE_PYTHON, EVTX_ENGINE_RUST)
 
 # Status codes of ``rapidcore_native.EvtxChunkDecoder.decode_record``.
 _NATIVE_DECODED = 0
@@ -67,8 +72,8 @@ def validate_evtx_engine(value: str) -> str:
 
 
 def requested_evtx_engine(option: str | None) -> str:
-    """Collector option, else ``RAPIDTRIAGE_EVTX_ENGINE``, else ``python`` (raw, lower-cased)."""
-    return str(option or os.environ.get(EVTX_ENGINE_ENV) or EVTX_ENGINE_PYTHON).strip().lower()
+    """Collector option, else ``RAPIDTRIAGE_EVTX_ENGINE``, else ``auto`` (raw, lower-cased)."""
+    return requested_engine(option or os.environ.get(EVTX_ENGINE_ENV))
 
 
 def load_native_evtx_decoder() -> tuple[Any, str]:
@@ -139,8 +144,8 @@ class EvtxEngineSelection:
     notice_ko: str = ""
 
     def file_row_fields(self, native_stats: Mapping[str, int]) -> dict[str, object]:
-        """eventlog-file provenance; empty for the default Python engine (rows unchanged)."""
-        if self.requested == EVTX_ENGINE_PYTHON and not self.notice_ko:
+        """eventlog-file provenance; empty when the Python engine runs as requested (rows unchanged)."""
+        if self.native_module is None and not self.notice_ko:
             return {}
         fields: dict[str, object] = {
             "native_evtx_engine": self.active,
@@ -159,11 +164,14 @@ def resolve_evtx_engine(option: str | None) -> EvtxEngineSelection:
         return EvtxEngineSelection(
             requested,
             EVTX_ENGINE_PYTHON,
-            notice_ko=f"알 수 없는 EVTX 엔진 값({requested})이라 Python 디코더로 처리했습니다(python|rust).",
+            notice_ko=f"알 수 없는 EVTX 엔진 값({requested})이라 Python 디코더로 처리했습니다(auto|python|rust).",
         )
     if requested == EVTX_ENGINE_PYTHON:
         return EvtxEngineSelection(requested, EVTX_ENGINE_PYTHON)
     module, reason = load_native_evtx_decoder()
+    if module is None and requested == EVTX_ENGINE_AUTO:
+        warn_auto_fallback("EVTX", reason)
+        return EvtxEngineSelection(requested, EVTX_ENGINE_PYTHON)
     if module is None:
         return EvtxEngineSelection(
             requested,
