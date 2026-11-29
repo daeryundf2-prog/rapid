@@ -437,12 +437,19 @@
 
 ### Fixed
 
-- On phones (≤ 720 px) the console status bar drew "기록 이름 …" (the server's
-  recording name) over the run facts "완료 · 오류 n" once the verdict-key
-  status hint and zone menu sat in the same bar. Below 720 px the recording
-  name and its divider now step aside so the run facts stay whole (F22); at
-  wider widths it shows as before
-  (`frontend/e2e/workbench.spec.ts`, status bar at 390, 768 and 1280).
+- The console status bar drew "기록 이름 …" (the server's recording name) and
+  the status hint's divider over the run facts "완료 · 오류 n": at 390 px once
+  the verdict-key status hint and zone menu sat in the same bar, and from 721
+  to about 840 px whenever the server names someone (a token owner or
+  `RAPIDTRIAGE_REVIEWER`). The run facts no longer shrink, so nothing draws
+  over them (F22); the recording name yields instead and ends in "…", its
+  tooltip naming it in full. On phones (≤ 720 px) it folds into a person
+  button named "기록 이름 …" whose popover shows the name and what it means;
+  below 480 px "연결됨" keeps only its dot on screen to make room (screen
+  readers still read it). The zone menu and that popover now open above the
+  bar instead of being cut off by it
+  (`frontend/e2e/workbench.spec.ts`, status bar at 390, 721, 768 and 1280
+  with and without a recording name, all six colour modes).
 - Console status badges (정상·경고·오류·정보) on a hovered table row or a
   selected row fell under the mode's text minimum: their 12 % tint was
   transparent, so a hovered row (surface-2) darkened or lightened it — light
