@@ -856,6 +856,23 @@
   its first 5,000 entries (and the inventory fingerprint) no longer depend on
   the order files were created in on drives that list in creation order
   (exFAT, tmpfs). **Output change:** manifest entry order.
+- Merge audit 2026-11-29 group D (`tests/test_audit_1129_collectors.py`):
+  - #13 `cataly-hub` reads store text columns as bytes and decodes them, so an
+    event text with an embedded NUL is no longer cut at the NUL and a store
+    row has the same `text` and `text-length-limit` flag as its
+    `events.jsonl` copy.
+  - #14 a dori launchd `agent-service` names `Program` when set (launchd runs
+    it with `ProgramArguments` as argv), else the first `ProgramArguments`
+    entry.
+  - #15 a dori migration journal is an unfinished move: its timeline event is
+    `started` (the journal's `at`), no longer `migrated`.
+    **Output change:** `agent-migration` timeline label.
+  - #16 evidence identification marks a snapshot candidate count that hit the
+    50-candidate cap with another candidate past it as `scan_truncated: true`,
+    with `scan_stop_reason` (`candidate-limit` or `entry-budget`).
+  - #17 dori brief (`.migrate-<ms>`, `.handoff`) and `*.noverdict.txt` name
+    markers match in any case, as discovery does; the lane key keeps its
+    spelling.
 
 ### Added
 

@@ -32,10 +32,11 @@ LIST_LIMIT = 64
 # these come from the operator's own tooling, as do the plists parked in ``~/.dori/disabled-launchd``.
 LAUNCHD_NAME = re.compile(r"(?:^|\.)dori[-.]")
 HEADING = re.compile(r"^#{1,6}[ \t]+(.+?)[ \t#]*$", re.MULTILINE)
-# ``gate.ts``: ``<pr with "/"->"__" and "#"->"_">@<sha>-<uuid>.noverdict.txt``, the reviewer's output tail.
-NO_VERDICT = re.compile(r"^(?P<pr>.+)@(?P<sha>[0-9a-f]{7,64})-[0-9a-f-]{36}\.noverdict\.txt$")
+# ``gate.ts``: ``<pr with "/"->"__" and "#"->"_">@<sha>-<uuid>.noverdict.txt``, the reviewer's output tail. Name markers
+# match in any case, as discovery does (it case-folds the path); captured parts keep their recorded spelling.
+NO_VERDICT = re.compile(r"^(?P<pr>.+)@(?P<sha>[0-9a-f]{7,64})-[0-9a-f-]{36}\.noverdict\.txt$", re.IGNORECASE)
 # ``migrate-capture.ts``: ``<name>.handoff.md`` and ``<name>.migrate-<epoch ms>.md``.
-MIGRATE_BRIEF = re.compile(r"^(?P<key>.+)\.migrate-(?P<at>\d{1,15})\.md$")
+MIGRATE_BRIEF = re.compile(r"^(?P<key>.+)\.migrate-(?P<at>\d{1,15})\.md$", re.IGNORECASE)
 # Skill-state files directly in ``stateDir`` and in ``stateDir/lanes/<key>/``.
 STATE_FILES = {"worklog.jsonl": "worklog", "lessons.jsonl": "lessons", "slack-threads.json": "slack-threads",
                "telegram-offset": "telegram-offset"}
@@ -389,7 +390,7 @@ def brief(src, path, raw):
     migrate = MIGRATE_BRIEF.match(name)
     if migrate:
         key, kind, at = migrate["key"], "migrate", int(migrate["at"])
-    elif name.endswith(".handoff.md"):
+    elif name.lower().endswith(".handoff.md"):
         key, kind, at = name[:-len(".handoff.md")], "handoff", None
     else:
         key, kind, at = name[:-len(".md")], "brief", None
@@ -457,13 +458,15 @@ def telegram_offset(src, doc, path):
 
 
 def service(src, doc, path):
-    """A launchd agent: label, the program (first ``ProgramArguments`` entry, or ``Program``) and environment variable
-    names, never their values. dori installs no launchd agent and the operator's own wrappers follow no known
+    """A launchd agent: label, the program (``Program``, else the first ``ProgramArguments`` entry: launchd runs
+    ``Program`` when set and then passes ``ProgramArguments`` as argv, whose first entry is only a name) and environment
+    variable names, never their values. dori installs no launchd agent and the operator's own wrappers follow no known
     layout, so no argument (script, environment file or token) is exported."""
     if not isinstance(doc, dict):
         yield src.note("unrecognized-service-definition")
         return
-    program = executable(doc.get("ProgramArguments")) or doc.get("Program")
+    program = doc.get("Program") if isinstance(doc.get("Program"), str) and doc["Program"] else ""
+    program = program or executable(doc.get("ProgramArguments"))
     out = src.row("service", service_label=doc.get("Label"), command_line=program, run_at_load=flag(doc.get("RunAtLoad")),
                   disabled=flag(path.parent.name == "disabled-launchd"))
     yield listed(out, "env_names", list(mapping(doc.get("EnvironmentVariables"))))
