@@ -62,3 +62,136 @@ class WindowsAccountIdentityTests(unittest.TestCase):
         for account in accounts:
             self.assertEqual(account["group_membership_hints"], [])
             self.assertIn("account-name-ambiguous", account["group_membership_unresolved_reasons"])
+
+    def test_service_authority_requires_authentic_account_and_service_keys(self):
+        records = collect_export(r"""
+[HKEY_CURRENT_USER\Software\Fixture\SAM\Domains\Account\Users\Names\probe]
+@=dword:000003ed
+
+[HKLM\SAM\SAM\Domains\Account\Users\Nested\Names\invalid]
+"UserName"="invalid"
+
+[HKLM\SAM\SAM\Domains\Account\Users\Names\local]
+@=dword:000003ee
+
+[HKLM\SYSTEM\CurrentControlSet\Services\valid]
+"ObjectName"=".\\probe"
+
+[HKLM\SYSTEM\CurrentControlSet\Services\other]
+"ObjectName"=".\\invalid"
+
+[HKLM\SYSTEM\CurrentControlSet\Services\collision]
+"ObjectName"=".\\different"
+
+[HKEY_CURRENT_USER\Software\Fixture\CurrentControlSet\Services\collision]
+"ObjectName"=".\\local"
+
+[HKLM\SYSTEM\ControlSet001\Services\known]
+"ObjectName"=".\\local"
+""")
+        accounts = {row.details["user_name"]: row.details["account_security_context"]
+                    for row in records if row.artifact_type == "windows-account-lifecycle"}
+        for user in ("probe", "invalid"):
+            with self.subTest(user=user):
+                self.assertEqual(accounts[user]["service_account_matches"], [])
+                self.assertIn("service-authority-unconfirmed", accounts[user]["service_account_unresolved_reasons"])
+        self.assertEqual([s["service_name"] for s in accounts["local"]["service_account_matches"]], ["known"])
+        self.assertIn("service-key-authority-unconfirmed", accounts["local"]["service_account_unresolved_reasons"])
+
+    def test_rid_corroboration_requires_one_intact_account_domain_sid(self):
+        export = r"""
+[HKLM\SAM\SAM\Domains\Account\Users\Names\probe]
+@=dword:000003ed
+"""
+        for group, members in [
+            ("Administrators", "S-1-5-32-1005"),
+            ("Guests", "S-1-5-21-11-22-33-1005,S-1-5-21-11-22-33-1009.bak"),
+            ("Users", "S-1-5-21-11-22-33-1005"),
+        ]:
+            export += f'\n[HKLM\\SAM\\SAM\\Domains\\Builtin\\Aliases\\Names\\{group}]\n'
+            export += f'"MemberNames"="probe"\n"MemberSids"="{members}"\n'
+        row = next(row for row in collect_export(export) if row.artifact_type == "windows-account-lifecycle")
+        self.assertEqual([g["group_name"] for g in row.details["group_membership_hints"]], ["Users"])
+
+    def test_only_builtin_alias_membership_conveys_builtin_privileges(self):
+        sid = "S-1-5-21-11-22-33-1005"
+        records = collect_export(rf"""
+[HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\{sid}]
+"ProfileImagePath"="C:\Users\fixture"
+
+[HKCU\Software\Fixture\Aliases\Names\Administrators]
+"MemberSids"="{sid}"
+
+[HKLM\SAM\SAM\Domains\Account\Groups\Names\Administrators]
+"MemberSids"="{sid}"
+
+[HKLM\SECURITY\Policy\Privilege Rights]
+"SeDebugPrivilege"="S-1-5-32-544"
+""")
+        account = next(row.details for row in records if row.artifact_type == "windows-account-lifecycle")
+        groups = account["group_membership_hints"]
+        self.assertEqual([g["key"] for g in groups], [r"HKLM\SAM\SAM\Domains\Account\Groups\Names\Administrators"])
+        self.assertEqual(groups[0]["group_sid_candidates"], [])
+        self.assertFalse(groups[0]["privileged_group"])
+        self.assertNotIn("privileged-group-membership-hint", account["risk_flags"])
+        self.assertEqual(account["account_security_context"]["inherited_privileges"], [])
+        self.assertIn("group-key-authority-unconfirmed", account["group_membership_unresolved_reasons"])
+
+    def test_services_match_whole_accounts_and_authorities(self):
+        export = r"""
+[HKEY_LOCAL_MACHINE\SYSTEM\ControlSet001\Control\ComputerName\ComputerName]
+"ComputerName"="FIXTURE"
+
+[HKEY_LOCAL_MACHINE\SAM\SAM\Domains\Account\Users\Names\probe]
+@=dword:000003ed
+"""
+        for name, principal in [
+            ("prefix", r".\\probe-extra"),
+            ("dot", r".\\Probe"),
+            ("local", r"FiXtUrE\\probe"),
+            ("foreign", r"DOMAIN\\probe"),
+            ("upn", "probe@fixture.example"),
+            ("bare", "probe"),
+        ]:
+            export += f'\n[HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\{name}]\n"ObjectName"="{principal}"\n'
+        record = next(row for row in collect_export(export) if row.artifact_type == "windows-account-lifecycle")
+        context = record.details["account_security_context"]
+        self.assertEqual({s["service_name"] for s in context["service_account_matches"]}, {"dot", "local"})
+        self.assertEqual(context["service_account_match_count"], 2)
+        self.assertIn("service-authority-unconfirmed", context["service_account_unresolved_reasons"])
+
+    def test_services_do_not_resolve_a_duplicate_local_name(self):
+        records = collect_export(r"""
+[HKEY_LOCAL_MACHINE\SAM\SAM\Domains\Account\Users\000003E9]
+"UserName"="probe"
+
+[HKEY_LOCAL_MACHINE\SAM\SAM\Domains\Account\Users\000003EA]
+"UserName"="Probe"
+
+[HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\sample]
+"ObjectName"=".\\probe"
+""")
+        accounts = [row.details for row in records if row.artifact_type == "windows-account-lifecycle"]
+        self.assertEqual(len(accounts), 2)
+        for account in accounts:
+            context = account["account_security_context"]
+            self.assertEqual(context["service_account_match_count"], 0)
+            self.assertIn("account-name-ambiguous", context["service_account_unresolved_reasons"])
+
+    def test_qualified_profile_name_matches_its_own_service_authority(self):
+        records = collect_export(r"""
+[HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\S-1-5-21-11-22-33-1001]
+"UserName"="DOMAIN\\probe"
+
+[HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\matching]
+"ObjectName"="domain\\Probe"
+
+[HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\malformed]
+"ObjectName"="OTHer\\DOMAIN\\probe"
+
+[HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\local]
+"ObjectName"=".\\probe"
+""")
+        row = next(row for row in records if row.artifact_type == "windows-account-lifecycle")
+        matches = row.details["account_security_context"]["service_account_matches"]
+        self.assertEqual([s["service_name"] for s in matches], ["matching"])
