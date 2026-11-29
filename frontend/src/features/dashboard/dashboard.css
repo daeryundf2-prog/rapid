@@ -835,7 +835,8 @@ textarea.dash-input {
 
 .dash-family-head {
   display: grid;
-  grid-template-columns: 9rem 3rem minmax(6rem, 1fr) 10rem auto;
+  /* The count fits "1,234,567건" on one line; the bars column may shrink (fitBars merges bars). */
+  grid-template-columns: 9rem 6rem minmax(6rem, 1fr) 10rem auto;
   align-items: center;
   gap: var(--space-2);
 }
@@ -851,27 +852,26 @@ textarea.dash-input {
 .dash-family-count {
   font-variant-numeric: tabular-nums;
   text-align: end;
+  white-space: nowrap;
 }
 
 .dash-family-bars {
   display: flex;
   align-items: flex-end;
   gap: 1px;
+  min-inline-size: 0;
   block-size: 28px;
   padding-block-end: 1px;
+  overflow: hidden;
   border-block-end: 1px solid var(--line-subtle);
 }
 
+/* Full accent (≥ 3:1 on every surface, WCAG 1.4.11); the busiest span is named in text. */
 .dash-family-bar {
   flex: 1 1 0;
   min-inline-size: 2px;
   background: var(--accent);
-  opacity: 0.55;
   border-radius: 1px 1px 0 0;
-}
-
-.dash-family-bar[data-peak="true"] {
-  opacity: 1;
 }
 
 .dash-family-verdicts {

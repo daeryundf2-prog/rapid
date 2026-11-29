@@ -85,9 +85,9 @@ FILES = {
 }
 TIMELINE = {
     "events": [
-        {"timestamp": "2025-05-26T01:00:00Z", "source": "artifacts", "event_type": "e0", "path": r"C:\x", "details": {"artifact_type": "recent-shortcut", "target_path": r"C:\a.docx"}},
-        {"timestamp": "2025-05-26T10:30:00Z", "source": "artifacts", "event_type": "e1", "path": r"C:\x", "details": {"artifact_type": "prefetch-file", "event_data_truncated": True}},
-        {"timestamp": "2025-05-31T02:00:00Z", "source": "artifacts", "event_type": "e2", "path": r"C:\x", "details": {"artifact_type": "eventlog-event", "scan_truncated": True}},
+        {"timestamp": "2025-05-26T01:00:00Z", "source": "artifacts", "event_type": "e0", "path": r"C:\x", "details": {"kind": "lnk", "artifact_type": "recent-shortcut", "target_path": r"C:\a.docx"}},
+        {"timestamp": "2025-05-26T10:30:00Z", "source": "artifacts", "event_type": "e1", "path": r"C:\x", "details": {"kind": "prefetch", "artifact_type": "prefetch-file", "event_data_truncated": True}},
+        {"timestamp": "2025-05-31T02:00:00Z", "source": "artifacts", "event_type": "e2", "path": r"C:\x", "details": {"kind": "eventlog", "artifact_type": "eventlog-event", "scan_truncated": True}},
         {"timestamp": None, "source": "artifacts", "event_type": "e3", "path": r"C:\x", "details": {}},
     ]
 }
@@ -302,6 +302,26 @@ class RowConditionApiTests(unittest.TestCase):
         self.assertTrue(paged["pagination"]["has_more"])
         # Without a condition the listing is unchanged (no record_index added).
         self.assertNotIn("record_index", self.call("timeline", "limit=2")["events"][0])
+
+    def test_timeline_family(self) -> None:
+        # 계열 개요 → 타임라인: the span opens on that family's events only (group=kind keys).
+        def types(query: str) -> list[str]:
+            return [e["event_type"] for e in self.call("timeline", f"limit=50&{query}")["events"]]
+
+        self.assertEqual(types("family=prefetch"), ["e1"])
+        self.assertEqual(types("family=eventlog&family=lnk"), ["e0", "e2"])
+        self.assertEqual(types("family=eventlog,lnk&to=2025-05-30"), ["e0"])
+        # An artifact event without details.kind is keyed by its source, like the histogram.
+        self.assertEqual(types("family=artifacts"), ["e3"])
+        page = self.call("timeline", "limit=50&family=prefetch&family=lnk")
+        self.assertEqual((page["matched"], page["record_count"]), (2, 4))
+        self.assertEqual(page["pagination"]["conditions"]["family"], ["lnk", "prefetch"])
+        self.korean_422("timeline", "limit=10&family=" + "x" * 201, "family")
+        self.korean_422("timeline", "limit=10&family=" + ",".join(f"f{i}" for i in range(513)), "family")
+        # Not a condition of the other listings (strict filters: an undeclared parameter).
+        for endpoint in ("artifacts", "files"):
+            detail = self.call(endpoint, "limit=10&family=prefetch", expect=422)["detail"]
+            self.assertEqual(detail["unsupported_filters"], ["family"])
 
     # --- review fixes (r4 V3 adversarial review) -------------------------------------------
 

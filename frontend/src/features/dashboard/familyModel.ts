@@ -2,14 +2,16 @@
  * 계열 개요 model (craft-study S1): one small multiple per artifact family over the case's common
  * date axis, from `GET …/timeline-histogram?group=kind` (per-bucket counts keyed by family: an
  * artifact event's `details.kind`, files / docs as themselves). Rows are sorted by event count; the
- * run tree names them and lists the families with no result.
+ * run tree names them; the tree's own empty-family rule (`filterEmptyNodes`) lists the families
+ * with no result.
  */
 
 import type { ReviewMapMark } from "../../api/caseDb";
 import type { RunTree, TreeNode } from "../../api/runs";
 import type { TimezoneChoice } from "../../utils/time";
+import type { TreeModelNode } from "../tree/model";
 import type { TimelineHistogramPayload } from "../views/histogram";
-import { type Activity, type ActivityBar, activityBars } from "./overviewModel";
+import { type Activity, type ActivityBar, activityBars, rangeLabel } from "./overviewModel";
 
 /** `by_source` key of events past the families the server names (its top rows). */
 export const OTHER_FAMILY = "__other__";
@@ -38,37 +40,10 @@ export interface FamilyOverview {
   unit: Activity["unit"];
   axis: ActivityBar[];
   rows: FamilyRow[];
-  /** Tree families with no record ("결과 없는 계열"). */
-  empty: string[];
   /** Tree families with records but no timed event (not on the axis, nor folded into 기타 계열). */
   untimed: string[];
   /** Family keys the server folded into 기타 계열 (`other_sources`). */
   other: ReadonlySet<string>;
-}
-
-/**
- * The family of a timeline event, as the server's `group=kind` histogram keys it
- * (timeline_hist.py `event_family`): an artifact event's `details.kind`, else the source (a
- * document's `details.kind` is its file type, not a family).
- */
-export function eventFamily(event: {
-  source?: string;
-  event_type?: string;
-  details?: Record<string, unknown>;
-}): string {
-  const source = event.source || event.event_type || "unknown";
-  const kind = source === "artifacts" ? event.details?.kind : undefined;
-  return typeof kind === "string" && kind.trim() ? kind.trim() : source;
-}
-
-/** The event belongs to the row: its family, or for 기타 계열 any family folded into it. */
-export function inFamily(
-  event: Parameters<typeof eventFamily>[0],
-  key: string,
-  other: ReadonlySet<string>,
-): boolean {
-  const family = eventFamily(event);
-  return key === OTHER_FAMILY ? other.has(family) : family === key;
 }
 
 function parseMs(value: string | null | undefined): number | null {
@@ -179,9 +154,68 @@ export function familyOverview(
         ? -1
         : b.count - a.count || a.label.localeCompare(b.label, "ko"),
   );
-  const empty = kinds.filter((node) => !node.count).map((node) => node.label);
   const untimed = kinds
     .filter((node) => node.count && !totals.has(node.kind as string) && !other.has(node.kind as string))
     .map((node) => node.label);
-  return { unit: activity.unit, axis, rows, empty, untimed, other };
+  return { unit: activity.unit, axis, rows, untimed, other };
+}
+
+/**
+ * Fit the bars to `slots` (how many 2 px bars and 1 px gaps the bars column holds): past that,
+ * neighbouring axis bars merge — counts summed, each row's peak taken again — so the last bars are
+ * never cut off nor drawn over the columns beside them. The axis labels and the timeline links use
+ * the merged spans.
+ */
+export function fitBars(
+  overview: Pick<FamilyOverview, "unit" | "axis" | "rows">,
+  slots: number,
+  tz: TimezoneChoice,
+): { merged: boolean; axis: ActivityBar[]; rows: FamilyRow[] } {
+  const { axis } = overview;
+  if (axis.length <= Math.max(1, slots)) return { merged: false, axis, rows: overview.rows };
+  const size = Math.ceil(axis.length / Math.max(1, slots));
+  const groups: ActivityBar[] = [];
+  for (let at = 0; at < axis.length; at += size) {
+    const first = axis[at] as ActivityBar;
+    const last = axis[Math.min(at + size, axis.length) - 1] as ActivityBar;
+    const count = axis.slice(at, at + size).reduce((sum, bar) => sum + bar.count, 0);
+    groups.push({
+      startMs: first.startMs,
+      endMs: last.endMs,
+      count,
+      label:
+        first === last
+          ? first.label
+          : overview.unit === "range"
+            ? rangeLabel(first.startMs, last.endMs, tz)
+            : `${first.label}–${last.label}`,
+      ratio: 0,
+    });
+  }
+  const most = Math.max(1, ...groups.map((bar) => bar.count));
+  for (const bar of groups) bar.ratio = bar.count / most;
+  const rows = overview.rows.map((row) => {
+    const bars = groups.map((_, index) =>
+      row.bars.slice(index * size, index * size + size).reduce((sum, value) => sum + value, 0),
+    );
+    const peak = bars.reduce((best, value, index) => (value > (bars[best] ?? 0) ? index : best), 0);
+    return { ...row, bars, peak };
+  });
+  return { merged: true, axis: groups, rows };
+}
+
+/**
+ * The families the evidence tree hides as empty (U-F7 `hiddenReason`), at their top-most level —
+ * the same set and count as the tree's "결과 없는 계열 n개" toggle.
+ */
+export function emptyFamilies(nodes: readonly TreeModelNode[]): string[] {
+  const out: string[] = [];
+  const walk = (list: readonly TreeModelNode[]) => {
+    for (const node of list) {
+      if (node.hiddenReason) out.push(node.label);
+      else if (node.children) walk(node.children);
+    }
+  };
+  walk(nodes);
+  return out;
 }

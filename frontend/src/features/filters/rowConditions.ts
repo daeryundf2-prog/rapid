@@ -208,6 +208,8 @@ export interface RowConditionFilters extends ClockConditions {
   partial?: boolean;
   content?: readonly string[];
   geo?: string;
+  /** Timeline event families: a server condition only (`/timeline?family=`), never checked here. */
+  family?: readonly string[];
 }
 
 /** Client check of the clock / 부분 결과 / 콘텐츠 유형 / 위치 conditions (the time range is checked by the caller). */
@@ -297,12 +299,12 @@ export type ServerConditionParams = Record<string, string | string[]>;
 
 /**
  * Query parameters of the row conditions a listing applies server-side. `geo` only where the
- * listing supports it (`/artifacts`); `tz` only with a clock condition.
+ * listing supports it (`/artifacts`), `family` only on `/timeline`; `tz` only with a clock condition.
  */
 export function serverConditionParams(
   filters: RowConditionFilters & { from?: string; to?: string },
   tz: string,
-  options: { time: boolean; geo: boolean },
+  options: { time: boolean; geo: boolean; family?: boolean },
 ): ServerConditionParams {
   const params: ServerConditionParams = {};
   if (options.time) {
@@ -322,6 +324,7 @@ export function serverConditionParams(
   if (filters.partial) params.partial = "1";
   if (filters.content?.length) params.content = [...filters.content];
   if (options.geo && parseGeo(filters.geo)) params.geo = filters.geo as string;
+  if (options.family && filters.family?.length) params.family = [...filters.family];
   return params;
 }
 

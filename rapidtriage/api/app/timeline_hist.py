@@ -10,6 +10,8 @@ from __future__ import annotations
 import datetime as dt
 from collections.abc import Mapping, Sequence
 
+from .row_conditions import event_family
+
 ISO_FORMATS = (
     "%Y-%m-%dT%H:%M:%S.%f%z",
     "%Y-%m-%dT%H:%M:%S%z",
@@ -68,21 +70,6 @@ def choose_bucket_seconds(span_seconds: float) -> int:
         if span_seconds / candidate <= MAX_BUCKETS:
             return candidate
     return int(span_seconds / MAX_BUCKETS) + 1
-
-
-def event_family(event: Mapping[str, object]) -> str:
-    """The artifact family (``details.kind``, e.g. ``browser``) of an artifact event, else its source.
-
-    The ``group=kind`` histogram key: one row per family in the console's 계열 개요. Only artifact
-    events (``source == "artifacts"``) take their ``details.kind``; file and document events keep
-    their source (``files`` / ``docs``) — a document's ``details.kind`` is its file type.
-    """
-    source = str(event.get("source") or event.get("event_type") or "unknown")
-    details = event.get("details")
-    kind = details.get("kind") if source == "artifacts" and isinstance(details, Mapping) else None
-    if isinstance(kind, str) and kind.strip():
-        return kind.strip()
-    return source
 
 
 def build_timeline_histogram(

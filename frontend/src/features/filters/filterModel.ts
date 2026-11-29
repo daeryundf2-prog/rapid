@@ -13,7 +13,8 @@
  *  - search:    `extension` (repeated param; 확장자 column filter too)
  *  - artifacts/files/timeline (r4 §2.3 row conditions): time range (`from`/`to`), 요일·시간대·업무
  *               외 시간 (`weekday`/`hours`/`offhours` + `tz`), 부분 결과 (`partial`), 콘텐츠 유형
- *               (`content`); artifacts also the map cluster box (`geo`)
+ *               (`content`); artifacts also the map cluster box (`geo`), timeline the event
+ *               families of the 계열 개요 (`family`)
  *  - docs/indicators/search/analysis: those row conditions run on the loaded rows
  * Everything else (review status, tags, other column filters) runs on the rows already
  * loaded; the filter status line says so.
@@ -42,6 +43,7 @@ import {
   type TimezoneChoice,
 } from "../../utils/time";
 import { CARVE_KINDS } from "../analysis/analysisForm";
+import { kindLabel } from "../derived/tables";
 import { type Grade, isGrade } from "../flags/catalog";
 import { rowMatchesFlagFilter, ruleLabel } from "../flags/flags";
 import { contentTypeLabel } from "./contentTypes";
@@ -88,6 +90,8 @@ export interface FilterState {
   content?: string[];
   /** Map cluster box `lat0,lon0,lat1,lon1` (URL `geo=`). */
   geo?: string;
+  /** Timeline event families (계열 개요 → 타임라인; URL `family=`, the timeline only). */
+  family?: string[];
 }
 
 export const EMPTY_FILTERS: FilterState = Object.freeze({
@@ -123,6 +127,7 @@ export function filtersFromRoute(route: Route): FilterState {
     ...(route.partial ? { partial: true } : {}),
     ...(route.content?.length ? { content: route.content } : {}),
     ...(route.geo ? { geo: route.geo } : {}),
+    ...(route.family?.length ? { family: route.family } : {}),
   };
 }
 
@@ -147,6 +152,7 @@ export function filtersToRoutePatch(filters: FilterState): Partial<Route> {
     partial: filters.partial ? true : undefined,
     content: filters.content?.length ? filters.content : undefined,
     geo: filters.geo && parseGeo(filters.geo) ? filters.geo : undefined,
+    family: filters.family?.length ? filters.family : undefined,
   };
 }
 
@@ -173,7 +179,8 @@ export function filtersEqual(a: FilterState, b: FilterState): boolean {
     Boolean(a.offhours) === Boolean(b.offhours) &&
     Boolean(a.partial) === Boolean(b.partial) &&
     (a.content ?? []).join() === (b.content ?? []).join() &&
-    (a.geo ?? "") === (b.geo ?? "")
+    (a.geo ?? "") === (b.geo ?? "") &&
+    (a.family ?? []).join() === (b.family ?? []).join()
   );
 }
 
@@ -315,11 +322,19 @@ export function partitionFilters(
   if (filters.partial) conditionLabels.push("부분 결과");
   if (filters.content?.length) conditionLabels.push("콘텐츠 유형");
   const geoOnServer = ref.id === "artifacts";
+  const familyOnServer = ref.id === "timeline";
   if (CONDITION_SERVER_COLLECTIONS.has(ref.id)) {
-    const params = serverConditionParams(filters, tz, { time: true, geo: geoOnServer });
+    const params = serverConditionParams(filters, tz, {
+      time: true,
+      geo: geoOnServer,
+      family: familyOnServer,
+    });
     if (Object.keys(params).length) server.conditions = params;
     serverLabels.push(...conditionLabels);
     if (parseGeo(filters.geo)) (geoOnServer ? serverLabels : clientLabels).push("위치");
+    // 계열 (family) is a timeline-only server condition (no client check; the route keeps it on
+    // the timeline only).
+    if (filters.family?.length && familyOnServer) serverLabels.push("계열");
   } else {
     clientLabels.push(...conditionLabels);
     if (parseGeo(filters.geo)) clientLabels.push("위치");
@@ -549,7 +564,8 @@ export type FilterKey =
   | "clock"
   | "partial"
   | "content"
-  | "geo";
+  | "geo"
+  | "family";
 
 export interface FilterChip {
   key: FilterKey;
@@ -716,6 +732,7 @@ export function activeChips(
     const lon = ((box[1] + box[3]) / 2).toFixed(3);
     chips.push({ key: "geo", label: `위치 ${lat}, ${lon} 부근` });
   }
+  if (filters.family?.length) chips.push({ key: "family", label: familyChipLabel(filters.family) });
   return chips;
 }
 
@@ -763,5 +780,13 @@ export function removeChip(filters: FilterState, chip: FilterChip): FilterState 
     }
     case "geo":
       return { ...filters, geo: undefined };
+    case "family":
+      return { ...filters, family: undefined };
   }
+}
+
+/** "계열 EVTX" · "계열 EVTX, Prefetch" · "계열 12개" (기타 계열: the families folded into it). */
+export function familyChipLabel(family: readonly string[]): string {
+  const name = (key: string) => (key === "files" ? "파일" : key === "docs" ? "문서" : kindLabel(key));
+  return family.length <= 3 ? `계열 ${family.map(name).join(", ")}` : `계열 ${family.length}개`;
 }

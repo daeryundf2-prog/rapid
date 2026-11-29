@@ -280,7 +280,7 @@ function dayLabel(ms: number, tz: TimezoneChoice): string {
   return `${formatTimestamp(new Date(ms), tz, { precision: "date" }).slice(5)} (${weekday})`;
 }
 
-function rangeLabel(startMs: number, endMs: number, tz: TimezoneChoice): string {
+export function rangeLabel(startMs: number, endMs: number, tz: TimezoneChoice): string {
   const start = formatTimestamp(new Date(startMs), tz, { precision: "minute" }).slice(5);
   const end = formatTimestamp(new Date(endMs), tz, { precision: "minute" }).slice(5);
   return `${start}–${start.slice(0, 5) === end.slice(0, 5) ? end.slice(6) : end}`;

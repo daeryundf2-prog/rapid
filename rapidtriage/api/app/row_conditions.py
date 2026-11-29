@@ -28,6 +28,10 @@ Query parameters (all optional, AND-ed with each other and with the listing's ot
   ``/artifacts`` only -- ``/files`` and ``/timeline`` answer a Korean 422). Lower edges are
   inclusive, upper edges exclusive (``lat_min <= lat < lat_max``) except at 90 / 180; a box with
   ``lon_min > lon_max`` crosses the antimeridian (``lon >= lon_min`` or ``lon < lon_max``).
+* ``family`` -- repeatable or comma-joined timeline event families (:func:`event_family`: an
+  artifact event's ``details.kind``, else ``files`` / ``docs``; the 계열 개요's ``group=kind``
+  histogram keys): the event's family is one of them. ``/timeline`` only (the other listings do
+  not declare it, so it is the strict-filter 422 there).
 
 Row time (keep aligned with the console's row mapping): artifacts = the first *parseable* scalar
 of ``details`` among ``artifact_sort.TIME_KEYS`` (an unparseable value falls through to the next
@@ -550,6 +554,36 @@ def parse_content(values: Sequence[str]) -> frozenset[str] | None:
     return frozenset(parts)
 
 
+def event_family(event: Mapping[str, object]) -> str:
+    """The artifact family (``details.kind``, e.g. ``browser``) of a timeline event, else its source.
+
+    The ``group=kind`` histogram key and the ``family`` condition: one row per family in the
+    console's 계열 개요. Only artifact events (``source == "artifacts"``) take their ``details.kind``;
+    file and document events keep their source (``files`` / ``docs``) — a document's
+    ``details.kind`` is its file type.
+    """
+    source = str(event.get("source") or event.get("event_type") or "unknown")
+    details = event.get("details")
+    kind = details.get("kind") if source == "artifacts" and isinstance(details, Mapping) else None
+    if isinstance(kind, str) and kind.strip():
+        return kind.strip()
+    return source
+
+
+MAX_FAMILIES = 512
+
+
+def parse_family(values: Sequence[str]) -> frozenset[str] | None:
+    parts = _split(values)
+    if not parts:
+        return None
+    if len(parts) > MAX_FAMILIES:
+        raise ValueError(f"family 값이 너무 많습니다(최대 {MAX_FAMILIES}개)")
+    for part in parts:
+        _check_text("family", part)
+    return frozenset(parts)
+
+
 def parse_geo(raw: str | None) -> tuple[float, float, float, float] | None:
     text = _check_text("geo", (raw or "").strip())
     if not text:
@@ -607,6 +641,8 @@ class RowConditions:
     partial: bool = False
     content: frozenset[str] | None = None
     geo: tuple[float, float, float, float] | None = None
+    # Timeline event families (:func:`event_family`; ``/timeline`` only).
+    family: frozenset[str] | None = None
 
     @property
     def clock(self) -> bool:
@@ -653,6 +689,8 @@ class RowConditions:
                 return False
             if not in_geo_box(point, self.geo):
                 return False
+        if self.family is not None and event_family(row) not in self.family:
+            return False
         return True
 
     def predicate(self, collection: str, ntfs_time: NtfsTime | None = None) -> Callable[[Mapping[str, object]], bool]:
@@ -670,6 +708,7 @@ class RowConditions:
             self.partial,
             tuple(sorted(self.content)) if self.content is not None else None,
             self.geo,
+            tuple(sorted(self.family)) if self.family is not None else None,
         )
 
     def describe(self) -> dict[str, object]:
@@ -693,6 +732,8 @@ class RowConditions:
             out["content"] = sorted(self.content)
         if self.geo is not None:
             out["geo"] = list(self.geo)
+        if self.family is not None:
+            out["family"] = sorted(self.family)
         return out
 
 
@@ -707,6 +748,7 @@ def parse_row_conditions(
     partial: bool = False,
     content: Sequence[str] = (),
     geo: str | None = None,
+    family: Sequence[str] = (),
 ) -> RowConditions | None:
     """Parse the query parameters (module doc); ``None`` when no condition is given."""
     zone, label = parse_tz(tz)
@@ -732,9 +774,14 @@ def parse_row_conditions(
         partial=bool(partial),
         content=parse_content(content),
         geo=parse_geo(geo),
+        family=parse_family(family),
     )
     active = (
-        conditions.uses_time or conditions.partial or conditions.content is not None or conditions.geo is not None
+        conditions.uses_time
+        or conditions.partial
+        or conditions.content is not None
+        or conditions.geo is not None
+        or conditions.family is not None
     )
     return conditions if active else None
 

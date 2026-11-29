@@ -179,8 +179,9 @@ def row_conditions_or_422(
     partial: str | None,
     content: list[str],
     geo: str | None = None,
+    family: list[str] | None = None,
 ) -> RowConditions | None:
-    """``from``/``to``/``weekday``/``hours``/``offhours``/``tz``/``partial``/``content``/``geo`` -> conditions (Korean 422)."""
+    """``from``/``to``/``weekday``/``hours``/``offhours``/``tz``/``partial``/``content``/``geo``/``family`` -> conditions (Korean 422)."""
     try:
         return parse_row_conditions(
             time_from=time_from,
@@ -192,6 +193,7 @@ def row_conditions_or_422(
             partial=_flag_param("partial", partial),
             content=content,
             geo=geo,
+            family=family or (),
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
@@ -647,6 +649,7 @@ def build_runs_router(
         partial: str | None = Query(default=None),
         content: list[str] = Query(default=[]),
         geo: str | None = Query(default=None),
+        family: list[str] = Query(default=[]),
         applied_filters: dict[str, list[str]] = Depends(strict_query_filters),
         view: str | None = Query(default=None),
         sort: str | None = Query(default=None),
@@ -672,8 +675,11 @@ def build_runs_router(
         With any of them (``limit > 0``) ``offset``/``limit`` count matches, every event carries
         ``record_index`` (its position in ``events``) and the page reports ``matched``,
         ``record_count`` and ``pagination.conditions``. A bad value is a Korean 422; so is ``geo``
-        (events carry no coordinates). The matching positions are cached per (timeline revision,
-        conditions) so later pages do not rescan the events (``row_conditions.MATCH_CACHE``).
+        (events carry no coordinates). ``family`` (repeatable; timeline only) keeps the events of
+        those families (``row_conditions.event_family``, the ``group=kind`` histogram keys: the
+        console's 계열 개요 opens its busiest span with it). The matching positions are cached per
+        (timeline revision, conditions) so later pages do not rescan the events
+        (``row_conditions.MATCH_CACHE``).
 
         An undeclared query parameter is a Korean 422 listing the supported ones (never
         ignored); every page echoes the filters it applied as ``applied_filters``.
@@ -689,6 +695,7 @@ def build_runs_router(
             tz=tz,
             partial=partial,
             content=content,
+            family=family,
         )
         sort_order = _timeline_sort_order(sort, order)
         if conditions is None and sort_order is None:

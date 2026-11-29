@@ -6,17 +6,24 @@
 
 - Console 계열 개요 (craft-study S1) on the 접수 dashboard, under 날짜별 활동: one small multiple
   per artifact family (browser, EVTX …; files and documents as themselves) — name, timeline event
-  count, one mini bar per day (month / bucket past that) on the case's common axis (display zone),
-  verdict glyph counts of its artifact / file / document marks ("n+" when the review map was
-  truncated), the busiest bucket ("가장 붐빈 시각 … · n건") whose three rows unfold (the largest
-  family's open; the rest load when opened), 이 계열만 (its tree node) and 타임라인에서 보기 (its
-  busiest day); families with no record and with records but no timed event fold into one line.
+  count, one mini bar per day (month / bucket past that) on the case's common axis (display zone;
+  neighbouring bars merge into spans when the column cannot hold one 2 px bar each — 390 px,
+  200 % zoom, 240 buckets), bar heights per family (said in the heading), verdict glyph counts of
+  its artifact / file / document marks ("n+" when the review map was truncated), the busiest
+  bucket ("가장 붐빈 시각 … · n건") whose first three events unfold (the largest family's open;
+  the rest load when opened), 이 계열만 (its tree node) and 타임라인에서 보기 (that family's events
+  in its busiest span — the timeline total equals the bar's count); 결과 없는 계열 is the evidence
+  tree's own empty set (the same count as its toggle), and families with records but no timed
+  event fold into the same line.
   `GET /api/runs/{id}/timeline-histogram` takes `group=kind` (the default response is unchanged):
   the same buckets with `sources` / `by_source` keyed by an artifact event's `details.kind`
   (files / docs keep their source), up to 64 named families, plus `group` and `other_sources`
-  (the families folded into `__other__`). 날짜별 활동 reads the same response, so the intake
-  dashboard aggregates the timeline once (`rapidtriage/api/app/timeline_hist.py`,
-  `frontend/src/features/dashboard/FamilyOverview.tsx`).
+  (the families folded into `__other__`). `GET /api/runs/{id}/timeline` takes the row condition
+  `family` (repeatable, at most 512; the same keys — `row_conditions.event_family`), which the
+  timeline route keeps as URL `family=` with a 계열 chip; the other listings answer it with the
+  strict-filter 422. 날짜별 활동 reads the same histogram response, so the intake dashboard
+  aggregates the timeline once (`rapidtriage/api/app/timeline_hist.py`,
+  `rapidtriage/api/app/row_conditions.py`, `frontend/src/features/dashboard/FamilyOverview.tsx`).
 
 - Console verdict keys (design-viewer-keys F15–F26): R/I/X/B, the batch bar, the row menu and
   the viewer header act on one scope (`reviewScope`: two or more selected rows, else the
