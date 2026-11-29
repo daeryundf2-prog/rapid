@@ -4,6 +4,17 @@
 
 ### Added
 
+- Console 계열 개요 (craft-study S1) on the 접수 dashboard, under 날짜별 활동: one small multiple
+  per artifact family (browser, EVTX …; files and documents as themselves) — name, timeline event
+  count, one mini bar per day on the case's common axis (display zone), verdict glyph counts of
+  its artifact / file / document marks, the busiest bucket ("가장 붐빈 시각 … · n건") whose three
+  rows unfold (the largest family's open; the rest load when opened), 이 계열만 (its tree node)
+  and 타임라인에서 보기 (its busiest day); families with no record and with records but no timed
+  event fold into one line. `GET /api/runs/{id}/timeline-histogram` takes `group=kind` (default
+  `source`, unchanged): the same buckets with `sources` / `by_source` keyed by the event's
+  `details.kind` (files / docs as their source), up to 64 named families, and the response says
+  its `group` (`rapidtriage/api/app/timeline_hist.py`, `frontend/src/features/dashboard/FamilyOverview.tsx`).
+
 - Console verdict keys (design-viewer-keys F15–F26): R/I/X/B, the batch bar, the row menu and
   the viewer header act on one scope (`reviewScope`: two or more selected rows, else the
   viewer's row) that the status bar names before and announces after; after a verdict the

@@ -41,6 +41,7 @@ import {
   useCaseIntakeData,
 } from "./caseCards";
 import { disclosureItems, runWarnings } from "./disclosures";
+import { FamilyOverview } from "./FamilyOverview";
 import { categoryBars, keywordRows, reviewSummary, stageRows } from "./model";
 import { ActivityByDate, DashStatus, OverviewFigures, TodoList } from "./Overview";
 import { type FigureId, isEmptyRun, overviewFigures, type TodoItem, todoItems } from "./overviewModel";
@@ -273,6 +274,15 @@ export function CaseDashboard({ runId }: { runId: string }) {
         />
         <ActivityByDate runId={runId} completed={completed} events={counts?.timeline_events} />
       </div>
+
+      {/* 계열 개요 (craft-study S1): where activity sits per family, before the detail cards. */}
+      <FamilyOverview
+        runId={runId}
+        completed={completed}
+        events={counts?.timeline_events}
+        tree={tree.data}
+        marks={marks.data?.marks}
+      />
 
       <div className="dash-grid">
         {visible("case-info") ? (

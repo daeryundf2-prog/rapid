@@ -1,0 +1,263 @@
+// biome-ignore-all lint/a11y: tests drive the 계열 개요 through its DOM roles
+/**
+ * craft-study S1: 계열 개요 — one small multiple per artifact family on the case's common date
+ * axis (GET …/timeline-histogram?group=kind), named by the run tree, with verdict counts, the
+ * busiest bucket's three-row preview and the families with no result folded into one line.
+ */
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ReviewMapMark } from "../../api/caseDb";
+import type { RunTree } from "../../api/runs";
+import { parseHash } from "../../router";
+import { useAppStore } from "../../state/store";
+import { installFetch, jsonResponse, renderWithClient } from "../grid/testSupport";
+import type { TimelineHistogramPayload } from "../views/histogram";
+import { FamilyOverview } from "./FamilyOverview";
+import { eventFamily, familyOverview, OTHER_FAMILY } from "./familyModel";
+
+const HOUR = 3_600_000;
+const T0 = Date.parse("2026-10-17T23:00:00Z"); // 10-18 08:00 KST
+
+/** Hourly buckets; `counts[h]` = by_source of hour h after T0. */
+function histogram(counts: Record<number, Record<string, number>>, hours = 72): TimelineHistogramPayload {
+  const buckets: TimelineHistogramPayload["buckets"] = [];
+  for (let h = 0; h < hours; h += 1) {
+    const bySource = counts[h] ?? {};
+    const count = Object.values(bySource).reduce((sum, value) => sum + value, 0);
+    buckets.push({
+      index: h,
+      start: new Date(T0 + h * HOUR).toISOString(),
+      end: new Date(T0 + (h + 1) * HOUR).toISOString(),
+      count,
+      by_source: bySource,
+    });
+  }
+  const total = buckets.reduce((sum, bucket) => sum + bucket.count, 0);
+  return {
+    total_events: total,
+    parsed_events: total,
+    unparsed_events: 0,
+    bucket_seconds: 3600,
+    bucket_count: buckets.length,
+    range_start: buckets[0]?.start ?? null,
+    range_end: buckets.at(-1)?.end ?? null,
+    sources: [],
+    buckets,
+  };
+}
+
+// Day 1 (10-18 KST): browser 3, files 1. Day 2 (10-19): browser 5 at one hour, synthetic 2.
+// Day 3 (10-20): docs 1, families past the server's named rows 4.
+const PAYLOAD = histogram({
+  0: { browser: 2, files: 1 },
+  3: { browser: 1 },
+  20: { browser: 5, synthetic: 2 },
+  44: { docs: 1, [OTHER_FAMILY]: 4 },
+});
+
+const TREE: RunTree = {
+  run_id: "r1",
+  root: {},
+  nodes: [
+    {
+      id: "artifacts",
+      label: "아티팩트",
+      count: 7,
+      children: [
+        {
+          id: "artifacts-group:web",
+          label: "웹·브라우저",
+          count: 6,
+          children: [
+            {
+              id: "artifacts:browser",
+              label: "브라우저",
+              count: 6,
+              collection: "artifacts",
+              kind: "browser",
+            },
+            { id: "artifacts:p2p", label: "P2P·토렌트", count: 0, collection: "artifacts", kind: "p2p" },
+          ],
+        },
+        {
+          id: "artifacts-group:eventlog",
+          label: "이벤트 로그",
+          count: 1,
+          children: [
+            { id: "artifacts:eventlog", label: "EVTX", count: 1, collection: "artifacts", kind: "eventlog" },
+          ],
+        },
+      ],
+    },
+  ],
+};
+
+function mark(over: Partial<ReviewMapMark>): ReviewMapMark {
+  return {
+    citation_id: "M",
+    target_type: "artifact",
+    target_id: "1",
+    status: "relevant",
+    tags: [],
+    note: "",
+    include_in_report: false,
+    updated_at: "2026-11-27T00:00:00Z",
+    collection: "artifacts",
+    kind: "browser",
+    locator: "/artifacts/0",
+    ...over,
+  };
+}
+
+const MARKS = [
+  mark({}),
+  mark({ status: "excluded" }),
+  mark({ status: "unreviewed", tags: ["북마크"] }),
+  mark({ collection: "files", kind: "", status: "needs-review" }),
+  // A timeline mark has no family: not counted.
+  mark({ collection: "timeline", kind: "", status: "relevant" }),
+];
+
+describe("familyOverview", () => {
+  it("one row per family over the common day axis, most events first, 기타 계열 last", () => {
+    const overview = familyOverview(PAYLOAD, "Asia/Seoul", TREE, MARKS);
+    expect(overview.unit).toBe("day");
+    expect(overview.axis.map((bar) => bar.label)).toEqual(["10-18 (일)", "10-19 (월)", "10-20 (화)"]);
+    expect(overview.rows.map((row) => [row.key, row.label, row.count, row.bars])).toEqual([
+      ["browser", "브라우저", 8, [3, 5, 0]],
+      ["synthetic", "synthetic", 2, [0, 2, 0]],
+      ["docs", "문서", 1, [0, 0, 1]],
+      ["files", "파일", 1, [1, 0, 0]],
+      [OTHER_FAMILY, "기타 계열", 4, [0, 0, 4]],
+    ]);
+    const browser = overview.rows[0];
+    expect(browser?.peak).toBe(1);
+    // The busiest server bucket of the family (10-19 04:00 KST hour, 5 events).
+    expect(browser?.busiest).toEqual({ startMs: T0 + 20 * HOUR, endMs: T0 + 21 * HOUR, count: 5 });
+    expect(browser?.verdicts).toEqual({ relevant: 1, "needs-review": 0, excluded: 1, bookmark: 1 });
+    expect(overview.rows.find((row) => row.key === "files")?.verdicts["needs-review"]).toBe(1);
+  });
+
+  it("'이 계열만' targets: a tree kind, files / docs; none for a family the tree does not list", () => {
+    const { rows } = familyOverview(PAYLOAD, "Asia/Seoul", TREE, MARKS);
+    const open = Object.fromEntries(rows.map((row) => [row.key, row.open]));
+    expect(open).toEqual({
+      browser: { collection: "artifacts", kind: "browser" },
+      synthetic: null,
+      docs: { collection: "docs" },
+      files: { collection: "files" },
+      [OTHER_FAMILY]: null,
+    });
+  });
+
+  it("families with no record, and with records but no timed event, from the run tree", () => {
+    const { empty, untimed } = familyOverview(PAYLOAD, "Asia/Seoul", TREE, MARKS);
+    expect(empty).toEqual(["P2P·토렌트"]);
+    expect(untimed).toEqual(["EVTX"]);
+  });
+
+  it("eventFamily mirrors the server key: details.kind, else the source", () => {
+    expect(eventFamily({ source: "artifacts", details: { kind: "browser" } })).toBe("browser");
+    expect(eventFamily({ source: "artifacts", details: { kind: " " } })).toBe("artifacts");
+    expect(eventFamily({ source: "files" })).toBe("files");
+    expect(eventFamily({ event_type: "x" })).toBe("x");
+  });
+});
+
+describe("FamilyOverview (접수)", () => {
+  beforeEach(() => {
+    const hash = "#/case/r1/intake?tz=Asia%2FSeoul";
+    window.location.hash = hash;
+    useAppStore.setState({ route: parseHash(hash) });
+  });
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+    window.location.hash = "";
+  });
+
+  const events = [
+    {
+      timestamp: "2026-10-18T19:05:00Z",
+      source: "artifacts",
+      summary: "Artifact event: browser-history a",
+      details: { kind: "browser" },
+    },
+    {
+      timestamp: "2026-10-18T19:06:00Z",
+      source: "artifacts",
+      summary: "synthetic",
+      details: { kind: "synthetic" },
+    },
+    {
+      timestamp: "2026-10-18T19:07:00Z",
+      source: "artifacts",
+      summary: "Artifact event: browser-history b",
+      details: { kind: "browser" },
+    },
+    {
+      timestamp: "2026-10-18T19:08:00Z",
+      source: "artifacts",
+      summary: "Artifact event: browser-history c",
+      details: { kind: "browser" },
+    },
+    {
+      timestamp: "2026-10-18T19:09:00Z",
+      source: "artifacts",
+      summary: "Artifact event: browser-history d",
+      details: { kind: "browser" },
+    },
+  ];
+
+  it("lists the families, opens the largest one's preview, and routes 이 계열만 / 타임라인에서 보기", async () => {
+    const calls = installFetch({
+      "/timeline-histogram": () => jsonResponse(PAYLOAD),
+      "/timeline": () => jsonResponse({ events }),
+    });
+    renderWithClient(<FamilyOverview runId="r1" completed events={16} tree={TREE} marks={MARKS} />);
+    const section = await screen.findByTestId("dash-families");
+    await waitFor(() => expect(within(section).getAllByTestId("dash-family")).toHaveLength(5));
+    expect(calls[0]?.url).toBe("/api/runs/r1/timeline-histogram?group=kind");
+    const [browser] = within(section).getAllByTestId("dash-family");
+    expect(browser?.textContent).toContain("브라우저");
+    expect(browser?.textContent).toContain("8건");
+    // The largest family's preview is open: three browser rows of its busiest hour, other families left out.
+    const preview = await within(browser as HTMLElement).findByRole("list");
+    const lines = within(preview)
+      .getAllByRole("listitem")
+      .map((item) => item.textContent);
+    expect(lines).toEqual([
+      "2026-10-19 04:05:00browser-history a",
+      "2026-10-19 04:07:00browser-history b",
+      "2026-10-19 04:08:00browser-history c",
+    ]);
+    const previewCall = calls.find((call) => call.url.startsWith("/api/runs/r1/timeline?"));
+    expect(previewCall?.url).toContain("from=2026-10-18T19%3A00%3A00.000Z");
+    expect(previewCall?.url).toContain("to=2026-10-18T19%3A59%3A59.999Z");
+    expect(calls.every((call) => call.method === "GET")).toBe(true);
+    // The other families' previews load only when opened.
+    expect(calls.filter((call) => call.url.startsWith("/api/runs/r1/timeline?"))).toHaveLength(1);
+    expect(within(section).getByText("결과 없는 계열 1 · 시각 이벤트 없는 계열 1")).toBeTruthy();
+
+    fireEvent.click(within(browser as HTMLElement).getByRole("button", { name: "브라우저만 보기" }));
+    expect(useAppStore.getState().route).toMatchObject({ collection: "artifacts", kind: "browser" });
+  });
+
+  it("타임라인에서 보기 opens the family's busiest day in the display zone", async () => {
+    installFetch({
+      "/timeline-histogram": () => jsonResponse(PAYLOAD),
+      "/timeline": () => jsonResponse({ events }),
+    });
+    renderWithClient(<FamilyOverview runId="r1" completed events={16} tree={TREE} marks={MARKS} />);
+    const section = await screen.findByTestId("dash-families");
+    await waitFor(() => expect(within(section).getAllByTestId("dash-family")).toHaveLength(5));
+    const files = within(section).getAllByTestId("dash-family")[3] as HTMLElement;
+    fireEvent.click(within(files).getByRole("button", { name: /^파일 가장 많은 날 10-18/ }));
+    // 10-18 00:00 KST = 10-17 15:00Z, through 23:59:59.999 KST.
+    expect(useAppStore.getState().route).toMatchObject({
+      collection: "timeline",
+      from: "2026-10-17T15:00:00.000Z",
+      to: "2026-10-18T14:59:59.999Z",
+    });
+  });
+});

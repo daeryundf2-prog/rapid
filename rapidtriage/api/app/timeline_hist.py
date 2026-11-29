@@ -27,6 +27,9 @@ EPOCH = dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc)
 DEFAULT_WINDOW_START = dt.datetime(1980, 1, 1, tzinfo=dt.timezone.utc)
 DEFAULT_WINDOW_END = dt.datetime(2100, 1, 1, tzinfo=dt.timezone.utc)
 MAX_SOURCE_ROWS = 12
+# Families named per bucket for ``group=kind`` (the rest fold into ``__other__``): every family the
+# run tree lists fits, so the console's 계열 개요 names each one with events.
+MAX_FAMILY_ROWS = 64
 
 
 def parse_event_timestamp(value: object) -> dt.datetime | None:
@@ -67,14 +70,32 @@ def choose_bucket_seconds(span_seconds: float) -> int:
     return int(span_seconds / MAX_BUCKETS) + 1
 
 
+def event_family(event: Mapping[str, object]) -> str:
+    """The artifact family (``details.kind``, e.g. ``browser``) of an artifact event, else its source.
+
+    The ``group=kind`` histogram key: one row per family in the console's 계열 개요; file and
+    document events keep their source (``files`` / ``docs``).
+    """
+    details = event.get("details")
+    kind = details.get("kind") if isinstance(details, Mapping) else None
+    if isinstance(kind, str) and kind.strip():
+        return kind.strip()
+    return str(event.get("source") or event.get("event_type") or "unknown")
+
+
 def build_timeline_histogram(
     payload: Mapping[str, object],
     *,
     max_source_rows: int = MAX_SOURCE_ROWS,
     window_start: dt.datetime = DEFAULT_WINDOW_START,
     window_end: dt.datetime = DEFAULT_WINDOW_END,
+    group: str = "source",
 ) -> dict[str, object]:
-    """Aggregate timeline events into time x source density buckets."""
+    """Aggregate timeline events into time x source density buckets.
+
+    ``group="kind"`` keys ``sources`` / ``by_source`` by artifact family (:func:`event_family`)
+    instead of the event source; the buckets, counts and window are the same either way.
+    """
     events = payload.get("events")
     if not isinstance(events, Sequence) or isinstance(events, (str, bytes)):
         events = []
@@ -97,7 +118,11 @@ def build_timeline_histogram(
             oor_min = timestamp if oor_min is None else min(oor_min, timestamp)
             oor_max = timestamp if oor_max is None else max(oor_max, timestamp)
             continue
-        source = str(event.get("source") or event.get("event_type") or "unknown")
+        source = (
+            event_family(event)
+            if group == "kind"
+            else str(event.get("source") or event.get("event_type") or "unknown")
+        )
         parsed_events.append((timestamp, source))
 
     oor_info: dict[str, object] = {
@@ -110,6 +135,7 @@ def build_timeline_histogram(
         return {
             **oor_info,
             "profile_version": HISTOGRAM_VERSION,
+            "group": group,
             "total_events": len(events),
             "parsed_events": 0,
             "unparsed_events": unparsed,
@@ -176,6 +202,7 @@ def build_timeline_histogram(
     return {
         **oor_info,
         "profile_version": HISTOGRAM_VERSION,
+        "group": group,
         "total_events": len(events),
         "parsed_events": len(parsed_events),
         "unparsed_events": unparsed,

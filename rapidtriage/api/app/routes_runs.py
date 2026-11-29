@@ -129,7 +129,11 @@ from .runops import (
     build_run_viewer_workflow_validation,
 )
 from .search_index_service import search_index_available
-from .timeline_hist import build_timeline_histogram, parse_event_timestamp
+from .timeline_hist import (
+    MAX_FAMILY_ROWS,
+    build_timeline_histogram,
+    parse_event_timestamp,
+)
 from .tree import build_run_issues, build_run_tree, live_run_block
 from .triage_flags import (
     FlagQuery,
@@ -839,9 +843,12 @@ def build_runs_router(
         run_id: str,
         time_from: str | None = Query(default=None, alias="from"),
         time_to: str | None = Query(default=None, alias="to"),
+        group: str = Query(default="source", pattern="^(source|kind)$"),
     ) -> dict[str, object]:
         """Time x source buckets of the whole timeline; ``from``/``to`` (inclusive ISO instants)
-        bucket only that window, so a zoomed range gets its own finer buckets (console 시간 개요)."""
+        bucket only that window, so a zoomed range gets its own finer buckets (console 시간 개요).
+        ``group=kind`` keys the per-bucket counts by artifact family instead of source (console
+        계열 개요); read-only like the default."""
         payload = get_named_output(store, run_id, "timeline")
         window: dict[str, dt.datetime] = {}
         for key, raw, shift in (("window_start", time_from, dt.timedelta(0)), ("window_end", time_to, dt.timedelta(microseconds=1))):
@@ -850,6 +857,8 @@ def build_runs_router(
                 if parsed is None:
                     raise HTTPException(status_code=422, detail=f"히스토그램 범위 시각을 읽을 수 없습니다: {raw}")
                 window[key] = parsed + shift
+        if group == "kind":
+            return build_timeline_histogram(payload, group="kind", max_source_rows=MAX_FAMILY_ROWS, **window)
         return build_timeline_histogram(payload, **window)
 
 
