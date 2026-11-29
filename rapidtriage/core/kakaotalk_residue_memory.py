@@ -237,65 +237,64 @@ def iter_native_segments(
 ) -> Iterator[tuple[bytes, list[tuple[int, int, int]], int, int]]:
     """The segments of the Python readers, read and decompressed by the Rust engine.
 
-    The file is opened here first, so that an unreadable source fails with Python's own error
-    text, and the hiberfil header page is parsed by :func:`read_hiberfil_header`.
+    Python opens the source first and keeps it open, as its own reader does: an unreadable source
+    fails with Python's own error text, the hiberfil header page is parsed by
+    :func:`read_hiberfil_header`, and a read the Rust engine fails is repeated on that handle.
     """
     readers = engine.module.ResidueReader
-    header: HiberfilHeader | None = None
-    if status.kind == "hiberfil":
-        with source.open("rb") as handle:
+    with source.open("rb") as handle:
+        header: HiberfilHeader | None = None
+        if status.kind == "hiberfil":
             header = read_hiberfil_header(handle, status)
-    else:
-        status.layout = "raw-pages"
-        with source.open("rb"):
-            pass
-    try:
-        if header is None:
-            reader = readers.raw(str(source), status.size, segment_bytes)
         else:
-            reader = readers.hiberfil(
-                str(source), status.size, segment_bytes, header.is_32bit, header.restore_sets, engine.threads
-            )
-    except OSError:
-        raise
-    except BaseException as exc:
-        if not is_engine_failure(exc):
-            raise
-        raise NativeMemscanError(f"ResidueReader: {exc!r}") from exc
-    while True:
+            status.layout = "raw-pages"
         try:
-            item = next(reader)
-        except StopIteration:
-            break
-        except OSError as exc:
-            status.pages_read = reader.pages_read
-            raise python_read_error(source, reader.failed_read) or exc from None
-        except ValueError as exc:
-            # A corrupt compression set: the Python reader's ResidueFormatError, word for word.
-            status.pages_read = reader.pages_read
-            raise ResidueFormatError(str(exc)) from None
+            if header is None:
+                reader = readers.raw(str(source), status.size, segment_bytes)
+            else:
+                reader = readers.hiberfil(
+                    str(source), status.size, segment_bytes, header.is_32bit, header.restore_sets, engine.threads
+                )
+        except OSError:
+            raise
         except BaseException as exc:
             if not is_engine_failure(exc):
                 raise
             raise NativeMemscanError(f"ResidueReader: {exc!r}") from exc
+        while True:
+            try:
+                item = next(reader)
+            except StopIteration:
+                break
+            except OSError as exc:
+                status.pages_read = reader.pages_read
+                raise python_read_error(handle, reader.failed_read) or exc from None
+            except ValueError as exc:
+                # A corrupt compression set: the Python reader's ResidueFormatError, word for word.
+                status.pages_read = reader.pages_read
+                raise ResidueFormatError(str(exc)) from None
+            except BaseException as exc:
+                if not is_engine_failure(exc):
+                    raise
+                raise NativeMemscanError(f"ResidueReader: {exc!r}") from exc
+            status.pages_read = reader.pages_read
+            status.status = "read"
+            yield item
         status.pages_read = reader.pages_read
         status.status = "read"
-        yield item
-    status.pages_read = reader.pages_read
-    status.status = "read"
 
 
-def python_read_error(source: Path, failed_read: tuple[int, int] | None) -> OSError | None:
-    """The error of Python's own read of ``failed_read`` (``(offset, length)``) in ``source``, the
-    read the Rust engine failed: the source status then carries the Python reader's error text
-    (Windows reports C runtime errno values to Python, Win32 codes to Rust). None when Python reads it."""
+def python_read_error(handle: BinaryIO, failed_read: tuple[int, int] | None) -> OSError | None:
+    """The error of Python's own read of ``failed_read`` (``(offset, length)``) on the source's open
+    ``handle``, the read the Rust engine failed: the source status then carries the Python reader's
+    error text (Windows reports C runtime errno values to Python, Win32 codes to Rust). None when
+    Python reads it."""
     if failed_read is None:
         return None
     offset, length = failed_read
     try:
-        with source.open("rb") as handle:
-            handle.seek(offset)
-            handle.read(length)
+        handle.seek(offset)
+        handle.read(length)
     except OSError as exc:
         return exc
     return None

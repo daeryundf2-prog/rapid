@@ -301,8 +301,8 @@ class NativeReadErrorTests(unittest.TestCase):
         def open_path(path: Path, *args: Any, **kwargs: Any) -> object:
             opens.append(path)
             handle = real_open(path, *args, **kwargs)
-            # The first open checks that the source opens; the second repeats the read Rust failed.
-            return DeviceErrorHandle(handle) if python_read_fails and len(opens) > 1 else handle
+            # Python keeps the source open while Rust reads it and repeats a failed read on it.
+            return DeviceErrorHandle(handle) if python_read_fails else handle
 
         with tempfile.TemporaryDirectory() as tmp:
             source = Path(tmp) / "pagefile.sys"
@@ -310,7 +310,7 @@ class NativeReadErrorTests(unittest.TestCase):
             statuses: list[ResidueSourceStatus] = []
             with unittest.mock.patch.object(Path, "open", open_path):
                 self.assertEqual(list(iter_residue_segments([source], statuses=statuses, engine=engine)), [])
-        self.assertEqual(len(opens), 2)
+        self.assertEqual(len(opens), 1)
         self.assertEqual(replayed, [(4096, 8192)] if python_read_fails else [])
         return statuses[0]
 
