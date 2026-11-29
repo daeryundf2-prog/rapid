@@ -109,6 +109,8 @@ class WebOnlyImageDecodingTests(unittest.TestCase):
         self.assertEqual(set(by_name), {"photo.jpg", "bomb.png", "small.png"})
         self.assertEqual(by_name["bomb.png"].details["decode_status"], "decoder-pixel-limit")
         self.assertEqual(by_name["bomb.png"].artifact_type, "media-image")
+        # Re-review P3: the size still comes from the header, even past Pillow's bomb check.
+        self.assertEqual((by_name["bomb.png"].details["width"], by_name["bomb.png"].details["height"]), (100, 100))
         self.assertTrue(by_name["small.png"].details["decoded"])
 
     def test_images_over_the_pixel_ceiling_are_not_decoded(self) -> None:
@@ -121,6 +123,20 @@ class WebOnlyImageDecodingTests(unittest.TestCase):
         self.assertEqual(details["coverage_status"], "container-metadata-only")
         self.assertIn("40×20", str(details["decode_reason"]))
         self.assertEqual(len(str(details["hashes"]["sha256"])), 64)
+        self.assertEqual((details["width"], details["height"], details["dimension_source"]), (40, 20, "image-header"))
+
+    def test_png_exif_fallback_does_not_decode_pixels_over_the_ceiling(self) -> None:
+        # Re-review P2: PNG getexif() loads the whole canvas when eXIf is not ahead of the pixels.
+        from PIL import PngImagePlugin
+
+        png = self.photo.with_name("wide.png")
+        Image.new("RGBA", (40, 20)).save(png)
+        real_load = PngImagePlugin.PngImageFile.load
+        with patch.object(media, "IMAGE_DECODE_MAX_PIXELS", 100), patch.object(
+            PngImagePlugin.PngImageFile, "load", autospec=True, side_effect=real_load
+        ) as load:
+            self.assertIsNone(media.pillow_exif_gps_profile(png))
+        self.assertEqual(load.call_count, 0)
 
     def test_a_renamed_non_decodable_format_is_refused(self) -> None:
         # Review #116 P3: Image.open is limited to the formats Rapid decodes.

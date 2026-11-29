@@ -349,10 +349,14 @@
 - Pillow on evidence images (review of the above): one image over Pillow's
   decompression-bomb limit raised out of the EXIF fallback and dropped every
   image and video record of the run; the fallbacks now catch it. Records and
-  previews no longer decode images over 64 Mpx (header check first;
-  `decode_status: decoder-pixel-limit`, metadata only — a 160 KB PNG of
-  15000×11000 cost ~1.5 GB), and `Image.open` is limited to JPEG, PNG, GIF,
-  BMP, TIFF and WebP (a renamed XBM/TGA/EPS gets 415 from `source-thumbnail`).
+  previews no longer decode images over 64 Mpx (or Pillow's own limit when
+  lower): the size is read from the header first, the record keeps it
+  (`dimension_source: image-header`) with `decode_status: decoder-pixel-limit`,
+  metadata only — a 160 KB PNG of 15000×11000 cost ~1.5 GB — and the PNG EXIF
+  fallback no longer calls `getexif()` (which decodes the canvas) past it.
+  `Image.open` is limited to JPEG, PNG, GIF, BMP, TIFF and WebP (a renamed
+  XBM/TGA/EPS gets 415 from `source-thumbnail`). The mac/Linux start and smoke
+  scripts pick a Python 3.11+ interpreter and refuse an older existing venv.
 
 - `windows-os-account-summary` rows from `.reg` exports could differ between
   runs on the same evidence. Merging account hints for

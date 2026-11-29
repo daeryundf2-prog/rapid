@@ -57,16 +57,19 @@ step() {
   printf '\n==> %s\n' "$1"
 }
 
+# The web extra's Pillow 13 needs Python 3.11: take the first interpreter that is new enough.
+python_ok() {
+  "$1" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' >/dev/null 2>&1
+}
+
 system_python() {
-  if command -v python3 >/dev/null 2>&1; then
-    python3 "$@"
-    return $?
-  fi
-  if command -v python >/dev/null 2>&1; then
-    python "$@"
-    return $?
-  fi
-  echo "Python 3.11+ was not found (the web console's Pillow 13 needs 3.11). Install Python, then rerun this script." >&2
+  for candidate in python3 python3.13 python3.12 python3.11 python; do
+    if command -v "$candidate" >/dev/null 2>&1 && python_ok "$candidate"; then
+      "$candidate" "$@"
+      return $?
+    fi
+  done
+  echo "Python 3.11+ was not found (the web console's Pillow 13 needs 3.11). Install Python 3.11 or newer, then rerun this script." >&2
   exit 1
 }
 
@@ -80,6 +83,10 @@ fi
 if [ ! -x "$VENV_PYTHON" ]; then
   step "Creating Python virtual environment"
   system_python -m venv .venv
+fi
+if ! python_ok "$VENV_PYTHON"; then
+  echo "The existing .venv uses Python older than 3.11 (the web console's Pillow 13 needs 3.11). Rerun with --reinstall." >&2
+  exit 1
 fi
 
 step "Installing rapidtriage web dependencies"

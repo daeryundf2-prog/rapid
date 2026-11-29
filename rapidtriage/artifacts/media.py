@@ -11,7 +11,6 @@ import mmap
 import os
 import re
 import struct
-import warnings
 from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
@@ -57,24 +56,52 @@ def open_evidence_image(image_module, path):
     return image_module.open(path, formats=PILLOW_OPEN_FORMATS)
 
 
-def pixel_limit_reason(path: Path) -> str:
-    """Why the pixels are not decoded, from the header alone; "" within IMAGE_DECODE_MAX_PIXELS or unknown."""
+def decode_pixel_limit(image_module) -> int:
+    """IMAGE_DECODE_MAX_PIXELS, or Pillow's own MAX_IMAGE_PIXELS when lower (as thumbnail.py)."""
+    limit = IMAGE_DECODE_MAX_PIXELS
+    if image_module.MAX_IMAGE_PIXELS:
+        limit = min(limit, int(image_module.MAX_IMAGE_PIXELS))
+    return limit
+
+
+def header_pixel_size(path: Path) -> tuple[int, int] | None:
+    """(width, height) from the format plugin's header parse: no pixels decoded, and taken before
+    Pillow's decompression-bomb check, so an image over every limit still reports its size."""
     image_module = pillow_image()
     if image_module is None:
+        return None
+    try:
+        with open(path, "rb") as handle:
+            prefix = handle.read(16)
+            for format_id in PILLOW_OPEN_FORMATS:
+                if format_id not in image_module.OPEN:
+                    image_module.init()
+                factory, accept = image_module.OPEN.get(format_id, (None, None))
+                accepted = accept(prefix) if accept else factory is not None
+                if factory is None or not accepted or isinstance(accepted, str):
+                    continue
+                handle.seek(0)
+                try:
+                    image = factory(handle, str(path))
+                except Exception:  # not this format after all
+                    continue
+                return int(image.width), int(image.height)
+    except OSError:
+        return None
+    return None
+
+
+def pixel_limit_reason(size: tuple[int, int] | None) -> str:
+    """Why the pixels are not decoded (over decode_pixel_limit); "" within it or when the size is unknown."""
+    image_module = pillow_image()
+    if size is None or image_module is None:
         return ""
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", image_module.DecompressionBombWarning)
-        try:
-            with open_evidence_image(image_module, path) as image:
-                width, height = int(image.width), int(image.height)
-        except image_module.DecompressionBombError:
-            return f"픽셀 수가 Pillow 압축 폭탄 상한을 넘어 디코딩하지 않았습니다(메모리 보호). {PIXEL_INTEGRITY_NOT_CHECKED}"
-        except Exception:  # an unreadable header is the decoder's to report
-            return ""
-    if width * height <= IMAGE_DECODE_MAX_PIXELS:
+    width, height = size
+    limit = decode_pixel_limit(image_module)
+    if width * height <= limit:
         return ""
     return (
-        f"픽셀 수 {width}×{height}가 상한 {IMAGE_DECODE_MAX_PIXELS:,}을 넘어 디코딩하지 않았습니다(메모리 보호). "
+        f"픽셀 수 {width}×{height}가 상한 {limit:,}을 넘어 디코딩하지 않았습니다(메모리 보호). "
         f"{PIXEL_INTEGRITY_NOT_CHECKED}"
     )
 
@@ -288,7 +315,7 @@ class PillowCv2Compat:
             return None
         try:
             with open_evidence_image(image_module, path) as image:
-                if image.width * image.height > IMAGE_DECODE_MAX_PIXELS:
+                if image.width * image.height > decode_pixel_limit(image_module):
                     return None
                 if image.mode not in {"L", "RGB", "RGBA"}:
                     image = image.convert("RGBA" if "A" in image.getbands() else "RGB")
@@ -1920,6 +1947,9 @@ def pillow_exif_gps_profile(path: Path) -> dict[str, object] | None:
         return None
     try:
         with open_evidence_image(image_module, path) as image:
+            # PNG keeps eXIf after the pixels: getexif() would decode the whole canvas (ceiling first).
+            if image.width * image.height > decode_pixel_limit(image_module):
+                return None
             exif = image.getexif() if hasattr(image, "getexif") else {}
             if not exif:
                 return None
@@ -2342,7 +2372,8 @@ def build_image_record(path: Path) -> ArtifactRecord:
         details.update(psd_detail_fields(structure["psd"]))  # type: ignore[arg-type]
     content_format = str(structure.get("content_format") or "")
     # Header-only size check first: a small file can hold a huge canvas (memory guard).
-    pixel_limit = pixel_limit_reason(resolved) if content_format in DECODABLE_IMAGE_FORMATS else ""
+    header_size = header_pixel_size(resolved) if content_format in DECODABLE_IMAGE_FORMATS else None
+    pixel_limit = pixel_limit_reason(header_size)
     image, decoder, decode_error = (None, "", "") if pixel_limit else decode_image(resolved, content_format)
     if image is None:
         decode_status, decode_reason = undecoded_reason(content_format, structure, decode_error, pixel_limit)
@@ -2363,6 +2394,10 @@ def build_image_record(path: Path) -> ArtifactRecord:
             details["width"] = int(structure["ispe_width"])  # type: ignore[call-overload]
             details["height"] = int(structure["ispe_height"])  # type: ignore[call-overload]
             details["dimension_source"] = "heif-ispe"
+        elif pixel_limit and header_size:
+            # Over the pixel ceiling: the size still comes from the header (no pixels decoded).
+            details["width"], details["height"] = header_size
+            details["dimension_source"] = "image-header"
         # Unsupported-but-valid containers (HEIC/AVIF without a plugin), images read where no decoder is
         # installed and images over the pixel ceiling are not "unreadable": they keep the image type and
         # say why pixels are missing — unless the structure scan already found the container damaged.
