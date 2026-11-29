@@ -10,7 +10,12 @@ SHA-256, EXIF camera (``exif_make`` + ``exif_model``) and capture time
   MEDIA_SIMILAR_MAX_DISTANCE`` (default 8, the same "pHash 거리 ≤ 8" rule the
   관련 미디어 panel uses). The reference image is excluded; an image with the
   same SHA-256 is ``same_hash`` (distance 0 by construction). Sorted by
-  distance, then path; at most ``limit`` items.
+  distance, then path; at most ``limit`` items. pHash is brightness-only, so a
+  match is never called a duplicate on it alone: each item carries
+  ``color_match`` (``core.image_color``; ``None`` when either row has no
+  ``color_signature``, e.g. runs parsed before media-image-v6) and
+  ``similarity``: ``same-hash`` · ``phash-and-color`` · ``phash-color-differs``
+  · ``phash-only``.
 * **Groups.** ``by=camera`` (make + model; ``""`` = no EXIF camera) or
   ``by=date`` (capture day ``YYYY-MM-DD``; ``""`` = no capture time) with
   counts; ``key=`` returns that group's paths (bounded).
@@ -26,6 +31,7 @@ from pathlib import Path
 
 from fastapi import HTTPException
 
+from ...core.image_color import colors_agree, parse_color_signature
 from ...core.jobs import RunJobStore
 from .index_cache import SingleFlightIndexCache
 from .jsonl_records import iter_artifact_records, jsonl_records_path
@@ -58,6 +64,7 @@ class MediaEntry:
     sha256: str
     camera: str
     captured_at: str
+    color: str = ""
 
 
 @dataclass
@@ -117,6 +124,7 @@ def build_media_index(key: tuple[object, ...], payload: Mapping[str, object], pa
             sha256=_text(hashes.get("sha256")).lower(),
             camera=camera,
             captured_at=captured,
+            color=parse_color_signature(details.get("color_signature")),
         )
         index.by_path.setdefault(path_key(path), len(index.entries))
         index.entries.append(entry)
@@ -193,6 +201,14 @@ def require_ref(index: MediaIndex, ref: str | None) -> MediaEntry:
 
 
 def _item(entry: MediaEntry, distance: int, ref: MediaEntry) -> dict[str, object]:
+    same_hash = bool(ref.sha256 and entry.sha256 == ref.sha256)
+    color_match = colors_agree(entry.color, ref.color)
+    if same_hash:
+        similarity = "same-hash"
+    elif color_match is None:
+        similarity = "phash-only"
+    else:
+        similarity = "phash-and-color" if color_match else "phash-color-differs"
     return {
         "path": entry.path,
         "name": entry.path.replace("\\", "/").rsplit("/", 1)[-1],
@@ -200,7 +216,9 @@ def _item(entry: MediaEntry, distance: int, ref: MediaEntry) -> dict[str, object
         "record_index": entry.record_index,
         "locator": f"/artifacts/{entry.record_index}",
         "distance": distance,
-        "same_hash": bool(ref.sha256 and entry.sha256 == ref.sha256),
+        "same_hash": same_hash,
+        "color_match": color_match,
+        "similarity": similarity,
         "sha256": entry.sha256 or None,
         "camera": entry.camera or None,
         "captured_at": entry.captured_at or None,
