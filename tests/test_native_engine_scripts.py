@@ -134,5 +134,34 @@ class HatchBuildTagTests(unittest.TestCase):
             self.assertEqual((build_data["infer_tag"], "tag" in build_data), (True, False))
 
 
+class IndicatorWorkerBuildTests(unittest.TestCase):
+    def test_redirected_cargo_output_is_staged_for_worker_lookup(self) -> None:
+        from rapidtriage.core import indicator_kernel
+
+        script = load_script("scripts/build-native-accel.py", "build_indicator_worker_under_test")
+        completed = subprocess.CompletedProcess([], 0, stdout="", stderr="")
+        with tempfile.TemporaryDirectory() as tmp:
+            workspace = Path(tmp) / "체크아웃" / "engines" / "rust"
+            release = workspace / "target" / "release"
+            name = "rapid-indicators.exe" if sys.platform == "win32" else "rapid-indicators"
+            for target_dir in (Path(tmp) / "cargo-output", Path("relative-output")):
+                with self.subTest(target_dir=target_dir):
+                    produced = workspace / target_dir / "release" / name
+                    produced.parent.mkdir(parents=True)
+                    produced.write_bytes(b"synthetic indicator worker")
+                    produced.chmod(0o755)
+                    with (
+                        unittest.mock.patch.object(script, "RUST_ROOT", workspace),
+                        unittest.mock.patch.dict("os.environ", {"CARGO_TARGET_DIR": str(target_dir)}),
+                        unittest.mock.patch.object(script.subprocess, "run", return_value=completed),
+                    ):
+                        result = script.build_crate("rapid-indicators")
+                    with unittest.mock.patch.object(indicator_kernel, "_RELEASE_DIR", release):
+                        self.assertEqual(indicator_kernel.worker_path(), release / name)
+                    self.assertEqual(result["staged"], str(release / name))
+                    self.assertEqual((release / name).read_bytes(), produced.read_bytes())
+                    (release / name).unlink()
+
+
 if __name__ == "__main__":
     unittest.main()

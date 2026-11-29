@@ -101,17 +101,18 @@ def build_crate(crate: str) -> dict[str, object]:
     if not produced.exists():
         return {"crate": crate, "ok": False, "stage": "locate", "expected": str(produced)}
     if worker:
-        return {"crate": crate, "ok": True, "staged": str(produced), "bytes": produced.stat().st_size}
-
-    NATIVE_DIR.mkdir(parents=True, exist_ok=True)
-    module = EXTENSION_CRATES[crate][1]
-    target = NATIVE_DIR / staged_name(crate)
-    # Untagged copies staged by earlier versions of this script would be imported by any Python
-    # (a tagged file wins the import when one stays behind, e.g. locked by a running process).
-    for legacy in (NATIVE_DIR / f"{module}.pyd", NATIVE_DIR / f"{module}.so"):
-        if legacy != target:
-            with contextlib.suppress(OSError):
-                legacy.unlink(missing_ok=True)
+        # worker_path() also needs to find this build after CARGO_TARGET_DIR is unset.
+        target = RUST_ROOT / "target" / "release" / name
+    else:
+        module = EXTENSION_CRATES[crate][1]
+        target = NATIVE_DIR / staged_name(crate)
+        # Untagged copies staged by earlier versions of this script would be imported by any Python
+        # (a tagged file wins the import when one stays behind, e.g. locked by a running process).
+        for legacy in (NATIVE_DIR / f"{module}.pyd", NATIVE_DIR / f"{module}.so"):
+            if legacy != target:
+                with contextlib.suppress(OSError):
+                    legacy.unlink(missing_ok=True)
+    target.parent.mkdir(parents=True, exist_ok=True)
     if target.is_file() and filecmp.cmp(produced, target, shallow=False):
         # Already staged (cargo rebuilt nothing): leave a loaded module alone (Windows locks it).
         return {"crate": crate, "ok": True, "staged": str(target), "bytes": target.stat().st_size}
