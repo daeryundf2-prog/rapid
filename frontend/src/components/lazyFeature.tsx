@@ -5,52 +5,54 @@ import { type ComponentType, useEffect, useState } from "react";
  *
  * Not React.lazy + Suspense: a Suspense reveal is throttled (~300 ms) even when the chunk is
  * already in, and React.lazy keeps a failed load forever. Here a loaded feature renders
- * synchronously, and a failed load is forgotten: the next mount, or 다시 시도, imports again.
- * A failed stylesheet is fetched again then (Vite's preload helper skips a stylesheet it tried
- * once). A failed script stays failed in Chromium, which keeps a failed module URL for the
- * page's lifetime, so the error also offers a reload; the route (row, mode) lives in the URL.
+ * synchronously, and a failed load is forgotten, so the next mount imports again.
+ * A failed stylesheet can be fetched again (다시 시도; Vite's preload helper never retries
+ * one). A failed script cannot: Chromium keeps a failed module URL for the page's lifetime,
+ * so that error asks for a reload; the route (row, mode) lives in the URL.
  */
 export function lazyFeature<Props extends object>(load: () => Promise<ComponentType<Props>>) {
   let loaded: ComponentType<Props> | null = null;
   let pending: Promise<unknown> | null = null;
-  let failedBefore = false;
   const start = () => {
-    pending ??= (failedBefore ? refetchFailedStylesheets() : Promise.resolve()).then(load).then(
-      (component) => {
-        loaded = component;
-      },
-      (error: unknown) => {
-        pending = null;
-        failedBefore = true;
-        throw error;
-      },
-    );
+    pending ??= refetchFailedStylesheets()
+      .then(load)
+      .then(
+        (component) => {
+          loaded = component;
+        },
+        (error: unknown) => {
+          pending = null;
+          throw error;
+        },
+      );
     return pending;
   };
 
   function Feature(props: Props) {
-    const [failed, setFailed] = useState(false);
+    const [failure, setFailure] = useState<LoadFailure | null>(null);
     const [, setReady] = useState(false);
     useEffect(() => {
-      if (loaded || failed) return;
+      if (loaded || failure) return;
       let live = true;
       start().then(
         () => live && setReady(true),
-        () => live && setFailed(true),
+        () => live && setFailure(failedStylesheets.size > 0 ? "stylesheet" : "script"),
       );
       return () => {
         live = false;
       };
-    }, [failed]);
+    }, [failure]);
 
     if (loaded) {
       const Content = loaded;
       return <Content {...props} />;
     }
-    if (failed) return <LoadError onRetry={() => setFailed(false)} />;
+    if (failure) return <LoadError failure={failure} onRetry={() => setFailure(null)} />;
     // Start the import in the first render, as React.lazy does, not after the commit.
     void start().catch(() => {});
-    return <span className="skeleton" role="status" aria-label="불러오는 중" />;
+    // Not a live region: the shell's one status region speaks; several placeholders at once
+    // would each announce.
+    return <span className="skeleton" aria-hidden="true" />;
   }
 
   /** Start the import ahead of the mount (hover, focus, or a mode known before its data). */
@@ -90,16 +92,25 @@ function refetchFailedStylesheets(): Promise<unknown> {
   );
 }
 
-function LoadError({ onRetry }: { onRetry: () => void }) {
+/** What failed: a stylesheet can be fetched again in place; a script needs a reload. */
+type LoadFailure = "stylesheet" | "script";
+
+function LoadError({ failure, onRetry }: { failure: LoadFailure; onRetry: () => void }) {
+  const reload = (
+    <button type="button" className="button" onClick={() => window.location.reload()}>
+      새로고침
+    </button>
+  );
+  if (failure === "script") {
+    return <div role="alert">화면을 불러오지 못했습니다. 새로고침이 필요합니다. {reload}</div>;
+  }
   return (
     <div role="alert">
       화면을 불러오지 못했습니다.{" "}
       <button type="button" className="button" onClick={onRetry}>
         다시 시도
       </button>{" "}
-      <button type="button" className="button ghost" onClick={() => window.location.reload()}>
-        새로고침
-      </button>
+      {reload}
     </div>
   );
 }

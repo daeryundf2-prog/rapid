@@ -43,7 +43,8 @@ async function open(page: Page, hash: string) {
 }
 
 async function styleOf(locator: Locator, props: readonly string[]): Promise<Record<string, string>> {
-  await expect(locator).toBeVisible();
+  // Cold chunks under a loaded multi-worker run can take longer than the default 5 s.
+  await expect(locator).toBeVisible({ timeout: 15_000 });
   return locator.evaluate((el, names) => {
     const style = getComputedStyle(el);
     return Object.fromEntries(names.map((name) => [name, style.getPropertyValue(name)]));
