@@ -12,6 +12,7 @@ from __future__ import annotations
 import contextlib
 import importlib.util
 import io
+import os
 import subprocess
 import sys
 import sysconfig
@@ -101,6 +102,79 @@ class BuildNativeAccelTests(unittest.TestCase):
         self.assertEqual(digest, native_engines.crate_source_digest("rapid-registry", REPO_ROOT / "engines" / "rust"))
         self.assertRegex(digest, "^[0-9a-f]{64}$")
 
+    def test_locked_extension_survives_failed_stage_and_can_be_retried(self) -> None:
+        script = load_script("scripts/build-native-accel.py", "build_native_accel_locked")
+        crate = "rapid-ntfs"
+        completed = subprocess.CompletedProcess([], 0, stdout="", stderr="")
+        locked = PermissionError("Access is denied")
+        locked.winerror = 5
+        with tempfile.TemporaryDirectory() as tmp:
+            workspace = Path(tmp)
+            native = workspace / "native"
+            native.mkdir()
+            target = native / script.staged_name(crate)
+            target.write_bytes(b"old")
+            produced = workspace / "target" / "release" / script.cargo_output_name(crate)
+            produced.parent.mkdir(parents=True)
+            produced.write_bytes(b"new")
+            with (
+                unittest.mock.patch.multiple(script, RUST_ROOT=workspace, NATIVE_DIR=native),
+                unittest.mock.patch.dict(os.environ, {"CARGO_TARGET_DIR": "target"}),
+                unittest.mock.patch.object(script.subprocess, "run", return_value=completed),
+            ):
+                with unittest.mock.patch.object(script.os, "replace", side_effect=locked):
+                    failure = script.build_crate(crate)
+                self.assertFalse(failure["ok"])
+                self.assertEqual(failure["stage"], "stage")
+                self.assertIn("Close Rapid and retry", failure["stderr"])
+                self.assertEqual(target.read_bytes(), b"old")
+                self.assertEqual(list(native.iterdir()), [target])
+                self.assertTrue(script.build_crate(crate)["ok"])
+                self.assertEqual(target.read_bytes(), b"new")
+
+    def test_staging_preserves_an_identical_build_and_restamps_changed_output(self) -> None:
+        script = load_script("scripts/build-native-accel.py", "build_native_accel_provenance")
+        crate = "rapid-ntfs"
+        with tempfile.TemporaryDirectory() as tmp:
+            workspace = Path(tmp)
+            native = workspace / "native"
+            produced = workspace / "output" / "release" / script.cargo_output_name(crate)
+            produced.parent.mkdir(parents=True)
+            target = native / script.staged_name(crate)
+            compiler = "compiler-1"
+            stamps = []
+
+            def compile_artifact(_crate, digest, commit):
+                stamps.append(commit)
+                produced.write_bytes(f"{digest} {compiler} {commit}".encode("ascii"))
+                return subprocess.CompletedProcess([], 0, stdout="", stderr="")
+
+            first, second = "1" * 40, "2" * 40
+            with (
+                unittest.mock.patch.multiple(script, RUST_ROOT=workspace, NATIVE_DIR=native),
+                unittest.mock.patch.dict(os.environ, {"CARGO_TARGET_DIR": "output"}),
+                unittest.mock.patch.object(script, "cargo_build", side_effect=compile_artifact),
+                unittest.mock.patch.object(script, "crate_source_digest", return_value="a" * 64) as digest,
+                unittest.mock.patch.object(script, "checkout_commit", return_value=first) as head,
+            ):
+                self.assertTrue(script.build_crate(crate)["ok"])
+                original = target.read_bytes()
+                head.return_value = second
+                produced.unlink()  # Fresh Cargo output, with the staged extension still loaded.
+                with unittest.mock.patch.object(script.os, "replace", side_effect=AssertionError("unexpected replace")):
+                    self.assertTrue(script.build_crate(crate)["ok"])
+                self.assertEqual(stamps, [first, first])
+                self.assertEqual(target.read_bytes(), original)
+
+                compiler = "compiler-2"
+                self.assertTrue(script.build_crate(crate)["ok"])
+                self.assertEqual(stamps[2:], [first, second])
+                self.assertEqual(target.read_bytes(), f"{digest.return_value} {compiler} {second}".encode())
+                digest.return_value = "b" * 64
+                self.assertTrue(script.build_crate(crate)["ok"])
+                self.assertEqual(stamps[4:], [second])
+                self.assertEqual(target.read_bytes(), produced.read_bytes())
+
 
 class HatchBuildTagTests(unittest.TestCase):
     def test_macos_tag_is_the_deployment_target(self) -> None:
@@ -132,6 +206,35 @@ class HatchBuildTagTests(unittest.TestCase):
             self.assertNotIn("infer_tag", build_data)
         else:
             self.assertEqual((build_data["infer_tag"], "tag" in build_data), (True, False))
+
+
+class IndicatorWorkerBuildTests(unittest.TestCase):
+    def test_redirected_cargo_output_is_staged_for_worker_lookup(self) -> None:
+        from rapidtriage.core import indicator_kernel
+
+        script = load_script("scripts/build-native-accel.py", "build_indicator_worker_under_test")
+        completed = subprocess.CompletedProcess([], 0, stdout="", stderr="")
+        with tempfile.TemporaryDirectory() as tmp:
+            workspace = Path(tmp) / "체크아웃" / "engines" / "rust"
+            release = workspace / "target" / "release"
+            name = "rapid-indicators.exe" if sys.platform == "win32" else "rapid-indicators"
+            for target_dir in (Path(tmp) / "cargo-output", Path("relative-output")):
+                with self.subTest(target_dir=target_dir):
+                    produced = workspace / target_dir / "release" / name
+                    produced.parent.mkdir(parents=True)
+                    produced.write_bytes(b"synthetic indicator worker")
+                    produced.chmod(0o755)
+                    with (
+                        unittest.mock.patch.object(script, "RUST_ROOT", workspace),
+                        unittest.mock.patch.dict("os.environ", {"CARGO_TARGET_DIR": str(target_dir)}),
+                        unittest.mock.patch.object(script.subprocess, "run", return_value=completed),
+                    ):
+                        result = script.build_crate("rapid-indicators")
+                    with unittest.mock.patch.object(indicator_kernel, "_RELEASE_DIR", release):
+                        self.assertEqual(indicator_kernel.worker_path(), release / name)
+                    self.assertEqual(result["staged"], str(release / name))
+                    self.assertEqual((release / name).read_bytes(), produced.read_bytes())
+                    (release / name).unlink()
 
 
 if __name__ == "__main__":
