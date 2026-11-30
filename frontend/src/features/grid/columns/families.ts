@@ -14,6 +14,7 @@ import { clipValue, flatValue } from "../../../utils/flatValue";
 import { formatGridTime, preciseTimeOf } from "../../../utils/time";
 import { timestampKindLabel } from "../../../utils/timeKinds";
 import { deriveColumn, missingText } from "../../derived/derivedFields";
+import { riskFlagsText } from "../../filters/riskFlagLabels";
 import { artifactTypeLabel } from "../../filters/typeLabels";
 import {
   type CatalogColumn,
@@ -423,6 +424,10 @@ export function catalogColumn(def: CatalogColumn, aux = false): ColumnSpec {
     value: (row) => {
       const hit = read(row);
       if (!hit) return null;
+      // 위험 표시는 기계 코드 목록이다: 읽을 수 있는 이름으로 바꾼다(모르는 값은 원문 그대로).
+      if (def.key === "risk_flags" && Array.isArray(hit.value)) {
+        return riskFlagsText(hit.value.map((item) => String(item)));
+      }
       return typeof hit.value === "number" ? hit.value : flatValue(hit.value);
     },
     format: (row) => {

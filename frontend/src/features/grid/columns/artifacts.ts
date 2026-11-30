@@ -1,6 +1,7 @@
 import { fetchArtifactsPage, locateArtifactRow } from "../../../api/collections";
 import { clipValue, flatValue } from "../../../utils/flatValue";
 import { formatGridTime, preciseTimeOf } from "../../../utils/time";
+import { riskFlagsText } from "../../filters/riskFlagLabels";
 import { artifactTypeLabel } from "../../filters/typeLabels";
 import { type CatalogFamily, familyForKind, familyForTypes } from "../../flags/catalog";
 import { parseFlags } from "../../flags/flags";
@@ -178,6 +179,10 @@ export function kindColumn(def: KindColumnDef): ColumnSpec {
     fieldKeys: def.keys,
     value: (row) => {
       const v = read(row);
+      // 계열 열과 같은 처리: 위험 표시는 읽을 수 있는 이름으로.
+      if (first === "risk_flags" && Array.isArray(v)) {
+        return riskFlagsText(v.map((item) => String(item)));
+      }
       return typeof v === "number" ? v : flatValue(v);
     },
     format: (row) => {
