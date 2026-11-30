@@ -155,5 +155,60 @@ class MailboxPreviewTests(unittest.TestCase):
         )
 
 
+class ReviewFindingTests(unittest.TestCase):
+    """PR #153 review: storage order, quoted links and particles glued to URLs."""
+
+    def setUp(self) -> None:
+        if not HAS_FASTAPI:
+            self.skipTest("fastapi is required for the email viewer")
+
+    def preview_of(self, *mails: EmailMessage) -> dict:
+        with tempfile.TemporaryDirectory() as temporary:
+            mbox = Path(temporary) / "mail.mbox"
+            mbox.write_bytes(
+                b"".join(
+                    b"From sender@example.test Mon Feb  2 09:00:00 2026\n" + mail.as_bytes(policy=policy.SMTP) + b"\n"
+                    for mail in mails
+                )
+            )
+            return build_email_preview(mbox, ".mbox", run_id="run-mail")["email"]
+
+    def test_reply_stored_before_original_still_runs_first_to_last(self) -> None:
+        original = message(
+            subject="분기 자료",
+            sender="a@example.test",
+            to="b@example.test",
+            # 09:00 KST = 00:00 UTC; the reply's 01:30 UTC is later in time though "earlier" as text.
+            date="Mon, 2 Feb 2026 09:00:00 +0900",
+            message_id="<m1@example.test>",
+            body="공유합니다",
+        )
+        reply = message(
+            subject="Re: 분기 자료",
+            sender="b@example.test",
+            to="a@example.test",
+            date="Mon, 2 Feb 2026 01:30:00 +0000",
+            message_id="<m2@example.test>",
+            in_reply_to="<m1@example.test>",
+            body="받았습니다",
+        )
+        later = message(
+            subject="점심",
+            sender="d@example.test",
+            to="a@example.test",
+            date="Fri, 6 Feb 2026 12:00:00 +0900",
+            message_id="<m3@example.test>",
+            body="같이 먹죠",
+        )
+        payload = self.preview_of(reply, later, original)
+        threads = payload["conversation_view"]["threads"]
+        self.assertEqual([thread["subject"] for thread in threads], ["분기 자료", "점심"])
+        self.assertEqual(threads[0]["first_date"], "Mon, 02 Feb 2026 09:00:00 +0900")
+        self.assertEqual(threads[0]["last_date"], "Mon, 02 Feb 2026 01:30:00 +0000")
+        self.assertEqual(
+            [entry["message_id"] for entry in threads[0]["message_order"]],
+            ["<m1@example.test>", "<m2@example.test>"],
+        )
+
 if __name__ == "__main__":
     unittest.main()

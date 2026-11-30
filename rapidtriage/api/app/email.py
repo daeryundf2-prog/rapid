@@ -5,7 +5,9 @@ import email
 import hashlib
 import re
 from collections.abc import Mapping, Sequence
+from datetime import datetime, timezone
 from email import policy
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import NamedTuple
 from urllib.parse import quote, urlparse
@@ -879,11 +881,15 @@ def build_email_threads(messages: list[dict[str, object]]) -> list[dict[str, obj
     for message in messages:
         buckets.setdefault(email_thread_key(message), []).append(message)
     threads = []
+    # Mailbox order is storage order (a Sent folder exported first puts the reply before the
+    # original); a conversation's first → last and its message order follow the parsed Date header.
+    buckets = {key: sorted(rows, key=message_date_sort_key) for key, rows in buckets.items()}
     for key, rows in sorted(buckets.items(), key=lambda item: (thread_sort_date(item[1]), item[0])):
+        root = next((row for row in rows if str(row.get("message_id") or "").strip() == key), rows[0])
         threads.append(
             {
                 "thread_id": hashlib.sha256(key.encode("utf-8")).hexdigest()[:16],
-                "subject": rows[0].get("subject") or "(no subject)",
+                "subject": root.get("subject") or "(no subject)",
                 "message_count": len(rows),
                 "participants": sorted(
                     {
@@ -1072,5 +1078,25 @@ def email_thread_key(message: Mapping[str, object]) -> str:
     return f"{subject}|{participants}"
 
 
-def thread_sort_date(messages: list[dict[str, object]]) -> str:
-    return str(messages[0].get("date") or "") if messages else ""
+def parsed_message_date(message: Mapping[str, object]) -> datetime | None:
+    """The Date header as an aware datetime (a zone-less date is read as UTC), or None."""
+    raw = str(message.get("date") or "").strip()
+    if not raw:
+        return None
+    try:
+        parsed = parsedate_to_datetime(raw)
+    except (TypeError, ValueError, IndexError):
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+
+def message_date_sort_key(message: Mapping[str, object]) -> tuple[int, datetime]:
+    """Dated messages by instant; undated ones after them, in mailbox order (the sort is stable)."""
+    parsed = parsed_message_date(message)
+    if parsed is None:
+        return (1, datetime.min.replace(tzinfo=timezone.utc))
+    return (0, parsed)
+
+
+def thread_sort_date(messages: list[dict[str, object]]) -> tuple[int, datetime]:
+    return message_date_sort_key(messages[0]) if messages else (1, datetime.min.replace(tzinfo=timezone.utc))
