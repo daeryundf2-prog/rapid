@@ -141,6 +141,7 @@ class ExplorersApiTests(unittest.TestCase):
                 "artifacts": [],
                 "summary": {"artifact_count": len(registry_records)},
             },
+            "artifacts_synthetic-media": {"artifacts": [{"path": images[2]["path"]}]},
             "artifacts_media-image": {"artifacts": images, "record_count": len(images), "summary": {"artifact_count": len(images)}},
         }
         summary_outputs: dict[str, str] = {}
@@ -400,6 +401,61 @@ class ExplorersApiTests(unittest.TestCase):
         self.assertIn("ref", self.get("/media/similar", expect=422)["detail"])
         self.assertIn("목록에 없습니다", self.get("/media/similar", ref=self.ref("missing.jpg"), expect=404)["detail"])
         self.assertIn("pHash", self.get("/media/similar", ref=self.ref("nophash.jpg"), expect=409)["detail"])
+
+    def test_similar_media_reference_uses_stored_row_identity(self) -> None:
+        path = "C:\\" + "section\\" * 520 + "📷age.png"
+        self.assertEqual(len(path), 4171)
+        variant = path.replace("📷age", "📷Age")
+        def image(name: str) -> dict[str, object]:
+            return {"artifact_type": "media-image", "path": name, "details": {"perceptual_hash": "0" * 16}}
+
+        rows = [image(variant), {"artifact_type": "other"}, image(path)]
+        (self.run_dir / "artifacts_media-image.json").write_text(json.dumps({"artifacts": rows}), encoding="utf-8")
+        files = {"candidates": [{"path": variant}], "inventory": [{"path": path}]}
+        (self.run_dir / "files.json").write_text(json.dumps(files), encoding="utf-8")
+        for ref_id, selected, neighbor in (
+            ("/media-image/2", 2, 0), ("/media-image/0", 0, 2),
+            ("/inventory/0", 2, 0), ("/candidates/0", 0, 2),
+        ):
+            with self.subTest(ref_id=ref_id):
+                result = self.get("/media/similar", ref_id=ref_id, max_distance=0)
+                self.assertEqual(result["ref"]["record_index"], selected)
+                self.assertEqual(result["ref"]["path"], rows[selected]["path"])
+                self.assertEqual([item["record_index"] for item in result["items"]], [neighbor])
+        self.get("/media/similar", ref_id="/media-image/1", expect=404)
+
+    def test_similar_media_reference_rejects_invalid_ids_and_unindexed_rows(self) -> None:
+        self.assertEqual(self.get("/media/similar", ref_id="/synthetic-media/0")["ref"]["record_index"], 2)
+        for ref_id in ("/media-image/-1", "/media-image/1.0", "/unknown/0", "/media-image/" + "9" * 100):
+            with self.subTest(ref_id=ref_id):
+                self.get("/media/similar", ref_id=ref_id, expect=422)
+        self.get("/media/similar", ref_id="/media-image/0", ref=self.ref("a.jpg"), expect=422)
+        for ref_id in ("/media-image/9", "/candidates/99", "/inventory/100", "/synthetic-media/4"):
+            with self.subTest(ref_id=ref_id):
+                self.get("/media/similar", ref_id=ref_id, expect=404)
+        self.get("/media/similar", ref_id="/media-image/5", expect=409)
+
+    def test_similar_media_streamed_row_ids_and_missing_reference_stream(self) -> None:
+        path = self.ref("a.jpg")
+        stream = self.run_dir / "media-stream.jsonl"
+        image = {"artifact_type": "media-image", "details": {"source_path": path, "perceptual_hash": "0" * 16}}
+        stream.write_text(json.dumps({}) + "\n" + json.dumps(image) + "\n" + json.dumps(image), encoding="utf-8")
+        (self.run_dir / "artifacts_media-image.json").write_text(json.dumps({"records_file": stream.name}), encoding="utf-8")
+        duplicate = self.get("/media/similar", ref_id="/media-image/2")
+        self.assertEqual(duplicate["ref"]["record_index"], 2)
+        self.assertEqual([item["record_index"] for item in duplicate["items"]], [1])
+        self.get("/media/similar", ref_id="/media-image/0", expect=404)
+        self.assertIn("여러 행", self.get("/media/similar", ref_id="/candidates/0", expect=409)["detail"])
+
+        synthetic = self.run_dir / "synthetic-stream.jsonl"
+        synthetic.write_text(json.dumps({"artifact_record": {"source": {"source_path": path}}}), encoding="utf-8")
+        (self.run_dir / "artifacts_synthetic-media.json").write_text(json.dumps({"records_file": synthetic.name}), encoding="utf-8")
+        stream.write_text(json.dumps(image), encoding="utf-8")
+        self.assertEqual(self.get("/media/similar", ref_id="/synthetic-media/0")["ref"]["path"], path)
+        synthetic.write_text(json.dumps({"details": {"source_path": path}}), encoding="utf-8")
+        self.assertEqual(self.get("/media/similar", ref_id="/synthetic-media/0")["ref"]["path"], path)
+        synthetic.unlink()
+        self.get("/media/similar", ref_id="/synthetic-media/0", expect=409)
 
     def test_media_groups_by_camera_and_date(self) -> None:
         cameras = self.get("/media/groups", by="camera")

@@ -34,6 +34,7 @@ from typing import Any
 from ...core.native_engines import (
     AUTO,
     ENGINE_CHOICES,
+    capture_native_import,
     requested_engine,
     stale_build_problem,
     warn_auto_fallback,
@@ -59,7 +60,8 @@ def load_registry_extension() -> tuple[ModuleType | None, str]:
         if str(NATIVE_DIR) not in sys.path:
             sys.path.insert(0, str(NATIVE_DIR))
         try:
-            module: ModuleType | None = importlib.import_module(REGISTRY_NATIVE_MODULE)
+            with capture_native_import(REGISTRY_NATIVE_MODULE):
+                module: ModuleType | None = importlib.import_module(REGISTRY_NATIVE_MODULE)
             problem = ""
         except ImportError as exc:
             module, problem = None, f"import-failed: {exc}"

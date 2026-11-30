@@ -496,6 +496,17 @@ def run_triage_mode(
         available = ", ".join(sorted(IMPLEMENTED_RUN_MODES))
         raise RunModeError(f"run mode '{normalized_mode}' is not implemented yet (currently available: {available})")
 
+    eventlog_options = (collector_options or {}).get("eventlog") or {}
+    if eventlog_options.get("message_catalog_path"):
+        catalog_path = Path(str(eventlog_options["message_catalog_path"])).expanduser().resolve()
+        revision = known_good_feed_sha256(catalog_path)
+        if not revision or eventlog_options.get("message_catalog_sha256", revision) != revision:
+            raise RunModeError(f"message_catalog_path: cannot verify the message catalog at {catalog_path}")
+        collector_options = {
+            **collector_options,
+            "eventlog": {**eventlog_options, "message_catalog_path": str(catalog_path), "message_catalog_sha256": revision},
+        }
+
     profile = RUN_PROFILES[normalized_mode]
     if not extract_enabled:
         # Extraction is opt-in (--extract). RUN_PROFILES still documents the
@@ -818,6 +829,10 @@ def _run_triage_stages(
     )
     fingerprint_root = input_root.root_path
     current_fingerprint = build_run_input_fingerprint(fingerprint_root, evidence_identity=evidence_identity)
+    replay_comparison = None
+    if replay_of:
+        replay_comparison = compare_replay_input_fingerprint(replay_of, current_fingerprint)
+        replay_of = {**replay_of, "input_comparison": replay_comparison}
     finish_stage("fingerprint")
     previous_fingerprint = (
         load_reusable_json(
@@ -1597,6 +1612,8 @@ def _run_triage_stages(
         plan=final_plan,
     )
     audit_output = output_dir / "rapidtriage-run-audit.json"
+    if replay_comparison:
+        summary_payload["replay_input_comparison"] = replay_comparison
     summary_payload["audit"] = str(audit_output)
     summary_payload["search_backend"] = str(case_db_record["search_backend"])
     summary_payload["case_db"] = dict(case_db_record)
@@ -1757,6 +1774,7 @@ def _run_triage_stages(
         input_root=input_root,
         notes=[
             *plan_audit_notes(final_plan),
+            *short_read_audit_notes(artifact_payloads),
             AUDIT_OUTPUT_SNAPSHOT_NOTE,
         ],
         input_files=[
@@ -1904,6 +1922,17 @@ def plan_control_requests(plan: Mapping[str, object] | None) -> list[dict[str, o
     return [dict(item) for item in requests if isinstance(item, Mapping)] if isinstance(requests, list) else []
 
 
+def short_read_audit_notes(artifact_payloads: Mapping[str, Mapping[str, object]]) -> list[str]:
+    notes = []
+    for kind, payload in sorted(artifact_payloads.items()):
+        errors = payload.get("parser_errors")
+        if isinstance(errors, list):
+            for error in errors:
+                if isinstance(error, Mapping) and error.get("error_type") == "ShortReadError":
+                    notes.append(f"{kind}: {error.get('path')}: {error.get('message')}")
+    return notes
+
+
 def plan_audit_notes(plan: Mapping[str, object] | None) -> list[str]:
     """Korean audit notes: one per skipped/cancelled/partial plan task ("부분 런: ...")."""
     if not isinstance(plan, Mapping):
@@ -1921,8 +1950,11 @@ def plan_audit_notes(plan: Mapping[str, object] | None) -> list[str]:
                 continue
             requested = task.get("requested_by") if isinstance(task.get("requested_by"), Mapping) else {}
             who = f"{requested.get('actor')}, {requested.get('at')}" if requested else "사유 기록"
+            label = labels[status]
+            if status == "partial" and not requested and task.get("parser_error_count"):
+                label = "일부 완료(읽기 오류)"
             notes.append(
-                f"부분 런: 그룹 {group.get('label')} · 태스크 {task.get('label')} {labels[status]} ({who}) — {task.get('reason') or ''}"
+                f"부분 런: 그룹 {group.get('label')} · 태스크 {task.get('label')} {label} ({who}) — {task.get('reason') or ''}"
             )
     if plan.get("outcome") in {"partial", "cancelled"}:
         notes.append(f"런 결과: {plan.get('outcome')}")

@@ -25,15 +25,20 @@ SHA-256, EXIF camera (``exif_make`` + ``exif_model``) and capture time
 
 from __future__ import annotations
 
+import re
+from bisect import bisect_left
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from operator import attrgetter
 from pathlib import Path
 
 from fastapi import HTTPException
 
 from ...core.image_color import colors_agree, parse_color_signature
 from ...core.jobs import RunJobStore
+from .helpers import get_named_output, get_output_path
 from .index_cache import SingleFlightIndexCache
+from .json_rows import JsonLayoutError, large_output_index
 from .jsonl_records import iter_artifact_records, jsonl_records_path
 from .tree import _file_signature
 
@@ -72,6 +77,7 @@ class MediaIndex:
     key: tuple[object, ...]
     entries: list[MediaEntry] = field(default_factory=list)
     by_path: dict[str, int] = field(default_factory=dict)
+    repeated_paths: dict[str, list[MediaEntry]] = field(default_factory=dict)
     rows: int = 0
     with_phash: int = 0
     truncated: bool = False
@@ -126,7 +132,12 @@ def build_media_index(key: tuple[object, ...], payload: Mapping[str, object], pa
             captured_at=captured,
             color=parse_color_signature(details.get("color_signature")),
         )
-        index.by_path.setdefault(path_key(path), len(index.entries))
+        normalized = path_key(path)
+        if normalized in index.by_path:
+            first = index.entries[index.by_path[normalized]]
+            index.repeated_paths.setdefault(normalized, [first]).append(entry)
+        else:
+            index.by_path[normalized] = len(index.entries)
         index.entries.append(entry)
         if phash is not None:
             index.with_phash += 1
@@ -192,12 +203,73 @@ def require_ref(index: MediaIndex, ref: str | None) -> MediaEntry:
     if len(text) > 4096 or any(ord(char) < 0x20 for char in text):
         raise HTTPException(status_code=422, detail="ref(기준 이미지 경로)가 올바르지 않습니다")
     position = index.by_path.get(path_key(text))
-    if position is None:
+    return _require_phash(index.entries[position] if position is not None else None)
+
+
+def _require_phash(entry: MediaEntry | None) -> MediaEntry:
+    if entry is None:
         raise HTTPException(status_code=404, detail="기준 이미지가 이미지 아티팩트 목록에 없습니다")
-    entry = index.entries[position]
     if entry.phash is None:
         raise HTTPException(status_code=409, detail="기준 이미지에 pHash(지각 해시)가 없어 유사 사진을 찾을 수 없습니다")
     return entry
+
+
+def _file_row(store: RunJobStore, run_id: str, collection: str, number: int) -> object:
+    # The files listing already has byte offsets for large inventory/candidate arrays.
+    try:
+        index = large_output_index(get_output_path(store, run_id, "files"))
+        if index is not None and index.count(collection) is not None:
+            return next(iter(index.rows(collection, number, number + 1)), None)
+    except (OSError, JsonLayoutError):
+        pass  # The listing also falls back to a fresh parsed output when its index changes.
+    rows = get_named_output(store, run_id, "files").get(collection)
+    return rows[number] if isinstance(rows, list) and number < len(rows) else None
+
+
+def _reference_row_path(store: RunJobStore, run_id: str, source: str, number: int) -> str:
+    if source == "synthetic-media":
+        name = "artifacts_synthetic-media"
+        payload = get_named_output(store, run_id, name)
+        selected = iter_artifact_records(payload, payload_path=get_output_path(store, run_id, name), start=number, limit=1)
+        row = next((row for _, row in selected), None)
+    else:
+        row = _file_row(store, run_id, source, number)
+    if not isinstance(row, Mapping):
+        return ""
+    path = _text(row.get("path"))
+    if path:
+        return path
+    # Match the artifact tile's envelope and older media rows that only have details.source_path.
+    record = row.get("artifact_record")
+    original = record.get("source") if isinstance(record, Mapping) else None
+    details = row.get("details")
+    if isinstance(original, Mapping) and (path := _text(original.get("source_path"))):
+        return path
+    return _text(details.get("source_path")) if isinstance(details, Mapping) else ""
+
+
+def require_ref_id(index: MediaIndex, ref_id: str, store: RunJobStore, run_id: str) -> MediaEntry:
+    match = re.fullmatch(r"/(media-image|synthetic-media|candidates|inventory)/([0-9]{1,16})", ref_id)
+    if not match:
+        raise HTTPException(status_code=422, detail="ref_id(기준 이미지 행 식별자)가 올바르지 않습니다")
+    source, number = match[1], int(match[2])
+    if source == MEDIA_KIND:
+        # Entries retain original record order even when the index skips non-image or invalid rows.
+        pos = bisect_left(index.entries, number, key=attrgetter("record_index"))
+        entry = index.entries[pos] if pos < len(index.entries) and index.entries[pos].record_index == number else None
+        return _require_phash(entry)
+    try:
+        path = _reference_row_path(store, run_id, source, number)
+    except (OSError, ValueError) as exc:
+        raise HTTPException(status_code=409, detail=f"기준 이미지 행을 읽을 수 없습니다: {exc}") from None
+    normalized = path_key(path)
+    if normalized in index.repeated_paths:
+        exact = [entry for entry in index.repeated_paths[normalized] if entry.path == path]
+        if len(exact) != 1:
+            raise HTTPException(status_code=409, detail="기준 이미지 경로가 여러 행에 해당합니다. 미디어 이미지 행을 선택하세요")
+        return _require_phash(exact[0])
+    pos = index.by_path.get(normalized)
+    return _require_phash(index.entries[pos] if pos is not None else None)
 
 
 def _item(entry: MediaEntry, distance: int, ref: MediaEntry) -> dict[str, object]:
@@ -228,10 +300,9 @@ def _item(entry: MediaEntry, distance: int, ref: MediaEntry) -> dict[str, object
 def similar_media(index: MediaIndex, ref: MediaEntry, *, max_distance: int, limit: int) -> dict[str, object]:
     matches: list[tuple[int, str, MediaEntry]] = []
     same_hash = 0
-    ref_key = path_key(ref.path)
     assert ref.phash is not None
     for entry in index.entries:
-        if entry.phash is None or path_key(entry.path) == ref_key:
+        if entry.phash is None or entry.record_index == ref.record_index:
             continue
         distance = (entry.phash ^ ref.phash).bit_count()
         if ref.sha256 and entry.sha256 == ref.sha256:

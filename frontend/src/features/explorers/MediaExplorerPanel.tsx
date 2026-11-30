@@ -52,6 +52,7 @@ export interface MediaPanelProps {
   mode: MediaPanelMode;
   /** Focused tile's source path and name (null when no tile). */
   activePath: string | null;
+  activeRefId: string | null;
   activeName: string;
   /** Paths of the loaded tiles (lower-cased keys) — "n건 격자에 있음". */
   loadedKeys: ReadonlySet<string>;
@@ -114,7 +115,7 @@ function ItemList({
   return (
     <ul aria-label={label}>
       {items.map((item) => (
-        <li key={item.path}>
+        <li key={item.recordIndex ?? item.path}>
           <button type="button" className="view-link" title={item.path} onClick={() => onPick(item)}>
             {item.name}
           </button>
@@ -146,18 +147,28 @@ function similarDetail(item: SimilarMediaItem): string {
 }
 
 export function MediaExplorerPanel(props: MediaPanelProps) {
-  const { runId, mode, activePath, activeName, loadedKeys, onNarrow, onSelect, onFocusPath, onOpenRecord } =
-    props;
+  const {
+    runId,
+    mode,
+    activePath,
+    activeRefId,
+    activeName,
+    loadedKeys,
+    onNarrow,
+    onSelect,
+    onFocusPath,
+    onOpenRecord,
+  } = props;
   const [distance, setDistance] = useState(RELATED_PHASH_DISTANCE);
   const [groupBy, setGroupBy] = useState<MediaGroupBy>("camera");
   const [groupKey, setGroupKey] = useState<string | null>(null);
   const headingId = useId();
   const wantedDistance = mode === "related" ? RELATED_PHASH_DISTANCE : distance;
   const similar = useQuery({
-    queryKey: ["media-similar", runId, activePath, wantedDistance],
+    queryKey: ["media-similar", runId, activeRefId, wantedDistance],
     queryFn: ({ signal }) =>
-      fetchSimilarMedia(runId, activePath as string, { maxDistance: wantedDistance }, signal),
-    enabled: Boolean(activePath) && mode !== "groups",
+      fetchSimilarMedia(runId, activeRefId as string, { maxDistance: wantedDistance }, signal),
+    enabled: Boolean(activePath && activeRefId) && mode !== "groups",
     staleTime: 60_000,
     retry: false,
   });
@@ -196,7 +207,8 @@ export function MediaExplorerPanel(props: MediaPanelProps) {
     const status = errorStatus(similar.error);
     if (status === 404)
       return "이 이미지는 이미지 아티팩트(media-image) 목록에 없어 pHash로 비교할 수 없습니다.";
-    if (status === 409) return "이 이미지에는 pHash(지각 해시)가 없어 유사 사진을 찾을 수 없습니다.";
+    if (status === 409 && errorText(similar.error).includes("pHash"))
+      return "이 이미지에는 pHash(지각 해시)가 없어 유사 사진을 찾을 수 없습니다.";
     return `유사 사진을 찾지 못했습니다: ${errorText(similar.error)}`;
   };
 

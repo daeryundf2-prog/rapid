@@ -563,6 +563,7 @@ describe("미디어 탐색기 패널", () => {
   const props = {
     runId: RUN,
     activePath: "C:\\case\\a.jpg",
+    activeRefId: "/media-image/0",
     activeName: "a.jpg",
     loadedKeys: new Set([mediaPathKey("C:/case/a.jpg"), mediaPathKey("C:/case/near.jpg")]),
     onNarrow: vi.fn(),
@@ -830,5 +831,7 @@ describe("탐색기 리뷰 수정", () => {
     expect(narrowedActiveIndex(rows, set, "C:/a.jpg")).toBe(0);
     expect(narrowedActiveIndex(rows, null, "C:/c.jpg")).toBe(2);
     expect(narrowedActiveIndex(rows, set, null)).toBe(0);
+    const casePair = ["C:/A.jpg", "C:/a.jpg"].map((sourcePath) => ({ sourcePath }) as GridRow);
+    expect(narrowedActiveIndex(casePair, null, "C:/a.jpg")).toBe(1);
   });
 });

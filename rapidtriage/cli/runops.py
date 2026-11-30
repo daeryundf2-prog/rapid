@@ -229,9 +229,26 @@ def apply_replay_audit(args: argparse.Namespace, parser: argparse.ArgumentParser
     args.skip_group = list(options.get("skip_groups") or [])
     args.skip_task = list(options.get("skip_tasks") or [])
     args.resume = False
-    eventlog_options = (options.get("collector_options") or {}).get("eventlog") or {}
-    args.eventlog_structure_rows = bool(eventlog_options.get("structure_rows"))
-    args.eventlog_record_detail = eventlog_options.get("record_detail")
+    collector_options = options.get("collector_options") or {}
+    if not isinstance(collector_options, dict) or not all(isinstance(v, dict) for v in collector_options.values()):
+        parser.error("--replay-audit: invalid collector_options")
+    # Other collectors may record run-specific output destinations. Replaying
+    # one verbatim could write into the original run's preserved outputs.
+    unsupported = sorted(kind for kind, value in collector_options.items() if value and kind != "eventlog")
+    if unsupported:
+        parser.error(f"--replay-audit: cannot restore collector options for {', '.join(unsupported)}")
+    eventlog_options = collector_options.get("eventlog") or {}
+    unknown = eventlog_options.keys() - {
+        "structure_rows", "record_detail", "evtx_engine", "message_catalog_path", "message_catalog_sha256",
+    }
+    if unknown:
+        parser.error(f"--replay-audit: unsupported eventlog options: {', '.join(sorted(unknown))}")
+    if eventlog_options.get("message_catalog_path"):
+        catalog = Path(str(eventlog_options["message_catalog_path"]))
+        expected = str(eventlog_options.get("message_catalog_sha256") or "")
+        if not expected or _replay_input_file([catalog], expected) is None:
+            parser.error(f"--replay-audit: message_catalog_path {catalog}: cannot verify SHA-256 {expected or '(unrecorded)'}")
+    args.replay_collector_options = collector_options
     args.eventlog_evtx_engine = eventlog_options.get("evtx_engine")
     if options.get("known_good_hash_feeds") and not options.get("known_good_hash_feed_files"):
         parser.error("--replay-audit: 감사 기록에 알려진 정상 해시 목록의 판본(SHA-256)이 없어 같은 목록을 특정할 수 없습니다.")
@@ -281,7 +298,12 @@ def apply_replay_audit(args: argparse.Namespace, parser: argparse.ArgumentParser
             )
         args.source_image_record = {"path": str(image), "sha256": actual, "size": image.stat().st_size}
     # The replay's audit names the audited run; its review decisions are carried after the run.
+    fingerprint_receipts = [
+        item for item in (audit.get("integrity") or {}).get("generated_outputs") or []
+        if isinstance(item, Mapping) and item.get("label") == "run-fingerprint"
+    ]
     args.replay_of = {
+        "fingerprint_file_sha256": fingerprint_receipts[0].get("sha256") if len(fingerprint_receipts) == 1 else None,
         "audit": str(audit_path),
         "audit_sha256": known_good_feed_sha256(audit_path),
         "output_dir": str(audit_path.parent),
@@ -430,6 +452,11 @@ def handle_run(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_s
                 f"--replay-audit: 출력 폴더 {output_dir}에 이미 파일이 있습니다(감사한 실행의 폴더일 수 있습니다). "
                 "재생은 원본 출력과 검토 결정을 덮어쓰지 않도록 비어 있거나 없는 폴더에만 씁니다. --output-dir로 다른 폴더를 지정하세요."
             )
+        if replay_of:
+            collector_options = args.replay_collector_options
+        else:
+            eventlog_options = eventlog_collector_options(args)
+            collector_options = {"eventlog": eventlog_options} if eventlog_options else None
         previous_handlers = _install_cancel_handlers(output_dir)
         try:
             payload = _run_interruptibly(
@@ -454,9 +481,7 @@ def handle_run(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_s
                 rule_set=rule_set,
                 columnar_store=args.columnar_store,
                 carve=getattr(args, "carve", False),
-                collector_options=(
-                    {"eventlog": eventlog_collector_options(args)} if eventlog_collector_options(args) else None
-                ),
+                collector_options=collector_options,
                 case_db=getattr(args, "case_db", True),
                 skip_groups=skip_groups,
                 skip_tasks=skip_tasks,
@@ -475,6 +500,11 @@ def handle_run(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_s
             print(f"Saved audit JSON: {payload['audit']}")
         print(format_scan_scope_line(payload))
         if replay_of:
+            comparison = payload.get("replay_input_comparison")
+            if comparison:
+                print(f"Replay input fingerprint (bounded): {comparison['status']}")
+                for reason in comparison["reasons"]:
+                    print(f"  {reason}")
             print(carry_replay_review_decisions(replay_of, output_dir, payload))
         if plan.get("outcome") and plan.get("outcome") != "complete":
             print(f"Run plan outcome: {plan.get('outcome')} (see {payload['outputs'].get('plan')})")

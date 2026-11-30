@@ -152,7 +152,8 @@ def run_artifact_collection(
         if channels is not None:
             channels.observe(artifact if isinstance(artifact, dict) else {})
         observe_skipped_row(artifact, skip_reasons)
-        observe_parser_error_row(artifact, parser_errors, kind=kind)
+        if observe_parser_error_row(artifact, parser_errors, kind=kind) and collection_status == "completed":
+            collection_status = UNREADABLE_PARTIAL_STATUS
     if collection_status == "completed" and artifacts and sum(skip_reasons.values()) == len(artifacts):
         collection_status = "skipped"
 
@@ -206,14 +207,14 @@ def observe_skipped_row(row: object, skip_reasons: Counter[str]) -> None:
 MAX_ROW_PARSER_ERRORS_LISTED = 200
 
 
-def observe_parser_error_row(row: object, parser_errors: list[dict[str, object]], *, kind: str) -> None:
+def observe_parser_error_row(row: object, parser_errors: list[dict[str, object]], *, kind: str) -> bool:
     """Provider rows flagged ``parser_error: true`` (e.g. browser-parse-error)
-    count as parser errors, not only collector exceptions (parser-quality r1)."""
+    count as parser errors. Return whether an unreadable range left the source incomplete."""
     if not isinstance(row, dict):
-        return
+        return False
     details = row.get("details") if isinstance(row.get("details"), dict) else {}
     if row.get("parser_error") is not True and details.get("parser_error") is not True:
-        return
+        return False
     reason = classify_row_parser_error(details)
     entry: dict[str, object] = {
         "kind": kind,
@@ -230,6 +231,7 @@ def observe_parser_error_row(row: object, parser_errors: list[dict[str, object]]
         parser_errors.append(entry)
     else:
         parser_errors[-1]["truncated_row_errors"] = int(parser_errors[-1].get("truncated_row_errors") or 0) + 1
+    return details.get("collection_status") == UNREADABLE_PARTIAL_STATUS
 
 
 def count_parser_errors(parser_errors: list[dict[str, object]]) -> int:
@@ -546,7 +548,8 @@ def stream_artifact_collection(
                     if artifact_type:
                         type_counts[str(artifact_type)] += 1
                     observe_skipped_row(adapted, skip_reasons)
-                    observe_parser_error_row(adapted, parser_errors, kind=kind)
+                    if observe_parser_error_row(adapted, parser_errors, kind=kind):
+                        collection_status = UNREADABLE_PARTIAL_STATUS
                     builder.observe(adapted)
                 if channels is not None:
                     channels.observe(adapted if isinstance(adapted, dict) else {})
