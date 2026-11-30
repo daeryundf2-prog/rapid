@@ -62,22 +62,34 @@ def approve_path(path: Path, *, dir_fd: int | None = None) -> FileIdentity:
 def open_approved(path: Path, expected: FileIdentity | None = None) -> Iterator[BinaryIO]:
     """Yield checked bytes, then verify that both fd and directory entry still match."""
     identity = expected if expected is not None else approve_path(path)
-    if not stat.S_ISREG(identity[4]):
-        raise OSError(f"Expected approved regular file: {path}")
     with approved_parent_fd(path) as parent:
-        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
-        if parent is None:
-            if approve_path(path) != identity:
-                raise OSError(f"Approved input changed: {path}")
-            fd = os.open(path, flags)
-        else:
-            fd = os.open(path.name, flags, dir_fd=parent)
-        with os.fdopen(fd, "rb") as stream:
-            if _identity(os.fstat(fd)) != identity:
-                raise OSError(f"Approved input changed before reading: {path}")
+        with open_in_directory(path, parent, identity) as stream:
             yield stream
-            if _identity(os.fstat(fd)) != identity or approve_path(path) != identity:
-                raise OSError(f"Approved input changed during reading: {path}")
+
+
+@contextmanager
+def open_in_directory(path: Path, dir_fd: int | None, expected: FileIdentity) -> Iterator[BinaryIO]:
+    """``open_approved`` for a file whose directory is already pinned as ``dir_fd``.
+
+    One open relative to the pinned directory instead of a walk of every path
+    component (a folder feed has thousands of members); ``dir_fd=None`` (no
+    ``dir_fd`` support) opens by path after an ``lstat`` identity check.
+    """
+    if not stat.S_ISREG(expected[4]):
+        raise OSError(f"Expected approved regular file: {path}")
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+    if dir_fd is None:
+        if approve_path(path) != expected:
+            raise OSError(f"Approved input changed: {path}")
+        fd = os.open(path, flags)
+    else:
+        fd = os.open(path.name, flags, dir_fd=dir_fd)
+    with os.fdopen(fd, "rb") as stream:
+        if _identity(os.fstat(fd)) != expected:
+            raise OSError(f"Approved input changed before reading: {path}")
+        yield stream
+        if _identity(os.fstat(fd)) != expected or approve_path(path, dir_fd=dir_fd) != expected:
+            raise OSError(f"Approved input changed during reading: {path}")
 
 
 def input_record(path: Path, label: str, identity: FileIdentity, digest: str) -> dict[str, object]:

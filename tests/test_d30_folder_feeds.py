@@ -63,22 +63,51 @@ class FolderFeedTests(unittest.TestCase):
         self.assertNotEqual(newer["stage_reuse"], files["stage_reuse"])
         self.assertEqual([row["name"] for row in newer["known_good_suppressed_candidates"]], ["second.txt"])
 
-    def test_changed_member_during_run_is_recorded_as_failure(self):
+    def test_replaced_member_during_run_is_recorded_as_failure(self):
+        # Checked by identity (a replaced file is a new inode), not by reading it again
+        # (PR #198 review P2): the run classified with the archived bytes it hashed.
         build_bindings = run.run_stage_reuse_bindings
 
-        def change_member(**kwargs):
+        def replace_member(**kwargs):
             feed = self.feeds[0]
             original = feed.stat()
-            feed.write_bytes(b"0" * 64 + b"\n")
-            os.utime(feed, ns=(original.st_atime_ns, original.st_mtime_ns))
+            revision = feed.with_name("revision.tmp")
+            revision.write_bytes(b"0" * 64 + b"\n")
+            os.utime(revision, ns=(original.st_atime_ns, original.st_mtime_ns))
+            revision.replace(feed)
             return build_bindings(**kwargs)
 
-        with patch.object(run, "run_stage_reuse_bindings", side_effect=change_member):
+        with patch.object(run, "run_stage_reuse_bindings", side_effect=replace_member):
             with self.assertRaisesRegex((ValueError, OSError), "changed|identity|revision"):
                 self.run_case()
         progress = self.read_output("rapidtriage-run-progress.json")
         self.assertEqual(progress["status"], "failed")
         self.assertIn(self.feeds[0].name, str(progress["error"]))
+        self.assertTrue((self.output / "rapidtriage-run-audit.json").is_file())
+
+    def test_each_member_is_opened_once_and_not_per_path_component(self):
+        # PR #198 review P2: 10k members took 85.7 s (6.0 s before) — every member walked its
+        # path components several times and was hashed again before the receipt.
+        deep = self.base.joinpath(*(f"level{index}" for index in range(8)), "feeds")
+        deep.mkdir(parents=True)
+        for index in range(40):
+            (deep / f"member{index:02d}.sha256").write_text(f"{index:064x}\n", encoding="utf-8")
+        real_open = os.open
+        opens: list[str] = []
+
+        def counting_open(path, *args, **kwargs):
+            opens.append(str(path))
+            return real_open(path, *args, **kwargs)
+
+        with patch("os.open", side_effect=counting_open):
+            observed: dict = {}
+            records = run.archive_known_good_feeds([deep], self.output / "archive", observed=observed)
+            _outputs, notes = run.verified_feed_outputs(records, observed)
+        self.assertEqual(notes, [])
+        self.assertEqual(len(records), 40)
+        member_opens = [name for name in opens if Path(name).name.startswith("member")]
+        self.assertEqual(len(member_opens), 40)
+        self.assertLess(len(opens), 40 * 3 + 100)
 
     def test_classification_reads_archives_without_reopening_sources(self):
         records = run.archive_known_good_feeds([self.folder], self.output / "archive")

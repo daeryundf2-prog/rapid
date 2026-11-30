@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import csv
 import datetime as dt
 import difflib
@@ -20,7 +21,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from pathlib import Path, PurePosixPath
 from typing import BinaryIO, NamedTuple
 
-from .approved_inputs import open_approved
+from .approved_inputs import approve_path, approved_parent_fd, open_in_directory
 from .extraction_failures import (
     ADS_SOURCE_ID,
     FLS_LISTING_NAME,
@@ -1355,21 +1356,29 @@ def _parsed_feeds(
     paths: Sequence[str | Path], archived: Sequence[Mapping[str, object]] | None
 ) -> Iterator[tuple[Path, dict[str, object]]]:
     if archived is not None:
-        for record in archived:
-            source = Path(str(record["path"]))
-            # Parse the same private bytes that were hashed. ZIP parsing seeks,
-            # so spool that container to disk as it grows beyond the RAM limit.
-            buffer = tempfile.SpooledTemporaryFile(max_size=1024 * 1024) if source.suffix.lower() == ".zip" else io.BytesIO()
-            with buffer, open_approved(Path(str(record["archived_copy"]))) as stream:
-                digest = hashlib.sha256()
-                for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-                    digest.update(chunk)
-                    buffer.write(chunk)
-                if digest.hexdigest() != record["sha256"]:
-                    raise FileScanError(f"archived known-good feed digest changed: {source}")
-                buffer.seek(0)
-                parsed = _parse_known_good_stream(source, buffer)
-            yield source, parsed
+        # The archive folder is pinned once; each copy is opened relative to it.
+        with contextlib.ExitStack() as pinned:
+            folders: dict[Path, int | None] = {}
+            for record in archived:
+                source = Path(str(record["path"]))
+                archive = Path(str(record["archived_copy"]))
+                if archive.parent not in folders:
+                    folders[archive.parent] = pinned.enter_context(approved_parent_fd(archive))
+                folder_fd = folders[archive.parent]
+                # Parse the same private bytes that were hashed. ZIP parsing seeks,
+                # so spool that container to disk as it grows beyond the RAM limit.
+                buffer = tempfile.SpooledTemporaryFile(max_size=1024 * 1024) if source.suffix.lower() == ".zip" else io.BytesIO()
+                expected = approve_path(archive, dir_fd=folder_fd)
+                with buffer, open_in_directory(archive, folder_fd, expected) as stream:
+                    digest = hashlib.sha256()
+                    for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                        digest.update(chunk)
+                        buffer.write(chunk)
+                    if digest.hexdigest() != record["sha256"]:
+                        raise FileScanError(f"archived known-good feed digest changed: {source}")
+                    buffer.seek(0)
+                    parsed = _parse_known_good_stream(source, buffer)
+                yield source, parsed
         return
     for path in expand_known_good_hash_feed_paths(paths):
         if not path.exists():
