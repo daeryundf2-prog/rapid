@@ -465,6 +465,17 @@
 
 ### Fixed
 
+- A rule file or known-good feed named through another spelling of an allowed
+  folder was refused with 422: `evidence/demo.csv` for `Evidence/demo.csv` on
+  a case-insensitive volume (the same file), `/var/…` for a root resolved to
+  `/private/var/…` (so "이어서 실행" of a run whose feed sat in its output folder
+  failed too), or a link to the folder. The root check still compares path
+  components first; when that fails, the nearest existing ancestor that the
+  filesystem reports as the same directory as a root (`os.path.samefile`)
+  places the path under that root, and the path is stored in the root's
+  spelling. A separate look-alike folder (case-sensitive volume) is still
+  refused (D30 #18,
+  `tests/test_rapidtriage_remote_path_confinement.py::SameFolderSpellingTests`).
 - A file link inside the evidence root (`sample.zip` -> `bytes.bin` in the
   same folder) dropped out of the collectors' file list when it moved to the
   stat-free walk (#111): the archive inventory found nothing under the alias

@@ -360,9 +360,38 @@ def precheck_links(lexical: Path, roots: list[Path], *, label: str, scope: str) 
     raise _link_escape(label, scope, current)
 
 
+def same_folder_spelling(lexical: Path, roots: list[Path]) -> Path:
+    """``lexical`` respelled under the root it is really in, else ``lexical`` unchanged.
+
+    The root check compares path components, so another spelling of an allowed folder
+    (``evidence`` for ``Evidence`` on a case-insensitive volume, ``/var`` for ``/private/var``, a
+    link to the folder) failed it. When ``lexical`` is outside every root by components, its
+    nearest existing ancestor that the filesystem reports as the same directory as a root
+    (``os.path.samefile``: device and inode) puts it under that root's spelling; a folder that
+    only looks alike (a separate ``evidence`` on a case-sensitive volume) is not the same
+    directory and stays outside. The result still goes through the link walk and the resolved check.
+    """
+    if _under_any(lexical, roots):
+        return lexical
+    for ancestor in (lexical, *lexical.parents):
+        try:
+            if not ancestor.is_dir():
+                continue
+        except OSError:
+            continue
+        for root in roots:
+            try:
+                if os.path.samefile(ancestor, root):
+                    return root.joinpath(*lexical.parts[len(ancestor.parts):])
+            except (OSError, ValueError):
+                continue
+    return lexical
+
+
 def confine_path(raw: str, roots: list[Path], *, label: str, scope: str) -> Path:
-    """Lexical form check, lexical root check, lexical link walk, then resolve and re-check."""
-    lexical = Path(lexical_absolute_path(raw, label=label))
+    """Lexical form check, root check (by components, else by folder identity), lexical link walk,
+    then resolve and re-check."""
+    lexical = same_folder_spelling(Path(lexical_absolute_path(raw, label=label)), roots)
     if not _under_any(lexical, roots):
         raise HTTPException(status_code=403, detail=f"{label} 경로가 허용 범위({scope}) 밖에 있습니다: {lexical}")
     precheck_links(lexical, roots, label=label, scope=scope)

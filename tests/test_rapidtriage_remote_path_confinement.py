@@ -455,6 +455,54 @@ class EvidenceWalkLinkTests(unittest.TestCase):
             self.assertEqual(names, {"note.txt", "in_link.txt"})
 
 
+@unittest.skipUnless(HAS_FASTAPI, "fastapi is required for RapidTriage API tests")
+class SameFolderSpellingTests(unittest.TestCase):
+    """D30 #18: an allowed file named through another spelling of the same folder is the same file."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name)  # unresolved: /var vs /private/var on macOS is a spelling too
+        self.case = self.base / "Evidence"
+        self.case.mkdir()
+        self.feed = self.case / "demo.csv"
+        self.feed.write_text("a" * 64 + "\n", encoding="utf-8")
+        saved = {key: os.environ.pop(key) for key in (ROOTS_ENV, OUTPUT_ROOTS_ENV) if key in os.environ}
+        self.addCleanup(os.environ.update, saved)
+
+    def check(self, root: Path, feed: Path):
+        from fastapi import HTTPException
+
+        from rapidtriage.api.app.routes_runs import checked_run_inputs
+
+        try:
+            return checked_run_inputs(
+                str(root), None, [str(feed)], mode="fraud", read_only=True, output_dir=str(self.base / "out")
+            )[3]
+        except HTTPException as exc:
+            return exc.status_code
+
+    def test_a_case_variant_follows_what_the_volume_says(self) -> None:
+        variant = self.base / "evidence" / "demo.csv"
+        if variant.exists() and variant.samefile(self.feed):
+            self.assertEqual(self.check(self.case, variant), (str(self.feed),))
+        else:
+            (self.base / "evidence").mkdir()
+            variant.write_text("b" * 64 + "\n", encoding="utf-8")
+            self.assertEqual(self.check(self.case, variant), 422)
+
+    def test_the_resolved_root_and_a_link_to_it_name_the_same_folder(self) -> None:
+        self.assertEqual(self.check(self.case.resolve(), self.feed), (str(self.case.resolve() / "demo.csv"),))
+        symlink_or_skip(self, self.base / "alias", self.case)
+        self.assertEqual(self.check(self.case, self.base / "alias" / "demo.csv"), (str(self.feed),))
+
+    def test_a_lookalike_folder_outside_the_roots_is_still_refused(self) -> None:
+        other = self.base / "Evidence-other"
+        other.mkdir()
+        (other / "demo.csv").write_text("c" * 64 + "\n", encoding="utf-8")
+        self.assertEqual(self.check(self.case, other / "demo.csv"), 422)
+
+
 class RemoteModeRequiresRootsTests(unittest.TestCase):
     KEYS = ("RAPIDTRIAGE_TOKEN", "RAPIDTRIAGE_AUTH_TOKEN", "RAPIDTRIAGE_DISABLE_AUTH", ROOTS_ENV, OUTPUT_ROOTS_ENV)
 

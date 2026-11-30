@@ -52,6 +52,7 @@ from .analyses import (
     extra_analysis_roots,
     lexical_absolute_path,
     run_scope,
+    same_folder_spelling,
 )
 from .analysis_kinds import cross_case_eligibility
 from .artifact_filter import (
@@ -368,9 +369,12 @@ def run_input_file_roots(root: str, output_dir: str | Path) -> list[Path]:
 def checked_run_input_file(
     raw: str, *, label: str, roots: list[Path], suffixes: frozenset[str] | set[str], allow_dir: bool = False
 ) -> str:
-    """A file a run reads: inside ``roots`` (422, like every other run path) and of a kind its reader supports (400)."""
+    """A file a run reads: inside ``roots`` (422, like every other run path) and of a kind its reader supports (400).
+
+    Returned in the spelling of the root it is in (``same_folder_spelling``), so a case or
+    link variant of an allowed folder is stored as the path the check accepted."""
     try:
-        lexical = lexical_absolute_path(raw, label=label)
+        lexical = str(same_folder_spelling(Path(lexical_absolute_path(raw, label=label)), roots))
         confine_path(lexical, roots, label=label, scope=RUN_INPUT_FILE_SCOPE)
     except HTTPException as exc:
         raise as_422(exc) from exc
