@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import plistlib
 import sqlite3
 import struct
 import tempfile
@@ -273,6 +274,53 @@ class RapidTriageApiTests(unittest.TestCase):
         self.assertTrue(resumed_payload["summary"]["sqlite_resume_requested"])
         self.assertEqual(resumed_payload["matches"][0]["row_number"], 100_001)
         self.assertEqual(resumed_payload["matches"][0]["source_viewer_locator"]["offset"], 100_000)
+
+    def test_property_list_preview_decodes_xml_and_binary_key_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "settings.plist"
+            for encoding in (plistlib.FMT_XML, plistlib.FMT_BINARY):
+                with self.subTest(encoding=encoding):
+                    path.write_bytes(plistlib.dumps({"Nested": {"Enabled": True}, "Data": b"\x00\x01"}, fmt=encoding))
+
+                    preview = build_source_preview("run-1", path)
+
+                    self.assertEqual(preview["viewer_metadata"]["source_format"], "plist")
+                    self.assertIn('$["Nested"]["Enabled"]: True', preview["text"])
+                    self.assertIn('$["Data"]: 이진 데이터 (2바이트)', preview["text"])
+
+    def test_property_list_preview_withholds_protected_store_contents(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "Microsoft" / "Credentials" / "settings.plist"
+            path.parent.mkdir(parents=True)
+            path.write_bytes(plistlib.dumps({"Fixture": 123}, fmt=plistlib.FMT_BINARY))
+
+            preview = build_source_preview("run-1", path)
+
+        self.assertTrue(preview["redacted"])
+        self.assertNotIn("Fixture", str(preview["text"]))
+        self.assertNotIn("123", str(preview["text"]))
+
+    def test_property_list_preview_handles_invalid_dates_as_unavailable(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "settings.plist"
+            path.write_text('<plist version="1.0"><date>unknown</date></plist>', encoding="utf-8")
+
+            preview = build_source_preview("run-1", path)
+
+        self.assertEqual(preview["preview_type"], "binary")
+
+    def test_jsonl_preview_keeps_physical_line_numbers_and_discloses_invalid_records(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "events.jsonl"
+            path.write_text('{"event":"ok\u2028still one line"}\nnot-json\n\n{"duration":3}\n', encoding="utf-8")
+
+            preview = build_source_preview("run-1", path)
+
+        self.assertEqual(preview["json"]["line_info"], {
+            "records": [{"line": 1, "keys": ["event"]}, {"line": 4, "keys": ["duration"]}],
+            "invalid_count": 1,
+            "invalid_lines": [2],
+        })
 
     def test_source_preview_opens_zip_entry_locator_without_extraction(self) -> None:
         with tempfile.TemporaryDirectory() as temp:

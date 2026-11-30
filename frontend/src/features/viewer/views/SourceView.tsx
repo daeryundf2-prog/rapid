@@ -3,6 +3,7 @@ import { fetchSourceText, type SourcePreview, type SourceText } from "../../../a
 import { bytesLabel } from "../fieldFormat";
 import { isTextPrefixPreview } from "../modes";
 import { errorText, useAsync } from "../useAsync";
+import { ViewerSkeleton } from "../ViewerSkeleton";
 import { countHits, highlight, keywordPattern } from "./Highlight";
 import { RedactionNote } from "./RedactionNote";
 
@@ -78,6 +79,9 @@ export function SourceView({ runId, preview, terms }: SourceViewProps) {
   const text = full?.text ?? head?.text ?? preview.text ?? "";
   // The text shown is the loaded one, else the preview's: each says whether the server masked it.
   const redacted = (full ?? head ?? preview).redacted === true;
+  const plist = preview.viewer_metadata?.strategy === "bounded-plist-parse";
+  const jsonl = [".jsonl", ".ndjson"].includes(preview.extension.toLowerCase());
+  const lineInfo = jsonl ? preview.json?.line_info : undefined;
 
   const loadMore = async () => {
     setLoadState({ busy: true, error: null });
@@ -91,11 +95,35 @@ export function SourceView({ runId, preview, terms }: SourceViewProps) {
 
   return (
     <div className="viewer-source">
+      {plist ? (
+        <p className="viewer-note">Property list의 키 경로와 값입니다. 이진 값은 크기만 표시합니다.</p>
+      ) : null}
+      {preview.viewer_metadata?.strategy === "redacted-jsonl-text" ? (
+        <p className="viewer-note">일부 내용을 가려 미리보기의 줄 번호가 원본과 다를 수 있습니다.</p>
+      ) : null}
       {preview.preview_type === "json" && preview.json ? (
         <p className="viewer-note">
-          JSON 항목 {preview.json.item_count ?? 0}개
+          {jsonl ? "미리보기에서 해석한 레코드" : "JSON 항목"} {preview.json.item_count ?? 0}개
           {preview.json.truncated ? " · 구조 요약이 제한되었습니다" : ""}
         </p>
+      ) : null}
+      {lineInfo?.invalid_count ? (
+        <p className="viewer-note">
+          해석하지 못한 줄 {lineInfo.invalid_count}개
+          {lineInfo.invalid_lines?.length ? ` (줄 ${lineInfo.invalid_lines.join(", ")})` : ""}
+        </p>
+      ) : null}
+      {lineInfo?.records?.length ? (
+        <details className="viewer-details">
+          <summary>JSONL 레코드와 키</summary>
+          <ul className="viewer-outline">
+            {lineInfo.records.map(({ line, keys }) => (
+              <li className="viewer-break" key={line}>
+                <strong>{line}줄</strong> · {keys.length ? keys.join(", ") : "표시할 키 없음"}
+              </li>
+            ))}
+          </ul>
+        </details>
       ) : null}
       {preview.preview_type === "xml" && preview.xml ? (
         <details className="viewer-details">
@@ -119,7 +147,7 @@ export function SourceView({ runId, preview, terms }: SourceViewProps) {
       ) : null}
       {redacted ? <RedactionNote /> : null}
       {prefix.status === "loading" ? (
-        <p className="viewer-note">텍스트 불러오는 중…</p>
+        <ViewerSkeleton label="텍스트 불러오는 중…" />
       ) : prefix.status === "error" ? (
         <p className="viewer-error">텍스트를 불러오지 못했습니다: {prefix.error}</p>
       ) : text ? (
@@ -127,7 +155,10 @@ export function SourceView({ runId, preview, terms }: SourceViewProps) {
       ) : (
         <p className="viewer-empty">표시할 텍스트가 없습니다.</p>
       )}
-      {preview.truncated && !full ? (
+      {preview.truncated && (plist || jsonl) ? (
+        <p className="viewer-note">범위와 크기를 제한한 미리보기입니다. 전체 파일은 원본 열기로 확인하세요.</p>
+      ) : null}
+      {preview.truncated && !full && !plist && !jsonl ? (
         <div className="viewer-more">
           <p className="viewer-note">
             미리보기는 처음 {(preview.text ?? "").length.toLocaleString("ko-KR")}자만 표시합니다.

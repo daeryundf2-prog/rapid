@@ -13,6 +13,7 @@ from rapidtriage.cli import main
 from rapidtriage.core.docs import (
     MAX_EXTRACT_TEXT_BYTES,
     TextExtractionTooLarge,
+    extract_redacted_text,
     extract_text,
     json_default,
     run_docs_search,
@@ -62,6 +63,10 @@ def write_minimal_pdf(path: Path, text: str) -> None:
 def write_minimal_xlsx(path: Path, text: str) -> None:
     with zipfile.ZipFile(path, "w") as archive:
         archive.writestr("xl/sharedStrings.xml", f"<sst><si><t>{text}</t></si></sst>")
+        archive.writestr(
+            "xl/worksheets/sheet1.xml",
+            '<worksheet><sheetData><row><c r="A1" t="s"><v>0</v></c></row></sheetData></worksheet>',
+        )
 
 
 def write_minimal_pptx(path: Path, text: str) -> None:
@@ -107,6 +112,37 @@ def write_minimal_mail_container(path: Path, text: str) -> None:
 
 
 class RapidTriageDocsTests(unittest.TestCase):
+    def test_xlsx_extraction_resolves_cell_references_without_listing_unused_strings(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            path = Path(tmp_dir) / "ledger.xlsx"
+            with zipfile.ZipFile(path, "w") as archive:
+                archive.writestr("xl/sharedStrings.xml", "<sst><si><t>Quarter</t></si><si><t>Unused</t></si></sst>")
+                archive.writestr(
+                    "xl/worksheets/sheet.xml",
+                    '<worksheet><sheetData><row r="5"><c r="B5" t="s"><v>0</v></c>'
+                    '<c r="C5"><f>6*7</f><v>42</v></c>'
+                    '<c r="D5" t="inlineStr"><is><t>Memo</t></is></c></row></sheetData></worksheet>',
+                )
+
+            text = extract_text(path, "xlsx")
+            preview, _ = extract_redacted_text(path, "xlsx", include_layout=True)
+
+        self.assertEqual(text, "Quarter 42 Memo")
+        self.assertEqual(preview.splitlines(), ["xl/worksheets/sheet.xml", "B5: Quarter\tC5: 42\tD5: Memo"])
+
+    def test_xlsx_extraction_caps_expansion_from_repeated_shared_values(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            path = Path(tmp_dir) / "ledger.xlsx"
+            with zipfile.ZipFile(path, "w") as archive:
+                archive.writestr("xl/sharedStrings.xml", f"<sst><si><t>{'A' * 240}</t></si></sst>")
+                archive.writestr(
+                    "xl/worksheets/sheet1.xml",
+                    '<worksheet><sheetData><row>' + '<c t="s"><v>0</v></c>' * 6 + "</row></sheetData></worksheet>",
+                )
+
+            with self.assertRaisesRegex(TextExtractionTooLarge, "spreadsheet text"):
+                extract_text(path, "xlsx", max_archive_total_bytes=600)
+
     def test_office_xml_text_extraction_rejects_dtd_entities(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             docx_path = Path(tmp_dir) / "malicious.docx"

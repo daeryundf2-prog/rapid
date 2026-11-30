@@ -430,10 +430,13 @@ describe("MetaView evidence-first record (viewer redesign)", () => {
     expect(text).toMatch(/생성 시각2024-04-01 \d{2}:34:56 \((UTC|[A-Z]{2,5}[+-]\d{2}:\d{2})\)/);
     const table = screen.getByRole("table", { name: "EventData" });
     expect(table.textContent).toContain("TargetLogonId");
+    expect(table.textContent).toContain("대상 로그온 세션 식별자");
+    expect(screen.getByRole("region", { name: "이벤트 해설" }).textContent).toContain("로그온 성공 감사");
     // ±5분 next to the record time.
     expect(screen.getByRole("button", { name: "생성 시각 타임라인 ±5분" })).toBeTruthy();
-    // Unknown keys are visible (기타 필드), governance is folded at the very bottom.
-    expect(screen.getByRole("region", { name: "레코드 기타 필드" }).textContent).toContain("kept");
+    const other = screen.getByTestId("record-other");
+    expect(other.hasAttribute("open")).toBe(false);
+    expect(other.textContent).toContain("kept");
     const governance = screen.getByTestId("record-governance") as HTMLDetailsElement;
     expect(governance.open).toBe(false);
     expect(governance.textContent).toContain("내부 검증 정보(증거 아님)");
@@ -447,6 +450,32 @@ describe("MetaView evidence-first record (viewer redesign)", () => {
     // Per-field copy and the record JSON copy.
     expect(screen.getByRole("button", { name: "출발지 IP 복사" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "레코드 JSON 복사" })).toBeTruthy();
+  });
+
+  it("does not apply a Security audit explanation to the same ID from another provider", () => {
+    render4624({ ...LOGON, provider_name: "Other-Provider", channel: "Application" });
+    const explanation = screen.getByRole("region", { name: "이벤트 해설" });
+    expect(explanation.textContent).toContain("해설이 없습니다");
+    expect(screen.getByRole("table", { name: "EventData" }).textContent).not.toContain("대상 로그온 세션 식별자");
+  });
+
+  it("does not treat payload identity or a generic import date as System evidence", () => {
+    render4624({
+      ...LOGON,
+      event_id: undefined,
+      event_created_at: LOGON.timestamp,
+      event_data: { ...LOGON.event_data, EventID: 4624 },
+    });
+    const explanation = screen.getByRole("region", { name: "이벤트 해설" });
+    expect(explanation.textContent).toContain("해설이 없습니다");
+    expect(explanation.textContent).toContain("시각의 원본 위치를 확인할 수 없습니다");
+  });
+
+  it("distinguishes the record header time from a confirmed System/TimeCreated time", () => {
+    render4624({ ...LOGON, timestamp_source: "record-header" });
+    const explanation = screen.getByRole("region", { name: "이벤트 해설" });
+    expect(explanation.textContent).toContain("EVTX 레코드 헤더의 시각");
+    expect(explanation.textContent).not.toContain("이벤트가 로그에 기록된 시스템 시각");
   });
 
   it("detection: banners for record state, 탐지 심각도 apart from the event level", () => {
@@ -506,7 +535,8 @@ describe("값 없는 줄은 그리지 않는다 (440px chrome)", () => {
     const file = screen.getByRole("region", { name: "파일 정보" });
     expect(Array.from(file.querySelectorAll("dt")).map((dt) => dt.textContent)).toEqual(["경로"]);
     expect(file.textContent).not.toContain("—");
-    const checked = screen.getByRole("region", { name: "검증 상태" });
+    const checked = screen.getByTestId("viewer-validation");
+    expect(checked.hasAttribute("open")).toBe(false);
     expect(Array.from(checked.querySelectorAll("dt")).map((dt) => dt.textContent)).toEqual(["해시 상태"]);
     const review = screen.getByRole("region", { name: "리뷰 상태" });
     expect(Array.from(review.querySelectorAll("dt")).map((dt) => dt.textContent)).toEqual(["상태"]);

@@ -1,6 +1,7 @@
 import { type ReactNode, useState } from "react";
 import { fetchSourceImage, fetchSourceThumbnailBlob } from "../../../api/viewer";
 import { useBlobUrl } from "../useAsync";
+import { ViewerSkeleton } from "../ViewerSkeleton";
 
 interface EvidenceImageProps {
   runId: string;
@@ -28,7 +29,7 @@ export function EvidenceImage(props: EvidenceImageProps) {
   if (!decodable) return <ServerRendition {...props} />;
   if (original.status === "error")
     return <span className="viewer-error">이미지를 불러오지 못했습니다: {original.error}</span>;
-  if (!original.url) return <span className="viewer-note">이미지 불러오는 중…</span>;
+  if (!original.url) return <ViewerSkeleton label={alt ? "이미지 불러오는 중…" : ""} shape="media" />;
   return <img src={original.url} alt={alt} className={className} onError={() => setDecodable(false)} />;
 }
 
@@ -39,7 +40,7 @@ function ServerRendition(props: EvidenceImageProps) {
     fetchSourceThumbnailBlob(runId, path, renditionSize, signal),
   );
   if (rendition.status === "error" || !decodable) return children;
-  if (!rendition.url) return <span className="viewer-note">이미지 불러오는 중…</span>;
+  if (!rendition.url) return <ViewerSkeleton label={alt ? "이미지 불러오는 중…" : ""} shape="media" />;
   return (
     <>
       <img src={rendition.url} alt={alt} className={className} onError={() => setDecodable(false)} />

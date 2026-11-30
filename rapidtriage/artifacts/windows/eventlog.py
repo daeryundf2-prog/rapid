@@ -2733,6 +2733,7 @@ def build_native_evtx_event_record(
     record_blob = candidate.record_blob
     record_id = read_u64(record_blob, 8)
     header_filetime = read_u64(record_blob, 16)
+    timestamp_source = "record-header"
     payload = record_blob[EVTX_RECORD_HEADER_SIZE:]
     if decoded is not None:
         parts = native_evtx_decoded_parts(decoded, render_xml=context.full_detail)
@@ -2767,7 +2768,11 @@ def build_native_evtx_event_record(
         raw_preview = str(parts["rendered"])[:2000]
         system_raw = decoded.get("system_raw") if isinstance(decoded.get("system_raw"), Mapping) else {}
         created_raw = system_raw.get("TimeCreated")
-        created_filetime = created_raw if isinstance(created_raw, int) and not isinstance(created_raw, bool) else header_filetime
+        if isinstance(created_raw, int) and not isinstance(created_raw, bool):
+            created_filetime = created_raw
+            timestamp_source = "System/TimeCreated"
+        else:
+            created_filetime = header_filetime
         counters["decoded_record_count"] = counters.get("decoded_record_count", 0) + 1
         event_data_source = str(parts["event_data_source"])
     else:
@@ -2848,9 +2853,9 @@ def build_native_evtx_event_record(
     if timestamp_status != "ok":
         validation_required = True
         validation_reasons = [*validation_reasons, f"timestamp-{timestamp_status}"]
+    # Keep the displayed time, precision, ordering ticks and validation on the same
+    # FILETIME. Legacy text tokens remain in binxml_system_fields as separate evidence.
     timestamp_iso = filetime_to_iso(created_filetime)
-    if decoded is None and system_fields.get("TimeCreated"):
-        timestamp_iso = str(system_fields.get("TimeCreated"))
     event_created_at = timestamp_iso if timestamp_status == "ok" else ""
     data: dict[str, object] = {
         "evtx_parse_status": "native-binary-decoded" if decoded is not None else "native-binary-partial",
@@ -2917,7 +2922,7 @@ def build_native_evtx_event_record(
             "timestamp_utc_ticks": created_filetime,
             "timestamp_utc_basis": "filetime",
             "timestamp_status": timestamp_status,
-            "timestamp_source": "System/TimeCreated" if created_filetime != header_filetime or decoded is not None else "record-header",
+            "timestamp_source": timestamp_source,
             "record_header_filetime": header_filetime,
             "evtx_chunk_active": record_state in {EVTX_RECORD_STATE_LIVE, EVTX_RECORD_STATE_SLACK},
             "evtx_validation_required": validation_required,

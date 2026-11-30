@@ -1,6 +1,7 @@
 import { type ReactNode, useState } from "react";
 import { type ArchiveEntryRow, fetchArchiveEntries, type SourcePreview } from "../../../api/viewer";
 import { useAsync } from "../useAsync";
+import { ViewerSkeleton } from "../ViewerSkeleton";
 
 export const ARCHIVE_PAGE = 200;
 
@@ -41,7 +42,7 @@ export function ArchiveView({ runId, preview, onOpenPath }: ArchiveViewProps) {
   if (page.status === "error") {
     return <p className="viewer-error">압축 목록을 읽지 못했습니다: {page.error}</p>;
   }
-  if (page.status !== "ok") return <p className="viewer-note">압축 목록 불러오는 중…</p>;
+  if (page.status !== "ok") return <ViewerSkeleton label="압축 목록 불러오는 중…" shape="table" />;
   const { entries, total, has_next: hasNext } = page.data;
   if (total === 0) return <p className="viewer-empty">압축 파일에 항목이 없습니다.</p>;
   return (

@@ -967,6 +967,7 @@ def extract_redacted_text(
     max_archive_total_bytes: int = MAX_ZIP_TEXT_TOTAL_BYTES,
     max_archive_member_count: int = MAX_ZIP_TEXT_MEMBER_COUNT,
     max_pdf_stream_decompressed_bytes: int = MAX_PDF_STREAM_DECOMPRESSED_BYTES,
+    include_layout: bool = False,
 ) -> tuple[str, bool]:
     """``(text, redacted)``: :func:`extract_text`, and whether masking changed it (the console says so)."""
     text = _extract_text(
@@ -977,6 +978,7 @@ def extract_redacted_text(
         max_archive_total_bytes=max_archive_total_bytes,
         max_archive_member_count=max_archive_member_count,
         max_pdf_stream_decompressed_bytes=max_pdf_stream_decompressed_bytes,
+        include_layout=include_layout,
     )
     redacted = redact_document_text(path, text)
     return redacted, redacted != text
@@ -991,6 +993,7 @@ def _extract_text(
     max_archive_total_bytes: int,
     max_archive_member_count: int,
     max_pdf_stream_decompressed_bytes: int,
+    include_layout: bool,
 ) -> str:
     if max_input_bytes > 0 and path.stat().st_size > max_input_bytes:
         raise TextExtractionTooLarge(f"{kind} file exceeds text extraction size limit")
@@ -1017,6 +1020,7 @@ def _extract_text(
             max_member_bytes=max_archive_member_bytes,
             max_total_bytes=max_archive_total_bytes,
             max_member_count=max_archive_member_count,
+            include_layout=include_layout,
         )
     if kind in OPEN_DOCUMENT_EXTS:
         return _extract_open_document_text(
@@ -1062,19 +1066,21 @@ def _extract_office_open_xml_text(
     max_member_bytes: int = MAX_ZIP_TEXT_MEMBER_BYTES,
     max_total_bytes: int = MAX_ZIP_TEXT_TOTAL_BYTES,
     max_member_count: int = MAX_ZIP_TEXT_MEMBER_COUNT,
+    include_layout: bool = False,
 ) -> str:
-    prefixes = {
-        "docx": ("word/document.xml",),
-        "pptx": ("ppt/slides/slide",),
-        "xlsx": ("xl/sharedStrings.xml", "xl/worksheets/sheet"),
+    part_pattern = {
+        "docx": r"word/document\.xml",
+        "pptx": r"ppt/slides/slide[^/]*\.xml",
+        "xlsx": r"xl/worksheets/sheet[^/]*\.xml",
     }[kind]
     with zipfile.ZipFile(path) as archive:
-        texts = []
-        names = [
-            name
-            for name in archive.namelist()
-            if name.endswith(".xml") and any(name.startswith(prefix) for prefix in prefixes)
-        ]
+        parts = [name for name in archive.namelist() if re.fullmatch(part_pattern, name)]
+        parts.sort(key=lambda name: (int(match[1]) if (match := re.search(r"([0-9]{1,12})\.xml$", name)) else 0, name))
+        names = parts.copy()
+        shared_name = "xl/sharedStrings.xml"
+        has_shared = kind == "xlsx" and shared_name in archive.namelist()
+        if has_shared:
+            names.append(shared_name)
         _check_zip_member_limits(
             archive,
             names,
@@ -1082,10 +1088,97 @@ def _extract_office_open_xml_text(
             max_total_bytes=max_total_bytes,
             max_member_count=max_member_count,
         )
-        for name in names:
-            with archive.open(name) as handle:
-                texts.extend(_extract_xml_text(handle.read()))
-    return " ".join(texts)
+        shared = (
+            [_office_text(item) for item in safe_xml_fromstring(archive.read(shared_name)).findall("{*}si")]
+            if has_shared
+            else []
+        )
+        sections: list[str] = []
+        layouts: list[str] = []
+        remaining = max_total_bytes or MAX_EXTRACT_TEXT_BYTES
+        for name in parts:
+            root = safe_xml_fromstring(archive.read(name))
+            if kind == "xlsx":
+                rows, values = _xlsx_rows(root, shared, max_chars=remaining - len(name) - 2)
+                if rows:
+                    section = "\n".join([name, *rows])
+                    remaining -= len(section) + 2
+                    sections.append(" ".join(values))
+                    if include_layout:
+                        layouts.append(section)
+            else:
+                paragraphs = [
+                    _office_text(paragraph)
+                    for paragraph in root.iterfind(".//{*}p")
+                ]
+                body = "\n".join(text for text in paragraphs if text.strip())
+                if body:
+                    sections.append(body)
+                    if include_layout and kind == "pptx":
+                        layouts.append(f"{name.rsplit('/', 1)[-1]}\n{body}")
+        plain = "\n\n".join(sections)
+        canonical = " ".join(plain.split())
+        if canonical != plain and redact_document_text(path, canonical) != canonical:
+            return canonical
+        # Addresses and part names are presentation, not search text. If the plain body
+        # needs masking, return it to the caller's redactor without inserting labels (which
+        # could separate pieces of one secret).
+        if layouts and redact_document_text(path, plain) == plain:
+            return "\n\n".join(layouts)
+        return plain
+
+
+def _office_text(node: ET.Element) -> str:
+    """Join the text runs without inventing spaces between formatting changes."""
+    pieces: list[str] = []
+    stack = list(reversed(node))
+    while stack:
+        child = stack.pop()
+        if child.tag.rsplit("}", 1)[-1] == "p":
+            continue  # Nested paragraphs belong to themselves, not their anchor paragraph.
+        stack.extend(reversed(child))
+        match child.tag.rsplit("}", 1)[-1]:
+            case "t":
+                pieces.append(child.text or "")
+            case "tab":
+                pieces.append("\t")
+            case "br" | "cr":
+                pieces.append("\n")
+    return "".join(pieces)
+
+
+def _xlsx_rows(sheet: ET.Element, shared: list[str], *, max_chars: int) -> tuple[list[str], list[str]]:
+    rows: list[str] = []
+    values: list[str] = []
+    for row in sheet.iterfind("./{*}sheetData/{*}row"):
+        cells: list[str] = []
+        for cell in row.findall("{*}c"):
+            value = cell.findtext("{*}v") or ""
+            match cell.get("t"):
+                case "s":
+                    # Shared strings are a lookup table, not displayed rows; unused entries stay out.
+                    if not re.fullmatch(r"[0-9]{1,12}", value):
+                        continue
+                    index = int(value)
+                    if index >= len(shared):
+                        continue
+                    value = shared[index]
+                case "inlineStr":
+                    value = _office_text(cell)
+            if not value and (formula := cell.findtext("{*}f")):
+                value = f"={formula}"
+            if value:
+                address = cell.get("r")
+                # A long shared string can be repeated in many cells; the ZIP limit alone
+                # does not bound the resulting text.
+                max_chars -= len(value) + (len(address) + 2 if address else 0) + 1
+                if max_chars < 0:
+                    raise TextExtractionTooLarge("spreadsheet text exceeds extraction size limit")
+                cells.append(f"{address}: {value}" if address else value)
+                values.append(value.strip())
+        if cells:
+            rows.append("\t".join(cells))
+    return rows, values
 
 
 def _extract_open_document_text(

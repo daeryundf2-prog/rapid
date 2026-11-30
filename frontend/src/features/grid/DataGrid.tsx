@@ -1488,6 +1488,9 @@ export function DataGrid(props: DataGridProps = {}) {
       {serverSorted ? (
         <p className="grid-sortstatus" data-testid="grid-sort-status" hidden={!sortStatusText}>
           {sortStatusText}
+          {sortBuilding && typeof sortState.progress === "number" ? (
+            <progress aria-label="전체 정렬 인덱스 생성 진행률" value={sortState.progress} max={1} />
+          ) : null}
         </p>
       ) : null}
 
@@ -1685,23 +1688,26 @@ export function DataGrid(props: DataGridProps = {}) {
                 );
               })}
             </div>
+            {displayCount === 0 && cq.isLoading && runId ? (
+              <div className="grid-skeleton-rows" data-testid="grid-loading" aria-hidden="true">
+                {SKELETON_ROWS.map((n) => (
+                  <div key={n} className="grid-skeleton-row" style={{ height: rowHeight }}>
+                    <span className="grid-cell grid-cell-select" style={{ width: SELECT_COL_WIDTH }}>
+                      <span className="grid-skeleton" />
+                    </span>
+                    {specs.map((spec, index) => (
+                      <span className="grid-cell" key={spec.id} style={{ width: widths[index] }}>
+                        <span className="grid-skeleton" />
+                      </span>
+                    ))}
+                  </div>
+                ))}
+              </div>
+            ) : null}
           </div>
           {/* One state at a time (review #11): the error card replaces the empty state. */}
           {displayCount === 0 && !cq.isLoading && !cq.error ? (
             <GridEmpty state={emptyState} testId="grid-empty" />
-          ) : null}
-          {displayCount === 0 && cq.isLoading && runId ? (
-            // A typed / server-filtered page can scan for seconds: never a blank grid meanwhile —
-            // eight skeleton rows under the header; the sentence goes to the footer.
-            <div className="grid-skeleton-rows" data-testid="grid-loading" aria-hidden="true">
-              {SKELETON_ROWS.map((n) => (
-                <div key={n} className="grid-skeleton-row">
-                  <span className="grid-skeleton" style={{ width: "60%" }} />
-                  <span className="grid-skeleton" style={{ width: "30%" }} />
-                  <span className="grid-skeleton" style={{ width: "45%" }} />
-                </div>
-              ))}
-            </div>
           ) : null}
           {cq.error && displayCount === 0 ? (
             <div className="grid-error-card" role="alert">

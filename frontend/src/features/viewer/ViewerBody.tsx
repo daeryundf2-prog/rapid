@@ -3,6 +3,7 @@ import type { ViewerMode, ViewerTarget } from "../../contracts/viewer";
 import type { useViewerRowContext } from "./adapter";
 import { naturalMode } from "./modes";
 import type { AsyncState } from "./useAsync";
+import { ViewerSkeleton } from "./ViewerSkeleton";
 import { ArchiveView } from "./views/ArchiveView";
 import { DocumentView } from "./views/DocumentView";
 import { EmailView } from "./views/EmailView";
@@ -45,7 +46,7 @@ export function ViewerBody(props: ViewerBodyProps) {
       target.sourcePath &&
       (previewState.status === "loading" || previewState.status === "idle"))
   ) {
-    return <p className="viewer-note">원본을 불러오는 중…</p>;
+    return <ViewerSkeleton label="원본을 불러오는 중…" />;
   }
   if (mode === "meta" || !target.sourcePath) {
     return (
@@ -72,7 +73,7 @@ export function ViewerBody(props: ViewerBodyProps) {
           </p>
         );
       }
-      return <p className="viewer-note">파일 크기를 확인하는 중…</p>;
+      return <ViewerSkeleton label="파일 크기를 확인하는 중…" shape="table" />;
     }
     return (
       <HexView
