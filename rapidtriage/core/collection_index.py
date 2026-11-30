@@ -12,7 +12,7 @@ import threading
 from collections import Counter, deque
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from itertools import islice
 from pathlib import Path
@@ -121,12 +121,73 @@ def _inventory_dirents(directory: Path, names):
     return entries
 
 
-def _scan_file(job: tuple[Path, bool]):
-    path, hash_full = job
+# Distinct from positive system error codes and negative Windows CRT errno.
+CHANGED_DURING_COLLECTION = -(1 << 30)
+
+
+class ChangedDuringCollectionError(OSError):
+    def __init__(self, path):
+        super().__init__(errno.EIO, "file changed during collection", os.fspath(path))
+
+
+def check_version(path: Path, current: os.stat_result, expected: os.stat_result) -> None:
+    if (
+        not stat.S_ISREG(current.st_mode)
+        or info_is_link(current)
+        or not os.path.samestat(current, expected)
+        or current.st_size != expected.st_size
+        or current.st_mtime_ns != expected.st_mtime_ns
+    ):
+        raise ChangedDuringCollectionError(path)
+
+
+def _open_nofollow(path, flags):
+    return os.open(path, flags | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+
+
+@contextmanager
+def checked_open(path, expected):
+    # Refuse links before open on platforms without O_NOFOLLOW. Check the
+    # descriptor even there: a replacement may race the path check.
+    if not hasattr(os, "O_NOFOLLOW"):
+        check_version(path, os.lstat(path), expected)
+    try:
+        stream = open(path, "rb", opener=_open_nofollow)
+    except OSError as exc:
+        if exc.errno == getattr(errno, "ELOOP", None) and exc.errno is not None:
+            raise ChangedDuringCollectionError(path) from exc
+        # Some platforms refuse a substituted directory/device at open time.
+        check_version(path, os.lstat(path), expected)
+        raise
+    with stream:
+        check_version(path, os.fstat(stream.fileno()), expected)
+        try:
+            yield stream
+        finally:
+            try:
+                final = os.fstat(stream.fileno())
+            except OSError as exc:
+                # Discard even a completely read head if its closing check fails.
+                raise ChangedDuringCollectionError(path) from exc
+            check_version(path, final, expected)
+
+
+def _scan_file(job, native_reader=None):
+    path, hash_full, *stats = job
     head = b""
     head_complete = False
     try:
-        with path.open("rb") as handle:
+        # Direct users of the native batch API can also submit (path, hash)
+        # pairs. The index always supplies its original enumeration stat.
+        expected = stats[0] if stats else os.lstat(path)
+        with checked_open(path, expected) as handle:
+            if native_reader is not None:
+                descriptor = handle.fileno()
+                if os.name == "nt":
+                    import msvcrt
+
+                    descriptor = msvcrt.get_osfhandle(descriptor)
+                return native_reader(descriptor, hash_full)
             head = handle.read(HEAD_BYTES)
             if head.startswith(b"MZ"):
                 end = int.from_bytes(head[60:64], "little") + 4
@@ -146,6 +207,8 @@ def _scan_file(job: tuple[Path, bool]):
                 for hasher in hashers:
                     hasher.update(chunk)
             return head, tuple(hasher.hexdigest() for hasher in hashers), None, None
+    except ChangedDuringCollectionError:
+        return b"", None, CHANGED_DURING_COLLECTION, CHANGED_DURING_COLLECTION
     except OSError as exc:
         code = _code(exc)
         return head, None, None if head_complete else code, code if hash_full else None
@@ -284,6 +347,7 @@ class CollectionIndex:
         self.directories: dict[str, tuple[_DirectoryEntries | _JunctionEntries, int | None]] = {}
         self.content: dict[str, Content] = {}
         self.link_paths: set[str] = set()
+        self.alias_targets: dict[str, str] = {}
         self.has_junctions = False
         self.scratch = None
         self.spill_failed = False
@@ -303,6 +367,14 @@ class CollectionIndex:
         directory, name = os.path.split(self.key(key))
         listing = self.directories.get(directory)
         return listing[0].get(name) if listing else None
+
+    def read_path(self, path: Path) -> Path:
+        target = self.alias_targets.get(self.key(_absolute(path)))
+        if target is None:
+            return path
+        if self.key(os.path.realpath(path)) != target:
+            raise ChangedDuringCollectionError(path)
+        return Path(target)
 
     def directory_key(self, directory: Path) -> str:
         key = self.key(_absolute(directory))
@@ -405,6 +477,7 @@ class CollectionIndex:
                                     pass  # dangling links remain visible in the snapshot
                                 else:
                                     if stat.S_ISREG(followed.st_mode):
+                                        self.alias_targets[str(path)] = self.key(target)
                                         link_files[str(path)] = followed
                                         link_names.setdefault(identity(str(path), followed), []).append(self.key(target))
                                     elif stat.S_ISDIR(followed.st_mode):
@@ -444,6 +517,7 @@ class CollectionIndex:
                             sizes[info.st_size] += 1
                     # Prefer the physical path for the one-open job for this file.
                     link_files[alias] = info
+                    self.alias_targets[alias] = self.alias_targets.get(original.path, original.path)
 
             def jobs():
                 number = 0
@@ -494,7 +568,10 @@ class CollectionIndex:
 
             stream = jobs()
             while batch := list(islice(stream, BATCH_SIZE)):
-                requests = [(path, full) for path, full, _ in batch]
+                requests = [
+                    (Path(self.alias_targets.get(str(path), path)), full, info)
+                    for path, full, info in batch
+                ]
                 rows = (
                     native_scan.scan_files(requests, workers)
                     if native_scan
@@ -678,9 +755,16 @@ def _content(path: Path):
     return None, None
 
 
+def _checked_content(path):
+    index, record = _content(path)
+    if record is not None and record.head_error == CHANGED_DURING_COLLECTION:
+        raise ChangedDuringCollectionError(path)
+    return index, record
+
+
 def read_head(path: Path, size: int) -> bytes:
+    index, record = _checked_content(path)
     if 0 <= size <= HEAD_BYTES:
-        index, record = _content(path)
         if record is not None and record.head_error is None:
             head = index.prefix(record, size)
             if head is not None:
@@ -690,14 +774,14 @@ def read_head(path: Path, size: int) -> bytes:
 
 
 def magic_head(path: Path) -> bytes | None:
-    index, record = _content(path)
+    index, record = _checked_content(path)
     if record is None or record.head_error is not None:
         return None
     return index.prefix(record, record.length)
 
 
 def indexed_hashes(path: Path, stat_result: os.stat_result) -> dict[str, str] | None:
-    index, record = _content(path)
+    index, record = _checked_content(path)
     if record is None or record.hash_error is not None:
         return None
     # A changed file is a miss even during a run. Fresh integrity verification

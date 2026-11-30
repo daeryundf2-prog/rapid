@@ -99,8 +99,8 @@ impl FileScan {
     }
 }
 
-pub fn scan_file(path: &Path, hash_full: bool) -> FileScan {
-    match File::open(path) {
+pub fn scan_file(opened: io::Result<File>, hash_full: bool) -> FileScan {
+    match opened {
         Ok(file) => scan_reader(file, hash_full),
         Err(error) => FileScan::failed(error, hash_full),
     }
@@ -276,7 +276,7 @@ mod tests {
         assert_eq!(rows[0], rows[2]);
         assert!(rows[0].1.is_some());
         assert_eq!(rows[1], (names, None));
-        let failed = scan_file(&missing, true);
+        let failed = scan_file(File::open(&missing), true);
         assert_eq!(failed.head_error, rows[0].1);
         assert_eq!(failed.hash_error, rows[0].1);
     }

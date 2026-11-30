@@ -83,7 +83,7 @@ class CollectionHashTaskTests(unittest.TestCase):
             return [collect._list_dir(directory) for directory in batch]
 
         def scan_files(jobs, _workers):
-            self.assertFalse(any(full for _, full in jobs), "auto selected the native triple-hash loop")
+            self.assertFalse(any(full for _, full, _stat in jobs), "auto selected the native triple-hash loop")
             return [collect._scan_file(job) for job in jobs]
 
         native = SimpleNamespace(list_entries=list_entries, scan_files=scan_files)

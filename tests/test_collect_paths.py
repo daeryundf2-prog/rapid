@@ -56,7 +56,7 @@ class CollectPathTests(unittest.TestCase):
             ]
 
         def scan_files(jobs, _workers):
-            return [(p.parent.name.encode(), None, None, None) for p, _full in jobs]
+            return [(p.parent.name.encode(), None, None, None) for p, _full, _stat in jobs]
 
         index = self.build(module=SimpleNamespace(list_entries=list_entries, scan_files=scan_files))
         self.assertEqual(collect.read_head(self.tree / "X" / "data", 4), b"X")
@@ -142,7 +142,7 @@ class CollectPathTests(unittest.TestCase):
             return results
 
         def scan_files(jobs, _workers):
-            opened.extend(path for path, _ in jobs)
+            opened.extend(path for path, _, _stat in jobs)
             return [collect._scan_file(job) for job in jobs]
 
         def target(path, **kwargs):

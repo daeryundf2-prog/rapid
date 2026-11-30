@@ -71,7 +71,7 @@ class CollectIOErrorTests(unittest.TestCase):
         path = self.root / "locked.bin"
         data = b"SQLite format 3\x00synthetic"
         path.write_bytes(data)
-        with patch.object(Path, "open", side_effect=PermissionError(errno.EACCES, "locked")):
+        with patch.object(collect, "checked_open", side_effect=PermissionError(errno.EACCES, "locked")):
             self.build()
         with self.subTest(consumer="signature"):
             self.assertEqual(collect.read_head(path, 8), data[:8])
@@ -94,7 +94,7 @@ class CollectIOErrorTests(unittest.TestCase):
                     raise OSError(errno.EIO, "interrupted read")
                 return super().read(size)
 
-        with patch.object(Path, "open", side_effect=lambda *args: InterruptedPrefix(data)):
+        with patch.object(collect, "checked_open", side_effect=lambda *args: InterruptedPrefix(data)):
             self.build()
         with self.subTest(consumer="magic"):
             self.assertEqual(files.probe_category_magic(path, ".bin"), "windows-pe")

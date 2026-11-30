@@ -186,15 +186,15 @@ class CollectionParityTests(unittest.TestCase):
             stack.enter_context(patch.dict(os.environ, {"RAPIDTRIAGE_COLLECTION_INDEX": "1", "RAPIDTRIAGE_COLLECT_ENGINE": "python"}))
             stack.enter_context(patch.object(collection_index, "MEMORY_HEAD_LIMIT", 1))
             opened = Counter()
-            original = Path.open
+            original = collection_index._open_nofollow
 
-            def track(path, *args, **kwargs):
-                if path in files_by_path:
-                    self.assertEqual(args[0] if args else kwargs.get("mode"), "rb")
-                    opened[path] += 1
-                return original(path, *args, **kwargs)
+            def track(path, flags):
+                if Path(path) in files_by_path:
+                    self.assertEqual(flags & (os.O_WRONLY | os.O_RDWR), os.O_RDONLY)
+                    opened[Path(path)] += 1
+                return original(path, flags)
 
-            stack.enter_context(patch.object(Path, "open", track))
+            stack.enter_context(patch.object(collection_index, "_open_nofollow", track))
             files.enable_evidence_path_cache(root)
             stack.callback(files.disable_evidence_path_cache)
             for path, data in files_by_path.items():
