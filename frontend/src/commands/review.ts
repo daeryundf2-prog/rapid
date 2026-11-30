@@ -16,13 +16,16 @@ import type { MarkAction, ViewerTarget } from "../contracts/viewer";
 import { applyReviewAction, type BatchAction, storeNotice } from "../features/grid/reviewActions";
 import { currentRowSource } from "../features/review/rowSource";
 import {
+  type ContextRow,
+  captureContextRow,
+  NO_CONTEXT_ROW_REASON,
   resolveTagKey,
   TAG_KEY_DIGITS,
   tagKeyReason,
   toggleCaseTagOnContextRow,
 } from "../features/review/tagKeys";
 import { useCaseTagStore } from "../features/review/tagStore";
-import { markDisabledReason, targetAsGridRow } from "../features/viewer/citation";
+import { markDisabledReason } from "../features/viewer/citation";
 import { useAppStore } from "../state/store";
 import { NO_RUN_REASON } from "./reasons";
 import { relabelCommand } from "./registry";
@@ -117,17 +120,14 @@ export function verdictFlowCommands(queryClient: QueryClient | null): Command[] 
   ];
 }
 
-/** Apply a mark or tag to the context row; refreshes cached grid pages of the run on success. */
+/** Apply a mark or tag to `context` (captured at the key press); refreshes cached grid pages of the run on success. */
 export async function applyToContextRow(
   queryClient: QueryClient | null,
+  { target, row }: ContextRow,
   action: BatchAction,
   label: string,
   tag?: string,
 ): Promise<void> {
-  const target = reviewTarget();
-  if (!target) throw new Error(NO_ROW_REASON);
-  // Prefer the grid's own row (exact pointer/case-db fields); otherwise derive it from the target.
-  const row = useAppStore.getState().viewerRow ?? targetAsGridRow(target);
   const result = await applyReviewAction(target.runId, [row], action, tag ? { tag } : {});
   const text = `${label}: 1건 처리했습니다${storeNotice(result)}`;
   announce(text);
@@ -223,11 +223,12 @@ export function reviewCommands(queryClient: QueryClient | null): Command[] {
     icon: "tag",
     disabledReason: (ctx) => reasonFor("relevant", ctx.runId) ?? tagKeyReason(ctx.runId, level),
     run: async () => {
-      const target = reviewTarget();
-      if (!target) throw new Error(NO_ROW_REASON);
-      const resolved = await resolveTagKey(target.runId, level);
-      if (resolved.tag) await toggleCaseTagOnContextRow(queryClient, resolved.tag);
-      else await applyToContextRow(queryClient, "tag", `태그 '${resolved.name}'`, resolved.name);
+      // The row is fixed at the key press: the bindings load below may outlast a cursor move.
+      const context = captureContextRow();
+      if (!context) throw new Error(NO_CONTEXT_ROW_REASON);
+      const resolved = await resolveTagKey(context.target.runId, level);
+      if (resolved.tag) await toggleCaseTagOnContextRow(queryClient, resolved.tag, context);
+      else await applyToContextRow(queryClient, context, "tag", `태그 '${resolved.name}'`, resolved.name);
     },
   });
   const priorities = PRIORITY_LEVELS.map((level) => tagKey(level, tagKeyCommandId(level)));
