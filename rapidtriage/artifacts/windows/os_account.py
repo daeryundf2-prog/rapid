@@ -24,6 +24,10 @@ from .registry import (
 PARSER_VERSION = "windows-os-account-v11"
 USER_PROFILE_ROOT = "Users"
 REGISTRY_EXPORT_EXT = ".reg"
+PROFILE_LIST_KEY = re.compile(
+    r"(?:HKEY_LOCAL_MACHINE|HKLM)\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList\\([^\\]+)",
+    re.IGNORECASE,
+)
 SAM_HIVE_NAME = "SAM"
 SAM_V_DATA_BASE_OFFSET = 0xCC
 SAM_V_STRING_LAYOUT = (
@@ -219,6 +223,9 @@ def collect_registry_export_hints(root: Path) -> Iterable[ArtifactRecord]:
             "computer_names": sorted(hints["computer_names"]),
             "time_zones": sorted(hints["time_zones"]),
             "profile_sids": sorted(hints["profile_sids"]),
+            "unresolved_profile_keys": [
+                {"key": key, "reason": "invalid-profile-sid"} for key in sorted(hints["unresolved_profile_keys"])
+            ],
             "admin_group_hints": sorted(hints["admin_group_hints"]),
             "last_boot_times": sorted(hints["last_boot_times"]),
             "shutdown_times": sorted(hints["shutdown_times"]),
@@ -632,6 +639,7 @@ def parse_registry_hints(text: str) -> dict[str, object]:
         "local_account_authorities": set(),
         "time_zones": set(),
         "profile_sids": set(),
+        "unresolved_profile_keys": set(),
         "admin_group_hints": set(),
         "last_boot_times": set(),
         "shutdown_times": set(),
@@ -650,9 +658,12 @@ def parse_registry_hints(text: str) -> dict[str, object]:
             continue
         if line.startswith("[") and line.endswith("]"):
             current_key = line.strip("[]")
-            sid_match = re.search(r"ProfileList\\([^\\\]]+)$", current_key, flags=re.IGNORECASE)
-            if sid_match:
-                hints["profile_sids"].add(sid_match.group(1))
+            if PROFILE_LIST_KEY.fullmatch(current_key):
+                sid = profile_sid_from_key(current_key)
+                if sid:
+                    hints["profile_sids"].add(sid)
+                else:
+                    hints["unresolved_profile_keys"].add(current_key)
             if "Administrators" in current_key or current_key.endswith("\\00000220"):
                 hints["admin_group_hints"].add(current_key)
             account_name = account_name_from_key(current_key)
@@ -674,8 +685,6 @@ def parse_registry_hints(text: str) -> dict[str, object]:
                 hints["local_account_authorities"].add(value.lower())
         elif lowered_name in {"timezonekeyname", "standardname", "daylightname"}:
             hints["time_zones"].add(value)
-        elif "profilelist" in lowered_key and lowered_name == "profileimagepath":
-            hints["profile_sids"].add(value)
         elif "administrators" in lowered_key:
             hints["admin_group_hints"].add(f"{name}={value}")
         elif lowered_name in {"lastbootuptime", "lastboottime", "systemboottime"}:
@@ -2840,7 +2849,7 @@ def privilege_risk_flags(item: dict[str, object]) -> list[str]:
 
 
 def profile_sid_from_key(key: str) -> str:
-    match = re.search(r"\\ProfileList\\([^\\]+)$", key, re.IGNORECASE)
+    match = PROFILE_LIST_KEY.fullmatch(key)
     return canonical_sid(match[1]) if match else ""
 
 
@@ -2872,9 +2881,7 @@ def account_hint_for_key(hints: dict[str, object], key: str) -> dict[str, object
         {
             "key": key,
             "rid": account_rid_from_key(key),
-            "sid": profile_sid_from_key(key) if re.fullmatch(
-                HKLM + r"\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList\\[^\\]+", key, re.IGNORECASE
-            ) else "",
+            "sid": profile_sid_from_key(key),
             "user_name": account_name_from_key(key),
             "profile_path": "",
             "created_at": "",

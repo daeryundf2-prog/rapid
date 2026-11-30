@@ -195,3 +195,21 @@ class WindowsAccountIdentityTests(unittest.TestCase):
         row = next(row for row in records if row.artifact_type == "windows-account-lifecycle")
         matches = row.details["account_security_context"]["service_account_matches"]
         self.assertEqual([s["service_name"] for s in matches], ["matching"])
+
+    def test_profile_sid_inventory_keeps_paths_and_invalid_keys_separate(self):
+        sid1 = "S-1-5-21-11-22-33-1001"
+        sid2 = "S-1-5-21-11-22-33-1002"
+        export = ""
+        profiles = {sid1: r"C:\Users\first", sid2: r"D:\Users\second", sid2 + ".bak": r"E:\Users\backup"}
+        for key, path in profiles.items():
+            export += f'\n[HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList\\{key}]\n'
+            export += f'"ProfileImagePath"="{path}"\n'
+        records = collect_export(export)
+        summary = next(row.details for row in records if row.artifact_type == "windows-os-account-summary")
+        self.assertEqual(summary["profile_sids"], [sid1, sid2])
+        rows = [row.details for row in records if row.artifact_type == "windows-account-lifecycle"]
+        self.assertEqual({r["profile_path"]: r["sid"] for r in rows},
+                         {profiles[sid1]: sid1, profiles[sid2]: sid2, profiles[sid2 + ".bak"]: ""})
+        self.assertEqual(summary["unresolved_profile_keys"], [
+            {"key": next(r["key"] for r in rows if not r["sid"]), "reason": "invalid-profile-sid"}
+        ])
