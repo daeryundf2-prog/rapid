@@ -32,7 +32,7 @@ import struct
 import zipfile
 import zlib
 from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
@@ -768,7 +768,13 @@ def extract_xls_text(path: Path) -> DocumentText:
                 texts.append(value)
         index += 1
     body = "\n".join([*(f"[{name}]" for name in sheet_names), *texts])
-    return finalize(body, method="xls-biff8", warnings=warnings, empty_reason="문자열 셀 없음(숫자만 있거나 빈 통합 문서)")
+    result = finalize(body, method="xls-biff8", warnings=warnings, empty_reason="문자열 셀 없음(숫자만 있거나 빈 통합 문서)")
+    if result.status == "ok" and not texts:
+        # Only sheet names: the cells (numbers, or nothing) were not read as text. Saying "ok" with
+        # a few characters would rank a numbers-only ledger with the hollow files; the sheet names
+        # stay in the text so a search still finds them.
+        return replace(result, status="no-text", reason="문자열 셀 없음(숫자만 있거나 빈 통합 문서)")
+    return result
 
 
 # --- PowerPoint .ppt -------------------------------------------------------------------
