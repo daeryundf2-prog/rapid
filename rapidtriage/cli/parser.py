@@ -2092,6 +2092,12 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--e01-partition-start-sector", type=int, help="Use this mmls partition start sector for direct E01/Ex01 or raw/split recovery instead of the automatic recommendation")
     run.add_argument("--overwrite", action="store_true", help="Allow extract stages to overwrite existing output files")
     run.add_argument(
+        "--live-fingerprint-listing",
+        action="store_true",
+        help="Fingerprint directory metadata only, using Windows large-fetch enumeration when available. "
+        "Content hashes and fingerprint-based resume are disabled for this run.",
+    )
+    run.add_argument(
         "--resume",
         action="store_true",
         help="Reuse valid existing stage JSON outputs in OUTPUT_DIR and rerun missing or invalid stages; "

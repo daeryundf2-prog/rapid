@@ -440,6 +440,7 @@ def run_triage_mode(
     e01_partition_start_sector: int | None = None,
     overwrite: bool = False,
     resume: bool = False,
+    live_fingerprint_listing: bool = False,
     extract_enabled: bool = False,
     known_good_hash_feeds: Sequence[str | Path] = (),
     hide_known_good: bool = False,
@@ -610,6 +611,7 @@ def run_triage_mode(
                 memory_cap_bytes=memory_cap_bytes,
                 overwrite=overwrite,
                 resume=resume,
+                live_fingerprint_listing=live_fingerprint_listing,
                 extract_enabled=extract_enabled,
                 known_good_hash_feeds=known_good_hash_feeds,
                 hide_known_good=hide_known_good,
@@ -721,6 +723,7 @@ def _run_triage_stages(
     memory_cap_bytes: int,
     overwrite: bool,
     resume: bool,
+    live_fingerprint_listing: bool,
     extract_enabled: bool,
     known_good_hash_feeds: Sequence[str | Path],
     hide_known_good: bool,
@@ -796,21 +799,26 @@ def _run_triage_stages(
     if isinstance(image_result, VirtualDiskExtractionResult):
         write_result(image_result.to_dict(), virtual_disk_metadata_path)
 
-    # Every run hashes file contents (bounded per file) so that a later
+    # The default fingerprint hashes file contents (bounded per file) so that a later
     # --resume can prove it reads the same evidence bytes; the fingerprint is
     # also bound to the evidence identity (input path, kind, scan root).
     # It covers the input root, not the profile's narrower scan scope: the
     # artifact providers read the whole input (event logs, registry hives...),
     # so a file they read must be part of the proof, or a revised log outside
     # the scan scope would leave the previous run's rows in a resumed run.
-    progress.task_set_message("fingerprint", "입력 지문 계산 중 (파일 내용 해시, 파일당 16 MB 상한)")
+    progress.task_set_message(
+        "fingerprint",
+        "입력 지문 계산 중 (파일 메타데이터)" if live_fingerprint_listing else "입력 지문 계산 중 (파일 내용 해시, 파일당 16 MB 상한)",
+    )
     evidence_identity = build_run_evidence_identity(
         input_root.source_path,
         input_kind=input_root.kind,
         scan_root=scan_root,
     )
     fingerprint_root = input_root.root_path
-    current_fingerprint = build_run_input_fingerprint(fingerprint_root, evidence_identity=evidence_identity)
+    current_fingerprint = build_run_input_fingerprint(
+        fingerprint_root, evidence_identity=evidence_identity, live_listing=live_fingerprint_listing
+    )
     finish_stage("fingerprint")
     previous_fingerprint = (
         load_reusable_json(
@@ -829,8 +837,10 @@ def _run_triage_stages(
         current_fingerprint,
     )
     resume_disabled_reason = ""
-    effective_resume = resume
-    if resume and stage_reuse_blocked and not fingerprint_changed:
+    effective_resume = resume and not live_fingerprint_listing
+    if resume and live_fingerprint_listing:
+        resume_disabled_reason = "metadata-only fingerprint cannot prove evidence content"
+    if effective_resume and stage_reuse_blocked and not fingerprint_changed:
         resume_disabled_reason = (
             "previous run plan did not end complete (partial/cancelled/failed/interrupted); "
             "stage outputs are rebuilt, completed provider outputs are reused"
@@ -877,7 +887,7 @@ def _run_triage_stages(
     # prior files/artifact stage rows instead of being recollected.
     evidence_delta: dict[str, object] | None = None
     evidence_delta_context: EvidenceDeltaContext | None = None
-    if resume and fingerprint_changed and previous_fingerprint:
+    if resume and not live_fingerprint_listing and fingerprint_changed and previous_fingerprint:
         evidence_delta = build_evidence_delta(previous_fingerprint, current_fingerprint)
         if evidence_delta.get("usable"):
             blockers = [str(item) for item in evidence_delta.get("blockers") or []]
@@ -1716,6 +1726,7 @@ def _run_triage_stages(
             "resume": resume,
             "resume_effective": effective_resume,
             "resume_disabled_reason": resume_disabled_reason,
+            "fingerprint_listing": current_fingerprint["listing"],
             "extract": extract_enabled,
             "known_good_hash_feeds": [str(path) for path in known_good_hash_feeds],
             # Path, SHA-256, size and the archived copy of each feed revision used.

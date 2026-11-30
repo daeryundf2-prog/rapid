@@ -129,6 +129,18 @@ Direct E01 input is supported only when the required external tools are availabl
 
 When sharing results from Windows, prefer the Review board's reviewer bundle export. The ZIP contains static reviewer HTML, selected evidence JSON, report exports, hash manifests, and a bundle manifest, but it does not include the original image. Verify the ZIP SHA256 from `rapidtriage-bundle-manifest.json` before external handoff.
 
+### Use directory metadata for the run fingerprint
+
+```powershell
+rapidtriage run D:\samples --mode fraud --output-dir E:\results --live-fingerprint-listing
+```
+
+The default walk hashes eligible files for resume. With this switch, the fingerprint records relative paths, logical sizes in bytes and last-write times in Unix nanoseconds. Each content hash is empty and has status `disabled`. Resume rebuilds stages because metadata alone cannot establish content identity. The switch applies only to the fingerprint stage.
+
+On Windows, the staged rapid-extract engine calls `FindFirstFileExW` with `FIND_FIRST_EX_LARGE_FETCH`. It uses directory permissions for ordinary and elevated accounts. This preserves the operator’s visible namespace and needs no raw volume handle. The traversal follows the installed Python version’s directory order, applies the usual output exclusions and file-link checks, and stops after the existing file limit plus one lookahead. If native enumeration is unavailable, the fingerprint uses the metadata-only walk. The fingerprint’s `listing` object and the run audit’s `provenance.options.fingerprint_listing` record the request, backend and selection reason.
+
+Windows directory entries report a 64-bit logical size and a last-write FILETIME in 100-nanosecond ticks. A concurrent rename can change which paths each traversal sees. Directory information can also lag a write, especially through another hard link, so size and last-write time can differ from a later stat on a live tree. For a repeatable comparison, use a stable test tree or an acquired snapshot. [Directory enumeration semantics](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-findfirstfileexw)
+
 ### Inspect an acquired NTFS volume image
 
 Use the image inspector to list allocated files or verify a byte range in one file without mounting or extracting the volume. Supply a regular file whose first sector is the NTFS boot sector. On Windows, use a local drive path without reparse points, such as `D:\images\volume.raw`. For a BitLocker source, use a decrypted volume image from the authorized acquisition. The inspector needs read permission on that file and runs as an ordinary user. A VSS snapshot, if used, belongs to the acquisition workflow. Keep its identifier and acquisition hash with the image.

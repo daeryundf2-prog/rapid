@@ -409,6 +409,15 @@ fn read_ntfs_image(
     Ok((PyBytes::new_bound(py, &data).unbind(), ranges))
 }
 
+#[cfg(windows)]
+#[pyfunction]
+fn list_windows_directory(
+    py: Python<'_>,
+    path: PathBuf,
+) -> PyResult<Vec<crate::windows_listing::Entry>> {
+    Ok(py.allow_threads(|| crate::windows_listing::list_directory(&path))?)
+}
+
 /// Crate version; rapidtriage.core.e01_extract_engine refuses a build whose version differs from
 /// E01_EXTRACT_NATIVE_VERSION (a stale extension left in rapidtriage/native).
 #[pyfunction]
@@ -424,6 +433,8 @@ fn rapid_extract_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(engine_version, m)?)?;
     m.add_function(wrap_pyfunction!(extract_tree, m)?)?;
     m.add_function(wrap_pyfunction!(ewf_read, m)?)?;
+    #[cfg(windows)]
+    m.add_function(wrap_pyfunction!(list_windows_directory, m)?)?;
     m.add_class::<NtfsImageIndex>()?;
     m.add_function(wrap_pyfunction!(open_ntfs_image, m)?)?;
     m.add_function(wrap_pyfunction!(list_ntfs_image, m)?)?;
