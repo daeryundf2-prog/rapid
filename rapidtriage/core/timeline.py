@@ -231,6 +231,12 @@ TIMELINE_FIELD_MAP: dict[str, tuple[TimelineField, ...]] = {
     "usb-setupapi-device-install-candidate": (
         F("install_entries[].section_start", "install-section-start", timezone="local-unknown"),
     ),
+    # 장치별로 묶은 SetupAPI 행(system.py:1541). 설치 맥락이지 연결이 아니므로 첫 설치와
+    # 마지막 설치만 사건으로 올린다. 역시 오프셋 없는 현지 시각이라 zone 을 단정하지 않는다.
+    "usb-setupapi-device": (
+        F("first_install_at", "first-install", timezone="local-unknown"),
+        F("install_at", "install-section-start", timezone="local-unknown"),
+    ),
     "windows-service-config": (F("key_last_written_at", "last-written"),),
     # R3 O1 registry depth. NetworkList dates are SYSTEMTIME in local wall-clock time; key-level
     # LastWrite times (MRU lists, FeatureUsage, PCA Store, KnownDLLs) are one event per key.

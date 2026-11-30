@@ -296,7 +296,7 @@
       },
       {
         "name": "windows-filesystem",
-        "description": "Windows MFT and USN Journal imports plus bounded native NTFS inventory",
+        "description": "Windows MFT, USN Journal and $I30 index imports plus bounded native NTFS inventory",
         "target_platform": "windows",
         "supported": true,
         "artifact_count": 0
