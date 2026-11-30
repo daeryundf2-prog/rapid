@@ -13,8 +13,8 @@ import json
 import struct
 import tempfile
 import unittest
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Iterable
 from unittest.mock import patch
 
 HAS_FASTAPI = True
