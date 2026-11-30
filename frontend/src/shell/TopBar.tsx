@@ -83,7 +83,9 @@ function GlobalSearch() {
   // A question or saved search chosen for this run fills the field: the text shown is the text
   // submitted, so the request never mixes the old query with the new question (D30-5).
   const draft = useSearchState((s) => (s.runId === route.runId ? s.keywords : null));
-  useEffect(() => setValue(routedQuery), [routedQuery]);
+  // Another case starts with its own (empty) field: case A's question never waits in case B's box.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reset on every case switch too
+  useEffect(() => setValue(routedQuery), [routedQuery, route.runId]);
   useEffect(() => {
     if (!draft?.length) return;
     setValue((current) =>
