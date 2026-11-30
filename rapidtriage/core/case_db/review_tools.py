@@ -195,18 +195,39 @@ def _check_name_free(connection: sqlite3.Connection, case_id: str, name: str, *,
         raise ReviewToolError(f"같은 이름의 태그가 이미 있습니다: {name}", status=409)
 
 
-def _rewrite_mark_names(connection: sqlite3.Connection, case_id: str, tag_id: int) -> int:
-    """Re-derive ``tags_json`` names of every mark that carries ``tag_id`` (after a rename)."""
+def _rewrite_mark_names(connection: sqlite3.Connection, case_id: str, tag_id: int, *, actor: str) -> int:
+    """Re-derive ``tags_json`` names of every mark that carries ``tag_id`` (after a rename).
+
+    The rename changes what each mark says, so every affected mark gets a history version by the
+    renamer, who becomes its last writer (``reviewer`` / ``updated_at``, as for any tag write; the
+    verdict's ``status_by`` stays): an edit read before the rename then conflicts instead of
+    re-adding the old name as a second tag (audit 2026-11-29 #7).
+    """
     rows = connection.execute(
-        "SELECT review_mark.id, review_mark.tag_ids_json FROM review_mark, json_each(review_mark.tag_ids_json) AS j "
+        "SELECT review_mark.* FROM review_mark, json_each(review_mark.tag_ids_json) AS j "
         "WHERE review_mark.case_id = ? AND review_mark.tag_ids_json IS NOT NULL "
         "AND json_valid(review_mark.tag_ids_json) AND j.value = ?",
         (case_id, tag_id),
     ).fetchall()
+    timestamp = now_iso()
+    writer = actor or "local-user"
     for row in rows:
-        names = tag_names_for_ids(connection, _tag_ids_of(row[1]))
+        previous = review_mark_to_dict(row)
+        names = tag_names_for_ids(connection, _tag_ids_of(row["tag_ids_json"]))
         connection.execute(
-            "UPDATE review_mark SET tags_json = ? WHERE id = ?", (json.dumps(names, ensure_ascii=False), int(row[0]))
+            "UPDATE review_mark SET tags_json = ?, reviewer = ?, updated_at = ? WHERE id = ?",
+            (json.dumps(names, ensure_ascii=False), writer, timestamp, int(row["id"])),
+        )
+        insert_review_history(
+            connection,
+            case_id=case_id,
+            review_citation_id=str(row["citation_id"]),
+            target_type=str(row["target_type"]),
+            target_id=str(row["target_id"]),
+            previous_review=previous,
+            current_review=_snapshot(previous, tags=names, reviewer=writer, updated_at=timestamp),
+            actor=writer,
+            changed_at=timestamp,
         )
     return len(rows)
 
@@ -296,7 +317,7 @@ def update_case_tag(
                 (*changes.values(), now_iso(), tag_id),
             )
         if "name" in changes:
-            changes["renamed_marks"] = _rewrite_mark_names(connection, case_id, tag_id)
+            changes["renamed_marks"] = _rewrite_mark_names(connection, case_id, tag_id, actor=actor)
         _audit(connection, case_id, actor, "tag.updated", str(tag_id), changes)
     counts = _tag_counts(connection, case_id)
     return tag_to_dict(_tag_row(connection, case_id, tag_id), counts.get(tag_id, 0))

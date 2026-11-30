@@ -7,10 +7,21 @@
  * (matched against the expected value): a reader must never take a bare digest for a verified one.
  * Evidence that is never hashed (a folder) is in scope too and keeps the seal at "미검증": a run over
  * a folder never claims a match. A match is a past result shown with its time.
+ *
+ * A run's seal speaks only for the evidence the run processed (audit 2026-11-29 #1): a run linked
+ * by force to evidence at another path, or whose evidence the case cannot name, never shows the
+ * registered evidence's match as its own — the details list that check separately. A match is
+ * labelled with the algorithm it compared (MD5 / SHA-1 / SHA-256) and that digest (#9).
  */
 
 import { useQuery } from "@tanstack/react-query";
-import { type CaseEvidence, getCase, koCompare } from "../../api/cases";
+import {
+  type CaseEvidence,
+  type ForcedLink,
+  getCase,
+  koCompare,
+  type ProcessingSnapshot,
+} from "../../api/cases";
 
 export type SealKind = "broken" | "unverified" | "hashing" | "computed" | "matched" | "na";
 
@@ -62,21 +73,75 @@ export function canRehash(item: CaseEvidence): boolean {
   return isHashable(item) && item.hash_status !== "hashing";
 }
 
-/** First 8 hex characters of the item's SHA-256 (the expected value when only that is known). */
-export function sealStamp(item: CaseEvidence): string {
-  return (item.hashes.sha256 || item.hash_expected || "").slice(0, 8).toLowerCase();
+const DIGEST_LABEL: Readonly<Record<"md5" | "sha1" | "sha256", string>> = {
+  md5: "MD5",
+  sha1: "SHA-1",
+  sha256: "SHA-256",
+};
+const EXPECTED_LENGTH: Readonly<Record<number, "md5" | "sha1" | "sha256">> = {
+  32: "md5",
+  40: "sha1",
+  64: "sha256",
+};
+
+/** Display name of a digest algorithm (MD5 / SHA-1 / SHA-256). */
+export function digestLabel(algorithm: "md5" | "sha1" | "sha256"): string {
+  return DIGEST_LABEL[algorithm];
 }
 
 /**
- * The evidence a run's seal speaks for: the run's own evidence item when the snapshot names it,
- * else (an older snapshot without the citation) every evidence item of the case.
+ * The algorithm the expected value was compared with: the server's record, else (an older server)
+ * the expected value's length — the rule the hash worker compares by. Undefined when no comparison
+ * was made (no expected value, or the hash has not finished).
  */
-export function runEvidence(
-  evidence: readonly CaseEvidence[],
-  citationId: string | null | undefined,
-): CaseEvidence[] {
+export function comparedAlgorithm(item: CaseEvidence): "md5" | "sha1" | "sha256" | undefined {
+  if (item.hash_status !== "matched" && item.hash_status !== "mismatched") return undefined;
+  if (item.hash_compared_algorithm) return item.hash_compared_algorithm;
+  // Older or partial payloads may omit the expected value (or the digests).
+  return EXPECTED_LENGTH[(item.hash_expected ?? "").length];
+}
+
+/** First 8 hex characters of the digest the match compared (its computed value, else the expected one). */
+export function sealStamp(item: CaseEvidence): string {
+  const algorithm = comparedAlgorithm(item);
+  const digest = algorithm ? item.hashes?.[algorithm] || item.hash_expected || "" : "";
+  return digest.slice(0, 8).toLowerCase();
+}
+
+/** "MD5 9d5ed678": the compared algorithm with its digest prefix ("" when no comparison). */
+export function sealStampText(item: CaseEvidence): string {
+  const algorithm = comparedAlgorithm(item);
+  const stamp = sealStamp(item);
+  return algorithm && stamp ? `${DIGEST_LABEL[algorithm]} ${stamp}` : "";
+}
+
+/** How a run's seal relates to the registered evidence it reads. */
+export type RunAssociation = "own" | "forced" | "unresolved";
+
+/** The run's link to its evidence, as `GET /api/runs/{id}/processing-snapshot` gives it. */
+export type RunEvidenceLink = Pick<ProcessingSnapshot, "evidence_citation_id"> & {
+  snapshot?: { forced_link?: ForcedLink } | null;
+};
+
+/**
+ * The seal of a run: its own evidence item's state when the snapshot names it and the link was
+ * not forced. A forced link (the run's input is at another path than the registered evidence) or
+ * a citation the case cannot resolve never borrows a check: the seal is 미검증 with the reason,
+ * and the registered evidence's own check stays in `items` for the details.
+ */
+export function runSeal(evidence: readonly CaseEvidence[], link: RunEvidenceLink | null | undefined): Seal {
+  const citationId = link?.evidence_citation_id;
   const own = citationId ? evidence.filter((item) => item.citation_id === citationId) : [];
-  return own.length ? own : [...evidence];
+  if (!own.length) {
+    const empty = sealState([]);
+    return { ...empty, kind: "unverified", association: "unresolved" };
+  }
+  const seal = sealState(own);
+  const forced = link?.snapshot?.forced_link;
+  if (!forced) return seal;
+  // The registered item's check time stays on that item in the details, not on the run's seal.
+  const { stamp: _stamp, stampText: _text, checkedAt: _checked, ...rest } = seal;
+  return { ...rest, kind: "unverified", association: "forced", forced };
 }
 
 export interface Seal {
@@ -89,8 +154,14 @@ export interface Seal {
   pending: CaseEvidence[];
   /** Hashable items a hash can start for now (everything but a running hash). */
   rehashable: CaseEvidence[];
-  /** Matched only: SHA-256 prefix of the first item. */
+  /** Matched only: prefix of the compared digest of the first item. */
   stamp?: string;
+  /** Matched only: that digest's algorithm and prefix ("MD5 9d5ed678"). */
+  stampText?: string;
+  /** A run's seal: its own evidence, a forced link, or evidence the case cannot name. */
+  association: RunAssociation;
+  /** `association === "forced"`: the paths that differ and the examiner's reason. */
+  forced?: ForcedLink;
   /**
    * Oldest finished hash check among the items (ISO), when every item has one: the seal's result
    * is only as recent as its oldest check.
@@ -129,9 +200,10 @@ export function sealState(evidence: readonly CaseEvidence[]): Seal {
     unhashable,
     pending,
     rehashable: items.filter(canRehash),
-    ...(kind === "matched" && first ? { stamp: sealStamp(first) } : {}),
+    ...(kind === "matched" && first ? { stamp: sealStamp(first), stampText: sealStampText(first) } : {}),
     ...(checkedAt ? { checkedAt } : {}),
     counts,
+    association: "own",
   };
 }
 
@@ -183,12 +255,27 @@ export function unhashableSentence(seal: Seal): string {
   return `폴더 증거 ${count.toLocaleString("ko-KR")}건은 해시가 없습니다 (폴더는 해시를 계산하지 않음). 대조로 검증된 증거가 아닙니다.`;
 }
 
-/** Accessible one-line reading of the seal ("증거 무결성: 대조 일치, SHA-256 a1b2c3d4"). */
+/** Why a run's seal does not speak for the registered evidence ("" for the run's own evidence). */
+export function associationSentence(seal: Seal): string {
+  if (seal.association === "forced") {
+    const paths = seal.forced
+      ? ` (런 입력 ${seal.forced.run_root} · 등록 증거 ${seal.forced.evidence_path})`
+      : "";
+    return `이 런은 경로가 다른 증거에 강제 연결됐습니다${paths}. 등록 증거의 해시 검증은 이 런이 처리한 입력을 대조한 것이 아닙니다.`;
+  }
+  if (seal.association === "unresolved")
+    return "이 런이 처리한 증거를 케이스에서 특정할 수 없어 어떤 해시 대조도 이 런에 적용하지 않습니다.";
+  return "";
+}
+
+/** Accessible one-line reading of the seal ("증거 무결성: 대조 일치, MD5 9d5ed678"). */
 export function sealSentence(seal: Seal): string {
   if (seal.kind === "na") return "증거 무결성: 증거 없음";
   const meta = SEAL_META[seal.kind];
   const parts = [`증거 무결성: ${meta.label}`];
-  if (seal.stamp) parts.push(`SHA-256 ${seal.stamp}`);
+  if (seal.stampText) parts.push(seal.stampText);
+  if (seal.association === "forced") parts.push("강제 연결된 증거 (런 입력과 경로가 다름)");
+  if (seal.association === "unresolved") parts.push("이 런의 증거를 특정할 수 없음");
   if (seal.unhashable.length) parts.push(`폴더 증거 ${seal.unhashable.length}건 해시 없음`);
   if (seal.items.length > 1) parts.push(`증거 ${seal.items.length}건`);
   return parts.join(", ");
