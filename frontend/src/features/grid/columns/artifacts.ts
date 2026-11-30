@@ -661,10 +661,15 @@ export function artifactColumnsForKind(kind: string | undefined, types?: readonl
       title: col.title("항목", 240),
       review: col.review(),
       type: typeColumn,
-      // eventlog keeps its 메시지 column (sorts on the key the cells show), off by default.
+      // 이벤트 로그는 메시지 column 을 기본 열로 둔다 (sorts on the key the cells show): 카탈로그
+      // core 열만으로는 "누가·무엇을 했는지"가 원문 그대로 보이지 않는다. 실제 카탈로그의 이벤트
+      // 레코드 패밀리는 eventlog-event, vitest·Playwright 의 mock 카탈로그는 "eventlog".
+      // 좁은 폭에서는 420px 를 다 쓰지 않고 minWidth 까지 줄어든다(familyWidthPriority 의 shrink).
       rest: [
         { ...timeColumn, presets: [] },
-        catalogued.id === "eventlog" ? { ...messageColumn, presets: [] } : quietDetailColumn,
+        catalogued.id === "eventlog" || catalogued.id === "eventlog-event"
+          ? { ...messageColumn, minWidth: 200 }
+          : quietDetailColumn,
         // The catalogue sets the examiner's default columns: 파서 stays in 원본 preset / 열 선택.
         ...tail.map((column) => ({ ...column, presets: column.presets.filter((p) => p !== "analysis") })),
       ],
