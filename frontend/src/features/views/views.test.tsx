@@ -21,7 +21,13 @@ import { ChatView } from "./ChatView";
 import { groupConversations, highlightParts, highlightTerms, isMessageRow } from "./chat";
 import { HistogramView } from "./HistogramView";
 import { barsFromRows, barsFromTree, rangeOf, rebucket, type TimelineHistogramPayload } from "./histogram";
-import { loadThumbBlob, THUMB_CONCURRENCY, THUMB_SIZE, ThumbnailView } from "./ThumbnailView";
+import {
+  loadThumbBlob,
+  THUMB_AUTOLOAD_ROWS,
+  THUMB_CONCURRENCY,
+  THUMB_SIZE,
+  ThumbnailView,
+} from "./ThumbnailView";
 import { createLimiter, gridMove, isImageRow, sortThumbs } from "./thumbnails";
 import { useToolbarLead } from "./toolbarSlot";
 
@@ -528,6 +534,38 @@ describe("ThumbnailView", () => {
     expect(source?.moveFocus?.({ step: 1, domFocus: false })).toBe("unloaded");
     expect(source?.moveFocus?.({ unreviewed: true, domFocus: false })).toBe("unloaded");
   });
+
+  it("더 불러오기 fetches at once, without waiting for a scroll to the end", async () => {
+    // The automatic scan reaches its ceiling; its last page is pictures enough to fill the screen.
+    const lastAuto = THUMB_AUTOLOAD_ROWS - PAGE_SIZE;
+    const calls = installFetch({
+      "/files": (url) => {
+        const offset = Number(url.searchParams.get("offset") ?? 0);
+        const limit = Number(url.searchParams.get("limit") ?? 0);
+        const ext = offset >= lastAuto ? "jpg" : "txt";
+        return jsonResponse({
+          candidates: Array.from({ length: limit }, (_, i) => ({
+            path: `C:/case/f${offset + i}.${ext}`,
+            name: `f${offset + i}.${ext}`,
+            extension: ext,
+          })),
+          total: THUMB_AUTOLOAD_ROWS * 2,
+        });
+      },
+      "/source-thumbnail": () => new Response("thumb", { status: 200 }),
+    });
+    renderQ(<ThumbnailView />);
+    const more = await screen.findByRole("button", { name: "더 불러오기" }, { timeout: 20_000 });
+    const offsets = () =>
+      calls
+        .filter((c) => c.url.includes("/files"))
+        .map((c) => Number(new URL(c.url, "http://x").searchParams.get("offset")));
+    // The scan stopped at its ceiling (the page past it is prefetched).
+    const scannedTo = Math.max(...offsets());
+    expect(scannedTo).toBeGreaterThanOrEqual(lastAuto);
+    fireEvent.click(more);
+    await waitFor(() => expect(Math.max(...offsets())).toBeGreaterThan(scannedTo));
+  }, 30_000);
 
   it("explains an empty node", async () => {
     installFetch({

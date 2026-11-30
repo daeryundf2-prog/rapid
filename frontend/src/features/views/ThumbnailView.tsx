@@ -277,7 +277,13 @@ export function ThumbnailView() {
     (withArtifacts && media.isFetching) ||
     (cq.canLoadMore && !filesCapped) ||
     (withArtifacts && media.canLoadMore && !mediaCapped);
-  const loadMoreAll = () => setExtraRows((rows) => rows + THUMB_LOAD_MORE_PAGES * PAGE_SIZE);
+  // Raise the ceiling AND fetch now: the scan otherwise waits for the viewport to reach the end, so
+  // a click while looking at the top showed "불러오는 중…" and fetched nothing until a scroll.
+  const loadMoreAll = () => {
+    setExtraRows((rows) => rows + THUMB_LOAD_MORE_PAGES * PAGE_SIZE);
+    if (filesCapped) cq.loadMore();
+    if (mediaCapped) media.loadMore();
+  };
 
   // Move DOM focus onto the target tile once it is rendered (tiles are virtualized).
   useEffect(() => {
