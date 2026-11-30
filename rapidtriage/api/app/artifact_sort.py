@@ -85,6 +85,8 @@ LOGGER = logging.getLogger(__name__)
 # Keep aligned with frontend/src/features/grid/columns/artifacts.ts TIME_KEYS.
 TIME_KEYS: tuple[str, ...] = (
     "timestamp",
+    # Coding-agent transcripts (agent-* rows) carry only this normalized time.
+    "timestamp_utc",
     "time",
     "time_created",
     "last_run_at",

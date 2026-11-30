@@ -14,7 +14,7 @@ from ..core.models import ArtifactRecord
 from ..core.safe_xml import UnsafeXmlError, safe_xml_fromstring
 from ..core.sqlite_snapshot import open_sqlite_snapshot
 from ..core.submission import compute_hashes
-from ._walk import iter_evidence_paths
+from ._walk import iter_evidence_paths, sorted_evidence_files
 from .review import build_forensic_review
 
 PARSER_VERSION = "android-apk-v4"
@@ -434,10 +434,10 @@ def build_risk_flags(
 
 def collect_android_app_data_exports(root: Path) -> Iterable[ArtifactRecord]:
     emitted = 0
-    for path in sorted(iter_evidence_paths(root, "*"), key=lambda item: str(item).lower()):
+    for path in sorted_evidence_files(root):
         if emitted >= MAX_APP_DATA_FILES:
             break
-        if not path.is_file() or path.suffix.lower() == ".apk":
+        if path.suffix.lower() == ".apk":
             continue
         package = package_from_android_data_path(path)
         if not package:
