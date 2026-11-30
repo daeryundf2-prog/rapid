@@ -1,5 +1,5 @@
 import { QueryClientContext } from "@tanstack/react-query";
-import { Fragment, useContext, useEffect, useId, useMemo, useState } from "react";
+import { Fragment, type ReactNode, useContext, useEffect, useId, useMemo, useState } from "react";
 import { DisabledReason } from "../../../a11y/primitives";
 import { getRunDashboard, type RunDashboard } from "../../../api/dashboard";
 import type { SourceMetadata, SourcePreview } from "../../../api/viewer";
@@ -46,6 +46,7 @@ import { PARTIAL_COPY_REASON, useFullRecordStatus } from "../fullRecord";
 import { isDirectoryTarget } from "../modes";
 import { artifactRowRoute, TIMELINE_WINDOW_MS, timelineWindowRoute } from "../pivots";
 import { makeRecordField, type RecordField, recordByteRange } from "../record";
+import { hasRecordHead } from "../recordHeadModel";
 import { eventRecordXml, hasEventRecord, RECONSTRUCTED_LABEL } from "../recordXml";
 import { isSid, useSidName } from "../sidNames";
 import { MobileMessagePanel } from "./MobileMessagePanel";
@@ -739,29 +740,14 @@ function ValueTable({ table }: { table: NonNullable<RecordLayout["table"]> }) {
 }
 
 /** "원본 레코드": the EVTX record rebuilt as Event XML (labelled as a reconstruction). */
-function RecordXml({
-  fields,
-  offset,
-  onOpenHex,
-}: {
-  fields: Record<string, unknown>;
-  offset: number | null;
-  onOpenHex: (offset: number) => void;
-}) {
+function RecordXml({ fields }: { fields: Record<string, unknown> }) {
   const xml = eventRecordXml(fields);
   return (
     <details className="viewer-details meta-record-group" data-testid="record-xml">
       <summary>원본 레코드 — {RECONSTRUCTED_LABEL}</summary>
+      {/* "헥스에서 레코드 보기" stood here too: 레코드 요약의 원본 위치 열기가 같은 오프셋을 연다. */}
       <p className="meta-hint">
         서버는 원본 XML을 보내지 않습니다. 파서가 해석한 System·EventData 값으로 Event XML을 재구성했습니다.
-        {offset !== null ? (
-          <>
-            {" "}
-            <button type="button" className="viewer-button mono" onClick={() => onOpenHex(offset)}>
-              헥스에서 레코드 보기 0x{offset.toString(16).toUpperCase()}
-            </button>
-          </>
-        ) : null}
       </p>
       <span className="meta-xml-actions">
         <CopyButton text={xml} label="재구성 XML" />
@@ -777,16 +763,13 @@ function RecordSection({
   layout,
   runId,
   columns,
-  onOpenHex,
 }: {
   row: GridRow | null;
   layout: RecordLayout;
   runId: string;
   columns?: ColumnToggle;
-  onOpenHex: (offset: number) => void;
 }) {
   const fields = layoutFields(row);
-  const offset = recordByteRange(row)?.offset ?? null;
   const json = JSON.stringify(isPlainObject(row?.fields.details) ? row?.fields.details : fields, null, 2);
   // A `view=list` grid row until its full record is loaded: say what is missing, never copy it as the record.
   const partial = useFullRecordStatus(row, runId);
@@ -840,9 +823,7 @@ function RecordSection({
           <ValueTable table={layout.table} />
         </section>
       ) : null}
-      {hasEventRecord(row?.artifactType, fields) ? (
-        <RecordXml fields={fields} offset={offset} onOpenHex={onOpenHex} />
-      ) : null}
+      {hasEventRecord(row?.artifactType, fields) ? <RecordXml fields={fields} /> : null}
       {layout.provenance.length ? (
         <section aria-label="레코드 출처" className="meta-record-group">
           <h4>출처</h4>
@@ -1034,6 +1015,11 @@ export function MetaView({
       <TimeValue value={value} label={label} kind={kind} runId={target.runId} />
     );
   const hashes = metadata?.hashes || {};
+  // 파일 섹션은 값이 있는 줄만 그린다: "—"로 채운 줄은 자리만 먹고 아무 사실도 말하지 않는다.
+  const fileSize = metadata?.size ?? preview?.size;
+  const fileMime = metadata?.mime_type ?? preview?.mime_type;
+  const fileModified = metadata?.modified_at ?? preview?.modified_at;
+  const previewStatus = preview?.viewer_metadata?.preview_status;
   const provenance = provenanceEntries(row);
   const ntfs = ntfsProvenance(row, formatTime);
   const ntfsHintId = useId();
@@ -1079,7 +1065,6 @@ export function MetaView({
           layout={layout}
           runId={target.runId}
           columns={artifactKind ? promoted : undefined}
-          onOpenHex={openHex}
         />
       ) : null}
       <CrossCaseSection row={row} runId={target.runId} />
@@ -1138,18 +1123,30 @@ export function MetaView({
               <dd className="mono viewer-break">{preview.container_path}</dd>
             </>
           ) : null}
-          <dt>크기</dt>
-          <dd>
-            {metadata || preview
-              ? `${(metadata?.size ?? preview?.size ?? 0).toLocaleString("ko-KR")}바이트`
-              : "—"}
-          </dd>
-          <dt>MIME</dt>
-          <dd>{metadata?.mime_type ?? preview?.mime_type ?? "—"}</dd>
-          <dt>수정 시각</dt>
-          <dd>{time("수정 시각", metadata?.modified_at ?? preview?.modified_at, "modified")}</dd>
-          <dt>생성 시각</dt>
-          <dd>{time("생성 시각", metadata?.created_at, "created")}</dd>
+          {fileSize !== undefined ? (
+            <>
+              <dt>크기</dt>
+              <dd>{`${fileSize.toLocaleString("ko-KR")}바이트`}</dd>
+            </>
+          ) : null}
+          {fileMime ? (
+            <>
+              <dt>MIME</dt>
+              <dd>{fileMime}</dd>
+            </>
+          ) : null}
+          {fileModified ? (
+            <>
+              <dt>수정 시각</dt>
+              <dd>{time("수정 시각", fileModified, "modified")}</dd>
+            </>
+          ) : null}
+          {metadata?.created_at ? (
+            <>
+              <dt>생성 시각</dt>
+              <dd>{time("생성 시각", metadata.created_at, "created")}</dd>
+            </>
+          ) : null}
         </dl>
         {metadataError ? (
           <p className="viewer-error">메타데이터를 불러오지 못했습니다: {metadataError}</p>
@@ -1158,11 +1155,6 @@ export function MetaView({
       {target.sourcePath ? (
         <section aria-label={isArtifact ? "컨테이너 파일 해시" : "파일 해시"}>
           <h3 className="viewer-subtitle">{isArtifact ? "컨테이너 파일 해시" : "파일 해시"}</h3>
-          {isArtifact ? (
-            <p className="meta-hint">
-              레코드가 들어 있는 원본 파일 전체의 해시입니다(레코드 자체의 해시 아님).
-            </p>
-          ) : null}
           {hashes.sha256 ? (
             <dl className="viewer-dl">
               <dt>SHA-256</dt>
@@ -1196,13 +1188,15 @@ export function MetaView({
       <section aria-label="검증 상태">
         <h3 className="viewer-subtitle">검증 상태</h3>
         <dl className="viewer-dl">
-          <dt>미리보기</dt>
-          <dd>
-            {PREVIEW_STATUS[preview?.viewer_metadata?.preview_status ?? ""] ??
-              preview?.viewer_metadata?.preview_status ??
-              "—"}
-            {preview?.viewer_metadata?.parser ? ` (${preview.viewer_metadata.parser})` : ""}
-          </dd>
+          {previewStatus ? (
+            <>
+              <dt>미리보기</dt>
+              <dd>
+                {PREVIEW_STATUS[previewStatus] ?? previewStatus}
+                {preview?.viewer_metadata?.parser ? ` (${preview.viewer_metadata.parser})` : ""}
+              </dd>
+            </>
+          ) : null}
           <dt>해시 상태</dt>
           <dd>{metadata?.hash_status === "computed" ? "계산됨" : "미계산"}</dd>
         </dl>
@@ -1222,12 +1216,20 @@ export function MetaView({
         <dl className="viewer-dl">
           <dt>상태</dt>
           <dd>{row?.reviewStatus ? REVIEW_LABELS[row.reviewStatus] : "미검토"}</dd>
-          <dt>태그</dt>
-          <dd>{row?.tags.length ? row.tags.join(", ") : "없음"}</dd>
-          <dt>메모</dt>
-          <dd className="viewer-break" data-testid="meta-note">
-            {note || "없음"}
-          </dd>
+          {row?.tags.length ? (
+            <>
+              <dt>태그</dt>
+              <dd>{row.tags.join(", ")}</dd>
+            </>
+          ) : null}
+          {note ? (
+            <>
+              <dt>메모</dt>
+              <dd className="viewer-break" data-testid="meta-note">
+                {note}
+              </dd>
+            </>
+          ) : null}
           {sessionMarks.length ? (
             <>
               <dt>이번 세션 표시</dt>
@@ -1297,9 +1299,22 @@ function parserText(row: GridRow | null): string | null {
   return [name, versionText].filter(Boolean).join(" ");
 }
 
+/** The seven evidence facts: a value, or the reason it is absent (U-F8: never a bare dash). */
+interface TailFact {
+  term: string;
+  value: ReactNode;
+  /** Set when the fact has no value: the row drops into the fold, this sentence with it. */
+  missing: string | null;
+}
+
+/** 증거 정보 전체 항목 수 — 접힘 요약("값 없음 n/7")이 세는 기준. */
+export const TAIL_FACT_COUNT = 7;
+
 /**
  * 증거 정보 (U-F8, AXIOM 세부 정보 규약): 소스(파티션·경로) · 복구 방법 · 삭제된 출처 · 위치(오프셋) ·
- * 증거 번호 · 파서 버전 · 원본 행 — always present, in this order, at the end of the meta view.
+ * 증거 번호 · 파서 버전 · 원본 행 — the same seven facts on every row, at the end of the meta view.
+ * 값이 있는 줄만 펴 두고, 없는 줄은 "값 없음 n/7" 접힘 안으로 내린다: 왜 없는지(법정에서 중요한
+ * 사실)는 지우지 않고 한 번 펼치면 그대로 읽힌다.
  */
 export function EvidenceTail({
   target,
@@ -1326,12 +1341,20 @@ export function EvidenceTail({
     row?.ref.collection === "timeline" && sourceRecord
       ? artifactRowRoute(target.runId, sourceRecord.output, sourceRecord.row_index)
       : null;
-  return (
-    <section aria-label="증거 정보" data-testid="evidence-info" className="meta-evidence-tail">
-      <h3 className="viewer-subtitle">증거 정보</h3>
-      <dl className="viewer-dl">
-        <dt>소스</dt>
-        <dd className="viewer-break">
+  // 위치: 레코드 요약(원본 위치 열기)이 같은 오프셋을 열 수 있으면 여기서는 값만 적는다.
+  const headOpensOffset =
+    info.offset !== null && hasRecordHead(row, target.runId) && recordByteRange(row)?.offset === info.offset;
+  const offsetText =
+    info.offset === null
+      ? ""
+      : `0x${info.offset.toString(16).toUpperCase()} (${info.offset.toLocaleString("ko-KR")})`;
+  const facts: TailFact[] = [
+    {
+      term: "소스",
+      // 원본도 파티션도 없으면 두 사유를 함께 적는다 (어느 쪽도 지우지 않는다).
+      missing: target.sourcePath || partition ? null : `${TAIL_REASONS.source} · ${TAIL_REASONS.partition}`,
+      value: (
+        <>
           <span className="meta-tail-sub">{partitionText}</span>{" "}
           {target.sourcePath ? (
             <button
@@ -1342,54 +1365,101 @@ export function EvidenceTail({
             >
               {target.sourcePath}
             </button>
-          ) : (
-            TAIL_REASONS.source
-          )}
-        </dd>
-        <dt>복구 방법</dt>
-        <dd>
-          {info.recovery !== "—" ? info.recovery : TAIL_REASONS.recovery}
+          ) : null}
+        </>
+      ),
+    },
+    {
+      term: "복구 방법",
+      missing: info.recovery !== "—" ? null : TAIL_REASONS.recovery,
+      value: (
+        <>
+          {info.recovery}
           {/* R3 §3.3: a carved row names where in its source it was carved from. */}
           {info.recovery === RECOVERY_LABELS.carving && info.offset !== null
             ? ` · 오프셋 0x${info.offset.toString(16).toUpperCase()}`
             : null}
           {info.sourceId ? <span className="mono"> ({info.sourceId})</span> : null}
-        </dd>
-        <dt>삭제된 출처</dt>
-        <dd>{info.deletion !== "—" ? info.deletion : TAIL_REASONS.deletion}</dd>
-        <dt>위치</dt>
-        <dd>
-          {info.offset !== null ? (
-            <button
-              type="button"
-              className="viewer-button mono"
-              title="헥스 보기에서 이 오프셋을 강조해 엽니다."
-              onClick={() => onOpenHex(info.offset as number)}
-            >
-              0x{info.offset.toString(16).toUpperCase()} ({info.offset.toLocaleString("ko-KR")})
-            </button>
-          ) : (
-            TAIL_REASONS.offset
-          )}
-        </dd>
-        <dt>증거 번호</dt>
-        <dd className="mono viewer-break">
+        </>
+      ),
+    },
+    {
+      term: "삭제된 출처",
+      missing: info.deletion !== "—" ? null : TAIL_REASONS.deletion,
+      value: info.deletion,
+    },
+    {
+      term: "위치",
+      missing: info.offset !== null ? null : TAIL_REASONS.offset,
+      value:
+        info.offset === null ? null : headOpensOffset ? (
+          <span className="mono">{offsetText}</span>
+        ) : (
+          <button
+            type="button"
+            className="viewer-button mono"
+            title="헥스 보기에서 이 오프셋을 강조해 엽니다."
+            onClick={() => onOpenHex(info.offset as number)}
+          >
+            {offsetText}
+          </button>
+        ),
+    },
+    {
+      term: "증거 번호",
+      missing: null,
+      value: (
+        <span className="mono viewer-break">
           {target.runId}
           {currentRun ? ` · ${runDisplayName(currentRun)}` : ""}
-        </dd>
-        <dt>파서 버전</dt>
-        <dd className="mono">{parser ?? TAIL_REASONS.parser}</dd>
-        <dt>원본 행</dt>
-        <dd>
-          {origin ? (
-            <a className="viewer-button" href={serializeRoute(origin)}>
-              원본 아티팩트 행으로 이동
-            </a>
-          ) : (
-            TAIL_REASONS.origin
-          )}
-        </dd>
-      </dl>
+        </span>
+      ),
+    },
+    {
+      term: "파서 버전",
+      missing: parser ? null : TAIL_REASONS.parser,
+      value: <span className="mono">{parser}</span>,
+    },
+    {
+      term: "원본 행",
+      missing: origin ? null : TAIL_REASONS.origin,
+      value: origin ? (
+        <a className="viewer-button" href={serializeRoute(origin)}>
+          원본 아티팩트 행으로 이동
+        </a>
+      ) : null,
+    },
+  ];
+  const known = facts.filter((fact) => fact.missing === null);
+  const absent = facts.filter((fact) => fact.missing !== null);
+  return (
+    <section aria-label="증거 정보" data-testid="evidence-info" className="meta-evidence-tail">
+      <h3 className="viewer-subtitle">증거 정보</h3>
+      {known.length ? (
+        <dl className="viewer-dl">
+          {known.map((fact) => (
+            <Fragment key={fact.term}>
+              <dt>{fact.term}</dt>
+              <dd className="viewer-break">{fact.value}</dd>
+            </Fragment>
+          ))}
+        </dl>
+      ) : null}
+      {absent.length ? (
+        <details className="viewer-details" data-testid="evidence-info-empty">
+          <summary>
+            값 없음 {absent.length}/{TAIL_FACT_COUNT}
+          </summary>
+          <dl className="viewer-dl">
+            {absent.map((fact) => (
+              <Fragment key={fact.term}>
+                <dt>{fact.term}</dt>
+                <dd className="viewer-break">{fact.missing}</dd>
+              </Fragment>
+            ))}
+          </dl>
+        </details>
+      ) : null}
     </section>
   );
 }

@@ -16,6 +16,7 @@ from typing import Any
 
 from fastapi import HTTPException
 
+from ...core.collector_errors import PARSER_ERROR_REASONS, REASON_LABELS_KO
 from ...core.jobs import RunJob, RunJobStore
 from .helpers import get_job, get_output_path
 from .tree import read_output_key
@@ -46,7 +47,17 @@ FIXED_REASONS = {
     "other-warning": "기타 경고",
     "other-notice": "기타 알림",
 }
-ALL_REASON_LABELS = {**{rid: label for rid, label, _ in WARNING_REASONS}, **FIXED_REASONS}
+#: A collection failure the collector could classify groups by its reason code,
+#: so "잠긴 파일 12건" does not sit in the same bucket as 12 corrupt files.
+PARSER_ERROR_REASON_IDS = {reason: f"parser-error-{reason}" for reason in PARSER_ERROR_REASONS}
+PARSER_ERROR_REASON_LABELS = {
+    reason_id: f"파서 오류 - {REASON_LABELS_KO[reason]}" for reason, reason_id in PARSER_ERROR_REASON_IDS.items()
+}
+ALL_REASON_LABELS = {
+    **{rid: label for rid, label, _ in WARNING_REASONS},
+    **FIXED_REASONS,
+    **PARSER_ERROR_REASON_LABELS,
+}
 
 
 def classify_warning(message: str, level: str) -> str:
@@ -103,7 +114,9 @@ def collect_problem_items(store: RunJobStore, run_id: str, job: RunJob) -> list[
             kind = str(name).removeprefix("artifacts_")
             for error in errors:
                 message = error if isinstance(error, str) else json.dumps(error, ensure_ascii=False)
-                items.append({"reason_id": "parser-error", "source": "parser_error", "step": f"artifacts-{kind}",
+                reason = error.get("reason") if isinstance(error, Mapping) else None
+                reason_id = PARSER_ERROR_REASON_IDS.get(str(reason), "parser-error")
+                items.append({"reason_id": reason_id, "source": "parser_error", "step": f"artifacts-{kind}",
                               "level": "error", "message": message})
     silent = summary.get("silent_failure_detection")
     if isinstance(silent, Mapping) and isinstance(silent.get("checks"), list):
