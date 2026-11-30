@@ -1,0 +1,128 @@
+"""Run receipts and classification share the captured revision of each folder feed."""
+
+import hashlib
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from rapidtriage.core import run
+from rapidtriage.core.files import load_known_good_hash_feeds
+
+
+class FolderFeedTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name).resolve()
+        self.input = self.base / "evidence"
+        self.input.mkdir()
+        self.output = self.base / "output"
+        self.folder = self.base / "feeds"
+        nested = self.folder / "subdir"
+        nested.mkdir(parents=True)
+        self.feeds = []
+        for dirname, name in ((self.folder, "first"), (nested, "second")):
+            data = name.encode()
+            (self.input / f"{name}.txt").write_bytes(data)
+            feed = dirname / f"{name}.sha256"
+            feed.write_text(hashlib.sha256(data).hexdigest() + "\n", encoding="utf-8")
+            self.feeds.append(feed)
+
+    def run_case(self, **kwargs):
+        return run.run_triage_mode(
+            self.input, mode="fraud", output_dir=self.output,
+            known_good_hash_feeds=[self.folder], hide_known_good=True,
+            case_db=False, read_only=True, **kwargs,
+        )
+
+    def read_output(self, filename):
+        return json.loads((self.output / filename).read_text(encoding="utf-8"))
+
+    def test_folder_receipt_classification_and_resume_bind_each_member(self):
+        self.run_case()
+        audit = self.read_output("rapidtriage-run-audit.json")
+        records = audit["provenance"]["options"]["known_good_hash_feed_files"]
+        self.assertEqual([Path(record["path"]) for record in records], self.feeds)
+        for record, feed in zip(records, self.feeds):
+            data = feed.read_bytes()
+            self.assertEqual(Path(record["archived_copy"]).read_bytes(), data)
+            self.assertEqual(record["sha256"], hashlib.sha256(data).hexdigest())
+            self.assertEqual(record["size"], len(data))
+        files = self.read_output("rapidtriage-files.json")
+        suppressed = files["known_good_suppressed_candidates"]
+        self.assertEqual({row["name"] for row in suppressed}, {"first.txt", "second.txt"})
+        self.assertEqual({row["known_good_match"]["feed_name"] for row in suppressed},
+                         {feed.name for feed in self.feeds})
+
+        self.feeds[0].write_text("0" * 64 + "\n", encoding="utf-8")
+        self.run_case(resume=True)
+        newer = self.read_output("rapidtriage-files.json")
+        self.assertNotEqual(newer["stage_reuse"], files["stage_reuse"])
+        self.assertEqual([row["name"] for row in newer["known_good_suppressed_candidates"]], ["second.txt"])
+
+    def test_changed_member_during_run_is_recorded_as_failure(self):
+        build_bindings = run.run_stage_reuse_bindings
+
+        def change_member(**kwargs):
+            feed = self.feeds[0]
+            original = feed.stat()
+            feed.write_bytes(b"0" * 64 + b"\n")
+            os.utime(feed, ns=(original.st_atime_ns, original.st_mtime_ns))
+            return build_bindings(**kwargs)
+
+        with patch.object(run, "run_stage_reuse_bindings", side_effect=change_member):
+            with self.assertRaisesRegex((ValueError, OSError), "changed|identity|revision"):
+                self.run_case()
+        progress = self.read_output("rapidtriage-run-progress.json")
+        self.assertEqual(progress["status"], "failed")
+        self.assertIn(self.feeds[0].name, str(progress["error"]))
+
+    def test_classification_reads_archives_without_reopening_sources(self):
+        records = run.archive_known_good_feeds([self.folder], self.output / "archive")
+        for feed in self.feeds:
+            feed.unlink()
+        index = load_known_good_hash_feeds([], archived=records)
+        self.assertEqual(index["feed_paths"], self.feeds)
+        self.assertEqual(index["hashes"]["sha256"], {hashlib.sha256(name).hexdigest()
+                                                     for name in (b"first", b"second")})
+
+    def test_revised_archive_refuses_classification(self):
+        bindings = run.run_stage_reuse_bindings
+
+        def change_archive(**kwargs):
+            archive = self.output / run.KNOWN_GOOD_FEED_ARCHIVE_DIR_NAME
+            files = sorted(archive.glob("*.sha256"))
+            if files:
+                files[0].write_bytes(b"revised synthetic archive")
+            return bindings(**kwargs)
+
+        with patch.object(run, "run_stage_reuse_bindings", side_effect=change_archive):
+            with self.assertRaisesRegex((ValueError, OSError), "changed"):
+                self.run_case()
+        progress = self.read_output("rapidtriage-run-progress.json")
+        self.assertEqual(progress["status"], "failed")
+        self.assertIn("feed", str(progress["error"]))
+
+    def test_folder_member_link_is_refused(self):
+        link = self.folder / "alias.sha256"
+        link.symlink_to(self.feeds[0])
+        with self.assertRaisesRegex((ValueError, OSError), "link"):
+            self.run_case()
+        self.assertIn(link.name, str(self.read_output("rapidtriage-run-progress.json")["error"]))
+
+    def test_feed_change_during_output_inventory_refuses_receipt(self):
+        inventory = run.audited_run_outputs
+
+        def inventory_with_revision(*args, **kwargs):
+            result = inventory(*args, **kwargs)
+            self.feeds[0].write_text("1" * 64 + "\n", encoding="utf-8")
+            return result
+
+        with patch.object(run, "audited_run_outputs", side_effect=inventory_with_revision):
+            with self.assertRaisesRegex(OSError, "changed"):
+                self.run_case()
+        self.assertEqual(self.read_output("rapidtriage-run-progress.json")["status"], "failed")
+        self.assertFalse((self.output / "rapidtriage-run-audit.json").exists())

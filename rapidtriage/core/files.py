@@ -6,11 +6,13 @@ import difflib
 import fnmatch
 import glob
 import hashlib
+import io
 import json
 import os
 import re
 import stat as stat_module
 import sys
+import tempfile
 import threading
 import zipfile
 from collections import Counter
@@ -1355,18 +1357,18 @@ def _parsed_feeds(
     if archived is not None:
         for record in archived:
             source = Path(str(record["path"]))
-            if not record["archived_copy"]:
-                # Folder arguments in older callers have no single archived file.
-                yield from _parsed_feeds([source], None)
-                continue
-            with open_approved(Path(str(record["archived_copy"]))) as stream:
+            # Parse the same private bytes that were hashed. ZIP parsing seeks,
+            # so spool that container to disk as it grows beyond the RAM limit.
+            buffer = tempfile.SpooledTemporaryFile(max_size=1024 * 1024) if source.suffix.lower() == ".zip" else io.BytesIO()
+            with buffer, open_approved(Path(str(record["archived_copy"]))) as stream:
                 digest = hashlib.sha256()
                 for chunk in iter(lambda: stream.read(1024 * 1024), b""):
                     digest.update(chunk)
+                    buffer.write(chunk)
                 if digest.hexdigest() != record["sha256"]:
                     raise FileScanError(f"archived known-good feed digest changed: {source}")
-                stream.seek(0)
-                parsed = _parse_known_good_stream(source, stream)
+                buffer.seek(0)
+                parsed = _parse_known_good_stream(source, buffer)
             yield source, parsed
         return
     for path in expand_known_good_hash_feed_paths(paths):

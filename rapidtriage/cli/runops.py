@@ -233,7 +233,9 @@ def apply_replay_audit(args: argparse.Namespace, parser: argparse.ArgumentParser
     args.eventlog_structure_rows = bool(eventlog_options.get("structure_rows"))
     args.eventlog_record_detail = eventlog_options.get("record_detail")
     args.eventlog_evtx_engine = eventlog_options.get("evtx_engine")
-    if options.get("known_good_hash_feeds") and not options.get("known_good_hash_feed_files"):
+    # A current receipt can explicitly attest to an empty folder at run start.
+    empty_snapshot = options.get("known_good_feed_snapshot_version") == 1 and options.get("known_good_hash_feed_files") == []
+    if options.get("known_good_hash_feeds") and not options.get("known_good_hash_feed_files") and not empty_snapshot:
         parser.error("--replay-audit: 감사 기록에 알려진 정상 해시 목록의 판본(SHA-256)이 없어 같은 목록을 특정할 수 없습니다.")
     archive_dir = audit_path.parent / KNOWN_GOOD_FEED_ARCHIVE_DIR_NAME
     feeds: list[str] = []

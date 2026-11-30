@@ -5,7 +5,7 @@ import hashlib
 import json
 import os
 import shutil
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 
 from .approved_inputs import FileIdentity, input_record, open_approved
@@ -126,6 +126,7 @@ def write_audit_record(
     input_files: Sequence[tuple[str, Path]] | None = None,
     input_records: Sequence[Mapping[str, object]] = (),
     output_files: Sequence[tuple[str, Path]] | None = None,
+    verify_outputs: Callable[[], Sequence[Mapping[str, object]]] | None = None,
     notes: Sequence[str] | None = None,
     input_root_inventory_max_files: int | None = DEFAULT_AUDIT_ROOT_FILE_LIMIT,
     input_root_inventory_max_dirs: int | None = DEFAULT_AUDIT_ROOT_DIR_LIMIT,
@@ -159,6 +160,10 @@ def write_audit_record(
             ]
         },
     }
+    if verify_outputs is not None:
+        # A large output inventory can take time. Check volatile inputs and
+        # their archived copies immediately before publishing the receipt.
+        payload["integrity"]["generated_outputs"].extend(verify_outputs())
     audit_path.parent.mkdir(parents=True, exist_ok=True)
     audit_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2, default=json_default) + "\n", encoding="utf-8")
     return payload

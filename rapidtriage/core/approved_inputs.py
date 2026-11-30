@@ -44,10 +44,13 @@ def approved_parent_fd(path: Path) -> Iterator[int | None]:
         os.close(fd)
 
 
-def approve_path(path: Path) -> FileIdentity:
-    with approved_parent_fd(path) as parent:
-        info = (path.lstat() if parent is None
-                else os.stat(path.name or ".", dir_fd=parent, follow_symlinks=False))
+def approve_path(path: Path, *, dir_fd: int | None = None) -> FileIdentity:
+    if dir_fd is not None:
+        info = os.stat(path.name, dir_fd=dir_fd, follow_symlinks=False)
+    else:
+        with approved_parent_fd(path) as parent:
+            info = (path.lstat() if parent is None
+                    else os.stat(path.name or ".", dir_fd=parent, follow_symlinks=False))
     if not info.st_ino:
         raise OSError(f"Filesystem returned no file identity: {path}")
     if info_is_link(info) or not (stat.S_ISREG(info.st_mode) or stat.S_ISDIR(info.st_mode)):
@@ -82,3 +85,24 @@ def input_record(path: Path, label: str, identity: FileIdentity, digest: str) ->
         "path": str(path), "label": label, "size": identity[2], "sha256": digest,
         "modified_at": dt.datetime.fromtimestamp(identity[3] / 1e9, tz=dt.timezone.utc).isoformat(),
     }
+
+
+@contextmanager
+def approved_directory(path: Path, expected: FileIdentity) -> Iterator[int | None]:
+    """Pin a directory for relative operations, checking its name on exit."""
+    if not stat.S_ISDIR(expected[4]) or approve_path(path) != expected:
+        raise OSError(f"Approved directory changed: {path}")
+    with approved_parent_fd(path) as parent:
+        if parent is None or os.listdir not in os.supports_fd:
+            yield None
+        else:
+            fd = os.open(path.name or ".", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+            try:
+                if _identity(os.fstat(fd)) != expected:
+                    raise OSError(f"Approved directory changed before open: {path}")
+                yield fd
+            finally:
+                os.close(fd)
+    # Writing an archive changes the directory's size and mtime.
+    if approve_path(path)[:2] != expected[:2]:
+        raise OSError(f"Approved directory changed while open: {path}")
