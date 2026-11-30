@@ -1,5 +1,5 @@
 {
- "version": "2d3936ffcc2424cb",
+ "version": "737307f5b26c02a8",
  "families": [
   {
    "id": "sam-account",
@@ -2157,8 +2157,7 @@
      "semantic": "credential",
      "semantic_when": {
       "mask_reason": [
-       "secret-field-name",
-       "secret-pattern-redacted"
+       "secret-field-name"
       ]
      },
      "label": "값 미리보기"

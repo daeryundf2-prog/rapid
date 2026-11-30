@@ -595,11 +595,12 @@ families:
     aliases:
     - storage_key_hex
   - key: value_preview
+    # Only a value the key named a secret is a credential row (like 자동완성): a body
+    # that merely had a token redacted inside it is still a body, not a credential.
     semantic: credential
     semantic_when:
       mask_reason:
       - secret-field-name
-      - secret-pattern-redacted
     label: 값 미리보기
   - key: value_length
     label: 값 길이
