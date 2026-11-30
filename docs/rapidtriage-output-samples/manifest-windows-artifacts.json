@@ -14439,6 +14439,7 @@
             "export_failed_locations_truncated": false,
             "export_missing_row_count": 0,
             "export_missing_row_count_status": "exact",
+            "export_xml_shape": "event-log",
             "text_truncated_rows": 0,
             "payload_truncated_rows": 0,
             "text_truncated_field_counts": [],

@@ -353,15 +353,14 @@ test("Q-F14/Q-F15: R/X/B marks show one verdict glyph each, never a row tint; th
   const viewer = page.getByRole("region", { name: "원본 뷰어" });
   await viewer.getByRole("tab", { name: /메타/ }).click();
   const tail = viewer.getByTestId("evidence-info");
-  await expect(tail.getByRole("term")).toHaveText([
-    "소스",
-    "복구 방법",
-    "삭제된 출처",
-    "위치",
-    "증거 번호",
-    "파서 버전",
-    "원본 행",
-  ]);
+  // Facts without a value fold into "값 없음 n/7" (#138); expanding it shows all seven, each with
+  // its value or the reason it has none.
+  await expect(tail.getByRole("term").first()).toBeVisible();
+  const empty = tail.getByTestId("evidence-info-empty");
+  if (await empty.count()) await empty.locator("summary").click();
+  await expect
+    .poll(async () => (await tail.getByRole("term").allInnerTexts()).map((t) => t.trim()).sort())
+    .toEqual(["소스", "복구 방법", "삭제된 출처", "위치", "증거 번호", "파서 버전", "원본 행"].sort());
   for (const dd of await tail.getByRole("definition").allInnerTexts()) expect(dd.trim()).not.toBe("—");
 });
 

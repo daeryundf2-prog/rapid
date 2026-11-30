@@ -333,6 +333,9 @@ test("Q-A1: keyboard-only loop (palette search, J x3, Enter, hex mode, R, review
 
   // Switch to the hex mode tab with arrow keys (roving tablist).
   const tablist = viewer.getByRole("tablist");
+  // The row's preview loads after a 180ms settle (#137), so the tablist starts as 메타 alone and
+  // the content tabs join it when the preview arrives; arrow through the full set.
+  await expect(tablist.getByRole("tab", { name: /hex|헥스/i })).toBeVisible();
   await tablist.getByRole("tab", { selected: true }).focus();
   for (let i = 0; i < 6; i++) {
     const name = await page.evaluate(() => document.activeElement?.textContent ?? "");
