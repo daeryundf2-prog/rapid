@@ -12,6 +12,7 @@ stay bound to the evidence's own segment paths.
 
 from __future__ import annotations
 
+import functools
 import os
 import re
 import stat
@@ -27,10 +28,37 @@ from ..approved_inputs import (
 from ..disk_image import is_raw_image_path
 from ..e01 import is_e01_path
 
+_EWF_LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+
+def ewf_segment_suffixes(selected_suffix: str) -> Iterator[str]:
+    """EnCase segment extensions after ``.E01`` / ``.Ex01``, in order.
+
+    ``E01``-``E99``, then ``EAA``-``EZZ``, ``FAA``-``FZZ``, ... ``ZZZ`` (``Ex01``-``Ex99``,
+    ``ExAA``-``ExZZ``, ``FxAA``, ... for the Ex family), as libewf names them.
+    """
+    infix = "x" if selected_suffix.lower() == ".ex01" else ""
+    for number in range(1, 100):
+        yield f".E{infix}{number:02d}"
+    for first in _EWF_LETTERS[_EWF_LETTERS.index("E"):]:
+        for second in _EWF_LETTERS:
+            for third in _EWF_LETTERS:
+                yield f".{first}{infix}{second}{third}"
+
+
+def _ewf_segments(path: Path, entries: list[str]) -> list[Path]:
+    """The selected ``.E01``/``.Ex01`` and its contiguous segments (a gap ends the set)."""
+    by_name = {name.casefold(): name for name in entries}
+    segments: list[Path] = []
+    for suffix in ewf_segment_suffixes(path.suffix):
+        name = by_name.get(f"{path.stem}{suffix}".casefold())
+        if name is None:
+            break
+        segments.append(path.with_name(name))
+    return segments or [path]
+
 
 def _segment_pattern(path: Path) -> str | None:
-    if is_e01_path(path):
-        return re.escape(path.stem) + re.escape(path.suffix[:-2]) + r"\d{2}"
     if is_raw_image_path(path) and path.suffix[1:].isdigit():
         return re.escape(path.stem) + r"\.\d+"
     # Split WIM images use install.swm, install2.swm, ... in the same directory.
@@ -42,7 +70,7 @@ def _segment_pattern(path: Path) -> str | None:
 def image_input_paths(path: Path) -> list[Path]:
     """The selected name and sibling image segments, without resolving a link."""
     pattern = _segment_pattern(path)
-    if pattern is None:
+    if pattern is None and not is_e01_path(path):
         return [path]
     with approved_parent_fd(path) as directory:
         entries = os.listdir(directory if directory is not None else path.parent)
@@ -55,6 +83,9 @@ def image_input_paths(path: Path) -> list[Path]:
                 if name.casefold() == path.name.casefold() and approve_path(candidate) == selected:
                     path = candidate
                     break
+    if is_e01_path(path):
+        segments = _ewf_segments(path, entries)
+        return [path, *(segment for segment in segments if segment != path)]
     siblings = [
         path.with_name(name) for name in entries
         if name != path.name and name.startswith(path.stem) and re.fullmatch(pattern, name, re.IGNORECASE)
@@ -72,10 +103,19 @@ def check_approved_root(path: Path, expected: FileIdentity) -> None:
         raise OSError(f"Approved input changed: {path}")
 
 
+@functools.cache
+def _ewf_suffix_set(selected_suffix: str) -> frozenset[str]:
+    return frozenset(suffix.casefold() for suffix in ewf_segment_suffixes(selected_suffix))
+
+
 def _is_segment_of(selected: Path, candidate: Path) -> bool:
     """Whether ``candidate`` is named as a segment of the image ``selected`` (same folder)."""
     if candidate.parent != selected.parent:
         return False
+    if is_e01_path(selected):
+        return candidate.stem.casefold() == selected.stem.casefold() and candidate.suffix.casefold() in (
+            _ewf_suffix_set(selected.suffix.casefold())
+        )
     pattern = _segment_pattern(selected)
     return candidate == selected or bool(pattern and re.fullmatch(pattern, candidate.name, re.IGNORECASE))
 

@@ -92,3 +92,37 @@ class ApprovedImageTests(unittest.TestCase):
                 self.assertEqual(staged.with_suffix(".E02").read_bytes(), b"second")
                 self.assertEqual(len(list(staged.parent.iterdir())), 2)
 
+
+class EwfSegmentSetTests(unittest.TestCase):
+    """PR #198 review P1: EnCase segments after E99 (EAA, EAB, ...) belong to the approved set."""
+
+    def build(self, folder: Path, suffixes: list[str]) -> Path:
+        for suffix in suffixes:
+            (folder / f"disk{suffix}").write_bytes(suffix.encode())
+        return folder / "disk.E01"
+
+    def test_segments_past_e99_are_listed_approved_and_checked(self):
+        from rapidtriage.core.run.approved_image import approved_image, image_input_paths
+
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp).resolve()
+            suffixes = [f".E{number:02d}" for number in range(1, 100)] + [".EAA", ".EAB"]
+            source = self.build(folder, suffixes)
+            (folder / "disk.zip").write_bytes(b"not a segment")
+            (folder / "disk.EAD").write_bytes(b"after a gap")
+            members = image_input_paths(source)
+            self.assertEqual([member.suffix for member in members], suffixes)
+            approved = {str(member): identity(member) for member in members}
+            with approved_image(source, approved) as image_path:
+                self.assertEqual(image_path, source)
+            (folder / "disk.EAC").write_bytes(b"appended")
+            with self.assertRaisesRegex(OSError, "segment set changed"):
+                with approved_image(source, approved):
+                    self.fail("an appended segment reached the reader")
+
+    def test_ex01_family_continues_with_letters(self):
+        from rapidtriage.core.run.approved_image import ewf_segment_suffixes
+
+        suffixes = list(ewf_segment_suffixes(".Ex01"))
+        self.assertEqual(suffixes[98:101], [".Ex99", ".ExAA", ".ExAB"])
+        self.assertEqual(list(ewf_segment_suffixes(".E01"))[98 + 676:98 + 678], [".EZZ", ".FAA"])
