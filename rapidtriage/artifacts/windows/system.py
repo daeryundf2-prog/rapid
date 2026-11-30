@@ -270,6 +270,26 @@ SYSTEM_TRUSTED_TOOLS = {
     "wmi explorer",
 }
 ZONE_IDENTIFIER_PATTERN = re.compile(r"(?i)(?P<target>.+)(?::Zone\.Identifier|\.Zone\.Identifier)$")
+#: ZoneId 숫자의 뜻(URLZONE_*). 숫자만 보여주면 3 이 인터넷이라는 걸 외우게 된다.
+ZONE_ID_NAMES_KO = {
+    "0": "로컬 컴퓨터",
+    "1": "로컬 인트라넷",
+    "2": "신뢰할 수 있는 사이트",
+    "3": "인터넷",
+    "4": "제한된 사이트",
+}
+
+
+def zone_host_file_path(path: Path) -> str:
+    """Zone.Identifier 스트림이 붙어 있는 원본 파일의 경로."""
+    text = str(path.resolve())
+    for suffix in (":Zone.Identifier", ".Zone.Identifier"):
+        lowered = text.lower()
+        if lowered.endswith(suffix.lower()):
+            return text[: -len(suffix)]
+    return text
+
+
 REMOTE_CONTROL_PRODUCTS = {
     "anydesk": ("anydesk", "ad_svc.trace"),
     "teamviewer": ("teamviewer", "connections_incoming", "tvnetwork"),
@@ -5029,6 +5049,7 @@ def collect_zone_identifier_ads(root: Path) -> Iterable[ArtifactRecord]:
         target_name = match.group("target") if match else path.name
         fields = parse_key_value_file(path)
         stat_result = path.stat()
+        zone_id = fields.get("ZoneId", "")
         yield ArtifactRecord(
             provider=WindowsSystemArtifactsProvider.name,
             artifact_type="zone-identifier",
@@ -5037,9 +5058,16 @@ def collect_zone_identifier_ads(root: Path) -> Iterable[ArtifactRecord]:
             details={
                 **source_details(path, "ini-ads-export"),
                 "target_name": target_name,
-                "zone_id": fields.get("ZoneId", ""),
+                # 대상 파일의 전체 경로: ":Zone.Identifier" 를 떼면 원본 파일이다. 계열이
+                # host_file_path 를 기본 열로 두는데 백엔드가 내지 않아 공백이었다.
+                "host_file_path": zone_host_file_path(path),
+                "stream_name": path.name.split(":", 1)[1] if ":" in path.name else "Zone.Identifier",
+                "zone_id": zone_id,
+                # 숫자만으로는 읽히지 않는다. 3 이 인터넷이라는 걸 외우게 하지 않는다.
+                "zone_name": ZONE_ID_NAMES_KO.get(zone_id, ""),
                 "referrer_url": fields.get("ReferrerUrl", ""),
                 "host_url": fields.get("HostUrl", ""),
+                "last_writer_package_family_name": fields.get("LastWriterPackageFamilyName", ""),
                 "fields": fields,
                 "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
                 "raw_preview": preview_text(path),
@@ -6743,13 +6771,19 @@ def parse_firewall_log(path: Path) -> list[dict[str, str]]:
 
 
 def parse_key_value_file(path: Path, *, limit: int | None = 300) -> dict[str, str]:
+    """``key=value`` 줄을 읽는다. 널 바이트는 떼어낸다.
+
+    ``str.strip()`` 은 공백만 떼고 ``\\x00`` 은 남긴다. Zone.Identifier 같은 ADS 는 널로
+    끝나는 경우가 흔해서 실제 사건 수집의 63건이 전부 ``ZoneId`` 값이 ``"2\\x00"`` 으로
+    나왔다 — 화면에도 그대로 찍히고 ``"2"`` 와 비교해도 걸리지 않는다.
+    """
     fields: dict[str, str] = {}
     for line in read_lines(path, limit=limit):
-        stripped = line.strip()
+        stripped = line.strip().strip("\x00").strip()
         if not stripped or stripped.startswith("[") or "=" not in stripped:
             continue
         key, value = stripped.split("=", 1)
-        fields[key.strip()] = value.strip()
+        fields[key.strip().strip("\x00").strip()] = value.strip().strip("\x00").strip()
     return fields
 
 
