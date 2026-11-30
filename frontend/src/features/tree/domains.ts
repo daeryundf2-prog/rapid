@@ -563,6 +563,21 @@ export const DOMAINS: readonly DomainDef[] = [
         target: a("macos-knowledgec", ["macos-knowledgec-event", "macos-knowledgec-diagnostic"]),
         typeLabels: { "macos-knowledgec-event": "활동 기록", "macos-knowledgec-diagnostic": "수집 진단" },
       },
+      {
+        id: "os-macos-quarantine",
+        label: "macOS 격리 기록(파일 출처)",
+        target: a("macos-system", ["macos-quarantine-event"]),
+      },
+      {
+        id: "os-macos-tcc",
+        label: "macOS 개인정보 권한(TCC)",
+        target: a("macos-system", ["macos-tcc-permission"]),
+      },
+      {
+        id: "os-macos-launch-agent",
+        label: "macOS 자동 실행(LaunchAgent)",
+        target: a("macos-system", ["macos-launch-agent"]),
+      },
       { id: "os-installed", label: "설치 프로그램(Windows)", target: a("windows-system", ["uwp-package"]) },
       { id: "os-installed-linux", label: "설치 패키지(Linux)", target: a("linux-system", ["linux-package"]) },
       { id: "os-tasks", label: "작업 스케줄러", target: a("windows-system", ["task-scheduler-task"]) },
