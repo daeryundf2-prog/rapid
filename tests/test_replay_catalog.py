@@ -57,7 +57,10 @@ class ReplayCatalogTests(unittest.TestCase):
         self.assertEqual(rendered_event(self.replay), expected)
         settings = read_json(self.replay / self.audit.name)["provenance"]["options"]["collector_options"]["eventlog"]
         for key, value in self.options.items():
-            self.assertEqual(settings[key], value)
+            if key == "message_catalog_path":
+                self.assertTrue(Path(settings[key]).samefile(value))
+            else:
+                self.assertEqual(settings[key], value)
 
     def test_replay_refuses_changed_missing_and_unversioned_catalog(self):
         audit = read_json(self.audit)

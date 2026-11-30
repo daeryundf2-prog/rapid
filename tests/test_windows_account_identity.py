@@ -1,8 +1,10 @@
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 
 from rapidtriage.artifacts.windows.os_account import WindowsOsAccountProvider
+from tests.windows_artifact_fixtures import sam_f_reg_hex, sam_v_reg_hex
 
 
 def collect_export(text):
@@ -13,6 +15,37 @@ def collect_export(text):
 
 
 class WindowsAccountIdentityTests(unittest.TestCase):
+    def test_reg_exe_names_default_joins_numbered_sam_user(self):
+        stamp = datetime(2024, 1, 1, tzinfo=timezone.utc)
+        f_bytes = sam_f_reg_hex(last_logon=stamp, password_last_set=stamp, rid=1001, uac=0x0200)
+        records = collect_export(rf"""Windows Registry Editor Version 5.00
+
+[HKEY_LOCAL_MACHINE\SAM\SAM\Domains\Account]
+"V"=hex:01,04,00,00,00,00,00,05,15,00,00,00,0b,00,00,00,16,00,00,00,21,00,00,00
+
+[HKEY_LOCAL_MACHINE\SAM\SAM\Domains\Account\Users\Names\alice]
+@=hex(3e9):
+
+[HKEY_LOCAL_MACHINE\SAM\SAM\Domains\Account\Users\000003E9]
+"F"=hex:{f_bytes}
+"V"=hex:{sam_v_reg_hex("alice")}
+
+[HKEY_LOCAL_MACHINE\SAM\SAM\Domains\Builtin\Aliases\Names\Administrators]
+"Members"="S-1-5-21-11-22-33-1001"
+"MemberNames"="alice"
+
+[HKEY_LOCAL_MACHINE\SYSTEM\ControlSet001\Services\AliceSvc]
+"ObjectName"=".\\alice"
+""")
+        accounts = [row.details for row in records if row.artifact_type == "windows-account-lifecycle"]
+        self.assertEqual(len(accounts), 1)
+        account = accounts[0]
+        self.assertEqual((account["rid"], account["user_name"]), ("000003E9", "alice"))
+        self.assertEqual(set(account["sam_binary_fields"]), {"F", "V"})
+        self.assertEqual([g["group_name"] for g in account["group_membership_hints"]], ["Administrators"])
+        services = account["account_security_context"]["service_account_matches"]
+        self.assertEqual([s["service_name"] for s in services], ["AliceSvc"])
+
     def test_group_membership_requires_matching_principal(self):
         sid = "S-1-5-21-11-22-33-1001"
         other_rid = "S-1-5-21-11-22-33-1002"
@@ -100,18 +133,45 @@ class WindowsAccountIdentityTests(unittest.TestCase):
 
     def test_rid_corroboration_requires_one_intact_account_domain_sid(self):
         export = r"""
+[HKLM\SAM\SAM\Domains\Account]
+"V"=hex:00,00,01,04,00,00,00,00,00,05,15,00,00,00,0b,00,00,00,\
+  16,00,00,00,21,00,00,00
+
 [HKLM\SAM\SAM\Domains\Account\Users\Names\probe]
 @=dword:000003ed
 """
         for group, members in [
             ("Administrators", "S-1-5-32-1005"),
             ("Guests", "S-1-5-21-11-22-33-1005,S-1-5-21-11-22-33-1009.bak"),
+            ("Remote Desktop Users", "S-1-5-21-44-55-66-1005"),
             ("Users", "S-1-5-21-11-22-33-1005"),
         ]:
             export += f'\n[HKLM\\SAM\\SAM\\Domains\\Builtin\\Aliases\\Names\\{group}]\n'
             export += f'"MemberNames"="probe"\n"MemberSids"="{members}"\n'
         row = next(row for row in collect_export(export) if row.artifact_type == "windows-account-lifecycle")
         self.assertEqual([g["group_name"] for g in row.details["group_membership_hints"]], ["Users"])
+        self.assertIn("account-domain-mismatch", row.details["group_membership_unresolved_reasons"])
+
+    def test_single_same_rid_requires_verifiable_machine_domain(self):
+        account = r"""
+[HKLM\SAM\SAM\Domains\Account\Users\Names\probe]
+@=hex(3ed):
+
+[HKLM\SAM\SAM\Domains\Builtin\Aliases\Names\Administrators]
+"MemberNames"="probe"
+"MemberSids"="S-1-5-21-11-22-33-1005"
+"""
+        root = r"[HKLM\SAM\SAM\Domains\Account]"
+        domain_v = '"V"=hex:01,04,00,00,00,00,00,05,15,00,00,00,0b,00,00,00,16,00,00,00,21,00,00,00'
+        for domain in ("", root + "\n" + domain_v[:-3], root + "\n" + domain_v.replace("0b,", "XX,0b,"),
+                       root.replace("HKLM", "HKCU") + "\n" + domain_v,
+                       root + "\n" + domain_v + "\n" + domain_v.replace("0b,", "0a,")):
+            with self.subTest(domain=domain):
+                rows = collect_export(domain + "\n" + account)
+                sam = next(row.details for row in rows if row.artifact_type == "windows-account-lifecycle")
+                self.assertEqual(sam["group_membership_hints"], [])
+                self.assertEqual(sam["account_security_context"]["privileged_group_count"], 0)
+                self.assertIn("account-domain-unconfirmed", sam["group_membership_unresolved_reasons"])
 
     def test_only_builtin_alias_membership_conveys_builtin_privileges(self):
         sid = "S-1-5-21-11-22-33-1005"

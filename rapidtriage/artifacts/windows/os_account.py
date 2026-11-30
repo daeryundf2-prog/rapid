@@ -25,7 +25,7 @@ PARSER_VERSION = "windows-os-account-v11"
 USER_PROFILE_ROOT = "Users"
 REGISTRY_EXPORT_EXT = ".reg"
 PROFILE_LIST_KEY = re.compile(
-    r"(?:HKEY_LOCAL_MACHINE|HKLM)\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList\\([^\\]+)",
+    r"\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList\\(.*)\Z",
     re.IGNORECASE,
 )
 SAM_HIVE_NAME = "SAM"
@@ -224,7 +224,7 @@ def collect_registry_export_hints(root: Path) -> Iterable[ArtifactRecord]:
             "time_zones": sorted(hints["time_zones"]),
             "profile_sids": sorted(hints["profile_sids"]),
             "unresolved_profile_keys": [
-                {"key": key, "reason": "invalid-profile-sid"} for key in sorted(hints["unresolved_profile_keys"])
+                {"key": key, "reason": reason} for key, reason in sorted(hints["unresolved_profile_keys"].items())
             ],
             "admin_group_hints": sorted(hints["admin_group_hints"]),
             "last_boot_times": sorted(hints["last_boot_times"]),
@@ -637,9 +637,10 @@ def parse_registry_hints(text: str) -> dict[str, object]:
     hints = {
         "computer_names": set(),
         "local_account_authorities": set(),
+        "sam_domain_sids": set(),
         "time_zones": set(),
         "profile_sids": set(),
-        "unresolved_profile_keys": set(),
+        "unresolved_profile_keys": {},
         "admin_group_hints": set(),
         "last_boot_times": set(),
         "shutdown_times": set(),
@@ -652,18 +653,21 @@ def parse_registry_hints(text: str) -> dict[str, object]:
         "account_lifecycle_hints": {},
     }
     current_key = ""
+    # reg.exe continues binary values after a comma and backslash.
+    text = re.sub(r",\\\r?\n[ \t]*(?=[a-fA-F0-9]{2}(?:,|[ \t]*\r?$))", ",", text, flags=re.MULTILINE)
     for raw_line in text.splitlines():
         line = raw_line.strip()
         if not line:
             continue
         if line.startswith("[") and line.endswith("]"):
             current_key = line.strip("[]")
-            if PROFILE_LIST_KEY.fullmatch(current_key):
-                sid = profile_sid_from_key(current_key)
+            if profile_key := PROFILE_LIST_KEY.search(current_key):
+                sid = canonical_sid(profile_key[1])
                 if sid:
                     hints["profile_sids"].add(sid)
                 else:
-                    hints["unresolved_profile_keys"].add(current_key)
+                    reason = "nested-profile-subkey" if "\\" in profile_key[1] else "invalid-profile-sid"
+                    hints["unresolved_profile_keys"][current_key] = reason
             if "Administrators" in current_key or current_key.endswith("\\00000220"):
                 hints["admin_group_hints"].add(current_key)
             account_name = account_name_from_key(current_key)
@@ -671,11 +675,13 @@ def parse_registry_hints(text: str) -> dict[str, object]:
                 account_hint_for_key(hints, current_key)["user_name"] = account_name
             register_structural_key_hint(hints, current_key)
             continue
-        name, value = parse_reg_value(line)
+        name, value = parse_reg_value(line, current_key)
         if not name:
             continue
         lowered_key = current_key.lower()
         lowered_name = name.lower()
+        if lowered_name == "v" and re.fullmatch(SAM_DOMAINS + r"\\Account", current_key, re.IGNORECASE):
+            hints["sam_domain_sids"].add(exported_sam_domain_sid(line))
         if lowered_name in {"computername", "hostname"}:
             hints["computer_names"].add(value)
             if lowered_name == "computername" and re.fullmatch(
@@ -1072,13 +1078,17 @@ def build_account_lifecycle_records(path: Path, hints: dict[str, object], source
     local_hosts = hints["local_account_authorities"]
     principals = [account_service_principal(account, local_hosts) for account in accounts]
     principal_counts = Counter(principals)
+    domain_sids = hints["sam_domain_sids"]
+    domain_sid = next(iter(domain_sids)) if len(domain_sids) == 1 else ""
     for index, account in enumerate(accounts):
         user_name = str(account.get("user_name") or "")
         rid = str(account.get("rid") or "")
         sid = str(account.get("sid") or "")
         unique_name = name_counts[user_name.lower()] == 1
         local_rid = rid if is_sam_user_key(str(account.get("key") or "")) else ""
-        group_rows, unresolved_reasons = group_memberships_for_account(groups, user_name, local_rid, sid, unique_name)
+        group_rows, unresolved_reasons = group_memberships_for_account(
+            groups, user_name, local_rid, sid, unique_name, domain_sid
+        )
         principal = principals[index]
         security_context = account_security_context(principal, principal_counts[principal] == 1, group_rows, hints)
         security_context_rows = normalized_account_security_context_rows(
@@ -2338,7 +2348,7 @@ def privilege_principal_hints(item: Mapping[str, object]) -> list[dict[str, str]
 
 
 def group_memberships_for_account(
-    groups: object, user_name: str, rid: str, sid: str, unique_name: bool,
+    groups: object, user_name: str, rid: str, sid: str, unique_name: bool, domain_sid: str,
 ) -> tuple[list[dict[str, object]], list[str]]:
     if not isinstance(groups, dict):
         return [], []
@@ -2368,12 +2378,16 @@ def group_memberships_for_account(
         elif name_match and not group.get("member_sids_supplied") and not member_sids and rid_number:
             match_types.append("name")
         elif member_sids or group.get("member_sids_supplied"):
-            # A RID is local to its account domain. Only credit the tail as
-            # corroboration of an independently named, single exported member.
+            # A RID identifies a principal only inside its own account domain.
             single_sid = str(group.get("single_member_sid") or "")
             if (name_match and len(member_names) == 1 and rid_number
                     and re.fullmatch(rf"S-1-5-21-(?:[0-9]+-){{3}}{rid_number}", single_sid)):
-                match_types.extend(["name", "rid-sid-tail"])
+                if not domain_sid:
+                    unresolved.add("account-domain-unconfirmed")
+                elif single_sid == f"{domain_sid}-{rid_number}":
+                    match_types.extend(["name", "rid-sid-tail"])
+                else:
+                    unresolved.add("account-domain-mismatch")
             else:
                 unresolved.add("account-sid-unavailable")
         elif name_match:
@@ -2459,7 +2473,8 @@ def account_security_context(
         service_authority, service_user = service_principal(object_name, host_names)
         if not user or service_user != user:
             continue
-        if not SERVICE_KEY.fullmatch(str(service.get("key") or "")):
+        key = str(service.get("key") or "")
+        if not SERVICE_KEY.fullmatch(key):
             unresolved_reasons.add("service-key-authority-unconfirmed")
             continue
         if not unique_principal:
@@ -2469,6 +2484,7 @@ def account_security_context(
             unresolved_reasons.add("service-authority-unconfirmed")
             continue
         service_account_matches.append({
+            "key": key,
             "service_name": str(service.get("service_name") or ""),
             "object_name": object_name,
             "image_path": str(service.get("image_path") or ""),
@@ -2550,7 +2566,7 @@ def normalized_account_security_context_rows(
                     "object_name": str(service.get("object_name") or ""),
                     "image_path": str(service.get("image_path") or ""),
                     "risk_flags": service_risk_flags(service),
-                    "citation": {"source": "SYSTEM/Services ObjectName export hint"},
+                    "citation": {"source": "SYSTEM/Services ObjectName export hint", "key": str(service.get("key") or "")},
                     "reportability": "triage-pivot",
                 }
             )
@@ -2849,7 +2865,7 @@ def privilege_risk_flags(item: dict[str, object]) -> list[str]:
 
 
 def profile_sid_from_key(key: str) -> str:
-    match = PROFILE_LIST_KEY.fullmatch(key)
+    match = PROFILE_LIST_KEY.search(key)
     return canonical_sid(match[1]) if match else ""
 
 
@@ -3194,12 +3210,17 @@ def decode_reg_export(raw: bytes) -> str:
     return raw.decode("latin-1", errors="ignore")
 
 
-def parse_reg_value(line: str) -> tuple[str, str]:
+def parse_reg_value(line: str, key: str = "") -> tuple[str, str]:
     if "=" not in line:
         return "", ""
     raw_name, raw_value = line.split("=", 1)
     name = raw_name.strip().strip('"')
     value = raw_value.strip()
+    # reg.exe encodes a SAM Names RID in the default value's registry type.
+    if raw_name.strip() == "@" and account_name_from_key(key) and is_sam_user_key(key):
+        rid_type = re.fullmatch(r"hex\(([0-9a-f]{1,8})\):", value, re.IGNORECASE)
+        if rid_type:
+            return name, str(int(rid_type[1], 16))
     if value.startswith('"') and value.endswith('"'):
         value = value[1:-1]
     elif value.lower().startswith("hex(2):"):
@@ -3479,6 +3500,19 @@ def decode_sam_group_c(raw: bytes) -> dict[str, object]:
         "member_count": member_count,
         "member_rids": member_rids,
     }
+
+
+def exported_sam_domain_sid(line: str) -> str:
+    # Accept a complete binary Account V value ending in an S-1-5-21-X-Y-Z SID.
+    # Skipping malformed hex octets here could manufacture an identity.
+    match = re.fullmatch(r'"V"\s*=\s*hex(?:\(3\))?:([0-9a-f]{2}(?:,[0-9a-f]{2})*)', line, re.IGNORECASE)
+    if not match:
+        return ""
+    raw = bytes.fromhex(match[1].replace(",", " "))
+    tail = raw[-24:]
+    if not tail.startswith(b"\x01\x04\x00\x00\x00\x00\x00\x05\x15\x00\x00\x00"):
+        return ""
+    return decode_sid(tail)
 
 
 def sam_domain_sid(hive: object) -> str:

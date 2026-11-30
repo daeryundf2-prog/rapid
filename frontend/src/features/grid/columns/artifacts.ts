@@ -758,7 +758,10 @@ export const artifactsCollection: CollectionDef = {
     const hashes = isRecord(recordSource.hashes) ? recordSource.hashes : {};
     const kind = strOrNull(raw._kind) ?? ctx.ref.kind ?? "";
     const rowIndex = typeof raw._index === "number" ? raw._index : index;
-    const path = strOrNull(raw.path) ?? strOrNull(recordSource.source_path);
+    const path =
+      strOrNull(raw.path) ??
+      strOrNull(recordSource.source_path) ??
+      (kind === "media-image" || kind === "synthetic-media" ? strOrNull(details.source_path) : null);
     const provider = isRecord(raw.provider) ? strOrNull(raw.provider.name) : strOrNull(raw.provider);
     const artifactType = strOrNull(raw.artifact_type) ?? strOrNull(record.artifact_type);
     const summary = summarizeArtifact(artifactType, details, path);
