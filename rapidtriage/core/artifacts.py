@@ -27,6 +27,12 @@ from .artifact_store import (
     artifact_record_contract_summary,
     attach_artifact_record_contracts,
 )
+from .collector_errors import (
+    NEXT_ACTIONS_KO,
+    classify_row_parser_error,
+    collector_error_entry,
+    parser_error_reason_summary,
+)
 from .eventlog_channels import EVENTLOG_KIND, ChannelCounter
 from .input_root import InputRoot, resolve_input_root
 from .json_safe import json_default
@@ -133,12 +139,7 @@ def run_artifact_collection(
         if collection_status == "failed-isolated":
             artifacts = []
         parser_errors.append(
-            {
-                "kind": kind,
-                "collector": str(getattr(collector, "name", kind)),
-                "error_type": type(exc).__name__,
-                "message": str(exc),
-            }
+            collector_error_entry(exc, kind=kind, collector_name=str(getattr(collector, "name", kind)))
         )
     artifact_type_counts = Counter()
     skip_reasons: Counter[str] = Counter()
@@ -170,6 +171,7 @@ def run_artifact_collection(
             "artifact_count": len(artifacts),
             "artifact_type_counts": dict(artifact_type_counts),
             "parser_error_count": count_parser_errors(parser_errors),
+            **parser_error_reason_summary(parser_errors),
             "collection_status": collection_status,
             **collector_disclosure(collector),
             **skipped_row_summary(skip_reasons),
@@ -212,6 +214,7 @@ def observe_parser_error_row(row: object, parser_errors: list[dict[str, object]]
     details = row.get("details") if isinstance(row.get("details"), dict) else {}
     if row.get("parser_error") is not True and details.get("parser_error") is not True:
         return
+    reason = classify_row_parser_error(details)
     entry: dict[str, object] = {
         "kind": kind,
         "collector": str(row.get("provider") or kind),
@@ -219,7 +222,10 @@ def observe_parser_error_row(row: object, parser_errors: list[dict[str, object]]
         "message": str(details.get("error") or details.get("message") or details.get("reason") or "parser_error row"),
         "path": str(row.get("path") or ""),
         "source": "row",
+        "reason": reason,
     }
+    if reason in NEXT_ACTIONS_KO:
+        entry["next_action"] = NEXT_ACTIONS_KO[reason]
     if len([item for item in parser_errors if item.get("source") == "row"]) < MAX_ROW_PARSER_ERRORS_LISTED:
         parser_errors.append(entry)
     else:
@@ -570,12 +576,7 @@ def stream_artifact_collection(
         unreadable_partial = isinstance(exc, OSError) and record_count > 0
         collection_status = UNREADABLE_PARTIAL_STATUS if unreadable_partial else "failed-isolated"
         parser_errors.append(
-            {
-                "kind": kind,
-                "collector": str(getattr(collector, "name", kind)),
-                "error_type": type(exc).__name__,
-                "message": str(exc),
-            }
+            collector_error_entry(exc, kind=kind, collector_name=str(getattr(collector, "name", kind)))
         )
         if not unreadable_partial:
             # Same as the in-memory path: an isolated failure keeps no rows.
@@ -642,6 +643,7 @@ def stream_artifact_collection(
             "artifact_count": record_count,
             "artifact_type_counts": dict(type_counts),
             "parser_error_count": count_parser_errors(parser_errors),
+            **parser_error_reason_summary(parser_errors),
             "collection_status": (
                 CANCELLED_PARTIAL_STATUS
                 if cancelled

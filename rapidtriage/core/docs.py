@@ -24,6 +24,7 @@ from ..artifacts import all_providers, collect_cached
 from ..artifacts.windows.antiforensics import redact_recovery_key_text
 from ..artifacts.windows.system_extras import redact_secret_store_text
 from .artifacts import UNREADABLE_PARTIAL_STATUS
+from .collector_errors import collector_error_entry
 from .doc_text import (
     OLE_SIGNATURE,
     DocumentText,
@@ -331,12 +332,7 @@ def build_manifest(
             row["artifacts"] = []
             row["collection_status"] = "failed-isolated"
             row["parser_errors"] = [
-                {
-                    "kind": progress_key,
-                    "collector": str(provider.name),
-                    "error_type": type(exc).__name__,
-                    "message": str(exc),
-                }
+                collector_error_entry(exc, kind=progress_key, collector_name=str(provider.name))
             ]
             if progress is not None:
                 progress.provider_finished(progress_key, status="error", artifact_count=0)
