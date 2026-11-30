@@ -142,7 +142,19 @@ it("a mailbox record inside the preview opens on its own message only", async ()
   expect(screen.queryAllByRole("article")).toHaveLength(0);
 });
 
-it("no automatic hash while a document preview is still resolving (D30-20)", async () => {
+it("a whole-mailbox record (no message position) opens on every parsed message", async () => {
+  installFetch({ "source-preview": mailPreview, "source-metadata": () => metadata(mboxPath, 4000) });
+  render(<Viewer />);
+  publish(artifact(0, "email", mboxPath, { source_format: "mbox", subject: "synthetic.mbox — 메일함" }));
+  expect(await screen.findByText("Body marker 01")).toBeTruthy();
+  expect(screen.getAllByRole("article")).toHaveLength(10);
+  expect(screen.queryByTestId("email-selection")).toBeNull();
+});
+
+it.each([
+  ["a file row", () => act(() => setViewerTarget(target({ sourcePath: "/synthetic/pages.pdf" })))],
+  ["a record row", () => publish(artifact(0, "generic-documents", "/synthetic/pages.pdf", { title: "pages" }))],
+])("no automatic hash while a document preview is still resolving: %s (D30-20)", async (_label, select) => {
   let release: (value: unknown) => void = () => {};
   const gate = { promise: new Promise<unknown>((resolve) => (release = resolve)), resolve: (v: unknown) => release(v) };
   let hashed = 0;
@@ -154,7 +166,7 @@ it("no automatic hash while a document preview is still resolving (D30-20)", asy
     },
   });
   render(<Viewer />);
-  act(() => setViewerTarget(target({ sourcePath: "/synthetic/pages.pdf" })));
+  select();
   await act(async () => new Promise((resolve) => setTimeout(resolve, 800)));
   expect(hashed).toBe(0);
   await act(async () =>

@@ -205,8 +205,10 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
   // The SHA-256 of a small file is read when the 메타 tab is on screen, which is where it is shown.
   // Hashing every row the examiner passes through made the server read the whole file each time.
   // 메타 counts as shown only once chosen or resolved — not as the placeholder while the preview
-  // is still deciding (a document that ends on 문서 never asked for its hash, D30-20).
-  const metaShown = userChoice === "meta" || (userChoice === null && best === "meta");
+  // is still deciding (a document that ends on 문서 never asked for its hash, D30-20). Record rows
+  // resolve to 메타 before their preview arrives, so the preview must have settled too.
+  const previewSettled = previewState.status !== "loading" && previewState.status !== "idle";
+  const metaShown = userChoice === "meta" || (userChoice === null && best === "meta" && previewSettled);
   // biome-ignore lint/correctness/useExhaustiveDependencies: hash once per file, when 메타 is shown
   useEffect(() => {
     if (!metaShown) return;
