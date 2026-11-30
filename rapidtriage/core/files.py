@@ -34,6 +34,7 @@ from .extraction_failures import (
 from .filetime import unix_ns_to_iso
 from .forensic_accuracy import build_accuracy_gate
 from .hash_cache import (
+    HASH_ALGORITHMS,
     HASH_CACHE_GAP_ID,
     build_hash_cache_manifest,
     compute_hashes_cached,
@@ -2616,8 +2617,8 @@ def build_duplicate_content_groups(
 ) -> list[dict[str, object]]:
     """Hash-identical groups among same-size candidates.
 
-    ``hashes_by_path`` (optional) receives the available digests of every file
-    hashed here. Grouping requires only SHA-256.
+    ``hashes_by_path`` receives the file scan's full digest set when requested.
+    Grouping alone requires only SHA-256.
 
     ``max_files_to_hash``/``max_groups`` default to 0 (no cap); files larger
     than ``max_hash_bytes`` are not hashed. Every skip is disclosed through
@@ -2628,6 +2629,7 @@ def build_duplicate_content_groups(
         if int(candidate.size) <= 0:
             continue  # empty files are all "identical"; not a useful group
         size_buckets.setdefault(int(candidate.size), []).append(candidate)
+    algorithms = HASH_ALGORITHMS if hashes_by_path is not None else ("sha256",)
     hash_buckets: dict[str, list[FileCandidate]] = {}
     hashed_count = 0
     skipped_large = 0
@@ -2644,14 +2646,10 @@ def build_duplicate_content_groups(
                 skipped_cap += 1
                 continue
             try:
-                computed = compute_hashes_cached(Path(candidate.path), accept_cached_subset=True)
+                computed = compute_hashes_cached(Path(candidate.path), algorithms=algorithms)
                 sha256 = computed["sha256"]
                 if hashes_by_path is not None:
-                    hashes_by_path[candidate.path] = {
-                        algorithm: str(computed[algorithm])
-                        for algorithm in ("md5", "sha1", "sha256")
-                        if computed.get(algorithm)
-                    }
+                    hashes_by_path[candidate.path] = computed
             except OSError:
                 hash_errors += 1
                 continue

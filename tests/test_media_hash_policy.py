@@ -6,11 +6,12 @@ import hashlib
 import io
 import json
 import os
+import sqlite3
 import tempfile
 import threading
 import unittest
 from collections import Counter
-from contextlib import redirect_stdout
+from contextlib import closing, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
@@ -42,6 +43,57 @@ class MediaHashPolicyTests(unittest.TestCase):
                 self.assertEqual(row["path"], str((source / "clip.mp4").resolve()))
                 self.assertEqual(row["algorithms"], ["md5", "sha1", "sha256"] if profile == "full" else ["md5", "sha256"])
                 self.assertEqual(row["collection"], "reused-checkpoint" if reuse else "collected")
+
+    def test_duplicate_file_records_have_all_digests_under_the_default_media_profile(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "source"
+            source.mkdir()
+            data = b"synthetic duplicate image"
+            names = ("first.png", "second.png", "clip.poster.png")
+            for name in names:
+                (source / name).write_bytes(data)
+            (source / "clip.mp4").write_bytes(b"synthetic video")
+            # The poster cache includes SHA-1 while the standalone images have only MD5 and SHA-256.
+            summary = run_triage_mode(source, mode="fraud", output_dir=Path(tmp) / "run")
+            outputs = summary["outputs"]
+            payload = json.loads(Path(outputs["files"]).read_bytes())
+            expected = {name: hashlib.new(name, data).hexdigest() for name in ("md5", "sha1", "sha256")}
+            group, = payload["duplicate_content_groups"]
+            self.assertEqual(set(names), {Path(path).name for path in group["paths"]})
+            candidates = {row["name"]: row["hashes"] for row in payload["candidates"] if row["name"] in names}
+            self.assertEqual(candidates, dict.fromkeys(names, expected))
+            with closing(sqlite3.connect(outputs["case_db"])) as db:
+                records = {
+                    Path(path).name: (md5, sha1, sha256)
+                    for path, md5, sha1, sha256 in db.execute(
+                        "SELECT path, hash_md5, hash_sha1, hash_sha256 FROM file_record WHERE extension = '.png'"
+                    )
+                }
+            self.assertEqual(records, dict.fromkeys(names, tuple(expected.values())))
+
+    def test_resume_rebuilds_partial_duplicate_file_hashes_from_older_runs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "source"
+            source.mkdir()
+            data = b"synthetic image"
+            for name in ("first.png", "second.png"):
+                (source / name).write_bytes(data)
+            output = Path(tmp) / "run"
+            summary = run_triage_mode(source, mode="fraud", output_dir=output, case_db=False)
+            files_path = Path(summary["outputs"]["files"])
+            for changed_input in (False, True):
+                with self.subTest(changed_input=changed_input):
+                    # Outputs from the previous media policy sometimes omitted SHA-1 on file rows.
+                    prior = json.loads(files_path.read_bytes())
+                    prior["candidates"][0]["hashes"].pop("sha1", None)
+                    files_path.write_text(json.dumps(prior), encoding="utf-8")
+                    if changed_input:
+                        (source / "new.txt").write_bytes(b"unrelated synthetic text")
+                    run_triage_mode(source, mode="fraud", output_dir=output, case_db=False, resume=True)
+                    rows = json.loads(files_path.read_bytes())["candidates"]
+                    for row in rows:
+                        if row["name"].endswith(".png"):
+                            self.assertEqual(row["hashes"].get("sha1"), hashlib.sha1(data).hexdigest())
 
     def test_cli_full_and_default_audits_for_the_same_source(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
