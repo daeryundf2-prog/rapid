@@ -465,6 +465,12 @@
 
 ### Fixed
 
+- Past the 200 listed parser-error rows every further row was counted under
+  the reason of the last listed one (200 corrupt + 1 permission + 1 locked
+  summed as `corrupt: 202`, and the VSS next action was lost). The absorbing
+  entry now also keeps `truncated_row_error_reasons` (`{reason: count}`) and
+  the reason counts read it; older outputs count as before (D30 #14,
+  `tests/test_collector_error_reasons.py::RowReasonTests::test_reasons_beyond_the_listed_rows_keep_their_own_counts`).
 - A browser database that does not exist was counted as `corrupt` in the
   run's parser-error reasons (the row's Korean `reason` text was no code, so
   the row fell back to "reached the data and could not parse it").

@@ -199,18 +199,26 @@ def _in_triage_order(counts: Mapping[str, int]) -> dict[str, int]:
 
 def reason_counts(parser_errors: Iterable[object]) -> dict[str, int]:
     """``{reason: count}`` over ``parser_errors`` entries, truncated row errors
-    included (they share the reason of the entry that absorbed them)."""
+    included: by their own reasons (``truncated_row_error_reasons``), or, in
+    an output written before that breakdown, as the absorbing entry's reason."""
     counts: dict[str, int] = {}
     for entry in parser_errors:
         if not isinstance(entry, Mapping):
             continue
         reason = entry.get("reason")
         reason = str(reason) if isinstance(reason, str) and reason else REASON_UNKNOWN
+        counts[reason] = counts.get(reason, 0) + 1
+        breakdown = entry.get("truncated_row_error_reasons")
+        if isinstance(breakdown, Mapping):
+            for absorbed, count in breakdown.items():
+                if isinstance(count, int) and not isinstance(count, bool) and count > 0:
+                    counts[str(absorbed)] = counts.get(str(absorbed), 0) + count
+            continue
         try:
             truncated = int(entry.get("truncated_row_errors") or 0)
         except (TypeError, ValueError):
             truncated = 0
-        counts[reason] = counts.get(reason, 0) + 1 + max(0, truncated)
+        counts[reason] += max(0, truncated)
     return _in_triage_order(counts)
 
 

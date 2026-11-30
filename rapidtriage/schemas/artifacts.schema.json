@@ -448,6 +448,13 @@
           },
           "truncated_row_errors": {
             "type": "integer"
+          },
+          "truncated_row_error_reasons": {
+            "type": "object",
+            "description": "Row errors past the listed 200, counted per reason (included in truncated_row_errors)",
+            "additionalProperties": {
+              "type": "integer"
+            }
           }
         }
       }

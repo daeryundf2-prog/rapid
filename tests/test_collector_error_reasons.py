@@ -41,6 +41,8 @@ if HAS_FASTAPI:
     )
 
 from rapidtriage.core.artifacts import (
+    MAX_ROW_PARSER_ERRORS_LISTED,
+    count_parser_errors,
     observe_parser_error_row,
     run_artifact_collection,
 )
@@ -194,7 +196,7 @@ class SourceSpecificCodeTests(unittest.TestCase):
 
 
 class RowReasonTests(unittest.TestCase):
-    """D30 #13: row reasons come from the exception that made the row."""
+    """D30 #13/#14: row reasons come from the exception that made the row, and survive the 200-row cap."""
 
     def browser_row_reason(self, prepare, *, open_error: OSError | None = None) -> tuple[str, dict[str, object]]:
         from rapidtriage.artifacts.windows.browser import BrowserRowContext, browser_sqlite_rows
@@ -244,6 +246,18 @@ class RowReasonTests(unittest.TestCase):
         self.assertEqual(classify_row_parser_error({"error_type": "PermissionError"}), "permission")
         self.assertEqual(classify_row_parser_error({"error_type": "DatabaseError"}), "corrupt")
 
+    def test_reasons_beyond_the_listed_rows_keep_their_own_counts(self) -> None:
+        tail = ["permission", "locked"]
+        for order in (["corrupt"] * MAX_ROW_PARSER_ERRORS_LISTED + tail, tail + ["corrupt"] * MAX_ROW_PARSER_ERRORS_LISTED):
+            with self.subTest(first=order[0]):
+                ledger: list[dict[str, object]] = []
+                for reason in order:
+                    observe_parser_error_row({"details": {"parser_error": True, "reason": reason}}, ledger, kind="test")
+                self.assertEqual(len(ledger), MAX_ROW_PARSER_ERRORS_LISTED)
+                self.assertEqual(count_parser_errors(ledger), MAX_ROW_PARSER_ERRORS_LISTED + 2)
+                summary = parser_error_reason_summary(ledger)
+                self.assertEqual(summary["parser_error_reasons"], {"locked": 1, "permission": 1, "corrupt": 200})
+                self.assertEqual(summary["parser_error_next_actions"], [LOCKED_NEXT_ACTION_KO])
 
 
 class PayloadReasonTests(unittest.TestCase):
