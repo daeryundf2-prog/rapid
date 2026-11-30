@@ -465,6 +465,15 @@
 
 ### Fixed
 
+- Two collectors walking the same root at once inside a run: the walk that
+  started first and finished last replaced the run's file list (a file the
+  other walk had already published disappeared from later collectors), and
+  every walk wrote its `lstat` results into the shared stat memo while it ran,
+  so one path could answer `stat` from one walk and `lstat` from another (sizes
+  1 and 3 for the same file). The first finished file list and snapshot are
+  the run's (a later walk returns the published one), and a snapshot walk
+  keeps its `lstat` results to itself until it is adopted (D30 #10,
+  `tests/test_rapidtriage_evidence_path_cache.py::ConcurrentWalkPublicationTests`).
 - Past the 200 listed parser-error rows every further row was counted under
   the reason of the last listed one (200 corrupt + 1 permission + 1 locked
   summed as `corrupt: 202`, and the VSS next action was lost). The absorbing

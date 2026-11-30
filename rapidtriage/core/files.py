@@ -296,7 +296,9 @@ def sorted_evidence_files(root: Path) -> list[Path]:
     if enabled:
         with _EVIDENCE_PATH_CACHE_LOCK:
             if _EVIDENCE_PATH_CACHE_ENABLED:
-                _EVIDENCE_FILE_CACHE[root_key] = files
+                # The first finished walk is the run's list: a concurrent walk that started
+                # earlier and ends later must not replace it (a published list never changes).
+                files = _EVIDENCE_FILE_CACHE.setdefault(root_key, files)
     return list(files)
 
 
@@ -319,11 +321,16 @@ def _walk_evidence_paths(
         yield path, relative
 
 
-def _memo_walk_lstat(path: str, info: os.stat_result) -> None:
-    """Seed the run's stat memo with the walk's ``lstat`` (a non-link stats the same followed)."""
-    _EVIDENCE_STAT_MEMO[(path, False)] = info
-    if not info_is_link(info):
-        _EVIDENCE_STAT_MEMO.setdefault((path, True), info)
+def _seed_stat_memo_locked(lstats: Mapping[str, os.stat_result]) -> None:
+    """Seed the run's stat memo with the adopted walk's ``lstat`` results (a non-link stats the
+    same followed). Paths the memo already answers keep their answer, so ``stat``/``lstat`` of one
+    path never mix two walks. Call with ``_EVIDENCE_PATH_CACHE_LOCK`` held."""
+    for path, info in lstats.items():
+        if (path, False) in _EVIDENCE_STAT_MEMO or (path, True) in _EVIDENCE_STAT_MEMO:
+            continue
+        _EVIDENCE_STAT_MEMO[(path, False)] = info
+        if not info_is_link(info):
+            _EVIDENCE_STAT_MEMO[(path, True)] = info
 
 
 class _EvidencePathSnapshot:
@@ -491,9 +498,12 @@ def _cached_evidence_paths(root: Path, pattern: str) -> list[Path] | None:
             return None
         # Walked outside the lock: on a mounted volume this takes minutes, and holding the lock
         # here left the other scheduler workers waiting on one thread instead of collecting.
+        # The walk's lstat results stay with it until it is adopted: a concurrent walk of the
+        # same root that publishes first must not end up with this walk's attributes.
+        lstats: dict[str, os.stat_result] = {}
         entries = [
             (_SnapshotPath(path), str(relative))
-            for path, relative in _walk_evidence_paths(root, "*", on_lstat=_memo_walk_lstat)
+            for path, relative in _walk_evidence_paths(root, "*", on_lstat=lstats.__setitem__)
         ]
         with _EVIDENCE_PATH_CACHE_LOCK:
             if not _EVIDENCE_PATH_CACHE_ENABLED:
@@ -507,6 +517,7 @@ def _cached_evidence_paths(root: Path, pattern: str) -> list[Path] | None:
                 for key in [key for key in _EVIDENCE_PATH_CACHE if key.startswith(prefix)]:
                     del _EVIDENCE_PATH_CACHE[key]
                 _EVIDENCE_PATH_CACHE[root_key] = snapshot
+                _seed_stat_memo_locked(lstats)
                 located = (snapshot, "")
     snapshot, sub_relative = located
     matcher = None if pattern == "*" else _evidence_name_matcher(pattern)
