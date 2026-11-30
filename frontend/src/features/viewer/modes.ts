@@ -137,6 +137,19 @@ export function isTextPrefixPreview(preview: SourcePreview): boolean {
   );
 }
 
+/**
+ * Modes that show the evidence itself rather than a description of it. A row whose source lands in
+ * one of these opens there even when the row is a record (artifact / timeline), because that is
+ * what the examiner came to look at: 그림이면 그림, 영상이면 영상.
+ */
+const CONTENT_MODES: Partial<Record<ViewerMode, true>> = {
+  image: true,
+  media: true,
+  document: true,
+  email: true,
+  sqlite: true,
+};
+
 /** Mode the payload naturally belongs to (before availability checks). */
 export function naturalMode(preview: SourcePreview): ViewerMode {
   switch (preview.preview_type) {
@@ -237,13 +250,15 @@ export function resolveModes(input: ResolveInput): ResolvedModes {
     }
   });
   const available = (mode: ViewerMode) => modes.find((m) => m.mode === mode)?.available === true;
-  let best: ViewerMode = recordFirst
-    ? "meta"
-    : available(natural)
-      ? natural
-      : available("hex")
-        ? "hex"
-        : "meta";
-  if (target.preferredMode && available(target.preferredMode)) best = target.preferredMode;
+  // A record row whose source is a picture, a video or a document opens on the content, not on the
+  // field list: an examiner looking at a photo wants the photo. The 메타 tab stays first in the tab
+  // strip (ModeTabs) and is one click away. Rows whose content is only hex keep opening on 메타.
+  const contentFirst = CONTENT_MODES[natural] === true && available(natural);
+  let best: ViewerMode =
+    recordFirst && !contentFirst ? "meta" : available(natural) ? natural : available("hex") ? "hex" : "meta";
+  if (target.preferredMode && available(target.preferredMode)) {
+    // 메타 is asked for by every artifact row, so it never wins over real content.
+    if (!(contentFirst && target.preferredMode === "meta")) best = target.preferredMode;
+  }
   return { modes, best };
 }

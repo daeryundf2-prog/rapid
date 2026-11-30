@@ -217,6 +217,53 @@ describe("resolveModes — edge cases", () => {
     expect(result.best).toBe("hex");
   });
 
+  it("an artifact row whose source is a picture opens on the picture, 메타 one click away", () => {
+    const artifact = { collection: "artifacts" as const, locator: "/artifacts/media-image/3" };
+    const result = resolveModes({
+      target: target({ ref: artifact, preferredMode: "meta", sourcePath: "C:/evidence/photo.jpg" }),
+      preview: preview({ preview_type: "image", extension: ".jpg" }),
+    });
+    expect(result.best).toBe("image");
+    expect(available(result)).toContain("meta");
+  });
+
+  it("the same holds for a video and a document record row", () => {
+    const artifact = { collection: "artifacts" as const, locator: "/artifacts/media/1" };
+    const video = resolveModes({
+      target: target({ ref: artifact, preferredMode: "meta", sourcePath: "C:/evidence/clip.mp4" }),
+      preview: preview({ preview_type: "media", extension: ".mp4" }),
+    });
+    expect(video.best).toBe("media");
+    const document = resolveModes({
+      target: target({ ref: artifact, preferredMode: "meta", sourcePath: "C:/evidence/report.pdf" }),
+      preview: preview({ preview_type: "text", extension: ".pdf" }),
+    });
+    expect(document.best).toBe("document");
+  });
+
+  it("an artifact row with nothing to show still opens on 메타", () => {
+    const result = resolveModes({
+      target: target({
+        ref: { collection: "artifacts", locator: "/artifacts/eventlog/9" },
+        preferredMode: "meta",
+      }),
+      preview: preview({ preview_type: "binary", extension: ".evtx" }),
+    });
+    expect(result.best).toBe("meta");
+  });
+
+  it("an explicit mode other than 메타 still wins", () => {
+    const result = resolveModes({
+      target: target({
+        ref: { collection: "artifacts", locator: "/artifacts/media-image/3" },
+        preferredMode: "hex",
+        sourcePath: "C:/evidence/photo.jpg",
+      }),
+      preview: preview({ preview_type: "image", extension: ".jpg" }),
+    });
+    expect(result.best).toBe("hex");
+  });
+
   it("empty file disables hex", () => {
     const result = resolveModes({ target: target(), preview: preview({ preview_type: "binary", size: 0 }) });
     expect(reason(result, "hex")).toBe(REASONS.emptyFile);
