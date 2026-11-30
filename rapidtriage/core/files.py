@@ -291,10 +291,24 @@ def _memo_walk_lstat(path: str, info: os.stat_result) -> None:
         scope.stats.setdefault((path, True), info)
 
 
+class _IndexedSnapshotEntries:
+    """Replay the index in walk order, constructing Paths only as requested."""
+
+    __slots__ = ("index", "prefix_length")
+
+    def __init__(self, index: collection_index.CollectionIndex):
+        self.index = index
+        self.prefix_length = len(index.root_text.rstrip(os.sep)) + 1
+
+    def __iter__(self):
+        for entry in self.index.glob_entries():
+            yield _SnapshotPath(entry.path), entry.path[self.prefix_length:]
+
+
 class _EvidencePathSnapshot:
     __slots__ = ("entries", "root_text", "sorted_all", "sorted_files")
 
-    def __init__(self, root_text: str, entries: list[tuple[Path, str]]) -> None:
+    def __init__(self, root_text: str, entries: Iterable[tuple[Path, str]]) -> None:
         self.root_text = root_text
         # (path as yielded by the walk, path relative to the snapshot root)
         self.entries = entries
@@ -392,13 +406,7 @@ def enable_evidence_path_cache(
             hash_candidate=hash_candidate if categories or path_filters else None,
             signature_candidate=signature_candidate, prefetch_hashes=prefetch_hashes,
         )
-        entries = []
-        for entry in index.glob_entries():
-            path = _SnapshotPath(entry.path)
-            entries.append((path, str(path.relative_to(root))))
-            if entry.info is not None:
-                _memo_walk_lstat(entry.path, entry.info)
-        scope.snapshots[_evidence_cache_key(root)] = _EvidencePathSnapshot(str(root), entries)
+        scope.snapshots[_evidence_cache_key(root)] = _EvidencePathSnapshot(str(root), _IndexedSnapshotEntries(index))
         scope.index = index
     except BaseException:
         if index is not None:
@@ -446,7 +454,13 @@ class _SnapshotPath(type(Path())):  # type: ignore[misc]
         scope = current_scope()
         if scope is None:
             return super().stat(follow_symlinks=follow_symlinks)
-        key = (str(self), follow_symlinks)
+        path = str(self)
+        if scope.index is not None:
+            entry = scope.index.entry_for(path)
+            if entry is not None and entry.visible and entry.info is not None:
+                if not follow_symlinks or not info_is_link(entry.info):
+                    return entry.info
+        key = (path, follow_symlinks)
         cached = scope.stats.get(key)
         if cached is None:
             try:
@@ -516,7 +530,7 @@ def _evidence_cache_key(path: Path) -> str:
     return os.path.realpath(path) if os.name == "nt" else os.path.abspath(path)
 
 
-def _cached_evidence_paths(root: Path, pattern: str) -> list[Path] | None:
+def _cached_evidence_paths(root: Path, pattern: str) -> Iterable[Path] | None:
     """Answer ``iter_evidence_paths(root, pattern)`` from the run cache.
 
     Returns ``None`` when the cache cannot answer (cache disabled meanwhile,
@@ -558,7 +572,7 @@ def _cached_evidence_paths(root: Path, pattern: str) -> list[Path] | None:
             if (os.path.normcase(relative) if scope.legacy else relative).startswith(prefix)
         )
     if matcher is None:
-        return list(candidates)
+        return candidates
     if not glob.has_magic(pattern) and _literal_pattern_uses_pattern_casing():
         # Python <3.12 pathlib answers a literal (non-wildcard) name with
         # _PreciseSelector: for every directory of the walk (pre-order, the
@@ -567,7 +581,7 @@ def _cached_evidence_paths(root: Path, pattern: str) -> list[Path] | None:
         # matching, so a case-insensitive filesystem (macOS, Windows) gives
         # the same hits as the uncached walk.
         return _literal_matches_like_pathlib(root, candidates, pattern)
-    return [path for path in candidates if matcher(path.name)]
+    return (path for path in candidates if matcher(path.name))
 
 
 def _literal_matches_like_pathlib(root: Path, candidates: Iterable[Path], pattern: str) -> list[Path]:

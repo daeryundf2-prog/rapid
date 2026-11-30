@@ -10,7 +10,7 @@ import sys
 import tempfile
 import threading
 from collections import Counter, deque
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from contextvars import ContextVar
@@ -194,6 +194,41 @@ class Entry(NamedTuple):
         return stat.S_ISREG(info.st_mode) and (follow_symlinks or not info_is_link(info))
 
 
+class _DirectoryEntries:
+    """Keep the directory path once, and the usual child as just name -> lstat."""
+
+    __slots__ = ("children", "directory")
+
+    def __init__(self, directory: str):
+        self.directory = directory
+        self.children: dict[str, os.stat_result | Entry] = {}
+
+    def add(self, name: str, entry: Entry) -> None:
+        # The uncommon cases carry a listing error, a pruning decision or a
+        # Windows DirEntry. Keep all of that information for their consumers.
+        name = sys.intern(name)
+        if entry.visible and entry.info is not None and entry.dirent is None:
+            self.children[name] = entry.info
+        else:
+            self.children[name] = entry
+
+    def _entry(self, name: str, child: os.stat_result | Entry) -> Entry:
+        if isinstance(child, Entry):
+            return child
+        return Entry(os.path.join(self.directory, name), child, None, True)
+
+    def get(self, name: str) -> Entry | None:
+        child = self.children.get(name)
+        return None if child is None else self._entry(name, child)
+
+    def __iter__(self) -> Iterator[Entry]:
+        for name, child in self.children.items():
+            yield self._entry(name, child)
+
+    def __len__(self) -> int:
+        return len(self.children)
+
+
 class _JunctionDirectory(Entry):
     """An internal mount-point entry with an admitted, cycle-free target listing."""
 
@@ -202,9 +237,13 @@ class _JunctionDirectory(Entry):
 
 
 class _JunctionEntries:
-    def __init__(self, directory: str, originals: Iterable[Entry]):
+    def __init__(self, directory: str, originals: _DirectoryEntries):
         self.directory = directory
         self.originals = originals
+
+    def get(self, name: str) -> Entry | None:
+        entry = self.originals.get(name)
+        return entry._replace(path=os.path.join(self.directory, name)) if entry else None
 
     def __iter__(self):
         for original in self.originals:
@@ -242,7 +281,7 @@ class CollectionIndex:
         self.root = root.absolute()
         self.root_text = str(self.root)
         self.real_root = os.path.realpath(self.root)
-        self.directories: dict[str, tuple[Iterable[Entry], int | None]] = {}
+        self.directories: dict[str, tuple[_DirectoryEntries | _JunctionEntries, int | None]] = {}
         self.content: dict[str, Content] = {}
         self.link_paths: set[str] = set()
         self.has_junctions = False
@@ -259,6 +298,11 @@ class CollectionIndex:
             suffix = path[len(self.real_root):].lstrip(os.sep)
             return os.path.join(self.root_text, suffix) if suffix else self.root_text
         return path
+
+    def entry_for(self, key: str) -> Entry | None:
+        directory, name = os.path.split(self.key(key))
+        listing = self.directories.get(directory)
+        return listing[0].get(name) if listing else None
 
     def directory_key(self, directory: Path) -> str:
         key = self.key(_absolute(directory))
@@ -333,7 +377,7 @@ class CollectionIndex:
                     else executor.map(_list_dir, batch)
                 )
                 for directory, (names, directory_error) in zip(batch, results):
-                    entries = []
+                    entries = _DirectoryEntries(str(directory))
                     dirents = _inventory_dirents(directory, names)
                     self.directories[str(directory)] = entries, directory_error
                     for name, info, error in names:
@@ -341,7 +385,7 @@ class CollectionIndex:
                         visible = not prune(path)
                         if info is None:
                             entry = Entry(str(path), None, error, visible, dirents.get(name))
-                            entries.append(entry)
+                            entries.add(name, entry)
                             try:
                                 if visible and entry.dirent is not None and entry.is_dir():
                                     pending.append(path)
@@ -376,7 +420,7 @@ class CollectionIndex:
                                                 self.has_junctions = True
                                             else:
                                                 junctions[str(path)] = self.key(target)
-                        entries.append(Entry(str(path), info, None, visible, dirents.get(name)))
+                        entries.add(name, Entry(str(path), info, None, visible, dirents.get(name)))
                         if visible and not info_is_link(info):
                             if stat.S_ISDIR(info.st_mode):
                                 pending.append(path)
