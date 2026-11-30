@@ -245,7 +245,10 @@ families:
   rules: []
 - id: indicator
   label: 지표
-  types: []
+  # IOC 스캐너 적중 행(core/case_db/helpers.py:627 ioc_scanner_artifact_row)은 같은 열을 쓴다:
+  # ioc_value/ioc_type/rule_id 를 별칭으로 받아 새 계열을 만들지 않는다.
+  types:
+  - indicator-ioc-scanner-hit
   core_columns:
   - key: first_seen
     label: 처음 발견
@@ -257,11 +260,13 @@ families:
     label: 지표 값
     aliases:
     - indicator
+    - ioc_value
     format: mono
   - key: type
     label: 지표 유형
     aliases:
     - indicator_type
+    - ioc_type
   - key: severity
     label: 심각도
     format: detectionSeverity
@@ -270,6 +275,7 @@ families:
     aliases:
     - rule_name
     - matched_rule
+    - rule_id
   - key: count
     label: 출현 수
     aliases:
@@ -279,7 +285,25 @@ families:
     label: 출처
     aliases:
     - source
-  aux_columns: []
+  aux_columns:
+  - key: classification
+    label: 분류
+  - key: risk_flags
+    label: 위험 표시
+  - key: report_use_boundary
+    label: 보고 사용 한계
+  - key: evidence_strength
+    label: 증거 성격
+    value_labels:
+      local-rule-ioc-hit: 로컬 규칙 적중
+  # indicator 계열은 다른 행의 값을 다시 적는 자리라 semantic 태그를 달지 않는다
+  # (tests/test_rapidtriage_derived_engine.py NO_IDENTIFIER_FAMILIES: 중복 집계 방지).
+  - key: source_path
+    label: 원본 파일
+    format: path
+  - key: output_path
+    label: 스캐너 출력 파일
+    format: path
   rules: []
 - id: carved-file
   label: 카빙 복구 파일

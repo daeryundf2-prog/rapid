@@ -212,8 +212,12 @@ describe("RDP direction · EXIF state · auto logon", () => {
       // + R5 L1 (11: phone-link 5, media-player 2, email-client 4)
       // + R5 L3 (11: location-url-candidate, browser-analytics-cookie, carved-url-candidate, 6 p2p, 2 android-backup).
       // + R5 L2 (15: startup, banner, Office x2, SSH x5, VM, wallet, AV, wallpaper, credential stores, NTFS volume)
-      // + R6 S2 lane A (1: av-product-presence).
-      expect(FALLBACK_CATALOG.families).toHaveLength(120);
+      // + R6 S2 lane A (1: av-product-presence)
+      // + windows_depth.yaml (15: file-signature-mismatch, wifi-profile, sticky-note, remote-control,
+      //   windows-privilege-assignment, windows-account-lifecycle, uwp-package, print-spooler-job,
+      //   windows-recall, windows-search-index-entry, ntfs-journal-file, webcachev01-ese,
+      //   desktop-cloud-sync, webshell-source, browser-error).
+      expect(FALLBACK_CATALOG.families).toHaveLength(135);
       expect(familyById("sam-account")?.core_columns.find((c) => c.key === "user_name")?.semantic).toBe(
         "account",
       );

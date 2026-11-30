@@ -60,6 +60,7 @@ NO_IDENTIFIER_FAMILIES = frozenset(
         "email-client-error",  # mail client store read failures (r5 L1)
         "ntfs-logfile-transaction",  # LSN / op codes; file names are bare candidates, not paths (R3 §3.3)
         "logon-banner",  # caption/text of a legal notice (R5 L2)
+        "browser-error",  # browser store read failures (windows_depth; same as messenger-error)
     }
 )
 
@@ -178,8 +179,11 @@ class CatalogSemanticTests(unittest.TestCase):
         # + r3 O1 (10) + r3 O3 (ntfs-timestamp-mismatch, ntfs-logfile-transaction, carved-file)
         # + R5 L3 (11: location-url-candidate, browser-analytics-cookie, carved-url-candidate, 6 p2p, 2 android-backup)
         # + R5 L2 (15: startup, banner, Office x2, SSH x5, VM, wallet, AV, wallpaper, credential stores, NTFS volume)
-        # + R6 S2 lane A (1: av-product-presence).
-        self.assertEqual(len(catalog.families), 120)
+        # + R6 S2 lane A (1: av-product-presence)
+        # + windows_depth.yaml (15: 숨긴 파일, WLAN 프로필, 스티커 메모, 원격 제어, 권한 부여, 계정 생명주기,
+        #   UWP, 인쇄 작업, Recall, 검색 색인 항목, NTFS 저널 파일, WebCache, 데스크톱 클라우드 동기화,
+        #   웹셸, 브라우저 처리 오류).
+        self.assertEqual(len(catalog.families), 135)
         for family in catalog.families:
             columns = [*family["core_columns"], *(family.get("aux_columns") or [])]
             tagged = [column for column in columns if column.get("semantic")]

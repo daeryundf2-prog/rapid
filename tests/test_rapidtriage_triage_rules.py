@@ -384,6 +384,18 @@ class CatalogLabelTests(unittest.TestCase):
         english += [spec.id for spec in catalog.specs.values() if not re.search("[가-힣]", spec.label_ko)]
         self.assertEqual(english, [])
 
+    def test_hidden_file_family_leads_with_the_extension_and_the_real_content(self) -> None:
+        """숨긴 파일(확장자-내용 불일치) 행은 첫 화면에서 '무슨 확장자인데 실제로는 무엇인지'를 바로 보여야 한다.
+
+        두 열의 key 는 artifacts/windows/filesystem.py:1009-1012 가 실제로 쓰는 details 키다."""
+        catalog = load_catalog()
+        family = next(item for item in catalog.families if item["id"] == "file-signature-mismatch")
+        self.assertIn("file-signature-mismatch", family["types"])
+        core = [column["key"] for column in family["core_columns"]]
+        self.assertIn("actual_extension", core)
+        self.assertIn("detected_content_label", core)
+        self.assertLessEqual(len(core), 10)
+
 
 class RunIntegrationTests(unittest.TestCase):
     def test_a_new_run_ends_with_the_triage_flags_step(self) -> None:
