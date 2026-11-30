@@ -557,7 +557,7 @@ def find_media_preview_sidecars(
         if str(candidate) in seen or not candidate.is_file():
             continue
         seen.add(str(candidate))
-        image_profile = preview_image_profile(candidate)
+        image_profile = preview_image_profile(candidate, capped=media_hash_profile == "evidence")
         sidecars.append(
             {
                 "path": str(candidate.resolve()),
@@ -572,33 +572,41 @@ def find_media_preview_sidecars(
     return sidecars
 
 
-def preview_image_profile(path: Path) -> dict[str, object]:
+def image_header_profile(path: Path, *, source_size: int, capped: bool, load_pixels: bool) -> dict[str, object]:
     profile: dict[str, object] = {
-        "decoded": False,
-        "width": None,
-        "height": None,
-        "parse_status": "not-decoded",
+        "decoded": False, "width": None, "height": None, "parse_status": "skipped-dimensions-unverified",
     }
+    if capped and source_size > IMAGE_MAX_SOURCE_BYTES:
+        profile.update(parse_status="skipped-too-large", reason=f"Source exceeds the {IMAGE_MAX_SOURCE_BYTES} byte limit")
     if Image is None:
-        profile["parse_status"] = "pillow-unavailable"
+        profile.setdefault("reason", "Image dimensions unavailable without a header reader")
         return profile
     try:
         with Image.open(path) as image:
-            profile.update(
-                {
-                    "decoded": True,
-                    "width": int(image.width),
-                    "height": int(image.height),
-                    "mode": image.mode,
-                    "parse_status": "decoded",
-                }
-            )
+            profile.update(width=image.width, height=image.height, mode=image.mode)
+            if profile["parse_status"] == "skipped-too-large":
+                return profile
+            pixel_limit = min(IMAGE_MAX_PIXELS, Image.MAX_IMAGE_PIXELS or IMAGE_MAX_PIXELS)
+            if capped and image.width * image.height > pixel_limit:
+                profile.update(parse_status="skipped-too-large", reason=f"Image header exceeds the {pixel_limit} pixel limit")
+            elif load_pixels:
+                image.load()
+                profile.update(decoded=True, parse_status="decoded")
+            else:
+                profile["parse_status"] = "header-read"
     except (Image.DecompressionBombError, Image.DecompressionBombWarning):
-        profile["parse_status"] = "skipped-too-large"
-    except OSError as exc:
-        profile["parse_status"] = "decode-failed"
-        profile["error"] = str(exc)[:120]
+        profile.update(parse_status="skipped-too-large", reason="Image exceeds the header reader's pixel limit")
+    except (OSError, ValueError, SyntaxError) as exc:
+        if profile["parse_status"] != "skipped-too-large":
+            if load_pixels:
+                profile.update(parse_status="decode-failed", error=str(exc)[:120])
+            else:
+                profile.update(parse_status="skipped-dimensions-unverified", reason=str(exc)[:120])
     return profile
+
+
+def preview_image_profile(path: Path, *, capped: bool = True) -> dict[str, object]:
+    return image_header_profile(path, source_size=path.stat().st_size, capped=capped, load_pixels=True)
 
 
 def find_codec_metadata_sidecars(
@@ -2408,23 +2416,23 @@ def build_image_record(
     if isinstance(structure.get("psd"), Mapping):
         details.update(psd_detail_fields(structure["psd"]))  # type: ignore[arg-type]
     content_format = str(structure.get("content_format") or "")
-    capped = media_hash_profile == "evidence"
-    limit = min(IMAGE_MAX_PIXELS, getattr(Image, "MAX_IMAGE_PIXELS", None) or IMAGE_MAX_PIXELS)
-    skip_reason = image_size_skip_reason(resolved, stat_result.st_size, limit, content_format) if capped else ""
-    image, decoder, decode_error = (None, "", "") if skip_reason else decode_image(resolved, content_format)
-    if capped and image is not None:
-        # OpenCV can decode formats whose headers Pillow could not read.
-        height, width = image.shape[:2]
-        if int(width) * int(height) > limit:
-            skip_reason = f"Decoded image exceeds the {limit} pixel limit"
-    if skip_reason:
+    header = {}
+    if media_hash_profile == "evidence" and (
+        content_format in DECODABLE_IMAGE_FORMATS or stat_result.st_size > IMAGE_MAX_SOURCE_BYTES
+    ):
+        header = image_header_profile(resolved, source_size=stat_result.st_size, capped=True, load_pixels=False)
+    skip_status = header.get("parse_status") if header.get("parse_status") != "header-read" else None
+    image, decoder, decode_error = (None, "", "") if skip_status else decode_image(resolved, content_format)
+    if skip_status:
         details.update({
             "decoded": False,
-            "decode_status": "skipped-too-large",
-            "decode_reason": skip_reason,
-            "perceptual_hash_status": "skipped: too large",
+            "decode_status": skip_status,
+            "decode_reason": header.get("reason"),
+            "perceptual_hash_status": "skipped: too large" if skip_status == "skipped-too-large" else "skipped: dimensions unverified",
             "coverage_status": "container-metadata-only",
         })
+        if header.get("width") and header.get("height"):
+            details.update(width=header["width"], height=header["height"], dimension_source="image-header")
         artifact_type = "media-image"
     elif image is None:
         decode_status, decode_reason = undecoded_reason(content_format, structure, decode_error)
@@ -2490,7 +2498,7 @@ def build_image_record(
         structure=structure,
     )
     authenticity_profile = media_authenticity_profile(resolved, classification=classification)
-    exif_gps_profile = extract_exif_gps_profile(resolved, structure, pillow_fallback=not skip_reason)
+    exif_gps_profile = extract_exif_gps_profile(resolved, structure, pillow_fallback=not skip_status)
     details.update(image_exif_top_level_fields(exif_gps_profile))
     details["steganography_suspicion_profile"] = steganography_profile
     details["media_authenticity_profile"] = authenticity_profile
@@ -2538,22 +2546,6 @@ def image_format_fields(path: Path, structure: Mapping[str, object]) -> dict[str
         if key in structure:
             fields[key] = structure[key]
     return fields
-
-
-def image_size_skip_reason(path: Path, source_size: int, pixel_limit: int, content_format: str) -> str:
-    if source_size > IMAGE_MAX_SOURCE_BYTES:
-        return f"Source exceeds the {IMAGE_MAX_SOURCE_BYTES} byte limit"
-    if Image is not None and content_format in DECODABLE_IMAGE_FORMATS:
-        try:
-            with Image.open(path) as header:
-                if header.width * header.height > pixel_limit:
-                    return f"Image header exceeds the {pixel_limit} pixel limit"
-        except (Image.DecompressionBombError, Image.DecompressionBombWarning):
-            return f"Image header exceeds the {pixel_limit} pixel limit"
-        except (OSError, ValueError, SyntaxError):
-            # The decoder retains its existing unreadable/unsupported handling.
-            pass
-    return ""
 
 
 def decode_image(path: Path, content_format: str) -> tuple[object | None, str, str]:

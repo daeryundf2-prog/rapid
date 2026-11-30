@@ -114,3 +114,36 @@ class MediaCollectorRegressionTests(unittest.TestCase):
                 else:
                     self.assertEqual(row.details["preview_sidecars"][0]["sidecar_hashes"], expected)
         self.assertEqual(sum(call.args[0] == poster for call in digest.call_args_list), 1)
+
+    def test_size_skips_preserve_header_dimensions_and_apply_to_posters(self):
+        image = self.root / "clip.png"
+        Image.new("RGB", (4, 3)).save(image)
+        (self.root / "clip.mp4").write_bytes(b"synthetic")
+        for limit, value in (("IMAGE_MAX_PIXELS", 10), ("IMAGE_MAX_SOURCE_BYTES", image.stat().st_size - 1)):
+            with self.subTest(limit=limit), patch.object(media, limit, value):
+                video, still = media.MediaImageProvider().collect(self.root)
+                preview = video.details["preview_sidecars"][0]["image_profile"]
+                self.assertEqual(still.details["decode_status"], "skipped-too-large")
+                self.assertEqual((still.details.get("width"), still.details.get("height")), (4, 3))
+                self.assertEqual(still.details["dimension_source"], "image-header")
+                self.assertEqual(preview["parse_status"], "skipped-too-large")
+                self.assertFalse(preview["decoded"])
+                self.assertEqual((preview["width"], preview["height"]), (4, 3))
+
+    def test_unavailable_header_reader_does_not_enter_pixel_decoder(self):
+        source = self.root / "frame.png"
+        Image.new("RGB", (4, 3)).save(source)
+        with patch.object(media, "IMAGE_MAX_PIXELS", 10), patch.object(media, "Image", None), patch.object(
+            media, "decode_image", side_effect=AssertionError("entered pixel decoder without checking dimensions")
+        ):
+            row = media.build_image_record(source, media_hash_profile="evidence")
+        self.assertFalse(row.details["decoded"])
+        self.assertEqual(row.details["decode_status"], "skipped-dimensions-unverified")
+
+    def test_truncated_poster_with_valid_header_is_not_reported_as_decoded(self):
+        source = self.root / "frame.png"
+        Image.new("RGB", (40, 30)).save(source)
+        source.write_bytes(source.read_bytes()[:45])
+        profile = media.preview_image_profile(source)
+        self.assertFalse(profile["decoded"])
+        self.assertNotEqual(profile["parse_status"], "decoded")
