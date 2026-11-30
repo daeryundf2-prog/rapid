@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render } from "@testing-library/react";
 import type { ReactElement, ReactNode } from "react";
-import { vi } from "vitest";
+import { expect, vi } from "vitest";
 import { useGridLocalStore } from "./adapter";
 import { resetCaseDbHandles } from "./reviewActions";
 
@@ -34,6 +34,20 @@ export interface FetchCall {
 }
 
 type Handler = (url: URL, init: RequestInit | undefined) => Response | Promise<Response>;
+
+/**
+ * `Response.blob()` 가 돌려준 값이 Blob 인지.
+ *
+ * `expect(value).toBeInstanceOf(Blob)` 는 이 환경에서 **Blob 인데도 실패**한다. jsdom 의
+ * 전역 `Blob` 과 fetch 구현이 만든 Blob 의 생성자가 서로 다른 realm 에 있기 때문이다.
+ * 값이 아니라 환경을 본 단언이라 쓸모가 없다 — 실제로 쓰는 모양(크기·타입·text())을 본다.
+ */
+export function expectBlob(value: unknown): void {
+  const blob = value as Blob;
+  expect(typeof blob?.size).toBe("number");
+  expect(typeof blob?.type).toBe("string");
+  expect(typeof blob?.text).toBe("function");
+}
 
 /** Replace global fetch with a router keyed by a path substring; records every call. */
 export function installFetch(routes: Record<string, Handler>): FetchCall[] {

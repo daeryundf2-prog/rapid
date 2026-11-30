@@ -12,7 +12,14 @@ import { parseHash, serializeRoute } from "../../router";
 import { dispatchShortcut, eventToShortcut } from "../../shortcuts";
 import { resetAppStore, useAppStore } from "../../state/store";
 import { useGridLocalStore } from "../grid/adapter";
-import { installFetch, jsonResponse, mockLayout, queryWrapper, resetGridStore } from "../grid/testSupport";
+import {
+  expectBlob,
+  installFetch,
+  jsonResponse,
+  mockLayout,
+  queryWrapper,
+  resetGridStore,
+} from "../grid/testSupport";
 import { PAGE_SIZE } from "../grid/useCollectionQuery";
 import { currentRowSource } from "../review/rowSource";
 import { THUMB_SIZES, useViewPrefs } from "../review/viewPrefs";
@@ -278,13 +285,13 @@ describe("thumbnail loading", () => {
           : new Response("original", { status: 200 }),
     });
     const ok = await loadThumbBlob("run-1", "C:/x/a.jpg", new AbortController().signal);
-    expect(ok).toBeInstanceOf(Blob);
+    expectBlob(ok);
     expect(await (ok as Blob).text()).toBe("thumb");
     expect(calls.map((c) => c.url.split("?")[0])).toEqual(["/api/runs/run-1/source-thumbnail"]);
     expect(new URL(calls[0]?.url ?? "", "http://x").searchParams.get("size")).toBe(String(THUMB_SIZE));
 
     const fallback = await loadThumbBlob("run-1", "C:/x/bad.png", new AbortController().signal);
-    expect(fallback).toBeInstanceOf(Blob);
+    expectBlob(fallback);
     expect(await (fallback as Blob).text()).toBe("original");
     expect(calls.slice(1).map((c) => c.url.split("?")[0])).toEqual([
       "/api/runs/run-1/source-thumbnail",
@@ -321,7 +328,7 @@ describe("thumbnail loading", () => {
     );
     await waitFor(() => expect(pending.length).toBe(POSTER_CONCURRENCY));
     // Six films queued, yet a picture still gets a thumbnail slot right away.
-    expect(await loadThumbBlob("run-1", "C:/x/p.jpg", signal)).toBeInstanceOf(Blob);
+    expectBlob(await loadThumbBlob("run-1", "C:/x/p.jpg", signal));
     for (let released = 0; released < films.length; released += 1) {
       await waitFor(() => expect(pending.length).toBeGreaterThan(0));
       pending.shift()?.();
