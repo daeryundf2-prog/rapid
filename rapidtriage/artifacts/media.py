@@ -3259,7 +3259,7 @@ SIBLING_STEMS_CACHE_MAX_DIRECTORIES = 64
 
 
 def _sibling_stems(directory: Path) -> Counter[str] | None:
-    """Casefolded stems of the non-text files in ``directory``, listed once per directory version.
+    """Casefolded stems of the images in ``directory``, listed once per directory version.
 
     A collection asks this for every image with a stem sidecar: one ``listdir``
     per folder (keyed by the folder's mtime) keeps a large folder linear.
@@ -3277,7 +3277,9 @@ def _sibling_stems(directory: Path) -> Counter[str] | None:
         names = os.listdir(directory)
     except OSError:
         return None
-    stems = Counter(Path(name).stem.casefold() for name in names if not name.casefold().endswith(".txt"))
+    # Only images compete for a stem sidecar: OCR outputs (.hocr/.tsv/.pdf) and edit
+    # sidecars (iOS .AAE) next to the one image never make its text ambiguous.
+    stems = Counter(Path(name).stem.casefold() for name in names if Path(name).suffix.lower() in IMAGE_EXTENSIONS)
     with _SIBLING_STEMS_LOCK:
         _SIBLING_STEMS_CACHE[key] = stems
         while len(_SIBLING_STEMS_CACHE) > SIBLING_STEMS_CACHE_MAX_DIRECTORIES:
@@ -3286,11 +3288,11 @@ def _sibling_stems(directory: Path) -> Counter[str] | None:
 
 
 def stem_shared_with_sibling(path: Path) -> bool:
-    """Whether another non-text file next to ``path`` has the same stem (``sample.png`` and ``sample.jpg``)."""
+    """Whether another image next to ``path`` has the same stem (``sample.png`` and ``sample.jpg``)."""
     stems = _sibling_stems(path.parent)
     if stems is None:
         return True  # unknown neighbours: a stem-only sidecar cannot be attributed
-    own = 0 if path.name.casefold().endswith(".txt") else 1
+    own = 1 if path.suffix.lower() in IMAGE_EXTENSIONS else 0
     return stems[path.stem.casefold()] > own
 
 
@@ -3298,7 +3300,7 @@ def load_ocr_sidecar(path: Path) -> dict[str, object]:
     """OCR text kept next to ``path``.
 
     ``<name>.ocr.txt`` names this file. A stem-only ``<stem>.ocr.txt`` or
-    ``<stem>.txt`` is adopted only while no other file shares the stem, and is
+    ``<stem>.txt`` is adopted only while no other image shares the stem, and is
     marked ``match="stem"`` so a stored OCR result for this exact file wins.
     """
     candidates = [(path.with_name(f"{path.name}.ocr.txt"), "file-name")]

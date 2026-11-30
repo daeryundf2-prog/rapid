@@ -372,6 +372,21 @@ class RapidTriageMediaImageTests(unittest.TestCase):
             self.assertEqual((load_ocr_sidecar(png)["text"], load_ocr_sidecar(png)["match"]), ("png ocr", "file-name"))
             self.assertEqual(load_ocr_sidecar(jpg), {})
 
+    def test_ocr_sidecar_by_stem_ignores_non_image_neighbours(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for image, neighbours in (
+                ("scan.png", ("scan.hocr",)),  # tesseract `txt hocr`
+                ("scan2.png", ("scan2.tsv", "scan2.pdf")),
+                ("IMG_0001.JPG", ("IMG_0001.AAE",)),  # iOS edit sidecar
+            ):
+                (root / image).write_bytes(b"img")
+                for name in neighbours:
+                    (root / name).write_bytes(b"x")
+                (root / image).with_suffix(".txt").write_text(f"ocr of {image}", encoding="utf-8")
+                sidecar = load_ocr_sidecar(root / image)
+                self.assertEqual((sidecar.get("text"), sidecar.get("match")), (f"ocr of {image}", "stem"))
+
     def test_ocr_sidecar_lists_a_folder_once_not_per_image(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
