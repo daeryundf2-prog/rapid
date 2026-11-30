@@ -147,20 +147,33 @@ describe("windows-filesystem: $MFT / USN records are the bulk, the signature col
     expect(blankOn([defaults[0] as ColumnSpec], records())).toEqual([]);
   });
 
-  it("the signature columns come back on the 유형 filter of file-signature-mismatch", () => {
+  it("the file-signature-mismatch 유형 filter now shows its catalogue family", () => {
+    // 이 유형에는 카탈로그 계열이 생겼다(windows_depth.yaml `file-signature-mismatch`).
+    // 계열이 있으면 familyForTypes 가 이기므로 TYPE_FAMILY_COLUMNS 의 임시 열 묶음은
+    // 더 이상 쓰이지 않는다. 계열 쪽이 넓다 — 실제 내용 종류와 불일치 갈래까지 보여준다.
     setCatalog(BUNDLED, "server");
     const mismatch = row("windows-filesystem", "file-signature-mismatch", {
-      detected_signature_kind: "PE",
-      expected_extensions: ["jpg"],
-      mismatch_direction: "extension-mismatch",
+      source_path: "C:/e/report.png",
+      actual_extension: ".png",
+      detected_content_label: "JPEG 이미지",
+      mismatch_class_label: "같은 갈래(흔한 혼동)",
+      detected_content_category: "이미지",
+      mismatch_direction: "magic-not-expected-for-extension",
+      detected_content_basis: "magic",
+      signature_hex: "ffd8ffe0",
       source_size: 2048,
-      risk_flags: ["signature-mismatch"],
+      source_file_mtime: "2026-01-01T00:00:00+00:00",
     });
     const shown = defaultKindColumns("windows-filesystem", ["file-signature-mismatch"]);
-    // Every one of them is a key the file-signature-mismatch record writes (filesystem.py:996).
-    expect(shown.map((c) => c.header)).toEqual(["감지 서명", "기대 확장자", "불일치 방향", "크기", "위험"]);
-    expect(shown[0]?.format?.(mismatch)).toBe("PE");
-    expect(shown[3]?.format?.(mismatch)).toBe("2.0 KB");
+    const headers = shown.map((c) => c.header);
+    // 분석관이 먼저 봐야 하는 것: 무슨 확장자인데 실제로는 무엇이고, 위장 후보인가.
+    expect(headers.slice(0, 5)).toEqual([
+      "파일 경로",
+      "파일 확장자",
+      "실제 내용 종류",
+      "불일치 갈래",
+      "실제 내용 갈래",
+    ]);
     expect(blankOn(shown, [mismatch])).toEqual([]);
   });
 });
@@ -253,6 +266,9 @@ describe("KIND_COLUMNS entries of kinds a catalogue family claims", () => {
     const headers = artifactColumnsForKind("media-image", types).map((c) => c.header);
     // The catalogue family layout, the same one the kind node shows without a 유형 filter.
     expect(headers).toEqual(artifactColumnsForKind("media-image").map((c) => c.header));
-    expect(headers).toContain("해상도");
+    // 해상도 한 칸은 가로·세로 두 칸으로 갈라졌다: 그래야 cf=width>1000 같은 숫자 필터가 된다.
+    expect(headers).toContain("가로");
+    expect(headers).toContain("세로");
+    expect(headers).not.toContain("해상도");
   });
 });

@@ -412,12 +412,6 @@ export const TYPE_FAMILY_COLUMNS: Record<string, { types: readonly string[]; col
       { header: "트리거", keys: ["trigger_types"], width: 160, list: true },
     ],
   },
-  // 시그니처 불일치: windows-filesystem 의 한 유형이고 카탈로그 패밀리가 없다 (familyForTypes 가
-  // 비어 TYPE_FAMILY_COLUMNS 가 쓰인다). kind 기본 열에서 내린 전용 열이 여기로 돌아온다.
-  "file-signature": {
-    types: ["file-signature-mismatch"],
-    columns: FILE_SIGNATURE_COLUMNS,
-  },
   "wmi-persistence": {
     types: ["wmi-persistence-candidate", "wmi-repository-file"],
     columns: [
