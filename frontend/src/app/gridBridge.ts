@@ -15,6 +15,7 @@ import { encodeRowRef, type RowRef } from "../contracts/rowRef";
 import type { ViewerTarget } from "../contracts/viewer";
 import { useSearchState } from "../features/case/searchState";
 import { type RouteState, useGridLocalStore } from "../features/grid/adapter";
+import { usePopoutHost } from "../features/viewer/popout/host";
 import { collectionChanged, stageHasViewer, stageOf } from "../router";
 import { useAppStore } from "../state/store";
 
@@ -211,7 +212,9 @@ export function connectGridToShell(): () => void {
       const s = useAppStore.getState();
       if (s.viewerIsDrawer) s.setOverlay("viewerDrawer", true);
       else expandViewerPane();
-      focusViewer();
+      // Viewer in its own window: no Viewer here to take the request, and a pending one would
+      // pull focus off the grid when that window closes and the pane's Viewer mounts.
+      if (usePopoutHost.getState().status !== "open") focusViewer();
     }
   });
 

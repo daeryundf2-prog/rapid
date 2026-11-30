@@ -144,6 +144,40 @@ test("Q-F3/Q-F4: Ctrl+Shift+V opens the viewer window; it follows J/K; closing i
   await expect(page.getByTestId("viewer-rail")).toBeVisible();
 });
 
+test("Enter while the viewer is in its window leaves the grid focused when that window closes", async ({
+  page,
+  context,
+}) => {
+  await open(page, `#/case/${runId}/explore/files`);
+  const row = (index: number) => page.locator(`[role="grid"] [data-row-key="files:/candidates/${index}"]`);
+  await row(1).click();
+  await expect(page.getByRole("region", { name: "원본 뷰어" })).toBeVisible();
+  await page.evaluate((token) => {
+    window.localStorage.setItem("rapidtriage.authToken", token);
+    window.sessionStorage.removeItem("rapidtriage.authToken");
+  }, TOKEN);
+  const popupPromise = context.waitForEvent("page");
+  await page.keyboard.press("Control+Shift+V");
+  const popup = await popupPromise;
+  await expect(popup.getByRole("region", { name: "원본 뷰어" })).toBeVisible();
+  await expect(page.getByTestId("viewer-popout-rail")).toBeVisible();
+  await row(2).click();
+  await row(2).focus();
+  await page.keyboard.press("Enter");
+  await expect(popup.locator(".viewer-title")).toContainText("web-activity");
+  await row(3).click();
+  await row(3).focus();
+  await popup.close();
+  await expect(page.getByTestId("viewer-popout-rail")).toHaveCount(0, { timeout: 5000 });
+  // The pane's viewer mounts again and loads row 3; an Enter made for the window must not pull
+  // focus into it once its content is in.
+  const viewer = page.getByRole("region", { name: "원본 뷰어" });
+  await expect(viewer.getByRole("tabpanel")).toBeVisible();
+  await expect(viewer.locator(".skeleton")).toHaveCount(0);
+  await page.waitForTimeout(1000);
+  await expect(row(3)).toBeFocused();
+});
+
 test("Q-F5: a catalogue family lays out its core columns in catalogue order", async ({ page, request }) => {
   const meta = await request.get("/api/meta/families", { headers: HEADERS });
   test.skip(!meta.ok(), "server has no /api/meta/families yet");
