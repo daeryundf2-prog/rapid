@@ -200,16 +200,14 @@ describe("reviewScope (F17: one function names and executes the scope)", () => {
   });
 
   it("no shown selected row → R/I/X/B write nothing, never the viewer row (D28-01)", async () => {
-    useAppStore
-      .getState()
-      .setViewerTarget(
-        {
-          runId: "r1",
-          ref: rows[1]?.ref ?? { collection: "timeline", locator: "" },
-          sourcePath: "C:/e/file2.db",
-        },
-        { row: rows[1] ?? null, syncUrl: false },
-      );
+    useAppStore.getState().setViewerTarget(
+      {
+        runId: "r1",
+        ref: rows[1]?.ref ?? { collection: "timeline", locator: "" },
+        sourcePath: "C:/e/file2.db",
+      },
+      { row: rows[1] ?? null, syncUrl: false },
+    );
     selected = [rows[0]?.rowKey as string, rows[1]?.rowKey as string];
     useAppStore.getState().setSelectedRows(selected);
     shown = new Set();
