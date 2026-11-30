@@ -41,10 +41,11 @@ class SortedEvidencePathsTests(unittest.TestCase):
                 (root / name / "data").touch()
             sample = root / "root-file"
             sample.touch()
+            expected = [sample, root / "z/data", root / "a/data"]
             if os.name != "nt":
                 (root / "file-alias").symlink_to(sample)
                 (root / "directory-alias").symlink_to(root / "z", target_is_directory=True)
-            expected = [sample, root / "z/data", root / "a/data"]
+                expected.insert(0, root / "file-alias")
             self.assertEqual(list(files.iter_evidence_files(root)), expected)
             for engine in ("python", "rust"):
                 with self.subTest(engine=engine), patch.dict(os.environ, {"RAPIDTRIAGE_COLLECT_ENGINE": engine}):
