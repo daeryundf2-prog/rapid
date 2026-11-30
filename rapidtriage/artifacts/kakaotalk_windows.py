@@ -10,7 +10,7 @@ from pathlib import Path
 from ..core.models import ArtifactRecord
 from ..core.sqlite_snapshot import open_sqlite_snapshot
 from ..core.submission import compute_hashes
-from ._walk import iter_evidence_paths
+from ._walk import iter_evidence_paths, sorted_evidence_files
 from .memory import MEMORY_DUMP_SCAN_LIMIT, build_scan_ranges, is_memory_dump_candidate
 from .windows.common import build_forensic_review
 from .windows.ese import build_ese_page_map, build_ese_string_pivots
@@ -167,9 +167,7 @@ def find_windows_edb_files(root: Path) -> Iterable[Path]:
 
 def find_kakaotalk_app_databases(root: Path) -> Iterable[Path]:
     count = 0
-    for path in sorted(iter_evidence_paths(root, "*"), key=lambda item: str(item).lower()):
-        if not path.is_file():
-            continue
+    for path in sorted_evidence_files(root):
         if not is_kakaotalk_path(path):
             continue
         if path.suffix.lower() not in {".edb", ".db", ".dat"}:
@@ -194,9 +192,7 @@ def is_kakaotalk_path(path: Path) -> bool:
 
 
 def find_registry_sources(root: Path) -> Iterable[Path]:
-    for path in sorted(iter_evidence_paths(root, "*"), key=lambda item: str(item).lower()):
-        if not path.is_file():
-            continue
+    for path in sorted_evidence_files(root):
         if path.suffix.lower() == ".reg" or path.name.upper() in REGISTRY_HIVE_NAMES:
             yield path
 
