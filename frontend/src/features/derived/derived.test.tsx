@@ -274,6 +274,10 @@ describe("RDP direction · EXIF state · auto logon", () => {
       // + Linux (10: shell history, auth log, auditd, cron, systemd, SSH, package, container, user, journald).
       // + macOS (5: quarantine, TCC, LaunchAgent, user-profile, APFS snapshot)
       // + browser AI/storage (3: ai-usage, ai-conversation, storage-inventory).
+      // + windows_depth.yaml (15: file-signature-mismatch, wifi-profile, sticky-note, remote-control,
+      //   windows-privilege-assignment, windows-account-lifecycle, uwp-package, print-spooler-job,
+      //   windows-recall, windows-search-index-entry, ntfs-journal-file, webcachev01-ese,
+      //   desktop-cloud-sync, webshell-source, browser-error).
       expect(familyById("sam-account")?.core_columns.find((c) => c.key === "user_name")?.semantic).toBe(
         "account",
       );

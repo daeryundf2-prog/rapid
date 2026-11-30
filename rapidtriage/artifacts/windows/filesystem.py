@@ -1010,6 +1010,7 @@ def collect_signature_mismatch_artifacts(root: Path) -> Iterable[ArtifactRecord]
         by_extension[actual_extension] = by_extension.get(actual_extension, 0) + 1
         stat_result = path.stat()
         expected_sorted = sorted(expected_kinds) if expected_kinds is not None else []
+        mismatch_class = signature_mismatch_class(detected_kind, expected_kinds)
         record = ArtifactRecord(
             provider=WindowsFilesystemProvider.name,
             artifact_type="file-signature-mismatch",
@@ -1036,7 +1037,18 @@ def collect_signature_mismatch_artifacts(root: Path) -> Iterable[ArtifactRecord]
                 "expected_extensions": sorted(SIGNATURE_EXTENSIONS_BY_KIND.get(detected_kind, ())),
                 "expected_signature_kinds": expected_sorted,
                 "mismatch_direction": mismatch_direction,
-                "risk_flags": ["signature-extension-mismatch", f"signature-mismatch:{mismatch_direction}"],
+                "mismatch_class": mismatch_class,
+                "mismatch_class_label": SIGNATURE_MISMATCH_CLASS_LABELS_KO[mismatch_class],
+                "detected_content_category": CONTENT_CATEGORY_LABELS_KO.get(
+                    CONTENT_KIND_CATEGORIES.get(detected_kind, "unidentified"), "미식별"
+                ),
+                "risk_flags": [
+                    "signature-extension-mismatch",
+                    f"signature-mismatch:{mismatch_direction}",
+                    f"signature-mismatch-class:{mismatch_class}",
+                    # 갈래를 건너뛴 불일치만 사람이 먼저 봐야 한다.
+                    *(["signature-mismatch-disguise-candidate"] if mismatch_class == "cross-category" else []),
+                ],
                 "validation_required": True,
                 "validation_guidance": (
                     "확장자와 파일 내용(매직 헤더/구조)이 일치하지 않습니다. 재할당된 클러스터에 덮어쓴 잔존물, "
@@ -1114,6 +1126,75 @@ CONTENT_KIND_LABELS_KO = {
     "binary-unknown": "식별되지 않은 바이너리",
     "empty": "빈 파일",
 }
+#: 내용 종류가 속한 큰 갈래. 같은 갈래 안의 불일치(.png 인데 JPEG)는 앱이 저장할 때
+#: 흔히 생기는 잡음이고, 갈래를 건너뛰는 불일치(.pyc 인데 PDF, .jpg 인데 PE)가 위장 후보다.
+#: 실제 사건 수집에서 불일치 119건 중 74건이 이미지끼리의 혼동이었다 — 그대로 섞어 보여주면
+#: 분석관이 볼 것이 묻힌다. 숨기지는 않고 갈래를 적어 가려낼 수 있게 한다.
+CONTENT_KIND_CATEGORIES: dict[str, str] = {
+    "jpeg": "image",
+    "png": "image",
+    "gif": "image",
+    "webp": "image",
+    "pdf": "document",
+    "ole-cfb": "document",
+    "hwp-v3": "document",
+    "zip-ooxml": "archive",
+    "rar": "archive",
+    "7zip": "archive",
+    "gzip": "archive",
+    "windows-pe": "executable",
+    "windows-prefetch-scca": "windows-artifact",
+    "windows-prefetch-mam": "windows-artifact",
+    "windows-shell-link": "windows-artifact",
+    "windows-registry-hive": "windows-artifact",
+    "windows-evtx": "windows-artifact",
+    "windows-minidump": "windows-artifact",
+    "sqlite": "database",
+    "text": "text",
+    # 아래는 "무엇인지 모른다" 는 뜻이라 갈래로 판정하지 않는다.
+    "binary-unknown": "unidentified",
+    "high-entropy-binary": "unidentified",
+    "zero-filled": "unidentified",
+    "mostly-zero": "unidentified",
+    "empty": "unidentified",
+}
+CONTENT_CATEGORY_LABELS_KO = {
+    "image": "이미지",
+    "document": "문서",
+    "archive": "압축",
+    "executable": "실행 파일",
+    "windows-artifact": "윈도우 아티팩트",
+    "database": "데이터베이스",
+    "text": "텍스트",
+    "unidentified": "미식별",
+}
+SIGNATURE_MISMATCH_CLASS_LABELS_KO = {
+    "cross-category": "갈래 다름(위장 후보)",
+    "same-category": "같은 갈래(흔한 혼동)",
+    "unidentified-content": "내용 미식별",
+    "extension-without-expected-signature": "확장자 기준 없음",
+}
+
+
+def signature_mismatch_class(detected_kind: str, expected_kinds: frozenset[str] | None) -> str:
+    """불일치가 어느 갈래인지 — 위장 후보인지 흔한 잡음인지.
+
+    ``cross-category`` 만 사람이 먼저 봐야 한다. ``same-category`` 는 앱이 JPEG 를 ``.png``
+    로 저장하는 식의 흔한 일이고, ``unidentified-content`` 는 내용을 알아내지 못했다는 뜻이라
+    불일치라고 말할 근거가 약하다. **어느 쪽도 행에서 빼지 않는다** — 가려낼 수만 있게 한다.
+    """
+    detected_category = CONTENT_KIND_CATEGORIES.get(detected_kind, "unidentified")
+    if detected_category == "unidentified":
+        return "unidentified-content"
+    expected_categories = {
+        CONTENT_KIND_CATEGORIES.get(kind, "unidentified") for kind in (expected_kinds or ())
+    }
+    if not expected_categories:
+        # 확장자에 기대 서명이 없다: 내용이 무엇인지만 말할 수 있다.
+        return "extension-without-expected-signature"
+    return "same-category" if detected_category in expected_categories else "cross-category"
+
+
 SIGNATURE_EXPECTED_KINDS_BY_EXTENSION: dict[str, frozenset[str]] = {
     ".pf": frozenset({"windows-prefetch-scca", "windows-prefetch-mam"}),
     ".lnk": frozenset({"windows-shell-link"}),

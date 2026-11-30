@@ -60,6 +60,7 @@ NO_IDENTIFIER_FAMILIES = frozenset(
         "email-client-error",  # mail client store read failures (r5 L1)
         "ntfs-logfile-transaction",  # LSN / op codes; file names are bare candidates, not paths (R3 §3.3)
         "logon-banner",  # caption/text of a legal notice (R5 L2)
+        "browser-error",  # browser store read failures (windows_depth; same as messenger-error)
     }
 )
 
@@ -194,6 +195,9 @@ class CatalogSemanticTests(unittest.TestCase):
         # + Linux (10: shell history, auth log, auditd, cron, systemd, SSH, package, container, user, journald).
         # + macOS 계열 (5: quarantine, TCC, LaunchAgent, 사용자 계정, APFS 스냅샷)
         # + 브라우저 AI/저장소 계열 (3: ai-usage, ai-conversation, storage-inventory).
+        # + windows_depth.yaml (15: 숨긴 파일, WLAN 프로필, 스티커 메모, 원격 제어, 권한 부여, 계정 생명주기,
+        #   UWP, 인쇄 작업, Recall, 검색 색인 항목, NTFS 저널 파일, WebCache, 데스크톱 클라우드 동기화,
+        #   웹셸, 브라우저 처리 오류).
         for family in catalog.families:
             columns = [*family["core_columns"], *(family.get("aux_columns") or [])]
             tagged = [column for column in columns if column.get("semantic")]
