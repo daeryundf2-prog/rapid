@@ -184,4 +184,19 @@ describe("landing card (visual-polish S10)", () => {
     fireEvent.click(remove);
     expect(useCaseDialogs.getState()).toMatchObject({ open: "delete", deleteRunId: "run-1aaaaaaa" });
   });
+
+  it("a queued or running run cannot be removed from the list (D30-12: the API answers 409)", () => {
+    useCaseDialogs.setState({ open: null, deleteRunId: null });
+    useAppStore.setState({
+      runs: [
+        { run_id: "run-2bbbbbbb", status: "running", created_at: "2026-10-02T00:00:00Z", request: { root: "C:/ev/b" } },
+      ] as unknown as RunWithProgress[],
+    });
+    renderWithQuery(<Landing />);
+    const remove = screen.getByRole("button", { name: /목록에서 지우기$/ });
+    expect(remove.getAttribute("aria-disabled")).toBe("true");
+    expect(remove.getAttribute("title")).toBe("실행 중인 런은 먼저 취소해야 합니다");
+    fireEvent.click(remove);
+    expect(useCaseDialogs.getState()).toMatchObject({ open: null, deleteRunId: null });
+  });
 });

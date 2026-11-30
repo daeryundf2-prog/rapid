@@ -20,7 +20,9 @@ import { BrandMark } from "../../shell/BrandMark";
 import { keyLabel } from "../../shortcuts";
 import { useRuns, useTimezone } from "../../state/hooks";
 import { formatTimestamp } from "../../utils/time";
+import { runDeleteBlockedReason } from "./CasePicker";
 import { useCaseDialogs } from "./dialogs";
+import { ReasonButton } from "./ReasonButton";
 import "./case.css";
 
 /** Recent cases listed on the landing (latest activity first). */
@@ -167,16 +169,16 @@ function RecentCases() {
                     </span>
                   ) : null}
                 </a>
-                {/* Remove the row from the list (the output folder stays; 케이스 열기 reopens it). */}
-                <button
-                  type="button"
+                {/* Remove the row from the list (the output folder stays; 케이스 열기 reopens it).
+                    A queued/running run is not removable: the API refuses it (409, D30-12). */}
+                <ReasonButton
                   className="landing-case-remove"
                   aria-label={`${row.name} 목록에서 지우기`}
-                  title="목록에서 지우기"
+                  reason={runDeleteBlockedReason(String(run.status))}
                   onClick={() => confirmDelete(run.run_id)}
                 >
                   <Icon name="trash" />
-                </button>
+                </ReasonButton>
               </li>
             );
           })}
