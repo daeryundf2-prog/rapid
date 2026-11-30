@@ -449,7 +449,10 @@ export function DataGrid(props: DataGridProps = {}) {
     measure();
     return () => observer.disconnect();
   }, []);
-  /** Ids of the hidden sort-key hints ("실행 파일 정렬 (executable_hint 기준)"), referenced by aria-describedby. */
+  /** Rows a Shift range loads by itself before it stops and says so. */
+const RANGE_LOAD_CAP_ROWS = 5000;
+
+/** Ids of the hidden sort-key hints ("실행 파일 정렬 (executable_hint 기준)"), referenced by aria-describedby. */
   const hintPrefix = useId();
   const filterRef = useRef<HTMLInputElement>(null);
   const anchorRef = useRef<number | null>(null);
@@ -900,6 +903,8 @@ export function DataGrid(props: DataGridProps = {}) {
   }, [itemSignature, displayCount]);
 
   const setSelectionKeys = selection.select;
+  /** A range that spans unloaded pages: filled in as its pages arrive (see the effect below). */
+  const pendingRange = useRef<{ anchor: number; target: number } | null>(null);
   const rangeKeys = useCallback(
     (from: number, to: number): string[] => {
       const keys: string[] = [];
@@ -921,16 +926,19 @@ export function DataGrid(props: DataGridProps = {}) {
       if (extend) {
         const anchor = anchorRef.current ?? focusIdxRef.current;
         anchorRef.current = anchor;
-        const keys = rangeKeys(anchor, clamped);
-        setSelectionKeys(keys);
-        // Rows outside the loaded pages have no key yet: say what the selection actually
-        // covers instead of letting the range silently lose its middle pages.
         const span = Math.abs(clamped - anchor) + 1;
-        if (keys.length < span) {
-          announce(
-            `불러온 ${keys.length.toLocaleString("ko-KR")}행만 선택했습니다 · ` +
-              `${(span - keys.length).toLocaleString("ko-KR")}행은 아직 불러오지 않았습니다`,
-          );
+        // Load what the range covers, up to a cap: Shift+End on a million rows must not queue
+        // hundreds of page requests. The selection follows as the pages arrive.
+        const loadable = Math.min(span, RANGE_LOAD_CAP_ROWS);
+        const target = anchor + Math.sign(clamped - anchor) * (loadable - 1);
+        const keys = rangeKeys(anchor, target);
+        setSelectionKeys(keys);
+        pendingRange.current = { anchor, target };
+        ensureRange(Math.min(anchor, target), Math.max(anchor, target));
+        if (loadable < span) {
+          announce(`범위가 커서 ${loadable.toLocaleString("ko-KR")}행까지 불러와 선택합니다`);
+        } else if (keys.length < loadable) {
+          announce(`범위 ${loadable.toLocaleString("ko-KR")}행의 목록을 불러오는 중입니다`);
         }
       }
       setFocusIdx(clamped);
@@ -950,6 +958,18 @@ export function DataGrid(props: DataGridProps = {}) {
       publishNow,
     ],
   );
+
+  // A Shift range that crossed unloaded pages is re-applied as each page arrives, so the
+  // selection ends up covering the whole (capped) span instead of the first loaded page only.
+  useEffect(() => {
+    const pending = pendingRange.current;
+    if (!pending) return;
+    const span = Math.abs(pending.target - pending.anchor) + 1;
+    const keys = rangeKeys(pending.anchor, pending.target);
+    if (keys.length === 0) return;
+    setSelectionKeys(keys);
+    if (keys.length >= span) pendingRange.current = null;
+  }, [cq.loadedCount, rangeKeys, setSelectionKeys]);
 
   const toggleAt = useCallback(
     (index: number, on?: boolean) => {

@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { announce } from "../../a11y";
+import { useGridLocalStore } from "./adapter";
 import { DataGrid } from "./DataGrid";
 import { filesHandler, installFetch, mockLayout, queryWrapper, resetGridStore } from "./testSupport";
 
@@ -24,7 +25,7 @@ afterEach(() => {
 });
 
 describe("grid range selection across unloaded pages", () => {
-  it("says how many rows the range actually covers instead of dropping the rest silently", async () => {
+  it("loads the pages a range spans and selects the whole range", async () => {
     // 1,000 rows, 250 per page: Shift+End from the first row reaches past the loaded page.
     installFetch({ "/files": filesHandler(1000) });
     const { wrapper } = queryWrapper();
@@ -35,9 +36,10 @@ describe("grid range selection across unloaded pages", () => {
 
     fireEvent.keyDown(dataRows()[0] as HTMLElement, { key: "End", shiftKey: true });
 
-    await waitFor(() => {
-      const calls = vi.mocked(announce).mock.calls.map(([text]) => String(text));
-      expect(calls.some((text) => text.includes("불러온") && text.includes("아직 불러오지 않았습니다"))).toBe(true);
-    });
+    await waitFor(() =>
+      expect(useGridLocalStore.getState().selectedKeys.size).toBe(1000),
+    );
+    const calls = vi.mocked(announce).mock.calls.map(([text]) => String(text));
+    expect(calls.some((text) => text.includes("불러오는 중"))).toBe(true);
   });
 });
