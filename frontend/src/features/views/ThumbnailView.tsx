@@ -88,6 +88,12 @@ export const THUMB_CONCURRENCY = 6;
 /** Requested thumbnail edge in px at the default tile size. */
 export const THUMB_SIZE = THUMB_SIZES[DEFAULT_THUMB_SIZE].request;
 const thumbSlots = createLimiter(THUMB_CONCURRENCY);
+/**
+ * Parallel poster frames: each one decodes a full video frame on the server (8K: hundreds of
+ * MB), so films take at most this many of the thumbnail slots (the server enforces the same).
+ */
+export const POSTER_CONCURRENCY = 2;
+const posterSlots = createLimiter(POSTER_CONCURRENCY);
 
 /** Thumbnail first; the original only if the thumbnail call fails (not when aborted), an SVG as a data: URL. */
 export function loadThumbBlob(
@@ -119,7 +125,8 @@ export function posterFailureText(error: unknown): string {
 /**
  * A film's poster frame, and never the original: a video is gigabytes, so the image fallback of
  * loadThumbBlob would pull every whole clip into the tab (no OpenCV on the server = every clip).
- * A failure stays a placeholder that says why.
+ * A failure stays a placeholder that says why. A film waits for a poster slot before it takes a
+ * thumbnail slot, so pictures keep loading while films queue.
  */
 export function loadPosterBlob(
   runId: string,
@@ -127,14 +134,16 @@ export function loadPosterBlob(
   signal: AbortSignal,
   size: number = THUMB_SIZE,
 ): Promise<Blob> {
-  return thumbSlots(signal, async () => {
-    try {
-      return await fetchSourceThumbnailBlob(runId, path, size, signal);
-    } catch (error) {
-      if (signal.aborted) throw error;
-      throw new Error(posterFailureText(error));
-    }
-  });
+  return posterSlots(signal, () =>
+    thumbSlots(signal, async () => {
+      try {
+        return await fetchSourceThumbnailBlob(runId, path, size, signal);
+      } catch (error) {
+        if (signal.aborted) throw error;
+        throw new Error(posterFailureText(error));
+      }
+    }),
+  );
 }
 
 function Thumb({ runId, path, size, video }: { runId: string; path: string; size: number; video: boolean }) {

@@ -11,9 +11,12 @@ import hashlib
 import io
 import os
 import tempfile
+import threading
+import time
 import warnings
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from fastapi import HTTPException
 
@@ -30,6 +33,15 @@ THUMBNAIL_CACHE_DIRNAME = "thumbs"
 VIDEO_POSTER_AT_SECONDS = 3.0
 # Videos are read frame by frame, so the size cap of a still image does not apply to them.
 VIDEO_POSTER_MAX_SOURCE_BYTES = 8 * 1024 * 1024 * 1024
+# Decoded-frame ceiling for a poster: 8K UHD, the largest a phone or camera records.
+VIDEO_POSTER_MAX_PIXELS = 7680 * 4320
+# Open and read budget for one poster frame (handed to OpenCV's FFmpeg backend, then checked).
+VIDEO_POSTER_TIMEOUT_SECONDS = 10.0
+# Poster frames decoded at once; each holds a full-size frame while it is shrunk.
+VIDEO_POSTER_CONCURRENCY = 2
+# How long a poster waits for a decode slot before the route answers "busy".
+VIDEO_POSTER_QUEUE_SECONDS = 30.0
+_poster_slots = threading.BoundedSemaphore(VIDEO_POSTER_CONCURRENCY)
 
 
 def thumbnail_cache_path(output_dir: Path, source_path: Path, size: int) -> Path:
@@ -123,30 +135,80 @@ def render_video_poster_jpeg(source_path: SourceFile, size: int) -> bytes:
     except OSError as exc:
         raise HTTPException(status_code=404, detail="source file is not readable") from exc
 
-    capture = cv2.VideoCapture(str(source_path))
+    # One decoded frame is full size (8K: ~100 MB of BGR, plus the decoder's own buffers), so only a
+    # few are decoded at once; a gallery asks for six tiles in parallel and more tabs may be open.
+    if not _poster_slots.acquire(timeout=VIDEO_POSTER_QUEUE_SECONDS):
+        raise HTTPException(status_code=503, detail="video poster frames are busy; try again shortly")
+    try:
+        frame = _read_poster_frame(cv2, source_path, size)
+    finally:
+        _poster_slots.release()
+
+    # OpenCV hands back BGR; it converts, so this module needs no numpy of its own. The frame is
+    # already tile-sized here, so the swap, the bytes and Pillow each copy kilobytes, not the frame.
+    rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+    height, width = rgb.shape[:2]
+    image = Image.frombytes("RGB", (width, height), rgb.tobytes())
+    out = io.BytesIO()
+    image.save(out, format="JPEG", quality=THUMBNAIL_JPEG_QUALITY, optimize=True)
+    return out.getvalue()
+
+
+def _read_poster_frame(cv2: Any, source_path: Path, size: int) -> Any:
+    """The poster frame of ``source_path`` already shrunk to fit ``size`` px (BGR, as OpenCV reads it)."""
+    timeout_ms = int(VIDEO_POSTER_TIMEOUT_SECONDS * 1000)
+    # FFmpeg interrupts an open or a read that takes longer than the budget (a damaged or hostile
+    # file that stalls the demuxer), so one poster cannot hold a worker indefinitely. One decoder
+    # thread: frame threading keeps a full-size frame per thread (8K, ten cores: 772 → 424 MB peak).
+    capture = cv2.VideoCapture(
+        str(source_path),
+        cv2.CAP_FFMPEG,
+        [
+            cv2.CAP_PROP_OPEN_TIMEOUT_MSEC,
+            timeout_ms,
+            cv2.CAP_PROP_READ_TIMEOUT_MSEC,
+            timeout_ms,
+            cv2.CAP_PROP_N_THREADS,
+            1,
+        ],
+    )
+    deadline = time.monotonic() + VIDEO_POSTER_TIMEOUT_SECONDS
     try:
         if not capture.isOpened():
             raise HTTPException(status_code=415, detail="source file could not be decoded as a video")
+        # Refused before a frame is decoded: the container states the frame size.
+        width = int(capture.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
+        height = int(capture.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
+        if width * height > VIDEO_POSTER_MAX_PIXELS:
+            raise HTTPException(status_code=413, detail="source video frame has too many pixels for a poster frame")
         # Seek a few seconds in, then fall back to the very first frame (a shorter clip, a container
         # whose seek fails): a black opening frame is worth less than no poster at all.
         capture.set(cv2.CAP_PROP_POS_MSEC, VIDEO_POSTER_AT_SECONDS * 1000)
         ok, frame = capture.read()
         if not ok or frame is None:
+            if time.monotonic() > deadline:
+                raise HTTPException(status_code=504, detail="reading the poster frame timed out")
             capture.set(cv2.CAP_PROP_POS_FRAMES, 0)
             ok, frame = capture.read()
         if not ok or frame is None:
+            if time.monotonic() > deadline:
+                raise HTTPException(status_code=504, detail="reading the poster frame timed out")
             raise HTTPException(status_code=415, detail="source video has no readable frame")
     finally:
         capture.release()
-
-    # OpenCV hands back BGR; it converts, so this module needs no numpy of its own.
-    rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-    height, width = rgb.shape[:2]
-    image = Image.frombytes("RGB", (width, height), rgb.tobytes())
-    image.thumbnail((size, size))
-    out = io.BytesIO()
-    image.save(out, format="JPEG", quality=THUMBNAIL_JPEG_QUALITY, optimize=True)
-    return out.getvalue()
+    height, width = frame.shape[:2]
+    if width * height > VIDEO_POSTER_MAX_PIXELS:  # a container that did not state its frame size
+        raise HTTPException(status_code=413, detail="source video frame has too many pixels for a poster frame")
+    scale = size / max(width, height)
+    if scale < 1:
+        # INTER_AREA averages the pixels a tile pixel covers (no aliasing); the full frame is
+        # dropped as soon as this returns.
+        frame = cv2.resize(
+            frame,
+            (max(1, round(width * scale)), max(1, round(height * scale))),
+            interpolation=cv2.INTER_AREA,
+        )
+    return frame
 
 
 def cached_thumbnail(

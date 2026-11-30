@@ -22,7 +22,9 @@ import { groupConversations, highlightParts, highlightTerms, isMessageRow } from
 import { HistogramView } from "./HistogramView";
 import { barsFromRows, barsFromTree, rangeOf, rebucket, type TimelineHistogramPayload } from "./histogram";
 import {
+  loadPosterBlob,
   loadThumbBlob,
+  POSTER_CONCURRENCY,
   THUMB_AUTOLOAD_ROWS,
   THUMB_CONCURRENCY,
   THUMB_SIZE,
@@ -294,6 +296,38 @@ describe("thumbnail loading", () => {
     const svg = await loadThumbBlob("run-1", "C:/x/bad.svg", new AbortController().signal);
     expect(typeof svg).toBe("string");
     expect(String(svg)).toMatch(/^data:image\/svg\+xml;base64,/);
+  });
+
+  it("decodes at most POSTER_CONCURRENCY film posters at once; pictures do not wait behind them", async () => {
+    let inFlight = 0;
+    let peak = 0;
+    const pending: Array<() => void> = [];
+    installFetch({
+      "/source-thumbnail": (url) => {
+        if (url.searchParams.get("path")?.endsWith(".jpg")) return new Response("thumb", { status: 200 });
+        inFlight += 1;
+        peak = Math.max(peak, inFlight);
+        return new Promise<Response>((resolve) =>
+          pending.push(() => {
+            inFlight -= 1;
+            resolve(new Response("poster", { status: 200 }));
+          }),
+        );
+      },
+    });
+    const signal = new AbortController().signal;
+    const films = ["a", "b", "c", "d", "e", "f"].map((name) =>
+      loadPosterBlob("run-1", `C:/x/${name}.mp4`, signal),
+    );
+    await waitFor(() => expect(pending.length).toBe(POSTER_CONCURRENCY));
+    // Six films queued, yet a picture still gets a thumbnail slot right away.
+    expect(await loadThumbBlob("run-1", "C:/x/p.jpg", signal)).toBeInstanceOf(Blob);
+    for (let released = 0; released < films.length; released += 1) {
+      await waitFor(() => expect(pending.length).toBeGreaterThan(0));
+      pending.shift()?.();
+    }
+    await Promise.all(films);
+    expect(peak).toBe(POSTER_CONCURRENCY);
   });
 });
 
