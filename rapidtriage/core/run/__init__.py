@@ -109,6 +109,7 @@ from ..incremental import (
     build_evidence_delta_manifest,
     fingerprint_file_index,
     materialize_delta_scope,
+    media_delta_needs_source_tree,
     merge_delta_artifact_payload,
     merge_delta_files_payload,
 )
@@ -2235,7 +2236,9 @@ def collect_artifact_stages(
                     duration_ms=0,
                 )
             )
-        elif reusable is not None and delta is not None:
+        elif reusable is not None and delta is not None and not (
+            kind == "media-image" and media_delta_needs_source_tree(delta)
+        ):
             delta_pending.append((kind, artifact_path, reusable))
         else:
             pending.append((kind, artifact_path))

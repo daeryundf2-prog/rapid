@@ -19,6 +19,7 @@ import hashlib
 import json
 import os
 import shutil
+import unicodedata
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -38,6 +39,7 @@ __all__ = [
     "build_evidence_delta_manifest",
     "fingerprint_file_index",
     "materialize_delta_scope",
+    "media_delta_needs_source_tree",
     "merge_delta_artifact_payload",
     "merge_delta_files_payload",
     "rewrite_scoped_paths",
@@ -66,6 +68,35 @@ class EvidenceDeltaContext:
     artifacts_delta_enabled: bool
     blockers: tuple[str, ...]
     scope_manifest: Mapping[str, object]
+
+
+def media_delta_needs_source_tree(delta: EvidenceDeltaContext) -> bool:
+    """The changed-file scope cannot resolve an AV record's unchanged companions."""
+    from ..artifacts.media import (
+        AV_EXTENSIONS,
+        IMAGE_EXTENSIONS,
+        media_preview_candidates,
+    )
+
+    modified = delta.added | delta.changed
+    if any(Path(name).suffix.lower() in AV_EXTENSIONS for name in modified):
+        return True
+
+    # Different spellings can resolve to one poster on a case- or normalization-
+    # insensitive volume. A possible alias only invalidates reuse. The collector
+    # assigns each digest from the source tree using the actual file path.
+    def lookup_key(path: Path) -> str:
+        return unicodedata.normalize("NFC", path.as_posix()).casefold()
+
+    posters = {
+        lookup_key(path) for name in modified | delta.removed
+        if (path := Path(name)).suffix.lower() in IMAGE_EXTENSIONS
+    }
+    return bool(posters) and any(
+        lookup_key(candidate) in posters
+        for name in delta.unchanged if (path := Path(name)).suffix.lower() in AV_EXTENSIONS
+        for candidate in media_preview_candidates(path)
+    )
 
 
 def fingerprint_file_index(payload: Mapping[str, object]) -> dict[str, Mapping[str, object]]:
