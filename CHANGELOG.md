@@ -217,6 +217,16 @@
   `scripts/memscan-benchmark.py` times both
   (`docs/architecture/memscan-rust-engine.md`,
   `tests/test_memscan_rust_parity.py`).
+- A failed collection records why it failed, not just the exception name: every
+  `parser_errors` entry carries `reason` (`locked`, `permission`, `io`,
+  `corrupt`, `unknown`), decided from the exception type, `errno` and Windows
+  `winerror` (never from the message text, which Windows localizes). A locked
+  file also carries the next action — read it from a volume shadow copy — and
+  the per-kind summary, the artifact step and the run summary's `processing`
+  block count the failures per reason (`parser_error_reasons`), so 잠긴 하이브
+  12건 no longer sits in the same bucket as 12 corrupt files
+  (`GET /api/runs/{id}/problems` groups them apart;
+  `tests/test_collector_error_reasons.py`).
 
 ### Changed
 
@@ -506,6 +516,20 @@
   values on every path (web runs, CLI `run`, `artifacts`); lifecycle rows are
   unchanged
   (`tests/test_rapidtriage_windows_artifacts.py::test_windows_os_account_reg_export_rows_do_not_change_after_yield`).
+- A run's `rules` file and its `known_good_hash_feeds` were taken from
+  anywhere on the server when neither root list was set (and from any
+  evidence root otherwise): the rule file is read and parsed, and every feed's
+  bytes are copied into the run output folder
+  (`rapidtriage-known-good-feeds/<sha256>`), where the output-file API hands
+  them to whoever holds a token. `POST /api/runs`, `POST
+  /api/cases/{id}/runs` and retry now take these two only from under the run's
+  own evidence root or output folder, `RAPIDTRIAGE_ANALYSIS_ROOTS` or
+  `RAPIDTRIAGE_ANALYSIS_OUTPUT_ROOTS` (422 with a Korean reason, no run
+  created), and only files their reader parses: rule files `.yaml`, `.yml`,
+  `.json`, `.yar`, `.yara`; feeds `.txt`, `.hash`, `.hashes`, `.md5`,
+  `.sha1`, `.sha256`, `.csv`, `.json`, `.zip` or a folder of them (400
+  otherwise). The CLI is unchanged: it reads the examiner's own files
+  (`tests/test_rapidtriage_remote_path_confinement.py`).
 - `wait: true` on `POST /api/runs` and `POST /api/cases/{id}/runs` ran the
   whole run inside a request thread, so 40 concurrent requests exhausted the
   server's thread pool and `/api/health`, `/` and the run list stopped
@@ -896,6 +920,23 @@
   its first 5,000 entries (and the inventory fingerprint) no longer depend on
   the order files were created in on drives that list in creation order
   (exFAT, tmpfs). **Output change:** manifest entry order.
+- Merge audit 2026-11-29 group D (`tests/test_audit_1129_collectors.py`):
+  - #13 `cataly-hub` reads store text columns as bytes and decodes them, so an
+    event text with an embedded NUL is no longer cut at the NUL and a store
+    row has the same `text` and `text-length-limit` flag as its
+    `events.jsonl` copy.
+  - #14 a dori launchd `agent-service` names `Program` when set (launchd runs
+    it with `ProgramArguments` as argv), else the first `ProgramArguments`
+    entry.
+  - #15 a dori migration journal is an unfinished move: its timeline event is
+    `started` (the journal's `at`), no longer `migrated`.
+    **Output change:** `agent-migration` timeline label.
+  - #16 evidence identification marks a snapshot candidate count that hit the
+    50-candidate cap with another candidate past it as `scan_truncated: true`,
+    with `scan_stop_reason` (`candidate-limit` or `entry-budget`).
+  - #17 dori brief (`.migrate-<ms>`, `.handoff`) and `*.noverdict.txt` name
+    markers match in any case, as discovery does; the lane key keeps its
+    spelling.
 
 ### Added
 

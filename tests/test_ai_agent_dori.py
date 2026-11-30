@@ -234,7 +234,7 @@ class DoriStateTests(AgentFixture):
             ("agent-backlog-item", "closed"), ("agent-backlog-item", "opened"), ("agent-lane", "closed"),
             ("agent-lane", "opened"), ("agent-lane-history", "status-changed"),
             ("agent-lane-history", "status-changed"),
-            ("agent-loop-run", "run"), ("agent-migration", "migrated"), ("agent-pause", "paused"),
+            ("agent-loop-run", "run"), ("agent-migration", "started"), ("agent-pause", "paused"),
             ("agent-queued-message", "delivery-attempted"), ("agent-queued-message", "queued"),
             ("agent-queued-message", "queued"), ("agent-review-receipt", "reviewed")])
 
