@@ -677,6 +677,10 @@ class AnalysisApiTests(unittest.TestCase):
         sidecar = preview.json()["image"]["ocr_sidecar"]
         self.assertEqual(sidecar["text"], "안녕 세계")
         self.assertEqual(sidecar["source"], "analysis")
+        # A plain text file that only shares the stem never replaces this image's stored OCR.
+        (self.evidence / "photo.txt").write_text("Synthetic inventory note", encoding="utf-8")
+        preview = self.client.get(f"/api/runs/{self.run_id}/source-preview", params={"path": str(self.evidence / "photo.png")})
+        self.assertEqual(preview.json()["image"]["ocr_sidecar"]["text"], "안녕 세계")
 
     def test_memory_import_rows(self) -> None:
         volatility = self.evidence / "vol"

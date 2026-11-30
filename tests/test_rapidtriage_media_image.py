@@ -21,6 +21,7 @@ from rapidtriage.artifacts.media import (
     build_media_trusted_diff,
     exif_gps_map_review_profile,
     extract_exif_gps_profile,
+    load_ocr_sidecar,
     media_core_accuracy_gates,
     media_review_risk_flags,
 )
@@ -353,6 +354,22 @@ class RapidTriageMediaImageTests(unittest.TestCase):
             perceptual_hash = average_hash(image)
 
         self.assertEqual(len(perceptual_hash), 16)
+
+    def test_ocr_sidecar_by_stem_only_when_no_other_file_shares_it(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            png, jpg = root / "sample.png", root / "sample.jpg"
+            png.write_bytes(b"png")
+            (root / "sample.txt").write_text("Synthetic inventory note", encoding="utf-8")
+            self.assertEqual((load_ocr_sidecar(png)["text"], load_ocr_sidecar(png)["match"]), ("Synthetic inventory note", "stem"))
+            jpg.write_bytes(b"jpg")  # two images share the stem: the note belongs to neither
+            self.assertEqual(load_ocr_sidecar(png), {})
+            self.assertEqual(load_ocr_sidecar(jpg), {})
+            (root / "sample.ocr.txt").write_text("stem ocr", encoding="utf-8")
+            self.assertEqual(load_ocr_sidecar(png), {})
+            (root / "sample.png.ocr.txt").write_text("png ocr", encoding="utf-8")
+            self.assertEqual((load_ocr_sidecar(png)["text"], load_ocr_sidecar(png)["match"]), ("png ocr", "file-name"))
+            self.assertEqual(load_ocr_sidecar(jpg), {})
 
     def test_media_trusted_diffs_control_core_accuracy_gates(self) -> None:
         image_row = {

@@ -149,10 +149,12 @@ def build_media_router(
             return build_directory_preview(run_id, source_path)
         payload = build_source_preview(run_id, source_path)
         image = payload.get("image")
-        if isinstance(image, dict) and not (image.get("ocr_sidecar") or {}).get("text"):
+        sidecar = (image.get("ocr_sidecar") or {}) if isinstance(image, dict) else {}
+        if isinstance(image, dict) and (not sidecar.get("text") or sidecar.get("match") == "stem"):
             stored = stored_ocr_sidecar(store, run_id, source_path)
             if stored is not None:
-                # Reuse the OCR-batch analysis result instead of re-running OCR.
+                # Reuse the OCR-batch result of this exact file instead of re-running OCR;
+                # it also outranks a text file that only shares the image's stem.
                 image["ocr_sidecar"] = stored
         return payload
 

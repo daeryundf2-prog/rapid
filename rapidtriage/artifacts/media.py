@@ -3252,14 +3252,34 @@ def index_media_trusted_rows(number: int, rows: Sequence[Mapping[str, object]]) 
     return indexed
 
 
+def _stem_shared_with_sibling(path: Path) -> bool:
+    """Whether another non-text file next to ``path`` has the same stem (``sample.png`` and ``sample.jpg``)."""
+    try:
+        names = os.listdir(path.parent)
+    except OSError:
+        return True  # unknown neighbours: a stem-only sidecar cannot be attributed
+    stem = path.stem.casefold()
+    for name in names:
+        folded = name.casefold()
+        if folded == path.name.casefold() or folded.endswith(".txt"):
+            continue
+        if Path(name).stem.casefold() == stem:
+            return True
+    return False
+
+
 def load_ocr_sidecar(path: Path) -> dict[str, object]:
-    candidates = [
-        path.with_name(f"{path.name}.ocr.txt"),
-        path.with_name(f"{path.stem}.ocr.txt"),
-        path.with_suffix(".txt"),
-    ]
-    for candidate in candidates:
-        if not candidate.is_file():
+    """OCR text kept next to ``path``.
+
+    ``<name>.ocr.txt`` names this file. A stem-only ``<stem>.ocr.txt`` or
+    ``<stem>.txt`` is adopted only while no other file shares the stem, and is
+    marked ``match="stem"`` so a stored OCR result for this exact file wins.
+    """
+    candidates = [(path.with_name(f"{path.name}.ocr.txt"), "file-name")]
+    if not _stem_shared_with_sibling(path):
+        candidates += [(path.with_name(f"{path.stem}.ocr.txt"), "stem"), (path.with_suffix(".txt"), "stem")]
+    for candidate, match in candidates:
+        if candidate == path or not candidate.is_file():
             continue
         try:
             raw = candidate.read_text(encoding="utf-8", errors="replace")
@@ -3279,6 +3299,7 @@ def load_ocr_sidecar(path: Path) -> dict[str, object]:
             "language_hint": language_hint_for_text(text),
             "quality_metrics": ocr_quality_metrics(text),
             "truncated": len(raw) > OCR_SIDECAR_MAX_CHARS,
+            "match": match,
         }
     return {}
 
