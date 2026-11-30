@@ -16,7 +16,7 @@ from pathlib import Path
 
 from ..core.docs import write_result
 from ..core.submission import compute_hashes
-from ._walk import iter_evidence_paths
+from ._walk import sorted_evidence_files
 from .email import (
     EMAIL_FORMAT_PROFILES,
     EMAIL_REQUIRED_TOOLS_BY_FORMAT,
@@ -414,9 +414,7 @@ def build_email_external_command(tool: str, source_path: Path, export_dir: Path,
 
 def inventory_email_external_exports(export_dir: Path) -> list[dict[str, object]]:
     rows = []
-    for path in sorted(iter_evidence_paths(export_dir, "*"), key=lambda item: str(item).lower()):
-        if not path.is_file():
-            continue
+    for path in sorted_evidence_files(export_dir):
         stat = path.stat()
         source_hashes = compute_hashes(path)
         rows.append(
