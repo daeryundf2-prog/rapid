@@ -24,7 +24,11 @@ from rapidtriage.core.case_db import (
     review_tools,
     update_case_tag,
 )
+from rapidtriage.core.case_db.reporting import copy_safe_report_citation
+from rapidtriage.core.case_db.review import load_review_target_match
 from rapidtriage.core.case_db.review_schema import SYSTEM_TAGS
+from rapidtriage.core.case_db.schema import encode_artifact_data
+from rapidtriage.core.case_db.search import build_source_reference
 
 HAS_FASTAPI = True
 try:
@@ -187,6 +191,37 @@ class CaseTagCoreTests(unittest.TestCase):
             before = connection.execute("SELECT COUNT(*) FROM case_tag").fetchone()[0]
             apply_schema(connection)
             self.assertEqual(connection.execute("SELECT COUNT(*) FROM case_tag").fetchone()[0], before)
+
+    def test_media_hashes_reach_same_hash_tags_and_citations(self) -> None:
+        hashes = {name: hashlib.new(name, b"synthetic video").hexdigest() for name in ("sha256", "md5")}
+        data = json.dumps({
+            "provider": "media-image", "artifact_type": "media-video", "path": "clip.mp4",
+            "details": {
+                "hashes": hashes,
+                "preview_sidecars": [{"sidecar_hashes": {"sha1": hashlib.sha1(b"synthetic poster").hexdigest()}}],
+            },
+        })
+        with self.database.connect() as connection:
+            source = _insert_source(connection, "CASE-E3", "source")
+            _insert_file(connection, "CASE-E3", "copy.mp4", hashes["md5"], source)
+            for compressed in (False, True):
+                storage = encode_artifact_data(data) if compressed else (data, None, "")
+                artifact = connection.execute(
+                    """INSERT INTO artifact (citation_id, case_id, evidence_source_id, artifact_type, parser_name,
+                       data_json, data_blob, data_codec, created_at) VALUES (?, 'CASE-E3', ?, 'media-video', 'media', ?, ?, ?, 't')""",
+                    (f"artifact-{compressed}", source, *storage),
+                )
+                target = {"target_type": "artifact", "target_id": str(artifact.lastrowid)}
+                with self.subTest(compressed=compressed, consumer="tags"):
+                    _, result = review_tools.hash_propagation_targets(connection, "CASE-E3", [target])
+                    self.assertEqual((result["hashless_targets"], result["matched_file_rows"], result["hash_values"]), (0, 1, 2))
+                with self.subTest(compressed=compressed, consumer="citation"):
+                    match = load_review_target_match(connection, "CASE-E3", **target)
+                    ref = build_source_reference(match)
+                    self.assertEqual(ref["source_hashes"], hashes)
+                    citation = copy_safe_report_citation(citation_id=match["citation_id"], role="sample",
+                                                         item={**match, "source_reference": ref})
+                    self.assertIn(hashes["sha256"], citation)
 
     def test_hash_propagation_scope_and_cap(self) -> None:
         with self.database.connect() as connection:
