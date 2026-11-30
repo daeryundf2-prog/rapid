@@ -822,6 +822,10 @@ def _run_triage_stages(
     )
     fingerprint_root = input_root.root_path
     current_fingerprint = build_run_input_fingerprint(fingerprint_root, evidence_identity=evidence_identity)
+    replay_comparison = None
+    if replay_of:
+        replay_comparison = compare_replay_input_fingerprint(replay_of, current_fingerprint)
+        replay_of = {**replay_of, "input_comparison": replay_comparison}
     finish_stage("fingerprint")
     previous_fingerprint = (
         load_reusable_json(
@@ -1601,6 +1605,8 @@ def _run_triage_stages(
         plan=final_plan,
     )
     audit_output = output_dir / "rapidtriage-run-audit.json"
+    if replay_comparison:
+        summary_payload["replay_input_comparison"] = replay_comparison
     summary_payload["audit"] = str(audit_output)
     summary_payload["search_backend"] = str(case_db_record["search_backend"])
     summary_payload["case_db"] = dict(case_db_record)

@@ -298,7 +298,12 @@ def apply_replay_audit(args: argparse.Namespace, parser: argparse.ArgumentParser
             )
         args.source_image_record = {"path": str(image), "sha256": actual, "size": image.stat().st_size}
     # The replay's audit names the audited run; its review decisions are carried after the run.
+    fingerprint_receipts = [
+        item for item in (audit.get("integrity") or {}).get("generated_outputs") or []
+        if isinstance(item, Mapping) and item.get("label") == "run-fingerprint"
+    ]
     args.replay_of = {
+        "fingerprint_file_sha256": fingerprint_receipts[0].get("sha256") if len(fingerprint_receipts) == 1 else None,
         "audit": str(audit_path),
         "audit_sha256": known_good_feed_sha256(audit_path),
         "output_dir": str(audit_path.parent),
@@ -488,6 +493,11 @@ def handle_run(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_s
             print(f"Saved audit JSON: {payload['audit']}")
         print(format_scan_scope_line(payload))
         if replay_of:
+            comparison = payload.get("replay_input_comparison")
+            if comparison:
+                print(f"Replay input fingerprint (bounded): {comparison['status']}")
+                for reason in comparison["reasons"]:
+                    print(f"  {reason}")
             print(carry_replay_review_decisions(replay_of, output_dir, payload))
         if plan.get("outcome") and plan.get("outcome") != "complete":
             print(f"Run plan outcome: {plan.get('outcome')} (see {payload['outputs'].get('plan')})")
