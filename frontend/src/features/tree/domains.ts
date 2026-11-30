@@ -512,6 +512,25 @@ export const DOMAINS: readonly DomainDef[] = [
       },
       { id: "os-linux", label: "Linux 시스템", target: a("linux-system") },
       {
+        id: "os-linux-users",
+        label: "Linux 사용자 계정(passwd)",
+        target: a("linux-system", ["linux-user-profile"]),
+      },
+      {
+        id: "os-linux-ssh",
+        label: "Linux SSH 키·접속 이력",
+        target: a("linux-system", ["linux-ssh-authorized-key", "linux-ssh-known-host"]),
+        typeLabels: {
+          "linux-ssh-authorized-key": "허용 공개키(authorized_keys)",
+          "linux-ssh-known-host": "접속한 호스트(known_hosts)",
+        },
+      },
+      {
+        id: "os-linux-containers",
+        label: "컨테이너(Docker)",
+        target: a("linux-system", ["linux-container-config"]),
+      },
+      {
         id: "os-linux-sessions",
         label: "Linux 로그인·세션 기록",
         target: {
@@ -564,7 +583,15 @@ export const DOMAINS: readonly DomainDef[] = [
         typeLabels: { "macos-knowledgec-event": "활동 기록", "macos-knowledgec-diagnostic": "수집 진단" },
       },
       { id: "os-installed", label: "설치 프로그램(Windows)", target: a("windows-system", ["uwp-package"]) },
-      { id: "os-installed-linux", label: "설치 패키지(Linux)", target: a("linux-system", ["linux-package"]) },
+      {
+        id: "os-installed-linux",
+        label: "설치 패키지·변경 이력(Linux)",
+        target: a("linux-system", ["linux-package", "linux-package-event"]),
+        typeLabels: {
+          "linux-package": "설치 패키지(dpkg status)",
+          "linux-package-event": "패키지 변경 기록(dpkg.log)",
+        },
+      },
       { id: "os-tasks", label: "작업 스케줄러", target: a("windows-system", ["task-scheduler-task"]) },
       { id: "os-tasks-linux", label: "cron(Linux)", target: a("linux-system", ["linux-cron-entry"]) },
       {
@@ -661,6 +688,11 @@ export const DOMAINS: readonly DomainDef[] = [
     icon: "play",
     nodes: [
       { id: "exec-prefetch", label: "Prefetch", target: a("windows-prefetch", ["prefetch-file"]) },
+      {
+        id: "exec-linux-shell-history",
+        label: "Linux 셸 명령 이력",
+        target: a("linux-system", ["linux-shell-history"]),
+      },
       {
         id: "exec-carved",
         label: `실행 파일(PE) ${CARVED_LABEL}`,
@@ -1094,6 +1126,16 @@ export const DOMAINS: readonly DomainDef[] = [
         label: "Linux 시스템 저널",
         target: a("linux-journald", ["linux-journald-entry", "linux-journald-diagnostic"]),
         typeLabels: { "linux-journald-entry": "저널 항목", "linux-journald-diagnostic": "수집 진단" },
+      },
+      {
+        id: "evt-linux-auth",
+        label: "Linux 인증 로그(auth.log·secure)",
+        target: a("linux-system", ["linux-auth-log-event"]),
+      },
+      {
+        id: "evt-linux-auditd",
+        label: "Linux 감사 기록(auditd)",
+        target: a("linux-system", ["linux-auditd-event"]),
       },
       {
         id: "evt-macos-unified",
