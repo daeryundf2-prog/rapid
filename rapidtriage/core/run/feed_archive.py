@@ -31,6 +31,7 @@ from ..approved_inputs import (
 )
 from ..audit import describe_file
 from ..files import KNOWN_GOOD_FEED_FILE_SUFFIXES
+from ..link_safe_walk import info_is_link
 
 FEED_CHANGED_NOTE = "Known-good feed changed during the run"
 
@@ -67,6 +68,7 @@ class _Archiver:
         self.archive_fd = archive_fd
         self.observed = observed
         self.records: list[dict[str, object]] = []
+        self.skipped_links: list[str] = []
         self._written: set[str] = set()
 
     def add(self, source: Path, source_fd: int | None, expected: FileIdentity) -> None:
@@ -118,11 +120,18 @@ class _Archiver:
                 found = []
                 for name in os.listdir(directory if fd is None else fd):
                     child = directory / name
-                    identity = approve_path(child, dir_fd=fd)
+                    is_feed = child.suffix.lower() in KNOWN_GOOD_FEED_FILE_SUFFIXES
+                    info = os.stat(name, dir_fd=fd, follow_symlinks=False) if fd is not None else child.lstat()
+                    if not is_feed and (info_is_link(info) or not stat.S_ISDIR(info.st_mode)):
+                        # Not a feed (a mirror's ``latest`` link, notes): never followed nor read.
+                        if info_is_link(info):
+                            self.skipped_links.append(str(child))
+                        continue
+                    identity = approve_path(child, dir_fd=fd)  # a linked or special feed member is refused
                     if stat.S_ISDIR(identity[4]):
                         self.observed[child] = identity
                         pending.append(child)
-                    elif child.suffix.lower() in KNOWN_GOOD_FEED_FILE_SUFFIXES:
+                    else:
                         found.append((child, identity))
                 for child, identity in found:
                     self.add(child, fd, identity)
@@ -135,9 +144,13 @@ class _Archiver:
 
 def archive_known_good_feeds(
     feeds: Sequence[str | Path], archive_dir: Path, *, approved_inputs: Mapping[str, FileIdentity] | None = None,
-    observed: dict[Path, FileIdentity] | None = None,
+    observed: dict[Path, FileIdentity] | None = None, skipped_links: list[str] | None = None,
 ) -> list[dict[str, object]]:
-    """Archive every feed file and folder member, recording each identity in ``observed``."""
+    """Archive every feed file and folder member, recording each identity in ``observed``.
+
+    Links inside a feed folder whose names are not feeds are neither followed nor read;
+    they are listed in ``skipped_links`` for the audit. A linked feed member is refused.
+    """
     archive_dir = _feed_path(archive_dir)
     observed = {} if observed is None else observed
     archive_identity = _archive_directory(archive_dir)
@@ -150,6 +163,8 @@ def archive_known_good_feeds(
                 archiver.add_file(path, identity)
             else:
                 archiver.add_folder(path, identity)
+    if skipped_links is not None:
+        skipped_links.extend(archiver.skipped_links)
     return archiver.records
 
 

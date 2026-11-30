@@ -582,9 +582,10 @@ def run_triage_mode(
     try:
         record_memory_cap("prepare")
         feed_identities: dict[Path, FileIdentity] = {}
+        feed_skipped_links: list[str] = []
         known_good_feed_records = archive_known_good_feeds(
             known_good_hash_feeds, output_dir / KNOWN_GOOD_FEED_ARCHIVE_DIR_NAME,
-            approved_inputs=approved_inputs, observed=feed_identities,
+            approved_inputs=approved_inputs, observed=feed_identities, skipped_links=feed_skipped_links,
         )
         extract_reporter = image_extract_reporter(progress)
         try:
@@ -632,6 +633,7 @@ def run_triage_mode(
                 known_good_hash_feeds=known_good_hash_feeds,
                 known_good_feed_records=known_good_feed_records,
                 feed_identities=feed_identities,
+                feed_skipped_links=feed_skipped_links,
                 approved_inputs=approved_inputs,
                 hide_known_good=hide_known_good,
                 known_good_max_hash_bytes=known_good_max_hash_bytes,
@@ -746,6 +748,7 @@ def _run_triage_stages(
     known_good_hash_feeds: Sequence[str | Path],
     known_good_feed_records: Sequence[Mapping[str, object]],
     feed_identities: Mapping[Path, FileIdentity],
+    feed_skipped_links: Sequence[str],
     approved_inputs: Mapping[str, FileIdentity] | None,
     hide_known_good: bool,
     known_good_max_hash_bytes: int,
@@ -1737,6 +1740,8 @@ def _run_triage_stages(
             # Path, SHA-256, size and the archived copy of each feed revision used.
             "known_good_hash_feed_files": known_good_feed_records,
             "known_good_feed_snapshot_version": 1,
+            # Links inside feed folders whose names are not feeds: neither followed nor read.
+            "known_good_feed_skipped_links": list(feed_skipped_links),
             "hide_known_good": hide_known_good,
             "known_good_max_hash_bytes": known_good_max_hash_bytes,
             "columnar_store": columnar_store,

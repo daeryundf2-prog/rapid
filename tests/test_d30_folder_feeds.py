@@ -167,6 +167,19 @@ class FolderFeedTests(unittest.TestCase):
             self.run_case()
         self.assertIn(link.name, str(self.read_output("rapidtriage-run-progress.json")["error"]))
 
+    def test_a_link_that_is_not_a_feed_is_skipped_and_recorded(self):
+        # PR #198 review P3: a mirror's ``latest`` link or a linked note failed the whole run.
+        outside = self.base / "outside.md"
+        outside.write_text("not a feed\n", encoding="utf-8")
+        (self.folder / "latest").symlink_to(self.folder / "subdir", target_is_directory=True)
+        (self.folder / "README.md").symlink_to(outside)
+        self.run_case()
+        audit = self.read_output("rapidtriage-run-audit.json")
+        options = audit["provenance"]["options"]
+        self.assertEqual(sorted(options["known_good_feed_skipped_links"]),
+                         [str(self.folder / "README.md"), str(self.folder / "latest")])
+        self.assertEqual([Path(record["path"]) for record in options["known_good_hash_feed_files"]], self.feeds)
+
     def test_feed_change_during_output_inventory_fails_the_run_after_writing_its_receipt(self):
         # PR #198 review P2: a failed run still leaves the audit record naming what changed.
         inventory = run.audited_run_outputs
