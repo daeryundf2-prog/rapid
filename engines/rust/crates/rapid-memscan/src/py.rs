@@ -227,14 +227,18 @@ fn xpress_lz77_decompress(py: Python<'_>, data: &[u8], output_size: i64) -> PyRe
 #[pyfunction]
 #[pyo3(signature = (data, min_chars = 5))]
 fn extract_ascii_strings(py: Python<'_>, data: &[u8], min_chars: usize) -> PyResult<Vec<String>> {
-    without_gil(py, || crate::strings::extract_ascii_strings(data, min_chars))
+    without_gil(py, || {
+        crate::strings::extract_ascii_strings(data, min_chars)
+    })
 }
 
 /// Printable UTF-16LE runs at both alignments; same output as `extract_utf16_strings`.
 #[pyfunction]
 #[pyo3(signature = (data, min_chars = 4))]
 fn extract_utf16_strings(py: Python<'_>, data: &[u8], min_chars: usize) -> PyResult<Vec<String>> {
-    without_gil(py, || crate::strings::extract_utf16_strings(data, min_chars))
+    without_gil(py, || {
+        crate::strings::extract_utf16_strings(data, min_chars)
+    })
 }
 
 /// Crate version; rapidtriage.core.memscan refuses a build of another version.

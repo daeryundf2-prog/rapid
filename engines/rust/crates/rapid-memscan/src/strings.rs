@@ -86,7 +86,10 @@ mod tests {
 
     #[test]
     fn ascii_run_at_the_end_is_kept() {
-        assert_eq!(extract_ascii_strings(b"\x00hello", 4), vec!["hello".to_string()]);
+        assert_eq!(
+            extract_ascii_strings(b"\x00hello", 4),
+            vec!["hello".to_string()]
+        );
     }
 
     #[test]
@@ -119,7 +122,9 @@ mod tests {
     #[test]
     fn random_bytes_yield_nothing_long() {
         // A blob with no printable run longer than three units.
-        let blob: Vec<u8> = (0u16..512).flat_map(|v| (v | 0x8000).to_le_bytes()).collect();
+        let blob: Vec<u8> = (0u16..512)
+            .flat_map(|v| (v | 0x8000).to_le_bytes())
+            .collect();
         assert!(extract_utf16_strings(&blob, 4).is_empty());
     }
 }
