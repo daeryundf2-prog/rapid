@@ -46,6 +46,7 @@ from ...core.search import (
     SearchError,
     load_run_summary,
 )
+from ...core.submission import bookmark_in_report
 from .case_workspace import checked_output_path, checked_run_summary_path
 from .helpers import (
     get_job,
@@ -224,7 +225,7 @@ def build_case_db_router(
                 if isinstance(items, list):
                     bookmarks = len(items)
                     bookmarks_in_report = sum(
-                        1 for item in items if isinstance(item, dict) and item.get("include_in_report")
+                        1 for item in items if isinstance(item, dict) and bookmark_in_report(item)
                     )
             except (OSError, json.JSONDecodeError):
                 pass

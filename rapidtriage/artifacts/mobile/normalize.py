@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import datetime as dt
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -20,6 +21,7 @@ from .helpers import (
     browser_risk_flags,
     chat_app_blockers,
     chat_app_gap_ids,
+    csv_message_timestamp,
     file_risk_flags,
     first_present_health_metric,
     first_value,
@@ -83,13 +85,31 @@ def normalize_mobile_row(artifact_type: str, row: Mapping[str, object], path: Pa
 
 def normalize_message(row: Mapping[str, object], path: Path) -> dict[str, object]:
     text = optional_text(first_value(row, ("messagetext", "messagebody", "body", "message", "content", "text", "snippet", "chat")))
+    # Participant lists establish membership, not who sent or received this record.
+    sender = optional_text(first_value(row, ("sender", "from", "fromphone", "author")))
+    recipient = optional_text(first_value(row, ("recipient", "to", "tophone", "destination")))
     participants = unique_non_empty(
-        [
-            optional_text(first_value(row, ("sender", "from", "fromphone", "author", "source"))),
-            optional_text(first_value(row, ("recipient", "to", "tophone", "destination"))),
-            *split_participants(first_value(row, ("participants", "members", "contacts", "users"))),
-        ]
+        [sender, recipient, *split_participants(first_value(row, ("participants", "members", "contacts", "users")))]
     )
+    source_timestamp = first_value(row, TIMESTAMP_KEYS)
+    timestamp = (
+        csv_message_timestamp(source_timestamp)
+        if path.suffix.lower() == ".csv"
+        else {"timestamp": normalize_timestamp(source_timestamp)}
+    )
+    raw_timestamp = optional_text(source_timestamp)
+    if raw_timestamp:
+        timestamp.setdefault("timestamp_raw", raw_timestamp)
+    if timestamp["timestamp"] and "timestamp_status" not in timestamp:
+        try:
+            parsed = dt.datetime.fromisoformat(timestamp["timestamp"])
+        except ValueError:
+            timestamp["timestamp_status"] = "unparsed"
+            timestamp["timestamp"] = ""
+        else:
+            if parsed.tzinfo is None:
+                timestamp["timestamp_timezone"] = "local-unknown"
+                timestamp["timestamp_status"] = "zone-unrecorded"
     service = detect_chat_service(row, path) or optional_text(first_value(row, ("service", "platform", "app", "appname", "application", "source")))
     message_id = optional_text(first_value(row, MESSAGE_ID_KEYS))
     app_version = optional_text(first_value(row, ("appversion", "version", "clientversion", "kakaotalkversion")))
@@ -143,7 +163,7 @@ def normalize_message(row: Mapping[str, object], path: Path) -> dict[str, object
     )
     return {
         "event_type": "message",
-        "timestamp": normalize_timestamp(first_value(row, TIMESTAMP_KEYS)),
+        **timestamp,
         "service": service,
         "service_family": service_family(service),
         "schema_version": optional_text(first_value(row, ("schemaversion", "dbversion", "exportversion", "appversion"))),
@@ -153,8 +173,10 @@ def normalize_message(row: Mapping[str, object], path: Path) -> dict[str, object
         "message_id": message_id,
         "message_id_sha256": sha256_text(message_id) if message_id else "",
         "direction": optional_text(first_value(row, ("direction", "type", "messagetype", "status"))),
-        "sender": participants[0] if participants else "",
-        "recipient": participants[1] if len(participants) > 1 else "",
+        "message_role_basis": "explicit-export-fields",
+        "timestamp_kind": "recorded-message-time",
+        "sender": sender,
+        "recipient": recipient,
         "participants": participants,
         "participant_count": len(participants),
         "message_text": text,

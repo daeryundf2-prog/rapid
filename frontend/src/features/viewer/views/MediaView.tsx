@@ -15,15 +15,12 @@ export const VIDEO_POSTER_SIZE = 512;
 
 /** "00:01:02.500" / "01:02,5" / "62.5" → seconds. */
 export function parseCueTime(value: string | undefined): number | null {
-  if (!value) return null;
-  const parts = value.trim().replace(",", ".").split(":");
-  let seconds = 0;
-  for (const part of parts) {
-    const number = Number(part);
-    if (!Number.isFinite(number)) return null;
-    seconds = seconds * 60 + number;
-  }
-  return seconds;
+  const reading = value?.trim();
+  if (!reading || !/^(?:\d+:){0,2}\d+(?:[.,]\d+)?$/.test(reading)) return null;
+  const parts = reading.replace(",", ".").split(":").map(Number);
+  if (parts.slice(1).some((part) => part >= 60)) return null;
+  const seconds = parts.reduce((total, part) => total * 60 + part, 0);
+  return Number.isFinite(seconds) ? seconds : null;
 }
 
 interface MediaViewProps {
@@ -48,16 +45,26 @@ export function MediaView({ runId, preview, onCopy, onOpenOriginal }: MediaViewP
   const poster = posterBlob.url;
   const playerRef = useRef<HTMLMediaElement | null>(null);
   const [cueError, setCueError] = useState<string | null>(null);
+  const [seekError, setSeekError] = useState<string | null>(null);
   // False once the element reports an error: a codec or container this browser does not play.
   const [playable, setPlayable] = useState(true);
   const sidecars = media.transcript_sidecars || [];
   const metadata = media.metadata || {};
 
-  const seek = (start: string | undefined) => {
-    const seconds = parseCueTime(start);
-    if (seconds === null || !playerRef.current) return;
-    playerRef.current.currentTime = seconds;
-    void playerRef.current.play?.()?.catch?.(() => undefined);
+  const seek = (seconds: number) => {
+    const player = playerRef.current;
+    if (!player) return;
+    setSeekError(null);
+    if (Number.isFinite(player.duration) && seconds > player.duration) {
+      setSeekError("이 구간은 원본 미디어 길이를 벗어납니다.");
+      return;
+    }
+    try {
+      // Selecting a cue positions the player; playback stays under the examiner's controls.
+      player.currentTime = seconds;
+    } catch (error) {
+      setSeekError(`구간으로 이동하지 못했습니다: ${errorText(error)}`);
+    }
   };
 
   const copyCue = async (sidecarIndex: number, cueIndex: number) => {
@@ -86,7 +93,9 @@ export function MediaView({ runId, preview, onCopy, onOpenOriginal }: MediaViewP
           재생기로 확인하세요.
         </Unavailable>
       ) : blob.status === "error" ? (
-        <p className="viewer-error">미디어를 불러오지 못했습니다: {blob.error}</p>
+        <Unavailable tone="error" onOpenOriginal={onOpenOriginal}>
+          미디어를 불러오지 못했습니다: {blob.error}
+        </Unavailable>
       ) : !blob.url ? (
         // The whole file has to arrive before it plays (auth is a header, so <video src> cannot
         // range-request). The poster frame arrives in one small request, so the examiner sees what
@@ -129,8 +138,19 @@ export function MediaView({ runId, preview, onCopy, onOpenOriginal }: MediaViewP
         {metadata.sample_rate ? ` · 샘플레이트 ${metadata.sample_rate}` : ""}
         {metadata.audio_channels ? ` · 채널 ${metadata.audio_channels}` : ""}
       </p>
-      <section aria-label="자막·전사 구간">
-        <h3 className="viewer-subtitle">전사 구간</h3>
+      <details className="viewer-details">
+        <summary>전사·자막 확인{sidecars.length ? ` (${sidecars.length}개)` : ""}</summary>
+        {sidecars.length ? (
+          <p className="viewer-note">
+            별도 파일에서 읽은 전사·자막 미리보기입니다. 전체 구간이 아닐 수 있으며, 시간과 내용은 원본
+            미디어와 대조한 뒤 인용하세요.
+          </p>
+        ) : null}
+        {seekError ? (
+          <p className="viewer-error" role="status">
+            {seekError}
+          </p>
+        ) : null}
         {cueError ? <p className="viewer-error">구간 인용 실패: {cueError}</p> : null}
         {sidecars.length === 0 ? (
           <p className="viewer-note">이 미디어 옆에 전사(자막) 사이드카가 없습니다.</p>
@@ -140,42 +160,48 @@ export function MediaView({ runId, preview, onCopy, onOpenOriginal }: MediaViewP
             <p className="viewer-note">{sidecar.name || "전사"}</p>
             {(sidecar.cues || []).length ? (
               <ol className="media-cues">
-                {(sidecar.cues || []).map((cue, cueIndex) => (
-                  // biome-ignore lint/suspicious/noArrayIndexKey: cue order is the identity (API index)
-                  <li key={cueIndex}>
-                    <button
-                      type="button"
-                      className="media-cue"
-                      onClick={() => seek(cue.start)}
-                      disabled={!blob.url || !playable}
-                      title={
-                        blob.url && playable
-                          ? `${cue.start}로 이동`
-                          : "미디어를 재생할 수 없어 이동할 수 없습니다."
-                      }
-                    >
-                      <span className="mono">
-                        {cue.start}–{cue.end}
-                      </span>{" "}
-                      {cue.text}
-                    </button>
-                    <button
-                      type="button"
-                      className="viewer-button"
-                      onClick={() => copyCue(sidecarIndex + 1, cueIndex + 1)}
-                      aria-label={`${cue.start} 구간 인용 복사`}
-                    >
-                      인용
-                    </button>
-                  </li>
-                ))}
+                {(sidecar.cues || []).map((cue, cueIndex) => {
+                  const cueTime = parseCueTime(cue.start);
+                  const canSeek = Boolean(blob.url && playable && cueTime !== null);
+                  return (
+                    // biome-ignore lint/suspicious/noArrayIndexKey: cue order is the identity (API index)
+                    <li key={cueIndex}>
+                      <button
+                        type="button"
+                        className="media-cue"
+                        onClick={() => cueTime !== null && seek(cueTime)}
+                        disabled={!canSeek}
+                        title={
+                          cueTime === null
+                            ? "시작 시각을 해석할 수 없습니다."
+                            : canSeek
+                              ? `${cue.start}로 이동`
+                              : "미디어를 재생할 수 없어 이동할 수 없습니다."
+                        }
+                      >
+                        <span className="mono">
+                          {cue.start}–{cue.end}
+                        </span>{" "}
+                        {cue.text}
+                      </button>
+                      <button
+                        type="button"
+                        className="viewer-button"
+                        onClick={() => copyCue(sidecarIndex + 1, cueIndex + 1)}
+                        aria-label={`${cue.start} 구간 인용 복사`}
+                      >
+                        인용
+                      </button>
+                    </li>
+                  );
+                })}
               </ol>
             ) : (
               <pre className="viewer-pre">{sidecar.preview}</pre>
             )}
           </div>
         ))}
-      </section>
+      </details>
     </div>
   );
 }
