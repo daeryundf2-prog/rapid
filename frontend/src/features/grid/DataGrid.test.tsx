@@ -10,6 +10,7 @@ import { useAnalysisStore } from "../analysis/store";
 import { getRegisteredCommand, useGridLocalStore } from "./adapter";
 import { DataGrid } from "./DataGrid";
 import { OCR_SELECTED_COMMAND } from "./gridCommands";
+import { ROW_MENU_PIVOT_IDS } from "./RowMenu";
 import { applyReviewAction } from "./reviewActions";
 import {
   fileCandidates,
@@ -228,6 +229,8 @@ describe("DataGrid keyboard", () => {
     useAnalysisStore.setState({ dialog: null });
     const runMenuOcr = (index: number) => {
       fireEvent.contextMenu(rowAt(index));
+      // OCR sits one level in (고급…), with the other rare per-row actions.
+      fireEvent.click(screen.getByRole("menuitem", { name: /고급…/ }));
       const item = within(screen.getByRole("menu"))
         .getAllByRole("menuitem")
         .find((i) => i.querySelector(".menu-item-label")?.textContent === "선택 행 OCR 실행") as HTMLElement;
@@ -293,17 +296,16 @@ describe("DataGrid keyboard", () => {
   it("/ focuses the filter input (not while typing elsewhere)", async () => {
     await renderFiles();
     fireEvent.keyDown(document.body, { key: "/" });
-    expect(document.activeElement).toBe(screen.getByPlaceholderText(/필터/));
+    expect(document.activeElement).toBe(screen.getByPlaceholderText(/이 목록에서 찾기/));
   });
 
-  it("Shift+F10 opens the row menu with the seven grid.* commands and the review items; Esc closes it", async () => {
+  it("Shift+F10 opens the row menu on 원본 보기 · 같은 출처 행 · the verdicts; Esc closes it", async () => {
     await renderFiles();
     rowAt(0).focus();
     fireEvent.keyDown(rowAt(0), { key: "F10", shiftKey: true });
     const menu = await screen.findByRole("menu", { name: "행 메뉴" });
     expect(screen.getAllByRole("button", { name: "행 메뉴" })[0]?.getAttribute("aria-expanded")).toBe("true");
     const items = within(menu).getAllByRole("menuitem");
-    const labels = items.map((i) => i.querySelector(".menu-item-label")?.textContent);
     // Review #13: right-aligned key hints from the registry, and a disabled item's reason line.
     const keys = Object.fromEntries(
       items.map((i) => [
@@ -319,39 +321,54 @@ describe("DataGrid keyboard", () => {
       북마크: "B",
       "보고서 포함 표시": "Shift R",
     });
-    const ocr = items.find((i) => i.dataset.command === "grid.row.ocr");
-    expect(ocr).toBeTruthy();
-    expect(ocr?.querySelector(".menu-item-reason")?.textContent).toBe(
-      ocr?.getAttribute("data-disabled-reason"),
-    );
-    expect(labels).toEqual([
-      "원본 보기",
-      "헥스로 보기",
-      "경로 복사",
-      "인용 복사",
-      "타임라인에서 보기",
-      "같은 출처 행",
-      "선택 행 OCR 실행",
-      // Record pivots (viewer redesign §5), each disabled with a reason when the row lacks the field.
-      "같은 사용자/SID",
-      "같은 로그온 ID",
-      "같은 해시",
-      "같은 대상",
-      "같은 레지스트리 키",
-      "같은 원본 파일",
-      "타임라인 ±5분",
-      "탐지 → 원 이벤트 열기",
-      "원본 아티팩트 열기",
-      "관련 있음 표시",
-      "재검토 표시",
-      "제외 표시",
-      "보고서 포함 표시",
-      "북마크",
+    // Everything an examiner does on nearly every row is one click in; the rest is one level in.
+    expect(items.map((i) => i.dataset.command)).toEqual([
+      "grid.openSource",
+      "grid.sameSource",
+      "grid.row.relevant",
+      "grid.row.needs-review",
+      "grid.row.excluded",
+      "grid.row.include-in-report",
+      "grid.row.bookmark",
+      "grid.menu.pivot",
+      "grid.menu.advanced",
     ]);
     // Review items are always listed and enabled for a row with a run-output locator.
     const relevant = within(menu).getByRole("menuitem", { name: "관련 있음 표시" });
     expect(relevant.getAttribute("aria-disabled")).toBeNull();
-    fireEvent.keyDown(menu, { key: "Escape" });
+
+    // 고급…: the rarer per-row actions, with a disabled entry's reason line and a 뒤로 entry.
+    fireEvent.click(within(menu).getByRole("menuitem", { name: /고급…/ }));
+    const advanced = screen.getByRole("menu", { name: "행 메뉴" });
+    expect(
+      within(advanced)
+        .getAllByRole("menuitem")
+        .map((i) => i.dataset.command),
+    ).toEqual([
+      "grid.menu.back",
+      "grid.openHex",
+      "grid.copyPath",
+      "grid.copyCitation",
+      "grid.showInTimeline",
+      "grid.row.ocr",
+    ]);
+    const ocr = within(advanced)
+      .getAllByRole("menuitem")
+      .find((i) => i.dataset.command === "grid.row.ocr") as HTMLElement;
+    expect(ocr.querySelector(".menu-item-reason")?.textContent).toBe(
+      ocr.getAttribute("data-disabled-reason"),
+    );
+    // 뒤로 returns to the first level, 피벗… holds the nine record pivots (viewer redesign §5).
+    fireEvent.click(within(advanced).getByRole("menuitem", { name: "뒤로" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /피벗…/ }));
+    const pivots = within(screen.getByRole("menu", { name: "행 메뉴" }))
+      .getAllByRole("menuitem")
+      .map((i) => i.dataset.command)
+      .slice(1);
+    expect(pivots).toEqual([...ROW_MENU_PIVOT_IDS]);
+    // Each pivot is a registered command as well: the palette reaches it without the menu.
+    for (const id of ROW_MENU_PIVOT_IDS) expect(getRegisteredCommand(id), id).toBeDefined();
+    fireEvent.keyDown(screen.getByRole("menu", { name: "행 메뉴" }), { key: "Escape" });
     expect(screen.queryByRole("menu")).toBeNull();
   });
 
@@ -396,8 +413,9 @@ describe("DataGrid keyboard", () => {
     expect(button.getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(button);
     const menu = await screen.findByRole("menu", { name: "행 메뉴" });
-    // 7 row actions + 9 pivots + 5 review marks (+ contextual entries that apply).
-    expect(within(menu).getAllByRole("menuitem")).toHaveLength(21);
+    // 2 row actions + 5 review marks + 피벗… + 고급… (+ contextual entries that apply): the
+    // 9 pivots and the 5 rarer actions are one level in (console complexity review: 21 entries).
+    expect(within(menu).getAllByRole("menuitem")).toHaveLength(9);
     const trigger = screen.getAllByRole("button", { name: "행 메뉴" })[1] as HTMLButtonElement;
     expect(trigger.getAttribute("aria-expanded")).toBe("true");
     expect(trigger.getAttribute("aria-controls")).toBe(menu.id);
@@ -422,7 +440,7 @@ describe("DataGrid keyboard", () => {
 describe("DataGrid filter", () => {
   it("filters the loaded rows client-side and says so in the footer", async () => {
     await renderFiles(600);
-    const input = screen.getByPlaceholderText(/필터/);
+    const input = screen.getByPlaceholderText(/이 목록에서 찾기/);
     fireEvent.change(input, { target: { value: "file-12" } });
     await waitFor(() => expect(screen.getByText(/서버 필터 미지원/)).toBeTruthy());
     // file-12, file-120..129 (all in the first page of 250) = 11 rows.
@@ -434,7 +452,9 @@ describe("DataGrid filter", () => {
 
   it("shows an empty message when nothing matches", async () => {
     await renderFiles(50);
-    fireEvent.change(screen.getByPlaceholderText(/필터/), { target: { value: "zzzz-no-match" } });
+    fireEvent.change(screen.getByPlaceholderText(/이 목록에서 찾기/), {
+      target: { value: "zzzz-no-match" },
+    });
     await waitFor(() => expect(screen.getByText(/조건에 맞는 행이 없습니다/)).toBeTruthy());
   });
 });

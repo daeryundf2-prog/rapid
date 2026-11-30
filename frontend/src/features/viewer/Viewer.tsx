@@ -42,6 +42,8 @@ import {
   type ViewerController,
   writeClipboard,
 } from "./commands";
+import { layoutFields } from "./fieldSheets";
+import { PARTIAL_COPY_REASON, useFullRecordStatus } from "./fullRecord";
 import { targetKey } from "./history";
 import { ModeTabs, panelId, tabId, tabModes, VIEWER_PANEL_ID } from "./ModeTabs";
 import { resolveModes } from "./modes";
@@ -86,6 +88,8 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
   const classicSplit = useViewPrefs((s) => s.classicSplit);
   const row = useViewerRowContext();
   const focusSeq = useViewerFocusRequest();
+  // What the row still lacks (the 레코드 JSON 복사 command refuses a partial record).
+  const partialRecord = useFullRecordStatus(row, target?.runId ?? null);
   const ctx = useCommandContext();
   const terms = useHighlightTerms();
   useCommandsVersion();
@@ -292,6 +296,21 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
         announce(`인용 복사 실패: ${errorText(error)}`);
       }
     },
+    recordJsonReason: () => {
+      if (!row) return "뷰어에 표시된 레코드가 없습니다.";
+      return partialRecord ? PARTIAL_COPY_REASON : undefined;
+    },
+    copyRecordJson: async () => {
+      if (!row || partialRecord) return;
+      const details = row.fields.details;
+      const record = details && typeof details === "object" ? details : layoutFields(row);
+      try {
+        await writeClipboard(JSON.stringify(record, null, 2));
+        announce("레코드 JSON을 복사했습니다.");
+      } catch (error) {
+        announce(`복사 실패: ${errorText(error)}`);
+      }
+    },
     mark: async (action: MarkAction) => {
       if (!target) return;
       try {
@@ -327,6 +346,8 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
         copyHash: () => controller.current?.copyHash() ?? Promise.resolve(),
         copyPath: () => controller.current?.copyPath() ?? Promise.resolve(),
         copyCitation: () => controller.current?.copyCitation() ?? Promise.resolve(),
+        copyRecordJson: () => controller.current?.copyRecordJson() ?? Promise.resolve(),
+        recordJsonReason: () => controller.current?.recordJsonReason() ?? NO_TARGET_REASON,
         mark: (action) => controller.current?.mark(action) ?? Promise.resolve(),
         back: () => controller.current?.back(),
         forward: () => controller.current?.forward(),
@@ -348,6 +369,7 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
     byId(VIEWER_COMMAND_IDS.hash),
     byId(VIEWER_COMMAND_IDS.copyPath),
     byId(VIEWER_COMMAND_IDS.cite),
+    byId(VIEWER_COMMAND_IDS.recordJson),
   ];
   const markCommands = commands.filter((command) => command.id.startsWith("viewer.mark."));
   const runCommand = useCallback(

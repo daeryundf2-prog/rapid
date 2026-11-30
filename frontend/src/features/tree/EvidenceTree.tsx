@@ -266,8 +266,9 @@ export function EvidenceTree({ runId }: { runId: string }) {
       <input
         type="search"
         className="case-tree-search"
-        aria-label="트리 검색"
-        placeholder="트리 검색"
+        // The scope in words (console complexity review): this box searches the panel, not the run.
+        aria-label="왼쪽 패널에서 찾기"
+        placeholder="왼쪽 패널에서 찾기"
         value={search}
         onChange={(event) => setSearch(event.target.value)}
         onKeyDown={(event) => {
