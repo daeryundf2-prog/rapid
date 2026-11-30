@@ -583,7 +583,10 @@ def body_share_links(body: str) -> list[dict[str, str]]:
         return []
     found: list[dict[str, str]] = []
     seen: set[str] = set()
-    for match in _BODY_URL.finditer(body):
+    # Lines quoted from an earlier message ("> …") carry that message's links, not this sender's:
+    # a link is attributed only to the message that contains it unquoted.
+    own_text = "\n".join(line for line in body.splitlines() if not line.lstrip().startswith(">"))
+    for match in _BODY_URL.finditer(own_text):
         url = match.group(0).rstrip(".,;:!?")
         host = urlparse(url).hostname or ""
         if not host or classes.classify(host) != "cloud":

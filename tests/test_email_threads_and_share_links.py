@@ -210,5 +210,16 @@ class ReviewFindingTests(unittest.TestCase):
             ["<m1@example.test>", "<m2@example.test>"],
         )
 
+    def test_link_quoted_in_a_reply_stays_with_the_original_sender(self) -> None:
+        body = (
+            "확인했습니다 https://drive.google.com/file/d/NEW/view\n\n"
+            "> 공유합니다 https://drive.google.com/file/d/Q1/view\n"
+            ">> https://www.dropbox.com/s/OLD/a.zip\n"
+        )
+        self.assertEqual(
+            [link["url"] for link in body_share_links(body)],
+            ["https://drive.google.com/file/d/NEW/view"],
+        )
+
 if __name__ == "__main__":
     unittest.main()
