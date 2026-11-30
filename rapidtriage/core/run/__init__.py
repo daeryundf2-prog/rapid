@@ -30,6 +30,7 @@ from pathlib import Path
 
 from ... import __version__
 from ...artifacts import all_providers, clear_collect_cache
+from .. import collection_index
 from ..archive_image import (
     ArchiveImageExtractionError,
     ArchiveImageExtractionResult,
@@ -1616,6 +1617,8 @@ def _run_triage_stages(
         extra_steps=[*planned_out_steps, triage_step, derived_step],
         plan=final_plan,
     )
+    if changes := collection_index.collection_errors():
+        summary_payload["collection_errors"] = changes
     audit_output = output_dir / "rapidtriage-run-audit.json"
     summary_payload["audit"] = str(audit_output)
     summary_payload["search_backend"] = str(case_db_record["search_backend"])

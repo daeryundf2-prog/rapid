@@ -15,6 +15,7 @@ import threading
 import zipfile
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from itertools import chain
 from pathlib import Path, PurePosixPath
 from typing import NamedTuple
 
@@ -256,7 +257,11 @@ def iter_evidence_paths(root: Path, pattern: str = "*") -> Iterable[Path]:
     if current_scope() is not None and _evidence_pattern_is_cacheable(pattern):
         cached = _cached_evidence_paths(root, pattern)
         if cached is not None:
-            yield from cached
+            scope = current_scope()
+            if scope.index is None:
+                yield from cached
+            else:
+                yield from (path for path in cached if collection_index.present(path))
             return
     for path, _relative in _walk_evidence_paths(root, pattern):
         yield path
@@ -316,6 +321,12 @@ class _EvidencePathSnapshot:
         self.sorted_files: tuple[Path, ...] | None = None
 
 
+def _listed_paths(paths: tuple[Path, ...], scope: CollectionScope) -> Sequence[Path]:
+    if scope.index is None:
+        return paths
+    return [path for path in paths if collection_index.present(path)]
+
+
 def sorted_evidence_paths(root: Path, *, files_only: bool = False) -> Sequence[Path]:
     """Paths in stable, case-insensitive order, shared by passes over the same run root."""
     scope = current_scope()
@@ -328,10 +339,10 @@ def sorted_evidence_paths(root: Path, *, files_only: bool = False) -> Sequence[P
                     paths = (path for path, _ in snapshot.entries)
                     snapshot.sorted_all = tuple(sorted(paths, key=lambda path: str(path).lower()))
                 if not files_only:
-                    return snapshot.sorted_all
+                    return _listed_paths(snapshot.sorted_all, scope)
                 if snapshot.sorted_files is None:
                     snapshot.sorted_files = tuple(path for path in snapshot.sorted_all if path.is_file())
-                return snapshot.sorted_files
+                return _listed_paths(snapshot.sorted_files, scope)
     entries = iter_evidence_paths(root, "*")
     if files_only:
         entries = (path for path in entries if path.is_file())
@@ -450,6 +461,16 @@ class _SnapshotPath(type(Path())):  # type: ignore[misc]
 
     __slots__ = ()
 
+    def open(self, mode="r", buffering=-1, encoding=None, errors=None, newline=None):
+        if mode in ("r", "rb", "br", "rt", "tr"):
+            actual, expected = collection_index.read_expectation(self)
+            if expected is not None:
+                return collection_index.checked_open(
+                    actual, expected, mode, buffering, encoding, errors, newline,
+                    source_path=self, on_changed=collection_index.note_changed,
+                )
+        return super().open(mode, buffering, encoding, errors, newline)
+
     def stat(self, *, follow_symlinks: bool = True):  # type: ignore[override]
         scope = current_scope()
         if scope is None:
@@ -459,6 +480,14 @@ class _SnapshotPath(type(Path())):  # type: ignore[misc]
             entry = scope.index.entry_for(path)
             if entry is not None and entry.visible and entry.info is not None:
                 if not follow_symlinks or not info_is_link(entry.info):
+                    # A path retained by a provider before unlink must report
+                    # ENOENT even if its original directory entry is cached.
+                    if stat_module.S_ISREG(entry.info.st_mode):
+                        live = os.lstat(self)
+                        try:
+                            collection_index.check_version(self, live, entry.info)
+                        except collection_index.ChangedDuringCollectionError:
+                            collection_index.note_changed(self)
                     return entry.info
         key = (path, follow_symlinks)
         cached = scope.stats.get(key)
@@ -930,6 +959,15 @@ def run_files_scan(
             candidate_payload["hashes"] = dict(hashes)
             candidate_payload["hash_scope"] = "file-content"
     fuzzy_text_groups = build_fuzzy_text_duplicate_groups(visible_candidates, stats=fuzzy_stats)
+    if collection_index.index_for(input_root.root_path) is not None:
+        for row in chain(candidate_payloads, inventory or ()):
+            path = Path(row["path"])
+            reason = collection_index.collection_error_for(path)
+            if reason:
+                row["collection_error"] = reason
+                row["file_signature"] = {"status": "read-error", "error": "changed during collection"}
+                row.pop("hashes", None)
+                row.pop("hash_scope", None)
     time_provenance = build_file_time_provenance(visible_candidates, time_origin=time_origin, input_kind=input_root.kind)
     duplicate_content_manifest = build_duplicate_content_manifest(
         duplicate_groups,
@@ -2120,7 +2158,7 @@ def apply_file_signature_profile(
         if not expected and rules["sniff"] is None:
             return signature
         try:
-            header = collection_index.read_head(
+            header = collection_index.read_current_head(
                 Path(path_text), SHARED_SIGNATURE_SCAN_BYTES if rules["sniff"] is not None else MAX_SIGNATURE_HEADER_BYTES
             )
         except OSError as exc:
@@ -2386,7 +2424,7 @@ def probe_category_magic(path: Path, extension: str) -> str | None:
                 if not 0x40 <= offset <= 0x10000 or head[offset:offset + 4] != b"PE\x00\x00":
                     return None
             return magic_id
-        with open(path, "rb") as handle:
+        with collection_index.open_content(path) as handle:
             header = handle.read(CATEGORY_MAGIC_HEADER_BYTES)
             magic_id = detect_category_magic(header, extension) if header else None
             if magic_id == "windows-pe":
@@ -2876,7 +2914,7 @@ def build_fuzzy_text_duplicate_groups(
 
 
 def normalized_text_for_duplicate_candidate(path: Path, *, max_text_bytes: int) -> str:
-    raw = path.read_bytes()[:max_text_bytes]
+    raw = collection_index.read_current_head(path, max_text_bytes)
     text = raw.decode("utf-8", errors="ignore").lower()
     normalized_chars = [char if char.isalnum() else " " for char in text]
     return " ".join("".join(normalized_chars).split())

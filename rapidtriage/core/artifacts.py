@@ -10,6 +10,7 @@ from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 
 from ..artifacts import artifact_collectors, collect_cached, get_artifact_collector
+from . import collection_index
 from .artifact_profiles import (
     PROFILES_PAYLOAD_KEY,
     StreamingProfileBuilder,
@@ -112,7 +113,8 @@ def run_artifact_collection(
     collection_status = "completed"
     try:
         items = collect_cached(collector, input_root.root_path) if use_cache else list(collector.collect(input_root.root_path))
-        artifacts = [item.to_dict() for item in items]
+        indexed = collection_index.index_for(input_root.root_path) is not None
+        artifacts = [checked_artifact_row(item.to_dict(), indexed=indexed) for item in items]
         del items
     except Exception as exc:
         artifacts = []
@@ -370,6 +372,47 @@ def _remove_temp_files(*paths: Path) -> None:
             path.unlink(missing_ok=True)
 
 
+def _artifact_source_paths(row: dict, details: Mapping) -> Iterator[object]:
+    yield details.get("source_path")
+    yield details.get("source_file")
+    yield row.get("path")
+    if details.get("paired_payload_kind") == "file":
+        yield details.get("paired_payload_path")
+    for key in ("transcript_sidecars", "preview_sidecars", "codec_metadata_sidecars"):
+        sidecars = details.get(key)
+        if isinstance(sidecars, (list, tuple)):
+            for sidecar in sidecars:
+                if isinstance(sidecar, Mapping):
+                    yield sidecar.get("path")
+    for key in ("ocr_sidecar", "translation_sidecar"):
+        sidecar = details.get(key)
+        if isinstance(sidecar, Mapping):
+            yield sidecar.get("source_path")
+
+
+def checked_artifact_row(row: object, *, indexed: bool) -> object:
+    """Replace derived fields if a provider's source changed before publication."""
+    if not indexed or not isinstance(row, dict):
+        return row
+    details = row.get("details")
+    details = details if isinstance(details, Mapping) else {}
+    seen: set[str] = set()
+    for source in _artifact_source_paths(row, details):
+        if not isinstance(source, str) or source in seen or not Path(source).is_absolute():
+            continue
+        seen.add(source)
+        reason = collection_index.collection_error_for(Path(source))
+        if reason:
+            return {
+                "provider": row.get("provider"),
+                "artifact_type": "collection-error",
+                "path": source,
+                "supported": row.get("supported"),
+                "details": {"source_path": source, "parser_error": True, "reason": reason},
+            }
+    return row
+
+
 def _shallow_row(item: object) -> object:
     if isinstance(item, ArtifactRecord):
         return {
@@ -476,6 +519,7 @@ def stream_artifact_collection(
     parser_errors: list[dict[str, str]] = []
     collection_status = "completed"
     id_allocator = ArtifactIdAllocator()
+    indexed = collection_index.index_for(input_root.root_path) is not None
     cancelled = False
     next_check = time.monotonic() + CANCEL_CHECK_SECONDS
     generator = None
@@ -500,7 +544,7 @@ def stream_artifact_collection(
             for index, item in enumerate(source, start=1):
                 # Rows are serialized and dropped right away and nothing below
                 # mutates nested values, so the provider's details are not copied.
-                row = _shallow_row(item)
+                row = checked_artifact_row(_shallow_row(item), indexed=indexed)
                 adapted, error = adapt_artifact_row(
                     row,
                     index=index,

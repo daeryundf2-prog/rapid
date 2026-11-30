@@ -5749,7 +5749,7 @@ def file_hashes(path: Path) -> dict[str, str]:
             cached = collection_index.indexed_hashes(path, path.stat())
             if cached is not None:
                 return {"sha256": cached["sha256"]}
-        with path.open("rb") as handle:
+        with collection_index.open_content(path) as handle:
             for chunk in iter(lambda: handle.read(1024 * 1024), b""):
                 digest.update(chunk)
     except OSError:
@@ -5759,7 +5759,7 @@ def file_hashes(path: Path) -> dict[str, str]:
 
 def read_prefix(path: Path, limit: int) -> bytes:
     try:
-        return collection_index.read_head(path, limit)
+        return collection_index.read_current_head(path, limit)
     except OSError:
         return b""
 

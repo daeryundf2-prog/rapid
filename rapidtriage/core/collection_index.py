@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import errno
 import hashlib
+import io
 import os
 import stat
 import sys
 import tempfile
 import threading
+import weakref
 from collections import Counter, deque
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -145,31 +147,66 @@ def _open_nofollow(path, flags):
     return os.open(path, flags | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
 
 
-@contextmanager
-def checked_open(path, expected):
-    # Refuse links before open on platforms without O_NOFOLLOW. Check the
-    # descriptor even there: a replacement may race the path check.
-    if not hasattr(os, "O_NOFOLLOW"):
-        check_version(path, os.lstat(path), expected)
+def _check_descriptor(path, descriptor, expected):
     try:
-        stream = open(path, "rb", opener=_open_nofollow)
+        current = os.fstat(descriptor)
     except OSError as exc:
-        if exc.errno == getattr(errno, "ELOOP", None) and exc.errno is not None:
-            raise ChangedDuringCollectionError(path) from exc
-        # Some platforms refuse a substituted directory/device at open time.
-        check_version(path, os.lstat(path), expected)
-        raise
-    with stream:
-        check_version(path, os.fstat(stream.fileno()), expected)
+        raise ChangedDuringCollectionError(path) from exc
+    check_version(path, current, expected)
+
+
+def checked_open(path, expected, mode="rb", buffering=-1, encoding=None, errors=None, newline=None,
+                 *, source_path=None, on_changed=None):
+    # Keep the logical name on the stream even when an admitted link opens
+    # through its physical path. io.open handles all mode/buffering validation.
+    def opener(_name, flags):
+        if not hasattr(os, "O_NOFOLLOW"):
+            check_version(path, os.lstat(path), expected)
         try:
-            yield stream
-        finally:
-            try:
-                final = os.fstat(stream.fileno())
-            except OSError as exc:
-                # Discard even a completely read head if its closing check fails.
+            descriptor = _open_nofollow(path, flags)
+        except OSError as exc:
+            if exc.errno is not None and exc.errno == getattr(errno, "ELOOP", None):
                 raise ChangedDuringCollectionError(path) from exc
-            check_version(path, final, expected)
+            check_version(path, os.lstat(path), expected)
+            raise
+        try:
+            _check_descriptor(path, descriptor, expected)
+        except BaseException:
+            os.close(descriptor)
+            raise
+        return descriptor
+
+    name = path if source_path is None else source_path
+    try:
+        stream = open(name, mode, buffering, encoding, errors, newline, opener=opener)
+    except ChangedDuringCollectionError:
+        if on_changed is not None:
+            on_changed(name)
+        raise
+
+    # BufferedReader and TextIOWrapper both close their raw FileIO, including
+    # after detach(). Keep native IO types and avoid retaining a bound method
+    # or the stream in its own callback, so refcount-based close still works.
+    buffer = stream.buffer if isinstance(stream, io.TextIOWrapper) else stream
+    raw = buffer.raw if isinstance(buffer, io.BufferedReader) else buffer
+    raw_ref = weakref.ref(raw)
+    close = type(raw).close
+
+    def checked_close():
+        handle = raw_ref()
+        if handle is None or handle.closed:
+            return
+        try:
+            _check_descriptor(path, handle.fileno(), expected)
+        except ChangedDuringCollectionError:
+            if on_changed is not None:
+                on_changed(name)
+            raise
+        finally:
+            close(handle)
+
+    raw.close = checked_close
+    return stream
 
 
 def _scan_file(job, native_reader=None):
@@ -348,6 +385,7 @@ class CollectionIndex:
         self.content: dict[str, Content] = {}
         self.link_paths: set[str] = set()
         self.alias_targets: dict[str, str] = {}
+        self.changed_paths: set[str] = set()
         self.has_junctions = False
         self.scratch = None
         self.spill_failed = False
@@ -582,6 +620,8 @@ class CollectionIndex:
                 ):
                     location = self._store_head(head, scratch_dir)
                     record = Content(location, len(head), hashes, head_error, hash_error, info)
+                    if head_error == CHANGED_DURING_COLLECTION:
+                        self.changed_paths.add(str(path))
                     self.content[str(path)] = record
                     if link_names:
                         for alias in link_names.get(identity(str(path), info), ()):
@@ -755,45 +795,156 @@ def _content(path: Path):
     return None, None
 
 
-def _checked_content(path):
+def note_changed(path: Path) -> None:
+    index = index_for(path)
+    if index is not None:
+        with index.lock:
+            index.changed_paths.add(index.key(_absolute(path)))
+
+
+def collection_errors() -> list[dict[str, str]]:
+    paths = set()
+    for index in _active_indexes():
+        with index.lock:
+            paths.update(index.changed_paths)
+    return [{"path": path, "reason": "changed during collection"} for path in sorted(paths)]
+
+
+def read_expectation(path: Path) -> tuple[Path, os.stat_result | None]:
+    """Retain the lexical entry's identity before resolving an admitted alias."""
     index, record = _content(path)
-    if record is not None and record.head_error == CHANGED_DURING_COLLECTION:
-        raise ChangedDuringCollectionError(path)
-    return index, record
+    index = index or index_for(path)
+    if index is None:
+        return path, None
+    key = index.key(_absolute(path))
+    try:
+        if key in index.changed_paths or (record is not None and record.head_error == CHANGED_DURING_COLLECTION):
+            raise ChangedDuringCollectionError(path)
+        physical = index.read_path(path)
+        if record is not None:
+            return physical, record.info
+        entry = index.entry_for(_absolute(physical))
+        if entry is not None:
+            # A listed object without a successful lstat has no trusted identity.
+            # Keep any ordinary OS error (including Windows long-path failures).
+            if entry.info is None:
+                os.lstat(physical)
+                raise ChangedDuringCollectionError(path)
+            if not stat.S_ISREG(entry.info.st_mode) or info_is_link(entry.info):
+                raise ChangedDuringCollectionError(path)
+            return physical, entry.info
+        return path, None
+    except ChangedDuringCollectionError:
+        note_changed(path)
+        raise
+
+
+def validate_content(path: Path) -> os.stat_result | None:
+    physical, expected = read_expectation(path)
+    if expected is not None:
+        try:
+            check_version(path, os.lstat(physical), expected)
+        except ChangedDuringCollectionError:
+            note_changed(path)
+            raise
+    return expected
+
+
+@contextmanager
+def open_content(path: Path):
+    physical, expected = read_expectation(path)
+    if expected is None:
+        with Path(physical).open("rb") as stream:
+            yield stream
+        return
+    try:
+        with checked_open(physical, expected) as stream:
+            yield stream
+    except ChangedDuringCollectionError:
+        note_changed(path)
+        raise
+
+
+def collection_error_for(path: Path) -> str | None:
+    index = index_for(path)
+    if index is None:
+        return None
+    key = index.key(_absolute(path))
+    if key in index.changed_paths:
+        return "changed during collection"
+    if key not in index.content:
+        entry = index.entry_for(key)
+        if entry is None or entry.info is None or not stat.S_ISREG(entry.info.st_mode):
+            return None
+    try:
+        validate_content(path)
+    except ChangedDuringCollectionError:
+        return "changed during collection"
+    except OSError:
+        pass  # Ordinary missing/unreadable inputs retain the consumer's error.
+    return None
+
+
+def present(path: Path) -> bool:
+    try:
+        os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError:
+        pass  # Retain inaccessible entries and their original error semantics.
+    return True
 
 
 def read_head(path: Path, size: int) -> bytes:
-    index, record = _checked_content(path)
-    if 0 <= size <= HEAD_BYTES:
-        if record is not None and record.head_error is None:
-            head = index.prefix(record, size)
-            if head is not None:
-                return head
-    with path.open("rb") as handle:
+    """Read from a verified, fully prefetched snapshot when one is available."""
+    try:
+        return read_current_head(path, size)
+    except ChangedDuringCollectionError:
+        index, record = _content(path)
+        # A standalone prefetch may own a complete verified copy. Its provider
+        # snapshot can still serve those bytes after an in-place rewrite. The
+        # inventory reports the change and no live digest can be paired with it.
+        if (record is None or record.hashes is None or record.head_error is not None
+                or record.length != record.info.st_size
+                or not os.path.samestat(os.lstat(index.read_path(path)), record.info)):
+            raise
+        head = index.prefix(record, record.length)
+        if head is None:
+            raise
+        return head if size < 0 else head[:size]
+
+
+def read_current_head(path: Path, size: int) -> bytes:
+    """Read a prefix for a current evidence row, including checked cache misses."""
+    validate_content(path)
+    index, record = _content(path)
+    if record is not None and record.head_error is None and 0 <= size <= HEAD_BYTES:
+        head = index.prefix(record, size)
+        if head is not None:
+            return head
+    with open_content(path) as handle:
         return handle.read(size)
 
 
 def magic_head(path: Path) -> bytes | None:
-    index, record = _checked_content(path)
+    index, record = _content(path)
+    validate_content(path)
     if record is None or record.head_error is not None:
         return None
     return index.prefix(record, record.length)
 
 
 def indexed_hashes(path: Path, stat_result: os.stat_result) -> dict[str, str] | None:
-    index, record = _checked_content(path)
+    index, record = _content(path)
+    validate_content(path)
     if record is None or record.hash_error is not None:
         return None
-    # A changed file is a miss even during a run. Fresh integrity verification
-    # never goes through this lookup.
     old = record.info
-    if (old.st_size, old.st_mtime_ns, old.st_dev, old.st_ino) != (
-        stat_result.st_size,
-        stat_result.st_mtime_ns,
-        stat_result.st_dev,
-        stat_result.st_ino,
-    ):
-        return None
+    try:
+        check_version(path, stat_result, old)
+    except ChangedDuringCollectionError:
+        note_changed(path)
+        raise
     if record.hashes is None and record.length == old.st_size:
         # A provider can select a short sidecar from parsing the parent. Its
         # captured head already contains every byte required for the digest.
@@ -852,6 +1003,7 @@ def scandir(directory: Path):
     entries, error = index.directories[key]
     if error is not None and not entries:
         raise _os_error(error, str(directory))
+    entries = (entry for entry in entries if entry.info is None or present(Path(entry.path)))
     if index.has_junctions:
         entries = (
             _JunctionDirectory(*entry) if entry.path in index.link_paths and entry.path in index.directories else entry
@@ -889,6 +1041,8 @@ def document_walk(root: Path):
         dirs, files = [], []
         for entry in entries:
             path = Path(entry.path)
+            if entry.info is not None and not present(path):
+                continue
             # os.walk classifies links to directories as directories but does
             # not descend into them. File links are vetted by the caller.
             try:

@@ -59,8 +59,18 @@ class CollectPathTests(unittest.TestCase):
             return [(p.parent.name.encode(), None, None, None) for p, _full, _stat in jobs]
 
         index = self.build(module=SimpleNamespace(list_entries=list_entries, scan_files=scan_files))
-        self.assertEqual(collect.read_head(self.tree / "X" / "data", 4), b"X")
-        self.assertEqual(collect.read_head(self.tree / "x" / "data", 4), b"x")
+        # The injected directory rows also supply the consumer-time lstat on
+        # hosts that cannot create these two distinct physical paths.
+        filesystem_stat = os.lstat
+        synthetic_names = {str(self.tree / name / "data") for name in ("X", "x")}
+        def virtual_stat(path, *args, **kwargs):
+            if os.fspath(path) in synthetic_names:
+                return file_info
+            return filesystem_stat(path, *args, **kwargs)
+
+        with patch.object(os, "lstat", virtual_stat):
+            self.assertEqual(collect.read_head(self.tree / "X" / "data", 4), b"X")
+            self.assertEqual(collect.read_head(self.tree / "x" / "data", 4), b"x")
         expected = [str(self.tree / "X"), str(self.tree / "X" / "data")]
         with patch.object(collect.sys, "version_info", (3, 11)), patch.object(collect.os, "name", "nt"):
             self.assertEqual([e.path for e in index.glob_entries()], expected)
@@ -148,6 +158,19 @@ class CollectPathTests(unittest.TestCase):
         def target(path, **kwargs):
             return original_realpath(junctions.get(Path(path), path), **kwargs)
 
+        # Supply the junction's filesystem behavior for later lstat/realpath
+        # checks too. Only the simulated alias lives in an empty host directory.
+        disk_lstat = os.lstat
+        def physical(path):
+            path = Path(path)
+            return real / path.relative_to(alias) if path.is_relative_to(alias) else path
+
+        lstat = patch.object(os, "lstat", lambda path, *a, **kw: disk_lstat(physical(path), *a, **kw))
+        realpath = patch.object(os.path, "realpath", lambda path, **kw: target(physical(path), **kw))
+        lstat.start()
+        self.addCleanup(lstat.stop)
+        realpath.start()
+        self.addCleanup(realpath.stop)
         with patch.object(os.path, "realpath", side_effect=target):
             index = self.build(module=SimpleNamespace(list_entries=list_entries, scan_files=scan_files))
         self.assertCountEqual(listed, [self.tree, real, nested])

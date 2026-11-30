@@ -27,7 +27,7 @@ try:
 except ModuleNotFoundError:
     Image = None  # type: ignore[assignment]
 
-from ..core.collection_index import read_head
+from ..core.collection_index import read_current_head
 from ..core.forensic_accuracy import build_accuracy_gate
 from ..core.image_io import imread_unicode_safe
 from ..core.models import ArtifactRecord
@@ -423,7 +423,7 @@ def wav_container_profile(blob: bytes) -> dict[str, object]:
 
 def read_prefix(path: Path, limit: int) -> bytes:
     try:
-        return read_head(path, limit)
+        return read_current_head(path, limit)
     except OSError:
         return b""
 
