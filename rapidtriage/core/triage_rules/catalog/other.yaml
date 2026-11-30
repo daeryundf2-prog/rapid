@@ -32,6 +32,58 @@ families:
     ts_kind: modified
   aux_columns: []
   rules: []
+# hosts 파일 항목. 기본 윈도우 hosts 는 주석뿐이라 항목이 있다는 것 자체가 볼 거리다.
+- id: hosts-entry
+  label: hosts 항목
+  types:
+  - hosts-entry
+  - hosts-file
+  core_columns:
+  - key: modified_at
+    label: 파일 수정
+    format: time
+    ts_kind: modified
+  - key: host_name
+    label: 호스트 이름
+  - key: address
+    label: 가리키는 주소
+    format: mono
+  - key: redirect_kind
+    label: 주소 성격
+  - key: risk_flags
+    label: 위험 표시
+  - key: host_names
+    label: 같은 줄의 이름들
+  - key: line_number
+    label: 줄 번호
+    format: number
+  - key: entry_count
+    label: 항목 수
+    format: number
+  - key: raw_line
+    label: 원문
+    format: mono
+  - key: source_path
+    semantic: path
+    label: 파일 경로
+    format: path
+  aux_columns:
+  - key: comment_line_count
+    label: 주석 줄 수
+    format: number
+  - key: unparsed_line_count
+    label: 해석 못 한 줄
+    format: number
+  - key: has_entries
+    label: 항목 있음
+  - key: scan_truncated
+    label: 스캔 잘림
+  - key: source_size
+    label: 파일 크기
+    format: bytes
+  - key: validation_guidance
+    label: 검증 안내
+  rules: []
 - id: system-log
   label: 시스템 로그
   types:

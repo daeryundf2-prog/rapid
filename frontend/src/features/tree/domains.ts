@@ -488,6 +488,17 @@ export const DOMAINS: readonly DomainDef[] = [
         target: a("windows-os-account", ["windows-user-profile"]),
       },
       { id: "os-system", label: "시스템 정보(Windows)", target: a("windows-system") },
+      // hosts 파일: 이름 해석을 가로채는 가장 단순한 수단이고 디스크에 남는다. 기본 윈도우
+      // hosts 는 주석뿐이라 항목이 하나라도 있으면 그 자체가 볼 거리다.
+      {
+        id: "os-hosts-file",
+        label: "hosts 파일(이름 해석)",
+        target: a("windows-system", ["hosts-entry", "hosts-file"]),
+        typeLabels: {
+          "hosts-entry": "hosts 항목",
+          "hosts-file": "hosts 파일 요약",
+        },
+      },
       {
         id: "os-sysinfo",
         label: "시스템 정보(레지스트리)",

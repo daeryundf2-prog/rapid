@@ -1,5 +1,5 @@
 {
- "version": "7ea91a02e2218db7",
+ "version": "0e87119eb21ad1a6",
  "families": [
   {
    "id": "sam-account",
@@ -2457,287 +2457,6 @@
     {
      "key": "client_id_policy",
      "label": "수집 정책"
-    }
-   ],
-   "rules": []
-  },
-  {
-   "id": "browser-profile-account",
-   "label": "브라우저 프로필·계정",
-   "types": [
-    "browser-profile-account"
-   ],
-   "core_columns": [
-    {
-     "key": "profile_name",
-     "label": "프로필"
-    },
-    {
-     "key": "account_emails",
-     "semantic": "person",
-     "label": "계정 메일"
-    },
-    {
-     "key": "gaia_name",
-     "semantic": "person",
-     "label": "계정 이름"
-    },
-    {
-     "key": "gaia_id",
-     "semantic": "account",
-     "label": "계정 ID",
-     "format": "mono"
-    },
-    {
-     "key": "edge_account_type",
-     "label": "계정 종류(Edge)"
-    },
-    {
-     "key": "sync_has_setup_completed",
-     "label": "동기화 설정 완료"
-    },
-    {
-     "key": "sync_requested",
-     "label": "동기화 요청"
-    },
-    {
-     "key": "sync_keep_everything_synced",
-     "label": "전체 동기화"
-    },
-    {
-     "key": "profile_exit_type",
-     "label": "종료 상태"
-    },
-    {
-     "key": "browser",
-     "label": "브라우저"
-    }
-   ],
-   "aux_columns": [
-    {
-     "key": "accounts",
-     "label": "계정 목록"
-    },
-    {
-     "key": "is_using_default_name",
-     "label": "기본 이름 사용"
-    },
-    {
-     "key": "profile",
-     "label": "프로필 경로",
-     "format": "path"
-    },
-    {
-     "key": "user",
-     "semantic": "account",
-     "label": "사용자"
-    },
-    {
-     "key": "source_path",
-     "semantic": "path",
-     "label": "원본 경로",
-     "format": "path"
-    }
-   ],
-   "rules": []
-  },
-  {
-   "id": "browser-session-tab",
-   "label": "세션·탭 복원",
-   "types": [
-    "browser-session-tab"
-   ],
-   "core_columns": [
-    {
-     "key": "timestamp",
-     "label": "이동 시각",
-     "format": "time",
-     "ts_kind": "navigated"
-    },
-    {
-     "key": "url",
-     "semantic": "url",
-     "label": "주소 (URL)",
-     "format": "url"
-    },
-    {
-     "key": "title",
-     "label": "제목"
-    },
-    {
-     "key": "tab_id",
-     "label": "탭 번호",
-     "format": "mono"
-    },
-    {
-     "key": "navigation_index",
-     "label": "탐색 순번",
-     "format": "number"
-    },
-    {
-     "key": "session_kind",
-     "label": "세션 종류"
-    },
-    {
-     "key": "session_file",
-     "label": "세션 파일"
-    },
-    {
-     "key": "transition_core",
-     "label": "전이 유형"
-    },
-    {
-     "key": "browser",
-     "label": "브라우저"
-    },
-    {
-     "key": "profile",
-     "label": "프로필"
-    }
-   ],
-   "aux_columns": [
-    {
-     "key": "session_file_created_at",
-     "label": "세션 파일 생성",
-     "format": "time",
-     "ts_kind": "created"
-    },
-    {
-     "key": "command_id",
-     "label": "명령 ID",
-     "format": "mono"
-    },
-    {
-     "key": "snss_command_count",
-     "label": "SNSS 명령 수",
-     "format": "number"
-    },
-    {
-     "key": "parse_note",
-     "label": "파싱 비고"
-    },
-    {
-     "key": "user",
-     "semantic": "account",
-     "label": "사용자"
-    },
-    {
-     "key": "source_path",
-     "semantic": "path",
-     "label": "원본 경로",
-     "format": "path"
-    }
-   ],
-   "rules": []
-  },
-  {
-   "id": "browser-omnibox-shortcut",
-   "label": "주소창 직접 입력",
-   "types": [
-    "browser-omnibox-shortcut"
-   ],
-   "core_columns": [
-    {
-     "key": "typed_text",
-     "label": "입력한 글자"
-    },
-    {
-     "key": "fill_into_edit",
-     "label": "채워진 값"
-    },
-    {
-     "key": "url",
-     "semantic": "url",
-     "label": "주소 (URL)",
-     "format": "url"
-    },
-    {
-     "key": "contents",
-     "label": "표시 내용"
-    },
-    {
-     "key": "description",
-     "label": "설명"
-    },
-    {
-     "key": "number_of_hits",
-     "label": "선택 횟수",
-     "format": "number"
-    },
-    {
-     "key": "keyword",
-     "label": "검색 키워드"
-    },
-    {
-     "key": "browser",
-     "label": "브라우저"
-    },
-    {
-     "key": "profile",
-     "label": "프로필"
-    }
-   ],
-   "aux_columns": [
-    {
-     "key": "user",
-     "semantic": "account",
-     "label": "사용자"
-    },
-    {
-     "key": "source_path",
-     "semantic": "path",
-     "label": "원본 경로",
-     "format": "path"
-    }
-   ],
-   "rules": []
-  },
-  {
-   "id": "browser-top-site",
-   "label": "자주 가는 사이트",
-   "types": [
-    "browser-top-site"
-   ],
-   "core_columns": [
-    {
-     "key": "url",
-     "semantic": "url",
-     "label": "주소 (URL)",
-     "format": "url"
-    },
-    {
-     "key": "title",
-     "label": "제목"
-    },
-    {
-     "key": "url_rank",
-     "label": "순위",
-     "format": "number"
-    },
-    {
-     "key": "browser",
-     "label": "브라우저"
-    },
-    {
-     "key": "profile",
-     "label": "프로필"
-    }
-   ],
-   "aux_columns": [
-    {
-     "key": "timestamp_note",
-     "label": "시각 비고"
-    },
-    {
-     "key": "user",
-     "semantic": "account",
-     "label": "사용자"
-    },
-    {
-     "key": "source_path",
-     "semantic": "path",
-     "label": "원본 경로",
-     "format": "path"
     }
    ],
    "rules": []
@@ -8759,6 +8478,94 @@
     }
    ],
    "aux_columns": [],
+   "rules": []
+  },
+  {
+   "id": "hosts-entry",
+   "label": "hosts 항목",
+   "types": [
+    "hosts-entry",
+    "hosts-file"
+   ],
+   "core_columns": [
+    {
+     "key": "modified_at",
+     "label": "파일 수정",
+     "format": "time",
+     "ts_kind": "modified"
+    },
+    {
+     "key": "host_name",
+     "label": "호스트 이름"
+    },
+    {
+     "key": "address",
+     "label": "가리키는 주소",
+     "format": "mono"
+    },
+    {
+     "key": "redirect_kind",
+     "label": "주소 성격"
+    },
+    {
+     "key": "risk_flags",
+     "label": "위험 표시"
+    },
+    {
+     "key": "host_names",
+     "label": "같은 줄의 이름들"
+    },
+    {
+     "key": "line_number",
+     "label": "줄 번호",
+     "format": "number"
+    },
+    {
+     "key": "entry_count",
+     "label": "항목 수",
+     "format": "number"
+    },
+    {
+     "key": "raw_line",
+     "label": "원문",
+     "format": "mono"
+    },
+    {
+     "key": "source_path",
+     "semantic": "path",
+     "label": "파일 경로",
+     "format": "path"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "comment_line_count",
+     "label": "주석 줄 수",
+     "format": "number"
+    },
+    {
+     "key": "unparsed_line_count",
+     "label": "해석 못 한 줄",
+     "format": "number"
+    },
+    {
+     "key": "has_entries",
+     "label": "항목 있음"
+    },
+    {
+     "key": "scan_truncated",
+     "label": "스캔 잘림"
+    },
+    {
+     "key": "source_size",
+     "label": "파일 크기",
+     "format": "bytes"
+    },
+    {
+     "key": "validation_guidance",
+     "label": "검증 안내"
+    }
+   ],
    "rules": []
   },
   {

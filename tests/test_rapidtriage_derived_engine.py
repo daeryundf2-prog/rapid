@@ -183,6 +183,7 @@ class CatalogSemanticTests(unittest.TestCase):
         self.assertEqual(len(catalog.families), 123)
         # + 백엔드는 파싱하는데 계열이 없던 브라우저 유형 (4: profile-account, session-tab,
         #   omnibox-shortcut, top-site).
+        # + hosts 파일 항목 (1: hosts-entry).
         for family in catalog.families:
             columns = [*family["core_columns"], *(family.get("aux_columns") or [])]
             tagged = [column for column in columns if column.get("semantic")]
