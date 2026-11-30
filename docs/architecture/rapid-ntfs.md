@@ -12,6 +12,31 @@ The parity reference is `main` after PR #33 (D22): a clipped record with no
 intact neighbour keeps its plausible stride, and `record_number_trusted`
 requires the NTFS 3.1 header to name the same slot.
 
+## File-signature byte statistics (0.1.1)
+
+The crate also carries the two byte walks the file-signature scan runs over the
+first 4 KiB of **every** evidence file (`sniff_content_kind`). They are not a
+parser port and have no Python-only fields; they are here because the scan is a
+filesystem-wide pass and a new crate would only add a build step.
+
+| Python (reference) | Rust | PyO3 (`rapid_ntfs_native`) |
+|---|---|---|
+| `byte_entropy(sample)`, counting half | `blobstats::byte_histogram` | `byte_histogram(sample) -> list[int]` (256 counts) |
+| `looks_like_text(sample)` | `blobstats::looks_like_text` | `looks_like_text(sample) -> bool` |
+
+Only the **histogram** crosses the boundary. The entropy is `-sum(...)` over the
+non-empty buckets, and CPython's `sum` compensates float error (Neumaier) from
+3.12 on but adds naively on 3.10/3.11, so a Rust-side sum would be bit-identical
+to one and ~1e-14 off the other. Integer counts are exact on every interpreter,
+and the walk is what costs: the sum runs over at most 256 buckets. The empty
+sample stays with Python, where `looks_like_text` raises `ZeroDivisionError` as
+it always has.
+
+`tests/test_rust_blob_stats.py` pins both engines to the same bits (random
+shapes at 13 lengths, boundary inputs, and `sniff_content_kind` run both ways).
+On a mixed 4 KiB corpus, 10,000 samples: `sniff_content_kind` 5,617 ms (Python)
+against 695 ms (Rust), 8.1x; `looks_like_text` alone 20.1x.
+
 ## Switch
 
 `RAPIDTRIAGE_NTFS_ENGINE` selects the engine: `auto` (the default, also when
@@ -23,8 +48,12 @@ RAPIDTRIAGE_NTFS_ENGINE=rust
 ```
 
 The extension serves the NTFS-meta analysis (`parse_mft_file` / `parse_usn_file` in
-`rapidtriage/api/app/analysis_kinds.py`). Each step resolves
-the engine once per input with `rapidtriage.core.ntfs_native.resolve_ntfs_engine`.
+`rapidtriage/api/app/analysis_kinds.py`) and, in a run, the byte statistics above.
+Each parser step resolves
+the engine once per input with `rapidtriage.core.ntfs_native.resolve_ntfs_engine`;
+the byte statistics read the same switch through
+`filesystem._blob_stats_native` (they have no per-input engine record because
+both engines produce the same bits).
 The Python parser is used, and with `rust` the reason recorded, when:
 
 - the value is not `auto`, `python` or `rust`;
