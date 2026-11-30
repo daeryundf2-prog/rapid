@@ -86,6 +86,8 @@ export function TimelineStrip({ runId }: { runId: string }) {
       ),
     [buckets, tz, axisWidth],
   );
+  // A keyboard range needs two ends: the first activation anchors a bar, the second closes it.
+  const [keyAnchor, setKeyAnchor] = useState<number | null>(null);
   const live = useRef<StripState>({ range, extent, tz });
   live.current = { range, extent, tz };
 
@@ -97,7 +99,18 @@ export function TimelineStrip({ runId }: { runId: string }) {
         <span className="visually-hidden">시간 개요를 불러오는 중</span>
       </div>
     );
-  if (histogram.error || !histogram.data || !extent || (!range && buckets.length === 0)) return null;
+  if (histogram.error) {
+    // An error is not an empty range: say it, and offer the retry the strip otherwise lacks.
+    return (
+      <div className="tl-strip tl-strip-error" role="status">
+        <span>시간 개요를 불러오지 못했습니다.</span>
+        <button type="button" className="tl-strip-retry" onClick={() => void histogram.refetch()}>
+          다시 시도
+        </button>
+      </div>
+    );
+  }
+  if (!histogram.data || !extent || (!range && buckets.length === 0)) return null;
 
   const zoomTo = (a: number, b: number) => {
     const picked = rangeOf(buckets, a, b);
@@ -108,6 +121,12 @@ export function TimelineStrip({ runId }: { runId: string }) {
   };
 
   const onBarKey = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    if (event.key === "Escape" && keyAnchor !== null) {
+      event.preventDefault();
+      setKeyAnchor(null);
+      announce("구간 선택을 취소했습니다");
+      return;
+    }
     const target = { ArrowRight: index + 1, ArrowLeft: index - 1, Home: 0, End: buckets.length - 1 }[
       event.key
     ];
@@ -213,6 +232,7 @@ export function TimelineStrip({ runId }: { runId: string }) {
                 className="tl-strip-col"
                 data-bar-index={index}
                 data-selected={index >= lo && index <= hi ? "" : undefined}
+                data-anchor={keyAnchor === index ? "" : undefined}
                 aria-label={`${label} — 눌러서 이 구간 보기`}
                 title={label}
                 tabIndex={index === active ? 0 : -1}
@@ -229,7 +249,15 @@ export function TimelineStrip({ runId }: { runId: string }) {
                 }}
                 onClick={(event) => {
                   // Keyboard activation (mouse clicks are handled on mouseup).
-                  if (event.detail === 0) zoomTo(index, index);
+                  if (event.detail !== 0) return;
+                  if (keyAnchor === null) {
+                    setKeyAnchor(index);
+                    announce(`${label} — 이 구간을 시작으로 잡았습니다. 끝 구간에서 Enter`);
+                    return;
+                  }
+                  const anchor = keyAnchor;
+                  setKeyAnchor(null);
+                  zoomTo(anchor, index);
                 }}
               >
                 <span
