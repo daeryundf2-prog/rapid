@@ -19,6 +19,7 @@ try:
     from rapidtriage.api.app.row_conditions import (
         MATCH_CACHE,
         MatchedIndexCache,
+        RowConditions,
         in_geo_box,
         parse_row_conditions,
         parse_tz,
@@ -26,6 +27,7 @@ try:
         row_coordinates,
         row_is_partial,
         row_time,
+        rows_at,
     )
 
     HAS_FASTAPI = True
@@ -85,9 +87,9 @@ FILES = {
 }
 TIMELINE = {
     "events": [
-        {"timestamp": "2025-05-26T01:00:00Z", "source": "artifacts", "event_type": "e0", "path": r"C:\x", "details": {"artifact_type": "recent-shortcut", "target_path": r"C:\a.docx"}},
-        {"timestamp": "2025-05-26T10:30:00Z", "source": "artifacts", "event_type": "e1", "path": r"C:\x", "details": {"artifact_type": "prefetch-file", "event_data_truncated": True}},
-        {"timestamp": "2025-05-31T02:00:00Z", "source": "artifacts", "event_type": "e2", "path": r"C:\x", "details": {"artifact_type": "eventlog-event", "scan_truncated": True}},
+        {"timestamp": "2025-05-26T01:00:00Z", "source": "artifacts", "event_type": "e0", "path": r"C:\x", "details": {"kind": "lnk", "artifact_type": "recent-shortcut", "target_path": r"C:\a.docx"}},
+        {"timestamp": "2025-05-26T10:30:00Z", "source": "artifacts", "event_type": "e1", "path": r"C:\x", "details": {"kind": "prefetch", "artifact_type": "prefetch-file", "event_data_truncated": True}},
+        {"timestamp": "2025-05-31T02:00:00Z", "source": "artifacts", "event_type": "e2", "path": r"C:\x", "details": {"kind": "eventlog", "artifact_type": "eventlog-event", "scan_truncated": True}},
         {"timestamp": None, "source": "artifacts", "event_type": "e3", "path": r"C:\x", "details": {}},
     ]
 }
@@ -302,6 +304,73 @@ class RowConditionApiTests(unittest.TestCase):
         self.assertTrue(paged["pagination"]["has_more"])
         # Without a condition the listing is unchanged (no record_index added).
         self.assertNotIn("record_index", self.call("timeline", "limit=2")["events"][0])
+
+    def test_timeline_family(self) -> None:
+        # 계열 개요 → 타임라인: the span opens on that family's events only (group=kind keys).
+        def types(query: str) -> list[str]:
+            return [e["event_type"] for e in self.call("timeline", f"limit=50&{query}")["events"]]
+
+        self.assertEqual(types("family=prefetch"), ["e1"])
+        self.assertEqual(types("family=eventlog&family=lnk"), ["e0", "e2"])
+        self.assertEqual(types("family=eventlog,lnk&to=2025-05-30"), ["e0"])
+        # An artifact event without details.kind is keyed by its source, like the histogram.
+        self.assertEqual(types("family=artifacts"), ["e3"])
+        page = self.call("timeline", "limit=50&family=prefetch&family=lnk")
+        self.assertEqual((page["matched"], page["record_count"]), (2, 4))
+        self.assertEqual(page["pagination"]["conditions"]["family"], ["lnk", "prefetch"])
+        self.korean_422("timeline", "limit=10&family=" + "x" * 201, "family")
+        self.korean_422("timeline", "limit=10&family=" + ",".join(f"f{i}" for i in range(513)), "family")
+        # Not a condition of the other listings (strict filters: an undeclared parameter).
+        for endpoint in ("artifacts", "files"):
+            detail = self.call(endpoint, "limit=10&family=prefetch", expect=422)["detail"]
+            self.assertEqual(detail["unsupported_filters"], ["family"])
+
+    def test_timeline_family_reuses_the_span_matches(self) -> None:
+        # The 계열 개요 opens several families of one span: the span is scanned once, each family
+        # only narrows its matches (review #125 round 4).
+        MATCH_CACHE.clear()
+        window = "from=2025-05-26T00:00:00Z&to=2025-05-31T23:59:59Z"
+        self.assertEqual([e["event_type"] for e in self.call("timeline", f"limit=5&{window}&family=lnk")["events"]], ["e0"])
+        self.assertEqual(len(MATCH_CACHE), 2)  # the span, and lnk within it
+        with mock.patch.object(RowConditions, "matches", autospec=True, side_effect=RowConditions.matches) as scan:
+            page = self.call("timeline", f"limit=5&{window}&family=eventlog")
+        self.assertEqual([e["event_type"] for e in page["events"]], ["e2"])
+        self.assertEqual(scan.call_count, 0)  # no event re-read against the time conditions
+        self.assertEqual(len(MATCH_CACHE), 3)
+        # A later page of a cached family never rebuilds its span (even once the span is evicted).
+        for key in [key for key in MATCH_CACHE._entries if key[-1][-1] is None]:
+            del MATCH_CACHE._entries[key]
+        with mock.patch.object(RowConditions, "matches", autospec=True, side_effect=RowConditions.matches) as scan:
+            again = self.call("timeline", f"limit=5&offset=0&{window}&family=eventlog")
+        self.assertEqual([e["event_type"] for e in again["events"]], ["e2"])
+        self.assertEqual(scan.call_count, 0)
+
+    def test_rows_at_reads_contiguous_runs(self) -> None:
+        reads: list[slice] = []
+
+        class Rows(list):
+            def __getitem__(self, item):  # type: ignore[override]
+                if isinstance(item, slice):
+                    reads.append(item)
+                return super().__getitem__(item)
+
+        rows = Rows(range(6000))
+        got = list(rows_at(rows, [0, 1, 2, 100, 101, 5000]))
+        self.assertEqual(got, [(0, 0), (1, 1), (2, 2), (100, 100), (101, 101), (5000, 5000)])
+        self.assertEqual([(s.start, s.stop) for s in reads], [(0, 3), (100, 102), (5000, 5001)])
+        # Sparse matches (one in 64) are read one by one, not through the rows between them.
+        reads.clear()
+        self.assertEqual([p for p, _ in rows_at(rows, [0, 64, 128])], [0, 64, 128])
+        self.assertEqual(sum(s.stop - s.start for s in reads), 3)
+
+    def test_match_cache_touch_keeps_an_entry_without_computing(self) -> None:
+        cache = MatchedIndexCache(max_entries=2)
+        cache.get_or_compute(("span",), lambda: [1, 2])
+        cache.get_or_compute(("other",), lambda: [3])
+        cache.touch(("span",))
+        cache.touch(("absent",))
+        cache.get_or_compute(("third",), lambda: [4])
+        self.assertEqual(list(cache._entries), [("span",), ("third",)])
 
     # --- review fixes (r4 V3 adversarial review) -------------------------------------------
 

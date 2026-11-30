@@ -10,6 +10,8 @@ from __future__ import annotations
 import datetime as dt
 from collections.abc import Mapping, Sequence
 
+from .row_conditions import event_family
+
 ISO_FORMATS = (
     "%Y-%m-%dT%H:%M:%S.%f%z",
     "%Y-%m-%dT%H:%M:%S%z",
@@ -27,6 +29,9 @@ EPOCH = dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc)
 DEFAULT_WINDOW_START = dt.datetime(1980, 1, 1, tzinfo=dt.timezone.utc)
 DEFAULT_WINDOW_END = dt.datetime(2100, 1, 1, tzinfo=dt.timezone.utc)
 MAX_SOURCE_ROWS = 12
+# Families named per bucket for ``group=kind`` (the rest fold into ``__other__``): every family the
+# run tree lists fits, so the console's 계열 개요 names each one with events.
+MAX_FAMILY_ROWS = 64
 
 
 def parse_event_timestamp(value: object) -> dt.datetime | None:
@@ -73,8 +78,13 @@ def build_timeline_histogram(
     max_source_rows: int = MAX_SOURCE_ROWS,
     window_start: dt.datetime = DEFAULT_WINDOW_START,
     window_end: dt.datetime = DEFAULT_WINDOW_END,
+    group: str = "source",
 ) -> dict[str, object]:
-    """Aggregate timeline events into time x source density buckets."""
+    """Aggregate timeline events into time x source density buckets.
+
+    ``group="kind"`` keys ``sources`` / ``by_source`` by artifact family (:func:`event_family`)
+    instead of the event source; the buckets, counts and window are the same either way.
+    """
     events = payload.get("events")
     if not isinstance(events, Sequence) or isinstance(events, (str, bytes)):
         events = []
@@ -97,7 +107,11 @@ def build_timeline_histogram(
             oor_min = timestamp if oor_min is None else min(oor_min, timestamp)
             oor_max = timestamp if oor_max is None else max(oor_max, timestamp)
             continue
-        source = str(event.get("source") or event.get("event_type") or "unknown")
+        source = (
+            event_family(event)
+            if group == "kind"
+            else str(event.get("source") or event.get("event_type") or "unknown")
+        )
         parsed_events.append((timestamp, source))
 
     oor_info: dict[str, object] = {
@@ -110,6 +124,7 @@ def build_timeline_histogram(
         return {
             **oor_info,
             "profile_version": HISTOGRAM_VERSION,
+            **({"group": group} if group != "source" else {}),
             "total_events": len(events),
             "parsed_events": 0,
             "unparsed_events": unparsed,
@@ -176,6 +191,13 @@ def build_timeline_histogram(
     return {
         **oor_info,
         "profile_version": HISTOGRAM_VERSION,
+        # The default (source) response keeps its shape; an opt-in grouping says so, and names the
+        # keys folded into `__other__` (the console's 기타 계열 preview and untimed list use them).
+        **(
+            {"group": group, "other_sources": sorted(set(source_totals) - set(source_names))}
+            if group != "source"
+            else {}
+        ),
         "total_events": len(events),
         "parsed_events": len(parsed_events),
         "unparsed_events": unparsed,

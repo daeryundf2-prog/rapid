@@ -8,6 +8,7 @@ import json
 import logging
 import re
 import zipfile
+from array import array
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -128,10 +129,12 @@ from .query_filters import strict_query_filters, with_applied_filters
 from .row_conditions import (
     MATCH_CACHE,
     RowConditions,
+    event_family,
     matched_indices,
     needs_ntfs_time,
     output_stamp,
     parse_row_conditions,
+    rows_at,
     rows_page,
 )
 from .run_wait import RunWaits
@@ -140,7 +143,11 @@ from .runops import (
     build_run_viewer_workflow_validation,
 )
 from .search_index_service import search_index_available
-from .timeline_hist import build_timeline_histogram, parse_event_timestamp
+from .timeline_hist import (
+    MAX_FAMILY_ROWS,
+    build_timeline_histogram,
+    parse_event_timestamp,
+)
 from .tree import build_run_issues, build_run_tree, live_run_block
 from .triage_flags import (
     FlagQuery,
@@ -186,8 +193,9 @@ def row_conditions_or_422(
     partial: str | None,
     content: list[str],
     geo: str | None = None,
+    family: list[str] | None = None,
 ) -> RowConditions | None:
-    """``from``/``to``/``weekday``/``hours``/``offhours``/``tz``/``partial``/``content``/``geo`` -> conditions (Korean 422)."""
+    """``from``/``to``/``weekday``/``hours``/``offhours``/``tz``/``partial``/``content``/``geo``/``family`` -> conditions (Korean 422)."""
     try:
         return parse_row_conditions(
             time_from=time_from,
@@ -199,6 +207,7 @@ def row_conditions_or_422(
             partial=_flag_param("partial", partial),
             content=content,
             geo=geo,
+            family=family or (),
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
@@ -734,6 +743,7 @@ def build_runs_router(
         partial: str | None = Query(default=None),
         content: list[str] = Query(default=[]),
         geo: str | None = Query(default=None),
+        family: list[str] = Query(default=[]),
         applied_filters: dict[str, list[str]] = Depends(strict_query_filters),
         view: str | None = Query(default=None),
         sort: str | None = Query(default=None),
@@ -759,8 +769,11 @@ def build_runs_router(
         With any of them (``limit > 0``) ``offset``/``limit`` count matches, every event carries
         ``record_index`` (its position in ``events``) and the page reports ``matched``,
         ``record_count`` and ``pagination.conditions``. A bad value is a Korean 422; so is ``geo``
-        (events carry no coordinates). The matching positions are cached per (timeline revision,
-        conditions) so later pages do not rescan the events (``row_conditions.MATCH_CACHE``).
+        (events carry no coordinates). ``family`` (repeatable; timeline only) keeps the events of
+        those families (``row_conditions.event_family``, the ``group=kind`` histogram keys: the
+        console's 계열 개요 opens its busiest span with it). The matching positions are cached per
+        (timeline revision, conditions) so later pages do not rescan the events
+        (``row_conditions.MATCH_CACHE``).
 
         An undeclared query parameter is a Korean 422 listing the supported ones (never
         ignored); every page echoes the filters it applied as ``applied_filters``.
@@ -776,6 +789,7 @@ def build_runs_router(
             tz=tz,
             partial=partial,
             content=content,
+            family=family,
         )
         sort_order = _timeline_sort_order(sort, order)
         if conditions is None and sort_order is None:
@@ -831,11 +845,29 @@ def build_runs_router(
         def cache_key(*parts: object) -> tuple[object, ...] | None:
             return (*scope, *parts) if scope is not None else None
 
-        matched = (
-            matched_indices(events, conditions.predicate("timeline"), cache_key(conditions.cache_key()))
-            if conditions is not None
-            else None
-        )
+        def match(conds: RowConditions) -> array:
+            # A family condition narrows the time / other conditions' matches, cached apart: the
+            # 계열 개요 opens several families of one span, and each must not rescan the timeline.
+            # The span is computed only on a miss of the family entry (a page of a cached family
+            # never rebuilds it), and its rows are read in contiguous runs (an indexed timeline
+            # parses each run once, not each row).
+            base = conds.without_family()
+            if conds.family is None or base is None:
+                return matched_indices(events, conds.predicate("timeline"), cache_key(conds.cache_key()))
+            family = conds.family
+            # Paging a cached family keeps its span as warm as itself (the next family of the span
+            # finds it), without rebuilding a span already evicted.
+            MATCH_CACHE.touch(cache_key(base.cache_key()))
+            return MATCH_CACHE.get_or_compute(
+                cache_key(conds.cache_key()),
+                lambda: (
+                    index
+                    for index, row in rows_at(events, match(base))
+                    if isinstance(row, Mapping) and event_family(row) in family
+                ),
+            )
+
+        matched = match(conditions) if conditions is not None else None
         if sort_order is None:
             positions: Sequence[int] = matched if matched is not None else range(len(events))
         else:
@@ -930,9 +962,12 @@ def build_runs_router(
         run_id: str,
         time_from: str | None = Query(default=None, alias="from"),
         time_to: str | None = Query(default=None, alias="to"),
+        group: str = Query(default="source", pattern="^(source|kind)$"),
     ) -> dict[str, object]:
         """Time x source buckets of the whole timeline; ``from``/``to`` (inclusive ISO instants)
-        bucket only that window, so a zoomed range gets its own finer buckets (console 시간 개요)."""
+        bucket only that window, so a zoomed range gets its own finer buckets (console 시간 개요).
+        ``group=kind`` keys the per-bucket counts by artifact family instead of source (console
+        계열 개요); read-only like the default."""
         payload = get_named_output(store, run_id, "timeline")
         window: dict[str, dt.datetime] = {}
         for key, raw, shift in (("window_start", time_from, dt.timedelta(0)), ("window_end", time_to, dt.timedelta(microseconds=1))):
@@ -941,6 +976,8 @@ def build_runs_router(
                 if parsed is None:
                     raise HTTPException(status_code=422, detail=f"히스토그램 범위 시각을 읽을 수 없습니다: {raw}")
                 window[key] = parsed + shift
+        if group == "kind":
+            return build_timeline_histogram(payload, group="kind", max_source_rows=MAX_FAMILY_ROWS, **window)
         return build_timeline_histogram(payload, **window)
 
 

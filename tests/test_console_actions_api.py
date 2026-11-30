@@ -289,6 +289,33 @@ class ActionApiTests(unittest.TestCase):
         self.assertEqual(bad.status_code, 422)
         self.assertIn("범위 시각", bad.json()["detail"])
 
+    def test_histogram_group_kind_counts_each_artifact_family(self) -> None:
+        # craft-study S1 계열 개요: the same buckets, keyed by `details.kind` for artifact events.
+        expected: dict[str, int] = {}
+        for index, _ in self.timed:
+            event = self.events[index]
+            source = event.get("source") or event.get("event_type") or "unknown"
+            details = event.get("details") if isinstance(event.get("details"), dict) else {}
+            key = (details.get("kind") if source == "artifacts" else None) or source
+            expected[key] = expected.get(key, 0) + 1
+        url = f"/api/runs/{self.run_id}/timeline-histogram"
+        by_kind = self.client.get(url, params={"group": "kind"})
+        self.assertEqual(by_kind.status_code, 200, by_kind.text)
+        body = by_kind.json()
+        self.assertEqual(body["group"], "kind")
+        self.assertEqual({item["name"]: item["count"] for item in body["sources"]}, expected)
+        per_bucket: dict[str, int] = {}
+        for bucket in body["buckets"]:
+            for key, count in bucket["by_source"].items():
+                per_bucket[key] = per_bucket.get(key, 0) + count
+        self.assertEqual(per_bucket, expected)
+        # The default grouping and the buckets themselves are unchanged.
+        whole = self.client.get(url).json()
+        self.assertNotIn("group", whole)
+        self.assertEqual([b["count"] for b in whole["buckets"]], [b["count"] for b in body["buckets"]])
+        bad = self.client.get(url, params={"group": "path"})
+        self.assertEqual(bad.status_code, 422)
+
     def test_mark_refusals(self) -> None:
         selection = {"timeline": {}}
         empty = self._mark(selection, {})
