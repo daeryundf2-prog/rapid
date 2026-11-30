@@ -5,6 +5,7 @@ import hashlib
 import json
 import mimetypes
 import os
+import stat
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -13,6 +14,8 @@ from pathlib import Path
 from fastapi import HTTPException
 from pydantic import BaseModel
 
+from ...core.approved_inputs import FileIdentity
+from ...core.archive_image import is_archive_image_path, missing_archive_image_tools
 from ...core.browse import foreign_path_message
 from ...core.case import (
     CaseBookmarkError,
@@ -20,6 +23,13 @@ from ...core.case import (
     load_case_payload,
 )
 from ...core.case_catalog import default_case_catalog_path
+from ...core.disk_image import is_raw_image_path, missing_raw_image_tools
+from ...core.e01 import (
+    is_e01_path,
+    missing_e01_tools,
+    sleuthkit_direct_e01_probe,
+    sleuthkit_direct_fs_probe,
+)
 from ...core.evidence import identify_evidence
 from ...core.forensic_accuracy import build_accuracy_gate
 from ...core.jobs import (
@@ -30,6 +40,7 @@ from ...core.jobs import (
     run_output_dir,
 )
 from ...core.local_paths import CASE_DB_ROOTS_ENV, configured_root_entries
+from ...core.run.approved_image import approved_image, check_approved_root
 from ...core.run.plan import plan_counts_brief
 from ...core.run.summary import derive_counts
 from ...core.source_paths import (
@@ -40,6 +51,7 @@ from ...core.source_reader import (
     SourceReadError,
     parse_archived_source_request,
 )
+from ...core.virtual_disk import is_virtual_disk_path, missing_virtual_disk_tools
 from .constants import (
     LOCAL_API_HOSTS,
     SQLITE_HEADER,
@@ -158,11 +170,52 @@ def run_not_finished_message(job: RunJob) -> str:
     return f"런 마무리 후 사용할 수 있습니다 (진행: 그룹 {brief['groups_done']}/{brief['groups']})"
 
 
-def validate_run_evidence_source(raw_root: str) -> None:
+def _approved_image_blocker(path: Path, identities: Mapping[str, FileIdentity]) -> str:
+    # The full evidence identification report hashes and inventories the path.
+    # Submission needs only adapter/tool readiness. The one byte-dependent
+    # capability probe (direct EWF support) runs on a private verified copy.
+    if is_e01_path(path):
+        from ...core.e01_native import native_e01_available
+
+        missing = missing_e01_tools()
+        if not missing or native_e01_available():
+            return ""
+        if missing == ["ewfmount"]:
+            with approved_image(path, identities) as staged:
+                if sleuthkit_direct_e01_probe(staged) is not None or sleuthkit_direct_fs_probe(staged) is not None:
+                    return ""
+    elif is_raw_image_path(path):
+        missing = missing_raw_image_tools()
+    elif is_archive_image_path(path):
+        missing = missing_archive_image_tools(path.suffix)
+    elif is_virtual_disk_path(path):
+        missing = missing_virtual_disk_tools(path.suffix)
+    else:
+        return f"This evidence file cannot be scanned directly ({path.suffix})."
+    return f"Missing image extraction tools: {', '.join(missing)}." if missing else ""
+
+
+def validate_run_evidence_source(raw_root: str, approved_inputs: Mapping[str, FileIdentity] | None = None) -> None:
     foreign = foreign_path_message(raw_root)
     if foreign:
         raise HTTPException(status_code=400, detail=foreign)
     source = Path(raw_root).expanduser()
+    if approved_inputs:
+        try:
+            expected = approved_inputs[str(source)]
+            check_approved_root(source, expected)
+            if stat.S_ISDIR(expected[4]):
+                return
+            blocker = _approved_image_blocker(source, approved_inputs)
+        except OSError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if blocker:
+            raise HTTPException(
+                status_code=400,
+                detail=f"{blocker} Mount or export the evidence first, then select the resulting folder. "
+                       "Use Check evidence support for adapter details.",
+            )
+        return
     # Folders always run, so identifying one (a snapshot walk of the tree) would be discarded work.
     # ``is_dir()`` answers False for a missing or unreadable path, which the guard below reports.
     if source.is_dir():

@@ -14,10 +14,11 @@ import sys
 import threading
 import zipfile
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from pathlib import Path, PurePosixPath
-from typing import NamedTuple
+from typing import BinaryIO, NamedTuple
 
+from .approved_inputs import open_approved
 from .extraction_failures import (
     ADS_SOURCE_ID,
     FLS_LISTING_NAME,
@@ -845,6 +846,7 @@ def run_files_scan(
     limit: int = 0,
     rule_set: RuleSet | None = None,
     known_good_hash_feeds: Sequence[str | Path] | None = None,
+    known_good_feed_records: Sequence[Mapping[str, object]] | None = None,
     hide_known_good: bool = False,
     known_good_max_hash_bytes: int = DEFAULT_KNOWN_GOOD_MAX_HASH_BYTES,
     inventory_all_files: bool = False,
@@ -876,7 +878,7 @@ def run_files_scan(
         inventory=inventory,
     )
 
-    known_good_index = load_known_good_hash_feeds(known_good_hash_feeds or [])
+    known_good_index = load_known_good_hash_feeds(known_good_hash_feeds or [], archived=known_good_feed_records)
     known_good_result = apply_known_good_hash_profile(
         candidates,
         known_good_index=known_good_index,
@@ -1347,7 +1349,37 @@ def build_sidecar_file_candidate(root: Path, sidecar: SidecarFile, categories: S
     return candidate
 
 
-def load_known_good_hash_feeds(paths: Sequence[str | Path]) -> dict[str, object]:
+def _parsed_feeds(
+    paths: Sequence[str | Path], archived: Sequence[Mapping[str, object]] | None
+) -> Iterator[tuple[Path, dict[str, object]]]:
+    if archived is not None:
+        for record in archived:
+            source = Path(str(record["path"]))
+            if not record["archived_copy"]:
+                # Folder arguments in older callers have no single archived file.
+                yield from _parsed_feeds([source], None)
+                continue
+            with open_approved(Path(str(record["archived_copy"]))) as stream:
+                digest = hashlib.sha256()
+                for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                    digest.update(chunk)
+                if digest.hexdigest() != record["sha256"]:
+                    raise FileScanError(f"archived known-good feed digest changed: {source}")
+                stream.seek(0)
+                parsed = _parse_known_good_stream(source, stream)
+            yield source, parsed
+        return
+    for path in expand_known_good_hash_feed_paths(paths):
+        if not path.exists():
+            raise FileScanError(f"known-good hash feed not found: {path}")
+        if not path.is_file():
+            raise FileScanError(f"known-good hash feed is not a file: {path}")
+        yield path, parse_known_good_hash_feed(path)
+
+
+def load_known_good_hash_feeds(
+    paths: Sequence[str | Path], *, archived: Sequence[Mapping[str, object]] | None = None
+) -> dict[str, object]:
     """Load analyst-provided known-good hash feeds without requiring a full NSRL install."""
 
     index: dict[str, set[str]] = {algorithm: set() for algorithm in KNOWN_GOOD_HASH_ALGORITHMS}
@@ -1357,14 +1389,9 @@ def load_known_good_hash_feeds(paths: Sequence[str | Path]) -> dict[str, object]
     duplicate_count = 0
     rejected_token_count = 0
 
-    for feed_path in expand_known_good_hash_feed_paths(paths):
-        if not feed_path.exists():
-            raise FileScanError(f"known-good hash feed not found: {feed_path}")
-        if not feed_path.is_file():
-            raise FileScanError(f"known-good hash feed is not a file: {feed_path}")
+    for feed_path, parsed_feed in _parsed_feeds(paths, archived):
         feed_paths.append(feed_path)
         before_count = sum(len(values) for values in index.values())
-        parsed_feed = parse_known_good_hash_feed(feed_path)
         raw_records = parsed_feed["records"]
         accepted_for_feed = 0
         rejected_for_feed = 0
@@ -1518,14 +1545,17 @@ def extract_hash_feed_tokens(path: Path) -> list[str]:
 
 
 def parse_known_good_hash_feed(path: Path) -> dict[str, object]:
+    with path.open("rb") as stream:
+        return _parse_known_good_stream(path, stream)
+
+
+def _parse_known_good_stream(path: Path, stream: BinaryIO) -> dict[str, object]:
+    """Parse the open feed while retaining its supplied name and source metadata."""
     suffix = path.suffix.lower()
     if suffix == ".zip":
-        return parse_known_good_zip_feed(path)
+        return parse_known_good_zip_feed(path, stream)
     if suffix == ".json":
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except UnicodeDecodeError:
-            data = json.loads(path.read_text(encoding="utf-8-sig"))
+        data = json.loads(stream.read().decode("utf-8-sig"))
         records: list[dict[str, object]] = []
         if isinstance(data, Mapping) and data.get("profile_version") == "known-good-index-v1" and isinstance(data.get("records"), list):
             for item in data.get("records", []):
@@ -1550,9 +1580,9 @@ def parse_known_good_hash_feed(path: Path) -> dict[str, object]:
             "nsrl_rds_header_detected": False,
         }
     if suffix == ".csv":
-        text = path.read_text(encoding="utf-8-sig", errors="replace")
+        text = stream.read().decode("utf-8-sig", errors="replace")
         return parse_known_good_csv_text(path, text)
-    text = path.read_text(encoding="utf-8", errors="replace")
+    text = stream.read().decode("utf-8", errors="replace")
     header = next(csv.reader(text.splitlines()), [])
     if is_nsrl_rds_csv_headers(header):
         return parse_known_good_csv_text(path, text)
@@ -1570,7 +1600,7 @@ def parse_known_good_hash_feed(path: Path) -> dict[str, object]:
     }
 
 
-def parse_known_good_zip_feed(path: Path) -> dict[str, object]:
+def parse_known_good_zip_feed(path: Path, stream: BinaryIO | None = None) -> dict[str, object]:
     records: list[dict[str, object]] = []
     header_fields: list[str] = []
     hash_column_fields: list[str] = []
@@ -1582,7 +1612,7 @@ def parse_known_good_zip_feed(path: Path) -> dict[str, object]:
     parsed_count = 0
 
     try:
-        with zipfile.ZipFile(path) as archive:
+        with zipfile.ZipFile(stream if stream is not None else path) as archive:
             for index, info in enumerate(archive.infolist()):
                 if index >= KNOWN_GOOD_ZIP_MAX_MEMBERS:
                     skipped_members.append(

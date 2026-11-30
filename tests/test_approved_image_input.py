@@ -1,0 +1,93 @@
+import stat
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from rapidtriage.core.archive_image import ArchiveImageExtractionResult
+from rapidtriage.core.run import prepare_run_input_root
+
+
+def identity(path):
+    info = path.stat()
+    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, stat.S_IFMT(info.st_mode))
+
+
+class ApprovedImageTests(unittest.TestCase):
+    def test_replacement_does_not_reach_image_reader(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp).resolve() / "sample.iso"
+            source.write_bytes(b"approved")
+            approved = {str(source): identity(source)}
+            replacement = source.with_name("replacement")
+            replacement.write_bytes(b"revision")
+            replacement.replace(source)
+            with patch("rapidtriage.core.run.extract_archive_image_to_directory") as reader:
+                with self.assertRaisesRegex((ValueError, OSError), "changed|identity|approved"):
+                    prepare_run_input_root(source, input_kind=None, output_dir=source.parent, approved_inputs=approved)
+                reader.assert_not_called()
+
+    def test_image_reader_gets_private_bytes_and_summary_keeps_original_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp).resolve() / "sample.iso"
+            source.write_bytes(b"approved")
+            approved = {str(source): identity(source)}
+
+            def read_image(path, stage_dir):
+                self.assertEqual(path.name, source.name)
+                self.assertNotEqual(path, source)
+                self.assertEqual(path.read_bytes(), b"approved")
+                return ArchiveImageExtractionResult(path, stage_dir, stage_dir / "filesystem", "test", ())
+
+            with patch("rapidtriage.core.run.extract_archive_image_to_directory", side_effect=read_image) as reader:
+                root, result = prepare_run_input_root(source, input_kind=None, output_dir=source.parent, approved_inputs=approved)
+            self.assertEqual(root.source_path, str(source))
+            self.assertEqual(result.source_path, source)
+            self.assertFalse(reader.call_args.args[0].exists())
+
+    def test_reader_keeps_snapshot_and_source_change_is_reported(self):
+        from rapidtriage.core.run.approved_image import approved_image
+
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp).resolve() / "sample.001"
+            part = source.with_suffix(".002")
+            source.write_bytes(b"first")
+            part.write_bytes(b"second")
+            approved = {str(path): identity(path) for path in (source, part)}
+            with self.assertRaisesRegex(OSError, "changed"):
+                with approved_image(source, approved) as staged:
+                    part.write_bytes(b"updated revision")
+                    self.assertEqual(staged.read_bytes(), b"first")
+                    self.assertEqual(staged.with_suffix(".002").read_bytes(), b"second")
+            self.assertFalse(staged.parent.exists())
+
+    def test_new_split_member_is_refused_before_snapshot(self):
+        from rapidtriage.core.run.approved_image import approved_image
+
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp).resolve() / "sample.Ex01"
+            source.write_bytes(b"first")
+            approved = {str(source): identity(source)}
+            source.with_suffix(".Ex02").write_bytes(b"new member")
+            with self.assertRaisesRegex(OSError, "segment set changed"):
+                with approved_image(source, approved):
+                    self.fail("unapproved set reached the consumer")
+
+    def test_approved_segment_spelling_opens_once_on_case_insensitive_storage(self):
+        from rapidtriage.api.app.models import RunCreateRequest
+        from rapidtriage.api.app.routes_runs import run_request_from_body
+        from rapidtriage.core.run.approved_image import approved_image
+
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp).resolve()
+            selected = folder / "Tiny.E01"
+            selected.write_bytes(b"first")
+            selected.with_suffix(".E02").write_bytes(b"second")
+            alias = folder / "tiny.e01"
+            if not alias.exists():
+                self.skipTest("requires case-insensitive storage")
+            request = run_request_from_body(RunCreateRequest(root=str(alias), mode="fraud"))
+            with approved_image(Path(request.approved_root), request.approved_inputs) as staged:
+                self.assertEqual(staged.read_bytes(), b"first")
+                self.assertEqual(staged.with_suffix(".E02").read_bytes(), b"second")
+                self.assertEqual(len(list(staged.parent.iterdir())), 2)
