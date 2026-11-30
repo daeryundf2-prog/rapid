@@ -56,6 +56,22 @@ impl<M: Media> Ntfs<M> {
         Ok(data)
     }
 
+    /// An attribute list may put the first unnamed DATA extent outside the base record.
+    /// Validate its segment, sequence and attribute instance before trusting the size.
+    pub(crate) fn image_attribute_list_size(&self, record: &Record) -> Res<u64> {
+        let base = self.parse_attributes_depth(record, false, 0, true)?;
+        let data = self.image_data_extents(record, &base)?;
+        if data.is_empty() {
+            return Ok(0); // named streams only
+        }
+        let mut leading = data.iter().filter(|a| a.resident || a.lowest_vcn == 0);
+        let first = leading.next().ok_or("no leading unnamed data extent")?;
+        if leading.next().is_some() {
+            return Err("duplicate leading unnamed data extent".into());
+        }
+        u64::try_from(first.size()).map_err(|_| "negative unnamed data size".into())
+    }
+
     /// Read a selected image file using its real and initialized sizes. Unlike the recovery
     /// walk, a read here must never return slack or attribute extents owned by another file.
     pub(crate) fn image_data_stream(&self, record: &Record) -> Res<(Stream, i128)> {

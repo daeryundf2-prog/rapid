@@ -9,6 +9,9 @@ pub struct FileSlot {
     pub directory: bool,
     pub reparse: bool,
     pub names: Vec<(u64, String)>,
+    pub last_write_ticks: Option<u64>,
+    pub unnamed_size: Option<u64>,
+    pub has_attribute_list: bool,
 }
 
 /// Parent and base references retain their sequence numbers. Free and all-zero slots have no
@@ -40,6 +43,9 @@ pub fn file_slot(raw: &[u8], number: u64) -> Result<Option<FileSlot>, &'static s
         directory: flags & 2 != 0,
         reparse: false,
         names: Vec::new(),
+        last_write_ticks: None,
+        unnamed_size: None,
+        has_attribute_list: false,
     };
     let mut at = u16_at(data, 0x14);
     if at < 0x2a || !at.is_multiple_of(8) {
@@ -56,6 +62,30 @@ pub fn file_slot(raw: &[u8], number: u64) -> Result<Option<FileSlot>, &'static s
         }
         let attr = &data[at..at + len];
         at += len;
+        if kind == 0x20 {
+            slot.has_attribute_list = true;
+        }
+        if kind == 0x80 && attr[9] == 0 {
+            // Only the leading extent of the unnamed stream owns its logical EOF.
+            let size = match attr[8] {
+                0 => {
+                    let size = u32_at(attr, 0x10);
+                    let start = u16_at(attr, 0x14);
+                    if start < 24 || start > len || size > (len - start) as u64 {
+                        return Err("invalid resident data bounds");
+                    }
+                    Some(size)
+                }
+                1 if len >= 64 && u64_at(attr, 0x10) == 0 => Some(u64_at(attr, 0x30)),
+                1 if len >= 64 => None,
+                _ => return Err("invalid unnamed data header"),
+            };
+            if let Some(size) = size {
+                if size > i64::MAX as u64 || slot.unnamed_size.replace(size).is_some() {
+                    return Err("invalid or duplicate unnamed stream size");
+                }
+            }
+        }
         if kind == 0xc0 {
             slot.reparse = true;
         }
@@ -73,6 +103,7 @@ pub fn file_slot(raw: &[u8], number: u64) -> Result<Option<FileSlot>, &'static s
                 if value.len() < 36 {
                     return Err("short STANDARD_INFORMATION");
                 }
+                slot.last_write_ticks = Some(u64_at(value, 8));
                 slot.reparse |= u32_at(value, 32) & 0x400 != 0;
             } else {
                 if value.len() < 66 || value[65] > 3 {

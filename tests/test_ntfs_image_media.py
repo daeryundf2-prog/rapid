@@ -16,10 +16,12 @@ from unittest.mock import patch
 
 from rapidtriage.core.e01_extract_engine import load_extract_extension
 from rapidtriage.core.files import iter_evidence_paths
+from rapidtriage.core.run.incremental_indexing import build_run_input_fingerprint
 from tests.ntfs_volume_gen import (
     CLUSTER,
     Link,
     VolumeBuilder,
+    file_name_value,
     nonresident_attr,
     resident_attr,
 )
@@ -81,6 +83,50 @@ class NtfsImageMediaTests(unittest.TestCase):
         expected = [p.relative_to(self.tree).as_posix() for p in iter_evidence_paths(self.tree) if p.is_file()]
         paths, _ = self.engine.list_ntfs_image(self.image)
         self.assertCountEqual(paths, expected)
+
+    def test_index_metadata_matches_fingerprint_fields(self) -> None:
+        with tempfile.TemporaryDirectory(dir=self.tree.parent) as temp:
+            root = Path(temp) / "reference"
+            root.mkdir()
+            sub = root / "samples"
+            sub.mkdir()
+            volume = VolumeBuilder()
+            folder = volume.add_dir(volume.root, sub.name)
+            for name, payload, options in (
+                ("empty.txt", b"", {}),
+                ("leaf-資料.txt", self.resident, {
+                    "dos_name": "LEAF~1.TXT", "ads": {"extra": b"named stream"},
+                    "links": [Link(volume.root, "other-name.txt")],
+                }),
+                ("split.bin", self.fragmented, {"layout": "attrlist"}),
+                ("sparse.bin", self.sparse, {"layout": "sparse"}),
+                ("compressed.bin", self.compressed, {"layout": "compressed"}),
+            ):
+                number = volume.add_file(folder, name, payload, **options)
+                path = sub / name
+                path.write_bytes(payload)
+                ticks = volume.entries[number].times[1]
+                mtime_ns = (ticks - 116_444_736_000_000_000) * 100
+                os.utime(path, ns=(mtime_ns, mtime_ns))
+            os.link(sub / "leaf-資料.txt", root / "other-name.txt")
+            volume.add_file(folder, "deleted.bin", b"deleted", deleted=True)
+            # The filename attribute can retain an older size for a hard link.
+            # Its cached mtime already differs from STANDARD_INFORMATION in this generator.
+            def stale_name_size(*args, **kwargs):
+                return file_name_value(*args, **{**kwargs, "size": 123})
+
+            image = Path(temp) / "metadata.raw"
+            with patch("tests.ntfs_volume_gen.file_name_value", side_effect=stale_name_size):
+                image.write_bytes(volume.build_volume())
+
+            fingerprint = build_run_input_fingerprint(root)
+            expected = [
+                (row["relative_path"], row["size_bytes"], row["mtime_ns"])
+                for row in fingerprint["files"]
+            ]
+            self.assertEqual(len(expected), 6)
+            index, _ = self.engine.open_ntfs_image(image)
+            self.assertCountEqual(index.list_metadata(), expected)
 
     def test_both_hard_link_paths_read_the_resident_default_stream(self) -> None:
         for name in (f"samples/{self.long_name}", "links/second.txt"):

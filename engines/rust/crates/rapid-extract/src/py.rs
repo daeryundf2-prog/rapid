@@ -351,6 +351,16 @@ impl NtfsImageIndex {
         })
     }
 
+    fn list_metadata(&self, py: Python<'_>) -> PyResult<Vec<(String, u64, i128)>> {
+        py.allow_threads(|| {
+            self.index
+                .lock()
+                .map_err(|_| PyRuntimeError::new_err("image index lock poisoned"))?
+                .list_metadata()
+                .map_err(PyRuntimeError::new_err)
+        })
+    }
+
     fn read_file(
         &self,
         py: Python<'_>,

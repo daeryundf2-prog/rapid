@@ -148,7 +148,14 @@ fn component(name: &str) -> bool {
     !name.is_empty() && name != "." && name != ".." && !name.contains([':', '/', '\\', '\0'])
 }
 
-fn inventory(ntfs: &Ntfs<Image>) -> Res<BTreeMap<String, u64>> {
+#[derive(Clone, Copy)]
+struct IndexedFile {
+    reference: u64,
+    size: Option<u64>,
+    last_write_ticks: Option<u64>,
+}
+
+fn inventory(ntfs: &Ntfs<Image>) -> Res<BTreeMap<String, IndexedFile>> {
     let record_size = usize::try_from(ntfs.record_size).map_err(|_| "invalid MFT record size")?;
     let size = ntfs.mft_size();
     if !(512..=CHUNK).contains(&record_size)
@@ -202,17 +209,31 @@ fn inventory(ntfs: &Ntfs<Image>) -> Res<BTreeMap<String, u64>> {
     }
     // An edge is reachable only when its 64-bit parent reference matches a reachable directory.
     // This also excludes orphan records and files below junctions.
-    let mut children = HashMap::<u64, Vec<(String, u64, bool)>>::new();
+    let mut children = HashMap::<u64, Vec<(String, IndexedFile, bool)>>::new();
     for (_, slot) in base {
         if slot.reparse || slot.reference == root_ref {
             continue;
         }
+        let size = if slot.has_attribute_list && !slot.directory {
+            // A damaged extent list leaves the names available for inspection, but
+            // cannot supply a trustworthy row for a metadata fingerprint.
+            ntfs.mft_record(slot.reference & SEGMENT)
+                .and_then(|record| ntfs.image_attribute_list_size(&record))
+                .ok()
+        } else {
+            Some(slot.unnamed_size.unwrap_or(0))
+        };
+        let file = IndexedFile {
+            reference: slot.reference,
+            size,
+            last_write_ticks: slot.last_write_ticks,
+        };
         for (parent, name) in slot.names {
             if component(&name) {
                 children
                     .entry(parent)
                     .or_default()
-                    .push((name, slot.reference, slot.directory));
+                    .push((name, file, slot.directory));
             }
         }
     }
@@ -224,7 +245,7 @@ fn inventory(ntfs: &Ntfs<Image>) -> Res<BTreeMap<String, u64>> {
             return Err("cycle or duplicate directory in MFT".into());
         }
         let mut names = HashSet::new();
-        for (name, reference, is_dir) in children.remove(&directory).unwrap_or_default() {
+        for (name, file, is_dir) in children.remove(&directory).unwrap_or_default() {
             let path = if prefix.is_empty() {
                 name.clone()
             } else {
@@ -234,9 +255,9 @@ fn inventory(ntfs: &Ntfs<Image>) -> Res<BTreeMap<String, u64>> {
                 return Err(format!("ambiguous MFT path: {path}"));
             }
             if is_dir {
-                queue.push((path, reference));
+                queue.push((path, file.reference));
             } else {
-                files.insert(path, reference);
+                files.insert(path, file);
             }
         }
     }
@@ -247,7 +268,7 @@ fn inventory(ntfs: &Ntfs<Image>) -> Res<BTreeMap<String, u64>> {
 /// lookups reuse the allocated namespace built when the image was opened.
 pub struct ImageIndex {
     ntfs: Ntfs<Image>,
-    files: BTreeMap<String, u64>,
+    files: BTreeMap<String, IndexedFile>,
     log: ReadLog,
 }
 
@@ -276,6 +297,23 @@ impl ImageIndex {
         self.files.keys().cloned().collect()
     }
 
+    /// Fingerprint fields in the same path order as list_files, without any further image IO.
+    pub fn list_metadata(&self) -> Res<Vec<(String, u64, i128)>> {
+        self.files
+            .iter()
+            .map(|(path, file)| {
+                let size = file
+                    .size
+                    .ok_or_else(|| format!("unresolved unnamed stream size: {path}"))?;
+                let ticks = file
+                    .last_write_ticks
+                    .ok_or_else(|| format!("missing last-write time: {path}"))?;
+                let mtime_ns = (i128::from(ticks) - 116_444_736_000_000_000) * 100;
+                Ok((path.clone(), size, mtime_ns))
+            })
+            .collect()
+    }
+
     pub fn read(&mut self, relative_path: &str, offset: u64, length: usize) -> Audited<Vec<u8>> {
         audited(&self.log, || {
             validate_query(relative_path, length)?;
@@ -285,10 +323,11 @@ impl ImageIndex {
 
     fn read_file(&self, relative_path: &str, offset: u64, length: usize) -> Res<Vec<u8>> {
         let ntfs = &self.ntfs;
-        let reference = *self
+        let reference = self
             .files
             .get(relative_path)
-            .ok_or("file absent from allocated namespace")?;
+            .ok_or("file absent from allocated namespace")?
+            .reference;
         let record = ntfs.mft_record(reference & SEGMENT)?;
         if record.flags & 3 != 1 || u64::from(record.sequence) != reference >> 48 {
             return Err("MFT reference changed".into());
