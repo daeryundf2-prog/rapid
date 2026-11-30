@@ -18,16 +18,33 @@ def imread_unicode_safe(cv2_module: Any, path: str | Path, flags: int | None = N
     args = () if flags is None else (flags,)
     if text.isascii() or not hasattr(cv2_module, "imdecode"):
         return cv2_module.imread(text, *args)
-    try:
-        import numpy as np
-
-        buffer = np.fromfile(text, dtype=np.uint8)
-    except (ImportError, OSError, ValueError):
-        return None
-    if buffer.size == 0:
+    buffer = read_image_buffer(text)
+    if buffer is None:
         return None
     decode_flags = flags if flags is not None else getattr(cv2_module, "IMREAD_COLOR", 1)
     try:
         return cv2_module.imdecode(buffer, decode_flags)
     except Exception:
         return None
+
+
+def read_image_buffer(text: str) -> Any:
+    """파일 전체를 cv2.imdecode 가 받는 버퍼로. 못 읽으면 None.
+
+    numpy 가 있으면 ``np.fromfile`` 을 쓴다. 없으면 바이트를 그대로 읽어 돌려준다 —
+    OpenCV 의 ``imdecode`` 는 버퍼 프로토콜을 따르는 값을 받으므로 ``bytearray`` 로도
+    디코딩된다. numpy 가 없다는 이유로 **한글 이름 사진을 통째로 건너뛰지 않는다.**
+    """
+    try:
+        import numpy as np
+    except ImportError:
+        try:
+            data = Path(text).read_bytes()
+        except OSError:
+            return None
+        return bytearray(data) if data else None
+    try:
+        buffer = np.fromfile(text, dtype=np.uint8)
+    except (OSError, ValueError):
+        return None
+    return buffer if buffer.size else None
