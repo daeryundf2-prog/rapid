@@ -14,7 +14,10 @@ from rapidtriage.artifacts import (
     plugin_search_dirs,
 )
 from rapidtriage.artifacts.generic import GenericDocumentArtifactProvider
-from rapidtriage.core.artifacts import UNREADABLE_PARTIAL_STATUS, run_artifact_collection
+from rapidtriage.core.artifacts import (
+    UNREADABLE_PARTIAL_STATUS,
+    run_artifact_collection,
+)
 from rapidtriage.core.run import artifact_payload_progress_status
 
 VALID_PLUGIN = '''\

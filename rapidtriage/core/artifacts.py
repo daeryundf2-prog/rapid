@@ -9,7 +9,12 @@ from collections import Counter, deque
 from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 
-from ..artifacts import PARTIAL_ROWS_ATTR, artifact_collectors, collect_cached, get_artifact_collector
+from ..artifacts import (
+    PARTIAL_ROWS_ATTR,
+    artifact_collectors,
+    collect_cached,
+    get_artifact_collector,
+)
 from .artifact_profiles import (
     PROFILES_PAYLOAD_KEY,
     StreamingProfileBuilder,
