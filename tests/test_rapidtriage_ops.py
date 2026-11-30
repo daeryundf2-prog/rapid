@@ -5411,8 +5411,15 @@ class RapidTriageOpsTests(unittest.TestCase):
     @unittest.skipUnless(HAS_FASTAPI, "fastapi is required for RapidTriage operations API tests")
     def test_run_jobs_include_step_status_for_recovery_visibility(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
-            root = Path(tmp_dir) / "missing"
+            # A missing root is now a 400 before the run starts (helpers.py: root must exist);
+            # this test is about the step statuses of a run that starts and fails.
+            root = Path(tmp_dir) / "evidence"
+            root.mkdir()
             output_dir = Path(tmp_dir) / "run-out"
+            missing = TestClient(
+                create_app(RunJobStore(), auth_token="secret"),
+                headers={"X-RapidTriage-Token": "secret"},
+            )
             client = TestClient(
                 create_app(RunJobStore(), auth_token="secret"),
                 headers={"X-RapidTriage-Token": "secret"},
@@ -5435,6 +5442,12 @@ class RapidTriageOpsTests(unittest.TestCase):
             self.assertEqual(step_statuses["prepare"], "completed")
             self.assertEqual(step_statuses["triage"], "failed")
             self.assertEqual(step_statuses["finalize"], "skipped")
+            absent = missing.post(
+                "/api/runs",
+                json={"root": str(Path(tmp_dir) / "missing"), "mode": "seizure", "output_dir": str(output_dir)},
+            )
+            self.assertEqual(absent.status_code, 400)
+            self.assertIn("경로가 없습니다", absent.json()["detail"])
 
     def test_run_job_store_can_cancel_queued_and_retry_failed_runs(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
