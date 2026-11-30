@@ -13,7 +13,7 @@ import { expandViewerPane, focusViewer, MAIN_ID } from "../commands/builtin";
 import type { CollectionQuery, CollectionRef } from "../contracts/collection";
 import { encodeRowRef, type RowRef } from "../contracts/rowRef";
 import type { ViewerTarget } from "../contracts/viewer";
-import { useSearchState } from "../features/case/searchState";
+import { parseSearchQuery, useSearchState } from "../features/case/searchState";
 import { type RouteState, useGridLocalStore } from "../features/grid/adapter";
 import { collectionChanged, stageHasViewer, stageOf } from "../router";
 import { useAppStore } from "../state/store";
@@ -41,18 +41,24 @@ function sameCollection(a: CollectionRef, b: CollectionRef): boolean {
   );
 }
 
-/** Search spec for the grid from the routed keywords + S4's options popover. */
+/**
+ * Search spec for the grid: the routed terms (the text the search field shows, `"phrases"` kept
+ * whole) + every option S4's popover shows, so what is displayed is what is requested (D30-5).
+ */
 export function searchSpec(q: string | undefined): CollectionQuery["search"] {
   const { options } = useSearchState.getState();
-  // Commas separate keywords for the word modes. A regex owns its commas (`a{2,4}` is one
-  // pattern), so the pattern is split on whitespace only — never through the mode check.
-  const keywords = (q ?? "").split(options.mode === "regex" ? /\s+/ : /[\s,]+/).filter(Boolean);
+  const keywords = parseSearchQuery(q, options.mode);
   if (keywords.length === 0) return undefined;
   return {
     keywords,
     mode: options.mode,
     ...(options.mode === "fuzzy" ? { fuzzyDistance: options.fuzzyDistance } : {}),
     sources: options.sources.length ? options.sources : undefined,
+    extensions: options.extensions.length ? options.extensions : undefined,
+    pathContains: options.pathContains.trim() || undefined,
+    proximityWindow: options.proximityWindow > 0 ? options.proximityWindow : undefined,
+    ocr: options.ocr,
+    keywordPacks: options.keywordPacks.length ? options.keywordPacks : undefined,
     hideKnownGood: options.hideKnownGood,
   };
 }
@@ -118,6 +124,8 @@ export function connectGridToShell(): () => void {
   document.addEventListener("pointerdown", markTouched, true);
 
   const offApp = useAppStore.subscribe((state, prev) => {
+    // Another run: the previous run's search draft must not reach this run's request (D30-6).
+    if (state.route.runId !== prev.route.runId) useSearchState.getState().enterRun(state.route.runId);
     // A new collection, server order or filter re-resolves the focused row from `row=`:
     // until the analyst moves again, automatic focus must not rewrite the URL row.
     if (

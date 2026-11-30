@@ -492,7 +492,7 @@ export function CaseDashboard({ runId }: { runId: string }) {
                 rows={keywords}
                 enabled={completed && !layout.collapsed.includes("keywords")}
                 onOpen={(row) => {
-                  if (row.savedSearch) applySaved(row.savedSearch);
+                  if (row.savedSearch) applySaved(row.savedSearch, runId);
                   go("search", { q: row.query });
                 }}
               />
