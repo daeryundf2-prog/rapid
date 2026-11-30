@@ -963,6 +963,35 @@ const TASK_CORE: FieldDef[] = [
   t(["modified_at"], "작업 파일 수정", "modified"),
 ];
 
+// WMI 구독 영속화 후보 (artifacts/windows/system.py wmi_persistence_candidate_details).
+// 오프셋이 먼저다: 분석관은 OBJECTS.DATA 원본을 직접 확인해야 한다.
+const WMI_PERSISTENCE_CORE: FieldDef[] = [
+  { key: ["marker_class", "entry_name"], label: "클래스 표식", format: "mono" },
+  { key: ["marker_kind"], label: "표식 종류" },
+  { key: ["source_offset"], label: "원본 오프셋", format: "mono" },
+  { key: ["string_offset"], label: "문자열 시작 오프셋", format: "mono" },
+  { key: ["source_encoding"], label: "인코딩" },
+  { key: ["marker_text"], label: "표식 문자열", format: "mono" },
+  { key: ["wql_candidates"], label: "WQL 질의 후보", format: "mono" },
+  { key: ["command_candidates"], label: "명령/경로 후보", format: "mono" },
+  { key: ["script_candidates"], label: "스크립트 조각 후보", format: "mono" },
+  { key: ["name_candidates"], label: "이름 후보(근접 문자열)" },
+  { key: ["url_candidates"], label: "URL 후보", format: "mono" },
+  { key: ["property_marker_hits"], label: "구독 속성 이름" },
+  { key: ["parser_confidence"], label: "신뢰도" },
+  { key: ["marker_classes"], label: "같은 문자열의 클래스 표식" },
+  { key: ["nearby_strings"], label: "주변 문자열", format: "mono" },
+  { key: ["nearby_string_count"], label: "주변 문자열 수" },
+  { key: ["persistence_candidate_total", "string_candidate_total"], label: "영속화 후보 수" },
+  { key: ["relative_repository_path"], label: "저장소 내 경로", format: "path" },
+  { key: ["coverage_status"], label: "해석 범위" },
+  { key: ["scan_bytes"], label: "스캔 바이트" },
+  { key: ["scan_truncated"], label: "스캔 잘림" },
+  { key: ["binding_reconstructed"], label: "필터–소비자 연결 복원" },
+  { key: ["validation_guidance"], label: "검증 안내" },
+  t(["modified_at", "timestamp"], "저장소 파일 수정", "modified"),
+];
+
 const WER_CORE: FieldDef[] = [
   { key: ["application_name", "application", "signature_application_name"], label: "앱" },
   { key: ["application_path"], label: "앱 경로", format: "path" },
@@ -1395,6 +1424,13 @@ export const FIELD_SHEETS: readonly FieldSheet[] = [
     core: DOCUMENT_CORE,
   },
   { id: "task", label: "예약 작업", types: ["task-scheduler-task"], core: TASK_CORE, recordId: ["task_uri"] },
+  {
+    id: "wmi-persistence",
+    label: "WMI 구독 영속화",
+    types: ["wmi-persistence-candidate", "wmi-repository-file"],
+    core: WMI_PERSISTENCE_CORE,
+    recordId: ["marker_class", "entry_name"],
+  },
   { id: "wer", label: "오류 보고(WER)", types: ["wer-report"], core: WER_CORE, recordId: ["report_id"] },
   { id: "defender", label: "Defender", prefixes: ["defender-"], core: DEFENDER_CORE },
   {

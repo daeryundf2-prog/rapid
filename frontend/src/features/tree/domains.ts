@@ -566,6 +566,27 @@ export const DOMAINS: readonly DomainDef[] = [
       { id: "os-installed", label: "설치 프로그램(Windows)", target: a("windows-system", ["uwp-package"]) },
       { id: "os-installed-linux", label: "설치 패키지(Linux)", target: a("linux-system", ["linux-package"]) },
       { id: "os-tasks", label: "작업 스케줄러", target: a("windows-system", ["task-scheduler-task"]) },
+      // WMI 구독 영속화(T1546.003): OBJECTS.DATA 안 클래스 표식 후보가 먼저, 저장소 파일 인벤토리가 뒤.
+      {
+        id: "os-wmi-persistence",
+        label: "WMI 구독 영속화",
+        target: {
+          ...a("windows-system", ["wmi-persistence-candidate", "wmi-repository-file"]),
+          cols: [
+            "details.marker_kind",
+            "details.source_offset",
+            "details.wql_candidates",
+            "details.command_candidates",
+            "details.parser_confidence",
+            "details.entry_name",
+          ],
+        },
+        typeLabels: {
+          "wmi-persistence-candidate": "구독 영속화 후보",
+          "wmi-repository-file": "WMI 저장소 파일",
+        },
+        note: "OBJECTS.DATA에서 찾은 클래스 이름 표식과 그 주변 문자열입니다. 오프셋으로 원본을 확인하고, 필터–소비자 연결은 별도 WMI 파서로 검증하십시오",
+      },
       { id: "os-tasks-linux", label: "cron(Linux)", target: a("linux-system", ["linux-cron-entry"]) },
       {
         id: "os-services",

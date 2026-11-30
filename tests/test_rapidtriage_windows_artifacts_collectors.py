@@ -10,7 +10,9 @@ import unittest
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
+from unittest import mock
 
+from rapidtriage.artifacts.windows import system
 from rapidtriage.artifacts.windows.browser import (
     WindowsBrowserArtifactsProvider,
     ai_transcript_commercial_uplift_evidence,
@@ -112,6 +114,7 @@ from rapidtriage.artifacts.windows.shellbags import (
 from rapidtriage.artifacts.windows.srum_ese import build_srum_row_candidates
 from rapidtriage.artifacts.windows.system import (
     build_system_trusted_diff,
+    collect_wmi_repository,
     system_core_accuracy_gates,
 )
 from rapidtriage.cli import main
@@ -5618,6 +5621,169 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
             zone = next(artifact for artifact in system_provider["artifacts"] if artifact["artifact_type"] == "zone-identifier")
             self.assertEqual(zone["details"]["zone_id"], "3")
             self.assertEqual(zone["details"]["host_url"], "https://download.example.com/report.zip")
+
+    # --- WMI 구독 영속화 후보 (system.py collect_wmi_repository / wmi_persistence_candidates).
+    def _write_wmi_objects_data(self, root: Path, body: bytes) -> Path:
+        path = root / "Windows/System32/wbem/Repository/OBJECTS.DATA"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(body)
+        return path
+
+    def test_wmi_objects_data_surfaces_utf16_subscription_markers_with_offsets(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            filler = b"\x00" * 64
+            body = (
+                filler
+                + "__EventFilter".encode("utf-16le")
+                + b"\x00\x00"
+                + "SELECT * FROM __InstanceModificationEvent WITHIN 60 WHERE TargetInstance ISA 'Win32_PerfFormattedData'".encode("utf-16le")
+                + b"\x00\x00"
+                + "QueryLanguage".encode("utf-16le")
+                + b"\x00\x00"
+                + "CommandLineEventConsumer".encode("utf-16le")
+                + b"\x00\x00"
+                + "CommandLineTemplate".encode("utf-16le")
+                + b"\x00\x00"
+                + r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe -enc SQBFAFgA".encode("utf-16le")
+                + b"\x00\x00"
+                + "__FilterToConsumerBinding".encode("utf-16le")
+                + b"\x00\x00"
+            )
+            path = self._write_wmi_objects_data(root, body)
+
+            rows = [
+                record
+                for record in collect_wmi_repository(root)
+                if record.artifact_type == "wmi-persistence-candidate"
+            ]
+
+            by_class = {str(record.details["marker_class"]): record.details for record in rows}
+            self.assertEqual(
+                sorted(by_class),
+                ["CommandLineEventConsumer", "__EventFilter", "__FilterToConsumerBinding"],
+            )
+            blob = path.read_bytes()
+            for marker, details in by_class.items():
+                offset = int(details["source_offset"])
+                self.assertEqual(blob[offset : offset + len(marker) * 2].decode("utf-16le"), marker)
+                self.assertEqual(details["source_encoding"], "utf-16le")
+                self.assertEqual(details["recovery_method"], "carved")
+                self.assertEqual(details["coverage_status"], "bounded-string-pivot")
+                self.assertFalse(details["binding_reconstructed"])
+                self.assertFalse(details["validation_checks"]["consumer_filter_binding_reconstructed"])
+                self.assertFalse(details["validation_checks"]["native_wmi_repository_decoded"])
+
+            event_filter = by_class["__EventFilter"]
+            self.assertEqual(event_filter["marker_kind"], "event-filter")
+            self.assertTrue(
+                any("__InstanceModificationEvent" in value for value in event_filter["wql_candidates"]),
+                event_filter["wql_candidates"],
+            )
+            consumer = by_class["CommandLineEventConsumer"]
+            self.assertEqual(consumer["marker_kind"], "command-line-consumer")
+            self.assertTrue(
+                any("powershell.exe" in value.lower() for value in consumer["command_candidates"]),
+                consumer["command_candidates"],
+            )
+            self.assertIn("CommandLineTemplate", consumer["property_marker_hits"])
+            self.assertEqual(consumer["parser_confidence"], "high")
+            self.assertIn("wmi-persistence:command-line-consumer", consumer["risk_flags"])
+            self.assertEqual(
+                by_class["__FilterToConsumerBinding"]["marker_kind"],
+                "filter-to-consumer-binding",
+            )
+
+            inventory = next(
+                record
+                for record in collect_wmi_repository(root)
+                if record.artifact_type == "wmi-repository-file"
+            )
+            self.assertEqual(inventory.details["persistence_candidate_total"], 3)
+            self.assertFalse(inventory.details["persistence_candidate_truncated"])
+            self.assertFalse(inventory.details["scan_truncated"])
+            self.assertTrue(inventory.details["validation_checks"]["persistence_class_markers_present"])
+            self.assertIn("command-line-consumer", inventory.details["persistence_marker_kinds"])
+            self.assertTrue(
+                inventory.details["system_native_capabilities"]["wmi_persistence_class_marker_scan"]
+            )
+            # 레코드 구조는 디코드하지 않았으므로 두 플래그는 False 로 남는다.
+            self.assertFalse(inventory.details["system_native_capabilities"]["native_wmi_repository_decode"])
+            self.assertFalse(
+                inventory.details["system_native_capabilities"]["wmi_filter_consumer_binding_reconstruction"]
+            )
+
+    def test_wmi_objects_data_finds_ascii_subscription_markers(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            body = (
+                b"\x00" * 16
+                + b"ActiveScriptEventConsumer\x00"
+                + b"ScriptingEngine\x00VBScript\x00"
+                + b"CreateObject(\"WScript.Shell\").Run \"calc.exe\"\x00"
+            )
+            path = self._write_wmi_objects_data(root, body)
+
+            row = next(
+                record
+                for record in collect_wmi_repository(root)
+                if record.artifact_type == "wmi-persistence-candidate"
+            )
+
+            details = row.details
+            self.assertEqual(details["marker_class"], "ActiveScriptEventConsumer")
+            self.assertEqual(details["marker_kind"], "active-script-consumer")
+            self.assertEqual(details["source_encoding"], "ascii")
+            offset = int(details["source_offset"])
+            self.assertEqual(path.read_bytes()[offset : offset + 25], b"ActiveScriptEventConsumer")
+            self.assertTrue(
+                any("WScript.Shell" in value for value in details["script_candidates"]),
+                details["script_candidates"],
+            )
+            self.assertIn("ScriptingEngine", details["property_marker_hits"])
+
+    def test_wmi_objects_data_without_subscription_markers_emits_no_candidate_rows(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            self._write_wmi_objects_data(
+                root,
+                b"\x00" * 32
+                + "Win32_OperatingSystem".encode("utf-16le")
+                + b"\x00\x00"
+                + "root\\cimv2".encode("utf-16le")
+                + b"\x00\x00"
+                + b"SELECT * FROM Win32_Process\x00",
+            )
+
+            records = list(collect_wmi_repository(root))
+
+            self.assertEqual([record.artifact_type for record in records], ["wmi-repository-file"])
+            self.assertEqual(records[0].details["persistence_candidate_total"], 0)
+            self.assertEqual(records[0].details["persistence_marker_kinds"], [])
+            self.assertFalse(records[0].details["validation_checks"]["persistence_class_markers_present"])
+
+    def test_wmi_objects_data_discloses_scan_and_row_limits(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            unit = "CommandLineEventConsumer".encode("utf-16le") + b"\x00\x00"
+            self._write_wmi_objects_data(root, unit * 400)
+
+            with mock.patch.object(system, "WMI_SCAN_LIMIT", len(unit) * 300), mock.patch.object(
+                system, "WMI_PERSISTENCE_CANDIDATE_LIMIT", 5
+            ):
+                records = list(collect_wmi_repository(root))
+
+            inventory = records[0]
+            candidates = [record for record in records if record.artifact_type == "wmi-persistence-candidate"]
+            self.assertTrue(inventory.details["scan_truncated"])
+            self.assertEqual(inventory.details["unscanned_bytes"], len(unit) * 100)
+            self.assertEqual(inventory.details["persistence_candidate_total"], 300)
+            self.assertEqual(inventory.details["persistence_candidate_limit"], 5)
+            self.assertTrue(inventory.details["persistence_candidate_truncated"])
+            self.assertEqual(len(candidates), 5)
+            self.assertTrue(candidates[0].details["scan_truncated"])
+            self.assertTrue(candidates[0].details["string_candidate_truncated"])
+            self.assertEqual(candidates[0].details["string_candidate_total"], 300)
 
 
 if __name__ == "__main__":
