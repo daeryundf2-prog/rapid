@@ -921,7 +921,17 @@ export function DataGrid(props: DataGridProps = {}) {
       if (extend) {
         const anchor = anchorRef.current ?? focusIdxRef.current;
         anchorRef.current = anchor;
-        setSelectionKeys(rangeKeys(anchor, clamped));
+        const keys = rangeKeys(anchor, clamped);
+        setSelectionKeys(keys);
+        // Rows outside the loaded pages have no key yet: say what the selection actually
+        // covers instead of letting the range silently lose its middle pages.
+        const span = Math.abs(clamped - anchor) + 1;
+        if (keys.length < span) {
+          announce(
+            `불러온 ${keys.length.toLocaleString("ko-KR")}행만 선택했습니다 · ` +
+              `${(span - keys.length).toLocaleString("ko-KR")}행은 아직 불러오지 않았습니다`,
+          );
+        }
       }
       setFocusIdx(clamped);
       const nextRow = getDisplayRow(clamped);
