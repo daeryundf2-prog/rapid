@@ -53,6 +53,11 @@ export function searchFromQuestion(pack: QuestionPack): {
   options: Partial<SearchOptions>;
 } {
   const sources = pack.collections.flatMap((name) => SOURCE_OF_COLLECTION[name] ?? []);
+  // 브라우저 아티팩트는 통합 검색의 `web` 범위다(`artifacts` 범위만으로는 빠진다: core/search.py 의
+  // include_web, search_fts.py 의 _artifacts). 범위를 좁힌 질문이 브라우저 종류를 물으면 그 범위를 더한다.
+  if (sources.length && pack.artifact_kinds.some((kind) => kind === "browser" || kind.startsWith("browser-"))) {
+    sources.push("web");
+  }
   return {
     keywords: [...pack.expanded_keywords],
     options: {
