@@ -1,5 +1,5 @@
 {
- "version": "5008eb37b24b367c",
+ "version": "63e6194ee003e3d0",
  "families": [
   {
    "id": "sam-account",
@@ -2457,90 +2457,6 @@
     {
      "key": "client_id_policy",
      "label": "수집 정책"
-    }
-   ],
-   "rules": []
-  },
-  {
-   "id": "browser-favicon-mapping",
-   "label": "사이트 아이콘(기록 삭제 후 잔존)",
-   "types": [
-    "browser-favicon-mapping"
-   ],
-   "core_columns": [
-    {
-     "key": "favicon_last_updated",
-     "label": "아이콘 받은 시각",
-     "format": "time",
-     "ts_kind": "favicon-updated"
-    },
-    {
-     "key": "page_url",
-     "semantic": "url",
-     "label": "사이트 주소",
-     "format": "url"
-    },
-    {
-     "key": "icon_url",
-     "semantic": "url",
-     "label": "아이콘 주소",
-     "format": "url"
-    },
-    {
-     "key": "favicon_last_requested",
-     "label": "마지막 요청",
-     "format": "time",
-     "ts_kind": "favicon-requested"
-    },
-    {
-     "key": "icon_width",
-     "label": "가로",
-     "format": "number"
-    },
-    {
-     "key": "icon_height",
-     "label": "세로",
-     "format": "number"
-    },
-    {
-     "key": "icon_bitmap_count",
-     "label": "크기 종류 수",
-     "format": "number"
-    },
-    {
-     "key": "browser",
-     "label": "브라우저"
-    },
-    {
-     "key": "profile",
-     "label": "프로필"
-    },
-    {
-     "key": "user",
-     "semantic": "account",
-     "label": "사용자"
-    }
-   ],
-   "aux_columns": [
-    {
-     "key": "icon_id",
-     "label": "아이콘 ID",
-     "format": "mono"
-    },
-    {
-     "key": "icon_type",
-     "label": "아이콘 종류",
-     "format": "number"
-    },
-    {
-     "key": "parse_note",
-     "label": "해석 비고"
-    },
-    {
-     "key": "source_path",
-     "semantic": "path",
-     "label": "원본 경로",
-     "format": "path"
     }
    ],
    "rules": []
@@ -10698,6 +10614,81 @@
     {
      "key": "evidence_note",
      "label": "참고"
+    }
+   ],
+   "rules": []
+  },
+  {
+   "id": "registry-key-tree-node",
+   "label": "레지스트리 키 구조",
+   "types": [
+    "registry-key-tree-node"
+   ],
+   "core_columns": [
+    {
+     "key": "last_written_at",
+     "label": "키 마지막 기록",
+     "format": "time",
+     "ts_kind": "modified"
+    },
+    {
+     "key": "key_path",
+     "label": "키 경로",
+     "format": "path"
+    },
+    {
+     "key": "name",
+     "label": "키 이름"
+    },
+    {
+     "key": "hive_name",
+     "label": "하이브"
+    },
+    {
+     "key": "subkey_count",
+     "label": "하위 키 수",
+     "format": "number"
+    },
+    {
+     "key": "value_count",
+     "label": "값 수",
+     "format": "number"
+    },
+    {
+     "key": "key_depth",
+     "label": "깊이",
+     "format": "number"
+    },
+    {
+     "key": "is_root_key",
+     "label": "루트 키"
+    },
+    {
+     "key": "cell_offset",
+     "label": "셀 오프셋",
+     "format": "mono"
+    },
+    {
+     "key": "source_path",
+     "semantic": "path",
+     "label": "하이브 경로",
+     "format": "path"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "parent_cell_offset",
+     "label": "부모 셀 오프셋",
+     "format": "mono"
+    },
+    {
+     "key": "last_written_filetime",
+     "label": "마지막 기록(FILETIME)",
+     "format": "mono"
+    },
+    {
+     "key": "coverage_status",
+     "label": "수집 상태"
     }
    ],
    "rules": []

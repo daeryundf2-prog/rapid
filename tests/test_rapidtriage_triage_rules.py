@@ -384,6 +384,23 @@ class CatalogLabelTests(unittest.TestCase):
         english += [spec.id for spec in catalog.specs.values() if not re.search("[가-힣]", spec.label_ko)]
         self.assertEqual(english, [])
 
+    def test_registry_tree_nodes_use_their_own_columns_not_the_value_row_ones(self) -> None:
+        """레지스트리 트리 노드는 구조를 낸다. 값 행 기준 열을 씌우면 10칸 중 6칸이 빈다.
+
+        실제 사건 수집에서 이 행이 297건 나왔고 기본 열의 값 종류·데이터·활동·활동 분류·
+        MRU 순서·사용자 SID 가 297건 모두 비었다. 트리 노드가 내는 하위 키 수·값 수·깊이·
+        셀 오프셋은 어느 기본 열도 보지 않는다(registry.py:6604-6625)."""
+        catalog = load_catalog()
+        family = next(item for item in catalog.families if item["id"] == "registry-key-tree-node")
+        core = [column["key"] for column in family["core_columns"]]
+        self.assertEqual(core[1], "key_path")
+        for key in ("subkey_count", "value_count", "hive_name"):
+            self.assertIn(key, core)
+        # 값 행 전용 열이 섞여 들어오면 다시 빈 칸이 된다.
+        for key in ("value_type", "activity_value", "mru_position", "user_sid"):
+            self.assertNotIn(key, core)
+        self.assertLessEqual(len(core), 10)
+
 
 class RunIntegrationTests(unittest.TestCase):
     def test_a_new_run_ends_with_the_triage_flags_step(self) -> None:

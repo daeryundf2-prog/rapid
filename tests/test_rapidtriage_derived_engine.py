@@ -188,6 +188,7 @@ class CatalogSemanticTests(unittest.TestCase):
         # + R6 S2 lane A (1: av-product-presence) + $I30 index (1: indx).
         # + R6 S2 lane A (1: av-product-presence) + thumbcache entry decoding (1: thumbcache-entry).
         # + Favicons 매핑 (1: browser-favicon-mapping).
+        # + 레지스트리 키 구조 (1: registry-key-tree-node).
         for family in catalog.families:
             columns = [*family["core_columns"], *(family.get("aux_columns") or [])]
             tagged = [column for column in columns if column.get("semantic")]
