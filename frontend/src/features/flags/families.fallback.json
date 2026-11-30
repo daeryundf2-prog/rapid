@@ -1,5 +1,5 @@
 {
- "version": "ef31f049a3fe1c7b",
+ "version": "8e97b2a89ffb2f94",
  "families": [
   {
    "id": "sam-account",
@@ -6201,6 +6201,42 @@
      "label": "모델"
     },
     {
+     "key": "exif_software",
+     "label": "편집 SW"
+    },
+    {
+     "key": "width",
+     "label": "가로",
+     "format": "number"
+    },
+    {
+     "key": "height",
+     "label": "세로",
+     "format": "number"
+    },
+    {
+     "key": "source_size",
+     "label": "용량",
+     "aliases": [
+      "file_size",
+      "size"
+     ],
+     "format": "bytes"
+    },
+    {
+     "key": "risk_flags",
+     "label": "위험 표시"
+    },
+    {
+     "key": "content_format",
+     "label": "형식",
+     "aliases": [
+      "source_format"
+     ]
+    }
+   ],
+   "aux_columns": [
+    {
      "key": "gps_latitude",
      "semantic": "geo",
      "label": "위도",
@@ -6212,32 +6248,11 @@
      "format": "number"
     },
     {
-     "key": "exif_software",
-     "label": "편집 SW"
-    },
-    {
-     "key": "width",
-     "label": "해상도",
-     "aliases": [
-      "height"
-     ],
-     "format": "number"
-    },
-    {
-     "key": "content_format",
-     "label": "형식",
-     "aliases": [
-      "source_format"
-     ]
-    },
-    {
      "key": "perceptual_hash",
      "semantic": "hash",
      "label": "지각 해시 (pHash)",
      "format": "mono"
-    }
-   ],
-   "aux_columns": [
+    },
     {
      "key": "exif_datetime_digitized",
      "label": "디지털화 시각",
