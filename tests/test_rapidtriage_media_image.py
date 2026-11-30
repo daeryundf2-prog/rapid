@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -17,6 +18,7 @@ except ModuleNotFoundError as exc:
         raise
 
 from rapidtriage.artifacts.media import (
+    MediaImageProvider,
     average_hash,
     build_image_gallery_manifest,
     build_media_trusted_diff,
@@ -387,6 +389,33 @@ class RapidTriageMediaImageTests(unittest.TestCase):
                 sidecar = load_ocr_sidecar(root / image)
                 self.assertEqual((sidecar.get("text"), sidecar.get("match")), (f"ocr of {image}", "stem"))
 
+    def test_ocr_sidecar_sees_an_image_added_in_the_same_coarse_mtime_tick(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "sample.png").write_bytes(b"png")
+            (root / "sample.txt").write_text("Synthetic inventory note", encoding="utf-8")
+            tick = int(time.time())  # HFS+ / FAT: the folder mtime is a whole (even) second
+            os.utime(root, (tick, tick))
+            self.assertEqual(load_ocr_sidecar(root / "sample.png")["match"], "stem")
+            (root / "sample.jpg").write_bytes(b"jpg")  # same tick: the folder mtime does not move
+            os.utime(root, (tick, tick))
+            self.assertEqual(load_ocr_sidecar(root / "sample.png"), {})
+            self.assertEqual(load_ocr_sidecar(root / "sample.jpg"), {})
+
+    def test_ocr_sidecar_folder_listing_does_not_outlive_a_collection_run(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "sample.png").write_bytes(b"png")
+            (root / "sample.txt").write_text("Synthetic inventory note", encoding="utf-8")
+            old = int(time.time()) - 60
+            os.utime(root, (old, old))
+            self.assertEqual(load_ocr_sidecar(root / "sample.png")["match"], "stem")  # cached: an old folder
+            (root / "sample.jpg").write_bytes(b"jpg")
+            os.utime(root, (old, old))  # FAT on Windows may not update a folder's mtime at all
+            with patch("rapidtriage.artifacts.media.build_image_record", side_effect=load_ocr_sidecar):
+                sidecars = list(MediaImageProvider().collect(root))
+            self.assertEqual(sidecars, [{}, {}])
+
     def test_ocr_sidecar_lists_a_folder_once_not_per_image(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -394,6 +423,8 @@ class RapidTriageMediaImageTests(unittest.TestCase):
                 (root / f"img{n}.png").write_bytes(b"png")
             for n in range(100):  # half of the images carry a stem sidecar
                 (root / f"img{n}.txt").write_text(f"text {n}", encoding="utf-8")
+            old = int(time.time()) - 60  # a settled folder (a just-changed one is never cached)
+            os.utime(root, (old, old))
             listed = []
             real_listdir = os.listdir
 

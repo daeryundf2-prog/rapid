@@ -8,6 +8,7 @@ from pathlib import Path
 
 from ..artifacts.media import (
     IMAGE_EXTENSIONS,
+    clear_sibling_stems_cache,
     contains_hangul,
     language_hint_for_text,
     ocr_quality_metrics,
@@ -92,6 +93,7 @@ def build_ocr_queue(
     if not resolved_root.is_dir():
         raise OcrQueueError(f"OCR queue root must be a directory: {resolved_root}")
 
+    clear_sibling_stems_cache()  # folder listings never outlive one queue run
     previous = load_previous_queue(previous_queue) if previous_queue else {}
     previous_by_path = {
         str(item.get("source_path") or ""): item
