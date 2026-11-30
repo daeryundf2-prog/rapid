@@ -85,7 +85,10 @@ class _Rows:
         rows = payload.get(collection)
         yield from enumerate(rows if isinstance(rows, list) else [])
 
-    def identity(self, row: object) -> str:
+    def identity(self, row: object, *, like: object = None) -> str:
+        """Comparable content of ``row``; ``like`` is the original row it is matched against."""
+        if like is not None:
+            row = _without_keys_added_since(row, like)
         normalized = self._normalize(_without_engine_provenance(row))
         return json.dumps(normalized, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str)
 
@@ -111,12 +114,31 @@ class _Rows:
 # file times of the acquisition copy (icat/copy writes new ones).
 DERIVED_DIGEST_KEY_RE = re.compile(r"^(artifact_id|source_row_hashes|source_rows_head_hash)$|manifest_(hash|sha256)$")
 COPY_TIME_KEYS = frozenset({"source_file_atime", "source_file_ctime", "source_file_mtime"})
+# Event-log details keys added after rows were already written: which part of the record a value
+# the row already holds came from (System/TimeCreated vs record header; decoded System section).
+# A row of an earlier audit without them is still the same row; when both rows carry one, it
+# keeps counting.
+ADDED_PROVENANCE_DETAIL_KEYS = frozenset({"timestamp_source", "evtx_binxml_status", "evtx_channel_hint_source"})
 
 
 def _location_bound(key: str, copy_times: bool) -> bool:
     if DERIVED_DIGEST_KEY_RE.search(key) or key in COPY_TIME_KEYS:
         return True
     return copy_times and key in ("modified_at", "modified_epoch")
+
+
+def _without_keys_added_since(row: object, original: object) -> object:
+    """``row`` without the :data:`ADDED_PROVENANCE_DETAIL_KEYS` its ``details`` carry but the
+    ``original`` row's do not (an audit written before the parser added them)."""
+    details = row.get("details") if isinstance(row, Mapping) else None
+    if not isinstance(details, Mapping):
+        return row
+    before = original.get("details") if isinstance(original, Mapping) else None
+    before = before if isinstance(before, Mapping) else {}
+    added = {key for key in ADDED_PROVENANCE_DETAIL_KEYS if key in details and key not in before}
+    if not added:
+        return row
+    return {**row, "details": {key: value for key, value in details.items() if key not in added}}
 
 
 def _without_engine_provenance(row: object) -> object:
@@ -182,11 +204,12 @@ def _find_row(
 ) -> tuple[str | None, str]:
     """The replay pointer of the original row (same pointer first), or ``None`` and the reason."""
     try:
-        wanted = original.identity(original.row(original_path, pointer))
+        original_row = original.row(original_path, pointer)
+        wanted = original.identity(original_row)
     except (OSError, CaseBookmarkError) as exc:
         return None, f"original-row-unreadable: {exc}"
     try:
-        if replay.identity(replay.row(replay_path, pointer)) == wanted:
+        if replay.identity(replay.row(replay_path, pointer), like=original_row) == wanted:
             return pointer, "same-pointer"
     except (OSError, CaseBookmarkError):
         pass
@@ -198,7 +221,11 @@ def _find_row(
     command = str(payload.get("command") or "")
     if len(parts) != 3 or parts[1] not in (CASE_SOURCE_ROWS.get(command), *CASE_SOURCE_EXTRA_ROWS.get(command, ())):
         return None, "row-changed"
-    matches = [index for index, row in replay.iter_rows(replay_path, parts[1]) if replay.identity(row) == wanted]
+    matches = [
+        index
+        for index, row in replay.iter_rows(replay_path, parts[1])
+        if replay.identity(row, like=original_row) == wanted
+    ]
     if len(matches) == 1:
         return f"/{parts[1]}/{matches[0]}", "pointer-corrected"
     return None, "row-ambiguous" if matches else "row-changed"
