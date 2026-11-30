@@ -173,9 +173,17 @@ describe("Viewer — empty state and toolbar", () => {
 
 describe("Viewer — loading, modes, focus", () => {
   it("sets aria-busy while loading and announces one sentence when done", async () => {
-    let release: (value: Response) => void = () => undefined;
+    // `Promise.withResolvers` is not in this project's TS lib target, so the executor form stands.
+    let release: ((value: Response) => void) | null = null;
+    const gate = new Promise<Response>((resolve) => {
+      release = resolve;
+    });
+    let requested = false;
     installFetch({
-      "source-preview": () => new Promise<Response>((resolve) => (release = resolve)),
+      "source-preview": () => {
+        requested = true;
+        return gate;
+      },
       "source-metadata": () => metadata("C:/evidence/file.bin", 64),
     });
     render(
@@ -187,11 +195,42 @@ describe("Viewer — loading, modes, focus", () => {
     act(() => setViewerTarget(target()));
     expect(region().getAttribute("aria-busy")).toBe("true");
     expect(screen.getByText("원본을 불러오는 중…")).toBeTruthy();
+    // The request leaves after the settle delay, so wait for it before answering it.
+    await waitFor(() => expect(requested).toBe(true));
     await act(async () =>
-      release(jsonResponse(preview({ name: "notes.txt", preview_type: "text", text: "x" }))),
+      release?.(jsonResponse(preview({ name: "notes.txt", preview_type: "text", text: "x" }))),
     );
     await waitFor(() => expect(region().getAttribute("aria-busy")).toBe("false"));
     await waitFor(() => expect(live()).toBe("원본 로드됨: notes.txt"));
+  });
+
+  it("walking past rows sends no request for the ones passed through, and hashes only on 메타", async () => {
+    const asked: string[] = [];
+    installFetch({
+      "source-preview": (url) => {
+        asked.push(`preview:${url.searchParams.get("path")}`);
+        return preview({ name: "notes.txt", preview_type: "text", text: "x" });
+      },
+      "source-metadata": (url) => {
+        asked.push(url.searchParams.get("hash") ? "hash" : `meta:${url.searchParams.get("path")}`);
+        return metadata(
+          url.searchParams.get("path") || "",
+          64,
+          url.searchParams.get("hash") ? SHA : undefined,
+        );
+      },
+    });
+    render(<Viewer />);
+    // Three rows in quick succession: only the one the examiner stops on is fetched.
+    act(() => setViewerTarget(target({ sourcePath: "C:/evidence/a.txt" })));
+    act(() => setViewerTarget(target({ sourcePath: "C:/evidence/b.txt" })));
+    act(() => setViewerTarget(target({ sourcePath: "C:/evidence/c.txt" })));
+    await waitFor(() => expect(asked).toContain("preview:C:/evidence/c.txt"));
+    expect(asked.filter((entry) => entry.startsWith("preview:"))).toEqual(["preview:C:/evidence/c.txt"]);
+    expect(asked.filter((entry) => entry.startsWith("meta:"))).toEqual(["meta:C:/evidence/c.txt"]);
+    // The text preview opens on 원본, so the automatic SHA-256 of the small file never runs.
+    await waitFor(() => expect(screen.getByRole("tab", { selected: true }).textContent).toContain("원본"));
+    expect(asked).not.toContain("hash");
   });
 
   it.each([

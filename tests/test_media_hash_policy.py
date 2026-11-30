@@ -83,7 +83,7 @@ class MediaHashPolicyTests(unittest.TestCase):
                     paths.append(path)
                 with (
                     patch.object(Path, "resolve", lambda self: self),
-                    patch.object(media, "iter_evidence_paths", return_value=paths),
+                    patch.object(media, "sorted_evidence_files", return_value=paths),
                 ):
                     records = list(media.MediaImageProvider("full").collect(Path(".")))
                 for record, (_, _, expected) in zip(records, fixtures, strict=True):

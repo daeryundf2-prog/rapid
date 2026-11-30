@@ -17,7 +17,7 @@ from concurrent.futures import ThreadPoolExecutor
 from itertools import islice
 from pathlib import Path
 
-from ._walk import iter_evidence_paths
+from ._walk import sorted_evidence_files
 
 try:
     import cv2  # type: ignore[import-not-found]
@@ -347,13 +347,9 @@ class MediaImageProvider:
         return True
 
     def collect(self, root: Path) -> Iterable[ArtifactRecord]:
-        paths = sorted(
-            (
-                path for path in iter_evidence_paths(root.absolute(), "*")
-                if path.suffix.lower() in MEDIA_EXTENSIONS and path.is_file()
-            ),
-            key=lambda path: (str(path).lower(), str(path) if self.media_hash_profile != "full" else ""),
-        )
+        paths = [path for path in sorted_evidence_files(root.absolute()) if path.suffix.lower() in MEDIA_EXTENSIONS]
+        if self.media_hash_profile != "full":
+            paths.sort(key=lambda path: (str(path).lower(), str(path)))
         # A poster also has an image row. Prefetch the union of the requested
         # digests once and let each consumer select its own set from the cache.
         images = {str(path) for path in paths if path.suffix.lower() in IMAGE_EXTENSIONS}

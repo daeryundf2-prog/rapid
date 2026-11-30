@@ -23,6 +23,8 @@ from xml.etree import ElementTree as ET
 from ..artifacts import all_providers, collect_cached
 from ..artifacts.windows.antiforensics import redact_recovery_key_text
 from ..artifacts.windows.system_extras import redact_secret_store_text
+from .artifacts import UNREADABLE_PARTIAL_STATUS
+from .collector_errors import collector_error_entry
 from .doc_text import (
     OLE_SIGNATURE,
     DocumentText,
@@ -303,9 +305,14 @@ def build_manifest(
             row = collect_summary_row(provider, progress_key)
             if progress is not None:
                 collection_status = str(row.get("collection_status") or "")
-                status = {"failed-isolated": "error", "cancelled-partial": "partial"}.get(collection_status, "completed")
-                if status == "partial" and not int(row.get("artifact_count") or 0):
-                    status = "cancelled"
+                status = {
+                    "failed-isolated": "error",
+                    "cancelled-partial": "partial",
+                    UNREADABLE_PARTIAL_STATUS: "partial",
+                }.get(collection_status, "completed")
+                if status == "partial" and collection_status != UNREADABLE_PARTIAL_STATUS:
+                    if not int(row.get("artifact_count") or 0):
+                        status = "cancelled"
                 stuck_thread = row.pop("provider_thread_left_running", None)
                 progress.provider_finished(
                     progress_key,
@@ -329,12 +336,7 @@ def build_manifest(
             row["artifacts"] = []
             row["collection_status"] = "failed-isolated"
             row["parser_errors"] = [
-                {
-                    "kind": progress_key,
-                    "collector": str(provider.name),
-                    "error_type": type(exc).__name__,
-                    "message": str(exc),
-                }
+                collector_error_entry(exc, kind=progress_key, collector_name=str(provider.name))
             ]
             if progress is not None:
                 progress.provider_finished(progress_key, status="error", artifact_count=0)

@@ -122,6 +122,32 @@ describe("event summary sentence (Q-X7)", () => {
     ).toContain("세션 중재");
     expect(deriveColumn("event_summary_ko", {}, "eventlog-event")).toEqual({ missing: "이벤트 ID 없음" });
   });
+
+  it("falls back to the backend's own event name / description, never a bare 요약 없음", () => {
+    // 템플릿이 없는 ID: 백엔드가 모든 행에 주는 event_label_ko 로 적는다(7040 서비스 시작 유형 변경).
+    expect(
+      eventSummaryKo({
+        event_id: "7040",
+        channel: "System",
+        provider_name: "Service Control Manager",
+        event_label_ko: "서비스 시작 유형 변경",
+        event_description: "Service start type changed",
+      }),
+    ).toBe("서비스 시작 유형 변경 (ID 7040)");
+    // 포괄 이벤트명뿐이면 영문 설명이 더 말이 된다.
+    expect(
+      eventSummaryKo({
+        event_id: "9999",
+        channel: "System",
+        event_label_ko: "일반 이벤트",
+        event_description: "Windows event log record",
+      }),
+    ).toBe("Windows event log record (ID 9999)");
+    // 설명조차 없으면 포괄 이벤트명이라도 쓴다.
+    expect(eventSummaryKo({ event_id: "9999", channel: "System", event_label_ko: "일반 이벤트" })).toBe(
+      "일반 이벤트 (ID 9999)",
+    );
+  });
 });
 
 describe("RDP direction · EXIF state · auto logon", () => {

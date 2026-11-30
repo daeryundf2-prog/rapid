@@ -15,7 +15,7 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::hash::{BuildHasherDefault, Hasher};
-use std::rc::Rc;
+use std::sync::Arc;
 
 pub const DECODER_VERSION: &str = "evtx-chunk-binxml-decoder-v2";
 const RECORD_HEADER_SIZE: i64 = 24;
@@ -56,7 +56,7 @@ pub enum Raw {
     /// The raw value is the value text itself (strings, GUID/SID/SYSTEMTIME text).
     Text,
     List(Vec<String>),
-    Nested(Rc<Vec<Item>>),
+    Nested(Arc<Vec<Item>>),
 }
 
 #[derive(Debug)]
@@ -66,10 +66,10 @@ pub struct Value {
     pub value_type: u8,
 }
 
-type ValueRef = Rc<Value>;
+type ValueRef = Arc<Value>;
 
 fn value(text: String, raw: Raw, value_type: u8) -> ValueRef {
-    Rc::new(Value {
+    Arc::new(Value {
         text,
         raw,
         value_type,
@@ -78,14 +78,14 @@ fn value(text: String, raw: Raw, value_type: u8) -> ValueRef {
 
 #[derive(Debug, Clone)]
 pub enum Item {
-    Elem(Rc<Element>),
+    Elem(Arc<Element>),
     Val(ValueRef),
 }
 
 #[derive(Debug)]
 pub struct Element {
-    pub name: Rc<str>,
-    pub attrs: Vec<(Rc<str>, ValueRef)>,
+    pub name: Arc<str>,
+    pub attrs: Vec<(Arc<str>, ValueRef)>,
     pub children: Vec<Item>,
 }
 
@@ -121,7 +121,7 @@ impl Element {
             })
             .collect();
         if values.len() == 1 {
-            return Rc::clone(values[0]);
+            return Arc::clone(values[0]);
         }
         let text: String = values.iter().map(|item| item.text.as_str()).collect();
         value(text, Raw::None, if values.is_empty() { 0x00 } else { 0x01 })
@@ -134,18 +134,18 @@ enum TemplateNode {
     Val(ValueRef),
     /// Substitution index (its declared value type is not used for rendering).
     Sub(u16),
-    Instance(Rc<Vec<Item>>, i64, u32),
+    Instance(Arc<Vec<Item>>, i64, u32),
 }
 
 #[derive(Debug)]
 struct TemplateElement {
-    name: Rc<str>,
-    attrs: Vec<(Rc<str>, Vec<TemplateNode>)>,
+    name: Arc<str>,
+    attrs: Vec<(Arc<str>, Vec<TemplateNode>)>,
     children: Vec<TemplateNode>,
 }
 
 impl TemplateElement {
-    fn new(name: Rc<str>) -> Self {
+    fn new(name: Arc<str>) -> Self {
         Self {
             name,
             attrs: Vec::new(),
@@ -202,8 +202,8 @@ type OffsetMap<V> = HashMap<i64, V, BuildHasherDefault<OffsetHasher>>;
 
 pub struct ChunkDecoder {
     chunk: Vec<u8>,
-    names: OffsetMap<(Rc<str>, i64)>,
-    templates: OffsetMap<(Rc<Vec<TemplateNode>>, i64)>,
+    names: OffsetMap<(Arc<str>, i64)>,
+    templates: OffsetMap<(Arc<Vec<TemplateNode>>, i64)>,
     pub template_parse_count: u64,
     tokens: u32,
     nesting: u32,
@@ -802,9 +802,9 @@ impl ChunkDecoder {
         Ok(self.chunk[offset as usize])
     }
 
-    fn name(&mut self, offset: i64) -> Res<(Rc<str>, i64)> {
+    fn name(&mut self, offset: i64) -> Res<(Arc<str>, i64)> {
         if let Some((name, length)) = self.names.get(&offset) {
-            return Ok((Rc::clone(name), *length));
+            return Ok((Arc::clone(name), *length));
         }
         let count = self.u16_at(offset + 6)?;
         let start = offset + 8;
@@ -812,9 +812,9 @@ impl ChunkDecoder {
         if end + 2 > self.len() {
             return decode_err(format!("name out of bounds @{offset}"));
         }
-        let name: Rc<str> = Rc::from(utf16_lossy(&self.chunk[start as usize..end as usize]));
+        let name: Arc<str> = Arc::from(utf16_lossy(&self.chunk[start as usize..end as usize]));
         let length = 8 + count * 2 + 2;
-        self.names.insert(offset, (Rc::clone(&name), length));
+        self.names.insert(offset, (Arc::clone(&name), length));
         Ok((name, length))
     }
 
@@ -840,7 +840,7 @@ impl ChunkDecoder {
         match nested {
             Ok(items) => Ok(value(
                 String::new(),
-                Raw::Nested(Rc::new(items)),
+                Raw::Nested(Arc::new(items)),
                 value_type,
             )),
             Err(DecodeError::Decode(_)) => Ok(value(
@@ -860,7 +860,7 @@ impl ChunkDecoder {
         stop_after_instance: bool,
     ) -> Res<(Vec<TemplateNode>, i64)> {
         let end = end.min(self.len());
-        let mut stack = vec![TemplateElement::new(Rc::from(""))];
+        let mut stack = vec![TemplateElement::new(Arc::from(""))];
         let mut in_attr = false;
         while pos < end {
             self.tokens += 1;
@@ -1001,9 +1001,9 @@ impl ChunkDecoder {
         Ok((root.children, pos))
     }
 
-    fn template(&mut self, template_offset: i64, depth: u32) -> Res<(Rc<Vec<TemplateNode>>, i64)> {
+    fn template(&mut self, template_offset: i64, depth: u32) -> Res<(Arc<Vec<TemplateNode>>, i64)> {
         if let Some((nodes, length)) = self.templates.get(&template_offset) {
-            return Ok((Rc::clone(nodes), *length));
+            return Ok((Arc::clone(nodes), *length));
         }
         let data_length = self.u32_at(template_offset + 20)?;
         let body = template_offset + 24;
@@ -1011,9 +1011,9 @@ impl ChunkDecoder {
             return decode_err(format!("template out of bounds @{template_offset}"));
         }
         let (nodes, _) = self.parse(body, body + data_length, depth, false)?;
-        let nodes = Rc::new(nodes);
+        let nodes = Arc::new(nodes);
         self.templates
-            .insert(template_offset, (Rc::clone(&nodes), data_length));
+            .insert(template_offset, (Arc::clone(&nodes), data_length));
         self.template_parse_count += 1;
         Ok((nodes, data_length))
     }
@@ -1044,7 +1044,7 @@ impl ChunkDecoder {
         }
         let items = self.instantiate(&nodes, &values, depth)?;
         Ok((
-            TemplateNode::Instance(Rc::new(items), template_offset, count as u32),
+            TemplateNode::Instance(Arc::new(items), template_offset, count as u32),
             cursor,
         ))
     }
@@ -1101,11 +1101,11 @@ impl ChunkDecoder {
                             0x01,
                         ),
                     };
-                    attrs.push((Rc::clone(name), attribute));
+                    attrs.push((Arc::clone(name), attribute));
                 }
                 let children = self.instantiate(&template.children, values, depth)?;
-                output.push(Item::Elem(Rc::new(Element {
-                    name: Rc::clone(&template.name),
+                output.push(Item::Elem(Arc::new(Element {
+                    name: Arc::clone(&template.name),
                     attrs,
                     children,
                 })));
@@ -1172,10 +1172,10 @@ fn resolve_into(node: &TemplateNode, values: &[ValueRef], output: &mut Vec<Item>
                     return;
                 }
             }
-            output.push(Item::Val(Rc::clone(found)));
+            output.push(Item::Val(Arc::clone(found)));
         }
         TemplateNode::Instance(items, _, _) => output.extend(items.iter().cloned()),
-        TemplateNode::Val(found) => output.push(Item::Val(Rc::clone(found))),
+        TemplateNode::Val(found) => output.push(Item::Val(Arc::clone(found))),
         // Python passes a template element through `_resolve` unchanged; it is
         // neither a value nor an element, so attribute resolution skips it.
         TemplateNode::Elem(_) => {}

@@ -833,6 +833,19 @@
             }
           }
         },
+        "parser_error_reasons": {
+          "type": "object",
+          "description": "Run-wide collection failures per reason (core/collector_errors.py)",
+          "additionalProperties": {
+            "type": "integer"
+          }
+        },
+        "parser_error_next_actions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "step_count": {
           "type": "integer"
         },
