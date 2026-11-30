@@ -287,6 +287,10 @@ describe("FamilyOverview (접수)", () => {
     const section = await screen.findByTestId("dash-families");
     await waitFor(() => expect(within(section).getAllByTestId("dash-family")).toHaveLength(5));
     expect(calls[0]?.url).toBe("/api/runs/r1/timeline-histogram?group=kind");
+    // Each row is scaled to its own busiest span, and the heading says so (review #125 P3-1).
+    expect(
+      within(section).getByRole("heading", { name: /막대 높이는 계열마다 그 계열의 가장 많은 \S+ 기준/ }),
+    ).toBeTruthy();
     const [browser] = within(section).getAllByTestId("dash-family");
     expect(browser?.textContent).toContain("브라우저");
     expect(browser?.textContent).toContain("8건");
