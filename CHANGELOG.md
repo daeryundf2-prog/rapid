@@ -465,6 +465,14 @@
 
 ### Fixed
 
+- A case DB holding two acquisitions answered a search of the first with the
+  second's rows under the first's pointers (FTS read the newest
+  `evidence_source`). Each `run.imported` audit event now records the
+  `evidence_source` it created and the run output files it read; the index
+  serves a run only from the import whose output files are the run's, and a
+  DB that cannot prove that (several older imports, or a single one of
+  another root) falls back to the scan of the run's own outputs (D30 #1,
+  `tests/test_rapidtriage_search_index.py::CollectionAttributionTests`).
 - `--replay-audit` warned about another native engine build (`빌드 SHA-256
   기록 …, 현재 …`) for an engine whose build made no row on either side: an
   engine pinned to `python` (the audit still records the loaded build) and
