@@ -93,6 +93,9 @@ const EVIDENCE: Record<string, string[]> = {
     "icon-cache-entry-candidate",
     // r3 O1: BitLocker recovery key files (antiforensics.py).
     "bitlocker-recovery-key-file",
+    // hosts 파일: 이름 해석을 가로채는 가장 단순한 수단이고 디스크에 남는다.
+    "hosts-entry",
+    "hosts-file",
   ],
   "kakaotalk-windows": [
     "kakaotalk-windows-user-id-candidate",

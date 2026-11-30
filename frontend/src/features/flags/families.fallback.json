@@ -1,5 +1,5 @@
 {
- "version": "ef31f049a3fe1c7b",
+ "version": "0e87119eb21ad1a6",
  "families": [
   {
    "id": "sam-account",
@@ -8478,6 +8478,94 @@
     }
    ],
    "aux_columns": [],
+   "rules": []
+  },
+  {
+   "id": "hosts-entry",
+   "label": "hosts 항목",
+   "types": [
+    "hosts-entry",
+    "hosts-file"
+   ],
+   "core_columns": [
+    {
+     "key": "modified_at",
+     "label": "파일 수정",
+     "format": "time",
+     "ts_kind": "modified"
+    },
+    {
+     "key": "host_name",
+     "label": "호스트 이름"
+    },
+    {
+     "key": "address",
+     "label": "가리키는 주소",
+     "format": "mono"
+    },
+    {
+     "key": "redirect_kind",
+     "label": "주소 성격"
+    },
+    {
+     "key": "risk_flags",
+     "label": "위험 표시"
+    },
+    {
+     "key": "host_names",
+     "label": "같은 줄의 이름들"
+    },
+    {
+     "key": "line_number",
+     "label": "줄 번호",
+     "format": "number"
+    },
+    {
+     "key": "entry_count",
+     "label": "항목 수",
+     "format": "number"
+    },
+    {
+     "key": "raw_line",
+     "label": "원문",
+     "format": "mono"
+    },
+    {
+     "key": "source_path",
+     "semantic": "path",
+     "label": "파일 경로",
+     "format": "path"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "comment_line_count",
+     "label": "주석 줄 수",
+     "format": "number"
+    },
+    {
+     "key": "unparsed_line_count",
+     "label": "해석 못 한 줄",
+     "format": "number"
+    },
+    {
+     "key": "has_entries",
+     "label": "항목 있음"
+    },
+    {
+     "key": "scan_truncated",
+     "label": "스캔 잘림"
+    },
+    {
+     "key": "source_size",
+     "label": "파일 크기",
+     "format": "bytes"
+    },
+    {
+     "key": "validation_guidance",
+     "label": "검증 안내"
+    }
+   ],
    "rules": []
   },
   {

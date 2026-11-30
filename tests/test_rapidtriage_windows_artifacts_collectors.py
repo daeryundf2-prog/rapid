@@ -112,6 +112,7 @@ from rapidtriage.artifacts.windows.shellbags import (
 from rapidtriage.artifacts.windows.srum_ese import build_srum_row_candidates
 from rapidtriage.artifacts.windows.system import (
     build_system_trusted_diff,
+    collect_hosts_file,
     system_core_accuracy_gates,
 )
 from rapidtriage.cli import main
@@ -5618,6 +5619,61 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
             zone = next(artifact for artifact in system_provider["artifacts"] if artifact["artifact_type"] == "zone-identifier")
             self.assertEqual(zone["details"]["zone_id"], "3")
             self.assertEqual(zone["details"]["host_url"], "https://download.example.com/report.zip")
+
+    def test_hosts_file_entries_become_rows_with_redirect_kind(self) -> None:
+        """hosts 는 이름 해석을 가로채는 가장 단순한 수단인데 어느 수집기도 읽지 않았다."""
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            etc = root / "Windows" / "System32" / "drivers" / "etc"
+            etc.mkdir(parents=True)
+            (etc / "hosts").write_text(
+                "# Copyright (c) 1993-2009 Microsoft Corp.\n"
+                "#\n"
+                "127.0.0.1       localhost\n"
+                "0.0.0.0 update.av-vendor.test\n"
+                "203.0.113.50   mail.company.test  webmail.company.test  # 사내\n"
+                "garbage-line\n",
+                encoding="utf-8",
+            )
+            records = list(collect_hosts_file(root))
+            entries = [record for record in records if record.artifact_type == "hosts-entry"]
+            summaries = [record for record in records if record.artifact_type == "hosts-file"]
+            self.assertEqual(len(entries), 3)
+            self.assertEqual(len(summaries), 1)
+            by_name = {str(entry.details["host_name"]): entry.details for entry in entries}
+            # 보안 제품 도메인을 0.0.0.0 으로 묶는 것은 차단이다.
+            blocked = by_name["update.av-vendor.test"]
+            self.assertEqual(blocked["redirect_kind"], "loopback-or-null")
+            self.assertIn("hosts-blocks-name", blocked["risk_flags"])
+            # 바깥 주소로 돌리는 항목은 가로채기 후보다.
+            redirected = by_name["mail.company.test"]
+            self.assertEqual(redirected["redirect_kind"], "routable-address")
+            self.assertIn("hosts-redirects-to-routable-address", redirected["risk_flags"])
+            self.assertEqual(
+                redirected["host_names"],
+                ["mail.company.test", "webmail.company.test"],
+            )
+            self.assertEqual(redirected["line_number"], 5)
+            summary = summaries[0].details
+            self.assertEqual(summary["entry_count"], 3)
+            self.assertEqual(summary["comment_line_count"], 2)
+            self.assertEqual(summary["unparsed_line_count"], 1)
+            self.assertTrue(summary["has_entries"])
+            self.assertEqual(len(summary["source_hashes"]["sha256"]), 64)
+
+    def test_hosts_file_with_only_comments_reports_no_entries(self) -> None:
+        """기본 윈도우 hosts 는 주석뿐이다: 항목이 없으면 위험 표시도 없어야 한다."""
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            etc = root / "Windows" / "System32" / "drivers" / "etc"
+            etc.mkdir(parents=True)
+            (etc / "hosts").write_text("# 주석만 있는 기본 파일\n#\n", encoding="utf-8")
+            records = list(collect_hosts_file(root))
+            self.assertEqual([record.artifact_type for record in records], ["hosts-file"])
+            summary = records[0].details
+            self.assertEqual(summary["entry_count"], 0)
+            self.assertFalse(summary["has_entries"])
+            self.assertEqual(summary["risk_flags"], [])
 
 
 if __name__ == "__main__":

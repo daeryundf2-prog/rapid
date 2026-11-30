@@ -161,6 +161,14 @@ FIREWALL_LOG_PATHS = (
     ("Windows", "System32", "LogFiles", "Firewall", "pfirewall.log"),
     ("Windows", "System32", "LogFiles", "Firewall", "pfirewall.log.old"),
 )
+# hosts 와 그 곁의 이름 해석 설정 파일. 경로는 윈도우가 고정으로 쓰는 자리다.
+HOSTS_FILE_PATHS = (
+    ("Windows", "System32", "drivers", "etc", "hosts"),
+    ("Windows", "System32", "drivers", "etc", "hosts.ics"),
+)
+HOSTS_MAX_LINES = 5000
+HOSTS_MAX_ENTRIES = 1000
+HOSTS_MAX_NAMES_PER_LINE = 20
 WER_ROOTS = (
     ("ProgramData", "Microsoft", "Windows", "WER"),
     ("Users",),
@@ -252,6 +260,133 @@ class WindowsSystemArtifactsProvider:
         yield from collect_bitlocker_recovery_key_files(root, self.name)
         # R5 L2: startup folders, SSH, Office Backstage, VM, wallets, credential stores, McAfee, wallpaper.
         yield from collect_system_extras(root, self.name)
+        # hosts 파일: 이름 해석을 가로채는 가장 단순한 수단이고 디스크에 남는다. 지금까지
+        # 어느 수집기도 읽지 않았다.
+        yield from collect_hosts_file(root)
+
+
+def collect_hosts_file(root: Path) -> Iterable[ArtifactRecord]:
+    """``drivers\\etc\\hosts`` 의 항목 한 줄에 한 행.
+
+    이름 해석을 가로채는 가장 단순한 수단이다. 악성코드는 보안 제품 도메인을 127.0.0.1 로
+    묶고, 사내 유출 사건에서는 외부 호스트를 사설 IP 로 돌린다. 파일은 디스크에 그대로
+    남는데 지금까지 어느 수집기도 읽지 않았다.
+
+    기본 윈도우 hosts 는 주석뿐이므로 **항목이 하나라도 있으면 그 자체가 단서**다. 그 사실을
+    행에 적는다 — 판정은 하지 않는다.
+    """
+    for parts in HOSTS_FILE_PATHS:
+        path = root.joinpath(*parts)
+        if not path.is_file():
+            continue
+        try:
+            stat_result = path.stat()
+        except OSError:
+            continue
+        entries: list[dict[str, object]] = []
+        comment_lines = 0
+        unparsed_lines = 0
+        for index, line in enumerate(read_lines(path, limit=HOSTS_MAX_LINES)):
+            stripped = line.strip()
+            if not stripped:
+                continue
+            if stripped.startswith("#"):
+                comment_lines += 1
+                continue
+            parts = stripped.split("#", 1)[0].split()
+            if len(parts) < 2:
+                unparsed_lines += 1
+                continue
+            address, *names = parts
+            entries.append(
+                {
+                    "line_number": index + 1,
+                    "address": address,
+                    "host_names": names[:HOSTS_MAX_NAMES_PER_LINE],
+                    "host_name": names[0],
+                    "redirect_kind": hosts_redirect_kind(address),
+                    "raw_line": stripped[:300],
+                }
+            )
+            if len(entries) >= HOSTS_MAX_ENTRIES:
+                break
+        source = source_details(path, "hosts-file")
+        for entry in entries:
+            yield ArtifactRecord(
+                provider=WindowsSystemArtifactsProvider.name,
+                artifact_type="hosts-entry",
+                path=str(path.resolve()),
+                supported=True,
+                details={
+                    **source,
+                    "coverage_status": "parsed",
+                    "reportability": "triage",
+                    "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
+                    "timestamp_label": "modified",
+                    "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
+                    "source_size": stat_result.st_size,
+                    "source_hashes": {"sha256": compute_sha256(path)},
+                    **entry,
+                    "risk_flags": hosts_risk_flags(str(entry["address"]), entry["host_names"]),
+                    "validation_guidance": (
+                        "hosts 항목은 이름 해석을 바꾼다는 사실만 말한다. 누가 언제 넣었는지는 "
+                        "파일 시각·$MFT·$UsnJrnl 과 대조해야 한다."
+                    ),
+                },
+            )
+        yield ArtifactRecord(
+            provider=WindowsSystemArtifactsProvider.name,
+            artifact_type="hosts-file",
+            path=str(path.resolve()),
+            supported=True,
+            details={
+                **source,
+                "coverage_status": "parsed",
+                "reportability": "triage",
+                "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
+                "timestamp_label": "modified",
+                "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
+                "source_size": stat_result.st_size,
+                "source_hashes": {"sha256": compute_sha256(path)},
+                "entry_count": len(entries),
+                "comment_line_count": comment_lines,
+                "unparsed_line_count": unparsed_lines,
+                "scan_truncated": len(entries) >= HOSTS_MAX_ENTRIES,
+                # 기본 윈도우 hosts 는 주석만 있다: 항목이 있다는 것 자체가 볼 거리다.
+                "has_entries": bool(entries),
+                "risk_flags": ["hosts-entries-present"] if entries else [],
+                "validation_guidance": (
+                    "기본 hosts 는 주석뿐이다. 항목이 있으면 누가 언제 넣었는지 파일 시각과 "
+                    "$MFT·$UsnJrnl 로 확인한다."
+                ),
+            },
+        )
+
+
+def hosts_redirect_kind(address: str) -> str:
+    """항목이 어디로 보내는지 — 차단인지 다른 호스트로 돌리는지."""
+    value = address.strip().lower()
+    if value in {"127.0.0.1", "::1", "0.0.0.0", "0:0:0:0:0:0:0:1"}:
+        return "loopback-or-null"
+    if value.startswith(("10.", "192.168.", "169.254.")) or any(
+        value.startswith(f"172.{octet}.") for octet in range(16, 32)
+    ):
+        return "private-address"
+    return "routable-address"
+
+
+def hosts_risk_flags(address: str, names: object) -> list[str]:
+    flags = ["hosts-entry"]
+    kind = hosts_redirect_kind(address)
+    if kind == "loopback-or-null":
+        flags.append("hosts-blocks-name")
+    elif kind == "routable-address":
+        # 바깥 주소로 돌리는 항목은 가로채기 후보다.
+        flags.append("hosts-redirects-to-routable-address")
+    listed = names if isinstance(names, list) else []
+    if any(str(name).lower().startswith(("localhost", "::1")) for name in listed):
+        flags.append("hosts-default-localhost-entry")
+    return sorted(set(flags))
 
 
 def collect_print_spooler_artifacts(root: Path) -> Iterable[ArtifactRecord]:
