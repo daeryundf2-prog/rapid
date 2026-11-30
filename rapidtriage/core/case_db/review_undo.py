@@ -6,7 +6,7 @@ the examiner who pressed Z and that time (forensic rule: the actor is whoever wr
 history still says what happened, a Z write carries, per target, ``undo_of_version`` -- the
 history version of the verdict it undoes -- and its ``review_mark_history`` row records:
 
-* ``kind`` -- ``"undo"`` (``""`` for every other write);
+* ``kind`` -- ``"undo"`` (``"carry"`` for replay, ``""`` for an ordinary write);
 * ``undone_version`` -- that version;
 * ``undone_reviewer`` -- the actor of that version;
 * ``restored_version`` / ``restored_reviewer`` / ``restored_at`` -- the verdict the undo puts
@@ -254,6 +254,12 @@ def _restored_verdict(
             continue
         if str(row[6] or "") == UNDO_KIND and row[7] is not None and int(row[7]) < int(row[0]):
             return _restored_verdict(connection, case_id, target_type, target_id, int(row[7]))
+        if row[6] == "carry":
+            snapshot = json.loads(row[5])
+            origin = snapshot.get("carried_from") if isinstance(snapshot, dict) else None
+            if isinstance(origin, dict):
+                return int(row[0]), str(origin.get("status_by") or ""), str(origin.get("status_at") or "")
+            return int(row[0]), "", ""
         return int(row[0]), str(row[1] or ""), str(row[2] or "")
     return None, "", ""
 

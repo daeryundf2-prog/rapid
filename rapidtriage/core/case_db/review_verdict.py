@@ -19,17 +19,30 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Mapping
+from dataclasses import dataclass
 
 from .schema import register_schema_extension
 
 __all__ = [
     "VERDICT_COLUMNS",
+    "CarriedReviewOrigin",
     "ensure_review_verdict_columns",
     "verdict_changed",
     "verdict_select_sql",
 ]
 
 VERDICT_COLUMNS = ("status_by", "status_at")
+
+
+@dataclass(frozen=True)
+class CarriedReviewOrigin:
+    """The source mark that the replay matched, including its last edit and current verdict."""
+
+    case_id: str
+    citation_id: str
+    updated_at: str
+    status_by: str
+    status_at: str
 
 
 def verdict_changed(previous: Mapping[str, object], current_status: str) -> bool:

@@ -756,7 +756,7 @@ def review_mark_history_entries(
     A Z (undo) write says so: ``kind`` ``"undo"``, the ``undone_version`` it cancelled and that
     version's ``undone_reviewer``, and the verdict it put back (``restored_version`` /
     ``restored_reviewer`` / ``restored_at``; ``None`` / ``""`` when it put back no verdict);
-    ``kind`` is ``""`` for every other write."""
+    ``kind`` is ``"carry"`` for a replay and ``""`` for an ordinary write."""
     rows = connection.execute(
         "SELECT version, changed_at, actor, changed_fields_json, previous_json, current_json, "
         f"{history_undo_select_sql(connection)} "

@@ -8,6 +8,7 @@ import os
 import sqlite3
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
+from dataclasses import asdict
 from pathlib import Path
 
 from ..artifact_profiles import iter_artifact_output_row_views
@@ -131,7 +132,7 @@ from .review_schema import (
     tag_names_for_ids,
 )
 from .review_undo import UNDO_OF_VERSION_KEY, check_undo_versions, undo_detail
-from .review_verdict import verdict_changed
+from .review_verdict import CarriedReviewOrigin, verdict_changed
 from .schema import (
     apply_schema,
     artifact_fts_is_external,
@@ -1073,6 +1074,7 @@ class CaseDatabase:
         source_citation_package: Mapping[str, object] | None = None,
         expected_updated_at: str | None = None,
         expected_version: int | None = None,
+        carry_origin: CarriedReviewOrigin | None = None,
     ) -> dict[str, object]:
         """Create or update the case's one mark on a target (``tags`` replaces, ``add_tags`` merges).
 
@@ -1105,6 +1107,7 @@ class CaseDatabase:
                 priority=priority,
                 due_at=due_at,
                 source_citation_package=source_citation_package,
+                carry_origin=carry_origin,
             )[0]
 
     def _write_review_marks(
@@ -1124,6 +1127,7 @@ class CaseDatabase:
         priority: str | None,
         due_at: str | None,
         source_citation_package: Mapping[str, object] | None = None,
+        carry_origin: CarriedReviewOrigin | None = None,
     ) -> list[dict[str, object]]:
         """Every target's mark inside the caller's write transaction; all-or-nothing on a conflict.
 
@@ -1215,8 +1219,10 @@ class CaseDatabase:
                 sort_keys=True,
             )
             # P2-1: who set the verdict (status) and when, apart from the last writer of any field.
-            effective_actor = effective_reviewer or "local-user"
-            if verdict_changed(previous_review, effective_status):
+            effective_actor = "rapidtriage-replay" if carry_origin else effective_reviewer or "local-user"
+            if carry_origin:
+                status_by, status_at = carry_origin.status_by, carry_origin.status_at
+            elif verdict_changed(previous_review, effective_status):
                 status_by, status_at = effective_actor, timestamp
             elif existing is not None:
                 status_by, status_at = str(existing["status_by"] or ""), str(existing["status_at"] or "")
@@ -1285,7 +1291,7 @@ class CaseDatabase:
                 )
             # Review tags (AXIOM E3): the canonical case_tag ids; tags_json keeps the canonical names.
             mark_tag_ids = sync_review_mark_tag_ids(
-                connection, normalized_case_id, citation_id, effective_tags, actor=effective_reviewer or "local-user"
+                connection, normalized_case_id, citation_id, effective_tags, actor=effective_actor
             )
             effective_tags = tag_names_for_ids(connection, mark_tag_ids)
             current_review = {
@@ -1306,6 +1312,8 @@ class CaseDatabase:
                 "source_citation_package_hash": source_citation_package_hash(effective_source_citation_package),
                 "updated_at": timestamp,
             }
+            if carry_origin:
+                current_review["carried_from"] = asdict(carry_origin)
             insert_review_history(
                 connection,
                 case_id=normalized_case_id,
@@ -1314,8 +1322,9 @@ class CaseDatabase:
                 target_id=target_id,
                 previous_review=previous_review,
                 current_review=current_review,
-                actor=effective_reviewer or "local-user",
+                actor=effective_actor,
                 changed_at=timestamp,
+                kind="carry" if carry_origin else "",
                 # A Z write names the verdict version it undoes (re-review P2).
                 undo=undo_detail(
                     connection, normalized_case_id, target_type, target_id, target.get(UNDO_OF_VERSION_KEY)
@@ -1332,8 +1341,8 @@ class CaseDatabase:
                 (
                     next_citation_id_for_connection(connection, normalized_case_id, "audit"),
                     normalized_case_id,
-                    effective_reviewer or "local-user",
-                    "review.marked",
+                    effective_actor,
+                    "review.carried" if carry_origin else "review.marked",
                     target_type,
                     target_id,
                     timestamp,
@@ -2449,6 +2458,7 @@ def insert_review_history(
     actor: str,
     changed_at: str,
     undo: Mapping[str, object] | None = None,
+    kind: str = "",
 ) -> None:
     """Append the mark's next history version; ``undo`` (``review_undo.undo_detail``) marks a Z write."""
     row = connection.execute(
@@ -2477,7 +2487,10 @@ def insert_review_history(
         "case_id, review_citation_id, target_type, target_id, version, "
         "changed_at, actor, changed_fields_json, previous_json, current_json"
     )
-    if undo:
+    if kind:
+        columns += ", kind"
+        values = (*values, kind)
+    elif undo:
         columns += ", kind, undone_version, undone_reviewer, restored_version, restored_reviewer, restored_at"
         values = (
             *values,
