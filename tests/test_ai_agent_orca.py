@@ -6,7 +6,7 @@ import json
 import os
 import sqlite3
 
-from rapidtriage.artifacts import clear_collect_cache
+from rapidtriage.artifacts import clear_collect_cache, get_artifact_collector
 from rapidtriage.core.artifacts import run_artifact_collection
 from rapidtriage.core.schema_validation import load_schema, validate
 from rapidtriage.core.timeline import extract_artifact_events
@@ -289,6 +289,12 @@ class OrcaBotsTests(AgentFixture):
                 self.assertEqual(memory["text"], "")
                 self.assertNotIn("added_lines", change)
                 self.assertIn("content-not-exported", memory["flags"])
+        # Both opt-in switches of the shared provider key the cache, herdr's screen history as well as bot memory.
+        keys = {(memory, screen): get_artifact_collector("orca-bots").with_options(
+            bot_memory_text=memory, pane_history_text=screen).options_key for memory in (False, True)
+            for screen in (False, True)}
+        self.assertEqual(len(set(keys.values())), 4)
+        self.assertEqual(keys[False, False], "")
 
     def test_a_cell_that_is_not_utf8_keeps_the_rest_of_the_store(self):
         self.database(f"{USER_DATA}/bot-items.sqlite", """
