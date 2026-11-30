@@ -9,12 +9,13 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useReducer,
   useRef,
   useState,
 } from "react";
 import { announce, useRovingTabindex } from "../../../a11y";
-import { fetchHexRange } from "../../../api/viewer";
+import { fetchHexRange, type HexRow } from "../../../api/viewer";
 import {
   BYTES_PER_ROW,
   byteAscii,
@@ -48,10 +49,13 @@ export interface HexViewProps {
   /** File size in bytes (preview/metadata). */
   size: number;
   highlight?: { offset?: number; length?: number };
+  /** Archive entries: no range API, render the preview's bounded rows only. */
+  staticRows?: HexRow[];
 }
 
-export function HexView({ runId, path, size: declaredSize, highlight }: HexViewProps) {
-  const size = Math.max(0, declaredSize);
+export function HexView({ runId, path, size: declaredSize, highlight, staticRows }: HexViewProps) {
+  const staticBytes = useMemo(() => (staticRows ? bytesFromHexRows(staticRows) : null), [staticRows]);
+  const size = staticBytes ? staticBytes.length : Math.max(0, declaredSize);
   const totalRows = rowCountForSize(size);
   const chunks = useRef(new Map<number, Chunk>());
   const [, bump] = useReducer((value: number) => value + 1, 0);
@@ -84,6 +88,10 @@ export function HexView({ runId, path, size: declaredSize, highlight }: HexViewP
       alive.current = false;
     };
   }, []);
+
+  if (staticBytes && !chunks.current.has(0)) {
+    chunks.current.set(0, { status: "ok", bytes: staticBytes, hits: scanSignatures(staticBytes, 0) });
+  }
 
   // Measure the scroll viewport (jsdom reports 0 → fallback height).
   useLayoutEffect(() => {
@@ -152,7 +160,7 @@ export function HexView({ runId, path, size: declaredSize, highlight }: HexViewP
   const renderStart = Math.max(0, firstRow - OVERSCAN_ROWS);
   const renderEnd = Math.min(totalRows, firstRow + visibleRows + OVERSCAN_ROWS);
   useEffect(() => {
-    if (size === 0) return;
+    if (staticBytes || size === 0) return;
     const firstChunk = Math.floor(renderStart / ROWS_PER_CHUNK);
     const lastChunk = Math.floor(Math.max(renderStart, renderEnd - 1) / ROWS_PER_CHUNK);
     for (let index = firstChunk; index <= lastChunk; index++) {
@@ -175,7 +183,7 @@ export function HexView({ runId, path, size: declaredSize, highlight }: HexViewP
         },
       );
     }
-  }, [renderStart, renderEnd, runId, path, size]);
+  }, [renderStart, renderEnd, runId, path, size, staticBytes]);
 
   const byteAt = (offset: number): number | null | "error" => {
     const chunk = chunks.current.get(Math.floor(offset / CHUNK_BYTES));

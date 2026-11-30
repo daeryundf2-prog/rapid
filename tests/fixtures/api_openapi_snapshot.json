@@ -131,6 +131,9 @@
     "/api/meta/families": {
       "get": "get_families_api_meta_families_get"
     },
+    "/api/question-packs": {
+      "get": "question_packs_api_question_packs_get"
+    },
     "/api/run-plan/preview": {
       "get": "preview_run_plan_api_run_plan_preview_get"
     },
