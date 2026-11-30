@@ -1,5 +1,5 @@
 {
- "version": "ef31f049a3fe1c7b",
+ "version": "63e6194ee003e3d0",
  "families": [
   {
    "id": "sam-account",
@@ -10614,6 +10614,81 @@
     {
      "key": "evidence_note",
      "label": "참고"
+    }
+   ],
+   "rules": []
+  },
+  {
+   "id": "registry-key-tree-node",
+   "label": "레지스트리 키 구조",
+   "types": [
+    "registry-key-tree-node"
+   ],
+   "core_columns": [
+    {
+     "key": "last_written_at",
+     "label": "키 마지막 기록",
+     "format": "time",
+     "ts_kind": "modified"
+    },
+    {
+     "key": "key_path",
+     "label": "키 경로",
+     "format": "path"
+    },
+    {
+     "key": "name",
+     "label": "키 이름"
+    },
+    {
+     "key": "hive_name",
+     "label": "하이브"
+    },
+    {
+     "key": "subkey_count",
+     "label": "하위 키 수",
+     "format": "number"
+    },
+    {
+     "key": "value_count",
+     "label": "값 수",
+     "format": "number"
+    },
+    {
+     "key": "key_depth",
+     "label": "깊이",
+     "format": "number"
+    },
+    {
+     "key": "is_root_key",
+     "label": "루트 키"
+    },
+    {
+     "key": "cell_offset",
+     "label": "셀 오프셋",
+     "format": "mono"
+    },
+    {
+     "key": "source_path",
+     "semantic": "path",
+     "label": "하이브 경로",
+     "format": "path"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "parent_cell_offset",
+     "label": "부모 셀 오프셋",
+     "format": "mono"
+    },
+    {
+     "key": "last_written_filetime",
+     "label": "마지막 기록(FILETIME)",
+     "format": "mono"
+    },
+    {
+     "key": "coverage_status",
+     "label": "수집 상태"
     }
    ],
    "rules": []
