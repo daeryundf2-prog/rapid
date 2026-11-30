@@ -363,12 +363,20 @@ export function ThumbnailView() {
   // Shell review tools (같은 해시 행에 태그 전파, digit tag keys) act on this selection too, and
   // J / K from the viewer walk the gallery: with a picture open big, the next key is the next
   // picture. Without moveFocus those keys were disabled here ("행 목록이 열려 있지 않습니다").
-  const sourceRef = useRef({ selectedRows, cq, sorted, activeIndex, moveTo: (_: number, __: boolean) => {} });
+  const sourceRef = useRef({
+    selectedRows,
+    cq,
+    sorted,
+    activeIndex,
+    select,
+    moveTo: (_: number, __: boolean) => {},
+  });
   sourceRef.current = {
     selectedRows,
     cq,
     sorted,
     activeIndex,
+    select,
     moveTo: (index: number, domFocus: boolean) => {
       setActive(index);
       if (domFocus) pendingFocus.current = index;
@@ -390,6 +398,10 @@ export function ThumbnailView() {
           moveTo(target, request.domFocus);
           return "moved";
         },
+        // A judged selection is done: the verdict flow clears (or trims) it before moving on, so
+        // the next R / X acts on the picture on screen, not the batch just judged.
+        clearSelection: () => sourceRef.current.select([]),
+        setSelection: (keys) => sourceRef.current.select(keys),
         isShown: (key) => sourceRef.current.sorted.some((row) => row.rowKey === key),
       }),
     [],

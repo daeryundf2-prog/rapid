@@ -5,6 +5,7 @@ import type { RunTree } from "../../api/runs";
 import { ViewSwitch } from "../../app/ViewSwitch";
 import { resetCommandRegistry } from "../../commands/registry";
 import { verdictFlowCommands } from "../../commands/review";
+import { runVerdict } from "../../commands/verdict";
 import type { GridRow } from "../../contracts/collection";
 import type { CommandContext } from "../../contracts/command";
 import { parseHash, serializeRoute } from "../../router";
@@ -458,6 +459,39 @@ describe("ThumbnailView", () => {
     await waitFor(() => expect(useGridLocalStore.getState().target?.sourcePath).toBe("C:/case/b.png"));
     act(() => void prev?.run?.(VIEW_CTX));
     await waitFor(() => expect(useGridLocalStore.getState().target?.sourcePath).toBe("C:/case/a.jpg"));
+  });
+
+  it("a verdict on a selection clears it, so the next key judges the picture on screen", async () => {
+    installFetch({
+      "/files": () =>
+        jsonResponse({
+          candidates: names.map((name) => ({ path: `C:/case/${name}`, name, extension: name.split(".")[1] })),
+          total: names.length,
+        }),
+      "/source-thumbnail": () => new Response("thumb", { status: 200 }),
+      "/case-db/ensure": () => jsonResponse({ database: "D:/out/rapidtriage-case.db", case_id: "run-out" }),
+      "/review-batch": () => jsonResponse({ ok: true }),
+    });
+    renderQ(<ThumbnailView />);
+    const grid = await screen.findByRole("grid", { name: /이미지 7개/ });
+    const cells = () => Array.from(grid.querySelectorAll<HTMLElement>('[role="gridcell"]'));
+    await waitFor(() => expect(cells().length).toBe(7));
+    act(() => cells()[0]?.focus());
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: " " });
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: "ArrowRight" });
+    await waitFor(() => expect(document.activeElement?.getAttribute("data-thumb-index")).toBe("1"));
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: " " });
+    expect(useGridLocalStore.getState().selectedKeys.size).toBe(2);
+
+    await act(() =>
+      runVerdict(null, "relevant", {
+        ctx: { runId: "run-1", selectedRowKeys: [...useGridLocalStore.getState().selectedKeys] },
+      }),
+    );
+    // The cursor moved past the batch, and the batch is no longer selected: the next R / X acts on
+    // c.gif, not again on a.jpg + b.png.
+    await waitFor(() => expect(useGridLocalStore.getState().target?.sourcePath).toBe("C:/case/c.gif"));
+    expect(useGridLocalStore.getState().selectedKeys.size).toBe(0);
   });
 
   it("explains an empty node", async () => {
