@@ -346,7 +346,7 @@ describe("server-masked previews say so in every text view", () => {
     expect(screen.getByText("drive.google.com")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "링크·발신 복사" }));
     expect(copied[0]).toBe(
-      "2026-02-02T09:00:00Z a@example.test → b@example.test : https://drive.google.com/file/d/Q1/view",
+      "2026-02-02T09:00:00Z a@example.test → To: b@example.test Cc: c@example.test Bcc: hidden@example.test : https://drive.google.com/file/d/Q1/view",
     );
   });
 

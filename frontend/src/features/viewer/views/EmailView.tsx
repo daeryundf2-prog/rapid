@@ -139,7 +139,15 @@ export function EmailView({ runId, preview, terms, onCopy }: EmailViewProps) {
                       className="viewer-button"
                       onClick={() =>
                         onCopy(
-                          `${message.date || ""} ${message.from || ""} → ${message.to || ""} : ${link.url}`.trim(),
+                          // Every recipient, labelled: a To-only line reads as if no one else got it.
+                          `${message.date || ""} ${message.from || ""} → ${[
+                            ["To", message.to],
+                            ["Cc", message.cc],
+                            ["Bcc", message.bcc],
+                          ]
+                            .filter(([, value]) => value)
+                            .map(([label, value]) => `${label}: ${value}`)
+                            .join(" ")} : ${link.url}`.trim(),
                           "공유 링크를 발신 정보와 함께 복사했습니다.",
                         )
                       }
