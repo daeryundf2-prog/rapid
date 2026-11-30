@@ -857,6 +857,50 @@ const BROWSER_AUTOFILL_CORE: FieldDef[] = [
   { key: ["profile"], label: "프로필" },
 ];
 
+// Local Storage / Session Storage / IndexedDB: the value is the evidence, so the
+// preview comes right after the key; 원본 파일 + 원본 오프셋 locate the whole value.
+const BROWSER_WEB_STORAGE_CORE: FieldDef[] = [
+  { key: ["origin"], label: "출처 (Origin)" },
+  { key: ["store_kind"], label: "저장소 종류" },
+  { key: ["storage_key", "storage_key_hex"], label: "키" },
+  { key: ["value_preview"], label: "값 미리보기" },
+  { key: ["value_length"], label: "값 길이", format: "number" },
+  { key: ["value_truncated"], label: "값 잘림" },
+  { key: ["value_masked"], label: "값 마스킹됨" },
+  { key: ["value_redacted"], label: "값 일부 가림" },
+  { key: ["mask_reason"], label: "마스킹·가림 사유" },
+  { key: ["value_sha256"], label: "값 SHA-256", format: "mono" },
+  { key: ["value_encoding"], label: "값 인코딩" },
+  { key: ["value_status"], label: "값 상태" },
+  { key: ["origin_source"], label: "출처 판별 근거" },
+  { key: ["recovery_method"], label: "복구 방식" },
+  { key: ["deleted"], label: "삭제 표식" },
+  { key: ["source_file"], label: "원본 파일", format: "path" },
+  { key: ["source_offset"], label: "원본 오프셋", format: "number" },
+  { key: ["entry_offset"], label: "블록 내 오프셋", format: "number" },
+  t(["source_file_modified_at", "timestamp"], "원본 파일 수정", "source-file-modified"),
+  { key: ["browser"], label: "브라우저" },
+  { key: ["profile"], label: "프로필" },
+];
+
+const BROWSER_WEB_STORAGE_ORIGIN_CORE: FieldDef[] = [
+  { key: ["origin"], label: "출처 (Origin)" },
+  { key: ["store_kind"], label: "저장소 종류" },
+  { key: ["entry_count"], label: "항목 수", format: "number" },
+  { key: ["value_bytes_total"], label: "값 총 바이트", format: "bytes" },
+  { key: ["key_samples"], label: "키 표본" },
+  { key: ["deleted_count"], label: "삭제 표식 수", format: "number" },
+  { key: ["string_scan_entry_count"], label: "문자열 스캔 항목 수", format: "number" },
+  { key: ["entries_truncated"], label: "항목 상한 도달" },
+  { key: ["files_truncated"], label: "파일 상한 도달" },
+  { key: ["files_read"], label: "읽은 파일 수", format: "number" },
+  { key: ["notes"], label: "처리 메모" },
+  { key: ["store_path"], label: "저장소 경로", format: "path" },
+  t(["source_file_modified_at", "timestamp"], "원본 파일 수정", "source-file-modified"),
+  { key: ["browser"], label: "브라우저" },
+  { key: ["profile"], label: "프로필" },
+];
+
 const DOCUMENT_CORE: FieldDef[] = [
   { key: ["locked_document_name_hint", "file_name", "entry_name"], label: "문서" },
   { key: ["document_family", "container_format", "lock_format"], label: "문서 형식" },
@@ -1387,6 +1431,20 @@ export const FIELD_SHEETS: readonly FieldSheet[] = [
     label: "자동완성",
     types: ["browser-autofill", "browser-autofill-address", "browser-credit-card"],
     core: BROWSER_AUTOFILL_CORE,
+  },
+  {
+    id: "browser-web-storage",
+    label: "웹 저장소 항목",
+    types: ["browser-web-storage-entry"],
+    core: BROWSER_WEB_STORAGE_CORE,
+    recordId: ["source_offset", "leveldb_sequence"],
+  },
+  {
+    id: "browser-web-storage-origin",
+    label: "웹 저장소 출처 요약",
+    types: ["browser-web-storage-origin"],
+    core: BROWSER_WEB_STORAGE_ORIGIN_CORE,
+    recordId: ["origin"],
   },
   {
     id: "document",

@@ -1,5 +1,5 @@
 {
- "version": "ef31f049a3fe1c7b",
+ "version": "2d3936ffcc2424cb",
  "families": [
   {
    "id": "sam-account",
@@ -2110,6 +2110,316 @@
     {
      "key": "webcache_container",
      "label": "WebCache 컨테이너"
+    },
+    {
+     "key": "user",
+     "semantic": "account",
+     "label": "사용자"
+    }
+   ],
+   "rules": []
+  },
+  {
+   "id": "browser-web-storage-entry",
+   "label": "웹 저장소 항목",
+   "types": [
+    "browser-web-storage-entry"
+   ],
+   "core_columns": [
+    {
+     "key": "timestamp",
+     "label": "시각",
+     "format": "time",
+     "ts_kind": "source-file-modified"
+    },
+    {
+     "key": "origin",
+     "label": "출처 (Origin)"
+    },
+    {
+     "key": "store_kind",
+     "label": "저장소 종류",
+     "value_labels": {
+      "local-storage": "Local Storage",
+      "session-storage": "Session Storage",
+      "indexeddb": "IndexedDB"
+     }
+    },
+    {
+     "key": "storage_key",
+     "label": "키",
+     "aliases": [
+      "storage_key_hex"
+     ]
+    },
+    {
+     "key": "value_preview",
+     "semantic": "credential",
+     "semantic_when": {
+      "mask_reason": [
+       "secret-field-name",
+       "secret-pattern-redacted"
+      ]
+     },
+     "label": "값 미리보기"
+    },
+    {
+     "key": "value_length",
+     "label": "값 길이",
+     "format": "number"
+    },
+    {
+     "key": "value_sha256",
+     "semantic": "hash",
+     "label": "값 SHA-256",
+     "format": "mono"
+    },
+    {
+     "key": "host",
+     "label": "호스트"
+    },
+    {
+     "key": "browser",
+     "label": "브라우저"
+    },
+    {
+     "key": "profile",
+     "label": "프로필"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "mask_reason",
+     "label": "마스킹·가림 사유",
+     "value_labels": {
+      "secret-field-name": "비밀 키 이름",
+      "personal-field-name": "개인정보 키 이름",
+      "secret-pattern-redacted": "값 안의 토큰 가림"
+     }
+    },
+    {
+     "key": "value_masked",
+     "label": "값 마스킹됨"
+    },
+    {
+     "key": "value_redacted",
+     "label": "값 일부 가림"
+    },
+    {
+     "key": "value_truncated",
+     "label": "값 잘림"
+    },
+    {
+     "key": "value_encoding",
+     "label": "값 인코딩",
+     "value_labels": {
+      "utf-16le": "UTF-16LE(0x00 표시자)",
+      "latin-1": "Latin-1(0x01 표시자)",
+      "unmarked-latin-1": "표시자 없음(Latin-1로 읽음)",
+      "v8-string-scan": "V8 직렬화 문자열 스캔",
+      "utf-8": "UTF-8",
+      "binary": "이진(문자열 없음)"
+     }
+    },
+    {
+     "key": "value_bytes",
+     "label": "값 바이트 수",
+     "format": "bytes"
+    },
+    {
+     "key": "value_status",
+     "label": "값 상태"
+    },
+    {
+     "key": "origin_source",
+     "label": "출처 판별 근거",
+     "value_labels": {
+      "directory-name": "디렉터리 이름",
+      "leveldb-key-prefix": "LevelDB 키 접두사",
+      "session-storage-namespace": "세션 네임스페이스 색인",
+      "string-scan-key-prefix": "문자열 스캔 키 접두사",
+      "unparsed": "판별 못 함",
+      "unresolved-namespace": "네임스페이스 미해결"
+     }
+    },
+    {
+     "key": "recovery_method",
+     "label": "복구 방식",
+     "value_labels": {
+      "leveldb-record": "LevelDB 레코드",
+      "string-scan": "문자열 스캔(프레이밍 복구 실패)"
+     }
+    },
+    {
+     "key": "storage_key_encoding",
+     "label": "키 인코딩"
+    },
+    {
+     "key": "storage_key_hex",
+     "label": "키(16진)",
+     "format": "mono"
+    },
+    {
+     "key": "storage_key_bytes",
+     "label": "키 바이트 수",
+     "format": "bytes"
+    },
+    {
+     "key": "deleted",
+     "label": "삭제 표식"
+    },
+    {
+     "key": "source_file",
+     "label": "원본 파일",
+     "format": "path"
+    },
+    {
+     "key": "source_offset",
+     "label": "원본 오프셋",
+     "format": "number"
+    },
+    {
+     "key": "entry_offset",
+     "label": "블록 내 오프셋",
+     "format": "number"
+    },
+    {
+     "key": "source_format",
+     "label": "원본 형식",
+     "value_labels": {
+      "leveldb-log": "LevelDB 로그(.log)",
+      "leveldb-table": "LevelDB 테이블(.ldb)"
+     }
+    },
+    {
+     "key": "leveldb_sequence",
+     "label": "LevelDB 시퀀스",
+     "format": "number"
+    },
+    {
+     "key": "leveldb_checksum_ok",
+     "label": "체크섬 일치"
+    },
+    {
+     "key": "session_storage_map_id",
+     "label": "세션 맵 ID"
+    },
+    {
+     "key": "store_path",
+     "label": "저장소 경로",
+     "format": "path"
+    },
+    {
+     "key": "source_file_modified_at",
+     "label": "원본 파일 수정 시각",
+     "format": "time",
+     "ts_kind": "source-file-modified"
+    },
+    {
+     "key": "user",
+     "semantic": "account",
+     "label": "사용자"
+    }
+   ],
+   "rules": []
+  },
+  {
+   "id": "browser-web-storage-origin",
+   "label": "웹 저장소 출처 요약",
+   "types": [
+    "browser-web-storage-origin"
+   ],
+   "core_columns": [
+    {
+     "key": "timestamp",
+     "label": "시각",
+     "format": "time",
+     "ts_kind": "source-file-modified"
+    },
+    {
+     "key": "origin",
+     "label": "출처 (Origin)"
+    },
+    {
+     "key": "store_kind",
+     "label": "저장소 종류",
+     "value_labels": {
+      "local-storage": "Local Storage",
+      "session-storage": "Session Storage",
+      "indexeddb": "IndexedDB"
+     }
+    },
+    {
+     "key": "entry_count",
+     "label": "항목 수",
+     "format": "number"
+    },
+    {
+     "key": "value_bytes_total",
+     "label": "값 총 바이트",
+     "format": "bytes"
+    },
+    {
+     "key": "key_samples",
+     "label": "키 표본"
+    },
+    {
+     "key": "host",
+     "label": "호스트"
+    },
+    {
+     "key": "browser",
+     "label": "브라우저"
+    },
+    {
+     "key": "profile",
+     "label": "프로필"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "deleted_count",
+     "label": "삭제 표식 수",
+     "format": "number"
+    },
+    {
+     "key": "string_scan_entry_count",
+     "label": "문자열 스캔 항목 수",
+     "format": "number"
+    },
+    {
+     "key": "entries_truncated",
+     "label": "항목 상한 도달"
+    },
+    {
+     "key": "files_truncated",
+     "label": "파일 상한 도달"
+    },
+    {
+     "key": "files_read",
+     "label": "읽은 파일 수",
+     "format": "number"
+    },
+    {
+     "key": "key_samples_truncated",
+     "label": "키 표본 잘림"
+    },
+    {
+     "key": "origin_cap_reached",
+     "label": "출처 상한 도달"
+    },
+    {
+     "key": "origin_source",
+     "label": "출처 판별 근거"
+    },
+    {
+     "key": "notes",
+     "label": "처리 메모"
+    },
+    {
+     "key": "store_path",
+     "label": "저장소 경로",
+     "format": "path"
     },
     {
      "key": "user",

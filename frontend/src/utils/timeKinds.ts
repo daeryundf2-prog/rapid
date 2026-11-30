@@ -114,6 +114,9 @@ export const TIMESTAMP_KIND_LABELS: Readonly<Record<string, string>> = {
   "cache-created": "캐시 생성",
   "cache-last-used": "캐시 마지막 사용",
   "cache-stored": "캐시 저장",
+  // Web storage (Local Storage / Session Storage / IndexedDB) keeps no per-entry
+  // time: the row's time is the store file's mtime.
+  "source-file-modified": "원본 파일 수정",
   // Messenger / e-mail (R2 communication).
   sent: "발신",
   received: "수신",

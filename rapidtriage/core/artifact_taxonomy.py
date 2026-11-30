@@ -21,6 +21,8 @@ KNOWN_DYNAMIC_ARTIFACT_TYPES = {
     "browser-extension-inventory",
     "browser-session-storage-inventory",
     "browser-sync-inventory",
+    "browser-web-storage-entry",
+    "browser-web-storage-origin",
     "chat-app-inventory",
     "chat-attachment",
     "chat-contact",
