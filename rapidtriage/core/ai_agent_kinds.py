@@ -9,4 +9,5 @@ AI_AGENT_LABELS = {
     "agent-mcp": "코딩 에이전트 MCP 서버 설정",
     "cataly-hub": "Cataly 허브 기록",
     "dori-state": "dori 레인·워크로그 기록",
+    "herdr-sessions": "herdr 패널·세션 기록",
 }

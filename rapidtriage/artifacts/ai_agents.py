@@ -21,6 +21,7 @@ from ._walk import iter_evidence_paths
 from .ai_agent_cataly import cataly, identify_cataly
 from .ai_agent_dori import dori, identify_dori
 from .ai_agent_editor import editor, editor_value, prompt_history
+from .ai_agent_herdr import herdr, identify_herdr
 from .ai_agent_records import Source, content, items, mapping
 from .ai_agent_sessions import (
     claude,
@@ -148,7 +149,7 @@ def identify(parts: tuple[str, ...]) -> tuple[str, str] | None:
     if name.endswith(".json") and len(parts) >= 5 and parts[-5] in EDITORS and parts[-4:-1] == (
             "user", "globalstorage", "emptywindowchatsessions"):
         return "editor-chat", "document"
-    return identify_cataly(parts) or identify_dori(parts)
+    return identify_cataly(parts) or identify_dori(parts) or identify_herdr(parts)
 
 
 def configuration(src, doc):
@@ -414,7 +415,10 @@ def parse_document(suffix, text):
     return json.loads(text)
 
 
-def read_source(src, path, mode):
+def read_source(src, path, mode, *, pane_history_text=False):
+    if src.agent == "herdr-sessions":
+        yield from herdr(src, path, mode, pane_history_text)
+        return
     if src.agent == "cataly-hub":
         yield from cataly(src, path, mode, line_records)
         return
@@ -451,9 +455,16 @@ def read_source(src, path, mode):
 class AiAgentProvider:
     target_platform = "any"
 
-    def __init__(self, kind: str):
+    def __init__(self, kind: str, *, pane_history_text: bool = False):
         self.collector_kind = self.name = kind
         self.description = AI_AGENT_LABELS[kind]
+        # herdr pane screen history text is opt-in (``collector_options={"pane_history_text": True}``).
+        self.pane_history_text = pane_history_text is True
+        # The collect cache keys on this, so an opt-in run never hands its text to a default run, nor the reverse.
+        self.options_key = "pane_history_text" if self.pane_history_text else ""
+
+    def with_options(self, *, pane_history_text: object = False, **_ignored: object) -> AiAgentProvider:
+        return AiAgentProvider(self.collector_kind, pane_history_text=pane_history_text is True)
 
     def supported(self) -> bool:
         return True
@@ -487,7 +498,7 @@ class AiAgentProvider:
                     if src.agent is None:
                         continue
                     mode = "session"
-                with closing(read_source(src, path, mode)) as rows:
+                with closing(read_source(src, path, mode, pane_history_text=self.pane_history_text)) as rows:
                     for index, row in enumerate(rows):
                         if index == ROWS_PER_SOURCE:
                             yield src.note("row-limit")
