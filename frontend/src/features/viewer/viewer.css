@@ -344,12 +344,13 @@
   white-space: nowrap;
 }
 
-/* 레코드 요약 (F18): 대상 · 시각 의미 · 증거 · 원본 · 위치, then 인용 복사 · 원본 위치 열기 side by side. */
+/* 레코드 요약 (F18): 대상 · 시각 always open; 증거 · 원본 · 위치 folded (the meta view repeats them)
+   with 원본 위치 열기 on the same line as the fold. */
 .record-head {
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
-  padding: var(--space-2) var(--space-3);
+  padding: var(--space-1) var(--space-3);
   border-bottom: 1px solid var(--line-subtle);
 }
 
@@ -383,16 +384,33 @@
   display: block;
 }
 
-.record-head-actions {
+/* The fold and the one button of the head share a line: 440px 에서 머리글은 세 줄이면 충분하다. */
+.record-head-row {
   display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1);
+  align-items: flex-start;
+  gap: var(--space-2);
 }
 
-/* 함께 볼 것 (F19): three pivot buttons with counts and key caps, one wrapping line. */
+.record-head-more {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: var(--fs-table-aux);
+}
+
+.record-head-more > .record-head-lines {
+  padding-top: var(--space-1);
+}
+
+.record-head-open {
+  flex: none;
+}
+
+/* 함께 볼 것 (F19): the pivots that can run, on one line — labels are short and the count box has a
+   fixed width, so "세는 중" → "12건" never rewraps the strip. */
 .viewer-pivots {
   display: flex;
-  flex-wrap: wrap;
+  align-items: flex-start;
+  flex-wrap: nowrap;
   gap: var(--space-1);
   padding: var(--space-1) var(--space-3);
   border-bottom: 1px solid var(--line-subtle);
@@ -401,7 +419,12 @@
 .viewer-pivot {
   display: inline-flex;
   align-items: center;
+  justify-content: space-between;
   gap: var(--space-1);
+  /* Equal shares of the strip: a chip's width never depends on its count text. */
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: 16rem;
   height: 26px;
   padding: 0 var(--space-2);
   border: 1px solid var(--line);
@@ -414,14 +437,13 @@
   cursor: pointer;
 }
 
-.viewer-pivot:hover:not([aria-disabled="true"]) {
-  background: var(--bg-hover);
+.viewer-pivot-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.viewer-pivot[aria-disabled="true"] {
-  border-style: dashed;
-  color: var(--text-muted);
-  cursor: not-allowed;
+.viewer-pivot:hover {
+  background: var(--bg-hover);
 }
 
 .viewer-pivot:focus-visible {
@@ -430,8 +452,19 @@
 }
 
 .viewer-pivot-count {
+  flex: none;
+  min-width: 3.5ch;
+  text-align: right;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
+}
+
+/* 누를 수 없는 피벗은 칩 대신 이 접힘 하나로 모은다 (사유는 펼치면 그대로 읽힌다). */
+.viewer-pivot-why {
+  flex: 0 1 auto;
+  min-width: 0;
+  padding-top: 2px;
+  font-size: var(--fs-table-aux);
 }
 
 /* Panel ------------------------------------------------------------------- */
@@ -1262,6 +1295,75 @@ dd:focus-within .meta-colbtn,
 .grid-case-link:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
+}
+
+/* ZIP entry list (압축 목록) ---------------------------------------------------- */
+
+.archive-pager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+  font-size: var(--fs-table-aux);
+  color: var(--text-muted);
+}
+
+/* Fill the pane: the name column wraps so sizes and times stay in view. */
+.viewer-table.archive-table {
+  width: 100%;
+}
+
+.archive-table .archive-name {
+  min-width: 9em;
+  overflow-wrap: break-word;
+}
+
+.archive-table .archive-num,
+.archive-table .archive-time {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.archive-table .archive-num {
+  text-align: right;
+}
+
+.archive-open {
+  min-height: 24px;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.archive-open:hover {
+  text-decoration-thickness: 2px;
+}
+
+.archive-open:active {
+  color: var(--text);
+}
+
+.archive-open:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.archive-closed {
+  color: var(--text-muted);
+}
+
+.archive-state {
+  display: block;
+  color: var(--text-muted);
+  word-break: keep-all;
 }
 
 /* Record view, evidence first (viewer redesign) -------------------------------- */
