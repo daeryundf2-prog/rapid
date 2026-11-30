@@ -1,6 +1,6 @@
 //! Strict names from one allocated FILE slot of a boot-sector-sized MFT stream.
 
-use crate::bytes::{u16_at, u32_at, u64_at, utf16_strict};
+use crate::bytes::{int_from, u16_at, u32_at, u64_at, utf16_strict};
 use crate::mft::apply_mft_update_sequence_fixup;
 
 pub struct FileSlot {
@@ -8,10 +8,70 @@ pub struct FileSlot {
     pub base: u64,
     pub directory: bool,
     pub reparse: bool,
+    pub reparse_header: Option<ReparseHeader>,
     pub names: Vec<(u64, String)>,
     pub last_write_ticks: Option<u64>,
     pub unnamed_size: Option<u64>,
     pub has_attribute_list: bool,
+}
+
+pub enum ReparseHeader {
+    Resident(u32),
+    Nonresident { first_cluster: u64, size: u64 },
+}
+
+pub fn reparse_tag(header: &[u8], size: u64) -> Result<u32, &'static str> {
+    if header.len() < 8 || 8 + u16_at(header, 4) as u64 > size {
+        return Err("invalid reparse buffer header");
+    }
+    Ok(u32_at(header, 0) as u32)
+}
+
+fn reparse_header(attr: &[u8]) -> Result<Option<ReparseHeader>, &'static str> {
+    if attr[9] != 0 {
+        return Err("unexpected named reparse attribute");
+    }
+    if attr[8] == 0 {
+        let size = u32_at(attr, 0x10);
+        let start = u16_at(attr, 0x14);
+        if start < 24 || start > attr.len() || size > (attr.len() - start) as u64 {
+            return Err("invalid resident reparse value");
+        }
+        return Ok(Some(ReparseHeader::Resident(reparse_tag(
+            &attr[start..start + size as usize],
+            size,
+        )?)));
+    }
+    if attr[8] != 1 || attr.len() < 64 {
+        return Err("invalid nonresident reparse attribute");
+    }
+    if u64_at(attr, 0x10) != 0 {
+        return Ok(None); // Only the extent beginning at VCN zero contains the tag.
+    }
+    let size = u64_at(attr, 0x30);
+    let initialized = u64_at(attr, 0x38);
+    let runs = u16_at(attr, 0x20);
+    if !(8..=size).contains(&initialized) || u16_at(attr, 0x0c) & 0x4001 != 0 || runs < 64 {
+        return Err("unsupported nonresident reparse header");
+    }
+    // The eight-byte buffer header fits entirely in the first cluster. Decode only
+    // the first allocated run, whose signed LCN delta is relative to volume start.
+    let &run = attr.get(runs).ok_or("missing reparse data run")?;
+    let length = usize::from(run & 15);
+    let delta = usize::from(run >> 4);
+    let end = runs + 1 + length + delta;
+    if !(1..=8).contains(&length)
+        || !(1..=8).contains(&delta)
+        || end > attr.len()
+        || int_from(attr, runs + 1, length) == 0
+        || attr[end - 1] & 0x80 != 0
+    {
+        return Err("invalid first reparse data run");
+    }
+    Ok(Some(ReparseHeader::Nonresident {
+        first_cluster: int_from(attr, runs + 1 + length, delta),
+        size,
+    }))
 }
 
 /// Parent and base references retain their sequence numbers. Free and all-zero slots have no
@@ -42,6 +102,7 @@ pub fn file_slot(raw: &[u8], number: u64) -> Result<Option<FileSlot>, &'static s
         base: u64_at(data, 0x20),
         directory: flags & 2 != 0,
         reparse: false,
+        reparse_header: None,
         names: Vec::new(),
         last_write_ticks: None,
         unnamed_size: None,
@@ -88,6 +149,11 @@ pub fn file_slot(raw: &[u8], number: u64) -> Result<Option<FileSlot>, &'static s
         }
         if kind == 0xc0 {
             slot.reparse = true;
+            if let Some(header) = reparse_header(attr)? {
+                if slot.reparse_header.replace(header).is_some() {
+                    return Err("duplicate reparse header");
+                }
+            }
         }
         if kind == 0x10 || kind == 0x30 {
             if attr[8] != 0 {

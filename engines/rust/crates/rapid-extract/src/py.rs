@@ -1,6 +1,7 @@
 // PyO3 0.22's `#[pyfunction]` expansion converts `PyErr` into itself (clippy::useless_conversion).
 #![allow(clippy::useless_conversion)]
 
+use std::collections::BTreeMap;
 use std::fs::File;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -358,6 +359,15 @@ impl NtfsImageIndex {
                 .map_err(|_| PyRuntimeError::new_err("image index lock poisoned"))?
                 .list_metadata()
                 .map_err(PyRuntimeError::new_err)
+        })
+    }
+
+    fn list_reparse_tags(&self, py: Python<'_>) -> PyResult<BTreeMap<String, u32>> {
+        py.allow_threads(|| {
+            self.index
+                .lock()
+                .map(|index| index.list_reparse_tags())
+                .map_err(|_| PyRuntimeError::new_err("image index lock poisoned"))
         })
     }
 

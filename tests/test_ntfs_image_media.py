@@ -22,6 +22,7 @@ from tests.ntfs_volume_gen import (
     Link,
     VolumeBuilder,
     file_name_value,
+    mft_record,
     nonresident_attr,
     resident_attr,
 )
@@ -133,6 +134,46 @@ class NtfsImageMediaTests(unittest.TestCase):
             with self.subTest(name=name):
                 data, _ = self.engine.read_ntfs_image(self.image, name, 0, len(self.resident))
                 self.assertEqual(data, self.resident)
+
+    def test_data_bearing_reparse_files_are_listed_with_their_tags(self) -> None:
+        volume = VolumeBuilder(seed=5)
+        folder = volume.add_dir(volume.root, "samples")
+        volume.add_file(folder, "plain.txt", b"plain")
+        tags = {"wof.dll": 0x80000017, "cloud.docx": 0x9000601A, "dedup.bin": 0x80000013}
+        records = {
+            volume.add_file(folder, name, name.encode()): tag
+            for name, tag in {**tags, "surrogate": 0xA000000C, "unknown": 0}.items()
+        }
+        # A provider can also store its reparse buffer outside the MFT record.
+        cloud_buffer = struct.pack("<IHH", tags["cloud.docx"], 16, 0) + bytes(16)
+        runs = [(volume.alloc(1), 1)]
+        volume.write_runs(runs, cloud_buffer)
+
+        def tagged_record(number, attrs, **options):
+            if number in records:
+                tag = records[number]
+                if tag == tags["cloud.docx"]:
+                    attr = nonresident_attr(0xC0, runs, len(cloud_buffer), instance=12)
+                else:
+                    value = struct.pack("<IHH", tag, 16, 0) + bytes(16)
+                    attr = resident_attr(0xC0, value, instance=12)
+                attrs = [*attrs, attr]
+            return mft_record(number, attrs, **options)
+
+        image = self.image.with_name("reparse.raw")
+        with patch("tests.ntfs_volume_gen.mft_record", side_effect=tagged_record):
+            image.write_bytes(volume.build_volume())
+        self.addCleanup(image.unlink)
+        expected_tags = {f"samples/{name}": tag for name, tag in tags.items()}
+        expected_files = sorted([*expected_tags, "samples/plain.txt"])
+        files, _ = self.engine.list_ntfs_image(image)
+        self.assertEqual(files, expected_files)
+        index, _ = self.engine.open_ntfs_image(image)
+        self.assertEqual([path for path, _, _ in index.list_metadata()], expected_files)
+        self.assertEqual(dict(index.list_reparse_tags()), expected_tags)
+        for path, tag in expected_tags.items():
+            with self.subTest(path=path), self.assertRaisesRegex(RuntimeError, f"0x{tag:08x}"):
+                index.read_file(path, 0, 8)
 
     def test_resident_data_at_the_end_of_a_record_is_read_through_both_names(self) -> None:
         volume = VolumeBuilder()

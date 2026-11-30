@@ -4,13 +4,14 @@ use std::fs::{self, File};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use rapid_ntfs::namespace::{file_slot, FileSlot};
+use rapid_ntfs::namespace::{file_slot, reparse_tag, FileSlot, ReparseHeader};
 
 use crate::ntfs::{Media, Ntfs, Res, Volume};
 
 const CHUNK: usize = 1024 * 1024;
 pub const MAX_FILE_READ: usize = 8 * CHUNK;
 const SEGMENT: u64 = 0xffff_ffff_ffff;
+const REPARSE_TAG_NAME_SURROGATE: u32 = 0x2000_0000;
 pub type Ranges = Vec<(u64, u64)>;
 type ReadLog = Arc<Mutex<BTreeMap<u64, u64>>>;
 pub type Audited<T> = Result<(T, Ranges), (String, Ranges)>;
@@ -151,6 +152,7 @@ fn component(name: &str) -> bool {
 #[derive(Clone, Copy)]
 struct IndexedFile {
     reference: u64,
+    reparse_tag: Option<u32>,
     size: Option<u64>,
     last_write_ticks: Option<u64>,
 }
@@ -197,6 +199,11 @@ fn inventory(ntfs: &Ntfs<Image>) -> Res<BTreeMap<String, IndexedFile>> {
         if let Some(slot) = base.get_mut(&ext.base) {
             slot.names.extend(ext.names);
             slot.reparse |= ext.reparse;
+            if let Some(header) = ext.reparse_header {
+                if slot.reparse_header.replace(header).is_some() {
+                    return Err("duplicate reparse header across MFT records".into());
+                }
+            }
         }
     }
     let root = ntfs.mft_record(5)?;
@@ -211,7 +218,28 @@ fn inventory(ntfs: &Ntfs<Image>) -> Res<BTreeMap<String, IndexedFile>> {
     // This also excludes orphan records and files below junctions.
     let mut children = HashMap::<u64, Vec<(String, IndexedFile, bool)>>::new();
     for (_, slot) in base {
-        if slot.reparse || slot.reference == root_ref {
+        if slot.reference == root_ref || (slot.reparse && slot.directory) {
+            continue;
+        }
+        let tag = match slot.reparse_header {
+            Some(ReparseHeader::Resident(tag)) => Some(tag),
+            Some(ReparseHeader::Nonresident {
+                first_cluster,
+                size,
+            }) => {
+                let cluster =
+                    u64::try_from(ntfs.cluster_size).map_err(|_| "invalid cluster size")?;
+                let mut vol = ntfs.vol.borrow_mut();
+                if cluster < 8 || first_cluster >= vol.size() / cluster {
+                    return Err("reparse header outside image".into());
+                }
+                let header = vol.read(i128::from(first_cluster * cluster), 8)?;
+                Some(reparse_tag(&header, size)?)
+            }
+            None if slot.reparse => Some(0), // Unclassified, as in the ordinary walk.
+            None => None,
+        };
+        if tag.is_some_and(|t| t == 0 || t & REPARSE_TAG_NAME_SURROGATE != 0) {
             continue;
         }
         let size = if slot.has_attribute_list && !slot.directory {
@@ -225,6 +253,7 @@ fn inventory(ntfs: &Ntfs<Image>) -> Res<BTreeMap<String, IndexedFile>> {
         };
         let file = IndexedFile {
             reference: slot.reference,
+            reparse_tag: tag,
             size,
             last_write_ticks: slot.last_write_ticks,
         };
@@ -297,6 +326,13 @@ impl ImageIndex {
         self.files.keys().cloned().collect()
     }
 
+    pub fn list_reparse_tags(&self) -> BTreeMap<String, u32> {
+        self.files
+            .iter()
+            .filter_map(|(path, file)| file.reparse_tag.map(|tag| (path.clone(), tag)))
+            .collect()
+    }
+
     /// Fingerprint fields in the same path order as list_files, without any further image IO.
     pub fn list_metadata(&self) -> Res<Vec<(String, u64, i128)>> {
         self.files
@@ -323,11 +359,16 @@ impl ImageIndex {
 
     fn read_file(&self, relative_path: &str, offset: u64, length: usize) -> Res<Vec<u8>> {
         let ntfs = &self.ntfs;
-        let reference = self
+        let file = self
             .files
             .get(relative_path)
-            .ok_or("file absent from allocated namespace")?
-            .reference;
+            .ok_or("file absent from allocated namespace")?;
+        if let Some(tag) = file.reparse_tag {
+            return Err(format!(
+                "logical content unavailable for reparse tag 0x{tag:08x}"
+            ));
+        }
+        let reference = file.reference;
         let record = ntfs.mft_record(reference & SEGMENT)?;
         if record.flags & 3 != 1 || u64::from(record.sequence) != reference >> 48 {
             return Err("MFT reference changed".into());

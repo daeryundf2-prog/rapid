@@ -119,8 +119,13 @@ def main() -> int:
                 else "error",
             )
         elif args.file is None:
-            files, ranges = engine.list_ntfs_image(args.image)
-            audit.update(status="ok", files=files, image_byte_ranges=ranges)
+            index, ranges = engine.open_ntfs_image(args.image)
+            audit.update(
+                status="ok",
+                files=index.list_files(),
+                reparse_tags=index.list_reparse_tags(),
+                image_byte_ranges=ranges,
+            )
         else:
             audit.update(
                 digest_range(
