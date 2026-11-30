@@ -268,6 +268,7 @@ describe("RDP direction · EXIF state · auto logon", () => {
       // + execution gaps (3: recent-apps, recent-apps-item, superfetch).
       // + R6 S2 lane A (1: av-product-presence) + $I30 index (1: indx).
       // + R6 S2 lane A (1: av-product-presence) + thumbcache entry decoding (1: thumbcache-entry).
+      // + Favicons 매핑 (1: browser-favicon-mapping).
       expect(familyById("sam-account")?.core_columns.find((c) => c.key === "user_name")?.semantic).toBe(
         "account",
       );

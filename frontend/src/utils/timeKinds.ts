@@ -114,6 +114,9 @@ export const TIMESTAMP_KIND_LABELS: Readonly<Record<string, string>> = {
   "cache-created": "캐시 생성",
   "cache-last-used": "캐시 마지막 사용",
   "cache-stored": "캐시 저장",
+  // Favicons: 아이콘을 받아온 때이지 페이지를 본 때가 아니다.
+  "favicon-updated": "아이콘 갱신",
+  "favicon-requested": "아이콘 요청",
   // Messenger / e-mail (R2 communication).
   sent: "발신",
   received: "수신",

@@ -8261,6 +8261,92 @@ def chromium_top_sites_reader(context: BrowserRowContext):
     return reader
 
 
+def chromium_favicon_reader(context: BrowserRowContext):
+    """Favicons DB 의 ``icon_mapping`` — 방문 기록을 지워도 남는 "어느 사이트에 갔나".
+
+    기록 삭제는 ``History`` 를 비우지만 Favicons 는 따로 관리되는 DB 라 같이 지워지지
+    않는 경우가 많다. ``icon_mapping.page_url`` 이 그 사이트의 주소를 그대로 들고 있고,
+    ``favicon_bitmaps.last_updated`` 와 ``last_requested`` 가 언제 쓰였는지를 말한다.
+
+    아이콘 이미지 자체(``image_data``)는 꺼내지 않는다 — 여기서 묻는 것은 그림이 아니라
+    주소다. 크기만 적는다.
+    """
+
+    def reader(connection: sqlite3.Connection, source: Path) -> list[ArtifactRecord]:
+        if not sqlite_table_exists(connection, "icon_mapping"):
+            return []
+        icon_url: dict[int, str] = {}
+        icon_type: dict[int, int | None] = {}
+        if sqlite_table_exists(connection, "favicons"):
+            favicon_select = select_columns(connection, "favicons", ("url", "icon_type"))
+            for row in connection.execute(f"SELECT id, {favicon_select} FROM favicons"):
+                icon_id = browser_int(row["id"])
+                if icon_id is None:
+                    continue
+                icon_url[icon_id] = str(row["url"] or "")
+                icon_type[icon_id] = browser_int(row["icon_type"])
+        # 한 아이콘에 크기별 비트맵이 여럿 달린다: 가장 최근 것과 개수만 남긴다.
+        bitmap_latest: dict[int, dict[str, object]] = {}
+        bitmap_count: dict[int, int] = {}
+        if sqlite_table_exists(connection, "favicon_bitmaps"):
+            bitmap_select = select_columns(
+                connection,
+                "favicon_bitmaps",
+                ("icon_id", "last_updated", "last_requested", "width", "height"),
+            )
+            for row in connection.execute(f"SELECT {bitmap_select} FROM favicon_bitmaps"):
+                icon_id = browser_int(row["icon_id"])
+                if icon_id is None:
+                    continue
+                bitmap_count[icon_id] = bitmap_count.get(icon_id, 0) + 1
+                updated = webkit_micros_to_iso(row["last_updated"])
+                current = bitmap_latest.get(icon_id)
+                if current is None or (updated or "") > str(current.get("last_updated") or ""):
+                    bitmap_latest[icon_id] = {
+                        "last_updated": updated,
+                        "last_requested": webkit_micros_to_iso(row["last_requested"]),
+                        "width": browser_int(row["width"]),
+                        "height": browser_int(row["height"]),
+                    }
+        records: list[ArtifactRecord] = []
+        mapping_select = select_columns(connection, "icon_mapping", ("page_url", "icon_id"))
+        for row in connection.execute(
+            f"SELECT rowid AS source_rowid, {mapping_select} FROM icon_mapping ORDER BY rowid"
+        ):
+            icon_id = browser_int(row["icon_id"])
+            bitmap = bitmap_latest.get(icon_id if icon_id is not None else -1, {})
+            last_updated = bitmap.get("last_updated")
+            records.append(
+                browser_row_record(
+                    context,
+                    "browser-favicon-mapping",
+                    source,
+                    timestamp=last_updated,
+                    timestamp_kind="favicon-updated" if last_updated else "",
+                    source_table="icon_mapping",
+                    source_row_id=browser_int(row["source_rowid"]),
+                    fields={
+                        "page_url": str(row["page_url"] or ""),
+                        "icon_url": icon_url.get(icon_id if icon_id is not None else -1, ""),
+                        "icon_id": icon_id,
+                        "icon_type": icon_type.get(icon_id if icon_id is not None else -1),
+                        "favicon_last_updated": last_updated,
+                        "favicon_last_requested": bitmap.get("last_requested"),
+                        "icon_width": bitmap.get("width"),
+                        "icon_height": bitmap.get("height"),
+                        "icon_bitmap_count": bitmap_count.get(icon_id if icon_id is not None else -1, 0),
+                        "parse_note": (
+                            "방문 기록을 지워도 Favicons 는 남는 경우가 많다. 시각은 아이콘을 "
+                            "받아온 때이지 페이지를 본 때가 아니다."
+                        ),
+                    },
+                )
+            )
+        return records
+
+    return reader
+
+
 def read_profile_json(
     context: BrowserRowContext, path: Path, errors: list[ArtifactRecord]
 ) -> Mapping[str, object] | None:
@@ -8719,6 +8805,9 @@ def collect_chromium_profile_rows(
         records.extend(browser_sqlite_rows(context, profile_dir / "Shortcuts", errors, chromium_shortcut_reader(context)))
     if (profile_dir / "Top Sites").is_file():
         records.extend(browser_sqlite_rows(context, profile_dir / "Top Sites", errors, chromium_top_sites_reader(context)))
+    # 방문 기록을 지워도 Favicons 는 따로 남는다: "어느 사이트에 갔나" 의 마지막 흔적이다.
+    if (profile_dir / "Favicons").is_file():
+        records.extend(browser_sqlite_rows(context, profile_dir / "Favicons", errors, chromium_favicon_reader(context)))
     if (profile_dir / "Bookmarks").is_file():
         records.extend(chromium_bookmark_rows(context, profile_dir / "Bookmarks", errors))
     records.extend(chromium_session_rows(context, profile_dir, errors))
