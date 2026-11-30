@@ -40,6 +40,10 @@ fn engine_version() -> &'static str {
 fn rapid_collect_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("ABI_VERSION", 1)?;
     module.add("SOURCE_DIGEST", env!("RAPID_NATIVE_SOURCE_DIGEST"))?;
+    module.add(
+        "BUILD_COMMIT",
+        option_env!("RAPID_NATIVE_BUILD_COMMIT").unwrap_or(""),
+    )?;
     module.add_function(wrap_pyfunction!(engine_version, module)?)?;
     module.add_function(wrap_pyfunction!(crate::stat::list_entries, module)?)?;
     module.add_function(wrap_pyfunction!(scan_files, module)?)?;

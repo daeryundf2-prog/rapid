@@ -143,6 +143,7 @@ from ..virtual_disk import (
     is_virtual_disk_path,
 )
 from ..vsc import build_vsc_image_workflow_handoff
+from ..wsl import warn_wsl_drive_paths
 from .checkpoints import *
 from .constants import *
 from .incremental_indexing import *
@@ -511,6 +512,7 @@ def run_triage_mode(
     )
     output_dir = output_dir.expanduser().resolve()
     source_path = Path(root.source_path if isinstance(root, InputRoot) else root).expanduser().resolve()
+    warn_wsl_drive_paths(source_path, output_dir, mode=normalized_mode, read_only=read_only, dry_run=dry_run)
     if read_only and source_path.is_dir() and path_is_within(output_dir, source_path):
         raise RunModeError(
             f"read-only run: output directory {output_dir} is inside the evidence source {source_path}; "
