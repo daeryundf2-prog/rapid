@@ -105,22 +105,26 @@ interface SqliteViewProps {
   runId: string;
   preview: SourcePreview;
   highlight?: { table?: string; rowid?: number };
+  /** A record row: say when its own row cannot be located instead of implying the shown rows are it. */
+  record?: boolean;
 }
 
-export function SqliteView({ runId, preview, highlight }: SqliteViewProps) {
+export function SqliteView({ runId, preview, highlight, record }: SqliteViewProps) {
   const sqlite = preview.sqlite || {};
   const tables = sqlite.tables || [];
-  const initialTable =
-    highlight?.table && tables.some((t) => t.name === highlight.table)
+  const hiddenTables = Math.max(0, (sqlite.table_count ?? tables.length) - tables.length);
+  // The record's table: listed, or possibly one of the tables past the preview list's limit
+  // (the table page answers 404 when it is not there). Never another table in its place (D30-2).
+  const locatedTable =
+    highlight?.table && (hiddenTables > 0 || tables.some((t) => t.name === highlight.table))
       ? highlight.table
-      : (tables[0]?.name ?? null);
-  const [table, setTable] = useState<string | null>(initialTable);
+      : null;
+  const [table, setTable] = useState<string | null>(locatedTable ?? tables[0]?.name ?? null);
   const [offset, setOffset] = useState(0);
   const sidecar = sqlite.sidecar_state_profile || sqlite.database_metadata?.sidecar_state_profile;
   const page = useAsync(table ? `${preview.path}|${table}|${offset}` : null, (signal) =>
     fetchSqliteTable(runId, preview.path, table as string, offset, SQLITE_PAGE_SIZE, signal),
   );
-  const hiddenTables = Math.max(0, (sqlite.table_count ?? tables.length) - tables.length);
 
   return (
     <div className="sqlite-view">
@@ -161,6 +165,25 @@ export function SqliteView({ runId, preview, highlight }: SqliteViewProps) {
             aria-label={table ? `${table} 테이블 행` : "테이블 행"}
             aria-busy={page.status === "loading"}
           >
+            {record && !locatedTable ? (
+              <p className="viewer-warning" role="note" data-testid="sqlite-record-unlocated">
+                {highlight?.table
+                  ? `선택한 레코드의 표 '${highlight.table}'를 이 데이터베이스에서 찾지 못했습니다.`
+                  : "선택한 레코드에 표·행 위치가 기록되지 않았습니다."}{" "}
+                아래 행은 데이터베이스의 다른 레코드이며 선택한 레코드가 아닐 수 있습니다.
+              </p>
+            ) : null}
+            {record &&
+            locatedTable &&
+            table === locatedTable &&
+            highlight?.rowid !== undefined &&
+            page.status === "ok" &&
+            !page.data.rows.some((row) => String(row.rowid) === String(highlight.rowid)) ? (
+              <p className="viewer-warning" role="note" data-testid="sqlite-record-unlocated">
+                선택한 행(rowid {highlight.rowid})은 이 페이지에 없습니다. 행 위치를 확인하지 못했으니 아래 행을
+                선택한 레코드로 보지 마세요.
+              </p>
+            ) : null}
             {page.status === "loading" ? <p className="viewer-note">행을 불러오는 중…</p> : null}
             {page.status === "error" ? (
               <p className="viewer-error">테이블을 읽지 못했습니다: {page.error}</p>

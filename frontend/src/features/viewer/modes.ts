@@ -4,7 +4,7 @@
  * Pure functions so the matrix is unit-testable without rendering.
  */
 
-import type { SourcePreview } from "../../api/viewer";
+import type { EmailMessage, SourcePreview } from "../../api/viewer";
 import type { ViewerMode, ViewerModeState, ViewerTarget } from "../../contracts/viewer";
 
 export const MODE_ORDER: ViewerMode[] = [
@@ -140,16 +140,58 @@ export function isTextPrefixPreview(preview: SourcePreview): boolean {
 }
 
 /**
+ * The selected record's own message in a mail file's preview (D30-22): matched by its position
+ * and cross-checked by subject / Message-ID, or the reason it cannot be shown. Never another
+ * message of the same mailbox in its place.
+ */
+export function selectedEmailMessage(
+  preview: SourcePreview,
+  locator: NonNullable<ViewerTarget["highlight"]>["message"],
+): { message: EmailMessage } | { reason: string } {
+  if (!locator) return { reason: "선택한 레코드에 메일함 안의 메시지 위치가 기록되지 않았습니다." };
+  const email = preview.email || {};
+  const messages = email.messages || [];
+  const message = messages.find((item) => item.index === locator.index);
+  if (!message) {
+    const diagnostics = email.parse_diagnostics || {};
+    const partial = diagnostics.message_limit_reached || diagnostics.source_truncated;
+    return {
+      reason: partial
+        ? `선택한 메시지(${locator.index}번째)는 미리보기가 해석한 범위(처음 ${messages.length}개) 밖입니다.`
+        : `선택한 메시지(${locator.index}번째)를 미리보기에서 찾지 못했습니다.`,
+    };
+  }
+  const differs = (recorded: string | undefined, shown: string | undefined) =>
+    Boolean(recorded?.trim() && shown?.trim() && recorded.trim() !== shown.trim());
+  if (differs(locator.subject, message.subject) || differs(locator.messageId, message.message_id)) {
+    return {
+      reason: `미리보기의 ${locator.index}번째 메시지가 선택한 레코드와 일치하지 않습니다(제목 또는 Message-ID).`,
+    };
+  }
+  return { message };
+}
+
+/**
+ * Rows that point at a decoded record (F2, F18): artifact rows and timeline events with a source
+ * artifact record (buildViewerTarget asks for 메타) — the record first, hex second.
+ */
+export function isRecordTarget(target: ViewerTarget): boolean {
+  return target.ref.collection === "artifacts" || target.preferredMode === "meta";
+}
+
+/**
  * Modes that show the evidence itself rather than a description of it. A row whose source lands in
  * one of these opens there even when the row is a record (artifact / timeline), because that is
- * what the examiner came to look at: 그림이면 그림, 영상이면 영상.
+ * what the examiner came to look at: 그림이면 그림, 영상이면 영상. A record inside a container of
+ * other records is the exception: an SQLite database opens on its rows (other records, unredacted —
+ * D30-2/3) and a mailbox on its messages only when the record's own message is found (D30-22);
+ * otherwise the record (메타) comes first and the container is one explicit click away.
  */
 const CONTENT_MODES: Partial<Record<ViewerMode, true>> = {
   image: true,
   media: true,
   document: true,
   email: true,
-  sqlite: true,
 };
 
 /** Mode the payload naturally belongs to (before availability checks). */
@@ -188,9 +230,7 @@ export function resolveModes(input: ResolveInput): ResolvedModes {
   if (!target) {
     return { modes: MODE_ORDER.map((mode) => state(mode, "선택된 행이 없습니다.")), best: null };
   }
-  // Rows that point at a decoded record (F2, F18): artifact rows and timeline events with a source
-  // artifact record (buildViewerTarget asks for 메타) — the record first, hex second.
-  const recordFirst = target.ref.collection === "artifacts" || target.preferredMode === "meta";
+  const recordFirst = isRecordTarget(target);
   if (!target.sourcePath) {
     return {
       modes: MODE_ORDER.map((mode) => (mode === "meta" ? state("meta") : state(mode, REASONS.noPath))),
@@ -259,7 +299,10 @@ export function resolveModes(input: ResolveInput): ResolvedModes {
   // A record row whose source is a picture, a video or a document opens on the content, not on the
   // field list: an examiner looking at a photo wants the photo. The 메타 tab stays first in the tab
   // strip (ModeTabs) and is one click away. Rows whose content is only hex keep opening on 메타.
-  const contentFirst = CONTENT_MODES[natural] === true && available(natural);
+  const contentFirst =
+    CONTENT_MODES[natural] === true &&
+    available(natural) &&
+    !(recordFirst && natural === "email" && !("message" in selectedEmailMessage(preview, target.highlight?.message)));
   let best: ViewerMode =
     recordFirst && !contentFirst ? "meta" : available(natural) ? natural : available("hex") ? "hex" : "meta";
   if (target.preferredMode && available(target.preferredMode)) {
