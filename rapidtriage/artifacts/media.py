@@ -12,7 +12,9 @@ import os
 import re
 import struct
 import sys
-from collections import Counter
+import threading
+import time
+from collections import Counter, OrderedDict
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 
@@ -393,6 +395,7 @@ class MediaImageProvider:
         return True
 
     def collect(self, root: Path) -> Iterable[ArtifactRecord]:
+        clear_sibling_stems_cache()  # folder listings never outlive one collection run
         for path in sorted_evidence_files(root):
             suffix = path.suffix.lower()
             if suffix in IMAGE_EXTENSIONS or suffix in PSD_EXTENSIONS:
@@ -3420,14 +3423,77 @@ def index_media_trusted_rows(number: int, rows: Sequence[Mapping[str, object]]) 
     return indexed
 
 
+_SIBLING_STEMS_LOCK = threading.Lock()
+_SIBLING_STEMS_CACHE: OrderedDict[tuple[str, int], Counter[str]] = OrderedDict()
+SIBLING_STEMS_CACHE_MAX_DIRECTORIES = 64
+# A folder changed this recently may change again within the same mtime tick (HFS+ 1 s,
+# FAT 2 s): its listing is used but not cached, or a same-tick addition would stay unseen.
+SIBLING_STEMS_RACY_NS = 3_000_000_000
+
+
+def clear_sibling_stems_cache() -> None:
+    """Forget every cached folder listing (each collection / OCR queue run starts clean)."""
+    with _SIBLING_STEMS_LOCK:
+        _SIBLING_STEMS_CACHE.clear()
+
+
+def _sibling_stems(directory: Path) -> Counter[str] | None:
+    """Casefolded stems of the images in ``directory``, listed once per directory version.
+
+    A collection asks this for every image with a stem sidecar: one ``listdir``
+    per folder (keyed by the folder's mtime) keeps a large folder linear. A
+    folder whose mtime is within ``SIBLING_STEMS_RACY_NS`` of now is listed
+    every time (racy-git rule for coarse mtime file systems).
+    """
+    try:
+        mtime_ns = directory.stat().st_mtime_ns
+    except OSError:
+        return None
+    key = (str(directory), mtime_ns)
+    with _SIBLING_STEMS_LOCK:
+        cached = _SIBLING_STEMS_CACHE.get(key)
+        if cached is not None:
+            _SIBLING_STEMS_CACHE.move_to_end(key)
+            return cached
+    try:
+        names = os.listdir(directory)
+    except OSError:
+        return None
+    # Only images compete for a stem sidecar: OCR outputs (.hocr/.tsv/.pdf) and edit
+    # sidecars (iOS .AAE) next to the one image never make its text ambiguous.
+    stems = Counter(Path(name).stem.casefold() for name in names if Path(name).suffix.lower() in IMAGE_EXTENSIONS)
+    if time.time_ns() - mtime_ns < SIBLING_STEMS_RACY_NS:
+        return stems
+    with _SIBLING_STEMS_LOCK:
+        _SIBLING_STEMS_CACHE[key] = stems
+        while len(_SIBLING_STEMS_CACHE) > SIBLING_STEMS_CACHE_MAX_DIRECTORIES:
+            _SIBLING_STEMS_CACHE.popitem(last=False)
+    return stems
+
+
+def stem_shared_with_sibling(path: Path) -> bool:
+    """Whether another image next to ``path`` has the same stem (``sample.png`` and ``sample.jpg``)."""
+    stems = _sibling_stems(path.parent)
+    if stems is None:
+        return True  # unknown neighbours: a stem-only sidecar cannot be attributed
+    own = 1 if path.suffix.lower() in IMAGE_EXTENSIONS else 0
+    return stems[path.stem.casefold()] > own
+
+
 def load_ocr_sidecar(path: Path) -> dict[str, object]:
-    candidates = [
-        path.with_name(f"{path.name}.ocr.txt"),
-        path.with_name(f"{path.stem}.ocr.txt"),
-        path.with_suffix(".txt"),
-    ]
-    for candidate in candidates:
-        if not candidate.is_file():
+    """OCR text kept next to ``path``.
+
+    ``<name>.ocr.txt`` names this file. A stem-only ``<stem>.ocr.txt`` or
+    ``<stem>.txt`` is adopted only while no other image shares the stem, and is
+    marked ``match="stem"`` so a stored OCR result for this exact file wins.
+    """
+    candidates = [(path.with_name(f"{path.name}.ocr.txt"), "file-name")]
+    stem_candidates = [(path.with_name(f"{path.stem}.ocr.txt"), "stem"), (path.with_suffix(".txt"), "stem")]
+    # The folder is listed only when a stem sidecar exists (most images have none).
+    if any(candidate.is_file() for candidate, _match in stem_candidates) and not stem_shared_with_sibling(path):
+        candidates += stem_candidates
+    for candidate, match in candidates:
+        if candidate == path or not candidate.is_file():
             continue
         try:
             raw = candidate.read_text(encoding="utf-8", errors="replace")
@@ -3447,6 +3513,7 @@ def load_ocr_sidecar(path: Path) -> dict[str, object]:
             "language_hint": language_hint_for_text(text),
             "quality_metrics": ocr_quality_metrics(text),
             "truncated": len(raw) > OCR_SIDECAR_MAX_CHARS,
+            "match": match,
         }
     return {}
 

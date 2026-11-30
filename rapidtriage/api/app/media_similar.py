@@ -77,7 +77,9 @@ class MediaIndex:
     key: tuple[object, ...]
     entries: list[MediaEntry] = field(default_factory=list)
     by_path: dict[str, int] = field(default_factory=dict)
-    repeated_paths: dict[str, list[MediaEntry]] = field(default_factory=dict)
+    repeated_paths: set[str] = field(default_factory=set)
+    # A folded alias names one exact spelling, or None when the alias is ambiguous.
+    by_folded_path: dict[str, str | None] = field(default_factory=dict)
     rows: int = 0
     with_phash: int = 0
     truncated: bool = False
@@ -132,12 +134,13 @@ def build_media_index(key: tuple[object, ...], payload: Mapping[str, object], pa
             captured_at=captured,
             color=parse_color_signature(details.get("color_signature")),
         )
-        normalized = path_key(path)
-        if normalized in index.by_path:
-            first = index.entries[index.by_path[normalized]]
-            index.repeated_paths.setdefault(normalized, [first]).append(entry)
+        if path in index.by_path:
+            index.repeated_paths.add(path)
         else:
-            index.by_path[normalized] = len(index.entries)
+            index.by_path[path] = len(index.entries)
+            folded = path_key(path)
+            if index.by_folded_path.setdefault(folded, path) != path:
+                index.by_folded_path[folded] = None
         index.entries.append(entry)
         if phash is not None:
             index.with_phash += 1
@@ -202,8 +205,21 @@ def require_ref(index: MediaIndex, ref: str | None) -> MediaEntry:
         raise HTTPException(status_code=422, detail="ref(기준 이미지 경로)를 지정하세요")
     if len(text) > 4096 or any(ord(char) < 0x20 for char in text):
         raise HTTPException(status_code=422, detail="ref(기준 이미지 경로)가 올바르지 않습니다")
-    position = index.by_path.get(path_key(text))
-    return _require_phash(index.entries[position] if position is not None else None)
+    return _entry_for_path(index, text, unique_row=False)
+
+
+def _entry_for_path(index: MediaIndex, path: str, *, unique_row: bool) -> MediaEntry:
+    if path not in index.by_path:
+        folded = path_key(path)
+        if folded not in index.by_folded_path:
+            return _require_phash(None)
+        exact = index.by_folded_path[folded]
+        if exact is None:
+            raise HTTPException(status_code=409, detail="기준 이미지 경로가 대소문자·구분자만 다른 여러 이미지와 일치합니다. 정확한 경로를 지정하세요")
+        path = exact
+    if unique_row and path in index.repeated_paths:
+        raise HTTPException(status_code=409, detail="기준 이미지 경로가 여러 행에 해당합니다. 미디어 이미지 행을 선택하세요")
+    return _require_phash(index.entries[index.by_path[path]])
 
 
 def _require_phash(entry: MediaEntry | None) -> MediaEntry:
@@ -262,14 +278,7 @@ def require_ref_id(index: MediaIndex, ref_id: str, store: RunJobStore, run_id: s
         path = _reference_row_path(store, run_id, source, number)
     except (OSError, ValueError) as exc:
         raise HTTPException(status_code=409, detail=f"기준 이미지 행을 읽을 수 없습니다: {exc}") from None
-    normalized = path_key(path)
-    if normalized in index.repeated_paths:
-        exact = [entry for entry in index.repeated_paths[normalized] if entry.path == path]
-        if len(exact) != 1:
-            raise HTTPException(status_code=409, detail="기준 이미지 경로가 여러 행에 해당합니다. 미디어 이미지 행을 선택하세요")
-        return _require_phash(exact[0])
-    pos = index.by_path.get(normalized)
-    return _require_phash(index.entries[pos] if pos is not None else None)
+    return _entry_for_path(index, path, unique_row=True)
 
 
 def _item(entry: MediaEntry, distance: int, ref: MediaEntry) -> dict[str, object]:
@@ -297,12 +306,15 @@ def _item(entry: MediaEntry, distance: int, ref: MediaEntry) -> dict[str, object
     }
 
 
-def similar_media(index: MediaIndex, ref: MediaEntry, *, max_distance: int, limit: int) -> dict[str, object]:
+def similar_media(
+    index: MediaIndex, ref: MediaEntry, *, max_distance: int, limit: int, path_reference: bool = False
+) -> dict[str, object]:
     matches: list[tuple[int, str, MediaEntry]] = []
     same_hash = 0
     assert ref.phash is not None
     for entry in index.entries:
-        if entry.phash is None or entry.record_index == ref.record_index:
+        # A stored row ID selects just that record. A legacy path identifies the whole file.
+        if entry.phash is None or entry.record_index == ref.record_index or (path_reference and entry.path == ref.path):
             continue
         distance = (entry.phash ^ ref.phash).bit_count()
         if ref.sha256 and entry.sha256 == ref.sha256:

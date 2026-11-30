@@ -677,6 +677,10 @@ class AnalysisApiTests(unittest.TestCase):
         sidecar = preview.json()["image"]["ocr_sidecar"]
         self.assertEqual(sidecar["text"], "안녕 세계")
         self.assertEqual(sidecar["source"], "analysis")
+        # A plain text file that only shares the stem never replaces this image's stored OCR.
+        (self.evidence / "photo.txt").write_text("Synthetic inventory note", encoding="utf-8")
+        preview = self.client.get(f"/api/runs/{self.run_id}/source-preview", params={"path": str(self.evidence / "photo.png")})
+        self.assertEqual(preview.json()["image"]["ocr_sidecar"]["text"], "안녕 세계")
 
     def test_memory_import_rows(self) -> None:
         volatility = self.evidence / "vol"
@@ -1976,6 +1980,23 @@ class AnalysisApiTests(unittest.TestCase):
         states = [{"analysis_id": directory.name, "kind": "ocr-batch", "status": "running", "row_count": 1}]
         self.assertEqual(analysis_kinds.find_ocr_result(self.run_dir, self.evidence / "a.png", states=states)["text"], "a")
         self.assertIsNone(analysis_kinds.find_ocr_result(self.run_dir, self.evidence / "b.png", states=states))
+
+    def test_ocr_reuse_never_returns_another_files_row(self) -> None:
+        directory = self.run_dir / "analyses" / "20990101T000000-bbbbbbbb"
+        directory.mkdir(parents=True)
+        state = {"analysis_id": directory.name, "kind": "ocr-batch", "status": "completed", "row_count": 2}
+        upper, lower = self.evidence / "snap" / "Page.png", self.evidence / "snap" / "page.png"
+        for order in ((upper, lower), (lower, upper)):
+            rows = [{"details": {"source_path": str(p), "status": "ok", "text": p.name}} for p in order]
+            (directory / "rows.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+            for path in (upper, lower):
+                found = analysis_kinds.find_ocr_result(self.run_dir, path, states=[state])
+                self.assertEqual((found["text"], found["source_path"]), (path.name, str(path)))
+            # Neither recorded exactly: the loose alias names two files -> ambiguous, nothing returned.
+            self.assertIsNone(analysis_kinds.find_ocr_result(self.run_dir, self.evidence / "snap" / "PAGE.png", states=[state]))
+        (directory / "rows.jsonl").write_text(json.dumps({"details": {"source_path": str(upper), "status": "ok", "text": "only"}}) + "\n", encoding="utf-8")
+        found = analysis_kinds.find_ocr_result(self.run_dir, self.evidence / "snap" / "PAGE.png", states=[state])
+        self.assertEqual((found["text"], found["source_path"]), ("only", str(upper)))
 
     def test_analysis_route_errors_are_korean(self) -> None:
         state = self.wait(str(self.submit("carve", {"ext": ".bin"})["analysis_id"]))

@@ -209,6 +209,7 @@ export function MediaExplorerPanel(props: MediaPanelProps) {
       return "이 이미지는 이미지 아티팩트(media-image) 목록에 없어 pHash로 비교할 수 없습니다.";
     if (status === 409 && errorText(similar.error).includes("pHash"))
       return "이 이미지에는 pHash(지각 해시)가 없어 유사 사진을 찾을 수 없습니다.";
+    if (status === 409) return errorText(similar.error);
     return `유사 사진을 찾지 못했습니다: ${errorText(similar.error)}`;
   };
 

@@ -322,7 +322,8 @@ def build_explorers_router(store: RunJobStore) -> APIRouter:
         if ref_id is not None and ref is not None:
             raise HTTPException(status_code=422, detail="ref_id와 ref 중 하나만 지정하세요")
         entry = require_ref_id(index, ref_id, store, run_id) if ref_id is not None else require_ref(index, ref)
-        return {"run_id": run_id, **similar_media(index, entry, max_distance=distance, limit=page_limit)}
+        matches = similar_media(index, entry, max_distance=distance, limit=page_limit, path_reference=ref_id is None)
+        return {"run_id": run_id, **matches}
 
     @router.get("/api/runs/{run_id}/media/groups")
     def get_media_groups(

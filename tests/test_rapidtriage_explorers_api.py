@@ -444,6 +444,8 @@ class ExplorersApiTests(unittest.TestCase):
         duplicate = self.get("/media/similar", ref_id="/media-image/2")
         self.assertEqual(duplicate["ref"]["record_index"], 2)
         self.assertEqual([item["record_index"] for item in duplicate["items"]], [1])
+        # The legacy path lookup names the file, so both occurrences of that exact path are excluded.
+        self.assertEqual(self.get("/media/similar", ref=path)["items"], [])
         self.get("/media/similar", ref_id="/media-image/0", expect=404)
         self.assertIn("여러 행", self.get("/media/similar", ref_id="/candidates/0", expect=409)["detail"])
 
@@ -456,6 +458,28 @@ class ExplorersApiTests(unittest.TestCase):
         self.assertEqual(self.get("/media/similar", ref_id="/synthetic-media/0")["ref"]["path"], path)
         synthetic.unlink()
         self.get("/media/similar", ref_id="/synthetic-media/0", expect=409)
+
+    def test_similar_media_reference_is_the_requested_image_only(self) -> None:
+        def row(path: str, bits: str, sha: str) -> dict[str, object]:
+            return {"artifact_type": "media-image", "path": path, "details": {"perceptual_hash": bits, "hashes": {"sha256": sha}}}
+
+        upper, lower, other = "snap/Page.png", "snap/page.png", "snap/other.png"
+        for order in ((upper, lower), (lower, upper)):
+            pair = {upper: row(upper, "0" * 16, "a" * 64), lower: row(lower, "0" * 15 + "f", "b" * 64)}
+            rows = [*(pair[name] for name in order), row(other, "0" * 16, "a" * 64)]
+            index = media_similar.build_media_index((), {"artifacts": rows}, Path("fixture.json"))
+            ref = media_similar.require_ref(index, lower)
+            self.assertEqual((ref.path, ref.record_index), (lower, order.index(lower)))
+            # other.png shares a hash with Page.png only: never a same-hash match of page.png.
+            result = media_similar.similar_media(index, ref, max_distance=16, limit=10)
+            self.assertEqual([(i["path"], i["same_hash"]) for i in result["items"]], [(other, False), (upper, False)])
+            self.assertEqual(result["counts"]["same_hash"], 0)
+            # Asked from Page.png, its true same-hash neighbour is reported and page.png is not dropped.
+            from_upper = media_similar.similar_media(index, media_similar.require_ref(index, upper), max_distance=16, limit=10)
+            self.assertEqual([(i["path"], i["same_hash"]) for i in from_upper["items"]], [(other, True), (lower, False)])
+            with self.assertRaises(media_similar.HTTPException) as ambiguous:
+                media_similar.require_ref(index, "SNAP/PAGE.png")
+            self.assertEqual(ambiguous.exception.status_code, 409)
 
     def test_media_groups_by_camera_and_date(self) -> None:
         cameras = self.get("/media/groups", by="camera")

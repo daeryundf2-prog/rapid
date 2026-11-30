@@ -14,6 +14,7 @@ import { registerCommands, resetCommandRegistry, runCommand } from "./registry";
 import { reviewCommands } from "./review";
 import {
   ADVANCE_STORAGE_KEY,
+  ALL_SELECTED_HIDDEN_REASON,
   NOTHING_TO_UNDO_REASON,
   reviewScope,
   rowScopeLabel,
@@ -196,6 +197,38 @@ describe("reviewScope (F17: one function names and executes the scope)", () => {
     shown = new Set([rows[2]?.rowKey as string]);
     expect(reviewScope()).toMatchObject({ kind: "selection", hidden: 1 });
     expect(reviewScope().rows.map((r) => r.rowKey)).toEqual(["timeline:/events/3"]);
+  });
+
+  it("no shown selected row → R/I/X/B write nothing, never the viewer row (D28-01)", async () => {
+    useAppStore.getState().setViewerTarget(
+      {
+        runId: "r1",
+        ref: rows[1]?.ref ?? { collection: "timeline", locator: "" },
+        sourcePath: "C:/e/file2.db",
+      },
+      { row: rows[1] ?? null, syncUrl: false },
+    );
+    selected = [rows[0]?.rowKey as string, rows[1]?.rowKey as string];
+    useAppStore.getState().setSelectedRows(selected);
+    shown = new Set();
+    expect(reviewScope()).toMatchObject({ kind: "none", rows: [], hidden: 2 });
+    for (const action of ["relevant", "needs-review", "excluded", "bookmark"]) {
+      const result = await runCommand(`review.mark.${action}`);
+      expect(result).toMatchObject({ ok: false, reason: ALL_SELECTED_HIDDEN_REASON });
+    }
+    // Digit tag keys are held back the same way (the viewer row is one of the hidden ones).
+    expect(await runCommand("review.priority.1")).toMatchObject({
+      ok: false,
+      reason: ALL_SELECTED_HIDDEN_REASON,
+    });
+    expect(posts.filter((p) => p.url.includes("tag"))).toEqual([]);
+    expect(batches()).toEqual([]);
+    // One of the two shown again: only that row is judged.
+    shown = new Set([rows[0]?.rowKey as string]);
+    await runCommand("review.mark.relevant");
+    expect(batches().map((b) => b.body.targets)).toEqual([
+      [{ collection: "timeline", locator: "/events/1" }],
+    ]);
   });
 
   it("a failed write puts the selection and the cursor back (review P3-3)", async () => {
