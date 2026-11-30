@@ -456,7 +456,9 @@ describe("MetaView evidence-first record (viewer redesign)", () => {
     render4624({ ...LOGON, provider_name: "Other-Provider", channel: "Application" });
     const explanation = screen.getByRole("region", { name: "이벤트 해설" });
     expect(explanation.textContent).toContain("해설이 없습니다");
-    expect(screen.getByRole("table", { name: "EventData" }).textContent).not.toContain("대상 로그온 세션 식별자");
+    expect(screen.getByRole("table", { name: "EventData" }).textContent).not.toContain(
+      "대상 로그온 세션 식별자",
+    );
   });
 
   it("does not treat payload identity or a generic import date as System evidence", () => {

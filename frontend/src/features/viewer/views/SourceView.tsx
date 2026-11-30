@@ -156,7 +156,9 @@ export function SourceView({ runId, preview, terms }: SourceViewProps) {
         <p className="viewer-empty">표시할 텍스트가 없습니다.</p>
       )}
       {preview.truncated && (plist || jsonl) ? (
-        <p className="viewer-note">범위와 크기를 제한한 미리보기입니다. 전체 파일은 원본 열기로 확인하세요.</p>
+        <p className="viewer-note">
+          범위와 크기를 제한한 미리보기입니다. 전체 파일은 원본 열기로 확인하세요.
+        </p>
       ) : null}
       {preview.truncated && !full && !plist && !jsonl ? (
         <div className="viewer-more">

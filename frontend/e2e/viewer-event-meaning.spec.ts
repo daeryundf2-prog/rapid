@@ -62,9 +62,12 @@ test.afterAll(() => {
 async function openRecord(page: Page, type: string, path: string) {
   await page.goto(`/v2/#token=${TOKEN}`);
   await expect(page).not.toHaveURL(/token=/);
-  await page.evaluate((hash) => {
-    window.location.hash = hash;
-  }, `#/case/${runId}/explore/artifacts?types=${type}&path=${encodeURIComponent(path)}`);
+  await page.evaluate(
+    (hash) => {
+      window.location.hash = hash;
+    },
+    `#/case/${runId}/explore/artifacts?types=${type}&path=${encodeURIComponent(path)}`,
+  );
   const rows = page.locator('[role="grid"] [role="row"][aria-rowindex]:not([aria-rowindex="1"])');
   await expect(rows).toHaveCount(1);
   await rows.first().click();
@@ -77,8 +80,18 @@ const SYSTEM_TIME = "이벤트가 로그에 기록된 시스템 시각입니다"
 
 for (const [label, type, path, meaning] of [
   ["Security 4624", "eventlog-event", "Security.evtx", "이 컴퓨터에 로그온 세션이 만들어졌습니다."],
-  ["Security 4624 detection", "eventlog-detection", "Security.evtx", "이 컴퓨터에 로그온 세션이 만들어졌습니다."],
-  ["PowerShell 4104", "eventlog-event", "PowerShell%4Operational", "PowerShell이 처리한 스크립트 블록 내용입니다."],
+  [
+    "Security 4624 detection",
+    "eventlog-detection",
+    "Security.evtx",
+    "이 컴퓨터에 로그온 세션이 만들어졌습니다.",
+  ],
+  [
+    "PowerShell 4104",
+    "eventlog-event",
+    "PowerShell%4Operational",
+    "PowerShell이 처리한 스크립트 블록 내용입니다.",
+  ],
   ["Sysmon 1", "eventlog-event", "Sysmon%4Operational", "Sysmon이 프로세스 생성을 관찰했습니다."],
 ] as const) {
   test(`default-run native EVTX ${label}: explanation and System/TimeCreated time note`, async ({ page }) => {

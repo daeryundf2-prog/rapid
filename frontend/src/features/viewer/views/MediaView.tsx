@@ -76,9 +76,7 @@ export function MediaView({ runId, preview, onCopy, onOpenOriginal }: MediaViewP
           재생기로 확인하세요.
         </Unavailable>
       ) : blob.status === "error" ? (
-        <Unavailable onOpenOriginal={onOpenOriginal}>
-          미디어를 불러오지 못했습니다: {blob.error}
-        </Unavailable>
+        <Unavailable onOpenOriginal={onOpenOriginal}>미디어를 불러오지 못했습니다: {blob.error}</Unavailable>
       ) : !blob.url ? (
         <ViewerSkeleton label="미디어 불러오는 중…" shape={isVideo ? "media" : "audio"} />
       ) : isVideo ? (

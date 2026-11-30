@@ -63,6 +63,7 @@ function ToastView({ toast }: { toast: ToastItem }) {
 export function ToastRegion() {
   const toasts = useToastStore((s) => s.toasts);
   const region = useRef<HTMLDivElement>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: re-run on every toast change to keep the newest in view; the list is not read inside
   useEffect(() => {
     const element = region.current;
     if (element && !element.contains(document.activeElement)) element.scrollTop = element.scrollHeight;

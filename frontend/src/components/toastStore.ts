@@ -36,7 +36,10 @@ export const useToastStore = create<ToastState>((set) => ({
     if (!clean) return id;
     set((s) => {
       // Deduplicate by both sentence and tone so success never replaces an undismissed error.
-      const next = [...s.toasts.filter((t) => t.text !== clean || t.tone !== tone), { id, text: clean, tone }];
+      const next = [
+        ...s.toasts.filter((t) => t.text !== clean || t.tone !== tone),
+        { id, text: clean, tone },
+      ];
       const oldestTransient = next.filter((t) => t.tone !== "error").at(-TOAST_MAX)?.id ?? 0;
       return { toasts: next.filter((t) => t.tone === "error" || t.id >= oldestTransient) };
     });

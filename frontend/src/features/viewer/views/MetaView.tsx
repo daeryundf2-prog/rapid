@@ -32,8 +32,8 @@ import { recordBanners } from "../banners";
 import { bytesOfHex, filterUtf16Strings, hexDump, utf16Strings } from "../binaryValue";
 import { locatorText } from "../citation";
 import { ROWS_FOR_SOURCE_COMMAND, writeClipboard } from "../commands";
-import { evidenceInfo, isSourceMissing, RECOVERY_LABELS } from "../evidenceInfo";
 import { eventMeaning, eventTimestampMeaning } from "../eventMeaning";
+import { evidenceInfo, isSourceMissing, RECOVERY_LABELS } from "../evidenceInfo";
 import {
   bytesLabel,
   eventLevelLabel,
@@ -567,8 +567,12 @@ function EntryValue({
     </span>
   );
   if (entry.format === "time" && scalar) {
-    if (entry.timeKind === "event" && typeof fields.timestamp_status === "string" &&
-        fields.timestamp_status && fields.timestamp_status !== "ok") {
+    if (
+      entry.timeKind === "event" &&
+      typeof fields.timestamp_status === "string" &&
+      fields.timestamp_status &&
+      fields.timestamp_status !== "ok"
+    ) {
       return <ScalarReading raw={raw} text={flatValue(raw)} />;
     }
     const { value, filetime } = preciseTime(fields, entry.key, raw);
@@ -771,10 +775,14 @@ function RecordXml({ fields }: { fields: Record<string, unknown> }) {
 }
 
 const RECORD_INTERPRETATION: Readonly<Record<string, string>> = {
-  shortcut: "대상 경로·인수·시각은 바로 가기에 저장된 값입니다. 현재 대상의 상태나 실행 여부를 입증하지 않습니다.",
-  "prefetch-file": "실행 횟수와 시각은 이 프리페치 파일의 기록입니다. 참조 경로가 있다고 해서 모두 열거나 실행했다는 뜻은 아닙니다.",
-  "prefetch-reference": "파일이 실행 프로그램의 프리페치 참조 목록에 있습니다. 대상 파일을 직접 열거나 실행한 기록은 아닙니다.",
-  registry: "키 마지막 기록은 키 단위 시각입니다. 어떤 값이 그때 바뀌었는지, 누가 바꿨는지는 이 시각만으로 알 수 없습니다.",
+  shortcut:
+    "대상 경로·인수·시각은 바로 가기에 저장된 값입니다. 현재 대상의 상태나 실행 여부를 입증하지 않습니다.",
+  "prefetch-file":
+    "실행 횟수와 시각은 이 프리페치 파일의 기록입니다. 참조 경로가 있다고 해서 모두 열거나 실행했다는 뜻은 아닙니다.",
+  "prefetch-reference":
+    "파일이 실행 프로그램의 프리페치 참조 목록에 있습니다. 대상 파일을 직접 열거나 실행한 기록은 아닙니다.",
+  registry:
+    "키 마지막 기록은 키 단위 시각입니다. 어떤 값이 그때 바뀌었는지, 누가 바꿨는지는 이 시각만으로 알 수 없습니다.",
 };
 
 /** Decoded record, evidence first: 핵심 · table · 원본 레코드 · 출처 · 기타 필드. */
@@ -831,12 +839,18 @@ function RecordSection({
           {explanation ? (
             <>
               <p className="meta-hint">{explanation.meaning}</p>
-              <p className="meta-hint"><strong>기록 조건:</strong> {explanation.trigger}</p>
+              <p className="meta-hint">
+                <strong>기록 조건:</strong> {explanation.trigger}
+              </p>
             </>
           ) : (
-            <p className="meta-hint">이 ID·제공자·채널 조합은 해설이 없습니다. 아래 원본 값과 메시지를 확인하세요.</p>
+            <p className="meta-hint">
+              이 ID·제공자·채널 조합은 해설이 없습니다. 아래 원본 값과 메시지를 확인하세요.
+            </p>
           )}
-          <p className="meta-hint"><strong>시각:</strong> {eventTimestampMeaning(fields)}</p>
+          <p className="meta-hint">
+            <strong>시각:</strong> {eventTimestampMeaning(fields)}
+          </p>
         </section>
       ) : null}
       {layout.core.length ? (
@@ -1221,7 +1235,11 @@ export function MetaView({
           ) : null}
         </section>
       ) : null}
-      <details className="viewer-details" data-testid="viewer-validation" key={`validation:${locatorText(target)}`}>
+      <details
+        className="viewer-details"
+        data-testid="viewer-validation"
+        key={`validation:${locatorText(target)}`}
+      >
         <summary>검증 상태</summary>
         <dl className="viewer-dl">
           {previewStatus ? (

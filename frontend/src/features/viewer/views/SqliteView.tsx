@@ -13,8 +13,18 @@ export const SQLITE_PAGE_SIZE = 200;
 
 function formatCell(value: unknown) {
   if (value === undefined) return "—";
-  if (value === null) return <em className="viewer-note" title="SQL NULL — 값 없음">NULL</em>;
-  if (value === "") return <em className="viewer-note" title="길이가 0인 텍스트">빈 문자열</em>;
+  if (value === null)
+    return (
+      <em className="viewer-note" title="SQL NULL — 값 없음">
+        NULL
+      </em>
+    );
+  if (value === "")
+    return (
+      <em className="viewer-note" title="길이가 0인 텍스트">
+        빈 문자열
+      </em>
+    );
   if (typeof value === "object") return JSON.stringify(value);
   return String(value);
 }
@@ -199,8 +209,8 @@ export function SqliteView({ runId, preview, highlight }: SqliteViewProps) {
                   </button>
                 </div>
                 <p className="viewer-note">
-                  PK는 기본 키, rowid는 SQLite 행 식별자입니다. 값 없음(NULL)과 길이가 0인 텍스트를 구분합니다.
-                  숫자의 단위나 시각 형식은 앱 스키마를 확인하세요.
+                  PK는 기본 키, rowid는 SQLite 행 식별자입니다. 값 없음(NULL)과 길이가 0인 텍스트를
+                  구분합니다. 숫자의 단위나 시각 형식은 앱 스키마를 확인하세요.
                 </p>
                 <div className="viewer-table-wrap">
                   <table className="viewer-table">

@@ -11,7 +11,11 @@ let runId: string;
 test.beforeAll(async ({ request }) => {
   base = mkdtempSync(join(tmpdir(), "rt-v2-viewer-content-"));
   const root = join(base, "evidence");
-  execFileSync(process.env.RAPIDTRIAGE_PYTHON || "python", ["-c", `
+  execFileSync(
+    process.env.RAPIDTRIAGE_PYTHON || "python",
+    [
+      "-c",
+      `
 import base64, sys, wave, zipfile
 from pathlib import Path
 from tests.test_parser_quality_core import build_hwp
@@ -47,7 +51,11 @@ with wave.open(str(root / 'sound.wav'), 'wb') as f:
     'k0xhdmM2My4xLjEwMSBsaWJ2cHgfQ7Z1QIfngQCjvYEAAIDQAgCdASogABIAAEcIhYWIhYSIAgIC'
     'daoD+AIIIQg9AP7/TRL//FhX8WFfxYV/8WFf/PzO7cX85gCjlYEA+gCxAQAFEKwAGAAYWC/0AAhw'
     'AKOVgQH0ALEBAAUQrAAYABhYL/QACHAAo5WBAu4AsQEABRCsABgAGFgv9AAIcAA='))
-`, root], { cwd: join(import.meta.dirname, "../..") });
+`,
+      root,
+    ],
+    { cwd: join(import.meta.dirname, "../..") },
+  );
   const response = await request.post("/api/runs", {
     headers: { "X-RapidTriage-Token": TOKEN },
     data: { root, mode: "fraud", output_dir: join(base, "run"), read_only: true, wait: true },
@@ -63,11 +71,14 @@ test.afterAll(() => {
 async function openFile(page: Page, file: string) {
   await page.goto(`/v2/#token=${TOKEN}`);
   await expect(page).not.toHaveURL(/token=/);
-  await page.evaluate(({ run, name }) => {
-    // Media can be in the inventory without being a selected fraud scan candidate.
-    const inventory = /\.(wav|mp4|webm)$/.test(name) ? "&category=inventory%3Aother" : "";
-    window.location.hash = `#/case/${run}/explore/files?path=${encodeURIComponent(name)}${inventory}`;
-  }, { run: runId, name: file });
+  await page.evaluate(
+    ({ run, name }) => {
+      // Media can be in the inventory without being a selected fraud scan candidate.
+      const inventory = /\.(wav|mp4|webm)$/.test(name) ? "&category=inventory%3Aother" : "";
+      window.location.hash = `#/case/${run}/explore/files?path=${encodeURIComponent(name)}${inventory}`;
+    },
+    { run: runId, name: file },
+  );
   await page.getByRole("grid").getByText(file, { exact: true }).first().click();
   const viewer = page.getByRole("region", { name: "원본 뷰어" });
   await expect(viewer).toBeVisible();
@@ -75,9 +86,14 @@ async function openFile(page: Page, file: string) {
 }
 
 for (const [file, body] of [
-  ["word.docx", "Word sample"], ["slides.pptx", "Slide sample"], ["book.xlsx", "A1: Cell sample"],
-  ["legacy.hwp", "HWP sample"], ["document.hwpx", "HWPX sample"], ["note.txt", "Text sample"],
-  ["note.md", "# Markdown sample"], ["table.csv", "Sample,42"],
+  ["word.docx", "Word sample"],
+  ["slides.pptx", "Slide sample"],
+  ["book.xlsx", "A1: Cell sample"],
+  ["legacy.hwp", "HWP sample"],
+  ["document.hwpx", "HWPX sample"],
+  ["note.txt", "Text sample"],
+  ["note.md", "# Markdown sample"],
+  ["table.csv", "Sample,42"],
 ] as const) {
   test(`${file} opens on its readable content`, async ({ page }) => {
     const viewer = await openFile(page, file);
@@ -94,7 +110,9 @@ test("PDF offers extracted text independently of the browser PDF renderer", asyn
 test("the photo decodes in the image tab", async ({ page }) => {
   const viewer = await openFile(page, "image.png");
   const image = viewer.getByRole("img", { name: "image.png", exact: true });
-  await expect.poll(() => image.evaluate((img) => img instanceof HTMLImageElement && img.naturalWidth)).toBe(1);
+  await expect
+    .poll(() => image.evaluate((img) => img instanceof HTMLImageElement && img.naturalWidth))
+    .toBe(1);
 });
 
 test("the WAV cue seeks in the actual audio player", async ({ page }) => {
@@ -102,9 +120,13 @@ test("the WAV cue seeks in the actual audio player", async ({ page }) => {
   const cue = viewer.getByRole("button", { name: /Audio cue/ });
   await expect(cue).toBeEnabled();
   await cue.click();
-  await expect.poll(() => viewer.locator("audio").evaluate((audio) =>
-    audio instanceof HTMLAudioElement ? audio.currentTime : 0,
-  )).toBeGreaterThanOrEqual(0.5);
+  await expect
+    .poll(() =>
+      viewer
+        .locator("audio")
+        .evaluate((audio) => (audio instanceof HTMLAudioElement ? audio.currentTime : 0)),
+    )
+    .toBeGreaterThanOrEqual(0.5);
 });
 
 test("unplayable video offers the original instead of broken controls", async ({ page }) => {
@@ -118,9 +140,9 @@ test("WebM renders frames in the video player", async ({ page }) => {
   const viewer = await openFile(page, "video.webm");
   const video = viewer.locator("video");
   await expect(video).toBeVisible();
-  await expect.poll(() => video.evaluate((element) =>
-    element instanceof HTMLVideoElement && element.videoWidth,
-  )).toBe(32);
+  await expect
+    .poll(() => video.evaluate((element) => element instanceof HTMLVideoElement && element.videoWidth))
+    .toBe(32);
 });
 
 for (const width of [1440, 390]) {
@@ -128,7 +150,9 @@ for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 844 });
     await page.emulateMedia({ reducedMotion: "reduce" });
     let release: (() => void) | undefined;
-    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
     await page.route("**/api/runs/*/source-preview?**", async (route) => {
       await gate;
       await route.continue();
