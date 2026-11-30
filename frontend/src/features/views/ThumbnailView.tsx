@@ -368,6 +368,7 @@ export function ThumbnailView() {
     cq,
     sorted,
     activeIndex,
+    canLoadMore: false,
     select,
     moveTo: (_: number, __: boolean) => {},
   });
@@ -376,6 +377,8 @@ export function ThumbnailView() {
     cq,
     sorted,
     activeIndex,
+    // Unscanned rows remain: a stop at the loaded end must not announce "none left".
+    canLoadMore: cq.canLoadMore || (withArtifacts && media.canLoadMore),
     select,
     moveTo: (index: number, domFocus: boolean) => {
       setActive(index);
@@ -392,9 +395,10 @@ export function ThumbnailView() {
         patchRows: (keys, patch) => sourceRef.current.cq.patchRows(keys, patch),
         refetch: () => sourceRef.current.cq.refetch(),
         moveFocus: (request) => {
-          const { sorted: rows, activeIndex: from, moveTo } = sourceRef.current;
+          const { sorted: rows, activeIndex: from, moveTo, canLoadMore } = sourceRef.current;
           const target = rowFocusTarget(request, from, rows.length, (i) => rows[i]);
-          if (target === "end" || target === "unloaded") return target;
+          if (target === "end") return canLoadMore ? "unloaded" : "end";
+          if (target === "unloaded") return target;
           moveTo(target, request.domFocus);
           return "moved";
         },

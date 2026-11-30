@@ -13,6 +13,8 @@ import { dispatchShortcut, eventToShortcut } from "../../shortcuts";
 import { resetAppStore, useAppStore } from "../../state/store";
 import { useGridLocalStore } from "../grid/adapter";
 import { installFetch, jsonResponse, mockLayout, queryWrapper, resetGridStore } from "../grid/testSupport";
+import { PAGE_SIZE } from "../grid/useCollectionQuery";
+import { currentRowSource } from "../review/rowSource";
 import { THUMB_SIZES, useViewPrefs } from "../review/viewPrefs";
 import { effectiveView, viewAvailability, viewDisabledReason } from "./availability";
 import { ChatView } from "./ChatView";
@@ -492,6 +494,39 @@ describe("ThumbnailView", () => {
     // c.gif, not again on a.jpg + b.png.
     await waitFor(() => expect(useGridLocalStore.getState().target?.sourcePath).toBe("C:/case/c.gif"));
     expect(useGridLocalStore.getState().selectedKeys.size).toBe(0);
+  });
+
+  it("at the loaded end with rows still unscanned, a step says 'unloaded', not 'none left'", async () => {
+    // A full page of pictures fills the viewport, so the automatic scan stops with rows left.
+    installFetch({
+      "/files": (url) => {
+        const offset = Number(url.searchParams.get("offset") ?? 0);
+        const limit = Number(url.searchParams.get("limit") ?? 0);
+        return jsonResponse({
+          candidates: Array.from({ length: Math.min(limit, 1000 - offset) }, (_, i) => ({
+            path: `C:/case/p${String(offset + i).padStart(4, "0")}.jpg`,
+            name: `p${String(offset + i).padStart(4, "0")}.jpg`,
+            extension: "jpg",
+          })),
+          total: 1000,
+        });
+      },
+      "/source-thumbnail": () => new Response("thumb", { status: 200 }),
+    });
+    renderQ(<ThumbnailView />);
+    const grid = await screen.findByRole("grid", { name: `썸네일 격자, 이미지 ${PAGE_SIZE}개` });
+    const first = await waitFor(() => {
+      const cell = grid.querySelector<HTMLElement>('[data-thumb-index="0"]');
+      expect(cell).not.toBeNull();
+      return cell as HTMLElement;
+    });
+    act(() => first.focus());
+    fireEvent.keyDown(first, { key: "End", ctrlKey: true });
+    const source = currentRowSource();
+    const lastPath = `C:/case/p${String(PAGE_SIZE - 1).padStart(4, "0")}.jpg`;
+    await waitFor(() => expect(source?.getFocusedRow?.()?.sourcePath).toBe(lastPath));
+    expect(source?.moveFocus?.({ step: 1, domFocus: false })).toBe("unloaded");
+    expect(source?.moveFocus?.({ unreviewed: true, domFocus: false })).toBe("unloaded");
   });
 
   it("explains an empty node", async () => {
