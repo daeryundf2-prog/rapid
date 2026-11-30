@@ -218,8 +218,10 @@
   padding: 0 var(--space-2);
 }
 
+/* 사진 크기 (viewPrefs.THUMB_SIZES) sets --thumb-tile / --thumb-frame on .thumb-view; the tile is
+   8px narrower than the virtualizer's column width (4px margin on each side). */
 .thumb-tile {
-  width: 144px;
+  width: calc(var(--thumb-tile, 152px) - 8px);
   margin: 4px;
   display: flex;
   flex-direction: column;
@@ -242,8 +244,8 @@
 }
 
 .thumb-frame {
-  width: 128px;
-  height: 128px;
+  width: var(--thumb-frame, 128px);
+  height: var(--thumb-frame, 128px);
   display: flex;
   align-items: center;
   justify-content: center;

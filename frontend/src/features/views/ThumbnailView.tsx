@@ -19,6 +19,7 @@
 
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
+  type CSSProperties,
   type KeyboardEvent,
   type MouseEvent,
   memo,
@@ -44,11 +45,11 @@ import {
 } from "../explorers/MediaExplorerPanel";
 import { useRoute, useSelection, useViewerTarget } from "../grid/adapter";
 import { formatBytes, rowMark } from "../grid/columns/common";
-import { buildViewerTarget } from "../grid/gridCommands";
+import { buildViewerTarget, rowFocusTarget } from "../grid/gridCommands";
 import { PAGE_SIZE, useCollectionQuery } from "../grid/useCollectionQuery";
 import { MediaBlurToggle, RelatedMediaBadge } from "../review/MediaTools";
 import { registerRowSource } from "../review/rowSource";
-import { useViewPrefs } from "../review/viewPrefs";
+import { DEFAULT_THUMB_SIZE, THUMB_SIZES, type ThumbSizeName, useViewPrefs } from "../review/viewPrefs";
 import { errorText, useBlobUrl } from "../viewer/useAsync";
 import { SelectionBar } from "./SelectionBar";
 import {
@@ -63,24 +64,39 @@ import {
 import { useAutoLoad, useElementWidth, useViewRows } from "./useViewRows";
 import { EmptyState, ErrorState, LoadingCard } from "./ViewState";
 
-export const TILE_WIDTH = 152;
-export const TILE_HEIGHT = 172;
-/** Rows scanned automatically while looking for images (then "더 불러오기"). */
-export const THUMB_AUTOLOAD_PAGES = 16;
+export const TILE_WIDTH = THUMB_SIZES[DEFAULT_THUMB_SIZE].tile;
+export const TILE_HEIGHT = TILE_WIDTH + 20;
+/** Tile height for a tile edge: the frame is square, the caption line adds 20 px. */
+export function tileHeightFor(tile: number): number {
+  return tile + 20;
+}
+/**
+ * Rows scanned automatically while looking for images (then "더 불러오기"). An examiner going
+ * through a phone's pictures has tens of thousands of them, so the scan runs far past the first
+ * screens; "더 불러오기" then pulls a block at a time rather than one page per click.
+ */
+export const THUMB_AUTOLOAD_PAGES = 48;
 export const THUMB_AUTOLOAD_ROWS = THUMB_AUTOLOAD_PAGES * PAGE_SIZE;
+/** Pages one "더 불러오기" click pulls (a click per 250 rows was dozens of clicks for 10,000). */
+export const THUMB_LOAD_MORE_PAGES = 8;
 const MEDIA_IMAGE_REF: CollectionRef = { id: "artifacts", kind: "media-image" };
 
 /** Parallel thumbnail requests (browser + server decode budget). */
 export const THUMB_CONCURRENCY = 6;
-/** Requested thumbnail edge in px (server default; tiles are ~136 px). */
-export const THUMB_SIZE = 160;
+/** Requested thumbnail edge in px at the default tile size. */
+export const THUMB_SIZE = THUMB_SIZES[DEFAULT_THUMB_SIZE].request;
 const thumbSlots = createLimiter(THUMB_CONCURRENCY);
 
 /** Thumbnail first; the original only if the thumbnail call fails (not when aborted), an SVG as a data: URL. */
-export function loadThumbBlob(runId: string, path: string, signal: AbortSignal): Promise<Blob | string> {
+export function loadThumbBlob(
+  runId: string,
+  path: string,
+  signal: AbortSignal,
+  size: number = THUMB_SIZE,
+): Promise<Blob | string> {
   return thumbSlots(signal, async () => {
     try {
-      return await fetchSourceThumbnailBlob(runId, path, THUMB_SIZE, signal);
+      return await fetchSourceThumbnailBlob(runId, path, size, signal);
     } catch (error) {
       if (signal.aborted) throw error;
       return fetchSourceImage(runId, path, signal);
@@ -88,10 +104,11 @@ export function loadThumbBlob(runId: string, path: string, signal: AbortSignal):
   });
 }
 
-function Thumb({ runId, path }: { runId: string; path: string }) {
+function Thumb({ runId, path, size }: { runId: string; path: string; size: number }) {
   const archive = isArchiveEntryPath(path);
-  const image = useBlobUrl(archive ? null : `thumb|${runId}|${path}`, (signal) =>
-    loadThumbBlob(runId, path, signal),
+  // The size is part of the key: a bigger tile asks the server for a bigger rendition.
+  const image = useBlobUrl(archive ? null : `thumb|${runId}|${size}|${path}`, (signal) =>
+    loadThumbBlob(runId, path, signal, size),
   );
   if (image.url) return <img className="thumb-img" src={image.url} alt="" draggable={false} />;
   const failed = archive || image.status === "error";
@@ -103,6 +120,7 @@ const Tile = memo(function Tile({
   index,
   column,
   runId,
+  thumbSize,
   active,
   selected,
   onKeyDown,
@@ -114,6 +132,7 @@ const Tile = memo(function Tile({
   index: number;
   column: number;
   runId: string;
+  thumbSize: number;
   active: boolean;
   selected: boolean;
   onKeyDown: (event: KeyboardEvent<HTMLDivElement>) => void;
@@ -145,7 +164,7 @@ const Tile = memo(function Tile({
       onFocus={() => onFocus(index)}
     >
       <span className="thumb-frame">
-        <Thumb runId={runId} path={row.sourcePath ?? ""} />
+        <Thumb runId={runId} path={row.sourcePath ?? ""} size={thumbSize} />
       </span>
       <span className="thumb-caption">
         {/* The tile's aria-label names the verdict; the shape is its visual twin (F2). */}
@@ -230,12 +249,17 @@ export function ThumbnailView() {
   );
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const width = useElementWidth(scrollRef, 800);
-  const columns = Math.max(1, Math.floor(width / TILE_WIDTH));
+  // 사진 크기: the examiner going through ten thousand pictures sets how big one is.
+  const thumbSizeName = useViewPrefs((s) => s.thumbSize);
+  const setThumbSize = useViewPrefs((s) => s.setThumbSize);
+  const tile = THUMB_SIZES[thumbSizeName];
+  const tileHeight = tileHeightFor(tile.tile);
+  const columns = Math.max(1, Math.floor(width / tile.tile));
   const rowCount = Math.ceil(sorted.length / columns);
   const virtualizer = useVirtualizer({
     count: rowCount,
     getScrollElement: () => scrollRef.current,
-    estimateSize: () => TILE_HEIGHT,
+    estimateSize: () => tileHeight,
     overscan: 2,
     initialRect: { width: 800, height: 600 },
   });
@@ -245,9 +269,13 @@ export function ThumbnailView() {
   const activeIndex = Math.min(active, Math.max(sorted.length - 1, 0));
   const pendingFocus = useRef<number | null>(null);
 
+  // "더 불러오기" raises the automatic scan's ceiling by a block, so one click pulls
+  // THUMB_LOAD_MORE_PAGES pages instead of one: ten thousand pictures used to be dozens of clicks.
+  const [extraRows, setExtraRows] = useState(0);
+  const scanCeiling = THUMB_AUTOLOAD_ROWS + extraRows;
   const wantMore = sorted.length < (lastVisibleRow + 3) * columns;
-  const filesCapped = useAutoLoad(cq, wantMore, THUMB_AUTOLOAD_ROWS);
-  const mediaCapped = useAutoLoad(media, wantMore, THUMB_AUTOLOAD_ROWS);
+  const filesCapped = useAutoLoad(cq, wantMore, scanCeiling);
+  const mediaCapped = useAutoLoad(media, wantMore, scanCeiling);
   const capped = filesCapped || mediaCapped;
   const scanned = cq.loadedCount + (withArtifacts ? media.loadedCount : 0);
   const paging =
@@ -255,7 +283,10 @@ export function ThumbnailView() {
     (withArtifacts && media.isFetching) ||
     (cq.canLoadMore && !filesCapped) ||
     (withArtifacts && media.canLoadMore && !mediaCapped);
+  // Raise the ceiling AND fetch now: the scan otherwise waits for the viewport to reach the end, so
+  // a click while looking at the top showed "불러오는 중…" and fetched nothing until a scroll.
   const loadMoreAll = () => {
+    setExtraRows((rows) => rows + THUMB_LOAD_MORE_PAGES * PAGE_SIZE);
     if (filesCapped) cq.loadMore();
     if (mediaCapped) media.loadMore();
   };
@@ -341,15 +372,53 @@ export function ThumbnailView() {
     () => sorted.filter((r) => selectedKeys.has(r.rowKey)),
     [sorted, selectedKeys],
   );
-  // Shell review tools (같은 해시 행에 태그 전파, digit tag keys) act on this selection too.
-  const sourceRef = useRef({ selectedRows, cq });
-  sourceRef.current = { selectedRows, cq };
+  // Shell review tools (같은 해시 행에 태그 전파, digit tag keys) act on this selection too, and
+  // J / K from the viewer walk the gallery: with a picture open big, the next key is the next
+  // picture. Without moveFocus those keys were disabled here ("행 목록이 열려 있지 않습니다").
+  const sourceRef = useRef({
+    selectedRows,
+    cq,
+    sorted,
+    activeIndex,
+    canLoadMore: false,
+    select,
+    moveTo: (_: number, __: boolean) => {},
+  });
+  sourceRef.current = {
+    selectedRows,
+    cq,
+    sorted,
+    activeIndex,
+    // Unscanned rows remain: a stop at the loaded end must not announce "none left".
+    canLoadMore: cq.canLoadMore || (withArtifacts && media.canLoadMore),
+    select,
+    moveTo: (index: number, domFocus: boolean) => {
+      setActive(index);
+      if (domFocus) pendingFocus.current = index;
+      virtualizer.scrollToIndex(Math.floor(index / columns), { align: "auto" });
+      publish(sorted[index]);
+    },
+  };
   useEffect(
     () =>
       registerRowSource({
         getSelectedRows: () => sourceRef.current.selectedRows,
+        getFocusedRow: () => sourceRef.current.sorted[sourceRef.current.activeIndex],
         patchRows: (keys, patch) => sourceRef.current.cq.patchRows(keys, patch),
         refetch: () => sourceRef.current.cq.refetch(),
+        moveFocus: (request) => {
+          const { sorted: rows, activeIndex: from, moveTo, canLoadMore } = sourceRef.current;
+          const target = rowFocusTarget(request, from, rows.length, (i) => rows[i]);
+          if (target === "end") return canLoadMore ? "unloaded" : "end";
+          if (target === "unloaded") return target;
+          moveTo(target, request.domFocus);
+          return "moved";
+        },
+        // A judged selection is done: the verdict flow clears (or trims) it before moving on, so
+        // the next R / X acts on the picture on screen, not the batch just judged.
+        clearSelection: () => sourceRef.current.select([]),
+        setSelection: (keys) => sourceRef.current.select(keys),
+        isShown: (key) => sourceRef.current.sorted.some((row) => row.rowKey === key),
       }),
     [],
   );
@@ -443,7 +512,11 @@ export function ThumbnailView() {
     </DisabledReason>
   );
   return (
-    <div className="view-pane thumb-view" data-media-blur={mediaBlur ? "" : undefined}>
+    <div
+      className="view-pane thumb-view"
+      data-media-blur={mediaBlur ? "" : undefined}
+      style={{ "--thumb-tile": `${tile.tile}px`, "--thumb-frame": `${tile.frame}px` } as CSSProperties}
+    >
       <div className="view-toolbar">
         <span className="view-count">
           이미지 {sorted.length.toLocaleString("ko-KR")}건 ({scanned.toLocaleString("ko-KR")}행 검사)
@@ -455,6 +528,20 @@ export function ThumbnailView() {
             {(Object.keys(THUMB_SORT_LABELS) as ThumbSort[]).map((key) => (
               <option key={key} value={key}>
                 {THUMB_SORT_LABELS[key]}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="view-field">
+          사진 크기
+          <select
+            data-testid="thumb-size"
+            value={thumbSizeName}
+            onChange={(event) => setThumbSize(event.target.value as ThumbSizeName)}
+          >
+            {(Object.keys(THUMB_SIZES) as ThumbSizeName[]).map((key) => (
+              <option key={key} value={key}>
+                {key}
               </option>
             ))}
           </select>
@@ -528,7 +615,7 @@ export function ThumbnailView() {
                 role="row"
                 aria-rowindex={item.index + 1}
                 className="thumb-row"
-                style={{ transform: `translateY(${item.start}px)`, height: TILE_HEIGHT }}
+                style={{ transform: `translateY(${item.start}px)`, height: tileHeight }}
               >
                 {tiles.map((row, col) => {
                   const index = start + col;
@@ -539,6 +626,7 @@ export function ThumbnailView() {
                       index={index}
                       column={col}
                       runId={runId ?? ""}
+                      thumbSize={tile.request}
                       active={index === activeIndex}
                       selected={selectedKeys.has(row.rowKey)}
                       onKeyDown={onKeyDown}
