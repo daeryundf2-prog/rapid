@@ -91,6 +91,4 @@ export const KEY_MAP = {
   pivotTimeline: "Alt+T",
   pivotTarget: "Alt+A",
   pivotSource: "Alt+S",
-  /** 보고서 포함 표시: the mark every report export needs (R is 관련 있음, so the report mark is Shift+R). */
-  markIncludeInReport: "Shift+R",
 } as const;
