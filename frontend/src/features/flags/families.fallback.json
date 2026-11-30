@@ -1,5 +1,5 @@
 {
- "version": "ef31f049a3fe1c7b",
+ "version": "0b83d4f873c8eb06",
  "families": [
   {
    "id": "sam-account",
@@ -6057,6 +6057,27 @@
     }
    ],
    "aux_columns": [
+    {
+     "key": "application_path",
+     "semantic": "path",
+     "label": "앱 실행 파일 경로",
+     "format": "path"
+    },
+    {
+     "key": "application_name_status",
+     "label": "앱 이름 확인 상태",
+     "value_labels": {
+      "matched": "증거 속 실행 파일과 일치",
+      "appid-not-matched-in-evidence": "증거에서 해당 실행 파일을 찾지 못함"
+     }
+    },
+    {
+     "key": "application_name_basis",
+     "label": "앱 이름 근거",
+     "value_labels": {
+      "crc64-appid-of-shortcut-target": "바로가기 대상 경로의 CRC-64 일치"
+     }
+    },
     {
      "key": "destlist_file_droid",
      "label": "Droid 파일 ID",
