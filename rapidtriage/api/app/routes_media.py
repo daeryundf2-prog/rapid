@@ -86,7 +86,7 @@ def stored_ocr_sidecar(store: RunJobStore, run_id: str, source_path: Path) -> di
         "status": found.get("status"),
         "source": "analysis",
         "analysis_id": found.get("analysis_id"),
-        "source_path": str(source_path),
+        "source_path": str(found.get("source_path") or ""),
     }
 
 
