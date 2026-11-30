@@ -31,11 +31,6 @@ export interface RecordHeadProps {
   model: RecordHeadModel;
   target: ViewerTarget;
   row: GridRow | null;
-  /**
-   * 인용 복사 (the viewer.cite command). Not drawn any more — the ⋯ 메뉴와 팔레트가 같은 명령을
-   * 이미 가지고 있었다. Still accepted so the viewer keeps compiling while it is cleaned up there.
-   */
-  cite?: { reason?: string; run: () => void };
   onOpen: (open: RecordOpen) => void;
 }
 
