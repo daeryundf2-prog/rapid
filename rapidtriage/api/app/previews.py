@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import plistlib
-from datetime import datetime
+from datetime import datetime, timezone
 from itertools import islice
 from pathlib import Path
 from xml.parsers.expat import ExpatError
@@ -112,7 +112,9 @@ def build_plist_preview(source_path: Path) -> dict[str, object]:
         elif isinstance(value, bytes):
             lines.append(f"{path}: 이진 데이터 ({len(value)}바이트)")
         elif isinstance(value, datetime):
-            lines.append(f"{path}: 날짜 {value.isoformat()}")
+            # plistlib returns naive datetimes that hold UTC; name the zone so it never reads as local time.
+            moment = value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+            lines.append(f"{path}: 날짜 {moment.isoformat().replace('+00:00', 'Z')} (UTC)")
         elif isinstance(value, plistlib.UID):
             lines.append(f"{path}: UID {value.data}")
         else:

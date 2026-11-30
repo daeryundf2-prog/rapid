@@ -11,6 +11,7 @@ import unittest
 import wave
 import zipfile
 import zlib
+from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlparse
@@ -287,6 +288,18 @@ class RapidTriageApiTests(unittest.TestCase):
                     self.assertEqual(preview["viewer_metadata"]["source_format"], "plist")
                     self.assertIn('$["Nested"]["Enabled"]: True', preview["text"])
                     self.assertIn('$["Data"]: 이진 데이터 (2바이트)', preview["text"])
+
+    def test_property_list_preview_labels_dates_as_utc(self) -> None:
+        # plistlib returns naive datetimes holding UTC; a bare wall clock reads as local time.
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "settings.plist"
+            for encoding in (plistlib.FMT_XML, plistlib.FMT_BINARY):
+                with self.subTest(encoding=encoding):
+                    path.write_bytes(plistlib.dumps({"LastLogin": datetime(2025, 5, 27, 1, 51, 29)}, fmt=encoding))
+
+                    preview = build_source_preview("run-1", path)
+
+                    self.assertIn('$["LastLogin"]: 날짜 2025-05-27T01:51:29Z (UTC)', preview["text"])
 
     def test_property_list_preview_withholds_protected_store_contents(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
