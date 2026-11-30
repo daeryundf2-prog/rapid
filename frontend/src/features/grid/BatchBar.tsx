@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { announce } from "../../a11y";
 import { KeyCap } from "../../commands/CommandButton";
 import { verdictShortcut } from "../../commands/verdict";
 import { isChipStatus } from "../../components/StatusChip";
@@ -90,6 +91,13 @@ export function BatchBar({
   onNote,
   onHeight,
 }: BatchBarProps) {
+  // The count is the one thing the bar changes about the world; read it out, not just paint it.
+  useEffect(() => {
+    if (visible && selectedCount > 0) {
+      announce(`선택 ${selectedCount.toLocaleString("ko-KR")}건`);
+    }
+  }, [visible, selectedCount]);
+
   const [tag, setTag] = useState("");
   const [noteOpen, setNoteOpen] = useState(false);
   const [note, setNote] = useState("");
