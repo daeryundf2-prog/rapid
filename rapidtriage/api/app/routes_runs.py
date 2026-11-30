@@ -24,6 +24,7 @@ from ...core.case_db.search import case_search_hit_type
 from ...core.columnar_store import query_columnar_artifact_records
 from ...core.eventlog_channels import ChannelFilter
 from ...core.extract import DEFAULT_EXTRACT_MANIFEST_NAME, ExtractError, run_extract
+from ...core.files import KNOWN_GOOD_FEED_FILE_SUFFIXES
 from ...core.indicators import (
     IndicatorSummaryError,
     build_indicator_ti_enrichment_package,
@@ -39,9 +40,18 @@ from ...core.jobs import (
     fresh_retry_output_dir,
     run_output_dir,
 )
+from ...core.rules import YARA_RULE_EXTS
 from ...core.run.plan import PlanTargetError, plan_counts_brief, validate_skip_targets
 from ...core.visible_capabilities import build_visible_capability_response
-from .analyses import ANALYSIS_OUTPUT_ROOTS_ENV, extra_analysis_roots, run_scope
+from .analyses import (
+    ANALYSIS_OUTPUT_ROOTS_ENV,
+    ANALYSIS_ROOTS_ENV,
+    _root_forms,
+    confine_path,
+    extra_analysis_roots,
+    lexical_absolute_path,
+    run_scope,
+)
 from .analysis_kinds import cross_case_eligibility
 from .artifact_filter import (
     FILES_COLLECTIONS,
@@ -55,7 +65,7 @@ from .artifact_filter import (
     parse_field_filters,
 )
 from .artifact_sort import SORT_ORDERS, paginate_sorted_artifact_output
-from .case_workspace import checked_local_path, checked_output_path
+from .case_workspace import as_422, checked_local_path, checked_output_path
 from .dashboard import (
     build_run_dashboard,
     notes_output_dir,
@@ -333,35 +343,99 @@ def checked_run_output_dir(output_dir: str | None, *, root: str, mode: str, read
     return None
 
 
-def checked_run_inputs(root: str, rules: str | None, known_good_hash_feeds: Sequence[str]) -> tuple[str, str | None, tuple[str, ...]]:
-    """``root``, rule file and known-good feeds inside ``RAPIDTRIAGE_ANALYSIS_ROOTS`` (422 otherwise; R1)."""
+#: What a rule file may be named (``core.rules.detect_rule_format``: YARA-lite, JSON, YAML).
+RULE_FILE_SUFFIXES = frozenset({".json", ".yaml", ".yml", *YARA_RULE_EXTS})
+RUN_INPUT_FILE_SCOPE = f"런 증거 루트·출력 폴더 또는 서버 허용 루트({ANALYSIS_ROOTS_ENV}·{ANALYSIS_OUTPUT_ROOTS_ENV})"
+
+
+def run_input_file_roots(root: str, output_dir: str | Path) -> list[Path]:
+    """Where a run may read a file the request names (rule file, known-good feed).
+
+    The run's own evidence root and output folder (both already checked against
+    the server roots) plus every configured server root. The run's own folders
+    are the floor, so a deployment that set no root list still confines these
+    files: a feed's bytes are copied into the output folder that the output-file
+    API serves (``archive_known_good_feeds``) and a rule file is read and
+    parsed, so an unconfined path hands server files to whoever holds a token.
+    """
+    roots = _root_forms([root, str(output_dir)])
+    for env in (ANALYSIS_ROOTS_ENV, ANALYSIS_OUTPUT_ROOTS_ENV):
+        roots.extend(form for form in extra_analysis_roots(env) if form not in roots)
+    return roots
+
+
+def checked_run_input_file(
+    raw: str, *, label: str, roots: list[Path], suffixes: frozenset[str] | set[str], allow_dir: bool = False
+) -> str:
+    """A file a run reads: inside ``roots`` (422, like every other run path) and of a kind its reader supports (400)."""
+    try:
+        lexical = lexical_absolute_path(raw, label=label)
+        confine_path(lexical, roots, label=label, scope=RUN_INPUT_FILE_SCOPE)
+    except HTTPException as exc:
+        raise as_422(exc) from exc
+    if Path(lexical).suffix.lower() not in suffixes and not (allow_dir and Path(lexical).is_dir()):
+        raise HTTPException(
+            status_code=400,
+            detail=f"{label} 파일 형식을 지원하지 않습니다({', '.join(sorted(suffixes))}): {lexical}",
+        )
+    return lexical
+
+
+def checked_run_inputs(
+    root: str,
+    rules: str | None,
+    known_good_hash_feeds: Sequence[str],
+    *,
+    mode: str,
+    read_only: bool,
+    output_dir: str | None,
+) -> tuple[str, str | None, str | None, tuple[str, ...]]:
+    """Every path a run request names: ``root``, output folder, rule file, known-good feeds (422/400; R1·R10).
+
+    ``root`` follows ``RAPIDTRIAGE_ANALYSIS_ROOTS`` and the output folder
+    ``RAPIDTRIAGE_ANALYSIS_OUTPUT_ROOTS``; the rule file and the feeds must lie
+    under the run's own root/output folder or a configured root
+    (``run_input_file_roots``), which also holds with neither list set.
+    """
     checked_root = checked_local_path(root, label="런 증거", confine_to_analysis_roots=True)
+    checked_output = checked_run_output_dir(output_dir, root=checked_root, mode=mode, read_only=read_only)
+    file_roots = run_input_file_roots(
+        checked_root,
+        checked_output or default_run_output_dir(Path(checked_root).resolve(), mode, read_only=read_only),
+    )
     checked_rules = (
-        checked_local_path(rules, label="규칙 파일", confine_to_analysis_roots=True) if rules and rules.strip() else None
+        checked_run_input_file(rules, label="규칙 파일", roots=file_roots, suffixes=RULE_FILE_SUFFIXES)
+        if rules and rules.strip()
+        else None
     )
     feeds = tuple(
-        checked_local_path(path.strip(), label="known-good 해시 피드", confine_to_analysis_roots=True)
+        checked_run_input_file(
+            path.strip(),
+            label="known-good 해시 피드",
+            roots=file_roots,
+            suffixes=KNOWN_GOOD_FEED_FILE_SUFFIXES,
+            allow_dir=True,
+        )
         for path in known_good_hash_feeds
         if path.strip()
     )
-    return checked_root, checked_rules, feeds
+    return checked_root, checked_output, checked_rules, feeds
 
 
 def run_request_from_body(request: RunCreateRequest, *, root: str | None = None, output_dir: str | None = None) -> RunRequest:
     """``RunRequest`` for a ``POST /api/runs`` body (also case runs: ``root``/``output_dir`` overrides).
 
-    Paths are confined to the server roots (``checked_run_inputs``,
-    ``checked_run_output_dir``; 422). ``skip_groups``/``skip_tasks`` are
+    Paths are confined to the server roots and to the run's own folders
+    (``checked_run_inputs``; 422/400). ``skip_groups``/``skip_tasks`` are
     run-plan ids (400 with a Korean message for unknown or unskippable ids).
     """
-    root, rules, known_good_hash_feeds = checked_run_inputs(
-        root if root is not None else request.root, request.rules, request.known_good_hash_feeds
-    )
-    output_dir = checked_run_output_dir(
-        output_dir if output_dir is not None else request.output_dir,
-        root=root,
+    root, output_dir, rules, known_good_hash_feeds = checked_run_inputs(
+        root if root is not None else request.root,
+        request.rules,
+        request.known_good_hash_feeds,
         mode=request.mode,
         read_only=request.read_only,
+        output_dir=output_dir if output_dir is not None else request.output_dir,
     )
     skip_groups: tuple[str, ...] = ()
     skip_tasks: tuple[str, ...] = ()
@@ -401,9 +475,15 @@ def check_retry_paths(job: RunJob, *, resume: bool) -> None:
     otherwise re-run against evidence or into a folder outside them.
     """
     request = job.request
-    root, _, _ = checked_run_inputs(request.root, request.rules, request.known_good_hash_feeds)
     target = job.output_dir() if resume else fresh_retry_output_dir(job)
-    checked_run_output_dir(str(target) if target is not None else None, root=root, mode=request.mode, read_only=request.read_only)
+    checked_run_inputs(
+        request.root,
+        request.rules,
+        request.known_good_hash_feeds,
+        mode=request.mode,
+        read_only=request.read_only,
+        output_dir=str(target) if target is not None else None,
+    )
 
 
 def build_runs_router(

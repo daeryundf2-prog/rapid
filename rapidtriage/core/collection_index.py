@@ -260,6 +260,15 @@ class Entry(NamedTuple):
     visible: bool
     dirent: os.DirEntry[str] | None = None
 
+    @property
+    def name(self) -> str:
+        return os.path.basename(self.path)
+
+    def is_symlink(self) -> bool:
+        if self.dirent is not None:
+            return self.dirent.is_symlink()
+        return stat.S_ISLNK(self.stat().st_mode)
+
     def stat(self, *, follow_symlinks: bool = False) -> os.stat_result:
         if self.dirent is not None and (not follow_symlinks or self.info is None):
             return self.dirent.stat(follow_symlinks=follow_symlinks)

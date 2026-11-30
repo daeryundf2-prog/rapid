@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import errno
 import os
 import sys
 import tempfile
@@ -163,6 +164,35 @@ class EvidencePathCacheTests(unittest.TestCase):
                 collect(root, "*")
                 self.assertEqual(rglob.call_count, 3)
                 self.assertEqual(files_module._EVIDENCE_PATH_CACHE, {})
+
+    def test_lazy_snapshot_walk_runs_outside_scope_lock(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            path = root / "sample"
+            path.touch()
+            enable_evidence_path_cache()
+            original = files_module._walk_evidence_paths
+
+            def check_walk(*args, **kwargs):
+                self.assertFalse(files_module.current_scope().lock.locked())
+                yield from original(*args, **kwargs)
+
+            with mock.patch.object(files_module, "_walk_evidence_paths", side_effect=check_walk):
+                self.assertEqual(list(iter_evidence_paths(root)), [path])
+
+    def test_cached_stat_error_retains_windows_sharing_violation(self) -> None:
+        from rapidtriage.core.collector_errors import classify_collector_error
+
+        enable_evidence_path_cache()
+        path = files_module._SnapshotPath("synthetic-source")
+        locked = PermissionError(errno.EACCES, "synthetic read failure", str(path))
+        locked.winerror = 32
+        with mock.patch.object(Path, "stat", side_effect=locked) as stat:
+            for _ in range(2):
+                with self.assertRaises(PermissionError) as raised:
+                    path.stat()
+                self.assertEqual(classify_collector_error(raised.exception), "locked")
+            stat.assert_called_once()
 
     def test_literal_pattern_casing_follows_selected_pathlib_behavior(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

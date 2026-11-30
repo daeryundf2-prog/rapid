@@ -11,10 +11,9 @@ import re
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 
-from ...core.files import sorted_evidence_paths
 from ...core.forensic_accuracy import build_accuracy_gate
 from ...core.models import ArtifactRecord
-from .._walk import iter_evidence_paths
+from .._walk import iter_evidence_paths, sorted_evidence_files
 from .antiforensics import redact_recovery_passwords
 from .common import build_forensic_review, iter_windows_user_homes
 from .ese import ESE_SCAN_READ_SIZE, build_ese_string_pivots, probe_ese_database
@@ -743,8 +742,8 @@ def build_execution_registry_record(path: Path, key: str, values: Mapping[str, s
 
 def collect_native_amcache_hives(root: Path) -> Iterable[ArtifactRecord]:
     seen: set[Path] = set()
-    for path in sorted_evidence_paths(root):
-        if not path.is_file() or path.name.upper() != AMCACHE_HIVE_NAME:
+    for path in sorted_evidence_files(root):
+        if path.name.upper() != AMCACHE_HIVE_NAME:
             continue
         resolved = path.resolve()
         if resolved in seen:
@@ -755,8 +754,8 @@ def collect_native_amcache_hives(root: Path) -> Iterable[ArtifactRecord]:
 
 def collect_native_shimcache_system_hives(root: Path) -> Iterable[ArtifactRecord]:
     seen: set[Path] = set()
-    for path in sorted_evidence_paths(root):
-        if not path.is_file() or path.name.upper() != SYSTEM_HIVE_NAME:
+    for path in sorted_evidence_files(root):
+        if path.name.upper() != SYSTEM_HIVE_NAME:
             continue
         resolved = path.resolve()
         if resolved in seen:
@@ -1156,8 +1155,8 @@ def build_shimcache_schema_entry_record(
 
 def collect_native_bam_dam_system_hives(root: Path) -> Iterable[ArtifactRecord]:
     seen: set[Path] = set()
-    for path in sorted_evidence_paths(root):
-        if not path.is_file() or path.name.upper() != SYSTEM_HIVE_NAME:
+    for path in sorted_evidence_files(root):
+        if path.name.upper() != SYSTEM_HIVE_NAME:
             continue
         resolved = path.resolve()
         if resolved in seen:
@@ -1469,8 +1468,8 @@ def build_bam_dam_schema_entry_record(
 
 def collect_native_userassist_ntuser_hives(root: Path) -> Iterable[ArtifactRecord]:
     seen: set[Path] = set()
-    for path in sorted_evidence_paths(root):
-        if not path.is_file() or path.name.upper() != NTUSER_HIVE_NAME:
+    for path in sorted_evidence_files(root):
+        if path.name.upper() != NTUSER_HIVE_NAME:
             continue
         resolved = path.resolve()
         if resolved in seen:
@@ -2375,8 +2374,8 @@ def srum_export_row_has_required_columns(row: Mapping[str, object]) -> bool:
 
 
 def collect_srum_imports(root: Path) -> Iterable[ArtifactRecord]:
-    for path in sorted_evidence_paths(root):
-        if not path.is_file() or path.suffix.lower() not in SRUM_IMPORT_SUFFIXES:
+    for path in sorted_evidence_files(root):
+        if path.suffix.lower() not in SRUM_IMPORT_SUFFIXES:
             continue
         if "srum" not in str(path).lower() and "srudb" not in str(path).lower():
             continue

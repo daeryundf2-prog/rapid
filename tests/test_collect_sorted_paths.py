@@ -33,6 +33,32 @@ class SortedEvidencePathsTests(unittest.TestCase):
             new_path.touch()
             self.assertIn(new_path, files.sorted_evidence_paths(root, files_only=True))
 
+    def test_indexed_file_walk_matches_main_order_pruning_and_link_policy(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            for name in ("z", "a", "rapidtriage-run-old"):
+                (root / name).mkdir()
+                (root / name / "data").touch()
+            sample = root / "root-file"
+            sample.touch()
+            if os.name != "nt":
+                (root / "file-alias").symlink_to(sample)
+                (root / "directory-alias").symlink_to(root / "z", target_is_directory=True)
+            expected = [sample, root / "z/data", root / "a/data"]
+            self.assertEqual(list(files.iter_evidence_files(root)), expected)
+            for engine in ("python", "rust"):
+                with self.subTest(engine=engine), patch.dict(os.environ, {"RAPIDTRIAGE_COLLECT_ENGINE": engine}):
+                    files.enable_evidence_path_cache(root)
+                    try:
+                        with patch.object(os, "scandir", side_effect=AssertionError("reopened the evidence tree")):
+                            self.assertEqual(list(files.iter_evidence_files(root)), expected)
+                            self.assertEqual(files.sorted_evidence_files(root), sorted(expected))
+                            sample.unlink()
+                            self.assertNotIn(sample, files.sorted_evidence_files(root))
+                            sample.touch()
+                    finally:
+                        files.disable_evidence_path_cache(root)
+
     def test_case_ties_retain_walk_order_for_both_views(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

@@ -152,6 +152,7 @@ def iter_files_no_links(
     every: int = CANCEL_CHECK_EVERY,
     prune_dir: Callable[[Path], bool] | None = None,
     stats: WalkStats | None = None,
+    scandir: Callable | None = None,
 ) -> Iterator[Path]:
     """Regular files below ``root`` (depth first, names sorted per directory), links skipped.
 
@@ -161,12 +162,13 @@ def iter_files_no_links(
     """
     stats = stats if stats is not None else WalkStats()
     every = max(1, int(every))
+    list_directory = os.scandir if scandir is None else scandir
     pending: list[Path] = [Path(root)]
     walked = 0
     while pending:
         current = pending.pop()
         try:
-            with os.scandir(current) as iterator:
+            with list_directory(current) as iterator:
                 entries = sorted(iterator, key=lambda item: item.name)
         except OSError:
             stats.unreadable_dirs += 1

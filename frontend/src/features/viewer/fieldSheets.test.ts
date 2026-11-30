@@ -10,6 +10,8 @@ import {
   recordLayout,
   sheetForType,
 } from "./fieldSheets";
+import { makeRecordField } from "./record";
+import { metaLabel } from "./views/metaLabels";
 
 function artifact(
   type: string,
@@ -219,5 +221,49 @@ describe("field sheets: every family", () => {
     // Not a logon event: nothing is invented.
     const other = recordLayout(artifact("eventlog-event", { event_id: "7045" }));
     expect(other.core.some((e) => e.missing)).toBe(false);
+  });
+
+  it("coding-agent turn: 본문 · 역할 · 도구 in 핵심 with Korean labels, the whole prompt kept", () => {
+    // 8,192 characters is the parser's text limit (TEXT_LIMIT); the display clip is 600.
+    const prompt = `${"프롬프트 본문 ".repeat(1000)}끝`.slice(0, 8192);
+    const layout = recordLayout(
+      artifact(
+        "agent-message",
+        {
+          timestamp_utc: "2026-11-20T04:05:06+00:00",
+          role: "user",
+          attribution: "user",
+          text: prompt,
+          model: "claude-opus-4",
+          tool_name: "Bash",
+          command_line: "rg -n needle src",
+          session_id: "5f0c",
+          cwd: "/home/dori/work",
+        },
+        "claude-code",
+      ),
+    );
+    expect(layout.sheet.id).toBe("ai-agent");
+    const byKey = new Map(layout.core.map((e) => [e.key, e]));
+    expect([...byKey].map(([key, entry]) => [key, entry.label])).toEqual([
+      ["timestamp_utc", "시각"],
+      ["role", "역할"],
+      ["attribution", "입력 주체"],
+      ["text", "본문"],
+      ["tool_name", "도구"],
+      ["command_line", "명령"],
+      ["model", "모델"],
+      ["session_id", "세션 ID"],
+      ["cwd", "작업 폴더"],
+    ]);
+    expect(byKey.get("timestamp_utc")?.format).toBe("time");
+    // The prompt is kept whole: the meta view folds it behind 전체 보기 (LongValue) instead of cutting it.
+    expect(byKey.get("text")?.raw).toBe(prompt);
+    const field = makeRecordField("text", byKey.get("text")?.raw);
+    expect(field.truncated).toBe(true);
+    expect(field.full).toBe(prompt);
+    // The Korean labels come from META_LABELS too, for any agent key outside the sheet.
+    expect(metaLabel("call_id")).toBe("도구 호출 ID");
+    expect(metaLabel("use_count")).toBe("제출 횟수");
   });
 });

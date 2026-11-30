@@ -3776,7 +3776,9 @@ class RapidTriageApiTests(unittest.TestCase):
             suspicious.write_text("needle exfil staging note\n", encoding="utf-8")
             disguised = root / "holiday.jpg"
             disguised.write_bytes(b"MZ\x90\x00not actually a jpeg")
-            feed = Path(tmp_dir) / "known-good.csv"
+            # The feed lies in the case folder: a run only reads rule/feed files from its own
+            # root or output folder (or a server root) -- see checked_run_inputs.
+            feed = root / "known-good.csv"
             feed.write_text(hashlib.sha256(known_good.read_bytes()).hexdigest() + "\n", encoding="utf-8")
             client = api_test_client(RunJobStore())
 

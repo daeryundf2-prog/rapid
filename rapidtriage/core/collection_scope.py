@@ -18,6 +18,7 @@ class CollectionScope:
     root: Path | None
     legacy: bool
     snapshots: dict[str, _EvidencePathSnapshot] = field(default_factory=dict)
+    sorted_files: dict[str, list[Path]] = field(default_factory=dict)
     stats: dict[tuple[str, bool], object] = field(default_factory=dict)
     resolves: dict[tuple[str, bool], str] = field(default_factory=dict)
     lock: threading.Lock = field(default_factory=threading.Lock)

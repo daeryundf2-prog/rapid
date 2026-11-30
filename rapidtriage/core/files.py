@@ -43,7 +43,7 @@ from .hash_cache import (
     hash_cache_assessment,
 )
 from .input_root import InputRoot, resolve_input_root
-from .link_safe_walk import RootLinkGuard, info_is_link
+from .link_safe_walk import RootLinkGuard, info_is_link, iter_files_no_links
 from .models import FileCandidate
 from .native_engines import collection_index_enabled
 from .recovery import (
@@ -254,10 +254,10 @@ def iter_evidence_paths(root: Path, pattern: str = "*") -> Iterable[Path]:
     for the same root, a sub-root, or a simple name pattern are answered from
     that snapshot with results identical to the uncached walk.
     """
-    if current_scope() is not None and _evidence_pattern_is_cacheable(pattern):
+    scope = current_scope()
+    if scope is not None and _evidence_pattern_is_cacheable(pattern):
         cached = _cached_evidence_paths(root, pattern)
         if cached is not None:
-            scope = current_scope()
             if scope.index is None:
                 yield from cached
             else:
@@ -265,6 +265,54 @@ def iter_evidence_paths(root: Path, pattern: str = "*") -> Iterable[Path]:
             return
     for path, _relative in _walk_evidence_paths(root, pattern):
         yield path
+
+
+def iter_evidence_files(root: Path) -> Iterable[Path]:
+    """Files below ``root`` (run-output folders pruned) **without a stat per path**.
+
+    ``iter_evidence_paths(root, "*")`` yields every path and callers then ask each one
+    ``is_file()``. On a mounted volume that is one stat per entry: over WSL's drvfs the same
+    subtree took 2.56 s that way and 0.16 s through a directory walk (16x), and a C: drive has
+    millions of entries. ``iter_files_no_links`` already knows which names are files and skips
+    links that would lead out of ``root``.
+    """
+    root_path = Path(root)
+
+    def prune(path: Path) -> bool:
+        try:
+            relative_parts = path.relative_to(root_path).parts
+        except ValueError:
+            relative_parts = path.parts
+        return _relative_has_tool_output_dir(root_path, relative_parts)
+
+    if collection_index.index_for(root_path) is not None:
+        # Share main's link policy and per-directory order. Indexed paths also
+        # verify the enumerated identity when a provider opens one for reading.
+        for path in iter_files_no_links(root_path, prune_dir=prune, scandir=collection_index.scandir):
+            yield _SnapshotPath(path)
+    else:
+        yield from iter_files_no_links(root_path, prune_dir=prune)
+
+
+def sorted_evidence_files(root: Path) -> list[Path]:
+    """``iter_evidence_files`` in the case-insensitive path order collectors scan in.
+
+    Inside a run (the evidence path cache is on) the list is built once per root: a dozen
+    collectors ask for the same files and a mounted volume is slow to walk even once.
+    """
+    scope = current_scope()
+    if scope is None:
+        return sorted(iter_evidence_files(root), key=lambda item: str(item).lower())
+    root_key = str(root) if scope.index is not None else _evidence_cache_key(root)
+    with scope.lock:
+        cached = scope.sorted_files.get(root_key)
+    if cached is None:
+        files = sorted(iter_evidence_files(root), key=lambda item: str(item).lower())
+        with scope.lock:
+            cached = scope.sorted_files.setdefault(root_key, files) if scope.active else files
+    elif scope.index is not None:
+        return [path for path in cached if collection_index.present(path)]
+    return list(cached)
 
 
 def _walk_evidence_paths(
@@ -440,6 +488,7 @@ def disable_evidence_path_cache(root: Path | None = None) -> None:
         scope.index.close()
         scope.index = None
     scope.snapshots.clear()
+    scope.sorted_files.clear()
     scope.stats.clear()
     scope.resolves.clear()
 
@@ -448,6 +497,7 @@ class _StatError(NamedTuple):
     errno: int | None
     strerror: str | None
     filename: object
+    winerror: int | None
 
 
 class _SnapshotPath(type(Path())):  # type: ignore[misc]
@@ -498,12 +548,15 @@ class _SnapshotPath(type(Path())):  # type: ignore[misc]
                 # Keep only the error fields: caching the exception itself
                 # would pin its traceback (and every caller frame's locals,
                 # e.g. decoded images) for the rest of the run.
-                cached = _StatError(exc.errno, exc.strerror, exc.filename)
+                cached = _StatError(exc.errno, exc.strerror, exc.filename, getattr(exc, "winerror", None))
             scope.stats[key] = cached
         if isinstance(cached, _StatError):
             # A fresh instance per raise (OSError(errno, ...) maps to the
             # matching subclass, e.g. FileNotFoundError).
-            raise OSError(cached.errno, cached.strerror, cached.filename)
+            error = OSError(cached.errno, cached.strerror, cached.filename)
+            if cached.winerror is not None:
+                error.winerror = cached.winerror
+            raise error
         return cached
 
     def _memo_mode(self) -> int | None:
@@ -571,21 +624,26 @@ def _cached_evidence_paths(root: Path, pattern: str) -> Iterable[Path] | None:
         return None
     with scope.lock:
         located = _locate_evidence_snapshot(root, root_key, scope)
-        if located is None:
-            if not root.is_dir():
+    if located is None:
+        if not root.is_dir():
+            return None
+        # Walking a mounted volume can take minutes. Other workers may build
+        # concurrently; publish only if no overlapping snapshot won the race.
+        entries = [
+            (_SnapshotPath(path), str(relative))
+            for path, relative in _walk_evidence_paths(root, "*", on_lstat=_memo_walk_lstat)
+        ]
+        with scope.lock:
+            if not scope.active:
                 return None
-            entries = [
-                (_SnapshotPath(path), str(relative))
-                for path, relative in _walk_evidence_paths(root, "*", on_lstat=_memo_walk_lstat)
-            ]
-            snapshot = _EvidencePathSnapshot(str(root), entries)
-            # An ancestor snapshot answers every sub-root, so drop snapshots
-            # this one now covers to keep memory bounded to one tree.
-            prefix = root_key.rstrip(os.sep) + os.sep
-            for key in [key for key in scope.snapshots if key.startswith(prefix)]:
-                del scope.snapshots[key]
-            scope.snapshots[root_key] = snapshot
-            located = (snapshot, "")
+            located = _locate_evidence_snapshot(root, root_key, scope)
+            if located is None:
+                snapshot = _EvidencePathSnapshot(str(root), entries)
+                prefix = root_key.rstrip(os.sep) + os.sep
+                for key in [key for key in scope.snapshots if key.startswith(prefix)]:
+                    del scope.snapshots[key]
+                scope.snapshots[root_key] = snapshot
+                located = (snapshot, "")
     snapshot, sub_relative = located
     matcher = None if pattern == "*" else _evidence_name_matcher(pattern)
     if not sub_relative:

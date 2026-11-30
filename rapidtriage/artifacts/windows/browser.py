@@ -13,11 +13,10 @@ from typing import Any
 from urllib.parse import parse_qs, unquote_plus, urlparse
 
 from ...core.ai_service_domains import AI_CHAT_SERVICE_DOMAINS
-from ...core.files import sorted_evidence_paths
 from ...core.forensic_accuracy import build_accuracy_gate
 from ...core.models import ArtifactRecord
 from ...core.sqlite_snapshot import sqlite_snapshot_reference
-from .._walk import iter_evidence_paths
+from .._walk import iter_evidence_paths, sorted_evidence_files
 from .browser_analytics import (
     ANALYTICS_COOKIE_NAMES,
     ANALYTICS_PARSER,
@@ -545,8 +544,8 @@ def cache_entry_record(context: BrowserRowContext, entry: Mapping[str, object], 
 
 
 def collect_webcachev01_artifacts(root: Path) -> Iterable[ArtifactRecord]:
-    for path in sorted_evidence_paths(root):
-        if not path.is_file() or path.name.lower() not in WEBCACHE_NAMES:
+    for path in sorted_evidence_files(root):
+        if path.name.lower() not in WEBCACHE_NAMES:
             continue
         stat_result = path.stat()
         ese_probe = probe_ese_database(path)
@@ -719,8 +718,8 @@ def browser_unique_preserve_order(values: Sequence[str]) -> list[str]:
 
 
 def collect_desktop_cloud_sync_db_artifacts(root: Path) -> Iterable[ArtifactRecord]:
-    for path in sorted_evidence_paths(root):
-        if not path.is_file() or not is_cloud_sync_db_candidate(path):
+    for path in sorted_evidence_files(root):
+        if not is_cloud_sync_db_candidate(path):
             continue
         stat_result = path.stat()
         schema_inventory = sqlite_sync_schema_inventory(path)
@@ -781,10 +780,10 @@ def collect_ai_service_export_artifacts(
     parser_version: str | None = None,
 ) -> Iterable[ArtifactRecord]:
     scanned = 0
-    for path in sorted_evidence_paths(root):
+    for path in sorted_evidence_files(root):
         if scanned >= MAX_AI_EXPORT_FILES:
             break
-        if not path.is_file() or path.suffix.lower() not in AI_EXPORT_SUFFIXES:
+        if path.suffix.lower() not in AI_EXPORT_SUFFIXES:
             continue
         if not is_ai_export_candidate_path(path):
             continue

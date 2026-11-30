@@ -142,10 +142,6 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
   }, [fileKey, path, runId, freeSha, preview?.container_path, hashedForFile]);
 
   const metaSize = metaState.status === "ok" ? metaState.data.size : null;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: auto-hash once per file when metadata arrives
-  useEffect(() => {
-    if (metaSize !== null && metaSize <= AUTO_HASH_MAX_BYTES) ensureSha256().catch(() => undefined);
-  }, [fileKey, metaSize]);
 
   // Decoded artifact rows carry the record's byte range (F2): hex opens there.
   const highlight = useMemo(
@@ -205,6 +201,14 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
   const recordFirst = target?.ref.collection === "artifacts" || target?.preferredMode === "meta";
   const tabs = tabModes(modes, recordFirst);
   const hasActiveTab = tabs.some((m) => m.mode === activeMode);
+
+  // The SHA-256 of a small file is read when the 메타 tab is on screen, which is where it is shown.
+  // Hashing every row the examiner passes through made the server read the whole file each time.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: hash once per file, when 메타 is shown
+  useEffect(() => {
+    if (activeMode !== "meta") return;
+    if (metaSize !== null && metaSize <= AUTO_HASH_MAX_BYTES) ensureSha256().catch(() => undefined);
+  }, [fileKey, metaSize, activeMode]);
   const selectMode = useCallback(
     (mode: ViewerMode) => {
       if (key) setUserMode({ key, mode });
@@ -425,7 +429,6 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
           modes.some((m) => m.mode === "sqlite" && m.available),
         )
       : null;
-  const citeCommand = byId(VIEWER_COMMAND_IDS.cite);
   const openRecordLocation = (open: RecordOpen) => {
     if (!target) return;
     if (open.kind === "route") {
@@ -531,13 +534,7 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
       <FlagBanner key={row?.rowKey ?? key ?? "none"} row={row} />
       {/* 함께 볼 것 (F19): ±5분 · 같은 대상 · 같은 원본 파일 with counts and keys. */}
       {target && row && headModel ? (
-        <RecordHead
-          model={headModel}
-          target={target}
-          row={row}
-          cite={{ reason: citeCommand.disabledReason?.(ctx), run: () => runCommand(citeCommand) }}
-          onOpen={openRecordLocation}
-        />
+        <RecordHead model={headModel} target={target} row={row} onOpen={openRecordLocation} />
       ) : null}
       {target ? <PivotStrip row={row} runId={target.runId} /> : null}
       <ModeTabs modes={modes} active={activeMode} onSelect={selectMode} recordFirst={recordFirst} />
