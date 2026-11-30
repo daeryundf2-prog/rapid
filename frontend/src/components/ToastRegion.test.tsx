@@ -38,6 +38,16 @@ describe("toast stack (visual-polish U-V7)", () => {
     expect(tones).toEqual(["error"]);
   });
 
+  it("keeps a failure visible after more than three later notices", () => {
+    render(<ToastRegion />);
+    act(() => {
+      pushToast("내보내기 실패", "error");
+      for (let i = 0; i < 5; i++) pushToast(`저장 ${i}번 성공`, "ok");
+    });
+    expect(screen.getByText("내보내기 실패")).toBeTruthy();
+    expect(screen.getAllByTestId("toast")).toHaveLength(TOAST_MAX + 1);
+  });
+
   it("Esc closes the toast the focus is in", () => {
     render(<ToastRegion />);
     act(() => {
@@ -48,6 +58,25 @@ describe("toast stack (visual-polish U-V7)", () => {
     close.focus();
     fireEvent.keyDown(close, { key: "Escape" });
     expect(screen.getAllByTestId("toast").map((t) => t.textContent)).toEqual(["첫 번째"]);
+  });
+
+  it("returns focus to an open dialog when its failure toast is dismissed", () => {
+    render(
+      <>
+        <main id="main" tabIndex={-1} />
+        <div role="dialog" aria-modal="true" aria-label="내보내기" tabIndex={-1}>
+          <button type="button">닫기</button>
+        </div>
+        <ToastRegion />
+      </>,
+    );
+    act(() => {
+      pushToast("실패", "error");
+    });
+    const close = screen.getByRole("button", { name: "알림 닫기 (Esc)" });
+    close.focus();
+    fireEvent.click(close);
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: /^닫기$/ }));
   });
 
   it("is not a live region (the shell's one polite region stays the only one)", () => {

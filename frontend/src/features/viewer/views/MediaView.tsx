@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { fetchMediaCue, fetchSourceBlob, type SourcePreview } from "../../../api/viewer";
 import { errorText, useBlobUrl } from "../useAsync";
+import { ViewerSkeleton } from "../ViewerSkeleton";
 import { Unavailable } from "./Unavailable";
 
 /** Media is loaded as a blob (auth header); larger files are opened externally. */
@@ -38,6 +39,7 @@ export function MediaView({ runId, preview, onCopy, onOpenOriginal }: MediaViewP
   const [cueError, setCueError] = useState<string | null>(null);
   // False once the element reports an error: a codec or container this browser does not play.
   const [playable, setPlayable] = useState(true);
+  const [mediaReady, setMediaReady] = useState(false);
   const sidecars = media.transcript_sidecars || [];
   const metadata = media.metadata || {};
 
@@ -74,9 +76,9 @@ export function MediaView({ runId, preview, onCopy, onOpenOriginal }: MediaViewP
           재생기로 확인하세요.
         </Unavailable>
       ) : blob.status === "error" ? (
-        <p className="viewer-error">미디어를 불러오지 못했습니다: {blob.error}</p>
+        <Unavailable onOpenOriginal={onOpenOriginal}>미디어를 불러오지 못했습니다: {blob.error}</Unavailable>
       ) : !blob.url ? (
-        <p className="viewer-note">미디어 불러오는 중…</p>
+        <ViewerSkeleton label="미디어 불러오는 중…" shape={isVideo ? "media" : "audio"} />
       ) : isVideo ? (
         // biome-ignore lint/a11y/useMediaCaption: evidence media has no caption track; transcript cues are listed below
         <video
@@ -88,6 +90,7 @@ export function MediaView({ runId, preview, onCopy, onOpenOriginal }: MediaViewP
           controls
           preload="metadata"
           aria-label={`${preview.name} 재생`}
+          onLoadedMetadata={() => setMediaReady(true)}
           onError={() => setPlayable(false)}
         />
       ) : (
@@ -101,6 +104,7 @@ export function MediaView({ runId, preview, onCopy, onOpenOriginal }: MediaViewP
           controls
           preload="metadata"
           aria-label={`${preview.name} 재생`}
+          onLoadedMetadata={() => setMediaReady(true)}
           onError={() => setPlayable(false)}
         />
       )}
@@ -128,11 +132,11 @@ export function MediaView({ runId, preview, onCopy, onOpenOriginal }: MediaViewP
                       type="button"
                       className="media-cue"
                       onClick={() => seek(cue.start)}
-                      disabled={!blob.url || !playable}
+                      disabled={!mediaReady || !playable}
                       title={
-                        blob.url && playable
+                        mediaReady && playable
                           ? `${cue.start}로 이동`
-                          : "미디어를 재생할 수 없어 이동할 수 없습니다."
+                          : "재생을 준비 중이거나 이 파일을 재생할 수 없습니다."
                       }
                     >
                       <span className="mono">

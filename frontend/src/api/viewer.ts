@@ -172,6 +172,11 @@ export interface JsonPreviewPayload {
   item_count?: number;
   item_limit?: number;
   truncated?: boolean;
+  line_info?: {
+    records?: Array<{ line: number; keys: string[] }>;
+    invalid_count?: number;
+    invalid_lines?: number[];
+  };
 }
 
 export interface XmlNode {

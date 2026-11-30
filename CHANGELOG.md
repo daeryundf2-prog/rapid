@@ -230,6 +230,14 @@
 
 ### Changed
 
+- Event-log rows (#154): default (triage) EVTX event rows keep `timestamp_source`, and
+  detection rows from native EVTX copy `evtx_binxml_status`, `evtx_channel_hint_source` and
+  `timestamp_source`, so the viewer can say whether the provider/channel/EventID and the time
+  came from the decoded System section. Those rows' `artifact_id` changes. `run --replay-audit`
+  of an audit written before this still carries review decisions: the carry match leaves these
+  three keys out when the original row lacks them (when both rows carry one, it still counts;
+  `rapidtriage/core/review_carryover.py` `ADDED_PROVENANCE_DETAIL_KEYS`).
+
 - Console colour modes: the top bar's 색상 모드 menu (keyboard: Tab, Enter or
   ↓, arrows, Enter) and a 화면 설정 dialog (radio group, also `app.settings`
   in the palette) offer 시스템 설정 따르기 (the default: the OS light/dark

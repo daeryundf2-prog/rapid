@@ -32,6 +32,7 @@ import { recordBanners } from "../banners";
 import { bytesOfHex, filterUtf16Strings, hexDump, utf16Strings } from "../binaryValue";
 import { locatorText } from "../citation";
 import { ROWS_FOR_SOURCE_COMMAND, writeClipboard } from "../commands";
+import { eventMeaning, eventTimestampMeaning } from "../eventMeaning";
 import { evidenceInfo, isSourceMissing, RECOVERY_LABELS } from "../evidenceInfo";
 import {
   bytesLabel,
@@ -566,6 +567,14 @@ function EntryValue({
     </span>
   );
   if (entry.format === "time" && scalar) {
+    if (
+      entry.timeKind === "event" &&
+      typeof fields.timestamp_status === "string" &&
+      fields.timestamp_status &&
+      fields.timestamp_status !== "ok"
+    ) {
+      return <ScalarReading raw={raw} text={flatValue(raw)} />;
+    }
     const { value, filetime } = preciseTime(fields, entry.key, raw);
     return (
       <TimeValue
@@ -700,7 +709,13 @@ function EntryList({
 }
 
 /** EventData / registry values: a name/value table, always visible under 핵심. */
-function ValueTable({ table }: { table: NonNullable<RecordLayout["table"]> }) {
+function ValueTable({
+  table,
+  hints,
+}: {
+  table: NonNullable<RecordLayout["table"]>;
+  hints?: Readonly<Record<string, string>>;
+}) {
   return (
     <table className="meta-kv" aria-label={table.label}>
       <thead>
@@ -715,6 +730,8 @@ function ValueTable({ table }: { table: NonNullable<RecordLayout["table"]> }) {
       </thead>
       <tbody>
         {table.rows.map((item, index) => {
+          const key = item.name.toLowerCase();
+          const hint = hints && Object.hasOwn(hints, key) ? hints[key] : undefined;
           return (
             // biome-ignore lint/suspicious/noArrayIndexKey: rows in record order (names may repeat)
             <tr key={index}>
@@ -729,6 +746,7 @@ function ValueTable({ table }: { table: NonNullable<RecordLayout["table"]> }) {
                 ) : (
                   <ScalarText name={`${table.key}.${item.name}`} value={item.value} />
                 )}
+                {hint ? <div className="meta-hint">{hint}</div> : null}
               </td>
             </tr>
           );
@@ -756,6 +774,17 @@ function RecordXml({ fields }: { fields: Record<string, unknown> }) {
   );
 }
 
+const RECORD_INTERPRETATION: Readonly<Record<string, string>> = {
+  shortcut:
+    "대상 경로·인수·시각은 바로 가기에 저장된 값입니다. 현재 대상의 상태나 실행 여부를 입증하지 않습니다.",
+  "prefetch-file":
+    "실행 횟수와 시각은 이 프리페치 파일의 기록입니다. 참조 경로가 있다고 해서 모두 열거나 실행했다는 뜻은 아닙니다.",
+  "prefetch-reference":
+    "파일이 실행 프로그램의 프리페치 참조 목록에 있습니다. 대상 파일을 직접 열거나 실행한 기록은 아닙니다.",
+  registry:
+    "키 마지막 기록은 키 단위 시각입니다. 어떤 값이 그때 바뀌었는지, 누가 바꿨는지는 이 시각만으로 알 수 없습니다.",
+};
+
 /** Decoded record, evidence first: 핵심 · table · 원본 레코드 · 출처 · 기타 필드. */
 function RecordSection({
   row,
@@ -772,6 +801,16 @@ function RecordSection({
   const json = JSON.stringify(isPlainObject(row?.fields.details) ? row?.fields.details : fields, null, 2);
   // A `view=list` grid row until its full record is loaded: say what is missing, never copy it as the record.
   const partial = useFullRecordStatus(row, runId);
+  // The event-log sheet also takes the per-file, chunk, summary and derived rows of the `eventlog` kind;
+  // only a single event (or its detection) gets an explanation and a time-source note.
+  const singleEvent =
+    row?.ref.collection !== "artifacts" ||
+    row.artifactType === "eventlog-event" ||
+    row.artifactType === "eventlog-detection";
+  const eventRecord =
+    singleEvent && (layout.sheet.id === "eventlog-event" || layout.sheet.id === "eventlog-detection");
+  const explanation = eventRecord ? eventMeaning(fields) : undefined;
+  const interpretation = RECORD_INTERPRETATION[layout.sheet.id];
   return (
     <section aria-labelledby="viewer-record-title" className="meta-record" data-sheet={layout.sheet.id}>
       <h3 className="viewer-subtitle" id="viewer-record-title">
@@ -801,9 +840,30 @@ function RecordSection({
           ) : null}
         </p>
       ) : null}
+      {eventRecord ? (
+        <section aria-label="이벤트 해설" className="meta-record-group">
+          <h4>이벤트 해설</h4>
+          {explanation ? (
+            <>
+              <p className="meta-hint">{explanation.meaning}</p>
+              <p className="meta-hint">
+                <strong>기록 조건:</strong> {explanation.trigger}
+              </p>
+            </>
+          ) : (
+            <p className="meta-hint">
+              이 ID·제공자·채널 조합은 해설이 없습니다. 아래 원본 값과 메시지를 확인하세요.
+            </p>
+          )}
+          <p className="meta-hint">
+            <strong>시각:</strong> {eventTimestampMeaning(fields)}
+          </p>
+        </section>
+      ) : null}
       {layout.core.length ? (
         <section aria-label="레코드 핵심" className="meta-record-group">
           <h4>핵심</h4>
+          {interpretation ? <p className="meta-hint">{interpretation}</p> : null}
           <EntryList entries={layout.core} fields={fields} runId={runId} columns={columns} />
         </section>
       ) : null}
@@ -816,21 +876,21 @@ function RecordSection({
           <h4>
             {layout.table.label} {layout.table.rows.length}개
           </h4>
-          <ValueTable table={layout.table} />
+          <ValueTable table={layout.table} hints={explanation?.fields} />
         </section>
       ) : null}
       {hasEventRecord(row?.artifactType, fields) ? <RecordXml fields={fields} /> : null}
       {layout.provenance.length ? (
-        <section aria-label="레코드 출처" className="meta-record-group">
-          <h4>출처</h4>
+        <details className="viewer-details meta-record-group" data-testid="record-provenance">
+          <summary>레코드 출처 {layout.provenance.length}개</summary>
           <EntryList entries={layout.provenance} fields={fields} runId={runId} columns={columns} />
-        </section>
+        </details>
       ) : null}
       {layout.other.length ? (
-        <section aria-label="레코드 기타 필드" className="meta-record-group" data-testid="record-other">
-          <h4>기타 필드 {layout.other.length}개</h4>
+        <details className="viewer-details meta-record-group" data-testid="record-other">
+          <summary>기타 필드 {layout.other.length}개</summary>
           <EntryList entries={layout.other} fields={fields} runId={runId} columns={columns} />
-        </section>
+        </details>
       ) : null}
     </section>
   );
@@ -1057,6 +1117,7 @@ export function MetaView({
       ) : null}
       {hasRecord ? (
         <RecordSection
+          key={`record:${row?.rowKey ?? locatorText(target)}`}
           row={row}
           layout={layout}
           runId={target.runId}
@@ -1181,8 +1242,12 @@ export function MetaView({
           ) : null}
         </section>
       ) : null}
-      <section aria-label="검증 상태">
-        <h3 className="viewer-subtitle">검증 상태</h3>
+      <details
+        className="viewer-details"
+        data-testid="viewer-validation"
+        key={`validation:${locatorText(target)}`}
+      >
+        <summary>검증 상태</summary>
         <dl className="viewer-dl">
           {previewStatus ? (
             <>
@@ -1206,7 +1271,7 @@ export function MetaView({
             </ul>
           </details>
         ) : null}
-      </section>
+      </details>
       <section aria-label="리뷰 상태">
         <h3 className="viewer-subtitle">리뷰</h3>
         <dl className="viewer-dl">

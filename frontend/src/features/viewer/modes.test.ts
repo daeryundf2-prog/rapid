@@ -33,13 +33,16 @@ describe("resolveModes — one case per preview_type", () => {
     expect(reason(result, "source")).toBe(REASONS.documentHere);
   });
 
-  it("text from .docx extraction → document", () => {
-    const result = resolveModes({
-      target: target(),
-      preview: preview({ preview_type: "text", extension: ".docx" }),
-    });
-    expect(result.best).toBe("document");
-  });
+  it.each([".docx", ".hwp", ".hwpx", ".xlsx", ".cell", ".xls", ".pptx", ".show", ".ppt"])(
+    "text extracted from %s opens in the document view",
+    (extension) => {
+      const result = resolveModes({
+        target: target(),
+        preview: preview({ preview_type: "text", extension }),
+      });
+      expect(result.best).toBe("document");
+    },
+  );
 
   it("json → source", () => {
     const result = resolveModes({
