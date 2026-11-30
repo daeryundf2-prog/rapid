@@ -66,6 +66,9 @@ export const docsCollection: CollectionDef = {
         textStatus: str(raw.text_status),
         textReason: str(raw.text_reason),
         encrypted: raw.encrypted === true,
+        // 글자 수 (core/doc_text.DocumentText.as_metadata): what separates a document with
+        // something in it from a 2 MB file whose pages are empty.
+        textLength: typeof raw.text_length === "number" ? raw.text_length : null,
       },
     );
   },
@@ -88,6 +91,25 @@ export const docsCollection: CollectionDef = {
           .filter(Boolean)
           .join(" — "),
     }),
+    // Next to 본문 so the state and the amount read together: 본문 있음 · 12 글자 is a stub.
+    col.field(
+      "textLength",
+      "글자 수",
+      90,
+      ["analysis", "compact"],
+      (r) => (r.fields.textLength as number | null) ?? null,
+      {
+        align: "right",
+        format: (r) => {
+          const length = r.fields.textLength;
+          return typeof length === "number" ? length.toLocaleString("ko-KR") : "—";
+        },
+        tooltip: (r) =>
+          typeof r.fields.textLength === "number"
+            ? `추출한 본문 ${r.fields.textLength.toLocaleString("ko-KR")}자 — 정렬·숫자 필터(cf=textLength>500)로 알맹이 없는 문서를 내린다`
+            : "본문 글자 수를 기록하지 않은 행입니다",
+      },
+    ),
     col.field("keywords", "일치 키워드", 180, ["analysis"], (r) => fieldStr(r, "keywords")),
     col.field("preview", "미리보기", 360, ["analysis"], (r) => fieldStr(r, "preview")),
     col.field("size", "크기", 90, ["analysis", "compact"], (r) => (r.fields.size as number | null) ?? null, {

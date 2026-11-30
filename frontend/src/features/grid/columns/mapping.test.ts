@@ -46,6 +46,21 @@ describe("API row -> GridRow mapping", () => {
     expect(row.fields.keywordCount).toBe(2);
   });
 
+  it("docs: 글자 수 is a default column, so an empty document sorts away from a real one", () => {
+    const stub = map("docs", { path: "C:/ev/empty.docx", kind: "docx", size: 2_000_000, text_length: 0 }, 0);
+    const real = map("docs", { path: "C:/ev/plan.docx", kind: "docx", size: 40_000, text_length: 18_422 }, 1);
+    expect(stub.fields.textLength).toBe(0);
+    expect(real.fields.textLength).toBe(18422);
+    // A row whose collector recorded no length is null, not 0: "모름" and "비었음" are different.
+    expect(map("docs", { path: "C:/ev/old.pdf", kind: "pdf" }, 2).fields.textLength).toBeNull();
+    const column = COLLECTIONS.docs.columns.find((c) => c.id === "textLength");
+    expect(column?.header).toBe("글자 수");
+    expect(column?.presets).toContain("analysis");
+    expect(column?.value(stub)).toBe(0);
+    expect(column?.value(real)).toBe(18422);
+    expect(column?.format?.(real)).toBe("18,422");
+  });
+
   it("timeline: /events/{index}, summary is the title", () => {
     const row = map(
       "timeline",
