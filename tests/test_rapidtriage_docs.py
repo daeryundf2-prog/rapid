@@ -61,12 +61,43 @@ def write_minimal_pdf(path: Path, text: str) -> None:
 
 
 def write_minimal_xlsx(path: Path, text: str) -> None:
+    # Shared strings only: no worksheet part, so search must still find the strings.
     with zipfile.ZipFile(path, "w") as archive:
         archive.writestr("xl/sharedStrings.xml", f"<sst><si><t>{text}</t></si></sst>")
+
+
+XLSX_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+
+
+def write_xlsx_workbook(path: Path, shared: list[str], sheets: list[tuple[str, str, str]]) -> None:
+    """Workbook whose sheets (name, rels Target, sheetData XML) resolve through workbook.xml.rels.
+
+    OOXML part names are arbitrary; Excel writes ``sheetN.xml`` but other producers do not.
+    """
+    with zipfile.ZipFile(path, "w") as archive:
         archive.writestr(
-            "xl/worksheets/sheet1.xml",
-            '<worksheet><sheetData><row><c r="A1" t="s"><v>0</v></c></row></sheetData></worksheet>',
+            "xl/workbook.xml",
+            f'<workbook xmlns:r="{XLSX_REL}"><sheets>'
+            + "".join(f'<sheet name="{name}" sheetId="{i}" r:id="rId{i}"/>' for i, (name, _, _) in enumerate(sheets, 1))
+            + "</sheets></workbook>",
         )
+        archive.writestr(
+            "xl/_rels/workbook.xml.rels",
+            "<Relationships>"
+            + "".join(
+                f'<Relationship Id="rId{i}" Type="{XLSX_REL}/worksheet" Target="{target}"/>'
+                for i, (_, target, _) in enumerate(sheets, 1)
+            )
+            + "</Relationships>",
+        )
+        for _, target, data in sheets:
+            part = target.lstrip("/") if target.startswith("/") else f"xl/{target}"
+            archive.writestr(part, f"<worksheet><sheetData>{data}</sheetData></worksheet>")
+        archive.writestr("xl/sharedStrings.xml", "<sst>" + "".join(f"<si><t>{s}</t></si>" for s in shared) + "</sst>")
+
+
+def write_minimal_xlsx_workbook(path: Path, text: str) -> None:
+    write_xlsx_workbook(path, [text], [("Sheet1", "worksheets/data.xml", '<row><c r="A1" t="s"><v>0</v></c></row>')])
 
 
 def write_minimal_pptx(path: Path, text: str) -> None:
@@ -112,7 +143,7 @@ def write_minimal_mail_container(path: Path, text: str) -> None:
 
 
 class RapidTriageDocsTests(unittest.TestCase):
-    def test_xlsx_extraction_resolves_cell_references_without_listing_unused_strings(self) -> None:
+    def test_xlsx_extraction_resolves_cell_references_and_keeps_unused_strings_searchable(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             path = Path(tmp_dir) / "ledger.xlsx"
             with zipfile.ZipFile(path, "w") as archive:
@@ -127,8 +158,55 @@ class RapidTriageDocsTests(unittest.TestCase):
             text = extract_text(path, "xlsx")
             preview, _ = extract_redacted_text(path, "xlsx", include_layout=True)
 
-        self.assertEqual(text, "Quarter 42 Memo")
-        self.assertEqual(preview.splitlines(), ["xl/worksheets/sheet.xml", "B5: Quarter\tC5: 42\tD5: Memo"])
+        # Text no cell references (left over from earlier edits) is still evidence for keyword search.
+        self.assertEqual(text.split(), ["Quarter", "42", "Memo", "Unused"])
+        self.assertEqual(
+            preview.splitlines(),
+            [
+                "xl/worksheets/sheet.xml",
+                "B5: Quarter\tC5: 42\tD5: Memo",
+                "",
+                "xl/sharedStrings.xml (셀이 참조하지 않는 공유 문자열)",
+                "Unused",
+            ],
+        )
+
+    def test_xlsx_extraction_finds_worksheets_through_workbook_relationships(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            path = Path(tmp_dir) / "payments.xlsx"
+            write_xlsx_workbook(
+                path,
+                ["Payee", "ORPHAN-SHARED-STRING", "Archived"],
+                [
+                    ("Payments", "worksheets/data.xml", '<row><c r="A1" t="s"><v>0</v></c></row>'),
+                    ("Old", "/xl/archive/old.xml", '<row><c r="B2" t="s"><v>2</v></c></row>'),
+                ],
+            )
+
+            text = extract_text(path, "xlsx")
+            preview, _ = extract_redacted_text(path, "xlsx", include_layout=True)
+
+        self.assertEqual(text.split(), ["Payee", "Archived", "ORPHAN-SHARED-STRING"])
+        self.assertEqual(
+            preview.splitlines(),
+            [
+                "Payments (xl/worksheets/data.xml)",
+                "A1: Payee",
+                "",
+                "Old (xl/archive/old.xml)",
+                "B2: Archived",
+                "",
+                "xl/sharedStrings.xml (셀이 참조하지 않는 공유 문자열)",
+                "ORPHAN-SHARED-STRING",
+            ],
+        )
+
+    def test_xlsx_extraction_without_worksheets_searches_shared_strings(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            path = Path(tmp_dir) / "strings.xlsx"
+            write_minimal_xlsx(path, "Payee")
+
+            self.assertEqual(extract_text(path, "xlsx"), "Payee")
 
     def test_xlsx_extraction_caps_expansion_from_repeated_shared_values(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

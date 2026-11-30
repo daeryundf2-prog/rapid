@@ -19,14 +19,14 @@ test.beforeAll(async ({ request }) => {
 import base64, sys, wave, zipfile
 from pathlib import Path
 from tests.test_parser_quality_core import build_hwp
-from tests.test_rapidtriage_docs import write_minimal_docx, write_minimal_pdf, write_minimal_pptx, write_minimal_xlsx
+from tests.test_rapidtriage_docs import write_minimal_docx, write_minimal_pdf, write_minimal_pptx, write_minimal_xlsx_workbook
 
 root = Path(sys.argv[1])
 root.mkdir()
 write_minimal_docx(root / 'word.docx', 'Word sample')
 write_minimal_pdf(root / 'page.pdf', 'PDF sample')
 write_minimal_pptx(root / 'slides.pptx', 'Slide sample')
-write_minimal_xlsx(root / 'book.xlsx', 'Cell sample')
+write_minimal_xlsx_workbook(root / 'book.xlsx', 'Cell sample')
 (root / 'legacy.hwp').write_bytes(build_hwp('HWP sample'))
 with zipfile.ZipFile(root / 'document.hwpx', 'w') as z:
     z.writestr('Contents/section0.xml', '<section xmlns:h="test"><h:p><h:t>HWPX sample</h:t></h:p></section>')

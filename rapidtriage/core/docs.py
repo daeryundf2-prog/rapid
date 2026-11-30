@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import platform
+import posixpath
 import re
 import struct
 import zipfile
@@ -1068,19 +1069,24 @@ def _extract_office_open_xml_text(
     max_member_count: int = MAX_ZIP_TEXT_MEMBER_COUNT,
     include_layout: bool = False,
 ) -> str:
-    part_pattern = {
-        "docx": r"word/document\.xml",
-        "pptx": r"ppt/slides/slide[^/]*\.xml",
-        "xlsx": r"xl/worksheets/sheet[^/]*\.xml",
-    }[kind]
     with zipfile.ZipFile(path) as archive:
-        parts = [name for name in archive.namelist() if re.fullmatch(part_pattern, name)]
-        parts.sort(key=lambda name: (int(match[1]) if (match := re.search(r"([0-9]{1,12})\.xml$", name)) else 0, name))
-        names = parts.copy()
-        shared_name = "xl/sharedStrings.xml"
-        has_shared = kind == "xlsx" and shared_name in archive.namelist()
+        members = set(archive.namelist())
+        if kind == "xlsx":
+            sheets = _xlsx_sheet_parts(
+                archive,
+                members,
+                max_member_bytes=max_member_bytes,
+                max_total_bytes=max_total_bytes,
+                max_member_count=max_member_count,
+            )
+        else:
+            part_pattern = r"word/document\.xml" if kind == "docx" else r"ppt/slides/slide[^/]*\.xml"
+            sheets = [(name, name) for name in sorted(members, key=_part_order) if re.fullmatch(part_pattern, name)]
+        parts = [part for _, part in sheets]
+        names = [*parts, *(name for name in XLSX_INDEX_PARTS if kind == "xlsx" and name in members)]
+        has_shared = kind == "xlsx" and XLSX_SHARED_STRINGS in members
         if has_shared:
-            names.append(shared_name)
+            names.append(XLSX_SHARED_STRINGS)
         _check_zip_member_limits(
             archive,
             names,
@@ -1089,19 +1095,21 @@ def _extract_office_open_xml_text(
             max_member_count=max_member_count,
         )
         shared = (
-            [_office_text(item) for item in safe_xml_fromstring(archive.read(shared_name)).findall("{*}si")]
+            [_office_text(item) for item in safe_xml_fromstring(archive.read(XLSX_SHARED_STRINGS)).findall("{*}si")]
             if has_shared
             else []
         )
+        used_shared: set[int] = set()
         sections: list[str] = []
         layouts: list[str] = []
         remaining = max_total_bytes or MAX_EXTRACT_TEXT_BYTES
-        for name in parts:
+        for label, name in sheets:
             root = safe_xml_fromstring(archive.read(name))
             if kind == "xlsx":
-                rows, values = _xlsx_rows(root, shared, max_chars=remaining - len(name) - 2)
+                heading = name if label == name else f"{label} ({name})"
+                rows, values = _xlsx_rows(root, shared, used_shared, max_chars=remaining - len(heading) - 2)
                 if rows:
-                    section = "\n".join([name, *rows])
+                    section = "\n".join([heading, *rows])
                     remaining -= len(section) + 2
                     sections.append(" ".join(values))
                     if include_layout:
@@ -1116,6 +1124,13 @@ def _extract_office_open_xml_text(
                     sections.append(body)
                     if include_layout and kind == "pptx":
                         layouts.append(f"{name.rsplit('/', 1)[-1]}\n{body}")
+        # Shared strings no cell references (text left from earlier edits, or a workbook whose
+        # sheets cannot be read) are still keyword-search evidence; they follow the sheets.
+        unused = [text.strip() for index, text in enumerate(shared) if index not in used_shared and text.strip()]
+        if unused:
+            sections.append(" ".join(unused))
+            if include_layout:
+                layouts.append("\n".join([f"{XLSX_SHARED_STRINGS} (셀이 참조하지 않는 공유 문자열)", *unused]))
         plain = "\n\n".join(sections)
         canonical = " ".join(plain.split())
         if canonical != plain and redact_document_text(path, canonical) != canonical:
@@ -1147,7 +1162,9 @@ def _office_text(node: ET.Element) -> str:
     return "".join(pieces)
 
 
-def _xlsx_rows(sheet: ET.Element, shared: list[str], *, max_chars: int) -> tuple[list[str], list[str]]:
+def _xlsx_rows(
+    sheet: ET.Element, shared: list[str], used_shared: set[int], *, max_chars: int
+) -> tuple[list[str], list[str]]:
     rows: list[str] = []
     values: list[str] = []
     for row in sheet.iterfind("./{*}sheetData/{*}row"):
@@ -1156,12 +1173,13 @@ def _xlsx_rows(sheet: ET.Element, shared: list[str], *, max_chars: int) -> tuple
             value = cell.findtext("{*}v") or ""
             match cell.get("t"):
                 case "s":
-                    # Shared strings are a lookup table, not displayed rows; unused entries stay out.
+                    # Shared strings are a lookup table; the caller lists the ones no cell uses.
                     if not re.fullmatch(r"[0-9]{1,12}", value):
                         continue
                     index = int(value)
                     if index >= len(shared):
                         continue
+                    used_shared.add(index)
                     value = shared[index]
                 case "inlineStr":
                     value = _office_text(cell)
@@ -1179,6 +1197,62 @@ def _xlsx_rows(sheet: ET.Element, shared: list[str], *, max_chars: int) -> tuple
         if cells:
             rows.append("\t".join(cells))
     return rows, values
+
+
+XLSX_SHARED_STRINGS = "xl/sharedStrings.xml"
+XLSX_WORKBOOK = "xl/workbook.xml"
+XLSX_WORKBOOK_RELS = "xl/_rels/workbook.xml.rels"
+XLSX_INDEX_PARTS = (XLSX_WORKBOOK, XLSX_WORKBOOK_RELS)
+
+
+def _part_order(name: str) -> tuple[int, str]:
+    """``sheet2.xml`` before ``sheet10.xml``."""
+    match = re.search(r"([0-9]{1,12})\.xml$", name)
+    return (int(match[1]) if match else 0, name)
+
+
+def _xlsx_sheet_parts(
+    archive: zipfile.ZipFile,
+    members: set[str],
+    *,
+    max_member_bytes: int,
+    max_total_bytes: int,
+    max_member_count: int,
+) -> list[tuple[str, str]]:
+    """``(sheet name, part)`` in workbook order, resolved through ``workbook.xml.rels``.
+
+    OOXML worksheet part names are arbitrary (Excel writes ``sheetN.xml``, other producers do
+    not). Worksheet parts the workbook does not list follow, labelled by part name.
+    """
+    sheets: list[tuple[str, str]] = []
+    listed: set[str] = set()
+    if XLSX_WORKBOOK in members and XLSX_WORKBOOK_RELS in members:
+        _check_zip_member_limits(
+            archive,
+            list(XLSX_INDEX_PARTS),
+            max_member_bytes=max_member_bytes,
+            max_total_bytes=max_total_bytes,
+            max_member_count=max_member_count,
+        )
+        targets: dict[str, str] = {}
+        for rel in safe_xml_fromstring(archive.read(XLSX_WORKBOOK_RELS)).iterfind("{*}Relationship"):
+            target = rel.get("Target") or ""
+            if rel.get("TargetMode") == "External" or not (rel.get("Type") or "").endswith("/worksheet") or not target:
+                continue
+            # Targets are relative to xl/ unless absolute within the package; never outside it.
+            part = posixpath.normpath(target[1:] if target.startswith("/") else posixpath.join("xl", target))
+            targets[rel.get("Id") or ""] = part
+        for sheet in safe_xml_fromstring(archive.read(XLSX_WORKBOOK)).iterfind("./{*}sheets/{*}sheet"):
+            rel_id = next((value for key, value in sheet.attrib.items() if key.startswith("{") and key.endswith("}id")), "")
+            part = targets.get(rel_id, "")
+            if part in members and part not in listed:
+                sheets.append((sheet.get("name") or part, part))
+                listed.add(part)
+    extra = sorted(
+        (name for name in members if re.fullmatch(r"xl/worksheets/[^/]+\.xml", name) and name not in listed),
+        key=_part_order,
+    )
+    return [*sheets, *((name, name) for name in extra)]
 
 
 def _extract_open_document_text(
