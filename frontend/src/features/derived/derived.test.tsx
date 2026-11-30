@@ -217,6 +217,14 @@ describe("RDP direction · EXIF state · auto logon", () => {
       expect(familyById("sam-account")?.core_columns.find((c) => c.key === "user_name")?.semantic).toBe(
         "account",
       );
+      // 클라우드 계열의 기본 열은 백엔드가 실제로 내보내는 키여야 한다. shared_with 와
+      // photo_taken_time 은 어느 수집기도 내지 않아, 하나는 사람 이름 칸에 링크 개수가
+      // 찍히고 하나는 영구 빈 열이었다.
+      const cloudCore = familyById("cloud")?.core_columns.map((c) => c.key) ?? [];
+      expect(cloudCore).toContain("sharing_link_count");
+      expect(cloudCore).toContain("permission_count");
+      expect(cloudCore).not.toContain("shared_with");
+      expect(cloudCore).not.toContain("photo_taken_time");
     } finally {
       setCatalog(null);
     }

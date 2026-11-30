@@ -1,5 +1,5 @@
 {
- "version": "ef31f049a3fe1c7b",
+ "version": "5925d4ace5cf5059",
  "families": [
   {
    "id": "sam-account",
@@ -2639,12 +2639,9 @@
      "format": "bytes"
     },
     {
-     "key": "shared_with",
-     "semantic": "person_recipient",
-     "label": "공유 대상",
-     "aliases": [
-      "sharing_link_count"
-     ]
+     "key": "sharing_link_count",
+     "label": "공유 링크 수",
+     "format": "number"
     },
     {
      "key": "ip_address",
@@ -2657,10 +2654,9 @@
      "format": "mono"
     },
     {
-     "key": "photo_taken_time",
-     "label": "촬영 시각",
-     "format": "time",
-     "ts_kind": "taken"
+     "key": "permission_count",
+     "label": "공유 권한 수",
+     "format": "number"
     },
     {
      "key": "latitude",
