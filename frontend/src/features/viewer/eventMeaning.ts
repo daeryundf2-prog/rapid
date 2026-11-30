@@ -7,7 +7,8 @@ interface EventMeaning {
 const securityAccount = {
   targetusername: "로그온 성공 또는 실패의 대상 계정. 요청 주체와는 다를 수 있습니다.",
   logontype: "Windows가 분류한 로그온 방식. 유형 3은 네트워크, 10은 원격 대화형입니다.",
-  ipaddress: "이 이벤트에 기록된 연결 출발지. 비어 있거나 ‘-’이면 출발지를 알 수 없습니다.",
+  ipaddress:
+    "이 이벤트에 기록된 네트워크 출발지 주소. 대화형·서비스 로그온처럼 네트워크 출발지가 없는 로컬 로그온은 ‘-’(또는 ::1·127.0.0.1)로 기록됩니다.",
 };
 
 // Microsoft Learn, Windows Security Auditing: event-4624, -4625, -4672, -4688, -4697, -4698, -1102.

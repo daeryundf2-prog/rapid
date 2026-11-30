@@ -480,6 +480,13 @@ describe("MetaView evidence-first record (viewer redesign)", () => {
     expect(explanation.textContent).not.toContain("이벤트가 로그에 기록된 시스템 시각");
   });
 
+  it("4624 IpAddress: ‘-’ is explained as a logon without a network origin, not an unknown remote one", () => {
+    render4624({ ...LOGON, event_data: { ...LOGON.event_data, IpAddress: "-" } });
+    const table = screen.getByRole("table", { name: "EventData" }).textContent ?? "";
+    expect(table).toContain("네트워크 출발지가 없는 로컬 로그온은 ‘-’");
+    expect(table).not.toContain("출발지를 알 수 없습니다");
+  });
+
   it("a per-file event-log row gets no event explanation or time-source note", () => {
     render4624(
       { source_format: "evtx", parser: "windows-eventlog-inventory", channel: "Security" },
