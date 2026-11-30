@@ -677,6 +677,19 @@ export const DOMAINS: readonly DomainDef[] = [
         target: a("windows-prefetch", ["prefetch-reference"]),
         detail: true,
       },
+      {
+        id: "exec-superfetch",
+        label: "SuperFetch(Ag*.db)",
+        target: a("windows-prefetch", ["superfetch-db"]),
+        note: "SysMain이 Prefetch 폴더에 남기는 비공개 포맷 파일입니다 — 파일 인벤토리와 경계 있는 문자열 후보만 보여 줍니다",
+      },
+      {
+        id: "exec-superfetch-candidates",
+        label: "SuperFetch 경로 후보(증거 아님)",
+        target: a("windows-prefetch", ["superfetch-path-candidate"]),
+        detail: true,
+        nonEvidence: true,
+      },
       { id: "exec-all", label: "실행 흔적 전체", target: a("windows-execution") },
       {
         id: "exec-amcache",
@@ -804,6 +817,18 @@ export const DOMAINS: readonly DomainDef[] = [
         id: "exec-feature-usage",
         label: "작업 표시줄 사용(FeatureUsage)",
         target: { ...a("windows-registry", ["execution-feature-usage"]), cols: ["details.user"] },
+      },
+      {
+        id: "exec-recent-apps",
+        label: "RecentApps 실행 프로그램",
+        target: { ...a("windows-registry", ["recent-apps-entry"]), cols: ["details.user"] },
+        note: "Windows 10 1607~1709에서만 기록되는 키입니다 — 이후 버전 이미지의 값은 남아 있는 과거 기록입니다",
+      },
+      {
+        id: "exec-recent-apps-items",
+        label: "RecentApps 최근 항목",
+        target: { ...a("windows-registry", ["recent-apps-item"]), cols: ["details.user"] },
+        detail: true,
       },
       {
         id: "exec-pca-files",

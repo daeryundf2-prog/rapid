@@ -240,6 +240,8 @@ TIMELINE_FIELD_MAP: dict[str, tuple[TimelineField, ...]] = {
     "execution-pca": (F("last_run_at", "run"), F("event_at", "pca-event"), F("key_last_written_at", "last-written", scope="key")),
     "execution-feature-usage": (F("key_last_written_at", "last-written", scope="key"),),
     "registry-taskband-pin": (F("key_last_written_at", "last-written", scope="key"),),
+    "recent-apps-entry": (F("last_run_at", "run"), F("key_last_written_at", "last-written", scope="key")),
+    "recent-apps-item": (F("last_accessed_at", "last-accessed"), F("key_last_written_at", "last-written", scope="key")),
     "linux-utmp": (F("timestamp", "session-record"),),
     "linux-wtmp": (F("timestamp", "session-record"),),
     "linux-btmp": (F("timestamp", "failed-logon"),),
