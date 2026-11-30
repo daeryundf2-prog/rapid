@@ -10,7 +10,7 @@ from pathlib import Path
 
 from ..e01_extract_engine import load_extract_extension
 from ..files import _relative_has_tool_output_dir, iter_evidence_files
-from ..link_safe_walk import info_is_link
+from ..link_safe_walk import WalkStats, info_is_link
 
 # Path, logical size, integer nanoseconds and the stat-compatible seconds summary.
 FileMetadata = tuple[Path, int, int, float]
@@ -24,13 +24,23 @@ def _walk_paths(root: Path) -> Iterator[Path]:
         yield root
 
 
-def _directory_metadata(root: Path, read_directory: DirectoryReader) -> Iterator[FileMetadata]:
+def _directory_metadata(
+    root: Path, read_directory: DirectoryReader, stats: WalkStats | None = None
+) -> Iterator[FileMetadata]:
     # Match iter_evidence_files: sorted entries, files first, then directories
     # popped from a stack. Bounded scans depend on this order.
+    stats = stats if stats is not None else WalkStats()
     pending = [root]
     while pending:
         directory = pending.pop()
-        for name, is_dir, reparse, size, mtime_ns in sorted(read_directory(directory)):
+        try:
+            entries = read_directory(directory)
+        except (PermissionError, FileNotFoundError):
+            if directory == root:
+                raise
+            stats.unreadable_dirs += 1
+            continue
+        for name, is_dir, reparse, size, mtime_ns in sorted(entries):
             path = directory / name
             if is_dir:
                 if not reparse and not _relative_has_tool_output_dir(root, path.relative_to(root).parts):
@@ -47,9 +57,9 @@ def _directory_metadata(root: Path, read_directory: DirectoryReader) -> Iterator
 
 def fingerprint_metadata(
     root: Path, live: bool, max_files: int
-) -> tuple[Iterable[Path | FileMetadata], dict[str, str]]:
+) -> tuple[Iterable[Path | FileMetadata], dict[str, str | int]]:
     """Restart a failed native enumeration from the root before publishing any rows."""
-    selection = {"backend": "walk", "reason": "default", "requested": "live" if live else "walk"}
+    selection: dict[str, str | int] = {"backend": "walk", "reason": "default", "requested": "live" if live else "walk"}
     walk = _walk_paths(root)
     if not live:
         return walk, selection
@@ -65,12 +75,15 @@ def fingerprint_metadata(
         if reader is None:
             selection["reason"] = problem or "Windows directory enumeration unavailable in this build"
             return walk, selection
-        rows = _directory_metadata(root, reader)
+        stats = WalkStats()
+        rows = _directory_metadata(root, reader, stats)
         # Keep one lookahead for the existing truncation check. Buffering
         # the bounded result allows an all-or-nothing backend fallback.
         result = list(islice(rows, max_files + 1)) if max_files > 0 else list(rows)
     except OSError as exc:
         selection["reason"] = f"directory enumeration failed ({exc})"
         return walk, selection
-    selection.update(backend="FindFirstFileExW", reason="requested metadata-only directory listing")
+    selection.update(
+        backend="FindFirstFileExW", reason="requested metadata-only directory listing", unreadable_dirs=stats.unreadable_dirs
+    )
     return result, selection

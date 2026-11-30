@@ -92,6 +92,35 @@ class LiveFingerprintListingTests(unittest.TestCase):
         self.assertEqual(payload["listing"]["backend"], "walk")
         self.assertIn("native query denied", payload["listing"]["reason"])
 
+    def test_native_listing_keeps_readable_files_when_child_directories_are_unreadable(self):
+        denied = self.root / "System Volume Information"
+        denied.mkdir()
+        (denied / "hidden").write_bytes(b"synthetic")
+        missing = self.root / "b/deep"
+        scandir = os.scandir
+
+        def restricted_scandir(directory):
+            if directory == denied:
+                raise PermissionError(13, "Access is denied", str(directory))
+            if directory == missing:
+                raise FileNotFoundError(2, "Directory disappeared", str(directory))
+            return scandir(directory)
+
+        with patch.object(os, "scandir", restricted_scandir):
+            expected = fields(build_run_input_fingerprint(self.root))
+            with patch("rapidtriage.core.run.fingerprint_listing.sys.platform", "win32"), patch(
+                "rapidtriage.core.run.fingerprint_listing.load_extract_extension",
+                return_value=(Mock(list_windows_directory=directory_rows), ""),
+            ), patch.object(Path, "stat", autospec=True, side_effect=Path.stat) as path_stat:
+                payload = build_run_input_fingerprint(self.root, live_listing=True)
+
+        self.assertEqual(payload["listing"]["backend"], "FindFirstFileExW")
+        self.assertEqual(payload["listing"]["unreadable_dirs"], 2)
+        self.assertEqual(fields(payload), expected)
+        file_paths = {self.root / name for name, _, _ in expected}
+        self.assertTrue(file_paths)
+        self.assertFalse(any(call.args[0] in file_paths for call in path_stat.call_args_list))
+
     def test_restart_after_a_partial_native_listing(self):
         expected = fields(build_run_input_fingerprint(self.root))
         reader = Mock(side_effect=[directory_rows(self.root), OSError("directory query unavailable")])
