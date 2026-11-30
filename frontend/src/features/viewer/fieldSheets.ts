@@ -6,11 +6,14 @@
  * docs/rapidtriage-output-schemas.md); several aliases of one fact are listed together and shown
  * once.
  *
- * Every other key of the record is classified, never dropped:
+ * Every other key of the record is classified, never dropped, and listed in groups that are folded
+ * by default (one click opens them; 핵심 and the record's table stay expanded):
  *  - 출처 (provenance): source path, container file hashes, record offsets, parser, decode state;
- *  - 기타 필드: anything else, expanded, with a humanised label (raw key as the tooltip);
+ *  - 기타 필드: anything else, with a humanised label (raw key as the tooltip);
  *  - 내부 검증 정보(증거 아님): governance/validation keys only (commercial_*, validation_*,
- *    blockers, *_plan*, readiness, grade …) — folded at the bottom.
+ *    blockers, *_plan*, readiness, grade …) — at the bottom.
+ * Evidence an examiner must see stays outside the folds: the file path and container hashes (파일 /
+ * 컨테이너 파일 해시), the record time with its zone, and the banners for unverified times or states.
  */
 
 import type { GridRow } from "../../contracts/collection";
