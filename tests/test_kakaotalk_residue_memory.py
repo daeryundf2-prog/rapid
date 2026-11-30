@@ -147,7 +147,7 @@ class ResidueSegmentTests(unittest.TestCase):
             hiberfil.write_bytes(synthetic_hiberfil())
             statuses: list[ResidueSourceStatus] = []
             segments = [
-                (segment.path.read_bytes(), segment.locate(100 + RESIDUE_PAGE_SIZE))
+                (segment.data, segment.locate(100 + RESIDUE_PAGE_SIZE))
                 for segment in iter_residue_segments([hiberfil], statuses=statuses)
             ]
 
@@ -176,7 +176,7 @@ class ResidueSegmentTests(unittest.TestCase):
                 base = segment.pages[0][1]
                 owners.extend(
                     base + offset
-                    for offset in range(0, len(segment.path.read_bytes()), 512)
+                    for offset in range(0, len(segment.data), 512)
                     if segment.locate(offset)
                 )
 
@@ -205,7 +205,7 @@ class ResidueSegmentTests(unittest.TestCase):
             for segment in iter_residue_segments(
                 [hiberfil], statuses=statuses, segment_bytes=2 * RESIDUE_PAGE_SIZE
             ):
-                data = segment.path.read_bytes()
+                data = segment.data
                 owned_pages.extend(
                     int(provenance["page_number"])
                     for offset in range(0, len(data), RESIDUE_PAGE_SIZE)

@@ -12,7 +12,7 @@ from pathlib import Path
 
 from ...core.forensic_accuracy import build_accuracy_gate
 from ...core.models import ArtifactRecord
-from .._walk import iter_evidence_paths
+from .._walk import iter_evidence_paths, sorted_evidence_files
 from .common import build_forensic_review
 from .registry import (
     MAX_HIVE_CELL_SCAN_BYTES,
@@ -287,8 +287,8 @@ def collect_sam_hive_candidates(root: Path) -> Iterable[ArtifactRecord]:
 
 def candidate_sam_hive_paths(root: Path) -> Iterable[Path]:
     seen: set[Path] = set()
-    for path in sorted(iter_evidence_paths(root, "*"), key=lambda item: str(item).lower()):
-        if not path.is_file() or path.name.upper() != SAM_HIVE_NAME:
+    for path in sorted_evidence_files(root):
+        if path.name.upper() != SAM_HIVE_NAME:
             continue
         resolved = path.resolve()
         if resolved in seen:

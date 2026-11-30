@@ -141,6 +141,55 @@ class RemotePathConfinementTests(unittest.TestCase):
             self.assertEqual(response.status_code, 422, response.text)
         self.assertEqual(self.store.list(), [])
 
+    # --- fix 1b: rule file / known-good feed with no server roots set ------------------
+
+    def test_rules_and_feeds_outside_the_run_folders_are_refused_without_roots(self) -> None:
+        # Without the server roots these two paths were unchecked: the rule file was read and
+        # parsed, and the feed's bytes were copied into the output folder the output-file API
+        # serves (archive_known_good_feeds) -- any server file for whoever holds a token.
+        secret_rules = self.home / "secrets" / "id_fake.yaml"
+        secret_rules.write_bytes(SECRET.encode("utf-8"))
+        with self._no_roots():
+            rules = self._run(self.case_dir, self.output_root / "n1", rules=str(secret_rules))
+            feeds = self._run(self.case_dir, self.output_root / "n2", known_good_hash_feeds=[str(self.secret)])
+        for response in (rules, feeds):
+            self.assertEqual(response.status_code, 422, response.text)
+            self.assertIn("허용 범위", response.json()["detail"])
+            self.assertNotIn(SECRET.strip(), response.text)
+        self.assertEqual(self.store.list(), [])
+        self.assertEqual(files_under(self.output_root), set())
+
+    def test_a_feed_inside_the_run_folders_is_accepted_without_roots(self) -> None:
+        feed = self.case_dir / "known-good.csv"
+        feed.write_text(f"{'a' * 64}\n", encoding="utf-8")
+        with self._no_roots():
+            response = self._run(self.case_dir, self.output_root / "ok", known_good_hash_feeds=[str(feed)])
+        self.assertEqual(response.status_code, 202, response.text)
+        self.assertEqual(self.store.list()[0].request.known_good_hash_feeds, (str(feed),))
+
+    def test_a_feed_under_the_server_roots_outside_the_run_folders_is_accepted(self) -> None:
+        # The operator's roots stay the wider allowance: a shared feed next to the cases is fine.
+        feed = self.evidence / "known-good.csv"
+        feed.write_text(f"{'b' * 64}\n", encoding="utf-8")
+        with self._roots():
+            response = self._run(self.case_dir, self.output_root / "ok2", known_good_hash_feeds=[str(feed)])
+        self.assertEqual(response.status_code, 202, response.text)
+        self.assertEqual(self.store.list()[0].request.known_good_hash_feeds, (str(feed),))
+
+    def test_a_feed_or_rule_file_of_an_unsupported_kind_is_400(self) -> None:
+        # In the allowed folders too, only what the readers parse: not a key file or a database.
+        key = self.case_dir / "id_fake_key"
+        key.write_bytes(SECRET.encode("utf-8"))
+        with self._roots():
+            feeds = self._run(self.case_dir, self.output_root / "s1", known_good_hash_feeds=[str(key)])
+            rules = self._run(self.case_dir, self.output_root / "s2", rules=str(key))
+        for response in (feeds, rules):
+            self.assertEqual(response.status_code, 400, response.text)
+            self.assertIn("형식을 지원하지 않습니다", response.json()["detail"])
+            self.assertNotIn(SECRET.strip(), response.text)
+        self.assertEqual(self.store.list(), [])
+        self.assertEqual(files_under(self.output_root), set())
+
     def test_run_inside_roots_is_accepted_and_serves_its_evidence(self) -> None:
         with self._roots():
             response = self._run(self.case_dir, self.output_root / "run1")

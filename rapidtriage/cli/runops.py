@@ -303,13 +303,23 @@ def apply_replay_audit(args: argparse.Namespace, parser: argparse.ArgumentParser
     return rule_set
 
 
+def _holds_files(folder: Path) -> bool:
+    """Whether ``folder`` exists with any entry in it (one this user cannot list counts as holding)."""
+    try:
+        return folder.is_dir() and next(folder.iterdir(), None) is not None
+    except OSError:
+        return True
+
+
 def _short_sha256(value: object) -> str:
     return str(value)[:12] if value else "없음"
 
 
 def replay_engine_differences(recorded: object, current: object) -> list[str]:
     """Per engine recorded in the audit (``tool_build.native_engines``), how the current engine
-    differs: the engine the rows use (``active``) or the loaded build's sha256. An audit that
+    differs: the engine the rows use (``active``) or, when a Rust build made the rows on either
+    side, the loaded build's sha256. A build loaded while Python made the rows on both sides (an
+    engine pinned to python, NTFS's Python-only run collectors) is not compared. An audit that
     predates the record, or an engine it does not name, is not compared."""
     if not isinstance(recorded, list) or not isinstance(current, list):
         return []
@@ -322,7 +332,7 @@ def replay_engine_differences(recorded: object, current: object) -> list[str]:
         parts = []
         if entry.get("active") != present.get("active"):
             parts.append(f"사용 엔진 기록 {entry.get('active')}, 현재 {present.get('active')}")
-        if entry.get("sha256") != present.get("sha256"):
+        if entry.get("sha256") != present.get("sha256") and "rust" in (entry.get("active"), present.get("active")):
             parts.append(f"빌드 SHA-256 기록 {_short_sha256(entry.get('sha256'))}, 현재 {_short_sha256(present.get('sha256'))}")
         if parts:
             differences.append(f"{entry.get('label') or entry.get('engine')}: {'; '.join(parts)}")
@@ -405,6 +415,14 @@ def handle_run(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_s
                 parser.error(f"--source-image: 원본 이미지 파일이 없습니다: {image}")
             source_image = {"path": str(image), "sha256": known_good_feed_sha256(image), "size": image.stat().st_size}
         replay_of = getattr(args, "replay_of", None)
+        if replay_of and _holds_files(output_dir):
+            # A replay writes a fresh folder: a folder holding files may be the audited run (its
+            # own, the one the audit records, a copy), whose case DB and review marks the run
+            # would rebuild before the decisions are carried.
+            parser.error(
+                f"--replay-audit: 출력 폴더 {output_dir}에 이미 파일이 있습니다(감사한 실행의 폴더일 수 있습니다). "
+                "재생은 원본 출력과 검토 결정을 덮어쓰지 않도록 비어 있거나 없는 폴더에만 씁니다. --output-dir로 다른 폴더를 지정하세요."
+            )
         previous_handlers = _install_cancel_handlers(output_dir)
         try:
             payload = _run_interruptibly(
@@ -613,6 +631,8 @@ def handle_doctor(args: argparse.Namespace, parser: argparse.ArgumentParser, rul
             host=args.host,
             port=args.port,
             app_data_dir=Path(args.app_data_dir).expanduser().resolve() if args.app_data_dir else None,
+            input_path=args.input_path,
+            output_dir=args.output_dir,
             write_probe=not args.no_write_probe,
         )
         if args.json:

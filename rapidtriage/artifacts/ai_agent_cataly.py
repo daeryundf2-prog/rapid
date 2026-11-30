@@ -23,6 +23,8 @@ from .ai_agent_records import TEXT_LIMIT, clean, items, mapping, reference, utc
 
 DOCUMENT_BYTES = 8 << 20
 LIST_LIMIT = 64
+# Bytes read from a text column: TEXT_LIMIT + 1 characters of 4 bytes, the most UTF-8 or UTF-16 spends on one.
+TEXT_WINDOW_BYTES = 4 * (TEXT_LIMIT + 1)
 # Sections of ``config.toml`` (docs/config.md); a ``cataly/config.toml`` with none of them is not Cataly's.
 CONFIG_SECTIONS = frozenset({"hub", "omp", "sessions", "lead", "fallback", "discord", "telegram", "slack", "voice",
                              "lanes", "jobs", "destinations", "coord", "workers", "update", "ops"})
@@ -281,10 +283,22 @@ def column_sql(name, kind, present):
     if name not in present:
         return "NULL"
     if kind == "text":
-        return f'substr("{name}", 1, {TEXT_LIMIT + 1})'
+        # Bytes, not text: SQLite's text functions end a value at an embedded NUL. The window holds at least
+        # TEXT_LIMIT + 1 characters in any encoding (4 bytes each at most), so a longer value is still flagged. A BLOB
+        # in a text column reads NULL (no text), as it read empty before.
+        return (f"""CASE typeof("{name}") WHEN 'blob' THEN NULL """
+                f"""ELSE substr(CAST("{name}" AS BLOB), 1, {TEXT_WINDOW_BYTES}) END""")
     if kind == "json":
         return f"""CASE WHEN length(CAST("{name}" AS BLOB)) > {VALUE_BYTES} THEN '' ELSE "{name}" END"""
     return f'"{name}"'
+
+
+def text_values(record, columns, encoding):
+    """The text columns' bytes (``column_sql``) decoded in the database's encoding; invalid sequences replaced."""
+    for name, kind in columns:
+        if kind == "text" and isinstance(record[name], bytes):
+            record[name] = record[name].decode(encoding, "replace")
+    return record
 
 
 def store(src, path: Path):
@@ -305,6 +319,9 @@ def store(src, path: Path):
         with closing(db.execute("PRAGMA main.user_version")) as version:
             # Each migration ``NNNN_*.sql`` sets the store's schema version (``src/store/schema.rs``).
             src.version = str(version.fetchone()[0] or "")
+        with closing(db.execute("PRAGMA main.encoding")) as encoding:
+            # "UTF-8", "UTF-16le" or "UTF-16be": the bytes a text column casts to.
+            codec = str(encoding.fetchone()[0]).lower().replace("utf-16", "utf-16-")
         for table, columns in TABLES:
             if table not in tables:
                 continue
@@ -314,7 +331,7 @@ def store(src, path: Path):
             # Closing the cursor finalizes its statement even when the consumer stops at a cap.
             with closing(db.execute(f'SELECT rowid, {sql} FROM "{table}" ORDER BY rowid')) as rows:
                 for rowid, *values in rows:
-                    record = dict(zip((name for name, _ in columns), values))
+                    record = text_values(dict(zip((name for name, _ in columns), values)), columns, codec)
                     source = replace(src, location={"source_table": table, "source_rowid": rowid,
                                                     "snapshot_id": snapshot["snapshot_id"]})
                     yield from STORE_ROWS[table](source, record)
