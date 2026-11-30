@@ -4,13 +4,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RunTree } from "../../api/runs";
 import { ViewSwitch } from "../../app/ViewSwitch";
 import { resetCommandRegistry } from "../../commands/registry";
+import { verdictFlowCommands } from "../../commands/review";
 import type { GridRow } from "../../contracts/collection";
+import type { CommandContext } from "../../contracts/command";
 import { parseHash, serializeRoute } from "../../router";
 import { dispatchShortcut, eventToShortcut } from "../../shortcuts";
 import { resetAppStore, useAppStore } from "../../state/store";
 import { useGridLocalStore } from "../grid/adapter";
 import { installFetch, jsonResponse, mockLayout, queryWrapper, resetGridStore } from "../grid/testSupport";
-import { useViewPrefs } from "../review/viewPrefs";
+import { THUMB_SIZES, useViewPrefs } from "../review/viewPrefs";
 import { effectiveView, viewAvailability, viewDisabledReason } from "./availability";
 import { ChatView } from "./ChatView";
 import { groupConversations, highlightParts, highlightTerms, isMessageRow } from "./chat";
@@ -21,6 +23,16 @@ import { createLimiter, gridMove, isImageRow, sortThumbs } from "./thumbnails";
 import { useToolbarLead } from "./toolbarSlot";
 
 let restoreLayout: () => void = () => {};
+
+/** 다음 행 / 이전 행 read the list, not the context; this is enough to call disabledReason. */
+const VIEW_CTX: CommandContext = {
+  runId: "run-1",
+  collection: "files",
+  selectedRowKeys: [],
+  focusedRowKey: null,
+  viewerHasTarget: true,
+  runIsActive: false,
+};
 
 beforeEach(() => {
   resetCommandRegistry();
@@ -385,6 +397,67 @@ describe("ThumbnailView", () => {
     );
     const thumb = calls.find((c) => c.url.includes("/source-thumbnail"));
     expect(new URL(thumb?.url ?? "", "http://x").searchParams.get("size")).toBe(String(THUMB_SIZE));
+  });
+
+  it("사진 크기: a bigger tile asks the server for a bigger thumbnail and fits fewer per row", async () => {
+    const calls = installFetch({
+      "/files": () =>
+        jsonResponse({
+          candidates: names.map((name) => ({ path: `C:/case/${name}`, name, extension: name.split(".")[1] })),
+          total: names.length,
+        }),
+      "/source-thumbnail": () => new Response("thumb", { status: 200 }),
+    });
+    renderQ(<ThumbnailView />);
+    const grid = await screen.findByRole("grid", { name: /이미지 7개/ });
+    // 800 px / 152 px = 5 per row at 보통.
+    expect(grid.getAttribute("aria-colcount")).toBe("5");
+    await waitFor(() => expect(calls.some((c) => c.url.includes("/source-thumbnail"))).toBe(true));
+    const sizeOf = (c: { url: string }) => new URL(c.url, "http://x").searchParams.get("size");
+    expect(calls.filter((c) => c.url.includes("/source-thumbnail")).map(sizeOf)).toContain(
+      String(THUMB_SIZES["보통"].request),
+    );
+
+    const before = calls.length;
+    fireEvent.change(screen.getByTestId("thumb-size"), { target: { value: "아주 크게" } });
+    // 800 px / 376 px = 2 per row, and the server renders the bigger edge.
+    await waitFor(() => expect(grid.getAttribute("aria-colcount")).toBe("2"));
+    await waitFor(() =>
+      expect(
+        calls
+          .slice(before)
+          .filter((c) => c.url.includes("/source-thumbnail"))
+          .map(sizeOf),
+      ).toContain(String(THUMB_SIZES["아주 크게"].request)),
+    );
+    // The choice survives a reload.
+    expect(useViewPrefs.getState().thumbSize).toBe("아주 크게");
+  });
+
+  it("J / K from the viewer walk the gallery: the next key is the next picture", async () => {
+    installFetch({
+      "/files": () =>
+        jsonResponse({
+          candidates: names.map((name) => ({ path: `C:/case/${name}`, name, extension: name.split(".")[1] })),
+          total: names.length,
+        }),
+      "/source-thumbnail": () => new Response("thumb", { status: 200 }),
+    });
+    renderQ(<ThumbnailView />);
+    const grid = await screen.findByRole("grid", { name: /이미지 7개/ });
+    const cells = () => Array.from(grid.querySelectorAll<HTMLElement>('[role="gridcell"]'));
+    await waitFor(() => expect(cells().length).toBe(7));
+    act(() => cells()[0]?.focus());
+    expect(useGridLocalStore.getState().target?.sourcePath).toBe("C:/case/a.jpg");
+    // The gallery registers itself as the row source, so 다음 행 / 이전 행 work from the viewer.
+    const stepCommands = verdictFlowCommands(null);
+    const next = stepCommands.find((c) => c.id === "navigate.row.next");
+    const prev = stepCommands.find((c) => c.id === "navigate.row.prev");
+    expect(next?.disabledReason?.(VIEW_CTX)).toBeUndefined();
+    act(() => void next?.run?.(VIEW_CTX));
+    await waitFor(() => expect(useGridLocalStore.getState().target?.sourcePath).toBe("C:/case/b.png"));
+    act(() => void prev?.run?.(VIEW_CTX));
+    await waitFor(() => expect(useGridLocalStore.getState().target?.sourcePath).toBe("C:/case/a.jpg"));
   });
 
   it("explains an empty node", async () => {
