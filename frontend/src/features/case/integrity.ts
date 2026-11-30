@@ -62,9 +62,19 @@ export function canRehash(item: CaseEvidence): boolean {
   return isHashable(item) && item.hash_status !== "hashing";
 }
 
-/** First 8 hex characters of the item's SHA-256 (the expected value when only that is known). */
-export function sealStamp(item: CaseEvidence): string {
-  return (item.hashes.sha256 || item.hash_expected || "").slice(0, 8).toLowerCase();
+const HASH_LABELS = { sha256: "SHA-256", sha1: "SHA-1", md5: "MD5" } as const;
+
+/** The digest actually compared. Older responses only carry the expected value and calculated hashes. */
+export function sealStamp(item: CaseEvidence): { stamp: string; stampAlgorithm: string } | undefined {
+  if (item.hash_status !== "matched" || !item.hash_expected) return undefined;
+  const expected = item.hash_expected.toLowerCase();
+  const algorithm =
+    item.hash_compared_algorithm ??
+    (Object.keys(HASH_LABELS) as (keyof typeof HASH_LABELS)[]).find(
+      (key) => item.hashes[key]?.toLowerCase() === expected,
+    );
+  if (!algorithm || item.hashes[algorithm]?.toLowerCase() !== expected) return undefined;
+  return { stamp: expected.slice(0, 8), stampAlgorithm: HASH_LABELS[algorithm] };
 }
 
 /**
@@ -89,8 +99,9 @@ export interface Seal {
   pending: CaseEvidence[];
   /** Hashable items a hash can start for now (everything but a running hash). */
   rehashable: CaseEvidence[];
-  /** Matched only: SHA-256 prefix of the first item. */
+  /** Matched only: prefix and algorithm used for the first comparison. */
   stamp?: string;
+  stampAlgorithm?: string;
   /**
    * Oldest finished hash check among the items (ISO), when every item has one: the seal's result
    * is only as recent as its oldest check.
@@ -129,7 +140,7 @@ export function sealState(evidence: readonly CaseEvidence[]): Seal {
     unhashable,
     pending,
     rehashable: items.filter(canRehash),
-    ...(kind === "matched" && first ? { stamp: sealStamp(first) } : {}),
+    ...(kind === "matched" && first ? sealStamp(first) : undefined),
     ...(checkedAt ? { checkedAt } : {}),
     counts,
   };
@@ -188,7 +199,7 @@ export function sealSentence(seal: Seal): string {
   if (seal.kind === "na") return "증거 무결성: 증거 없음";
   const meta = SEAL_META[seal.kind];
   const parts = [`증거 무결성: ${meta.label}`];
-  if (seal.stamp) parts.push(`SHA-256 ${seal.stamp}`);
+  if (seal.stamp) parts.push(`${seal.stampAlgorithm} ${seal.stamp}`);
   if (seal.unhashable.length) parts.push(`폴더 증거 ${seal.unhashable.length}건 해시 없음`);
   if (seal.items.length > 1) parts.push(`증거 ${seal.items.length}건`);
   return parts.join(", ");

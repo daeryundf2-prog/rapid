@@ -472,10 +472,12 @@ def run_request_from_body(request: RunCreateRequest, *, root: str | None = None,
         resume=request.resume,
         extract=request.extract,
         known_good_hash_feeds=known_good_hash_feeds,
+        media_hash_profile=request.media_hash_profile,
         hide_known_good=request.hide_known_good,
         known_good_max_hash_bytes=request.known_good_max_hash_bytes,
         skip_groups=skip_groups,
         skip_tasks=skip_tasks,
+        memory_residue=request.memory_residue,
     )
 
 

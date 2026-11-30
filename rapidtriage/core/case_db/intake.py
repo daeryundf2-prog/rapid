@@ -38,6 +38,8 @@ __all__ = [
     "same_local_path",
 ]
 
+EVIDENCE_HASH_LENGTHS = {32: "md5", 40: "sha1", 64: "sha256"}
+
 CASE_INTAKE_COLUMNS = (
     ("case_record", "case_number", "TEXT NOT NULL DEFAULT ''"),
     ("case_record", "case_type", "TEXT NOT NULL DEFAULT ''"),
@@ -434,6 +436,7 @@ class CaseIntake:
     def _evidence_payload(row: sqlite3.Row) -> dict[str, object]:
         data = _row_dict(row)
         status = str(data.get("hash_status") or "not-requested")
+        expected = str(data.get("hash_expected") or "")
         return {
             "citation_id": data["citation_id"],
             "case_id": data["case_id"],
@@ -443,7 +446,8 @@ class CaseIntake:
             "path": data.get("original_path") or "",
             "size_bytes": data.get("size_bytes"),
             "hash_verify": bool(data.get("hash_verify")),
-            "hash_expected": data.get("hash_expected") or "",
+            "hash_expected": expected,
+            "hash_compared_algorithm": EVIDENCE_HASH_LENGTHS.get(len(expected)) if status in {"matched", "mismatched"} else None,
             "hash_status": status,
             "hash_status_label": HASH_STATUS_LABELS.get(status, status),
             "hash_message": data.get("hash_message") or "",

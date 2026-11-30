@@ -21,7 +21,11 @@ from fastapi import HTTPException
 
 from ...core.case_db import CaseDatabase
 from ...core.case_db.base import now_iso
-from ...core.case_db.intake import CaseIntake, ensure_intake_schema
+from ...core.case_db.intake import (
+    EVIDENCE_HASH_LENGTHS,
+    CaseIntake,
+    ensure_intake_schema,
+)
 from ...core.disk_image import RAW_IMAGE_SUFFIXES, is_raw_image_path
 from ...core.e01 import is_e01_path
 from ...core.e01_hash import run_e01_streaming_hash
@@ -46,7 +50,6 @@ SNAPSHOT_FILE_NAME = "processing-snapshot.json"
 LINKED_SNAPSHOT_DIR = "rapidtriage-processing-snapshots"
 SNAPSHOT_VERSION = "processing-snapshot-v1"
 HEX_HASH = re.compile(r"^[0-9a-fA-F]+$")
-HASH_LENGTHS = {32: "md5", 40: "sha1", 64: "sha256"}
 
 
 def as_422(exc: HTTPException) -> HTTPException:
@@ -147,9 +150,9 @@ def expected_hash_algorithm(value: str) -> str | None:
     text = value.strip()
     if not text:
         return None
-    if not HEX_HASH.fullmatch(text) or len(text) not in HASH_LENGTHS:
+    if not HEX_HASH.fullmatch(text) or len(text) not in EVIDENCE_HASH_LENGTHS:
         raise HTTPException(status_code=422, detail="기대 해시는 MD5(32자)·SHA-1(40자)·SHA-256(64자) 16진수여야 합니다")
-    return HASH_LENGTHS[len(text)]
+    return EVIDENCE_HASH_LENGTHS[len(text)]
 
 
 def validate_evidence_kind(path: Path, source_type: str) -> None:
@@ -337,7 +340,7 @@ class CaseWorkspace:
             )
             digests = {str(k): str(v) for k, v in dict(payload.get("digests") or {}).items()}
             if expected:
-                algorithm = HASH_LENGTHS.get(len(expected), "")
+                algorithm = EVIDENCE_HASH_LENGTHS.get(len(expected), "")
                 actual = digests.get(algorithm, "")
                 status = "matched" if actual and actual.lower() == expected else "mismatched"
                 message = f"파일 바이트 {algorithm.upper()} 기대값 {expected} / 계산값 {actual or '없음'}"

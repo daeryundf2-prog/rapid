@@ -52,6 +52,7 @@ from pathlib import Path
 
 from ..ai_agent_kinds import AI_AGENT_LABELS
 from ..json_safe import json_default
+from .profiles import RUN_PROFILES
 
 __all__ = [
     "CONTROL_ACTIONS",
@@ -85,6 +86,7 @@ PLAN_VERSION = "run-plan-v1"
 CONTROL_VERSION = "run-control-v1"
 TASK_STATUSES = ("queued", "running", "completed", "partial", "failed", "skipped", "cancelled")
 TERMINAL_TASK_STATUSES = frozenset({"completed", "partial", "failed", "skipped", "cancelled"})
+MEMORY_RESIDUE_TASK = "kakaotalk-memory"
 CONTROL_ACTIONS = ("cancel", "skip", "cancel_all", "finish")
 CONTROL_ACTORS = ("web", "cli")
 HEARTBEAT_INTERVAL_SECONDS = 15.0
@@ -136,7 +138,7 @@ GROUP_CATALOG: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("cloud", "클라우드", ("cloud-export", "cloud-sync")),
     ("media-docs", "미디어·문서", ("media-image", "generic-documents", "synthetic-media", "media-player")),
     ("remote-system", "원격 접속·시스템", ("windows-remote-access", "windows-system")),
-    ("memory", "메모리", ("memory-volatility", "kakaotalk-memory")),
+    ("memory", "메모리", ("memory-volatility", MEMORY_RESIDUE_TASK)),
     ("mobile", "모바일 앱", ("android-apk", "windows-phone-link")),
     ("cross-platform", "리눅스·macOS", (
         "linux-system", "linux-journald", "macos-system", "macos-knowledgec", "macos-unified-log",
@@ -304,12 +306,17 @@ def plan_groups(profile_kinds: Sequence[str], provider_kinds: Sequence[str] | No
 
 
 def _profile_kinds(mode: str) -> tuple[str, ...]:
-    from .profiles import RUN_PROFILES
-
     profile = RUN_PROFILES.get(str(mode).lower())
     if profile is None:
         raise PlanTargetError(f"지원하지 않는 모드입니다: {mode}")
     return profile.artifacts_kinds
+
+
+def _memory_residue_enabled(mode: str, requested: bool | None) -> bool:
+    if requested is not None:
+        return requested
+    profile = RUN_PROFILES.get(str(mode).lower())
+    return profile is not None and "memory-dumps" in profile.file_scan_categories
 
 
 def validate_skip_targets(
@@ -383,9 +390,11 @@ def build_run_plan(
     provider_kinds: Sequence[str] | None = None,
     actor: str = "cli",
     profile_kinds: Sequence[str] | None = None,
+    memory_residue: bool | None = None,
 ) -> dict[str, object]:
     """A fresh plan (every task ``queued``; pre-run skips and switched-off options ``skipped``)."""
     kinds = tuple(profile_kinds) if profile_kinds is not None else _profile_kinds(mode)
+    memory_residue = _memory_residue_enabled(mode, memory_residue)
     groups_spec = plan_groups(kinds, provider_kinds)
     if profile_kinds is None:
         normalized_groups, normalized_tasks = validate_skip_targets(
@@ -406,8 +415,14 @@ def build_run_plan(
             if group_id in normalized_groups or task_id in normalized_tasks:
                 if task["skippable"]:
                     task.update(status="skipped", reason=REASON_PRE_RUN, requested_by=dict(requested))
-            elif task_id == "carve" and not carve or task_id in {"docs-extract", "files-extract"} and not extract:
+            elif (
+                (task_id == "carve" and not carve)
+                or (task_id in {"docs-extract", "files-extract"} and not extract)
+                or (task_id == MEMORY_RESIDUE_TASK and not memory_residue)
+            ):
                 task.update(status="skipped", reason=REASON_OPTION_OFF)
+                if task_id == MEMORY_RESIDUE_TASK and _memory_residue_enabled(mode, None):
+                    task["requested_by"] = dict(requested)
             elif task_id == "persist" and not case_db:
                 task.update(status="skipped", reason=REASON_CASE_DB_OFF)
             tasks.append(task)
@@ -431,6 +446,7 @@ def build_run_plan(
         "run_root": str(run_root),
         "mode": str(mode).lower(),
         "options": {
+            "memory_residue": memory_residue,
             "carve": bool(carve),
             "extract": bool(extract),
             "case_db": bool(case_db),
@@ -455,10 +471,12 @@ def plan_preview(
     extract: bool = False,
     case_db: bool = True,
     input_kind: str | None = None,
+    memory_residue: bool | None = None,
     provider_kinds: Sequence[str] | None = None,
 ) -> dict[str, object]:
     """Group checklist for the run dialog (no file access beyond the provider registry)."""
     groups = plan_groups(_profile_kinds(mode), provider_kinds)
+    memory_residue = _memory_residue_enabled(mode, memory_residue)
     rows: list[dict[str, object]] = []
     for group_id, label, task_ids in groups:
         default_on = True
@@ -476,7 +494,11 @@ def plan_preview(
                 "label": label,
                 "default_on": default_on,
                 "skippable": group_id not in UNSKIPPABLE_GROUPS,
-                "tasks": [{"id": task_id, "label": TASK_LABELS.get(task_id, task_id)} for task_id in task_ids],
+                "tasks": [
+                    {"id": task_id, "label": TASK_LABELS.get(task_id, task_id),
+                     **({"default_on": memory_residue} if task_id == MEMORY_RESIDUE_TASK else {})}
+                    for task_id in task_ids
+                ],
             }
         )
     return {"mode": str(mode).lower(), "input_kind": input_kind or None, "groups": rows}

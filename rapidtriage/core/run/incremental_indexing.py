@@ -14,6 +14,7 @@ from pathlib import Path
 
 from ..files import iter_evidence_files
 from ..forensic_accuracy import build_accuracy_gate
+from ..hash_cache import HASH_ALGORITHMS
 from ..incremental import fingerprint_file_index
 from .constants import (
     DEFAULT_INCREMENTAL_HASH_MAX_BYTES,
@@ -158,6 +159,13 @@ def stage_payload_incomplete(payload: Mapping[str, object]) -> bool:
             return True
         if holder.get("inputs_partial"):
             return True
+    # Older files checkpoints could persist just the digests in the media cache.
+    if payload.get("command") == "files" and isinstance(payload.get("candidates"), list):
+        for row in payload["candidates"]:
+            if isinstance(row, Mapping) and row.get("hash_scope") == "file-content":
+                hashes = row.get("hashes")
+                if not isinstance(hashes, Mapping) or not all(hashes.get(name) for name in HASH_ALGORITHMS):
+                    return True
     return False
 
 

@@ -11,6 +11,10 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+# Bounds for pixel-derived media outputs, shared with the thumbnail endpoint.
+IMAGE_MAX_SOURCE_BYTES = 64 * 1024 * 1024
+IMAGE_MAX_PIXELS = 64_000_000
+
 
 def imread_unicode_safe(cv2_module: Any, path: str | Path, flags: int | None = None) -> Any:
     """``cv2.imread(path, flags)`` that also works for non-ASCII paths."""

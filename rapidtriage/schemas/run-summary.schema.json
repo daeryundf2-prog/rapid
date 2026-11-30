@@ -235,6 +235,9 @@
         "memory_cap_bytes": {
           "type": "integer"
         },
+        "media_hash_profile": {
+          "enum": ["evidence", "full"]
+        },
         "memory_cap_source": {
           "type": "string"
         },
@@ -251,6 +254,9 @@
           "type": "array",
           "description": "Run-plan groups skipped before the run started (r4 run plan).",
           "items": {"type": "string"}
+        },
+        "memory_residue": {
+          "type": "boolean"
         },
         "skip_tasks": {
           "type": "array",

@@ -87,6 +87,7 @@ extract?: boolean
 max_extract_size_bytes: number
 max_file_count: number
 memory_cap_bytes: number
+media_hash_profile?: ("evidence" | "full")
 memory_cap_source: string
 overwrite: boolean
 resume: boolean
@@ -95,6 +96,7 @@ resume_effective?: boolean
  * Run-plan groups skipped before the run started (r4 run plan).
  */
 skip_groups?: string[]
+memory_residue?: boolean
 /**
  * Run-plan tasks skipped before the run started (r4 run plan).
  */
@@ -262,6 +264,13 @@ max_extract_size_bytes: number
 max_file_count: number
 [k: string]: unknown | undefined
 }
+/**
+ * Run-wide collection failures per reason (core/collector_errors.py)
+ */
+parser_error_reasons?: {
+[k: string]: number | undefined
+}
+parser_error_next_actions?: string[]
 step_count: number
 warning_count: number
 highest_warning_level: string

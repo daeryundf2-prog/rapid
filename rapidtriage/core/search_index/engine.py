@@ -70,9 +70,11 @@ from .schema import (
     QUERY_BUDGET_SECONDS,
     QUERY_GRACE_SECONDS,
     TOKENIZER_TRIGRAM,
+    media_missing_hash_counts,
     open_read_only,
 )
 from .textutil import (
+    HASH_LENGTHS,
     fold,
     format_offset,
     ms_to_iso,
@@ -433,6 +435,7 @@ class CompileContext:
     review_provider: ReviewProvider | None = None
     hashset_resolver: HashsetResolver | None = None
     warnings: list[str] = field(default_factory=list)
+    hash_algorithms: set[str] = field(default_factory=set)
     gap_seconds: int | None = None
     time_range: tuple[int | None, int | None] | None = None
     text_terms: list[tuple[str, str]] = field(default_factory=list)  # (field, literal)
@@ -779,6 +782,7 @@ class Compiler:
             if algorithm is not None and normalized[0] != algorithm:
                 raise QueryError(f"{algorithm.upper()} 해시 길이가 아닙니다", item.pos or term.pos)
             pairs.append(normalized)
+        self.ctx.hash_algorithms.update(algorithm for algorithm, _ in pairs)
         return self._hash_clause(pairs)
 
     def field_md5(self, term: Term, value: Value, negated: bool) -> tuple[str, list[object]]:
@@ -805,6 +809,10 @@ class Compiler:
             raise QueryError(f"해시 세트는 한 질의에 최대 {MAX_HASHSETS}개까지 쓸 수 있습니다", position)
         alias = f"hs{len(self.ctx.attached)}"
         self.ctx.connection.execute(f"ATTACH DATABASE ? AS {alias}", (f"{path.resolve().as_uri()}?mode=ro",))
+        # Exact primary-key prefix probes also work for large sets and older set files.
+        for algorithm in HASH_LENGTHS.values():
+            if self.ctx.connection.execute(f"SELECT 1 FROM {alias}.hash_entry WHERE algorithm = ? LIMIT 1", (algorithm,)).fetchone():
+                self.ctx.hash_algorithms.add(algorithm)
         self.ctx.attached[hashset_id] = alias
         return alias
 
@@ -1124,6 +1132,23 @@ class SearchIndex:
     @property
     def build_id(self) -> str:
         return str(self.meta.get("build_id") or "")
+
+    @functools.cached_property
+    def missing_media_hashes(self) -> Mapping[str, int]:
+        summary = self.meta.get("summary")
+        if isinstance(summary, Mapping) and isinstance(summary.get("media_missing_hash_counts"), Mapping):
+            return summary["media_missing_hash_counts"]
+        # Read historical indexes directly when the build predates coverage metadata.
+        return media_missing_hash_counts(self.connection)
+
+    def hash_coverage(self, algorithms: Iterable[str], warnings: list[str]) -> dict[str, int]:
+        counts = {}
+        for algorithm in sorted(set(algorithms)):
+            count = self.missing_media_hashes.get(algorithm, 0)
+            if count:
+                counts[algorithm] = count
+                warnings.append(f"이 색인의 미디어 행 {count:,}건에 {algorithm.upper()} 해시가 없어 이 알고리즘으로 대조할 수 없습니다")
+        return counts
 
     def tz(self, override: str | None) -> dt.timedelta:
         if override:
@@ -1806,6 +1831,7 @@ def _run_query(
     )
     ctx = prepared.ctx
     warnings = ctx.warnings
+    missing_hash_counts = index.hash_coverage(ctx.hash_algorithms, warnings)
     if stale:
         warnings.append("색인이 런 출력보다 오래되었습니다. 결과가 최신이 아닐 수 있습니다")
     truncated_reason: str | None = None
@@ -1933,6 +1959,7 @@ def _run_query(
     return {
         "query": {"raw": request.q, "parsed": {"clauses": parsed.clauses(), "warnings": warnings}},
         "rows": rows_payload,
+        "media_missing_hash_counts": missing_hash_counts,
         "page": {
             "cursor": request.cursor,
             "next_cursor": next_cursor,
@@ -2063,6 +2090,8 @@ def run_count(
                 try:
                     parsed = parse_query(str(term.get("q") or ""))
                     prepared = index.prepare(parsed, options, review_provider=review_provider, hashset_resolver=hashset_resolver, row_mode=False)
+                    item["warnings"] = prepared.ctx.warnings
+                    item["media_missing_hash_counts"] = index.hash_coverage(prepared.ctx.hash_algorithms, prepared.ctx.warnings)
                     index.run_regex_jobs(prepared)
                     _rows, capped = index.materialize(prepared.where, prepared.params)
                     total, first, last = index.connection.execute("SELECT COALESCE(SUM(first), 0), MIN(ts), MAX(ts) FROM temp.m").fetchone()
@@ -2111,6 +2140,8 @@ def run_hashes(
         connection.execute("DROP TABLE IF EXISTS temp.wanted")
         connection.execute("CREATE TEMP TABLE wanted (algorithm TEXT, value TEXT, PRIMARY KEY (algorithm, value)) WITHOUT ROWID")
         connection.executemany("INSERT OR IGNORE INTO temp.wanted VALUES (?, ?)", hashes)
+        warnings: list[str] = []
+        missing_hash_counts = index.hash_coverage((algorithm for algorithm, _ in hashes), warnings)
         hits: dict[tuple[str, str], list[int]] = {}
         for algorithm, value, doc_id in connection.execute(
             "SELECT h.algorithm, h.value, h.doc_id FROM temp.wanted w JOIN search_hash h ON h.algorithm = w.algorithm AND h.value = w.value ORDER BY h.doc_id"
@@ -2128,4 +2159,11 @@ def run_hashes(
             docs = [_row_payload(details[doc_id], tz=tz, terms=[], regexes=[], highlight=False, ts_kinds=None) for doc_id in ids if doc_id in details]
             matched.append({"hash": value, "algorithm": algorithm, "docs": docs, "doc_count": len(docs)})
         unique = int(connection.execute("SELECT COUNT(*) FROM temp.wanted").fetchone()[0])
-    return {"matched": matched, "matched_count": len(matched), "unmatched_count": unique - len(matched), "elapsed_ms": budget.elapsed_ms()}
+    return {
+        "matched": matched,
+        "matched_count": len(matched),
+        "unmatched_count": unique - len(matched),
+        "warnings": warnings,
+        "media_missing_hash_counts": missing_hash_counts,
+        "elapsed_ms": budget.elapsed_ms(),
+    }

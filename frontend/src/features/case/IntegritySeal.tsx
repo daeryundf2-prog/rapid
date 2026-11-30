@@ -99,11 +99,16 @@ export function EvidenceHashButton({
 /** One evidence item's hash state: shape + word (the server's full label is the tooltip). */
 export function ItemSealChip({ item }: { item: CaseEvidence }) {
   const kind = itemSeal(item);
+  const matched = sealStamp(item);
   return (
     <span className="seal-item" data-seal={kind} title={item.hash_message || item.hash_status_label}>
       <Icon name={SEAL_ICON[kind]} size={14} className="seal-glyph" />
       <span>{itemSealWord(item)}</span>
-      {kind === "matched" ? <span className="mono seal-stamp">{sealStamp(item)}</span> : null}
+      {matched ? (
+        <span>
+          {matched.stampAlgorithm} <span className="mono seal-stamp">{matched.stamp}</span>
+        </span>
+      ) : null}
     </span>
   );
 }
@@ -223,7 +228,7 @@ export function useRunSeal(runId: string | null): { caseId: string; seal: Seal }
   };
 }
 
-/** Top-bar seal (after the case picker): shape + word (+ SHA-256 prefix when matched). */
+/** Top-bar seal (after the case picker): shape + word and the compared digest prefix. */
 export function IntegritySeal() {
   const runId = useAppStore((s) => s.route.runId);
   const state = useRunSeal(runId);
@@ -268,7 +273,11 @@ export function IntegritySeal() {
         <Icon name={SEAL_ICON[kind]} size={14} className="seal-glyph" />
         <span className="seal-word-long">{meta.label}</span>
         <span className="seal-word-short">{meta.short}</span>
-        {state.seal.stamp ? <span className="mono seal-stamp">{state.seal.stamp}</span> : null}
+        {state.seal.stamp ? (
+          <span>
+            {state.seal.stampAlgorithm} <span className="mono seal-stamp">{state.seal.stamp}</span>
+          </span>
+        ) : null}
       </button>
       <Popover
         id={popoverId}
