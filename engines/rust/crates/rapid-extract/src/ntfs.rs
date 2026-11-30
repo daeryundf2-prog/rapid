@@ -76,7 +76,7 @@ pub struct Volume<M: Media> {
     media: M,
     base: u64,
     size: u64,
-    blocks: HashMap<u64, Rc<Vec<u8>>>,
+    blocks: HashMap<u64, Arc<Vec<u8>>>,
     order: Vec<u64>,
     refused: Option<String>,
 }
@@ -133,7 +133,7 @@ impl<M: Media> Volume<M> {
             Some(data) => data.clone(),
             None => match self.read(block as i128, META_BLOCK as i128) {
                 Ok(bytes) => {
-                    let data = Rc::new(bytes);
+                    let data = Arc::new(bytes);
                     if self.order.len() >= META_BLOCKS_KEPT {
                         let old = self.order.remove(0);
                         self.blocks.remove(&old);

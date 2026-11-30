@@ -130,22 +130,13 @@ impl Media for Image {
     }
 }
 
-fn inspect<T>(path: &Path, operation: impl FnOnce(&Ntfs<Image>) -> Res<T>) -> Audited<T> {
-    let log = ReadLog::default();
-    let result = crate::extract::catch_panic(|| {
-        let image = Image::open(path, log.clone())?;
-        if image.read_at(3, 8)? == b"-FVE-FS-" {
-            return Err("bitlocker-encrypted: image contains a BitLocker volume".into());
-        }
-        let size = image.size;
-        let ntfs = Ntfs::open(Volume::new(image, 0, size))?;
-        operation(&ntfs)
-    });
-    let ranges = log
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .iter()
-        .map(|(&lo, &hi)| (lo, hi - lo))
+/// Collect actual physical reads for this operation, including reads before an error.
+fn audited<T>(log: &ReadLog, operation: impl FnOnce() -> Res<T>) -> Audited<T> {
+    let result = crate::extract::catch_panic(operation);
+    let mut recorded = log.lock().unwrap_or_else(|e| e.into_inner());
+    let ranges = std::mem::take(&mut *recorded)
+        .into_iter()
+        .map(|(lo, hi)| (lo, hi - lo))
         .collect();
     match result {
         Ok(value) => Ok((value, ranges)),
@@ -252,19 +243,50 @@ fn inventory(ntfs: &Ntfs<Image>) -> Res<BTreeMap<String, u64>> {
     Ok(files)
 }
 
-pub fn list(path: &Path) -> Audited<Vec<String>> {
-    inspect(path, |ntfs| Ok(inventory(ntfs)?.into_keys().collect()))
+/// An index is scoped to one open, immutable acquired image. All subsequent path
+/// lookups reuse the allocated namespace built when the image was opened.
+pub struct ImageIndex {
+    ntfs: Ntfs<Image>,
+    files: BTreeMap<String, u64>,
+    log: ReadLog,
 }
 
-pub fn read(path: &Path, relative_path: &str, offset: u64, length: usize) -> Audited<Vec<u8>> {
-    if !relative_path.split('/').all(component) {
-        return Err(("expected an exact relative file path".into(), Vec::new()));
+impl ImageIndex {
+    fn build(path: &Path, log: &ReadLog) -> Res<Self> {
+        let image = Image::open(path, log.clone())?;
+        if image.read_at(3, 8)? == b"-FVE-FS-" {
+            return Err("bitlocker-encrypted: image contains a BitLocker volume".into());
+        }
+        let size = image.size;
+        let ntfs = Ntfs::open(Volume::new(image, 0, size))?;
+        let files = inventory(&ntfs)?;
+        Ok(Self {
+            ntfs,
+            files,
+            log: log.clone(),
+        })
     }
-    if length > MAX_FILE_READ {
-        return Err(("read exceeds the 8 MiB range limit".into(), Vec::new()));
+
+    pub fn open(path: &Path) -> Audited<Self> {
+        let log = ReadLog::default();
+        audited(&log, || Self::build(path, &log))
     }
-    inspect(path, |ntfs| {
-        let reference = *inventory(ntfs)?
+
+    pub fn list_files(&self) -> Vec<String> {
+        self.files.keys().cloned().collect()
+    }
+
+    pub fn read(&mut self, relative_path: &str, offset: u64, length: usize) -> Audited<Vec<u8>> {
+        audited(&self.log, || {
+            validate_query(relative_path, length)?;
+            self.read_file(relative_path, offset, length)
+        })
+    }
+
+    fn read_file(&self, relative_path: &str, offset: u64, length: usize) -> Res<Vec<u8>> {
+        let ntfs = &self.ntfs;
+        let reference = *self
+            .files
             .get(relative_path)
             .ok_or("file absent from allocated namespace")?;
         let record = ntfs.mft_record(reference & SEGMENT)?;
@@ -281,6 +303,29 @@ pub fn read(path: &Path, relative_path: &str, offset: u64, length: usize) -> Aud
         }
         bytes.resize(requested as usize, 0);
         Ok(bytes)
+    }
+}
+
+fn validate_query(relative_path: &str, length: usize) -> Res<()> {
+    if !relative_path.split('/').all(component) {
+        return Err("expected an exact relative file path".into());
+    }
+    if length > MAX_FILE_READ {
+        return Err("read exceeds the 8 MiB range limit".into());
+    }
+    Ok(())
+}
+
+pub fn list(path: &Path) -> Audited<Vec<String>> {
+    ImageIndex::open(path).map(|(index, ranges)| (index.files.into_keys().collect(), ranges))
+}
+
+pub fn read(path: &Path, relative_path: &str, offset: u64, length: usize) -> Audited<Vec<u8>> {
+    let log = ReadLog::default();
+    // Single-query callers retain a single union of index and selected-file reads.
+    audited(&log, || {
+        validate_query(relative_path, length)?;
+        ImageIndex::build(path, &log)?.read_file(relative_path, offset, length)
     })
 }
 

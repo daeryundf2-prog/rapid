@@ -139,11 +139,12 @@ From a checkout with the virtual environment active, build the reader and inspec
 python scripts/build-native-accel.py --crate rapid-extract
 python scripts/inspect-ntfs-image.py volume.raw
 python scripts/inspect-ntfs-image.py volume.raw --file samples/notes.txt --offset 0 --length 4096
+python scripts/inspect-ntfs-image.py volume.raw --query samples/notes.txt 0 4096 --query samples/report.bin 512 128
 ```
 
 Use the exact slash-separated spelling from the listing. Each long-name hard link has its own path. The listing includes allocated user files reachable from the root through matching parent record and sequence numbers. It omits directories, reserved NTFS metadata, DOS aliases, reparse subtrees and alternate streams. Reads select the unnamed data stream. Each request accepts up to 8 MiB and stops at logical EOF.
 
-Save stdout alongside the image's acquisition record. JSON records identify the image path, engine build and reason. `image_byte_ranges` contains coalesced `[offset, length]` pairs in bytes from the start of the image, including metadata reads completed before a lookup failure. Metadata read-ahead can cover more bytes than the selected file occupies. A successful selected-file record also gives the logical offset, requested and returned lengths, and SHA-256 of the returned bytes. Each invocation scans the MFT. Use this command for individual checks and run it separately from `rapidtriage run`.
+Save stdout alongside the image's acquisition record. JSON records identify the image path, engine build and reason. `image_byte_ranges` contains coalesced `[offset, length]` pairs in bytes from the start of the image, including metadata reads completed before a lookup failure. Metadata read-ahead can cover more bytes than the selected file occupies. A successful selected-file record also gives the logical offset, requested and returned lengths, and SHA-256 of the returned bytes. For repeated checks, pass one `--query FILE OFFSET LENGTH` per range. The batch holds the image open and indexes its MFT once. Keep the acquired file immutable for the session. The batch reports the build reads in `index_byte_ranges` and the additional physical reads for each query in `queries[].image_byte_ranges`. A cached lookup can have an empty read list. Failed queries are recorded separately and the process returns a nonzero status if any query failed. Python callers can retain the index returned by `index, build_ranges = engine.open_ntfs_image(path)` and call `index.list_files()` or `data, read_ranges = index.read_file(name, offset, length)`.
 
 ## Try The Synthetic Sample
 

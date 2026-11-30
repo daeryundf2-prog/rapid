@@ -266,6 +266,45 @@ class NtfsImageMediaTests(unittest.TestCase):
         self.assertEqual(row["files"], files)
         self.assertEqual(row["image_byte_ranges"], [list(pair) for pair in ranges])
 
+    def test_many_queries_use_the_open_index(self) -> None:
+        volume = VolumeBuilder()
+        files = {f"file-{n:02}.txt": bytes([n]) * 40 for n in range(48)}
+        folder = volume.add_dir(volume.root, "indexed")
+        for name, payload in files.items():
+            volume.add_file(folder, name, payload)
+        # Pad the two MFT extents beyond a metadata-cache block. A whole MFT
+        # scan must read the unaligned middle even if the target record is cached.
+        volume.next_record += 4096
+        image = self.image.with_name("indexed.raw")
+        image.write_bytes(volume.build_volume())
+        self.addCleanup(image.unlink)
+        index, build_ranges = self.engine.open_ntfs_image(image)
+        self.assertGreater(sum(size for _, size in build_ranges), 4 << 20)
+        self.assertEqual(index.list_files(), [f"indexed/{name}" for name in files])
+        for offset in (0, 5, 17):
+            for name, payload in files.items():
+                data, ranges = index.read_file(f"indexed/{name}", offset, 9)
+                self.assertEqual(data, payload[offset:offset + 9])
+                self.assertFalse(ranges, "resident records in the cached first MFT block need no physical reads")
+        with self.assertRaisesRegex(RuntimeError, "absent") as missing:
+            index.read_file("indexed/missing.txt", 0, 1)
+        self.assertEqual(missing.exception.image_byte_ranges, [])
+
+    def test_cli_batch_records_index_and_each_query_including_failures(self) -> None:
+        target = "samples/fragments.bin"
+        code, row = self.inspect_image(
+            "--query", target, "7", "33", "--query", "absent", "0", "2",
+            "--query", "links/second.txt", "3", "4",
+        )
+        self.assertNotEqual(code, 0)
+        self.assertEqual((row["reason"], row["status"]), ("indexed-queries", "error"))
+        self.assertTrue(row["index_byte_ranges"])
+        first, missing, last = row["queries"]
+        self.assertEqual(first["sha256"], hashlib.sha256(self.fragmented[7:40]).hexdigest())
+        self.assertTrue(first["image_byte_ranges"])
+        self.assertEqual((missing["status"], missing["image_byte_ranges"]), ("error", []))
+        self.assertEqual(last["sha256"], hashlib.sha256(self.resident[3:7]).hexdigest())
+
     def test_cli_reports_the_selected_file_range_digest(self) -> None:
         target = "samples/fragments.bin"
         code, row = self.inspect_image("--file", target, "--offset", "7", "--length", "33")

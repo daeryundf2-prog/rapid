@@ -333,6 +333,60 @@ fn image_result<T>(
     }
 }
 
+/// An open, indexed offline image. Its metadata cache and per-query audit log are
+/// shared by successive calls. Serialize operations when used from multiple threads.
+#[pyclass]
+struct NtfsImageIndex {
+    index: Mutex<crate::image::ImageIndex>,
+}
+
+#[pymethods]
+impl NtfsImageIndex {
+    fn list_files(&self, py: Python<'_>) -> PyResult<Vec<String>> {
+        py.allow_threads(|| {
+            self.index
+                .lock()
+                .map(|index| index.list_files())
+                .map_err(|_| PyRuntimeError::new_err("image index lock poisoned"))
+        })
+    }
+
+    fn read_file(
+        &self,
+        py: Python<'_>,
+        relative_path: &str,
+        offset: u64,
+        length: usize,
+    ) -> PyResult<(Py<PyBytes>, crate::image::Ranges)> {
+        let result = py.allow_threads(|| {
+            self.index
+                .lock()
+                .map_err(|_| PyRuntimeError::new_err("image index lock poisoned"))
+                .map(|mut index| index.read(relative_path, offset, length))
+        })?;
+        let (bytes, ranges) = image_result(py, result)?;
+        Ok((PyBytes::new_bound(py, &bytes).unbind(), ranges))
+    }
+}
+
+/// Build the namespace once and return the handle plus all index-build physical reads.
+#[pyfunction]
+fn open_ntfs_image(
+    py: Python<'_>,
+    path: PathBuf,
+) -> PyResult<(NtfsImageIndex, crate::image::Ranges)> {
+    let (index, ranges) = image_result(
+        py,
+        py.allow_threads(|| crate::image::ImageIndex::open(&path)),
+    )?;
+    Ok((
+        NtfsImageIndex {
+            index: Mutex::new(index),
+        },
+        ranges,
+    ))
+}
+
 /// Exact relative names in a regular, offline volume image and the physical ranges read.
 #[pyfunction]
 fn list_ntfs_image(py: Python<'_>, path: PathBuf) -> PyResult<(Vec<String>, crate::image::Ranges)> {
@@ -370,6 +424,8 @@ fn rapid_extract_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(engine_version, m)?)?;
     m.add_function(wrap_pyfunction!(extract_tree, m)?)?;
     m.add_function(wrap_pyfunction!(ewf_read, m)?)?;
+    m.add_class::<NtfsImageIndex>()?;
+    m.add_function(wrap_pyfunction!(open_ntfs_image, m)?)?;
     m.add_function(wrap_pyfunction!(list_ntfs_image, m)?)?;
     m.add_function(wrap_pyfunction!(read_ntfs_image, m)?)?;
     Ok(())
