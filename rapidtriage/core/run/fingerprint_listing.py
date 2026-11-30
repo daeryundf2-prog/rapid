@@ -2,62 +2,55 @@
 
 from __future__ import annotations
 
+import stat
 import sys
 from collections.abc import Callable, Iterable, Iterator
 from itertools import islice
 from pathlib import Path
 
 from ..e01_extract_engine import load_extract_extension
-from ..files import _relative_has_tool_output_dir, iter_evidence_paths
-from ..link_safe_walk import RootLinkGuard
+from ..files import _relative_has_tool_output_dir, iter_evidence_files
+from ..link_safe_walk import info_is_link
 
 # Path, logical size, integer nanoseconds and the stat-compatible seconds summary.
 FileMetadata = tuple[Path, int, int, float]
 DirectoryReader = Callable[[Path], list[tuple[str, bool, bool, int, int]]]
 
 
-def _walk_metadata(root: Path) -> Iterator[FileMetadata]:
-    paths = iter_evidence_paths(root, "*") if root.is_dir() else (root,)
-    for path in paths:
-        yield from _walk_metadata_file(path)
+def _walk_paths(root: Path) -> Iterator[Path]:
+    if root.is_dir():
+        yield from iter_evidence_files(root)
+    else:
+        yield root
 
 
 def _directory_metadata(root: Path, read_directory: DirectoryReader) -> Iterator[FileMetadata]:
-    guard = RootLinkGuard(root)
-    # Let the installed pathlib select directories in its own rglob("*") order.
-    # That order affects both the digest and the subset selected at max_files.
-    for directory in root.glob("**/"):
-        if _relative_has_tool_output_dir(root, directory.relative_to(root).parts) or not guard.allows(directory):
-            continue
-        for name, is_dir, reparse, size, mtime_ns in read_directory(directory):
-            if is_dir:
-                continue
+    # Match iter_evidence_files: sorted entries, files first, then directories
+    # popped from a stack. Bounded scans depend on this order.
+    pending = [root]
+    while pending:
+        directory = pending.pop()
+        for name, is_dir, reparse, size, mtime_ns in sorted(read_directory(directory)):
             path = directory / name
-            if reparse:
-                # Enumeration describes the link. The ordinary walk follows an
-                # in-root file link and rejects a link to an external target.
-                if guard.allows(path):
-                    yield from _walk_metadata_file(path)
+            if is_dir:
+                if not reparse and not _relative_has_tool_output_dir(root, path.relative_to(root).parts):
+                    pending.append(path)
                 continue
+            if reparse:
+                # Keep data-bearing reparse files, as the ordinary walk does.
+                info = path.lstat()
+                if info_is_link(info) or not stat.S_ISREG(info.st_mode):
+                    continue
             seconds, nanos = divmod(mtime_ns, 1_000_000_000)
             yield path, size, mtime_ns, seconds + nanos / 1_000_000_000
 
 
-def _walk_metadata_file(path: Path) -> Iterator[FileMetadata]:
-    if path.is_file():
-        try:
-            stat = path.stat()
-        except OSError:
-            return
-        yield path, stat.st_size, stat.st_mtime_ns, stat.st_mtime
-
-
 def fingerprint_metadata(
     root: Path, live: bool, max_files: int
-) -> tuple[Iterable[FileMetadata], dict[str, str]]:
+) -> tuple[Iterable[Path | FileMetadata], dict[str, str]]:
     """Restart a failed native enumeration from the root before publishing any rows."""
     selection = {"backend": "walk", "reason": "default", "requested": "live" if live else "walk"}
-    walk = _walk_metadata(root)
+    walk = _walk_paths(root)
     if not live:
         return walk, selection
     if sys.platform != "win32":

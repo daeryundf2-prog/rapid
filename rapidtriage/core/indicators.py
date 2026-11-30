@@ -14,7 +14,7 @@ from urllib.parse import urlparse
 
 from .artifact_profiles import iter_payload_records, resolve_records_path
 from .forensic_accuracy import build_accuracy_gate
-from .indicator_kernel import FieldPolicy, IndicatorBatch, Span
+from .indicator_kernel import WORKER_ENV, FieldPolicy, IndicatorBatch, Span
 from .json_stream import LazyArray, LazyObject, Scalar, open_json
 from .rules import RuleSet
 
@@ -422,7 +422,7 @@ def build_indicator_summary(
             rejections=rejections, spans=spans,
         )
 
-    batch = IndicatorBatch(apply_row) if os.environ.get("RAPIDTRIAGE_RUST_INDICATORS") == "1" else None
+    batch = IndicatorBatch(apply_row) if os.environ.get(WORKER_ENV) == "1" else None
     for output_name, output_path in iter_run_json_outputs(outputs):
         source = {
             "output": output_name,

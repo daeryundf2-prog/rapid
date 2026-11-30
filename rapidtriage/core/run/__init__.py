@@ -39,6 +39,7 @@ from ..archive_image import (
 from ..artifact_profiles import iter_payload_records, resolve_records_path
 from ..artifact_store import artifact_record_with_fields, write_jsonl_artifacts
 from ..artifacts import (
+    UNREADABLE_PARTIAL_STATUS,
     finalize_artifact_payload,
     materialize_artifact_payload,
     run_artifact_collection,
@@ -141,6 +142,7 @@ from ..virtual_disk import (
     is_virtual_disk_path,
 )
 from ..vsc import build_vsc_image_workflow_handoff
+from ..wsl import warn_wsl_drive_paths
 from .checkpoints import *
 from .constants import *
 from .incremental_indexing import *
@@ -510,6 +512,7 @@ def run_triage_mode(
     )
     output_dir = output_dir.expanduser().resolve()
     source_path = Path(root.source_path if isinstance(root, InputRoot) else root).expanduser().resolve()
+    warn_wsl_drive_paths(source_path, output_dir, mode=normalized_mode, read_only=read_only, dry_run=dry_run)
     if read_only and source_path.is_dir() and path_is_within(output_dir, source_path):
         raise RunModeError(
             f"read-only run: output directory {output_dir} is inside the evidence source {source_path}; "
@@ -1996,7 +1999,9 @@ def build_columnar_artifacts_sidecar(
     return manifest_core
 
 
-NON_REUSABLE_COLLECTION_STATUSES = frozenset({"cancelled-partial", "failed-isolated"})
+NON_REUSABLE_COLLECTION_STATUSES = frozenset(
+    {"cancelled-partial", "failed-isolated", UNREADABLE_PARTIAL_STATUS}
+)
 
 
 def artifact_output_ref(artifact_path: Path) -> dict[str, str]:
@@ -2461,12 +2466,16 @@ def artifact_payload_cancelled(payload: Mapping[str, object]) -> bool:
 
 
 def artifact_payload_progress_status(payload: Mapping[str, object], status: str) -> str:
-    """``error`` for scheduler errors and isolated collector failures."""
+    """``error`` for scheduler errors and isolated collector failures, ``partial`` for a
+    collection an unreadable path cut short after it had already found rows."""
     if status == "error":
         return "error"
     summary = payload.get("summary")
-    if isinstance(summary, Mapping) and summary.get("collection_status") == "failed-isolated":
+    collection_status = summary.get("collection_status") if isinstance(summary, Mapping) else None
+    if collection_status == "failed-isolated":
         return "error"
+    if collection_status == UNREADABLE_PARTIAL_STATUS:
+        return "partial"
     return "completed"
 
 

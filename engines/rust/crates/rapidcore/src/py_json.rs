@@ -24,7 +24,11 @@ pub(crate) const COMPACT: JsonStyle<'static> = JsonStyle {
 };
 
 /// `json.dumps` string escaping with `ensure_ascii=False`.
-pub(crate) fn push_json_string(out: &mut String, text: &str) {
+fn push_json_string(py: Python<'_>, out: &mut String, text: &str) {
+    crate::py::string_work(py, text, |text| escape_string(out, text));
+}
+
+fn escape_string(out: &mut String, text: &str) {
     out.push('"');
     let mut start = 0;
     for (index, byte) in text.bytes().enumerate() {
@@ -107,7 +111,7 @@ pub(crate) fn encode_json(
         return Err(Fallback);
     }
     match kind(value) {
-        Kind::Str => push_json_string(out, value.downcast::<PyString>()?.to_str()?),
+        Kind::Str => push_json_string(value.py(), out, value.downcast::<PyString>()?.to_str()?),
         Kind::None => out.push_str("null"),
         Kind::Bool => out.push_str(if value.is_truthy()? { "true" } else { "false" }),
         Kind::Int => push_json_int(out, value)?,
@@ -137,35 +141,38 @@ pub(crate) fn encode_json(
         Kind::Dict => {
             let dict = value.downcast::<PyDict>()?;
             out.push('{');
+            // Descendants can release the GIL or invoke the default callback.
+            // Own the entry references before descending into the first value.
+            let items: Vec<_> = dict.iter().collect();
             if style.sort_keys {
-                let mut items: Vec<(String, Bound<'_, PyAny>)> = Vec::with_capacity(dict.len());
-                for (key, item) in dict.iter() {
-                    if kind(&key) != Kind::Str {
+                let mut sorted = Vec::with_capacity(items.len());
+                for (key, item) in &items {
+                    if kind(key) != Kind::Str {
                         return Err(Fallback);
                     }
-                    items.push((key.downcast::<PyString>()?.to_str()?.to_owned(), item));
+                    sorted.push((key.downcast::<PyString>()?.to_str()?, item));
                 }
                 // UTF-8 byte order is code point order (Python's str ordering).
-                items.sort_by(|left, right| left.0.cmp(&right.0));
-                for (index, (key, item)) in items.iter().enumerate() {
+                sorted.sort_by(|a, b| a.0.cmp(b.0));
+                for (index, (key, item)) in sorted.into_iter().enumerate() {
                     if index > 0 {
                         out.push_str(style.item_separator);
                     }
-                    push_json_string(out, key);
+                    push_json_string(value.py(), out, key);
                     out.push_str(style.key_separator);
                     encode_json(out, item, default, style, depth + 1)?;
                 }
             } else {
-                for (index, (key, item)) in dict.iter().enumerate() {
-                    if kind(&key) != Kind::Str {
+                for (index, (key, item)) in items.iter().enumerate() {
+                    if kind(key) != Kind::Str {
                         return Err(Fallback);
                     }
                     if index > 0 {
                         out.push_str(style.item_separator);
                     }
-                    push_json_string(out, key.downcast::<PyString>()?.to_str()?);
+                    push_json_string(value.py(), out, key.downcast::<PyString>()?.to_str()?);
                     out.push_str(style.key_separator);
-                    encode_json(out, &item, default, style, depth + 1)?;
+                    encode_json(out, item, default, style, depth + 1)?;
                 }
             }
             out.push('}');

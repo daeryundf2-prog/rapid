@@ -258,12 +258,21 @@ def build_run_input_fingerprint(
     content_error_count = 0
     iterator, listing = fingerprint_metadata(root, live_listing, max_files)
     try:
-        for path, size_bytes, mtime_ns, mtime in iterator:
+        for entry in iterator:
             if max_files and scanned_files >= max_files:
                 # Truncated only when a file exists beyond the limit: exactly
                 # max_files files is a complete scan.
                 truncated = True
                 break
+            if isinstance(entry, Path):
+                path = entry
+                try:
+                    stat = path.stat()
+                except OSError:
+                    continue
+                size_bytes, mtime_ns, mtime = stat.st_size, stat.st_mtime_ns, stat.st_mtime
+            else:
+                path, size_bytes, mtime_ns, mtime = entry
             relative = path.name if path == root else str(path.relative_to(root))
             normalized_relative = relative.replace("\\", "/")
             content_sha256, hash_status = hash_incremental_file_content(

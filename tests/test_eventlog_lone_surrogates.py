@@ -20,11 +20,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from evtx_engine_corpus import build_edge_corpus
-
 from rapidtriage.artifacts.windows import evtx_engine
 from rapidtriage.artifacts.windows.eventlog import parse_binxml_misc_token
 from rapidtriage.core.artifacts import run_artifact_collection
+from tests.evtx_engine_corpus import build_edge_corpus
 
 NATIVE, _ = evtx_engine.load_native_evtx_decoder()
 LABEL = "lone-surrogate-character-reference"
