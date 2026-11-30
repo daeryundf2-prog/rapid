@@ -661,6 +661,82 @@ export const KIND_COLUMNS: Record<string, KindColumnDef[]> = {
     { header: "위험 점수", keys: ["risk_score"], width: 90, number: true },
     { header: "원본 오프셋", keys: ["source_offset"], width: 110, number: true, mono: true },
   ],
+  // 메일 클라이언트 (email_clients.py): mbox·.eml 메시지가 대부분이고 계정·프로필·저장소 행이
+  // 섞인다. 항목 열은 제목(subject)이므로 여기서는 보낸이·받는이·폴더와, TIME_KEYS 에 없어
+  // 시각 열이 비던 보낸 시각(email_pst.py L850-851 date/submit_time)을 세운다.
+  "email-clients": [
+    { header: "보낸 시각", keys: ["date", "submit_time"], width: 180, time: true },
+    { header: "보낸이", keys: ["from"], width: 190 },
+    { header: "받는이", keys: ["to"], width: 190 },
+    { header: "폴더", keys: ["folder"], width: 150 },
+    { header: "메일 클라이언트", keys: ["mail_client_label_ko", "mail_client"], width: 130, presets: [] },
+  ],
+  // macOS 시스템 (macos.py): 격리 이벤트·TCC 권한·launchd·네이티브 재고가 한 kind 에 섞인다.
+  // TCC 행의 시각 키는 last_modified_at 이라 TIME_KEYS 의 시각 열에 잡히지 않는다(L421).
+  "macos-system": [
+    { header: "사용자·소유자", keys: ["user", "owner", "user_name"], width: 130 },
+    {
+      header: "권한 허용",
+      keys: ["allowed"],
+      width: 90,
+      display: (value) => (value === true ? "허용" : value === false ? "거부" : ""),
+      tooltip: (d) => (d.auth_reason ? `사유: ${String(d.auth_reason)}` : ""),
+    },
+    { header: "권한 기록", keys: ["last_modified_at"], width: 180, time: true },
+    { header: "위험", keys: ["risk_flags"], width: 220, list: true },
+    { header: "크기", keys: ["size", "source_size"], width: 100, bytes: true, presets: [] },
+  ],
+  // P2P·토렌트 (p2p.py): 토렌트·전송·공유 파일·검색어·설정이 한 kind 에 섞인다. 올린 바이트는
+  // 공유 행위의 근거라 기본 열로 둔다(_transfer_fields L425-426, known.met L610).
+  p2p: [
+    { header: "클라이언트", keys: ["client_label"], width: 120 },
+    { header: "상태", keys: ["state", "reason"], width: 110 },
+    { header: "저장 경로", keys: ["save_path", "incoming_dir"], width: 240 },
+    { header: "크기", keys: ["total_size", "file_size"], width: 110, bytes: true },
+    { header: "올린 바이트", keys: ["uploaded_bytes", "all_time_uploaded_bytes"], width: 110, bytes: true },
+  ],
+  // 원격 접속 (windows/remote_access.py): .rdp 설정·캐시·레지스트리 접속 대상·타사 원격 제어.
+  // 항목 열이 접속 대상/제품이므로 여기서는 역할·사용자·상대 ID 후보·위험.
+  "windows-remote-access": [
+    { header: "역할", keys: ["artifact_role", "evidence_strength"], width: 170 },
+    { header: "사용자", keys: ["user", "username_hint"], width: 130 },
+    { header: "상대 ID 후보", keys: ["remote_id_candidates"], width: 150, list: true },
+    { header: "위험", keys: ["risk_flags"], width: 200, list: true },
+    { header: "파일 수정", keys: ["source_file_mtime"], width: 180, time: true, presets: [] },
+  ],
+  // 휴대폰과 연결 (windows/phone_link.py): 메시지·통화·연락처·사진·기기 행이 섞인다.
+  // 항목 열이 본문/상대/파일 이름이므로 여기서는 방향·대화방·읽음·기기.
+  "windows-phone-link": [
+    { header: "방향·통화", keys: ["direction_ko", "call_type"], width: 110 },
+    { header: "대화방", keys: ["conversation_title", "thread_id"], width: 170 },
+    { header: "읽음·상태", keys: ["read_state", "status"], width: 110 },
+    { header: "기기", keys: ["device_id"], width: 170 },
+    { header: "원본 표", keys: ["source_table"], width: 150, presets: [] },
+  ],
+  // 메모리 (memory.py): Volatility 출력 행(프로세스·명령줄·네트워크·malfind)과 덤프 지표 행.
+  // 항목 열이 프로세스·명령줄·주소이므로 여기서는 플러그인·상태·오프셋·위험.
+  "memory-volatility": [
+    { header: "플러그인", keys: ["source_plugin"], width: 120 },
+    { header: "상태·종류", keys: ["state", "memory_file_kind"], width: 140 },
+    { header: "오프셋", keys: ["offset"], width: 130, mono: true },
+    { header: "위험", keys: ["risk_flags"], width: 220, list: true },
+    { header: "부모 PID", keys: ["ppid"], width: 90, presets: [] },
+  ],
+  // 카카오톡 (macOS) (kakaotalk_macos.py): 컨테이너 DB 행과 한 건의 요약 행. 항목 열은 증거
+  // 기준 상대 경로이므로 여기서는 DB 역할·열기 결과·크기·위험.
+  "kakaotalk-macos": [
+    { header: "DB 역할", keys: ["database_role"], width: 160 },
+    {
+      header: "열기 결과",
+      keys: ["sqlite_access"],
+      width: 180,
+      get: (d) => (isRecord(d.sqlite_access) ? d.sqlite_access.open_status : ""),
+      unsortable: true,
+    },
+    { header: "크기", keys: ["source_size"], width: 100, bytes: true },
+    { header: "위험", keys: ["risk_flags"], width: 220, list: true },
+    { header: "DB 수", keys: ["database_count"], width: 90, number: true, presets: [] },
+  ],
   "generic-documents": [
     { header: "항목 수", keys: ["entry_count"], width: 90, number: true },
     { header: "암호화 항목", keys: ["encrypted_entry_count"], width: 100, number: true },
