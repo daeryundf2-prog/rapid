@@ -331,6 +331,17 @@ TIMELINE_FIELD_MAP: dict[str, tuple[TimelineField, ...]] = {
         F("accessed_at", "indexed-accessed"),
     ),
     "windows-filesystem-usn": (),
+    # 오늘 추가한 유형 중 자체 사건 시각이 없는 것들. 행의 timestamp/timestamp_kind 가 있는
+    # 유형(hosts-entry, vss-shadow-copy, browser-session-tab 등)은 그 계약으로 이미 타임라인에
+    # 오르므로 여기 적지 않는다. 여기 빈 튜플로 적는 것은 "시각이 없는 것이 맞다" 는 선언이고,
+    # 보고서의 '타임라인 미반영' 집계에서 '매핑 없음' 이 아니라 '설계상 제외' 로 세어진다.
+    "vss-store-catalog": (),
+    # 썸네일 캐시 항목에는 자체 시각이 없다(thumbcache-entry-has-no-embedded-timestamp).
+    # 캐시 파일 mtime 을 항목 시각처럼 올리면 거짓 사건이 된다.
+    "thumbcache-entry": (),
+    # WMI 영속화 후보는 저장소 파일에서 찾은 문자열이다. 파일 수정 시각은 있지만 그것이
+    # 그 구독이 만들어진 때는 아니다.
+    "wmi-persistence-candidate": (),
     "usn-journal-inventory": (
         F(
             "timeline_review_candidates[].timestamp",
@@ -353,6 +364,11 @@ TIMELINE_FIELD_MAP: dict[str, tuple[TimelineField, ...]] = {
     "browser-top-site": (),
     "browser-acquisition-anomaly": (),
     "browser-parse-error": (),
+    # 오늘 추가한 브라우저 유형 중 자체 사건 시각이 없는 것들. 탭 복원(browser-session-tab)과
+    # 아이콘 매핑(browser-favicon-mapping)은 행의 timestamp 로 이미 오른다.
+    "browser-omnibox-shortcut": (),
+    "browser-profile-account": (),
+    "browser-web-storage-origin": (),
     "browser-ai-usage": (F("ai_usage[].last_visited_at", "ai-usage-visited"),),
     "browser-download": _BROWSER_FIELDS,
     "browser-cookie": (F("created_at", "cookie-created"), F("last_accessed_at", "cookie-accessed")),
