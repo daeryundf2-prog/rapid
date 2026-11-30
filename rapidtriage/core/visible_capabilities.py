@@ -248,6 +248,7 @@ CAPABILITY_GROUPS: tuple[dict[str, Any], ...] = (
                 "status": "partial",
                 "artifact_types": (
                     "thumbnail-cache-file",
+                    "thumbcache-entry",
                     "thumbnail-cache-entry-candidate",
                     "thumbnail-cache-media-candidate",
                     "icon-cache-file",
@@ -257,6 +258,7 @@ CAPABILITY_GROUPS: tuple[dict[str, Any], ...] = (
                 "terms": (
                     "thumbcache",
                     "iconcache",
+                    "thumbcache-entry",
                     "thumbnail-cache-entry-candidate",
                     "thumbnail-cache-media-candidate",
                     "icon-cache-entry-candidate",

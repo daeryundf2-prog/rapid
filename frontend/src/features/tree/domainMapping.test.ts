@@ -89,6 +89,7 @@ const EVIDENCE: Record<string, string[]> = {
     "activities-cache-row-candidate",
     "thumbnail-cache-file",
     "icon-cache-file",
+    "thumbcache-entry",
     "thumbnail-cache-entry-candidate",
     "icon-cache-entry-candidate",
     // r3 O1: BitLocker recovery key files (antiforensics.py).
