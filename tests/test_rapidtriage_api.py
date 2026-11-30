@@ -335,6 +335,25 @@ class RapidTriageApiTests(unittest.TestCase):
             "invalid_lines": [2],
         })
 
+    def test_redacted_jsonl_preview_stays_structured_without_source_line_numbers(self) -> None:
+        # Masking a PEM block collapses lines, so record numbers would not match the source.
+        pem = "-----BEGIN RSA PRIVATE KEY-----\n" + "QUJD" * 20 + "\n-----END RSA PRIVATE KEY-----"
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "events.jsonl"
+            path.write_text(f'{{"event":"ok"}}\n{pem}\nnot-json\n{{"duration":3}}\n', encoding="utf-8")
+
+            preview = build_source_preview("run-1", path)
+
+        self.assertEqual(preview["preview_type"], "json")
+        self.assertTrue(preview["redacted"])
+        self.assertEqual(preview["viewer_metadata"]["strategy"], "redacted-jsonl-text")
+        self.assertNotIn("QUJD" * 20, json.dumps(preview))
+        self.assertEqual(preview["json"]["line_info"], {"invalid_count": preview["json"]["summary"]["error_count"]})
+        summary = preview["json"]["summary"]
+        self.assertTrue(summary["rows"])
+        self.assertTrue(all(set(item) == {"value"} for item in summary["rows"]))
+        self.assertTrue(all("line" not in item for item in summary["errors"]))
+
     def test_source_preview_opens_zip_entry_locator_without_extraction(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp) / "evidence"

@@ -230,15 +230,18 @@ def build_json_preview_from_text(
             "viewer_metadata": structured_viewer_metadata("json", "parse-fallback-text", "parse-failed"),
         }
     if withhold_line_numbers:
-        # Masking can collapse lines; do not assign original source numbers, but still
-        # apply decoded-value redaction to each valid record before returning the excerpt.
-        return {
-            "preview_type": "text",
-            "text": formatted[:20000],
-            "redacted": True,
-            "truncated": summary_truncated or len(formatted) > 20000,
-            "viewer_metadata": structured_viewer_metadata("json", "redacted-jsonl-text", "available"),
+        # Masking can collapse lines, so the excerpt's numbers are not the source's: keep the
+        # structured JSONL preview (each valid record is decoded-value redacted above) without
+        # assigning original line numbers to records or parse errors.
+        preview = {
+            "type": "jsonl",
+            "rows": [{"value": row["value"]} for row in rows],
+            "errors": [{"error": error["error"]} for error in errors[:5]],
+            "error_count": len(errors),
         }
+        line_info = {"invalid_count": len(errors)}
+        strategy = "redacted-jsonl-text"
+        redacted = True
     return {
         "preview_type": "json",
         "message": message,
