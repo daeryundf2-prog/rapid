@@ -525,6 +525,22 @@ describe("summary rules (§4.3)", () => {
       ).detail,
     ).toBe("dori · @reboot");
   });
+  it('systemd: exec_start is a list — the command, never `["…"]` or `[]`', () => {
+    expect(
+      summarizeArtifact(
+        "linux-systemd-service",
+        { unit_name: "x.service", exec_start: ["/tmp/.x/miner --pool evil"], description: "X" },
+        "/x",
+      ),
+    ).toEqual({ title: "x.service", detail: "/tmp/.x/miner --pool evil" });
+    expect(
+      summarizeArtifact(
+        "linux-systemd-service",
+        { unit_name: "y.service", exec_start: [], description: "Y helper" },
+        "/y",
+      ).detail,
+    ).toBe("Y helper");
+  });
   it("windows-sam-*: account candidate · RID", () => {
     expect(
       summarizeArtifact(

@@ -264,9 +264,10 @@ export function summarizeArtifact(
     };
   }
   if (type === "linux-systemd-service") {
+    // exec_start is a list (one entry per ExecStart= line); an empty list falls back to the description.
     return {
       title: str(details.unit_name) || name,
-      detail: clip(firstStr(details, ["exec_start", "description"]) ?? ""),
+      detail: clip(firstInList(details, ["exec_start"]) ?? str(details.description)),
     };
   }
   // KnowledgeC: every row comes out of one knowledgeC.db. The stream and the subject app are what
