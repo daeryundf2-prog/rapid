@@ -1201,6 +1201,20 @@ PROVIDER_EVENT_MESSAGE_TEMPLATES = {
         "410": "Kernel-PnP recorded device activity. Device={DeviceInstanceId|DeviceInstanceID|DeviceId|DeviceID}; status={Status|ProblemCode}.",
         "400": "Kernel-PnP recorded device configuration. Device={DeviceInstanceId|DeviceInstanceID|DeviceId|DeviceID}; driver={DriverName|ServiceName}.",
     },
+    # The events that say a device was plugged in and pulled out. DriverFrameworks-UserMode
+    # 2003/2100/2102 carry the device instance id (USBSTOR\…\<serial>), which is what ties the
+    # row to the registry's USB device and to SetupAPI's install.
+    "driverframeworksusermode": {
+        "2003": "UMDF host started for a device (연결). Device={InstanceId|instance|DeviceInstanceId}; lifetime={lifetime}.",
+        "2004": "UMDF host stopped for a device. Device={InstanceId|instance|DeviceInstanceId}; lifetime={lifetime}.",
+        "2100": "UMDF device started (연결). Device={InstanceId|instance|DeviceInstanceId}; lifetime={lifetime}.",
+        "2101": "UMDF device stopped. Device={InstanceId|instance|DeviceInstanceId}; lifetime={lifetime}.",
+        "2102": "UMDF device was removed (분리). Device={InstanceId|instance|DeviceInstanceId}; lifetime={lifetime}.",
+        "2105": "UMDF device removal completed (분리). Device={InstanceId|instance|DeviceInstanceId}; lifetime={lifetime}.",
+    },
+    "partition": {
+        "1006": "A storage device was attached or detached. Device={DeviceGuid|Guid}; serial={SerialNumber|Serial}; capacity={Capacity|DiskSize}; vendor={VendorId|Vendor}; product={ProductId|Product}.",
+    },
     "wlanautoconfig": {
         "8001": "WLAN AutoConfig recorded wireless activity. SSID={SSID|Ssid|ProfileName}; interface={InterfaceGuid|InterfaceGUID}; reason={Reason|FailureReason|ReasonCode}.",
         "8002": "WLAN AutoConfig recorded wireless activity. SSID={SSID|Ssid|ProfileName}; interface={InterfaceGuid|InterfaceGUID}; reason={Reason|FailureReason|ReasonCode}.",
@@ -10312,7 +10326,12 @@ def event_category_for(
                 description = description.replace("Terminal Services", "Terminal session (origin not recorded)")
         return category, description
     provider_or_channel = f"{provider_key} {channel_key}"
-    if "kernelpnp" in provider_or_channel or "usbstor" in provider_or_channel:
+    # DriverFrameworks-UserMode and Partition/Diagnostic are the connect/disconnect record of a
+    # USB device; without them the event log side of a USB question was missing entirely.
+    if any(
+        marker in provider_or_channel
+        for marker in ("kernelpnp", "usbstor", "driverframeworks", "partitiondiagnostic")
+    ):
         return "usb-device-event", "USB or Plug-and-Play device event"
     if "wlanautoconfig" in provider_or_channel:
         return "wlan-autoconfig-event", "WLAN AutoConfig wireless event"

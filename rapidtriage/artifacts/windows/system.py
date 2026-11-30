@@ -1119,6 +1119,13 @@ def collect_setupapi_usb_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                 ],
             },
         )
+        # One row per device, beside the log-level summary above. The registry row
+        # (`windows-usb-device`) is keyed on the serial; a single summary row full of nested
+        # profiles could not sit next to it, so SetupAPI's own view of a device never joined the
+        # USB family. These rows carry the family's own keys (serial_number · vid · pid · vendor ·
+        # product · first/last install context), so the grid, the USB family and 통합 보기's
+        # device table tie all three sources together by serial.
+        yield from setupapi_usb_device_rows(path, usb_review_profile)
 
 
 def parse_setupapi_usb_entries(path: Path, scanned: list[int] | None = None) -> list[dict[str, object]]:
@@ -1302,6 +1309,62 @@ def setupapi_usb_review_profile(entries: Sequence[Mapping[str, object]]) -> dict
         "correlation_targets": ["USBSTOR", "Enum\\\\USB", "MountedDevices", "setupapi.dev.log", "$MFT", "$UsnJrnl"],
         "reportability_warning": "SetupAPI proves install-context evidence only; drive-letter and first/last use require registry and timeline correlation.",
     }
+
+
+def setupapi_usb_device_rows(path: Path, profile: Mapping[str, object]) -> Iterable[ArtifactRecord]:
+    """One ``usb-setupapi-device`` row per device SetupAPI installed, in the USB family's own keys.
+
+    The summary row keeps the log-level numbers and the whole profile; these rows are what the
+    examiner reads next to the registry's ``windows-usb-device``. Only the listed sample is turned
+    into rows (the summary says how many were seen and whether the list was cut).
+    """
+    devices = profile.get("devices") if isinstance(profile.get("devices"), Sequence) else []
+    for device in devices:
+        if not isinstance(device, Mapping):
+            continue
+        serial = str(device.get("serial_number_candidate") or "")
+        device_id = str(device.get("device_id") or device.get("normalized_device_id") or "")
+        first = str(device.get("first_timestamp_hint") or "")
+        last = str(device.get("last_timestamp_hint") or "")
+        yield ArtifactRecord(
+            provider=WindowsSystemArtifactsProvider.name,
+            artifact_type="usb-setupapi-device",
+            path=str(path.resolve()),
+            supported=True,
+            details={
+                **source_details(path, "setupapi-dev-log"),
+                "reportability": "triage",
+                "coverage_status": "parsed",
+                # The USB family reads these keys, so this row sits beside the registry's.
+                "serial_number": serial,
+                "vid": str(device.get("vendor_id") or ""),
+                "pid": str(device.get("product_id") or ""),
+                "vendor": str(device.get("storage_vendor") or ""),
+                "product": str(device.get("storage_product") or ""),
+                "revision": str(device.get("storage_revision") or ""),
+                "device_type": str(device.get("device_class") or ""),
+                "usb_instance_id": device_id,
+                # SetupAPI records an install context, never a connection: the first one is the
+                # first time Windows set the device up on this machine.
+                "first_install_at": first,
+                "install_at": last,
+                "timestamp": first or last,
+                "install_context_count": int(device.get("install_context_count") or 0),
+                "setupapi_line_numbers": [
+                    line for line in (device.get("line_numbers") or []) if isinstance(line, int)
+                ][:20],
+                "device_id_spellings": device.get("device_id_spellings") or [],
+                "evidence_source": "setupapi.dev.log",
+                "risk_flags": ["setupapi-usb-device-install"]
+                + (["usb-storage-device-candidate"] if device.get("contains_storage_hint") else [])
+                + ([] if serial else ["usb-serial-not-in-device-id"]),
+                "validation_required": True,
+                "validation_guidance": (
+                    "SetupAPI 는 설치 맥락만 증명한다. 드라이브 문자와 최초·최종 연결은 "
+                    "USBSTOR·Enum\\USB·MountedDevices 와 대조해야 한다."
+                ),
+            },
+        )
 
 
 def setupapi_usb_risk_flags(profile: Mapping[str, object]) -> list[str]:

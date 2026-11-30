@@ -198,10 +198,15 @@ def setupapi_section(number: int) -> bytes:
 
 
 def setupapi_rows(content: bytes) -> list[dict]:
+    """The log-level summary rows. The per-device rows beside them are covered in test_d16_ntfs_usb."""
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         (root / "setupapi.dev.log").write_bytes(content)
-        return [row.details for row in collect_setupapi_usb_artifacts(root)]
+        return [
+            row.details
+            for row in collect_setupapi_usb_artifacts(root)
+            if row.artifact_type == "usb-setupapi-device-install-candidate"
+        ]
 
 
 LOG_LINE = b"     dvi: Processing device installation step.\r\n"
