@@ -480,6 +480,14 @@ describe("MetaView evidence-first record (viewer redesign)", () => {
     expect(explanation.textContent).not.toContain("이벤트가 로그에 기록된 시스템 시각");
   });
 
+  it("a per-file event-log row gets no event explanation or time-source note", () => {
+    render4624(
+      { source_format: "evtx", parser: "windows-eventlog-inventory", channel: "Security" },
+      "eventlog-file",
+    );
+    expect(screen.queryByRole("region", { name: "이벤트 해설" })).toBeNull();
+  });
+
   it("detection: banners for record state, 탐지 심각도 apart from the event level", () => {
     render4624(
       {

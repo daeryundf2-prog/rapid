@@ -102,3 +102,9 @@ for (const [label, type, path, meaning] of [
     await expect(explanation).not.toContainText("해설이 없습니다");
   });
 }
+
+test("default-run EVTX file-summary row: no event explanation", async ({ page }) => {
+  const viewer = await openRecord(page, "eventlog-file", "Security.evtx");
+  await expect(viewer.getByRole("heading", { name: /레코드/ })).toBeVisible();
+  await expect(viewer.getByRole("region", { name: "이벤트 해설" })).toHaveCount(0);
+});

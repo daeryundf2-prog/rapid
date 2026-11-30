@@ -801,7 +801,14 @@ function RecordSection({
   const json = JSON.stringify(isPlainObject(row?.fields.details) ? row?.fields.details : fields, null, 2);
   // A `view=list` grid row until its full record is loaded: say what is missing, never copy it as the record.
   const partial = useFullRecordStatus(row, runId);
-  const eventRecord = layout.sheet.id === "eventlog-event" || layout.sheet.id === "eventlog-detection";
+  // The event-log sheet also takes the per-file, chunk, summary and derived rows of the `eventlog` kind;
+  // only a single event (or its detection) gets an explanation and a time-source note.
+  const singleEvent =
+    row?.ref.collection !== "artifacts" ||
+    row.artifactType === "eventlog-event" ||
+    row.artifactType === "eventlog-detection";
+  const eventRecord =
+    singleEvent && (layout.sheet.id === "eventlog-event" || layout.sheet.id === "eventlog-detection");
   const explanation = eventRecord ? eventMeaning(fields) : undefined;
   const interpretation = RECORD_INTERPRETATION[layout.sheet.id];
   return (
