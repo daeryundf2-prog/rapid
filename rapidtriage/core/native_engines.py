@@ -28,12 +28,17 @@ Rust sources; its engines were built with it and are not compared.
 
 from __future__ import annotations
 
+import collections.abc
+import contextlib
 import hashlib
+import importlib.util
 import logging
 import os
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
+from sys import modules
+from threading import RLock
 from types import ModuleType
 
 AUTO = "auto"
@@ -78,6 +83,47 @@ ENGINES = (
     EngineSpec("e01-extract", "E01 추출", "rapid-extract", "rapid_extract_native", "RAPIDTRIAGE_E01_EXTRACT_ENGINE"),
     EngineSpec("memscan", "메모리 잔재 스캔", "rapid-memscan", "rapid_memscan_native", "RAPIDTRIAGE_MEMSCAN_ENGINE"),
 )
+
+
+_IMPORT_LOCK = RLock()
+_loaded_sha256: dict[ModuleType, str] = {}
+
+
+def _file_identity(stat: os.stat_result) -> tuple[int, ...]:
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+
+@contextlib.contextmanager
+def capture_native_import(name: str) -> collections.abc.Iterator[None]:
+    """Bind a verified file digest to the module at its first observed import.
+
+    The builder stages by atomic replacement. Hash the candidate and verify
+    that the loader's path still identifies those same bytes after import.
+    """
+    with _IMPORT_LOCK:
+        if name in modules:
+            # An earlier import either captured its digest or cannot be attested.
+            yield
+            return
+        spec = importlib.util.find_spec(name)
+        if not spec or not spec.origin:
+            yield
+            return
+        try:
+            before = _file_identity(os.stat(spec.origin))
+            digest = _file_sha256(spec.origin, expected_identity=before)
+        except OSError:
+            # A module can still be usable without a verifiable file identity.
+            digest = None
+        yield
+        module = modules.get(name)
+        path = getattr(module, "__file__", None)
+        if digest is not None and module is not None and path:
+            try:
+                if _file_identity(os.stat(path)) == before:
+                    _loaded_sha256[module] = digest
+            except OSError:
+                pass
 
 
 def requested_engine(value: str | None) -> str:
@@ -184,11 +230,14 @@ def _module_version(module: ModuleType) -> str | None:
         return None
 
 
-def _file_sha256(path: str | None) -> str | None:
+def _file_sha256(path: str | None, *, expected_identity: tuple[int, ...] | None = None) -> str | None:
     if not path:
         return None
     try:
-        return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+        with open(path, "rb") as handle:
+            if expected_identity is not None and _file_identity(os.fstat(handle.fileno())) != expected_identity:
+                return None
+            return hashlib.sha256(handle.read()).hexdigest()
     except OSError:
         return None
 
@@ -230,7 +279,7 @@ def engine_statuses(evtx_option: str | None = None) -> list[dict[str, object]]:
                 "abi_version": getattr(module, "ABI_VERSION", None) if module is not None else None,
                 "source_digest": (str(getattr(module, "SOURCE_DIGEST", "") or "") or None) if module is not None else None,
                 "path": path,
-                "sha256": _file_sha256(path),
+                "sha256": _loaded_sha256.get(module) if isinstance(module, ModuleType) else None,
                 "fallback_reason": reason,
                 "note": spec.run_note if usable else "",
             }

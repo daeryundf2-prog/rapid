@@ -42,6 +42,7 @@ from typing import Any
 from .native_engines import (
     AUTO,
     ENGINE_CHOICES,
+    capture_native_import,
     requested_engine,
     stale_build_problem,
     warn_auto_fallback,
@@ -76,7 +77,8 @@ def load_extract_extension() -> tuple[ModuleType | None, str]:
         if str(NATIVE_DIR) not in sys.path:
             sys.path.insert(0, str(NATIVE_DIR))
         try:
-            module: ModuleType | None = importlib.import_module(E01_EXTRACT_NATIVE_MODULE)
+            with capture_native_import(E01_EXTRACT_NATIVE_MODULE):
+                module: ModuleType | None = importlib.import_module(E01_EXTRACT_NATIVE_MODULE)
             problem = ""
         except ImportError as exc:
             module, problem = None, f"import-failed: {exc}"
