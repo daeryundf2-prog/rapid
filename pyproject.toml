@@ -55,6 +55,7 @@ test = [
   "coverage>=7.0",
   "fastapi>=0.110",
   "httpx>=0.27",
+  "hypothesis>=6.100,<7",
   "jsonschema>=4.0",
   "Pillow>=10",
   "pip-audit>=2.7",
