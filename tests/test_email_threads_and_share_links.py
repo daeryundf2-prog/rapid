@@ -221,5 +221,17 @@ class ReviewFindingTests(unittest.TestCase):
             ["https://drive.google.com/file/d/NEW/view"],
         )
 
+    def test_korean_particles_are_not_part_of_the_url(self) -> None:
+        for particle in ("입니다", "을", "를", "로", "에서", "이에요.", "）"):
+            with self.subTest(particle=particle):
+                links = body_share_links(f"링크는 https://we.tl/t-XyZ{particle} 확인")
+                self.assertEqual([link["url"] for link in links], ["https://we.tl/t-XyZ"])
+        encoded = body_share_links("https://drive.google.com/drive/folders/%EC%9E%90%EB%A3%8C?usp=sharing입니다")
+        self.assertEqual(
+            [link["url"] for link in encoded],
+            ["https://drive.google.com/drive/folders/%EC%9E%90%EB%A3%8C?usp=sharing"],
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -559,8 +559,9 @@ def read_email_messages(source_path: Path, suffix: str) -> list[email.message.Em
     return [source.message for source in sources]
 
 
-# A URL in a mail body, cut at whitespace and the characters that usually close one in prose.
-_BODY_URL = re.compile(r"https?://[^\s<>\"'()\[\]]+", re.IGNORECASE)
+# A URL in a mail body: RFC 3986 characters only, so prose glued to it (Korean particles such as
+# "…입니다", quotes, brackets) stops the match. Percent-encoded IRIs stay whole.
+_BODY_URL = re.compile(r"https?://[A-Za-z0-9\-._~:/?#@!$&*+,;=%]+", re.IGNORECASE)
 #: Links listed per message; a body full of them is a lead, not a list to render in full.
 MAX_SHARE_LINKS_PER_MESSAGE = 20
 
