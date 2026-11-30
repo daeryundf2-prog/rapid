@@ -1476,7 +1476,13 @@ BUILTIN_QUESTION_PACKS: list[dict[str, object]] = [
         "category": "미디어",
         "keywords": ["섬네일", "thumbcache", "미리보기", "아이콘 캐시", "잔존"],
         "collections": ["artifacts", "derived", "files"],
-        "artifact_kinds": ["thumbnail-cache-file", "thumbnail-cache-media-candidate", "icon-cache-file", "thumbnail-icon-cache"],
+        "artifact_kinds": [
+            "thumbnail-cache-file",
+            "thumbcache-entry",
+            "thumbnail-cache-media-candidate",
+            "icon-cache-file",
+            "thumbnail-icon-cache",
+        ],
         "references": [
             "Windows thumbcache_*.db (AppData\\Local\\Microsoft\\Windows\\Explorer)",
             "Autopsy 섬네일 뷰 / 파일 카빙 결과 대조",

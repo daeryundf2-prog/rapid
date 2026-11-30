@@ -24,6 +24,9 @@ from .common import (
     open_sqlite_snapshot,
 )
 from .system_extras import collect_system_extras
+from .thumbcache import DAMAGED_ENTRY_STATUSES as THUMBCACHE_DAMAGED_STATUSES
+from .thumbcache import PARSER_VERSION as THUMBCACHE_PARSER_VERSION
+from .thumbcache import parse_thumbcache_file
 
 PARSER_VERSION = "windows-system-v8"
 TASKS_ROOT = ("Windows", "System32", "Tasks")
@@ -1488,6 +1491,9 @@ def collect_explorer_cache_artifacts(root: Path) -> Iterable[ArtifactRecord]:
         stat_result = path.stat()
         source_sha256 = compute_sha256(path)
         signature_profile = explorer_cache_signature_profile(path)
+        cache_profile = parse_thumbcache_file(path)
+        entry_summary = explorer_cache_entry_summary(cache_profile)
+        decoded_entries = int(entry_summary["decoded_image_count"])
         yield ArtifactRecord(
             provider=WindowsSystemArtifactsProvider.name,
             artifact_type=artifact_type,
@@ -1497,31 +1503,44 @@ def collect_explorer_cache_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                 **source_details(path, "windows-explorer-cache"),
                 "source_hashes": {"sha256": source_sha256},
                 "cache_signature_profile": signature_profile,
+                "thumbcache_entry_profile": entry_summary,
                 "cache_family": "thumbnail" if artifact_type == "thumbnail-cache-file" else "icon",
                 "cache_name": path.name,
+                "cache_size_class": entry_summary["size_class"],
                 "size": stat_result.st_size,
                 "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
                 "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
-                "coverage_status": "cache-file-inventory",
+                "coverage_status": "cache-entries-decoded" if entry_summary["entry_count"] else "cache-file-inventory",
                 "reportability": "triage",
                 "parser_confidence": "medium",
                 "validation_required": True,
                 "validation_guidance": (
-                    "Explorer thumbnail/icon cache file is inventoried for review. Full cache entry decoding, "
-                    "image extraction, and trusted thumbnail-cache diff validation are still required before "
-                    "report-grade image-viewing conclusions."
+                    "Explorer thumbnail/icon cache file is inventoried for review; decoded cache entries are "
+                    "emitted as thumbcache-entry rows. The cache stores no source file path, so entry hashes "
+                    "must be matched against thumbcache_idx.db or the Windows.edb System.ThumbnailCacheId "
+                    "property, and a trusted thumbnail-cache diff is still required before report-grade "
+                    "image-viewing conclusions."
                 ),
                 "commercial_grade_ready": False,
-                "commercial_grade_blockers": [
-                    "thumbnail-cache-entry-decoder-not-implemented",
-                    "thumbnail-cache-known-answer-corpus-required",
-                ],
+                "commercial_grade_blockers": (
+                    ([] if decoded_entries else ["thumbnail-cache-entry-decoder-produced-no-image"])
+                    + [
+                        "thumbnail-cache-source-path-correlation-required",
+                        "thumbnail-cache-known-answer-corpus-required",
+                    ]
+                ),
             },
         )
         yield from build_explorer_cache_candidate_records(
             path,
             parent_artifact_type=artifact_type,
             signature_profile=signature_profile,
+            source_sha256=source_sha256,
+        )
+        yield from build_thumbcache_entry_records(
+            path,
+            parent_artifact_type=artifact_type,
+            cache_profile=cache_profile,
             source_sha256=source_sha256,
         )
 
@@ -1666,6 +1685,179 @@ def build_explorer_cache_candidate_records(
                     ],
                 },
             )
+
+
+def explorer_cache_entry_summary(cache_profile: Mapping[str, object]) -> dict[str, object]:
+    """Header-level view of the decoded cache entries, carried on the cache file row."""
+    entries = cache_profile.get("entries")
+    entry_list = [entry for entry in entries if isinstance(entry, Mapping)] if isinstance(entries, list) else []
+    status_counts: dict[str, int] = {}
+    format_counts: dict[str, int] = {}
+    for entry in entry_list:
+        status = str(entry.get("decode_status") or "")
+        status_counts[status] = status_counts.get(status, 0) + 1
+        data_format = str(entry.get("data_format") or "")
+        if data_format:
+            format_counts[data_format] = format_counts.get(data_format, 0) + 1
+    return {
+        "profile_version": "thumbcache-entry-profile-v1",
+        "parser": THUMBCACHE_PARSER_VERSION,
+        "header_status": str(cache_profile.get("header_status") or ""),
+        "format_version": explorer_cache_candidate_int(cache_profile.get("format_version")),
+        "format_version_label": str(cache_profile.get("format_version_label") or ""),
+        "cache_type": cache_profile.get("cache_type"),
+        "cache_type_name": str(cache_profile.get("cache_type_name") or ""),
+        "size_class": str(cache_profile.get("size_class") or ""),
+        "first_entry_offset": explorer_cache_candidate_int(cache_profile.get("first_entry_offset")),
+        "first_available_entry_offset": explorer_cache_candidate_int(cache_profile.get("first_available_entry_offset")),
+        "reported_entry_count": explorer_cache_candidate_int(cache_profile.get("reported_entry_count")),
+        "entry_count": len(entry_list),
+        "entry_limit": explorer_cache_candidate_int(cache_profile.get("entry_limit")),
+        "entries_truncated": bool(cache_profile.get("entries_truncated")),
+        "scan_bytes": explorer_cache_candidate_int(cache_profile.get("scan_bytes")),
+        "scan_truncated": bool(cache_profile.get("scan_truncated")),
+        "decoded_image_count": explorer_cache_candidate_int(cache_profile.get("decoded_image_count")),
+        "decode_status_counts": status_counts,
+        "data_format_counts": format_counts,
+        "source_path_recoverable": False,
+        "validation_required": True,
+    }
+
+
+def build_thumbcache_entry_records(
+    path: Path,
+    *,
+    parent_artifact_type: str,
+    cache_profile: Mapping[str, object],
+    source_sha256: str,
+) -> Iterable[ArtifactRecord]:
+    """One ``thumbcache-entry`` row per decoded cache entry (image bytes stay in memory)."""
+    entries = cache_profile.get("entries")
+    if not isinstance(entries, list):
+        return
+    cache_family = "thumbnail" if parent_artifact_type == "thumbnail-cache-file" else "icon"
+    source_path = str(path.resolve())
+    stat_result = path.stat()
+    for entry in entries:
+        if not isinstance(entry, Mapping):
+            continue
+        data_offset = explorer_cache_candidate_int(entry.get("data_offset"))
+        data_size = explorer_cache_candidate_int(entry.get("data_size"))
+        entry_hash = str(entry.get("entry_hash") or "")
+        identifier = str(entry.get("identifier_string") or "")
+        thumbnail_cache_id = str(entry.get("thumbnail_cache_id") or "")
+        decode_status = str(entry.get("decode_status") or "")
+        preview = entry.get("thumbnail_preview") if isinstance(entry.get("thumbnail_preview"), Mapping) else {}
+        row_hash = explorer_cache_candidate_hash(
+            source_sha256,
+            "thumbcache-entry",
+            {
+                "offset": entry.get("entry_offset"),
+                "length": entry.get("entry_size"),
+                "sha256": entry.get("data_sha256") or entry_hash,
+            },
+        )
+        details: dict[str, object] = {
+            **source_details(path, "windows-thumbcache-entry"),
+            "source_hashes": {"sha256": source_sha256},
+            "parent_artifact_type": parent_artifact_type,
+            "cache_family": cache_family,
+            "cache_name": path.name,
+            "cache_size_class": str(cache_profile.get("size_class") or ""),
+            "cache_type_name": str(cache_profile.get("cache_type_name") or ""),
+            "format_version": explorer_cache_candidate_int(cache_profile.get("format_version")),
+            "format_version_label": str(cache_profile.get("format_version_label") or ""),
+            "entry_index": explorer_cache_candidate_int(entry.get("entry_index")),
+            "entry_offset": explorer_cache_candidate_int(entry.get("entry_offset")),
+            "entry_size": explorer_cache_candidate_int(entry.get("entry_size")),
+            "entry_hash": entry_hash,
+            "thumbnail_cache_id": thumbnail_cache_id,
+            "identifier_string": identifier,
+            "identifier_string_size": explorer_cache_candidate_int(entry.get("identifier_string_size")),
+            "padding_size": explorer_cache_candidate_int(entry.get("padding_size")),
+            "data_offset": data_offset,
+            "data_size": data_size,
+            "data_format": str(entry.get("data_format") or ""),
+            "data_sha256": str(entry.get("data_sha256") or ""),
+            "data_header_hex": str(entry.get("data_header_hex") or ""),
+            "data_checksum": str(entry.get("data_checksum") or ""),
+            "header_checksum": str(entry.get("header_checksum") or ""),
+            "decode_status": decode_status,
+            "decode_reason": str(entry.get("decode_reason") or ""),
+            "decoded": decode_status == "decoded",
+            # Cache entries carry no timestamp of their own; the cache file time is the only one.
+            "source_file_mtime": isoformat_from_timestamp(stat_result.st_mtime),
+            "timestamp": None,
+            "timestamp_absent_reason": "thumbcache-entry-has-no-embedded-timestamp",
+            "source_file_path_known": False,
+            "source_file_path_status": "not-stored-in-thumbcache",
+            "row_hash": row_hash,
+            "source_locator": {
+                "viewer": "embedded-media-range",
+                "source_path": source_path,
+                "parent_artifact_type": parent_artifact_type,
+                "offset": data_offset,
+                "length": data_size,
+                "media_type": str(entry.get("data_format") or ""),
+                "source_sha256": source_sha256,
+                "row_hash": row_hash,
+            },
+            "correlation_keys": {
+                "entry_hash": entry_hash,
+                "thumbnail_cache_id": thumbnail_cache_id,
+                "windows_search_edb_property": "System.ThumbnailCacheId",
+                "windows_search_edb_artifact_types": ["windows-search-edb-row-candidate", "windows-search-edb-file"],
+                "thumbcache_index_file": "thumbcache_idx.db",
+            },
+            "thumbcache_entry_review_profile": {
+                "profile_version": "thumbcache-entry-review-v1",
+                "decode_status": decode_status,
+                "image_recovered_without_source_file": decode_status == "decoded",
+                "preview_inline_only": True,
+                "preview_written_to_disk": False,
+                "source_path_recoverable": False,
+                "reportability": "triage-thumbcache-entry",
+                "next_validation": [
+                    "match the entry hash against thumbcache_idx.db (IMMM) and Windows.edb System.ThumbnailCacheId",
+                    "correlate the recovered picture with MFT/USN, LNK, JumpList and ShellBags file evidence",
+                    "diff against a trusted thumbnail cache tool before report-grade conclusions",
+                ],
+            },
+            "risk_flags": unique_preserve_order(
+                [
+                    "thumbcache-entry",
+                    f"{cache_family}-cache-entry",
+                    *(["thumbnail-image-recovered-from-cache"] if decode_status == "decoded" else []),
+                    *(["thumbcache-entry-undecoded"] if decode_status != "decoded" else []),
+                    *(["thumbcache-entry-damaged"] if decode_status in THUMBCACHE_DAMAGED_STATUSES else []),
+                ]
+            ),
+            "validation_required": True,
+            "validation_guidance": (
+                "Thumbcache cache entries do not store the original file path: this row proves a thumbnail "
+                "existed in the cache, not which file it came from. Match entry_hash / thumbnail_cache_id "
+                "against thumbcache_idx.db (IMMM index) or the Windows.edb System.ThumbnailCacheId property, "
+                "then corroborate with file-system and shell artifacts. The preview is an inline, bounded "
+                "re-encode held in memory; no extracted image is written to disk."
+            ),
+            "commercial_grade_ready": False,
+            "commercial_grade_blockers": [
+                "thumbnail-cache-source-path-correlation-required",
+                "thumbnail-cache-trusted-tool-diff-required",
+            ],
+        }
+        if preview:
+            details["thumbnail_preview"] = dict(preview)
+        for optional_key in ("decode_error", "decoder", "width", "height", "file_extension"):
+            if entry.get(optional_key) not in (None, ""):
+                details[optional_key] = entry[optional_key]
+        yield ArtifactRecord(
+            provider=WindowsSystemArtifactsProvider.name,
+            artifact_type="thumbcache-entry",
+            path=source_path,
+            supported=True,
+            details=details,
+        )
 
 
 def explorer_cache_candidate_int(value: object) -> int:

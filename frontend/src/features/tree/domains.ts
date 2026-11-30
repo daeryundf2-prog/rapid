@@ -605,6 +605,7 @@ export const DOMAINS: readonly DomainDef[] = [
         target: a("windows-system", [
           "thumbnail-cache-file",
           "icon-cache-file",
+          "thumbcache-entry",
           "thumbnail-cache-entry-candidate",
           "icon-cache-entry-candidate",
           "thumbnail-cache-media-candidate",
@@ -613,6 +614,7 @@ export const DOMAINS: readonly DomainDef[] = [
         typeLabels: {
           "thumbnail-cache-file": "썸네일 캐시 파일",
           "icon-cache-file": "아이콘 캐시 파일",
+          "thumbcache-entry": "썸네일 캐시 항목(복원 이미지)",
           "thumbnail-cache-entry-candidate": "썸네일 캐시 항목 후보",
           "icon-cache-entry-candidate": "아이콘 캐시 항목 후보",
           "thumbnail-cache-media-candidate": "썸네일 캐시 이미지 후보",

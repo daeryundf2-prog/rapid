@@ -49,6 +49,7 @@ KNOWN_DYNAMIC_ARTIFACT_TYPES = {
     "memory-network",
     "memory-process",
     "notification-database",
+    "thumbcache-entry",
     "thumbnail-cache-entry-candidate",
     "thumbnail-cache-file",
     "thumbnail-cache-media-candidate",
@@ -343,6 +344,7 @@ TAXONOMY_TARGETS: tuple[TaxonomyTarget, ...] = (
         required_collectors=("windows-system",),
         expected_artifact_types=(
             "thumbnail-cache-file",
+            "thumbcache-entry",
             "thumbnail-cache-entry-candidate",
             "thumbnail-cache-media-candidate",
             "icon-cache-file",

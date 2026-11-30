@@ -1,5 +1,5 @@
 {
- "version": "ef31f049a3fe1c7b",
+ "version": "cfa0f39da2fb199f",
  "families": [
   {
    "id": "sam-account",
@@ -6644,6 +6644,154 @@
      "key": "source_path",
      "semantic": "path",
      "label": "원본",
+     "format": "path"
+    }
+   ],
+   "rules": []
+  },
+  {
+   "id": "thumbcache-entry",
+   "label": "썸네일 캐시 항목",
+   "types": [
+    "thumbcache-entry"
+   ],
+   "core_columns": [
+    {
+     "key": "entry_hash",
+     "label": "항목 해시(캐시 ID)",
+     "format": "mono",
+     "width": 150
+    },
+    {
+     "key": "identifier_string",
+     "label": "식별자 문자열",
+     "width": 180
+    },
+    {
+     "key": "data_format",
+     "label": "이미지 형식"
+    },
+    {
+     "key": "data_size",
+     "label": "이미지 크기",
+     "format": "bytes"
+    },
+    {
+     "key": "width",
+     "label": "해상도",
+     "aliases": [
+      "height"
+     ],
+     "format": "number"
+    },
+    {
+     "key": "decode_status",
+     "label": "복원 상태",
+     "value_labels": {
+      "decoded": "이미지 복원됨",
+      "no-data": "데이터 없음",
+      "data-truncated": "데이터 잘림",
+      "data-format-unrecognized": "형식 불명",
+      "decoder-unsupported-format": "디코더 미지원 형식",
+      "data-exceeds-preview-limit": "미리보기 상한 초과",
+      "image-decode-failed": "디코딩 실패",
+      "beyond-scan-window": "읽기 상한 밖(재스캔 필요)",
+      "identifier-out-of-range": "식별자 범위 벗어남",
+      "entry-size-out-of-range": "항목 크기 이상",
+      "signature-mismatch": "시그니처 불일치"
+     }
+    },
+    {
+     "key": "cache_name",
+     "label": "캐시 파일"
+    },
+    {
+     "key": "cache_size_class",
+     "label": "캐시 크기 등급"
+    },
+    {
+     "key": "source_file_mtime",
+     "label": "캐시 파일 수정",
+     "format": "time",
+     "ts_kind": "modified"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "decode_reason",
+     "label": "복원 실패 사유",
+     "width": 300
+    },
+    {
+     "key": "source_file_path_status",
+     "label": "원본 경로",
+     "value_labels": {
+      "not-stored-in-thumbcache": "캐시에 저장되지 않음(해시로 대조 필요)"
+     }
+    },
+    {
+     "key": "thumbnail_cache_id",
+     "label": "캐시 ID(ThumbnailCacheId)",
+     "format": "mono"
+    },
+    {
+     "key": "format_version_label",
+     "label": "캐시 형식 버전"
+    },
+    {
+     "key": "cache_type_name",
+     "label": "캐시 종류"
+    },
+    {
+     "key": "entry_index",
+     "label": "항목 번호",
+     "format": "number"
+    },
+    {
+     "key": "entry_offset",
+     "label": "항목 오프셋",
+     "format": "hex"
+    },
+    {
+     "key": "entry_size",
+     "label": "항목 크기",
+     "format": "bytes"
+    },
+    {
+     "key": "data_offset",
+     "label": "데이터 오프셋",
+     "format": "hex"
+    },
+    {
+     "key": "identifier_string_size",
+     "label": "식별자 길이",
+     "format": "number"
+    },
+    {
+     "key": "padding_size",
+     "label": "패딩 크기",
+     "format": "number"
+    },
+    {
+     "key": "data_sha256",
+     "semantic": "hash",
+     "label": "이미지 해시(SHA-256)",
+     "format": "mono"
+    },
+    {
+     "key": "data_checksum",
+     "label": "데이터 체크섬(CRC-64)",
+     "format": "mono"
+    },
+    {
+     "key": "header_checksum",
+     "label": "헤더 체크섬(CRC-64)",
+     "format": "mono"
+    },
+    {
+     "key": "source_path",
+     "semantic": "path",
+     "label": "캐시 파일 경로",
      "format": "path"
     }
    ],
