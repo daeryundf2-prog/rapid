@@ -212,6 +212,24 @@ describe("RDP direction · EXIF state · auto logon", () => {
       expect(documentCore).toContain("page_count");
       expect(documentCore).toContain("word_count");
       expect(familyById("document")?.aux_columns.map((c) => c.key)).not.toContain("page_count");
+      // 사진을 사건 성격으로 걸러내려면 숫자와 판정 후보가 기본 열에 있어야 한다: 가로·세로·용량은
+      // 따로 서야 cf=width>1000 같은 숫자 필터가 되고, 위험 표시는 AI 생성·편집·GPS·스테가노
+      // 후보를 한 칸에 모은다(artifacts/media.py media_review_risk_flags).
+      const mediaCore = familyById("media-image")?.core_columns ?? [];
+      const byKey = new Map(mediaCore.map((column) => [column.key, column]));
+      for (const key of ["width", "height", "source_size", "risk_flags"]) {
+        expect(byKey.has(key)).toBe(true);
+      }
+      expect(byKey.get("width")?.format).toBe("number");
+      expect(byKey.get("height")?.format).toBe("number");
+      expect(byKey.get("source_size")?.format).toBe("bytes");
+      // 가로·세로가 한 칸에 합쳐져 있으면 숫자 필터를 걸 수 없다.
+      expect(byKey.get("width")?.aliases ?? []).not.toContain("height");
+      // 좌표 두 칸과 긴 해시는 보조로 내렸고, 의미 태그는 거기서도 살아 있다.
+      const mediaAux = familyById("media-image")?.aux_columns ?? [];
+      expect(mediaAux.find((c) => c.key === "gps_latitude")?.semantic).toBe("geo");
+      expect(mediaAux.some((c) => c.key === "perceptual_hash")).toBe(true);
+      expect(mediaCore.length).toBe(11);
       // Every family of the backend catalogue was reviewed for semantic tags: 54 + r2 M1 (3) + M4 (1) + M2 (6) + M3 (2)
       // + console fix (cloud-sync split 2, messenger-error 1) + r3 O1 (10)
       // + r3 O3 (3: ntfs-timestamp-mismatch, ntfs-logfile-transaction, carved-file)

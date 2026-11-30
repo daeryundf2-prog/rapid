@@ -32,6 +32,33 @@ families:
     label: 제조사
   - key: exif_model
     label: 모델
+  - key: exif_software
+    label: 편집 SW
+  # 가로·세로·용량은 따로 선다. 하나로 합친 "해상도" 는 숫자 필터(cf=width>1000)를 쓸 수 없어
+  # "저해상도·소용량 쓰레기 사진 빼기" 를 할 방법이 없었다.
+  - key: width
+    label: 가로
+    format: number
+  - key: height
+    label: 세로
+    format: number
+  - key: source_size
+    label: 용량
+    aliases:
+    - file_size
+    - size
+    format: bytes
+  # 수집기가 사진마다 채우는 판정 후보: AI 생성 메타데이터·편집 도구·GPS·스테가노그래피
+  # (artifacts/media.py:2171-2195 media_review_risk_flags). 어느 열에도 없어서 거를 수 없었다.
+  - key: risk_flags
+    label: 위험 표시
+  - key: content_format
+    label: 형식
+    aliases:
+    - source_format
+  aux_columns:
+  # 좌표 두 칸과 긴 지각 해시는 읽는 값이 아니다. GPS 가 있는 사진은 위험 표시가 말해 주고
+  # (exif-gps-location-candidate) 지도 보기가 따로 있으며, 중복 묶기는 유사 사진 패널이 한다.
   - key: gps_latitude
     semantic: geo
     label: 위도
@@ -39,22 +66,10 @@ families:
   - key: gps_longitude
     label: 경도
     format: number
-  - key: exif_software
-    label: 편집 SW
-  - key: width
-    label: 해상도
-    aliases:
-    - height
-    format: number
-  - key: content_format
-    label: 형식
-    aliases:
-    - source_format
   - key: perceptual_hash
     semantic: hash
     label: 지각 해시 (pHash)
     format: mono
-  aux_columns:
   - key: exif_datetime_digitized
     label: 디지털화 시각
     format: time
