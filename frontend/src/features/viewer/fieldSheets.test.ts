@@ -266,4 +266,82 @@ describe("field sheets: every family", () => {
     expect(metaLabel("call_id")).toBe("도구 호출 ID");
     expect(metaLabel("use_count")).toBe("제출 횟수");
   });
+
+  it("사진: 촬영 시각 · 가로·세로 · 위험 표시가 핵심에 한국어로 선다", () => {
+    const layout = recordLayout(
+      artifact(
+        "media-image",
+        {
+          entry_name: "IMG_0417.jpg",
+          exif_datetime_original: "2026-02-02T09:00:00+09:00",
+          width: 4032,
+          height: 3024,
+          source_size: 3_201_544,
+          content_format: "jpeg",
+          risk_flags: ["ai-generation-metadata-candidate", "exif-gps-location-candidate"],
+          exif_make: "Apple",
+          exif_model: "iPhone 15 Pro",
+          exif_software: "Adobe Photoshop 26.0",
+          perceptual_hash: "f0e1d2c3b4a59687",
+        },
+        "media-image",
+      ),
+    );
+    expect(layout.sheet.id).toBe("media");
+    const byKey = new Map(layout.core.map((entry) => [entry.key, entry]));
+    expect(byKey.get("exif_datetime_original")?.label).toBe("촬영 시각(EXIF)");
+    expect(byKey.get("exif_datetime_original")?.format).toBe("time");
+    expect(byKey.get("width")?.label).toBe("가로");
+    expect(byKey.get("height")?.label).toBe("세로");
+    expect(byKey.get("source_size")?.format).toBe("bytes");
+    expect(byKey.get("exif_model")?.label).toBe("카메라 모델");
+    expect(byKey.get("exif_software")?.label).toBe("편집 소프트웨어");
+    // 합성·GPS 후보는 핵심에서 바로 보여야 한다 — 기타 필드에 영문 키로 묻히면 못 본다.
+    expect(byKey.get("risk_flags")?.label).toBe("위험 표시");
+    expect(layout.other.some((entry) => entry.key === "risk_flags")).toBe(false);
+  });
+
+  it("메신저·통화: 누가 누구에게 무엇을, 통화는 얼마나", () => {
+    const chat = recordLayout(
+      artifact(
+        "chat-message",
+        {
+          timestamp: "2026-02-02T11:00:00+00:00",
+          service: "kakaotalk",
+          conversation_title: "영업2팀",
+          sender: "김과장",
+          recipient: "이대리",
+          direction: "outgoing",
+          message_text_preview: "파일 보냈습니다",
+          deleted_state: "deleted",
+        },
+        "windows-messenger",
+      ),
+    );
+    expect(chat.sheet.id).toBe("messenger");
+    const chatKeys = new Map(chat.core.map((entry) => [entry.key, entry.label]));
+    expect(chatKeys.get("conversation_title")).toBe("대화방");
+    expect(chatKeys.get("sender")).toBe("보낸 사람");
+    expect(chatKeys.get("message_text_preview")).toBe("본문");
+    expect(chatKeys.get("deleted_state")).toBe("삭제 상태");
+
+    const call = recordLayout(
+      artifact(
+        "mobile-call",
+        {
+          timestamp: "2026-02-02T12:00:00+00:00",
+          contact_name: "박부장",
+          phone_number: "010-0000-0000",
+          call_type: "missed",
+          duration_seconds: 0,
+        },
+        "mobile-export",
+      ),
+    );
+    expect(call.sheet.id).toBe("mobile");
+    const callKeys = new Map(call.core.map((entry) => [entry.key, entry.label]));
+    expect(callKeys.get("call_type")).toBe("통화 구분");
+    expect(callKeys.get("duration_seconds")).toBe("통화 시간(초)");
+    expect(callKeys.get("contact_name")).toBe("상대");
+  });
 });
