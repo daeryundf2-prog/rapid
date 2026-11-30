@@ -59,11 +59,13 @@ describe("viewer header (review #6)", () => {
     fireEvent.click(screen.getByRole("button", { name: "더보기" }));
     const root = screen.getByRole("menu", { name: "더보기" });
     // What an examiner does on nearly every row stays one click away; 복사 · 피벗 · 고급 group
-    // the rest (console complexity review: 20 entries on one level).
+    // the rest (console complexity review: 20 entries on one level). 인용 복사 stays one click:
+    // citing the row is part of recording evidence, not a rare copy.
     expect(commandsOf(root)).toEqual([
       "viewer.mark.include-in-report",
       "viewer.note",
       "viewer.open-original",
+      "viewer.cite",
       "navigate.rows-for-source",
       "viewer.menu.copy",
       "viewer.menu.pivot",
@@ -81,15 +83,14 @@ describe("viewer header (review #6)", () => {
       const trigger = screen.getByRole("button", { name: "더보기" });
       if (trigger.getAttribute("aria-expanded") === "true") fireEvent.click(trigger);
       fireEvent.click(trigger);
-      if (stage) fireEvent.click(screen.getByRole("menuitem", { name: new RegExp(stage) }));
+      if (stage) fireEvent.click(screen.getByRole("menuitem", { name: new RegExp(`${stage}…`) }));
       return screen.getByRole("menu", { name: "더보기" });
     };
-    // 복사: every copy of the old flat list, nothing dropped.
+    // 복사: the other copies of the old flat list (인용 복사 is on the first level).
     expect(commandsOf(open("복사"))).toEqual([
       "viewer.menu.back",
       "viewer.hash",
       "viewer.copy-path",
-      "viewer.cite",
       "viewer.copyRecordJson",
     ]);
     // 피벗: the nine record pivots (viewer redesign §5).

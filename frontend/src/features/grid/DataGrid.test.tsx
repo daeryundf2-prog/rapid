@@ -299,7 +299,7 @@ describe("DataGrid keyboard", () => {
     expect(document.activeElement).toBe(screen.getByPlaceholderText(/이 목록에서 찾기/));
   });
 
-  it("Shift+F10 opens the row menu on 원본 보기 · 같은 출처 행 · the verdicts; Esc closes it", async () => {
+  it("Shift+F10 opens the row menu on 원본 보기 · 인용 복사 · 같은 출처 행 · the verdicts; Esc closes it", async () => {
     await renderFiles();
     rowAt(0).focus();
     fireEvent.keyDown(rowAt(0), { key: "F10", shiftKey: true });
@@ -322,8 +322,10 @@ describe("DataGrid keyboard", () => {
       "보고서 포함 표시": "Shift R",
     });
     // Everything an examiner does on nearly every row is one click in; the rest is one level in.
+    // 인용 복사 stays one click: citing the row is part of recording evidence, not a rare action.
     expect(items.map((i) => i.dataset.command)).toEqual([
       "grid.openSource",
+      "grid.copyCitation",
       "grid.sameSource",
       "grid.row.relevant",
       "grid.row.needs-review",
@@ -344,14 +346,7 @@ describe("DataGrid keyboard", () => {
       within(advanced)
         .getAllByRole("menuitem")
         .map((i) => i.dataset.command),
-    ).toEqual([
-      "grid.menu.back",
-      "grid.openHex",
-      "grid.copyPath",
-      "grid.copyCitation",
-      "grid.showInTimeline",
-      "grid.row.ocr",
-    ]);
+    ).toEqual(["grid.menu.back", "grid.openHex", "grid.copyPath", "grid.showInTimeline", "grid.row.ocr"]);
     const ocr = within(advanced)
       .getAllByRole("menuitem")
       .find((i) => i.dataset.command === "grid.row.ocr") as HTMLElement;
@@ -413,9 +408,9 @@ describe("DataGrid keyboard", () => {
     expect(button.getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(button);
     const menu = await screen.findByRole("menu", { name: "행 메뉴" });
-    // 2 row actions + 5 review marks + 피벗… + 고급… (+ contextual entries that apply): the
-    // 9 pivots and the 5 rarer actions are one level in (console complexity review: 21 entries).
-    expect(within(menu).getAllByRole("menuitem")).toHaveLength(9);
+    // 3 row actions + 5 review marks + 피벗… + 고급… (+ contextual entries that apply): the
+    // 9 pivots and the 4 rarer actions are one level in (console complexity review: 21 entries).
+    expect(within(menu).getAllByRole("menuitem")).toHaveLength(10);
     const trigger = screen.getAllByRole("button", { name: "행 메뉴" })[1] as HTMLButtonElement;
     expect(trigger.getAttribute("aria-expanded")).toBe("true");
     expect(trigger.getAttribute("aria-controls")).toBe(menu.id);

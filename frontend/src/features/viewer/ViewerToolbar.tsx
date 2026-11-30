@@ -110,7 +110,7 @@ const EXCLUSIVE = ["relevant", "needs-review", "excluded"];
 /**
  * Levels of the 더보기 menu (console complexity review: one flat list of 20 entries). MenuButton
  * has no nested menus, so the one menu swaps its items: the first level keeps what the judging
- * flow needs (보고서 포함 · 메모 · 원본 열기 · 같은 출처의 다른 행, each still one click away),
+ * flow needs (보고서 포함 · 메모 · 원본 열기 · 인용 복사 · 같은 출처의 다른 행, each still one click away),
  * and 복사… / 피벗… / 고급… open the rarer ones, each with a 뒤로 entry back to the first level.
  * Everything behind a level is also a registered command (palette, keys).
  */
@@ -425,9 +425,11 @@ export function ViewerToolbar({
     section,
     onSelect: () => run(command),
   });
-  // 원본 열기 stays on the first level (one click, like before); the copies move behind 복사….
+  // 원본 열기 and 인용 복사 stay on the first level (one click, like before): citing the row is
+  // part of recording evidence. The other copies move behind 복사….
   const openCommand = sourceCommands.find((command) => command.id === VIEWER_COMMAND_IDS.openOriginal);
-  const copyCommands = sourceCommands.filter((command) => command !== openCommand);
+  const citeCommand = sourceCommands.find((command) => command.id === VIEWER_COMMAND_IDS.cite);
+  const copyCommands = sourceCommands.filter((command) => command !== openCommand && command !== citeCommand);
 
   const rowsForSourceItem: MenuItem = {
     id: "navigate.rows-for-source",
@@ -494,6 +496,7 @@ export function ViewerToolbar({
               ...markItems,
               noteItem,
               ...(openCommand ? [sourceItem(openCommand, "원본")] : []),
+              ...(citeCommand ? [sourceItem(citeCommand, openCommand ? undefined : "원본")] : []),
               rowsForSourceItem,
               stageItem("copy", "복사", "copy", { separator: true }),
               stageItem("pivot", "피벗", "filter"),

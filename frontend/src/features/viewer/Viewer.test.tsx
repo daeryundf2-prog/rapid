@@ -79,7 +79,6 @@ const MENU_OF: Record<string, string> = {
 const STAGE_OF: Record<string, string> = {
   "viewer.hash": "viewer.menu.copy",
   "viewer.copy-path": "viewer.menu.copy",
-  "viewer.cite": "viewer.menu.copy",
   "viewer.copyRecordJson": "viewer.menu.copy",
 };
 /** The control of a viewer command, opening the menu (and the level) that holds it first. */

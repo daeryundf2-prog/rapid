@@ -7,17 +7,17 @@ import { keyLabel } from "../../shortcuts";
 import { getRegisteredCommand } from "./adapter";
 
 /**
- * First-level row-menu entries in order; each is a registered `grid.*` Command. 원본 보기 and
- * 같은 출처 행 stay here with the verdicts: they are what an examiner does on nearly every row
- * (console complexity review — the rarer 24 entries moved behind 피벗… / 고급…).
+ * First-level row-menu entries in order; each is a registered `grid.*` Command. 원본 보기,
+ * 인용 복사 and 같은 출처 행 stay here with the verdicts: they are what an examiner does on nearly
+ * every row, and citing the row is part of recording evidence (console complexity review — the
+ * rarer entries moved behind 피벗… / 고급…).
  */
-export const ROW_MENU_COMMAND_IDS = ["grid.openSource", "grid.sameSource"] as const;
+export const ROW_MENU_COMMAND_IDS = ["grid.openSource", "grid.copyCitation", "grid.sameSource"] as const;
 
 /** Entries behind "고급…": the rarer per-row actions, each also a palette command. */
 export const ROW_MENU_ADVANCED_IDS = [
   "grid.openHex",
   "grid.copyPath",
-  "grid.copyCitation",
   "grid.showInTimeline",
   // The menu's own OCR entry (menuRows rule), not the BatchBar/palette grid.ocrSelected.
   "grid.row.ocr",
