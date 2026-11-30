@@ -45,6 +45,7 @@ import type { GridRow } from "../../contracts/collection";
 import type { Command, CommandContext } from "../../contracts/command";
 import type { ViewerMode, ViewerTarget } from "../../contracts/viewer";
 import { useAppStore } from "../../state/store";
+import { parseSearchQuery } from "../case/searchState";
 import { resetFullRecordCache, useFullRecordRow } from "./fullRecord";
 import { resetViewerSession } from "./session";
 
@@ -169,11 +170,8 @@ export function useHighlightTerms(): string[] {
 export function parseHighlightTerms(hash: string): string[] {
   const queryIndex = hash.indexOf("?");
   if (queryIndex < 0) return [];
-  const q = new URLSearchParams(hash.slice(queryIndex + 1)).get("q") || "";
-  return q
-    .split(/[\s,]+/)
-    .map((term) => term.trim())
-    .filter((term) => term.length > 0);
+  // The routed search text: a `"quoted phrase"` is one term, as in the search request.
+  return parseSearchQuery(new URLSearchParams(hash.slice(queryIndex + 1)).get("q") || "");
 }
 
 // ---------------------------------------------------------------------------

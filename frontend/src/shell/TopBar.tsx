@@ -6,7 +6,7 @@ import { CommandButton } from "../commands/CommandButton";
 import { useCommandState } from "../commands/registry";
 import { MenuButton, type MenuItem } from "../components/MenuButton";
 import { SearchOptionsButton } from "../features/case/SearchOptionsPopover";
-import { useSearchState } from "../features/case/searchState";
+import { formatSearchQuery, parseSearchQuery, useSearchState } from "../features/case/searchState";
 import { Icon } from "../icons";
 import { keyLabel } from "../shortcuts";
 import { useRoute } from "../state/hooks";
@@ -80,7 +80,16 @@ function GlobalSearch() {
   const [value, setValue] = useState(routedQuery);
   const hintId = useId();
 
+  // A question or saved search chosen for this run fills the field: the text shown is the text
+  // submitted, so the request never mixes the old query with the new question (D30-5).
+  const draft = useSearchState((s) => (s.runId === route.runId ? s.keywords : null));
   useEffect(() => setValue(routedQuery), [routedQuery]);
+  useEffect(() => {
+    if (!draft?.length) return;
+    setValue((current) =>
+      JSON.stringify(parseSearchQuery(current)) === JSON.stringify(draft) ? current : formatSearchQuery(draft),
+    );
+  }, [draft]);
 
   const onSubmit = (event: FormEvent) => {
     event.preventDefault();
@@ -94,8 +103,8 @@ function GlobalSearch() {
       announce("검색어를 입력하세요");
       return;
     }
-    // S4's search options read the keywords; the grid builds the FTS request (searchPath()).
-    useSearchState.getState().setKeywords(q.split(/[\s,]+/).filter(Boolean));
+    // S4's search options read the keywords; the grid builds the request from the routed text.
+    useSearchState.getState().setKeywords(parseSearchQuery(q), route.runId);
     openCollection("search", { q });
     // The analyst's next key is J: hand focus to the results grid once it renders.
     focusGridWhenReady();

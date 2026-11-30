@@ -157,6 +157,13 @@ export interface CollectionQuery {
     keywords: string[];
     mode: "exact" | "fuzzy" | "regex";
     sources?: string[];
+    /** The search options' extensions (bare, no dot); intersected with the grid's `extension`. */
+    extensions?: string[];
+    pathContains?: string;
+    fuzzyDistance?: number;
+    proximityWindow?: number;
+    ocr?: boolean;
+    keywordPacks?: string[];
     hideKnownGood?: boolean;
   };
 }
