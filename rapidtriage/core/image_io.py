@@ -14,7 +14,8 @@ from typing import Any
 # Pillow plugins evidence images may be opened with (``Image.open(path, formats=...)``): the
 # formats Rapid decodes (media DECODABLE_IMAGE_FORMATS; the JPEG opener also yields MPO files).
 # A renamed XBM/TGA/PCX/JPEG2000/WMF/EPS file never reaches a plugin Rapid does not need.
-PILLOW_OPEN_FORMATS = ("JPEG", "PNG", "GIF", "BMP", "TIFF", "WEBP")
+PILLOW_HEADER_ONLY_FORMATS = ("JPEG", "PNG", "GIF", "BMP", "TIFF")
+PILLOW_OPEN_FORMATS = (*PILLOW_HEADER_ONLY_FORMATS, "WEBP")
 
 
 def webp_header_size(path: str | Path) -> tuple[int, int] | None:
@@ -27,9 +28,13 @@ def webp_header_size(path: str | Path) -> tuple[int, int] | None:
     """
     try:
         with open(path, "rb") as handle:
-            head = handle.read(30)
+            return webp_size_from_prefix(handle.read(30))
     except OSError:
         return None
+
+
+def webp_size_from_prefix(head: bytes) -> tuple[int, int] | None:
+    """Read the canvas dimensions from the first 30 bytes of a WebP file or archive member."""
     if len(head) < 30 or head[:4] != b"RIFF" or head[8:12] != b"WEBP":
         return None
     chunk, data = head[12:16], head[20:30]

@@ -6,9 +6,11 @@ that shape with patches instead of uninstalling packages.
 
 from __future__ import annotations
 
+import io
 import sys
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
@@ -18,6 +20,7 @@ from rapidtriage.api.app.image import build_image_preview
 from rapidtriage.api.app.thumbnail import render_thumbnail_jpeg
 from rapidtriage.artifacts import media
 from rapidtriage.artifacts.media import PillowCv2Compat, build_image_record
+from rapidtriage.core.archive_entry import entry_image_size, resolve_archive_entry
 from rapidtriage.core.doctor import OK, WARN, check_thumbnail_support
 
 try:
@@ -183,6 +186,24 @@ class WebOnlyImageDecodingTests(unittest.TestCase):
         with self.assertRaises(HTTPException) as raised:
             render_thumbnail_jpeg(renamed, 64)
         self.assertEqual(raised.exception.status_code, 415)
+
+    def test_archived_webp_size_and_thumbnail_check_the_header_before_open(self) -> None:
+        payload = io.BytesIO()
+        Image.new("RGB", (40, 20)).save(payload, format="WEBP", lossless=True)
+        archive_path = self.photo.with_name("images.zip")
+        with zipfile.ZipFile(archive_path, "w", zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("image.webp", payload.getvalue())
+        entry = resolve_archive_entry(archive_path, "image.webp")
+
+        with patch.object(Image, "MAX_IMAGE_PIXELS", 500), patch.object(Image, "open", wraps=Image.open) as opened:
+            self.assertEqual(entry_image_size(entry), {"width": 40, "height": 20})
+            with self.assertRaises(HTTPException) as raised:
+                render_thumbnail_jpeg(entry, 16)
+            self.assertEqual(raised.exception.status_code, 413)
+            opened.assert_not_called()
+        jpeg = render_thumbnail_jpeg(entry, 16)
+        with Image.open(io.BytesIO(jpeg)) as thumb:
+            self.assertEqual((thumb.format, thumb.size), ("JPEG", (16, 8)))
 
 
 class DoctorThumbnailCheckTests(unittest.TestCase):

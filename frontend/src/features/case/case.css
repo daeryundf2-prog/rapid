@@ -269,8 +269,48 @@
   overflow: hidden;
 }
 
+.landing-cases li {
+  /* The row is the link; the remove button sits on top of its right edge. */
+  position: relative;
+}
+
 .landing-cases li + li {
   border-top: 1px solid var(--line-subtle);
+}
+
+.landing-case-remove {
+  position: absolute;
+  top: var(--space-2);
+  right: var(--space-2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text-subtle);
+  cursor: pointer;
+  opacity: 0;
+}
+
+/* Shown on hover or keyboard focus; always shown on a touch screen, which has no hover. */
+.landing-cases li:hover .landing-case-remove,
+.landing-case-remove:focus-visible {
+  opacity: 1;
+}
+
+.landing-case-remove:hover {
+  background: var(--bg-raised);
+  color: var(--text);
+}
+
+@media (hover: none) {
+  .landing-case-remove {
+    opacity: 1;
+  }
 }
 
 /* Row: [사건 번호 + 이름 (wraps, never cut)] [상태] / 마지막 활동 · 방식 · 런 / 증거 경로. */
@@ -279,7 +319,8 @@
   grid-template-columns: minmax(0, 1fr) auto;
   column-gap: var(--space-3);
   row-gap: 2px;
-  padding: var(--space-2) var(--space-3);
+  /* Right padding leaves the remove button its own 26px without covering the status badge. */
+  padding: var(--space-2) calc(var(--space-3) + 30px) var(--space-2) var(--space-3);
   color: var(--text);
   text-decoration: none;
 }

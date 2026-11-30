@@ -18,9 +18,12 @@ use std::path::Path;
 /// the EvtxScanResult shape consumed by rapidtriage.core.native_accel.
 #[pyfunction]
 #[pyo3(signature = (path, max_records = 100_000))]
-fn scan_evtx(path: &str, max_records: usize) -> PyResult<String> {
-    let result = evtx::scan_evtx(Path::new(path), max_records).map_err(PyValueError::new_err)?;
-    serde_json::to_string(&result).map_err(|err| PyValueError::new_err(err.to_string()))
+fn scan_evtx(py: Python<'_>, path: &str, max_records: usize) -> PyResult<String> {
+    py.allow_threads(|| {
+        let result = evtx::scan_evtx(Path::new(path), max_records)?;
+        serde_json::to_string(&result).map_err(|err| err.to_string())
+    })
+    .map_err(PyValueError::new_err)
 }
 
 /// Extension identity for engine reporting.
@@ -143,23 +146,35 @@ impl EvtxChunkDecoder {
         record_offset: i64,
         record_size: i64,
     ) -> PyResult<(u8, PyObject)> {
-        Ok(
-            match self
-                .inner
-                .decode_record(record_offset, record_size, self.render_xml)
-            {
-                Ok(decoded) => (0, decoded_to_py(py, &decoded)?.into_any().unbind()),
-                Err(DecodeError::Decode(message)) => (1, message.into_py(py)),
-                Err(DecodeError::Index(message)) => (2, message.into_py(py)),
-                Err(DecodeError::Unsupported(reason)) => (3, reason.into_py(py)),
-            },
-        )
+        let result = self
+            .inner
+            .decode_record(record_offset, record_size, self.render_xml);
+        Ok(match result {
+            Ok(decoded) => (0, decoded_to_py(py, &decoded)?.into_any().unbind()),
+            Err(DecodeError::Decode(message)) => (1, message.into_py(py)),
+            Err(DecodeError::Index(message)) => (2, message.into_py(py)),
+            Err(DecodeError::Unsupported(reason)) => (3, reason.into_py(py)),
+        })
     }
 }
 /// Nesting below this is handed to the Python walker (`redact_tree`).
 const REDACT_MAX_DEPTH: u32 = 200;
 /// `redact_recovery_passwords` only scans strings this long (code points).
 const RECOVERY_PASSWORD_MIN_CHARS: usize = 48;
+
+// Most row strings are short field names. Detaching only for substantial strings
+// avoids an interpreter handoff for each scalar while projecting or encoding a row.
+pub(crate) fn string_work<T: Send>(
+    py: Python<'_>,
+    text: &str,
+    work: impl FnOnce(&str) -> T + Send,
+) -> T {
+    if text.len() >= 4096 {
+        py.allow_threads(|| work(text))
+    } else {
+        work(text)
+    }
+}
 
 /// Python's `RECOVERY_PASSWORD_LOOSE` (`\d{6}(?:[-\s‐-―−]?\d{6}){7}`) matches 48
 /// digits with at most one separator between them. This scan counts digits
@@ -171,6 +186,10 @@ fn may_hold_recovery_password(text: &Bound<'_, PyString>) -> bool {
         // Lone surrogates: let Python decide.
         return true;
     };
+    string_work(text.py(), value, has_digit_run)
+}
+
+fn has_digit_run(value: &str) -> bool {
     let mut digits = 0usize;
     let mut after_digit = false;
     for character in value.chars() {
@@ -223,13 +242,15 @@ fn redact_walk(
     if let Ok(dict) = value.downcast::<PyDict>() {
         // Copy only once something changed (most rows hold no recovery password).
         let mut out: Option<Bound<'_, PyDict>> = None;
-        for (index, (key, item)) in dict.iter().enumerate() {
-            let new = redact_walk(&item, redact_text, redact_tree, depth + 1)?;
+        // Descendants can detach or call Python. Snapshot the entries before recursing.
+        let entries: Vec<_> = dict.iter().collect();
+        for (index, (key, item)) in entries.iter().enumerate() {
+            let new = redact_walk(item, redact_text, redact_tree, depth + 1)?;
             if let Some(fresh) = &out {
-                fresh.set_item(key, new.unwrap_or_else(|| item.unbind()))?;
+                fresh.set_item(key, new.unwrap_or_else(|| item.clone().unbind()))?;
             } else if let Some(new) = new {
                 let fresh = PyDict::new_bound(py);
-                for (old_key, old_item) in dict.iter().take(index) {
+                for (old_key, old_item) in entries.iter().take(index) {
                     fresh.set_item(old_key, old_item)?;
                 }
                 fresh.set_item(key, new)?;
@@ -284,6 +305,10 @@ fn redact_recovery_passwords_in(
 fn rapidcore_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     // Source digest from scripts/build-native-accel.py (build.rs); the loader refuses a stale build.
     module.add("SOURCE_DIGEST", env!("RAPID_NATIVE_SOURCE_DIGEST"))?;
+    module.add(
+        "BUILD_COMMIT",
+        option_env!("RAPID_NATIVE_BUILD_COMMIT").unwrap_or(""),
+    )?;
     module.add_function(wrap_pyfunction!(scan_evtx, module)?)?;
     module.add_function(wrap_pyfunction!(engine_version, module)?)?;
     module.add_function(wrap_pyfunction!(evtx_decoder_version, module)?)?;

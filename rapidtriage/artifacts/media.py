@@ -15,7 +15,7 @@ from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 
-from ._walk import iter_evidence_paths
+from ._walk import sorted_evidence_files
 
 try:
     import cv2  # type: ignore[import-not-found]
@@ -372,12 +372,13 @@ class MediaImageProvider:
         return True
 
     def collect(self, root: Path) -> Iterable[ArtifactRecord]:
-        for path in sorted(iter_evidence_paths(root, "*"), key=lambda item: str(item).lower()):
-            if path.is_file() and (path.suffix.lower() in IMAGE_EXTENSIONS or path.suffix.lower() in PSD_EXTENSIONS):
+        for path in sorted_evidence_files(root):
+            suffix = path.suffix.lower()
+            if suffix in IMAGE_EXTENSIONS or suffix in PSD_EXTENSIONS:
                 yield build_image_record(path)
-            elif path.is_file() and path.suffix.lower() in VIDEO_EXTENSIONS:
+            elif suffix in VIDEO_EXTENSIONS:
                 yield build_media_av_record(path, media_kind="video")
-            elif path.is_file() and path.suffix.lower() in AUDIO_EXTENSIONS:
+            elif suffix in AUDIO_EXTENSIONS:
                 yield build_media_av_record(path, media_kind="audio")
 
 
