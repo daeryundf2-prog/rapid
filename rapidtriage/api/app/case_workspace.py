@@ -35,6 +35,7 @@ from .analyses import (
     confine_path,
     extra_analysis_roots,
     lexical_absolute_path,
+    same_folder_spelling,
     under_configured_roots,
 )
 
@@ -63,6 +64,8 @@ def checked_local_path(
     ``confine_to_output_roots`` = under ``RAPIDTRIAGE_ANALYSIS_OUTPUT_ROOTS``;
     both = under either list. A list the operator did not set allows any local path
     (so with both flags, the path is confined only when both lists are set).
+    Returned in the spelling of the root it is in (``same_folder_spelling``): the stored path
+    never depends on another spelling (a link outside the roots) that could later point elsewhere.
     """
     wanted = ((ANALYSIS_ROOTS_ENV, confine_to_analysis_roots), (ANALYSIS_OUTPUT_ROOTS_ENV, confine_to_output_roots))
     configured = {env: extra_analysis_roots(env) for env, on in wanted if on}
@@ -72,6 +75,7 @@ def checked_local_path(
         lexical = lexical_absolute_path(raw, label=label)
         if configured:
             roots = [root for env_roots in configured.values() for root in env_roots]
+            lexical = str(same_folder_spelling(Path(lexical), roots))
             confine_path(lexical, roots, label=label, scope="·".join(configured))
     except HTTPException as exc:
         raise as_422(exc) from exc

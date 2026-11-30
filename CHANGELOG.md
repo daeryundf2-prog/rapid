@@ -480,9 +480,12 @@
   components first; when that fails, the nearest existing ancestor that the
   filesystem reports as the same directory as a root (`os.path.samefile`)
   places the path under that root, and the path is stored in the root's
-  spelling. A separate look-alike folder (case-sensitive volume) is still
-  refused (D30 #18,
-  `tests/test_rapidtriage_remote_path_confinement.py::SameFolderSpellingTests`).
+  spelling — evidence roots and output folders (`checked_local_path`) too, so
+  a stored path never runs through a link outside the roots that could be
+  re-pointed later. A separate look-alike folder (case-sensitive volume) is
+  still refused (D30 #18,
+  `tests/test_rapidtriage_remote_path_confinement.py::SameFolderSpellingTests`,
+  `::OutsideLinkRepointTests`).
 - A file link inside the evidence root (`sample.zip` -> `bytes.bin` in the
   same folder) dropped out of the collectors' file list when it moved to the
   stat-free walk (#111): the archive inventory found nothing under the alias

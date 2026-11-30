@@ -504,6 +504,63 @@ class SameFolderSpellingTests(unittest.TestCase):
 
 
 @unittest.skipUnless(HAS_FASTAPI, "fastapi is required for RapidTriage API tests")
+class OutsideLinkRepointTests(unittest.TestCase):
+    """PR #163 review P1: a link outside the roots must never be the stored path of an approved root."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        base = Path(tmp.name).resolve()
+        self.allowed = base / "allowed"
+        self.allowed.mkdir()
+        (self.allowed / "f.txt").write_text("evidence\n", encoding="utf-8")
+        self.out_root = base / "outroot"
+        (self.out_root / "o").mkdir(parents=True)
+        self.secret = base / "secret"
+        (self.secret / "o").mkdir(parents=True)
+        (self.secret / "f.txt").write_text(SECRET, encoding="utf-8")
+        self.writable = base / "user-writable"
+        self.writable.mkdir()
+        self.env = patch.dict(os.environ, {ROOTS_ENV: str(self.allowed), OUTPUT_ROOTS_ENV: str(self.out_root)})
+        self.env.start()
+        self.addCleanup(self.env.stop)
+
+    def approve_then_repoint(self, link: Path, target: Path, check, new_target: Path) -> str | None:
+        """The approved path after the link is re-pointed, or ``None`` when the link was refused."""
+        from fastapi import HTTPException
+
+        symlink_or_skip(self, link, target)
+        try:
+            approved = check(str(link))
+        except HTTPException as exc:
+            self.assertEqual(exc.status_code, 422)
+            return None
+        link.unlink()
+        link.symlink_to(new_target, target_is_directory=True)
+        return approved
+
+    def test_an_evidence_root_through_an_outside_link_cannot_be_repointed_outside(self) -> None:
+        from rapidtriage.api.app.case_workspace import checked_local_path
+
+        approved = self.approve_then_repoint(
+            self.writable / "lnk", self.allowed,
+            lambda raw: checked_local_path(raw, label="런 증거", confine_to_analysis_roots=True), self.secret,
+        )
+        if approved is not None:
+            self.assertNotIn(SECRET, (Path(approved) / "f.txt").read_text(encoding="utf-8"))
+
+    def test_an_output_folder_through_an_outside_link_cannot_be_repointed_outside(self) -> None:
+        from rapidtriage.api.app.case_workspace import checked_output_path
+
+        approved = self.approve_then_repoint(
+            self.writable / "olnk", self.out_root,
+            lambda raw: checked_output_path(raw + "/o", label="출력 폴더"), self.secret,
+        )
+        if approved is not None:
+            self.assertTrue(Path(approved).resolve().is_relative_to(self.out_root))
+
+
+@unittest.skipUnless(HAS_FASTAPI, "fastapi is required for RapidTriage API tests")
 class RetryInputFileTests(unittest.TestCase):
     """D30 #19: a fresh retry may read the files the first request had approved in its own output folder."""
 
