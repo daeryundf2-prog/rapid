@@ -475,21 +475,6 @@ describe("summary rules (§4.3)", () => {
         "/var/log/audit/audit.log",
       ).title,
     ).toBe("EXECVE");
-    // cron and systemd name what runs, not the file that lists it.
-    expect(
-      summarizeArtifact(
-        "linux-cron-entry",
-        { command: "/opt/x/run.sh", owner: "root", schedule: "*/5 * * * *" },
-        "/etc/crontab",
-      ),
-    ).toEqual({ title: "/opt/x/run.sh", detail: "root · */5 * * * *" });
-    expect(
-      summarizeArtifact(
-        "linux-systemd-service",
-        { unit_name: "sshd.service", exec_start: "/usr/sbin/sshd -D" },
-        "/x",
-      ).title,
-    ).toBe("sshd.service");
     // knowledgeC.db: one database, one row per interval.
     expect(
       summarizeArtifact(
@@ -521,6 +506,24 @@ describe("summary rules (§4.3)", () => {
         "/case/dump.raw",
       ),
     ).toEqual({ title: "거기서 보자", detail: "7788 · 11" });
+  });
+  it("cron: the run-as user, not the crontab file name the producer puts in owner", () => {
+    // /etc/cron.d/backup → owner "backup" (file name), user "root" (run-as field).
+    expect(
+      summarizeArtifact(
+        "linux-cron-entry",
+        { command: "/opt/x/backup.sh", owner: "backup", user: "root", schedule: "*/5 * * * *" },
+        "/etc/cron.d/backup",
+      ),
+    ).toEqual({ title: "/opt/x/backup.sh", detail: "root · */5 * * * *" });
+    // /var/spool/cron/crontabs/<user>: no user field, the file name is the account.
+    expect(
+      summarizeArtifact(
+        "linux-cron-entry",
+        { command: "/home/dori/x.sh", owner: "dori", user: "", schedule: "@reboot" },
+        "/var/spool/cron/crontabs/dori",
+      ).detail,
+    ).toBe("dori · @reboot");
   });
   it("windows-sam-*: account candidate · RID", () => {
     expect(

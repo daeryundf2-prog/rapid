@@ -256,9 +256,11 @@ export function summarizeArtifact(
     };
   }
   if (type === "linux-cron-entry") {
+    // `owner` is the crontab file name (/etc/cron.d/backup → "backup"); `user` is the run-as field
+    // of /etc/crontab and /etc/cron.d/*. Only spool crontabs (no user field) are named after the user.
     return {
       title: clip(str(details.command) || name),
-      detail: [str(details.owner) || str(details.user), str(details.schedule)].filter(Boolean).join(" · "),
+      detail: [str(details.user) || str(details.owner), str(details.schedule)].filter(Boolean).join(" · "),
     };
   }
   if (type === "linux-systemd-service") {
