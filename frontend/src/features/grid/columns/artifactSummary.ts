@@ -43,10 +43,16 @@ function eventChannel(details: Details): string {
   return fromMessage?.[1]?.trim() ?? "";
 }
 
-/** event_message is "provider=… | channel=… | computer=… | user=… | …"; drop the leading key=value segments. */
+/**
+ * The native-EVTX preview prefixes event_message with the tool's own "provider=… | channel=… |
+ * computer=… | …" segments (eventlog.py native_evtx_message_preview): drop those labels only. A
+ * rendered message's own `key=value` text (decision=denied …) is the evidence and stays (D30-9).
+ */
+const TOOL_MESSAGE_PREFIX = /^(?:\s*(?:provider|channel|computer|command|process|source_ip|user)=[^|]*\|)+\s*/;
+
 function eventMessage(details: Details): string {
   const raw = firstStr(details, ["message", "rendered_message", "event_message"]) ?? "";
-  return clip(raw.replace(/^(?:\s*\w+=[^|]*\|)+\s*/, ""));
+  return clip(raw.replace(TOOL_MESSAGE_PREFIX, ""));
 }
 
 /**
