@@ -61,6 +61,8 @@ _COLLECT_CACHE_MAX_ENTRIES = 256
 _collect_cache: dict[tuple[str, str], list[object]] = {}
 _collect_failures: dict[tuple[str, str], Exception] = {}
 _collect_cache_lock = threading.Lock()
+#: Rows a collector produced before an unreadable path stopped it, carried on the exception.
+PARTIAL_ROWS_ATTR = "rapidtriage_partial_rows"
 
 
 def collect_cached(provider: object, root_path: Path) -> list[object]:
@@ -80,9 +82,15 @@ def collect_cached(provider: object, root_path: Path) -> list[object]:
         raise failure
     # collect() may return a generator; materialize once so every caller of
     # the cached value sees the full list instead of an exhausted iterator.
+    # Rows are kept one by one: a path the collector cannot read (another user's profile on a
+    # live system) rides on the exception as PARTIAL_ROWS_ATTR so the caller can keep them.
+    items: list[object] = []
     try:
-        items = list(provider.collect(root_path))
+        for item in provider.collect(root_path):
+            items.append(item)
     except Exception as exc:
+        if isinstance(exc, OSError) and items:
+            setattr(exc, PARTIAL_ROWS_ATTR, items)
         with _collect_cache_lock:
             if len(_collect_failures) >= _COLLECT_CACHE_MAX_ENTRIES:
                 _collect_failures.clear()

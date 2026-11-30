@@ -7,7 +7,7 @@ import { parseFlags } from "../../flags/flags";
 import { kindsForCategory } from "../../tree/categories";
 import { serverPathFilter } from "../gridUtils";
 import type { CollectionDef, ColumnSpec } from "../types";
-import { recordHighlight, registryCellKindLabel, summarizeArtifact } from "./artifactSummary";
+import { AGENT_ROLE_KO, recordHighlight, registryCellKindLabel, summarizeArtifact } from "./artifactSummary";
 import {
   col,
   currentTimezone,
@@ -28,6 +28,8 @@ import { typeChipCell } from "./StatusCells";
 /** Row time = first of these details keys. Same order as the server's `sort=timestamp` (plan §4.1). */
 export const TIME_KEYS = [
   "timestamp",
+  // Coding-agent transcripts (agent-* rows) carry only this normalized time (ai_agent_records.Source.row).
+  "timestamp_utc",
   "time",
   "time_created",
   "last_run_at",
@@ -386,12 +388,40 @@ export const MESSENGER_DIRECTION_KO: Readonly<Record<string, string>> = {
   불명: "불명",
 };
 
+/**
+ * 코딩 에이전트 사용 기록 (claude-code · codex-cli · gemini-cli · omp-pi · editor-chat): one row is one
+ * transcript turn (ai_agent_records.Source.row). The examiner's question is "which prompt produced
+ * which answer", so 본문 (the message / tool text) is a default column beside 역할 · 도구 · 모델;
+ * 명령 · 세션 · 작업 폴더 stay one click away in the column menu.
+ */
+const AI_AGENT_COLUMNS: KindColumnDef[] = [
+  {
+    header: "역할",
+    keys: ["role"],
+    width: 90,
+    display: (value) => AGENT_ROLE_KO[String(value ?? "").toLowerCase()] ?? String(value ?? ""),
+    tooltip: (details) => (details.role ? `원래 값: ${String(details.role)}` : ""),
+  },
+  { header: "본문", keys: ["text"], width: 420 },
+  { header: "도구", keys: ["tool_name"], width: 140 },
+  { header: "모델", keys: ["model"], width: 150 },
+  { header: "명령", keys: ["command_line"], width: 280, mono: true, presets: [] },
+  { header: "세션", keys: ["session_id"], width: 200, mono: true, presets: [] },
+  { header: "작업 폴더", keys: ["cwd"], width: 220, presets: [] },
+];
+
 export const KIND_COLUMNS: Record<string, KindColumnDef[]> = {
   eventlog: [
     { header: "레벨", keys: ["level"], width: 80 },
     { header: "컴퓨터", keys: ["computer"], width: 160 },
     { header: "사용자", keys: ["user_name"], width: 140 },
   ],
+  // 코딩 에이전트 사용 기록: every agent kind writes the same transcript row shape.
+  "claude-code": AI_AGENT_COLUMNS,
+  "codex-cli": AI_AGENT_COLUMNS,
+  "gemini-cli": AI_AGENT_COLUMNS,
+  "omp-pi": AI_AGENT_COLUMNS,
+  "editor-chat": AI_AGENT_COLUMNS,
   // Prefetch: 실행 파일 · 실행 횟수 · 최근 실행 · 볼륨.
   "windows-prefetch": [
     { header: "실행 파일", keys: ["executable_hint", "header_executable_name"], width: 200 },
@@ -661,10 +691,15 @@ export function artifactColumnsForKind(kind: string | undefined, types?: readonl
       title: col.title("항목", 240),
       review: col.review(),
       type: typeColumn,
-      // eventlog keeps its 메시지 column (sorts on the key the cells show), off by default.
+      // 이벤트 로그는 메시지 column 을 기본 열로 둔다 (sorts on the key the cells show): 카탈로그
+      // core 열만으로는 "누가·무엇을 했는지"가 원문 그대로 보이지 않는다. 실제 카탈로그의 이벤트
+      // 레코드 패밀리는 eventlog-event, vitest·Playwright 의 mock 카탈로그는 "eventlog".
+      // 좁은 폭에서는 420px 를 다 쓰지 않고 minWidth 까지 줄어든다(familyWidthPriority 의 shrink).
       rest: [
         { ...timeColumn, presets: [] },
-        catalogued.id === "eventlog" ? { ...messageColumn, presets: [] } : quietDetailColumn,
+        catalogued.id === "eventlog" || catalogued.id === "eventlog-event"
+          ? { ...messageColumn, minWidth: 200 }
+          : quietDetailColumn,
         // The catalogue sets the examiner's default columns: 파서 stays in 원본 preset / 열 선택.
         ...tail.map((column) => ({ ...column, presets: column.presets.filter((p) => p !== "analysis") })),
       ],
