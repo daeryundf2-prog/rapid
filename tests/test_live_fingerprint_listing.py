@@ -68,6 +68,30 @@ class LiveFingerprintListingTests(unittest.TestCase):
                 self.assertTrue(all(row["sha256"] is None and row["hash_status"] == "disabled" for row in live["files"]))
                 self.assertIn("current fingerprint has no content hashes", fingerprint_reuse_blockers(default, live))
 
+    def test_unreadable_root_leaves_a_truncated_fingerprint(self):
+        for live in (False, True):
+            with self.subTest(live=live), patch("rapidtriage.core.run.fingerprint_listing.sys.platform", "win32"), patch.object(
+                Path, "is_dir", side_effect=PermissionError("unreadable fixture")
+            ):
+                payload = build_run_input_fingerprint(self.root, live_listing=live)
+            self.assertTrue(payload["summary"]["truncated"])
+            self.assertEqual(payload["files"], [])
+            self.assertEqual(payload["listing"]["backend"], "walk")
+            if live:
+                self.assertIn("unreadable fixture", payload["listing"]["reason"])
+
+    def test_native_access_denial_uses_the_walks_permissions(self):
+        expected = fields(build_run_input_fingerprint(self.root))
+        reader = Mock(side_effect=PermissionError("native query denied"))
+        with patch("rapidtriage.core.run.fingerprint_listing.sys.platform", "win32"), patch(
+            "rapidtriage.core.run.fingerprint_listing.load_extract_extension",
+            return_value=(Mock(list_windows_directory=reader), ""),
+        ):
+            payload = build_run_input_fingerprint(self.root, live_listing=True)
+        self.assertEqual(fields(payload), expected)
+        self.assertEqual(payload["listing"]["backend"], "walk")
+        self.assertIn("native query denied", payload["listing"]["reason"])
+
     def test_restart_after_a_partial_native_listing(self):
         expected = fields(build_run_input_fingerprint(self.root))
         reader = Mock(side_effect=[directory_rows(self.root), OSError("directory query unavailable")])

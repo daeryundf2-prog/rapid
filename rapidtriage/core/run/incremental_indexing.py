@@ -257,7 +257,6 @@ def build_run_input_fingerprint(
     content_skipped_count = 0
     content_error_count = 0
     iterator, listing = fingerprint_metadata(root, live_listing, max_files)
-    directory_input = root.is_dir()
     try:
         for path, size_bytes, mtime_ns, mtime in iterator:
             if max_files and scanned_files >= max_files:
@@ -265,7 +264,7 @@ def build_run_input_fingerprint(
                 # max_files files is a complete scan.
                 truncated = True
                 break
-            relative = str(path.relative_to(root)) if directory_input else path.name
+            relative = path.name if path == root else str(path.relative_to(root))
             normalized_relative = relative.replace("\\", "/")
             content_sha256, hash_status = hash_incremental_file_content(
                 path,
