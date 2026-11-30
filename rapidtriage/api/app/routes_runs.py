@@ -565,11 +565,15 @@ def build_runs_router(
 
     @router.delete("/api/runs/{run_id}", status_code=204)
     def delete_run(run_id: str) -> None:
-        """Removes the run from the list (its folder stays); the store records who removed it."""
+        """Removes the run from the list (its folder stays); the store records who removed it.
+
+        409 while the run is queued/running (its status and output folder claim stay)."""
         try:
             store.remove(run_id, actor=server_actor())
         except KeyError:
             raise HTTPException(status_code=404, detail="런을 찾을 수 없습니다")
+        except RunControlConflict as exc:
+            raise HTTPException(status_code=409, detail=str(exc))
 
 
     @router.post("/api/runs/{run_id}/cancel")

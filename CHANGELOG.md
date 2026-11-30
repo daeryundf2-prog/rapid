@@ -465,6 +465,12 @@
 
 ### Fixed
 
+- `DELETE /api/runs/{id}` on a queued or running run returned 204 and dropped
+  it from the store while its worker kept writing: the run's status answered
+  404 and its output folder stopped counting as busy, so another run could be
+  queued into it. The store now refuses (`RunControlConflict`, HTTP 409 "대기·진행
+  중인 런은 목록에서 지울 수 없습니다…"); a finished run is removed as before (D30 #12,
+  `tests/test_remote_followup_actor.py::RemovedRunsLogTests`).
 - A case DB holding two acquisitions answered a search of the first with the
   second's rows under the first's pointers (FTS read the newest
   `evidence_source`). Each `run.imported` audit event now records the
