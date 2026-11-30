@@ -43,12 +43,15 @@ function sameCollection(a: CollectionRef, b: CollectionRef): boolean {
 
 /** Search spec for the grid from the routed keywords + S4's options popover. */
 export function searchSpec(q: string | undefined): CollectionQuery["search"] {
-  const keywords = (q ?? "").split(/[\s,]+/).filter(Boolean);
-  if (keywords.length === 0) return undefined;
   const { options } = useSearchState.getState();
+  // Commas separate keywords for the word modes. A regex owns its commas (`a{2,4}` is one
+  // pattern), so the pattern is split on whitespace only — never through the mode check.
+  const keywords = (q ?? "").split(options.mode === "regex" ? /\s+/ : /[\s,]+/).filter(Boolean);
+  if (keywords.length === 0) return undefined;
   return {
     keywords,
     mode: options.mode,
+    ...(options.mode === "fuzzy" ? { fuzzyDistance: options.fuzzyDistance } : {}),
     sources: options.sources.length ? options.sources : undefined,
     hideKnownGood: options.hideKnownGood,
   };
