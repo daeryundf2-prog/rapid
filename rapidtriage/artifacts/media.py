@@ -11,6 +11,7 @@ import mmap
 import os
 import re
 import struct
+import sys
 from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
@@ -176,6 +177,24 @@ def stable_payload_sha256(value: object) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
+# Pillow modes of 16-bit grayscale. Pillow clips their samples (0-65535) when it converts them to
+# 8-bit modes, so they are scaled first (/257, as color_signature scales 16-bit OpenCV arrays).
+PILLOW_16_BIT_GRAY_MODES = frozenset({"I;16", "I;16L", "I;16B", "I;16N"})
+
+
+def pillow_8bit_gray(image):
+    """``image`` with 16-bit grayscale samples scaled to 8-bit ``L``; other modes unchanged."""
+    if image.mode == "I;16N":
+        # Older Pillow clips native-endian samples even on conversion to I.
+        mode = "I;16L" if sys.byteorder == "little" else "I;16B"
+        image = Image.frombytes(mode, image.size, image.tobytes())
+    # Pillow before 10.3 decodes 16-bit grayscale PNGs as I. Other formats can use I
+    # for genuine 32-bit samples, so the PNG source determines the scale in this case.
+    if image.mode in PILLOW_16_BIT_GRAY_MODES or (image.mode == "I" and image.format == "PNG"):
+        return image.convert("I").point(lambda value: value * (1 / 257) + 0.5).convert("L")
+    return image
+
+
 class PillowEncodedBytes:
     def __init__(self, data: bytes) -> None:
         self._data = data
@@ -226,7 +245,8 @@ class PillowCv2Compat:
         if Image is None:
             return None
         try:
-            with Image.open(path) as image:
+            with Image.open(path) as handle:
+                image = pillow_8bit_gray(handle)
                 if image.mode not in {"L", "RGB", "RGBA"}:
                     image = image.convert("RGBA" if "A" in image.getbands() else "RGB")
                 return PillowMatrix(image.copy())
@@ -2420,14 +2440,15 @@ def pillow_decode_as_bgr(path: Path) -> tuple[object | None, str]:
     try:
         with Image.open(path) as handle:
             handle.load()
-            bands = handle.getbands()
+            image = pillow_8bit_gray(handle)
+            bands = image.getbands()
             if "A" in bands:
                 mode = "RGBA"
-            elif handle.mode in {"1", "L"}:
+            elif image.mode in {"1", "L"}:
                 mode = "L"
             else:
                 mode = "RGB"
-            array = np.asarray(handle.convert(mode))
+            array = np.asarray(image.convert(mode))
     except Exception as exc:  # Pillow raises many decoder-specific errors
         return None, f"{type(exc).__name__}: {exc}"[:200]
     if array.ndim == 3 and array.shape[2] == 3:
