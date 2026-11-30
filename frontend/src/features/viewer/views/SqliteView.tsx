@@ -180,8 +180,8 @@ export function SqliteView({ runId, preview, highlight, record }: SqliteViewProp
             page.status === "ok" &&
             !page.data.rows.some((row) => String(row.rowid) === String(highlight.rowid)) ? (
               <p className="viewer-warning" role="note" data-testid="sqlite-record-unlocated">
-                선택한 행(rowid {highlight.rowid})은 이 페이지에 없습니다. 행 위치를 확인하지 못했으니 아래 행을
-                선택한 레코드로 보지 마세요.
+                선택한 행(rowid {highlight.rowid})은 이 페이지에 없습니다. 행 위치를 확인하지 못했으니 아래
+                행을 선택한 레코드로 보지 마세요.
               </p>
             ) : null}
             {page.status === "loading" ? <p className="viewer-note">행을 불러오는 중…</p> : null}

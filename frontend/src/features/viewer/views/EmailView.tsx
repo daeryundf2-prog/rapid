@@ -69,7 +69,11 @@ export function EmailView({ runId, preview, terms, onCopy, selection }: EmailVie
       ) : null}
       <p className="viewer-note">메시지 {email.message_count ?? messages.length}개</p>
       {selection && !showAll ? (
-        <p className={"reason" in selection ? "viewer-warning" : "viewer-note"} role="note" data-testid="email-selection">
+        <p
+          className={"reason" in selection ? "viewer-warning" : "viewer-note"}
+          role="note"
+          data-testid="email-selection"
+        >
           {"reason" in selection
             ? `${selection.reason} 메일함의 다른 메시지는 대신 표시하지 않습니다. 레코드는 메타 탭에서 확인하세요.`
             : `선택한 레코드의 메시지(${selection.message.index}번째)만 표시합니다.`}{" "}

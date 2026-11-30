@@ -132,9 +132,9 @@ describe("event summary sentence (Q-X7)", () => {
       event_description: "Unclassified event",
     };
     expect(eventSummaryKo(other)).not.toContain("서비스 설치");
-    expect(eventSummaryKo({ ...other, provider_name: "Service Control Manager", service_name: "Demo" })).toContain(
-      "서비스",
-    );
+    expect(
+      eventSummaryKo({ ...other, provider_name: "Service Control Manager", service_name: "Demo" }),
+    ).toContain("서비스");
     // Real provider names: 1102 is written by Microsoft-Windows-Eventlog on the Security channel.
     expect(
       eventSummaryKo({

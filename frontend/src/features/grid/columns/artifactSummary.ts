@@ -52,7 +52,8 @@ function eventChannel(details: Details): string {
  * computer=… | …" segments (eventlog.py native_evtx_message_preview): drop those labels only. A
  * rendered message's own `key=value` text (decision=denied …) is the evidence and stays (D30-9).
  */
-const TOOL_MESSAGE_PREFIX = /^(?:\s*(?:provider|channel|computer|command|process|source_ip|user)=[^|]*\|)+\s*/;
+const TOOL_MESSAGE_PREFIX =
+  /^(?:\s*(?:provider|channel|computer|command|process|source_ip|user)=[^|]*\|)+\s*/;
 
 function eventMessage(details: Details): string {
   const raw = firstStr(details, ["message", "rendered_message", "event_message"]) ?? "";

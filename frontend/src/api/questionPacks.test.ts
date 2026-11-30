@@ -36,7 +36,10 @@ describe("searchFromQuestion", () => {
 
   it("adds the browser (web) scope when the question asks about browser artifacts", () => {
     // core/search.py keeps browser rows in the `web` source: `artifacts` alone never returns them.
-    const browser = pack({ collections: ["artifacts", "timeline"], artifact_kinds: ["browser", "browser-history"] });
+    const browser = pack({
+      collections: ["artifacts", "timeline"],
+      artifact_kinds: ["browser", "browser-history"],
+    });
     expect(searchFromQuestion(browser).options.sources).toEqual(["artifacts", "timeline", "web"]);
     // An unscoped question already covers the web source.
     expect(searchFromQuestion({ ...browser, collections: ["derived"] }).options.sources).toEqual([]);

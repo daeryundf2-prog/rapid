@@ -91,7 +91,11 @@ it("case A's question is neither carried into case B nor saved against it", asyn
   await chooseQuestion();
   expect(useSearchState.getState().keywords).toEqual(["blue phrase"]);
   open("b");
-  expect(useSearchState.getState()).toMatchObject({ runId: "b", keywords: [], options: DEFAULT_SEARCH_OPTIONS });
+  expect(useSearchState.getState()).toMatchObject({
+    runId: "b",
+    keywords: [],
+    options: DEFAULT_SEARCH_OPTIONS,
+  });
   // Case B's search field does not keep case A's question (PR #162 P2-4).
   expect((screen.getByLabelText("전체 검색어") as HTMLInputElement).value).toBe("");
   fireEvent.click(screen.getByRole("button", { name: "검색 옵션" }));

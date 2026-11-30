@@ -304,7 +304,12 @@ export function resolveModes(input: ResolveInput): ResolvedModes {
   const contentFirst =
     CONTENT_MODES[natural] === true &&
     available(natural) &&
-    !(recordFirst && natural === "email" && message && !("message" in selectedEmailMessage(preview, message)));
+    !(
+      recordFirst &&
+      natural === "email" &&
+      message &&
+      !("message" in selectedEmailMessage(preview, message))
+    );
   let best: ViewerMode =
     recordFirst && !contentFirst ? "meta" : available(natural) ? natural : available("hex") ? "hex" : "meta";
   if (target.preferredMode && available(target.preferredMode)) {

@@ -1,10 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { GridRow } from "../../contracts/collection";
 import { COLLECTIONS } from "../grid/columns";
 import { buildViewerTarget } from "../grid/gridCommands";
 import { resetViewerAdapter, setViewerTarget } from "./adapter";
-import type { GridRow } from "../../contracts/collection";
 import { type FetchCall, installFetch, metadata, preview, target } from "./testSupport";
 import { Viewer } from "./Viewer";
 import { EvidenceTail, TAIL_REASONS } from "./views/MetaView";
@@ -20,9 +20,13 @@ afterEach(() => {
 const dbPath = "/synthetic/history.db";
 
 function artifact(index: number, kind: string, path: string, details: Record<string, unknown>) {
-  return COLLECTIONS.artifacts.mapRow({ _kind: kind, _index: index, artifact_type: "agent-message", path, details }, index, {
-    ref: { id: "artifacts", kind },
-  });
+  return COLLECTIONS.artifacts.mapRow(
+    { _kind: kind, _index: index, artifact_type: "agent-message", path, details },
+    index,
+    {
+      ref: { id: "artifacts", kind },
+    },
+  );
 }
 
 function publish(row: GridRow) {
@@ -37,7 +41,13 @@ function serveDb() {
         name: "history.db",
         extension: ".db",
         preview_type: "sqlite",
-        sqlite: { table_count: 2, tables: [{ name: "first", row_count: 1 }, { name: "history", row_count: 2 }] },
+        sqlite: {
+          table_count: 2,
+          tables: [
+            { name: "first", row_count: 1 },
+            { name: "history", row_count: 2 },
+          ],
+        },
       }),
     "source-metadata": () => metadata(dbPath, 8192),
     "source-sqlite-table": (url) => {
@@ -60,12 +70,21 @@ function serveDb() {
 }
 
 const tableRequests = (calls: FetchCall[]) =>
-  calls.filter((c) => c.url.pathname.endsWith("source-sqlite-table")).map((c) => c.url.searchParams.get("table"));
+  calls
+    .filter((c) => c.url.pathname.endsWith("source-sqlite-table"))
+    .map((c) => c.url.searchParams.get("table"));
 
 it("a record in an SQLite database opens on the record, not on the database's other rows (D30-3)", async () => {
   const calls = serveDb();
   render(<Viewer />);
-  publish(artifact(1, "omp-pi", dbPath, { role: "user", text: "B [가림]", source_table: "history", source_rowid: 2 }));
+  publish(
+    artifact(1, "omp-pi", dbPath, {
+      role: "user",
+      text: "B [가림]",
+      source_table: "history",
+      source_rowid: 2,
+    }),
+  );
   await waitFor(() => expect(screen.getByRole("tab", { name: "SQLite" })).toBeTruthy());
   await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
   expect(screen.getByRole("tab", { name: "메타" }).getAttribute("aria-selected")).toBe("true");
@@ -153,10 +172,16 @@ it("a whole-mailbox record (no message position) opens on every parsed message",
 
 it.each([
   ["a file row", () => act(() => setViewerTarget(target({ sourcePath: "/synthetic/pages.pdf" })))],
-  ["a record row", () => publish(artifact(0, "generic-documents", "/synthetic/pages.pdf", { title: "pages" }))],
+  [
+    "a record row",
+    () => publish(artifact(0, "generic-documents", "/synthetic/pages.pdf", { title: "pages" })),
+  ],
 ])("no automatic hash while a document preview is still resolving: %s (D30-20)", async (_label, select) => {
   let release: (value: unknown) => void = () => {};
-  const gate = { promise: new Promise<unknown>((resolve) => (release = resolve)), resolve: (v: unknown) => release(v) };
+  const gate = {
+    promise: new Promise<unknown>((resolve) => (release = resolve)),
+    resolve: (v: unknown) => release(v),
+  };
   let hashed = 0;
   installFetch({
     "source-preview": () => gate.promise,
@@ -171,10 +196,18 @@ it.each([
   expect(hashed).toBe(0);
   await act(async () =>
     gate.resolve(
-      preview({ path: "/synthetic/pages.pdf", name: "pages.pdf", extension: ".pdf", preview_type: "binary", size: 10 }),
+      preview({
+        path: "/synthetic/pages.pdf",
+        name: "pages.pdf",
+        extension: ".pdf",
+        preview_type: "binary",
+        size: 10,
+      }),
     ),
   );
-  await waitFor(() => expect(screen.getByRole("tab", { name: "문서" }).getAttribute("aria-selected")).toBe("true"));
+  await waitFor(() =>
+    expect(screen.getByRole("tab", { name: "문서" }).getAttribute("aria-selected")).toBe("true"),
+  );
   expect(hashed).toBe(0);
 });
 

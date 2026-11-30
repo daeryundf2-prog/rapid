@@ -190,7 +190,12 @@ describe("landing card (visual-polish S10)", () => {
     useCaseDialogs.setState({ open: null, deleteRunId: null });
     useAppStore.setState({
       runs: [
-        { run_id: "run-2bbbbbbb", status: "running", created_at: "2026-10-02T00:00:00Z", request: { root: "C:/ev/b" } },
+        {
+          run_id: "run-2bbbbbbb",
+          status: "running",
+          created_at: "2026-10-02T00:00:00Z",
+          request: { root: "C:/ev/b" },
+        },
       ] as unknown as RunWithProgress[],
     });
     renderWithQuery(<Landing />);

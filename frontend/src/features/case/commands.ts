@@ -161,11 +161,7 @@ export function buildCaseCommands(facts: CaseCommandFacts): Command[] {
       label: "현재 검색 저장…",
       group: "search",
       disabledReason: (ctx) =>
-        !ctx.runId
-          ? NO_CASE
-          : draftKeywordsFor(ctx.runId).length
-            ? undefined
-            : "저장할 검색어가 없습니다",
+        !ctx.runId ? NO_CASE : draftKeywordsFor(ctx.runId).length ? undefined : "저장할 검색어가 없습니다",
       run: () => useSearchState.getState().setPopoverOpen(true),
     },
     {

@@ -151,7 +151,9 @@ export function ViewerBody(props: ViewerBodyProps) {
           terms={props.terms}
           onCopy={props.onCopy}
           selection={
-            isRecordTarget(target) && highlight?.message ? selectedEmailMessage(preview, highlight.message) : undefined
+            isRecordTarget(target) && highlight?.message
+              ? selectedEmailMessage(preview, highlight.message)
+              : undefined
           }
         />
       );

@@ -89,7 +89,9 @@ function GlobalSearch() {
   useEffect(() => {
     if (!draft?.length) return;
     setValue((current) =>
-      JSON.stringify(parseSearchQuery(current)) === JSON.stringify(draft) ? current : formatSearchQuery(draft),
+      JSON.stringify(parseSearchQuery(current)) === JSON.stringify(draft)
+        ? current
+        : formatSearchQuery(draft),
     );
   }, [draft]);
 
