@@ -15,7 +15,14 @@ from ...core.extraction_failures import ADS_SOURCE_ID, iter_recovered_ads_rows
 from ...core.filetime import filetime_to_iso_7
 from ...core.forensic_accuracy import build_accuracy_gate
 from ...core.models import ArtifactRecord
-from ...core.ntfs_native import PYTHON_ONLY_FIELDS, resolve_ntfs_engine
+from ...core.native_engines import PYTHON as PYTHON_ENGINE
+from ...core.native_engines import requested_engine
+from ...core.ntfs_native import ENGINE_ENV as NTFS_ENGINE_ENV
+from ...core.ntfs_native import (
+    PYTHON_ONLY_FIELDS,
+    load_native_ntfs_parser,
+    resolve_ntfs_engine,
+)
 from ...core.provider_progress import (
     PROVIDER_SCAN_REPORT_EVERY,
     report_provider_progress,
@@ -1190,17 +1197,54 @@ def sniff_content_kind(blob: bytes) -> dict[str, object]:
 
 
 def byte_entropy(sample: bytes) -> float:
+    """Shannon entropy of the sample's byte histogram, rounded to 3 decimals.
+
+    The signature scan calls this for every evidence file, and counting 4 KiB in the interpreter
+    was ~0.3-0.43 ms of it, so the Rust engine (``rapid-ntfs``) fills the histogram when it is
+    built. **Only** the histogram: the bits are summed here either way, because CPython's ``sum``
+    compensates float error from 3.12 on and adds naively on 3.10/3.11 — a Rust-side sum would
+    land ~1e-14 away from one of them. Integer counts are exact on every interpreter, so both
+    engines round the same number. ``_byte_entropy_python`` is the contract both must meet
+    (``tests/test_rust_blob_stats.py``).
+    """
+    if not sample:
+        return 0.0
+    native = _blob_stats_native()
+    if native is None:
+        return _byte_entropy_python(sample)
+    return _entropy_of_histogram(native.byte_histogram(sample), len(sample))
+
+
+def _byte_entropy_python(sample: bytes) -> float:
     if not sample:
         return 0.0
     counts = [0] * 256
     for value in sample:
         counts[value] += 1
-    total = len(sample)
+    return _entropy_of_histogram(counts, len(sample))
+
+
+def _entropy_of_histogram(counts: Sequence[int], total: int) -> float:
+    """Bits per byte from 256 byte counts; the one place the floats are summed."""
     entropy = -sum((count / total) * math.log2(count / total) for count in counts if count)
     return round(entropy, 3)
 
 
 def looks_like_text(sample: bytes) -> bool:
+    """Whether the prefix reads as text (BOM, UTF-16LE shape, or printable ratio).
+
+    Counting printable bytes in the interpreter was ~0.38 ms per 4 KiB of text, so the Rust engine
+    runs it when it is built. An empty sample stays with Python, which raises ``ZeroDivisionError``
+    as it always has.
+    """
+    if sample:
+        native = _blob_stats_native()
+        if native is not None:
+            return native.looks_like_text(sample)
+    return _looks_like_text_python(sample)
+
+
+def _looks_like_text_python(sample: bytes) -> bool:
     if sample.startswith((b"\xef\xbb\xbf", b"\xff\xfe", b"\xfe\xff")):
         return True
     high_bytes = sample[1::2]
@@ -1211,6 +1255,22 @@ def looks_like_text(sample: bytes) -> bool:
         return False
     printable = sum(1 for value in sample if value in (9, 10, 13) or 32 <= value < 127 or value >= 0x80)
     return printable / len(sample) >= 0.97
+
+
+def _blob_stats_native() -> object | None:
+    """The rapid-ntfs build, or None when it is missing, stale, or turned off.
+
+    Same switch and same staleness checks as the native $MFT/$UsnJrnl parsers:
+    ``RAPIDTRIAGE_NTFS_ENGINE=python`` forces the interpreter, and a build of another crate
+    version or source digest never loads. ``hasattr`` keeps a build from before 0.1.1 out even if
+    the version check were ever relaxed.
+    """
+    if requested_engine(os.environ.get(NTFS_ENGINE_ENV)) == PYTHON_ENGINE:
+        return None
+    module, _problem = load_native_ntfs_parser()
+    if module is None or not hasattr(module, "byte_histogram"):
+        return None
+    return module
 
 
 def detect_file_signature(blob: bytes) -> dict[str, object] | None:

@@ -56,10 +56,11 @@ NATIVE_DIR = Path(__file__).resolve().parents[1] / "native"
 # scripts/build-native-accel.py hands a crate's source digest to its build.rs through this variable;
 # build.rs compiles it into the module as SOURCE_DIGEST (empty for a plain cargo build).
 SOURCE_DIGEST_ENV = "RAPID_NATIVE_SOURCE_DIGEST"
-# Why a loaded rapid-ntfs build does not decode the rows of a run.
+# Why a loaded rapid-ntfs build does not decode the rows of a run, and where it does run.
 NTFS_RUN_NOTE = (
     "런의 $MFT·$UsnJrnl 수집기는 Rust 레코드에 없는 필드(Python 전용)를 읽어 항상 Python 파서로 처리합니다. "
-    "Rust NTFS 엔진은 웹 콘솔의 NTFS 메타 분석에서만 씁니다."
+    "Rust NTFS 엔진은 웹 콘솔의 NTFS 메타 분석, 그리고 런에서는 파일 서명 검사의 바이트 통계"
+    "(엔트로피 히스토그램·텍스트 판정)에만 씁니다. 그 통계 값은 두 엔진이 비트 단위로 같습니다."
 )
 
 
