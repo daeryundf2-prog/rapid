@@ -474,16 +474,16 @@
   422 (D30 #19, `tests/test_rapidtriage_remote_path_confinement.py::RetryInputFileTests`).
 - A rule file or known-good feed named through another spelling of an allowed
   folder was refused with 422: `evidence/demo.csv` for `Evidence/demo.csv` on
-  a case-insensitive volume (the same file), `/var/…` for a root resolved to
-  `/private/var/…` (so "이어서 실행" of a run whose feed sat in its output folder
-  failed too), or a link to the folder. The root check still compares path
-  components first; when that fails, the nearest existing ancestor that the
-  filesystem reports as the same directory as a root (`os.path.samefile`)
-  places the path under that root, and the path is stored in the root's
-  spelling — evidence roots and output folders (`checked_local_path`) too, so
-  a stored path never runs through a link outside the roots that could be
-  re-pointed later. A separate look-alike folder (case-sensitive volume) is
-  still refused (D30 #18,
+  a case-insensitive volume (the same file). The root check still compares
+  path components first; when that fails, the components after the part the
+  path shares with a root's own spelling are probed top-down with `lstat`
+  (never followed) — a link there is refused as before, so nothing outside
+  the roots is followed (no network share is reached before the refusal) —
+  and the first directory the filesystem reports as the same directory as the
+  root (`os.path.samefile`) places the path under that root. The path is
+  stored in the root's spelling, evidence roots and output folders
+  (`checked_local_path`) included. A separate look-alike folder
+  (case-sensitive volume) is still refused (D30 #18,
   `tests/test_rapidtriage_remote_path_confinement.py::SameFolderSpellingTests`,
   `::OutsideLinkRepointTests`).
 - A file link inside the evidence root (`sample.zip` -> `bytes.bin` in the

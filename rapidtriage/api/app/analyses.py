@@ -39,6 +39,7 @@ import ntpath
 import os
 import queue
 import re
+import stat
 import threading
 import time
 import uuid
@@ -364,27 +365,45 @@ def same_folder_spelling(lexical: Path, roots: list[Path]) -> Path:
     """``lexical`` respelled under the root it is really in, else ``lexical`` unchanged.
 
     The root check compares path components, so another spelling of an allowed folder
-    (``evidence`` for ``Evidence`` on a case-insensitive volume, ``/var`` for ``/private/var``, a
-    link to the folder) failed it. When ``lexical`` is outside every root by components, its
-    nearest existing ancestor that the filesystem reports as the same directory as a root
-    (``os.path.samefile``: device and inode) puts it under that root's spelling; a folder that
-    only looks alike (a separate ``evidence`` on a case-sensitive volume) is not the same
-    directory and stays outside. The result still goes through the link walk and the resolved check.
+    (``evidence`` for ``Evidence`` on a case-insensitive volume, a Unicode-normalization or 8.3
+    variant) failed it. When ``lexical`` is outside every root by components, the components
+    after the part it shares with a root's own spelling are probed top-down with ``lstat`` (never
+    followed): a link there refuses the respelling before anything follows it (an outside link
+    could lead to a network share, or be re-pointed after the check), and the first directory
+    the filesystem reports as the same directory as the root (``os.path.samefile``: device and
+    inode) puts ``lexical`` under the root's spelling. A folder that only looks alike (a separate
+    ``evidence`` on a case-sensitive volume) is another directory and stays outside. A path on
+    another drive/anchor is never probed. The result still goes through the link walk and the
+    resolved check.
     """
+    from ...core.link_safe_walk import info_is_link
+
     if _under_any(lexical, roots):
         return lexical
-    for ancestor in (lexical, *lexical.parents):
-        try:
-            if not ancestor.is_dir():
-                continue
-        except OSError:
-            continue
-        for root in roots:
+    parts = lexical.parts
+    for root in roots:
+        shared = 0
+        for mine, theirs in zip(parts, root.parts):
+            if mine != theirs:
+                break
+            shared += 1
+        if shared == 0:
+            continue  # another drive or anchor: nothing to probe
+        for depth in range(shared + 1, len(parts) + 1):
+            probe = Path(*parts[:depth])
             try:
-                if os.path.samefile(ancestor, root):
-                    return root.joinpath(*lexical.parts[len(ancestor.parts):])
+                info = os.lstat(probe)
             except (OSError, ValueError):
-                continue
+                break
+            if info_is_link(info):
+                return lexical
+            if not stat.S_ISDIR(info.st_mode):
+                break
+            try:
+                if os.path.samefile(probe, root):
+                    return root.joinpath(*parts[depth:])
+            except (OSError, ValueError):
+                break
     return lexical
 
 

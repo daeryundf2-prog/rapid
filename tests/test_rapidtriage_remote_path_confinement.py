@@ -491,10 +491,14 @@ class SameFolderSpellingTests(unittest.TestCase):
             variant.write_text("b" * 64 + "\n", encoding="utf-8")
             self.assertEqual(self.check(self.case, variant), 422)
 
-    def test_the_resolved_root_and_a_link_to_it_name_the_same_folder(self) -> None:
-        self.assertEqual(self.check(self.case.resolve(), self.feed), (str(self.case.resolve() / "demo.csv"),))
+    def test_a_link_spelling_outside_the_roots_is_refused_before_it_is_followed(self) -> None:
+        # PR #163 review P3: the outside part is lstat-ed, never followed (a link there could
+        # name a network share), and a link is refused as before #18.
         symlink_or_skip(self, self.base / "alias", self.case)
-        self.assertEqual(self.check(self.case, self.base / "alias" / "demo.csv"), (str(self.feed),))
+        with patch.object(os.path, "samefile", wraps=os.path.samefile) as samefile:
+            self.assertEqual(self.check(self.case, self.base / "alias" / "demo.csv"), 422)
+        followed = [call for call in samefile.call_args_list if "alias" in str(call)]
+        self.assertEqual(followed, [])
 
     def test_a_lookalike_folder_outside_the_roots_is_still_refused(self) -> None:
         other = self.base / "Evidence-other"
