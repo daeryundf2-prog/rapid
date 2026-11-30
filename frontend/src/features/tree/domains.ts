@@ -746,13 +746,23 @@ export const DOMAINS: readonly DomainDef[] = [
         },
         nonEvidence: true,
       },
+      // LNK 와 Jump List 항목은 카탈로그에서 서로 다른 계열(shortcut · jumplist)이다. 한 노드에
+      // 섞으면 familyForTypes 가 비어 요약 4열로 떨어져, 대상 경로·볼륨 시리얼·머신 ID 가
+      // 첫 화면에서 사라진다. 노드를 둘로 나눠 각자 자기 열을 쓴다.
       {
         id: "exec-lnk",
-        label: "LNK/Jump List",
-        target: a("recent-files", ["recent-shortcut", "shell-shortcut", "jumplist-entry"]),
+        label: "LNK 바로가기",
+        target: a("recent-files", ["recent-shortcut", "shell-shortcut"]),
         typeLabels: {
           "recent-shortcut": "최근 항목 바로가기",
           "shell-shortcut": "바탕화면·시작 메뉴 바로가기",
+        },
+      },
+      {
+        id: "exec-jumplist-entries",
+        label: "Jump List 항목",
+        target: a("recent-files", ["jumplist-entry"]),
+        typeLabels: {
           "jumplist-entry": "Jump List 항목",
         },
       },
