@@ -130,6 +130,28 @@ class MediaCollectorRegressionTests(unittest.TestCase):
                 self.assertFalse(preview["decoded"])
                 self.assertEqual((preview["width"], preview["height"]), (4, 3))
 
+    def test_corrupt_jpeg_header_keeps_unreadable_classification(self):
+        source = self.root / "broken.jpg"
+        source.write_bytes(b"\xff\xd8\xffsynthetic broken JPEG")
+        for byte_limit in (media.IMAGE_MAX_SOURCE_BYTES, source.stat().st_size - 1):
+            with self.subTest(byte_limit=byte_limit), patch.object(media, "IMAGE_MAX_SOURCE_BYTES", byte_limit), patch.object(
+                media, "decode_image", side_effect=AssertionError("entered pixel decoder after header failure")
+            ):
+                row, = media.MediaImageProvider().collect(self.root)
+                self.assertEqual(row.artifact_type, "media-image-unreadable")
+                self.assertEqual(row.details["decode_status"], "decode-failed")
+                self.assertEqual(row.details["coverage_status"], "unreadable-image-content")
+                self.assertEqual(row.details["parser_confidence"], 0.35)
+                self.assertTrue(row.details["decode_error"])
+
+    def test_oversized_unsupported_container_remains_a_size_skip(self):
+        source = self.root / "still.heic"
+        source.write_bytes(bytes.fromhex("00000018") + b"ftypheic" + bytes(4) + b"mif1heic")
+        with patch.object(media, "IMAGE_MAX_SOURCE_BYTES", 12), patch.object(media.Image, "open", side_effect=OSError):
+            row, = media.MediaImageProvider().collect(self.root)
+        self.assertEqual(row.artifact_type, "media-image")
+        self.assertEqual(row.details["decode_status"], "skipped-too-large")
+
     def test_unavailable_header_reader_does_not_enter_pixel_decoder(self):
         source = self.root / "frame.png"
         Image.new("RGB", (4, 3)).save(source)
@@ -139,6 +161,9 @@ class MediaCollectorRegressionTests(unittest.TestCase):
             row = media.build_image_record(source, media_hash_profile="evidence")
         self.assertFalse(row.details["decoded"])
         self.assertEqual(row.details["decode_status"], "skipped-dimensions-unverified")
+        self.assertEqual(row.artifact_type, "media-image")
+        self.assertIn("Pillow", row.details["decode_reason"])
+        self.assertEqual(row.details["perceptual_hash_status"], "unavailable: Pillow is not installed")
 
     def test_truncated_poster_with_valid_header_is_not_reported_as_decoded(self):
         source = self.root / "frame.png"

@@ -575,7 +575,7 @@ def image_header_profile(path: Path, *, source_size: int, capped: bool, load_pix
     if capped and source_size > IMAGE_MAX_SOURCE_BYTES:
         profile.update(parse_status="skipped-too-large", reason=f"Source exceeds the {IMAGE_MAX_SOURCE_BYTES} byte limit")
     if Image is None:
-        profile.setdefault("reason", "Image dimensions unavailable without a header reader")
+        profile.setdefault("reason", "Cannot verify image dimensions because Pillow is not installed")
         return profile
     try:
         with Image.open(path) as image:
@@ -593,11 +593,7 @@ def image_header_profile(path: Path, *, source_size: int, capped: bool, load_pix
     except (Image.DecompressionBombError, Image.DecompressionBombWarning):
         profile.update(parse_status="skipped-too-large", reason="Image exceeds the header reader's pixel limit")
     except (OSError, ValueError, SyntaxError) as exc:
-        if profile["parse_status"] != "skipped-too-large":
-            if load_pixels:
-                profile.update(parse_status="decode-failed", error=str(exc)[:120])
-            else:
-                profile.update(parse_status="skipped-dimensions-unverified", reason=str(exc)[:120])
+        profile.update(parse_status="decode-failed", error=str(exc)[:120])
     return profile
 
 
@@ -2417,14 +2413,22 @@ def build_image_record(
         content_format in DECODABLE_IMAGE_FORMATS or stat_result.st_size > IMAGE_MAX_SOURCE_BYTES
     ):
         header = image_header_profile(resolved, source_size=stat_result.st_size, capped=True, load_pixels=False)
-    skip_status = header.get("parse_status") if header.get("parse_status") != "header-read" else None
-    image, decoder, decode_error = (None, "", "") if skip_status else decode_image(resolved, content_format)
-    if skip_status:
+    header_status = header.get("parse_status")
+    if header_status == "decode-failed" and content_format and content_format not in DECODABLE_IMAGE_FORMATS:
+        # Unsupported containers are only probed for dimensions when already over the byte cap.
+        header_status = "skipped-too-large"
+    if header_status in (None, "header-read"):
+        image, decoder, decode_error = decode_image(resolved, content_format)
+    else:
+        image, decoder, decode_error = None, "", str(header.get("error", ""))
+    if header_status in ("skipped-too-large", "skipped-dimensions-unverified"):
         details.update({
             "decoded": False,
-            "decode_status": skip_status,
+            "decode_status": header_status,
             "decode_reason": header.get("reason"),
-            "perceptual_hash_status": "skipped: too large" if skip_status == "skipped-too-large" else "skipped: dimensions unverified",
+            "perceptual_hash_status": (
+                "skipped: too large" if header_status == "skipped-too-large" else "unavailable: Pillow is not installed"
+            ),
             "coverage_status": "container-metadata-only",
         })
         if header.get("width") and header.get("height"):
@@ -2494,7 +2498,7 @@ def build_image_record(
         structure=structure,
     )
     authenticity_profile = media_authenticity_profile(resolved, classification=classification)
-    exif_gps_profile = extract_exif_gps_profile(resolved, structure, pillow_fallback=not skip_status)
+    exif_gps_profile = extract_exif_gps_profile(resolved, structure, pillow_fallback=header_status in (None, "header-read"))
     details.update(image_exif_top_level_fields(exif_gps_profile))
     details["steganography_suspicion_profile"] = steganography_profile
     details["media_authenticity_profile"] = authenticity_profile

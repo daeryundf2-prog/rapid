@@ -2093,6 +2093,8 @@ def run_stage_reuse_bindings(
     elif media_options.get("media_hash_profile") == "evidence":
         # The first evidence profile recorded only SHA-256 under the same name.
         media_options["image_video_algorithms"] = MEDIA_HASH_ALGORITHMS_BY_PROFILE["evidence"]
+        # Earlier checkpoints treated rejected headers as metadata-only image rows.
+        media_options["image_header_policy"] = "distinguish-unreadable-v2"
     common = {"mode": mode, "input_kind": input_kind, "rule_set": rules}
     docs = {**common, "max_file_count": max_file_count}
     if MEMORY_RESIDUE_TASK not in artifact_kinds:
