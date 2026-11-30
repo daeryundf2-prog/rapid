@@ -409,6 +409,21 @@ class CatalogLabelTests(unittest.TestCase):
         core = [column["key"] for column in family["core_columns"]]
         self.assertIn("actual_extension", core)
         self.assertIn("detected_content_label", core)
+    def test_kakaotalk_database_rows_use_their_own_columns(self) -> None:
+        """카카오톡 앱 DB 행은 레지스트리 후보 행과 다른 값을 낸다.
+
+        kakaotalk 계열은 접두사 kakaotalk-windows- 로 이 유형까지 받는데 그 기본 열은
+        레지스트리 후보 기준이다. 실제 사건 수집에서 이 행 200건의 기본 열 10칸 중
+        8칸이 비었다(kakaotalk_windows.py 의 앱 DB 행)."""
+        catalog = load_catalog()
+        family = next(item for item in catalog.families if item["id"] == "kakaotalk-database")
+        core = [column["key"] for column in family["core_columns"]]
+        self.assertEqual(core[0], "database_role")
+        for key in ("sqlite_access", "kakaotalk_decryption_readiness", "source_path"):
+            self.assertIn(key, core)
+        # 레지스트리 후보 전용 열이 섞여 들어오면 다시 빈 칸이 된다.
+        for key in ("registry_key_last_written", "candidate_value", "registry_key_path", "decoded_strings"):
+            self.assertNotIn(key, core)
         self.assertLessEqual(len(core), 10)
 
 
