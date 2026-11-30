@@ -1,5 +1,5 @@
 {
- "version": "338f56b2d0f429ed",
+ "version": "515caeb96a2fd259",
  "families": [
   {
    "id": "sam-account",
@@ -12414,6 +12414,17 @@
      ]
     },
     {
+     "key": "mismatch_class_label",
+     "label": "불일치 갈래",
+     "aliases": [
+      "mismatch_class"
+     ]
+    },
+    {
+     "key": "detected_content_category",
+     "label": "실제 내용 갈래"
+    },
+    {
      "key": "mismatch_direction",
      "label": "불일치 유형",
      "value_labels": {
@@ -12430,18 +12441,8 @@
      }
     },
     {
-     "key": "detected_signature_kind",
-     "label": "서명 종류(코드)",
-     "format": "mono"
-    },
-    {
      "key": "signature_hex",
      "label": "서명 값(16진)",
-     "format": "hex"
-    },
-    {
-     "key": "header_hex",
-     "label": "머리 16바이트(16진)",
      "format": "hex"
     },
     {
@@ -12464,6 +12465,16 @@
     {
      "key": "expected_extensions",
      "label": "이 서명의 정상 확장자"
+    },
+    {
+     "key": "detected_signature_kind",
+     "label": "서명 종류(코드)",
+     "format": "mono"
+    },
+    {
+     "key": "header_hex",
+     "label": "머리 16바이트(16진)",
+     "format": "hex"
     },
     {
      "key": "content_entropy",

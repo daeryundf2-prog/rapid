@@ -36,6 +36,15 @@ families:
     label: 실제 내용 종류
     aliases:
     - detected_signature_kind
+  # 실제 사건 수집에서 불일치 119건 중 위장 후보는 3건이었다. 나머지 116건은 앱이 JPEG 를
+  # .png 로 저장하는 류의 흔한 혼동이거나 내용 미식별이다. 섞어 보여주면 볼 것이 묻히므로
+  # 갈래를 기본 열에 둔다 — 행을 빼지는 않는다.
+  - key: mismatch_class_label
+    label: 불일치 갈래
+    aliases:
+    - mismatch_class
+  - key: detected_content_category
+    label: 실제 내용 갈래
   - key: mismatch_direction
     label: 불일치 유형
     value_labels:
@@ -46,14 +55,8 @@ families:
     value_labels:
       magic: 매직 서명 일치
       heuristic: 내용 추정(서명 없음)
-  - key: detected_signature_kind
-    label: 서명 종류(코드)
-    format: mono
   - key: signature_hex
     label: 서명 값(16진)
-    format: hex
-  - key: header_hex
-    label: 머리 16바이트(16진)
     format: hex
   - key: source_size
     label: 크기
@@ -67,6 +70,13 @@ families:
     label: 확장자가 기대한 서명
   - key: expected_extensions
     label: 이 서명의 정상 확장자
+  # 기본 열 10칸을 지키려고 내린 둘: 서명 코드와 머리 16바이트는 확인용이지 첫 화면용이 아니다.
+  - key: detected_signature_kind
+    label: 서명 종류(코드)
+    format: mono
+  - key: header_hex
+    label: 머리 16바이트(16진)
+    format: hex
   - key: content_entropy
     label: 내용 엔트로피
     format: number
