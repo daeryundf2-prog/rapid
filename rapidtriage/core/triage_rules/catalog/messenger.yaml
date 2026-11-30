@@ -128,6 +128,60 @@ families:
   - messenger.late_night_burst
   - messenger.attachment_missing
   - messenger.app_reinstall_gap
+# 메모리에서 복원한 카카오톡 잔흔. 수집기 kind `kakaotalk-memory`(artifacts/kakaotalk_memory.py)가
+# 메시지 본문·대화방·보낸이·삭제 여부까지 복원하는데 카탈로그에 계열이 없어 generic 6열로
+# 떨어졌다. 위의 `kakaotalk` 계열은 레지스트리 후보값용이라 이 행에 맞지 않는다.
+- id: kakaotalk-memory
+  label: 카카오톡 메모리 잔흔
+  types: []
+  prefixes:
+  - kakaotalk-memory-
+  kinds:
+  - kakaotalk-memory
+  core_columns:
+  - key: timestamp
+    label: 시각
+    aliases:
+    - send_at_utc
+    format: time
+    ts_kind: event
+  - key: message
+    label: 메시지
+  - key: author_id
+    semantic: account
+    label: 보낸이 ID
+    format: mono
+  - key: chat_id
+    label: 대화방 ID
+    format: mono
+  - key: deleted
+    label: 삭제 표시
+  - key: message_type
+    label: 메시지 종류
+  - key: log_id
+    label: 로그 ID
+    format: mono
+  - key: sqlite_status
+    label: SQLite 상태
+  - key: carved_size
+    label: 카빙 크기
+    format: bytes
+  - key: reportability
+    label: 보고 등급
+  aux_columns:
+  - key: tables
+    label: 테이블
+  - key: truncated
+    label: 잘림
+  - key: validation_guidance
+    label: 검증 안내
+  - key: source_path
+    semantic: path
+    label: 원본 경로
+    format: path
+  - key: parser_version
+    label: 파서 버전
+  rules: []
 - id: kakaotalk
   label: 카카오톡 후보
   types: []
