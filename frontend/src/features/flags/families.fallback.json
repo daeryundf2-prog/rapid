@@ -1,5 +1,5 @@
 {
- "version": "ef31f049a3fe1c7b",
+ "version": "d4804b650d3b86c0",
  "families": [
   {
    "id": "sam-account",
@@ -12207,7 +12207,8 @@
    "types": [
     "windows-usb-device",
     "registry-usb",
-    "usb-setupapi-device-install-candidate"
+    "usb-setupapi-device-install-candidate",
+    "usb-setupapi-device"
    ],
    "core_columns": [
     {
@@ -12266,16 +12267,28 @@
      "aliases": [
       "device_class_id"
      ]
-    }
-   ],
-   "aux_columns": [
+    },
+    {
+     "key": "last_arrival_at",
+     "label": "마지막 연결",
+     "format": "time",
+     "ts_kind": "last-connected"
+    },
+    {
+     "key": "last_removal_at",
+     "label": "마지막 분리",
+     "format": "time",
+     "ts_kind": "last-removal"
+    },
     {
      "key": "drive_letters",
      "label": "드라이브 문자",
      "aliases": [
       "drive_letter"
      ]
-    },
+    }
+   ],
+   "aux_columns": [
     {
      "key": "volume_guids",
      "semantic": "device",
@@ -12319,18 +12332,6 @@
      "label": "설치",
      "format": "time",
      "ts_kind": "installed"
-    },
-    {
-     "key": "last_arrival_at",
-     "label": "마지막 연결",
-     "format": "time",
-     "ts_kind": "last-connected"
-    },
-    {
-     "key": "last_removal_at",
-     "label": "마지막 분리",
-     "format": "time",
-     "ts_kind": "last-removal"
     },
     {
      "key": "usb_key_last_written_at",
