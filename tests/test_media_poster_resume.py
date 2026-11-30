@@ -71,3 +71,53 @@ class PosterResumeTests(unittest.TestCase):
                 for name in names:
                     (root / f"{name}.mp4").write_bytes(b"current video")
                 self.assert_current_posters(root, names, *self.collect(root, profile, resume=True))
+
+    def test_subtitle_and_codec_changes_refresh_hashes_and_parsed_details(self) -> None:
+        for sidecar, field, before, after in (
+            ("clip.srt", "transcript_sidecars", b"1\n00:00:01,000 --> 00:00:02,000\nfirst\n",
+             b"1\n00:00:01,000 --> 00:00:02,000\nsecond\n"),
+            ("clip.mp4.ffprobe.json", "codec_metadata_sidecars", b'{"streams":[{"codec_name":"first"}]}',
+             b'{"streams":[{"codec_name":"second"}]}'),
+        ):
+            with self.subTest(sidecar=sidecar), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp).resolve() / "evidence"
+                root.mkdir()
+                (root / "clip.mp4").write_bytes(b"synthetic video")
+                path = root / sidecar
+                path.write_bytes(before)
+                self.collect(root, "evidence", resume=False)
+                for data, expected in ((after, "second"), (None, None), (before, "first")):
+                    if data is None:
+                        path.unlink()
+                    else:
+                        path.write_bytes(data)
+                    details = self.collect(root, "evidence", resume=True)[0]["clip"]
+                    if data is None:
+                        self.assertEqual(details[field], [])
+                        continue
+                    row, = details[field]
+                    self.assertEqual(row["sidecar_hashes"]["sha256"], hashlib.sha256(data).hexdigest())
+                    if field == "transcript_sidecars":
+                        self.assertEqual(details["transcript_cue_samples"][0]["text"], expected)
+                    else:
+                        self.assertEqual(row["stream_profiles"][0]["codec_name"], expected)
+
+    def test_image_resume_keeps_current_ocr_and_translation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve() / "evidence"
+            root.mkdir()
+            image = root / "still.jpg"
+            image.write_bytes(b"synthetic image")
+            ocr = root / "still.jpg.ocr.txt"
+            translation = root / "still.en.txt"
+            ocr.write_bytes(b"initial OCR")
+            translation.write_bytes(b"initial translation")
+            self.collect(root, "evidence", resume=False)
+
+            for changed, content in ((ocr, b"current OCR"), (translation, b"current translation"), (image, b"changed image")):
+                changed.write_bytes(content)
+                self.collect(root, "evidence", resume=True)
+                path = root.parent / "run/artifacts/rapidtriage-artifacts-media-image.json"
+                row, = iter_payload_records(json.loads(path.read_bytes()), payload_path=path, expand=True)
+                for field, sidecar in (("ocr_sidecar", ocr), ("translation_sidecar", translation)):
+                    self.assertEqual(row["details"][field]["source_sha256"], hashlib.sha256(sidecar.read_bytes()).hexdigest())

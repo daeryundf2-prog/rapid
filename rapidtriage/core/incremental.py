@@ -72,32 +72,39 @@ class EvidenceDeltaContext:
 
 
 def media_delta_needs_source_tree(delta: EvidenceDeltaContext) -> bool:
-    """The changed-file scope cannot resolve an AV record's unchanged companions."""
+    """Recollect media when the delta scope would separate a row from its sidecars."""
     from ..artifacts.media import (
         AV_EXTENSIONS,
-        IMAGE_EXTENSIONS,
-        media_preview_candidates,
+        MEDIA_EXTENSIONS,
+        media_sidecar_candidates,
     )
 
     modified = delta.added | delta.changed
     if any(Path(name).suffix.lower() in AV_EXTENSIONS for name in modified):
         return True
 
-    # Different spellings can resolve to one poster on a case- or normalization-
-    # insensitive volume. A possible alias only invalidates reuse. The collector
-    # assigns each digest from the source tree using the actual file path.
+    # A possible alias on a case- or normalization-insensitive volume only
+    # invalidates reuse. The collector links the actual files in the source tree.
     def lookup_key(path: Path) -> str:
         return unicodedata.normalize("NFC", path.as_posix()).casefold()
 
-    posters = {
-        lookup_key(path) for name in modified | delta.removed
-        if (path := Path(name)).suffix.lower() in IMAGE_EXTENSIONS
+    changed_paths = [Path(name) for name in modified | delta.removed]
+    changed_keys = {lookup_key(path) for path in changed_paths}
+    changed_dirs = {lookup_key(path.parent) for path in changed_paths}
+    # A changed still image may need an unchanged OCR or translation sidecar.
+    required_sidecars = {
+        lookup_key(candidate)
+        for name in modified if (path := Path(name)).suffix.lower() in MEDIA_EXTENSIONS
+        for candidate in media_sidecar_candidates(path)
     }
-    return bool(posters) and any(
-        lookup_key(candidate) in posters
-        for name in delta.unchanged if (path := Path(name)).suffix.lower() in AV_EXTENSIONS
-        for candidate in media_preview_candidates(path)
-    )
+    for name in delta.unchanged:
+        path = Path(name)
+        if lookup_key(path) in required_sidecars:
+            return True
+        if path.suffix.lower() in MEDIA_EXTENSIONS and lookup_key(path.parent) in changed_dirs:
+            if any(lookup_key(candidate) in changed_keys for candidate in media_sidecar_candidates(path)):
+                return True
+    return False
 
 
 def fingerprint_file_index(payload: Mapping[str, object]) -> dict[str, Mapping[str, object]]:

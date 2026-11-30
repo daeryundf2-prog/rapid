@@ -601,16 +601,32 @@ def preview_image_profile(path: Path, *, capped: bool = True) -> dict[str, objec
     return image_header_profile(path, source_size=path.stat().st_size, capped=capped, load_pixels=True)
 
 
+TRANSCRIPT_SUFFIXES = (".srt", ".vtt", ".txt", ".transcript.txt")
+CODEC_METADATA_SUFFIXES = (".ffprobe.json", ".mediainfo.json", ".media.json", ".codec.json")
+
+
+def av_metadata_candidates(path: Path, suffixes: tuple[str, ...]) -> Iterator[Path]:
+    for suffix in suffixes:
+        yield path.with_suffix(path.suffix + suffix)
+        yield path.with_suffix(suffix)
+
+
+def media_sidecar_candidates(path: Path) -> Iterator[Path]:
+    if path.suffix.lower() in AV_EXTENSIONS:
+        yield from media_preview_candidates(path)
+        yield from av_metadata_candidates(path, TRANSCRIPT_SUFFIXES)
+        yield from av_metadata_candidates(path, CODEC_METADATA_SUFFIXES)
+    else:
+        yield from ocr_sidecar_candidates(path)
+        yield from translation_sidecar_candidates(path)
+
+
 def find_codec_metadata_sidecars(
     path: Path, *, source_sha256: str | None = None, source_hashes: Callable[[Path], dict[str, str]] = compute_hashes,
 ) -> list[dict[str, object]]:
-    candidates: list[Path] = []
-    for suffix in (".ffprobe.json", ".mediainfo.json", ".media.json", ".codec.json"):
-        candidates.append(path.with_suffix(path.suffix + suffix))
-        candidates.append(path.with_suffix(suffix))
     sidecars: list[dict[str, object]] = []
     seen: set[Path] = set()
-    for candidate in candidates:
+    for candidate in av_metadata_candidates(path, CODEC_METADATA_SUFFIXES):
         if candidate in seen or not candidate.is_file():
             continue
         seen.add(candidate)
@@ -2647,13 +2663,9 @@ def image_exif_top_level_fields(profile: Mapping[str, object]) -> dict[str, obje
 def find_transcript_sidecars(
     path: Path, *, source_sha256: str | None = None, source_hashes: Callable[[Path], dict[str, str]] = compute_hashes,
 ) -> list[dict[str, object]]:
-    candidates: list[Path] = []
-    for suffix in (".srt", ".vtt", ".txt", ".transcript.txt"):
-        candidates.append(path.with_suffix(path.suffix + suffix))
-        candidates.append(path.with_suffix(suffix))
     sidecars: list[dict[str, object]] = []
     seen: set[Path] = set()
-    for candidate in candidates:
+    for candidate in av_metadata_candidates(path, TRANSCRIPT_SUFFIXES):
         if candidate in seen or not candidate.is_file():
             continue
         seen.add(candidate)
@@ -3410,13 +3422,14 @@ def index_media_trusted_rows(number: int, rows: Sequence[Mapping[str, object]]) 
     return indexed
 
 
+def ocr_sidecar_candidates(path: Path) -> Iterator[Path]:
+    yield path.with_name(f"{path.name}.ocr.txt")
+    yield path.with_name(f"{path.stem}.ocr.txt")
+    yield path.with_suffix(".txt")
+
+
 def load_ocr_sidecar(path: Path) -> dict[str, object]:
-    candidates = [
-        path.with_name(f"{path.name}.ocr.txt"),
-        path.with_name(f"{path.stem}.ocr.txt"),
-        path.with_suffix(".txt"),
-    ]
-    for candidate in candidates:
+    for candidate in ocr_sidecar_candidates(path):
         if not candidate.is_file():
             continue
         try:
@@ -3441,16 +3454,15 @@ def load_ocr_sidecar(path: Path) -> dict[str, object]:
     return {}
 
 
+def translation_sidecar_candidates(path: Path) -> Iterator[Path]:
+    yield path.with_name(f"{path.name}.translation.txt")
+    yield path.with_name(f"{path.name}.en.txt")
+    yield path.with_name(f"{path.stem}.translation.txt")
+    yield path.with_name(f"{path.stem}.en.txt")
+
+
 def load_translation_sidecar(path: Path) -> dict[str, object]:
-    candidates = [
-        path.with_name(f"{path.name}.translation.txt"),
-        path.with_name(f"{path.name}.en.txt"),
-        path.with_name(f"{path.stem}.translation.txt"),
-        path.with_name(f"{path.stem}.en.txt"),
-        path.with_suffix(".translation.txt"),
-        path.with_suffix(".en.txt"),
-    ]
-    for candidate in candidates:
+    for candidate in translation_sidecar_candidates(path):
         if not candidate.is_file():
             continue
         try:
