@@ -146,9 +146,8 @@ export function isTextPrefixPreview(preview: SourcePreview): boolean {
  */
 export function selectedEmailMessage(
   preview: SourcePreview,
-  locator: NonNullable<ViewerTarget["highlight"]>["message"],
+  locator: NonNullable<NonNullable<ViewerTarget["highlight"]>["message"]>,
 ): { message: EmailMessage } | { reason: string } {
-  if (!locator) return { reason: "선택한 레코드에 메일함 안의 메시지 위치가 기록되지 않았습니다." };
   const email = preview.email || {};
   const messages = email.messages || [];
   const message = messages.find((item) => item.index === locator.index);
@@ -299,10 +298,13 @@ export function resolveModes(input: ResolveInput): ResolvedModes {
   // A record row whose source is a picture, a video or a document opens on the content, not on the
   // field list: an examiner looking at a photo wants the photo. The 메타 tab stays first in the tab
   // strip (ModeTabs) and is one click away. Rows whose content is only hex keep opening on 메타.
+  // A single-message record (it carries its message position) opens on the mailbox only when that
+  // message is found; a whole-mailbox record (no position) is the mailbox itself (PR #162 P2-2).
+  const message = target.highlight?.message;
   const contentFirst =
     CONTENT_MODES[natural] === true &&
     available(natural) &&
-    !(recordFirst && natural === "email" && !("message" in selectedEmailMessage(preview, target.highlight?.message)));
+    !(recordFirst && natural === "email" && message && !("message" in selectedEmailMessage(preview, message)));
   let best: ViewerMode =
     recordFirst && !contentFirst ? "meta" : available(natural) ? natural : available("hex") ? "hex" : "meta";
   if (target.preferredMode && available(target.preferredMode)) {

@@ -150,7 +150,9 @@ export function ViewerBody(props: ViewerBodyProps) {
           preview={preview}
           terms={props.terms}
           onCopy={props.onCopy}
-          selection={isRecordTarget(target) ? selectedEmailMessage(preview, highlight?.message) : undefined}
+          selection={
+            isRecordTarget(target) && highlight?.message ? selectedEmailMessage(preview, highlight.message) : undefined
+          }
         />
       );
     case "media":
