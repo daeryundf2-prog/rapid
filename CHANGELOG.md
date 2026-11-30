@@ -465,6 +465,24 @@
 
 ### Fixed
 
+- ESE (`ese_native.py`): a column with a catalog DefaultValue that a record
+  did not store raised `TypeError` (the parsed default was parsed again), so
+  one such record ended the whole `windows-execution` kind (`failed-isolated`,
+  0 rows, amcache/BAM rows included). The catalog keeps the raw default bytes
+  and the record decode parses them once, as stored data.
+  One structurally corrupt record (odd first multi-value offset →
+  `struct.error`; tagged-flag index before the record start → `IndexError`)
+  no longer ends the table walk: it is yielded at its page/tag/offset with no
+  values and the marker `record-structure-invalid:<error>`, and counted in
+  `EseDatabase.record_failures` (a corrupt catalog record is skipped with a
+  `catalog-record-undecodable:` error). SRUDB `native_ese_catalog` reports
+  `undecodable_record_count`/`undecodable_records` (also per table, walk
+  `partial`), `decode_status: partial` and validation/coverage
+  `ese-partial-decode-records-undecodable`; the record's `srum-schema-row` has
+  `row_level_decoding_available: false`. WebCache counts the record in the
+  container's `row_count`/`error_count`/`undecodable_record_count` and keeps
+  the other rows; Windows Mail `ese_tables[].records_undecodable`
+  (`tests/test_ese_default_and_record_containment.py`).
 - `--replay-audit` warned about another native engine build (`빌드 SHA-256
   기록 …, 현재 …`) for an engine whose build made no row on either side: an
   engine pinned to `python` (the audit still records the loaded build) and

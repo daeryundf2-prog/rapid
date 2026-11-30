@@ -38,6 +38,11 @@ ESE_MAX_PAGES = 1_000_000
 ESE_MAX_LONG_VALUE_BYTES = 64 * 1024 * 1024
 ESE_MAX_LONG_VALUE_CHUNKS = 65_536
 ESE_MAX_BTREE_DEPTH = 16
+# Structural corruption inside one record (offsets past its bounds, odd
+# multi-value offset arrays, negative tagged-flag index). Contained per record:
+# the record is reported with RECORD_STRUCTURE_INVALID and its location.
+RECORD_DECODE_ERRORS = (IndexError, struct.error, ValueError)
+RECORD_STRUCTURE_INVALID = "record-structure-invalid"
 
 # PAGE_FLAG bits
 PAGE_FLAG_ROOT = 0x00000001
@@ -144,7 +149,8 @@ class EseColumn:
         self.coltyp = coltyp
         self.size = size or (COLUMN_TYPES.get(coltyp) or (None, 0))[1] or 0
         self.codepage = codepage
-        self.default = None
+        # Raw catalog DefaultValue bytes; value() parses them like stored data.
+        self.default: bytes | None = None
         self.fixed_offset = 0
 
     @property
@@ -306,6 +312,10 @@ class EseTagField:
             self.offset = raw_offset & 0x7FFF
             self.has_extended_info = True
         flag_index = tagged_start + self.offset
+        if self.has_extended_info and flag_index < 0:
+            # A corrupt record header put the tagged region before the record
+            # start; a negative index would silently read bytes from its end.
+            raise IndexError(f"tagged-flag-index-negative:{flag_index}")
         if self.has_extended_info and flag_index < len(data):
             self.flags = data[flag_index]
         else:
@@ -656,6 +666,9 @@ class EseDatabase:
         # (page number, reason). Callers slice it around a table walk to
         # attribute losses; page() never caches a failed page.
         self.page_failures: list[tuple[int, str]] = []
+        # Every record whose structure could not be decoded, in walk order;
+        # the record is reported (marker + location), never silently dropped.
+        self.record_failures: list[dict[str, object]] = []
         self._page_cache: dict[int, EsePage] = {}
         self._parse_header()
         if self.page_size:
@@ -798,7 +811,15 @@ class EseDatabase:
             return
         current: EseTable | None = None
         for node in self.iter_leaf_nodes(root):
-            row = self._decode_catalog_record(node, catalog_columns)
+            try:
+                row = self._decode_catalog_record(node, catalog_columns)
+            except RECORD_DECODE_ERRORS as exc:
+                failure = self._record_failure(node, "MSysObjects", exc, scope="catalog")
+                self.errors.append(
+                    f"catalog-record-undecodable:page={failure['page_number']}:tag={failure['tag_number']}"
+                    f":{failure['reason']}:offset={failure['record_file_offset']}"
+                )
+                continue
             rtype = row.get(2)
             if rtype == SYSOBJ_TABLE:
                 name = row.get(128)
@@ -815,7 +836,7 @@ class EseDatabase:
                 )
                 default_raw = row.get(131)
                 if isinstance(default_raw, bytes) and default_raw:
-                    column.default = parse_column_value(column, default_raw)
+                    column.default = default_raw
                 current.add_column(column)
             elif rtype == SYSOBJ_LONG_VALUE and current is not None:
                 current.lv_root_page = int(row.get(4) or 0)
@@ -936,33 +957,62 @@ class EseDatabase:
             position = next_offset
         return b"".join(out)[:size]
 
+    def _record_failure(
+        self, node: EseNode, table_name: str, exc: Exception, *, scope: str = "table"
+    ) -> dict[str, object]:
+        failure: dict[str, object] = {
+            "table": table_name,
+            "scope": scope,
+            "page_number": node.page_num,
+            "tag_number": node.tag_num,
+            "record_file_offset": node.record_file_offset,
+            "reason": f"{RECORD_STRUCTURE_INVALID}:{'struct.error' if isinstance(exc, struct.error) else type(exc).__name__}",
+            "detail": str(exc)[:200],
+        }
+        self.record_failures.append(failure)
+        return failure
+
+    def record_failure_locations(self, start: int = 0) -> list[dict[str, object]]:
+        """Records whose structure could not be decoded since ``start``."""
+        return [dict(failure) for failure in self.record_failures[start:]]
+
     def iter_table_rows(self, table: EseTable) -> Iterable[tuple[EseNode, EseRow, list[str]]]:
         root = self.page(table.root_page)
         lv_getter = (lambda key, t=table: self.get_long_value(t, key)) if table.lv_root_page else None
         for node in self.iter_leaf_nodes(root):
-            record = EseRecordData(
-                node.data,
-                new_record_format=bool(node.page_flags & PAGE_FLAG_NEW_RECORD_FORMAT),
-                is_small_page=self.is_small_page,
-                lv_getter=lv_getter,
-            )
             row = EseRow()
             markers: list[str] = []
-            for column in table.columns:
-                failure_start = len(self.page_failures)
-                value, column_markers = record.value(column)
-                if column_markers:
-                    markers.extend(f"{column.name}:{m}" for m in column_markers)
-                if value is not None and not (isinstance(value, list) and value and all(item is None for item in value)):
-                    row[column.name] = value
-                keys = record.unresolved_long_value_keys.get(column.identifier)
-                if keys:
-                    row.unreadable_values[column.name] = {
-                        "status": "long-value-unreadable",
-                        "long_value_reference_keys_hex": list(keys),
-                        "long_value_root_page": table.lv_root_page,
-                        "unreadable_pages": self.page_failure_locations(failure_start),
-                    }
+            try:
+                record = EseRecordData(
+                    node.data,
+                    new_record_format=bool(node.page_flags & PAGE_FLAG_NEW_RECORD_FORMAT),
+                    is_small_page=self.is_small_page,
+                    lv_getter=lv_getter,
+                )
+                for column in table.columns:
+                    failure_start = len(self.page_failures)
+                    value, column_markers = record.value(column)
+                    if column_markers:
+                        markers.extend(f"{column.name}:{m}" for m in column_markers)
+                    if value is not None and not (
+                        isinstance(value, list) and value and all(item is None for item in value)
+                    ):
+                        row[column.name] = value
+                    keys = record.unresolved_long_value_keys.get(column.identifier)
+                    if keys:
+                        row.unreadable_values[column.name] = {
+                            "status": "long-value-unreadable",
+                            "long_value_reference_keys_hex": list(keys),
+                            "long_value_root_page": table.lv_root_page,
+                            "unreadable_pages": self.page_failure_locations(failure_start),
+                        }
+            except RECORD_DECODE_ERRORS as exc:
+                # One corrupt record must not end the table walk: the record
+                # is still yielded at its location, with no (partial) values
+                # and a marker naming why, and counted in record_failures.
+                failure = self._record_failure(node, table.name, exc)
+                row = EseRow()
+                markers = [str(failure["reason"])]
             yield node, row, markers
 
 
@@ -1005,6 +1055,7 @@ def decode_ese_database(blob: bytes, *, max_rows_per_table: int = 250_000) -> di
         marker_counts: dict[str, int] = {}
         count = 0
         failure_start = len(db.page_failures)
+        record_failure_start = len(db.record_failures)
         for _node, row, markers in db.iter_table_rows(table):
             count += 1
             for marker in markers:
@@ -1019,6 +1070,8 @@ def decode_ese_database(blob: bytes, *, max_rows_per_table: int = 250_000) -> di
         table_entry["truncated"] = count > max_rows_per_table
         table_entry["marker_counts"] = marker_counts
         table_entry["unreadable_pages"] = db.page_failure_locations(failure_start)
+        table_entry["undecodable_records"] = db.record_failure_locations(record_failure_start)
         result["tables"].append(table_entry)
     result["unreadable_pages"] = db.page_failure_locations()
+    result["undecodable_records"] = db.record_failure_locations()
     return result
