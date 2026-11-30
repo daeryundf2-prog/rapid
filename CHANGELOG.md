@@ -465,6 +465,13 @@
 
 ### Fixed
 
+- "다시 실행" (fresh retry) of a run whose known-good feed or rule file sat in
+  its own output folder was refused with 422: the retry writes a sibling
+  folder, so the approved feed fell outside the new run's folders. A fresh
+  retry may now read the stored paths in the previous output folder while that
+  folder still passes the output-folder check; a stored path outside every
+  approved folder, or an old folder now outside the output roots, is still
+  422 (D30 #19, `tests/test_rapidtriage_remote_path_confinement.py::RetryInputFileTests`).
 - A rule file or known-good feed named through another spelling of an allowed
   folder was refused with 422: `evidence/demo.csv` for `Evidence/demo.csv` on
   a case-insensitive volume (the same file), `/var/…` for a root resolved to

@@ -394,6 +394,7 @@ def checked_run_inputs(
     mode: str,
     read_only: bool,
     output_dir: str | None,
+    approved_folders: Sequence[str] = (),
 ) -> tuple[str, str | None, str | None, tuple[str, ...]]:
     """Every path a run request names: ``root``, output folder, rule file, known-good feeds (422/400; R1·R10).
 
@@ -418,6 +419,7 @@ def checked_run_inputs(
     except OSError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     file_roots = run_input_file_roots(checked_root, own_output)
+    file_roots.extend(form for form in _root_forms(approved_folders) if form not in file_roots)
     checked_rules = (
         checked_run_input_file(rules, label="규칙 파일", roots=file_roots, suffixes=RULE_FILE_SUFFIXES)
         if rules and rules.strip()
@@ -487,10 +489,23 @@ def check_retry_paths(job: RunJob, *, resume: bool) -> None:
     """A retry re-runs the stored request: its paths must still be inside the server roots.
 
     A run registered before the roots were set (``runs.json``) or imported is
-    otherwise re-run against evidence or into a folder outside them.
+    otherwise re-run against evidence or into a folder outside them. A fresh
+    retry writes a new folder, so the stored rule file and feeds may also lie in
+    the previous run's output folder, which the first request approved — only
+    while that folder still passes the output-folder check (the stored paths
+    only; nothing else in that folder becomes readable).
     """
     request = job.request
     target = job.output_dir() if resume else fresh_retry_output_dir(job)
+    previous_output: tuple[str, ...] = ()
+    if not resume and job.output_dir() is not None:
+        try:
+            checked = checked_run_output_dir(
+                str(job.output_dir()), root=request.root, mode=request.mode, read_only=request.read_only
+            )
+        except HTTPException:
+            checked = None
+        previous_output = (checked,) if checked else ()
     checked_run_inputs(
         request.root,
         request.rules,
@@ -498,6 +513,7 @@ def check_retry_paths(job: RunJob, *, resume: bool) -> None:
         mode=request.mode,
         read_only=request.read_only,
         output_dir=str(target) if target is not None else None,
+        approved_folders=previous_output,
     )
 
 

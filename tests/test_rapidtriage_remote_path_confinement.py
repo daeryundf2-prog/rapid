@@ -503,6 +503,62 @@ class SameFolderSpellingTests(unittest.TestCase):
         self.assertEqual(self.check(self.case, other / "demo.csv"), 422)
 
 
+@unittest.skipUnless(HAS_FASTAPI, "fastapi is required for RapidTriage API tests")
+class RetryInputFileTests(unittest.TestCase):
+    """D30 #19: a fresh retry may read the files the first request had approved in its own output folder."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        base = Path(tmp.name).resolve()
+        self.case = base / "evidence" / "case1"
+        self.case.mkdir(parents=True)
+        self.output_root = base / "out-root"
+        self.output = self.output_root / "run1"
+        self.output.mkdir(parents=True)
+        self.feed = self.output / "known-good.sha256"
+        self.feed.write_text("a" * 64 + "\n", encoding="utf-8")
+        self.secret = base / "home" / "secret.sha256"
+        self.secret.parent.mkdir()
+        self.secret.write_text("b" * 64 + "\n", encoding="utf-8")
+        saved = {key: os.environ.pop(key) for key in (ROOTS_ENV, OUTPUT_ROOTS_ENV) if key in os.environ}
+        self.addCleanup(os.environ.update, saved)
+
+    def retry(self, feed: Path, *, resume: bool):
+        from fastapi import HTTPException
+
+        from rapidtriage.api.app.routes_runs import check_retry_paths
+        from rapidtriage.core.jobs import RunJob, RunRequest
+
+        request = RunRequest(
+            root=str(self.case), mode="fraud", read_only=True, output_dir=str(self.output),
+            known_good_hash_feeds=(str(feed),),
+        )
+        try:
+            check_retry_paths(RunJob(run_id="synthetic", request=request), resume=resume)
+            return "accepted"
+        except HTTPException as exc:
+            return exc.status_code
+
+    def test_fresh_retry_and_resume_both_accept_the_first_requests_output_folder_feed(self) -> None:
+        from rapidtriage.api.app.routes_runs import checked_run_inputs
+
+        checked_run_inputs(
+            str(self.case), None, [str(self.feed)], mode="fraud", read_only=True, output_dir=str(self.output)
+        )
+        self.assertEqual(self.retry(self.feed, resume=True), "accepted")
+        self.assertEqual(self.retry(self.feed, resume=False), "accepted")
+
+    def test_the_old_output_folder_is_not_trusted_once_it_is_outside_the_output_roots(self) -> None:
+        other_root = self.output_root.parent / "other-root"
+        other_root.mkdir()
+        with patch.dict(os.environ, {OUTPUT_ROOTS_ENV: str(other_root)}):
+            self.assertEqual(self.retry(self.feed, resume=False), 422)
+
+    def test_a_stored_feed_outside_every_approved_folder_is_still_refused(self) -> None:
+        self.assertEqual(self.retry(self.secret, resume=False), 422)
+
+
 class RemoteModeRequiresRootsTests(unittest.TestCase):
     KEYS = ("RAPIDTRIAGE_TOKEN", "RAPIDTRIAGE_AUTH_TOKEN", "RAPIDTRIAGE_DISABLE_AUTH", ROOTS_ENV, OUTPUT_ROOTS_ENV)
 
