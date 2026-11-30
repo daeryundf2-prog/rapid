@@ -16,6 +16,7 @@ from ..approved_inputs import (
     approved_directory,
     input_record,
     open_approved,
+    same_directory,
 )
 from ..audit import describe_file
 from ..files import KNOWN_GOOD_FEED_FILE_SUFFIXES
@@ -49,8 +50,6 @@ def _feed_members(path: Path, identity: FileIdentity, observed: dict[Path, FileI
                 elif child.suffix.lower() in KNOWN_GOOD_FEED_FILE_SUFFIXES:
                     observed[child] = expected
                     members.append(child)
-        if approve_path(directory) != observed[directory]:
-            raise OSError(f"Known-good feed directory changed during enumeration: {directory}")
     return sorted(members)
 
 
@@ -118,26 +117,55 @@ def archive_known_good_feeds(
     return records
 
 
-def check_feed_identities(observed: Mapping[Path, FileIdentity]) -> None:
+def same_identity(expected: FileIdentity, current: FileIdentity) -> bool:
+    """A file must be unchanged; a directory only the same directory (dev, inode, type).
+
+    A folder's size and mtime change whenever anything is added or removed in it
+    (a ``.DS_Store`` from opening it in Finder): the feed members are checked themselves.
+    """
+    if stat.S_ISDIR(expected[4]):
+        return same_directory(expected, current)
+    return current == expected
+
+
+def feed_identity_changes(observed: Mapping[Path, FileIdentity]) -> list[str]:
+    """The observed feed paths (members, their folders, archived copies) that changed."""
+    changes = []
     for path, expected in observed.items():
-        if approve_path(path) != expected:
-            raise OSError(f"Known-good feed changed during the run: {path}")
+        try:
+            current = approve_path(path)
+        except OSError:
+            current = None
+        if current is None or not same_identity(expected, current):
+            changes.append(str(path))
+    return changes
 
 
-def verified_feed_outputs(records: Sequence[Mapping[str, object]], observed: Mapping[Path, FileIdentity]) -> list[dict]:
-    """Check original revisions and describe archive outputs from verified file descriptors."""
-    check_feed_identities(observed)
+def verified_feed_outputs(
+    records: Sequence[Mapping[str, object]], observed: Mapping[Path, FileIdentity]
+) -> tuple[list[dict], list[str]]:
+    """Archive outputs described from verified file descriptors, and what changed since archiving.
+
+    Classification used the archived bytes, so a changed original does not change the
+    run's results; it is returned (as audit notes) for the caller to fail the run after
+    the receipt is written.
+    """
+    changed = set(feed_identity_changes(observed))
     outputs = {}
     for record in records:
         source = Path(str(record["path"]))
         archive = Path(str(record["archived_copy"]))
         label = f"known-good-feed-copy:{source.name}"
-        source_digest = describe_file(source, expected=observed[source])["sha256"]
-        if source_digest != record["sha256"]:
-            raise OSError(f"Known-good feed digest changed during the run: {source}")
-        if (archive, label) not in outputs:
+        if str(source) not in changed and describe_file(source, expected=observed[source])["sha256"] != record["sha256"]:
+            changed.add(str(source))
+        if (archive, label) not in outputs and str(archive) not in changed:
             description = describe_file(archive, label=label, expected=observed[archive])
             if description["sha256"] != record["sha256"]:
-                raise OSError(f"Archived known-good feed digest changed during the run: {archive}")
-            outputs[archive, label] = description
-    return list(outputs.values())
+                changed.add(str(archive))
+            else:
+                outputs[archive, label] = description
+    notes = [f"{FEED_CHANGED_NOTE}: {path}" for path in sorted(changed)]
+    return list(outputs.values()), notes
+
+
+FEED_CHANGED_NOTE = "Known-good feed changed during the run"

@@ -87,10 +87,15 @@ def input_record(path: Path, label: str, identity: FileIdentity, digest: str) ->
     }
 
 
+def same_directory(expected: FileIdentity, current: FileIdentity) -> bool:
+    """The same directory (dev, inode, type): its size and mtime change with every entry added."""
+    return current[:2] == expected[:2] and current[4] == expected[4]
+
+
 @contextmanager
 def approved_directory(path: Path, expected: FileIdentity) -> Iterator[int | None]:
-    """Pin a directory for relative operations, checking its name on exit."""
-    if not stat.S_ISDIR(expected[4]) or approve_path(path) != expected:
+    """Pin a directory for relative operations, checking on entry and exit that it is the same directory."""
+    if not stat.S_ISDIR(expected[4]) or not same_directory(expected, approve_path(path)):
         raise OSError(f"Approved directory changed: {path}")
     with approved_parent_fd(path) as parent:
         if parent is None or os.listdir not in os.supports_fd:
@@ -98,11 +103,10 @@ def approved_directory(path: Path, expected: FileIdentity) -> Iterator[int | Non
         else:
             fd = os.open(path.name or ".", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
             try:
-                if _identity(os.fstat(fd)) != expected:
+                if not same_directory(expected, _identity(os.fstat(fd))):
                     raise OSError(f"Approved directory changed before open: {path}")
                 yield fd
             finally:
                 os.close(fd)
-    # Writing an archive changes the directory's size and mtime.
-    if approve_path(path)[:2] != expected[:2]:
+    if not same_directory(expected, approve_path(path)):
         raise OSError(f"Approved directory changed while open: {path}")

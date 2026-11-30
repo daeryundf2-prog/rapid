@@ -21,7 +21,7 @@ from fastapi.responses import (
 )
 from starlette.concurrency import run_in_threadpool
 
-from ...core.approved_inputs import FileIdentity, approve_path
+from ...core.approved_inputs import FileIdentity, approve_path, same_directory
 from ...core.artifact_profiles import payload_record_count
 from ...core.browse import foreign_path_message
 from ...core.case_db.search import case_search_hit_type
@@ -591,10 +591,10 @@ def check_retry_paths(job: RunJob, *, resume: bool, lookup: Callable[[str], RunJ
         for name in request.approved_inputs.keys() | approval.identities.keys():
             previous = request.approved_inputs.get(name)
             current = approval.identities.get(name)
-            # Normal work below the evidence directory can change its mtime.
-            if name == request.approved_root and previous and current and stat.S_ISDIR(previous[4]):
-                if previous[:2] == current[:2] and previous[4] == current[4]:
-                    continue
+            # A folder (the evidence root, a feed folder) stays the same folder while entries
+            # come and go below it (run outputs, a .DS_Store); its members are captured anew.
+            if previous and current and stat.S_ISDIR(previous[4]) and same_directory(previous, current):
+                continue
             if previous != current:
                 raise HTTPException(status_code=422, detail=f"Approved input changed before retry: {name}")
     return replace(request, root=root, rules=rules, known_good_hash_feeds=feeds,

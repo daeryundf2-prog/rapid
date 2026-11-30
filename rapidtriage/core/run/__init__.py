@@ -149,8 +149,8 @@ from .approved_image import approved_image, check_approved_root
 from .checkpoints import *
 from .constants import *
 from .feed_archive import (
+    FEED_CHANGED_NOTE,
     archive_known_good_feeds,
-    check_feed_identities,
     verified_feed_outputs,
 )
 from .incremental_indexing import *
@@ -1136,7 +1136,6 @@ def _run_triage_stages(
     finish_stage("docs")
 
     progress.begin_stage("files")
-    check_feed_identities(feed_identities)
 
     files_planned = stage_planned_out("files")
     files_scan_resume = (
@@ -1713,7 +1712,7 @@ def _run_triage_stages(
     ]
     approved_image_identity = (approved_inputs or {}).get(str(image_result.source_path)) if image_result else None
     rule_record = rule_set.source_record if rule_set else None
-    write_audit_record(
+    audit_payload = write_audit_record(
         audit_output,
         command="run",
         options={
@@ -1788,6 +1787,12 @@ def _run_triage_stages(
             ),
         ),
     )
+    # The receipt names what the run classified with (the archived feed bytes) and, in
+    # its notes, any feed original that changed meanwhile; such a run is not reported
+    # as completed against a feed revision that no longer exists.
+    feed_changes = [note for note in audit_payload["provenance"]["notes"] if note.startswith(FEED_CHANGED_NOTE)]
+    if feed_changes:
+        raise OSError("; ".join(feed_changes))
     return summary_payload
 
 

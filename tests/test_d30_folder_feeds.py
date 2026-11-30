@@ -113,7 +113,8 @@ class FolderFeedTests(unittest.TestCase):
             self.run_case()
         self.assertIn(link.name, str(self.read_output("rapidtriage-run-progress.json")["error"]))
 
-    def test_feed_change_during_output_inventory_refuses_receipt(self):
+    def test_feed_change_during_output_inventory_fails_the_run_after_writing_its_receipt(self):
+        # PR #198 review P2: a failed run still leaves the audit record naming what changed.
         inventory = run.audited_run_outputs
 
         def inventory_with_revision(*args, **kwargs):
@@ -125,4 +126,41 @@ class FolderFeedTests(unittest.TestCase):
             with self.assertRaisesRegex(OSError, "changed"):
                 self.run_case()
         self.assertEqual(self.read_output("rapidtriage-run-progress.json")["status"], "failed")
-        self.assertFalse((self.output / "rapidtriage-run-audit.json").exists())
+        notes = self.read_output("rapidtriage-run-audit.json")["provenance"]["notes"]
+        self.assertIn(f"{run.FEED_CHANGED_NOTE}: {self.feeds[0]}", notes)
+
+    def test_an_unrelated_file_in_the_feed_folder_does_not_fail_the_run(self):
+        # PR #198 review P2: opening the folder in Finder writes .DS_Store (folder mtime changes).
+        inventory = run.audited_run_outputs
+
+        def inventory_with_finder(*args, **kwargs):
+            result = inventory(*args, **kwargs)
+            (self.folder / ".DS_Store").write_bytes(b"synthetic finder state")
+            (self.folder / "subdir" / ".DS_Store").write_bytes(b"synthetic finder state")
+            return result
+
+        with patch.object(run, "audited_run_outputs", side_effect=inventory_with_finder):
+            self.run_case()
+        self.assertEqual(self.read_output("rapidtriage-run-progress.json")["status"], "completed")
+        notes = self.read_output("rapidtriage-run-audit.json")["provenance"]["notes"]
+        self.assertFalse([note for note in notes if note.startswith(run.FEED_CHANGED_NOTE)])
+
+    def test_retry_after_an_unrelated_file_appears_in_the_feed_folder_is_accepted(self):
+        from rapidtriage.api.app.models import RunCreateRequest
+        from rapidtriage.api.app.routes_runs import check_retry_paths, run_request_from_body
+        from rapidtriage.core.jobs import RunJob
+
+        saved = {key: os.environ.pop(key) for key in ("RAPIDTRIAGE_ANALYSIS_ROOTS", "RAPIDTRIAGE_ANALYSIS_OUTPUT_ROOTS")
+                 if key in os.environ}
+        self.addCleanup(os.environ.update, saved)
+        env = patch.dict(os.environ, {"RAPIDTRIAGE_ANALYSIS_ROOTS": str(self.base)})
+        env.start()
+        self.addCleanup(env.stop)
+        request = run_request_from_body(RunCreateRequest(
+            root=str(self.input), mode="fraud", output_dir=str(self.output), known_good_hash_feeds=[str(self.folder)],
+        ))
+        self.assertIn(str(self.folder), request.approved_inputs)
+        (self.folder / ".DS_Store").write_bytes(b"synthetic finder state")
+        for resume in (False, True):
+            retried = check_retry_paths(RunJob(run_id="synthetic", request=request), resume=resume)
+            self.assertEqual(retried.known_good_hash_feeds, request.known_good_hash_feeds)
