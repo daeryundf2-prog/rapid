@@ -24,6 +24,14 @@ export function textStatusLabel(status: string, reason = ""): string {
   return TEXT_STATUS_LABELS[status] ?? status;
 }
 
+/** `text_length` when the text was actually read (ok / no-text, or an older row with a count); else null. */
+function textLengthOf(raw: Record<string, unknown>): number | null {
+  if (typeof raw.text_length !== "number") return null;
+  const status = str(raw.text_status);
+  if (status === "ok" || status === "no-text") return raw.text_length;
+  return !status && raw.text_length > 0 ? raw.text_length : null;
+}
+
 export const docsCollection: CollectionDef = {
   id: "docs",
   label: "문서",
@@ -67,8 +75,10 @@ export const docsCollection: CollectionDef = {
         textReason: str(raw.text_reason),
         encrypted: raw.encrypted === true,
         // 글자 수 (core/doc_text.DocumentText.as_metadata): what separates a document with
-        // something in it from a 2 MB file whose pages are empty.
-        textLength: typeof raw.text_length === "number" ? raw.text_length : null,
+        // something in it from a 2 MB file whose pages are empty. Only a document whose text was
+        // read (ok / no-text) has a count: core/docs.py also writes 0 for too-large, encrypted,
+        // unsupported, binary-rejected and error documents, whose length is unknown, not 0.
+        textLength: textLengthOf(raw),
       },
     );
   },
@@ -100,14 +110,23 @@ export const docsCollection: CollectionDef = {
       (r) => (r.fields.textLength as number | null) ?? null,
       {
         align: "right",
+        // An unread document (모름) is not a hollow one: a 글자 수 filter keeps it in view.
+        filterKeepsUnknown: true,
         format: (r) => {
           const length = r.fields.textLength;
-          return typeof length === "number" ? length.toLocaleString("ko-KR") : "—";
+          return typeof length === "number" ? length.toLocaleString("ko-KR") : "모름";
         },
-        tooltip: (r) =>
-          typeof r.fields.textLength === "number"
-            ? `추출한 본문 ${r.fields.textLength.toLocaleString("ko-KR")}자 — 정렬·숫자 필터(cf=textLength>500)로 알맹이 없는 문서를 내린다`
-            : "본문 글자 수를 기록하지 않은 행입니다",
+        tooltip: (r) => {
+          const length = r.fields.textLength;
+          if (typeof length === "number")
+            return `추출한 본문 ${length.toLocaleString("ko-KR")}자 — 정렬·숫자 필터(cf=textLength>500)로 알맹이 없는 문서를 내린다(본문을 추출하지 못한 문서는 '모름'으로 남는다)`;
+          const status = fieldStr(r, "textStatus");
+          if (!status) return "본문 글자 수를 기록하지 않은 행입니다";
+          const why = [textStatusLabel(status, fieldStr(r, "textReason")), fieldStr(r, "textReason")]
+            .filter(Boolean)
+            .join(": ");
+          return `본문을 추출하지 못해 글자 수를 모릅니다 — ${why}`;
+        },
       },
     ),
     col.field("keywords", "일치 키워드", 180, ["analysis"], (r) => fieldStr(r, "keywords")),

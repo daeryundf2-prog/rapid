@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { CollectionId } from "../../../contracts/collection";
+import { applyColumnFilters } from "../../filters/columnFilters";
 import { EMPTY_CATALOG_FOR_TESTS, setCatalog } from "../../flags/catalog";
 import { buildViewerTarget } from "../gridCommands";
 import { bookmarkTarget } from "../reviewActions";
@@ -47,8 +48,16 @@ describe("API row -> GridRow mapping", () => {
   });
 
   it("docs: 글자 수 is a default column, so an empty document sorts away from a real one", () => {
-    const stub = map("docs", { path: "C:/ev/empty.docx", kind: "docx", size: 2_000_000, text_length: 0 }, 0);
-    const real = map("docs", { path: "C:/ev/plan.docx", kind: "docx", size: 40_000, text_length: 18_422 }, 1);
+    const stub = map(
+      "docs",
+      { path: "C:/ev/empty.docx", kind: "docx", size: 2_000_000, text_status: "no-text", text_length: 0 },
+      0,
+    );
+    const real = map(
+      "docs",
+      { path: "C:/ev/plan.docx", kind: "docx", size: 40_000, text_status: "ok", text_length: 18_422 },
+      1,
+    );
     expect(stub.fields.textLength).toBe(0);
     expect(real.fields.textLength).toBe(18422);
     // A row whose collector recorded no length is null, not 0: "모름" and "비었음" are different.
@@ -59,6 +68,46 @@ describe("API row -> GridRow mapping", () => {
     expect(column?.value(stub)).toBe(0);
     expect(column?.value(real)).toBe(18422);
     expect(column?.format?.(real)).toBe("18,422");
+    expect(column?.format?.(stub)).toBe("0");
+  });
+
+  // core/docs.py writes text_length = 0 for every document whose text was never read: a 51 MB
+  // ledger (too-large), an encrypted or HWP-unsupported file, a parse error. Those are 모름, not 0.
+  it.each([
+    ["too-large", "csv file exceeds text extraction size limit", "크기 초과"],
+    ["encrypted", "암호화/배포용 문서: 본문 복호화 불가", "암호화"],
+    ["unsupported", "지원하지 않는 형식", "지원 안 함"],
+    ["binary-rejected", "비인쇄 문자 비율 80% > 30%", "본문 아님(이진)"],
+    ["error", "BadZipFile: File is not a zip file", "추출 오류"],
+  ])("docs: 글자 수 of a %s document is unknown (with the reason), never 0", (status, reason, label) => {
+    const row = map(
+      "docs",
+      {
+        path: "C:/ev/ledger-big.csv",
+        kind: "csv",
+        size: 51_004_000,
+        text_status: status,
+        text_reason: reason,
+        text_length: 0,
+      },
+      0,
+    );
+    expect(row.fields.textLength).toBeNull();
+    const column = COLLECTIONS.docs.columns.find((c) => c.id === "textLength");
+    expect(column?.value(row)).toBeNull();
+    expect(column?.format?.(row)).toBe("모름");
+    expect(column?.tooltip?.(row)).toBe(`본문을 추출하지 못해 글자 수를 모릅니다 — ${label}: ${reason}`);
+    // The suggested 글자 수 filter (cf=textLength>500) keeps it: an unread document is not a hollow one.
+    const resolve = (id: string) => COLLECTIONS.docs.columns.find((c) => c.id === id);
+    const stub = map("docs", { path: "C:/ev/s.docx", text_status: "no-text", text_length: 0 }, 1);
+    const filter = [{ col: "textLength", op: ">" as const, value: "500" }];
+    expect(applyColumnFilters([row, stub], filter, resolve)).toEqual([row]);
+  });
+
+  it("docs: a row with no text_status and 0 characters is unknown too (older runs could not tell)", () => {
+    const row = map("docs", { path: "C:/ev/old.pdf", kind: "pdf", text_length: 0 }, 0);
+    expect(row.fields.textLength).toBeNull();
+    expect(map("docs", { path: "C:/ev/old.pdf", text_length: 12 }, 0).fields.textLength).toBe(12);
   });
 
   it("timeline: /events/{index}, summary is the title", () => {
