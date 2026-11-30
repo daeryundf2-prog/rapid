@@ -7,13 +7,11 @@ import difflib
 import fnmatch
 import glob
 import hashlib
-import io
 import json
 import os
 import re
 import stat as stat_module
 import sys
-import tempfile
 import threading
 import zipfile
 from collections import Counter
@@ -1365,19 +1363,17 @@ def _parsed_feeds(
                 if archive.parent not in folders:
                     folders[archive.parent] = pinned.enter_context(approved_parent_fd(archive))
                 folder_fd = folders[archive.parent]
-                # Parse the same private bytes that were hashed. ZIP parsing seeks,
-                # so spool that container to disk as it grows beyond the RAM limit.
-                buffer = tempfile.SpooledTemporaryFile(max_size=1024 * 1024) if source.suffix.lower() == ".zip" else io.BytesIO()
+                # Parse the same private bytes that were hashed: hash the pinned copy, then
+                # rewind that descriptor for the parser (no second copy in memory or TMPDIR).
                 expected = approve_path(archive, dir_fd=folder_fd)
-                with buffer, open_in_directory(archive, folder_fd, expected) as stream:
+                with open_in_directory(archive, folder_fd, expected) as stream:
                     digest = hashlib.sha256()
                     for chunk in iter(lambda: stream.read(1024 * 1024), b""):
                         digest.update(chunk)
-                        buffer.write(chunk)
                     if digest.hexdigest() != record["sha256"]:
                         raise FileScanError(f"archived known-good feed digest changed: {source}")
-                    buffer.seek(0)
-                    parsed = _parse_known_good_stream(source, buffer)
+                    stream.seek(0)
+                    parsed = _parse_known_good_stream(source, stream)
                 yield source, parsed
         return
     for path in expand_known_good_hash_feed_paths(paths):

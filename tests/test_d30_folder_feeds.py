@@ -5,6 +5,7 @@ import json
 import os
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
@@ -117,6 +118,16 @@ class FolderFeedTests(unittest.TestCase):
         self.assertEqual(index["feed_paths"], self.feeds)
         self.assertEqual(index["hashes"]["sha256"], {hashlib.sha256(name).hexdigest()
                                                      for name in (b"first", b"second")})
+
+    def test_a_zip_feed_is_parsed_from_its_archived_copy_without_a_temp_copy(self):
+        # PR #198 review P3: the zip was spooled again to TMPDIR after hashing.
+        digest = hashlib.sha256(b"zipped").hexdigest()
+        with zipfile.ZipFile(self.folder / "bundle.zip", "w") as bundle:
+            bundle.writestr("list.sha256", digest + "\n")
+        records = run.archive_known_good_feeds([self.folder], self.output / "archive")
+        with patch("tempfile.SpooledTemporaryFile", side_effect=AssertionError("temp copy")):
+            index = load_known_good_hash_feeds([], archived=records)
+        self.assertIn(digest, index["hashes"]["sha256"])
 
     def test_revised_archive_refuses_classification(self):
         bindings = run.run_stage_reuse_bindings
