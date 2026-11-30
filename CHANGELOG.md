@@ -481,6 +481,27 @@
   each mark that carries it and the console re-reads the review map, so an edit read before
   the rename answers 409 instead of creating a second tag with the old name (#7)
   (`tests/test_audit_1129_integrity_review.py`, `frontend/src/features/case/integrity.test.ts`).
+- Run import provenance and confinement (Codex audit 2026-11-29 items 3–5).
+  Re-importing a run folder whose summary changed replaced the registered
+  summary and transition log without naming who imported the new bytes. Each
+  import now records the server actor, the summary's SHA-256 and byte count; a
+  re-import of changed bytes keeps the first import's owner, times and
+  transition log, appends `job-reimported` with `prior_summary_sha256`, and
+  keeps the replaced summary in the append-only `runs-import-revisions.jsonl`
+  beside `runs.json` (`RunJobStore.import_revisions`); re-importing the same
+  bytes records nothing (a run imported before digests were recorded cannot be
+  compared: its next import is a revision with `prior_summary_sha256: null`).
+  `POST /api/runs/import` now rechecks the
+  `rapidtriage-run-summary.json` inside the named folder like the case-DB and
+  catalog importers (a link out of the output roots or into evidence, or a
+  folder under the summary's name, is 422)
+  and both it and `load_run_summary` read only a regular file up to 64 MiB
+  (`rapidtriage/core/run_summary_file.py`). `GET /api/case-catalog` and
+  `POST /api/case-catalog/add-run` without `catalog` resolve the default
+  catalog through the same evidence-root check as a named one (403 inside
+  evidence), and `--remote` refuses to start when the server account's default
+  catalog lies inside an evidence root
+  (`tests/test_run_import_confinement.py`).
 - `--replay-audit` warned about another native engine build (`빌드 SHA-256
   기록 …, 현재 …`) for an engine whose build made no row on either side: an
   engine pinned to `python` (the audit still records the loaded build) and
