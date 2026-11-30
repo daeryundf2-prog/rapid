@@ -48,6 +48,7 @@ import { artifactRowRoute, TIMELINE_WINDOW_MS, timelineWindowRoute } from "../pi
 import { makeRecordField, type RecordField, recordByteRange } from "../record";
 import { eventRecordXml, hasEventRecord, RECONSTRUCTED_LABEL } from "../recordXml";
 import { isSid, useSidName } from "../sidNames";
+import { MobileMessagePanel } from "./MobileMessagePanel";
 import { isRawToken, metaLabel, metaValueLabel, sectionLabels } from "./metaLabels";
 
 export const REVIEW_LABELS: Record<ReviewStatus, string> = {
@@ -817,6 +818,9 @@ function RecordSection({
             </>
           ) : null}
         </p>
+      ) : null}
+      {row?.artifactType === "mobile-message" ? (
+        <MobileMessagePanel fields={fields} partial={Boolean(partial)} />
       ) : null}
       {layout.core.length ? (
         <section aria-label="레코드 핵심" className="meta-record-group">
