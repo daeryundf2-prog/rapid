@@ -117,7 +117,7 @@ describe("Viewer — empty state and toolbar", () => {
     expect(tool("viewer.mark.relevant").getAttribute("aria-disabled")).toBe("true");
     // No row: no mode is usable, so there is no tab — one folded list says why (F25).
     expect(screen.queryAllByRole("tab")).toHaveLength(0);
-    expect(screen.getByTestId("viewer-unusable-modes").textContent).toContain("쓸 수 없는 보기 8");
+    expect(screen.getByTestId("viewer-unusable-modes").textContent).toContain("쓸 수 없는 보기 9");
   });
 
   it("registers the toolbar actions as commands that report disabledReason", async () => {
@@ -286,7 +286,7 @@ describe("Viewer — loading, modes, focus", () => {
     expect(screen.queryByRole("tab", { name: "SQLite" })).toBeNull();
     expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["원본", "헥스", "메타"]);
     const folded = screen.getByTestId("viewer-unusable-modes");
-    expect(folded.querySelector("summary")?.textContent).toBe("쓸 수 없는 보기 5");
+    expect(folded.querySelector("summary")?.textContent).toBe("쓸 수 없는 보기 6");
     const sqlite = folded.querySelector('[data-mode="sqlite"]');
     expect(sqlite?.textContent).toContain("SQLite 데이터베이스가 아닙니다.");
     // The reasons never land in the tab panel.
