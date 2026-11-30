@@ -11,11 +11,12 @@ import mmap
 import os
 import re
 import struct
+import sys
 from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 
-from ._walk import iter_evidence_paths
+from ._walk import sorted_evidence_files
 
 try:
     import cv2  # type: ignore[import-not-found]
@@ -183,7 +184,13 @@ PILLOW_16_BIT_GRAY_MODES = frozenset({"I;16", "I;16L", "I;16B", "I;16N"})
 
 def pillow_8bit_gray(image):
     """``image`` with 16-bit grayscale samples scaled to 8-bit ``L``; other modes unchanged."""
-    if image.mode in PILLOW_16_BIT_GRAY_MODES:
+    if image.mode == "I;16N":
+        # Older Pillow clips native-endian samples even on conversion to I.
+        mode = "I;16L" if sys.byteorder == "little" else "I;16B"
+        image = Image.frombytes(mode, image.size, image.tobytes())
+    # Pillow before 10.3 decodes 16-bit grayscale PNGs as I. Other formats can use I
+    # for genuine 32-bit samples, so the PNG source determines the scale in this case.
+    if image.mode in PILLOW_16_BIT_GRAY_MODES or (image.mode == "I" and image.format == "PNG"):
         return image.convert("I").point(lambda value: value * (1 / 257) + 0.5).convert("L")
     return image
 
@@ -280,12 +287,13 @@ class MediaImageProvider:
         return True
 
     def collect(self, root: Path) -> Iterable[ArtifactRecord]:
-        for path in sorted(iter_evidence_paths(root, "*"), key=lambda item: str(item).lower()):
-            if path.is_file() and (path.suffix.lower() in IMAGE_EXTENSIONS or path.suffix.lower() in PSD_EXTENSIONS):
+        for path in sorted_evidence_files(root):
+            suffix = path.suffix.lower()
+            if suffix in IMAGE_EXTENSIONS or suffix in PSD_EXTENSIONS:
                 yield build_image_record(path)
-            elif path.is_file() and path.suffix.lower() in VIDEO_EXTENSIONS:
+            elif suffix in VIDEO_EXTENSIONS:
                 yield build_media_av_record(path, media_kind="video")
-            elif path.is_file() and path.suffix.lower() in AUDIO_EXTENSIONS:
+            elif suffix in AUDIO_EXTENSIONS:
                 yield build_media_av_record(path, media_kind="audio")
 
 

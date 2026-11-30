@@ -8,6 +8,7 @@ selection from the engine that processed the input. #12 a 16-bit grayscale image
 
 from __future__ import annotations
 
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -113,9 +114,33 @@ class EngineAuditTests(unittest.TestCase):
         self.assertEqual(replay_engine_differences(legacy, current), ["E01 추출: 사용 엔진 기록 python, 현재 rust"])
         self.assertEqual(replay_engine_differences(current, current), [])
 
+    def test_replay_build_warning_uses_the_engine_in_the_generated_audit(self) -> None:
+        for engine in ("rust", "python"):
+            with self.subTest(executed=engine):
+                entry = self.build({"e01-extract": {"engine": engine, "fallback_reason": ""}})["e01-extract"]
+                recorded = dict(entry, sha256="1" * 64)
+                current = dict(entry, sha256="2" * 64)
+                expected = ["E01 추출: 빌드 SHA-256 기록 111111111111, 현재 222222222222"] if engine == "rust" else []
+                self.assertEqual(replay_engine_differences([recorded], [current]), expected)
+
 
 @unittest.skipIf(Image is None, "Pillow is required")
 class SixteenBitColourTests(unittest.TestCase):
+    def test_16_bit_modes_respect_sample_byte_order(self) -> None:
+        for mode, order in (("I;16", "little"), ("I;16L", "little"), ("I;16B", "big"), ("I;16N", sys.byteorder)):
+            with self.subTest(mode=mode):
+                data = b"".join(sample.to_bytes(2, order) for sample in (0x1234, 0xABCD))
+                image = Image.frombytes(mode, (2, 1), data)
+                self.assertEqual(media.pillow_8bit_gray(image).tobytes(), bytes([18, 171]))
+
+    def test_mode_i_png_scales_16_bit_samples_before_conversion(self) -> None:
+        # Pillow 10.0–10.2 exposes 16-bit grayscale PNGs in its 32-bit integer container.
+        image = Image.new("I", (4, 1))
+        image.format = "PNG"
+        image.putdata([0, 16448, 49344, 65535])
+        gray = media.pillow_8bit_gray(image)
+        self.assertEqual(gray.convert("L").tobytes(), bytes([0, 64, 192, 255]))
+
     def test_16_bit_gray_is_scaled_before_the_signature_on_every_decoder(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "neutral.png"

@@ -33,13 +33,14 @@ import shutil
 import sqlite3
 import tempfile
 import unittest
-from contextlib import closing, redirect_stderr
+from contextlib import closing, redirect_stderr, redirect_stdout
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from rapidtriage.artifacts.windows import browser, eventlog, execution, system
 from rapidtriage.cli import main
 from rapidtriage.cli.runops import replay_engine_differences
+from rapidtriage.core.jobs import default_run_output_dir
 from tests.test_d12_eventlog import collect, finalized
 from tests.test_d14_artefacts import (
     URL,
@@ -488,6 +489,46 @@ class RunAuditReceiptTests(unittest.TestCase):
         self.assertIn(feed_sha, errors.getvalue())
         self.assertFalse(refused.exists())
 
+    def test_replay_writes_only_into_an_empty_or_new_folder(self) -> None:
+        # A folder holding files may be the audited run, whose case DB (the review marks) and
+        # audit the run would rebuild before the decisions are carried: the replay stops first.
+        audited = default_run_output_dir(self.source, "seizure", read_only=True)
+        run_cli(self.source, audited, *self.args)
+        audit_path = audited / "rapidtriage-run-audit.json"
+        # Only the audit handed over: the default output is still the recorded run folder.
+        handoff = self.base / "handoff" / "rapidtriage-run-audit.json"
+        handoff.parent.mkdir()
+        shutil.copyfile(audit_path, handoff)
+        case_db = audited / "rapidtriage-case.db"
+        before = sha256(case_db)
+        # A plan preview writes nothing and stays available.
+        with redirect_stdout(io.StringIO()) as plan:
+            self.assertEqual(
+                main(["run", str(self.source), "--replay-audit", str(audit_path), "--output-dir", str(audited), "--print-plan", "json"]), 0
+            )
+        self.assertTrue(json.loads(plan.getvalue()))
+        moved = self.base / "moved" / "rapidtriage-run-audit.json"
+        cases = [
+            ("audited folder (default)", audit_path, []),
+            ("audited folder (--output-dir)", audit_path, ["--output-dir", str(audited)]),
+            ("audit handed over alone (default)", handoff, []),
+            ("audit moved out of the run folder", moved, ["--output-dir", str(audited)]),
+        ]
+        for label, audit, destination in cases:
+            if audit == moved:
+                moved.parent.mkdir()
+                audit_path.rename(moved)
+            with self.subTest(label):
+                with redirect_stderr(io.StringIO()) as errors, self.assertRaises(SystemExit):
+                    main(["run", str(self.source), "--replay-audit", str(audit), *destination])
+                self.assertIn("--output-dir", errors.getvalue())
+                self.assertEqual(sha256(case_db), before)
+        # An empty folder made beforehand is fine.
+        empty = self.base / "empty"
+        empty.mkdir()
+        run_cli(self.source, empty, "--replay-audit", str(handoff))
+        self.assertTrue((empty / "rapidtriage-run-audit.json").is_file())
+
     def test_replay_warns_when_a_recorded_native_engine_differs(self) -> None:
         run_cli(self.source, self.output, *self.args)
         audit_path = self.output / "rapidtriage-run-audit.json"
@@ -528,6 +569,19 @@ class RunAuditReceiptTests(unittest.TestCase):
                 "레지스트리: 사용 엔진 기록 rust, 현재 python; 빌드 SHA-256 기록 333333333333, 현재 없음",
             ],
         )
+
+    def test_replay_engine_differences_ignores_builds_no_row_used(self) -> None:
+        # Python made the rows on both sides: an engine loaded only for the audit (pinned to python,
+        # or NTFS, whose run collectors are Python-only) or a rebuilt one does not change them.
+        recorded = [
+            {"engine": "evtx", "label": "EVTX", "requested": "python", "active": "python", "sha256": "1" * 64},
+            {"engine": "ntfs", "label": "NTFS", "requested": "auto", "active": "python", "sha256": "2" * 64},
+        ]
+        current = [
+            {"engine": "evtx", "label": "EVTX", "requested": "python", "active": "python", "sha256": "3" * 64},
+            {"engine": "ntfs", "label": "NTFS", "requested": "auto", "active": "python", "sha256": None},
+        ]
+        self.assertEqual(replay_engine_differences(recorded, current), [])
 
     def test_mode_is_required_without_replay(self) -> None:
         with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):

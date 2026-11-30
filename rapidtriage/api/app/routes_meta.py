@@ -6,7 +6,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Query
 
-from ...core.browse import BrowseError, browse_directory
+from ...core.browse import BrowseError, browse_directory, foreign_path_message
 from ...core.collect_plan import (
     CollectPlanError,
     build_collect_plan,
@@ -29,6 +29,7 @@ from ...core.keyword_packs import (
     keyword_pack_library_assessment,
     list_keyword_packs,
 )
+from ...core.question_packs import QuestionPackError, question_pack_catalog
 from ...core.visible_capabilities import build_visible_capability_response
 from .analyses import browse_server_roots
 from .case_workspace import checked_local_path
@@ -169,6 +170,9 @@ def build_meta_router(store: RunJobStore | None = None) -> APIRouter:
 
     @router.post("/api/evidence/identify")
     def identify_evidence_path(request: EvidenceIdentifyRequest) -> dict[str, object]:
+        foreign = foreign_path_message(request.path)
+        if foreign:
+            raise HTTPException(status_code=400, detail=foreign)
         try:
             result = identify_evidence(Path(checked_local_path(request.path, label="증거", confine_to_analysis_roots=True)))
             return {
@@ -192,6 +196,15 @@ def build_meta_router(store: RunJobStore | None = None) -> APIRouter:
             "packs": list_keyword_packs(),
             "keyword_pack_library_assessment": keyword_pack_library_assessment(),
         }
+
+
+    @router.get("/api/question-packs")
+    def question_packs() -> dict[str, object]:
+        """수사관 질문 → 검색 조건 카탈로그 (내장 + 사용자 파일)."""
+        try:
+            return {"command": "question-packs", **question_pack_catalog()}
+        except QuestionPackError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
 
 
     @router.post("/api/collect/plan")

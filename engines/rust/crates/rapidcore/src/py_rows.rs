@@ -4,6 +4,9 @@
 // "plain" trees (exact dict/list/str/int/float/bool/None, as `json.loads`
 // returns) and reports anything else so the caller runs the Python
 // implementation instead.
+// These kernels operate directly on live Python dict/list objects and retain the
+// identity of unchanged nodes. Their comparisons, callbacks and mutations need
+// the GIL throughout; there is no independent Rust parse/scan to detach here.
 #![allow(clippy::useless_conversion)]
 
 use pyo3::ffi;

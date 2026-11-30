@@ -9,7 +9,7 @@ from ...core.files import inner_dir_pruned_below, path_is_within
 from ...core.models import ArtifactRecord
 from ...core.sqlite_snapshot import open_sqlite_snapshot
 from ...core.submission import compute_hashes
-from .._walk import iter_evidence_paths
+from .._walk import sorted_evidence_files
 from .adb_backup import (
     InnerBudget,
     adb_backup_error_record,
@@ -149,10 +149,7 @@ class MobileExportProvider:
         return MobileExportProvider(inner_dir=inner_dir)
 
     def collect(self, root: Path) -> Iterable[ArtifactRecord]:
-        files = sorted(
-            (path for path in iter_evidence_paths(root, "*") if path.is_file()),
-            key=lambda item: str(item).lower(),
-        )
+        files = sorted_evidence_files(root)
         roots = detect_mobile_acquisition_roots(root, files)
         self.acquisition_roots = [item.to_details(root) for item in roots]
         if not roots:
