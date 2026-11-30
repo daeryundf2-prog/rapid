@@ -18,7 +18,7 @@ import { useTimezone } from "../../state/hooks";
 import { formatTimeRange } from "../../utils/time";
 import { setTimeRange, useFilterStore } from "../filters/filterStore";
 import { fetchTimelineHistogram } from "./HistogramView";
-import { axisTicks, rangeOf } from "./histogram";
+import { axisTicks, rangeOf, type TimeBucket } from "./histogram";
 import { TimelineJump } from "./TimelineJump";
 import { applyRange, rangeText, type StripState, useTimelineCommands } from "./timelineCommands";
 import { extentOf, rangeFromBounds, stripBars, toIsoBounds } from "./timelineRange";
@@ -87,7 +87,9 @@ export function TimelineStrip({ runId }: { runId: string }) {
     [buckets, tz, axisWidth],
   );
   // A keyboard range needs two ends: the first activation anchors a bar, the second closes it.
-  const [keyAnchor, setKeyAnchor] = useState<number | null>(null);
+  // The anchor is the bar's time span, not its index: the bars change under it (range, zoom data,
+  // time zone), and an index would then close the range on a time the analyst never anchored.
+  const [keyAnchor, setKeyAnchor] = useState<TimeBucket | null>(null);
   const live = useRef<StripState>({ range, extent, tz });
   live.current = { range, extent, tz };
 
@@ -117,6 +119,17 @@ export function TimelineStrip({ runId }: { runId: string }) {
     if (!picked) return;
     const count = buckets.slice(Math.min(a, b), Math.max(a, b) + 1).reduce((sum, x) => sum + x.count, 0);
     setTimeRange(picked.from, picked.to);
+    announce(`시간 범위를 좁혔습니다: ${count.toLocaleString("ko-KR")}건`);
+  };
+
+  const closeKeyRange = (anchor: TimeBucket, end: TimeBucket) => {
+    const fromMs = Math.min(anchor.startMs, end.startMs);
+    const toMs = Math.max(anchor.endMs, end.endMs);
+    setTimeRange(new Date(fromMs).toISOString(), new Date(toMs - 1).toISOString());
+    // The anchored bar may no longer be on screen; count only what the current bars show.
+    const count = buckets
+      .filter((x) => x.startMs >= fromMs && x.endMs <= toMs)
+      .reduce((sum, x) => sum + x.count, 0);
     announce(`시간 범위를 좁혔습니다: ${count.toLocaleString("ko-KR")}건`);
   };
 
@@ -232,8 +245,8 @@ export function TimelineStrip({ runId }: { runId: string }) {
                 className="tl-strip-col"
                 data-bar-index={index}
                 data-selected={index >= lo && index <= hi ? "" : undefined}
-                data-anchor={keyAnchor === index ? "" : undefined}
-                aria-label={`${label} — 눌러서 이 구간 보기`}
+                data-anchor={keyAnchor && keyAnchor.startMs === bucket.startMs ? "" : undefined}
+                aria-label={`${label} — 시작과 끝 막대를 눌러 구간 보기`}
                 title={label}
                 tabIndex={index === active ? 0 : -1}
                 onFocus={() => setActive(index)}
@@ -245,19 +258,20 @@ export function TimelineStrip({ runId }: { runId: string }) {
                 onMouseUp={() => {
                   const anchor = drag?.anchor ?? index;
                   setDrag(null);
+                  setKeyAnchor(null);
                   zoomTo(anchor, index);
                 }}
                 onClick={(event) => {
                   // Keyboard activation (mouse clicks are handled on mouseup).
                   if (event.detail !== 0) return;
                   if (keyAnchor === null) {
-                    setKeyAnchor(index);
+                    setKeyAnchor(bucket);
                     announce(`${label} — 이 구간을 시작으로 잡았습니다. 끝 구간에서 Enter`);
                     return;
                   }
                   const anchor = keyAnchor;
                   setKeyAnchor(null);
-                  zoomTo(anchor, index);
+                  closeKeyRange(anchor, bucket);
                 }}
               >
                 <span

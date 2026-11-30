@@ -4,8 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetAppStore } from "../../state/store";
 import { useFilterStore } from "../filters/filterStore";
 import { installFetch, jsonResponse, queryWrapper } from "../grid/testSupport";
-import { TimelineStrip } from "./TimelineStrip";
 import type { TimelineHistogramPayload } from "./histogram";
+import { TimelineStrip } from "./TimelineStrip";
 
 function payload(buckets: Array<[string, number]>, bucketSeconds: number): TimelineHistogramPayload {
   return {
@@ -72,6 +72,34 @@ describe("TimelineStrip", () => {
     await waitFor(() => expect(useFilterStore.getState().filters.from).toBe("2026-10-01T10:00:00.000Z"));
     expect(useFilterStore.getState().filters.to).toBe("2026-10-01T12:59:59.999Z");
     expect(cols[0]?.getAttribute("data-anchor")).toBeNull();
+  });
+
+  it("keeps the anchored time, not its bar position, when the bars change before the second Enter", async () => {
+    const LATER = payload(
+      [
+        ["2026-10-01T11:00:00Z", 5],
+        ["2026-10-01T12:00:00Z", 2],
+      ],
+      3600,
+    );
+    installFetch({
+      "/timeline-histogram": (url) => jsonResponse(url.searchParams.has("from") ? LATER : THREE_HOURS),
+    });
+    renderStrip();
+    const cols = await bars();
+    fireEvent.click(cols[0] as HTMLElement); // anchor 10:00~10:59
+
+    // The range changes underneath the anchor: bar 0 is now 11:00, which was never anchored.
+    useFilterStore
+      .getState()
+      .patchFilters({ from: "2026-10-01T11:00:00.000Z", to: "2026-10-01T12:59:59.999Z" });
+    await waitFor(async () => expect(await bars()).toHaveLength(2));
+    const later = await bars();
+    expect(later[0]?.getAttribute("data-anchor")).toBeNull();
+    fireEvent.click(later[1] as HTMLElement);
+
+    await waitFor(() => expect(useFilterStore.getState().filters.from).toBe("2026-10-01T10:00:00.000Z"));
+    expect(useFilterStore.getState().filters.to).toBe("2026-10-01T12:59:59.999Z");
   });
 
   it("says the histogram failed instead of rendering nothing", async () => {
