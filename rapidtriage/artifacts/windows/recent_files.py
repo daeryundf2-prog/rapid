@@ -9,7 +9,9 @@ import uuid
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import MappingProxyType
 
+from ...core.appid import appid_candidates
 from ...core.filetime import filetime_to_iso_7
 from ...core.forensic_accuracy import build_accuracy_gate
 from ...core.models import ArtifactRecord
@@ -85,7 +87,9 @@ JUMPLIST_CAPABILITIES = {
     "full_shell_item_property_store_decode": False,
     "destlist_deleted_entry_recovery": False,
     "destlist_account_metadata_decode": False,
-    "appid_hash_mapping": False,
+    # 증거 속 실행 파일 경로를 CRC-64 로 해싱해 AppID 를 역매칭한다(core/appid.py).
+    # 그 경로를 증거에서 보지 못한 AppID 는 이름이 비고, 행이 그 사실을 적는다.
+    "appid_hash_mapping": True,
 }
 RECENT_PATTERNS: tuple[tuple[str, str, Sequence[str]], ...] = (
     ("recent-shortcut", "*.lnk", ()),
@@ -151,6 +155,79 @@ WINDOWS_PATH_RE = re.compile(
 UTF16_WINDOWS_PATH_RE = re.compile(
     rb"(?:(?:[A-Za-z]\x00:\x00\\\x00)|(?:\\\x00\\\x00[A-Za-z0-9_. -]+(?:\x00[A-Za-z0-9_. -]+)*\x00\\\x00))(?:[^\x00-\x1f\x7f]\x00){2,}"
 )
+#: AppID 색인에 쓸 바로가기 수 상한. 넘으면 색인이 부분적이고 이름이 덜 채워진다.
+APPID_INDEX_SHORTCUT_LIMIT = 5000
+#: 바로가기 대상 중 실행 파일로 볼 확장자(점프리스트 AppID 는 실행 파일 경로의 해시다).
+APPID_EXECUTABLE_SUFFIXES = (".exe", ".com", ".scr", ".cpl")
+
+
+def appid_resolution_fields(
+    application_id_hash: str, appid_index: Mapping[str, str] | None
+) -> dict[str, object]:
+    """AppID 를 증거 속 실행 파일 경로와 맞춘 결과.
+
+    맞으면 앱 이름과 경로, 그리고 **무엇을 근거로 그렇게 말하는지**를 같이 낸다. 못 맞추면
+    이름을 비우고 왜 비었는지 적는다. AppID 는 해시라 역산이 안 되므로, 증거에서 그 실행
+    파일을 보지 못했으면 말할 수 있는 것이 없다.
+    """
+    target = (appid_index or {}).get(application_id_hash.strip().lower(), "")
+    if not target:
+        return {
+            "application_name": "",
+            "application_path": "",
+            "application_name_status": "appid-not-matched-in-evidence",
+            "application_name_basis": "",
+        }
+    return {
+        "application_name": target.replace("/", "\\").rsplit("\\", 1)[-1],
+        "application_path": target,
+        "application_name_status": "matched",
+        # 이름의 출처를 행이 직접 말한다: 외운 표가 아니라 계산 결과다.
+        "application_name_basis": "crc64-appid-of-shortcut-target",
+    }
+
+
+def build_appid_index(root: Path) -> dict[str, str]:
+    """AppID -> 그 해시를 내는 실행 파일 경로(증거에서 실제로 본 것만).
+
+    바로가기(.lnk)의 대상 경로가 "이 PC 에 설치돼 있고 메뉴에 올라와 있는 실행 파일" 목록
+    이다. 그 경로마다 :func:`appid_candidates` 로 가능한 AppID 를 모두 계산해 색인을
+    만든다. 점프리스트 AppID 가 그 안에 있으면 앱 이름이 **계산으로 확인된다.**
+
+    없으면 비워 둔다. 윈도우 설치본마다 앱이 다르고, 증거에서 그 실행 파일을 보지 못했으면
+    말할 수 있는 게 없다. 외운 해시 표를 쓰지 않는 이유다.
+    """
+    index: dict[str, str] = {}
+    scanned = 0
+    for candidate in iter_appid_source_shortcuts(root):
+        if scanned >= APPID_INDEX_SHORTCUT_LIMIT:
+            break
+        scanned += 1
+        try:
+            metadata = recent_file_metadata(candidate, "shell-shortcut")
+        except OSError:
+            continue
+        target = str(metadata.get("target_path") or "")
+        if not target.lower().endswith(APPID_EXECUTABLE_SUFFIXES):
+            continue
+        for appid, _hashed in appid_candidates(target):
+            index.setdefault(appid, target)
+    return index
+
+
+def iter_appid_source_shortcuts(root: Path) -> Iterable[Path]:
+    """AppID 역매칭에 쓸 바로가기: 시작 메뉴·바탕화면 등 설치된 앱을 가리키는 것들."""
+    start_menu = root / "ProgramData" / "Microsoft" / "Windows" / "Start Menu"
+    if start_menu.is_dir():
+        yield from sorted(
+            (path for path in start_menu.rglob("*.lnk") if path.is_file()),
+            key=lambda item: str(item).lower(),
+        )
+    for user_root in iter_windows_user_homes(root):
+        recent_root = user_root.joinpath(*RECENT_ROOT)
+        for candidate in iter_profile_shortcuts(user_root, recent_root):
+            if candidate.is_file():
+                yield candidate
 
 
 class WindowsRecentFilesProvider:
@@ -159,10 +236,17 @@ class WindowsRecentFilesProvider:
     description = "Windows Recent items and Jump Lists collected from per-user profile directories"
     target_platform = "windows"
 
+    #: AppID -> 증거에서 확인된 실행 파일. collect() 가 채운다.
+    _appid_index: Mapping[str, str] = MappingProxyType({})
+
     def supported(self) -> bool:
         return True
 
     def collect(self, root: Path) -> Iterable[ArtifactRecord]:
+        # 점프리스트 AppID 는 실행 파일 경로의 CRC-64 다(core/appid.py). 역산은 안 되지만
+        # 증거 안에서 이미 본 실행 파일 경로를 같은 식으로 해싱해 맞추면 앱 이름이 나온다.
+        # 바로가기의 대상 경로가 그 목록이므로 먼저 모은다 — 못 맞추면 이름을 비워 둔다.
+        self._appid_index = build_appid_index(root)
         for user_root in iter_windows_user_homes(root):
             recent_root = user_root.joinpath(*RECENT_ROOT)
             if recent_root.is_dir():
@@ -189,7 +273,7 @@ class WindowsRecentFilesProvider:
         self, candidate: Path, artifact_type: str, user_root: Path | None, location: str
     ) -> Iterable[ArtifactRecord]:
         stat_result = candidate.stat()
-        metadata = recent_file_metadata(candidate, artifact_type)
+        metadata = recent_file_metadata(candidate, artifact_type, self._appid_index)
         entries = metadata.pop("_jumplist_entries", None)
         effective_type = artifact_type
         if artifact_type in {"recent-shortcut", "shell-shortcut"} and metadata.get("lnk_parse_status") == "unsupported-header":
@@ -322,11 +406,13 @@ def lnk_invalid_content_details(path: Path) -> dict[str, object]:
     }
 
 
-def recent_file_metadata(path: Path, artifact_type: str) -> dict[str, object]:
+def recent_file_metadata(
+    path: Path, artifact_type: str, appid_index: Mapping[str, str] | None = None
+) -> dict[str, object]:
     base = {"source_hashes": file_hashes(path)}
     if artifact_type in {"recent-shortcut", "shell-shortcut"}:
         return {**base, **parse_lnk_metadata(path, artifact_type)}
-    return {**base, **jump_list_metadata(path, artifact_type)}
+    return {**base, **jump_list_metadata(path, artifact_type, appid_index)}
 
 
 def parse_lnk_metadata(path: Path, artifact_type: str = "recent-shortcut") -> dict[str, object]:
@@ -1126,7 +1212,9 @@ def join_lnk_base_suffix(base: str, suffix: str) -> str:
     return base.rstrip("\\") + "\\" + suffix.lstrip("\\")
 
 
-def jump_list_metadata(path: Path, artifact_type: str) -> dict[str, object]:
+def jump_list_metadata(
+    path: Path, artifact_type: str, appid_index: Mapping[str, str] | None = None
+) -> dict[str, object]:
     try:
         data = path.read_bytes()
     except OSError:
@@ -1194,6 +1282,9 @@ def jump_list_metadata(path: Path, artifact_type: str) -> dict[str, object]:
         "container_hint": "ole-compound-file" if data.startswith(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1") else "custom-binary",
         "jumplist_kind": "automatic" if artifact_type == "jumplist-automatic" else "custom",
         "application_id_hash": path.stem.split(".", 1)[0],
+        # 증거에서 본 실행 파일 경로를 CRC-64 로 해싱해 맞춘 결과. 못 맞추면 빈 값이고
+        # application_name_status 가 그 사실을 적는다 — 이름을 지어내지 않는다.
+        **appid_resolution_fields(path.stem.split(".", 1)[0], appid_index),
         "ole_parse_status": "parsed" if ole_streams else "not-ole" if not data.startswith(CFB_SIGNATURE) else "no-streams",
         "ole_stream_count": len(ole_streams),
         "ole_streams": stream_summaries,
