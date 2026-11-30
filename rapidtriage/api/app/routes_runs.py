@@ -485,27 +485,20 @@ def run_request_from_body(request: RunCreateRequest, *, root: str | None = None,
     )
 
 
-def check_retry_paths(job: RunJob, *, resume: bool) -> None:
+def check_retry_paths(job: RunJob, *, resume: bool, lookup: Callable[[str], RunJob | None] | None = None) -> None:
     """A retry re-runs the stored request: its paths must still be inside the server roots.
 
     A run registered before the roots were set (``runs.json``) or imported is
-    otherwise re-run against evidence or into a folder outside them. A fresh
-    retry writes a new folder, so the stored rule file and feeds may also lie in
-    the previous run's output folder, which the first request approved — only
-    while that folder still passes the output-folder check (the stored paths
-    only; nothing else in that folder becomes readable).
+    otherwise re-run against evidence or into a folder outside them. A retry
+    copies the rule file and feeds unchanged while its output folder moves, so
+    those stored paths may also lie in an output folder of a run earlier in the
+    retry chain (``retry_of_run_id`` up to the first request, ``lookup`` finds
+    each run): the folder that request approved them in. A folder counts only
+    while it still passes the output-folder check, and only the stored paths are
+    read from it.
     """
     request = job.request
     target = job.output_dir() if resume else fresh_retry_output_dir(job)
-    previous_output: tuple[str, ...] = ()
-    if not resume and job.output_dir() is not None:
-        try:
-            checked = checked_run_output_dir(
-                str(job.output_dir()), root=request.root, mode=request.mode, read_only=request.read_only
-            )
-        except HTTPException:
-            checked = None
-        previous_output = (checked,) if checked else ()
     checked_run_inputs(
         request.root,
         request.rules,
@@ -513,8 +506,32 @@ def check_retry_paths(job: RunJob, *, resume: bool) -> None:
         mode=request.mode,
         read_only=request.read_only,
         output_dir=str(target) if target is not None else None,
-        approved_folders=previous_output,
+        approved_folders=retry_chain_output_folders(job, lookup),
     )
+
+
+def retry_chain_output_folders(job: RunJob, lookup: Callable[[str], RunJob | None] | None) -> tuple[str, ...]:
+    """Output folders (as requested and as resolved) of ``job`` and every run it retries that still pass the output-folder check."""
+    folders: list[str] = []
+    seen: set[str] = set()
+    current: RunJob | None = job
+    while current is not None and current.run_id not in seen:
+        seen.add(current.run_id)
+        request = current.request
+        resolved = current.output_dir()
+        for candidate in (request.output_dir, str(resolved) if resolved is not None else None):
+            if not candidate or candidate in folders:
+                continue
+            try:
+                checked = checked_run_output_dir(
+                    candidate, root=request.root, mode=request.mode, read_only=request.read_only
+                )
+            except HTTPException:
+                continue
+            if checked:
+                folders.append(checked)
+        current = lookup(current.retry_of_run_id) if lookup is not None and current.retry_of_run_id else None
+    return tuple(folders)
 
 
 def build_runs_router(
@@ -616,7 +633,11 @@ def build_runs_router(
         A fresh retry writes a new output folder (``<folder>-retry-<id>`` next to an explicit one);
         409 (Korean) while another queued/running run writes into the target folder."""
         resume = bool(body.resume) if body is not None else False
-        check_retry_paths(get_job(store, run_id), resume=resume)
+        check_retry_paths(
+            get_job(store, run_id),
+            resume=resume,
+            lookup=lambda previous_id: next((item for item in store.list() if item.run_id == previous_id), None),
+        )
         try:
             payload = store.retry(run_id, resume=resume, owner=server_actor()).to_dict(include_summary=True)
         except KeyError:

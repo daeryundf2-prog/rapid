@@ -619,6 +619,37 @@ class RetryInputFileTests(unittest.TestCase):
     def test_a_stored_feed_outside_every_approved_folder_is_still_refused(self) -> None:
         self.assertEqual(self.retry(self.secret, resume=False), 422)
 
+    def test_a_retry_of_a_retry_and_its_resume_follow_the_chain_to_the_first_request(self) -> None:
+        # PR #163 review P2: retries copy the feed path while the output folder moves.
+        from dataclasses import replace
+
+        from fastapi import HTTPException
+
+        from rapidtriage.api.app.routes_runs import check_retry_paths
+        from rapidtriage.core.jobs import RunJob, RunRequest, fresh_retry_output_dir
+
+        first = RunJob(run_id="run1", request=RunRequest(
+            root=str(self.case), mode="fraud", read_only=True, output_dir=str(self.output),
+            known_good_hash_feeds=(str(self.feed),),
+        ))
+        jobs = {"run1": first}
+        previous = first
+        for index in range(2):
+            retried = RunJob(
+                run_id=f"retry{index + 1}",
+                request=replace(previous.request, output_dir=fresh_retry_output_dir(previous)),
+                retry_of_run_id=previous.run_id,
+            )
+            jobs[retried.run_id] = retried
+            previous = retried
+        for run_id in ("retry1", "retry2"):
+            for resume in (False, True):
+                with self.subTest(run_id=run_id, resume=resume):
+                    check_retry_paths(jobs[run_id], resume=resume, lookup=jobs.get)
+        # Without the chain the stored feed is outside the retried run's folders.
+        with self.assertRaises(HTTPException):
+            check_retry_paths(jobs["retry2"], resume=False)
+
 
 class RemoteModeRequiresRootsTests(unittest.TestCase):
     KEYS = ("RAPIDTRIAGE_TOKEN", "RAPIDTRIAGE_AUTH_TOKEN", "RAPIDTRIAGE_DISABLE_AUTH", ROOTS_ENV, OUTPUT_ROOTS_ENV)
