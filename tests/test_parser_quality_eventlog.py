@@ -441,6 +441,27 @@ class NativeEvtxStreamingTests(unittest.TestCase):
         self.assertEqual(file_row["native_binxml_status"], "decoded")
         self.assertIn("상한 없이", file_row["native_parse_note_ko"])
 
+    def test_triage_rows_keep_system_section_provenance_for_the_viewer(self) -> None:
+        # Default runs keep no binxml_system_fields; the viewer's event explanation and time
+        # note read these keys to know provider/channel/EventID and the time came from System.
+        writer = EvtxWriter()
+        writer.build_chunk([logon_event(1, filetime(BASE_TIME), user="alice", logon_id=0x10)])
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write_evtx(root / "Windows" / "System32" / "winevt" / "Logs" / "Security.evtx", writer)
+            rows = list(WindowsEventLogProvider(record_detail="triage", structure_rows=False).collect(root))
+        event = next(row.details for row in rows if row.artifact_type == "eventlog-event")
+        detection = next(row.details for row in rows if row.artifact_type == "eventlog-detection")
+        self.assertNotIn("binxml_system_fields", event)
+        for details in (event, detection):
+            self.assertEqual(details["timestamp_source"], "System/TimeCreated")
+            self.assertEqual(details["evtx_binxml_status"], "decoded")
+            self.assertEqual(details["evtx_channel_hint_source"], "binxml-system")
+            self.assertEqual(
+                (details["provider_name"], details["channel"], details["event_id"]),
+                (SECURITY, "Security", "4624"),
+            )
+
 
 class NativeEvtxDecodeTests(unittest.TestCase):
     def _single(self, event: Event, **kwargs: object) -> dict:

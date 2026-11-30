@@ -172,6 +172,8 @@ EVENTLOG_TRIAGE_IDENTITY_KEYS = (
     "event_id_qualifiers",
     "provider_guid",
     "timestamp_status",
+    # Where the displayed time came from (System/TimeCreated vs the record header).
+    "timestamp_source",
     "timestamp_filetime",
     "timestamp_100ns",
     "timestamp_utc_ticks",
@@ -9581,6 +9583,15 @@ def build_builtin_detection_record(source_record: ArtifactRecord, rule: Mapping[
             "source_hashes": dict(details.get("source_hashes") or {}),
         },
     }
+    if details.get("parser") == EVTX_NATIVE_PARSER:
+        # Whether provider/channel/EventID and the time came from the decoded System section:
+        # the viewer's event explanation and time note rely on it.
+        indicators = details.get("native_indicators") if isinstance(details.get("native_indicators"), Mapping) else {}
+        detection_details["evtx_binxml_status"] = str(details.get("evtx_binxml_status") or "")
+        detection_details["evtx_channel_hint_source"] = str(
+            details.get("evtx_channel_hint_source") or indicators.get("channel_hint_source") or "unknown"
+        )
+        detection_details["timestamp_source"] = str(details.get("timestamp_source") or "")
     return event_record(Path(source_record.path), "eventlog-detection", detection_details)
 
 

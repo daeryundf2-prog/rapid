@@ -129,20 +129,31 @@ function recordField(fields: Record<string, unknown>, ...keys: string[]): string
   return "";
 }
 
-function nativeSystem(fields: Record<string, unknown>): Record<string, unknown> | undefined {
+/**
+ * Provider · channel · EventID of a native EVTX row, only when they came from the decoded System
+ * section. Full-detail rows keep that section as `binxml_system_fields`; default (triage) event and
+ * detection rows keep only the top-level copies, trusted when the record was decoded and the
+ * channel was read from System rather than guessed from the file name.
+ */
+function nativeSystemIdentity(fields: Record<string, unknown>): Record<string, unknown> | undefined {
   const system = fields.binxml_system_fields;
-  return system && typeof system === "object" && !Array.isArray(system)
-    ? (system as Record<string, unknown>)
-    : undefined;
+  if (system && typeof system === "object" && !Array.isArray(system)) return system as Record<string, unknown>;
+  const decoded =
+    recordField(fields, "evtx_binxml_status") === "decoded" &&
+    recordField(fields, "evtx_channel_hint_source") === "binxml-system";
+  return decoded ? fields : undefined;
 }
 
 function needsNativeSystem(fields: Record<string, unknown>): boolean {
-  return "binxml_system_fields" in fields || recordField(fields, "source_format") === "evtx" ||
-    recordField(fields, "parser") === "windows-eventlog-evtx-native";
+  return (
+    "binxml_system_fields" in fields ||
+    recordField(fields, "source_format") === "evtx" ||
+    recordField(fields, "parser") === "windows-eventlog-evtx-native"
+  );
 }
 
 export function eventMeaning(fields: Record<string, unknown>): EventMeaning | undefined {
-  const identity = needsNativeSystem(fields) ? nativeSystem(fields) : fields;
+  const identity = needsNativeSystem(fields) ? nativeSystemIdentity(fields) : fields;
   if (!identity) return undefined;
   const id = recordField(identity, "event_id", "eventId", "EventID");
   if (!/^\d+$/.test(id)) return undefined;
@@ -152,9 +163,11 @@ export function eventMeaning(fields: Record<string, unknown>): EventMeaning | un
   if (channel === "security" && provider === "microsoft-windows-eventlog" && id === "1102") return AUDIT_LOG_CLEAR;
   if (channel === "microsoft-windows-sysmon/operational" && provider === "microsoft-windows-sysmon") return SYSMON[id];
   if (
-    id === "4104" && ((channel === "microsoft-windows-powershell/operational" && provider === "microsoft-windows-powershell") ||
-    (channel === "powershellcore/operational" && provider === "powershellcore"))
-  ) return SCRIPT_BLOCK;
+    id === "4104" &&
+    ((channel === "microsoft-windows-powershell/operational" && provider === "microsoft-windows-powershell") ||
+      (channel === "powershellcore/operational" && provider === "powershellcore"))
+  )
+    return SCRIPT_BLOCK;
   return undefined;
 }
 
@@ -163,12 +176,10 @@ export function eventTimestampMeaning(fields: Record<string, unknown>): string {
   if (status && status !== "ok") return "이 레코드의 시각은 파서가 검증하지 못했습니다. 시간 순서의 확정 근거로 쓰지 마세요.";
   const source = recordField(fields, "timestamp_source");
   if (source === "record-header") return "EVTX 레코드 헤더의 시각입니다. System/TimeCreated 본문에서 확인한 값은 아닙니다.";
+  // The native EVTX parser sets System/TimeCreated only when it decoded that System value.
   const xmlSystemTime =
     recordField(fields, "parser") === "windows-eventlog-xml" && recordField(fields, "event_created_at");
-  const system = nativeSystem(fields);
-  const evtxSystemTime = source === "System/TimeCreated" &&
-    (!needsNativeSystem(fields) || (system && recordField(system, "TimeCreated")));
-  if (evtxSystemTime || xmlSystemTime) {
+  if (source === "System/TimeCreated" || xmlSystemTime) {
     return "이벤트가 로그에 기록된 시스템 시각입니다. 같은 행의 활동 시각이나 파일 수정 시각과는 다를 수 있습니다.";
   }
   return "표시된 시각의 원본 위치를 확인할 수 없습니다. 수집 시각이나 파일 수정 시각으로 해석하지 마세요.";
