@@ -541,6 +541,41 @@ describe("summary rules (§4.3)", () => {
       ).detail,
     ).toBe("Y helper");
   });
+  it("kakaotalk-memory-*: a Korean label, never the internal token (`dump-skipped`); file name as detail", () => {
+    expect(
+      summarizeArtifact(
+        "kakaotalk-memory-dump-skipped",
+        { display_label: "다른 프로세스 덤프(카카오톡 분석 제외)", skip_reason: "other-process-dump" },
+        "/case/lsass.dmp",
+      ),
+    ).toEqual({ title: "다른 프로세스 덤프(카카오톡 분석 제외)", detail: "lsass.dmp" });
+    expect(
+      summarizeArtifact(
+        "kakaotalk-memory-dump",
+        { display_label: "카카오톡 프로세스 메모리 덤프", analysis_mode: "whole-file" },
+        "/case/KakaoTalk.dmp",
+      ),
+    ).toEqual({ title: "카카오톡 프로세스 메모리 덤프", detail: "KakaoTalk.dmp" });
+    expect(
+      summarizeArtifact("kakaotalk-memory-dump-skipped", { skip_reason: "x" }, "/case/a.dmp").title,
+    ).toBe("카카오톡 메모리 덤프(건너뜀)");
+    expect(summarizeArtifact("kakaotalk-memory-key-residue", { byte_length: 32 }, "/case/k.dmp")).toEqual({
+      title: "카카오톡 메모리 키 잔존",
+      detail: "k.dmp",
+    });
+    expect(
+      summarizeArtifact("kakaotalk-memory-sqlite-carve", { sqlite_status: "header-ok" }, "/case/k.dmp"),
+    ).toEqual({ title: "카카오톡 메모리 SQLite 카빙", detail: "header-ok · k.dmp" });
+    expect(
+      summarizeArtifact("kakaotalk-memory-residue-source", { status: "read" }, "/case/hiberfil.sys").title,
+    ).toBe("카카오톡 메모리 잔존 출처");
+    expect(summarizeArtifact("kakaotalk-memory-analysis-summary", { memory_carve: {} }, "").title).toBe(
+      "카카오톡 메모리 분석 요약",
+    );
+    expect(summarizeArtifact("kakaotalk-memory-new-kind", {}, "/case/z.dmp").title).toBe(
+      "카카오톡 메모리 분석 행",
+    );
+  });
   it("windows-sam-*: account candidate · RID", () => {
     expect(
       summarizeArtifact(

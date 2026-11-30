@@ -1,3 +1,4 @@
+import { artifactTypeLabel } from "../../filters/typeLabels";
 import { baseName, str, strOrNull } from "./common";
 
 export interface ArtifactSummary {
@@ -302,11 +303,12 @@ export function summarizeArtifact(
       detail: [str(details.author_id), str(details.chat_id)].filter(Boolean).join(" · "),
     };
   }
+  // Dumps, key/SQLite candidates, residue sources and the run summary: the producer's Korean
+  // display_label (dumps), else the type's Korean name; never the internal token (`dump-skipped`).
   if (type.startsWith("kakaotalk-memory-")) {
-    const kind = type.slice("kakaotalk-memory-".length);
     return {
-      title: firstStr(details, ["summary", "sqlite_status", "reason"]) ?? kind,
-      detail: name,
+      title: str(details.display_label) || artifactTypeLabel(type) || "카카오톡 메모리 분석 행",
+      detail: [firstStr(details, ["sqlite_status", "status"]), name].filter(Boolean).join(" · "),
     };
   }
   if (type.endsWith("-entry") || type.endsWith("-schema-entry") || type.startsWith("amcache")) {
