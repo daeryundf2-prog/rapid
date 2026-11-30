@@ -1299,6 +1299,24 @@ dd:focus-within .meta-colbtn,
 
 /* ZIP entry list (압축 목록) ---------------------------------------------------- */
 
+/* 안에 뭐가 들어 있나: one count per kind, each a filter. Counted over the whole archive. */
+.archive-kinds {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  margin-bottom: var(--space-2);
+}
+
+.archive-kinds .viewer-button[aria-pressed="true"] {
+  background: var(--bg-selected);
+  border-color: var(--focus);
+}
+
+.archive-encrypted-count {
+  font-size: var(--fs-table-aux);
+  color: var(--text-muted);
+}
 .archive-pager {
   display: flex;
   flex-wrap: wrap;
