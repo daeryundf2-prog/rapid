@@ -238,7 +238,7 @@ describe("RDP direction · EXIF state · auto logon", () => {
       // + R5 L2 (15: startup, banner, Office x2, SSH x5, VM, wallet, AV, wallpaper, credential stores, NTFS volume)
       // + R6 S2 lane A (1: av-product-presence)
       // + 메모리 분석 행·페이지파일을 크래시 덤프에서 떼어낸 것 (3: memory-row, disk-memory-file, kakaotalk-memory).
-      expect(FALLBACK_CATALOG.families).toHaveLength(173);
+      expect(FALLBACK_CATALOG.families).toHaveLength(174);
       // 메모리 행은 프로세스·PID·명령줄·연결 주소를 열로 갖고, 덤프 전용 예외 키는 갖지 않는다.
       const memoryCore = familyById("memory-row")?.core_columns.map((c) => c.key) ?? [];
       expect(memoryCore).toContain("process_name");
