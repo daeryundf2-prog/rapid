@@ -17,6 +17,7 @@ pub mod bytes;
 pub mod filetime;
 pub mod flags;
 pub mod mft;
+pub mod namespace;
 pub mod usn;
 pub mod value;
 

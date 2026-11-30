@@ -228,6 +228,7 @@ def apply_replay_audit(args: argparse.Namespace, parser: argparse.ArgumentParser
     args.e01_partition_start_sector = options.get("e01_partition_start_sector")
     args.skip_group = list(options.get("skip_groups") or [])
     args.skip_task = list(options.get("skip_tasks") or [])
+    args.live_fingerprint_listing = (options.get("fingerprint_listing") or {}).get("requested") == "live"
     args.resume = False
     eventlog_options = (options.get("collector_options") or {}).get("eventlog") or {}
     args.eventlog_structure_rows = bool(eventlog_options.get("structure_rows"))
@@ -440,6 +441,7 @@ def handle_run(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_s
                 e01_partition_start_sector=getattr(args, "e01_partition_start_sector", None),
                 overwrite=args.overwrite,
                 resume=args.resume,
+                live_fingerprint_listing=getattr(args, "live_fingerprint_listing", False),
                 extract_enabled=getattr(args, "extract", False),
                 known_good_hash_feeds=args.known_good_hash_feed,
                 hide_known_good=args.hide_known_good,
