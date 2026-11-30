@@ -21,3 +21,38 @@ Response.prototype.blob = async function blobInJsdomRealm(this: Response): Promi
   const foreign = value as { arrayBuffer(): Promise<ArrayBuffer>; type: string };
   return new Blob([await foreign.arrayBuffer()], { type: foreign.type });
 };
+
+// 반대 방향도 같은 문제다. 테스트가 `new Response(jsdomBlob)` 으로 응답을 만들면 undici 가
+// 그 값에서 `stream()` 을 찾는데 jsdom Blob 에는 없다 — `object.stream is not a function`
+// 으로 터지고, 화면에는 빈 오류 메시지만 남는다. 들어올 때 바이트로 풀어서 넘긴다.
+const NativeResponse = Response;
+
+/** jsdom Blob 에는 undici 가 찾는 `stream()` 이 없다(다른 realm). 그걸로 구분한다. */
+function lacksStream(body: Blob): boolean {
+  return !("stream" in body) || typeof body.stream !== "function";
+}
+
+/** jsdom Blob 의 바이트를 흘려 보내는 스트림. 생성자 안에서는 await 할 수 없어서 쓴다. */
+function blobStream(body: Blob): ReadableStream<Uint8Array> {
+  return new ReadableStream<Uint8Array>({
+    async start(controller) {
+      controller.enqueue(new Uint8Array(await body.arrayBuffer()));
+      controller.close();
+    },
+  });
+}
+
+class RealmSafeResponse extends NativeResponse {
+  constructor(body?: BodyInit | null, init?: ResponseInit) {
+    if (body instanceof Blob && lacksStream(body)) {
+      // Blob 의 type 은 헤더로 옮긴다 — Response.blob() 이 그걸로 type 을 되살린다.
+      super(blobStream(body), {
+        ...init,
+        headers: new Headers(init?.headers ?? (body.type ? { "content-type": body.type } : {})),
+      });
+      return;
+    }
+    super(body ?? null, init);
+  }
+}
+globalThis.Response = RealmSafeResponse;
