@@ -1,5 +1,5 @@
 {
- "version": "ef31f049a3fe1c7b",
+ "version": "2d328e991b9c37b0",
  "families": [
   {
    "id": "sam-account",
@@ -6838,6 +6838,74 @@
     "messenger.attachment_missing",
     "messenger.app_reinstall_gap"
    ]
+  },
+  {
+   "id": "kakaotalk-database",
+   "label": "카카오톡 앱 DB",
+   "types": [
+    "kakaotalk-windows-app-database"
+   ],
+   "core_columns": [
+    {
+     "key": "database_role",
+     "label": "DB 역할"
+    },
+    {
+     "key": "source_subtype",
+     "label": "DB 종류"
+    },
+    {
+     "key": "sqlite_access",
+     "label": "열기 결과"
+    },
+    {
+     "key": "kakaotalk_decryption_readiness",
+     "label": "복호 준비 상태"
+    },
+    {
+     "key": "has_wal",
+     "label": "WAL 있음"
+    },
+    {
+     "key": "has_shm",
+     "label": "SHM 있음"
+    },
+    {
+     "key": "risk_flags",
+     "label": "위험 표시"
+    },
+    {
+     "key": "parser_confidence",
+     "label": "파서 신뢰도"
+    },
+    {
+     "key": "source_size",
+     "label": "크기",
+     "format": "bytes"
+    },
+    {
+     "key": "source_path",
+     "semantic": "path",
+     "label": "파일 경로",
+     "format": "path"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "risk_score",
+     "label": "위험 점수",
+     "format": "number"
+    },
+    {
+     "key": "kakaotalk_windows_analysis",
+     "label": "분석 요약"
+    },
+    {
+     "key": "forensic_review",
+     "label": "검토 안내"
+    }
+   ],
+   "rules": []
   },
   {
    "id": "kakaotalk",
