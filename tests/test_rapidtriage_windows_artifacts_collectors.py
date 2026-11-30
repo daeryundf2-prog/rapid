@@ -112,6 +112,7 @@ from rapidtriage.artifacts.windows.shellbags import (
 from rapidtriage.artifacts.windows.srum_ese import build_srum_row_candidates
 from rapidtriage.artifacts.windows.system import (
     build_system_trusted_diff,
+    collect_zone_identifier_ads,
     system_core_accuracy_gates,
 )
 from rapidtriage.cli import main
@@ -5618,6 +5619,30 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
             zone = next(artifact for artifact in system_provider["artifacts"] if artifact["artifact_type"] == "zone-identifier")
             self.assertEqual(zone["details"]["zone_id"], "3")
             self.assertEqual(zone["details"]["host_url"], "https://download.example.com/report.zip")
+
+    def test_zone_identifier_strips_null_bytes_and_names_the_zone(self) -> None:
+        """실제 사건 수집에서 zone_id 63건이 전부 "2\\x00" 이었고 영역 이름 열은 비어 있었다."""
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            stream = root / "setup.exe:Zone.Identifier"
+            # ADS 는 널로 끝나는 경우가 흔하다. str.strip() 은 널을 떼지 않는다.
+            stream.write_bytes(
+                b"[ZoneTransfer]\r\nZoneId=3\x00\r\n"
+                b"HostUrl=https://dl.example/setup.exe\x00\r\n"
+                b"ReferrerUrl=https://example/page\r\n"
+            )
+            records = list(collect_zone_identifier_ads(root))
+            self.assertEqual(len(records), 1)
+            details = records[0].details
+        self.assertEqual(details["zone_id"], "3")
+        self.assertEqual(details["host_url"], "https://dl.example/setup.exe")
+        # 숫자만 보여주면 3 이 인터넷이라는 걸 외우게 된다.
+        self.assertEqual(details["zone_name"], "인터넷")
+        self.assertEqual(details["stream_name"], "Zone.Identifier")
+        self.assertEqual(details["target_name"], "setup.exe")
+        # 계열이 기본 열로 두는 host_file_path 가 원본 파일을 가리켜야 한다.
+        self.assertTrue(str(details["host_file_path"]).endswith("setup.exe"))
+        self.assertNotIn("Zone.Identifier", str(details["host_file_path"]))
 
 
 if __name__ == "__main__":
