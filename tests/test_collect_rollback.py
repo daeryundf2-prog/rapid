@@ -22,6 +22,25 @@ class CollectionRollbackTests(unittest.TestCase):
             self.assertEqual((status["requested"], status["active"]), ("python", "python"))
             self.assertTrue(status["loaded"])
 
+    def test_unset_index_uses_original_walk_even_if_rust_is_requested(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"RAPIDTRIAGE_COLLECT_ENGINE": "rust"}):
+            os.environ.pop("RAPIDTRIAGE_COLLECTION_INDEX", None)
+            root = Path(tmp) / "evidence"
+            root.mkdir()
+
+            def check(input_root, *args, **kwargs):
+                self.assertIsNone(collection_index.index_for(input_root.root_path))
+                created = root / "after-prepare.txt"
+                created.touch()
+                self.assertIn(created, files.iter_evidence_paths(root))
+                status = next(row for row in run.run_tool_build_identity()["native_engines"] if row["engine"] == "collect")
+                self.assertEqual((status["requested"], status["active"]), ("rust", "python"))
+                self.assertIn("RAPIDTRIAGE_COLLECTION_INDEX=0", status["fallback_reason"])
+                return {}
+
+            with patch.object(run, "_run_triage_stages", side_effect=check):
+                run.run_triage_mode(root, mode="fraud", output_dir=Path(tmp) / "output", read_only=True)
+
     def test_opt_out_uses_lazy_snapshot_and_reads_current_bytes(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "evidence"

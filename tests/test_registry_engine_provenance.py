@@ -117,7 +117,7 @@ class RegistryEngineProvenanceTests(unittest.TestCase):
             build_evidence_tree(root, 1)
             _, audit = run_rows(root, Path(tmp) / "python", {var: "python" for var in ENGINE_ENV_VARS})
             _, default_audit = run_rows(root, Path(tmp) / "default", {})
-            _, auto_audit = run_rows(root, Path(tmp) / "auto", {"RAPIDTRIAGE_COLLECT_ENGINE": "auto"})
+            _, auto_audit = run_rows(root, Path(tmp) / "auto", {"RAPIDTRIAGE_COLLECTION_INDEX": "1", "RAPIDTRIAGE_COLLECT_ENGINE": "auto"})
 
         engines = {entry["engine"]: entry for entry in audit["provenance"]["options"]["tool_build"]["native_engines"]}
         self.assertEqual(set(engines), {spec.key for spec in native_engines.ENGINES})

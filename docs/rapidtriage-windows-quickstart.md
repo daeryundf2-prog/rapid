@@ -43,7 +43,9 @@ The launcher will:
 The EVTX decoder, registry hive reader, $MFT/$UsnJrnl parser, E01 extraction, memory residue scan
 (hiberfil.sys/pagefile.sys/swapfile.sys) and collection scan have Rust builds
 built from this checkout's Rust sources and staged in the package's gitignored `native` folder.
-Collection defaults to Python pending Windows CI parity approval. The other engines default to
+Collection uses the original Python walk by default pending Windows field parity approval.
+Providers take a lazy path snapshot, and the files and documents stages read live directory listings.
+The other engines default to
 auto selection. If a requested collection extension cannot load, the doctor and run audit record why.
 Writable runs that include their own changing output in the input use the live Python walk.
 The run audit records this choice under `tool_build.native_engines`.
@@ -73,14 +75,16 @@ Rust sources than the checkout's (for example the latest run of another branch) 
 To pin an engine, set `RAPIDTRIAGE_EVTX_ENGINE`, `RAPIDTRIAGE_REGISTRY_ENGINE`,
 `RAPIDTRIAGE_NTFS_ENGINE`, `RAPIDTRIAGE_E01_EXTRACT_ENGINE`, `RAPIDTRIAGE_MEMSCAN_ENGINE` or
 `RAPIDTRIAGE_COLLECT_ENGINE` to `python`, `rust` or `auto`.
-Collection in `auto` mode can use the native walker. Full-file digests use Python during a run.
-To restore the pre-index collection path, set both variables below. Providers take a lazy path
-snapshot, and the files and documents stages read live directory listings.
+To opt into the collection index with its Rust backend for a parity run, use:
 
 ```powershell
-$env:RAPIDTRIAGE_COLLECT_ENGINE = "python"
-$env:RAPIDTRIAGE_COLLECTION_INDEX = "0"
+$env:RAPIDTRIAGE_COLLECTION_INDEX = "1"
+$env:RAPIDTRIAGE_COLLECT_ENGINE = "rust"
 ```
+
+With the index enabled, the default backend is `python`. The `auto` setting can use the native
+walker. Full-file digests use Python during a run. Set `RAPIDTRIAGE_COLLECTION_INDEX=0` or remove
+the variable to restore the original collection path, regardless of the selected backend.
 
 `RAPIDTRIAGE_MEMSCAN_THREADS` limits Rust residue scan workers (CPU count by default, capped at 8).
 `RAPIDTRIAGE_COLLECT_THREADS` limits collection workers (1–64, default 8).

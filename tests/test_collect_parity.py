@@ -41,30 +41,30 @@ def run_case(root: Path, output: Path, engine: str, mode: str = "fraud", *, cros
     # ordering, hashes and timestamps derived from evidence are left intact.
     env = {spec.env_var: "python" for spec in ENGINES}
     env["RAPIDTRIAGE_COLLECT_ENGINE"] = engine if engine in ("python", "rust") else "python"
+    env["RAPIDTRIAGE_COLLECTION_INDEX"] = "1" if engine in ("python", "rust") else "0"
     fixed_timers = SimpleNamespace(monotonic=lambda: 1.0, perf_counter=lambda: 1.0, time=lambda: EPOCH)
-    native_calls = set()
+    scan_calls = set()
     with ExitStack() as stack:
         stack.enter_context(patch.dict(os.environ, env))
-        if engine == "legacy":
-            stack.enter_context(patch.object(run, "enable_evidence_path_cache", lambda *args, **kwargs: files.enable_evidence_path_cache()))
-        if engine == "rust":
-            from rapidtriage.core.collect_engine import selected_module
+        if engine in ("python", "rust"):
+            from rapidtriage.core import collect_engine, collection_index
 
-            native = selected_module()
-            if native is None:
+            backend = collect_engine.selected_module() if engine == "rust" else collection_index
+            if backend is None:
                 raise AssertionError("Rust collection pass fell back to Python")
+            operations = ("list_entries", "scan_files") if engine == "rust" else ("_list_dir", "_scan_file")
 
             def trace(name):
-                function = getattr(native, name)
+                function = getattr(backend, name)
 
                 def call(*args):
-                    native_calls.add(name)
+                    scan_calls.add(name)
                     return function(*args)
 
                 return call
 
-            for name in ("list_entries", "scan_files"):
-                stack.enter_context(patch.object(native, name, trace(name)))
+            for name in operations:
+                stack.enter_context(patch.object(backend, name, trace(name)))
         stack.enter_context(patch.object(dt, "datetime", FixedDatetime))
         stack.enter_context(patch.object(time, "time", lambda: float(EPOCH)))
         stack.enter_context(patch.object(time, "perf_counter", lambda: 1.0))
@@ -83,8 +83,8 @@ def run_case(root: Path, output: Path, engine: str, mode: str = "fraud", *, cros
         stack.enter_context(patch.object(run, "artifact_scheduler_workers", lambda _kinds: 1))
         run.run_triage_mode(root, mode=mode, output_dir=output, read_only=True, overwrite=True)
         expected_statuses = run.engine_statuses() if cross_revision else None
-        if engine == "rust" and native_calls != {"list_entries", "scan_files"}:
-            raise AssertionError(f"collection did not run both native operations: {native_calls}")
+        if engine in ("python", "rust") and scan_calls != set(operations):
+            raise AssertionError(f"collection did not run both {engine} index operations: {scan_calls}")
 
     output_hashes = {
         path.relative_to(output).as_posix(): file_digest(path)
@@ -110,6 +110,8 @@ def run_case(root: Path, output: Path, engine: str, mode: str = "fraud", *, cros
         status = next(item for item in statuses if item["engine"] == "collect")
         if status["active"] != ("rust" if engine == "rust" else "python"):
             raise AssertionError(status)
+        if engine == "python" and status["fallback_reason"] != "RAPIDTRIAGE_COLLECT_ENGINE=python":
+            raise AssertionError(f"expected the indexed Python engine: {status}")
         statuses.remove(status)
     if cross_revision:
         # Different checkouts report their own source digest and installed builds.
@@ -167,7 +169,7 @@ class CollectionParityTests(unittest.TestCase):
     def test_rust_run_matches_original(self):
         from rapidtriage.core import collect_engine
 
-        with patch.dict(os.environ, {"RAPIDTRIAGE_COLLECT_ENGINE": "rust"}):
+        with patch.dict(os.environ, {"RAPIDTRIAGE_COLLECTION_INDEX": "1", "RAPIDTRIAGE_COLLECT_ENGINE": "rust"}):
             if collect_engine.selected_module() is None and os.environ.get("RAPIDTRIAGE_REQUIRE_NATIVE_ENGINES") != "1":
                 self.skipTest("rapid-collect not built")
         self.compare_run("rust")
@@ -181,7 +183,7 @@ class CollectionParityTests(unittest.TestCase):
             files_by_path = {root / "a.bin": b"abc", root / "b.bin": b"abc", root / "empty": b""}
             for path, data in files_by_path.items():
                 path.write_bytes(data)
-            stack.enter_context(patch.dict(os.environ, {"RAPIDTRIAGE_COLLECT_ENGINE": "python"}))
+            stack.enter_context(patch.dict(os.environ, {"RAPIDTRIAGE_COLLECTION_INDEX": "1", "RAPIDTRIAGE_COLLECT_ENGINE": "python"}))
             stack.enter_context(patch.object(collection_index, "MEMORY_HEAD_LIMIT", 1))
             opened = Counter()
             original = Path.open
@@ -207,6 +209,7 @@ class CollectionParityTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
             root = Path(tmp).resolve()
+            stack.enter_context(patch.dict(os.environ, {"RAPIDTRIAGE_COLLECTION_INDEX": "1"}))
             path = root / "only-file"
             path.write_bytes(b"header")
             stack.enter_context(patch.object(collection_index, "MEMORY_HEAD_LIMIT", 1))

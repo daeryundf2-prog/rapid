@@ -150,6 +150,7 @@ class StaleBuildRunTests(unittest.TestCase):
         if REQUIRE or native_engines.load_engine("collect")[0] is not None:
             audited_engines += ("collect",)
         rust = {spec.env_var: "rust" for spec in native_engines.ENGINES}
+        rust["RAPIDTRIAGE_COLLECTION_INDEX"] = "1"
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "case-root"
             build_run_fixture(root)

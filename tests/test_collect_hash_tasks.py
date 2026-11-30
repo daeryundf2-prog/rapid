@@ -15,6 +15,7 @@ from rapidtriage.core import collection_index as collect
 from rapidtriage.core import files, run
 
 
+@patch.dict(os.environ, {"RAPIDTRIAGE_COLLECTION_INDEX": "1"})
 class CollectionHashTaskTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()

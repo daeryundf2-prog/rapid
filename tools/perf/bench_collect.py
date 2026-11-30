@@ -102,6 +102,7 @@ def digest_stage(root: Path, engine: str, threads: int) -> dict:
     file_count = 0
     hashed_count = 0
     with patch.dict(os.environ, {
+        "RAPIDTRIAGE_COLLECTION_INDEX": "0" if engine == "legacy" else "1",
         "RAPIDTRIAGE_COLLECT_ENGINE": engine,
         "RAPIDTRIAGE_COLLECT_THREADS": str(threads),
     }):

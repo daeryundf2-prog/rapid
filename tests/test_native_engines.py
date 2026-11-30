@@ -44,6 +44,7 @@ WARN_LOGGER = native_engines.LOGGER.name
 def auto_engine_env() -> unittest.mock._patch_dict:  # type: ignore[name-defined]
     """Exercise auto selection for each engine, including the opt-in collector."""
     kept = {key: value for key, value in os.environ.items() if key not in ENGINE_ENV_VARS}
+    kept["RAPIDTRIAGE_COLLECTION_INDEX"] = "1"
     kept[collect_engine.ENGINE_ENV] = "auto"
     return unittest.mock.patch.dict(os.environ, kept, clear=True)
 

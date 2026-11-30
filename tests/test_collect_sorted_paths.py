@@ -1,3 +1,4 @@
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -6,6 +7,7 @@ from unittest.mock import patch
 from rapidtriage.core import files
 
 
+@patch.dict(os.environ, {"RAPIDTRIAGE_COLLECTION_INDEX": "1"})
 class SortedEvidencePathsTests(unittest.TestCase):
     def test_shared_full_root_views_match_the_walk_and_expire_with_the_run(self):
         with tempfile.TemporaryDirectory() as directory:

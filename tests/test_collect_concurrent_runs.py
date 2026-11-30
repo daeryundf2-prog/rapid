@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import os
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from unittest.mock import patch
 
 from rapidtriage.core import artifacts, collection_index, files
 
@@ -26,6 +28,7 @@ def provider_observation(root):
     return result
 
 
+@patch.dict(os.environ, {"RAPIDTRIAGE_COLLECTION_INDEX": "1"})
 class ConcurrentCollectionTests(unittest.TestCase):
     def test_writable_run_and_its_provider_see_their_own_view(self):
         with tempfile.TemporaryDirectory() as tmp:

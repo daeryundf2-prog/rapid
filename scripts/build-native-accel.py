@@ -7,7 +7,8 @@ cdylib to `rapidtriage/native/<module><EXT_SUFFIX>`. The suffix carries the inte
 (`.cp312-win_amd64.pyd`, `.cpython-312-darwin.so`), so another Python version never imports
 the build. Each build carries the digest of the crate's sources (``RAPID_NATIVE_SOURCE_DIGEST``
 -> ``SOURCE_DIGEST``), and rapidtriage refuses a build whose digest is not the checkout's (stale).
-Collection defaults to Python. The other engines use auto selection.
+Collection uses the original Python walk by default. Set RAPIDTRIAGE_COLLECTION_INDEX=1 to enable
+the index and RAPIDTRIAGE_COLLECT_ENGINE=rust to select its Rust backend. The other engines use auto selection.
 `rapidtriage.core.native_engines` lists the engines and `rapidtriage doctor` shows which one runs.
 
 - `rapidcore` -> `rapidcore_native`: EVTX decoder (`RAPIDTRIAGE_EVTX_ENGINE`);

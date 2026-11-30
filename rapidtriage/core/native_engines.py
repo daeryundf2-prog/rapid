@@ -86,7 +86,7 @@ ENGINES = (
 
 
 def collection_index_enabled() -> bool:
-    return os.environ.get("RAPIDTRIAGE_COLLECTION_INDEX", "").strip() != "0"
+    return os.environ.get("RAPIDTRIAGE_COLLECTION_INDEX", "0").strip() == "1"
 
 
 def requested_engine(value: str | None, *, default: str = AUTO) -> str:
