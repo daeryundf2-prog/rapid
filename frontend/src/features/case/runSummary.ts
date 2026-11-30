@@ -70,7 +70,7 @@ const FIELDS: Record<string, { label: string; format: (value: unknown) => string
     label: "이미지·영상 해시 프로필",
     format: (v) => {
       if (v === "full") return "전체 (SHA-256, MD5, SHA-1)";
-      if (v === "evidence") return "증거 해시 (SHA-256)";
+      if (v === "evidence") return "증거 해시";
       return v == null ? "모드 기본값" : String(v);
     },
   },

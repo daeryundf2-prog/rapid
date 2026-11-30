@@ -113,6 +113,11 @@ afterEach(() => {
 });
 
 describe("run form skip_groups", () => {
+  it("summarizes the saved evidence profile without inferring the algorithms of a past run", () => {
+    const [row] = summarizeRunRequest({ media_hash_profile: "evidence" });
+    expect(row?.value).toBe("증거 해시");
+  });
+
   it("sends skip_groups only when a group is unchecked (default body unchanged)", () => {
     expect(buildRunBody({ ...DEFAULT_RUN_FORM, root: "D:/e" })).not.toHaveProperty("skip_groups");
     expect(

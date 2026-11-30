@@ -32,6 +32,7 @@ export interface CaseEvidence {
   size_bytes: number | null;
   hash_verify: boolean;
   hash_expected: string;
+  hash_compared_algorithm?: "md5" | "sha1" | "sha256" | null;
   hash_status: string;
   hash_status_label: string;
   hash_message: string;
