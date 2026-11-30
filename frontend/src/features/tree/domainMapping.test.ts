@@ -122,6 +122,8 @@ const EVIDENCE: Record<string, string[]> = {
     "browser-omnibox-shortcut",
     "browser-top-site",
     "browser-session-tab",
+    // 방문 기록을 지워도 Favicons 는 따로 남는다.
+    "browser-favicon-mapping",
     "browser-extension",
     "browser-profile-account",
     "browser-acquisition-anomaly",

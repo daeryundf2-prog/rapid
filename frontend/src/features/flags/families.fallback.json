@@ -1,5 +1,5 @@
 {
- "version": "ef31f049a3fe1c7b",
+ "version": "5008eb37b24b367c",
  "families": [
   {
    "id": "sam-account",
@@ -2457,6 +2457,90 @@
     {
      "key": "client_id_policy",
      "label": "수집 정책"
+    }
+   ],
+   "rules": []
+  },
+  {
+   "id": "browser-favicon-mapping",
+   "label": "사이트 아이콘(기록 삭제 후 잔존)",
+   "types": [
+    "browser-favicon-mapping"
+   ],
+   "core_columns": [
+    {
+     "key": "favicon_last_updated",
+     "label": "아이콘 받은 시각",
+     "format": "time",
+     "ts_kind": "favicon-updated"
+    },
+    {
+     "key": "page_url",
+     "semantic": "url",
+     "label": "사이트 주소",
+     "format": "url"
+    },
+    {
+     "key": "icon_url",
+     "semantic": "url",
+     "label": "아이콘 주소",
+     "format": "url"
+    },
+    {
+     "key": "favicon_last_requested",
+     "label": "마지막 요청",
+     "format": "time",
+     "ts_kind": "favicon-requested"
+    },
+    {
+     "key": "icon_width",
+     "label": "가로",
+     "format": "number"
+    },
+    {
+     "key": "icon_height",
+     "label": "세로",
+     "format": "number"
+    },
+    {
+     "key": "icon_bitmap_count",
+     "label": "크기 종류 수",
+     "format": "number"
+    },
+    {
+     "key": "browser",
+     "label": "브라우저"
+    },
+    {
+     "key": "profile",
+     "label": "프로필"
+    },
+    {
+     "key": "user",
+     "semantic": "account",
+     "label": "사용자"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "icon_id",
+     "label": "아이콘 ID",
+     "format": "mono"
+    },
+    {
+     "key": "icon_type",
+     "label": "아이콘 종류",
+     "format": "number"
+    },
+    {
+     "key": "parse_note",
+     "label": "해석 비고"
+    },
+    {
+     "key": "source_path",
+     "semantic": "path",
+     "label": "원본 경로",
+     "format": "path"
     }
    ],
    "rules": []

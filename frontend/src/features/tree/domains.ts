@@ -1178,6 +1178,12 @@ export const DOMAINS: readonly DomainDef[] = [
         },
       },
       { id: "web-sessions", label: "세션", target: a("browser", ["browser-session-tab"]) },
+      // 방문 기록을 지워도 Favicons 는 따로 남는다: 지워진 뒤 "어느 사이트에 갔나" 의 마지막 흔적.
+      {
+        id: "web-favicons",
+        label: "사이트 아이콘(기록 삭제 후 잔존)",
+        target: a("browser", ["browser-favicon-mapping"]),
+      },
       { id: "web-extensions", label: "확장", target: a("browser", ["browser-extension"]) },
       { id: "web-profile", label: "프로필 계정", target: a("browser", ["browser-profile-account"]) },
       {
