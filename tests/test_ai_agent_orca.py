@@ -307,3 +307,16 @@ class OrcaBotsTests(AgentFixture):
         found = by_type(self.rows("orca-bots"))
         self.assertEqual([item["text"] for item in found["agent-bot-item"]], ["\ufffdhi", "second"])
         self.assertNotIn("agent-parse-note", found)
+
+    def test_an_embedded_nul_does_not_end_a_text_cell(self):
+        self.database(f"{USER_DATA}/bot-items.sqlite", """
+            CREATE TABLE items (uid TEXT PRIMARY KEY, number INTEGER NOT NULL UNIQUE, owner_bot_id TEXT NOT NULL,
+              chat_id TEXT NOT NULL, source TEXT NOT NULL, title TEXT NOT NULL, status TEXT NOT NULL,
+              created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+            PRAGMA user_version = 3;""",
+            ("INSERT INTO items VALUES ('i1',1,'bot-1','chat-1','{}',?,'open',?,?)",
+             ("before\x00NUL-TAIL-MARKER", CREATED_MS, CREATED_MS)))
+
+        (item,) = by_type(self.rows("orca-bots"))["agent-bot-item"]
+        self.assertIn("NUL-TAIL-MARKER", item["text"])
+        self.assertTrue(item["text"].startswith("before"))

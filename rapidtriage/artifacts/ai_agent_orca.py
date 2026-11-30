@@ -24,8 +24,9 @@ from dataclasses import replace
 from pathlib import Path
 
 from ..core.sqlite_snapshot import open_sqlite_snapshot, sqlite_snapshot_reference
+from .ai_agent_cataly import TEXT_WINDOW_BYTES, text_values
 from .ai_agent_editor import DB_BYTES, VALUE_BYTES
-from .ai_agent_records import TEXT_LIMIT, clean, items, mapping, utc
+from .ai_agent_records import clean, items, mapping, utc
 
 KIND = "orca-bots"
 DOCUMENT_BYTES = 8 << 20
@@ -349,7 +350,9 @@ def column_sql(name, kind, present):
     if name not in present:
         return "NULL"
     if kind == "text":
-        return f'substr("{name}", 1, {TEXT_LIMIT + 1})'
+        # Bytes, not text, as the Cataly store does: SQLite's text functions end a value at an embedded NUL.
+        return (f"""CASE typeof("{name}") WHEN 'blob' THEN NULL """
+                f"""ELSE substr(CAST("{name}" AS BLOB), 1, {TEXT_WINDOW_BYTES}) END""")
     if kind == "json":
         return f"""CASE WHEN length(CAST("{name}" AS BLOB)) > {VALUE_BYTES} THEN NULL ELSE "{name}" END"""
     return f'"{name}"'
@@ -374,8 +377,8 @@ def store(src, path: Path, mode: str):
     tables_spec = SQLITE_STORES[mode]
     provenance = {}
     with open_sqlite_snapshot(path, provenance=provenance) as db:
-        # A TEXT cell that is not UTF-8 would raise on fetch and end the whole store: decode it with replacement
-        # characters instead (the connection reads a private copy, as knowledgec does).
+        # A JSON cell that is not UTF-8 would raise on fetch and end the whole store: decode it with replacement
+        # characters instead (the connection reads a private copy, as knowledgec does). Text columns arrive as bytes.
         db.text_factory = lambda raw: raw.decode("utf-8", "replace")
         db.execute("PRAGMA trusted_schema=OFF").close()
         snapshot = sqlite_snapshot_reference(provenance)
@@ -387,6 +390,9 @@ def store(src, path: Path, mode: str):
         with closing(db.execute("PRAGMA main.user_version")) as version:
             # bot-items.sqlite and orchestration.db count their migrations here; bot-work.sqlite adds columns instead.
             src.version = str(version.fetchone()[0] or "")
+        with closing(db.execute("PRAGMA main.encoding")) as encoding:
+            # "UTF-8", "UTF-16le" or "UTF-16be": the bytes a text column casts to.
+            codec = str(encoding.fetchone()[0]).lower().replace("utf-16", "utf-16-")
         context = {}
         for table, columns in tables_spec.items():
             if table not in tables:
@@ -398,7 +404,7 @@ def store(src, path: Path, mode: str):
             where = STORE_FILTERS.get(table, "")
             with closing(db.execute(f'SELECT rowid, {sql} FROM "{table}" {where} ORDER BY rowid')) as rows:
                 for rowid, *values in rows:
-                    record = dict(zip((name for name, _ in columns), values))
+                    record = text_values(dict(zip((name for name, _ in columns), values)), columns, codec)
                     source = replace(src, location={"source_table": table, "source_rowid": rowid,
                                                     "snapshot_id": snapshot["snapshot_id"]})
                     yield from STORE_ROWS[table](source, record, context)
