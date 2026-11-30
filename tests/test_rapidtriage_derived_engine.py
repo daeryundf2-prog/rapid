@@ -191,6 +191,7 @@ class CatalogSemanticTests(unittest.TestCase):
         # + 레지스트리 키 구조 (1: registry-key-tree-node).
         # + WMI 구독 영속화 (1: wmi-persistence).
         # + web storage (2: browser-web-storage-entry, browser-web-storage-origin).
+        # + Linux (10: shell history, auth log, auditd, cron, systemd, SSH, package, container, user, journald).
         for family in catalog.families:
             columns = [*family["core_columns"], *(family.get("aux_columns") or [])]
             tagged = [column for column in columns if column.get("semantic")]

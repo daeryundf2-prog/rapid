@@ -271,6 +271,7 @@ describe("RDP direction · EXIF state · auto logon", () => {
       // + Favicons 매핑 (1: browser-favicon-mapping).
       // + 레지스트리 키 구조 (1: registry-key-tree-node).
       // + WMI 구독 영속화 (1: wmi-persistence).
+      // + Linux (10: shell history, auth log, auditd, cron, systemd, SSH, package, container, user, journald).
       expect(familyById("sam-account")?.core_columns.find((c) => c.key === "user_name")?.semantic).toBe(
         "account",
       );
