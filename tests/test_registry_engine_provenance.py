@@ -96,6 +96,7 @@ class RegistryEngineProvenanceTests(unittest.TestCase):
                 self.assertNotIn("test-missing", artifact_text)
                 self.assertNotIn("_notice_ko", artifact_text)
                 registry = next(entry for entry in audit["provenance"]["options"]["tool_build"]["native_engines"] if entry["engine"] == "registry")
+                self.assertEqual((registry["requested"], registry["active"], registry["fallback_reason"]), ("rust", "python", "test-missing"))
                 self.assertEqual((registry["requested"], registry["selected"], registry["fallback_reason"]), ("rust", "python", "test-missing"))
 
         for name, types in HIVE_ROW_TYPES.items():
@@ -117,14 +118,23 @@ class RegistryEngineProvenanceTests(unittest.TestCase):
             build_evidence_tree(root, 1)
             _, audit = run_rows(root, Path(tmp) / "python", {var: "python" for var in ENGINE_ENV_VARS})
             _, default_audit = run_rows(root, Path(tmp) / "default", {})
+            _, auto_audit = run_rows(root, Path(tmp) / "auto", {"RAPIDTRIAGE_COLLECTION_INDEX": "1", "RAPIDTRIAGE_COLLECT_ENGINE": "auto"})
 
         engines = {entry["engine"]: entry for entry in audit["provenance"]["options"]["tool_build"]["native_engines"]}
         self.assertEqual(set(engines), {spec.key for spec in native_engines.ENGINES})
         for key, entry in engines.items():
             self.assertEqual((entry["requested"], entry["selected"]), ("python", "python"), key)
-        for entry in default_audit["provenance"]["options"]["tool_build"]["native_engines"]:
+            self.assertEqual((entry["requested"], entry["active"]), ("python", "python"), key)
+        defaults = {row["engine"]: row for row in default_audit["provenance"]["options"]["tool_build"]["native_engines"]}
+        auto = auto_audit["provenance"]["options"]["tool_build"]["native_engines"]
+        self.assertEqual(set(defaults), {row["engine"] for row in auto})
+        self.assertEqual((defaults["collect"]["requested"], defaults["collect"]["active"]), ("python", "python"))
+        for entry in auto:
+            if entry["engine"] != "collect":
+                self.assertEqual(defaults[entry["engine"]], entry)
             with self.subTest(engine=entry["engine"]):
                 self.assertEqual(entry["requested"], "auto")
+                self.assertEqual(entry["active"], entry["selected"])
                 if entry["loaded"]:
                     # The loaded build is identified by its bytes and the sources it was built from.
                     self.assertEqual(len(str(entry["sha256"])), 64)

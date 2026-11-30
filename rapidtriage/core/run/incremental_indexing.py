@@ -13,6 +13,7 @@ from collections.abc import (
 )
 from pathlib import Path
 
+from .. import collection_index
 from ..files import iter_evidence_files
 from ..forensic_accuracy import build_accuracy_gate
 from ..incremental import fingerprint_file_index
@@ -231,7 +232,7 @@ def build_run_input_fingerprint(
     root: Path,
     *,
     evidence_identity: Mapping[str, object] | None = None,
-    max_files: int = 5000,
+    max_files: int = collection_index.FINGERPRINT_FILE_LIMIT,
     max_content_hash_bytes: int = DEFAULT_INCREMENTAL_HASH_MAX_BYTES,
 ) -> dict[str, object]:
     """Build the bounded input fingerprint used for ``--resume`` decisions.
@@ -278,6 +279,9 @@ def build_run_input_fingerprint(
                 size_bytes=stat.st_size,
                 max_content_hash_bytes=effective_max_content_hash_bytes,
             )
+            reason = collection_index.collection_error_for(path)
+            if reason:
+                content_sha256, hash_status = None, "error"
             if hash_status == "hashed":
                 content_hashed_count += 1
             elif hash_status == "error":
@@ -297,6 +301,7 @@ def build_run_input_fingerprint(
                     "mtime_ns": int(stat.st_mtime_ns),
                     "sha256": content_sha256,
                     "hash_status": hash_status,
+                    **({"collection_error": reason} if reason else {}),
                 }
             )
             scanned_files += 1
@@ -725,7 +730,11 @@ def hash_incremental_file_content(
         return None, "size-excluded"
     digest = hashlib.sha256()
     try:
-        with path.open("rb") as handle:
+        if collection_index.index_for(path) is not None:
+            cached = collection_index.indexed_hashes(path, path.stat())
+            if cached is not None:
+                return cached["sha256"], "hashed"
+        with collection_index.open_content(path) as handle:
             for chunk in iter(lambda: handle.read(1024 * 1024), b""):
                 digest.update(chunk)
     except OSError:

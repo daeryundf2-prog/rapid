@@ -40,11 +40,16 @@ The launcher will:
 
 ### Rust acceleration engines
 
-The EVTX decoder, registry hive reader, $MFT/$UsnJrnl parser, E01 extraction and the KakaoTalk
-memory residue scan (hiberfil.sys/pagefile.sys/swapfile.sys) have Rust builds
-(staged in the gitignored `native` folder of the `rapidtriage` package) that produce the same rows as the Python engines, faster. Each is used by
-default when it loads and was built from this checkout's Rust sources (a build that predates them is
-stale and refused); otherwise that parser runs on Python and a warning is logged once. Step 3
+The EVTX decoder, registry hive reader, $MFT/$UsnJrnl parser, E01 extraction, memory residue scan
+(hiberfil.sys/pagefile.sys/swapfile.sys) and collection scan have Rust builds
+built from this checkout's Rust sources and staged in the package's gitignored `native` folder.
+Collection uses the original Python walk by default pending Windows field parity approval.
+Providers take a lazy path snapshot, and the files and documents stages read live directory listings.
+The other engines default to
+auto selection. If a requested collection extension cannot load, the doctor and run audit record why.
+Writable runs that include their own changing output in the input use the live Python walk.
+The run audit records this choice under `tool_build.native_engines`.
+The other parsers also log a fallback warning. Step 3
 builds the engines when `cargo` is installed (also when they load: cargo rebuilds only what
 changed), else copies them from `-NativeWheel` when one does not load, else warns and continues on
 Python. The doctor check `native-engines` shows, per engine, whether a run's rows come from Rust or
@@ -53,7 +58,7 @@ uses Python (it reads fields the Rust records do not have); the Rust NTFS engine
 console's NTFS metadata analysis:
 
 ```text
-- [OK] native-engines: Rust 엔진 4/5 사용 중: EVTX 0.1.0, 레지스트리 ABI 1, E01 추출 0.1.0, 메모리 잔재 스캔 0.1.0. NTFS: 런의 $MFT·$UsnJrnl 수집기는 …
+- [OK] native-engines: Rust 엔진 4/6 사용 중: EVTX 0.1.0, 레지스트리 ABI 1, E01 추출 0.1.0, 메모리 잔재 스캔 0.1.0. NTFS: 런의 $MFT·$UsnJrnl 수집기는 …
   EVTX (rapidcore_native): rust — C:\rapid\rapidtriage\native\rapidcore_native.cp312-win_amd64.pyd
   ...
 ```
@@ -68,9 +73,21 @@ Rust sources than the checkout's (for example the latest run of another branch) 
 ```
 
 To pin an engine, set `RAPIDTRIAGE_EVTX_ENGINE`, `RAPIDTRIAGE_REGISTRY_ENGINE`,
-`RAPIDTRIAGE_NTFS_ENGINE`, `RAPIDTRIAGE_E01_EXTRACT_ENGINE` or `RAPIDTRIAGE_MEMSCAN_ENGINE` to
-`python` or `rust` (`auto` is the default). `RAPIDTRIAGE_MEMSCAN_THREADS` sets the threads of the
-Rust residue scan (default: CPU count, at most 8).
+`RAPIDTRIAGE_NTFS_ENGINE`, `RAPIDTRIAGE_E01_EXTRACT_ENGINE`, `RAPIDTRIAGE_MEMSCAN_ENGINE` or
+`RAPIDTRIAGE_COLLECT_ENGINE` to `python`, `rust` or `auto`.
+To opt into the collection index with its Rust backend for a parity run, use:
+
+```powershell
+$env:RAPIDTRIAGE_COLLECTION_INDEX = "1"
+$env:RAPIDTRIAGE_COLLECT_ENGINE = "rust"
+```
+
+With the index enabled, the default backend is `python`. The `auto` setting can use the native
+walker. Full-file digests use Python during a run. Set `RAPIDTRIAGE_COLLECTION_INDEX=0` or remove
+the variable to restore the original collection path, regardless of the selected backend.
+
+`RAPIDTRIAGE_MEMSCAN_THREADS` limits Rust residue scan workers (CPU count by default, capped at 8).
+`RAPIDTRIAGE_COLLECT_THREADS` limits collection workers (1–64, default 8).
 
 `python -m rapidtriage doctor --json` reports the build and checkout Git commits for each
 engine. A commit can differ after a documentation-only change. The loader compares Rust

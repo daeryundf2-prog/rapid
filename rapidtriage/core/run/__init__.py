@@ -30,6 +30,7 @@ from pathlib import Path
 
 from ... import __version__
 from ...artifacts import all_providers, clear_collect_cache
+from .. import collection_index
 from ..archive_image import (
     ArchiveImageExtractionError,
     ArchiveImageExtractionResult,
@@ -49,6 +50,7 @@ from ..audit import (
     write_audit_record,
 )
 from ..carving import CarvingError, run_bounded_carving
+from ..collection_scope import scopes as collection_scopes
 from ..columnar_store import (
     ColumnarStoreUnavailable,
     convert_jsonl_to_parquet,
@@ -95,6 +97,7 @@ from ..files import (
     MOBILE_INNER_INDEX_NAME,
     disable_evidence_path_cache,
     enable_evidence_path_cache,
+    inner_dir_pruned_below,
     path_is_within,
     register_run_output_dir,
     register_tool_output_dir,
@@ -121,7 +124,7 @@ from ..input_root import (
     derive_child_input_root,
     resolve_input_root,
 )
-from ..native_engines import PYTHON, engine_statuses
+from ..native_engines import PYTHON, collection_index_enabled, engine_statuses
 from ..reporting import (
     build_run_report_context,
     render_run_markdown_report,
@@ -605,12 +608,32 @@ def run_triage_mode(
         progress.complete_stage("prepare")
         # Every provider walks the same evidence tree; the run-scoped path
         # cache makes each tree walk happen once per run (see core/files.py).
-        enable_evidence_path_cache()
         # R6 S2: this run's own adb copy folder is the only ``mobile-inner`` pruned from walks.
         own_inner_dir = output_dir / MOBILE_INNER_DIR_NAME
         register_tool_output_dir(own_inner_dir)
         register_run_output_dir(output_dir)
+        # A writable run can intentionally include its own changing output as evidence.
+        # Retain the original lazy provider snapshot and live files/docs reads in this layout.
+        live_output = (
+            path_is_within(output_dir, input_root.root_path)
+            and not inner_dir_pruned_below(input_root.root_path, output_dir)
+        )
+        use_index = not live_output and collection_index_enabled()
+        cache_enabled = False
         try:
+            if not use_index:
+                enable_evidence_path_cache()
+            else:
+                enable_evidence_path_cache(
+                    input_root.root_path, scan_root=resolve_scan_root(input_root.root_path, profile),
+                    # Fingerprint, media and duplicate digests belong to their tasks,
+                    # where progress and cooperative cancellation are available.
+                    prefetch_hashes=False,
+                    files_enabled=progress.task_should_run("files"),
+                    scratch_parent=output_dir.parent,
+                    signature_scan=progress.task_should_run("windows-filesystem"),
+                )
+            cache_enabled = True
             summary_payload = _run_triage_stages(
                 input_root,
                 image_result,
@@ -638,6 +661,7 @@ def run_triage_mode(
                 collector_options=collector_options,
                 case_db=case_db,
                 stage_reuse_blocked=stage_reuse_blocked,
+                live_output=live_output,
                 skip_groups=plan["options"]["skip_groups"],
                 skip_tasks=plan["options"]["skip_tasks"],
                 e01_partition_start_sector=e01_partition_start_sector,
@@ -647,7 +671,8 @@ def run_triage_mode(
         finally:
             unregister_tool_output_dir(own_inner_dir)
             unregister_run_output_dir(output_dir)
-            disable_evidence_path_cache()
+            if cache_enabled:
+                disable_evidence_path_cache(input_root.root_path if use_index else None)
     except BaseException as exc:
         control_watcher.stop()
         progress.fail(exc)
@@ -749,6 +774,7 @@ def _run_triage_stages(
     collector_options: Mapping[str, Mapping[str, object]] | None = None,
     case_db: bool = True,
     stage_reuse_blocked: bool = False,
+    live_output: bool = False,
     skip_groups: Sequence[str] = (),
     skip_tasks: Sequence[str] = (),
     e01_partition_start_sector: int | None = None,
@@ -1611,6 +1637,8 @@ def _run_triage_stages(
         extra_steps=[*planned_out_steps, triage_step, derived_step],
         plan=final_plan,
     )
+    if changes := collection_index.collection_errors():
+        summary_payload["collection_errors"] = changes
     audit_output = output_dir / "rapidtriage-run-audit.json"
     if replay_comparison:
         summary_payload["replay_input_comparison"] = replay_comparison
@@ -1769,6 +1797,7 @@ def _run_triage_stages(
             "tool_build": run_tool_build_identity(
                 ((collector_options or {}).get("eventlog") or {}).get("evtx_engine"),
                 executed=native_engine_executions(getattr(image_result, "recovered_root_manifest", None)),
+                live_output=live_output,
             ),
         },
         input_root=input_root,
@@ -1862,7 +1891,7 @@ def native_engine_executions(image_manifest: Mapping[str, object] | None) -> dic
 
 
 def run_tool_build_identity(
-    evtx_engine: object = None, *, executed: Mapping[str, Mapping[str, str]] | None = None
+    evtx_engine: object = None, *, live_output: bool = False, executed: Mapping[str, Mapping[str, str]] | None = None
 ) -> dict[str, object]:
     """Version and source digest of the rapidtriage package that ran, and its native engines.
 
@@ -1873,16 +1902,22 @@ def run_tool_build_identity(
     processed the run's input and why it is not the selected one (``executed_fallback_reason``):
     a Rust engine that fails on an input hands it to Python while its build still loads. ``None``
     when the engine had no run-level input; its rows name the engine that decoded them.
+    The legacy active selection is unambiguous when there was no runtime fallback.
     ``evtx_engine`` is the eventlog collector option (``collector_options``), which overrides the
     environment for EVTX, so the EVTX entry is the selection the rows got."""
     outcomes = executed or {}
     engines = []
     for status in engine_statuses(str(evtx_engine) if evtx_engine else None):
-        entry = {key: value for key, value in status.items() if key != "active"}
+        entry = dict(status)
+        if live_output and status["engine"] == "collect":
+            entry["active"] = PYTHON
+            entry["fallback_reason"] = "live-output-in-evidence: Python reads the changing run output"
         outcome = outcomes.get(str(status["engine"]))
-        entry["selected"] = status["active"]
+        entry["selected"] = entry["active"]
         entry["executed"] = outcome["engine"] if outcome else None
         entry["executed_fallback_reason"] = outcome["fallback_reason"] if outcome else ""
+        if outcome and outcome["engine"] != entry["selected"]:
+            del entry["active"]
         engines.append(entry)
     return {**package_source_identity(), "native_engines": engines}
 
@@ -2402,7 +2437,10 @@ def collect_artifact_stages(
         check_memory(kind)
 
     if pending or delta_pending:
-        executor = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="rapidtriage-artifact")
+        executor = ThreadPoolExecutor(
+            max_workers=max_workers, thread_name_prefix="rapidtriage-artifact",
+            initializer=collection_scopes.set, initargs=(collection_scopes.get(),),
+        )
         try:
             futures: dict[object, tuple[str, str, Path, object]] = {}
             # Run plan (P2 §3.3 b): only ``max_workers`` providers are submitted

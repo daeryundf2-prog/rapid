@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import datetime as dt
+import errno
 import json
 import threading
 import time
@@ -15,6 +16,7 @@ from ..artifacts import (
     collect_cached,
     get_artifact_collector,
 )
+from . import collection_index
 from .artifact_profiles import (
     PROFILES_PAYLOAD_KEY,
     StreamingProfileBuilder,
@@ -27,6 +29,7 @@ from .artifact_store import (
     artifact_record_contract_summary,
     attach_artifact_record_contracts,
 )
+from .collection_scope import scopes as collection_scopes
 from .collector_errors import (
     NEXT_ACTIONS_KO,
     classify_row_parser_error,
@@ -147,6 +150,8 @@ def run_artifact_collection(
         parser_errors.append(
             collector_error_entry(exc, kind=kind, collector_name=str(getattr(collector, "name", kind)))
         )
+    if collection_index.index_for(input_root.root_path) is not None:
+        artifacts = [checked_artifact_row(row, indexed=True) for row in artifacts]
     artifact_type_counts = Counter()
     skip_reasons: Counter[str] = Counter()
     collector_kind = str(getattr(collector, "collector_kind", kind))
@@ -321,12 +326,14 @@ class _ProviderPump:
         self._done = False
         self._error: BaseException | None = None
         self.cancelled = False
+        self._collection_scopes = collection_scopes.get()
         self.thread = threading.Thread(target=self._produce, name=f"{PROVIDER_THREAD_PREFIX}{kind}", daemon=True)
 
     def start(self) -> None:
         self.thread.start()
 
     def _produce(self) -> None:
+        collection_scopes.set(self._collection_scopes)
         with provider_progress_sink(self._on_message):
             self._produce_rows()
 
@@ -399,6 +406,49 @@ def _remove_temp_files(*paths: Path) -> None:
     for path in paths:
         with contextlib.suppress(OSError):
             path.unlink(missing_ok=True)
+
+
+def _artifact_source_paths(row: dict, details: Mapping) -> Iterator[object]:
+    yield details.get("source_path")
+    yield details.get("source_file")
+    yield row.get("path")
+    if details.get("paired_payload_kind") == "file":
+        yield details.get("paired_payload_path")
+    for key in ("transcript_sidecars", "preview_sidecars", "codec_metadata_sidecars"):
+        sidecars = details.get(key)
+        if isinstance(sidecars, (list, tuple)):
+            for sidecar in sidecars:
+                if isinstance(sidecar, Mapping):
+                    yield sidecar.get("path")
+    for key in ("ocr_sidecar", "translation_sidecar"):
+        sidecar = details.get(key)
+        if isinstance(sidecar, Mapping):
+            yield sidecar.get("source_path")
+
+
+def checked_artifact_row(row: object, *, indexed: bool) -> object:
+    """Replace derived fields if a provider's source changed before publication."""
+    if not indexed or not isinstance(row, dict):
+        return row
+    details = row.get("details")
+    details = details if isinstance(details, Mapping) else {}
+    seen: set[str] = set()
+    for source in _artifact_source_paths(row, details):
+        if not isinstance(source, str) or source in seen or not Path(source).is_absolute():
+            continue
+        seen.add(source)
+        reason = collection_index.collection_error_for(Path(source))
+        if reason:
+            return {
+                "provider": row.get("provider"),
+                "artifact_type": "collection-error",
+                "path": source,
+                "supported": row.get("supported"),
+                # ChangedDuringCollectionError carries EIO. Keep that classification
+                # when a source change is reported as a row instead of raised.
+                "details": {"source_path": source, "parser_error": True, "reason": reason, "errno": errno.EIO},
+            }
+    return row
 
 
 def _shallow_row(item: object) -> object:
@@ -507,6 +557,7 @@ def stream_artifact_collection(
     parser_errors: list[dict[str, str]] = []
     collection_status = "completed"
     id_allocator = ArtifactIdAllocator()
+    indexed = collection_index.index_for(input_root.root_path) is not None
     cancelled = False
     next_check = time.monotonic() + CANCEL_CHECK_SECONDS
     generator = None
@@ -531,7 +582,7 @@ def stream_artifact_collection(
             for index, item in enumerate(source, start=1):
                 # Rows are serialized and dropped right away and nothing below
                 # mutates nested values, so the provider's details are not copied.
-                row = _shallow_row(item)
+                row = checked_artifact_row(_shallow_row(item), indexed=indexed)
                 adapted, error = adapt_artifact_row(
                     row,
                     index=index,

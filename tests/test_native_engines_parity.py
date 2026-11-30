@@ -29,7 +29,13 @@ from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 from rapidtriage.artifacts.windows import registry_engine
-from rapidtriage.core import e01_extract_engine, memscan, native_engines, ntfs_native
+from rapidtriage.core import (
+    collect_engine,
+    e01_extract_engine,
+    memscan,
+    native_engines,
+    ntfs_native,
+)
 from rapidtriage.core.artifact_store import ARTIFACT_ID_ENGINE_PROVENANCE_PREFIXES
 from rapidtriage.core.run import run_triage_mode
 from tests.memscan_synthetic import write_case
@@ -85,6 +91,8 @@ def stale_builds() -> Iterator[None]:
             stack.enter_context(unittest.mock.patch.object(module, "_extension", None))
         ntfs_native.load_native_ntfs_parser.cache_clear()
         stack.callback(ntfs_native.load_native_ntfs_parser.cache_clear)
+        collect_engine.load_collect_extension.cache_clear()
+        stack.callback(collect_engine.load_collect_extension.cache_clear)
         stack.enter_context(unittest.mock.patch.object(native_engines, "checkout_source_digest", return_value="a" * 64))
         yield
 
@@ -136,7 +144,13 @@ class RunEngineParityTests(unittest.TestCase):
 @unittest.skipUnless(REQUIRE or _run_engines_load(), "Rust EVTX/registry/memscan engines not built (python scripts/build-native-accel.py)")
 class StaleBuildRunTests(unittest.TestCase):
     def test_a_stale_build_writes_the_rows_of_a_fresh_one_and_its_notice_only_in_the_run_audit(self) -> None:
+        # Also verify the collection audit when its optional build is present.
+        # CI requires it. A partial local build still exercises the other engines.
+        audited_engines = RUN_ENGINES
+        if REQUIRE or native_engines.load_engine("collect")[0] is not None:
+            audited_engines += ("collect",)
         rust = {spec.env_var: "rust" for spec in native_engines.ENGINES}
+        rust["RAPIDTRIAGE_COLLECTION_INDEX"] = "1"
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "case-root"
             build_run_fixture(root)
@@ -190,7 +204,7 @@ class StaleBuildRunTests(unittest.TestCase):
 
         for name, audit in audits.items():
             entries = {entry["engine"]: entry for entry in audit["provenance"]["options"]["tool_build"]["native_engines"]}
-            for key in RUN_ENGINES:
+            for key in audited_engines:
                 with self.subTest(audit=name, engine=key):
                     entry = entries[key]
                     if name == "fresh":

@@ -32,10 +32,12 @@ import struct
 import zipfile
 import zlib
 from collections.abc import Iterator, Mapping, Sequence
+from contextlib import ExitStack
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
+from . import collection_index
 from .aes_cbc import aes_cbc_decrypt
 from .safe_xml import safe_xml_fromstring
 
@@ -403,8 +405,13 @@ class OleFile:
         return data[:size]
 
 
+def read_document_bytes(path: Path) -> bytes:
+    with collection_index.open_content(path) as stream:
+        return stream.read()
+
+
 def open_ole(path: Path) -> OleFile:
-    return OleFile(path.read_bytes())
+    return OleFile(read_document_bytes(path))
 
 
 # --- HWP 5.0 ------------------------------------------------------------------
@@ -534,11 +541,12 @@ def extract_hwp_text(path: Path) -> DocumentText:
 
 
 def extract_hwpx_text(path: Path, *, max_member_bytes: int = 64 * 1024 * 1024) -> DocumentText:
-    try:
-        archive = zipfile.ZipFile(path)
-    except zipfile.BadZipFile as exc:
-        return DocumentText("", status="error", method="hwpx-zip", reason=f"ZIP 아님: {exc}")
-    with archive:
+    with ExitStack() as handles:
+        stream = handles.enter_context(collection_index.open_content(path))
+        try:
+            archive = handles.enter_context(zipfile.ZipFile(stream))
+        except zipfile.BadZipFile as exc:
+            return DocumentText("", status="error", method="hwpx-zip", reason=f"ZIP 아님: {exc}")
         names = archive.namelist()
         if "META-INF/manifest.xml" in names:
             manifest = archive.read("META-INF/manifest.xml")
@@ -1420,7 +1428,7 @@ def _pdf_form_texts(
 
 
 def extract_pdf_document_text(path: Path, *, max_stream_bytes: int = MAX_DECOMPRESSED_STREAM_BYTES) -> DocumentText:
-    data = path.read_bytes()
+    data = read_document_bytes(path)
     if not data.lstrip()[:5].startswith(b"%PDF"):
         return DocumentText("", status="unsupported", method="pdf-native", reason="PDF 헤더 없음")
     doc = _PdfDocument(data, max_stream_bytes=max_stream_bytes)
