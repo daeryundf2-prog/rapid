@@ -280,6 +280,76 @@ describe("server-masked previews say so in every text view", () => {
     expect(screen.getByTestId("source-redacted-note")).toBeTruthy();
   });
 
+  it("메일: 대화 목록 · 숨은 참조 · 공유 링크가 화면에 나온다", () => {
+    const copied: string[] = [];
+    render(
+      <EmailView
+        runId="run-1"
+        preview={preview({
+          name: "mail.mbox",
+          extension: ".mbox",
+          preview_type: "email",
+          email: {
+            message_count: 2,
+            thread_count: 1,
+            conversation_view: {
+              threads: [
+                {
+                  thread_id: "t1",
+                  subject: "분기 자료",
+                  message_count: 2,
+                  participants: ["a@example.test", "b@example.test"],
+                  first_date: "2026-02-02T09:00:00Z",
+                  last_date: "2026-02-02T11:00:00Z",
+                  attachment_count: 1,
+                },
+              ],
+            },
+            messages: [
+              {
+                index: 1,
+                subject: "분기 자료",
+                from: "a@example.test",
+                to: "b@example.test",
+                cc: "c@example.test",
+                bcc: "hidden@example.test",
+                date: "2026-02-02T09:00:00Z",
+                body_preview: "공유합니다",
+                share_links: [{ url: "https://drive.google.com/file/d/Q1/view", host: "drive.google.com" }],
+              },
+              {
+                index: 2,
+                subject: "Re: 분기 자료",
+                from: "b@example.test",
+                to: "a@example.test",
+                in_reply_to: "<m1@example.test>",
+                body_preview: "받았습니다",
+              },
+            ],
+          },
+        })}
+        terms={[]}
+        onCopy={(text) => copied.push(text)}
+      />,
+    );
+    // 어떻게 오갔는지: one line per conversation, with who was in it and when.
+    const threads = screen.getByTestId("email-threads");
+    expect(threads.textContent).toContain("분기 자료");
+    expect(threads.textContent).toContain("메시지 2개");
+    expect(threads.textContent).toContain("첨부 1개");
+    expect(threads.textContent).toContain("a@example.test, b@example.test");
+    // 누구한테 있는지: Bcc was never shown before.
+    expect(screen.getByText("숨은 참조")).toBeTruthy();
+    expect(screen.getByText("hidden@example.test")).toBeTruthy();
+    expect(screen.getByText("답장 대상")).toBeTruthy();
+    // 드라이브 링크가 언제 나갔는지: the copy carries the date and the sender with the link.
+    expect(screen.getByText("drive.google.com")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "링크·발신 복사" }));
+    expect(copied[0]).toBe(
+      "2026-02-02T09:00:00Z a@example.test → b@example.test : https://drive.google.com/file/d/Q1/view",
+    );
+  });
+
   it("no note when nothing was masked", () => {
     render(
       <SourceView

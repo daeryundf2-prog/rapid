@@ -1054,6 +1054,44 @@
 
 /* Email / media ----------------------------------------------------------- */
 
+/* 대화 목록: one line per thread (누가 · 언제부터 언제까지 · 첨부 몇 개). */
+.email-threads > ol {
+  margin: var(--space-1) 0 0;
+  padding-left: var(--space-4);
+}
+
+.email-threads li {
+  margin-bottom: var(--space-1);
+}
+
+.email-thread-meta,
+.email-thread-people {
+  display: block;
+  font-size: var(--fs-table-aux);
+  color: var(--fg-muted);
+}
+
+/* 공유 링크: the host first, so a Drive link is recognisable before the URL is read. */
+.email-share-links ul {
+  margin: 0;
+  padding-left: var(--space-4);
+}
+
+.email-share-links li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+
+.email-share-host {
+  font-weight: 600;
+}
+
+.email-share-url {
+  overflow-wrap: anywhere;
+}
+
 .email-message {
   padding: var(--space-2) 0;
   border-bottom: 1px solid var(--line);

@@ -117,23 +117,55 @@ export interface EmailAttachment {
   exportable?: boolean;
 }
 
+/** A cloud-storage link found in a message body (email.body_share_links). */
+export interface EmailShareLink {
+  url: string;
+  host: string;
+}
+
 export interface EmailMessage {
   index: number;
   subject?: string;
   from?: string;
   to?: string;
   cc?: string;
+  bcc?: string;
   date?: string;
   message_id?: string;
+  in_reply_to?: string;
+  references?: string;
+  share_links?: EmailShareLink[];
   attachments?: EmailAttachment[];
   attachment_count?: number;
   body_preview?: string;
   body_truncated?: boolean;
 }
 
+/** One thread of the mailbox (email.build_email_conversation_viewer). */
+export interface EmailThread {
+  thread_id?: string;
+  subject?: string;
+  message_count?: number;
+  participants?: string[];
+  first_date?: string;
+  last_date?: string;
+  attachment_count?: number;
+  message_order?: {
+    index?: number;
+    date?: string;
+    from?: string;
+    to?: string;
+    subject?: string;
+    message_id?: string;
+    reply_to?: string;
+  }[];
+}
+
 export interface EmailPreviewPayload {
   message_count?: number;
   messages?: EmailMessage[];
+  thread_count?: number;
+  conversation_view?: { threads?: EmailThread[] };
   parse_diagnostics?: {
     source_truncated?: boolean;
     message_limit_reached?: boolean;

@@ -8,7 +8,7 @@ from collections.abc import Mapping, Sequence
 from email import policy
 from pathlib import Path
 from typing import NamedTuple
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 
 from fastapi import HTTPException
 
@@ -557,6 +557,44 @@ def read_email_messages(source_path: Path, suffix: str) -> list[email.message.Em
     return [source.message for source in sources]
 
 
+# A URL in a mail body, cut at whitespace and the characters that usually close one in prose.
+_BODY_URL = re.compile(r"https?://[^\s<>\"'()\[\]]+", re.IGNORECASE)
+#: Links listed per message; a body full of them is a lead, not a list to render in full.
+MAX_SHARE_LINKS_PER_MESSAGE = 20
+
+
+def body_share_links(body: str) -> list[dict[str, str]]:
+    """Cloud-storage links in a mail body: ``[{url, host, label}]``, in the order they appear.
+
+    "메일유출" asks when a drive link went out. The hosts are the catalogue's ``cloud`` class
+    (``core/derived/url_classes.yaml``), so Drive · OneDrive · Dropbox · MEGA · WeTransfer · 네이버
+    MYBOX stay in one list. A link is a lead, never a finding: the body is quoted beside it.
+    """
+    if not body:
+        return []
+    try:
+        from ...core.derived.url_classes import load_url_classes
+
+        classes = load_url_classes()
+    except (OSError, ValueError, ModuleNotFoundError):
+        # A missing or malformed catalogue must not take the whole mail preview down with it.
+        return []
+    found: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for match in _BODY_URL.finditer(body):
+        url = match.group(0).rstrip(".,;:!?")
+        host = urlparse(url).hostname or ""
+        if not host or classes.classify(host) != "cloud":
+            continue
+        if url in seen:
+            continue
+        seen.add(url)
+        found.append({"url": url, "host": host.lower()})
+        if len(found) >= MAX_SHARE_LINKS_PER_MESSAGE:
+            break
+    return found
+
+
 def summarize_email_message(source: EmailSource, index: int, *, source_path: Path) -> dict[str, object]:
     """Attachments are numbered exactly like the collector row (``attachment_payloads``), so attachment
     ``index`` k here, in the collector row and in the source-email-attachment export are the same bytes.
@@ -596,6 +634,9 @@ def summarize_email_message(source: EmailSource, index: int, *, source_path: Pat
         "from": str(message.get("from") or ""),
         "to": str(message.get("to") or ""),
         "cc": str(message.get("cc") or ""),
+        # A Bcc header survives in the sender's own copy: who else got it is the question a
+        # leak case asks first, and the header was parsed away before the viewer saw it.
+        "bcc": str(message.get("bcc") or ""),
         "date": str(message.get("date") or ""),
         "message_id": str(message.get("message-id") or ""),
         "in_reply_to": str(message.get("in-reply-to") or ""),
@@ -605,6 +646,10 @@ def summarize_email_message(source: EmailSource, index: int, *, source_path: Pat
         "body_preview": body[:EMAIL_BODY_PREVIEW_CHARS],
         "body_truncated": len(body) > EMAIL_BODY_PREVIEW_CHARS,
         "body_redacted": body != raw_body or subject != raw_subject,
+        # 드라이브 링크가 언제 나갔는지: cloud-storage URLs in the body, with the message's own
+        # date right next to them. The host list is the catalogue's (core/derived/url_classes.yaml),
+        # not a second list to keep in step.
+        "share_links": body_share_links(body),
     }
 
 
@@ -1000,12 +1045,22 @@ def build_email_conversation_manifest(
 
 
 def email_thread_key(message: Mapping[str, object]) -> str:
+    """The conversation a message belongs to: the root message's own ``Message-ID``.
+
+    A reply keys on the id it answers (``References`` head, else ``In-Reply-To``), so the root has
+    to key on **its own** id for the two to land in one thread. Keying the root on
+    subject+participants instead left every reply in a thread of its own, which is what the viewer
+    showed. A message with no ``Message-ID`` still falls back to subject+participants.
+    """
     references = str(message.get("references") or "").strip()
     in_reply_to = str(message.get("in_reply_to") or "").strip()
     if references:
         return references.split()[0]
     if in_reply_to:
         return in_reply_to
+    message_id = str(message.get("message_id") or "").strip()
+    if message_id:
+        return message_id
     subject = re.sub(r"^(re|fw|fwd):\s*", "", str(message.get("subject") or ""), flags=re.IGNORECASE).strip().lower()
     participants = "|".join(
         sorted(

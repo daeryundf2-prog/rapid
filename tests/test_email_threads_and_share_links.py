@@ -1,0 +1,159 @@
+"""메일: 누가 받았는지(Cc·Bcc), 어떻게 오갔는지(대화), 드라이브 링크가 언제 나갔는지.
+
+The viewer payload already grouped the mailbox into threads and the console ignored it; Bcc and the
+cloud links in a body were never read at all. These tests pin what the preview now hands over.
+"""
+
+from __future__ import annotations
+
+import tempfile
+import unittest
+from email import policy
+from email.message import EmailMessage
+from pathlib import Path
+
+HAS_FASTAPI = True
+try:
+    from rapidtriage.api.app.email import body_share_links, build_email_preview
+except ModuleNotFoundError as exc:  # pragma: no cover - the server extra is optional
+    if exc.name != "fastapi":
+        raise
+    HAS_FASTAPI = False
+
+
+def message(
+    *,
+    subject: str,
+    sender: str,
+    to: str,
+    body: str,
+    cc: str = "",
+    bcc: str = "",
+    date: str = "",
+    message_id: str = "",
+    in_reply_to: str = "",
+) -> EmailMessage:
+    mail = EmailMessage(policy=policy.SMTP)
+    mail["Subject"] = subject
+    mail["From"] = sender
+    mail["To"] = to
+    if cc:
+        mail["Cc"] = cc
+    if bcc:
+        mail["Bcc"] = bcc
+    if date:
+        mail["Date"] = date
+    if message_id:
+        mail["Message-ID"] = message_id
+    if in_reply_to:
+        mail["In-Reply-To"] = in_reply_to
+    mail.set_content(body)
+    return mail
+
+
+class ShareLinkTests(unittest.TestCase):
+    """The host list is the catalogue's `cloud` class, not a second list."""
+
+    def test_cloud_links_are_picked_out_and_other_links_are_left_alone(self) -> None:
+        if not HAS_FASTAPI:
+            self.skipTest("fastapi is required for the email viewer")
+        body = (
+            "자료는 https://drive.google.com/file/d/ABC123/view?usp=sharing 에 올렸습니다.\n"
+            "백업 https://we.tl/t-XyZ, 사내 위키 https://wiki.example.test/page,\n"
+            "기사 https://news.naver.com/article/1 참고.\n"
+            "같은 링크 다시: https://drive.google.com/file/d/ABC123/view?usp=sharing."
+        )
+        links = body_share_links(body)
+        self.assertEqual(
+            [item["host"] for item in links],
+            ["drive.google.com", "we.tl"],
+            "클라우드 저장소만, 뉴스·사내 위키는 아니다",
+        )
+        # The trailing full stop of the sentence is not part of the URL, and a repeat is one link.
+        self.assertEqual(links[0]["url"], "https://drive.google.com/file/d/ABC123/view?usp=sharing")
+        self.assertEqual(body_share_links(""), [])
+        self.assertEqual(body_share_links("링크 없음"), [])
+
+    def test_a_body_full_of_links_is_capped(self) -> None:
+        if not HAS_FASTAPI:
+            self.skipTest("fastapi is required for the email viewer")
+        from rapidtriage.api.app.email import MAX_SHARE_LINKS_PER_MESSAGE
+
+        body = "\n".join(f"https://drive.google.com/file/d/{index}/view" for index in range(60))
+        self.assertEqual(len(body_share_links(body)), MAX_SHARE_LINKS_PER_MESSAGE)
+
+
+class MailboxPreviewTests(unittest.TestCase):
+    def test_preview_carries_bcc_reply_headers_share_links_and_threads(self) -> None:
+        if not HAS_FASTAPI:
+            self.skipTest("fastapi is required for the email viewer")
+        first = message(
+            subject="분기 자료",
+            sender="a@example.test",
+            to="b@example.test",
+            cc="c@example.test",
+            bcc="hidden@example.test",
+            date="Mon, 2 Feb 2026 09:00:00 +0900",
+            message_id="<m1@example.test>",
+            body="공유합니다 https://drive.google.com/file/d/Q1/view",
+        )
+        reply = message(
+            subject="Re: 분기 자료",
+            sender="b@example.test",
+            to="a@example.test",
+            date="Mon, 2 Feb 2026 11:00:00 +0900",
+            message_id="<m2@example.test>",
+            in_reply_to="<m1@example.test>",
+            body="받았습니다",
+        )
+        other = message(
+            subject="점심",
+            sender="d@example.test",
+            to="a@example.test",
+            date="Tue, 3 Feb 2026 12:00:00 +0900",
+            message_id="<m3@example.test>",
+            body="같이 먹죠",
+        )
+
+        with tempfile.TemporaryDirectory() as temporary:
+            mbox = Path(temporary) / "mail.mbox"
+            mbox.write_bytes(
+                b"".join(
+                    b"From sender@example.test Mon Feb  2 09:00:00 2026\n" + mail.as_bytes(policy=policy.SMTP) + b"\n"
+                    for mail in (first, reply, other)
+                )
+            )
+            preview = build_email_preview(mbox, ".mbox", run_id="run-mail")
+
+        payload = preview["email"]
+        messages = payload["messages"]
+        self.assertEqual(len(messages), 3)
+
+        # 누가 받았는지: Cc was shown before, Bcc was parsed away.
+        self.assertEqual(messages[0]["cc"], "c@example.test")
+        self.assertEqual(messages[0]["bcc"], "hidden@example.test")
+        # 어떻게 오갔는지: the reply names the message it answers.
+        self.assertEqual(messages[1]["in_reply_to"], "<m1@example.test>")
+        # 드라이브 링크가 언제 나갔는지: the link sits on the message that carries its date.
+        self.assertEqual(
+            [link["url"] for link in messages[0]["share_links"]],
+            ["https://drive.google.com/file/d/Q1/view"],
+        )
+        self.assertEqual(messages[1]["share_links"], [])
+        self.assertIn("2026", messages[0]["date"])
+
+        # The two subjects of one conversation group together; 점심 is its own.
+        threads = payload["conversation_view"]["threads"]
+        self.assertEqual(payload["thread_count"], len(threads))
+        by_count = sorted(threads, key=lambda thread: -int(thread["message_count"]))
+        self.assertEqual(int(by_count[0]["message_count"]), 2)
+        self.assertEqual(int(by_count[1]["message_count"]), 1)
+        self.assertTrue(all(thread.get("participants") for thread in threads))
+        self.assertEqual(
+            [entry["message_id"] for entry in by_count[0]["message_order"]],
+            ["<m1@example.test>", "<m2@example.test>"],
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
