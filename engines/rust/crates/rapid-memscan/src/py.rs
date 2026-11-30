@@ -223,6 +223,20 @@ fn xpress_lz77_decompress(py: Python<'_>, data: &[u8], output_size: i64) -> PyRe
     Ok(PyBytes::new_bound(py, &plain).unbind())
 }
 
+/// Printable ASCII runs; same output as `artifacts/windows/system.extract_ascii_strings`.
+#[pyfunction]
+#[pyo3(signature = (data, min_chars = 5))]
+fn extract_ascii_strings(py: Python<'_>, data: &[u8], min_chars: usize) -> PyResult<Vec<String>> {
+    without_gil(py, || crate::strings::extract_ascii_strings(data, min_chars))
+}
+
+/// Printable UTF-16LE runs at both alignments; same output as `extract_utf16_strings`.
+#[pyfunction]
+#[pyo3(signature = (data, min_chars = 4))]
+fn extract_utf16_strings(py: Python<'_>, data: &[u8], min_chars: usize) -> PyResult<Vec<String>> {
+    without_gil(py, || crate::strings::extract_utf16_strings(data, min_chars))
+}
+
 /// Crate version; rapidtriage.core.memscan refuses a build of another version.
 #[pyfunction]
 fn engine_version() -> &'static str {
@@ -242,6 +256,8 @@ fn rapid_memscan_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyPatternScanner>()?;
     module.add_function(wrap_pyfunction!(xpress_huffman_decompress, module)?)?;
     module.add_function(wrap_pyfunction!(xpress_lz77_decompress, module)?)?;
+    module.add_function(wrap_pyfunction!(extract_ascii_strings, module)?)?;
+    module.add_function(wrap_pyfunction!(extract_utf16_strings, module)?)?;
     module.add_function(wrap_pyfunction!(engine_version, module)?)?;
     Ok(())
 }

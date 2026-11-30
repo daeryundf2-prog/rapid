@@ -15,6 +15,7 @@
 
 pub mod residue;
 pub mod scan;
+pub mod strings;
 pub mod xpress_huffman;
 pub mod xpress_lz77;
 
@@ -24,4 +25,5 @@ mod py;
 /// Bumped whenever the Python-facing API changes; must equal `MEMSCAN_NATIVE_ABI_VERSION` in
 /// `rapidtriage/core/memscan.py`.
 // 2: ResidueReader.failed_read (a build without it must not load).
-pub const ABI_VERSION: u32 = 2;
+// 3: extract_ascii_strings / extract_utf16_strings.
+pub const ABI_VERSION: u32 = 3;
