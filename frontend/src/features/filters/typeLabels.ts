@@ -55,6 +55,7 @@ export const UNLISTED_TYPE_LABELS: Readonly<Record<string, string>> = {
   "kakaotalk-memory-key-residue": "카카오톡 메모리 키 잔존",
   "kakaotalk-memory-sqlite-carve": "카카오톡 메모리 SQLite 카빙",
   "kakaotalk-memory-residue-source": "카카오톡 메모리 잔존 출처",
+  "kakaotalk-memory-analysis-summary": "카카오톡 메모리 분석 요약",
   "sticky-note": "스티커 메모",
 };
 
