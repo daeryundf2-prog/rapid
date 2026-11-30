@@ -93,7 +93,7 @@ const AUDIT_LOG_CLEAR: EventMeaning = {
 const SCRIPT_BLOCK: EventMeaning = {
   meaning: "PowerShell이 처리한 스크립트 블록 내용입니다.",
   trigger:
-    "스크립트 블록 로깅으로 PowerShell 코드가 기록될 때 남습니다. 이 기록만으로 스크립트의 결과까지 알 수 없습니다.",
+    "스크립트 블록 로깅으로 PowerShell 코드가 기록될 때 남습니다. 정책이 꺼져 있어도 의심 키워드가 든 블록은 자동으로(경고 수준) 기록될 수 있으므로, 이 기록만으로 정책이 켜져 있었다고 볼 수 없습니다. 스크립트의 결과도 이 기록만으로는 알 수 없습니다.",
   fields: {
     scriptblocktext: "처리한 스크립트 내용 또는 여러 기록으로 나뉜 조각.",
     scriptblockid: "같은 스크립트 블록에 속한 조각을 대조할 식별자.",

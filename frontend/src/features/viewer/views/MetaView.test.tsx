@@ -487,6 +487,18 @@ describe("MetaView evidence-first record (viewer redesign)", () => {
     expect(table).not.toContain("출발지를 알 수 없습니다");
   });
 
+  it("4104: says suspicious blocks are logged even with script block logging off", () => {
+    render4624({
+      timestamp: LOGON.timestamp,
+      event_id: "4104",
+      provider_name: "Microsoft-Windows-PowerShell",
+      channel: "Microsoft-Windows-PowerShell/Operational",
+      event_data: { ScriptBlockText: "Get-Process", ScriptBlockId: "abc" },
+    });
+    const explanation = screen.getByRole("region", { name: "이벤트 해설" }).textContent ?? "";
+    expect(explanation).toContain("정책이 꺼져 있어도 의심 키워드가 든 블록은 자동으로");
+  });
+
   it("a per-file event-log row gets no event explanation or time-source note", () => {
     render4624(
       { source_format: "evtx", parser: "windows-eventlog-inventory", channel: "Security" },
