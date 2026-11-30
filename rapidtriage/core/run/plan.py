@@ -421,6 +421,8 @@ def build_run_plan(
                 or (task_id == MEMORY_RESIDUE_TASK and not memory_residue)
             ):
                 task.update(status="skipped", reason=REASON_OPTION_OFF)
+                if task_id == MEMORY_RESIDUE_TASK and _memory_residue_enabled(mode, None):
+                    task["requested_by"] = dict(requested)
             elif task_id == "persist" and not case_db:
                 task.update(status="skipped", reason=REASON_CASE_DB_OFF)
             tasks.append(task)

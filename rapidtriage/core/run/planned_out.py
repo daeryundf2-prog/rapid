@@ -64,7 +64,8 @@ def planned_out_artifact_payload(input_root: InputRoot, kind: str, records_path:
         },
         "summary": {
             "artifact_count": 0, "artifact_type_counts": {}, "parser_error_count": 0,
-            "collection_status": "skipped", "collection_notes": [REASON_OPTION_OFF],
+            "collection_status": "skipped", "skip_reasons": {REASON_OPTION_OFF: 1},
+            "collection_notes": [REASON_OPTION_OFF],
         },
         "parser_errors": [],
         "artifacts": [],
@@ -155,7 +156,7 @@ def partial_provider_kinds(plan: Mapping[str, object] | None) -> list[str]:
         for task in iter_tasks(plan)
         if task.get("type") == "provider"
         and task.get("status") in {"partial", "cancelled", "skipped", "failed"}
-        and task.get("reason") != REASON_OPTION_OFF
+        and (task.get("reason") != REASON_OPTION_OFF or task.get("requested_by"))
     ]
 
 
