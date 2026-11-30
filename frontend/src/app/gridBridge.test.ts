@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { DEFAULT_SEARCH_OPTIONS } from "../api/keywordPacks";
 import type { GridRow } from "../contracts/collection";
+import { useSearchState } from "../features/case/searchState";
 import { useGridLocalStore } from "../features/grid/adapter";
 import { parseHash } from "../router";
 import { resetAppStore, useAppStore } from "../state/store";
-import { DEFAULT_SEARCH_OPTIONS } from "../api/keywordPacks";
-import { useSearchState } from "../features/case/searchState";
 import { connectGridToShell, searchSpec } from "./gridBridge";
 
 const s = () => useAppStore.getState();
