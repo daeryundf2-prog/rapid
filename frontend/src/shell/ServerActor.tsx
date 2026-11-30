@@ -58,8 +58,12 @@ export function ServerActor() {
   const tooltip = `${label.text}\n${label.title}`;
   return (
     <>
+      {/* "기록 이름" stays whole; only the name yields with "…" (#121 review), the tooltip keeps it. */}
       <span className="status-actor" data-testid="status-actor" title={tooltip}>
-        {label.text}
+        <span>기록 이름 </span>
+        <span className="status-actor-value">
+          <span>{who?.actor || "미지정"}</span>
+        </span>
       </span>
       <span className="status-actor-compact">
         <button

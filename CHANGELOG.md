@@ -441,8 +441,9 @@
   the status hint's divider over the run facts "완료 · 오류 n": at 390 px once
   the verdict-key status hint and zone menu sat in the same bar, and from 721
   to about 840 px whenever the server names someone (a token owner or
-  `RAPIDTRIAGE_REVIEWER`). The run facts no longer shrink, so nothing draws
-  over them (F22); the recording name yields instead and ends in "…", its
+  `RAPIDTRIAGE_REVIEWER`). The run facts never shrink below their status,
+  "오류 n" and action, so nothing draws over them (F22); the recording name
+  yields instead and ends in "…", its
   tooltip naming it in full. On phones (≤ 720 px) it folds into a person
   button named "기록 이름 …" whose popover shows the name and what it means;
   below 480 px "연결됨" keeps only its dot on screen to make room (screen
@@ -450,6 +451,21 @@
   bar instead of being cut off by it
   (`frontend/e2e/workbench.spec.ts`, status bar at 390, 721, 768 and 1280
   with and without a recording name, all six colour modes).
+- While a run was running, stopped (중단됨/취소됨), failed or the server was
+  unreachable, the console status bar's wider run facts pushed the zone,
+  "기록 이름", the connection state — and at 360–430 px even 취소 / 이어서
+  실행 — off the bar's right edge, where it cut them away; at 390 px "연결
+  끊김" read as "연결". The bar now folds lower-priority facts first as it
+  narrows: the plan line ("그룹 · 태스크 · 실행 중: …") yields with "…" at any
+  width; below 1280 px the zone select becomes the zone menu and a stalled
+  run's heartbeat age moves into the "응답 없음" tooltip; below 1024 px the
+  run id, elapsed time and 진행 상세… step aside; on phones "서버 재시작" steps
+  aside and 취소 / 이어서 실행 / 재시도 show as icon buttons with their names.
+  A stalled run shows "응답 없음" instead of a progress bar that no longer
+  moves. The run's status, "오류 n", its action, "기록 이름" (at least "기록
+  이름 k…"), the zone and a written "연결 끊김" stay on the bar at every width
+  (`frontend/e2e/workbench.spec.ts`, running, stalled, interrupted,
+  cancelled, failed, completed and offline at 360–1440 px).
 - Console status badges (정상·경고·오류·정보) on a hovered table row or a
   selected row fell under the mode's text minimum: their 12 % tint was
   transparent, so a hovered row (surface-2) darkened or lightened it — light

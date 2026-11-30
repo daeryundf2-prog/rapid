@@ -758,13 +758,14 @@ kbd {
   padding: 0 var(--space-2);
 }
 
-/* The run facts never clip or shrink (F22): id, status and 오류 n stay whole, and the box holds
-   them, so nothing after it (ContextHint's divider, 기록 이름) draws over "오류 n". */
+/* The run cell shrinks only by its plan line (F22, #121 review): id, status, 오류 n and the run's
+   action never clip, and the box holds them, so nothing after it (ContextHint's divider, 기록
+   이름) draws over "오류 n". Narrower bars fold the lower-priority facts (media blocks below). */
 .status-run {
   display: flex;
   align-items: center;
   gap: var(--space-3);
-  flex: none;
+  flex: 0 1 auto;
 }
 
 /* One run fact group ("런 … · 완료 · 오류 0"), then the run actions behind a divider. */
@@ -772,18 +773,33 @@ kbd {
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
-  min-width: 0;
 }
 
 .status-group > * {
   flex: none;
 }
 
-/* The plan text ("그룹 7/23 · 태스크 19/36 · 실행 중: …") is the one run fact that clips; 진행 상세 has it all. */
+/* The plan text ("그룹 7/23 · 태스크 19/36 · 실행 중: …") is the one run fact that clips; 진행 상세 has
+   it all. A minmax(0, max-content) track gives it no minimum width, so the run cell's own minimum
+   is its whole facts and it yields only this line, down to nothing with its divider. */
 .status-group > .status-text {
+  display: grid;
+  grid-template-columns: minmax(0, max-content);
   flex: 0 1 auto;
-  min-width: 0;
   max-width: 40ch;
+}
+
+.status-text > span {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  overflow: hidden;
+}
+
+.status-text > span > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .status-sep {
@@ -802,11 +818,6 @@ kbd {
 .status-connection-wrap > .status-dot {
   width: 6px;
   height: 6px;
-}
-
-.status-text {
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .status-actions {
@@ -842,10 +853,25 @@ kbd {
   color: var(--danger);
 }
 
-/* 기록 이름 yields before the run facts (#121 review P2): a long name ends in "…", the tooltip keeps it. */
+/* 기록 이름 yields after the plan line (#121 review): "기록 이름" stays whole, a long name ends in
+   "…" (the tooltip keeps it), and the label never shrinks to nothing. */
 .status-actor {
+  display: inline-flex;
   flex: 0 1 auto;
-  min-width: 0;
+}
+
+.status-actor > * {
+  flex: none;
+  white-space: pre;
+}
+
+.status-actor > .status-actor-value {
+  display: grid;
+  grid-template-columns: minmax(2ch, max-content);
+  flex: 0 1 auto;
+}
+
+.status-actor-value > span {
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -948,7 +974,9 @@ kbd {
   font-size: var(--fs-aux);
 }
 
-/* The timezone menu only replaces the inline select on narrow bars (F22). */
+/* The timezone menu replaces the inline select below 1280 px (F22, #121 review): the select and
+   its "시간대 UTC+09:00" label took 274 px a running run's facts need; the trigger still names the
+   zone ("+09:00"). */
 .status-tz-menu {
   display: none;
 }
@@ -961,22 +989,42 @@ kbd {
   font: inherit;
 }
 
+/* The status bar folds by priority as it narrows (#121 review P2): the plan line yields first (at
+   any width), then below 1280 the zone select and the heartbeat age (its tooltip keeps it), below
+   1024 the run id (the case picker names the case), the elapsed time and 진행 상세, and on phones
+   the plan line, "서버 재시작", 기록 이름 as text and the action labels. The run's status, 오류 n,
+   its action (취소 / 이어서 실행 / 재시도), 기록 이름, the zone and the connection state stay. */
+@media (max-width: 1279.98px) {
+  .statusbar .status-tz,
+  .status-run .status-stale-age {
+    display: none;
+  }
+
+  .statusbar .status-tz-menu {
+    display: inline-flex;
+  }
+}
+
 @media (max-width: 1023.98px) {
-  .status-hint-keys {
+  .status-hint-keys,
+  .status-run .status-run-id,
+  .status-run .status-elapsed,
+  .status-run [data-testid="run-plan-open"] {
     display: none;
   }
 }
 
 @media (max-width: 720px) {
-  /* Phones (F22): the run facts stay whole, so 기록 이름 (ServerActor) folds into its person
-     button and the zone into its menu; as text they drew over "완료 · 오류 n" at 390. */
+  /* Phones (F22): 기록 이름 (ServerActor) folds into its person button and the run's action into
+     its icon (the name stays its accessible name and tooltip); as text they drew over "완료 ·
+     오류 n" at 390 or were pushed off the bar. */
   .statusbar .status-hint,
-  .statusbar .status-tz,
   .statusbar .status-actor,
   .statusbar .status-actor-sep,
   .status-progress,
-  .status-run .status-text,
-  .status-run [data-testid="run-plan-open"] {
+  .status-run .status-plan,
+  .status-run .status-restart,
+  .status-actions .keycap {
     display: none;
   }
 
@@ -988,8 +1036,18 @@ kbd {
     flex: 1;
   }
 
-  .statusbar .status-tz-menu {
-    display: inline-flex;
+  .statusbar .status-actions .button {
+    width: 22px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .status-actions .button > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
 
   .statusbar {
@@ -999,14 +1057,25 @@ kbd {
 }
 
 @media (max-width: 480px) {
-  /* Narrowest phones (F22): "연결됨" leaves its dot on screen so the person button fits; screen
-     readers still read it, and 연결 중… / 연결 끊김 stay written. */
-  .statusbar .status-connection.ok {
+  /* Narrowest phones (F22): "연결됨" leaves its dot on screen and the zone menu its clock (named
+     "표시 시간대: UTC+09:00"); screen readers still read both, and 연결 중… / 연결 끊김 stay written.
+     The run cell tightens its gaps. */
+  .statusbar .status-connection.ok,
+  .statusbar .status-tz-trigger > span {
     position: absolute;
     width: 1px;
     height: 1px;
     overflow: hidden;
     clip-path: inset(50%);
+  }
+
+  .status-run,
+  .status-group {
+    gap: var(--space-1);
+  }
+
+  .status-actions {
+    padding-left: var(--space-1);
   }
 }
 
