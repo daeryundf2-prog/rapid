@@ -784,6 +784,7 @@ export const DOMAINS: readonly DomainDef[] = [
       { id: "exec-cataly-hub", label: "Cataly 허브 기록", target: a("cataly-hub") },
       { id: "exec-dori-state", label: "dori 레인·워크로그 기록", target: a("dori-state") },
       { id: "exec-herdr-sessions", label: "herdr 패널·세션 기록", target: a("herdr-sessions") },
+      { id: "exec-orca-bots", label: "Orca 봇·작업 기록", target: a("orca-bots") },
       { id: "exec-search-index", label: "Windows 검색 색인", target: a("windows-search-index") },
       {
         id: "exec-powershell",

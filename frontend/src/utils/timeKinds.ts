@@ -147,6 +147,9 @@ export const TIMESTAMP_KIND_LABELS: Readonly<Record<string, string>> = {
   // herdr layouts and agent-detection checks (artifacts/ai_agent_herdr.py).
   "layout-preserved": "패널 배치 사본 보관",
   "detection-checked": "감지 규칙 확인",
+  // Orca Bots cloud profile and session file (artifacts/ai_agent_orca.py).
+  linked: "계정 연결",
+  "session-saved": "세션 저장",
   // KakaoTalk shared picture: the time is read from the file name (local time, zone unknown).
   saved: "저장(파일 이름)",
   // Cloud sync (cloud_sync.py: f"cloud-{operation}" over OPERATION_LABELS, plus item times).

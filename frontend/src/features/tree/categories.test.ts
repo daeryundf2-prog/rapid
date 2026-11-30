@@ -21,6 +21,7 @@ const ENGINE_KINDS = [
   "gemini-cli",
   "omp-pi",
   "herdr-sessions",
+  "orca-bots",
   "android-apk",
   "browser",
   "cloud-export",

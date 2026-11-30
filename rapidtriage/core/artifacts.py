@@ -55,6 +55,9 @@ DEFAULT_COLLECTOR_OPTIONS: dict[str, dict[str, object]] = {
     # herdr pane scrollback (``session-history.json``) is exported as metadata and a hash unless the examiner
     # opts in; the payload's ``collector_options`` records the choice.
     "herdr-sessions": {"pane_history_text": False},
+    # Orca bot memory (``SOUL.md``, ``MEMORY.md``, ``memory/*.md`` and memory change lines) is exported as counts
+    # and a hash unless the examiner opts in; the payload's ``collector_options`` records the choice.
+    "orca-bots": {"bot_memory_text": False},
 }
 
 
