@@ -1,5 +1,5 @@
 {
- "version": "d4804b650d3b86c0",
+ "version": "053ce87be41c6bb3",
  "families": [
   {
    "id": "sam-account",
@@ -6840,6 +6840,94 @@
    ]
   },
   {
+   "id": "kakaotalk-memory",
+   "label": "카카오톡 메모리 잔흔",
+   "types": [],
+   "prefixes": [
+    "kakaotalk-memory-"
+   ],
+   "kinds": [
+    "kakaotalk-memory"
+   ],
+   "core_columns": [
+    {
+     "key": "timestamp",
+     "label": "시각",
+     "aliases": [
+      "send_at_utc"
+     ],
+     "format": "time",
+     "ts_kind": "event"
+    },
+    {
+     "key": "message",
+     "label": "메시지"
+    },
+    {
+     "key": "author_id",
+     "semantic": "account",
+     "label": "보낸이 ID",
+     "format": "mono"
+    },
+    {
+     "key": "chat_id",
+     "label": "대화방 ID",
+     "format": "mono"
+    },
+    {
+     "key": "deleted",
+     "label": "삭제 표시"
+    },
+    {
+     "key": "message_type",
+     "label": "메시지 종류"
+    },
+    {
+     "key": "log_id",
+     "label": "로그 ID",
+     "format": "mono"
+    },
+    {
+     "key": "sqlite_status",
+     "label": "SQLite 상태"
+    },
+    {
+     "key": "carved_size",
+     "label": "카빙 크기",
+     "format": "bytes"
+    },
+    {
+     "key": "reportability",
+     "label": "보고 등급"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "tables",
+     "label": "테이블"
+    },
+    {
+     "key": "truncated",
+     "label": "잘림"
+    },
+    {
+     "key": "validation_guidance",
+     "label": "검증 안내"
+    },
+    {
+     "key": "source_path",
+     "semantic": "path",
+     "label": "원본 경로",
+     "format": "path"
+    },
+    {
+     "key": "parser_version",
+     "label": "파서 버전"
+    }
+   ],
+   "rules": []
+  },
+  {
    "id": "kakaotalk",
    "label": "카카오톡 후보",
    "types": [],
@@ -8534,13 +8622,222 @@
    "rules": []
   },
   {
+   "id": "memory-row",
+   "label": "메모리 분석 행",
+   "types": [
+    "memory-process",
+    "memory-cmdline",
+    "memory-network",
+    "memory-malfind",
+    "memory-artifact"
+   ],
+   "core_columns": [
+    {
+     "key": "timestamp",
+     "label": "시각",
+     "format": "time",
+     "ts_kind": "event"
+    },
+    {
+     "key": "process_name",
+     "semantic": "path",
+     "label": "프로세스",
+     "format": "path"
+    },
+    {
+     "key": "pid",
+     "label": "프로세스 ID (PID)",
+     "format": "mono"
+    },
+    {
+     "key": "ppid",
+     "label": "부모 PID",
+     "format": "mono"
+    },
+    {
+     "key": "command_line",
+     "label": "명령줄",
+     "format": "mono"
+    },
+    {
+     "key": "local_address",
+     "label": "로컬 주소",
+     "format": "mono"
+    },
+    {
+     "key": "foreign_address",
+     "label": "상대 주소",
+     "format": "mono"
+    },
+    {
+     "key": "state",
+     "label": "상태·프로토콜"
+    },
+    {
+     "key": "risk_flags",
+     "label": "위험 표시"
+    },
+    {
+     "key": "plugin",
+     "label": "플러그인"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "process_key",
+     "label": "프로세스 키",
+     "format": "mono"
+    },
+    {
+     "key": "parent_process_key",
+     "label": "부모 프로세스 키",
+     "format": "mono"
+    },
+    {
+     "key": "command_line_indicators",
+     "label": "명령줄 단서"
+    },
+    {
+     "key": "offset",
+     "label": "오프셋",
+     "format": "mono"
+    },
+    {
+     "key": "risk_score",
+     "label": "위험 점수",
+     "format": "number"
+    },
+    {
+     "key": "reconstruction_status",
+     "label": "재구성 상태"
+    },
+    {
+     "key": "validation_status",
+     "label": "검증 상태"
+    },
+    {
+     "key": "memory_file_kind",
+     "label": "메모리 파일 종류"
+    },
+    {
+     "key": "source_path",
+     "label": "원본 경로",
+     "format": "path"
+    }
+   ],
+   "rules": []
+  },
+  {
+   "id": "disk-memory-file",
+   "label": "페이지파일·하이버네이션",
+   "types": [
+    "disk-memory-file-indicators"
+   ],
+   "core_columns": [
+    {
+     "key": "timestamp",
+     "label": "시각",
+     "format": "time",
+     "ts_kind": "event"
+    },
+    {
+     "key": "memory_file_kind",
+     "label": "파일 종류"
+    },
+    {
+     "key": "source_path",
+     "semantic": "path",
+     "label": "경로",
+     "format": "path"
+    },
+    {
+     "key": "source_size",
+     "label": "크기",
+     "format": "bytes"
+    },
+    {
+     "key": "risk_flags",
+     "label": "위험 표시"
+    },
+    {
+     "key": "url_candidate_count",
+     "label": "URL 후보",
+     "format": "number"
+    },
+    {
+     "key": "private_browsing_candidate_count",
+     "label": "시크릿 모드 후보",
+     "format": "number"
+    },
+    {
+     "key": "search_query_candidate_count",
+     "label": "검색어 후보",
+     "format": "number"
+    },
+    {
+     "key": "ai_service_candidate_count",
+     "label": "AI 서비스 후보",
+     "format": "number"
+    },
+    {
+     "key": "scan_truncated",
+     "label": "스캔 잘림"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "indicator_pivots",
+     "label": "지표 후보"
+    },
+    {
+     "key": "ai_services",
+     "label": "AI 서비스"
+    },
+    {
+     "key": "query_term_samples",
+     "label": "검색어 표본"
+    },
+    {
+     "key": "environment_block_paths",
+     "semantic": "path",
+     "label": "환경 블록 경로",
+     "format": "path"
+    },
+    {
+     "key": "scan_limit_bytes",
+     "label": "스캔 상한",
+     "format": "bytes"
+    },
+    {
+     "key": "hash_status",
+     "label": "해시 상태"
+    },
+    {
+     "key": "risk_score",
+     "label": "위험 점수",
+     "format": "number"
+    },
+    {
+     "key": "triage_recommendation",
+     "label": "다음 확인"
+    },
+    {
+     "key": "coverage_status",
+     "label": "처리 상태"
+    }
+   ],
+   "rules": []
+  },
+  {
    "id": "crash-dump",
    "label": "크래시 덤프",
    "types": [
-    "crash-dump-indicators"
-   ],
-   "prefixes": [
-    "memory-"
+    "crash-dump-indicators",
+    "memory-dump",
+    "memory-dump-bounded-scan",
+    "memory-dump-indicators",
+    "memory-volatility",
+    "memory-volatility-artifacts"
    ],
    "core_columns": [
     {
@@ -12207,8 +12504,7 @@
    "types": [
     "windows-usb-device",
     "registry-usb",
-    "usb-setupapi-device-install-candidate",
-    "usb-setupapi-device"
+    "usb-setupapi-device-install-candidate"
    ],
    "core_columns": [
     {
@@ -12267,28 +12563,16 @@
      "aliases": [
       "device_class_id"
      ]
-    },
-    {
-     "key": "last_arrival_at",
-     "label": "마지막 연결",
-     "format": "time",
-     "ts_kind": "last-connected"
-    },
-    {
-     "key": "last_removal_at",
-     "label": "마지막 분리",
-     "format": "time",
-     "ts_kind": "last-removal"
-    },
+    }
+   ],
+   "aux_columns": [
     {
      "key": "drive_letters",
      "label": "드라이브 문자",
      "aliases": [
       "drive_letter"
      ]
-    }
-   ],
-   "aux_columns": [
+    },
     {
      "key": "volume_guids",
      "semantic": "device",
@@ -12332,6 +12616,18 @@
      "label": "설치",
      "format": "time",
      "ts_kind": "installed"
+    },
+    {
+     "key": "last_arrival_at",
+     "label": "마지막 연결",
+     "format": "time",
+     "ts_kind": "last-connected"
+    },
+    {
+     "key": "last_removal_at",
+     "label": "마지막 분리",
+     "format": "time",
+     "ts_kind": "last-removal"
     },
     {
      "key": "usb_key_last_written_at",
