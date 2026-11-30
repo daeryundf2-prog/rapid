@@ -72,37 +72,53 @@ describe("API row -> GridRow mapping", () => {
   });
 
   // core/docs.py writes text_length = 0 for every document whose text was never read: a 51 MB
-  // ledger (too-large), an encrypted or HWP-unsupported file, a parse error. Those are 모름, not 0.
+  // ledger (too-large), an encrypted or HWP-unsupported file, a parse error. A scan (no-text,
+  // image-only pages) and a numbers-only .xls (no-text, only its sheet names read) hold content
+  // too. Those are 모름, not a count.
   it.each([
-    ["too-large", "csv file exceeds text extraction size limit", "크기 초과"],
-    ["encrypted", "암호화/배포용 문서: 본문 복호화 불가", "암호화"],
-    ["unsupported", "지원하지 않는 형식", "지원 안 함"],
-    ["binary-rejected", "비인쇄 문자 비율 80% > 30%", "본문 아님(이진)"],
-    ["error", "BadZipFile: File is not a zip file", "추출 오류"],
-  ])("docs: 글자 수 of a %s document is unknown (with the reason), never 0", (status, reason, label) => {
-    const row = map(
-      "docs",
-      {
-        path: "C:/ev/ledger-big.csv",
-        kind: "csv",
-        size: 51_004_000,
-        text_status: status,
-        text_reason: reason,
-        text_length: 0,
-      },
-      0,
-    );
-    expect(row.fields.textLength).toBeNull();
-    const column = COLLECTIONS.docs.columns.find((c) => c.id === "textLength");
-    expect(column?.value(row)).toBeNull();
-    expect(column?.format?.(row)).toBe("모름");
-    expect(column?.tooltip?.(row)).toBe(`본문을 추출하지 못해 글자 수를 모릅니다 — ${label}: ${reason}`);
-    // The suggested 글자 수 filter (cf=textLength>500) keeps it: an unread document is not a hollow one.
-    const resolve = (id: string) => COLLECTIONS.docs.columns.find((c) => c.id === id);
-    const stub = map("docs", { path: "C:/ev/s.docx", text_status: "no-text", text_length: 0 }, 1);
-    const filter = [{ col: "textLength", op: ">" as const, value: "500" }];
-    expect(applyColumnFilters([row, stub], filter, resolve)).toEqual([row]);
-  });
+    ["too-large", "csv file exceeds text extraction size limit", "크기 초과", 0],
+    ["encrypted", "암호화/배포용 문서: 본문 복호화 불가", "암호화", 0],
+    ["unsupported", "지원하지 않는 형식", "지원 안 함", 0],
+    ["binary-rejected", "비인쇄 문자 비율 80% > 30%", "본문 아님(이진)", 0],
+    ["error", "BadZipFile: File is not a zip file", "추출 오류", 0],
+    ["no-text", "텍스트 레이어 없음(이미지 전용 페이지 1/1): OCR 필요", "이미지만", 0],
+    ["no-text", "문자열 셀 없음(숫자만 있거나 빈 통합 문서)", "숫자만", 4],
+  ])(
+    "docs: 글자 수 of a %s document (%s) is unknown (with the reason), never a count",
+    (status, reason, label, length) => {
+      const row = map(
+        "docs",
+        {
+          path: "C:/ev/ledger-big.csv",
+          kind: "csv",
+          size: 51_004_000,
+          text_status: status,
+          text_reason: reason,
+          text_length: length,
+        },
+        0,
+      );
+      expect(row.fields.textLength).toBeNull();
+      const column = COLLECTIONS.docs.columns.find((c) => c.id === "textLength");
+      expect(column?.value(row)).toBeNull();
+      expect(column?.format?.(row)).toBe("모름");
+      expect(column?.tooltip?.(row)).toBe(`본문을 추출하지 못해 글자 수를 모릅니다 — ${label}: ${reason}`);
+      // The suggested 글자 수 filter (cf=textLength>500) keeps it: an unread document is not a hollow one.
+      const resolve = (id: string) => COLLECTIONS.docs.columns.find((c) => c.id === id);
+      const stub = map(
+        "docs",
+        {
+          path: "C:/ev/s.docx",
+          text_status: "no-text",
+          text_reason: "추출 가능한 텍스트 없음",
+          text_length: 0,
+        },
+        1,
+      );
+      const filter = [{ col: "textLength", op: ">" as const, value: "500" }];
+      expect(applyColumnFilters([row, stub], filter, resolve)).toEqual([row]);
+    },
+  );
 
   it("docs: a row with no text_status and 0 characters is unknown too (older runs could not tell)", () => {
     const row = map("docs", { path: "C:/ev/old.pdf", kind: "pdf", text_length: 0 }, 0);

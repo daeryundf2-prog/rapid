@@ -8,6 +8,7 @@ export const TEXT_STATUS_LABELS: Readonly<Record<string, string>> = {
   "no-text": "본문 없음",
   encrypted: "암호화",
   "image-only": "이미지만",
+  "numbers-only": "숫자만",
   "binary-rejected": "본문 아님(이진)",
   unsupported: "지원 안 함",
   "too-large": "크기 초과",
@@ -15,20 +16,33 @@ export const TEXT_STATUS_LABELS: Readonly<Record<string, string>> = {
 };
 
 /**
- * Korean text state of a docs row. A `no-text` PDF whose reason names image-only pages
- * ("이미지 전용 페이지 …: OCR 필요") reads "이미지만".
+ * Korean text state of a docs row. A `no-text` document whose reason says its content was not
+ * read as text reads "이미지만" (a scan: "이미지 전용 페이지 …: OCR 필요") or "숫자만" (an .xls
+ * with "문자열 셀 없음(숫자만 …)").
  */
 export function textStatusLabel(status: string, reason = ""): string {
   if (!status) return "";
-  if (status === "no-text" && /이미지|image/i.test(reason)) return TEXT_STATUS_LABELS["image-only"] as string;
+  const unread = status === "no-text" ? unreadContent(reason) : null;
+  if (unread) return TEXT_STATUS_LABELS[unread] as string;
   return TEXT_STATUS_LABELS[status] ?? status;
 }
 
-/** `text_length` when the text was actually read (ok / no-text, or an older row with a count); else null. */
+/** The kind of content a `no-text` reason says was there but not read as text; null = genuinely empty. */
+function unreadContent(reason: string): "image-only" | "numbers-only" | null {
+  if (/이미지|image|OCR/i.test(reason)) return "image-only";
+  if (/숫자/.test(reason)) return "numbers-only";
+  return null;
+}
+
+/**
+ * `text_length` when the text was actually read: ok, a genuinely empty no-text, or an older row
+ * with a count. A scan or a numbers-only workbook (no-text with such a reason) is unknown, not 0.
+ */
 function textLengthOf(raw: Record<string, unknown>): number | null {
   if (typeof raw.text_length !== "number") return null;
   const status = str(raw.text_status);
-  if (status === "ok" || status === "no-text") return raw.text_length;
+  if (status === "ok") return raw.text_length;
+  if (status === "no-text") return unreadContent(str(raw.text_reason)) ? null : raw.text_length;
   return !status && raw.text_length > 0 ? raw.text_length : null;
 }
 
