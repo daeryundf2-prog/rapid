@@ -7,7 +7,7 @@ import { parseFlags } from "../../flags/flags";
 import { kindsForCategory } from "../../tree/categories";
 import { serverPathFilter } from "../gridUtils";
 import type { CollectionDef, ColumnSpec } from "../types";
-import { recordHighlight, registryCellKindLabel, summarizeArtifact } from "./artifactSummary";
+import { AGENT_ROLE_KO, recordHighlight, registryCellKindLabel, summarizeArtifact } from "./artifactSummary";
 import {
   col,
   currentTimezone,
@@ -28,6 +28,8 @@ import { typeChipCell } from "./StatusCells";
 /** Row time = first of these details keys. Same order as the server's `sort=timestamp` (plan §4.1). */
 export const TIME_KEYS = [
   "timestamp",
+  // Coding-agent transcripts (agent-* rows) carry only this normalized time (ai_agent_records.Source.row).
+  "timestamp_utc",
   "time",
   "time_created",
   "last_run_at",
@@ -386,12 +388,40 @@ export const MESSENGER_DIRECTION_KO: Readonly<Record<string, string>> = {
   불명: "불명",
 };
 
+/**
+ * 코딩 에이전트 사용 기록 (claude-code · codex-cli · gemini-cli · omp-pi · editor-chat): one row is one
+ * transcript turn (ai_agent_records.Source.row). The examiner's question is "which prompt produced
+ * which answer", so 본문 (the message / tool text) is a default column beside 역할 · 도구 · 모델;
+ * 명령 · 세션 · 작업 폴더 stay one click away in the column menu.
+ */
+const AI_AGENT_COLUMNS: KindColumnDef[] = [
+  {
+    header: "역할",
+    keys: ["role"],
+    width: 90,
+    display: (value) => AGENT_ROLE_KO[String(value ?? "").toLowerCase()] ?? String(value ?? ""),
+    tooltip: (details) => (details.role ? `원래 값: ${String(details.role)}` : ""),
+  },
+  { header: "본문", keys: ["text"], width: 420 },
+  { header: "도구", keys: ["tool_name"], width: 140 },
+  { header: "모델", keys: ["model"], width: 150 },
+  { header: "명령", keys: ["command_line"], width: 280, mono: true, presets: [] },
+  { header: "세션", keys: ["session_id"], width: 200, mono: true, presets: [] },
+  { header: "작업 폴더", keys: ["cwd"], width: 220, presets: [] },
+];
+
 export const KIND_COLUMNS: Record<string, KindColumnDef[]> = {
   eventlog: [
     { header: "레벨", keys: ["level"], width: 80 },
     { header: "컴퓨터", keys: ["computer"], width: 160 },
     { header: "사용자", keys: ["user_name"], width: 140 },
   ],
+  // 코딩 에이전트 사용 기록: every agent kind writes the same transcript row shape.
+  "claude-code": AI_AGENT_COLUMNS,
+  "codex-cli": AI_AGENT_COLUMNS,
+  "gemini-cli": AI_AGENT_COLUMNS,
+  "omp-pi": AI_AGENT_COLUMNS,
+  "editor-chat": AI_AGENT_COLUMNS,
   // Prefetch: 실행 파일 · 실행 횟수 · 최근 실행 · 볼륨.
   "windows-prefetch": [
     { header: "실행 파일", keys: ["executable_hint", "header_executable_name"], width: 200 },
