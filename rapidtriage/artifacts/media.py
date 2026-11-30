@@ -11,7 +11,8 @@ import mmap
 import os
 import re
 import struct
-from collections import Counter
+import threading
+from collections import Counter, OrderedDict
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 
@@ -3252,20 +3253,45 @@ def index_media_trusted_rows(number: int, rows: Sequence[Mapping[str, object]]) 
     return indexed
 
 
-def _stem_shared_with_sibling(path: Path) -> bool:
-    """Whether another non-text file next to ``path`` has the same stem (``sample.png`` and ``sample.jpg``)."""
+_SIBLING_STEMS_LOCK = threading.Lock()
+_SIBLING_STEMS_CACHE: OrderedDict[tuple[str, int], Counter[str]] = OrderedDict()
+SIBLING_STEMS_CACHE_MAX_DIRECTORIES = 64
+
+
+def _sibling_stems(directory: Path) -> Counter[str] | None:
+    """Casefolded stems of the non-text files in ``directory``, listed once per directory version.
+
+    A collection asks this for every image with a stem sidecar: one ``listdir``
+    per folder (keyed by the folder's mtime) keeps a large folder linear.
+    """
     try:
-        names = os.listdir(path.parent)
+        key = (str(directory), directory.stat().st_mtime_ns)
     except OSError:
+        return None
+    with _SIBLING_STEMS_LOCK:
+        cached = _SIBLING_STEMS_CACHE.get(key)
+        if cached is not None:
+            _SIBLING_STEMS_CACHE.move_to_end(key)
+            return cached
+    try:
+        names = os.listdir(directory)
+    except OSError:
+        return None
+    stems = Counter(Path(name).stem.casefold() for name in names if not name.casefold().endswith(".txt"))
+    with _SIBLING_STEMS_LOCK:
+        _SIBLING_STEMS_CACHE[key] = stems
+        while len(_SIBLING_STEMS_CACHE) > SIBLING_STEMS_CACHE_MAX_DIRECTORIES:
+            _SIBLING_STEMS_CACHE.popitem(last=False)
+    return stems
+
+
+def stem_shared_with_sibling(path: Path) -> bool:
+    """Whether another non-text file next to ``path`` has the same stem (``sample.png`` and ``sample.jpg``)."""
+    stems = _sibling_stems(path.parent)
+    if stems is None:
         return True  # unknown neighbours: a stem-only sidecar cannot be attributed
-    stem = path.stem.casefold()
-    for name in names:
-        folded = name.casefold()
-        if folded == path.name.casefold() or folded.endswith(".txt"):
-            continue
-        if Path(name).stem.casefold() == stem:
-            return True
-    return False
+    own = 0 if path.name.casefold().endswith(".txt") else 1
+    return stems[path.stem.casefold()] > own
 
 
 def load_ocr_sidecar(path: Path) -> dict[str, object]:
@@ -3276,8 +3302,10 @@ def load_ocr_sidecar(path: Path) -> dict[str, object]:
     marked ``match="stem"`` so a stored OCR result for this exact file wins.
     """
     candidates = [(path.with_name(f"{path.name}.ocr.txt"), "file-name")]
-    if not _stem_shared_with_sibling(path):
-        candidates += [(path.with_name(f"{path.stem}.ocr.txt"), "stem"), (path.with_suffix(".txt"), "stem")]
+    stem_candidates = [(path.with_name(f"{path.stem}.ocr.txt"), "stem"), (path.with_suffix(".txt"), "stem")]
+    # The folder is listed only when a stem sidecar exists (most images have none).
+    if any(candidate.is_file() for candidate, _match in stem_candidates) and not stem_shared_with_sibling(path):
+        candidates += stem_candidates
     for candidate, match in candidates:
         if candidate == path or not candidate.is_file():
             continue

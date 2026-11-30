@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -370,6 +371,25 @@ class RapidTriageMediaImageTests(unittest.TestCase):
             (root / "sample.png.ocr.txt").write_text("png ocr", encoding="utf-8")
             self.assertEqual((load_ocr_sidecar(png)["text"], load_ocr_sidecar(png)["match"]), ("png ocr", "file-name"))
             self.assertEqual(load_ocr_sidecar(jpg), {})
+
+    def test_ocr_sidecar_lists_a_folder_once_not_per_image(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for n in range(200):
+                (root / f"img{n}.png").write_bytes(b"png")
+            for n in range(100):  # half of the images carry a stem sidecar
+                (root / f"img{n}.txt").write_text(f"text {n}", encoding="utf-8")
+            listed = []
+            real_listdir = os.listdir
+
+            def counting_listdir(path):
+                listed.append(path)
+                return real_listdir(path)
+
+            with patch("rapidtriage.artifacts.media.os.listdir", side_effect=counting_listdir):
+                texts = [load_ocr_sidecar(root / f"img{n}.png").get("text") for n in range(200)]
+            self.assertEqual(texts, [f"text {n}" for n in range(100)] + [None] * 100)
+            self.assertEqual(len(listed), 1)  # one listing for the folder, not one per image
 
     def test_media_trusted_diffs_control_core_accuracy_gates(self) -> None:
         image_row = {
