@@ -463,6 +463,8 @@ describe("domain mapping table (parser-quality r1)", () => {
       "이메일",
       // R5 L1: desktop mail clients and the Phone Link SMS rows.
       "이메일 클라이언트(Thunderbird·Windows 메일)",
+      // kakaotalk-memory 종류를 받는 노드가 없어 그 행들이 트리로 도달되지 않았다.
+      "카카오톡 메모리 분석",
       "카카오톡(macOS)",
       "카카오톡(Windows)",
       "휴대폰과 연결 문자(Phone Link)",

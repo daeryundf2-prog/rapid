@@ -105,6 +105,16 @@ export const TYPE_LABEL_OVERRIDES: Readonly<Record<string, string>> = {
   "p2p-search-term": "P2P 검색어",
   "p2p-client-config": "P2P 클라이언트 설정",
   "p2p-parse-error": "P2P 읽기 오류",
+  // 실제 사건 수집에서 행이 나왔는데 유형 열에 기계 ID 가 그대로 찍히던 것들.
+  // 뜻은 전부 수집기 소스에서 확인했다.
+  "desktop-ai-app-artifact": "데스크톱 AI 앱 흔적", // generic.py:2460 desktop-ai-app-inventory
+  "ai-service-export-conversation": "AI 서비스 내보내기 대화", // browser.py:1547
+  "local-llm-artifact": "로컬 LLM 흔적", // generic.py:2253 (Ollama·LM Studio·GPT4All)
+  "local-llm-prompt-candidate": "로컬 LLM 프롬프트 후보", // generic.py:2308
+  "wer-report": "오류 보고(WER)", // system.py:4427
+  "windows-execution-summary": "실행 흔적 요약", // execution.py:3899
+  "sticky-note-recovery-candidate": "스티커 메모 복구 후보", // generic.py:2000
+  "android-apk": "안드로이드 앱(APK)", // android.py:140
 };
 
 let cache: Map<string, string> | null = null;
