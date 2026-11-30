@@ -238,6 +238,7 @@ def build_manifest(
     artifact_payloads: Mapping[str, Mapping[str, object]] | None = None,
     artifact_outputs: Mapping[str, Path] | None = None,
     records_dir: Path | None = None,
+    media_hash_profile: str | None = None,
 ) -> dict[str, object]:
     """Assemble provider rows, collecting providers in parallel.
 
@@ -275,6 +276,7 @@ def build_manifest(
         payload = run_artifact_collection(
             input_root,
             kind=progress_key,
+            collector_options={"media_hash_profile": media_hash_profile} if progress_key == "media-image" else None,
             records_path=output_path.with_suffix(".jsonl"),
             use_cache=False,
             check_cancel=cancel_checker(progress_key) if callable(cancel_checker) else None,
@@ -320,6 +322,8 @@ def build_manifest(
             "supported": provider.supported(),
         }
         try:
+            if progress_key == "media-image" and media_hash_profile is not None:
+                provider = provider.with_options(media_hash_profile=media_hash_profile)
             row["artifacts"] = [item.to_dict() for item in collect_cached(provider, root_path)]
         except Exception as exc:
             row["artifacts"] = []

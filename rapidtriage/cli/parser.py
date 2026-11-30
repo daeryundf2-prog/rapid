@@ -177,6 +177,7 @@ def build_parser() -> argparse.ArgumentParser:
     docs.add_argument("--output", default="rapidtriage-docs.json", help="JSON output path")
     docs.add_argument("--index-output", help="Optional processed-text inverted index JSON sidecar")
     docs.add_argument("--limit", type=int, default=0, help="Stop after scanning N candidates (0 means all)")
+    add_media_hash_argument(docs)
     add_rules_argument(docs)
 
     docs_index_search = sub.add_parser(
@@ -212,6 +213,7 @@ def build_parser() -> argparse.ArgumentParser:
             """
         ),
     )
+    add_media_hash_argument(manifest)
     manifest.add_argument("root", help="Directory to describe")
     manifest.add_argument("--input-kind", choices=SUPPORTED_INPUT_ROOT_KINDS, help="Override input root kind")
     manifest.add_argument("--output", default="rapidtriage-manifest.json", help="JSON output path")
