@@ -20,6 +20,7 @@ import { currentTimezone } from "../grid/columns/common";
 import { storeNotice } from "../grid/reviewActions";
 import { useViewPrefs } from "../review/viewPrefs";
 import {
+  acknowledgeViewerFocus,
   dispatchCommand,
   getCommand,
   registerCommand,
@@ -374,18 +375,13 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
 
   // ---- focus on Enter-open ------------------------------------------------
   const regionRef = useRef<HTMLElement>(null);
-  const initialFocusSeq = useRef(focusSeq);
-  const [pendingFocus, setPendingFocus] = useState(false);
   useEffect(() => {
-    if (focusSeq !== initialFocusSeq.current) setPendingFocus(true);
-  }, [focusSeq]);
-  useEffect(() => {
-    if (!pendingFocus || previewState.status === "loading") return;
+    if (!focusSeq || previewState.status === "loading") return;
     const tab = regionRef.current?.querySelector<HTMLElement>(`#${tabId(activeMode)}`);
     if (target && tab) tab.focus();
     else regionRef.current?.focus();
-    setPendingFocus(false);
-  }, [pendingFocus, previewState.status, activeMode, target]);
+    acknowledgeViewerFocus(focusSeq);
+  }, [focusSeq, previewState.status, activeMode, target]);
 
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (!event.altKey || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return;

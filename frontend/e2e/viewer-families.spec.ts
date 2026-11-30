@@ -330,3 +330,42 @@ test("Q-F14/Q-F15: R/X/B marks show one verdict glyph each, never a row tint; th
   ]);
   for (const dd of await tail.getByRole("definition").allInnerTexts()) expect(dd.trim()).not.toBe("—");
 });
+
+test("a cold viewer deep link restores the selected file and metadata panel", async ({ page }) => {
+  await page.addInitScript((token) => sessionStorage.setItem("rapidtriage.authToken", token), TOKEN);
+  const row = encodeURIComponent("files||/candidates/0||");
+  await page.goto(`/v2/#/case/${runId}/explore/files?row=${row}&mode=meta`);
+  await expect(page.locator('[data-row-key="files:/candidates/0"]')).toHaveAttribute("tabindex", "0");
+  const viewer = page.getByRole("region", { name: "원본 뷰어" });
+  await expect(viewer.getByRole("tab", { name: "메타" })).toHaveAttribute("aria-selected", "true");
+  await expect(viewer.getByRole("tabpanel").locator(".meta-view")).toBeVisible();
+  await expect(page).toHaveURL(/row=files%7C%7C%2Fcandidates%2F0%7C%7C(&|$)/i);
+});
+
+test("the view shortcut opens cards while their chunk is loading", async ({ page }) => {
+  const cardModule = /\/(?:assets\/CardView-[^/]+\.js|src\/features\/views\/CardView\.tsx)(?:\?.*)?$/;
+  let release!: () => void;
+  const waiting = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(cardModule, async (route) => {
+    await waiting;
+    await route.continue();
+  });
+  try {
+    await open(page, `#/case/${runId}/explore/files`);
+    await expect(page.getByRole("button", { name: "행(카드) 보기" })).toBeVisible();
+    const request = page.waitForRequest(cardModule);
+    await page.keyboard.press("Alt+Shift+5");
+    await request;
+    await expect(page).toHaveURL(/view=cards/);
+    await expect(page.locator(".view-switch-body .skeleton")).toBeVisible();
+    // Another shortcut must still work before the module arrives.
+    await page.keyboard.press("Alt+Shift+1");
+    await expect(page.getByTestId("grid-region")).toBeVisible();
+    await page.keyboard.press("Alt+Shift+5");
+  } finally {
+    release();
+  }
+  await expect(page.getByTestId("card-list").getByRole("listitem").first()).toBeVisible();
+});

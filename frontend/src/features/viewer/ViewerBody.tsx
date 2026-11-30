@@ -1,18 +1,20 @@
 import type { SourceMetadata, SourcePreview } from "../../api/viewer";
+import { lazyFeature } from "../../components/lazyFeature";
 import type { ViewerMode, ViewerTarget } from "../../contracts/viewer";
 import type { useViewerRowContext } from "./adapter";
 import { naturalMode } from "./modes";
 import type { AsyncState } from "./useAsync";
-import { ArchiveView } from "./views/ArchiveView";
-import { DocumentView } from "./views/DocumentView";
-import { EmailView } from "./views/EmailView";
 import { FallbackView } from "./views/FallbackView";
 import { HexView } from "./views/HexView";
-import { ImageView } from "./views/ImageView";
-import { MediaView } from "./views/MediaView";
-import { MetaView } from "./views/MetaView";
-import { SourceView } from "./views/SourceView";
-import { SqliteView } from "./views/SqliteView";
+
+const ArchiveView = lazyFeature(() => import("./views/ArchiveView").then((m) => m.ArchiveView));
+const DocumentView = lazyFeature(() => import("./views/DocumentView").then((m) => m.DocumentView));
+const EmailView = lazyFeature(() => import("./views/EmailView").then((m) => m.EmailView));
+const ImageView = lazyFeature(() => import("./views/ImageView").then((m) => m.ImageView));
+const MediaView = lazyFeature(() => import("./views/MediaView").then((m) => m.MediaView));
+const SourceView = lazyFeature(() => import("./views/SourceView").then((m) => m.SourceView));
+const SqliteView = lazyFeature(() => import("./views/SqliteView").then((m) => m.SqliteView));
+const MetaView = lazyFeature(() => import("./views/MetaView").then((m) => m.MetaView));
 
 export interface ViewerBodyProps {
   target: ViewerTarget;

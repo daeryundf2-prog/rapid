@@ -36,7 +36,7 @@ import {
 import { reviewerLabel } from "../features/review/author";
 import { withSubject } from "../features/review/reviewConflict";
 import { currentRowSource, type RowFocusResult } from "../features/review/rowSource";
-import { targetAsGridRow } from "../features/viewer/citation";
+import { targetAsGridRow } from "../features/viewer/reviewTarget";
 import { readStored, writeStored } from "../state/storage";
 import { useAppStore } from "../state/store";
 import { formatTimestamp } from "../utils/time";

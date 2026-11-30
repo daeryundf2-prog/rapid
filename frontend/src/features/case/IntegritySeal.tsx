@@ -14,8 +14,8 @@ import { Popover } from "../../components/Popover";
 import { Icon, type IconName } from "../../icons";
 import { useTimezone } from "../../state/hooks";
 import { useAppStore } from "../../state/store";
+import { copyText } from "../../utils/clipboard";
 import { formatGridTime } from "../../utils/time";
-import { copyText } from "../grid/gridCommands";
 import { useRunCaseLink } from "./caseLink";
 import {
   canRehash,

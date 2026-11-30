@@ -128,6 +128,11 @@ export function useViewerFocusRequest(): number {
   return useAdapter((s) => s.focusSeq);
 }
 
+/** A request can arrive before the viewer chunk mounts. Consume each request once. */
+export function acknowledgeViewerFocus(sequence: number): void {
+  if (state.focusSeq === sequence) setState({ focusSeq: 0 });
+}
+
 export function requestViewerFocus(): void {
   setState({ focusSeq: state.focusSeq + 1 });
 }

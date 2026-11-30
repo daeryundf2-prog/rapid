@@ -13,7 +13,7 @@ import { type CaseTag, postTagBatch } from "../../api/reviewTools";
 import type { GridRow } from "../../contracts/collection";
 import { useAppStore } from "../../state/store";
 import { notifyReviewApplied, rememberWrite, reviewTargetOf } from "../grid/reviewActions";
-import { targetAsGridRow } from "../viewer/citation";
+import { targetAsGridRow } from "../viewer/reviewTarget";
 import { currentReviewer } from "./author";
 import { currentRowSource } from "./rowSource";
 import { loadCaseTags, tagHandle, useCaseTagStore } from "./tagStore";
