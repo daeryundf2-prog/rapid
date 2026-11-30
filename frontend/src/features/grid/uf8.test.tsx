@@ -103,7 +103,7 @@ describe("mixed-family grid (Q-F13)", () => {
 });
 
 describe("evidence tail (Q-F15)", () => {
-  it("seven facts, each a value or 없음 with its reason", () => {
+  it("값 있는 줄만 펴 두고, 없는 줄은 접힘 안에서 왜 없는지 말한다", () => {
     const row = artifactRow("eventlog-event", { parser: "windows-eventlog", parser_version: "2.1" });
     render(
       <EvidenceTail
@@ -113,10 +113,20 @@ describe("evidence tail (Q-F15)", () => {
       />,
     );
     const block = screen.getByTestId("evidence-info");
-    const terms = within(block)
-      .getAllByRole("term")
-      .map((t) => t.textContent);
-    expect(terms).toEqual(["소스", "복구 방법", "삭제된 출처", "위치", "증거 번호", "파서 버전", "원본 행"]);
+    const open = Array.from(block.querySelector("dl")?.querySelectorAll("dt") ?? []).map(
+      (dt) => dt.textContent,
+    );
+    expect(open).toEqual(["소스", "증거 번호", "파서 버전"]);
+    const empty = screen.getByTestId("evidence-info-empty") as HTMLDetailsElement;
+    expect(empty.open).toBe(false);
+    expect(empty.querySelector("summary")?.textContent).toBe("값 없음 4/7");
+    expect(Array.from(empty.querySelectorAll("dt")).map((dt) => dt.textContent)).toEqual([
+      "복구 방법",
+      "삭제된 출처",
+      "위치",
+      "원본 행",
+    ]);
+    // 일곱 가지 사실은 그대로다: 값이 없는 것은 사유가 대신 적혀 있다.
     const text = block.textContent ?? "";
     expect(text).toContain(TAIL_REASONS.recovery);
     expect(text).toContain(TAIL_REASONS.deletion);

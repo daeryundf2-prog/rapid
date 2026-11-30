@@ -22,7 +22,7 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from ...core.models import ArtifactRecord
-from .._walk import iter_evidence_paths
+from .._walk import sorted_evidence_files
 
 PCA_PARSER = "windows-pca-text"
 PCA_PARSER_VERSION = "pca-text-v1"
@@ -111,8 +111,8 @@ def parse_pca_file(path: Path) -> tuple[list[dict[str, object]], int, bool]:
 
 
 def collect_pca_text_files(root: Path, provider: str) -> Iterable[ArtifactRecord]:
-    for path in sorted(iter_evidence_paths(root, "*"), key=lambda item: str(item).lower()):
-        if not PCA_FILE_NAMES.match(path.name) or not path.is_file():
+    for path in sorted_evidence_files(root):
+        if not PCA_FILE_NAMES.match(path.name):
             continue
         try:
             if path.stat().st_size > MAX_PCA_FILE_BYTES:

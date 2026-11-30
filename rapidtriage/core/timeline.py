@@ -129,7 +129,9 @@ TIMELINE_FIELD_MAP: dict[str, tuple[TimelineField, ...]] = {
     "agent-backlog-item": (F("timestamp_utc", "opened"), F("closed_utc", "closed")),
     "agent-loop-run": (F("timestamp_utc", "run"),),
     "agent-pause": (F("timestamp_utc", "paused"),),
-    "agent-migration": (F("timestamp_utc", "migrated"),),
+    # ``at`` is when the move began (dori sets it once, when the journal is created); the journal is removed when the
+    # move completes, so a journal is never a completed move whatever its ``phase``.
+    "agent-migration": (F("timestamp_utc", "started"),),
     # --- execution -------------------------------------------------------
     "prefetch-file": (
         F("last_run_times[*]", "run"),
