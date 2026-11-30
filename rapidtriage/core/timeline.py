@@ -177,6 +177,17 @@ TIMELINE_FIELD_MAP: dict[str, tuple[TimelineField, ...]] = {
         F("attributes[].file_name.timestamps.modified_at", "fn-modified"),
     ),
     "usn-record": (F("timestamp", "usn-change"),),
+    # $I30 index entries carry only the $FILE_NAME copy of the four times (allocated and slack
+    # alike); a slack row is the name of a file whose entry was removed from the directory node.
+    **{
+        name: (
+            F("fn_created_at", "fn-created"),
+            F("fn_modified_at", "fn-modified"),
+            F("fn_mft_modified_at", "fn-mft-modified"),
+            F("fn_accessed_at", "fn-accessed"),
+        )
+        for name in ("indx-slack-entry", "indx-allocated-entry")
+    },
     # --- registry --------------------------------------------------------
     "registry-deleted-cell-candidate": (F("last_written_at", "last-written-recovered"),),
     "registry-key-recovery-candidate": (F("last_written_at", "last-written-recovered"),),

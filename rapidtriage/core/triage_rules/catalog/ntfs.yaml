@@ -71,6 +71,98 @@ families:
   - ntfs.time_inversion
   - ntfs.deletion_trace
   - ntfs.mass_change
+# 디렉터리 인덱스($I30): MFT 레코드와 의미가 달라 mft 계열에 넣지 않는다. 여기서 "사용 중"은
+# 레코드 할당 상태가 아니라 인덱스 노드의 사용 영역/슬랙 구분이고, 시각 네 개는 모두 $FILE_NAME
+# 사본이다(= $STANDARD_INFORMATION 없음). 열 구성도 노드(VCN)·엔트리 오프셋 중심이다.
+- id: indx
+  label: 디렉터리 인덱스 ($I30)
+  types:
+  - indx-slack-entry
+  - indx-allocated-entry
+  - indx-file
+  core_columns:
+  - key: timestamp
+    label: 시각
+    format: time
+    ts_kind: fn-modified
+  - key: file_path
+    semantic: path
+    label: 경로
+    aliases:
+    - file_name
+    format: path
+  - key: entry_region
+    label: 인덱스 영역
+    value_labels:
+      slack: 슬랙(삭제 후보)
+      allocated: 사용 중
+  - key: deleted_hint
+    label: 삭제 추정
+  - key: record_number
+    label: MFT 레코드 번호
+    format: number
+  - key: parent_reference_decoded
+    label: 부모 디렉터리 참조
+    aliases:
+    - parent_reference
+    format: mono
+  - key: fn_created_at
+    label: $FN 생성
+    format: time
+    ts_kind: fn-created
+  - key: fn_modified_at
+    label: $FN 수정
+    format: time
+    ts_kind: fn-modified
+  - key: fn_accessed_at
+    label: $FN 접근
+    format: time
+    ts_kind: fn-accessed
+  - key: fn_mft_modified_at
+    label: $FN MFT 수정
+    format: time
+    ts_kind: fn-mft-modified
+  - key: file_size
+    label: 크기
+    format: bytes
+  aux_columns:
+  - key: index_directory
+    label: 인덱스 디렉터리
+  - key: namespace
+    label: 이름 공간
+  - key: directory
+    label: 디렉터리
+  - key: also_in_allocated
+    label: 사용 영역에도 있는 이름
+  - key: allocated_size
+    label: 할당 크기
+    format: bytes
+  - key: file_attribute_names
+    label: 파일 속성
+    aliases:
+    - file_attributes
+  - key: sequence_number
+    label: 시퀀스
+    format: number
+  - key: index_buffer_vcn
+    label: 인덱스 버퍼 VCN
+    format: number
+  - key: index_buffer_offset
+    label: 인덱스 버퍼 오프셋
+    format: mono
+  - key: entry_offset
+    label: 엔트리 오프셋
+    format: mono
+  - key: usa_fixup_applied
+    label: 업데이트 시퀀스 복원
+  - key: slack_entry_count
+    label: 슬랙 항목 수
+    format: number
+  - key: rejected_candidate_reasons
+    label: 제외된 후보 사유
+  - key: validation_warnings
+    label: 검증 경고
+  rules: []
 - id: ntfs-timestamp-mismatch
   label: NTFS 타임스탬프 불일치
   types:
