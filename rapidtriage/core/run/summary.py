@@ -12,6 +12,7 @@ from collections.abc import (
 )
 from pathlib import Path
 
+from ..collector_errors import merge_reason_counts, reason_next_actions
 from ..forensic_accuracy import build_accuracy_gate
 from ..rules import (
     RuleSet,
@@ -528,6 +529,10 @@ def build_processing_summary(
     resume = bool(safety.get("resume"))
     reused_outputs = [str(item) for item in safety.get("reused_outputs", [])] if isinstance(safety.get("reused_outputs"), list) else []
     parser_error_count = sum(int(step.get("parser_error_count") or 0) for step in steps)
+    # Why the failed collections failed, run-wide: locked files need a shadow
+    # copy, permission errors need an elevated re-run, corrupt files need neither.
+    parser_error_reasons = merge_reason_counts(step.get("parser_error_reasons") for step in steps)
+    parser_error_next_actions = reason_next_actions(parser_error_reasons)
     artifact_scheduler = safety.get("artifact_scheduler") if isinstance(safety.get("artifact_scheduler"), Mapping) else {}
     parser_crash_ledger = (
         safety.get("parser_crash_isolation_ledger")
@@ -791,6 +796,8 @@ def build_processing_summary(
             "memory_cap_bytes": memory_cap_bytes,
         },
         "streaming_parser_boundary": streaming_boundary,
+        **({"parser_error_reasons": parser_error_reasons} if parser_error_reasons else {}),
+        **({"parser_error_next_actions": parser_error_next_actions} if parser_error_next_actions else {}),
         "step_count": len(steps),
         "warning_count": len(warnings),
         "highest_warning_level": highest_warning_level([str(item["level"]) for item in warnings]),

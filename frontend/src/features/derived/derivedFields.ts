@@ -404,14 +404,32 @@ function eventId(fields: Record<string, unknown>): string {
   return text.split(".")[0] ?? "";
 }
 
-/** Korean summary sentence of an event-log record; "요약 없음 (ID n)" when no template applies. */
+/** 백엔드 EVENT_CATEGORY_LABELS_KO["event"]: 분류되지 않은 레코드의 포괄 이벤트명. */
+const GENERIC_EVENT_LABEL_KO = "일반 이벤트";
+
+/**
+ * 템플릿이 없는 이벤트의 요약: 백엔드가 모든 행에 주는 한글 이벤트명(`event_label_ko`)을 쓰고,
+ * 그것이 포괄 이름뿐이면 영문 설명(`event_description`)을 쓴다. 둘 다 없을 때만 "요약 없음".
+ */
+function eventLabelSummary(fields: Record<string, unknown>, id: string): string {
+  const label = fieldOf(fields, "event_label_ko");
+  const description = fieldOf(fields, "event_description");
+  const text = label && label !== GENERIC_EVENT_LABEL_KO ? label : description || label;
+  if (!text) return `요약 없음 (ID ${id})`;
+  return `${text} (ID ${id})`;
+}
+
+/**
+ * Korean summary sentence of an event-log record: the ID's template, else the backend's own event
+ * name / description ("서비스 시작 유형 변경 (ID 7040)"); "요약 없음 (ID n)" only without either.
+ */
 export function eventSummaryKo(fields: Record<string, unknown>): string {
   const id = eventId(fields);
   if (!id) return "요약 없음 (ID 없음)";
   const where =
     `${fieldOf(fields, "channel", "Channel")}\n${fieldOf(fields, "provider_name", "ProviderName", "provider")}`.toLowerCase();
   const template = BY_ID.get(id)?.find((candidate) => candidate.scope.some((scope) => where.includes(scope)));
-  if (!template) return `요약 없음 (ID ${id})`;
+  if (!template) return eventLabelSummary(fields, id);
   const get: Get = (...names) => fieldOf(fields, ...names);
   return template.text(get);
 }

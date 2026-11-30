@@ -220,6 +220,34 @@
   `docs/ai-agent-artifacts.md` (`tests/test_ai_agent_dori.py`).
 - Cataly lane history entries are now `status-changed` events in the
   timeline, the event kind dori lane history uses.
+- Memory residue scan in one pass, with a Rust engine (`rapid-memscan`,
+  default `auto`). The KakaoTalk memory carve, SQLCipher probe and key-store
+  check read hiberfil.sys/pagefile.sys/swapfile.sys (and dumps over the
+  in-memory cap) once per run instead of three times, keep each segment in
+  memory instead of a temporary file, and look up every pattern once per
+  segment. The Rust engine (`rapid_memscan_native`, built by
+  `scripts/build-native-accel.py`) reads and decompresses hiberfil
+  compression sets on several threads (`RAPIDTRIAGE_MEMSCAN_THREADS`) and finds
+  every pattern in one Aho-Corasick pass, without the GIL; it gives the
+  analyses the same segments, statuses and offsets as the Python engine, so
+  rows and artifact ids are unchanged. Rows of a Rust pass carry
+  `native_memscan_engine*` (not part of the artifact id); why Python runs is
+  in `rapidtriage doctor` and the run audit only. Evidence is read with
+  positional reads, not memory-mapped (an I/O error ends the source, never
+  the process). `RAPIDTRIAGE_MEMSCAN_ENGINE` pins the engine;
+  `scripts/memscan-benchmark.py` times both
+  (`docs/architecture/memscan-rust-engine.md`,
+  `tests/test_memscan_rust_parity.py`).
+- A failed collection records why it failed, not just the exception name: every
+  `parser_errors` entry carries `reason` (`locked`, `permission`, `io`,
+  `corrupt`, `unknown`), decided from the exception type, `errno` and Windows
+  `winerror` (never from the message text, which Windows localizes). A locked
+  file also carries the next action — read it from a volume shadow copy — and
+  the per-kind summary, the artifact step and the run summary's `processing`
+  block count the failures per reason (`parser_error_reasons`), so 잠긴 하이브
+  12건 no longer sits in the same bucket as 12 corrupt files
+  (`GET /api/runs/{id}/problems` groups them apart;
+  `tests/test_collector_error_reasons.py`).
 
 ### Changed
 
@@ -369,9 +397,9 @@
   `rust` request that fell back keep `native_*_engine` = `python` and
   `native_*_engine_requested`. Known limit: registry rows written by the Rust
   engine before this change carried `native_registry_engine_notice_ko` (empty
-  when Rust ran), so a replay does not carry a review decision recorded on
-  such a row (reported as row changed), and `--resume` over such an output
-  keeps those rows as they are. The stale-build
+  when Rust ran), so `--resume` over such an output keeps those rows as they
+  are (a replay carries their review decisions since the row match leaves the
+  engine keys out, see Fixed). The stale-build
   tests no longer leave a cached stale NTFS/E01 load behind for later tests
   under pytest (`tests/test_native_engines.py`, `tests/test_d16_run.py`,
   `tests/test_native_engines_parity.py`: a run with every build refused as
@@ -458,6 +486,46 @@
 
 ### Fixed
 
+- `--replay-audit` warned about another native engine build (`빌드 SHA-256
+  기록 …, 현재 …`) for an engine whose build made no row on either side: an
+  engine pinned to `python` (the audit still records the loaded build) and
+  NTFS, whose run collectors are Python-only. The build is now compared only
+  when the recorded or the current engine is `rust`; a switch between engines
+  (`active`) still warns
+  (`tests/test_d16_run.py::RunAuditReceiptTests::test_replay_engine_differences_ignores_builds_no_row_used`).
+- `python -m pytest tests` stopped at collection (`No module named
+  'evtx_engine_corpus'`): `tests/test_eventlog_lone_surrogates.py` and
+  `tests/test_evtx_engine_rows_diff.py` imported the shared EVTX corpus by
+  bare name, which resolved only after `tests/test_evtx_engine_diff.py` had put
+  `tests/` on `sys.path`. The three modules now import `tests.…` like the rest
+  of the suite, and `test_evtx_engine_diff.py` no longer edits `sys.path`.
+- A replay (`--replay-audit`) on an installation that decodes EVTX or registry
+  hives with another engine than the audited run did (Rust vs Python, a stale
+  build) did not carry the review decisions on the rows that name their engine
+  (`eventlog-file`, `registry-hive`, ShellBags, execution, SAM rows): the row
+  match compared the `native_*_engine*` keys and reported `row-changed`. The
+  match now leaves those keys of the row's `details` out, as artifact ids do
+  (evidence values nested deeper, such as EventData names, still count); this
+  also carries decisions on registry rows written before the engine notice
+  left rows
+  (`tests/test_d26_submission.py::ReplayHandOffTests::test_replay_on_another_native_engine_carries_review_decisions`,
+  `…::test_carry_match_leaves_out_only_the_row_engine_keys`).
+- `rapidtriage run ROOT --replay-audit ROOT/rapidtriage-run-<mode>/rapidtriage-run-audit.json`
+  without `--output-dir` (or with the audited folder as `--output-dir`)
+  replayed into the audited run's own folder: the run rebuilt its case DB and
+  audit before the carry read them, so the examiner's review marks were gone
+  (0 of 10 left, exit 0). A replay now writes only into a new or empty folder:
+  an output folder that already holds files (the audited folder, the folder an
+  audit handed over alone records, a copy) stops it before anything is written,
+  asking for another `--output-dir`; `--print-plan` still previews
+  (`tests/test_d16_run.py::RunAuditReceiptTests::test_replay_writes_only_into_an_empty_or_new_folder`).
+- A replay carried a case-JSON bookmark by its pointer alone: when the audited
+  output had been rewritten after the bookmark was saved (another row now at
+  that pointer), the replay saved the note and report flag on that other row
+  with a fresh digest. A bookmark whose saved `row_sha256` no longer matches the
+  row at its pointer is now not carried (`original-row-stale` in
+  `rapidtriage-review-carryover.json`)
+  (`tests/test_d26_submission.py::ReplayHandOffTests::test_stale_bookmark_is_not_carried`).
 - `windows-os-account-summary` rows from `.reg` exports could differ between
   runs on the same evidence. Merging account hints for
   `windows-account-lifecycle` copied each hint shallowly, so it wrote the
@@ -469,6 +537,20 @@
   values on every path (web runs, CLI `run`, `artifacts`); lifecycle rows are
   unchanged
   (`tests/test_rapidtriage_windows_artifacts.py::test_windows_os_account_reg_export_rows_do_not_change_after_yield`).
+- A run's `rules` file and its `known_good_hash_feeds` were taken from
+  anywhere on the server when neither root list was set (and from any
+  evidence root otherwise): the rule file is read and parsed, and every feed's
+  bytes are copied into the run output folder
+  (`rapidtriage-known-good-feeds/<sha256>`), where the output-file API hands
+  them to whoever holds a token. `POST /api/runs`, `POST
+  /api/cases/{id}/runs` and retry now take these two only from under the run's
+  own evidence root or output folder, `RAPIDTRIAGE_ANALYSIS_ROOTS` or
+  `RAPIDTRIAGE_ANALYSIS_OUTPUT_ROOTS` (422 with a Korean reason, no run
+  created), and only files their reader parses: rule files `.yaml`, `.yml`,
+  `.json`, `.yar`, `.yara`; feeds `.txt`, `.hash`, `.hashes`, `.md5`,
+  `.sha1`, `.sha256`, `.csv`, `.json`, `.zip` or a folder of them (400
+  otherwise). The CLI is unchanged: it reads the examiner's own files
+  (`tests/test_rapidtriage_remote_path_confinement.py`).
 - `wait: true` on `POST /api/runs` and `POST /api/cases/{id}/runs` ran the
   whole run inside a request thread, so 40 concurrent requests exhausted the
   server's thread pool and `/api/health`, `/` and the run list stopped
@@ -859,6 +941,23 @@
   its first 5,000 entries (and the inventory fingerprint) no longer depend on
   the order files were created in on drives that list in creation order
   (exFAT, tmpfs). **Output change:** manifest entry order.
+- Merge audit 2026-11-29 group D (`tests/test_audit_1129_collectors.py`):
+  - #13 `cataly-hub` reads store text columns as bytes and decodes them, so an
+    event text with an embedded NUL is no longer cut at the NUL and a store
+    row has the same `text` and `text-length-limit` flag as its
+    `events.jsonl` copy.
+  - #14 a dori launchd `agent-service` names `Program` when set (launchd runs
+    it with `ProgramArguments` as argv), else the first `ProgramArguments`
+    entry.
+  - #15 a dori migration journal is an unfinished move: its timeline event is
+    `started` (the journal's `at`), no longer `migrated`.
+    **Output change:** `agent-migration` timeline label.
+  - #16 evidence identification marks a snapshot candidate count that hit the
+    50-candidate cap with another candidate past it as `scan_truncated: true`,
+    with `scan_stop_reason` (`candidate-limit` or `entry-budget`).
+  - #17 dori brief (`.migrate-<ms>`, `.handoff`) and `*.noverdict.txt` name
+    markers match in any case, as discovery does; the lane key keeps its
+    spelling.
 
 ### Added
 

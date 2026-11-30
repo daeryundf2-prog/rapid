@@ -1,5 +1,5 @@
 {
- "version": "09b7fa84462b346e",
+ "version": "ef31f049a3fe1c7b",
  "families": [
   {
    "id": "sam-account",
@@ -4062,6 +4062,15 @@
      "width": 180
     },
     {
+     "key": "level",
+     "label": "레벨",
+     "aliases": [
+      "Level"
+     ],
+     "format": "eventLevel",
+     "width": 90
+    },
+    {
      "key": "computer",
      "semantic": "device",
      "label": "컴퓨터",
@@ -4078,6 +4087,14 @@
      "key": "target_user_name",
      "semantic": "account",
      "label": "대상 계정"
+    },
+    {
+     "key": "user_name",
+     "semantic": "account",
+     "label": "사용자",
+     "aliases": [
+      "user"
+     ]
     },
     {
      "key": "logon_type",
@@ -4112,15 +4129,6 @@
      "width": 260
     },
     {
-     "key": "logon_id",
-     "label": "로그온 ID (LogonId)",
-     "aliases": [
-      "target_logon_id",
-      "subject_logon_id"
-     ],
-     "format": "mono"
-    },
-    {
      "key": "record_id",
      "label": "레코드 ID",
      "aliases": [
@@ -4138,14 +4146,6 @@
      "derive": "rdp_direction"
     },
     {
-     "key": "level",
-     "label": "레벨",
-     "aliases": [
-      "Level"
-     ],
-     "format": "eventLevel"
-    },
-    {
      "key": "provider_name",
      "label": "제공자",
      "aliases": [
@@ -4154,12 +4154,13 @@
      ]
     },
     {
-     "key": "user_name",
-     "semantic": "account",
-     "label": "사용자",
+     "key": "logon_id",
+     "label": "로그온 ID (LogonId)",
      "aliases": [
-      "user"
-     ]
+      "target_logon_id",
+      "subject_logon_id"
+     ],
+     "format": "mono"
     },
     {
      "key": "user_sid",

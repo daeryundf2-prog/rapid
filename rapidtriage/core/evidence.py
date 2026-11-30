@@ -195,9 +195,11 @@ def build_recovery_unlock_profile(source: Path, *, source_kind: str, support_lev
             ),
             "candidate_count": len(snapshot_candidates),
             "candidates": snapshot_candidates[:25],
-            # True when the entry budget cut the walk: candidates past it were never looked at, so
-            # the count is a lower bound and an empty list does not mean "no snapshot".
+            # True when the walk stopped with entries left unseen (``scan_stop_reason``: the entry budget, or the
+            # candidate cap with another candidate past it), so the count is a lower bound and an empty list does
+            # not mean "no snapshot".
             "scan_truncated": snapshot_truncated,
+            "scan_stop_reason": snapshot_scan.stop_reason if snapshot_scan is not None else "",
             "scanned_entries": snapshot_scan.entries_seen if snapshot_scan is not None else 0,
             "scan_entry_budget": snapshot_scan.entry_budget if snapshot_scan is not None else 0,
             "direct_image_level_mount_supported": False,
@@ -243,8 +245,10 @@ class SnapshotScan:
     candidates: list[dict[str, object]]
     entries_seen: int
     entry_budget: int
-    #: The budget ran out with entries left unseen.
+    #: Entries were left unseen, so ``candidates`` is a lower bound (see ``stop_reason``).
     truncated: bool
+    #: Why the walk stopped early: ``entry-budget`` or ``candidate-limit``; ``""`` when it walked everything.
+    stop_reason: str = ""
 
 
 def discover_snapshot_candidates(root: Path, *, limit: int = 50, entry_budget: int | None = None) -> SnapshotScan:
@@ -252,7 +256,8 @@ def discover_snapshot_candidates(root: Path, *, limit: int = 50, entry_budget: i
 
     ``os.scandir`` is read entry by entry, so one folder holding hundreds of thousands of files
     stops at the budget too (``Path.rglob`` lists a whole folder before yielding its first entry).
-    Symlinks are not followed and unreadable folders are skipped, as ``rglob`` did.
+    Symlinks are not followed and unreadable folders are skipped, as ``rglob`` did. After ``limit``
+    candidates the walk goes on, within the budget, only to learn whether another candidate exists.
     """
     budget = SNAPSHOT_SCAN_ENTRY_BUDGET if entry_budget is None else entry_budget
     candidates: list[dict[str, object]] = []
@@ -264,7 +269,7 @@ def discover_snapshot_candidates(root: Path, *, limit: int = 50, entry_budget: i
             with os.scandir(directory) as entries:
                 for entry in entries:
                     if seen >= budget:
-                        return SnapshotScan(candidates, seen, budget, truncated=True)
+                        return SnapshotScan(candidates, seen, budget, truncated=True, stop_reason="entry-budget")
                     seen += 1
                     path = Path(entry.path)
                     if entry.is_dir(follow_symlinks=False):
@@ -272,9 +277,9 @@ def discover_snapshot_candidates(root: Path, *, limit: int = 50, entry_budget: i
                     candidate = snapshot_candidate(root, path)
                     if candidate is None:
                         continue
-                    candidates.append(candidate)
                     if len(candidates) >= limit:
-                        return SnapshotScan(candidates, seen, budget, truncated=False)
+                        return SnapshotScan(candidates, seen, budget, truncated=True, stop_reason="candidate-limit")
+                    candidates.append(candidate)
         except OSError:
             continue
     return SnapshotScan(candidates, seen, budget, truncated=False)

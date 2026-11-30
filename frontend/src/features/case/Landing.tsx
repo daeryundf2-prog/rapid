@@ -14,11 +14,13 @@ import { RUN_MODE_LABEL, runDisplayName } from "../../app/collections";
 import { CommandButton } from "../../commands/CommandButton";
 import { StatusBadge } from "../../components/Badge";
 import { MiddlePath } from "../../components/MiddlePath";
+import { Icon } from "../../icons";
 import { serializeRoute } from "../../router";
 import { BrandMark } from "../../shell/BrandMark";
 import { keyLabel } from "../../shortcuts";
 import { useRuns, useTimezone } from "../../state/hooks";
 import { formatTimestamp } from "../../utils/time";
+import { useCaseDialogs } from "./dialogs";
 import "./case.css";
 
 /** Recent cases listed on the landing (latest activity first). */
@@ -120,6 +122,7 @@ export function recentCaseRow(
 function RecentCases() {
   const { runs } = useRuns();
   const { timezone } = useTimezone();
+  const confirmDelete = useCaseDialogs((s) => s.confirmDelete);
   const cases = useQuery({ queryKey: ["cases"], queryFn: listCases, retry: false });
   const index = cases.data ? caseIndex(cases.data) : null;
   const recent = [...runs]
@@ -164,6 +167,16 @@ function RecentCases() {
                     </span>
                   ) : null}
                 </a>
+                {/* Remove the row from the list (the output folder stays; 케이스 열기 reopens it). */}
+                <button
+                  type="button"
+                  className="landing-case-remove"
+                  aria-label={`${row.name} 목록에서 지우기`}
+                  title="목록에서 지우기"
+                  onClick={() => confirmDelete(run.run_id)}
+                >
+                  <Icon name="trash" />
+                </button>
               </li>
             );
           })}

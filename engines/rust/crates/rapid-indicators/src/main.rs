@@ -73,13 +73,22 @@ fn batch(mut input: impl Read, mut out: impl Write) -> io::Result<()> {
 
 fn main() -> io::Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    let stdout = BufWriter::with_capacity(1 << 20, io::stdout().lock());
+    let mut stdout = BufWriter::with_capacity(1 << 20, io::stdout().lock());
     match args.as_slice() {
         [] => batch(io::stdin().lock(), stdout),
+        [mode] if mode == "--engine-info" => writeln!(
+            stdout,
+            "{}\n{}\n{}",
+            env!("CARGO_PKG_VERSION"),
+            option_env!("RAPID_NATIVE_BUILD_COMMIT").unwrap_or(""),
+            option_env!("RAPID_NATIVE_SOURCE_DIGEST").unwrap_or(""),
+        ),
         [mode, path] if mode == "jsonl" => {
             jsonl::run(&PathBuf::from(path), io::stdin().lock(), stdout)
         }
-        _ => Err(invalid("usage: rapid-indicators [jsonl PATH]")),
+        _ => Err(invalid(
+            "usage: rapid-indicators [--engine-info | jsonl PATH]",
+        )),
     }
 }
 
