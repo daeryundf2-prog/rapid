@@ -18,8 +18,13 @@ from pathlib import Path
 
 from rapidtriage.artifacts.email_clients import EmailClientsProvider
 from rapidtriage.artifacts.windows.browser_webcache import decode_webcache
-from rapidtriage.artifacts.windows.ese_native import EseDatabase, decode_ese_database
+from rapidtriage.artifacts.windows.ese_native import (
+    EseDatabase,
+    EseRecordData,
+    decode_ese_database,
+)
 from rapidtriage.artifacts.windows.execution import collect_srum_dat_inventory
+from rapidtriage.artifacts.windows.search_index import probe_edb_native_catalog
 from rapidtriage.core.artifacts import run_artifact_collection
 from tests import browser_cache_fixtures as webcache_fixtures
 from tests import r5_l1_fixtures as mail_fixtures
@@ -165,9 +170,16 @@ class EseDefaultValueTests(unittest.TestCase):
         self.assertEqual(len(schema_rows), 5)
         fields = [row["details"]["row_fields"] for row in schema_rows]
         self.assertIn({"AutoIncId": 2, "Counter": 7, "Label": "dflt"}, fields)
-        undecodable = [row["details"] for row in schema_rows if not row["details"]["row_level_decoding_available"]]
-        self.assertEqual(sorted(row["decode_markers"][0] for row in undecodable), sorted(CORRUPT_REASONS))
-        self.assertTrue(all(row["row_fields"] == {} and row["source_offset"] for row in undecodable))
+        undecodable = [row for row in schema_rows if not row["details"]["row_level_decoding_available"]]
+        self.assertEqual(sorted(row["details"]["decode_markers"][0] for row in undecodable), sorted(CORRUPT_REASONS))
+        for row in undecodable:
+            details = row["details"]
+            self.assertEqual((details["row_fields"], row["supported"]), ({}, False))
+            self.assertTrue(details["source_offset"])
+            self.assertEqual(details["coverage_status"], "native-ese-record-undecodable")
+            self.assertEqual(details["evidence_strength"], "none-record-undecodable")
+        decoded = [row for row in schema_rows if row["details"]["row_level_decoding_available"]]
+        self.assertTrue(all(row["details"]["coverage_status"] == "native-ese-row-decode" and row["supported"] for row in decoded))
 
 
 class EseRecordContainmentTests(unittest.TestCase):
@@ -213,7 +225,7 @@ class EseRecordContainmentTests(unittest.TestCase):
         self.assertEqual([row["row_fields"].get("AutoIncId") for row in schema], [1, 2, None, None, 3])
         self.assertTrue(all(row["table_walk_status"] == "partial" for row in schema))
 
-    def test_corrupt_catalog_record_is_reported_and_skipped(self) -> None:
+    def test_corrupt_catalog_record_marks_its_table_incomplete(self) -> None:
         blob = bytearray(srum_like_database(defaults=False, corrupt=False))
         catalog_page = 5 * PAGE_SIZE
         nodes = [catalog_record({2: 1, 3: 2, 4: 5}, TABLE_NAME, None), negative_flag_index_record()]
@@ -225,6 +237,122 @@ class EseRecordContainmentTests(unittest.TestCase):
         self.assertEqual(len(db.tables[0].columns), len(COLUMNS))
         self.assertEqual([failure["scope"] for failure in db.record_failures], ["catalog"])
         self.assertTrue(any(error.startswith("catalog-record-undecodable:") for error in db.errors))
+        self.assertEqual(len(db.tables[0].catalog_incomplete), 1)
+        rows = [(dict(row), markers) for _node, row, markers in db.iter_table_rows(db.tables[0])]
+        # Fixed identifiers 1..2 are contiguous: their offsets stay known.
+        self.assertEqual(rows[0], ({"AutoIncId": 1, "Counter": 42, "Label": "hello"}, ["table-catalog-incomplete"]))
+
+
+def catalog_with_tagged(fields: dict[int, int], name: str, tagged: list[tuple[int, int, bytes]] | None = None) -> bytes:
+    fixed = b"".join(fields.get(identifier, 0).to_bytes(size, "little") for identifier, size in CATALOG_FIXED)
+    return record(12, fixed, [name.encode("cp1252")], tagged or [])
+
+
+def int_row(*values: int) -> bytes:
+    return record(len(values), b"".join(value.to_bytes(4, "little") for value in values), [], [])
+
+
+def image(catalog_nodes: list[bytes], data_pages: list[bytes]) -> bytes:
+    header = bytearray(PAGE_SIZE)
+    header[4:8] = (0x89ABCDEF).to_bytes(4, "little")
+    header[52:56] = (2).to_bytes(4, "little")
+    header[232:236] = (0x620).to_bytes(4, "little")
+    header[0xEC:0xF0] = PAGE_SIZE.to_bytes(4, "little")
+    catalog = page(PAGE_ROOT_LEAF_NEW_RECORD, catalog_nodes)
+    return b"".join([bytes(header), *(bytes(PAGE_SIZE),) * 4, catalog, *data_pages])
+
+
+# Odd first multi-value offset in a catalog record's tagged region (CallbackData):
+# its fixed part is intact, the record still fails as a whole.
+ODD_MULTI_VALUE = [(256, TAGFLD_MULTI_VALUES, b"\x03\x00abc")]
+
+
+def lost_fixed_column_image(table_name: str, names: tuple[str, str, str]) -> bytes:
+    """Columns 1..3 (int32 values 111/222/333); the definition of column 2 is corrupt."""
+    nodes = [catalog_with_tagged({2: 1, 3: 2, 4: 5}, table_name)]
+    for identifier, name in enumerate(names, start=1):
+        nodes.append(
+            catalog_with_tagged(
+                {1: 2, 2: 2, 3: identifier, 4: 4, 5: 4}, name, ODD_MULTI_VALUE if identifier == 2 else None
+            )
+        )
+    return image(nodes, [page(PAGE_ROOT_LEAF_NEW_RECORD, [int_row(111, 222, 333)])])
+
+
+class EseCatalogCorruptionTests(unittest.TestCase):
+    """Review repros (PR #202): a skipped catalog record must never shift
+    another column's bytes or another table's columns into view."""
+
+    def test_lost_fixed_column_definition_withholds_later_fixed_values(self) -> None:
+        db = EseDatabase(lost_fixed_column_image("T1", ("A", "B", "C")))
+        table = db.tables[0]
+        self.assertEqual([column.name for column in table.columns], ["A", "C"])
+        self.assertTrue(table.catalog_incomplete)
+        [(_node, row, markers)] = list(db.iter_table_rows(table))
+        self.assertEqual(dict(row), {"A": 111})  # never C=222 (B's bytes)
+        self.assertEqual(markers, ["table-catalog-incomplete", "C:fixed-offset-untrusted"])
+        self.assertEqual(row.unreadable_values["C"]["status"], "catalog-incomplete-fixed-offset-untrusted")
+
+    def test_lost_table_record_does_not_move_its_columns_to_another_table(self) -> None:
+        nodes = [
+            catalog_with_tagged({2: 1, 3: 2, 4: 5}, "T1"),
+            catalog_with_tagged({1: 2, 2: 2, 3: 1, 4: 4, 5: 4}, "A"),
+            catalog_with_tagged({2: 1, 3: 3, 4: 6}, "T2", ODD_MULTI_VALUE),
+            catalog_with_tagged({1: 3, 2: 2, 3: 1, 4: 4, 5: 4}, "X"),
+            catalog_with_tagged({1: 3, 2: 2, 3: 2, 4: 4, 5: 4}, "Y"),
+        ]
+        blob = image(nodes, [page(PAGE_ROOT_LEAF_NEW_RECORD, [int_row(111)]), page(PAGE_ROOT_LEAF_NEW_RECORD, [int_row(7, 8)])])
+        db = EseDatabase(blob)
+        self.assertEqual([(table.name, [c.name for c in table.columns]) for table in db.tables], [("T1", ["A"])])
+        self.assertIn("catalog-columns-without-table:objid=3:records=2", db.errors)
+        # T1 neighbours the lost record, so it is marked; its own values are intact.
+        self.assertTrue(db.tables[0].catalog_incomplete)
+        self.assertEqual(
+            [(dict(row), markers) for _node, row, markers in db.iter_table_rows(db.tables[0])],
+            [({"A": 111}, ["table-catalog-incomplete"])],
+        )
+
+    def test_srum_rows_of_an_incomplete_catalog_table_are_not_decoded_rows(self) -> None:
+        names = ("AutoIncId", "AppId", "UserId")
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)
+            (folder / "SRUDB.dat").write_bytes(lost_fixed_column_image(TABLE_NAME, names))
+            records = list(collect_srum_dat_inventory(folder))
+        info = next(record.details for record in records if record.artifact_type == "srum-database-file")
+        catalog = info["native_ese_catalog"]
+        self.assertEqual(catalog["decode_status"], "partial")
+        self.assertEqual(catalog["tables"][0]["walk_status"], "catalog-incomplete")
+        self.assertEqual(info["native_srudb_validation"]["validation_status"], "ese-partial-decode-catalog-incomplete")
+        self.assertEqual(info["coverage_status"], "ese-partial-decode-catalog-incomplete")
+        [row] = [record.details for record in records if record.artifact_type == "srum-schema-row"]
+        self.assertEqual(row["row_fields"], {"AutoIncId": 111})  # UserId never takes AppId's 222
+        self.assertFalse(row["row_level_decoding_available"])
+        self.assertEqual(row["coverage_status"], "native-ese-row-decode-catalog-incomplete")
+        self.assertEqual(row["table_walk_status"], "catalog-incomplete")
+        self.assertIn("table-catalog-incomplete", row["decode_markers"])
+        self.assertEqual(row["unreadable_fields"]["UserId"]["status"], "catalog-incomplete-fixed-offset-untrusted")
+
+    def test_windows_edb_catalog_probe_reports_an_incomplete_catalog(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "Windows.edb"
+            path.write_bytes(lost_fixed_column_image("SystemIndex_PropertyStore", ("A", "B", "C")))
+            profile = probe_edb_native_catalog(path)
+        self.assertEqual((profile["catalog_decoded"], profile["catalog_status"]), (False, "incomplete"))
+        self.assertEqual(profile["catalog_record_failure_count"], 1)
+        self.assertEqual(profile["tables"], [{"name": "SystemIndex_PropertyStore", "columns": ["A", "C"], "catalog_incomplete": True}])
+
+    def test_negative_tagged_region_is_rejected_without_extended_flag(self) -> None:
+        # Small page, entries without the 0x4000 extended bit: before, the tag
+        # array was read from the record's end and its leading bytes came out
+        # as a tagged value with no marker.
+        body = bytearray(300)
+        body[0:4] = bytes([0, 0]) + (8).to_bytes(2, "little")
+        position = len(body) - 246
+        body[position : position + 4] = (257 | (8 << 16)).to_bytes(4, "little")
+        body[position + 4 : position + 8] = (258 | (260 << 16)).to_bytes(4, "little")
+        body[14:20] = b"SECRET"
+        with self.assertRaisesRegex(IndexError, "tagged-region-start-negative"):
+            EseRecordData(bytes(body), new_record_format=True, is_small_page=True)
 
 
 class EseConsumerContainmentTests(unittest.TestCase):

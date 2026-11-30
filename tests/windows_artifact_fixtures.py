@@ -1772,7 +1772,8 @@ def build_minimal_ese_database_with_lv(*, lv_chunks: list[bytes]) -> bytes:
             catalog_node({1: 2, 2: 2, 3: 1, 4: 4, 5: 4}, "Counter"),
             catalog_node({1: 2, 2: 2, 3: 128, 4: 10, 7: 1252}, "Label"),
             catalog_node({1: 2, 2: 2, 3: 256, 4: 11}, "Blob"),
-            catalog_node({2: 4, 3: 3, 4: 6}, "LvRoot"),
+            # Every catalog record names its table by ObjidTable (field 1).
+            catalog_node({1: 2, 2: 4, 3: 3, 4: 6}, "LvRoot"),
         ],
     )
     table_page = page(0x2 | 0x800, [table_row])

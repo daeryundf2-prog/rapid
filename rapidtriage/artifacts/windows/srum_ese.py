@@ -113,7 +113,18 @@ def decode_srudb_ese_catalog(path: Path, *, max_bytes: int = SRUM_NATIVE_DECODE_
                 # emitted at its location with a record-structure-invalid marker.
                 "row_count": count,
                 "lv_root_page": table.lv_root_page,
-                "walk_status": "root-page-unreadable" if root_lost else "partial" if losses or undecodable else "complete",
+                # A catalog record of this table could not be decoded: its
+                # column set may be incomplete (rows carry table-catalog-incomplete).
+                "walk_status": (
+                    "root-page-unreadable"
+                    if root_lost
+                    else "catalog-incomplete"
+                    if table.catalog_incomplete
+                    else "partial"
+                    if losses or undecodable
+                    else "complete"
+                ),
+                "catalog_incomplete": list(table.catalog_incomplete),
                 "unreadable_pages": losses,
                 "undecodable_record_count": len(undecodable),
                 "undecodable_records": undecodable[:SRUM_UNDECODABLE_RECORD_LOCATION_CAP],
@@ -135,7 +146,7 @@ def decode_srudb_ese_catalog(path: Path, *, max_bytes: int = SRUM_NATIVE_DECODE_
     ]
     if not db.tables:
         decode_status = "no-tables"
-    elif loss_locations or record_failures:
+    elif loss_locations or record_failures or any(table.catalog_incomplete for table in db.tables):
         decode_status = "partial"
     else:
         decode_status = "decoded"
@@ -209,14 +220,20 @@ def build_srudb_validation(path: Path, ese_header: Mapping[str, object], blob: b
     if status == "header-size-page-aligned" and decode_status == "decoded" and table_count:
         status = "ese-catalog-and-rows-decoded"
     elif decode_status == "partial" and table_count:
-        # Declared page references fell outside the readable file, or records
-        # could not be decoded: never a complete decode, whatever the header
-        # alignment says.
-        status = (
-            "ese-partial-decode-records-undecodable"
-            if not decode.get("unreadable_page_count") and decode.get("undecodable_record_count")
-            else "ese-partial-decode-pages-unreadable"
+        # Declared page references fell outside the readable file, a table's
+        # catalog is incomplete, or records could not be decoded: never a
+        # complete decode, whatever the header alignment says.
+        catalog_incomplete = any(
+            isinstance(table, Mapping) and table.get("catalog_incomplete") for table in decode.get("tables") or []
         )
+        if decode.get("unreadable_page_count"):
+            status = "ese-partial-decode-pages-unreadable"
+        elif catalog_incomplete:
+            status = "ese-partial-decode-catalog-incomplete"
+        elif decode.get("undecodable_record_count"):
+            status = "ese-partial-decode-records-undecodable"
+        else:
+            status = "ese-partial-decode-pages-unreadable"
     return {
         "validation_scope": "ese-header-native-catalog-row-decode-and-bounded-string-scan",
         "validation_status": status,

@@ -15909,7 +15909,9 @@
               ],
               "errors": [
                 "unsupported-format-major=0"
-              ]
+              ],
+              "catalog_record_failure_count": 0,
+              "catalog_incomplete_tables": []
             },
             "parser_confidence": 0.65,
             "evidence_strength": "search-index-database-presence",

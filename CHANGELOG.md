@@ -469,20 +469,38 @@
   did not store raised `TypeError` (the parsed default was parsed again), so
   one such record ended the whole `windows-execution` kind (`failed-isolated`,
   0 rows, amcache/BAM rows included). The catalog keeps the raw default bytes
-  and the record decode parses them once, as stored data.
+  and the record decode parses them once, as stored data. A Bit or UnsignedByte
+  default of `0x00` now gives `False`/`0`; it used to come out as `None` (the
+  value was dropped).
   One structurally corrupt record (odd first multi-value offset →
-  `struct.error`; tagged-flag index before the record start → `IndexError`)
-  no longer ends the table walk: it is yielded at its page/tag/offset with no
-  values and the marker `record-structure-invalid:<error>`, and counted in
-  `EseDatabase.record_failures` (a corrupt catalog record is skipped with a
-  `catalog-record-undecodable:` error). SRUDB `native_ese_catalog` reports
+  `struct.error`; tagged region before the record start → `IndexError`, also
+  for small-page tags without an extended flag byte, which used to read the
+  record's leading bytes as a tagged value) no longer ends the table walk: it
+  is yielded at its page/tag/offset with no values and the marker
+  `record-structure-invalid:<error>`, and counted in
+  `EseDatabase.record_failures`. SRUDB `native_ese_catalog` reports
   `undecodable_record_count`/`undecodable_records` (also per table, walk
   `partial`), `decode_status: partial` and validation/coverage
   `ese-partial-decode-records-undecodable`; the record's `srum-schema-row` has
-  `row_level_decoding_available: false`. WebCache counts the record in the
+  `row_level_decoding_available: false`, `supported: false`, `coverage_status:
+  native-ese-record-undecodable`. WebCache counts the record in the
   container's `row_count`/`error_count`/`undecodable_record_count` and keeps
-  the other rows; Windows Mail `ese_tables[].records_undecodable`
-  (`tests/test_ese_default_and_record_containment.py`).
+  the other rows; Windows Mail `ese_tables[].records_undecodable`.
+  A corrupt catalog record (`catalog-record-undecodable:` error) no longer
+  fails the database and never shifts columns: columns and long-value trees
+  attach to their table by ObjidTable (not catalog order), column records of a
+  lost table record are reported (`catalog-columns-without-table:`), and the
+  table(s) next to the lost record are `catalog_incomplete`. Their rows carry
+  `table-catalog-incomplete`; fixed columns past the first identifier gap are
+  withheld (`<column>:fixed-offset-untrusted`, `unreadable_values` status
+  `catalog-incomplete-fixed-offset-untrusted`) instead of reading a
+  neighbour's bytes. SRUM: table `walk_status: catalog-incomplete`,
+  validation/coverage `ese-partial-decode-catalog-incomplete`, rows
+  `row_level_decoding_available: false`, `coverage_status:
+  native-ese-row-decode-catalog-incomplete`. Windows.edb catalog probe:
+  `catalog_status: incomplete`, `catalog_decoded: false`,
+  `catalog_record_failure_count`, `catalog_incomplete_tables`, per-table
+  `catalog_incomplete` (`tests/test_ese_default_and_record_containment.py`).
 - `--replay-audit` warned about another native engine build (`빌드 SHA-256
   기록 …, 현재 …`) for an engine whose build made no row on either side: an
   engine pinned to `python` (the audit still records the loaded build) and
