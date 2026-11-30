@@ -465,6 +465,15 @@
 
 ### Fixed
 
+- A file link inside the evidence root (`sample.zip` -> `bytes.bin` in the
+  same folder) dropped out of the collectors' file list when it moved to the
+  stat-free walk (#111): the archive inventory found nothing under the alias
+  name, and the resume fingerprint stayed the same when the alias was added.
+  `iter_evidence_files` lists a file link again when its target is a regular
+  file inside the root and outside run-output folders (links out of the root,
+  to a folder or nowhere stay skipped), and the fingerprint records each
+  link's `link_target`, so adding, removing or retargeting an alias blocks
+  reuse (D30 #11, `tests/test_rapidtriage_evidence_path_cache.py::InRootFileAliasTests`).
 - Two collectors walking the same root at once inside a run: the walk that
   started first and finished last replaced the run's file list (a file the
   other walk had already published disappeared from later collectors), and

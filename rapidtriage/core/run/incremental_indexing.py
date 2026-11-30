@@ -15,6 +15,7 @@ from pathlib import Path
 from ..files import iter_evidence_files
 from ..forensic_accuracy import build_accuracy_gate
 from ..incremental import fingerprint_file_index
+from ..link_safe_walk import info_is_link
 from .constants import (
     DEFAULT_INCREMENTAL_HASH_MAX_BYTES,
     DEFAULT_REUSABLE_JSON_MAX_BYTES,
@@ -258,18 +259,30 @@ def build_run_input_fingerprint(
     try:
         # iter_evidence_files, not iter_evidence_paths + is_file(): the fingerprint runs before
         # anything else, and one stat per path costs minutes on a mounted volume.
-        iterator = iter_evidence_files(root) if root.is_dir() else iter([root])
+        root_is_dir = root.is_dir()
+        real_root = os.path.realpath(root) if root_is_dir else ""
+        iterator = iter_evidence_files(root) if root_is_dir else iter([root])
         for path in iterator:
             if max_files and scanned_files >= max_files:
                 # Truncated only when a file exists beyond the limit: exactly
                 # max_files files is a complete scan.
                 truncated = True
                 break
+            link_target = ""
             try:
-                stat = path.stat()
+                if root_is_dir:
+                    # One lstat for a regular file (as one stat before); an in-root file link
+                    # (iter_evidence_files lists those) also records where it points, so adding,
+                    # removing or retargeting an alias changes the fingerprint.
+                    stat = path.lstat()
+                    if info_is_link(stat):
+                        stat = path.stat()
+                        link_target = os.path.relpath(os.path.realpath(path), real_root).replace("\\", "/")
+                else:
+                    stat = path.stat()
             except OSError:
                 continue
-            relative = str(path.relative_to(root)) if root.is_dir() else path.name
+            relative = str(path.relative_to(root)) if root_is_dir else path.name
             normalized_relative = relative.replace("\\", "/")
             content_sha256, hash_status = hash_incremental_file_content(
                 path,
@@ -287,15 +300,17 @@ def build_run_input_fingerprint(
             hasher.update(str(int(stat.st_mtime_ns)).encode("ascii"))
             if content_sha256:
                 hasher.update(content_sha256.encode("ascii"))
-            file_records.append(
-                {
-                    "relative_path": normalized_relative,
-                    "size_bytes": stat.st_size,
-                    "mtime_ns": int(stat.st_mtime_ns),
-                    "sha256": content_sha256,
-                    "hash_status": hash_status,
-                }
-            )
+            record: dict[str, object] = {
+                "relative_path": normalized_relative,
+                "size_bytes": stat.st_size,
+                "mtime_ns": int(stat.st_mtime_ns),
+                "sha256": content_sha256,
+                "hash_status": hash_status,
+            }
+            if link_target:
+                hasher.update(b"\0link\0" + link_target.lower().encode("utf-8", errors="replace"))
+                record["link_target"] = link_target
+            file_records.append(record)
             scanned_files += 1
             total_size += stat.st_size
             latest_mtime = max(latest_mtime, stat.st_mtime)

@@ -265,10 +265,16 @@ def iter_evidence_files(root: Path) -> Iterable[Path]:
     ``iter_evidence_paths(root, "*")`` yields every path and callers then ask each one
     ``is_file()``. On a mounted volume that is one stat per entry: over WSL's drvfs the same
     subtree took 2.56 s that way and 0.16 s through a directory walk (16x), and a C: drive has
-    millions of entries. ``iter_files_no_links`` already knows which names are files and skips
-    links that would lead out of ``root``.
+    millions of entries. ``iter_files_no_links`` already knows which names are files.
+
+    A file link (``sample.zip`` -> ``bytes.bin``) is listed under its own name when its target
+    is a regular file inside ``root`` and outside the pruned run-output folders, as the
+    ``rglob`` + :class:`RootLinkGuard` walk did; links that lead out of ``root``, to a
+    directory, or nowhere are skipped.
     """
     root_path = Path(root)
+    guard = RootLinkGuard(root_path)
+    real_root = Path(os.path.realpath(root_path))
 
     def prune(path: Path) -> bool:
         try:
@@ -277,7 +283,18 @@ def iter_evidence_files(root: Path) -> Iterable[Path]:
             relative_parts = path.parts
         return _relative_has_tool_output_dir(root_path, relative_parts)
 
-    yield from iter_files_no_links(root_path, prune_dir=prune)
+    def keep_file_link(path: Path) -> bool:
+        if not guard.allows(path):
+            return False
+        try:
+            target = Path(os.path.realpath(path))
+            if not stat_module.S_ISREG(target.stat().st_mode):
+                return False
+            return not _relative_has_tool_output_dir(real_root, target.relative_to(real_root).parts)
+        except (OSError, ValueError):
+            return False
+
+    yield from iter_files_no_links(root_path, prune_dir=prune, keep_file_link=keep_file_link)
 
 
 def sorted_evidence_files(root: Path) -> list[Path]:

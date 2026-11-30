@@ -1,19 +1,27 @@
 from __future__ import annotations
 
+import json
 import os
 import sys
 import tempfile
 import threading
 import unittest
+import zipfile
 from pathlib import Path
 from unittest import mock
 
+from rapidtriage.artifacts.generic import collect_archive_inventory
 from rapidtriage.core import files as files_module
 from rapidtriage.core.files import (
     disable_evidence_path_cache,
     enable_evidence_path_cache,
     iter_evidence_paths,
     sorted_evidence_files,
+)
+from rapidtriage.core.run.incremental_indexing import (
+    build_run_evidence_identity,
+    build_run_input_fingerprint,
+    incremental_fingerprints_equivalent,
 )
 
 PATTERNS = (
@@ -269,6 +277,57 @@ class ConcurrentWalkPublicationTests(unittest.TestCase):
                 later = next(iter(iter_evidence_paths(root)))
             seen.append((later.stat().st_size, later.lstat().st_size, len(later.read_bytes())))
             self.assertEqual(seen, [(3, 3, 3), (3, 3, 3)])
+
+
+@unittest.skipIf(os.name == "nt", "symlinks need privileges on Windows")
+class InRootFileAliasTests(unittest.TestCase):
+    """D30 #11: a file link whose target stays inside the root is listed and fingerprinted; outside links are not."""
+
+    def build(self, root: Path) -> None:
+        with zipfile.ZipFile(root / "bytes.bin", "w") as archive:
+            archive.writestr("sample.txt", "synthetic")
+        (root / "other.bin").write_bytes(b"other synthetic bytes")
+
+    def fingerprint(self, root: Path) -> dict:
+        identity = build_run_evidence_identity(str(root), input_kind="folder", scan_root=root)
+        return build_run_input_fingerprint(root, evidence_identity=identity)
+
+    def test_an_in_root_alias_is_listed_and_collected_and_an_outside_link_is_not(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir, tempfile.TemporaryDirectory() as outside_dir:
+            root = Path(tmp_dir)
+            self.build(root)
+            outside = Path(outside_dir) / "server.zip"
+            with zipfile.ZipFile(outside, "w") as archive:
+                archive.writestr("server.txt", "not evidence")
+            (root / "sample.zip").symlink_to("bytes.bin")
+            (root / "escape.zip").symlink_to(outside)
+            (root / "dangling.zip").symlink_to("missing.bin")
+            (root / "folder").mkdir()
+            (root / "folder-link.zip").symlink_to("folder")
+            self.assertEqual([p.name for p in sorted_evidence_files(root)], ["bytes.bin", "other.bin", "sample.zip"])
+            rows = list(collect_archive_inventory(root))
+            # The archive reached through the alias, recorded at its real path.
+            self.assertEqual([Path(row.path).name for row in rows], ["bytes.bin"])
+            self.assertEqual(rows[0].details["entry_count"], 1)
+            self.assertTrue(all("server" not in json.dumps(row.to_dict()) for row in rows))
+
+    def test_adding_removing_or_retargeting_an_alias_changes_the_resume_fingerprint(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            self.build(root)
+            before = self.fingerprint(root)
+            alias = root / "sample.zip"
+            alias.symlink_to("bytes.bin")
+            added = self.fingerprint(root)
+            self.assertFalse(incremental_fingerprints_equivalent(before, added))
+            alias.unlink()
+            alias.symlink_to("other.bin")
+            retargeted = self.fingerprint(root)
+            self.assertFalse(incremental_fingerprints_equivalent(added, retargeted))
+            record = {item["relative_path"]: item for item in retargeted["files"]}["sample.zip"]
+            self.assertEqual(record["link_target"], "other.bin")
+            alias.unlink()
+            self.assertTrue(incremental_fingerprints_equivalent(before, self.fingerprint(root)))
 
 
 if __name__ == "__main__":
