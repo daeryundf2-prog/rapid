@@ -22,13 +22,15 @@ import { groupConversations, highlightParts, highlightTerms, isMessageRow } from
 import { HistogramView } from "./HistogramView";
 import { barsFromRows, barsFromTree, rangeOf, rebucket, type TimelineHistogramPayload } from "./histogram";
 import {
+  loadPosterBlob,
   loadThumbBlob,
+  POSTER_CONCURRENCY,
   THUMB_AUTOLOAD_ROWS,
   THUMB_CONCURRENCY,
   THUMB_SIZE,
   ThumbnailView,
 } from "./ThumbnailView";
-import { createLimiter, gridMove, isImageRow, sortThumbs } from "./thumbnails";
+import { createLimiter, gridMove, isImageRow, isTileRow, isVideoRow, sortThumbs } from "./thumbnails";
 import { useToolbarLead } from "./toolbarSlot";
 
 let restoreLayout: () => void = () => {};
@@ -295,6 +297,38 @@ describe("thumbnail loading", () => {
     expect(typeof svg).toBe("string");
     expect(String(svg)).toMatch(/^data:image\/svg\+xml;base64,/);
   });
+
+  it("decodes at most POSTER_CONCURRENCY film posters at once; pictures do not wait behind them", async () => {
+    let inFlight = 0;
+    let peak = 0;
+    const pending: Array<() => void> = [];
+    installFetch({
+      "/source-thumbnail": (url) => {
+        if (url.searchParams.get("path")?.endsWith(".jpg")) return new Response("thumb", { status: 200 });
+        inFlight += 1;
+        peak = Math.max(peak, inFlight);
+        return new Promise<Response>((resolve) =>
+          pending.push(() => {
+            inFlight -= 1;
+            resolve(new Response("poster", { status: 200 }));
+          }),
+        );
+      },
+    });
+    const signal = new AbortController().signal;
+    const films = ["a", "b", "c", "d", "e", "f"].map((name) =>
+      loadPosterBlob("run-1", `C:/x/${name}.mp4`, signal),
+    );
+    await waitFor(() => expect(pending.length).toBe(POSTER_CONCURRENCY));
+    // Six films queued, yet a picture still gets a thumbnail slot right away.
+    expect(await loadThumbBlob("run-1", "C:/x/p.jpg", signal)).toBeInstanceOf(Blob);
+    for (let released = 0; released < films.length; released += 1) {
+      await waitFor(() => expect(pending.length).toBeGreaterThan(0));
+      pending.shift()?.();
+    }
+    await Promise.all(films);
+    expect(peak).toBe(POSTER_CONCURRENCY);
+  });
 });
 
 describe("thumbnail model", () => {
@@ -311,6 +345,20 @@ describe("thumbnail model", () => {
     expect(sortThumbs(images, "name-asc").map((r) => r.rowKey)).toEqual(["a", "b", "c"]);
     expect(sortThumbs(images, "date-desc").map((r) => r.rowKey)).toEqual(["a", "b", "c"]);
     expect(sortThumbs(images, "size-asc").map((r) => r.rowKey)).toEqual(["b", "c", "a"]);
+  });
+
+  it("films join the grid: isVideoRow by extension or kind, isTileRow is both", () => {
+    const clip = row({ rowKey: "m", sourcePath: "C:/x/clip.mp4" });
+    const kindClip = row({ rowKey: "k", sourcePath: "C:/x/no-extension", artifactType: "media-video" });
+    const photo = row({ rowKey: "p", sourcePath: "C:/x/p.jpg" });
+    const sound = row({ rowKey: "s", sourcePath: "C:/x/s.mp3" });
+    const text = row({ rowKey: "t", sourcePath: "C:/x/notes.txt" });
+    expect([clip, kindClip].every(isVideoRow)).toBe(true);
+    expect([photo, sound, text].some(isVideoRow)).toBe(false);
+    // A film is not a still image: the gallery draws both, the image-only passes stay unchanged.
+    expect(isImageRow(clip)).toBe(false);
+    expect([clip, kindClip, photo].every(isTileRow)).toBe(true);
+    expect([sound, text].some(isTileRow)).toBe(false);
   });
 
   it("moves like an ARIA grid", () => {
@@ -566,6 +614,38 @@ describe("ThumbnailView", () => {
     fireEvent.click(more);
     await waitFor(() => expect(Math.max(...offsets())).toBeGreaterThan(scannedTo));
   }, 30_000);
+
+  it("a film the server cannot poster stays a placeholder that says why, never the whole original", async () => {
+    const calls = installFetch({
+      "/files": () =>
+        jsonResponse({
+          candidates: [
+            { path: "C:/case/dashcam1.mp4", name: "dashcam1.mp4", extension: "mp4", size: 2_000_000_000 },
+            { path: "C:/case/dashcam2.mov", name: "dashcam2.mov", extension: "mov", size: 2_000_000_000 },
+            { path: "C:/case/p.jpg", name: "p.jpg", extension: "jpg" },
+          ],
+          total: 3,
+        }),
+      // The server's own answer without the optional [dashcam] extra.
+      "/source-thumbnail": (url) =>
+        url.searchParams.get("path")?.endsWith(".jpg")
+          ? jsonResponse({ detail: "unsupported" }, 415)
+          : jsonResponse(
+              { detail: "video poster frames require OpenCV (pip install 'rapidtriage[dashcam]')" },
+              503,
+            ),
+      "/source-file": () => new Response("original", { status: 200 }),
+    });
+    renderQ(<ThumbnailView />);
+    await screen.findByRole("grid", { name: /이미지 3개/ });
+    await waitFor(() => expect(screen.getAllByText("영상 미리 보기 없음")).toHaveLength(2));
+    expect(screen.getAllByText("서버에 OpenCV 없음")).toHaveLength(2);
+    const originals = calls
+      .filter((c) => c.url.includes("/source-file"))
+      .map((c) => new URL(c.url, "http://x").searchParams.get("path"));
+    // The photograph may still fall back to its original; a film never does.
+    expect(originals).toEqual(["C:/case/p.jpg"]);
+  });
 
   it("explains an empty node", async () => {
     installFetch({
