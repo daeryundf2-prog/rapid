@@ -135,6 +135,15 @@ describe("event summary sentence (Q-X7)", () => {
     expect(eventSummaryKo({ ...other, provider_name: "Service Control Manager", service_name: "Demo" })).toContain(
       "서비스",
     );
+    // Real provider names: 1102 is written by Microsoft-Windows-Eventlog on the Security channel.
+    expect(
+      eventSummaryKo({
+        event_id: "1102",
+        channel: "Security",
+        provider_name: "Microsoft-Windows-Eventlog",
+        SubjectUserName: "alice",
+      }),
+    ).toBe("보안 로그 지움 — 계정 alice");
   });
 
   it("falls back to the backend's own event name / description, never a bare 요약 없음", () => {

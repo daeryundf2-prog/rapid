@@ -255,7 +255,8 @@ export const EVENT_TEMPLATES: readonly EventTemplate[] = [
     text: (g) => `세션 연결 끊김: 계정 ${account(g, "AccountName", "target_user_name")}${client(g)}`,
   },
   // Security — log, services, shares, objects
-  { id: "1102", scope: SECURITY, text: (g) => `보안 로그 지움${by(g)}` },
+  // 1102 is written by the event log service itself (Microsoft-Windows-Eventlog), on Security.
+  { id: "1102", scope: ["microsoft-windows-eventlog"], text: (g) => `보안 로그 지움${by(g)}` },
   {
     id: "4697",
     scope: SECURITY,
