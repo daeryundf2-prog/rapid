@@ -2569,18 +2569,17 @@ def prepare_run_input_root(
         check_approved_root(root_path, expected)
         if stat.S_ISDIR(expected[4]):
             return resolve_input_root(root_path, kind=input_kind), None
-        with approved_image(root_path, approved_inputs) as staged:
+        # The readers open the original segments by name (no private copy); every segment's
+        # identity is checked against the approval before and after they run.
+        with approved_image(root_path, approved_inputs) as image_path:
             prepared, result = prepare_run_input_root(
-                staged, input_kind=input_kind, output_dir=output_dir,
+                image_path, input_kind=input_kind, output_dir=output_dir,
                 e01_partition_start_sector=e01_partition_start_sector, on_extract_progress=on_extract_progress,
             )
             if result is None:
                 raise RunModeError(f"Approved file has no image reader: {root_path}")
-            # The commands operated on the verified private filenames. Preserve
-            # the actual command history, but display the examiner's source.
+            # Display the examiner's approved spelling of the source.
             result = replace(result, source_path=root_path)
-            if isinstance(result, DiskImageExtractionResult):
-                result = replace(result, image_paths=tuple(root_path.parent / p.name for p in result.image_paths))
             return replace(prepared, source_path=str(root_path)), result
 
     root_path = root_path.resolve()

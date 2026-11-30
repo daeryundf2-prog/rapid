@@ -173,7 +173,8 @@ def run_not_finished_message(job: RunJob) -> str:
 def _approved_image_blocker(path: Path, identities: Mapping[str, FileIdentity]) -> str:
     # The full evidence identification report hashes and inventories the path.
     # Submission needs only adapter/tool readiness. The one byte-dependent
-    # capability probe (direct EWF support) runs on a private verified copy.
+    # capability probe (direct EWF support) reads the approved segments in place,
+    # checked against their approved identities before and after.
     if is_e01_path(path):
         from ...core.e01_native import native_e01_available
 
@@ -181,8 +182,8 @@ def _approved_image_blocker(path: Path, identities: Mapping[str, FileIdentity]) 
         if not missing or native_e01_available():
             return ""
         if missing == ["ewfmount"]:
-            with approved_image(path, identities) as staged:
-                if sleuthkit_direct_e01_probe(staged) is not None or sleuthkit_direct_fs_probe(staged) is not None:
+            with approved_image(path, identities) as image_path:
+                if sleuthkit_direct_e01_probe(image_path) is not None or sleuthkit_direct_fs_probe(image_path) is not None:
                     return ""
     elif is_raw_image_path(path):
         missing = missing_raw_image_tools()

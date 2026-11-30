@@ -27,25 +27,27 @@ class ApprovedImageTests(unittest.TestCase):
                     prepare_run_input_root(source, input_kind=None, output_dir=source.parent, approved_inputs=approved)
                 reader.assert_not_called()
 
-    def test_image_reader_gets_private_bytes_and_summary_keeps_original_path(self):
-        with tempfile.TemporaryDirectory() as tmp:
+    def test_image_reader_gets_the_original_approved_path_and_nothing_is_copied(self):
+        # PR #198 review P1: no private copy of the evidence image (disk, kill -9 leftovers,
+        # checkpoints bound to a temp path); the reader opens the approved segments in place.
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as scratch:
             source = Path(tmp).resolve() / "sample.iso"
             source.write_bytes(b"approved")
             approved = {str(source): identity(source)}
 
             def read_image(path, stage_dir):
-                self.assertEqual(path.name, source.name)
-                self.assertNotEqual(path, source)
-                self.assertEqual(path.read_bytes(), b"approved")
+                self.assertEqual(path, source)
+                self.assertEqual(list(Path(scratch).iterdir()), [])
                 return ArchiveImageExtractionResult(path, stage_dir, stage_dir / "filesystem", "test", ())
 
-            with patch("rapidtriage.core.run.extract_archive_image_to_directory", side_effect=read_image) as reader:
+            with patch("tempfile.tempdir", scratch), \
+                    patch("rapidtriage.core.run.extract_archive_image_to_directory", side_effect=read_image) as reader:
                 root, result = prepare_run_input_root(source, input_kind=None, output_dir=source.parent, approved_inputs=approved)
+            reader.assert_called_once()
             self.assertEqual(root.source_path, str(source))
             self.assertEqual(result.source_path, source)
-            self.assertFalse(reader.call_args.args[0].exists())
 
-    def test_reader_keeps_snapshot_and_source_change_is_reported(self):
+    def test_a_segment_changed_while_the_reader_runs_is_reported(self):
         from rapidtriage.core.run.approved_image import approved_image
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -55,11 +57,9 @@ class ApprovedImageTests(unittest.TestCase):
             part.write_bytes(b"second")
             approved = {str(path): identity(path) for path in (source, part)}
             with self.assertRaisesRegex(OSError, "changed"):
-                with approved_image(source, approved) as staged:
+                with approved_image(source, approved) as image_path:
+                    self.assertEqual(image_path, source)
                     part.write_bytes(b"updated revision")
-                    self.assertEqual(staged.read_bytes(), b"first")
-                    self.assertEqual(staged.with_suffix(".002").read_bytes(), b"second")
-            self.assertFalse(staged.parent.exists())
 
     def test_new_split_member_is_refused_before_snapshot(self):
         from rapidtriage.core.run.approved_image import approved_image
@@ -91,3 +91,4 @@ class ApprovedImageTests(unittest.TestCase):
                 self.assertEqual(staged.read_bytes(), b"first")
                 self.assertEqual(staged.with_suffix(".E02").read_bytes(), b"second")
                 self.assertEqual(len(list(staged.parent.iterdir())), 2)
+
