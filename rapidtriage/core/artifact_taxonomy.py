@@ -248,6 +248,7 @@ TAXONOMY_TARGETS: tuple[TaxonomyTarget, ...] = (
             "userassist-entry",
             "task-scheduler-task",
             "wmi-repository-file",
+            "wmi-persistence-candidate",
             "wer-report",
             "defender-support-log",
             "firewall-log",
@@ -621,8 +622,26 @@ TAXONOMY_TARGETS: tuple[TaxonomyTarget, ...] = (
         title="LotL and fileless activity",
         expectation="Correlate PowerShell, WMI, WMIC, scheduled tasks, registry, event logs, services, and script evidence.",
         required_collectors=("windows-execution", "eventlog", "windows-registry"),
-        expected_artifact_types=("powershell-history-command", "wmi-repository-file", "task-scheduler-task"),
+        expected_artifact_types=(
+            "powershell-history-command",
+            "wmi-repository-file",
+            "wmi-persistence-candidate",
+            "task-scheduler-task",
+        ),
         required_test_markers=("powershell", "wmi"),
+    ),
+    TaxonomyTarget(
+        id="wmi-subscription-persistence",
+        category="dfir-threat-memory",
+        title="WMI event subscription persistence",
+        expectation=(
+            "Locate __EventFilter, event consumer, __FilterToConsumerBinding, and timer instruction class "
+            "markers inside OBJECTS.DATA with file offsets, and surface the WQL, command, and script strings "
+            "around them as candidates; filter-to-consumer bindings stay unreconstructed."
+        ),
+        required_collectors=("windows-system",),
+        expected_artifact_types=("wmi-repository-file", "wmi-persistence-candidate"),
+        required_test_markers=("wmi-persistence-candidate", "CommandLineEventConsumer"),
     ),
     TaxonomyTarget(
         id="webshell-server-logs",

@@ -866,7 +866,7 @@ BUILTIN_QUESTION_PACKS: list[dict[str, object]] = [
         "keyword_packs": ["execution"],
         "keywords": ["wmic", "wmi", "win32_process", "원격 실행", "cim"],
         "collections": ["artifacts", "timeline", "indicators"],
-        "artifact_kinds": ["wmi", "wmi-repository-file", "eventlog", "prefetch"],
+        "artifact_kinds": ["wmi", "wmi-repository-file", "wmi-persistence-candidate", "eventlog", "prefetch"],
         "event_ids": ["5857", "5858", "5860", "5861", "4688"],
         "references": [
             "MITRE ATT&CK T1047 Windows Management Instrumentation",
@@ -966,7 +966,7 @@ BUILTIN_QUESTION_PACKS: list[dict[str, object]] = [
         "category": "지속성",
         "keywords": ["wmi 구독", "event consumer", "eventfilter", "commandline consumer", "binding"],
         "collections": ["artifacts", "indicators"],
-        "artifact_kinds": ["wmi", "wmi-repository-file", "eventlog"],
+        "artifact_kinds": ["wmi", "wmi-repository-file", "wmi-persistence-candidate", "eventlog"],
         "event_ids": ["5861"],
         "references": [
             "MITRE ATT&CK T1546.003 Event Triggered Execution: Windows Management Instrumentation Event Subscription",

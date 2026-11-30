@@ -413,6 +413,17 @@ export const TYPE_FAMILY_COLUMNS: Record<string, { types: readonly string[]; col
     types: ["file-signature-mismatch"],
     columns: FILE_SIGNATURE_COLUMNS,
   },
+  "wmi-persistence": {
+    types: ["wmi-persistence-candidate", "wmi-repository-file"],
+    columns: [
+      { header: "표식 종류", keys: ["marker_kind"], width: 190 },
+      { header: "클래스 표식", keys: ["marker_class", "entry_name"], width: 220, mono: true },
+      { header: "원본 오프셋", keys: ["source_offset"], width: 120, mono: true },
+      { header: "WQL 질의 후보", keys: ["wql_candidates"], width: 300, mono: true, list: true },
+      { header: "명령/경로 후보", keys: ["command_candidates"], width: 300, mono: true, list: true },
+      { header: "신뢰도", keys: ["parser_confidence"], width: 110 },
+    ],
+  },
 };
 
 /**

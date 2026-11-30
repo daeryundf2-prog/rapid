@@ -1,5 +1,5 @@
 {
- "version": "63e6194ee003e3d0",
+ "version": "15ea650269af3bf5",
  "families": [
   {
    "id": "sam-account",
@@ -8481,6 +8481,135 @@
    "rules": []
   },
   {
+   "id": "wmi-persistence",
+   "label": "WMI 구독 영속화",
+   "types": [
+    "wmi-repository-file",
+    "wmi-persistence-candidate"
+   ],
+   "core_columns": [
+    {
+     "key": "marker_class",
+     "label": "클래스 표식",
+     "aliases": [
+      "entry_name"
+     ],
+     "format": "mono"
+    },
+    {
+     "key": "marker_kind",
+     "label": "표식 종류",
+     "value_labels": {
+      "event-filter": "이벤트 필터(__EventFilter)",
+      "event-consumer-base": "이벤트 소비자(__EventConsumer)",
+      "command-line-consumer": "명령줄 소비자(CommandLineEventConsumer)",
+      "active-script-consumer": "스크립트 소비자(ActiveScriptEventConsumer)",
+      "filter-to-consumer-binding": "필터-소비자 연결(__FilterToConsumerBinding)",
+      "interval-timer-instruction": "주기 타이머(__IntervalTimerInstruction)",
+      "absolute-timer-instruction": "절대 시각 타이머(__AbsoluteTimerInstruction)"
+     }
+    },
+    {
+     "key": "source_offset",
+     "label": "원본 오프셋",
+     "aliases": [
+      "string_offset",
+      "offset"
+     ],
+     "format": "hex"
+    },
+    {
+     "key": "wql_candidates",
+     "label": "WQL 질의 후보",
+     "format": "mono"
+    },
+    {
+     "key": "command_candidates",
+     "semantic": "path",
+     "label": "명령/경로 후보",
+     "aliases": [
+      "path_candidates"
+     ],
+     "format": "mono"
+    },
+    {
+     "key": "script_candidates",
+     "label": "스크립트 조각 후보",
+     "format": "mono"
+    },
+    {
+     "key": "name_candidates",
+     "label": "이름 후보(근접 문자열)"
+    },
+    {
+     "key": "url_candidates",
+     "semantic": "url",
+     "label": "URL 후보",
+     "format": "mono"
+    },
+    {
+     "key": "parser_confidence",
+     "label": "신뢰도",
+     "aliases": [
+      "confidence"
+     ],
+     "value_labels": {
+      "high": "높음(질의·명령·스크립트 동반)",
+      "medium": "보통(구독 속성 이름 동반)",
+      "low": "낮음(클래스 이름만)"
+     }
+    },
+    {
+     "key": "marker_text",
+     "label": "표식 문자열",
+     "format": "mono"
+    },
+    {
+     "key": "source_encoding",
+     "label": "인코딩",
+     "aliases": [
+      "encoding"
+     ]
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "property_marker_hits",
+     "label": "구독 속성 이름"
+    },
+    {
+     "key": "nearby_strings",
+     "label": "주변 문자열",
+     "format": "mono"
+    },
+    {
+     "key": "nearby_string_count",
+     "label": "주변 문자열 수",
+     "format": "number"
+    },
+    {
+     "key": "persistence_candidate_total",
+     "label": "영속화 후보 수",
+     "format": "number"
+    },
+    {
+     "key": "coverage_status",
+     "label": "해석 범위"
+    },
+    {
+     "key": "scan_truncated",
+     "label": "스캔 잘림"
+    },
+    {
+     "key": "modified_at",
+     "label": "저장소 파일 수정",
+     "format": "time",
+     "ts_kind": "modified"
+    }
+   ],
+   "rules": []
+  },
+  {
    "id": "system-log",
    "label": "시스템 로그",
    "types": [
@@ -10614,81 +10743,6 @@
     {
      "key": "evidence_note",
      "label": "참고"
-    }
-   ],
-   "rules": []
-  },
-  {
-   "id": "registry-key-tree-node",
-   "label": "레지스트리 키 구조",
-   "types": [
-    "registry-key-tree-node"
-   ],
-   "core_columns": [
-    {
-     "key": "last_written_at",
-     "label": "키 마지막 기록",
-     "format": "time",
-     "ts_kind": "modified"
-    },
-    {
-     "key": "key_path",
-     "label": "키 경로",
-     "format": "path"
-    },
-    {
-     "key": "name",
-     "label": "키 이름"
-    },
-    {
-     "key": "hive_name",
-     "label": "하이브"
-    },
-    {
-     "key": "subkey_count",
-     "label": "하위 키 수",
-     "format": "number"
-    },
-    {
-     "key": "value_count",
-     "label": "값 수",
-     "format": "number"
-    },
-    {
-     "key": "key_depth",
-     "label": "깊이",
-     "format": "number"
-    },
-    {
-     "key": "is_root_key",
-     "label": "루트 키"
-    },
-    {
-     "key": "cell_offset",
-     "label": "셀 오프셋",
-     "format": "mono"
-    },
-    {
-     "key": "source_path",
-     "semantic": "path",
-     "label": "하이브 경로",
-     "format": "path"
-    }
-   ],
-   "aux_columns": [
-    {
-     "key": "parent_cell_offset",
-     "label": "부모 셀 오프셋",
-     "format": "mono"
-    },
-    {
-     "key": "last_written_filetime",
-     "label": "마지막 기록(FILETIME)",
-     "format": "mono"
-    },
-    {
-     "key": "coverage_status",
-     "label": "수집 상태"
     }
    ],
    "rules": []
