@@ -61,6 +61,7 @@ DEFAULT_FILE_CATEGORIES: tuple[str, ...] = (
     "memory-dumps",
     "vehicle-images",
     "images",
+    "videos",
     "other",
 )
 DEDUPLICATE_CONTENT_GAP_ID = "#77"
@@ -641,6 +642,21 @@ CATEGORY_RULES: dict[str, dict[str, tuple[str, ...]]] = {
         "names": (),
         "magics": ("jpeg", "png", "gif"),
         "path_segments": ("pictures", "photos", "dcim", "camera", "screenshots"),
+        "qualifying_path_segments": (),
+    },
+    # Video is a first-class category: a seizure case without it cannot show the
+    # recordings an analyst is asked about most often. Extension-driven because
+    # the common containers share or shift their magic bytes (ISO-BMFF ``ftyp``
+    # sits at offset 4, RIFF also fronts WAV), which a prefix match cannot see.
+    "videos": {
+        "extensions": (
+            ".mp4", ".m4v", ".mov", ".qt", ".avi", ".mkv", ".wmv", ".asf", ".webm",
+            ".mpg", ".mpeg", ".m2ts", ".mts", ".3gp", ".3g2", ".flv", ".ogv", ".rm",
+            ".rmvb", ".vob", ".ts",
+        ),
+        "names": (),
+        "magics": (),
+        "path_segments": ("videos", "movies", "recordings", "dcim", "camera", "capture"),
         "qualifying_path_segments": (),
     },
     # Every allocated file that no other table claims. Selecting it makes the

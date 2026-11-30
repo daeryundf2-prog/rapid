@@ -296,7 +296,7 @@ describe("DataGrid keyboard", () => {
     expect(document.activeElement).toBe(screen.getByPlaceholderText(/필터/));
   });
 
-  it("Shift+F10 opens the row menu with the seven grid.* commands and the review items; Esc closes it", async () => {
+  it("Shift+F10 opens the row menu with the eight grid.* commands and the review items; Esc closes it", async () => {
     await renderFiles();
     rowAt(0).focus();
     fireEvent.keyDown(rowAt(0), { key: "F10", shiftKey: true });
@@ -332,6 +332,7 @@ describe("DataGrid keyboard", () => {
       "타임라인에서 보기",
       "같은 출처 행",
       "선택 행 OCR 실행",
+      "선택 행 추출",
       // Record pivots (viewer redesign §5), each disabled with a reason when the row lacks the field.
       "같은 사용자/SID",
       "같은 로그온 ID",
@@ -347,6 +348,7 @@ describe("DataGrid keyboard", () => {
       "제외 표시",
       "보고서 포함 표시",
       "북마크",
+      "태그",
     ]);
     // Review items are always listed and enabled for a row with a run-output locator.
     const relevant = within(menu).getByRole("menuitem", { name: "관련 있음 표시" });
@@ -396,8 +398,8 @@ describe("DataGrid keyboard", () => {
     expect(button.getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(button);
     const menu = await screen.findByRole("menu", { name: "행 메뉴" });
-    // 7 row actions + 9 pivots + 5 review marks (+ contextual entries that apply).
-    expect(within(menu).getAllByRole("menuitem")).toHaveLength(21);
+    // 8 row actions + 9 pivots + 6 review marks (+ contextual entries that apply).
+    expect(within(menu).getAllByRole("menuitem")).toHaveLength(23);
     const trigger = screen.getAllByRole("button", { name: "행 메뉴" })[1] as HTMLButtonElement;
     expect(trigger.getAttribute("aria-expanded")).toBe("true");
     expect(trigger.getAttribute("aria-controls")).toBe(menu.id);
