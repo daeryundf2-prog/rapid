@@ -36,9 +36,11 @@ class MediaHashPolicyTests(unittest.TestCase):
                 )
                 provenance = json.loads(Path(summary["audit"]).read_bytes())["provenance"]
                 self.assertEqual(provenance["options"]["media_hash_profile"], profile)
+                self.assertEqual(provenance["options"]["image_video_hash_algorithms"],
+                                 ["md5", "sha1", "sha256"] if profile == "full" else ["md5", "sha256"])
                 row, = provenance["media_hash_files"]
                 self.assertEqual(row["path"], str((source / "clip.mp4").resolve()))
-                self.assertEqual(row["algorithms"], ["md5", "sha1", "sha256"] if profile == "full" else ["sha256"])
+                self.assertEqual(row["algorithms"], ["md5", "sha1", "sha256"] if profile == "full" else ["md5", "sha256"])
                 self.assertEqual(row["collection"], "reused-checkpoint" if reuse else "collected")
 
     def test_cli_full_and_default_audits_for_the_same_source(self) -> None:
@@ -57,7 +59,7 @@ class MediaHashPolicyTests(unittest.TestCase):
                 self.assertEqual(audit["options"]["media_hash_profile"], profile)
                 row, = audit["media_hash_files"]
                 self.assertEqual(row["path"], str(clip.resolve()))
-                expected = ["md5", "sha1", "sha256"] if profile == "full" else ["sha256"]
+                expected = ["md5", "sha1", "sha256"] if profile == "full" else ["md5", "sha256"]
                 self.assertEqual(row["algorithms"], expected)
                 artifact, = json.loads(output.read_bytes())["artifacts"]
                 self.assertEqual(sorted(artifact["details"]["hashes"]), expected)
@@ -134,7 +136,7 @@ class MediaHashPolicyTests(unittest.TestCase):
                 self.assertEqual([Path(row["path"]).name for row in rows], ["a.wav", "b.mp4", "c.jpg"])
                 for row in rows:
                     legacy = profile == "full" or row["path"].endswith(".wav")
-                    self.assertEqual(row["algorithms"], ["md5", "sha1", "sha256"] if legacy else ["sha256"])
+                    self.assertEqual(row["algorithms"], ["md5", "sha1", "sha256"] if legacy else ["md5", "sha256"])
                     self.assertEqual(row["collection"], "reused-checkpoint")
 
     @unittest.skipUnless(media.Image is not None, "requires Pillow")
@@ -142,22 +144,22 @@ class MediaHashPolicyTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             source = Path(tmp) / "frame.png"
             media.Image.new("RGB", (12, 10)).save(source)
-            expected = hashlib.sha256(source.read_bytes()).hexdigest()
+            expected = {name: hashlib.new(name, source.read_bytes()).hexdigest() for name in ("md5", "sha256")}
             for cap, value in (("IMAGE_MAX_PIXELS", 119), ("IMAGE_MAX_SOURCE_BYTES", source.stat().st_size - 1)):
                 with self.subTest(cap=cap), patch.object(media, cap, value), patch.object(
                     media, "decode_image", side_effect=AssertionError("over-limit source decoded"),
                 ):
                     record, = media.MediaImageProvider().collect(source.parent)
-                    self.assertEqual(record.details["hashes"], {"sha256": expected})
+                    self.assertEqual(record.details["hashes"], expected)
                     self.assertFalse(record.details.get("perceptual_hash"))
                     self.assertEqual(record.details["perceptual_hash_status"], "skipped: too large")
                     audit, = media_hash_audit_files({"artifacts": [record.to_dict()]})
                     self.assertEqual(audit["perceptual_hash_status"], "skipped: too large")
-                    self.assertEqual(audit["algorithms"], ["sha256"])
+                    self.assertEqual(audit["algorithms"], ["md5", "sha256"])
             record, = media.MediaImageProvider().collect(source.parent)
             self.assertTrue(record.details["perceptual_hash"])
             audit, = media_hash_audit_files({"artifacts": [record.to_dict()]})
-            self.assertEqual(audit["algorithms"], ["sha256", "average-hash"])
+            self.assertEqual(audit["algorithms"], ["md5", "sha256", "average-hash"])
             with patch.object(media, "IMAGE_MAX_PIXELS", 1):
                 legacy, = media.MediaImageProvider("full").collect(source.parent)
             self.assertEqual(legacy.details["perceptual_hash"], record.details["perceptual_hash"])

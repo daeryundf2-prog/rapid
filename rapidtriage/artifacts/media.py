@@ -13,7 +13,7 @@ import re
 import struct
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor
 from itertools import islice
 from pathlib import Path
 
@@ -30,7 +30,12 @@ except ModuleNotFoundError:
     Image = None  # type: ignore[assignment]
 
 from ..core.forensic_accuracy import build_accuracy_gate
-from ..core.hash_cache import HASH_ALGORITHMS, compute_hashes_fresh
+from ..core.hash_cache import (
+    HASH_ALGORITHMS,
+    PrefetchedHashes,
+    compute_hashes_cached,
+    prefetch_hashes,
+)
 from ..core.image_io import (
     IMAGE_MAX_PIXELS,
     IMAGE_MAX_SOURCE_BYTES,
@@ -264,10 +269,18 @@ if cv2 is None:
     cv2 = PillowCv2Compat()  # type: ignore[assignment]
 
 
-MEDIA_HASH_PROFILES = ("evidence", "full")
+EVIDENCE_MEDIA_HASH_ALGORITHMS = ("md5", "sha256")
+MEDIA_HASH_ALGORITHMS_BY_PROFILE = {"evidence": EVIDENCE_MEDIA_HASH_ALGORITHMS, "full": HASH_ALGORITHMS}
+MEDIA_HASH_PROFILES = tuple(MEDIA_HASH_ALGORITHMS_BY_PROFILE)
 MEDIA_HASH_WORKERS = 4
 AV_EXTENSIONS = VIDEO_EXTENSIONS | AUDIO_EXTENSIONS
 MEDIA_EXTENSIONS = IMAGE_EXTENSIONS | PSD_EXTENSIONS | AV_EXTENSIONS
+
+
+def media_hash_algorithms(path: Path, profile: str) -> tuple[str, ...]:
+    if path.suffix.lower() in AUDIO_EXTENSIONS:
+        return HASH_ALGORITHMS
+    return MEDIA_HASH_ALGORITHMS_BY_PROFILE[profile]
 
 
 class _MediaHashQueue:
@@ -276,31 +289,25 @@ class _MediaHashQueue:
             raise ValueError(f"Unknown media hash profile: {profile}")
         self.pool = pool
         self.profile = profile
-        self.jobs: dict[Path, Future[dict[str, str]]] = {}
+        # Path equality folds case on Windows, including inside case-sensitive directories.
+        self.jobs: dict[str, PrefetchedHashes | None] = {}
 
-    def submit(self, path: Path) -> Future[dict[str, str]]:
-        job = self.jobs.get(path)
-        if job is None:
-            legacy = self.profile == "full" or path.suffix.lower() in AUDIO_EXTENSIONS
-            algorithms = HASH_ALGORITHMS if legacy else ("sha256",)
-            job = self.pool.submit(compute_hashes_fresh, path, algorithms=algorithms, chunk_size=1024 * 1024)
-            self.jobs[path] = job
-        return job
+    def hashes(self, path: Path, *, sidecar: bool = False) -> dict[str, str]:
+        algorithms = HASH_ALGORITHMS if sidecar else media_hash_algorithms(path, self.profile)
+        return compute_hashes_cached(path, algorithms=algorithms, prefetched=self.jobs.get(str(path)))
 
-    def hashes(self, path: Path) -> dict[str, str]:
-        return self.submit(path).result()
+    def ordered(self, paths: Iterable[Path], posters: set[Path]) -> Iterator[tuple[Path, dict[str, str]]]:
+        for path in self.ordered_paths(paths, {str(poster) for poster in posters}):
+            yield path, self.hashes(path)
 
-    def ordered(
-        self, paths: Iterable[Path], posters: set[Path]
-    ) -> Iterator[tuple[Path, dict[str, str]]]:
+    def ordered_paths(self, paths: Iterable[Path], posters: set[str]) -> Iterator[Path]:
         sources = iter(paths)
         while batch := list(islice(sources, MEDIA_HASH_WORKERS * 8)):
             for path in batch:
-                self.submit(path)
-            for path in batch:
-                yield path, self.hashes(path)
-                if path not in posters:
-                    del self.jobs[path]
+                algorithms = HASH_ALGORITHMS if str(path) in posters else media_hash_algorithms(path, self.profile)
+                self.jobs[str(path)] = prefetch_hashes(path, self.pool, algorithms)
+            yield from batch
+            self.jobs.clear()
 
 
 @contextlib.contextmanager
@@ -347,38 +354,46 @@ class MediaImageProvider:
             ),
             key=lambda path: (str(path).lower(), str(path) if self.media_hash_profile != "full" else ""),
         )
-        # A still image can also be a video's poster. Retain just those jobs so
-        # the reference and image row share a digest even if the poster sorts first.
-        images = {path for path in paths if path.suffix.lower() in IMAGE_EXTENSIONS}
+        # A poster also has an image row. Prefetch the union of the requested
+        # digests once and let each consumer select its own set from the cache.
+        images = {str(path) for path in paths if path.suffix.lower() in IMAGE_EXTENSIONS}
         posters = {
-            candidate
+            str(candidate)
             for path in paths if path.suffix.lower() in AV_EXTENSIONS
-            for candidate in media_preview_candidates(path) if candidate in images
+            for candidate in media_preview_candidates(path) if str(candidate) in images
         }
         with _media_hash_queue(self.media_hash_profile) as queue:
-            for path, hashes in queue.ordered(paths, posters):
+            for path in queue.ordered_paths(paths, posters):
                 suffix = path.suffix.lower()
                 if suffix in AV_EXTENSIONS:
                     kind = "video" if suffix in VIDEO_EXTENSIONS else "audio"
-                    yield build_media_av_record(path, media_kind=kind, hashes=hashes, preview_hashes=queue.hashes)
+                    yield build_media_av_record(
+                        path, media_kind=kind, source_hashes=queue.hashes,
+                        preview_hashes=lambda poster: queue.hashes(poster, sidecar=True),
+                        media_hash_profile=self.media_hash_profile,
+                    )
                 else:
-                    yield build_image_record(path, hashes=hashes, media_hash_profile=self.media_hash_profile)
+                    yield build_image_record(path, hashes=queue.hashes(path), media_hash_profile=self.media_hash_profile)
 
 
 def build_media_av_record(
     path: Path, *, media_kind: str, hashes: dict[str, str] | None = None,
     preview_hashes: Callable[[Path], dict[str, str]] | None = None,
+    source_hashes: Callable[[Path], dict[str, str]] = compute_hashes,
+    media_hash_profile: str = "full",
 ) -> ArtifactRecord:
     resolved = path.resolve()
     stat_result = resolved.stat()
-    if hashes is None:
-        hashes = compute_hashes(resolved)
-    source_sha256 = hashes["sha256"]
-    transcript_sidecars = find_transcript_sidecars(resolved, source_sha256=source_sha256)
+
+    source_sha256 = hashes["sha256"] if hashes is not None else None
+    transcript_sidecars = find_transcript_sidecars(resolved, source_sha256=source_sha256, source_hashes=source_hashes)
     transcript_cues = [cue for sidecar in transcript_sidecars for cue in sidecar.get("cue_samples", [])]
     container_profile = media_container_profile(resolved, media_kind=media_kind)
-    preview_sidecars = find_media_preview_sidecars(resolved, source_sha256=source_sha256, preview_hashes=preview_hashes)
-    codec_metadata_sidecars = find_codec_metadata_sidecars(resolved, source_sha256=source_sha256)
+    preview_sidecars = find_media_preview_sidecars(
+        resolved, source_sha256=source_sha256, source_hashes=source_hashes,
+        preview_hashes=preview_hashes, media_hash_profile=media_hash_profile,
+    )
+    codec_metadata_sidecars = find_codec_metadata_sidecars(resolved, source_sha256=source_sha256, source_hashes=source_hashes)
     waveform_preview = build_waveform_preview(resolved, container_profile) if media_kind == "audio" else {"status": "not-applicable"}
     details: dict[str, object] = {
         "parser": "media-image",
@@ -388,7 +403,7 @@ def build_media_av_record(
         "source_size": stat_result.st_size,
         "entry_name": resolved.name,
         "media_kind": media_kind,
-        "hashes": hashes,
+        "hashes": hashes if hashes is not None else source_hashes(resolved),
         # Host mtime of the acquired copy, not an artifact event (never a timeline time).
         "source_file_mtime": iso_utc_from_epoch(stat_result.st_mtime),
         "parser_confidence": 0.62,
@@ -532,19 +547,21 @@ def media_preview_candidates(path: Path) -> Iterator[Path]:
 
 
 def find_media_preview_sidecars(
-    path: Path, *, source_sha256: str | None = None, preview_hashes: Callable[[Path], dict[str, str]] | None = None,
+    path: Path, *, source_sha256: str | None = None, source_hashes: Callable[[Path], dict[str, str]] = compute_hashes,
+    preview_hashes: Callable[[Path], dict[str, str]] | None = None,
+    media_hash_profile: str = "full",
 ) -> list[dict[str, object]]:
     sidecars: list[dict[str, object]] = []
-    seen: set[Path] = set()
+    seen: set[str] = set()
     for candidate in media_preview_candidates(path):
-        if candidate in seen or not candidate.is_file():
+        if str(candidate) in seen or not candidate.is_file():
             continue
-        seen.add(candidate)
+        seen.add(str(candidate))
         image_profile = preview_image_profile(candidate)
         sidecars.append(
             {
                 "path": str(candidate.resolve()),
-                "source_sha256": source_sha256 or compute_hashes(path)["sha256"],
+                "source_sha256": source_sha256 or source_hashes(path)["sha256"],
                 "sidecar_hashes": (preview_hashes or compute_hashes)(candidate),
                 "format": candidate.suffix.lower().lstrip("."),
                 "size": candidate.stat().st_size,
@@ -584,7 +601,9 @@ def preview_image_profile(path: Path) -> dict[str, object]:
     return profile
 
 
-def find_codec_metadata_sidecars(path: Path, *, source_sha256: str | None = None) -> list[dict[str, object]]:
+def find_codec_metadata_sidecars(
+    path: Path, *, source_sha256: str | None = None, source_hashes: Callable[[Path], dict[str, str]] = compute_hashes,
+) -> list[dict[str, object]]:
     candidates: list[Path] = []
     for suffix in (".ffprobe.json", ".mediainfo.json", ".media.json", ".codec.json"):
         candidates.append(path.with_suffix(path.suffix + suffix))
@@ -598,7 +617,7 @@ def find_codec_metadata_sidecars(path: Path, *, source_sha256: str | None = None
         payload, parse_status, error = read_codec_metadata_payload(candidate)
         sidecar: dict[str, object] = {
             "path": str(candidate.resolve()),
-            "source_sha256": source_sha256 or compute_hashes(path)["sha256"],
+            "source_sha256": source_sha256 or source_hashes(path)["sha256"],
             "sidecar_hashes": compute_hashes(candidate),
             "format": candidate.suffix.lower().lstrip("."),
             "size": candidate.stat().st_size,
@@ -2352,7 +2371,7 @@ def build_image_record(
     if media_hash_profile not in MEDIA_HASH_PROFILES:
         raise ValueError(f"Unknown media hash profile: {media_hash_profile}")
     if hashes is None:
-        hashes = compute_hashes(resolved) if media_hash_profile == "full" else compute_hashes_fresh(resolved, algorithms=("sha256",))
+        hashes = compute_hashes_cached(resolved, algorithms=media_hash_algorithms(resolved, media_hash_profile))
     details: dict[str, object] = {
         "parser": "media-image",
         "parser_version": PARSER_VERSION,
@@ -2633,7 +2652,9 @@ def image_exif_top_level_fields(profile: Mapping[str, object]) -> dict[str, obje
     return fields
 
 
-def find_transcript_sidecars(path: Path, *, source_sha256: str | None = None) -> list[dict[str, object]]:
+def find_transcript_sidecars(
+    path: Path, *, source_sha256: str | None = None, source_hashes: Callable[[Path], dict[str, str]] = compute_hashes,
+) -> list[dict[str, object]]:
     candidates: list[Path] = []
     for suffix in (".srt", ".vtt", ".txt", ".transcript.txt"):
         candidates.append(path.with_suffix(path.suffix + suffix))
@@ -2651,7 +2672,7 @@ def find_transcript_sidecars(path: Path, *, source_sha256: str | None = None) ->
         sidecars.append(
             {
                 "path": str(candidate.resolve()),
-                "source_sha256": source_sha256 or compute_hashes(path)["sha256"],
+                "source_sha256": source_sha256 or source_hashes(path)["sha256"],
                 "sidecar_hashes": compute_hashes(candidate),
                 "format": candidate.suffix.lower().lstrip("."),
                 "size": candidate.stat().st_size,

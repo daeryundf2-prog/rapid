@@ -78,7 +78,7 @@ def benchmark(paths: list[Path], repeat: int) -> dict[str, object]:
             if not expected:
                 expected = rows
             if label == "pooled_evidence":
-                reference = [(path, {"sha256": digests["sha256"]}) for path, digests in expected]
+                reference = [(path, {name: digests[name] for name in ("md5", "sha256")}) for path, digests in expected]
             else:
                 reference = expected
             if rows != reference:

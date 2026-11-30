@@ -91,8 +91,8 @@ def compact_commercial_readiness_payload(payload: dict[str, object], *, limit: i
 def add_media_hash_argument(command: argparse.ArgumentParser) -> None:
     command.add_argument(
         "--media-hash-profile", choices=MEDIA_HASH_PROFILES,
-        help="Image/video hashing policy. The default (evidence) uses SHA-256 and caps image decoding. "
-             "Full adds MD5 and SHA-1 and restores legacy perceptual hashing.",
+        help="Image/video hashing policy. The default (evidence) streams SHA-256 and MD5 together and caps image decoding. "
+             "Full adds SHA-1 and restores legacy perceptual hashing.",
     )
 
 

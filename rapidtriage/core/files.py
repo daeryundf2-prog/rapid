@@ -2564,8 +2564,8 @@ def build_duplicate_content_groups(
 ) -> list[dict[str, object]]:
     """Hash-identical groups among same-size candidates.
 
-    ``hashes_by_path`` (optional) receives ``{md5, sha1, sha256}`` of every
-    file hashed here.
+    ``hashes_by_path`` (optional) receives the available digests of every file
+    hashed here. Grouping requires only SHA-256.
 
     ``max_files_to_hash``/``max_groups`` default to 0 (no cap); files larger
     than ``max_hash_bytes`` are not hashed. Every skip is disclosed through
@@ -2592,7 +2592,7 @@ def build_duplicate_content_groups(
                 skipped_cap += 1
                 continue
             try:
-                computed = compute_hashes_cached(Path(candidate.path))
+                computed = compute_hashes_cached(Path(candidate.path), accept_cached_subset=True)
                 sha256 = computed["sha256"]
                 if hashes_by_path is not None:
                     hashes_by_path[candidate.path] = {

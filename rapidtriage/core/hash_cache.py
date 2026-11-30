@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections import Counter
 from collections.abc import Mapping
+from concurrent.futures import Executor, Future
 from pathlib import Path
 
 from .forensic_accuracy import build_accuracy_gate
@@ -64,7 +66,26 @@ def compute_hashes_fresh(
     return {name: hasher.hexdigest() for name, hasher in hashers.items()}
 
 
-def compute_hashes_cached(path: Path, *, chunk_size: int = 8 * 1024 * 1024) -> dict[str, str]:
+HashCacheKey = tuple[str, int, int, int, int]
+PrefetchedHashes = tuple[HashCacheKey, Future[dict[str, str]]]
+
+
+def prefetch_hashes(path: Path, pool: Executor, algorithms: tuple[str, ...]) -> PrefetchedHashes | None:
+    """Start a cold digest read. The consumer records cache accesses in evidence order."""
+    resolved = path.expanduser().resolve()
+    try:
+        key = hash_cache_key(resolved, resolved.stat())
+    except OSError:
+        return None  # The ordered consumer handles a missing or unreadable source.
+    if all(name in _HASH_CACHE.get(key, {}) for name in algorithms):
+        return None
+    return key, pool.submit(compute_hashes_fresh, resolved, algorithms=algorithms, chunk_size=1024 * 1024)
+
+
+def compute_hashes_cached(
+    path: Path, *, chunk_size: int = 8 * 1024 * 1024, algorithms: tuple[str, ...] = HASH_ALGORITHMS,
+    prefetched: PrefetchedHashes | None = None, accept_cached_subset: bool = False,
+) -> dict[str, str]:
     resolved = path.expanduser().resolve()
     stat_result = resolved.stat()
     key = hash_cache_key(resolved, stat_result)
@@ -80,16 +101,18 @@ def compute_hashes_cached(path: Path, *, chunk_size: int = 8 * 1024 * 1024) -> d
         _HASH_CACHE_STATS["invalidations"] += len(stale_keys)
         append_hash_cache_event("invalidated", resolved, key, cache_hit=False)
     cached = _HASH_CACHE.get(key)
-    if cached is not None:
+    if cached and (accept_cached_subset or all(name in cached for name in algorithms)):
         _HASH_CACHE_STATS["hits"] += 1
         append_hash_cache_event("hit", resolved, key, cache_hit=True)
-        return dict(cached)
+        return dict(cached) if accept_cached_subset else {name: cached[name] for name in algorithms}
     _HASH_CACHE_STATS["misses"] += 1
     append_hash_cache_event("miss", resolved, key, cache_hit=False)
-    hashes = compute_hashes_fresh(resolved, chunk_size=chunk_size)
-    _HASH_CACHE[key] = hashes
+    hashes = prefetched[1].result() if prefetched and prefetched[0] == key else {}
+    if not all(name in hashes for name in algorithms):
+        hashes = compute_hashes_fresh(resolved, chunk_size=chunk_size, algorithms=algorithms)
+    _HASH_CACHE[key] = {**(cached or {}), **hashes}
     _HASH_CACHE_PATH_INDEX.setdefault(resolved_text, set()).add(key)
-    return dict(hashes)
+    return {name: hashes[name] for name in algorithms}
 
 
 def hash_cache_key(path: Path, stat_result) -> tuple[str, int, int, int, int]:
@@ -178,6 +201,9 @@ def build_hash_cache_manifest(*, max_entries: int = 100, max_events: int = 100) 
         "commercial_gap_ids": [HASH_CACHE_GAP_ID],
         "commercial_claim_allowed": False,
     }
+    if any(len(hashes) < len(HASH_ALGORITHMS) for hashes in _HASH_CACHE.values()):
+        counts = Counter(name for hashes in _HASH_CACHE.values() for name in hashes)
+        manifest_core.update(algorithms=sorted(counts), algorithm_entry_counts=dict(counts))
     manifest_hash = hashlib.sha256(json.dumps(manifest_core, sort_keys=True).encode("utf-8")).hexdigest()
     return {**manifest_core, "manifest_hash": manifest_hash}
 
@@ -287,10 +313,10 @@ def import_hash_cache_snapshot(path: Path) -> dict[str, object]:
             int(key_values[3]),
             int(key_values[4]),
         )
-        if not all(str(hashes.get(name) or "") for name in HASH_ALGORITHMS):
+        if not hashes.get("sha256") or not all(name in HASH_ALGORITHMS and value for name, value in hashes.items()):
             skipped += 1
             continue
-        _HASH_CACHE[key] = {name: str(hashes.get(name) or "") for name in HASH_ALGORITHMS}
+        _HASH_CACHE[key] = {name: str(value) for name, value in hashes.items()}
         _HASH_CACHE_PATH_INDEX.setdefault(key[0], set()).add(key)
         imported += 1
     return {
@@ -314,7 +340,7 @@ def hash_cache_assessment(
         trusted_diff=trusted_diff,
     )
     satisfied = [
-        "MD5/SHA1/SHA256 captured",
+        "digest algorithms recorded per entry" if "algorithm_entry_counts" in manifest else "MD5/SHA1/SHA256 captured",
         "path-size-mtime-inode cache key recorded",
         "hit/miss counters emitted",
         "hash cache assessment attached",
@@ -344,8 +370,8 @@ def hash_cache_assessment(
         "component": "file-hash-cache",
         "status": "in-process-path-size-mtime-cache-validation-plan-emitted",
         "commercial_gap_ids": [HASH_CACHE_GAP_ID],
-        "algorithm_count": len(HASH_ALGORITHMS),
-        "algorithms": list(HASH_ALGORITHMS),
+        "algorithm_count": len(manifest.get("algorithms", HASH_ALGORITHMS)),
+        "algorithms": list(manifest.get("algorithms", HASH_ALGORITHMS)),
         "cache_session_id": str(manifest.get("cache_session_id") or ""),
         "entry_count": len(_HASH_CACHE),
         "hit_count": _HASH_CACHE_STATS["hits"],

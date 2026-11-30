@@ -30,7 +30,7 @@ from pathlib import Path
 
 from ... import __version__
 from ...artifacts import all_providers, clear_collect_cache
-from ...artifacts.media import MEDIA_HASH_PROFILES
+from ...artifacts.media import MEDIA_HASH_ALGORITHMS_BY_PROFILE, MEDIA_HASH_PROFILES
 from ..archive_image import (
     ArchiveImageExtractionError,
     ArchiveImageExtractionResult,
@@ -1728,6 +1728,7 @@ def _run_triage_stages(
             if record["archived_copy"]
         ],
     ]
+    media_profile = collector_options["media-image"]["media_hash_profile"]
     write_audit_record(
         audit_output,
         command="run",
@@ -1738,7 +1739,8 @@ def _run_triage_stages(
         ),
         options={
             "mode": normalized_mode,
-            "media_hash_profile": collector_options["media-image"]["media_hash_profile"],
+            "media_hash_profile": media_profile,
+            "image_video_hash_algorithms": list(MEDIA_HASH_ALGORITHMS_BY_PROFILE[media_profile]),
             "output_dir": str(output_dir),
             "input_kind": input_root.kind,
             "scan_scope_root": str(scan_input_root.root_path),
@@ -2076,6 +2078,15 @@ def run_stage_reuse_bindings(
         else None
     )
     options_by_kind = {str(kind): dict(value) for kind, value in (collector_options or {}).items()}
+    media_options = options_by_kind.get("media-image", {})
+    if media_options.get("media_hash_profile") == "full":
+        # The original three-digest collector had no profile setting.
+        del media_options["media_hash_profile"]
+        if not media_options:
+            del options_by_kind["media-image"]
+    elif media_options.get("media_hash_profile") == "evidence":
+        # The first evidence profile recorded only SHA-256 under the same name.
+        media_options["image_video_algorithms"] = MEDIA_HASH_ALGORITHMS_BY_PROFILE["evidence"]
     common = {"mode": mode, "input_kind": input_kind, "rule_set": rules}
     docs = {**common, "max_file_count": max_file_count}
     if MEMORY_RESIDUE_TASK not in artifact_kinds:
