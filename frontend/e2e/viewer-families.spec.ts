@@ -222,7 +222,7 @@ test("Q-F12: empty families are hidden; the toggle's n matches; the choice survi
   await page.getByTestId("tree-empty-toggle").click();
   await expect(tree.locator("[data-hidden-empty]")).toHaveCount(0);
   const hiddenName = "위치·여행";
-  await page.getByRole("searchbox", { name: "트리 검색" }).fill("위치");
+  await page.getByRole("searchbox", { name: "왼쪽 패널에서 찾기" }).fill("위치");
   await expect(tree.getByRole("treeitem", { name: new RegExp(`^${hiddenName}`) })).toBeVisible();
 });
 
