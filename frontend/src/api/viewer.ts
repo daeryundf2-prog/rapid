@@ -469,6 +469,8 @@ export interface ArchiveEntryRow {
   /** `archive.zip::name`: opens the member in the viewer. */
   path: string;
   is_directory: boolean;
+  /** folder · archive · image · video · audio · document · email · executable · database · other. */
+  kind: string;
   size: number;
   compressed_size: number;
   modified_at: string;
@@ -480,24 +482,43 @@ export interface ArchiveEntryRow {
 }
 
 export interface ArchiveEntryPage {
+  /** Members the list pages through: the filter's result, or the whole archive with no filter. */
   total: number;
+  /** Members in the archive, filter or not. */
+  archive_total?: number;
+  /** How many of each kind the archive holds (always the whole archive). */
+  kind_counts?: Record<string, number>;
+  encrypted_count?: number;
   offset: number;
   returned: number;
   has_next: boolean;
   entries: ArchiveEntryRow[];
 }
 
-/** A page of a ZIP's members read from its central directory (server caps `limit` at 1000). */
+/** A page of a ZIP's members read from its central directory (server caps `limit` at 1000).
+ *
+ * `nameContains` and `kind` filter the whole directory on the server: a name in a 10,000-member
+ * archive is found without paging through it.
+ */
 export function fetchArchiveEntries(
   runId: string,
   path: string,
   offset: number,
   limit: number,
   signal?: AbortSignal,
+  nameContains = "",
+  kind = "",
 ): Promise<ArchiveEntryPage> {
-  return api<ArchiveEntryPage>(`${runBase(runId)}/source-archive-entries?${query({ path, offset, limit })}`, {
-    signal,
-  });
+  return api<ArchiveEntryPage>(
+    `${runBase(runId)}/source-archive-entries?${query({
+      path,
+      offset,
+      limit,
+      ...(nameContains ? { name_contains: nameContains } : {}),
+      ...(kind ? { kind } : {}),
+    })}`,
+    { signal },
+  );
 }
 
 /** Server caps `limit` at 500 (SQLITE_TABLE_PAGE_MAX_ROWS). */

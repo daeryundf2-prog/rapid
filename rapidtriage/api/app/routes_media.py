@@ -200,13 +200,22 @@ def build_media_router(
         row_ref: AnalysisRowRef = Depends(analysis_row_ref),
         offset: int = Query(0, ge=0),
         limit: int = Query(200, ge=1, le=1000),
+        name_contains: str = Query("", max_length=260),
+        kind: str = Query("", max_length=16),
     ) -> dict[str, object]:
-        """A page of a ZIP's members (name, sizes, time, encryption) read from its central directory."""
+        """A page of a ZIP's members (name, kind, sizes, time, encryption) from its central directory.
+
+        ``name_contains`` and ``kind`` filter the whole directory before the page is cut, so a name
+        in a 10,000-member archive is found without paging; ``kind_counts`` always counts the whole
+        archive so the examiner sees what is inside before filtering.
+        """
         if "::" in path:
             raise HTTPException(status_code=422, detail="압축 파일 안의 압축 파일은 목록을 열지 않습니다(한 단계까지만 엽니다)")
         archive_path = resolve_allowed_source_file(store, run_id, path, **row_ref)
         try:
-            return list_archive_entries(archive_path, offset=offset, limit=limit)
+            return list_archive_entries(
+                archive_path, offset=offset, limit=limit, name_contains=name_contains, kind=kind
+            )
         except ArchiveEntryError as exc:
             raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
 
