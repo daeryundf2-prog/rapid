@@ -923,6 +923,36 @@ const MFT_CORE: FieldDef[] = [
   t(["timestamp"], "시각", "event"),
 ];
 
+// $I30 디렉터리 인덱스: 시각 네 개가 모두 $FILE_NAME 사본이고, "사용 중"은 레코드 할당이 아니라
+// 인덱스 노드의 사용 영역/슬랙 구분이다(core/ntfs_indx.py).
+const INDX_CORE: FieldDef[] = [
+  { key: ["file_path", "file_name"], label: "경로", format: "path" },
+  { key: ["entry_region"], label: "인덱스 영역" },
+  { key: ["deleted_hint"], label: "삭제 추정" },
+  { key: ["also_in_allocated"], label: "사용 영역에도 있는 이름" },
+  { key: ["record_number"], label: "MFT 레코드 번호", format: "number" },
+  { key: ["sequence_number"], label: "시퀀스", format: "number" },
+  { key: ["parent_reference_decoded", "parent_reference"], label: "부모 디렉터리 참조", format: "mono" },
+  { key: ["index_directory"], label: "인덱스 디렉터리" },
+  { key: ["namespace"], label: "이름 공간" },
+  { key: ["directory"], label: "디렉터리" },
+  { key: ["file_size"], label: "크기", format: "bytes" },
+  { key: ["allocated_size"], label: "할당 크기", format: "bytes" },
+  { key: ["file_attribute_names", "file_attributes"], label: "파일 속성" },
+  { key: ["index_buffer_vcn"], label: "인덱스 버퍼 VCN", format: "number" },
+  { key: ["index_buffer_offset"], label: "인덱스 버퍼 오프셋", format: "mono" },
+  { key: ["entry_offset"], label: "엔트리 오프셋", format: "mono" },
+  { key: ["usa_fixup_applied"], label: "업데이트 시퀀스 복원" },
+  { key: ["slack_entry_count"], label: "슬랙 항목 수", format: "number" },
+  { key: ["rejected_candidate_reasons"], label: "제외된 후보 사유" },
+  { key: ["validation_warnings"], label: "검증 경고" },
+  t(["fn_created_at"], "$FN 생성", "fn-created"),
+  t(["fn_modified_at"], "$FN 수정", "fn-modified"),
+  t(["fn_accessed_at"], "$FN 접근", "fn-accessed"),
+  t(["fn_mft_modified_at"], "$FN MFT 수정", "fn-mft-modified"),
+  t(["timestamp"], "시각", "fn-modified"),
+];
+
 const TIMELINE_CORE: FieldDef[] = [
   t(["timestamp"], "시각", "event"),
   { key: ["timeKinds", "tsLabels", "tsKind"], label: "시각 종류" },
@@ -1556,6 +1586,13 @@ export const FIELD_SHEETS: readonly FieldSheet[] = [
     types: ["mft-record", "mft-file", "usn-record"],
     core: MFT_CORE,
     recordId: ["record_number", "usn"],
+  },
+  {
+    id: "indx",
+    label: "디렉터리 인덱스 ($I30)",
+    types: ["indx-slack-entry", "indx-allocated-entry", "indx-file"],
+    core: INDX_CORE,
+    recordId: ["record_number"],
   },
   {
     id: "ai-agent",

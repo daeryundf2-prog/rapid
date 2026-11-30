@@ -594,6 +594,22 @@ CAPABILITY_GROUPS: tuple[dict[str, Any], ...] = (
                     "timeline_join_hints",
                 ),
             },
+            {
+                "id": "indx-slack-deleted-names",
+                "label": "$I30 인덱스 슬랙 삭제 파일명 복구",
+                "status": "partial",
+                "artifact_types": ("indx-slack-entry", "indx-allocated-entry", "indx-file"),
+                "terms": (
+                    "$i30",
+                    "indx",
+                    "index allocation",
+                    "directory index",
+                    "index slack",
+                    "deleted file name",
+                    "indx-slack-entry",
+                    "indx-allocated-entry",
+                ),
+            },
             {"id": "recycle-bin-ir-map", "label": "Recycle Bin $I/$R 매핑", "status": "partial", "terms": ("recycle bin", "recycle-bin-entry", "$i", "$r", "deleted time", "original path")},
             {
                 "id": "ads-stream-inventory",

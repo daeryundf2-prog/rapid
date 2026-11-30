@@ -266,6 +266,7 @@ describe("RDP direction · EXIF state · auto logon", () => {
       // + hosts 파일 항목 (1: hosts-entry).
       // + R6 S2 lane A (1: av-product-presence).
       // + execution gaps (3: recent-apps, recent-apps-item, superfetch).
+      // + R6 S2 lane A (1: av-product-presence) + $I30 index (1: indx).
       expect(familyById("sam-account")?.core_columns.find((c) => c.key === "user_name")?.semantic).toBe(
         "account",
       );

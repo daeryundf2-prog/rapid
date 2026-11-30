@@ -955,6 +955,17 @@ export const DOMAINS: readonly DomainDef[] = [
           "ntfs-logfile-transaction-candidate": "$LogFile 트랜잭션 후보",
         },
       },
+      // 디렉터리 인덱스($I30): 노드 슬랙에 남은 삭제 파일 이름 + 사용 중 항목.
+      {
+        id: "fs-indx",
+        label: "디렉터리 인덱스($I30) 삭제 이름",
+        target: a("windows-filesystem", ["indx-slack-entry", "indx-allocated-entry"]),
+        typeLabels: {
+          "indx-slack-entry": "$I30 슬랙(삭제 후보)",
+          "indx-allocated-entry": "$I30 사용 중 항목",
+        },
+        note: "디렉터리 인덱스 노드의 슬랙에 남은 $FILE_NAME 항목 — MFT 레코드가 재사용된 뒤에도 이름과 네 가지 시각이 남습니다",
+      },
       {
         id: "fs-strings",
         label: "문자열 후보(증거 아님)",
