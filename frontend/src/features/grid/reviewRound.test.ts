@@ -58,24 +58,25 @@ describe("auto-hide empty default columns (review #9)", () => {
   ];
   const candidates = ["timestamp", "review", "tags", "ntfs"];
 
-  it("hides a candidate whose every loaded row is empty (null, blank, empty list)", () => {
+  it("hides a candidate whose every loaded row is empty (null, blank, empty list), hinted ones too (F27)", () => {
     const rows = [row({ timestamp: " " }, 0), row({}, 1)];
-    expect(emptyColumnIds(columns, rows, { candidates })).toEqual(["timestamp", "review", "tags"]);
+    expect(emptyColumnIds(columns, rows, { candidates })).toEqual(["timestamp", "review", "tags", "ntfs"]);
   });
 
   it("keeps a column as soon as one row has a value", () => {
     const rows = [row({ reviewStatus: "relevant", timestamp: "2026-01-01T00:00:00Z" }, 0), row({}, 1)];
-    expect(emptyColumnIds(columns, rows, { candidates })).toEqual(["tags"]);
+    expect(emptyColumnIds(columns, rows, { candidates })).toEqual(["tags", "ntfs"]);
   });
 
-  it("never hides before rows load, a column the user showed, a hinted column or a non-candidate", () => {
+  it("never hides before rows load, a column the user showed or a non-candidate", () => {
     expect(emptyColumnIds(columns, [], { candidates })).toEqual([]);
     const rows = [row({}, 0)];
     expect(emptyColumnIds(columns, rows, { candidates, keep: keys("review") })).toEqual([
       "timestamp",
       "tags",
+      "ntfs",
     ]);
-    expect(emptyColumnIds(columns, rows, { candidates: ["title", "ntfs"] })).toEqual([]);
+    expect(emptyColumnIds(columns, rows, { candidates: ["title"] })).toEqual([]);
   });
 });
 
@@ -138,13 +139,13 @@ describe("유형 filter list (review #10)", () => {
 });
 
 describe("row menu key hints (review #13)", () => {
-  it("come from the key map: Enter opens, R / X / I / B mark, others have none", () => {
+  it("come from the key map: Enter opens, R / X / I / B / Shift+R mark, others have none", () => {
     expect(rowMenuShortcut("grid.openSource")).toBe("Enter");
     expect(rowMenuShortcut("grid.row.relevant")).toBe("R");
     expect(rowMenuShortcut("grid.row.excluded")).toBe("X");
     expect(rowMenuShortcut("grid.row.needs-review")).toBe("I");
     expect(rowMenuShortcut("grid.row.bookmark")).toBe("B");
-    expect(rowMenuShortcut("grid.row.include-in-report")).toBeUndefined();
+    expect(rowMenuShortcut("grid.row.include-in-report")).toBe("Shift+R");
     expect(rowMenuShortcut("grid.copyPath")).toBeUndefined();
     expect(rowMenuShortcut("grid.copyPath", "Ctrl+C")).toBe("Ctrl+C");
   });

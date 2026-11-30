@@ -162,6 +162,13 @@
       "artifacts": []
     },
     {
+      "name": "omp-pi",
+      "description": "omp·pi·senpi·OmO 사용 기록",
+      "target_platform": "any",
+      "supported": true,
+      "artifacts": []
+    },
+    {
       "name": "editor-chat",
       "description": "Cursor·VS Code 대화 기록",
       "target_platform": "any",
@@ -171,6 +178,20 @@
     {
       "name": "agent-mcp",
       "description": "코딩 에이전트 MCP 서버 설정",
+      "target_platform": "any",
+      "supported": true,
+      "artifacts": []
+    },
+    {
+      "name": "cataly-hub",
+      "description": "Cataly 허브 기록",
+      "target_platform": "any",
+      "supported": true,
+      "artifacts": []
+    },
+    {
+      "name": "dori-state",
+      "description": "dori 레인·워크로그 기록",
       "target_platform": "any",
       "supported": true,
       "artifacts": []

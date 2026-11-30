@@ -1,4 +1,5 @@
 import { createElement, type ReactNode } from "react";
+import type { ChipStatus } from "../../../components/StatusChip";
 import { ZoneTime } from "../../../components/ZoneTime";
 import type { CollectionId, GridRow, ReviewStatus } from "../../../contracts/collection";
 import type { RowRef } from "../../../contracts/rowRef";
@@ -150,6 +151,15 @@ export const REVIEW_LABELS: Record<ReviewStatus, string> = {
   "include-in-report": "보고서 포함",
 };
 
+/** The row's verdict (F2): the review status, else a 북마크/bookmark tag. Shown as the verdict glyph
+ *  wherever a row appears (grid select column, cards, thumbnails, chat), never as a tint. */
+export function rowMark(row: GridRow): { id: ChipStatus; label: string } | null {
+  if (row.reviewStatus) return { id: row.reviewStatus, label: REVIEW_LABELS[row.reviewStatus] };
+  if (row.tags.some((tag) => tag === "북마크" || tag === "bookmark"))
+    return { id: "bookmark", label: "북마크" };
+  return null;
+}
+
 export function makeRef(collection: CollectionId, locator: string, kind?: string): RowRef {
   return kind ? { collection, kind, locator } : { collection, locator };
 }
@@ -188,12 +198,8 @@ export const col = {
       value: (r) => r.title,
     };
   },
-  /** `whole`: the whole path, file name kept (a listing whose title is not the file name). */
-  path(
-    width = 360,
-    presets: ColumnSpec["presets"] = ["analysis", "source"],
-    options: { whole?: boolean } = {},
-  ): ColumnSpec {
+  /** 경로: the whole path, its end (two folders + file name) kept and the middle elided (F28). */
+  path(width = 360, presets: ColumnSpec["presets"] = ["analysis", "source"]): ColumnSpec {
     return {
       id: "path",
       header: "경로",
@@ -202,7 +208,7 @@ export const col = {
       minWidth: 200,
       presets,
       value: (r) => r.sourcePath,
-      render: (r) => pathCell(r.sourcePath, options.whole),
+      render: (r) => pathCell(r.sourcePath),
     };
   },
   timestamp(width = 170, presets: ColumnSpec["presets"] = ["analysis", "compact"]): ColumnSpec {
@@ -227,7 +233,7 @@ export const col = {
   review(): ColumnSpec {
     return {
       id: "review",
-      header: "선별",
+      header: "판정",
       width: 96,
       presets: ["analysis", "source"],
       value: (r) => r.reviewStatus,

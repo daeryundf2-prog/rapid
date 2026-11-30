@@ -39,6 +39,7 @@ from ..archive_image import (
 from ..artifact_profiles import iter_payload_records, resolve_records_path
 from ..artifact_store import artifact_record_with_fields, write_jsonl_artifacts
 from ..artifacts import (
+    UNREADABLE_PARTIAL_STATUS,
     finalize_artifact_payload,
     materialize_artifact_payload,
     run_artifact_collection,
@@ -116,6 +117,7 @@ from ..input_root import (
     derive_child_input_root,
     resolve_input_root,
 )
+from ..native_engines import engine_statuses
 from ..reporting import (
     build_run_report_context,
     render_run_markdown_report,
@@ -140,6 +142,7 @@ from ..virtual_disk import (
     is_virtual_disk_path,
 )
 from ..vsc import build_vsc_image_workflow_handoff
+from ..wsl import warn_wsl_drive_paths
 from .checkpoints import *
 from .constants import *
 from .incremental_indexing import *
@@ -508,6 +511,7 @@ def run_triage_mode(
     )
     output_dir = output_dir.expanduser().resolve()
     source_path = Path(root.source_path if isinstance(root, InputRoot) else root).expanduser().resolve()
+    warn_wsl_drive_paths(source_path, output_dir, mode=normalized_mode, read_only=read_only, dry_run=dry_run)
     if read_only and source_path.is_dir() and path_is_within(output_dir, source_path):
         raise RunModeError(
             f"read-only run: output directory {output_dir} is inside the evidence source {source_path}; "
@@ -1735,13 +1739,13 @@ def _run_triage_stages(
             "replay_of": dict(replay_of) if replay_of else None,
             "image_extracted_root": str(image_result.extract_dir) if image_result else None,
             "image_extraction_command": str(image_result.to_dict().get("command")) if image_result else None,
-            # native_e01_extract_engine* when a non-default E01 extraction engine was requested.
+            # native_e01_extract_engine* when the Rust E01 extraction engine ran or a requested one fell back.
             **{
                 key: value
                 for key, value in (getattr(image_result, "recovered_root_manifest", None) or {}).items()
                 if key.startswith("native_e01_extract_engine")
             },
-            "tool_build": run_tool_build_identity(),
+            "tool_build": run_tool_build_identity(((collector_options or {}).get("eventlog") or {}).get("evtx_engine")),
         },
         input_root=input_root,
         notes=[
@@ -1815,9 +1819,20 @@ def archive_known_good_feeds(feeds: Sequence[str | Path], archive_dir: Path) -> 
     return records
 
 
+def run_tool_build_identity(evtx_engine: object = None) -> dict[str, object]:
+    """Version and source digest of the rapidtriage package that ran, and its native engines.
+
+    ``native_engines`` (:func:`~rapidtriage.core.native_engines.engine_statuses`) names, per
+    engine, the one this run's rows use (``active``: Rust or Python, and why Python) and the loaded
+    Rust build (file, sha256, version, source digest): the package digest covers no compiled
+    engine. ``evtx_engine`` is the eventlog collector option (``collector_options``), which
+    overrides the environment for EVTX, so the EVTX entry is the selection the rows got."""
+    return {**package_source_identity(), "native_engines": engine_statuses(str(evtx_engine) if evtx_engine else None)}
+
+
 @functools.cache
-def run_tool_build_identity() -> dict[str, object]:
-    """Version and source digest of the rapidtriage package that ran.
+def package_source_identity() -> dict[str, object]:
+    """Version and source digest of the rapidtriage package.
 
     The digest covers every ``.py``/``.yaml``/``.yml`` file of the package
     (relative path and bytes), so two runs with the same version string but
@@ -1973,7 +1988,9 @@ def build_columnar_artifacts_sidecar(
     return manifest_core
 
 
-NON_REUSABLE_COLLECTION_STATUSES = frozenset({"cancelled-partial", "failed-isolated"})
+NON_REUSABLE_COLLECTION_STATUSES = frozenset(
+    {"cancelled-partial", "failed-isolated", UNREADABLE_PARTIAL_STATUS}
+)
 
 
 def artifact_output_ref(artifact_path: Path) -> dict[str, str]:
@@ -2438,12 +2455,16 @@ def artifact_payload_cancelled(payload: Mapping[str, object]) -> bool:
 
 
 def artifact_payload_progress_status(payload: Mapping[str, object], status: str) -> str:
-    """``error`` for scheduler errors and isolated collector failures."""
+    """``error`` for scheduler errors and isolated collector failures, ``partial`` for a
+    collection an unreadable path cut short after it had already found rows."""
     if status == "error":
         return "error"
     summary = payload.get("summary")
-    if isinstance(summary, Mapping) and summary.get("collection_status") == "failed-isolated":
+    collection_status = summary.get("collection_status") if isinstance(summary, Mapping) else None
+    if collection_status == "failed-isolated":
         return "error"
+    if collection_status == UNREADABLE_PARTIAL_STATUS:
+        return "partial"
     return "completed"
 
 

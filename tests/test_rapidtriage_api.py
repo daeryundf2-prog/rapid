@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import sqlite3
 import struct
 import tempfile
@@ -1493,6 +1494,36 @@ class RapidTriageApiTests(unittest.TestCase):
             self.assertEqual(payload["result"]["supported"], True)
             self.assertEqual(payload["result"]["can_extract"], False)
             self.assertTrue(any(".ad1" in item["suffixes"] for item in payload["formats"]))
+
+    def test_evidence_identify_api_marks_budget_cut_snapshot_scan_unknown(self) -> None:
+        from rapidtriage.core import evidence as evidence_module
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            for index in range(20):
+                (root / f"dir-{index:02d}").mkdir()
+            (root / "zzz" / "Volume Shadow Copies").mkdir(parents=True)
+            client = api_test_client(RunJobStore())
+
+            with patch.object(evidence_module, "SNAPSHOT_SCAN_ENTRY_BUDGET", 5):
+                response = client.post("/api/evidence/identify", json={"path": str(root)})
+
+            self.assertEqual(response.status_code, 200, response.text)
+            result = response.json()["result"]
+            workflow = result["recovery_unlock_profile"]["snapshot_workflow"]
+            self.assertEqual(workflow["status"], "unknown-scan-limit")
+            self.assertTrue(workflow["scan_truncated"])
+            self.assertTrue(any("탐색 제한" in warning for warning in result["warnings"]))
+
+    def test_run_evidence_check_does_not_identify_folders(self) -> None:
+        # Folders always run; identifying one walked up to 5,000 entries and threw the result away.
+        from rapidtriage.api.app.helpers import validate_run_evidence_source
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            with patch("rapidtriage.api.app.helpers.identify_evidence") as identify:
+                validate_run_evidence_source(tmp_dir)
+
+        identify.assert_not_called()
 
     def test_collect_plan_api_previews_profile_targets(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -3388,6 +3419,64 @@ class RapidTriageApiTests(unittest.TestCase):
             self.assertEqual(response.status_code, 400)
             self.assertIn("Mount or export the evidence first", response.json()["detail"])
 
+    def test_create_run_rejects_a_missing_root_before_queueing(self) -> None:
+        # A typo in the remote console used to queue a run that died inside the engine with
+        # "[Errno 13] Permission denied" on the folder that simply is not there.
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            client = api_test_client(RunJobStore())
+
+            response = client.post(
+                "/api/runs",
+                json={
+                    "root": str(Path(tmp_dir) / "no-such-folder"),
+                    "mode": "seizure",
+                    "read_only": True,
+                    "wait": False,
+                },
+            )
+
+            self.assertEqual(response.status_code, 400)
+            self.assertIn("경로가 없습니다", response.json()["detail"])
+
+    def test_create_run_rejects_a_windows_path_on_a_posix_server(self) -> None:
+        if os.sep != "/":
+            self.skipTest("POSIX-only message")
+        client = api_test_client(RunJobStore())
+
+        response = client.post(
+            "/api/runs",
+            json={"root": "D:\\evidence\\case001", "mode": "seizure", "read_only": True, "wait": False},
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("윈도우 경로입니다", response.json()["detail"])
+
+    def test_create_run_answers_400_when_the_evidence_folder_cannot_be_read(self) -> None:
+        # A folder the service account cannot traverse: Path.exists() raises EACCES there, so the
+        # existence check has to stay inside the OSError guard or the analyst gets a 500.
+        if os.name == "nt" or os.geteuid() == 0:
+            self.skipTest("POSIX permissions needed, and root bypasses them")
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            closed = Path(tmp_dir) / "closed"
+            (closed / "evidence").mkdir(parents=True)
+            closed.chmod(0o000)
+            try:
+                client = api_test_client(RunJobStore())
+                response = client.post(
+                    "/api/runs",
+                    json={
+                        "root": str(closed / "evidence"),
+                        "mode": "seizure",
+                        "read_only": True,
+                        "wait": False,
+                    },
+                )
+            finally:
+                closed.chmod(0o700)
+
+            self.assertEqual(response.status_code, 400, response.text)
+            self.assertIn("Permission denied", response.json()["detail"])
+
     def test_bookmark_api_writes_run_case_file(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir) / "case-root"
@@ -3746,7 +3835,9 @@ class RapidTriageApiTests(unittest.TestCase):
             suspicious.write_text("needle exfil staging note\n", encoding="utf-8")
             disguised = root / "holiday.jpg"
             disguised.write_bytes(b"MZ\x90\x00not actually a jpeg")
-            feed = Path(tmp_dir) / "known-good.csv"
+            # The feed lies in the case folder: a run only reads rule/feed files from its own
+            # root or output folder (or a server root) -- see checked_run_inputs.
+            feed = root / "known-good.csv"
             feed.write_text(hashlib.sha256(known_good.read_bytes()).hexdigest() + "\n", encoding="utf-8")
             client = api_test_client(RunJobStore())
 

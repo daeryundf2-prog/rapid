@@ -89,18 +89,120 @@ kbd {
   min-height: 0;
 }
 
+/* A pane never clips silently (F24): its content scrolls itself (grid, .dash, .stage-page,
+   .pane-scroll); anything that still overflows scrolls the frame instead of vanishing at the
+   right or bottom edge. */
 .pane-frame {
   height: 100%;
   display: flex;
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  overflow: hidden;
+  overflow: auto;
   background: var(--bg);
+}
+
+.pane-frame[hidden] {
+  display: none;
 }
 
 .pane-frame:focus-visible {
   outline-offset: -2px;
+}
+
+/* The stage panel's body under its heading: the tree / stage panel scrolls here, the heading stays. */
+.pane-scroll {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+}
+
+.pane-scroll > * {
+  flex: none;
+}
+
+.pane-scroll > .stage-panel {
+  flex: 1;
+  min-height: 0;
+}
+
+/* Stage heading + the panel's 접기 button (F24). */
+.stage-heading-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding-inline-end: var(--space-1);
+  flex: none;
+}
+
+.stage-heading-row > .stage-heading {
+  flex: 1;
+  min-width: 0;
+}
+
+.stage-heading-row > .tree-fold-button {
+  margin-top: var(--space-1);
+  color: var(--text-muted);
+}
+
+.stage-heading-row > .tree-fold-button:hover {
+  color: var(--text);
+}
+
+/* The folded stage panel (F24): a 36px strip, the whole strip is the 펼치기 button, the current
+   location written down it so the analyst still sees where they are. */
+.tree-strip {
+  height: 100%;
+  display: flex;
+  background: var(--bg-panel);
+}
+
+.tree-strip-button {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  cursor: pointer;
+  overflow: hidden;
+}
+
+.tree-strip-button > .icon {
+  flex: none;
+  margin-top: var(--space-1);
+}
+
+.tree-strip-button:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.tree-strip-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.tree-strip-text {
+  min-height: 0;
+  overflow: hidden;
+  writing-mode: vertical-rl;
+  color: var(--text);
+  font-size: var(--fs-aux);
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+:root:is([data-theme="light"], [data-theme="hc-light"]) .tree-strip {
+  background: var(--surface-0);
 }
 
 /* Viewer pane (탐색·검토, wide): the viewer, or the 36px rail while collapsed. */
@@ -186,6 +288,14 @@ kbd {
   letter-spacing: 0.08em;
 }
 
+/* The toast stack (bottom-right, U-V7) keeps clear of the rail (36px, VIEWER_RAIL): an error
+   toast stays until it is closed, and over the rail's foot it took the clicks meant for
+   되돌리기 while the viewer lives in its own window. */
+.shell:has(.pane-frame[data-collapsed]) .toast-region {
+  right: calc(36px + var(--space-4));
+  max-width: min(400px, calc(100vw - 36px - 2 * var(--space-4)));
+}
+
 .resize-handle {
   width: 4px;
   background: transparent;
@@ -205,21 +315,22 @@ kbd {
   background: var(--accent);
 }
 
-/* Light theme surface tiers (review #23): navigation (stage rail, tree) sits on surface-0,
-   the working panes (grid, viewer) on white surface-1, split by 1px line-subtle dividers. */
-:root[data-theme="light"] .stage-rail,
-:root[data-theme="light"] [data-testid="tree-region"] {
+/* Light-surfaced modes (라이트, 고대비 라이트) surface tiers (review #23): navigation (stage rail,
+   tree) sits on surface-0, the working panes (grid, viewer) on white surface-1, split by 1px
+   line-subtle dividers. */
+:root:is([data-theme="light"], [data-theme="hc-light"]) .stage-rail,
+:root:is([data-theme="light"], [data-theme="hc-light"]) [data-testid="tree-region"] {
   background: var(--surface-0);
 }
 
 /* The grid paints its rows with --bg: re-point it at white inside the working panes. */
-:root[data-theme="light"] [data-testid="grid-region"],
-:root[data-theme="light"] [data-testid="viewer-region"] {
+:root:is([data-theme="light"], [data-theme="hc-light"]) [data-testid="grid-region"],
+:root:is([data-theme="light"], [data-theme="hc-light"]) [data-testid="viewer-region"] {
   --bg: var(--surface-1);
   background: var(--surface-1);
 }
 
-:root[data-theme="light"] .resize-handle::after {
+:root:is([data-theme="light"], [data-theme="hc-light"]) .resize-handle::after {
   inset: 0 auto 0 0;
   width: 1px;
 }
@@ -552,11 +663,23 @@ kbd {
   }
 
   .topbar-case {
-    max-width: 40%;
+    max-width: 34%;
   }
 
   .topbar-search {
     flex: 1 1 auto;
+  }
+
+  .global-search {
+    min-width: 0;
+  }
+
+  /* Typing a search on a phone: the field takes the whole bar (the case picker, 실행 and the
+     theme/help buttons step aside until it loses focus), so the query stays readable. */
+  .topbar:has(.global-search:focus-within) .brand,
+  .topbar:has(.global-search:focus-within) .topbar-case,
+  .topbar:has(.global-search:focus-within) .topbar-actions {
+    display: none;
   }
 
   /* The case list spans the screen under the top bar (anchored at the trigger it ran 10px
@@ -568,6 +691,22 @@ kbd {
     right: var(--space-2);
     width: auto;
     max-width: none;
+  }
+
+  /* The integrity seal shares the case row: the case name keeps a few letters ("fold…") instead
+     of vanishing behind the seal and 실행, and the search gives way down to its placeholder width.
+     (Own block with .topbar scope so other phone rules for .topbar-case stay untouched.) */
+  .topbar .topbar-case {
+    max-width: 50%;
+  }
+
+  .topbar .case-picker-name {
+    min-width: 3em;
+  }
+
+  .topbar .topbar-search,
+  .topbar .global-search {
+    min-width: 72px;
   }
 }
 
@@ -616,12 +755,13 @@ kbd {
   padding: 0 var(--space-2);
 }
 
+/* The run facts never clip (F22): id, status and 오류 n stay whole; only the plan text yields. */
 .status-run {
   display: flex;
   align-items: center;
   gap: var(--space-3);
+  flex: 0 1 auto;
   min-width: 0;
-  overflow: hidden;
 }
 
 /* One run fact group ("런 … · 완료 · 오류 0"), then the run actions behind a divider. */
@@ -629,6 +769,15 @@ kbd {
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
+  min-width: 0;
+}
+
+.status-group > * {
+  flex: none;
+}
+
+.status-group > .status-text {
+  flex: 0 1 auto;
   min-width: 0;
 }
 
@@ -686,6 +835,162 @@ kbd {
 
 .status-connection.error {
   color: var(--danger);
+}
+
+.status-connection-wrap,
+.status-tz,
+.status-tz-menu {
+  flex: none;
+}
+
+/* 지금 어디 · 판정 대상 · 쓸 수 있는 키 (F15): yields first, its keys clip at the end. */
+.status-hint {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  padding-left: var(--space-3);
+  border-left: 1px solid var(--line-subtle);
+}
+
+/* The hint itself fills the bar's middle; the spacer after it is not needed while it shows. */
+.status-hint + .statusbar-spacer {
+  flex: none;
+}
+
+.status-hint > * {
+  flex: none;
+}
+
+.status-hint-where {
+  color: var(--text);
+}
+
+.status-hint-scope strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.status-hint-keys {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.status-hint-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+
+.status-hint-key > span {
+  margin-left: var(--space-1);
+}
+
+.status-hint kbd {
+  min-width: 1.4em;
+  padding: 0 var(--space-1);
+  line-height: 1.3;
+  font-size: var(--fs-aux);
+}
+
+/* The timezone menu only replaces the inline select on narrow bars (F22). */
+.status-tz-menu {
+  display: none;
+}
+
+.statusbar .status-tz-trigger {
+  gap: var(--space-1);
+  height: 22px;
+  padding: 0 var(--space-1);
+  color: var(--text);
+  font: inherit;
+}
+
+@media (max-width: 1023.98px) {
+  .status-hint-keys {
+    display: none;
+  }
+}
+
+@media (max-width: 720px) {
+  .statusbar .status-hint,
+  .statusbar .status-tz,
+  .status-progress,
+  .status-run .status-text,
+  .status-run [data-testid="run-plan-open"] {
+    display: none;
+  }
+
+  .status-hint + .statusbar-spacer {
+    flex: 1;
+  }
+
+  .statusbar .status-tz-menu {
+    display: inline-flex;
+  }
+
+  .statusbar {
+    gap: var(--space-2);
+    padding: 0 var(--space-2);
+  }
+}
+
+/* Key caps on buttons (F15): the key that runs the same command, always visible (commands/CommandButton KeyCap). */
+.keycap {
+  display: inline-block;
+  min-width: 1.5em;
+  margin-left: var(--space-1);
+  padding: 0 var(--space-1);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg-raised);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--fs-aux);
+  font-weight: 400;
+  line-height: 1.35;
+  text-align: center;
+  white-space: nowrap;
+}
+
+/* A filled (pressed / primary) button keeps the cap readable on its own surface. */
+[aria-pressed="true"] > .keycap,
+.button.primary > .keycap {
+  color: var(--text);
+}
+
+/* ? help: 판정 후 이동 setting (F17), one row of radios above the key table. */
+.help-advance {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  margin: 0;
+  padding: var(--space-2) var(--space-4);
+  border: 0;
+  border-bottom: 1px solid var(--line-subtle);
+}
+
+.help-advance legend {
+  float: left;
+  margin-right: var(--space-2);
+  padding: 0;
+  color: var(--text);
+  font-weight: 600;
+}
+
+.help-advance label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  cursor: pointer;
 }
 
 /* --- overlays: palette, help, drawer --------------------------------------- */
@@ -849,6 +1154,58 @@ kbd {
   font-weight: 600;
 }
 
+/* 화면 설정 (colour mode): one radio row per mode, name over a one-line hint. */
+.settings-modes {
+  margin: 0;
+  padding: var(--space-2) var(--space-3) var(--space-3);
+  border: none;
+  overflow: auto;
+}
+
+.settings-modes legend {
+  padding: var(--space-2) 0;
+  font-size: var(--fs-panel-title);
+  font-weight: 600;
+}
+
+.settings-mode {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.settings-mode:hover {
+  background: var(--bg-hover);
+}
+
+.settings-mode:has(input:checked) {
+  background: var(--bg-selected);
+}
+
+.settings-mode input {
+  margin: var(--space-1) 0 0;
+  accent-color: var(--accent);
+}
+
+.settings-mode-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.settings-mode-label {
+  font-size: var(--fs-body);
+  color: var(--text);
+}
+
+.settings-mode-hint {
+  font-size: var(--fs-aux);
+  color: var(--text-muted);
+}
+
 .drawer-scrim {
   position: absolute;
   inset: 0;
@@ -858,17 +1215,26 @@ kbd {
   cursor: pointer;
 }
 
-.drawer-handle {
-  position: absolute;
-  right: var(--space-3);
-  /* Above the grid footer (26px) and its horizontal scrollbar (12px): at 12px it sat on both. */
-  bottom: calc(26px + 12px + var(--space-2));
-  z-index: 500;
+/* Drawer layout (< 1200px): the list above, the 뷰어 열기 bar under it (in the flow, so it never
+   covers the rows' text — before-03-390 had it floating over the summary column). */
+.narrow-panes {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
 }
 
-/* A dialog owns the screen: the floating 뷰어 열기 handle (z 500) sat over its footer at 390. */
-body:has(.case-modal-backdrop) .drawer-handle {
-  display: none;
+.narrow-panes-main {
+  flex: 1;
+  min-height: 0;
+}
+
+.drawer-handle {
+  flex: none;
+  display: flex;
+  justify-content: flex-end;
+  padding: var(--space-1) var(--space-3);
+  border-top: 1px solid var(--line-subtle);
+  background: var(--bg-panel);
 }
 
 .viewer-drawer {
@@ -933,6 +1299,40 @@ body:has(.case-modal-backdrop) .drawer-handle {
   flex: none;
 }
 
+/* Phones (F23, review X8): the detail is its own full-width screen, 목록으로 leads its head,
+   and the stage rail steps aside while it is open (Esc / 목록으로 bring both back). */
+@media (max-width: 599.98px) {
+  .viewer-drawer {
+    width: 100%;
+    min-width: 0;
+    border-left: 0;
+    box-shadow: none;
+  }
+
+  .drawer-head {
+    justify-content: flex-start;
+  }
+
+  .shell:has(.viewer-drawer.open) .stage-rail {
+    display: none;
+  }
+}
+
+.drawer-back {
+  gap: var(--space-1);
+}
+
+/* The drawers slide / fade in; without motion they simply appear. */
+@media (prefers-reduced-motion: reduce) {
+  .viewer-drawer {
+    transition: none;
+  }
+
+  .tree-drawer {
+    animation: none;
+  }
+}
+
 /* --- shared pane bits (legacy panes + feature fallbacks) ------------------ */
 
 .pane {
@@ -991,19 +1391,19 @@ body:has(.case-modal-backdrop) .drawer-handle {
 
 .badge.ok {
   color: var(--ok);
-  background: color-mix(in srgb, var(--ok) 16%, transparent);
+  background: var(--badge-ok-bg);
 }
 .badge.warn {
   color: var(--warn);
-  background: color-mix(in srgb, var(--warn) 18%, transparent);
+  background: var(--badge-warn-bg);
 }
 .badge.danger {
   color: var(--danger);
-  background: color-mix(in srgb, var(--danger) 16%, transparent);
+  background: var(--badge-danger-bg);
 }
 .badge.info {
   color: var(--info);
-  background: color-mix(in srgb, var(--info) 16%, transparent);
+  background: var(--badge-info-bg);
 }
 .badge.muted {
   color: var(--text-muted);

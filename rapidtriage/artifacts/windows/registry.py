@@ -13,7 +13,7 @@ from pathlib import Path
 from ...core.forensic_accuracy import build_accuracy_gate
 from ...core.models import ArtifactRecord
 from ...core.recovery import build_recovery_record
-from .._walk import iter_evidence_paths
+from .._walk import iter_evidence_paths, sorted_evidence_files
 from .registry_depth import (
     SECRET_PLACEHOLDER,
     SECRET_VALUE_NAMES,
@@ -322,9 +322,7 @@ class WindowsRegistryProvider:
 def candidate_registry_hive_paths(root: Path, *, names: set[str] | None = None) -> Iterable[Path]:
     wanted = names if names is not None else REGISTRY_NATIVE_HIVE_NAMES
     seen: set[Path] = set()
-    for path in sorted(iter_evidence_paths(root, "*"), key=lambda item: str(item).lower()):
-        if not path.is_file():
-            continue
+    for path in sorted_evidence_files(root):
         name = path.name.upper()
         if name not in wanted:
             continue
@@ -4812,7 +4810,7 @@ class NativeRegistryHive:
     """Read-only regf reader over ``mmap`` (bytes for in-memory blobs).
 
     ``open``/``from_bytes`` return a :class:`RustRegistryHive` when the Rust engine is selected
-    (``RAPIDTRIAGE_REGISTRY_ENGINE=rust``, see ``registry_engine.py``); ``engine_status`` records
+    (``RAPIDTRIAGE_REGISTRY_ENGINE``, default ``auto``, see ``registry_engine.py``); ``engine_status`` records
     the requested/active engine and any fallback notice."""
 
     def __init__(self, data: object, *, path: Path | None = None, handle: object = None) -> None:

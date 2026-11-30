@@ -8,7 +8,7 @@ import { useShallow } from "zustand/react/shallow";
 import type { CollectionId } from "../contracts/collection";
 import type { ViewerMode, ViewerTarget } from "../contracts/viewer";
 import type { ExplorerView, Route } from "../router";
-import { type Density, effectiveTheme, type PanelLayout, type Theme } from "./slices/prefs";
+import { type Density, effectiveTheme, type PanelLayout, type SystemTheme, type Theme } from "./slices/prefs";
 import type { NavigateOptions, OpenCollectionOptions } from "./slices/route";
 import { currentRun } from "./slices/runs";
 import { type AppState, useAppStore } from "./store";
@@ -107,19 +107,20 @@ export function useDensity(): DensityApi {
 export interface ThemeApi {
   /** Explicit choice; null = following the OS. */
   theme: Theme | null;
-  /** Theme actually shown. */
+  /** Mode actually shown. */
   effectiveTheme: Theme;
+  /** OS light/dark preference (what "시스템 설정 따르기" shows). */
+  systemTheme: SystemTheme;
   setTheme: (theme: Theme | null) => void;
-  toggleTheme: () => void;
 }
 
 export function useTheme(): ThemeApi {
   return useAppStore(
     useShallow((s: AppState) => ({
       theme: s.theme,
-      effectiveTheme: effectiveTheme(s.theme),
+      effectiveTheme: effectiveTheme(s.theme, s.systemTheme),
+      systemTheme: s.systemTheme,
       setTheme: s.setTheme,
-      toggleTheme: s.toggleTheme,
     })),
   );
 }

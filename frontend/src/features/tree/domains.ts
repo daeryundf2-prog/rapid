@@ -778,8 +778,11 @@ export const DOMAINS: readonly DomainDef[] = [
       { id: "exec-claude-code", label: "Claude Code 사용 기록", target: a("claude-code") },
       { id: "exec-codex-cli", label: "Codex CLI 사용 기록", target: a("codex-cli") },
       { id: "exec-gemini-cli", label: "Gemini CLI 사용 기록", target: a("gemini-cli") },
+      { id: "exec-omp-pi", label: "omp·pi·senpi·OmO 사용 기록", target: a("omp-pi") },
       { id: "exec-editor-chat", label: "Cursor·VS Code 대화 기록", target: a("editor-chat") },
       { id: "exec-agent-mcp", label: "코딩 에이전트 MCP 서버 설정", target: a("agent-mcp") },
+      { id: "exec-cataly-hub", label: "Cataly 허브 기록", target: a("cataly-hub") },
+      { id: "exec-dori-state", label: "dori 레인·워크로그 기록", target: a("dori-state") },
       { id: "exec-herdr-sessions", label: "herdr 패널·세션 기록", target: a("herdr-sessions") },
       { id: "exec-search-index", label: "Windows 검색 색인", target: a("windows-search-index") },
       {

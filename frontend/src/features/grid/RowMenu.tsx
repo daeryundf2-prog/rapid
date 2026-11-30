@@ -1,5 +1,6 @@
-import { Fragment, useEffect, useRef } from "react";
+import { Fragment, useEffect, useId, useRef } from "react";
 import { useEscape } from "../../a11y/focus";
+import { reviewScope } from "../../commands/verdict";
 import { type CommandContext, KEY_MAP } from "../../contracts/command";
 import { Icon, isIconName } from "../../icons";
 import { keyLabel } from "../../shortcuts";
@@ -13,7 +14,8 @@ export const ROW_MENU_COMMAND_IDS = [
   "grid.copyCitation",
   "grid.showInTimeline",
   "grid.sameSource",
-  "grid.ocrSelected",
+  // The menu's own OCR entry (menuRows rule), not the BatchBar/palette grid.ocrSelected.
+  "grid.row.ocr",
 ] as const;
 
 /**
@@ -44,13 +46,17 @@ export const ROW_MENU_REVIEW_IDS = [
   "grid.row.bookmark",
 ] as const;
 
-/** Keys a row-menu entry mirrors (review #13): Enter opens, R / X / I / B mark the row. */
+/** Keys a row-menu entry mirrors (review #13): Enter opens, R / X / I / B / Shift+R mark the row. */
 const ROW_MENU_KEYS: Record<string, { command?: string; fallback: string }> = {
   "grid.openSource": { fallback: KEY_MAP.openViewer },
   "grid.row.relevant": { command: "review.mark.relevant", fallback: KEY_MAP.markRelevant },
   "grid.row.excluded": { command: "review.mark.excluded", fallback: KEY_MAP.markExcluded },
   "grid.row.needs-review": { command: "review.mark.needs-review", fallback: KEY_MAP.markNeedsReview },
   "grid.row.bookmark": { command: "review.mark.bookmark", fallback: KEY_MAP.bookmark },
+  "grid.row.include-in-report": {
+    command: "review.mark.include-in-report",
+    fallback: KEY_MAP.markIncludeInReport,
+  },
 };
 
 /**
@@ -77,6 +83,7 @@ export interface RowMenuProps {
 
 export function RowMenu({ id, anchor, context, onClose, onDisabled }: RowMenuProps) {
   const ref = useRef<HTMLDivElement>(null);
+  const scopeId = useId();
   // Esc closes the menu wherever focus went (shared Esc stack), not only from inside it.
   useEscape(onClose, anchor !== null);
 
@@ -105,6 +112,8 @@ export function RowMenu({ id, anchor, context, onClose, onDisabled }: RowMenuPro
   ];
   const pivotItems = registered(ROW_MENU_PIVOT_IDS);
   const reviewItems = registered(ROW_MENU_REVIEW_IDS);
+  // The verdict items act on the verdict scope (same as R / I / X / B): the menu names it.
+  const scopeLabel = reviewScope(context).label;
 
   const move = (delta: number, from: HTMLElement) => {
     const nodes = Array.from(ref.current?.querySelectorAll<HTMLElement>("[role=menuitem]") ?? []);
@@ -146,12 +155,18 @@ export function RowMenu({ id, anchor, context, onClose, onDisabled }: RowMenuPro
             {(index === items.length || index === items.length + pivotItems.length) && index > 0 ? (
               <hr className="grid-menu-sep" />
             ) : null}
+            {index === items.length + pivotItems.length && scopeLabel ? (
+              <div className="menu-heading" id={scopeId} data-testid="row-menu-scope">
+                판정 대상: {scopeLabel}
+              </div>
+            ) : null}
             <button
               type="button"
               role="menuitem"
               className="grid-menu-item menu-item"
               aria-disabled={reason ? true : undefined}
               aria-keyshortcuts={shortcut}
+              aria-describedby={index >= items.length + pivotItems.length && scopeLabel ? scopeId : undefined}
               title={reason}
               data-disabled-reason={reason || undefined}
               data-command={command.id}

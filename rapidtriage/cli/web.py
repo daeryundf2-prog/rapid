@@ -8,7 +8,64 @@ import sys
 import textwrap
 from pathlib import Path
 
+from ..core.local_paths import (
+    ANALYSIS_OUTPUT_ROOTS_ENV,
+    ANALYSIS_ROOTS_ENV,
+    CASE_DB_ROOTS_ENV,
+    configured_root_entries,
+    overlapping_roots,
+)
+from ..core.user_tokens import TOKENS_FILE_ENV, configured_tokens_file, load_user_tokens
 from .helpers import add_web_arguments
+
+try:
+    import resource
+except ImportError:  # Windows: no RLIMIT_NOFILE
+    resource = None
+
+#: Soft open-file limit asked for at start (audit GAP-10): macOS terminals often start at 256,
+#: and about 245 idle connections then stalled the server for every client.
+OPEN_FILES_TARGET = 8192
+LIMIT_CONCURRENCY_ENV = "RAPIDTRIAGE_LIMIT_CONCURRENCY"
+#: Concurrent connections + requests before uvicorn answers 503; at most half the open-file limit.
+DEFAULT_LIMIT_CONCURRENCY = 1000
+KEEP_ALIVE_SECONDS = 5
+#: In-flight requests get this long after SIGTERM / Ctrl-C before uvicorn cancels them.
+GRACEFUL_SHUTDOWN_SECONDS = 10
+
+
+def raise_open_file_limit() -> tuple[int, int] | None:
+    """Raise the soft ``RLIMIT_NOFILE`` toward the hard limit (at most ``OPEN_FILES_TARGET``).
+
+    Returns ``(before, now)`` soft limits, or ``None`` where unknown (Windows, unlimited).
+    A refused raise is ignored: the server starts with the limit it has.
+    """
+    if resource is None:
+        return None
+    try:
+        soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    except (OSError, ValueError):
+        return None
+    if soft == resource.RLIM_INFINITY:
+        return None
+    wanted = OPEN_FILES_TARGET if hard == resource.RLIM_INFINITY else min(OPEN_FILES_TARGET, hard)
+    if soft >= wanted:
+        return soft, soft
+    try:
+        resource.setrlimit(resource.RLIMIT_NOFILE, (wanted, hard))
+    except (OSError, ValueError):
+        return soft, soft
+    return soft, wanted
+
+
+def server_limit_concurrency(open_files: int | None) -> int:
+    """``RAPIDTRIAGE_LIMIT_CONCURRENCY`` (a positive integer), else the default capped at half ``open_files``."""
+    raw = os.environ.get(LIMIT_CONCURRENCY_ENV, "").strip()
+    if raw.isdigit() and int(raw) > 0:
+        return int(raw)
+    if open_files is None:
+        return DEFAULT_LIMIT_CONCURRENCY
+    return max(16, min(DEFAULT_LIMIT_CONCURRENCY, open_files // 2))
 
 
 def build_web_parser() -> argparse.ArgumentParser:
@@ -27,6 +84,34 @@ def build_web_parser() -> argparse.ArgumentParser:
     )
     add_web_arguments(parser)
     return parser
+
+
+def require_server_roots(reason: str) -> None:
+    """Refuse to start unless both server root lists are set and no evidence root overlaps an output root.
+
+    Any client that can reach a non-loopback (or ``--remote``) server must stay
+    inside them: without them a token holder (or anyone, with
+    ``--allow-remote-without-auth``) runs and reads any server path as evidence
+    through source-file and writes output anywhere (R1, R10), and the picker lists
+    the whole server file system (R2). An output root (or a case-DB root) that is,
+    contains, or lies in an evidence root puts run output (case databases) inside
+    the evidence.
+    """
+    entries = {env: configured_root_entries(env) for env in (ANALYSIS_ROOTS_ENV, ANALYSIS_OUTPUT_ROOTS_ENV)}
+    missing = [env for env, values in entries.items() if not values]
+    if missing:
+        raise RuntimeError(
+            f"{reason} requires server roots: set {' and '.join(missing)} "
+            "(os.pathsep-separated absolute local folders: evidence inputs / run outputs)."
+        )
+    for env, wanted in ((ANALYSIS_OUTPUT_ROOTS_ENV, "run output"), (CASE_DB_ROOTS_ENV, "case databases")):
+        overlaps = overlapping_roots(entries[ANALYSIS_ROOTS_ENV], configured_root_entries(env))
+        if overlaps:
+            listed = "; ".join(f"{evidence} <-> {other}" for evidence, other in overlaps)
+            raise RuntimeError(
+                f"{reason}: {env} must not be, contain, or lie inside a "
+                f"{ANALYSIS_ROOTS_ENV} folder ({wanted} would land in evidence): {listed}"
+            )
 
 
 def run_web_server(
@@ -52,7 +137,30 @@ def run_web_server(
             "conflicting authentication settings: RAPIDTRIAGE_DISABLE_AUTH cannot be combined with "
             "--auth-token; refusing to weaken authentication silently."
         )
-    if remote:
+    tokens_path = configured_tokens_file()
+    if tokens_path is not None:
+        # Per-user tokens name who acts on every API call; a shared token or no-auth beside
+        # them would let someone act unattributed. Only a count is printed, never the file.
+        if disable_auth or allow_remote_without_auth:
+            raise RuntimeError(
+                f"{TOKENS_FILE_ENV} needs API authentication: drop RAPIDTRIAGE_DISABLE_AUTH / --allow-remote-without-auth."
+            )
+        if auth_token or os.environ.get("RAPIDTRIAGE_TOKEN") or os.environ.get("RAPIDTRIAGE_AUTH_TOKEN"):
+            raise RuntimeError(
+                f"{TOKENS_FILE_ENV} replaces the single API token: drop --token/--auth-token "
+                "and RAPIDTRIAGE_TOKEN / RAPIDTRIAGE_AUTH_TOKEN."
+            )
+        users = load_user_tokens(tokens_path)
+        # The uvicorn-imported app reads the same file whatever its working directory.
+        os.environ[TOKENS_FILE_ENV] = str(tokens_path.resolve())
+        print(
+            f"RapidTriage API: per-user tokens for {len(users.entries)} users; "
+            "each person opens the console with their own token.",
+            flush=True,
+        )
+        for warning in users.warnings:
+            print(f"WARNING: {warning}", file=sys.stderr, flush=True)
+    if remote and tokens_path is None:
         # --remote is the supported non-loopback path: a token is mandatory so
         # /api auth and the Host/Origin gates stay on. RAPIDTRIAGE_TOKEN is the
         # documented env source; RAPIDTRIAGE_AUTH_TOKEN is accepted as the
@@ -60,14 +168,16 @@ def run_web_server(
         auth_token = auth_token or os.environ.get("RAPIDTRIAGE_TOKEN") or os.environ.get("RAPIDTRIAGE_AUTH_TOKEN")
         if not auth_token:
             raise RuntimeError(
-                "--remote requires an API token: pass --token (or --auth-token) "
-                "or set RAPIDTRIAGE_TOKEN / RAPIDTRIAGE_AUTH_TOKEN."
+                "--remote requires an API token: pass --token (or --auth-token), "
+                f"set RAPIDTRIAGE_TOKEN / RAPIDTRIAGE_AUTH_TOKEN, or give per-user tokens in {TOKENS_FILE_ENV}."
             )
-    elif host not in loopback_hosts and not auth_token and not allow_remote_without_auth:
+    elif host not in loopback_hosts and not auth_token and tokens_path is None and not allow_remote_without_auth:
         raise RuntimeError(
             "Refusing to bind RapidTriage to a non-localhost interface without --auth-token. "
             "Use --auth-token, --remote with a token, or --allow-remote-without-auth if you understand the risk."
         )
+    if remote or host not in loopback_hosts:
+        require_server_roots("--remote" if remote else f"binding to non-loopback host {host}")
     if remote and host not in loopback_hosts:
         print(
             "WARNING: RapidTriage remote mode is localhost-tool-grade: API token auth and "
@@ -83,7 +193,7 @@ def run_web_server(
     if disable_auth:
         os.environ.pop("RAPIDTRIAGE_AUTH_TOKEN", None)
         print("RapidTriage API authentication DISABLED for this local session.", flush=True)
-    elif not auth_token and not allow_remote_without_auth:
+    elif not auth_token and tokens_path is None and not allow_remote_without_auth:
         import secrets
 
         auth_token = os.environ.get("RAPIDTRIAGE_AUTH_TOKEN") or secrets.token_urlsafe(32)
@@ -122,7 +232,31 @@ def run_web_server(
 
         fragment = f"/#token={auth_token}" if auth_token else ""
         threading.Timer(1.2, lambda: webbrowser.open(f"http://{host}:{port}{fragment}")).start()
-    uvicorn.run("rapidtriage.api.app:app", host=host, port=port, reload=reload)
+    limits = raise_open_file_limit()
+    limit_concurrency = server_limit_concurrency(limits[1] if limits else None)
+    if limits is not None:
+        before, now = limits
+        raised = f" (raised from {before})" if now > before else ""
+        print(
+            f"Open-file limit {now}{raised}; at most {limit_concurrency} concurrent connections "
+            f"(503 beyond; {LIMIT_CONCURRENCY_ENV}).",
+            flush=True,
+        )
+        if now <= 1024:
+            print(
+                f"Open-file limit is only {now}: for many LAN clients raise it before starting "
+                "(`ulimit -n 4096`, or LimitNOFILE for a service).",
+                flush=True,
+            )
+    uvicorn.run(
+        "rapidtriage.api.app:app",
+        host=host,
+        port=port,
+        reload=reload,
+        limit_concurrency=limit_concurrency,
+        timeout_keep_alive=KEEP_ALIVE_SECONDS,
+        timeout_graceful_shutdown=GRACEFUL_SHUTDOWN_SECONDS,
+    )
     return 0
 
 

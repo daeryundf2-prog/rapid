@@ -131,6 +131,9 @@
     "/api/meta/families": {
       "get": "get_families_api_meta_families_get"
     },
+    "/api/question-packs": {
+      "get": "question_packs_api_question_packs_get"
+    },
     "/api/run-plan/preview": {
       "get": "preview_run_plan_api_run_plan_preview_get"
     },
@@ -342,6 +345,9 @@
       "get": "get_saved_search_api_runs__run_id__search_saved__saved_id__get",
       "put": "update_saved_search_api_runs__run_id__search_saved__saved_id__put"
     },
+    "/api/runs/{run_id}/source-archive-entries": {
+      "get": "source_archive_entries_api_runs__run_id__source_archive_entries_get"
+    },
     "/api/runs/{run_id}/source-email-attachment": {
       "get": "source_email_attachment_api_runs__run_id__source_email_attachment_get"
     },
@@ -413,6 +419,9 @@
     },
     "/api/sample-case/run": {
       "post": "run_sample_case_api_sample_case_run_post"
+    },
+    "/api/whoami": {
+      "get": "whoami_api_whoami_get"
     },
     "/api/workbench/large-result-evidence": {
       "get": "workbench_large_result_evidence_api_workbench_large_result_evidence_get"

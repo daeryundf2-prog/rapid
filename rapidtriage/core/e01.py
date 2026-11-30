@@ -2223,7 +2223,7 @@ def _extract_e01_native_fallback(
         recommended_start_sector=recommended_sector,
     )
     stats = dict(result.get("stats") or {})
-    # Present only when RAPIDTRIAGE_E01_EXTRACT_ENGINE asked for a non-default engine.
+    # Present only when the Rust engine ran or a requested/attempted one fell back (e01_native).
     extract_engine = dict(result.get("extract_engine") or {})
     engine_label = "pyewf+rapid-extract(rust)" if extract_engine.get("active") == "rust" else "pyewf+dissect.ntfs"
     recovered_manifest = build_recovered_root_manifest(extract_dir)

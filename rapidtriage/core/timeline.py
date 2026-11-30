@@ -109,7 +109,29 @@ TIMELINE_FIELD_MAP: dict[str, tuple[TimelineField, ...]] = {
     "agent-message": (F("timestamp_utc", "message"),),
     "agent-tool-call": (F("timestamp_utc", "tool-call"),),
     "agent-tool-result": (F("timestamp_utc", "tool-result"),),
+    # Not "agent-logged": canonical_label drops the type's own nouns and would merge it into journald "logged".
+    "agent-log": (F("timestamp_utc", "written"),),
     "macos-unified-log-event": (F("timestamp", "logged"),),
+    # Cataly hub store and event log (artifacts/ai_agent_cataly.py), dori harness store and dori-mode skill state
+    # (artifacts/ai_agent_dori.py).
+    "agent-lane": (F("timestamp_utc", "opened"), F("closed_utc", "closed")),
+    "agent-request": (F("timestamp_utc", "opened"), F("closed_utc", "closed")),
+    "agent-hub-event": (F("timestamp_utc", "event"),),
+    "agent-lane-history": (F("timestamp_utc", "status-changed"),),
+    "agent-lane-report": (F("timestamp_utc", "reported"),),
+    "agent-lane-checkpoint": (F("timestamp_utc", "checkpoint"),),
+    "agent-lane-usage": (F("timestamp_utc", "cost-recorded"),),
+    "agent-worklog": (F("timestamp_utc", "worklog"),),
+    "agent-lesson": (F("timestamp_utc", "lesson"),),
+    "agent-queued-message": (F("timestamp_utc", "queued"), F("delivery_utc", "delivery-attempted")),
+    "agent-messenger-thread": (F("timestamp_utc", "root-posted"), F("seen_utc", "reply-seen")),
+    "agent-review-receipt": (F("timestamp_utc", "reviewed"),),
+    "agent-backlog-item": (F("timestamp_utc", "opened"), F("closed_utc", "closed")),
+    "agent-loop-run": (F("timestamp_utc", "run"),),
+    "agent-pause": (F("timestamp_utc", "paused"),),
+    # ``at`` is when the move began (dori sets it once, when the journal is created); the journal is removed when the
+    # move completes, so a journal is never a completed move whatever its ``phase``.
+    "agent-migration": (F("timestamp_utc", "started"),),
     # herdr layouts, logs, plugins and detection-rule checks (artifacts/ai_agent_herdr.py).
     "agent-terminal-pane": (F("timestamp_utc", "layout-preserved"),),
     "agent-pane-spawned": (F("timestamp_utc", "started"),),
@@ -2035,6 +2057,10 @@ def build_artifact_summary(artifact_type: str, artifact_path: str, context: Mapp
             "(시간대 미확정: UTC 오프셋 없음)",
         ]
         return " ".join(bit for bit in bits if bit)
+    if artifact_type == "agent-message" and context.get("attribution"):
+        # omp records who initiated a turn; role ``user`` alone would read an agent-written prompt as typed.
+        return (f"Artifact event: {artifact_type} (role {context.get('role') or '-'}, "
+                f"attribution {context['attribution']}) {Path(artifact_path).name}")
     if "ai_service" in context:
         bits = [
             str(context.get("ai_service") or "AI service"),

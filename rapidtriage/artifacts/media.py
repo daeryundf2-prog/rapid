@@ -15,7 +15,7 @@ from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 
-from ._walk import iter_evidence_paths
+from ._walk import sorted_evidence_files
 
 try:
     import cv2  # type: ignore[import-not-found]
@@ -32,7 +32,7 @@ from ..core.image_io import imread_unicode_safe
 from ..core.models import ArtifactRecord
 from ..core.submission import compute_hashes
 
-PARSER_VERSION = "media-image-v5"
+PARSER_VERSION = "media-image-v6"  # v6: derived color_signature (rgb-mean-2x2)
 IMAGE_EXTENSIONS = {
     ".jpg",
     ".jpeg",
@@ -267,12 +267,13 @@ class MediaImageProvider:
         return True
 
     def collect(self, root: Path) -> Iterable[ArtifactRecord]:
-        for path in sorted(iter_evidence_paths(root, "*"), key=lambda item: str(item).lower()):
-            if path.is_file() and (path.suffix.lower() in IMAGE_EXTENSIONS or path.suffix.lower() in PSD_EXTENSIONS):
+        for path in sorted_evidence_files(root):
+            suffix = path.suffix.lower()
+            if suffix in IMAGE_EXTENSIONS or suffix in PSD_EXTENSIONS:
                 yield build_image_record(path)
-            elif path.is_file() and path.suffix.lower() in VIDEO_EXTENSIONS:
+            elif suffix in VIDEO_EXTENSIONS:
                 yield build_media_av_record(path, media_kind="video")
-            elif path.is_file() and path.suffix.lower() in AUDIO_EXTENSIONS:
+            elif suffix in AUDIO_EXTENSIONS:
                 yield build_media_av_record(path, media_kind="audio")
 
 
@@ -2318,6 +2319,10 @@ def build_image_record(path: Path) -> ArtifactRecord:
                 "channel_count": int(image.shape[2]) if len(image.shape) == 3 else 1,
                 "perceptual_hash": perceptual_hash,
                 "similarity_bucket": perceptual_hash[:8],
+                # Derived colour layout: pHash is brightness-only, so a blue and a red copy of one
+                # gradient share it; the similar-media endpoint compares this before calling a match.
+                "color_signature": safe_color_signature(image),
+                "color_signature_method": COLOR_SIGNATURE_METHOD,
                 "ocr_candidate": True,
                 "gallery_review_mode": image_gallery_review_mode(
                     perceptual_hash=perceptual_hash,
@@ -3370,6 +3375,52 @@ def average_hash(image) -> str:
     mean_value = sum(values) / max(len(values), 1)
     bits = "".join("1" if value >= mean_value else "0" for value in values)
     return f"{int(bits, 2):016x}"
+
+
+COLOR_SIGNATURE_METHOD = "rgb-mean-2x2"
+
+
+def safe_color_signature(image) -> str:
+    try:
+        return color_signature(image)
+    except Exception:  # a derived hint: never fails the image record
+        return ""
+
+
+def color_signature(image) -> str:
+    """Mean R, G, B of each 2×2 quadrant (row-major) as 24 hex digits; "" for non-integer pixels.
+
+    Decoder-independent: OpenCV/Pillow-fallback arrays are BGR(A), PillowMatrix is RGB(A);
+    16-bit samples are scaled to 8 bits.
+    """
+    dtype = getattr(image, "dtype", None)
+    scale = 1
+    if dtype is not None:
+        if dtype.kind not in "ui" or dtype.itemsize > 2:
+            return ""
+        scale = 257 if dtype.itemsize == 2 else 1
+    rgb_order = isinstance(image, PillowMatrix)
+    rows = cv2.resize(image, (8, 8), interpolation=cv2.INTER_AREA).tolist()
+    sums = [[0, 0, 0] for _ in range(4)]
+    counts = [0, 0, 0, 0]
+    for y, row in enumerate(rows[:8]):
+        for x, pixel in enumerate(ensure_sequence(row)[:8]):
+            channels = [int(value) for value in ensure_sequence(pixel)]
+            if len(channels) < 3:
+                red = green = blue = channels[0]
+            elif rgb_order:
+                red, green, blue = channels[0], channels[1], channels[2]
+            else:
+                blue, green, red = channels[0], channels[1], channels[2]
+            cell = (y // 4) * 2 + (x // 4)
+            for index, value in enumerate((red, green, blue)):
+                sums[cell][index] += value
+            counts[cell] += 1
+    if not all(counts):
+        return ""
+    return "".join(
+        f"{min(255, round(total / count / scale)):02x}" for cell, count in zip(sums, counts) for total in cell
+    )
 
 
 def matrix_values(image) -> list[int]:

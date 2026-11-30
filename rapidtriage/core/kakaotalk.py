@@ -16,8 +16,9 @@ import subprocess
 import tempfile
 import zipfile
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
+from typing import TypeVar
 
 from ..artifacts.windows.registry import (
     parse_registry_vk_cell,
@@ -31,8 +32,9 @@ from .kakaotalk_residue_memory import (
     ResidueSegment,
     ResidueSourceStatus,
     find_residue_memory_sources,
-    iter_residue_segments,
+    run_residue_pass,
 )
+from .memscan import PatternPlan, python_key_literals, python_offsets
 from .submission import compute_hashes
 
 KAKAOTALK_DECRYPT_VERSION = "kakaotalk-windows-decrypt-v1"
@@ -103,7 +105,8 @@ MACOS_LIVE_STATE_NOTICE = (
 )
 DEFAULT_MEMORY_REVERSE_INDICATOR_LIMIT = 300
 DEFAULT_MEMORY_SQLCIPHER_KEY_RESIDUE_LIMIT = 300
-SQLCIPHER_KEY_LITERAL_PATTERN = re.compile(rb"x'([0-9a-fA-F]{64}|[0-9a-fA-F]{96})'")
+# A residue analysis object (``ResidueCarveAnalysis`` ...) handed in by a shared residue pass.
+ResidueAnalysisT = TypeVar("ResidueAnalysisT", bound="ResidueCarveAnalysis | ResidueProbeAnalysis | ResidueKeyStoreAnalysis")
 KAKAOTALK_POSTPATCH_ENTROPY_PATTERN = re.compile(rb"([A-Za-z0-9+/]{86}==)")
 MEMORY_REVERSE_INDICATOR_PATTERNS = (
     "TalkChatDB",
@@ -1596,6 +1599,7 @@ def run_kakaotalk_sqlcipher_probe(
     export_opened_dir: Path | None = None,
     memory_sources: Sequence[Path] | None = None,
     residue_sources: Sequence[Path] | None = None,
+    residue_analysis: ResidueProbeAnalysis | None = None,
 ) -> dict[str, object]:
     root = root.expanduser().resolve()
     output = output.expanduser().resolve()
@@ -1628,6 +1632,8 @@ def run_kakaotalk_sqlcipher_probe(
         max_messages=max_message_residues,
         include_message_preview=include_message_preview,
         residue_sources=residue_sources,
+        residue_analysis=residue_analysis,
+        key_limit=max_keys,
     )
     key_candidates.extend(residue_keys)
     residue_digests = {
@@ -1910,6 +1916,7 @@ def run_kakaotalk_key_store_inspect(
     max_memory_sources: int = 2,
     memory_sources: Sequence[Path] | None = None,
     residue_sources: Sequence[Path] | None = None,
+    residue_analysis: ResidueKeyStoreAnalysis | None = None,
 ) -> dict[str, object]:
     root = root.expanduser().resolve()
     output = output.expanduser().resolve()
@@ -1961,7 +1968,9 @@ def run_kakaotalk_key_store_inspect(
             )
 
     residue_hits_by_key_store, residue_sources = (
-        inspect_kakaotalk_key_store_residue_hits(root, key_store_files, residue_sources) if max_memory_sources else ({}, [])
+        inspect_kakaotalk_key_store_residue_hits(root, key_store_files, residue_sources, residue_analysis)
+        if max_memory_sources
+        else ({}, [])
     )
     for entry in entries:
         entry["residue_memory_hits"] = residue_hits_by_key_store.get(str(entry.get("path") or ""), [])
@@ -2977,31 +2986,66 @@ def inspect_key_store_memory_hits(
             source_data = source.read_bytes()
         except OSError:
             continue
-        appstate_offset = source_data.find(data)
-        salt_count = source_data.count(salt) if salt else 0
-        wrapped_exact_hit_count = sum(1 for _, wrapped_value in wrapped_raw_values if wrapped_value and source_data.find(wrapped_value) >= 0)
-        path_string_hit_count = 0
-        for entry in wrapped_entries:
-            relative_path = str(entry.get("relative_path") or "")
-            if relative_path and source_data.find(relative_path.encode("utf-8", errors="ignore")) >= 0:
-                path_string_hit_count += 1
         hits.append(
-            {
-                "source_path": str(source.resolve()),
-                "source_size": source.stat().st_size,
-                "appstate_blob_offset": appstate_offset,
-                "appstate_blob_present": appstate_offset >= 0,
-                "salt_occurrence_count": salt_count,
-                "wrapped_dek_exact_hit_count": wrapped_exact_hit_count,
-                "key_store_path_string_hit_count": path_string_hit_count,
-                "validation": {
-                    "source": "process-memory-key-store-residency",
-                    "raw_memory_redacted": True,
-                    "requires_manual_validation": True,
-                },
-            }
+            key_store_residency_hit(
+                python_offsets(source_data),
+                source_data.count,
+                source_path=str(source.resolve()),
+                source_size=source.stat().st_size,
+                data=data,
+                salt=salt,
+                wrapped_entries=wrapped_entries,
+                wrapped_raw_values=wrapped_raw_values,
+            )
         )
     return hits
+
+
+def key_store_path_needle(entry: Mapping[str, object]) -> bytes | None:
+    """The path string of a wrapped-DEK entry looked up in memory (None: not looked up)."""
+    relative_path = str(entry.get("relative_path") or "")
+    return relative_path.encode("utf-8", errors="ignore") if relative_path else None
+
+
+def key_store_residency_hit(
+    offsets: Callable[[bytes], Iterable[int]],
+    count: Callable[[bytes], int],
+    *,
+    source_path: str,
+    source_size: int,
+    data: bytes,
+    salt: bytes,
+    wrapped_entries: Sequence[Mapping[str, object]],
+    wrapped_raw_values: Sequence[tuple[str, bytes]],
+) -> dict[str, object]:
+    """Residency of one key store (appstate blob, salt, wrapped DEKs, path strings) in a memory source:
+    ``offsets(pattern)`` gives the offsets of a pattern there, ``count(pattern)`` its ``bytes.count``."""
+
+    def first(pattern: bytes) -> int:
+        return next(iter(offsets(pattern)), -1)
+
+    appstate_offset = first(data)
+    salt_count = count(salt) if salt else 0
+    wrapped_exact_hit_count = sum(1 for _, wrapped_value in wrapped_raw_values if wrapped_value and first(wrapped_value) >= 0)
+    path_string_hit_count = 0
+    for entry in wrapped_entries:
+        needle = key_store_path_needle(entry)
+        if needle is not None and first(needle) >= 0:
+            path_string_hit_count += 1
+    return {
+        "source_path": source_path,
+        "source_size": source_size,
+        "appstate_blob_offset": appstate_offset,
+        "appstate_blob_present": appstate_offset >= 0,
+        "salt_occurrence_count": salt_count,
+        "wrapped_dek_exact_hit_count": wrapped_exact_hit_count,
+        "key_store_path_string_hit_count": path_string_hit_count,
+        "validation": {
+            "source": "process-memory-key-store-residency",
+            "raw_memory_redacted": True,
+            "requires_manual_validation": True,
+        },
+    }
 
 
 def inspect_key_store_runtime_nodes(
@@ -3184,6 +3228,7 @@ def build_kakaotalk_memory_carve_payload(
     command: str,
     sources: Sequence[Path] | None = None,
     residue_sources: Sequence[Path] | None = None,
+    residue_analysis: ResidueCarveAnalysis | None = None,
 ) -> dict[str, object]:
     if write_carves and carve_dir is not None:
         carve_dir.mkdir(parents=True, exist_ok=True)
@@ -3248,6 +3293,7 @@ def build_kakaotalk_memory_carve_payload(
     residue_memory = build_kakaotalk_residue_memory_carve(
         root=root,
         residue_sources=residue_sources,
+        residue_analysis=residue_analysis,
         carve_dir=carve_dir,
         max_hits=max_hits,
         max_carve_bytes=max_carve_bytes,
@@ -3357,6 +3403,118 @@ def remap_residue_hits(segment: ResidueSegment, hits: Sequence[Mapping[str, obje
     return [remapped for hit in hits if (remapped := segment.remap(hit)) is not None]
 
 
+def adopt_residue_analysis(given: ResidueAnalysisT, expected: ResidueAnalysisT) -> ResidueAnalysisT:
+    """``given`` (fed by a shared residue pass) when it was set up like ``expected``."""
+    if type(given) is not type(expected) or given.options != expected.options:
+        raise ValueError(f"residue analysis set up with {given.options!r}, expected {expected.options!r}")
+    return given
+
+
+class ResidueCarveAnalysis:
+    """Memory carve of residue segments: SQLite headers, chat JSON, reverse indicators, key literals."""
+
+    wants_pass = True
+
+    def __init__(
+        self,
+        *,
+        carve_dir: Path | None,
+        max_hits: int,
+        max_carve_bytes: int,
+        include_row_preview: bool,
+        max_rows_per_table: int,
+        max_message_residues: int,
+        include_message_preview: bool,
+        write_carves: bool,
+    ) -> None:
+        self.carve_dir = carve_dir
+        self.max_hits = max_hits
+        self.max_carve_bytes = max_carve_bytes
+        self.include_row_preview = include_row_preview
+        self.max_rows_per_table = max_rows_per_table
+        self.max_message_residues = max_message_residues
+        self.include_message_preview = include_message_preview
+        self.write_carves = write_carves
+        self.options = (
+            carve_dir,
+            max_hits,
+            max_carve_bytes,
+            include_row_preview,
+            max_rows_per_table,
+            max_message_residues,
+            include_message_preview,
+            write_carves,
+        )
+        self.statuses: list[ResidueSourceStatus] = []
+        self.reset()
+
+    def reset(self) -> None:
+        self.entries: list[dict[str, object]] = []
+        self.messages: list[dict[str, object]] = []
+        self.indicators: list[dict[str, object]] = []
+        self.key_residues: list[dict[str, object]] = []
+
+    def plan(self, plan: PatternPlan) -> None:
+        # Only owned offsets add entries and they come first, so max_hits offsets are enough.
+        plan.find(SQLITE_HEADER, self.max_hits)
+        for marker in CHAT_MESSAGE_MARKERS:
+            plan.find(marker, chat_marker_cap(self.max_message_residues))
+        for _, _, pattern in reverse_indicator_patterns():
+            plan.find(pattern, DEFAULT_MEMORY_REVERSE_INDICATOR_LIMIT)
+        plan.find_key_literals()
+
+    def feed(self, segment: ResidueSegment) -> None:
+        hits = segment.hits
+        assert hits is not None
+        data = segment.data
+        for offset in hits.offsets(SQLITE_HEADER):
+            if self.max_hits and len(self.entries) >= self.max_hits:
+                break
+            if segment.locate(offset) is None:
+                continue
+            entry = carve_memory_sqlite(
+                lambda size, at=offset: data[at : at + size],
+                source_path=segment.name,
+                stem=Path(segment.name).stem,
+                offset=offset,
+                carve_dir=self.carve_dir,
+                max_carve_bytes=self.max_carve_bytes,
+                include_row_preview=self.include_row_preview,
+                max_rows_per_table=self.max_rows_per_table,
+                write_carves=self.write_carves,
+            )
+            self.entries.extend(remap_residue_hits(segment, [entry]))
+        message_limit = self.max_message_residues - len(self.messages) if self.max_message_residues else 0
+        if not self.max_message_residues or message_limit > 0:
+            segment_messages = memory_chat_message_residues(
+                data,
+                hits.offsets,
+                source_path=segment.name,
+                max_messages=message_limit,
+                include_message_preview=self.include_message_preview,
+            )
+            self.messages.extend(remap_residue_hits(segment, segment_messages))
+        reverse_evidence = memory_reverse_evidence(
+            data,
+            hits.offsets,
+            hits.key_literals,
+            source_path=segment.name,
+            max_indicators=DEFAULT_MEMORY_REVERSE_INDICATOR_LIMIT - len(self.indicators),
+            max_key_residues=DEFAULT_MEMORY_SQLCIPHER_KEY_RESIDUE_LIMIT - len(self.key_residues),
+        )
+        self.indicators.extend(remap_residue_hits(segment, reverse_evidence["reverse_indicators"]))
+        self.key_residues.extend(remap_residue_hits(segment, reverse_evidence["sqlcipher_key_residues"]))
+
+    def result(self) -> dict[str, object]:
+        return {
+            "sources": [status.to_dict() for status in self.statuses],
+            "entries": self.entries,
+            "chat_message_residues": self.messages,
+            "reverse_indicators": self.indicators,
+            "sqlcipher_key_residues": self.key_residues,
+        }
+
+
 def build_kakaotalk_residue_memory_carve(
     *,
     root: Path,
@@ -3369,51 +3527,101 @@ def build_kakaotalk_residue_memory_carve(
     include_message_preview: bool,
     write_carves: bool,
     residue_sources: Sequence[Path] | None = None,
+    residue_analysis: ResidueCarveAnalysis | None = None,
 ) -> dict[str, object]:
-    statuses: list[ResidueSourceStatus] = []
-    entries: list[dict[str, object]] = []
-    messages: list[dict[str, object]] = []
-    indicators: list[dict[str, object]] = []
-    key_residues: list[dict[str, object]] = []
+    """Memory carve of the residue sources; ``residue_analysis``: the same carve already fed by a
+    residue pass shared with the other memory analyses (see ``run_residue_pass``)."""
+    analysis = ResidueCarveAnalysis(
+        carve_dir=carve_dir,
+        max_hits=max_hits,
+        max_carve_bytes=max_carve_bytes,
+        include_row_preview=include_row_preview,
+        max_rows_per_table=max_rows_per_table,
+        max_message_residues=max_message_residues,
+        include_message_preview=include_message_preview,
+        write_carves=write_carves,
+    )
+    if residue_analysis is not None:
+        return adopt_residue_analysis(residue_analysis, analysis).result()
     sources = find_residue_memory_sources(root) if residue_sources is None else list(residue_sources)
-    for segment in iter_residue_segments(sources, statuses=statuses):
-        for offset in iter_sqlite_header_offsets(segment.path):
-            if max_hits and len(entries) >= max_hits:
-                break
-            if segment.locate(offset) is None:
-                continue
-            entry = analyze_memory_sqlite_carve(
-                segment.path,
-                offset=offset,
-                carve_dir=carve_dir,
-                max_carve_bytes=max_carve_bytes,
-                include_row_preview=include_row_preview,
-                max_rows_per_table=max_rows_per_table,
-                write_carves=write_carves,
-            )
-            entries.extend(remap_residue_hits(segment, [entry]))
-        message_limit = max_message_residues - len(messages) if max_message_residues else 0
-        if not max_message_residues or message_limit > 0:
-            segment_messages = extract_memory_chat_message_residues(
-                segment.path,
+    run_residue_pass(sources, [analysis])
+    return analysis.result()
+
+
+class ResidueProbeAnalysis:
+    """SQLCipher probe material in residue segments: key literals and chat JSON.
+
+    Distinct key candidates are kept in pass order, at most ``key_limit`` (0: all); which of them
+    the probe uses (not already found in a process dump, at most ``max_keys``) is decided once the
+    dumps are read (:meth:`result`). ``key_limit`` = the probe's own ``max_keys`` is enough: the
+    dumps hold at most ``max_keys - key_room`` known digests, so the first ``max_keys`` distinct
+    candidates contain the first ``key_room`` unknown ones.
+    """
+
+    wants_pass = True
+
+    def __init__(self, *, max_messages: int, include_message_preview: bool, key_limit: int) -> None:
+        self.max_messages = max_messages
+        self.include_message_preview = include_message_preview
+        self.key_limit = key_limit
+        self.options = (max_messages, include_message_preview, key_limit)
+        self.statuses: list[ResidueSourceStatus] = []
+        self.reset()
+
+    def reset(self) -> None:
+        self.key_candidates: list[dict[str, object]] = []
+        self.key_digests: set[str] = set()
+        self.messages: list[dict[str, object]] = []
+
+    def plan(self, plan: PatternPlan) -> None:
+        for marker in CHAT_MESSAGE_MARKERS:
+            plan.find(marker, chat_marker_cap(self.max_messages))
+        plan.find_key_literals()
+
+    def feed(self, segment: ResidueSegment) -> None:
+        hits = segment.hits
+        assert hits is not None
+        data = segment.data
+        if not self.key_limit or len(self.key_candidates) < self.key_limit:
+            segment_keys: list[dict[str, object]] = []
+            segment_digests: set[str] = set()
+            for start, end in hits.key_literals():
+                candidate = sqlcipher_key_literal_candidate(data, start, end, source_path=segment.name)
+                digest = str(candidate["candidate_sha256"])
+                if digest in segment_digests:
+                    continue
+                segment_digests.add(digest)
+                segment_keys.append(candidate)
+            for candidate in remap_residue_hits(segment, segment_keys):
+                digest = str(candidate.get("candidate_sha256") or "")
+                if digest in self.key_digests:
+                    continue
+                self.key_digests.add(digest)
+                self.key_candidates.append(candidate)
+                if self.key_limit and len(self.key_candidates) >= self.key_limit:
+                    break
+        message_limit = self.max_messages - len(self.messages) if self.max_messages else 0
+        if not self.max_messages or message_limit > 0:
+            segment_messages = memory_chat_message_residues(
+                data,
+                hits.offsets,
+                source_path=segment.name,
                 max_messages=message_limit,
-                include_message_preview=include_message_preview,
+                include_message_preview=self.include_message_preview,
             )
-            messages.extend(remap_residue_hits(segment, segment_messages))
-        reverse_evidence = extract_memory_reverse_evidence(
-            segment.path,
-            max_indicators=DEFAULT_MEMORY_REVERSE_INDICATOR_LIMIT - len(indicators),
-            max_key_residues=DEFAULT_MEMORY_SQLCIPHER_KEY_RESIDUE_LIMIT - len(key_residues),
-        )
-        indicators.extend(remap_residue_hits(segment, reverse_evidence["reverse_indicators"]))
-        key_residues.extend(remap_residue_hits(segment, reverse_evidence["sqlcipher_key_residues"]))
-    return {
-        "sources": [status.to_dict() for status in statuses],
-        "entries": entries,
-        "chat_message_residues": messages,
-        "reverse_indicators": indicators,
-        "sqlcipher_key_residues": key_residues,
-    }
+            self.messages.extend(remap_residue_hits(segment, segment_messages))
+
+    def result(
+        self, *, collect_keys: bool, max_keys: int, known_digests: set[str]
+    ) -> tuple[list[dict[str, object]], list[dict[str, object]], list[dict[str, object]]]:
+        keys: list[dict[str, object]] = []
+        if collect_keys:
+            for candidate in self.key_candidates:
+                if max_keys and len(keys) >= max_keys:
+                    break
+                if str(candidate.get("candidate_sha256") or "") not in known_digests:
+                    keys.append(candidate)
+        return keys, self.messages, [status.to_dict() for status in self.statuses]
 
 
 def collect_kakaotalk_residue_probe_material(
@@ -3425,30 +3633,25 @@ def collect_kakaotalk_residue_probe_material(
     max_messages: int,
     include_message_preview: bool,
     residue_sources: Sequence[Path] | None = None,
+    residue_analysis: ResidueProbeAnalysis | None = None,
+    key_limit: int | None = None,
 ) -> tuple[list[dict[str, object]], list[dict[str, object]], list[dict[str, object]]]:
-    statuses: list[ResidueSourceStatus] = []
-    keys: list[dict[str, object]] = []
-    messages: list[dict[str, object]] = []
-    sources = find_residue_memory_sources(root) if residue_sources is None else list(residue_sources)
-    for segment in iter_residue_segments(sources, statuses=statuses):
-        if collect_keys and (not max_keys or len(keys) < max_keys):
-            for candidate in remap_residue_hits(segment, collect_sqlcipher_key_literals_from_memory([segment.path], max_keys=0)):
-                digest = str(candidate.get("candidate_sha256") or "")
-                if digest in known_digests:
-                    continue
-                known_digests.add(digest)
-                keys.append(candidate)
-                if max_keys and len(keys) >= max_keys:
-                    break
-        message_limit = max_messages - len(messages) if max_messages else 0
-        if not max_messages or message_limit > 0:
-            segment_messages = extract_memory_chat_message_residues(
-                segment.path,
-                max_messages=message_limit,
-                include_message_preview=include_message_preview,
-            )
-            messages.extend(remap_residue_hits(segment, segment_messages))
-    return keys, messages, [status.to_dict() for status in statuses]
+    """Residue key candidates (at most ``max_keys``, none of ``known_digests``) and chat JSON.
+
+    ``key_limit``: the probe's own key limit (``max_keys`` here is what remains of it after the
+    process dumps); default ``max_keys + len(known_digests)``, or 0 (no limit) when ``max_keys`` is 0.
+    """
+    if key_limit is None:
+        key_limit = max_keys + len(known_digests) if max_keys else 0
+    analysis = ResidueProbeAnalysis(
+        max_messages=max_messages, include_message_preview=include_message_preview, key_limit=key_limit
+    )
+    if residue_analysis is not None:
+        analysis = adopt_residue_analysis(residue_analysis, analysis)
+    else:
+        sources = find_residue_memory_sources(root) if residue_sources is None else list(residue_sources)
+        run_residue_pass(sources, [analysis])
+    return analysis.result(collect_keys=collect_keys, max_keys=max_keys, known_digests=known_digests)
 
 
 def tag_residue_key_matches(
@@ -3460,70 +3663,116 @@ def tag_residue_key_matches(
             match["evidence_class"], match["confidence"] = evidence
 
 
-def inspect_kakaotalk_key_store_residue_hits(
-    root: Path, key_store_files: Sequence[Path], residue_sources: Sequence[Path] | None = None
-) -> tuple[dict[str, list[dict[str, object]]], list[dict[str, object]]]:
-    """Key-store residency (appstate blob, salt, wrapped DEKs, path strings) in hiberfil/pagefile pages.
+class ResidueKeyStoreAnalysis:
+    """Key-store residency (appstate blob, salt, wrapped DEKs, path strings) in residue segments.
 
     Runtime map nodes and the post-patch IKM need process virtual addresses, which
     residue pages do not carry, so only byte residency is checked here.
     """
-    needles: list[tuple[str, bytes, bytes, list[dict[str, object]], list[tuple[str, bytes]]]] = []
-    for path in key_store_files:
-        try:
-            data = path.read_bytes()
-            decoded = MiniCborDecoder(data).decode()
-        except (OSError, KakaoTalkKeyStoreParseError, ValueError):
-            continue
-        if not isinstance(decoded, dict) or not isinstance(decoded.get("wrapped_dek_map"), list):
-            continue
-        pairs = [
-            (cbor_byte_array_to_text(pair[0]), cbor_byte_array_to_bytes(pair[1]))
-            for pair in decoded["wrapped_dek_map"]
-            if isinstance(pair, list) and len(pair) == 2
-        ]
-        needles.append(
-            (
-                str(path.resolve()),
-                data,
-                cbor_byte_array_to_bytes(decoded.get("salt")),
-                [{"relative_path": relative_path} for relative_path, _ in pairs],
-                [(normalize_kakaotalk_relative_path(relative_path), wrapped) for relative_path, wrapped in pairs],
-            )
-        )
-    hits_by_key_store: dict[str, list[dict[str, object]]] = {needle[0]: [] for needle in needles}
-    statuses: list[ResidueSourceStatus] = []
-    if not needles:
-        return hits_by_key_store, []
-    sources = find_residue_memory_sources(root) if residue_sources is None else list(residue_sources)
-    for segment in iter_residue_segments(sources, statuses=statuses):
-        for key_store_path, data, salt, entries, raw_values in needles:
-            for hit in inspect_key_store_memory_hits(
-                data=data, salt=salt, wrapped_entries=entries, wrapped_raw_values=raw_values, sources=[segment.path]
-            ):
-                appstate_offset = hit.get("appstate_blob_offset")
-                found = hit.get("appstate_blob_present") or any(
-                    hit.get(name)
-                    for name in ("salt_occurrence_count", "wrapped_dek_exact_hit_count", "key_store_path_string_hit_count")
+
+    def __init__(self, key_store_files: Sequence[Path]) -> None:
+        self.options = tuple(key_store_files)
+        self.needles: list[tuple[str, bytes, bytes, list[dict[str, object]], list[tuple[str, bytes]]]] = []
+        for path in key_store_files:
+            try:
+                data = path.read_bytes()
+                decoded = MiniCborDecoder(data).decode()
+            except (OSError, KakaoTalkKeyStoreParseError, ValueError):
+                continue
+            if not isinstance(decoded, dict) or not isinstance(decoded.get("wrapped_dek_map"), list):
+                continue
+            pairs = [
+                (cbor_byte_array_to_text(pair[0]), cbor_byte_array_to_bytes(pair[1]))
+                for pair in decoded["wrapped_dek_map"]
+                if isinstance(pair, list) and len(pair) == 2
+            ]
+            self.needles.append(
+                (
+                    str(path.resolve()),
+                    data,
+                    cbor_byte_array_to_bytes(decoded.get("salt")),
+                    [{"relative_path": relative_path} for relative_path, _ in pairs],
+                    [(normalize_kakaotalk_relative_path(relative_path), wrapped) for relative_path, wrapped in pairs],
                 )
-                if not found:
-                    continue
-                provenance = (
-                    segment.locate(appstate_offset) if isinstance(appstate_offset, int) and appstate_offset >= 0 else None
-                ) or segment.locate(segment.owned_start)
-                if provenance is None:
-                    continue
-                residue_hit = dict(hit)
-                residue_hit["segment_size"] = residue_hit.pop("source_size", 0)
-                residue_hit.update(provenance)
-                residue_hit["validation"] = {
-                    "source": "memory-residue-key-store-residency",
-                    "raw_memory_redacted": True,
-                    "requires_manual_validation": True,
-                    "counts_scope": "per-segment",
-                }
-                hits_by_key_store[key_store_path].append(residue_hit)
-    return hits_by_key_store, [status.to_dict() for status in statuses]
+            )
+        self.statuses: list[ResidueSourceStatus] = []
+        self.reset()
+
+    @property
+    def wants_pass(self) -> bool:
+        return bool(self.needles)
+
+    def reset(self) -> None:
+        self.hits_by_key_store: dict[str, list[dict[str, object]]] = {needle[0]: [] for needle in self.needles}
+
+    def plan(self, plan: PatternPlan) -> None:
+        for _, data, salt, entries, raw_values in self.needles:
+            plan.find(data, 1)
+            if salt:
+                plan.count(salt)
+            for _, wrapped_value in raw_values:
+                if wrapped_value:
+                    plan.find(wrapped_value, 1)
+            for entry in entries:
+                needle = key_store_path_needle(entry)
+                if needle is not None:
+                    plan.find(needle, 1)
+
+    def feed(self, segment: ResidueSegment) -> None:
+        hits = segment.hits
+        assert hits is not None
+        for key_store_path, data, salt, entries, raw_values in self.needles:
+            hit = key_store_residency_hit(
+                hits.offsets,
+                hits.count,
+                source_path=segment.name,
+                source_size=len(segment.data),
+                data=data,
+                salt=salt,
+                wrapped_entries=entries,
+                wrapped_raw_values=raw_values,
+            )
+            appstate_offset = hit.get("appstate_blob_offset")
+            found = hit.get("appstate_blob_present") or any(
+                hit.get(name)
+                for name in ("salt_occurrence_count", "wrapped_dek_exact_hit_count", "key_store_path_string_hit_count")
+            )
+            if not found:
+                continue
+            provenance = (
+                segment.locate(appstate_offset) if isinstance(appstate_offset, int) and appstate_offset >= 0 else None
+            ) or segment.locate(segment.owned_start)
+            if provenance is None:
+                continue
+            residue_hit = dict(hit)
+            residue_hit["segment_size"] = residue_hit.pop("source_size", 0)
+            residue_hit.update(provenance)
+            residue_hit["validation"] = {
+                "source": "memory-residue-key-store-residency",
+                "raw_memory_redacted": True,
+                "requires_manual_validation": True,
+                "counts_scope": "per-segment",
+            }
+            self.hits_by_key_store[key_store_path].append(residue_hit)
+
+    def result(self) -> tuple[dict[str, list[dict[str, object]]], list[dict[str, object]]]:
+        return self.hits_by_key_store, [status.to_dict() for status in self.statuses]
+
+
+def inspect_kakaotalk_key_store_residue_hits(
+    root: Path,
+    key_store_files: Sequence[Path],
+    residue_sources: Sequence[Path] | None = None,
+    residue_analysis: ResidueKeyStoreAnalysis | None = None,
+) -> tuple[dict[str, list[dict[str, object]]], list[dict[str, object]]]:
+    """Key-store residency in hiberfil/pagefile pages (:class:`ResidueKeyStoreAnalysis`)."""
+    analysis = ResidueKeyStoreAnalysis(key_store_files)
+    if residue_analysis is not None:
+        return adopt_residue_analysis(residue_analysis, analysis).result()
+    if analysis.wants_pass:
+        sources = find_residue_memory_sources(root) if residue_sources is None else list(residue_sources)
+        run_residue_pass(sources, [analysis])
+    return analysis.result()
 
 
 def iter_sqlite_header_offsets(path: Path, *, max_hits: int = 0) -> list[int]:
@@ -3560,55 +3809,76 @@ def extract_memory_reverse_evidence(
     max_key_residues: int,
 ) -> dict[str, list[dict[str, object]]]:
     data = path.read_bytes()
-    indicators = extract_memory_reverse_indicators(data, source=path, max_indicators=max_indicators)
-    key_residues = extract_memory_sqlcipher_key_residues(data, source=path, max_key_residues=max_key_residues)
+    return memory_reverse_evidence(
+        data,
+        python_offsets(data),
+        python_key_literals(data),
+        source_path=str(path.resolve()),
+        max_indicators=max_indicators,
+        max_key_residues=max_key_residues,
+    )
+
+
+def memory_reverse_evidence(
+    data: bytes,
+    offsets: Callable[[bytes], Iterable[int]],
+    key_literals: Callable[[], Iterable[tuple[int, int]]],
+    *,
+    source_path: str,
+    max_indicators: int,
+    max_key_residues: int,
+) -> dict[str, list[dict[str, object]]]:
+    """Reverse indicators and SQLCipher key literals in ``data`` (``offsets(pattern)``: the offsets
+    of a pattern; ``key_literals()``: ``(start, end)`` of each key literal)."""
+    indicators = extract_memory_reverse_indicators(data, offsets, source_path=source_path, max_indicators=max_indicators)
+    key_residues = extract_memory_sqlcipher_key_residues(
+        data, key_literals, source_path=source_path, max_key_residues=max_key_residues
+    )
     return {
         "reverse_indicators": indicators,
         "sqlcipher_key_residues": key_residues,
     }
 
 
+def reverse_indicator_patterns() -> Iterator[tuple[str, str, bytes]]:
+    """``(indicator, encoding, bytes)`` in search order."""
+    for pattern_text in MEMORY_REVERSE_INDICATOR_PATTERNS:
+        yield pattern_text, "ascii", pattern_text.encode("utf-8")
+        yield pattern_text, "utf-16le", pattern_text.encode("utf-16le")
+
+
 def extract_memory_reverse_indicators(
     data: bytes,
+    offsets: Callable[[bytes], Iterable[int]],
     *,
-    source: Path,
+    source_path: str,
     max_indicators: int,
 ) -> list[dict[str, object]]:
     if max_indicators <= 0:
         return []
     indicators: list[dict[str, object]] = []
     seen: set[tuple[str, int, str]] = set()
-    for pattern_text in MEMORY_REVERSE_INDICATOR_PATTERNS:
-        encoded_patterns = (
-            ("ascii", pattern_text.encode("utf-8")),
-            ("utf-16le", pattern_text.encode("utf-16le")),
-        )
-        for encoding, pattern in encoded_patterns:
-            search_from = 0
-            while len(indicators) < max_indicators:
-                found = data.find(pattern, search_from)
-                if found < 0:
-                    break
-                key = (pattern_text, found, encoding)
-                if key not in seen:
-                    seen.add(key)
-                    context = context_window(data, found)
-                    indicators.append(
-                        {
-                            "source_path": str(source.resolve()),
-                            "source_offset": found,
-                            "indicator": pattern_text,
-                            "encoding": encoding,
-                            "context_sha256": hashlib.sha256(context).hexdigest(),
-                            "context_terms": detect_memory_context_terms(context),
-                            "validation": {
-                                "source": "process-memory-reverse-indicator",
-                                "requires_manual_validation": True,
-                                "secrets_redacted": True,
-                            },
-                        }
-                    )
-                search_from = found + 1
+    for pattern_text, encoding, pattern in reverse_indicator_patterns():
+        for found in offsets(pattern):
+            key = (pattern_text, found, encoding)
+            if key not in seen:
+                seen.add(key)
+                context = context_window(data, found)
+                indicators.append(
+                    {
+                        "source_path": source_path,
+                        "source_offset": found,
+                        "indicator": pattern_text,
+                        "encoding": encoding,
+                        "context_sha256": hashlib.sha256(context).hexdigest(),
+                        "context_terms": detect_memory_context_terms(context),
+                        "validation": {
+                            "source": "process-memory-reverse-indicator",
+                            "requires_manual_validation": True,
+                            "secrets_redacted": True,
+                        },
+                    }
+                )
             if len(indicators) >= max_indicators:
                 break
         if len(indicators) >= max_indicators:
@@ -3618,31 +3888,32 @@ def extract_memory_reverse_indicators(
 
 def extract_memory_sqlcipher_key_residues(
     data: bytes,
+    key_literals: Callable[[], Iterable[tuple[int, int]]],
     *,
-    source: Path,
+    source_path: str,
     max_key_residues: int,
 ) -> list[dict[str, object]]:
     if max_key_residues <= 0:
         return []
     residues: list[dict[str, object]] = []
     seen: set[tuple[int, str]] = set()
-    for match in SQLCIPHER_KEY_LITERAL_PATTERN.finditer(data):
+    for start, end in key_literals():
         if len(residues) >= max_key_residues:
             break
-        key_hex = match.group(1).decode("ascii")
+        key_hex = data[start + 2 : end - 1].decode("ascii")
         key_bytes = bytes.fromhex(key_hex)
-        key = (match.start(), hashlib.sha256(key_bytes).hexdigest())
+        key = (start, hashlib.sha256(key_bytes).hexdigest())
         if key in seen:
             continue
         seen.add(key)
-        context = context_window(data, match.start())
+        context = context_window(data, start)
         raw_key = key_bytes[:32]
         salt = key_bytes[32:48] if len(key_bytes) == 48 else b""
         residues.append(
             {
-                "source_path": str(source.resolve()),
-                "source_offset": match.start(),
-                "literal_size": match.end() - match.start(),
+                "source_path": source_path,
+                "source_offset": start,
+                "literal_size": end - start,
                 "hex_length": len(key_hex),
                 "byte_length": len(key_bytes),
                 "raw_key_byte_length": len(raw_key),
@@ -3665,6 +3936,22 @@ def extract_memory_sqlcipher_key_residues(
     return residues
 
 
+def sqlcipher_key_literal_candidate(data: bytes, start: int, end: int, *, source_path: str) -> dict[str, object]:
+    """The key candidate of the SQLCipher key literal at ``data[start:end]``."""
+    key_hex = data[start + 2 : end - 1].decode("ascii")
+    key_bytes = bytes.fromhex(key_hex)
+    return {
+        "source_path": source_path,
+        "source_offset": start,
+        "key_hex": key_hex,
+        "candidate_sha256": hashlib.sha256(key_bytes).hexdigest(),
+        "raw_key_sha256": hashlib.sha256(key_bytes[:32]).hexdigest(),
+        "salt_sha256": hashlib.sha256(key_bytes[32:48]).hexdigest() if len(key_bytes) == 48 else "",
+        "hex_length": len(key_hex),
+        "byte_length": len(key_bytes),
+    }
+
+
 def collect_sqlcipher_key_literals_from_memory(
     sources: Sequence[Path],
     *,
@@ -3674,27 +3961,15 @@ def collect_sqlcipher_key_literals_from_memory(
     seen: set[str] = set()
     for source in sources:
         data = source.read_bytes()
-        for match in SQLCIPHER_KEY_LITERAL_PATTERN.finditer(data):
+        for start, end in python_key_literals(data)():
             if max_keys and len(candidates) >= max_keys:
                 return candidates
-            key_hex = match.group(1).decode("ascii")
-            key_bytes = bytes.fromhex(key_hex)
-            digest = hashlib.sha256(key_bytes).hexdigest()
+            candidate = sqlcipher_key_literal_candidate(data, start, end, source_path=str(source.resolve()))
+            digest = str(candidate["candidate_sha256"])
             if digest in seen:
                 continue
             seen.add(digest)
-            candidates.append(
-                {
-                    "source_path": str(source.resolve()),
-                    "source_offset": match.start(),
-                    "key_hex": key_hex,
-                    "candidate_sha256": digest,
-                    "raw_key_sha256": hashlib.sha256(key_bytes[:32]).hexdigest(),
-                    "salt_sha256": hashlib.sha256(key_bytes[32:48]).hexdigest() if len(key_bytes) == 48 else "",
-                    "hex_length": len(key_hex),
-                    "byte_length": len(key_bytes),
-                }
-            )
+            candidates.append(candidate)
     return candidates
 
 
@@ -4176,6 +4451,9 @@ def detect_memory_context_terms(context: bytes) -> list[str]:
     return [term for term in MEMORY_REVERSE_CONTEXT_HINTS if term in combined]
 
 
+CHAT_MESSAGE_MARKERS = (b'{"attachment"', b'{"authorId"', b'{"chatId"')
+
+
 def extract_memory_chat_message_residues(
     path: Path,
     *,
@@ -4183,21 +4461,39 @@ def extract_memory_chat_message_residues(
     include_message_preview: bool,
 ) -> list[dict[str, object]]:
     data = path.read_bytes()
-    starts: list[int] = []
-    for marker in (b'{"attachment"', b'{"authorId"', b'{"chatId"'):
-        search_from = 0
-        while True:
-            found = data.find(marker, search_from)
-            if found < 0:
-                break
-            starts.append(found)
-            search_from = found + 1
-            if max_messages and len(set(starts)) >= max_messages * 4:
+    return memory_chat_message_residues(
+        data,
+        python_offsets(data),
+        source_path=str(path.resolve()),
+        max_messages=max_messages,
+        include_message_preview=include_message_preview,
+    )
+
+
+def chat_marker_cap(max_messages: int) -> int:
+    """Marker offsets :func:`memory_chat_message_residues` reads at most (0: all of them)."""
+    return max_messages * 4
+
+
+def memory_chat_message_residues(
+    data: bytes,
+    offsets: Callable[[bytes], Iterable[int]],
+    *,
+    source_path: str,
+    max_messages: int,
+    include_message_preview: bool,
+) -> list[dict[str, object]]:
+    """KakaoTalk message JSON objects in ``data``; ``offsets(marker)`` gives each marker's offsets."""
+    distinct: set[int] = set()
+    for marker in CHAT_MESSAGE_MARKERS:
+        for found in offsets(marker):
+            distinct.add(found)
+            if max_messages and len(distinct) >= chat_marker_cap(max_messages):
                 break
     residues: list[dict[str, object]] = []
     seen: set[tuple[int, int, int]] = set()
     decoder = json.JSONDecoder()
-    for offset in sorted(set(starts)):
+    for offset in sorted(distinct):
         if max_messages and len(residues) >= max_messages:
             break
         window = data[offset : offset + 64 * 1024].decode("utf-8", errors="ignore")
@@ -4222,7 +4518,7 @@ def extract_memory_chat_message_residues(
         message_text = str(parsed.get("message") or "")
         attachment_text = str(parsed.get("attachment") or "")
         residue: dict[str, object] = {
-            "source_path": str(path.resolve()),
+            "source_path": source_path,
             "source_offset": offset,
             "json_size": consumed,
             "chat_id": chat_id,
@@ -4270,15 +4566,42 @@ def analyze_memory_sqlite_carve(
     max_rows_per_table: int,
     write_carves: bool,
 ) -> dict[str, object]:
-    header = read_bytes_at(source, offset, 100)
+    return carve_memory_sqlite(
+        lambda size: read_bytes_at(source, offset, size),
+        source_path=str(source.resolve()),
+        stem=source.stem,
+        offset=offset,
+        carve_dir=carve_dir,
+        max_carve_bytes=max_carve_bytes,
+        include_row_preview=include_row_preview,
+        max_rows_per_table=max_rows_per_table,
+        write_carves=write_carves,
+    )
+
+
+def carve_memory_sqlite(
+    read: Callable[[int], bytes],
+    *,
+    source_path: str,
+    stem: str,
+    offset: int,
+    carve_dir: Path | None,
+    max_carve_bytes: int,
+    include_row_preview: bool,
+    max_rows_per_table: int,
+    write_carves: bool,
+) -> dict[str, object]:
+    """The SQLite database whose header is at ``offset``; ``read(n)`` returns the ``n`` bytes there
+    (fewer at the end of the source); carved files are named after ``stem``."""
+    header = read(100)
     page_size, declared_page_count = parse_sqlite_header_geometry(header)
     declared_size = page_size * declared_page_count if page_size and declared_page_count else 0
     carve_size = declared_size if declared_size else max_carve_bytes
     carve_size = min(carve_size, max_carve_bytes)
-    carved = read_bytes_at(source, offset, carve_size)
+    carved = read(carve_size)
     carved_sha256 = hashlib.sha256(carved).hexdigest()
     entry: dict[str, object] = {
-        "source_path": str(source.resolve()),
+        "source_path": source_path,
         "source_offset": offset,
         "page_size": page_size,
         "declared_page_count": declared_page_count,
@@ -4304,11 +4627,11 @@ def analyze_memory_sqlite_carve(
     try:
         if write_carves and carve_dir is not None:
             carve_dir.mkdir(parents=True, exist_ok=True)
-            temp_path = carve_dir / f"{source.stem}-sqlite-{offset}.sqlite"
+            temp_path = carve_dir / f"{stem}-sqlite-{offset}.sqlite"
             temp_path.write_bytes(carved)
             entry["carved_path"] = str(temp_path)
         else:
-            temp_file = tempfile.NamedTemporaryFile(prefix=f"{source.stem}-sqlite-{offset}-", suffix=".sqlite", delete=False)
+            temp_file = tempfile.NamedTemporaryFile(prefix=f"{stem}-sqlite-{offset}-", suffix=".sqlite", delete=False)
             temp_file.write(carved)
             temp_file.close()
             temp_path = Path(temp_file.name)

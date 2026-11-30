@@ -12,10 +12,11 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, unquote_plus, urlparse
 
+from ...core.ai_service_domains import AI_CHAT_SERVICE_DOMAINS
 from ...core.forensic_accuracy import build_accuracy_gate
 from ...core.models import ArtifactRecord
 from ...core.sqlite_snapshot import sqlite_snapshot_reference
-from .._walk import iter_evidence_paths
+from .._walk import iter_evidence_paths, sorted_evidence_files
 from .browser_analytics import (
     ANALYTICS_COOKIE_NAMES,
     ANALYTICS_PARSER,
@@ -171,29 +172,29 @@ CLOUD_SYNC_PATH_TERMS = ("onedrive", "drivefs", "google drive", "googledrive")
 DESKTOP_CLOUD_SYNC_ROW_LIMIT = 200
 DESKTOP_CLOUD_SYNC_TABLE_LIMIT = 8
 
+# Chat services first; the hosts below them also serve non-chat pages and are
+# filtered in detect_ai_service (bing.com, notion.so) or label only the vendor.
 AI_SERVICE_DOMAINS: tuple[tuple[str, str], ...] = (
-    ("chatgpt.com", "ChatGPT"),
-    ("chat.openai.com", "ChatGPT"),
+    *AI_CHAT_SERVICE_DOMAINS,
     ("openai.com", "OpenAI"),
-    ("claude.ai", "Claude"),
-    ("gemini.google.com", "Gemini"),
-    ("bard.google.com", "Gemini"),
-    ("aistudio.google.com", "Google AI Studio"),
-    ("perplexity.ai", "Perplexity"),
-    ("copilot.microsoft.com", "Microsoft Copilot"),
     ("bing.com", "Microsoft Copilot/Bing Chat"),
-    ("poe.com", "Poe"),
     ("huggingface.co", "Hugging Face"),
-    ("grok.com", "Grok"),
     ("x.ai", "Grok"),
-    ("you.com", "You.com"),
-    ("phind.com", "Phind"),
-    ("chat.mistral.ai", "Mistral Le Chat"),
-    ("deepseek.com", "DeepSeek"),
-    ("meta.ai", "Meta AI"),
-    ("character.ai", "Character.AI"),
     ("notion.so", "Notion AI"),
 )
+# Storage paths and blobs carry hosts inside longer strings
+# (``https_www.kimi.com_0``, ``_https://chatgpt.com``), so a host matches only
+# where no host character touches either end: ``copilot.com`` must not match
+# inside ``api.githubcopilot.com``, nor ``x.ai`` inside ``box.ai``.
+AI_SERVICE_DOMAIN_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = tuple(
+    (re.compile(rf"(?<![a-z0-9-]){re.escape(domain)}(?![a-z0-9-])"), service)
+    for domain, service in AI_SERVICE_DOMAINS
+)
+# Microsoft 365 Copilot Chat is also served at m365.cloud.microsoft/chat, but
+# that host carries Word, Outlook and the rest of Office on the web, so only the
+# /chat path counts and only in browser history (it has the full URL).
+M365_COPILOT_CHAT_HOST = "m365.cloud.microsoft"
+M365_COPILOT_CHAT_PATH = "/chat"
 QUERY_HINT_KEYS = ("q", "query", "prompt", "text", "message", "ask", "p")
 SEARCH_HOST_HINTS = ("google.", "bing.com", "duckduckgo.com", "naver.com", "daum.net", "yahoo.")
 EMAIL_HOST_HINTS = ("mail.google.com", "outlook.live.com", "outlook.office.com", "mail.naver.com", "mail.daum.net")
@@ -543,8 +544,8 @@ def cache_entry_record(context: BrowserRowContext, entry: Mapping[str, object], 
 
 
 def collect_webcachev01_artifacts(root: Path) -> Iterable[ArtifactRecord]:
-    for path in sorted(iter_evidence_paths(root, "*"), key=lambda item: str(item).lower()):
-        if not path.is_file() or path.name.lower() not in WEBCACHE_NAMES:
+    for path in sorted_evidence_files(root):
+        if path.name.lower() not in WEBCACHE_NAMES:
             continue
         stat_result = path.stat()
         ese_probe = probe_ese_database(path)
@@ -717,8 +718,8 @@ def browser_unique_preserve_order(values: Sequence[str]) -> list[str]:
 
 
 def collect_desktop_cloud_sync_db_artifacts(root: Path) -> Iterable[ArtifactRecord]:
-    for path in sorted(iter_evidence_paths(root, "*"), key=lambda item: str(item).lower()):
-        if not path.is_file() or not is_cloud_sync_db_candidate(path):
+    for path in sorted_evidence_files(root):
+        if not is_cloud_sync_db_candidate(path):
             continue
         stat_result = path.stat()
         schema_inventory = sqlite_sync_schema_inventory(path)
@@ -779,10 +780,10 @@ def collect_ai_service_export_artifacts(
     parser_version: str | None = None,
 ) -> Iterable[ArtifactRecord]:
     scanned = 0
-    for path in sorted(iter_evidence_paths(root, "*"), key=lambda item: str(item).lower()):
+    for path in sorted_evidence_files(root):
         if scanned >= MAX_AI_EXPORT_FILES:
             break
-        if not path.is_file() or path.suffix.lower() not in AI_EXPORT_SUFFIXES:
+        if path.suffix.lower() not in AI_EXPORT_SUFFIXES:
             continue
         if not is_ai_export_candidate_path(path):
             continue
@@ -4195,7 +4196,7 @@ def ai_transcript_functional_profile(
         "batch_id": FUNCTIONAL_SOURCE_BATCH_ID,
         "status": "complete" if not failed_checks else "partial",
         "implemented_controls": {
-            "supported_ai_services": [label for _, label in AI_SERVICE_DOMAINS],
+            "supported_ai_services": list(dict.fromkeys(label for _, label in AI_SERVICE_DOMAINS)),
             "detected_service_counts": dict(service_counts),
             "conversation_candidate_count": len(conversation_rows),
             "question_count": question_count,
@@ -6573,15 +6574,15 @@ def decode_storage_blob(data: bytes) -> str:
 
 def likely_ai_storage_text(text: str) -> bool:
     lowered = text.lower()
-    if any(domain in lowered for domain, _service in AI_SERVICE_DOMAINS):
+    if any(pattern.search(lowered) for pattern, _service in AI_SERVICE_DOMAIN_PATTERNS):
         return True
     return any(token in lowered for token in ("chatgpt", "claude", "gemini", "perplexity", "assistant", '"role"', '"content"'))
 
 
 def infer_ai_service_from_path(path: Path) -> str:
     lowered = str(path).lower()
-    for domain, service in AI_SERVICE_DOMAINS:
-        if domain in lowered:
+    for pattern, service in AI_SERVICE_DOMAIN_PATTERNS:
+        if pattern.search(lowered):
             return service
     if "chatgpt" in lowered:
         return "ChatGPT"
@@ -6761,6 +6762,10 @@ def detect_ai_service(url: str, title: str = "") -> str:
     parsed = safe_parse_url(url)
     host = normalize_host(parsed.netloc)
     lowered = f"{url} {title}".lower()
+    if host_matches(host, M365_COPILOT_CHAT_HOST):
+        path = parsed.path.lower().rstrip("/")
+        if path == M365_COPILOT_CHAT_PATH or path.startswith(M365_COPILOT_CHAT_PATH + "/"):
+            return "Microsoft 365 Copilot"
     for domain, service in AI_SERVICE_DOMAINS:
         if not host_matches(host, domain):
             continue

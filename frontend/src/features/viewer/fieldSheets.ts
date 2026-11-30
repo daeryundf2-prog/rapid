@@ -1131,6 +1131,31 @@ const SRUM_CORE: FieldDef[] = [
   t(["timestamp"], "기록 시각", "event"),
 ];
 
+/**
+ * 코딩 에이전트 사용 기록 (ai_agent_records.Source.row): one row is one transcript turn. The
+ * examiner's question is which prompt produced which answer, so 본문 leads with 역할 · 입력 주체
+ * (typed by a human vs written by an agent) above it and the tool call below; the session keys
+ * group the turns of one conversation. 본문 longer than the display clip folds behind 전체 보기.
+ */
+const AI_AGENT_CORE: FieldDef[] = [
+  t(["timestamp_utc", "timestamp"], "시각", "event"),
+  { key: ["role"], label: "역할" },
+  { key: ["attribution"], label: "입력 주체" },
+  { key: ["text"], label: "본문" },
+  { key: ["tool_name"], label: "도구" },
+  { key: ["command_line"], label: "명령", format: "mono" },
+  { key: ["file_paths"], label: "파일 경로" },
+  { key: ["model"], label: "모델" },
+  { key: ["agent"], label: "에이전트" },
+  { key: ["use_count"], label: "제출 횟수" },
+  { key: ["reason"], label: "사유" },
+  { key: ["session_id"], label: "세션 ID", format: "mono" },
+  { key: ["parent_session"], label: "상위 세션 ID", format: "mono" },
+  { key: ["call_id"], label: "도구 호출 ID", format: "mono" },
+  { key: ["cwd"], label: "작업 폴더", format: "path" },
+  { key: ["timestamp_raw"], label: "시각 원문" },
+];
+
 const GENERIC_CORE: FieldDef[] = [
   t(["timestamp", "time", "event_time", "normalized_time"], "시각", "event"),
   { key: ["title", "name", "entry_name", "file_name"], label: "이름" },
@@ -1428,6 +1453,14 @@ export const FIELD_SHEETS: readonly FieldSheet[] = [
     core: MFT_CORE,
     recordId: ["record_number", "usn"],
   },
+  {
+    id: "ai-agent",
+    label: "코딩 에이전트 사용 기록",
+    prefixes: ["agent-"],
+    kinds: ["claude-code", "codex-cli", "gemini-cli", "omp-pi", "editor-chat"],
+    core: AI_AGENT_CORE,
+    recordId: ["call_id", "session_id"],
+  },
 ];
 
 /** Sheets of non-artifact collections (files · timeline · indicators). */
@@ -1486,6 +1519,14 @@ const PROVENANCE_PATTERN =
 export function isProvenanceKey(key: string): boolean {
   return PROVENANCE_PATTERN.test(key);
 }
+
+/**
+ * Keys outside a sheet that hold a file-system time: shown as a time (display zone and UTC named,
+ * kind chip), never as the raw UTC ISO text beside a grid that reads KST (메이린 review ⑤).
+ */
+const LOOSE_TIME_KINDS: Record<string, string> = {
+  source_file_mtime: "modified",
+};
 
 /** Grid-derived fields the record view never lists (internal or shown elsewhere). */
 const HIDDEN_KEYS = new Set([
@@ -1903,7 +1944,8 @@ export function recordLayout(row: GridRow | null): RecordLayout {
       key,
       label: fieldLabel(key),
       raw,
-      format: "text",
+      format: LOOSE_TIME_KINDS[key] ? "time" : "text",
+      ...(LOOSE_TIME_KINDS[key] ? { timeKind: LOOSE_TIME_KINDS[key] } : {}),
       aliases: [],
       fromDetails: Object.hasOwn(details, key),
     };

@@ -38,8 +38,6 @@ from collections import OrderedDict
 from decimal import Decimal
 from pathlib import Path, PurePosixPath
 
-from evtx_engine_corpus import build_edge_corpus
-
 from rapidtriage.artifacts.windows import evtx_engine
 from rapidtriage.artifacts.windows.antiforensics import (
     redact_recovery_passwords,
@@ -55,6 +53,7 @@ from rapidtriage.artifacts.windows.eventlog import (
 from rapidtriage.core import artifact_profiles as profiles
 from rapidtriage.core import artifacts
 from rapidtriage.core.json_safe import json_default
+from tests.evtx_engine_corpus import build_edge_corpus
 
 NATIVE, NATIVE_REASON = evtx_engine.load_native_evtx_decoder()
 REQUIRE_NATIVE = os.environ.get("RAPIDTRIAGE_REQUIRE_NATIVE_EVTX") == "1"
@@ -673,7 +672,6 @@ ENGINE_FIELDS = (
     "native_evtx_engine",
     "native_evtx_engine_requested",
     *evtx_engine.python_fallback_fields({}),
-    "native_evtx_engine_notice_ko",
 )
 
 

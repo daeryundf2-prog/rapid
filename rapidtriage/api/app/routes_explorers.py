@@ -307,7 +307,8 @@ def build_explorers_router(store: RunJobStore) -> APIRouter:
     ) -> dict[str, object]:
         """유사 사진 찾기: ``media-image`` rows whose pHash is within ``max_distance`` (0–16, default 8)
         bits of the reference image ``ref`` (its source path): ``{ref, max_distance, limit, items: [{path,
-        name, kind, record_index, locator, distance, same_hash, sha256, camera, captured_at}], counts:
+        name, kind, record_index, locator, distance, same_hash, color_match, similarity, sha256, camera,
+        captured_at}], counts:
         {indexed, with_phash, same_hash, near, matched, returned}, index}``. Sorted by distance then
         path; ``limit`` 1–500 (default 100). ``ref`` not in the image rows: 404; without a pHash: 409;
         bad parameters: Korean 422."""

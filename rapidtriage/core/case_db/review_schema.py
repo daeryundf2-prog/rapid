@@ -43,6 +43,7 @@ __all__ = [
     "apply_review_schema",
     "ensure_system_tags",
     "live_tag_rows",
+    "mark_tag_names",
     "migrate_string_tags",
     "next_color_token",
     "normalize_tag_name",
@@ -220,22 +221,40 @@ def _insert_tag(
     return int(cursor.lastrowid or 0)
 
 
+def _missing_system_tags(connection: sqlite3.Connection, case_id: str) -> list[str]:
+    live = {str(row["name"]).casefold() for row in live_tag_rows(connection, case_id)}
+    return [name for name in SYSTEM_TAGS if name.casefold() not in live]
+
+
 def ensure_system_tags(connection: sqlite3.Connection, case_id: str) -> None:
     """Create the missing system tags (북마크, 우선순위 1-5) of a case.
 
-    Write-safe under concurrency: each insert runs in a savepoint, and a unique-index hit
-    (another request created the same tag first) is skipped instead of failing the request.
+    Without a caller transaction the tags are re-read and created under ``BEGIN IMMEDIATE``:
+    a deferred read-then-insert failed at once with ``database is locked`` when another
+    connection was writing (SQLite does not wait for a lock once a read is open; PR #90
+    review). Inside a caller's transaction each insert runs in a savepoint, and a
+    unique-index hit (another request created the same tag first) is skipped.
     """
-    live = {str(row["name"]).casefold() for row in live_tag_rows(connection, case_id)}
-    timestamp = now_iso()
-    for name in SYSTEM_TAGS:
-        if name.casefold() not in live:
+    if not _missing_system_tags(connection, case_id):
+        return
+    own_transaction = not connection.in_transaction
+    if own_transaction:
+        connection.execute("BEGIN IMMEDIATE")
+    try:
+        timestamp = now_iso()
+        for name in _missing_system_tags(connection, case_id):
             connection.execute("SAVEPOINT ensure_system_tag")
             try:
                 _insert_tag(connection, case_id, name, actor="system", timestamp=timestamp)
             except sqlite3.IntegrityError:
                 connection.execute("ROLLBACK TO SAVEPOINT ensure_system_tag")
             connection.execute("RELEASE SAVEPOINT ensure_system_tag")
+    except BaseException:
+        if own_transaction:
+            connection.rollback()
+        raise
+    if own_transaction:
+        connection.commit()
 
 
 def resolve_tag_names(
@@ -297,7 +316,8 @@ def tag_names_for_ids(connection: sqlite3.Connection, ids: Sequence[int]) -> lis
     return [names[tag_id] for tag_id in ids if tag_id in names]
 
 
-def _mark_tag_names(raw: object) -> list[str]:
+def mark_tag_names(raw: object) -> list[str]:
+    """Tag names of a mark's ``tags_json`` (malformed JSON: none)."""
     try:
         value = json.loads(str(raw or "[]"))
     except json.JSONDecodeError:
@@ -314,7 +334,7 @@ def migrate_string_tags(connection: sqlite3.Connection) -> int:
         "SELECT id, case_id, tags_json, reviewer FROM review_mark WHERE tag_ids_json IS NULL"
     ).fetchall()
     for row in rows:
-        names = _mark_tag_names(row[2])
+        names = mark_tag_names(row[2])
         ids = resolve_tag_names(connection, str(row[1]), names, actor=str(row[3] or "") or "migration")
         connection.execute(
             "UPDATE review_mark SET tag_ids_json = ?, tags_json = ? WHERE id = ?",

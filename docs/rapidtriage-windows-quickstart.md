@@ -13,6 +13,7 @@ Optional tools:
 
 - Tesseract OCR enables image OCR.
 - `ewfmount`, `mmls`, and `tsk_recover` enable direct E01 extraction when available. On Windows, a native Sleuth Kit build compiled with libewf can read E01/Ex01 directly without `ewfmount`; WSL2 or a pre-mounted/extracted evidence folder also work.
+- A Rust toolchain ([rustup](https://rustup.rs) with the Visual Studio Build Tools C++ workload) lets the launcher build the Rust acceleration engines; a CI-built platform wheel installs them without one (see below).
 
 ## One-Command Start
 
@@ -32,9 +33,54 @@ The launcher will:
 
 1. Create `.venv` if it does not exist.
 2. Install RapidTriage with the web dependencies.
-3. Run `rapidtriage doctor`.
-4. Open `http://127.0.0.1:8765`.
-5. Start the local FastAPI web server.
+3. Install the Rust acceleration engines (`scripts/install-native-engines.py`).
+4. Run `rapidtriage doctor`.
+5. Open `http://127.0.0.1:8765`.
+6. Start the local FastAPI web server.
+
+### Rust acceleration engines
+
+The EVTX decoder, registry hive reader, $MFT/$UsnJrnl parser, E01 extraction and the KakaoTalk
+memory residue scan (hiberfil.sys/pagefile.sys/swapfile.sys) have Rust builds
+(staged in the gitignored `native` folder of the `rapidtriage` package) that produce the same rows as the Python engines, faster. Each is used by
+default when it loads and was built from this checkout's Rust sources (a build that predates them is
+stale and refused); otherwise that parser runs on Python and a warning is logged once. Step 3
+builds the engines when `cargo` is installed (also when they load: cargo rebuilds only what
+changed), else copies them from `-NativeWheel` when one does not load, else warns and continues on
+Python. The doctor check `native-engines` shows, per engine, whether a run's rows come from Rust or
+Python, the loaded file and version, or why Python runs. The run's $MFT/$UsnJrnl collector always
+uses Python (it reads fields the Rust records do not have); the Rust NTFS engine serves the web
+console's NTFS metadata analysis:
+
+```text
+- [OK] native-engines: Rust 엔진 4/5 사용 중: EVTX 0.1.0, 레지스트리 ABI 1, E01 추출 0.1.0, 메모리 잔재 스캔 0.1.0. NTFS: 런의 $MFT·$UsnJrnl 수집기는 …
+  EVTX (rapidcore_native): rust — C:\rapid\rapidtriage\native\rapidcore_native.cp312-win_amd64.pyd
+  ...
+```
+
+Without a Rust toolchain, download the `rapidtriage-wheel-windows-latest-py3XX` artifact of the
+CI run (`native-wheels` job) for your Python version and pass the wheel. The wheel must come from
+the CI run of the commit you have checked out (`git rev-parse HEAD`): a wheel built from other
+Rust sources than the checkout's (for example the latest run of another branch) is refused as stale.
+
+```powershell
+.\scripts\windows\start-rapidtriage.ps1 -NativeWheel .\rapidtriage-0.2.0-cp312-cp312-win_amd64.whl
+```
+
+To pin an engine, set `RAPIDTRIAGE_EVTX_ENGINE`, `RAPIDTRIAGE_REGISTRY_ENGINE`,
+`RAPIDTRIAGE_NTFS_ENGINE`, `RAPIDTRIAGE_E01_EXTRACT_ENGINE` or `RAPIDTRIAGE_MEMSCAN_ENGINE` to
+`python` or `rust` (`auto` is the default). `RAPIDTRIAGE_MEMSCAN_THREADS` sets the threads of the
+Rust residue scan (default: CPU count, at most 8).
+
+`python -m rapidtriage doctor --json` reports the build and checkout Git commits for each
+engine. A commit can differ after a documentation-only change. The loader compares Rust
+source digests to decide whether an extension is stale. EVTX reports its decoder contract
+as its ABI and NTFS reports its parser version. A wheel installed outside a checkout has
+no checkout commit to compare.
+
+지표 엔진은 별도 실행 파일입니다. `python scripts/build-native-accel.py --crate rapid-indicators`로
+빌드한 뒤 `$env:RAPIDTRIAGE_RUST_INDICATORS = "1"`로 선택합니다. Doctor는 빈 입력으로
+통신 규약을 확인합니다. 이전 빌드처럼 커밋 정보를 제공하지 않으면 `unknown`으로 표시합니다.
 
 ## Useful Options
 
@@ -82,6 +128,20 @@ http://127.0.0.1:8765
 ```
 
 ## Evidence Input Guidance
+
+When either the evidence or the output is on a Windows drive, opening many files through
+WSL paths such as `/mnt/c` can slow a scan. Check both paths before starting in WSL:
+
+```bash
+python -m rapidtriage doctor --input-path /mnt/c/evidence --output-dir /mnt/d/results
+```
+
+The warning is advisory and the run continues. For direct drive access, activate the
+Windows virtual environment in PowerShell and use the same run options with Windows paths:
+
+```powershell
+python -m rapidtriage run 'C:\evidence' --mode fraud --read-only --output-dir 'D:\results'
+```
 
 Recommended first workflow:
 

@@ -1,4 +1,4 @@
-# rapid-ntfs: opt-in Rust $MFT / $UsnJrnl parser
+# rapid-ntfs: Rust $MFT / $UsnJrnl parser
 
 `engines/rust/crates/rapid-ntfs` is a Rust port of the two native NTFS metadata
 parsers in `rapidtriage/artifacts/windows/filesystem.py`:
@@ -14,18 +14,20 @@ requires the NTFS 3.1 header to name the same slot.
 
 ## Switch
 
-The Python parser stays the default. Set
+`RAPIDTRIAGE_NTFS_ENGINE` selects the engine: `auto` (the default, also when
+unset) uses the extension when it loads and otherwise Python, logging one
+warning (`rapidtriage.core.native_engines`); `python` and `rust` force one.
 
 ```bash
 RAPIDTRIAGE_NTFS_ENGINE=rust
 ```
 
-to route the NTFS-meta analysis (`parse_mft_file` / `parse_usn_file` in
-`rapidtriage/api/app/analysis_kinds.py`) to the extension. Each step resolves
+The extension serves the NTFS-meta analysis (`parse_mft_file` / `parse_usn_file` in
+`rapidtriage/api/app/analysis_kinds.py`). Each step resolves
 the engine once per input with `rapidtriage.core.ntfs_native.resolve_ntfs_engine`.
-The Python parser is used, and the reason recorded, when:
+The Python parser is used, and with `rust` the reason recorded, when:
 
-- the value is not `python` or `rust`;
+- the value is not `auto`, `python` or `rust`;
 - the consumer reads a field the Rust records leave out (below). The Windows
   filesystem artifact collector (`collect_native_ntfs_artifacts`) is such a
   consumer: its review profiles and record samples read the hashes,
@@ -39,7 +41,8 @@ The Python parser is used, and the reason recorded, when:
 
 ### Run metadata
 
-With the default engine nothing is added. Otherwise the NTFS-meta summary (and
+When Python runs as requested (including `auto` without a usable build or for a
+consumer of Python-only fields) nothing is added. Otherwise the NTFS-meta summary (and
 the collector's `mft-file` / `usn-journal` inventory records) carry, per
 artifact (`mft`, `usn`):
 
@@ -49,12 +52,15 @@ artifact (`mft`, `usn`):
 | `native_<artifact>_engine_requested` | the `RAPIDTRIAGE_NTFS_ENGINE` value |
 | `native_<artifact>_engine_version` | rapid-ntfs version, when the extension was used |
 | `native_<artifact>_engine_python_fallback_count` | parser calls Python served after a Rust error |
-| `native_<artifact>_engine_notice_ko` | why Python was used |
+
+Why Python was used (and a Rust error's message) is logged once, never recorded with the records:
+it depends on the installation's build, not on the evidence. The run audit keeps the engine status
+(`tool_build.native_engines`).
 
 ## Build
 
 ```bash
-python scripts/build-rapid-ntfs.py        # cargo build -p rapid-ntfs --features python --release
+python scripts/build-native-accel.py --crate rapid-ntfs   # cargo build -p rapid-ntfs --features python --release
 ```
 
 The build targets the interpreter running the script (`PYO3_PYTHON`) and stages

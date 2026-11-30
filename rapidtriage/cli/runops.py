@@ -289,7 +289,8 @@ def apply_replay_audit(args: argparse.Namespace, parser: argparse.ArgumentParser
         "recorded_scan_scope_root": str(options.get("scan_scope_root") or ""),
     }
     recorded_build = options.get("tool_build") if isinstance(options.get("tool_build"), Mapping) else {}
-    current_build = run_tool_build_identity()
+    # The replay runs with the audited eventlog option (set above), so compare that selection.
+    current_build = run_tool_build_identity(args.eventlog_evtx_engine)
     if recorded_build and recorded_build.get("package_source_sha256") != current_build["package_source_sha256"]:
         print(
             "경고: 감사 기록과 다른 rapidtriage 빌드로 재생합니다 "
@@ -297,7 +298,45 @@ def apply_replay_audit(args: argparse.Namespace, parser: argparse.ArgumentParser
             f"현재 {current_build['version']} {str(current_build['package_source_sha256'])[:12]}).",
             file=sys.stderr,
         )
+    for difference in replay_engine_differences(recorded_build.get("native_engines"), current_build["native_engines"]):
+        print(f"경고: 감사 기록과 다른 네이티브 엔진으로 재생합니다 ({difference}).", file=sys.stderr)
     return rule_set
+
+
+def _holds_files(folder: Path) -> bool:
+    """Whether ``folder`` exists with any entry in it (one this user cannot list counts as holding)."""
+    try:
+        return folder.is_dir() and next(folder.iterdir(), None) is not None
+    except OSError:
+        return True
+
+
+def _short_sha256(value: object) -> str:
+    return str(value)[:12] if value else "없음"
+
+
+def replay_engine_differences(recorded: object, current: object) -> list[str]:
+    """Per engine recorded in the audit (``tool_build.native_engines``), how the current engine
+    differs: the engine the rows use (``active``) or, when a Rust build made the rows on either
+    side, the loaded build's sha256. A build loaded while Python made the rows on both sides (an
+    engine pinned to python, NTFS's Python-only run collectors) is not compared. An audit that
+    predates the record, or an engine it does not name, is not compared."""
+    if not isinstance(recorded, list) or not isinstance(current, list):
+        return []
+    now = {str(entry.get("engine")): entry for entry in current if isinstance(entry, Mapping)}
+    differences: list[str] = []
+    for entry in recorded:
+        if not isinstance(entry, Mapping) or str(entry.get("engine")) not in now:
+            continue
+        present = now[str(entry.get("engine"))]
+        parts = []
+        if entry.get("active") != present.get("active"):
+            parts.append(f"사용 엔진 기록 {entry.get('active')}, 현재 {present.get('active')}")
+        if entry.get("sha256") != present.get("sha256") and "rust" in (entry.get("active"), present.get("active")):
+            parts.append(f"빌드 SHA-256 기록 {_short_sha256(entry.get('sha256'))}, 현재 {_short_sha256(present.get('sha256'))}")
+        if parts:
+            differences.append(f"{entry.get('label') or entry.get('engine')}: {'; '.join(parts)}")
+    return differences
 
 
 def carry_replay_review_decisions(replay_of: Mapping[str, object], output_dir: Path, summary: Mapping[str, object]) -> str:
@@ -376,6 +415,14 @@ def handle_run(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_s
                 parser.error(f"--source-image: 원본 이미지 파일이 없습니다: {image}")
             source_image = {"path": str(image), "sha256": known_good_feed_sha256(image), "size": image.stat().st_size}
         replay_of = getattr(args, "replay_of", None)
+        if replay_of and _holds_files(output_dir):
+            # A replay writes a fresh folder: a folder holding files may be the audited run (its
+            # own, the one the audit records, a copy), whose case DB and review marks the run
+            # would rebuild before the decisions are carried.
+            parser.error(
+                f"--replay-audit: 출력 폴더 {output_dir}에 이미 파일이 있습니다(감사한 실행의 폴더일 수 있습니다). "
+                "재생은 원본 출력과 검토 결정을 덮어쓰지 않도록 비어 있거나 없는 폴더에만 씁니다. --output-dir로 다른 폴더를 지정하세요."
+            )
         previous_handlers = _install_cancel_handlers(output_dir)
         try:
             payload = _run_interruptibly(
@@ -584,6 +631,8 @@ def handle_doctor(args: argparse.Namespace, parser: argparse.ArgumentParser, rul
             host=args.host,
             port=args.port,
             app_data_dir=Path(args.app_data_dir).expanduser().resolve() if args.app_data_dir else None,
+            input_path=args.input_path,
+            output_dir=args.output_dir,
             write_probe=not args.no_write_probe,
         )
         if args.json:
