@@ -198,6 +198,7 @@ class CatalogSemanticTests(unittest.TestCase):
         # + windows_depth.yaml (15: 숨긴 파일, WLAN 프로필, 스티커 메모, 원격 제어, 권한 부여, 계정 생명주기,
         #   UWP, 인쇄 작업, Recall, 검색 색인 항목, NTFS 저널 파일, WebCache, 데스크톱 클라우드 동기화,
         #   웹셸, 브라우저 처리 오류).
+        # + R6 S2 lane A (1: av-product-presence) + VSS 발견 (2: vss-shadow-copy, vss-store-catalog).
         for family in catalog.families:
             columns = [*family["core_columns"], *(family.get("aux_columns") or [])]
             tagged = [column for column in columns if column.get("semantic")]

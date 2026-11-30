@@ -995,6 +995,20 @@ export const DOMAINS: readonly DomainDef[] = [
         target: carved([...CARVED_KINDS.databases]),
       },
       { id: "fs-vsc", label: "볼륨 섀도우", target: run("vsc") },
+      // \System Volume Information의 VSS 카탈로그에서 찾은 쉐도 복사본(발견·생성 시각까지).
+      {
+        id: "fs-vss-shadow-copy",
+        label: "볼륨 쉐도 복사본(발견)",
+        target: a("windows-filesystem", ["vss-shadow-copy"]),
+        note: "이미지 안 \\System Volume Information의 VSS 카탈로그가 알려주는 과거 시점 목록 — 생성 시각·식별자·스토어 파일까지이고 과거 시점 파일 내용은 복원하지 않습니다",
+      },
+      {
+        id: "fs-vss-catalog",
+        label: "볼륨 쉐도 카탈로그",
+        target: a("windows-filesystem", ["vss-store-catalog"]),
+        detail: true,
+        note: "VSS 카탈로그 파일을 읽은 결과 — 쉐도 복사본이 없거나 카탈로그가 깨졌을 때도 그 사유를 이 행에서 확인합니다",
+      },
       { id: "fs-recycle", label: "삭제/휴지통", target: a("windows-filesystem", ["recycle-bin-entry"]) },
       // R5 L2: $Boot VBR + $Volume record (VSN pivots with LNK/Prefetch volume serials).
       {

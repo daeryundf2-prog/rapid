@@ -46,6 +46,7 @@ from ...core.recovery import (
 from .._walk import iter_evidence_paths, sorted_evidence_files
 from .common import build_forensic_review
 from .system_extras import collect_ntfs_volume_information
+from .vss import collect_vss_shadow_copies
 
 PARSER_VERSION = "windows-filesystem-v9"
 SUPPORTED_SUFFIXES = {".csv", ".json", ".jsonl", ".ndjson"}
@@ -258,6 +259,9 @@ class WindowsFilesystemProvider:
         report_provider_progress("NTFS 볼륨 정보 확인 중")
         # R5 L2: $Boot VBR + $MFT record 3 ($Volume) -> ntfs-volume-information.
         yield from collect_ntfs_volume_information(root, self.name)
+        report_provider_progress("볼륨 쉐도 복사본(VSS) 카탈로그 확인 중")
+        # \System Volume Information VSS catalog -> vss-store-catalog / vss-shadow-copy.
+        yield from collect_vss_shadow_copies(root, self.name)
         report_provider_progress("MFT·USN 내보내기 파일(CSV/JSON) 검사 중")
         for path in sorted_evidence_files(root):
             if path.suffix.lower() not in SUPPORTED_SUFFIXES:

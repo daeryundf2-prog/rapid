@@ -278,6 +278,7 @@ describe("RDP direction · EXIF state · auto logon", () => {
       //   windows-privilege-assignment, windows-account-lifecycle, uwp-package, print-spooler-job,
       //   windows-recall, windows-search-index-entry, ntfs-journal-file, webcachev01-ese,
       //   desktop-cloud-sync, webshell-source, browser-error).
+      // + R6 S2 lane A (1: av-product-presence) + VSS 발견 (2: vss-shadow-copy, vss-store-catalog).
       expect(familyById("sam-account")?.core_columns.find((c) => c.key === "user_name")?.semantic).toBe(
         "account",
       );
