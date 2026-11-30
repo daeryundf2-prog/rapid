@@ -6825,6 +6825,43 @@ def mft_timestamp_validation(attributes: Mapping[str, object]) -> dict[str, obje
 MFT_TIMESTAMP_STOMPING_FIELDS = ("created_at", "modified_at", "mft_modified_at", "accessed_at")
 
 
+
+def sia_fna_direction(si_value: str, fn_value: str) -> str:
+    """SI 시각이 FN 보다 이른지 나중인지.
+
+    문자열 비교로 충분하다 — 두 값 모두 같은 ISO 8601 UTC 형식이다(``filetime_to_iso_7``).
+    파싱 실패 가능성을 만들지 않으려고 일부러 문자열로 비교한다.
+    """
+    if si_value < fn_value:
+        return "sia-earlier-than-fna"
+    if si_value > fn_value:
+        return "sia-later-than-fna"
+    return "equal"
+
+
+def whole_second_only(timestamps: Mapping[str, object]) -> bool:
+    """네 시각이 모두 소수부 0 인가(초 단위로만 적혔는가).
+
+    NTFS 는 100 나노초 단위로 시각을 적으므로 실제 파일 활동은 소수부가 거의 항상 0 이
+    아니다. timestomp 류 도구는 초 단위 값을 쓰기 때문에 네 시각이 모두 ``.0000000`` 이
+    된다. 값이 하나라도 비면 판단하지 않는다(False).
+    """
+    values = [str(timestamps.get(field) or "") for field in MFT_TIMESTAMP_STOMPING_FIELDS]
+    if not all(values):
+        return False
+    return all(".0000000" in value or "." not in value.split("+")[0].split("T")[-1] for value in values)
+
+
+def unique_preserve_order_list(values: list[str]) -> list[str]:
+    seen: set[str] = set()
+    unique: list[str] = []
+    for value in values:
+        if value and value not in seen:
+            seen.add(value)
+            unique.append(value)
+    return unique
+
+
 def mft_timestamp_stomping_analysis(
     standard_information: Mapping[str, object],
     file_name_entries: Sequence[object],
@@ -6836,6 +6873,7 @@ def mft_timestamp_stomping_analysis(
     )
     file_name_samples: list[dict[str, object]] = []
     mismatches: list[dict[str, object]] = []
+    indicators: list[str] = []
     for index, entry in enumerate(file_name_entries[:10]):
         if not isinstance(entry, Mapping):
             continue
@@ -6851,29 +6889,45 @@ def mft_timestamp_stomping_analysis(
             si_value = str(si_timestamps.get(field) or "")
             fn_value = str(fn_timestamps.get(field) or "")
             if si_value and fn_value and si_value != fn_value:
-                mismatches.append(
-                    {
-                        "field": field,
-                        "standard_information": si_value,
-                        "file_name": fn_value,
-                        "file_name_index": index,
-                        "file_name_value": sample["file_name"],
-                        "file_name_namespace": sample["namespace"],
-                    }
-                )
-    suspected = bool(mismatches)
+                direction = sia_fna_direction(si_value, fn_value)
+                mismatch = {
+                    "field": field,
+                    "standard_information": si_value,
+                    "file_name": fn_value,
+                    "file_name_index": index,
+                    "file_name_value": sample["file_name"],
+                    "file_name_namespace": sample["namespace"],
+                    "direction": direction,
+                }
+                mismatches.append(mismatch)
+                # $FILE_NAME 시각은 이름이 만들어질 때 찍히고 이름을 바꾸거나 옮길 때만
+                # 갱신된다. $STANDARD_INFORMATION 은 파일을 쓸 때마다 갱신된다. 그래서
+                # SI 가 FN 보다 "나중" 인 것은 수정된 파일의 정상 모습이다. 거꾸로 SI 가
+                # 더 이르면 누군가 시각을 과거로 돌렸다는 뜻이다.
+                if direction == "sia-earlier-than-fna":
+                    indicators.append(f"{field}:sia-earlier-than-fna")
+        # timestomp 류 도구는 초 단위로만 시각을 쓴다: 7자리 소수점이 전부 0 이 된다.
+        # 네 시각이 모두 그러면서 FN 쪽에는 소수부가 있으면 사람이 손댄 자국이다.
+        if whole_second_only(si_timestamps) and not whole_second_only(fn_timestamps):
+            indicators.append("sia-whole-second-precision")
+    indicators = unique_preserve_order_list(indicators)
+    suspected = bool(indicators)
     coverage_status = (
-        "sia-fna-mismatch-detected"
+        "sia-fna-anomaly-detected"
         if suspected
         else "sia-fna-compared"
         if si_timestamps and file_name_samples
         else "insufficient-sia-fna-timestamps"
     )
-    risk_flags = ["mft-sia-fna-timestamp-mismatch", "time-stomping-suspected"] if suspected else []
+    risk_flags = ["mft-sia-fna-timestamp-anomaly", "time-stomping-suspected"] if suspected else []
     return {
-        "profile_version": "mft-timestamp-stomping-analysis-v1",
+        "profile_version": "mft-timestamp-stomping-analysis-v2",
         "coverage_status": coverage_status,
         "suspected": suspected,
+        # 무엇을 보고 의심했는지. 비어 있으면 의심하지 않았다는 뜻이다.
+        "anomaly_indicators": indicators,
+        # 차이 목록은 의심 여부와 무관하게 그대로 남긴다 — 수정된 파일에서 SI 가 FN 보다
+        # 나중인 것은 정상이지만, 분석관이 값 자체를 봐야 할 때가 있다.
         "mismatch_count": len(mismatches),
         "mismatches": mismatches[:50],
         "standard_information_timestamps": dict(si_timestamps),
