@@ -5,7 +5,12 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from rapidtriage.core.browse import BrowseError, browse_directory, foreign_path_message, list_roots
+from rapidtriage.core.browse import (
+    BrowseError,
+    browse_directory,
+    foreign_path_message,
+    list_roots,
+)
 
 
 class BrowseDirectoryTest(unittest.TestCase):

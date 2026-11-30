@@ -20,6 +20,7 @@ from fastapi.responses import (
 from starlette.concurrency import run_in_threadpool
 
 from ...core.artifact_profiles import payload_record_count
+from ...core.browse import foreign_path_message
 from ...core.case_db.search import case_search_hit_type
 from ...core.columnar_store import query_columnar_artifact_records
 from ...core.eventlog_channels import ChannelFilter
@@ -397,12 +398,22 @@ def checked_run_inputs(
     under the run's own root/output folder or a configured root
     (``run_input_file_roots``), which also holds with neither list set.
     """
+    # A path from the other OS is named before the root list is consulted: "윈도우 경로입니다 …"
+    # tells the examiner what to type, where a confinement 422 only says it is outside the roots.
+    foreign = foreign_path_message(root)
+    if foreign:
+        raise HTTPException(status_code=400, detail=foreign)
     checked_root = checked_local_path(root, label="런 증거", confine_to_analysis_roots=True)
     checked_output = checked_run_output_dir(output_dir, root=checked_root, mode=mode, read_only=read_only)
-    file_roots = run_input_file_roots(
-        checked_root,
-        checked_output or default_run_output_dir(Path(checked_root).resolve(), mode, read_only=read_only),
-    )
+    try:
+        # Probing the root (is_file/resolve) raises EACCES on a folder the service account cannot
+        # traverse: that is the examiner's path, a 400, not a crash report.
+        own_output = checked_output or default_run_output_dir(
+            Path(checked_root).resolve(), mode, read_only=read_only
+        )
+    except OSError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    file_roots = run_input_file_roots(checked_root, own_output)
     checked_rules = (
         checked_run_input_file(rules, label="규칙 파일", roots=file_roots, suffixes=RULE_FILE_SUFFIXES)
         if rules and rules.strip()
