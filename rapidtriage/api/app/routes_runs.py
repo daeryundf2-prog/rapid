@@ -406,6 +406,33 @@ def check_retry_paths(job: RunJob, *, resume: bool) -> None:
     checked_run_output_dir(str(target) if target is not None else None, root=root, mode=request.mode, read_only=request.read_only)
 
 
+def unknown_artifact_kinds(
+    wanted: set[str],
+    outputs: Mapping[str, object],
+    live: Mapping[str, object] | None,
+    *,
+    plan_known: bool = False,
+) -> list[str]:
+    """Requested artifact kinds this run cannot serve (empty when every one is known).
+
+    A finished run knows its kinds from the ``artifacts_<kind>`` outputs. A live run
+    also has the plan's pending kinds (``live["pending_kinds"]``): a planned provider
+    whose output has not appeared yet is not an unknown kind, and the same request
+    succeeds once it finishes. While a live run has neither, the server cannot tell —
+    an empty answer means "nothing contradicted this", never "the kind exists".
+    """
+    available = {name.removeprefix("artifacts_") for name in outputs if name.startswith("artifacts_")}
+    if live is not None:
+        available.update(str(item) for item in live.get("available_kinds") or [])
+        available.update(str(item) for item in live.get("pending_kinds") or [])
+        if not plan_known:
+            # The plan has not been read, so the server holds part of the run's kind list: a
+            # provider that has not written its output yet looks unknown. Say nothing rather
+            # than answering 422 for a kind the run is going to produce.
+            return []
+    return sorted(wanted - available)
+
+
 def build_runs_router(
     store: RunJobStore,
     run_waits: RunWaits,
@@ -1028,10 +1055,21 @@ def build_runs_router(
         list_view = parse_view(view)
         job = get_job(store, run_id)
         live: dict[str, object] | None = None
+        live_plan_known = False
+        gave_up: set[str] = set()
         if job.summary is None:
             # Live browsing (plan P2 §3.4): the provider kinds finished so far.
             live = live_run_block(store, run_id, job)
-            live.pop("kind_states", None)
+            # The states come from the plan: their presence is how far the kind list is known.
+            plan_states = live.pop("kind_states", None) or {}
+            live_plan_known = bool(plan_states)
+            # A provider the plan already gave up on will never write its output: its kind is
+            # unknown now, exactly as it is once the run finishes without that output.
+            gave_up = {
+                name
+                for name, state in plan_states.items()
+                if str((state or {}).get("state") or "") in {"skipped", "cancelled"}
+            }
             if not live["available_kinds"] and job.status not in ACTIVE_RUN_STATUSES:
                 raise HTTPException(status_code=409, detail=run_not_finished_message(job))
             outputs = {name: str(path) for name, path in store.provisional_outputs(run_id).items()}
@@ -1040,6 +1078,24 @@ def build_runs_router(
         if not isinstance(outputs, dict):
             raise HTTPException(status_code=409, detail="run has no outputs")
         wanted_kinds = {item.strip() for item in kind if item.strip()}
+        # An unknown kind is a 422, not an empty page: a typo or a stale link must not look like
+        # "this run has no such data" (the other filters already answer a bad value this way).
+        live_for_kinds = (
+            {**live, "pending_kinds": [k for k in live.get("pending_kinds") or [] if k not in gave_up]}
+            if live is not None and gave_up
+            else live
+        )
+        unknown_kinds = unknown_artifact_kinds(
+            wanted_kinds, outputs, live_for_kinds, plan_known=live is not None and live_plan_known
+        )
+        if unknown_kinds:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"지원하지 않는 유형입니다: {', '.join(unknown_kinds)}"
+                    " (/tree 또는 artifacts?limit=1 응답의 유형 목록을 확인하세요)"
+                ),
+            )
         wanted_types = frozenset(item.strip() for item in artifact_type if item.strip()) or None
         try:
             wanted_channels = normalize_channel_filter(channel, channel_group)
