@@ -34,6 +34,9 @@ class RapidTriageExifGpsProfileTests(unittest.TestCase):
                 return self[tag]
 
         class FakeImageHandle:
+            width = 8
+            height = 8
+
             def __enter__(self) -> FakeImageHandle:
                 return self
 
@@ -62,8 +65,10 @@ class RapidTriageExifGpsProfileTests(unittest.TestCase):
                 )
 
         class FakeImageModule:
+            MAX_IMAGE_PIXELS = None
+
             @staticmethod
-            def open(path: Path) -> FakeImageHandle:
+            def open(path: Path, formats: tuple[str, ...] | None = None) -> FakeImageHandle:
                 return FakeImageHandle()
 
         with tempfile.TemporaryDirectory() as tmp_dir:

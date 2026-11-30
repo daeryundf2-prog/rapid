@@ -77,6 +77,7 @@ from rapidtriage.core.validation import (
     build_validation_package_assessment,
     build_validation_package_trusted_diff,
 )
+from tests import no_browser  # noqa: F401 - no test opens a real browser
 
 
 def load_build_release_module():

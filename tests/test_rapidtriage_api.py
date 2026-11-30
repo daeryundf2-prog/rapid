@@ -4712,6 +4712,18 @@ class RapidTriageApiTests(unittest.TestCase):
                 )
             self.assertEqual(oversized.status_code, 413)
 
+    def test_video_poster_rejects_an_archive_member_before_decoding(self) -> None:
+        from fastapi import HTTPException
+
+        from rapidtriage.api.app.thumbnail import render_video_poster_jpeg
+        from rapidtriage.core.archive_entry import ArchiveEntry
+
+        entry = ArchiveEntry(Path("synthetic.zip"), "clip.mp4", 10, 10, "")
+        with self.assertRaises(HTTPException) as error:
+            render_video_poster_jpeg(entry, 160)
+        self.assertEqual(error.exception.status_code, 415)
+        self.assertIn("inside an archive", error.exception.detail)
+
     def test_source_thumbnail_posters_a_video_and_says_so_without_opencv(self) -> None:
         """The 썸네일 격자 shows films too: the route renders one frame, cached like an image's."""
         try:
