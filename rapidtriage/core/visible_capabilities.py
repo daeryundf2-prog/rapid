@@ -610,7 +610,7 @@ CAPABILITY_GROUPS: tuple[dict[str, Any], ...] = (
                     "ads-executable-payload-candidate",
                 ),
             },
-            {"id": "timestamp-stomping-detection", "label": "Time stomping 탐지", "status": "partial", "terms": ("timestamp", "stomping", "$sia", "$fna", "time mismatch", "timestamp_stomping_analysis", "mft-sia-fna-timestamp-mismatch")},
+            {"id": "timestamp-stomping-detection", "label": "Time stomping 탐지", "status": "partial", "terms": ("timestamp", "stomping", "$sia", "$fna", "time mismatch", "timestamp_stomping_analysis", "mft-sia-fna-timestamp-anomaly", "anomaly_indicators")},
             {"id": "signature-mismatch-detection", "label": "확장자 변조 탐지", "status": "partial", "terms": ("signature mismatch", "file-signature-mismatch", "magic", "extension mismatch", "file header", "file_signature_profile")},
         ),
     },

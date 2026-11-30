@@ -4745,10 +4745,16 @@ class RapidTriageWindowsArtifactsTests(unittest.TestCase):
             self.assertIn("DATA_EXTEND", native_usn[2]["details"]["reason_flags"])
             self.assertIn("CLOSE", native_usn[2]["details"]["reason_flags"])
 
-    def test_windows_filesystem_collector_flags_mft_sia_fna_timestamp_mismatch(self) -> None:
+    def test_a_modified_file_is_not_called_time_stomping(self) -> None:
+        """$FILE_NAME 시각은 이름을 만들 때 찍히고 $STANDARD_INFORMATION 은 쓸 때마다 갱신된다.
+
+        그래서 수정된 파일은 SI 가 FN 보다 나중인 것이 정상이다. 단순 불일치를 의심으로
+        올리면 볼륨의 거의 모든 파일에 time-stomping-suspected 가 붙어 쓸 수 없게 된다.
+        """
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)
             mft = root / "$MFT"
+            # FN 2024-03-31, SI 2024-04-01: 만든 뒤 수정한 평범한 파일.
             mft.write_bytes(
                 build_minimal_mft(file_name_timestamp=datetime(2024, 3, 31, 1, 2, 3, tzinfo=timezone.utc))
             )
@@ -4759,10 +4765,33 @@ class RapidTriageWindowsArtifactsTests(unittest.TestCase):
             artifact = next(item for item in payload["artifacts"] if item["artifact_type"] == "mft-record")
             analysis = artifact["details"]["timestamp_stomping_analysis"]
 
-            self.assertTrue(artifact["details"]["time_stomping_suspected"])
-            self.assertEqual(analysis["coverage_status"], "sia-fna-mismatch-detected")
+            self.assertFalse(artifact["details"]["time_stomping_suspected"])
+            self.assertEqual(analysis["anomaly_indicators"], [])
+            self.assertNotIn("time-stomping-suspected", artifact["details"]["risk_flags"])
+            # 값 자체는 그대로 남는다: 분석관이 봐야 할 때가 있다.
             self.assertEqual(analysis["mismatch_count"], 4)
-            self.assertIn("mft-sia-fna-timestamp-mismatch", artifact["details"]["risk_flags"])
+            self.assertEqual(analysis["mismatches"][0]["direction"], "sia-later-than-fna")
+
+    def test_windows_filesystem_collector_flags_backdated_standard_information(self) -> None:
+        """SI 가 FN 보다 이르면 누군가 시각을 과거로 돌린 것이다."""
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            mft = root / "$MFT"
+            # FN 2025-06-01, SI 2024-04-01: 이름보다 파일이 "먼저" 만들어질 수는 없다.
+            mft.write_bytes(
+                build_minimal_mft(file_name_timestamp=datetime(2025, 6, 1, 1, 2, 3, tzinfo=timezone.utc))
+            )
+            output = root / "filesystem.json"
+
+            self.assertEqual(main(["artifacts", str(root), "--kind", "windows-filesystem", "--output", str(output)]), 0)
+            payload = json.loads(output.read_text(encoding="utf-8"))
+            artifact = next(item for item in payload["artifacts"] if item["artifact_type"] == "mft-record")
+            analysis = artifact["details"]["timestamp_stomping_analysis"]
+
+            self.assertTrue(artifact["details"]["time_stomping_suspected"])
+            self.assertEqual(analysis["coverage_status"], "sia-fna-anomaly-detected")
+            self.assertIn("created_at:sia-earlier-than-fna", analysis["anomaly_indicators"])
+            self.assertIn("mft-sia-fna-timestamp-anomaly", artifact["details"]["risk_flags"])
             self.assertEqual(analysis["mismatches"][0]["field"], "created_at")
             self.assertEqual(analysis["mismatches"][0]["file_name_value"], "deleted.txt")
 
