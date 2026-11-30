@@ -637,6 +637,12 @@ def is_image_preview_candidate(path: Path) -> bool:
     return mime_type.startswith("image/")
 
 
+def is_video_preview_candidate(path: Path) -> bool:
+    """Whether a poster frame may be read from this file (the 썸네일 격자 shows films too)."""
+    mime_type = mimetypes.guess_type(path.name)[0] or ""
+    return mime_type.startswith("video/")
+
+
 def stable_source_queue_id(path: Path) -> str:
     return hashlib.sha256(str(path.resolve()).encode("utf-8", errors="replace")).hexdigest()[:16]
 
