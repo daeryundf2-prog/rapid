@@ -391,18 +391,23 @@ def parse_vss_store_information(block: bytes) -> dict[str, object]:
     }
     name, offset = _utf16_sized_string(body, 64)
     fields["operating_machine"] = name
-    service, _ = _utf16_sized_string(body, offset) if offset > 0 else ("", 0)
+    service, _ = _utf16_sized_string(body, offset)
     fields["service_machine"] = service
     return fields
 
 
 def _utf16_sized_string(data: bytes, offset: int) -> tuple[str, int]:
-    """``(text, next offset)`` of a 2-byte size followed by UTF-16LE without a terminator."""
+    """``(text, next offset)`` of a 2-byte size followed by UTF-16LE without a terminator.
+
+    The next offset is 0 only when the field could not be read at all; a recorded size
+    of 0 is an empty name and still points at the field after it (the service machine
+    name follows the operating machine name with no padding between them).
+    """
     if offset <= 0 or offset + 2 > len(data):
         return "", 0
     size = _u16(data, offset)
     start = offset + 2
-    if size == 0 or size > MAX_MACHINE_NAME_BYTES or start + size > len(data):
+    if size > MAX_MACHINE_NAME_BYTES or start + size > len(data):
         return "", 0
     text = data[start : start + size].decode("utf-16-le", errors="replace").rstrip("\x00")
     return text, start + size

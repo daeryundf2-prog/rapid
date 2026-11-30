@@ -30,6 +30,7 @@ from rapidtriage.core.vss_store import (
     MAX_SHADOW_COPIES,
     VSS_IDENTIFIER,
     parse_vss_catalog,
+    parse_vss_store_information,
     parse_vss_volume_header,
 )
 from tests import vss_fixtures as fx
@@ -166,6 +167,46 @@ class CatalogParsingTests(unittest.TestCase):
 
     def test_default_shadow_copy_limit_is_bounded(self) -> None:
         self.assertGreater(MAX_SHADOW_COPIES, 0)
+
+
+class StoreInformationTests(unittest.TestCase):
+    def test_machine_names_and_flags_of_a_store_header(self) -> None:
+        block = fx.store_file(
+            copy_identifier=fx.STORE_A,
+            copy_set_identifier=fx.STORE_B,
+            blocks=1,
+            operating_machine="원본-PC",
+            service_machine="백업-서버",
+        )[:BLOCK_BYTES]
+        fields = parse_vss_store_information(block)
+        self.assertEqual(fields["store_information_status"], "parsed")
+        self.assertEqual(fields["shadow_copy_identifier"], fx.STORE_A)
+        self.assertEqual(fields["shadow_copy_set_identifier"], fx.STORE_B)
+        self.assertEqual(fields["operating_machine"], "원본-PC")
+        self.assertEqual(fields["service_machine"], "백업-서버")
+
+    def test_empty_operating_machine_does_not_hide_the_service_machine(self) -> None:
+        block = fx.store_file(
+            copy_identifier=fx.STORE_A,
+            copy_set_identifier=fx.STORE_B,
+            blocks=1,
+            operating_machine="",
+            service_machine="백업-서버",
+        )[:BLOCK_BYTES]
+        fields = parse_vss_store_information(block)
+        self.assertEqual(fields["operating_machine"], "")
+        self.assertEqual(fields["service_machine"], "백업-서버")
+
+    def test_a_block_that_is_not_a_store_header_is_refused(self) -> None:
+        self.assertEqual(
+            parse_vss_store_information(bytes(BLOCK_BYTES))["store_information_status"], "no-vss-identifier"
+        )
+        self.assertEqual(
+            parse_vss_store_information(fx.store_block_header(3).ljust(BLOCK_BYTES, b"\x00"))[
+                "store_information_status"
+            ],
+            "not-a-store-header",
+        )
 
 
 class VolumeHeaderTests(unittest.TestCase):
