@@ -17,6 +17,7 @@ from ...core.forensic_accuracy import build_accuracy_gate
 from ...core.models import ArtifactRecord
 from ...core.sqlite_snapshot import sqlite_snapshot_reference
 from .._walk import iter_evidence_paths, sorted_evidence_files
+from ..ai_agent_records import clean as redact_secret_text
 from .browser_analytics import (
     ANALYTICS_COOKIE_NAMES,
     ANALYTICS_PARSER,
@@ -34,6 +35,16 @@ from .browser_cache import (
     decode_cache_directory,
 )
 from .browser_webcache import WEBCACHE_PARSER, decode_webcache
+from .browser_webstorage import (
+    MAX_WEB_STORAGE_ENTRIES,
+    MAX_WEB_STORAGE_VALUE_CHARS,
+    WEB_STORAGE_PARSER,
+    WEB_STORAGE_PARSER_VERSION,
+    WebStorageBudget,
+    WebStorageResult,
+    decode_web_storage_directory,
+    web_storage_directories,
+)
 from .common import (
     build_forensic_review,
     isoformat_from_timestamp,
@@ -365,6 +376,7 @@ class WindowsBrowserArtifactsProvider:
 
     def _collect_rows(self, root: Path) -> Iterable[ArtifactRecord]:
         cache_budget = CacheBudget(MAX_CACHE_ENTRIES)
+        storage_budget = WebStorageBudget(MAX_WEB_STORAGE_ENTRIES)
         for user_root in iter_windows_user_homes(root):
             user_name = user_root.name
             for browser_name, relative_parts in CHROMIUM_BROWSER_ROOTS:
@@ -377,7 +389,9 @@ class WindowsBrowserArtifactsProvider:
                 for profile_dir in sorted(user_data_root.iterdir(), key=lambda item: item.name.lower()):
                     if not profile_dir.is_dir():
                         continue
-                    yield from self._collect_chromium_profile(user_name, browser_name, profile_dir, cache_budget)
+                    yield from self._collect_chromium_profile(
+                        user_name, browser_name, profile_dir, cache_budget, storage_budget
+                    )
             for browser_name, roaming_parts, local_parts in CHROMIUM_SINGLE_PROFILE_ROOTS:
                 profile_dir = user_root.joinpath(*roaming_parts)
                 if not profile_dir.is_dir():
@@ -391,6 +405,7 @@ class WindowsBrowserArtifactsProvider:
                     browser_name,
                     profile_dir,
                     cache_budget,
+                    storage_budget,
                     extra_cache_roots=(local_root,) if local_root.is_dir() else (),
                 )
 
@@ -430,6 +445,7 @@ class WindowsBrowserArtifactsProvider:
         browser_name: str,
         profile_dir: Path,
         cache_budget: CacheBudget,
+        storage_budget: WebStorageBudget,
         *,
         extra_cache_roots: tuple[Path, ...] = (),
     ) -> Iterable[ArtifactRecord]:
@@ -470,6 +486,7 @@ class WindowsBrowserArtifactsProvider:
         )
         context = BrowserRowContext(provider=self.name, user=user_name, browser=browser_name, profile=profile_dir.name)
         yield from collect_chromium_cache_rows(context, profile_dir, cache_budget, extra_roots=extra_cache_roots)
+        yield from collect_chromium_web_storage_rows(context, profile_dir, storage_budget)
 
 
 def collect_chromium_cache_rows(
@@ -540,6 +557,166 @@ def cache_entry_record(context: BrowserRowContext, entry: Mapping[str, object], 
         fields=fields,
         source_table=str(entry.get("cache_format") or ""),
         source_row_id=entry.get("cache_address") or entry.get("entry_hash"),
+    )
+
+
+def collect_chromium_web_storage_rows(
+    context: BrowserRowContext, profile_dir: Path, budget: WebStorageBudget
+) -> Iterable[ArtifactRecord]:
+    """``browser-web-storage-entry`` / ``browser-web-storage-origin`` rows of a profile.
+
+    Local Storage, Session Storage and IndexedDB hold what a web application
+    kept on the machine (login tokens, user ids, cached web mail / messenger
+    bodies, drafts). Values stay candidates: the row carries the origin, the
+    key, the value length/SHA-256 and a bounded preview, plus the file offset
+    the viewer needs for the full value. A store that cannot be read is
+    isolated as one ``browser-parse-error`` row and the profile keeps going.
+    """
+
+    for store_kind, directory in web_storage_directories(profile_dir):
+        try:
+            result = decode_web_storage_directory(directory, store_kind, budget)
+        except Exception as exc:  # one store must never stop the provider
+            yield browser_parse_error_record(context, directory, reason=f"{store_kind}-store-failed", error=exc)
+            continue
+        modified_at = web_storage_modified_at(directory)
+        for entry in result.entries:
+            yield web_storage_entry_record(context, entry, directory, modified_at)
+        for summary in result.origins:
+            yield web_storage_origin_record(context, summary, result, directory, modified_at)
+        if result.error_count or result.files_truncated or "entry-cap-reached" in result.notes:
+            record = browser_parse_error_record(
+                context,
+                directory,
+                reason="web-storage-entry-cap-reached"
+                if "entry-cap-reached" in result.notes
+                else ("web-storage-files-truncated" if result.files_truncated and not result.error_count else "web-storage-files-unreadable"),
+            )
+            record.details.update(
+                {
+                    "parser": WEB_STORAGE_PARSER,
+                    "parser_version": WEB_STORAGE_PARSER_VERSION,
+                    "store_kind": store_kind,
+                    "store_path": str(directory),
+                    "corrupt_file_count": result.error_count,
+                    "decoded_entry_count": len(result.entries),
+                    "error_samples": result.error_samples,
+                    "notes": result.notes,
+                    "entry_cap": budget.cap,
+                    "files_read": result.files_read,
+                    "files_truncated": result.files_truncated,
+                }
+            )
+            yield record
+
+
+def web_storage_modified_at(directory: Path) -> str:
+    """Newest mtime of the store's files — the only time web storage itself carries."""
+
+    newest = 0.0
+    try:
+        for item in directory.iterdir():
+            if not item.is_file():
+                continue
+            try:
+                newest = max(newest, item.stat().st_mtime)
+            except OSError:
+                continue
+    except OSError:
+        return ""
+    return isoformat_from_timestamp(newest) if newest else ""
+
+
+def web_storage_value_fields(entry: Mapping[str, object]) -> dict[str, object]:
+    """Preview policy of one web-storage value.
+
+    Two existing mechanisms, in this order: ``browser_pii_value`` masks the
+    whole value when the *key* names a secret or personal field (or the value
+    itself looks like a phone/card/account number) and keeps only the SHA-256
+    and the length; otherwise the preview goes through the AI-transcript
+    redaction (``ai_agent_records.clean``), which replaces bearer tokens, JWTs,
+    API keys, private keys and ``Authorization``/``Cookie`` headers found inside
+    the kept text. Length and SHA-256 always describe the *whole* value.
+    """
+
+    text = str(entry.get("value_text") or "")
+    key_name = str(entry.get("storage_key") or "")
+    fields = browser_pii_value(key_name, text, preview_chars=MAX_WEB_STORAGE_VALUE_CHARS)
+    fields["value_length"] = int(entry.get("value_length") or 0)
+    fields["value_sha256"] = str(entry.get("value_sha256") or "")
+    fields["value_truncated"] = bool(fields["value_truncated"] or entry.get("value_text_truncated"))
+    fields["value_redacted"] = False
+    if not fields["value_masked"] and text:
+        redacted = redact_secret_text(text)
+        if redacted != text:
+            fields["value_preview"] = redacted
+            fields["value_redacted"] = True
+            fields["mask_reason"] = "secret-pattern-redacted"
+    return fields
+
+
+def web_storage_entry_record(
+    context: BrowserRowContext, entry: Mapping[str, object], directory: Path, modified_at: str
+) -> ArtifactRecord:
+    fields = {key: value for key, value in entry.items() if key != "value_text"}
+    origin = str(entry.get("origin") or "")
+    fields.update(
+        {
+            "parser": WEB_STORAGE_PARSER,
+            "parser_version": WEB_STORAGE_PARSER_VERSION,
+            "store_path": str(directory),
+            "host": normalize_host(safe_parse_url(origin).netloc) if origin else "",
+            "source_file_modified_at": modified_at,
+            "validation_status": "key-value-candidate",
+            "values_are_candidates": True,
+            **web_storage_value_fields(entry),
+        }
+    )
+    return browser_row_record(
+        context,
+        "browser-web-storage-entry",
+        Path(str(entry.get("source_file") or directory)),
+        timestamp=modified_at or None,
+        timestamp_kind="source-file-modified",
+        fields=fields,
+        source_table=str(entry.get("store_kind") or ""),
+        source_row_id=entry.get("leveldb_sequence"),
+    )
+
+
+def web_storage_origin_record(
+    context: BrowserRowContext,
+    summary: Mapping[str, object],
+    result: WebStorageResult,
+    directory: Path,
+    modified_at: str,
+) -> ArtifactRecord:
+    origin = str(summary.get("origin") or "")
+    fields = dict(summary)
+    fields.update(
+        {
+            "parser": WEB_STORAGE_PARSER,
+            "parser_version": WEB_STORAGE_PARSER_VERSION,
+            "host": normalize_host(safe_parse_url(origin).netloc) if origin else "",
+            "source_file_modified_at": modified_at,
+            "files_read": result.files_read,
+            "files_truncated": result.files_truncated,
+            "entries_truncated": "entry-cap-reached" in result.notes,
+            "notes": list(result.notes),
+            "validation_status": "origin-summary-candidate",
+            "values_are_candidates": True,
+            "privacy_legal_warning": BROWSER_PRIVACY_WARNING,
+        }
+    )
+    return browser_row_record(
+        context,
+        "browser-web-storage-origin",
+        directory,
+        timestamp=modified_at or None,
+        timestamp_kind="source-file-modified",
+        fields=fields,
+        source_table=str(summary.get("store_kind") or ""),
+        source_row_id=origin,
     )
 
 
@@ -7425,9 +7602,12 @@ def personal_value_reason(text: str) -> str:
     return ""
 
 
-def browser_pii_value(field_name: str, value: object, *, default_mask: bool = False) -> dict[str, object]:
+def browser_pii_value(
+    field_name: str, value: object, *, default_mask: bool = False, preview_chars: int = BROWSER_PII_PREVIEW_CHARS
+) -> dict[str, object]:
     """Preview policy for user-entered form data (same 80-char preview + sha256
-    as other redacted SQLite values).
+    as other redacted SQLite values; ``preview_chars`` widens the preview for
+    stores whose value *is* the evidence, such as web storage bodies).
 
     Masked (``value_preview`` replaced; ``value_sha256``/``value_length`` kept
     so equal values still match): secret- or personal-looking field names
@@ -7454,14 +7634,14 @@ def browser_pii_value(field_name: str, value: object, *, default_mask: bool = Fa
             mask_reason = "form-input-default"
     sensitive = bool(mask_reason)
     if not sensitive:
-        preview = text[:BROWSER_PII_PREVIEW_CHARS]
+        preview = text[:preview_chars]
     else:
         preview = BROWSER_PLACEHOLDER_PREVIEW if placeholder else BROWSER_MASKED_PREVIEW
     result: dict[str, object] = {
         "value_preview": preview,
         "value_masked": sensitive,
         "mask_reason": mask_reason,
-        "value_truncated": (not sensitive) and len(text) > BROWSER_PII_PREVIEW_CHARS,
+        "value_truncated": (not sensitive) and len(text) > preview_chars,
         "value_length": len(text),
         "value_sha256": hashlib.sha256(text.encode("utf-8", errors="replace")).hexdigest() if text else "",
     }

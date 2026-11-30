@@ -117,6 +117,9 @@ export const TIMESTAMP_KIND_LABELS: Readonly<Record<string, string>> = {
   // Favicons: 아이콘을 받아온 때이지 페이지를 본 때가 아니다.
   "favicon-updated": "아이콘 갱신",
   "favicon-requested": "아이콘 요청",
+  // Web storage (Local Storage / Session Storage / IndexedDB) keeps no per-entry
+  // time: the row's time is the store file's mtime.
+  "source-file-modified": "원본 파일 수정",
   // Messenger / e-mail (R2 communication).
   sent: "발신",
   received: "수신",
