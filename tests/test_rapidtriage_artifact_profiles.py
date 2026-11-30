@@ -562,7 +562,23 @@ class UnicodeImagePathTests(unittest.TestCase):
             ascii_path = root / "plain.png"
             Image.new("RGB", (2, 2)).save(ascii_path)
             self.assertEqual(imread_unicode_safe(fake, ascii_path), "imread-result")
-            self.assertEqual(imread_unicode_safe(fake, png_path), png_path.stat().st_size)
+            # The non-ASCII branch reads the file as bytes first: say why that read failed
+            # instead of reporting a bare None (it only fails inside the full suite today).
+            import numpy as np
+
+            try:
+                buffer = np.fromfile(str(png_path), dtype=np.uint8)
+                read_error = None
+            except OSError as exc:  # pragma: no cover - only on a broken run
+                buffer = None
+                read_error = exc
+            self.assertIsNotNone(buffer, f"numpy could not read {png_path}: {read_error!r}")
+            self.assertEqual(
+                imread_unicode_safe(fake, png_path),
+                png_path.stat().st_size,
+                f"unicode read failed (buffer={None if buffer is None else buffer.size}, "
+                f"error={read_error!r})",
+            )
             self.assertEqual(fake.calls, ["imread", "imdecode"])
             self.assertIsNone(imread_unicode_safe(fake, folder / "없음.png"))
 
