@@ -279,6 +279,14 @@
   font-size: var(--fs-aux);
 }
 
+/* Why a film has no poster frame (no OpenCV on the server, an unreadable codec, …). */
+.thumb-reason {
+  display: block;
+  margin-top: 2px;
+  padding: 0 var(--space-1);
+  text-align: center;
+}
+
 .thumb-name {
   min-width: 0;
   overflow: hidden;

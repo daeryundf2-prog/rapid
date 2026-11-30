@@ -581,6 +581,38 @@ describe("ThumbnailView", () => {
     await waitFor(() => expect(Math.max(...offsets())).toBeGreaterThan(scannedTo));
   }, 30_000);
 
+  it("a film the server cannot poster stays a placeholder that says why, never the whole original", async () => {
+    const calls = installFetch({
+      "/files": () =>
+        jsonResponse({
+          candidates: [
+            { path: "C:/case/dashcam1.mp4", name: "dashcam1.mp4", extension: "mp4", size: 2_000_000_000 },
+            { path: "C:/case/dashcam2.mov", name: "dashcam2.mov", extension: "mov", size: 2_000_000_000 },
+            { path: "C:/case/p.jpg", name: "p.jpg", extension: "jpg" },
+          ],
+          total: 3,
+        }),
+      // The server's own answer without the optional [dashcam] extra.
+      "/source-thumbnail": (url) =>
+        url.searchParams.get("path")?.endsWith(".jpg")
+          ? jsonResponse({ detail: "unsupported" }, 415)
+          : jsonResponse(
+              { detail: "video poster frames require OpenCV (pip install 'rapidtriage[dashcam]')" },
+              503,
+            ),
+      "/source-file": () => new Response("original", { status: 200 }),
+    });
+    renderQ(<ThumbnailView />);
+    await screen.findByRole("grid", { name: /이미지 3개/ });
+    await waitFor(() => expect(screen.getAllByText("영상 미리 보기 없음")).toHaveLength(2));
+    expect(screen.getAllByText("서버에 OpenCV 없음")).toHaveLength(2);
+    const originals = calls
+      .filter((c) => c.url.includes("/source-file"))
+      .map((c) => new URL(c.url, "http://x").searchParams.get("path"));
+    // The photograph may still fall back to its original; a film never does.
+    expect(originals).toEqual(["C:/case/p.jpg"]);
+  });
+
   it("explains an empty node", async () => {
     installFetch({
       "/files": () => jsonResponse({ candidates: [{ path: "C:/a.txt", name: "a.txt" }], total: 1 }),

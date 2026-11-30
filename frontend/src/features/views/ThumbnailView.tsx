@@ -30,6 +30,7 @@ import {
   useState,
 } from "react";
 import { announce, DisabledReason } from "../../a11y";
+import { ApiError } from "../../api/client";
 import { fetchSourceImage, fetchSourceThumbnailBlob, isArchiveEntryPath } from "../../api/viewer";
 import { VerdictShape } from "../../components/VerdictGlyph";
 import type { CollectionRef, GridRow } from "../../contracts/collection";
@@ -105,13 +106,52 @@ export function loadThumbBlob(
   });
 }
 
-function Thumb({ runId, path, size }: { runId: string; path: string; size: number }) {
+/** Why the server gave a film no poster frame, short enough for a tile. */
+export function posterFailureText(error: unknown): string {
+  if (!(error instanceof ApiError)) return errorText(error);
+  if (error.status === 503 && /opencv/i.test(error.message)) return "서버에 OpenCV 없음";
+  if (error.status === 413) return "영상이 너무 큼";
+  if (error.status === 415) return "첫 장면을 읽을 수 없음";
+  if (error.status === 504) return "첫 장면 읽기 시간 초과";
+  return error.message;
+}
+
+/**
+ * A film's poster frame, and never the original: a video is gigabytes, so the image fallback of
+ * loadThumbBlob would pull every whole clip into the tab (no OpenCV on the server = every clip).
+ * A failure stays a placeholder that says why.
+ */
+export function loadPosterBlob(
+  runId: string,
+  path: string,
+  signal: AbortSignal,
+  size: number = THUMB_SIZE,
+): Promise<Blob> {
+  return thumbSlots(signal, async () => {
+    try {
+      return await fetchSourceThumbnailBlob(runId, path, size, signal);
+    } catch (error) {
+      if (signal.aborted) throw error;
+      throw new Error(posterFailureText(error));
+    }
+  });
+}
+
+function Thumb({ runId, path, size, video }: { runId: string; path: string; size: number; video: boolean }) {
   const archive = isArchiveEntryPath(path);
   // The size is part of the key: a bigger tile asks the server for a bigger rendition.
   const image = useBlobUrl(archive ? null : `thumb|${runId}|${size}|${path}`, (signal) =>
-    loadThumbBlob(runId, path, signal, size),
+    video ? loadPosterBlob(runId, path, signal, size) : loadThumbBlob(runId, path, signal, size),
   );
   if (image.url) return <img className="thumb-img" src={image.url} alt="" draggable={false} />;
+  if (video && image.status === "error") {
+    return (
+      <span className="thumb-placeholder" title={image.error ?? undefined}>
+        영상 미리 보기 없음
+        <span className="thumb-reason">{image.error}</span>
+      </span>
+    );
+  }
   const failed = archive || image.status === "error";
   return <span className="thumb-placeholder">{failed ? "미리 보기 없음" : "불러오는 중…"}</span>;
 }
@@ -173,7 +213,7 @@ const Tile = memo(function Tile({
       onFocus={() => onFocus(index)}
     >
       <span className="thumb-frame">
-        <Thumb runId={runId} path={row.sourcePath ?? ""} size={thumbSize} />
+        <Thumb runId={runId} path={row.sourcePath ?? ""} size={thumbSize} video={video} />
         {/* The poster frame looks like a photograph: the badge says it is a film. */}
         {video ? (
           <span className="thumb-video-badge" aria-hidden="true">
