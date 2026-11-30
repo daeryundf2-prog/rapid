@@ -2,8 +2,10 @@
 // per-user tokens it is the token's owner, else RAPIDTRIAGE_REVIEWER. The reviewer/author
 // inputs are only a display value when the server names someone, so the console shows it.
 
-import { useEffect, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { api } from "../api/client";
+import { Popover } from "../components/Popover";
+import { Icon } from "../icons";
 
 export interface Whoami {
   actor: string | null;
@@ -30,9 +32,16 @@ export function serverActorText(who: Whoami | undefined): { text: string; title:
   };
 }
 
-/** Asked once per mount; a failed request (401, offline) shows nothing. */
+/**
+ * Asked once per mount; a failed request (401, offline) shows nothing. Wide bars show the text
+ * (it yields with an ellipsis, the tooltip keeps the whole name); on phones (≤720 px, F22) it
+ * folds into a person button named "기록 이름 …" whose popover shows the name and what it means.
+ */
 export function ServerActor() {
   const [who, setWho] = useState<Whoami>();
+  const [open, setOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const popoverId = useId();
   useEffect(() => {
     let live = true;
     fetchWhoami()
@@ -46,12 +55,48 @@ export function ServerActor() {
   }, []);
   const label = serverActorText(who);
   if (!label) return null;
+  const tooltip = `${label.text}\n${label.title}`;
   return (
     <>
-      <span className="status-actor" data-testid="status-actor" title={label.title}>
-        {label.text}
+      {/* "기록 이름" stays whole; only the name yields with "…" (#121 review), the tooltip keeps it. */}
+      <span className="status-actor" data-testid="status-actor" title={tooltip}>
+        <span>기록 이름 </span>
+        <span className="status-actor-value">
+          <span>{who?.actor || "미지정"}</span>
+        </span>
       </span>
-      <span className="status-sep" aria-hidden="true" />
+      <span className="status-actor-compact">
+        <button
+          ref={triggerRef}
+          type="button"
+          className="button ghost icon-only status-actor-trigger"
+          data-testid="status-actor-trigger"
+          aria-haspopup="dialog"
+          aria-expanded={open}
+          aria-controls={open ? popoverId : undefined}
+          aria-label={label.text}
+          title={tooltip}
+          onClick={() => setOpen((value) => !value)}
+        >
+          <Icon name="user" size={14} />
+        </button>
+        <Popover
+          id={popoverId}
+          open={open}
+          onClose={() => setOpen(false)}
+          triggerRef={triggerRef}
+          label={label.text}
+          align="end"
+          className="popover-above status-actor-popover"
+        >
+          <h2 className="popover-title">기록 이름</h2>
+          <p className="status-actor-name" data-testid="status-actor-name">
+            {who?.actor ?? "미지정"}
+          </p>
+          <p className="status-actor-note">{label.title}</p>
+        </Popover>
+      </span>
+      <span className="status-sep status-actor-sep" aria-hidden="true" />
     </>
   );
 }
