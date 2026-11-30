@@ -135,6 +135,20 @@ class FolderFeedTests(unittest.TestCase):
         self.assertEqual(progress["status"], "failed")
         self.assertIn("feed", str(progress["error"]))
 
+    def test_cli_feed_below_a_linked_folder_runs(self):
+        # PR #198 review P2: a link above the feed (``/home`` on a server, a NAS mount) gave
+        # NotADirectoryError; the folder is resolved as the API resolves it, the feed kept by name.
+        linked = self.base / "link"
+        linked.symlink_to(self.base, target_is_directory=True)
+        member = linked / "feeds" / "first.sha256"
+        run.run_triage_mode(
+            self.input, mode="fraud", output_dir=self.output, known_good_hash_feeds=[member, linked / "feeds"],
+            hide_known_good=True, case_db=False, read_only=True,
+        )
+        audit = self.read_output("rapidtriage-run-audit.json")
+        paths = [record["path"] for record in audit["provenance"]["options"]["known_good_hash_feed_files"]]
+        self.assertEqual(paths, [str(self.feeds[0]), *map(str, self.feeds)])
+
     def test_folder_member_link_is_refused(self):
         link = self.folder / "alias.sha256"
         link.symlink_to(self.feeds[0])

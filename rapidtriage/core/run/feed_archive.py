@@ -15,7 +15,6 @@ from __future__ import annotations
 import hashlib
 import os
 import stat
-import sys
 import uuid
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
@@ -37,13 +36,14 @@ FEED_CHANGED_NOTE = "Known-good feed changed during the run"
 
 
 def _feed_path(raw: str | Path) -> Path:
+    """A path no API approval resolved (CLI): its folder resolved, its own name kept.
+
+    Links above the feed (``/home`` on a server, a NAS mount, ``/var`` on macOS) are
+    where the examiner keeps it; the feed itself and everything below it must be
+    link-free, as for an API-approved feed.
+    """
     path = Path(raw).expanduser().absolute()
-    # System-provided temp paths can start with /var or /tmp on macOS.
-    if sys.platform == "darwin" and len(path.parts) > 1 and path.parts[1] in {"tmp", "var", "etc"}:
-        alias = Path("/", path.parts[1])
-        if alias.is_symlink() and alias.readlink() in {Path("private", alias.name), Path("/private", alias.name)}:
-            return Path("/private", *path.parts[1:])
-    return path
+    return path.parent.resolve() / path.name if path.name else path
 
 
 def _archive_directory(path: Path) -> FileIdentity:
