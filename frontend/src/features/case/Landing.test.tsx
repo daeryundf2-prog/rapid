@@ -5,6 +5,7 @@ import type { RunWithProgress } from "../../api/runsProgress";
 import { TokenGate } from "../../app/TokenGate";
 import { useAppStore } from "../../state/store";
 import { registerCaseCommands } from "./commands";
+import { useCaseDialogs } from "./dialogs";
 import { caseIndex, LANDING_RECENT_COUNT, Landing, NO_CASE_LABEL, recentCaseRow } from "./Landing";
 import { mockFetch, renderWithQuery } from "./testUtils";
 
@@ -162,5 +163,25 @@ describe("landing card (visual-polish S10)", () => {
     expect(icon("landing-run")).toBe("play");
     expect(icon("landing-sample")).toBe("package");
     unregister();
+  });
+
+  it("each recent case can be removed from the list without opening it", () => {
+    useCaseDialogs.setState({ open: null, deleteRunId: null });
+    useAppStore.setState({
+      runs: [
+        {
+          run_id: "run-1aaaaaaa",
+          status: "completed",
+          created_at: "2026-10-01T00:00:00Z",
+          request: { root: "C:/ev/case1", mode: "fraud" },
+        },
+      ] as unknown as RunWithProgress[],
+    });
+    renderWithQuery(<Landing />);
+    const remove = screen.getByRole("button", { name: /목록에서 지우기$/ });
+    // Outside the link, so clicking it never navigates into the case.
+    expect(screen.getByRole("link").contains(remove)).toBe(false);
+    fireEvent.click(remove);
+    expect(useCaseDialogs.getState()).toMatchObject({ open: "delete", deleteRunId: "run-1aaaaaaa" });
   });
 });

@@ -30,7 +30,7 @@ from typing import Any
 
 from ..core.kakaotalk_residue_memory import RESIDUE_SOURCE_KINDS
 from ..core.models import ArtifactRecord
-from ._walk import iter_evidence_paths
+from ._walk import sorted_evidence_files
 from .memory import parse_minidump, safe_memory_source_hashes
 
 PARSER_VERSION = "kakaotalk-memory-auto-v1"
@@ -100,11 +100,7 @@ def discover_kakaotalk_memory_sources(
 ) -> tuple[list[dict[str, object]], list[Path]]:
     dumps: list[dict[str, object]] = []
     residue: list[Path] = []
-    for path in sorted(
-        iter_evidence_paths(root, "*"), key=lambda item: str(item).lower()
-    ):
-        if not path.is_file():
-            continue
+    for path in sorted_evidence_files(root):
         if path.name.lower() in RESIDUE_SOURCE_KINDS:
             residue.append(path.resolve())
             continue

@@ -13,7 +13,7 @@ from collections.abc import (
 )
 from pathlib import Path
 
-from ..files import iter_evidence_paths
+from ..files import iter_evidence_files
 from ..forensic_accuracy import build_accuracy_gate
 from ..incremental import fingerprint_file_index
 from .constants import (
@@ -258,10 +258,10 @@ def build_run_input_fingerprint(
     content_skipped_count = 0
     content_error_count = 0
     try:
-        iterator = iter_evidence_paths(root, "*") if root.is_dir() else iter([root])
+        # iter_evidence_files, not iter_evidence_paths + is_file(): the fingerprint runs before
+        # anything else, and one stat per path costs minutes on a mounted volume.
+        iterator = iter_evidence_files(root) if root.is_dir() else iter([root])
         for path in iterator:
-            if not path.is_file():
-                continue
             if max_files and scanned_files >= max_files:
                 # Truncated only when a file exists beyond the limit: exactly
                 # max_files files is a complete scan.

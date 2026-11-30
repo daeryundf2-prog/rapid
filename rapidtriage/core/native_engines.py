@@ -34,6 +34,8 @@ import hashlib
 import importlib.util
 import logging
 import os
+import subprocess
+import sys
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
@@ -55,6 +57,7 @@ LOGGER = logging.getLogger(__name__)
 
 # Rust workspace of a checkout (absent from an installed wheel).
 RUST_WORKSPACE = Path(__file__).resolve().parents[2] / "engines" / "rust"
+NATIVE_DIR = Path(__file__).resolve().parents[1] / "native"
 # scripts/build-native-accel.py hands a crate's source digest to its build.rs through this variable;
 # build.rs compiles it into the module as SOURCE_DIGEST (empty for a plain cargo build).
 SOURCE_DIGEST_ENV = "RAPID_NATIVE_SOURCE_DIGEST"
@@ -179,6 +182,20 @@ def checkout_source_digest(crate: str) -> str | None:
     return crate_source_digest(crate)
 
 
+def checkout_commit(root: Path) -> str | None:
+    """HEAD of this source checkout, including linked worktrees. Wheels have no checkout."""
+    if not (root / ".git").exists():
+        return None
+    try:
+        result = subprocess.run(
+            ["git", "rev-parse", "--verify", "HEAD"], cwd=root, capture_output=True,
+            encoding="ascii", errors="replace", check=True, timeout=3,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return result.stdout.strip() or None
+
+
 def stale_build_problem(crate: str, module: ModuleType) -> str:
     """Why the loaded build of ``crate`` is not this checkout's; ``""`` when it is (or no sources ship)."""
     expected = checkout_source_digest(crate)
@@ -223,10 +240,10 @@ def load_engine(key: str) -> tuple[ModuleType | None, str]:
     raise ValueError(f"unknown native engine: {key}")
 
 
-def _module_version(module: ModuleType) -> str | None:
+def _module_version(module: ModuleType, method: str = "engine_version") -> str | None:
     try:
-        return str(module.engine_version())
-    except Exception:  # an older build without engine_version()
+        return str(getattr(module, method)())
+    except Exception:  # an older build without the version getter
         return None
 
 
@@ -242,15 +259,52 @@ def _file_sha256(path: str | None, *, expected_identity: tuple[int, ...] | None 
         return None
 
 
-def engine_statuses(evtx_option: str | None = None) -> list[dict[str, object]]:
+def _describe_build(
+    entry: dict[str, object], spec: EngineSpec, module: ModuleType | None, problem: str,
+) -> None:
+    # A loader can reject an imported module (stale sources or ABI). Keep its metadata
+    # visible in doctor while preserving the loader's verdict and the audit schema.
+    candidate = module or sys.modules.get(spec.module)
+    path = getattr(candidate, "__file__", None)
+    if not path:
+        # Failed imports, including a binary tagged for a different Python interpreter.
+        staged = sorted(p for p in NATIVE_DIR.glob(f"{spec.module}.*") if p.suffix in (".so", ".pyd"))
+        path = str(staged[0]) if staged else None
+    if candidate is not None:
+        entry["version"] = _module_version(candidate)
+        # EVTX uses its decoder version as its contract and NTFS uses its crate version.
+        abi = getattr(candidate, "ABI_VERSION", None)
+        if spec.key == "evtx":
+            abi = _module_version(candidate, "evtx_decoder_version")
+        elif spec.key == "ntfs":
+            abi = entry["version"]
+        entry["abi_version"] = abi
+        entry["source_digest"] = getattr(candidate, "SOURCE_DIGEST", None) or None
+    if path != entry["path"]:
+        entry.update(path=path, sha256=_file_sha256(path))
+    build_commit = getattr(candidate, "BUILD_COMMIT", None) or None
+    entry.update(
+        built=candidate is not None or path is not None, load_problem=problem,
+        env_value=os.environ.get(spec.env_var), build_commit=build_commit,
+    )
+
+
+def engine_statuses(evtx_option: str | None = None, *, diagnostics: bool = False) -> list[dict[str, object]]:
     """One entry per engine: requested engine, the engine the run's rows use (``active``), the loaded
     build (file, sha256, version, source digest), why Python runs and, for NTFS, where Rust runs.
 
     ``evtx_option``: the eventlog collector's ``evtx_engine`` option, which overrides
     ``RAPIDTRIAGE_EVTX_ENGINE`` for the run's EVTX rows (as :func:`requested_evtx_engine` does)."""
     statuses: list[dict[str, object]] = []
+    checkout = checkout_commit(RUST_WORKSPACE.parent.parent) if diagnostics else None
     for spec in ENGINES:
-        module, problem = load_engine(spec.key)
+        try:
+            module, problem = load_engine(spec.key)
+        except Exception as exc:
+            if not diagnostics:
+                raise
+            # A broken third-party/legacy build can throw while exposing its version.
+            module, problem = None, f"load-failed: {exc}"
         option = evtx_option if spec.key == "evtx" else None
         requested = requested_engine(option or os.environ.get(spec.env_var))
         source = "--eventlog-evtx-engine" if option else spec.env_var
@@ -284,4 +338,18 @@ def engine_statuses(evtx_option: str | None = None) -> list[dict[str, object]]:
                 "note": spec.run_note if usable else "",
             }
         )
+        if diagnostics:
+            _describe_build(statuses[-1], spec, module, problem)
+    if diagnostics:
+        from .indicator_kernel import worker_diagnostics
+
+        worker = worker_diagnostics()
+        worker["sha256"] = _file_sha256(worker["path"])
+        statuses.append(worker)
+        for entry in statuses:
+            commit = entry["build_commit"]
+            entry.update(
+                checkout_source_digest=checkout_source_digest(str(entry["crate"])),
+                checkout_commit=checkout, commit_matches=(commit == checkout) if commit and checkout else None,
+            )
     return statuses
