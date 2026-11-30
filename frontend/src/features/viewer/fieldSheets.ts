@@ -1119,6 +1119,51 @@ const RECYCLE_CORE: FieldDef[] = [
   { key: ["format_version"], label: "형식 버전" },
 ];
 
+/**
+ * 볼륨 쉐도 복사본(VSS) 발견: \System Volume Information의 카탈로그가 알려주는 과거 시점 목록.
+ * 블록 재매핑(diff area)은 구현하지 않아 과거 파일 내용은 복원되지 않으며, 그 사실이
+ * `block_remap_status` / `shadow_copy_contents_status`로 레코드에 남는다.
+ */
+const VSS_SHADOW_COPY_CORE: FieldDef[] = [
+  t(["shadow_copy_created_at"], "쉐도 복사본 생성", "created"),
+  { key: ["store_identifier"], label: "쉐도 복사본 식별자(스토어 GUID)", format: "mono" },
+  { key: ["shadow_copy_identifier"], label: "쉐도 복사본 ID(스토어 정보)", format: "mono" },
+  { key: ["shadow_copy_set_identifier"], label: "쉐도 복사본 세트 ID", format: "mono" },
+  { key: ["volume_size_bytes"], label: "원본 볼륨 크기", format: "bytes" },
+  { key: ["volume_root_path"], label: "볼륨 경로", format: "path" },
+  { key: ["store_file_path"], label: "스토어 메타데이터 파일", format: "path" },
+  { key: ["store_file_size_bytes"], label: "스토어 파일 크기", format: "bytes" },
+  { key: ["store_allocated_size_bytes"], label: "스토어 할당 크기", format: "bytes" },
+  { key: ["operating_machine"], label: "생성 시스템" },
+  { key: ["service_machine"], label: "서비스 시스템" },
+  { key: ["snapshot_context_name", "snapshot_context"], label: "쉐도 복사본 용도" },
+  { key: ["store_attribute_flag_names"], label: "속성 플래그" },
+  { key: ["creation_time_status"], label: "생성 시각 해석 상태" },
+  { key: ["store_information_status"], label: "스토어 정보 해석 상태" },
+  { key: ["shadow_copy_contents_status"], label: "내용 읽기" },
+  { key: ["block_remap_status"], label: "블록 재매핑" },
+  { key: ["block_remap_note"], label: "블록 재매핑 설명" },
+  { key: ["catalog_path"], label: "카탈로그 파일", format: "path" },
+];
+
+const VSS_CATALOG_CORE: FieldDef[] = [
+  { key: ["shadow_copy_count"], label: "쉐도 복사본 수", format: "number" },
+  { key: ["catalog_parse_status"], label: "카탈로그 해석 상태" },
+  { key: ["volume_root_path"], label: "볼륨 경로", format: "path" },
+  { key: ["catalog_path"], label: "카탈로그 파일", format: "path" },
+  { key: ["catalog_size_bytes"], label: "카탈로그 파일 크기", format: "bytes" },
+  { key: ["store_file_count"], label: "스토어 파일 수", format: "number" },
+  { key: ["missing_store_file_count"], label: "스토어 파일이 없는 복사본 수", format: "number" },
+  { key: ["orphan_store_file_count"], label: "카탈로그에 없는 스토어 파일 수", format: "number" },
+  { key: ["scan_truncated"], label: "부분 결과" },
+  { key: ["scan_truncated_reason"], label: "부분 결과 사유" },
+  { key: ["vss_volume_header_status"], label: "VSS 볼륨 헤더" },
+  { key: ["vss_catalog_offset"], label: "카탈로그 오프셋(볼륨 기준)", format: "number" },
+  { key: ["vss_maximum_store_size_bytes"], label: "쉐도 저장소 최대 크기", format: "bytes" },
+  { key: ["vss_volume_identifier"], label: "VSS 볼륨 식별자", format: "mono" },
+  { key: ["in_system_volume_information"], label: "System Volume Information 안" },
+];
+
 const SRUM_CORE: FieldDef[] = [
   { key: ["executable_path", "app_id"], label: "앱", format: "path" },
   { key: ["user"], label: "사용자" },
@@ -1452,6 +1497,19 @@ export const FIELD_SHEETS: readonly FieldSheet[] = [
     types: ["mft-record", "mft-file", "usn-record"],
     core: MFT_CORE,
     recordId: ["record_number", "usn"],
+  },
+  {
+    id: "vss-shadow-copy",
+    label: "볼륨 쉐도 복사본",
+    types: ["vss-shadow-copy"],
+    core: VSS_SHADOW_COPY_CORE,
+    recordId: ["store_identifier"],
+  },
+  {
+    id: "vss-store-catalog",
+    label: "볼륨 쉐도 카탈로그",
+    types: ["vss-store-catalog"],
+    core: VSS_CATALOG_CORE,
   },
   {
     id: "ai-agent",

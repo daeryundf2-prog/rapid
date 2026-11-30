@@ -1,5 +1,5 @@
 {
- "version": "ef31f049a3fe1c7b",
+ "version": "82827b34afdc9fd9",
  "families": [
   {
    "id": "sam-account",
@@ -8418,6 +8418,407 @@
     {
      "key": "volume_record_status",
      "label": "$Volume 해석 상태"
+    },
+    {
+     "key": "evidence_note",
+     "label": "참고"
+    }
+   ],
+   "rules": []
+  },
+  {
+   "id": "vss-shadow-copy",
+   "label": "볼륨 쉐도 복사본",
+   "types": [
+    "vss-shadow-copy"
+   ],
+   "core_columns": [
+    {
+     "key": "shadow_copy_created_at",
+     "label": "쉐도 복사본 생성 시각",
+     "format": "time",
+     "ts_kind": "created"
+    },
+    {
+     "key": "store_identifier",
+     "label": "쉐도 복사본 식별자(스토어 GUID)",
+     "format": "mono"
+    },
+    {
+     "key": "volume_size_bytes",
+     "label": "원본 볼륨 크기",
+     "format": "bytes"
+    },
+    {
+     "key": "store_file_size_bytes",
+     "label": "스토어 파일 크기",
+     "format": "bytes"
+    },
+    {
+     "key": "store_file_present",
+     "label": "스토어 파일",
+     "value_labels": {
+      "true": "있음",
+      "false": "없음(카탈로그에만 존재)"
+     }
+    },
+    {
+     "key": "shadow_copy_contents_status",
+     "label": "내용 읽기",
+     "value_labels": {
+      "discovery-only": "발견만(과거 시점 파일 내용은 복원하지 않음)"
+     }
+    },
+    {
+     "key": "operating_machine",
+     "label": "생성 시스템"
+    },
+    {
+     "key": "snapshot_context_name",
+     "label": "쉐도 복사본 용도"
+    },
+    {
+     "key": "volume_root_path",
+     "semantic": "path",
+     "label": "볼륨 경로",
+     "format": "path"
+    },
+    {
+     "key": "creation_time_status",
+     "label": "생성 시각 해석 상태",
+     "value_labels": {
+      "parsed": "해석됨",
+      "empty-filetime": "비어 있음(FILETIME 0)",
+      "implausible-filetime": "범위를 벗어난 값",
+      "undecodable-filetime": "해석 불가"
+     }
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "shadow_copy_index",
+     "label": "카탈로그 순번",
+     "format": "number"
+    },
+    {
+     "key": "shadow_copy_total",
+     "label": "카탈로그 전체 개수",
+     "format": "number"
+    },
+    {
+     "key": "creation_filetime",
+     "label": "생성 시각(FILETIME 원값)",
+     "format": "number"
+    },
+    {
+     "key": "catalog_flags",
+     "label": "카탈로그 플래그",
+     "format": "mono"
+    },
+    {
+     "key": "catalog_sequence_number",
+     "label": "카탈로그 일련번호",
+     "format": "number"
+    },
+    {
+     "key": "catalog_entry_offset",
+     "label": "카탈로그 항목 오프셋",
+     "format": "number"
+    },
+    {
+     "key": "store_entry_present",
+     "label": "스토어 위치 항목(0x03)",
+     "value_labels": {
+      "true": "있음",
+      "false": "없음"
+     }
+    },
+    {
+     "key": "store_location_status",
+     "label": "스토어 위치 상태",
+     "value_labels": {
+      "no-catalog-entry-type-3": "카탈로그에 0x03 항목이 없어 스토어 위치를 알 수 없음"
+     }
+    },
+    {
+     "key": "store_header_offset",
+     "label": "스토어 헤더 오프셋(볼륨 기준)",
+     "format": "number"
+    },
+    {
+     "key": "store_block_list_offset",
+     "label": "스토어 블록 목록 오프셋(볼륨 기준)",
+     "format": "number"
+    },
+    {
+     "key": "store_block_range_list_offset",
+     "label": "스토어 블록 범위 목록 오프셋",
+     "format": "number"
+    },
+    {
+     "key": "store_bitmap_offset",
+     "label": "스토어 비트맵 오프셋",
+     "format": "number"
+    },
+    {
+     "key": "store_previous_bitmap_offset",
+     "label": "이전 스토어 비트맵 오프셋",
+     "format": "number"
+    },
+    {
+     "key": "store_allocated_size_bytes",
+     "label": "스토어 할당 크기",
+     "format": "bytes"
+    },
+    {
+     "key": "ntfs_file_reference",
+     "label": "NTFS 파일 참조",
+     "format": "number"
+    },
+    {
+     "key": "store_file_path",
+     "semantic": "path",
+     "label": "스토어 메타데이터 파일",
+     "format": "path"
+    },
+    {
+     "key": "store_information_status",
+     "label": "스토어 정보 해석 상태",
+     "value_labels": {
+      "parsed": "해석됨",
+      "store-file-not-found": "스토어 파일을 찾지 못함",
+      "store-header-not-found": "스토어 헤더(0x04)를 찾지 못함",
+      "store-header-not-found-within-scan-limit": "검사 상한 안에서 스토어 헤더를 찾지 못함"
+     }
+    },
+    {
+     "key": "store_information_size_bytes",
+     "label": "스토어 정보 크기",
+     "format": "bytes"
+    },
+    {
+     "key": "shadow_copy_identifier",
+     "label": "쉐도 복사본 ID(스토어 정보)",
+     "format": "mono"
+    },
+    {
+     "key": "shadow_copy_set_identifier",
+     "label": "쉐도 복사본 세트 ID",
+     "format": "mono"
+    },
+    {
+     "key": "snapshot_context",
+     "label": "쉐도 복사본 용도(원값)",
+     "format": "mono"
+    },
+    {
+     "key": "store_attribute_flags",
+     "label": "속성 플래그",
+     "format": "mono"
+    },
+    {
+     "key": "store_attribute_flag_names",
+     "label": "속성 플래그 이름"
+    },
+    {
+     "key": "service_machine",
+     "label": "서비스 시스템"
+    },
+    {
+     "key": "store_header_block_index",
+     "label": "스토어 헤더 블록 번호",
+     "format": "number"
+    },
+    {
+     "key": "catalog_path",
+     "semantic": "path",
+     "label": "카탈로그 파일",
+     "format": "path"
+    },
+    {
+     "key": "vss_directory",
+     "semantic": "path",
+     "label": "VSS 메타데이터 폴더",
+     "format": "path"
+    },
+    {
+     "key": "block_remap_status",
+     "label": "블록 재매핑",
+     "value_labels": {
+      "block-remap-not-implemented": "구현하지 않음(발견·생성 시각까지만)"
+     }
+    },
+    {
+     "key": "block_remap_note",
+     "label": "블록 재매핑 설명"
+    },
+    {
+     "key": "evidence_note",
+     "label": "참고"
+    }
+   ],
+   "rules": []
+  },
+  {
+   "id": "vss-store-catalog",
+   "label": "볼륨 쉐도 카탈로그",
+   "types": [
+    "vss-store-catalog"
+   ],
+   "core_columns": [
+    {
+     "key": "shadow_copy_count",
+     "label": "쉐도 복사본 수",
+     "format": "number"
+    },
+    {
+     "key": "catalog_parse_status",
+     "label": "카탈로그 해석 상태",
+     "value_labels": {
+      "parsed": "해석됨",
+      "no-shadow-copies": "카탈로그는 있으나 쉐도 복사본 없음",
+      "catalog-file-not-found": "카탈로그 파일 없음(스토어 파일만 발견)",
+      "empty-file": "빈 파일",
+      "not-a-vss-catalog": "VSS 카탈로그가 아님",
+      "corrupt-block-header": "카탈로그 블록 머리말 손상",
+      "unexpected-block-record-type": "예상과 다른 블록 레코드 종류",
+      "truncated-last-block": "마지막 블록이 잘림",
+      "empty-store-identifier": "스토어 식별자가 비어 있어 중단",
+      "catalog-not-read-from-image": "$Boot는 VSS 사용을 확인했으나 카탈로그 파일을 수집하지 않아 목록 미확인",
+      "vss-enabled-no-catalog": "VSS는 켜져 있으나 저장된 쉐도 복사본 없음(카탈로그 없음)"
+     }
+    },
+    {
+     "key": "volume_root_path",
+     "semantic": "path",
+     "label": "볼륨 경로",
+     "format": "path"
+    },
+    {
+     "key": "store_file_count",
+     "label": "스토어 파일 수",
+     "format": "number"
+    },
+    {
+     "key": "missing_store_file_count",
+     "label": "스토어 파일이 없는 복사본 수",
+     "format": "number"
+    },
+    {
+     "key": "orphan_store_file_count",
+     "label": "카탈로그에 없는 스토어 파일 수",
+     "format": "number"
+    },
+    {
+     "key": "scan_truncated",
+     "label": "부분 결과",
+     "value_labels": {
+      "true": "상한에 걸려 일부만 읽음",
+      "false": "전체를 읽음"
+     }
+    },
+    {
+     "key": "vss_volume_header_status",
+     "label": "VSS 볼륨 헤더",
+     "value_labels": {
+      "parsed": "해석됨",
+      "boot-file-not-found": "$Boot가 증거에 없어 읽지 못함",
+      "no-vss-identifier": "$Boot 0x1E00에 VSS 식별자가 없음",
+      "truncated": "$Boot가 0x1E00까지 미치지 않음",
+      "unexpected-record-type": "예상과 다른 레코드 종류"
+     }
+    },
+    {
+     "key": "vss_maximum_store_size_bytes",
+     "label": "쉐도 저장소 최대 크기",
+     "format": "bytes"
+    },
+    {
+     "key": "catalog_size_bytes",
+     "label": "카탈로그 파일 크기",
+     "format": "bytes"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "scan_truncated_reason",
+     "label": "부분 결과 사유"
+    },
+    {
+     "key": "catalog_block_count",
+     "label": "카탈로그 블록 수",
+     "format": "number"
+    },
+    {
+     "key": "unused_catalog_entry_count",
+     "label": "미사용 카탈로그 항목 수",
+     "format": "number"
+    },
+    {
+     "key": "catalog_bytes_read",
+     "label": "읽은 카탈로그 바이트",
+     "format": "bytes"
+    },
+    {
+     "key": "catalog_path",
+     "semantic": "path",
+     "label": "카탈로그 파일",
+     "format": "path"
+    },
+    {
+     "key": "vss_directory",
+     "semantic": "path",
+     "label": "VSS 메타데이터 폴더",
+     "format": "path"
+    },
+    {
+     "key": "in_system_volume_information",
+     "label": "System Volume Information 안",
+     "value_labels": {
+      "true": "예",
+      "false": "아니오(다른 폴더에서 발견)"
+     }
+    },
+    {
+     "key": "orphan_store_identifiers",
+     "label": "카탈로그에 없는 스토어 GUID"
+    },
+    {
+     "key": "missing_store_identifiers",
+     "label": "스토어 파일이 없는 복사본 GUID"
+    },
+    {
+     "key": "vss_version",
+     "label": "VSS 버전",
+     "format": "number"
+    },
+    {
+     "key": "vss_catalog_offset",
+     "label": "카탈로그 오프셋(볼륨 기준)",
+     "format": "number"
+    },
+    {
+     "key": "vss_volume_identifier",
+     "label": "VSS 볼륨 식별자",
+     "format": "mono"
+    },
+    {
+     "key": "vss_storage_volume_identifier",
+     "label": "쉐도 저장 볼륨 식별자",
+     "format": "mono"
+    },
+    {
+     "key": "vss_volume_header_source_path",
+     "semantic": "path",
+     "label": "VSS 볼륨 헤더 원본($Boot)",
+     "format": "path"
+    },
+    {
+     "key": "block_remap_status",
+     "label": "블록 재매핑",
+     "value_labels": {
+      "block-remap-not-implemented": "구현하지 않음(발견·생성 시각까지만)"
+     }
     },
     {
      "key": "evidence_note",
