@@ -460,6 +460,8 @@ class AiAgentProvider:
         self.description = AI_AGENT_LABELS[kind]
         # herdr pane screen history text is opt-in (``collector_options={"pane_history_text": True}``).
         self.pane_history_text = pane_history_text is True
+        # The collect cache keys on this, so an opt-in run never hands its text to a default run, nor the reverse.
+        self.options_key = "pane_history_text" if self.pane_history_text else ""
 
     def with_options(self, *, pane_history_text: object = False, **_ignored: object) -> AiAgentProvider:
         return AiAgentProvider(self.collector_kind, pane_history_text=pane_history_text is True)

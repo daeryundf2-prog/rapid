@@ -211,6 +211,20 @@ class HerdrSessionTests(AgentFixture):
         self.assertEqual(default["collector_options"], {"pane_history_text": False})
         self.assertEqual(default["artifacts"][0]["details"]["text"], "")
 
+    def test_cached_collections_keep_screen_history_options_apart(self):
+        # One process, the shared collect cache: an opt-in run must not hand its text to a default run, nor the
+        # reverse, while the payload records the default.
+        self.write(f"{CONFIG}/session-history.json", {"version": 3, "workspaces": [{"tabs": [{"panes": {
+            "3": {"ansi": "SCROLLBACK-CASE-DATA\n", "lines": 1}}}]}]})
+        texts = []
+        for options in ({}, {"pane_history_text": True}, None):
+            payload = run_artifact_collection(self.root, kind="herdr-sessions", collector_options=options, use_cache=True)
+            (screen,) = [a for a in payload["artifacts"] if a["artifact_type"] == "agent-terminal-history"]
+            texts.append((payload["collector_options"], screen["details"]["text"]))
+        self.assertEqual(texts, [({"pane_history_text": False}, ""),
+                                 ({"pane_history_text": True}, "SCROLLBACK-CASE-DATA\n"),
+                                 ({"pane_history_text": False}, "")])
+
     def test_odd_names_do_not_stop_the_kind(self):
         # A 39-digit name past year 9999 (damaged, forged, or bumped past a backwards clock) keeps its row untimed.
         self.write(f"{CONFIG}/session-backups/session-{'9' * 39}-1-0.json", layout([WORKSPACE]))
