@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import os
 import sqlite3
@@ -4702,6 +4703,88 @@ class RapidTriageApiTests(unittest.TestCase):
                     f"/api/runs/{run_id}/source-thumbnail", params={"path": str(photo), "size": 64}
                 )
             self.assertEqual(oversized.status_code, 413)
+
+    def test_source_thumbnail_posters_a_video_and_says_so_without_opencv(self) -> None:
+        """The 썸네일 격자 shows films too: the route renders one frame, cached like an image's."""
+        try:
+            from PIL import Image
+        except ModuleNotFoundError:
+            self.skipTest("Pillow is required for thumbnail tests")
+        import sys
+        import types
+
+        with tempfile.TemporaryDirectory() as temp:
+            root, run_dir, run_id, client = self._artifact_run_fixture(temp)
+            clip = root / "clip.mp4"
+            clip.write_bytes(b"\x00" * 64)  # the bytes never reach Pillow: OpenCV reads the frame
+
+            # Without OpenCV the route says what is missing instead of pretending there is no preview.
+            with patch.dict(sys.modules, {"cv2": None}):
+                missing = client.get(f"/api/runs/{run_id}/source-thumbnail", params={"path": str(clip)})
+            self.assertEqual(missing.status_code, 503)
+            self.assertIn("OpenCV", missing.json()["detail"])
+
+            # With it, one frame three seconds in becomes the JPEG, and it is cached like an image's.
+            # The stand-in is OpenCV's own shape: a BGR frame, and cvtColor to swap it (so this
+            # module never needs numpy — neither in the server nor here).
+            width, height = 32, 16
+            bgr = bytes([40, 60, 200]) * (width * height)  # blue 40, green 60, red 200
+            seeks: list[tuple[int, float]] = []
+
+            class FakeFrame:
+                def __init__(self, data: bytes) -> None:
+                    self._data = data
+                    self.shape = (height, width, 3)
+
+                def tobytes(self) -> bytes:
+                    return self._data
+
+            class FakeCapture:
+                def __init__(self, _path: str) -> None:
+                    pass
+
+                def isOpened(self) -> bool:
+                    return True
+
+                def set(self, prop: int, value: float) -> None:
+                    seeks.append((prop, value))
+
+                def read(self):
+                    return True, FakeFrame(bgr)
+
+                def release(self) -> None:
+                    return None
+
+            def fake_cvt(frame, code):
+                assert code == 4, "the frame is converted from BGR to RGB"
+                raw = frame.tobytes()
+                return FakeFrame(bytes(b for i in range(0, len(raw), 3) for b in raw[i : i + 3][::-1]))
+
+            fake_cv2 = types.SimpleNamespace(
+                VideoCapture=FakeCapture,
+                CAP_PROP_POS_MSEC=0,
+                CAP_PROP_POS_FRAMES=1,
+                COLOR_BGR2RGB=4,
+                cvtColor=fake_cvt,
+            )
+            with patch.dict(sys.modules, {"cv2": fake_cv2}):
+                response = client.get(
+                    f"/api/runs/{run_id}/source-thumbnail", params={"path": str(clip), "size": 128}
+                )
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(response.headers["content-type"], "image/jpeg")
+            with Image.open(io.BytesIO(response.content)) as poster:
+                self.assertEqual(poster.format, "JPEG")
+                self.assertLessEqual(max(poster.size), 128)
+                # BGR became RGB: the frame is red, not blue.
+                red, green, blue = poster.convert("RGB").getpixel((2, 2))
+                self.assertGreater(red, blue)
+                self.assertGreater(red, green)
+            # The poster is taken a few seconds in, not at frame 0.
+            self.assertEqual(seeks[0], (0, 3000.0))
+
+            digest = hashlib.sha256(str(clip.resolve()).encode("utf-8")).hexdigest()
+            self.assertTrue((run_dir / "thumbs" / f"{digest}-128.jpg").is_file())
 
     def test_artifacts_path_filter_reports_scan_truncation(self) -> None:
         from rapidtriage.api.app.artifact_filter import filter_artifact_page

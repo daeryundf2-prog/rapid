@@ -28,7 +28,7 @@ import {
   THUMB_SIZE,
   ThumbnailView,
 } from "./ThumbnailView";
-import { createLimiter, gridMove, isImageRow, sortThumbs } from "./thumbnails";
+import { createLimiter, gridMove, isImageRow, isTileRow, isVideoRow, sortThumbs } from "./thumbnails";
 import { useToolbarLead } from "./toolbarSlot";
 
 let restoreLayout: () => void = () => {};
@@ -311,6 +311,20 @@ describe("thumbnail model", () => {
     expect(sortThumbs(images, "name-asc").map((r) => r.rowKey)).toEqual(["a", "b", "c"]);
     expect(sortThumbs(images, "date-desc").map((r) => r.rowKey)).toEqual(["a", "b", "c"]);
     expect(sortThumbs(images, "size-asc").map((r) => r.rowKey)).toEqual(["b", "c", "a"]);
+  });
+
+  it("films join the grid: isVideoRow by extension or kind, isTileRow is both", () => {
+    const clip = row({ rowKey: "m", sourcePath: "C:/x/clip.mp4" });
+    const kindClip = row({ rowKey: "k", sourcePath: "C:/x/no-extension", artifactType: "media-video" });
+    const photo = row({ rowKey: "p", sourcePath: "C:/x/p.jpg" });
+    const sound = row({ rowKey: "s", sourcePath: "C:/x/s.mp3" });
+    const text = row({ rowKey: "t", sourcePath: "C:/x/notes.txt" });
+    expect([clip, kindClip].every(isVideoRow)).toBe(true);
+    expect([photo, sound, text].some(isVideoRow)).toBe(false);
+    // A film is not a still image: the gallery draws both, the image-only passes stay unchanged.
+    expect(isImageRow(clip)).toBe(false);
+    expect([clip, kindClip, photo].every(isTileRow)).toBe(true);
+    expect([sound, text].some(isTileRow)).toBe(false);
   });
 
   it("moves like an ARIA grid", () => {

@@ -55,7 +55,8 @@ import { SelectionBar } from "./SelectionBar";
 import {
   createLimiter,
   gridMove,
-  isImageRow,
+  isTileRow,
+  isVideoRow,
   rowSize,
   sortThumbs,
   THUMB_SORT_LABELS,
@@ -144,7 +145,15 @@ const Tile = memo(function Tile({
   const size = formatBytes(rowSize(row));
   // The grid's verdict (review status, else a 북마크 tag).
   const mark = rowMark(row);
-  const label = [name, size, row.timestamp ?? "", mark?.label ?? "", selected ? "선택됨" : ""]
+  const video = isVideoRow(row);
+  const label = [
+    name,
+    video ? "영상" : "",
+    size,
+    row.timestamp ?? "",
+    mark?.label ?? "",
+    selected ? "선택됨" : "",
+  ]
     .filter(Boolean)
     .join(", ");
   return (
@@ -165,6 +174,12 @@ const Tile = memo(function Tile({
     >
       <span className="thumb-frame">
         <Thumb runId={runId} path={row.sourcePath ?? ""} size={thumbSize} />
+        {/* The poster frame looks like a photograph: the badge says it is a film. */}
+        {video ? (
+          <span className="thumb-video-badge" aria-hidden="true">
+            ▶
+          </span>
+        ) : null}
       </span>
       <span className="thumb-caption">
         {/* The tile's aria-label names the verdict; the shape is its visual twin (F2). */}
@@ -211,7 +226,8 @@ export function narrowedActiveIndex(
 
 export function ThumbnailView() {
   const route = useRoute();
-  const { cq, rows: routeRows, runId } = useViewRows({ predicate: isImageRow, textFilter: true });
+  // Films sit in the same grid as photographs: the server renders a poster frame for both.
+  const { cq, rows: routeRows, runId } = useViewRows({ predicate: isTileRow, textFilter: true });
   // The files listing can hold its images far past the first pages: also read the media-image artifacts.
   // A folder of the file system explorer (or a special node) lists only its own files.
   const withArtifacts =
@@ -220,7 +236,7 @@ export function ThumbnailView() {
     { ref: MEDIA_IMAGE_REF, offset: 0, limit: PAGE_SIZE },
     { runId: withArtifacts ? route.runId : null, passive: true },
   );
-  const mediaRows = useMemo(() => media.loadedRows.filter(isImageRow), [media.loadedRows]);
+  const mediaRows = useMemo(() => media.loadedRows.filter(isTileRow), [media.loadedRows]);
   const rows = useMemo(
     () => (withArtifacts ? mergeImageRows(routeRows, mediaRows) : routeRows),
     [withArtifacts, routeRows, mediaRows],

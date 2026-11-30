@@ -244,6 +244,20 @@
   background: var(--bg-panel);
   border: 1px solid var(--line-subtle);
   overflow: hidden;
+  position: relative;
+}
+
+/* A film's poster frame looks like a photograph: this corner badge says it plays. */
+.thumb-video-badge {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  padding: 0 var(--space-1);
+  font-size: 11px;
+  line-height: 16px;
+  color: #fff;
+  background: rgb(0 0 0 / 65%);
+  border-radius: var(--radius);
 }
 
 /* The caption row: the verdict shape (F2, never a frame tint) before the file name. */

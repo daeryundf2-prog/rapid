@@ -1,10 +1,17 @@
 import { useRef, useState } from "react";
-import { fetchMediaCue, fetchSourceBlob, type SourcePreview } from "../../../api/viewer";
+import {
+  fetchMediaCue,
+  fetchSourceBlob,
+  fetchSourceThumbnailBlob,
+  type SourcePreview,
+} from "../../../api/viewer";
 import { errorText, useBlobUrl } from "../useAsync";
 import { Unavailable } from "./Unavailable";
 
 /** Media is loaded as a blob (auth header); larger files are opened externally. */
 export const MEDIA_INLINE_MAX_BYTES = 512 * 1024 * 1024;
+/** Poster edge: the viewer shows it at panel width, so bigger than a gallery tile. */
+export const VIDEO_POSTER_SIZE = 512;
 
 /** "00:01:02.500" / "01:02,5" / "62.5" → seconds. */
 export function parseCueTime(value: string | undefined): number | null {
@@ -34,6 +41,11 @@ export function MediaView({ runId, preview, onCopy, onOpenOriginal }: MediaViewP
   const blob = useBlobUrl(inline ? `${runId}|${preview.path}` : null, (signal) =>
     fetchSourceBlob(runId, preview.path, signal),
   );
+  // The poster frame: one small request that answers "what film is this" before the bytes arrive.
+  const posterBlob = useBlobUrl(isVideo ? `poster|${runId}|${preview.path}` : null, (signal) =>
+    fetchSourceThumbnailBlob(runId, preview.path, VIDEO_POSTER_SIZE, signal),
+  );
+  const poster = posterBlob.url;
   const playerRef = useRef<HTMLMediaElement | null>(null);
   const [cueError, setCueError] = useState<string | null>(null);
   // False once the element reports an error: a codec or container this browser does not play.
@@ -76,7 +88,13 @@ export function MediaView({ runId, preview, onCopy, onOpenOriginal }: MediaViewP
       ) : blob.status === "error" ? (
         <p className="viewer-error">미디어를 불러오지 못했습니다: {blob.error}</p>
       ) : !blob.url ? (
-        <p className="viewer-note">미디어 불러오는 중…</p>
+        // The whole file has to arrive before it plays (auth is a header, so <video src> cannot
+        // range-request). The poster frame arrives in one small request, so the examiner sees what
+        // the film is while it loads instead of a sentence.
+        <div className="media-loading">
+          {poster ? <img className="media-poster" src={poster} alt={`${preview.name} 첫 장면`} /> : null}
+          <p className="viewer-note">미디어 불러오는 중… ({(preview.size / 1024 / 1024).toFixed(0)} MB)</p>
+        </div>
       ) : isVideo ? (
         // biome-ignore lint/a11y/useMediaCaption: evidence media has no caption track; transcript cues are listed below
         <video
@@ -85,6 +103,7 @@ export function MediaView({ runId, preview, onCopy, onOpenOriginal }: MediaViewP
           }}
           className="media-player"
           src={blob.url}
+          poster={poster ?? undefined}
           controls
           preload="metadata"
           aria-label={`${preview.name} 재생`}
