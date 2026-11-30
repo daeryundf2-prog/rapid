@@ -198,6 +198,7 @@ export const KEY_DESCRIPTIONS: Record<keyof typeof KEY_MAP, string> = {
   pivotTimeline: "피벗: 타임라인 ±5분",
   pivotTarget: "피벗: 같은 대상",
   pivotSource: "피벗: 같은 원본 파일",
+  markIncludeInReport: "보고서 포함 표시 (보고서·리뷰어 번들 내보내기 대상)",
 };
 
 /** Apple platform (review #14): only there does Ctrl+K read as the ⌘ glyph. */
