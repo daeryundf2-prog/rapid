@@ -950,6 +950,9 @@ export async function fetchSearchRows(
   for (const keyword of spec.keywords) params.append("keyword", keyword);
   params.set("limit", String(Math.min(limit, 1000)));
   params.set("search_mode", spec.mode);
+  if (spec.mode === "fuzzy" && spec.fuzzyDistance !== undefined) {
+    params.set("fuzzy_distance", String(spec.fuzzyDistance));
+  }
   for (const source of spec.sources ?? []) params.append("source", source);
   for (const extension of query.extension ?? []) params.append("extension", extension);
   if (spec.hideKnownGood) params.set("hide_known_good", "true");

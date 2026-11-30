@@ -156,6 +156,8 @@ export interface CollectionQuery {
   search?: {
     keywords: string[];
     mode: "exact" | "fuzzy" | "regex";
+    /** Edit distance for `mode: "fuzzy"` (0-2, the server's `fuzzy_distance`). */
+    fuzzyDistance?: number;
     sources?: string[];
     hideKnownGood?: boolean;
   };
