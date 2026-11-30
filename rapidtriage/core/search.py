@@ -126,7 +126,7 @@ def run_unified_search(
         try:
             fts_result = fts_unified_matches(
                 index_path,
-                outputs,
+                summary,
                 normalized,
                 search_options=search_options,
                 sources=normalized_sources,

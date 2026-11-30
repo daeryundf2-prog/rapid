@@ -105,6 +105,7 @@ from .reporting import (
     build_review_export_item,
     build_synthetic_media_summary,
 )
+from .run_attribution import RUN_IMPORTED_ACTION, run_import_attribution
 from .review import (
     acquisition_metadata_to_dict,
     build_case_search_review_workflow_summary,
@@ -617,11 +618,15 @@ class CaseDatabase:
         counts.update(self._link_counts(case_id))
         audit_id = self.add_audit_event(
             case_id=case_id,
-            action="run.imported",
+            action=RUN_IMPORTED_ACTION,
             target_type="run-summary",
             target_id=str(summary.get("outputs", {}).get("summary") or ""),
             actor=actor,
-            params_json=json.dumps({"counts": counts}, ensure_ascii=False, sort_keys=True),
+            params_json=json.dumps(
+                {"counts": counts, **run_import_attribution(evidence_source_id, outputs)},
+                ensure_ascii=False,
+                sort_keys=True,
+            ),
         )
         return {
             "case_id": case_id,

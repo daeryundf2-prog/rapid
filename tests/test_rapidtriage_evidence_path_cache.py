@@ -1,18 +1,29 @@
 from __future__ import annotations
 
 import errno
+import json
 import os
 import sys
 import tempfile
+import threading
 import unittest
+import zipfile
+from contextvars import copy_context
 from pathlib import Path
 from unittest import mock
 
+from rapidtriage.artifacts.generic import collect_archive_inventory
 from rapidtriage.core import files as files_module
 from rapidtriage.core.files import (
     disable_evidence_path_cache,
     enable_evidence_path_cache,
     iter_evidence_paths,
+    sorted_evidence_files,
+)
+from rapidtriage.core.run.incremental_indexing import (
+    build_run_evidence_identity,
+    build_run_input_fingerprint,
+    incremental_fingerprints_equivalent,
 )
 
 PATTERNS = (
@@ -239,6 +250,144 @@ class EvidencePathCacheTests(unittest.TestCase):
         self.assertTrue(files_module._EVIDENCE_PATH_CACHE_ENABLED)
         disable_evidence_path_cache()
         self.assertFalse(files_module._EVIDENCE_PATH_CACHE_ENABLED)
+
+
+class ConcurrentWalkPublicationTests(unittest.TestCase):
+    """D30 #10: concurrent walks of one root publish one snapshot; a slower, older walk never replaces it."""
+
+    def setUp(self) -> None:
+        enable_evidence_path_cache()
+        self.addCleanup(disable_evidence_path_cache)
+
+    def test_a_slower_earlier_file_walk_does_not_shrink_the_published_list(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            (root / "first").touch()
+            ready, release = threading.Event(), threading.Event()
+            walk = files_module.iter_evidence_files
+            earlier: list[list[str]] = []
+
+            def paused(path):
+                rows = list(walk(path))
+                if threading.current_thread().name == "earlier-walk":
+                    ready.set()
+                    self.assertTrue(release.wait(20))
+                yield from rows
+
+            def collect_earlier():
+                earlier.append([p.name for p in sorted_evidence_files(root)])
+
+            with mock.patch.object(files_module, "iter_evidence_files", paused):
+                worker = threading.Thread(
+                    name="earlier-walk",
+                    target=copy_context().run,
+                    args=(collect_earlier,),
+                )
+                worker.start()
+                self.assertTrue(ready.wait(20))
+                (root / "second").touch()
+                self.assertEqual([p.name for p in sorted_evidence_files(root)], ["first", "second"])
+                release.set()
+                worker.join()
+            self.assertEqual(earlier, [["first", "second"]])
+            self.assertEqual([p.name for p in sorted_evidence_files(root)], ["first", "second"])
+
+    def test_attributes_come_from_the_published_walk_only(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            sample = root / "sample"
+            sample.write_bytes(b"x")
+            walk = files_module._walk_evidence_paths
+            seen: list[tuple[int, int, int]] = []
+
+            def interleaved(*args, **kwargs):
+                older = list(walk(*args, **kwargs))
+                sample.write_bytes(b"xyz")
+                with mock.patch.object(files_module, "_walk_evidence_paths", walk):
+                    current = list(iter_evidence_paths(root))[0]
+                    seen.append((current.stat().st_size, current.lstat().st_size, len(current.read_bytes())))
+                yield from older
+
+            with mock.patch.object(files_module, "_walk_evidence_paths", interleaved):
+                later = next(iter(iter_evidence_paths(root)))
+            seen.append((later.stat().st_size, later.lstat().st_size, len(later.read_bytes())))
+            self.assertEqual(seen, [(3, 3, 3), (3, 3, 3)])
+
+
+@unittest.skipIf(os.name == "nt", "symlinks need privileges on Windows")
+class InRootFileAliasTests(unittest.TestCase):
+    """D30 #11: a file link whose target stays inside the root is listed and fingerprinted; outside links are not."""
+
+    def build(self, root: Path) -> None:
+        with zipfile.ZipFile(root / "bytes.bin", "w") as archive:
+            archive.writestr("sample.txt", "synthetic")
+        (root / "other.bin").write_bytes(b"other synthetic bytes")
+
+    def fingerprint(self, root: Path) -> dict:
+        identity = build_run_evidence_identity(str(root), input_kind="folder", scan_root=root)
+        return build_run_input_fingerprint(root, evidence_identity=identity)
+
+    def test_an_in_root_alias_is_listed_and_collected_and_an_outside_link_is_not(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir, tempfile.TemporaryDirectory() as outside_dir:
+            root = Path(tmp_dir)
+            self.build(root)
+            outside = Path(outside_dir) / "server.zip"
+            with zipfile.ZipFile(outside, "w") as archive:
+                archive.writestr("server.txt", "not evidence")
+            (root / "sample.zip").symlink_to("bytes.bin")
+            (root / "escape.zip").symlink_to(outside)
+            (root / "dangling.zip").symlink_to("missing.bin")
+            (root / "folder").mkdir()
+            (root / "folder-link.zip").symlink_to("folder")
+            self.assertEqual([p.name for p in sorted_evidence_files(root)], ["bytes.bin", "other.bin", "sample.zip"])
+            rows = list(collect_archive_inventory(root))
+            # The archive reached through the alias, recorded at its real path.
+            self.assertEqual([Path(row.path).name for row in rows], ["bytes.bin"])
+            self.assertEqual(rows[0].details["entry_count"], 1)
+            self.assertTrue(all("server" not in json.dumps(row.to_dict()) for row in rows))
+
+    def test_indexed_fingerprint_retains_alias_target_and_collection_error(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir, mock.patch.dict(
+            os.environ, RAPIDTRIAGE_COLLECTION_INDEX="1", RAPIDTRIAGE_COLLECT_ENGINE="python"
+        ):
+            root = Path(tmp_dir)
+            self.build(root)
+            (root / "sample.zip").symlink_to("bytes.bin")
+            enable_evidence_path_cache(root)
+            try:
+                before = self.fingerprint(root)
+                rows = {row["relative_path"]: row for row in before["files"]}
+                self.assertEqual(rows["sample.zip"]["sha256"], rows["bytes.bin"]["sha256"])
+                self.assertEqual(rows["sample.zip"]["hash_status"], "hashed")
+                (root / "bytes.bin").write_bytes(b"changed during the run")
+                after = self.fingerprint(root)
+                alias = next(row for row in after["files"] if row["relative_path"] == "sample.zip")
+                self.assertEqual(alias["relative_path_exact"], "sample.zip")
+                self.assertEqual(alias["link_target"], "bytes.bin")
+                self.assertEqual(alias["collection_error"], "changed during collection")
+                self.assertEqual(alias["hash_status"], "error")
+                self.assertIsNone(alias["sha256"])
+                self.assertFalse(incremental_fingerprints_equivalent(before, after))
+            finally:
+                disable_evidence_path_cache(root)
+
+    def test_adding_removing_or_retargeting_an_alias_changes_the_resume_fingerprint(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            self.build(root)
+            before = self.fingerprint(root)
+            alias = root / "sample.zip"
+            alias.symlink_to("bytes.bin")
+            added = self.fingerprint(root)
+            self.assertFalse(incremental_fingerprints_equivalent(before, added))
+            alias.unlink()
+            alias.symlink_to("other.bin")
+            retargeted = self.fingerprint(root)
+            self.assertFalse(incremental_fingerprints_equivalent(added, retargeted))
+            record = {item["relative_path"]: item for item in retargeted["files"]}["sample.zip"]
+            self.assertEqual(record["link_target"], "other.bin")
+            alias.unlink()
+            self.assertTrue(incremental_fingerprints_equivalent(before, self.fingerprint(root)))
 
 
 if __name__ == "__main__":

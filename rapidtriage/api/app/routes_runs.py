@@ -52,6 +52,7 @@ from .analyses import (
     extra_analysis_roots,
     lexical_absolute_path,
     run_scope,
+    same_folder_spelling,
 )
 from .analysis_kinds import cross_case_eligibility
 from .artifact_filter import (
@@ -373,9 +374,12 @@ def run_input_file_roots(root: str, output_dir: str | Path) -> list[Path]:
 def checked_run_input_file(
     raw: str, *, label: str, roots: list[Path], suffixes: frozenset[str] | set[str], allow_dir: bool = False
 ) -> str:
-    """A file a run reads: inside ``roots`` (422, like every other run path) and of a kind its reader supports (400)."""
+    """A file a run reads: inside ``roots`` (422, like every other run path) and of a kind its reader supports (400).
+
+    Returned in the spelling of the root it is in (``same_folder_spelling``), so a case or
+    link variant of an allowed folder is stored as the path the check accepted."""
     try:
-        lexical = lexical_absolute_path(raw, label=label)
+        lexical = str(same_folder_spelling(Path(lexical_absolute_path(raw, label=label)), roots))
         confine_path(lexical, roots, label=label, scope=RUN_INPUT_FILE_SCOPE)
     except HTTPException as exc:
         raise as_422(exc) from exc
@@ -395,6 +399,7 @@ def checked_run_inputs(
     mode: str,
     read_only: bool,
     output_dir: str | None,
+    approved_folders: Sequence[str] = (),
 ) -> tuple[str, str | None, str | None, tuple[str, ...]]:
     """Every path a run request names: ``root``, output folder, rule file, known-good feeds (422/400; R1·R10).
 
@@ -419,6 +424,7 @@ def checked_run_inputs(
     except OSError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     file_roots = run_input_file_roots(checked_root, own_output)
+    file_roots.extend(form for form in _root_forms(approved_folders) if form not in file_roots)
     checked_rules = (
         checked_run_input_file(rules, label="규칙 파일", roots=file_roots, suffixes=RULE_FILE_SUFFIXES)
         if rules and rules.strip()
@@ -484,11 +490,17 @@ def run_request_from_body(request: RunCreateRequest, *, root: str | None = None,
     )
 
 
-def check_retry_paths(job: RunJob, *, resume: bool) -> None:
+def check_retry_paths(job: RunJob, *, resume: bool, lookup: Callable[[str], RunJob | None] | None = None) -> None:
     """A retry re-runs the stored request: its paths must still be inside the server roots.
 
     A run registered before the roots were set (``runs.json``) or imported is
-    otherwise re-run against evidence or into a folder outside them.
+    otherwise re-run against evidence or into a folder outside them. A retry
+    copies the rule file and feeds unchanged while its output folder moves, so
+    those stored paths may also lie in an output folder of a run earlier in the
+    retry chain (``retry_of_run_id`` up to the first request, ``lookup`` finds
+    each run): the folder that request approved them in. A folder counts only
+    while it still passes the output-folder check, and only the stored paths are
+    read from it.
     """
     request = job.request
     target = job.output_dir() if resume else fresh_retry_output_dir(job)
@@ -499,7 +511,32 @@ def check_retry_paths(job: RunJob, *, resume: bool) -> None:
         mode=request.mode,
         read_only=request.read_only,
         output_dir=str(target) if target is not None else None,
+        approved_folders=retry_chain_output_folders(job, lookup),
     )
+
+
+def retry_chain_output_folders(job: RunJob, lookup: Callable[[str], RunJob | None] | None) -> tuple[str, ...]:
+    """Output folders (as requested and as resolved) of ``job`` and every run it retries that still pass the output-folder check."""
+    folders: list[str] = []
+    seen: set[str] = set()
+    current: RunJob | None = job
+    while current is not None and current.run_id not in seen:
+        seen.add(current.run_id)
+        request = current.request
+        resolved = current.output_dir()
+        for candidate in (request.output_dir, str(resolved) if resolved is not None else None):
+            if not candidate or candidate in folders:
+                continue
+            try:
+                checked = checked_run_output_dir(
+                    candidate, root=request.root, mode=request.mode, read_only=request.read_only
+                )
+            except HTTPException:
+                continue
+            if checked:
+                folders.append(checked)
+        current = lookup(current.retry_of_run_id) if lookup is not None and current.retry_of_run_id else None
+    return tuple(folders)
 
 
 def unknown_artifact_kinds(
@@ -598,11 +635,15 @@ def build_runs_router(
 
     @router.delete("/api/runs/{run_id}", status_code=204)
     def delete_run(run_id: str) -> None:
-        """Removes the run from the list (its folder stays); the store records who removed it."""
+        """Removes the run from the list (its folder stays); the store records who removed it.
+
+        409 while the run is queued/running (its status and output folder claim stay)."""
         try:
             store.remove(run_id, actor=server_actor())
         except KeyError:
             raise HTTPException(status_code=404, detail="런을 찾을 수 없습니다")
+        except RunControlConflict as exc:
+            raise HTTPException(status_code=409, detail=str(exc))
 
 
     @router.post("/api/runs/{run_id}/cancel")
@@ -625,7 +666,11 @@ def build_runs_router(
         A fresh retry writes a new output folder (``<folder>-retry-<id>`` next to an explicit one);
         409 (Korean) while another queued/running run writes into the target folder."""
         resume = bool(body.resume) if body is not None else False
-        check_retry_paths(get_job(store, run_id), resume=resume)
+        check_retry_paths(
+            get_job(store, run_id),
+            resume=resume,
+            lookup=lambda previous_id: next((item for item in store.list() if item.run_id == previous_id), None),
+        )
         try:
             payload = store.retry(run_id, resume=resume, owner=server_actor()).to_dict(include_summary=True)
         except KeyError:

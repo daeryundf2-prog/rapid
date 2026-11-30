@@ -153,12 +153,15 @@ def iter_files_no_links(
     prune_dir: Callable[[Path], bool] | None = None,
     stats: WalkStats | None = None,
     scandir: Callable | None = None,
+    keep_file_link: Callable[[Path], bool] | None = None,
 ) -> Iterator[Path]:
     """Regular files below ``root`` (depth first, names sorted per directory), links skipped.
 
     ``prune_dir(path)`` returning true skips that directory's subtree (e.g.
-    run-output folders). ``root`` itself is walked as given; callers resolve
-    and confine it first.
+    run-output folders). ``keep_file_link(path)`` returning true yields that
+    file link (its own path) instead of skipping it; the caller decides where
+    the link may lead. ``root`` itself is walked as given; callers resolve and
+    confine it first.
     """
     stats = stats if stats is not None else WalkStats()
     every = max(1, int(every))
@@ -188,7 +191,11 @@ def iter_files_no_links(
                         continue
                     pending.append(path)
                 elif entry_is_file_link(entry):
-                    stats.skipped_links += 1
+                    path = Path(entry.path)
+                    if keep_file_link is not None and keep_file_link(path):
+                        yield path
+                    else:
+                        stats.skipped_links += 1
                 elif entry.is_file(follow_symlinks=False):
                     yield Path(entry.path)
             except OSError:

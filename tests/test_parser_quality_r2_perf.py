@@ -187,7 +187,7 @@ class BulkPersistEquivalenceTests(unittest.TestCase):
             self.assertEqual(record["status"], "completed", record.get("error"))
             matches, _docs, _ocr = fts_unified_matches(
                 out_dir / "rapidtriage-case.db",
-                outputs,
+                {"outputs": outputs},
                 ["needle2"],
                 search_options={},
                 sources={"artifacts"},

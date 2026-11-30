@@ -241,7 +241,12 @@ def observe_parser_error_row(row: object, parser_errors: list[dict[str, object]]
     if len([item for item in parser_errors if item.get("source") == "row"]) < MAX_ROW_PARSER_ERRORS_LISTED:
         parser_errors.append(entry)
     else:
-        parser_errors[-1]["truncated_row_errors"] = int(parser_errors[-1].get("truncated_row_errors") or 0) + 1
+        # Past the listed rows only counts are kept, per reason (the summary and
+        # its next actions read them), on the last entry.
+        absorbing = parser_errors[-1]
+        absorbing["truncated_row_errors"] = int(absorbing.get("truncated_row_errors") or 0) + 1
+        by_reason = absorbing.setdefault("truncated_row_error_reasons", {})
+        by_reason[reason] = int(by_reason.get(reason) or 0) + 1
     return details.get("collection_status") == UNREADABLE_PARTIAL_STATUS
 
 

@@ -273,10 +273,16 @@ def iter_evidence_files(root: Path) -> Iterable[Path]:
     ``iter_evidence_paths(root, "*")`` yields every path and callers then ask each one
     ``is_file()``. On a mounted volume that is one stat per entry: over WSL's drvfs the same
     subtree took 2.56 s that way and 0.16 s through a directory walk (16x), and a C: drive has
-    millions of entries. ``iter_files_no_links`` already knows which names are files and skips
-    links that would lead out of ``root``.
+    millions of entries. ``iter_files_no_links`` already knows which names are files.
+
+    A file link (``sample.zip`` -> ``bytes.bin``) is listed under its own name when its target
+    is a regular file inside ``root`` and outside the pruned run-output folders, as the
+    ``rglob`` + :class:`RootLinkGuard` walk did; links that lead out of ``root``, to a
+    directory, or nowhere are skipped.
     """
     root_path = Path(root)
+    guard = RootLinkGuard(root_path)
+    real_root = Path(os.path.realpath(root_path))
 
     def prune(path: Path) -> bool:
         try:
@@ -285,13 +291,29 @@ def iter_evidence_files(root: Path) -> Iterable[Path]:
             relative_parts = path.parts
         return _relative_has_tool_output_dir(root_path, relative_parts)
 
-    if collection_index.index_for(root_path) is not None:
-        # Share main's link policy and per-directory order. Indexed paths also
-        # verify the enumerated identity when a provider opens one for reading.
-        for path in iter_files_no_links(root_path, prune_dir=prune, scandir=collection_index.scandir):
-            yield _SnapshotPath(path)
+    def keep_file_link(path: Path) -> bool:
+        if not guard.allows(path):
+            return False
+        try:
+            target = Path(os.path.realpath(path))
+            if not stat_module.S_ISREG(target.stat().st_mode):
+                return False
+            return not _relative_has_tool_output_dir(real_root, target.relative_to(real_root).parts)
+        except (OSError, ValueError):
+            return False
+
+    indexed = collection_index.index_for(root_path) is not None
+    paths = iter_files_no_links(
+        root_path,
+        prune_dir=prune,
+        keep_file_link=keep_file_link,
+        scandir=collection_index.scandir if indexed else None,
+    )
+    if indexed:
+        # Indexed paths verify the enumerated identity when opened for reading.
+        yield from map(_SnapshotPath, paths)
     else:
-        yield from iter_files_no_links(root_path, prune_dir=prune)
+        yield from paths
 
 
 def sorted_evidence_files(root: Path) -> list[Path]:
@@ -334,14 +356,16 @@ def _walk_evidence_paths(
         yield path, relative
 
 
-def _memo_walk_lstat(path: str, info: os.stat_result) -> None:
-    """Seed the run's stat memo with the walk's ``lstat`` (a non-link stats the same followed)."""
-    scope = current_scope()
-    if scope is None:
-        return
-    scope.stats[(path, False)] = info
-    if not info_is_link(info):
-        scope.stats.setdefault((path, True), info)
+def _seed_stat_memo_locked(scope: CollectionScope, lstats: Mapping[str, os.stat_result]) -> None:
+    """Seed the run's stat memo with the adopted walk's ``lstat`` results (a non-link stats the
+    same followed). Paths the memo already answers keep their answer, so ``stat``/``lstat`` of one
+    path never mix two walks. Call with ``scope.lock`` held."""
+    for path, info in lstats.items():
+        if (path, False) in scope.stats or (path, True) in scope.stats:
+            continue
+        scope.stats[(path, False)] = info
+        if not info_is_link(info):
+            scope.stats[(path, True)] = info
 
 
 class _IndexedSnapshotEntries:
@@ -627,11 +651,14 @@ def _cached_evidence_paths(root: Path, pattern: str) -> Iterable[Path] | None:
     if located is None:
         if not root.is_dir():
             return None
-        # Walking a mounted volume can take minutes. Other workers may build
-        # concurrently; publish only if no overlapping snapshot won the race.
+        # Walked outside the lock: on a mounted volume this takes minutes, and holding the lock
+        # here left the other scheduler workers waiting on one thread instead of collecting.
+        # The walk's lstat results stay with it until it is adopted: a concurrent walk of the
+        # same root that publishes first must not end up with this walk's attributes.
+        lstats: dict[str, os.stat_result] = {}
         entries = [
             (_SnapshotPath(path), str(relative))
-            for path, relative in _walk_evidence_paths(root, "*", on_lstat=_memo_walk_lstat)
+            for path, relative in _walk_evidence_paths(root, "*", on_lstat=lstats.__setitem__)
         ]
         with scope.lock:
             if not scope.active:
@@ -643,6 +670,7 @@ def _cached_evidence_paths(root: Path, pattern: str) -> Iterable[Path] | None:
                 for key in [key for key in scope.snapshots if key.startswith(prefix)]:
                     del scope.snapshots[key]
                 scope.snapshots[root_key] = snapshot
+                _seed_stat_memo_locked(scope, lstats)
                 located = (snapshot, "")
     snapshot, sub_relative = located
     matcher = None if pattern == "*" else _evidence_name_matcher(pattern)

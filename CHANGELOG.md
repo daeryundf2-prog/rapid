@@ -581,6 +581,84 @@
   mac/Linux start and smoke scripts take the first Python 3.11+ among `python3`,
   `python3.20` … `python3.11` and `python`, and refuse an older existing venv.
 
+- "다시 실행" (fresh retry) of a run whose known-good feed or rule file sat in
+  its own output folder was refused with 422: the retry writes a sibling
+  folder, so the approved feed fell outside the new run's folders. A retry
+  copies those paths unchanged, so a retry (fresh or "이어서 실행") may now read
+  the stored paths in the output folder of any run in its retry chain
+  (`retry_of_run_id` back to the first request, as requested and as resolved)
+  while that folder still passes the output-folder check; a stored path
+  outside every approved folder, or an old folder now outside the output
+  roots, is still 422 (D30 #19,
+  `tests/test_rapidtriage_remote_path_confinement.py::RetryInputFileTests`).
+- A rule file or known-good feed named through another spelling of an allowed
+  folder was refused with 422: `evidence/demo.csv` for `Evidence/demo.csv` on
+  a case-insensitive volume (the same file). The root check still compares
+  path components first; when that fails, the components after the part the
+  path shares with a root's own spelling are probed top-down with `lstat`
+  (never followed) — a link there is refused as before, so nothing outside
+  the roots is followed (no network share is reached before the refusal) —
+  and the first directory the filesystem reports as the same directory as the
+  root (`os.path.samefile`) places the path under that root. The path is
+  stored in the root's spelling, evidence roots and output folders
+  (`checked_local_path`) included. A separate look-alike folder
+  (case-sensitive volume) is still refused (D30 #18,
+  `tests/test_rapidtriage_remote_path_confinement.py::SameFolderSpellingTests`,
+  `::OutsideLinkRepointTests`).
+- A file link inside the evidence root (`sample.zip` -> `bytes.bin` in the
+  same folder) dropped out of the collectors' file list when it moved to the
+  stat-free walk (#111): the archive inventory found nothing under the alias
+  name, and the resume fingerprint stayed the same when the alias was added.
+  `iter_evidence_files` lists a file link again when its target is a regular
+  file inside the root and outside run-output folders (links out of the root,
+  to a folder or nowhere stay skipped), and the fingerprint records each
+  link's `link_target`, so adding, removing or retargeting an alias blocks
+  reuse (D30 #11, `tests/test_rapidtriage_evidence_path_cache.py::InRootFileAliasTests`).
+- Two collectors walking the same root at once inside a run: the walk that
+  started first and finished last replaced the run's file list (a file the
+  other walk had already published disappeared from later collectors), and
+  every walk wrote its `lstat` results into the shared stat memo while it ran,
+  so one path could answer `stat` from one walk and `lstat` from another (sizes
+  1 and 3 for the same file). The first finished file list and snapshot are
+  the run's (a later walk returns the published one), and a snapshot walk
+  keeps its `lstat` results to itself until it is adopted (D30 #10,
+  `tests/test_rapidtriage_evidence_path_cache.py::ConcurrentWalkPublicationTests`).
+- Past the 200 listed parser-error rows every further row was counted under
+  the reason of the last listed one (200 corrupt + 1 permission + 1 locked
+  summed as `corrupt: 202`, and the VSS next action was lost). The absorbing
+  entry now also keeps `truncated_row_error_reasons` (`{reason: count}`) and
+  the reason counts read it; older outputs count as before (D30 #14,
+  `tests/test_collector_error_reasons.py::RowReasonTests::test_reasons_beyond_the_listed_rows_keep_their_own_counts`).
+- A browser database that does not exist was counted as `corrupt` in the
+  run's parser-error reasons (the row's Korean `reason` text was no code, so
+  the row fell back to "reached the data and could not parse it").
+  `browser-parse-error` rows now carry `reason_code`, classified from the
+  exception where it was caught (missing → `io`, ACL → `permission`, a Win32
+  sharing violation → `locked`), and a row naming an `OSError` class in
+  `error_type` without any code is no longer called corrupt (D30 #13,
+  `tests/test_collector_error_reasons.py::RowReasonTests`).
+- Collector error reasons read each code in its own number space: a busy
+  SQLite DB (`SQLITE_BUSY`/`LOCKED`) was `corrupt` and is now the new reason
+  `busy` (no shadow-copy advice), a closed pipe (`EPIPE`, errno 32) was
+  `locked` with the VSS next action and is now `io`, a bad gzip/zip/tar
+  stream was `io` and is now `corrupt`, and a parser-error row with a Win32
+  `winerror` beside the mapped `EACCES` follows the `winerror` (32/33
+  `locked`, 1392/1393 `corrupt`) as exceptions already did (D30 #15,
+  `tests/test_collector_error_reasons.py::SourceSpecificCodeTests`).
+- `DELETE /api/runs/{id}` on a queued or running run returned 204 and dropped
+  it from the store while its worker kept writing: the run's status answered
+  404 and its output folder stopped counting as busy, so another run could be
+  queued into it. The store now refuses (`RunControlConflict`, HTTP 409 "대기·진행
+  중인 런은 목록에서 지울 수 없습니다…"); a finished run is removed as before (D30 #12,
+  `tests/test_remote_followup_actor.py::RemovedRunsLogTests`).
+- A case DB holding two acquisitions answered a search of the first with the
+  second's rows under the first's pointers (FTS read the newest
+  `evidence_source`). Each `run.imported` audit event now records the
+  `evidence_source` it created and the run output files it read; the index
+  serves a run only from the import whose output files are the run's, and a
+  DB that cannot prove that (several older imports, or a single one of
+  another root) falls back to the scan of the run's own outputs (D30 #1,
+  `tests/test_rapidtriage_search_index.py::CollectionAttributionTests`).
 - `--replay-audit` warned about another native engine build (`빌드 SHA-256
   기록 …, 현재 …`) for an engine whose build made no row on either side: an
   engine pinned to `python` (the audit still records the loaded build) and

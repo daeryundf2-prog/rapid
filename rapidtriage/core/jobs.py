@@ -45,6 +45,7 @@ NOT_RUNNING_MESSAGE = "실행 중인 런이 아닙니다"
 TARGETS_REQUIRED_MESSAGE = "대상을 지정하세요"
 LIVE_UNAVAILABLE_MESSAGE = "런 마무리 후 사용할 수 있습니다"
 OUTPUT_DIR_BUSY_MESSAGE = "같은 출력 폴더를 쓰는 런({})이 대기·실행 중입니다. 그 런이 끝난 뒤 다시 시도하거나 다른 폴더를 지정하세요"
+REMOVE_ACTIVE_MESSAGE = "대기·진행 중인 런은 목록에서 지울 수 없습니다. 취소한 뒤 끝나면 지우세요"
 QUEUED_CONTROL_MESSAGE = "대기 중인 런은 시작한 뒤에 제어할 수 있습니다 (모두 취소는 바로 적용됩니다)"
 PLAN_NOT_WRITTEN_MESSAGE = "런이 아직 계획을 쓰지 않았습니다. 잠시 후 다시 시도하세요"
 SUPERSEDED_MESSAGE = "이 런의 출력 폴더는 이어서 실행한 런({})이 이어받았습니다. 진행 상황은 그 런에서 확인하세요"
@@ -823,10 +824,17 @@ class RunJobStore:
         ]
 
     def remove(self, run_id: str, *, actor: str | None = None) -> None:
-        """Drop the run from the list (its folder stays) and keep a removal record (:meth:`removed_runs`)."""
+        """Drop the run from the list (its folder stays) and keep a removal record (:meth:`removed_runs`).
+
+        A queued/running run raises :class:`RunControlConflict` (HTTP 409): its worker keeps
+        writing, so the status and the output-folder claim must stay until it ends.
+        """
         with self._lock:
             if run_id not in self._jobs:
                 raise KeyError(run_id)
+            future = self._futures.get(run_id)
+            if self._jobs[run_id].status in ACTIVE_JOB_STATUSES or (future is not None and not future.done()):
+                raise RunControlConflict(REMOVE_ACTIVE_MESSAGE)
             job = self._jobs.pop(run_id)
             self._futures.pop(run_id, None)
             output_dir = job.output_dir()
