@@ -216,6 +216,12 @@ describe("reviewScope (F17: one function names and executes the scope)", () => {
       const result = await runCommand(`review.mark.${action}`);
       expect(result).toMatchObject({ ok: false, reason: ALL_SELECTED_HIDDEN_REASON });
     }
+    // Digit tag keys are held back the same way (the viewer row is one of the hidden ones).
+    expect(await runCommand("review.priority.1")).toMatchObject({
+      ok: false,
+      reason: ALL_SELECTED_HIDDEN_REASON,
+    });
+    expect(posts.filter((p) => p.url.includes("tag"))).toEqual([]);
     expect(batches()).toEqual([]);
     // One of the two shown again: only that row is judged.
     shown = new Set([rows[0]?.rowKey as string]);

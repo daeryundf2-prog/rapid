@@ -32,8 +32,10 @@ import { relabelCommand } from "./registry";
 import {
   ADVANCE_LABELS,
   ADVANCE_MODES,
+  ALL_SELECTED_HIDDEN_REASON,
   focusInViewer,
   NO_ROW_REASON,
+  reviewScope,
   runVerdict,
   UNLOADED_END,
   undoDisabledReason,
@@ -221,7 +223,13 @@ export function reviewCommands(queryClient: QueryClient | null): Command[] {
     group: "review",
     shortcut: String(level),
     icon: "tag",
-    disabledReason: (ctx) => reasonFor("relevant", ctx.runId) ?? tagKeyReason(ctx.runId, level),
+    disabledReason: (ctx) => {
+      // Like R/X/I/B: when every selected row is filtered out, the viewer's row is one of the
+      // hidden ones and must not be tagged either.
+      const scope = reviewScope(ctx);
+      if (scope.kind === "none" && scope.hidden > 0) return ALL_SELECTED_HIDDEN_REASON;
+      return reasonFor("relevant", ctx.runId) ?? tagKeyReason(ctx.runId, level);
+    },
     run: async () => {
       // The row is fixed at the key press: the bindings load below may outlast a cursor move.
       const context = captureContextRow();

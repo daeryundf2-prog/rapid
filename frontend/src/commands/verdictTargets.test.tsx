@@ -61,13 +61,15 @@ it("R/I/X/B after a zero-result filter write nothing; one selected row shown aga
       ["i", "KeyI"],
       ["x", "KeyX"],
       ["b", "KeyB"],
+      ["1", "Digit1"],
     ] as const) {
       act(() => {
         dispatchShortcut(key(k, code));
       });
     }
     await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(calls.filter((c) => c.url.endsWith("/review-batch"))).toEqual([]);
+    // No write at all (verdicts, and the digit's tag lookup and tag write).
+    expect(calls.filter((c) => !c.url.includes("/files"))).toEqual([]);
 
     act(() => useAppStore.getState().patchRoute({ q: "file-0" }));
     await waitFor(() => expect(rows()).toHaveLength(1));
