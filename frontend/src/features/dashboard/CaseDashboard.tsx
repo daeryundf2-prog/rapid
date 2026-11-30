@@ -67,8 +67,12 @@ export const CARD_IDS = [
 ] as const;
 export type CardId = (typeof CARD_IDS)[number];
 
-/** Collapsed until the examiner opens them (the overview above already carries their headline). */
-export const DEFAULT_COLLAPSED_CARDS: readonly CardId[] = CARD_IDS.slice(5);
+/**
+ * Collapsed until the examiner opens them (the overview above already carries their headline).
+ * 시작할 곳 stays open: whoever opens a case for the first time must see what to do next without
+ * hunting for it (console complexity review).
+ */
+export const DEFAULT_COLLAPSED_CARDS: readonly CardId[] = CARD_IDS.slice(5).filter((id) => id !== "start");
 
 const CARD_META: Record<CardId, { title: string; icon: IconName }> = {
   "case-info": { title: "사건 정보", icon: "inbox" },

@@ -109,10 +109,11 @@ function GlobalSearch() {
           id={GLOBAL_SEARCH_ID}
           type="search"
           value={value}
-          aria-label="전체 검색어"
+          // The scope, not a bare "검색어": this box searches the whole run, not the open list.
+          aria-label="이 런 전체에서 검색"
           aria-describedby={hintId}
           aria-disabled={route.runId ? undefined : true}
-          placeholder={route.runId ? "전체 검색 (Enter)" : NO_RUN_REASON}
+          placeholder={route.runId ? "이 런 전체에서 검색 (Enter)" : NO_RUN_REASON}
           onChange={(event) => setValue(event.target.value)}
         />
         <span id={hintId} className="visually-hidden">
@@ -196,7 +197,12 @@ export function TopBar() {
         <Slot name="case-picker" fallback={<CasePickerFallback />} />
         {/* Evidence integrity seal (F8): stays visible at every width, compact on phones. */}
         <Slot name="integrity-seal" />
-        <CommandButton command="case.run-dialog" variant="ghost" label="실행" testId="run-dialog-button" />
+        <CommandButton
+          command="case.run-dialog"
+          variant="ghost"
+          label="새 런 시작…"
+          testId="run-dialog-button"
+        />
       </div>
       <div className="topbar-search">
         {hasCase ? <GlobalSearch /> : null}
