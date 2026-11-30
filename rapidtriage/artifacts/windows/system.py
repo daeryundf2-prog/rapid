@@ -6980,6 +6980,18 @@ def read_prefix(path: Path, limit: int) -> bytes:
 
 
 def extract_ascii_strings(blob: bytes, *, min_chars: int = 5) -> list[str]:
+    """Printable ASCII runs of at least ``min_chars`` bytes.
+
+    The Rust engine (``rapid-memscan``) runs this when it is built; the Python walk below is the
+    fallback and stays the contract both must meet (``tests/test_rust_string_extraction.py``).
+    """
+    native = _string_extraction_native()
+    if native is not None:
+        return native.extract_ascii_strings(blob, min_chars)
+    return _extract_ascii_strings_python(blob, min_chars=min_chars)
+
+
+def _extract_ascii_strings_python(blob: bytes, *, min_chars: int = 5) -> list[str]:
     strings: list[str] = []
     current = bytearray()
     for byte in blob:
@@ -6995,6 +7007,18 @@ def extract_ascii_strings(blob: bytes, *, min_chars: int = 5) -> list[str]:
 
 
 def extract_utf16_strings(blob: bytes, *, min_chars: int = 4) -> list[str]:
+    """Printable UTF-16LE runs at both byte alignments.
+
+    The interpreter version costs ~4.7 s per 4 MiB — WMI repositories (8 MiB), spooler files and
+    hiberfil/pagefile residue all go through it — so the Rust engine runs it when it is built.
+    """
+    native = _string_extraction_native()
+    if native is not None:
+        return native.extract_utf16_strings(blob, min_chars)
+    return _extract_utf16_strings_python(blob, min_chars=min_chars)
+
+
+def _extract_utf16_strings_python(blob: bytes, *, min_chars: int = 4) -> list[str]:
     strings: list[str] = []
     for start in (0, 1):
         current = bytearray()
@@ -7009,6 +7033,25 @@ def extract_utf16_strings(blob: bytes, *, min_chars: int = 4) -> list[str]:
         if len(current) >= min_chars * 2:
             strings.append(current.decode("utf-16le", errors="ignore").strip())
     return strings
+
+
+def _string_extraction_native() -> object | None:
+    """The Rust engine, or None when it is not built, is stale, or was turned off.
+
+    The same ``RAPIDTRIAGE_MEMSCAN_ENGINE`` switch and staleness checks as the residue scan: a
+    build of another contract never loads, and ``=python`` forces the fallback.
+    """
+    import os
+
+    from ...core import memscan
+    from ...core.native_engines import requested_engine
+
+    if requested_engine(os.environ.get(memscan.MEMSCAN_ENGINE_ENV)) == "python":
+        return None
+    module, _problem = memscan.load_memscan_extension()
+    if module is None or not hasattr(module, "extract_utf16_strings"):
+        return None
+    return module
 
 
 def unique_strings(values: list[str]) -> list[str]:
