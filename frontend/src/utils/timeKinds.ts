@@ -70,6 +70,9 @@ export const TIMESTAMP_KIND_LABELS: Readonly<Record<string, string>> = {
   "file-modified": "파일 수정",
   "volume-created": "볼륨 생성",
   "usn-change": "USN 변경",
+  // macOS LSQuarantineEvent (artifacts/macos.py extract_quarantine_rows): when the app
+  // downloaded/received the file and macOS attached the quarantine flag.
+  "quarantine-added": "내려받음(격리 등록)",
   "hive-last-written": "하이브 마지막 기록",
   "last-written-recovered": "키 마지막 기록(복구)",
   "item-created": "항목 생성",

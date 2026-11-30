@@ -1252,6 +1252,148 @@ families:
       'true': 예(스캔 상한)
       'false': 아니요
   rules: []
+- id: browser-ai-usage
+  label: AI 서비스 사용 기록
+  types:
+  - browser-ai-usage
+  - macos-browser-ai-usage
+  core_columns:
+  - key: last_seen_at
+    label: 마지막 방문
+    format: time
+    ts_kind: ai-usage-visited
+  - key: first_seen_at
+    label: 처음 방문
+    format: time
+    ts_kind: ai-usage-visited
+  - key: ai_service_counts
+    label: 서비스별 방문 수
+  - key: ai_usage_count
+    label: 방문 수
+    format: number
+  - key: ai_conversation_candidate_count
+    label: 대화 후보 수
+    format: number
+  - key: browser
+    label: 브라우저
+  - key: profile
+    label: 프로필
+  - key: user
+    semantic: account
+    label: 사용자
+  - key: source_path
+    semantic: path
+    label: 원본 경로
+    format: path
+  aux_columns:
+  - key: ai_usage
+    label: 방문 기록
+  - key: ai_conversation_candidates
+    label: 대화 후보
+  - key: ai_transcript_validation_status
+    label: 대화 복원 검증 상태
+  - key: browser_storage_inventory_count
+    label: 저장소 항목 수
+    format: number
+  - key: risk_flags
+    label: 위험 신호
+  - key: triage_recommendation
+    label: 분류 권고
+  rules: []
+- id: browser-ai-conversation
+  label: AI 질문·답변 후보
+  types:
+  - browser-ai-conversation
+  - macos-browser-ai-conversation
+  core_columns:
+  - key: ai_conversation_candidate_count
+    label: 대화 후보 수
+    format: number
+  - key: question_count
+    label: 질문 수
+    format: number
+  - key: answer_count
+    label: 답변 수
+    format: number
+  - key: ai_service_counts
+    label: 서비스별 건수
+  - key: complete_pair_count
+    label: 완성된 문답 쌍
+    format: number
+  - key: transcript_completeness_score
+    label: 복원 완성도
+    format: number
+  - key: transcript_validation_status
+    label: 검증 상태
+  - key: browser
+    label: 브라우저
+  - key: profile
+    label: 프로필
+  - key: user
+    semantic: account
+    label: 사용자
+  aux_columns:
+  - key: source_path
+    semantic: path
+    label: 프로필 경로
+    format: path
+  - key: transcript_pair_count
+    label: 문답 쌍 수
+    format: number
+  - key: orphan_question_count
+    label: 짝 없는 질문 수
+    format: number
+  - key: orphan_answer_count
+    label: 짝 없는 답변 수
+    format: number
+  - key: pairing_confidence_summary
+    label: 쌍 신뢰도 요약
+  - key: source_storage_summary
+    label: 출처 저장소 요약
+  - key: conversation_candidates
+    label: 대화 후보 행
+  - key: transcript_pairs
+    label: 문답 쌍
+  - key: commercial_grade_blockers
+    label: 보고 등급 제약
+  rules: []
+- id: browser-storage-inventory
+  label: 브라우저 저장소 목록
+  types:
+  - browser-storage-inventory
+  - macos-browser-storage-inventory
+  core_columns:
+  - key: inventory_count
+    label: 저장소 항목 수
+    format: number
+  - key: sensitive_inventory_count
+    label: 민감 항목 수
+    format: number
+  - key: storage_type_counts
+    label: 저장소 종류별 수
+  - key: browser
+    label: 브라우저
+  - key: profile
+    label: 프로필
+  - key: user
+    semantic: account
+    label: 사용자
+  - key: source_path
+    semantic: path
+    label: 프로필 경로
+    format: path
+  aux_columns:
+  - key: storage_inventory
+    label: 저장소 항목
+  - key: browser_storage_review_profile
+    label: 검토 프로필
+  - key: validation_checks
+    label: 검증 점검
+  - key: privacy_legal_warning
+    label: 개인정보 주의
+  - key: browser_secret_legal_warning
+    label: 비밀값 취급 주의
+  rules: []
 rules:
 - id: browser.dl_from_filesharing
   family: browser-download

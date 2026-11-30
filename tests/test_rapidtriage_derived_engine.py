@@ -192,6 +192,8 @@ class CatalogSemanticTests(unittest.TestCase):
         # + WMI 구독 영속화 (1: wmi-persistence).
         # + web storage (2: browser-web-storage-entry, browser-web-storage-origin).
         # + Linux (10: shell history, auth log, auditd, cron, systemd, SSH, package, container, user, journald).
+        # + macOS 계열 (5: quarantine, TCC, LaunchAgent, 사용자 계정, APFS 스냅샷)
+        # + 브라우저 AI/저장소 계열 (3: ai-usage, ai-conversation, storage-inventory).
         for family in catalog.families:
             columns = [*family["core_columns"], *(family.get("aux_columns") or [])]
             tagged = [column for column in columns if column.get("semantic")]
