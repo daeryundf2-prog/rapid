@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import type { SourceMetadata, SourcePreview } from "../../api/viewer";
 import { lazyFeature } from "../../components/lazyFeature";
 import type { ViewerMode, ViewerTarget } from "../../contracts/viewer";
@@ -15,6 +16,17 @@ const MediaView = lazyFeature(() => import("./views/MediaView").then((m) => m.Me
 const SourceView = lazyFeature(() => import("./views/SourceView").then((m) => m.SourceView));
 const SqliteView = lazyFeature(() => import("./views/SqliteView").then((m) => m.SqliteView));
 const MetaView = lazyFeature(() => import("./views/MetaView").then((m) => m.MetaView));
+
+const FORMAT_VIEWS: Partial<Record<ViewerMode, { preload: () => void }>> = {
+  archive: ArchiveView,
+  document: DocumentView,
+  email: EmailView,
+  image: ImageView,
+  media: MediaView,
+  source: SourceView,
+  sqlite: SqliteView,
+  meta: MetaView,
+};
 
 export interface ViewerBodyProps {
   target: ViewerTarget;
@@ -39,6 +51,11 @@ export interface ViewerBodyProps {
 /** The active mode's view of the target: loading and error states first, then one view per mode. */
 export function ViewerBody(props: ViewerBodyProps) {
   const { target, mode, previewState, metadata, highlight } = props;
+  // Fetch the mode's view chunk alongside the preview (a deep link knows its mode before the
+  // preview arrives), so the view renders as soon as the preview does.
+  useEffect(() => {
+    FORMAT_VIEWS[mode]?.preload();
+  }, [mode]);
   const hexKey = `${target.sourcePath}|${highlight?.offset ?? ""}`;
   const preview = previewState.status === "ok" ? previewState.data : null;
   if (

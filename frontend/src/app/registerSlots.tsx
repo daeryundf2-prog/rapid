@@ -11,7 +11,7 @@ import { AnalysisProgressChip } from "../features/analysis/AnalysisProgressChip"
 import { useCaseDialogs } from "../features/case/dialogs";
 import { IntegritySeal } from "../features/case/IntegritySeal";
 import { fsExplorerOpen } from "../features/explorers/fsRoute";
-import { stageHasViewer, stageOf } from "../router";
+import { stageOf } from "../router";
 import { registerSlot, type SlotProps } from "../shell/slots";
 import { useRoute } from "../state/hooks";
 import { connectGridToShell } from "./gridBridge";
@@ -73,13 +73,6 @@ function TreeSlot() {
 /** 접수 shows the case summary; every other collection is the one DataGrid. */
 function GridSlot() {
   const { route } = useRoute();
-  // On a case grid the next row selection can open the viewer. Warm only its frame on idle.
-  const canOpenViewer = Boolean(route.runId && stageHasViewer(stageOf(route)));
-  useEffect(() => {
-    if (!canOpenViewer || !window.requestIdleCallback) return;
-    const id = window.requestIdleCallback(Viewer.preload);
-    return () => window.cancelIdleCallback(id);
-  }, [canOpenViewer]);
   // 분석 작업 nodes: header + history + the one DataGrid over the selected job's rows.
   if (route.runId && route.collection === "analysis") return <AnalysisPane />;
   // 통합 보기 (axiom-adoption §3.2): derived tables + original rows, not the DataGrid.

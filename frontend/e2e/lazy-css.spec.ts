@@ -108,3 +108,20 @@ test("evidence tree: muted count badges keep their fill; the tree region is posi
   await open(page, `#/case/${runId}/process`);
   await expect(page.getByTestId("tree-region")).toHaveCSS("position", "relative");
 });
+
+test("a lazy stylesheet that failed once is fetched again by 다시 시도", async ({ page }) => {
+  let requests = 0;
+  await page.route(/\/assets\/Viewer-[^/]+\.css$/, (route) => {
+    requests += 1;
+    return requests === 1 ? route.abort() : route.continue();
+  });
+  await open(page, `#/case/${runId}/explore/files`);
+  await page.locator('[role="grid"] [data-row-key="files:/candidates/1"]').click();
+  const alert = page.getByRole("alert").filter({ hasText: "화면을 불러오지 못했습니다" });
+  await expect(alert).toBeVisible();
+  await alert.getByRole("button", { name: "다시 시도" }).click();
+  const viewer = page.getByRole("region", { name: "원본 뷰어" });
+  await expect(viewer.locator(".viewer-title")).toBeVisible();
+  await expect(viewer).toHaveCSS("display", "flex");
+  expect(requests).toBe(2);
+});
