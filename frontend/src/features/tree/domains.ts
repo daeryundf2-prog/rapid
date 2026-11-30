@@ -1365,6 +1365,10 @@ export const DOMAINS: readonly DomainDef[] = [
           },
         ]),
       },
+      // 카카오톡 메모리 분석에서 나오는 행. kakaotalk-memory 종류를 받는 노드가 없어
+      // kakaotalk-memory-dump-skipped 가 어느 노드로도 도달되지 않았다(실제 사건 수집에서 확인).
+      // 분석 제외로 판정된 덤프도 "왜 제외됐나" 가 증거라 보여야 한다.
+      { id: "msg-kakao-memory", label: "카카오톡 메모리 분석", target: a("kakaotalk-memory") },
       { id: "msg-kakao-mac", label: "카카오톡(macOS)", target: a("kakaotalk-macos") },
       { id: "msg-eml-carved", label: `이메일(EML) ${CARVED_LABEL}`, target: carved([...CARVED_KINDS.email]) },
       // windows-messenger (plan r2-communication §3.1 M1): Teams·Slack·Discord·Telegram·WhatsApp·Skype·
