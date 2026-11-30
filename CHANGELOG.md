@@ -465,6 +465,14 @@
 
 ### Fixed
 
+- Collector error reasons read each code in its own number space: a busy
+  SQLite DB (`SQLITE_BUSY`/`LOCKED`) was `corrupt` and is now the new reason
+  `busy` (no shadow-copy advice), a closed pipe (`EPIPE`, errno 32) was
+  `locked` with the VSS next action and is now `io`, a bad gzip/zip/tar
+  stream was `io` and is now `corrupt`, and a parser-error row with a Win32
+  `winerror` beside the mapped `EACCES` follows the `winerror` (32/33
+  `locked`, 1392/1393 `corrupt`) as exceptions already did (D30 #15,
+  `tests/test_collector_error_reasons.py::SourceSpecificCodeTests`).
 - `DELETE /api/runs/{id}` on a queued or running run returned 204 and dropped
   it from the store while its worker kept writing: the run's status answered
   404 and its output folder stopped counting as busy, so another run could be

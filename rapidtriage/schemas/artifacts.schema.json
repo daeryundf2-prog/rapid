@@ -420,10 +420,11 @@
           },
           "reason": {
             "type": "string",
-            "description": "Why the collection failed, decided from the exception type and errno (core/collector_errors.py)",
+            "description": "Why the collection failed, decided from the exception type and the raising layer's code: Win32 winerror, SQLite result code, POSIX errno (core/collector_errors.py)",
             "enum": [
               "locked",
               "permission",
+              "busy",
               "io",
               "corrupt",
               "unknown"

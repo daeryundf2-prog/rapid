@@ -11,40 +11,51 @@ and its message, so the 분석관 could not tell them apart:
 ``permission``
     The ACL keeps the process out (another user's profile, ``Prefetch``).
     Re-running elevated works.
+``busy``
+    Another connection holds a database lock (SQLite ``BUSY``/``LOCKED``). The
+    bytes are fine; reading again once that program lets go works.
 ``io``
-    The read itself failed (device error, missing path, truncated read).
+    The read itself failed (device error, missing path, truncated read, a
+    closed pipe).
 ``corrupt``
     The bytes are not what the parser expects; a retry yields the same error.
 ``unknown``
     Anything else — a bug in the collector, usually.
 
-The classification uses the exception type, ``errno`` and (on Windows)
-``winerror`` only; it never matches on message text, which is localized by the
-OS and differs per Windows build.
+The classification uses the exception type and the code of the layer that
+raised it, each read in its own number space: the Win32 ``winerror``, the
+SQLite primary result code (``sqlite_errorcode``) and the POSIX ``errno``. It
+never matches on message text, which is localized by the OS and differs per
+Windows build.
 """
 
 from __future__ import annotations
 
 import binascii
 import errno
+import gzip
 import lzma
 import sqlite3
 import struct
+import tarfile
+import zipfile
 import zlib
 from collections.abc import Iterable, Mapping
 
 REASON_LOCKED = "locked"
 REASON_PERMISSION = "permission"
+REASON_BUSY = "busy"
 REASON_IO = "io"
 REASON_CORRUPT = "corrupt"
 REASON_UNKNOWN = "unknown"
 
 #: Every reason code, in triage order (what the analyst can act on first).
-PARSER_ERROR_REASONS = (REASON_LOCKED, REASON_PERMISSION, REASON_IO, REASON_CORRUPT, REASON_UNKNOWN)
+PARSER_ERROR_REASONS = (REASON_LOCKED, REASON_PERMISSION, REASON_BUSY, REASON_IO, REASON_CORRUPT, REASON_UNKNOWN)
 
 REASON_LABELS_KO = {
     REASON_LOCKED: "윈도우가 잠근 파일 (섀도 복사본 필요)",
     REASON_PERMISSION: "권한 부족 (권한 상승 후 재수집)",
+    REASON_BUSY: "다른 연결이 데이터베이스를 잠금 (잠금이 풀린 뒤 재수집)",
     REASON_IO: "입출력 오류",
     REASON_CORRUPT: "파일 손상·형식 불일치",
     REASON_UNKNOWN: "원인 미상",
@@ -65,12 +76,19 @@ _PERMISSION_WINERRORS = frozenset({5, 1314, 1326})
 # ERROR_FILE_CORRUPT / ERROR_DISK_CORRUPT / ERROR_INVALID_EA_HANDLE(registry).
 _CORRUPT_WINERRORS = frozenset({1392, 1393, 1015})
 
-# POSIX locks plus the two Windows sharing/lock codes that reach ``errno``
-# unmapped (``OSError(32, ...)`` raised from a Win32 call).
-_LOCKED_ERRNOS = frozenset(
-    {errno.EBUSY, errno.ETXTBSY, errno.EAGAIN, errno.EWOULDBLOCK, errno.EDEADLK, 32, 33}
-)
+# POSIX errno only: Win32 codes arrive as ``winerror`` (Python maps them to an
+# errno such as EACCES), so a bare errno 32/33 is EPIPE/EDOM, never a lock.
+_LOCKED_ERRNOS = frozenset({errno.EBUSY, errno.ETXTBSY, errno.EAGAIN, errno.EWOULDBLOCK, errno.EDEADLK})
 _PERMISSION_ERRNOS = frozenset({errno.EACCES, errno.EPERM})
+
+# SQLite primary result codes (``sqlite_errorcode & 0xff``).
+_SQLITE_BUSY_CODES = frozenset({5, 6})  # SQLITE_BUSY, SQLITE_LOCKED
+_SQLITE_PERMISSION_CODES = frozenset({3, 23})  # SQLITE_PERM, SQLITE_AUTH
+_SQLITE_IO_CODES = frozenset({10, 13, 14})  # SQLITE_IOERR, SQLITE_FULL, SQLITE_CANTOPEN
+
+#: Decoder errors that subclass ``OSError`` or ``Exception`` but mean the bytes
+#: are not the format (checked before the ``OSError`` → ``io`` rule).
+_FORMAT_ERROR_TYPES: tuple[type[BaseException], ...] = (gzip.BadGzipFile, zipfile.BadZipFile, tarfile.ReadError)
 
 #: Exception types that mean "the bytes are not what this parser expects".
 #: ``ValueError`` covers ``json.JSONDecodeError``, ``UnicodeDecodeError`` and
@@ -86,27 +104,52 @@ _CORRUPT_TYPES: tuple[type[BaseException], ...] = (
 )
 
 
-def classify_collector_error(exc: BaseException) -> str:
-    """Reason code for an exception that ended (part of) a collection."""
-    winerror = getattr(exc, "winerror", None)
-    if isinstance(winerror, int):
+def _int_code(value: object) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _reason_from_codes(*, winerror: int | None, sqlite_code: int | None, number: int | None) -> str | None:
+    """Reason from the raising layer's own code, most specific layer first; ``None`` when no code decides."""
+    if winerror is not None:
         if winerror in _LOCKED_WINERRORS:
             return REASON_LOCKED
         if winerror in _PERMISSION_WINERRORS:
             return REASON_PERMISSION
         if winerror in _CORRUPT_WINERRORS:
             return REASON_CORRUPT
-    number = getattr(exc, "errno", None)
-    if isinstance(number, int):
+    if sqlite_code is not None:
+        primary = sqlite_code & 0xFF
+        if primary in _SQLITE_BUSY_CODES:
+            return REASON_BUSY
+        if primary in _SQLITE_PERMISSION_CODES:
+            return REASON_PERMISSION
+        if primary in _SQLITE_IO_CODES:
+            return REASON_IO
+        return REASON_CORRUPT
+    if number is not None:
         if number in _LOCKED_ERRNOS:
             return REASON_LOCKED
         if number in _PERMISSION_ERRNOS:
             return REASON_PERMISSION
+    return None
+
+
+def classify_collector_error(exc: BaseException) -> str:
+    """Reason code for an exception that ended (part of) a collection."""
+    coded = _reason_from_codes(
+        winerror=_int_code(getattr(exc, "winerror", None)),
+        sqlite_code=_int_code(getattr(exc, "sqlite_errorcode", None)) if isinstance(exc, sqlite3.Error) else None,
+        number=_int_code(getattr(exc, "errno", None)) if isinstance(exc, OSError) else None,
+    )
+    if coded is not None:
+        return coded
+    if isinstance(exc, _FORMAT_ERROR_TYPES):
+        return REASON_CORRUPT
     if isinstance(exc, PermissionError):
         return REASON_PERMISSION
     if isinstance(exc, OSError):
         # Every remaining OSError is the read itself failing (EIO, ENOENT,
-        # ENODEV, a timed-out network path).
+        # ENODEV, EPIPE, a timed-out network path).
         return REASON_IO
     if isinstance(exc, _CORRUPT_TYPES):
         return REASON_CORRUPT
@@ -116,23 +159,28 @@ def classify_collector_error(exc: BaseException) -> str:
 def classify_row_parser_error(details: Mapping[str, object]) -> str:
     """Reason code for a provider row flagged ``parser_error``.
 
-    The provider knows best: a row may carry its own ``reason`` or the ``errno``
-    of the failed read. Without either, a parser-error row means the provider
-    reached the data and could not parse it.
+    The provider knows best: a row may carry its own ``reason`` /
+    ``reason_code`` (classified where the exception was caught) or the
+    ``winerror`` / ``sqlite_errorcode`` / ``errno`` of the failed read.
+    Without any of these, a parser-error row means the provider reached the
+    data and could not parse it.
     """
     if not isinstance(details, Mapping):
         return REASON_CORRUPT
-    reason = details.get("reason")
-    if isinstance(reason, str) and reason in PARSER_ERROR_REASONS:
-        return reason
-    number = details.get("errno")
-    if isinstance(number, int) and not isinstance(number, bool):
-        if number in _LOCKED_ERRNOS:
-            return REASON_LOCKED
-        if number in _PERMISSION_ERRNOS:
-            return REASON_PERMISSION
-        if number == errno.EIO:
-            return REASON_IO
+    for key in ("reason", "reason_code"):
+        reason = details.get(key)
+        if isinstance(reason, str) and reason in PARSER_ERROR_REASONS:
+            return reason
+    number = _int_code(details.get("errno"))
+    coded = _reason_from_codes(
+        winerror=_int_code(details.get("winerror")),
+        sqlite_code=_int_code(details.get("sqlite_errorcode")),
+        number=number,
+    )
+    if coded is not None:
+        return coded
+    if number is not None:
+        return REASON_IO
     return REASON_CORRUPT
 
 

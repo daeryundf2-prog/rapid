@@ -9,11 +9,17 @@ file (re-running changes nothing).
 from __future__ import annotations
 
 import errno
+import gzip
+import io
 import json
+import os
+import sqlite3
 import struct
 import tempfile
 import unittest
+import zipfile
 from collections.abc import Iterable
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
@@ -33,12 +39,16 @@ if HAS_FASTAPI:
         group_problems,
     )
 
-from rapidtriage.core.artifacts import run_artifact_collection
+from rapidtriage.core.artifacts import (
+    run_artifact_collection,
+)
 from rapidtriage.core.collector_errors import (
     LOCKED_NEXT_ACTION_KO,
     classify_collector_error,
     classify_row_parser_error,
+    collector_error_entry,
     merge_reason_counts,
+    reason_next_actions,
 )
 from rapidtriage.core.jobs import RunJobStore
 from rapidtriage.core.models import ArtifactRecord
@@ -97,9 +107,9 @@ class ClassificationTests(unittest.TestCase):
     def test_errno_and_exception_type_decide_the_reason(self) -> None:
         self.assertEqual(classify_collector_error(PermissionError(errno.EACCES, "denied")), "permission")
         self.assertEqual(classify_collector_error(PermissionError(errno.EPERM, "denied")), "permission")
-        # ERROR_SHARING_VIOLATION, both as winerror and raised with errno 32.
+        # ERROR_SHARING_VIOLATION arrives as winerror; a bare errno 32 is POSIX EPIPE (D30 #15).
         self.assertEqual(classify_collector_error(windows_sharing_violation()), "locked")
-        self.assertEqual(classify_collector_error(OSError(32, "sharing violation")), "locked")
+        self.assertEqual(classify_collector_error(OSError(errno.EPIPE, "broken pipe")), "io")
         self.assertEqual(classify_collector_error(OSError(errno.EBUSY, "busy")), "locked")
         self.assertEqual(classify_collector_error(OSError(errno.EIO, "device error")), "io")
         self.assertEqual(classify_collector_error(FileNotFoundError(errno.ENOENT, "gone")), "io")
@@ -113,12 +123,71 @@ class ClassificationTests(unittest.TestCase):
         self.assertEqual(classify_collector_error(RuntimeError("Permission denied: file is locked")), "unknown")
         self.assertEqual(classify_collector_error(OSError(errno.EIO, "액세스가 거부되었습니다")), "io")
 
-    def test_parser_error_rows_use_provider_errno_then_fall_back_to_corrupt(self) -> None:
+    def test_parser_error_rows_use_provider_codes_then_fall_back_to_corrupt(self) -> None:
         self.assertEqual(classify_row_parser_error({"errno": errno.EACCES}), "permission")
-        self.assertEqual(classify_row_parser_error({"errno": 32}), "locked")
+        self.assertEqual(classify_row_parser_error({"errno": errno.EBUSY}), "locked")
+        self.assertEqual(classify_row_parser_error({"errno": errno.EPIPE}), "io")
         self.assertEqual(classify_row_parser_error({"errno": errno.EIO}), "io")
         self.assertEqual(classify_row_parser_error({"reason": "locked"}), "locked")
         self.assertEqual(classify_row_parser_error({"error": "unparsable record"}), "corrupt")
+
+
+class SourceSpecificCodeTests(unittest.TestCase):
+    """D30 #15: Win32 codes, POSIX errno, SQLite result codes and decoder types each mean their own thing."""
+
+    def entry(self, exc: BaseException) -> dict[str, object]:
+        return collector_error_entry(exc, kind="test", collector_name="test")
+
+    def raised(self, action) -> BaseException:
+        try:
+            action()
+        except Exception as exc:  # noqa: BLE001 - the real exception is the fixture
+            return exc
+        self.fail("expected an exception")
+
+    def test_real_decoder_pipe_and_sqlite_failures(self) -> None:
+        bad_gzip = self.raised(lambda: gzip.decompress(b"bad sample"))
+        self.assertEqual(self.entry(bad_gzip)["reason"], "corrupt")
+        bad_zip = self.raised(lambda: zipfile.ZipFile(io.BytesIO(b"not a zip")))
+        self.assertEqual(self.entry(bad_zip)["reason"], "corrupt")
+
+        read_end, write_end = os.pipe()
+        os.close(read_end)
+        try:
+            broken_pipe = self.raised(lambda: os.write(write_end, b"x"))
+        finally:
+            os.close(write_end)
+        self.assertEqual(broken_pipe.errno, errno.EPIPE)
+        self.assertEqual(self.entry(broken_pipe)["reason"], "io")
+        self.assertNotIn("next_action", self.entry(broken_pipe))
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            path = Path(tmp_dir) / "sample.db"
+            holder, reader = (sqlite3.connect(path, timeout=0) for _ in range(2))
+            try:
+                holder.execute("CREATE TABLE sample (n)")
+                holder.execute("BEGIN EXCLUSIVE")
+                busy = self.raised(lambda: reader.execute("SELECT * FROM sample").fetchall())
+            finally:
+                holder.close()
+                reader.close()
+            garbage = Path(tmp_dir) / "garbage.db"
+            garbage.write_bytes(b"x" * 4096)
+            with closing(sqlite3.connect(garbage)) as connection:
+                not_a_db = self.raised(lambda: connection.execute("SELECT * FROM sqlite_master").fetchall())
+        self.assertEqual(self.entry(busy)["reason"], "busy")
+        self.assertNotIn("next_action", self.entry(busy))
+        self.assertEqual(self.entry(not_a_db)["reason"], "corrupt")
+
+    def test_win32_code_decides_over_the_mapped_errno_on_both_paths(self) -> None:
+        expected = {32: "locked", 33: "locked", 5: "permission", 1314: "permission", 1392: "corrupt", 1393: "corrupt"}
+        for winerror, reason in expected.items():
+            with self.subTest(winerror=winerror):
+                error = PermissionError(errno.EACCES, "synthetic")
+                error.winerror = winerror  # type: ignore[attr-defined]
+                self.assertEqual(classify_collector_error(error), reason)
+                self.assertEqual(classify_row_parser_error({"winerror": winerror, "errno": errno.EACCES}), reason)
+        self.assertEqual(reason_next_actions({"locked": 1, "busy": 1, "io": 1}), [LOCKED_NEXT_ACTION_KO])
 
 
 class PayloadReasonTests(unittest.TestCase):
