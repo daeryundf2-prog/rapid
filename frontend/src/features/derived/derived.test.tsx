@@ -264,6 +264,8 @@ describe("RDP direction · EXIF state · auto logon", () => {
       expect(tabCore).toContain("navigation_index");
       expect(familyById("browser-omnibox-shortcut")?.core_columns[0]?.key).toBe("typed_text");
       // + hosts 파일 항목 (1: hosts-entry).
+      // + R6 S2 lane A (1: av-product-presence).
+      // + execution gaps (3: recent-apps, recent-apps-item, superfetch).
       expect(familyById("sam-account")?.core_columns.find((c) => c.key === "user_name")?.semantic).toBe(
         "account",
       );

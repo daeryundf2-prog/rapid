@@ -1,5 +1,5 @@
 {
- "version": "0e87119eb21ad1a6",
+ "version": "d9c88089b8900fef",
  "families": [
   {
    "id": "sam-account",
@@ -5634,6 +5634,264 @@
    ]
   },
   {
+   "id": "recent-apps",
+   "label": "RecentApps 실행 프로그램",
+   "types": [
+    "recent-apps-entry"
+   ],
+   "core_columns": [
+    {
+     "key": "last_run_at",
+     "label": "마지막 실행",
+     "aliases": [
+      "timestamp"
+     ],
+     "format": "time",
+     "ts_kind": "run"
+    },
+    {
+     "key": "executable_path",
+     "semantic": "path",
+     "label": "실행 파일 경로",
+     "aliases": [
+      "app_path"
+     ],
+     "format": "path"
+    },
+    {
+     "key": "executable_name",
+     "label": "실행 파일"
+    },
+    {
+     "key": "launch_count",
+     "label": "실행 횟수",
+     "format": "number"
+    },
+    {
+     "key": "app_id",
+     "label": "앱 ID",
+     "format": "mono"
+    },
+    {
+     "key": "recent_item_count",
+     "label": "최근 항목 수",
+     "format": "number"
+    },
+    {
+     "key": "user",
+     "semantic": "account",
+     "label": "사용자 프로필"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "key_last_written_at",
+     "label": "키 마지막 기록",
+     "format": "time",
+     "ts_kind": "last-written"
+    },
+    {
+     "key": "app_guid",
+     "label": "앱 GUID",
+     "format": "mono"
+    },
+    {
+     "key": "user_sid",
+     "semantic": "account",
+     "label": "사용자 SID",
+     "format": "sid"
+    },
+    {
+     "key": "key_path",
+     "label": "키 경로",
+     "aliases": [
+      "key"
+     ],
+     "format": "path"
+    },
+    {
+     "key": "evidence_note",
+     "label": "참고"
+    }
+   ],
+   "rules": [
+    "execution.suspicious_path",
+    "antiforensics.tool_present"
+   ]
+  },
+  {
+   "id": "recent-apps-item",
+   "label": "RecentApps 최근 항목",
+   "types": [
+    "recent-apps-item"
+   ],
+   "core_columns": [
+    {
+     "key": "last_accessed_at",
+     "label": "마지막 접근",
+     "aliases": [
+      "timestamp"
+     ],
+     "format": "time",
+     "ts_kind": "last-accessed"
+    },
+    {
+     "key": "item_path",
+     "semantic": "path",
+     "label": "파일 경로",
+     "format": "path"
+    },
+    {
+     "key": "file_name",
+     "label": "파일 이름",
+     "aliases": [
+      "display_name"
+     ]
+    },
+    {
+     "key": "application",
+     "label": "연 프로그램",
+     "aliases": [
+      "app_id"
+     ]
+    },
+    {
+     "key": "user",
+     "semantic": "account",
+     "label": "사용자 프로필"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "key_last_written_at",
+     "label": "키 마지막 기록",
+     "format": "time",
+     "ts_kind": "last-written"
+    },
+    {
+     "key": "app_guid",
+     "label": "앱 GUID",
+     "format": "mono"
+    },
+    {
+     "key": "item_guid",
+     "label": "항목 GUID",
+     "format": "mono"
+    },
+    {
+     "key": "key_path",
+     "label": "키 경로",
+     "aliases": [
+      "key"
+     ],
+     "format": "path"
+    },
+    {
+     "key": "evidence_note",
+     "label": "참고"
+    }
+   ],
+   "rules": []
+  },
+  {
+   "id": "superfetch",
+   "label": "SuperFetch 실행 흔적(Ag*.db)",
+   "types": [
+    "superfetch-db",
+    "superfetch-path-candidate"
+   ],
+   "core_columns": [
+    {
+     "key": "path_candidate",
+     "semantic": "path",
+     "label": "실행 파일 경로 후보",
+     "format": "path"
+    },
+    {
+     "key": "executable_name",
+     "label": "실행 파일"
+    },
+    {
+     "key": "entry_name",
+     "label": "파일 이름"
+    },
+    {
+     "key": "container_format",
+     "label": "컨테이너"
+    },
+    {
+     "key": "modified_at",
+     "label": "파일 수정 시각",
+     "aliases": [
+      "timestamp"
+     ],
+     "format": "time",
+     "ts_kind": "last-written"
+    },
+    {
+     "key": "size",
+     "label": "파일 크기",
+     "format": "bytes"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "volume_device",
+     "semantic": "device",
+     "label": "볼륨 장치 경로",
+     "format": "mono"
+    },
+    {
+     "key": "decompression_status",
+     "label": "압축 해제 상태"
+    },
+    {
+     "key": "scanned_bytes",
+     "label": "스캔 바이트",
+     "format": "number"
+    },
+    {
+     "key": "scan_truncated",
+     "label": "스캔 잘림",
+     "value_labels": {
+      "true": "예",
+      "false": "아니요"
+     }
+    },
+    {
+     "key": "path_candidate_count",
+     "label": "경로 후보 수",
+     "format": "number"
+    },
+    {
+     "key": "executable_name_candidate_count",
+     "label": "실행 파일명 후보 수",
+     "format": "number"
+    },
+    {
+     "key": "candidate_only",
+     "label": "후보 전용",
+     "value_labels": {
+      "true": "예",
+      "false": "아니요"
+     }
+    },
+    {
+     "key": "validation_guidance",
+     "label": "검증 안내"
+    },
+    {
+     "key": "source_path",
+     "label": "원본 경로",
+     "format": "path"
+    }
+   ],
+   "rules": [
+    "execution.suspicious_path",
+    "antiforensics.tool_present"
+   ]
+  },
+  {
    "id": "startup-item",
    "label": "시작 프로그램",
    "types": [
@@ -8478,94 +8736,6 @@
     }
    ],
    "aux_columns": [],
-   "rules": []
-  },
-  {
-   "id": "hosts-entry",
-   "label": "hosts 항목",
-   "types": [
-    "hosts-entry",
-    "hosts-file"
-   ],
-   "core_columns": [
-    {
-     "key": "modified_at",
-     "label": "파일 수정",
-     "format": "time",
-     "ts_kind": "modified"
-    },
-    {
-     "key": "host_name",
-     "label": "호스트 이름"
-    },
-    {
-     "key": "address",
-     "label": "가리키는 주소",
-     "format": "mono"
-    },
-    {
-     "key": "redirect_kind",
-     "label": "주소 성격"
-    },
-    {
-     "key": "risk_flags",
-     "label": "위험 표시"
-    },
-    {
-     "key": "host_names",
-     "label": "같은 줄의 이름들"
-    },
-    {
-     "key": "line_number",
-     "label": "줄 번호",
-     "format": "number"
-    },
-    {
-     "key": "entry_count",
-     "label": "항목 수",
-     "format": "number"
-    },
-    {
-     "key": "raw_line",
-     "label": "원문",
-     "format": "mono"
-    },
-    {
-     "key": "source_path",
-     "semantic": "path",
-     "label": "파일 경로",
-     "format": "path"
-    }
-   ],
-   "aux_columns": [
-    {
-     "key": "comment_line_count",
-     "label": "주석 줄 수",
-     "format": "number"
-    },
-    {
-     "key": "unparsed_line_count",
-     "label": "해석 못 한 줄",
-     "format": "number"
-    },
-    {
-     "key": "has_entries",
-     "label": "항목 있음"
-    },
-    {
-     "key": "scan_truncated",
-     "label": "스캔 잘림"
-    },
-    {
-     "key": "source_size",
-     "label": "파일 크기",
-     "format": "bytes"
-    },
-    {
-     "key": "validation_guidance",
-     "label": "검증 안내"
-    }
-   ],
    "rules": []
   },
   {

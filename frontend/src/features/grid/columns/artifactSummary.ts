@@ -687,6 +687,29 @@ export function summarizeArtifact(
       detail: firstStr(details, ["feature_label", "value_name"]) ?? "",
     };
   }
+  if (type === "recent-apps-entry") {
+    const exe = firstStr(details, ["executable_path", "app_id"]);
+    const count = num(details.launch_count);
+    return {
+      title: exe ? baseName(exe) || exe : name,
+      detail: [exe, count !== null ? `${count}회` : ""].filter(Boolean).join(" · "),
+    };
+  }
+  if (type === "recent-apps-item") {
+    const path = firstStr(details, ["item_path", "display_name"]);
+    return {
+      title: path ? baseName(path) || path : name,
+      detail: [path, str(details.application)].filter(Boolean).join(" · "),
+    };
+  }
+  if (type.startsWith("superfetch-")) {
+    const candidate = strOrNull(details.path_candidate);
+    if (candidate) return { title: baseName(candidate) || candidate, detail: candidate };
+    return {
+      title: firstStr(details, ["entry_name"]) ?? name,
+      detail: [str(details.container_format), str(details.decompression_status)].filter(Boolean).join(" · "),
+    };
+  }
   if (["linux-utmp", "linux-wtmp", "linux-btmp", "linux-lastlog"].includes(type)) {
     const uid = strOrNull(details.uid);
     return {

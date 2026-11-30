@@ -65,6 +65,8 @@ KNOWN_DYNAMIC_ARTIFACT_TYPES = {
     "execution-feature-usage",
     "registry-taskband-pin",
     "registry-taskband-summary",
+    "recent-apps-entry",
+    "recent-apps-item",
     "linux-utmp",
     "linux-wtmp",
     "linux-btmp",
