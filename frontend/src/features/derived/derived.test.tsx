@@ -206,6 +206,12 @@ describe("RDP direction · EXIF state · auto logon", () => {
       );
       expect(familyById("media-image")?.core_columns.some((c) => c.derive === "exif_status")).toBe(true);
       expect(familyById("rdp")?.core_columns.some((c) => c.derive === "rdp_direction")).toBe(true);
+      // "실제 데이터가 들어있는 문서": 쪽 수·단어 수 decide whether to open one, so they are
+      // default columns of the document family, not entries of the column menu.
+      const documentCore = familyById("document")?.core_columns.map((c) => c.key) ?? [];
+      expect(documentCore).toContain("page_count");
+      expect(documentCore).toContain("word_count");
+      expect(familyById("document")?.aux_columns.map((c) => c.key)).not.toContain("page_count");
       // Every family of the backend catalogue was reviewed for semantic tags: 54 + r2 M1 (3) + M4 (1) + M2 (6) + M3 (2)
       // + console fix (cloud-sync split 2, messenger-error 1) + r3 O1 (10)
       // + r3 O3 (3: ntfs-timestamp-mismatch, ntfs-logfile-transaction, carved-file)

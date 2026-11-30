@@ -1,5 +1,5 @@
 {
- "version": "ef31f049a3fe1c7b",
+ "version": "67eabcdef9a25728",
  "families": [
   {
    "id": "sam-account",
@@ -3079,6 +3079,16 @@
     {
      "key": "company",
      "label": "회사"
+    },
+    {
+     "key": "page_count",
+     "label": "쪽 수",
+     "format": "number"
+    },
+    {
+     "key": "word_count",
+     "label": "단어 수",
+     "format": "number"
     }
    ],
    "aux_columns": [
@@ -3112,16 +3122,6 @@
      "aliases": [
       "total_edit_time_seconds"
      ]
-    },
-    {
-     "key": "page_count",
-     "label": "쪽 수",
-     "format": "number"
-    },
-    {
-     "key": "word_count",
-     "label": "단어 수",
-     "format": "number"
     },
     {
      "key": "keywords",
