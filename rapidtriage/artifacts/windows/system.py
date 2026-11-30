@@ -6108,10 +6108,16 @@ def wer_time_to_iso(value: str) -> str:
 
 
 def unique_preserve_order(values: list[str]) -> list[str]:
+    """순서를 지키며 중복을 지운다. 빈 값은 버린다.
+
+    호출하는 쪽이 ``"flag" if condition else ""`` 로 목록을 만드는 자리가 있어서, 조건이
+    거짓이면 빈 문자열이 그대로 위험 표시에 남았다(실제 사건 수집의 아이콘 캐시 행 2건).
+    화면에는 빈 칩으로 보인다.
+    """
     unique: list[str] = []
     seen: set[str] = set()
     for value in values:
-        if value in seen:
+        if not value or value in seen:
             continue
         seen.add(value)
         unique.append(value)
