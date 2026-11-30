@@ -401,6 +401,28 @@ class ExplorersApiTests(unittest.TestCase):
         self.assertIn("목록에 없습니다", self.get("/media/similar", ref=self.ref("missing.jpg"), expect=404)["detail"])
         self.assertIn("pHash", self.get("/media/similar", ref=self.ref("nophash.jpg"), expect=409)["detail"])
 
+    def test_similar_media_reference_is_the_requested_image_only(self) -> None:
+        def row(path: str, bits: str, sha: str) -> dict[str, object]:
+            return {"artifact_type": "media-image", "path": path, "details": {"perceptual_hash": bits, "hashes": {"sha256": sha}}}
+
+        upper, lower, other = "snap/Page.png", "snap/page.png", "snap/other.png"
+        for order in ((upper, lower), (lower, upper)):
+            pair = {upper: row(upper, "0" * 16, "a" * 64), lower: row(lower, "0" * 15 + "f", "b" * 64)}
+            rows = [*(pair[name] for name in order), row(other, "0" * 16, "a" * 64)]
+            index = media_similar.build_media_index((), {"artifacts": rows}, Path("fixture.json"))
+            ref = media_similar.require_ref(index, lower)
+            self.assertEqual((ref.path, ref.record_index), (lower, order.index(lower)))
+            # other.png shares a hash with Page.png only: never a same-hash match of page.png.
+            result = media_similar.similar_media(index, ref, max_distance=16, limit=10)
+            self.assertEqual([(i["path"], i["same_hash"]) for i in result["items"]], [(other, False), (upper, False)])
+            self.assertEqual(result["counts"]["same_hash"], 0)
+            # Asked from Page.png, its true same-hash neighbour is reported and page.png is not dropped.
+            from_upper = media_similar.similar_media(index, media_similar.require_ref(index, upper), max_distance=16, limit=10)
+            self.assertEqual([(i["path"], i["same_hash"]) for i in from_upper["items"]], [(other, True), (lower, False)])
+            with self.assertRaises(media_similar.HTTPException) as ambiguous:
+                media_similar.require_ref(index, "SNAP/PAGE.png")
+            self.assertEqual(ambiguous.exception.status_code, 409)
+
     def test_media_groups_by_camera_and_date(self) -> None:
         cameras = self.get("/media/groups", by="camera")
         self.assertEqual([(g["label"], g["count"]) for g in cameras["groups"]], [("Apple iPhone 13 Pro", 2), ("카메라 정보 없음", 4)])

@@ -72,6 +72,7 @@ class MediaIndex:
     key: tuple[object, ...]
     entries: list[MediaEntry] = field(default_factory=list)
     by_path: dict[str, int] = field(default_factory=dict)
+    by_folded_path: dict[str, list[int]] = field(default_factory=dict)
     rows: int = 0
     with_phash: int = 0
     truncated: bool = False
@@ -126,7 +127,10 @@ def build_media_index(key: tuple[object, ...], payload: Mapping[str, object], pa
             captured_at=captured,
             color=parse_color_signature(details.get("color_signature")),
         )
-        index.by_path.setdefault(path_key(path), len(index.entries))
+        index.by_path.setdefault(path, len(index.entries))
+        folded = index.by_folded_path.setdefault(path_key(path), [])
+        if all(index.entries[other].path != path for other in folded):
+            folded.append(len(index.entries))
         index.entries.append(entry)
         if phash is not None:
             index.with_phash += 1
@@ -191,9 +195,16 @@ def require_ref(index: MediaIndex, ref: str | None) -> MediaEntry:
         raise HTTPException(status_code=422, detail="ref(기준 이미지 경로)를 지정하세요")
     if len(text) > 4096 or any(ord(char) < 0x20 for char in text):
         raise HTTPException(status_code=422, detail="ref(기준 이미지 경로)가 올바르지 않습니다")
-    position = index.by_path.get(path_key(text))
+    # The exact recorded path first; a case/separator alias only when it names one recorded path
+    # (``Page.png`` and ``page.png`` are two files: picking either would answer for the wrong image).
+    position = index.by_path.get(text)
     if position is None:
-        raise HTTPException(status_code=404, detail="기준 이미지가 이미지 아티팩트 목록에 없습니다")
+        aliases = index.by_folded_path.get(path_key(text), [])
+        if len(aliases) > 1:
+            raise HTTPException(status_code=409, detail="기준 이미지 경로가 대소문자·구분자만 다른 여러 이미지와 일치합니다. 정확한 경로를 지정하세요")
+        if not aliases:
+            raise HTTPException(status_code=404, detail="기준 이미지가 이미지 아티팩트 목록에 없습니다")
+        position = aliases[0]
     entry = index.entries[position]
     if entry.phash is None:
         raise HTTPException(status_code=409, detail="기준 이미지에 pHash(지각 해시)가 없어 유사 사진을 찾을 수 없습니다")
@@ -228,10 +239,11 @@ def _item(entry: MediaEntry, distance: int, ref: MediaEntry) -> dict[str, object
 def similar_media(index: MediaIndex, ref: MediaEntry, *, max_distance: int, limit: int) -> dict[str, object]:
     matches: list[tuple[int, str, MediaEntry]] = []
     same_hash = 0
-    ref_key = path_key(ref.path)
     assert ref.phash is not None
     for entry in index.entries:
-        if entry.phash is None or path_key(entry.path) == ref_key:
+        # Only the reference row itself (and repeat rows of its exact path) is left out; a
+        # different file whose path merely folds to the same key is a real neighbour.
+        if entry.phash is None or entry.record_index == ref.record_index or entry.path == ref.path:
             continue
         distance = (entry.phash ^ ref.phash).bit_count()
         if ref.sha256 and entry.sha256 == ref.sha256:
