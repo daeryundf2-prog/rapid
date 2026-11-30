@@ -150,22 +150,31 @@ function RunProgress({ run }: { run: RunWithProgress }) {
     announced.current = sentence;
   }, [status, stage, name]);
 
+  const [staleHead, ...staleAge] = stale.split(" · ");
+
   // "런 682636ce… · 완료 · 오류 0", then the run actions as their own group (visual-polish §0).
+  // The bar folds the lower-priority facts first as it narrows (#121 review, shell.css): the plan
+  // line yields with "…" (진행 상세 has it all), then the elapsed time, the heartbeat age, "서버
+  // 재시작" and the run id step aside, so the status, 오류 n and the run's action stay on the bar.
   return (
     <div className="status-run" data-testid="status-run">
       <span className="status-group">
-        <span className="mono" title={run.run_id}>
+        <span className="mono status-run-id" title={run.run_id}>
           런 {run.run_id.slice(0, 8)}…
         </span>
-        <StatusSep />
+        <StatusSep className="status-run-id" />
         <StatusBadge status={String(run.status)} />
         {text ? (
-          <>
-            <StatusSep />
-            <span className="status-text">{text}</span>
-          </>
+          // The divider rides inside the line, so a line squeezed to nothing leaves no double rule.
+          <span className="status-text status-plan" title={text}>
+            <span>
+              <StatusSep />
+              <span>{text}</span>
+            </span>
+          </span>
         ) : null}
-        {active && total > 0 ? (
+        {/* A run whose heartbeat stopped is not moving: 응답 없음 replaces its progress bar. */}
+        {active && total > 0 && !stale ? (
           <progress
             className="status-progress"
             max={total}
@@ -176,21 +185,22 @@ function RunProgress({ run }: { run: RunWithProgress }) {
         {stale ? (
           <>
             <StatusSep />
-            <span className="status-errors" data-testid="status-stale">
-              {stale}
+            <span className="status-errors" data-testid="status-stale" title={stale}>
+              {staleHead}
+              {staleAge.length ? <span className="status-stale-age"> · {staleAge.join(" · ")}</span> : null}
             </span>
           </>
         ) : null}
         {status === "interrupted" ? (
           <>
-            <StatusSep />
-            <span>서버 재시작</span>
+            <StatusSep className="status-restart" />
+            <span className="status-restart">서버 재시작</span>
           </>
         ) : null}
         {active && Number.isFinite(started) ? (
           <>
-            <StatusSep />
-            <span>{formatElapsed(now - started)} 경과</span>
+            <StatusSep className="status-elapsed" />
+            <span className="status-elapsed">{formatElapsed(now - started)} 경과</span>
           </>
         ) : null}
         <StatusSep />
@@ -225,8 +235,8 @@ function RunProgress({ run }: { run: RunWithProgress }) {
 }
 
 /** Visual separator between status-bar facts (not read out): a 1px × 14px rule (review #8). */
-function StatusSep() {
-  return <span className="status-sep" aria-hidden="true" />;
+function StatusSep({ className }: { className?: string }) {
+  return <span className={className ? `status-sep ${className}` : "status-sep"} aria-hidden="true" />;
 }
 
 const TZ_OPTIONS: ReadonlyArray<[string, string]> = [
