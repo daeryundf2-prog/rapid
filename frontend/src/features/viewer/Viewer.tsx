@@ -429,7 +429,6 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
           modes.some((m) => m.mode === "sqlite" && m.available),
         )
       : null;
-  const citeCommand = byId(VIEWER_COMMAND_IDS.cite);
   const openRecordLocation = (open: RecordOpen) => {
     if (!target) return;
     if (open.kind === "route") {
@@ -535,13 +534,7 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
       <FlagBanner key={row?.rowKey ?? key ?? "none"} row={row} />
       {/* 함께 볼 것 (F19): ±5분 · 같은 대상 · 같은 원본 파일 with counts and keys. */}
       {target && row && headModel ? (
-        <RecordHead
-          model={headModel}
-          target={target}
-          row={row}
-          cite={{ reason: citeCommand.disabledReason?.(ctx), run: () => runCommand(citeCommand) }}
-          onOpen={openRecordLocation}
-        />
+        <RecordHead model={headModel} target={target} row={row} onOpen={openRecordLocation} />
       ) : null}
       {target ? <PivotStrip row={row} runId={target.runId} /> : null}
       <ModeTabs modes={modes} active={activeMode} onSelect={selectMode} recordFirst={recordFirst} />
