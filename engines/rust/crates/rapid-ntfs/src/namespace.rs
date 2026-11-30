@@ -9,10 +9,16 @@ pub struct FileSlot {
     pub directory: bool,
     pub reparse: bool,
     pub reparse_header: Option<ReparseHeader>,
-    pub names: Vec<(u64, String)>,
+    pub names: Vec<FileName>,
     pub last_write_ticks: Option<u64>,
     pub unnamed_size: Option<u64>,
     pub has_attribute_list: bool,
+}
+
+pub struct FileName {
+    pub parent: u64,
+    pub name: String,
+    pub dos: bool,
 }
 
 pub enum ReparseHeader {
@@ -175,13 +181,15 @@ pub fn file_slot(raw: &[u8], number: u64) -> Result<Option<FileSlot>, &'static s
                 if value.len() < 66 || value[65] > 3 {
                     return Err("invalid FILE_NAME");
                 }
-                if value[65] != 2 {
-                    let name = value
-                        .get(66..66 + usize::from(value[64]) * 2)
-                        .and_then(utf16_strict)
-                        .ok_or("invalid UTF-16 file name")?;
-                    slot.names.push((u64_at(value, 0), name));
-                }
+                let name = value
+                    .get(66..66 + usize::from(value[64]) * 2)
+                    .and_then(utf16_strict)
+                    .ok_or("invalid UTF-16 file name")?;
+                slot.names.push(FileName {
+                    parent: u64_at(value, 0),
+                    name,
+                    dos: value[65] == 2,
+                });
             }
         }
     }

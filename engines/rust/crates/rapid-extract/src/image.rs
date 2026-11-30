@@ -149,6 +149,16 @@ fn component(name: &str) -> bool {
     !name.is_empty() && name != "." && name != ".." && !name.contains([':', '/', '\\', '\0'])
 }
 
+fn listed_component(name: String) -> String {
+    const ESCAPE: &str = "~ntfs~";
+    if component(&name) && !name.starts_with(ESCAPE) {
+        name
+    } else {
+        // Escaping literal prefixes makes every listed component reversible.
+        format!("{ESCAPE}{}", rapid_ntfs::bytes::hex(name.as_bytes()))
+    }
+}
+
 #[derive(Clone, Copy)]
 struct IndexedFile {
     reference: u64,
@@ -257,12 +267,15 @@ fn inventory(ntfs: &Ntfs<Image>) -> Res<BTreeMap<String, IndexedFile>> {
             size,
             last_write_ticks: slot.last_write_ticks,
         };
-        for (parent, name) in slot.names {
-            if component(&name) {
-                children
-                    .entry(parent)
-                    .or_default()
-                    .push((name, file, slot.directory));
+        // A DOS name is an alias only when the assembled record has another namespace.
+        let only_dos = slot.names.iter().all(|link| link.dos);
+        for link in slot.names {
+            if only_dos || !link.dos {
+                children.entry(link.parent).or_default().push((
+                    listed_component(link.name),
+                    file,
+                    slot.directory,
+                ));
             }
         }
     }

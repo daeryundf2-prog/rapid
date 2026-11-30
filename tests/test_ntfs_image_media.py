@@ -19,9 +19,13 @@ from rapidtriage.core.files import iter_evidence_paths
 from rapidtriage.core.run.incremental_indexing import build_run_input_fingerprint
 from tests.ntfs_volume_gen import (
     CLUSTER,
+    NS_DOS,
+    NS_POSIX,
+    NS_WIN32,
     Link,
     VolumeBuilder,
     file_name_value,
+    file_ref,
     mft_record,
     nonresident_attr,
     resident_attr,
@@ -408,3 +412,48 @@ class NtfsImageMediaTests(unittest.TestCase):
         self.assertTrue(row["error"])
         self.assertTrue(any(start == 0 and count >= 512 for start, count in row["image_byte_ranges"]))
         self.assertNotIn("sha256", row)
+
+    def test_unrepresentable_names_have_distinct_queryable_paths(self) -> None:
+        volume = VolumeBuilder()
+        folder = volume.add_dir(volume.root, "d:r")
+        names = {
+            ":": "~ntfs~3a",
+            "~ntfs~3a": "~ntfs~7e6e7466737e3361",
+            "a\\b": "~ntfs~615c62",
+            "a\0b": "~ntfs~610062",
+            "a/b": "~ntfs~612f62",
+            "..": "~ntfs~2e2e",
+        }
+        expected = {}
+        for name, listed in names.items():
+            payload = name.encode()
+            volume.add_file(folder, name, payload, namespace=NS_POSIX)
+            expected[f"~ntfs~643a72/{listed}"] = payload
+
+        image = self.image.with_name("unrepresentable.raw")
+        image.write_bytes(volume.build_volume())
+        self.addCleanup(image.unlink)
+        index, _ = self.engine.open_ntfs_image(image)
+        self.assertEqual(index.list_files(), sorted(expected))
+        self.assertEqual({p: size for p, size, _ in index.list_metadata()}, {p: len(v) for p, v in expected.items()})
+        for path, payload in expected.items():
+            with self.subTest(path=path):
+                data, _ = index.read_file(path, 0, len(payload))
+                self.assertEqual(data, payload)
+
+    def test_dos_names_only_when_no_long_name_in_base_or_extensions(self) -> None:
+        volume = VolumeBuilder()
+        volume.add_file(volume.root, "ONLYDOS.TXT", b"dos only", namespace=NS_DOS)
+        base = volume.add_file(volume.root, "ALIAS~1.TXT", b"extended", namespace=NS_DOS)
+        extension = volume.new_record()
+        value = file_name_value(file_ref(volume.root), "Long name.txt", NS_WIN32, volume.entries[base].times)
+        volume.extra_records[extension] = mft_record(
+            extension, [resident_attr(0x30, value, instance=1)], flags=1, base=file_ref(base)
+        )
+        image = self.image.with_name("dos-names.raw")
+        image.write_bytes(volume.build_volume())
+        self.addCleanup(image.unlink)
+        index, _ = self.engine.open_ntfs_image(image)
+        self.assertEqual(index.list_files(), ["Long name.txt", "ONLYDOS.TXT"])
+        self.assertEqual(index.read_file("ONLYDOS.TXT", 0, 8)[0], b"dos only")
+        self.assertEqual(index.read_file("Long name.txt", 0, 8)[0], b"extended")
