@@ -329,6 +329,7 @@
                 "agent-mcp",
                 "cataly-hub",
                 "dori-state",
+                "herdr-sessions",
                 "orca-bots"
               ]
             }

@@ -20,6 +20,7 @@ const ENGINE_KINDS = [
   "editor-chat",
   "gemini-cli",
   "omp-pi",
+  "herdr-sessions",
   "orca-bots",
   "android-apk",
   "browser",

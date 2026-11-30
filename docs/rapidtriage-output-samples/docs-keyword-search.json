@@ -246,6 +246,13 @@
         "artifact_count": 0
       },
       {
+        "name": "herdr-sessions",
+        "description": "herdr 패널·세션 기록",
+        "target_platform": "any",
+        "supported": true,
+        "artifact_count": 0
+      },
+      {
         "name": "orca-bots",
         "description": "Orca 봇·작업 기록",
         "target_platform": "any",
