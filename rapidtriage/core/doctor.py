@@ -13,6 +13,8 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from .wsl import WSL_DRIVE_WARNING, warn_wsl_drive_paths
+
 ToolResolver = Callable[[str], str | None]
 
 OK = "ok"
@@ -62,6 +64,8 @@ def run_doctor(
     port: int = 8765,
     app_data_dir: Path | None = None,
     static_dir: Path | None = None,
+    input_path: Path | None = None,
+    output_dir: Path | None = None,
     tool_resolver: ToolResolver = shutil.which,
     include_port_check: bool = True,
     write_probe: bool = True,
@@ -78,7 +82,25 @@ def run_doctor(
         check_tesseract(tool_resolver),
         check_e01_tools(tool_resolver),
         check_email_tools(tool_resolver),
+        check_native_engines(),
     ]
+    source = input_path if input_path is not None else Path(".")
+    windows_command = warn_wsl_drive_paths(source, output_dir)
+    if windows_command:
+        checks.append(
+            DoctorCheck(
+                name="wsl-drive-io",
+                category="storage",
+                status=WARN,
+                summary=WSL_DRIVE_WARNING,
+                details={
+                    "input_path": str(source),
+                    "output_dir": str(output_dir) if output_dir else None,
+                    "windows_command": windows_command,
+                },
+                remediation=f"In native Windows PowerShell, fill in any path variables: {windows_command}",
+            )
+        )
     if include_port_check:
         checks.append(check_port_available(host, port))
 
@@ -319,6 +341,41 @@ def check_email_tools(tool_resolver: ToolResolver) -> DoctorCheck:
     )
 
 
+def check_native_engines() -> DoctorCheck:
+    """Which engine (Rust build or Python) each native-accelerated parser runs in a run, and why."""
+    from .native_engines import BUILD_HINT, PYTHON, RUST, engine_statuses
+
+    engines = engine_statuses(diagnostics=True)
+    extensions = [engine for engine in engines if engine["engine"] != "indicators"]
+    rust = [engine for engine in extensions if engine["active"] == RUST]
+    # Python by explicit request (RAPIDTRIAGE_*_ENGINE=python) is a choice, not a problem; so is a
+    # usable build whose run collector keeps Python by design (its note says where Rust runs).
+    fallbacks = [engine for engine in engines if engine["fallback_reason"] and engine["requested"] != PYTHON]
+    used = ", ".join(f"{engine['label']} {engine['version'] or 'ABI ' + str(engine['abi_version'])}" for engine in rust)
+    summary = f"PyO3 Rust 엔진 {len(rust)}/{len(extensions)} 사용 중" + (f": {used}" if used else "")
+    summary += "".join(f". {engine['label']}: {engine['note']}" for engine in engines if engine["note"])
+    details: dict[str, object] = {"engines": engines}
+    if not fallbacks:
+        return DoctorCheck(name="native-engines", category="performance", status=OK, summary=summary, details=details)
+    fallback_labels = ", ".join(str(engine["label"]) for engine in fallbacks)
+    hints = []
+    if any(engine["engine"] != "indicators" for engine in fallbacks):
+        hints.append(
+            f"Rust 툴체인이 있으면 `{BUILD_HINT}`로 빌드하고, 없으면 CI가 만든 플랫폼 wheel로 설치하십시오"
+            "(`python scripts/install-native-engines.py --wheel <rapidtriage-*.whl>`). 결과는 같고 속도만 다릅니다."
+        )
+    if any(engine["engine"] == "indicators" for engine in fallbacks):
+        hints.append(f"Indicators: `{BUILD_HINT} --crate rapid-indicators`")
+    return DoctorCheck(
+        name="native-engines",
+        category="performance",
+        status=WARN,
+        summary=f"{summary}. Python으로 처리: {fallback_labels}",
+        details=details,
+        remediation=" ".join(hints),
+    )
+
+
 def check_port_available(host: str, port: int) -> DoctorCheck:
     details: dict[str, object] = {"host": host, "port": port}
     try:
@@ -370,6 +427,23 @@ def format_doctor_text(payload: dict[str, object]) -> str:
     ]
     for check in payload["checks"]:
         lines.append(f"- [{str(check['status']).upper()}] {check['name']}: {check['summary']}")
+        details = check.get("details")
+        for engine in details.get("engines", []) if isinstance(details, dict) else []:
+            # A usable build the run keeps on Python by design (NTFS): its note and file.
+            where = engine["path"] if engine["active"] == "rust" else engine["fallback_reason"] or f"{engine['note']} ({engine['path']})"
+            lines.append(f"  {engine['label']} ({engine['module']}): {engine['active']} — {where}")
+            lines.append(
+                f"    {engine['env_var']}={engine['env_value'] if engine['env_value'] is not None else '<unset>'} "
+                f"(requested={engine['requested']})  built={engine['built']}  loaded={engine['loaded']}  "
+                f"ABI={engine['abi_version'] or 'unknown'}"
+            )
+            lines.append(
+                f"    build commit={engine['build_commit'] or 'unknown'}  "
+                f"checkout commit={engine['checkout_commit'] or 'unknown'}  "
+                f"match={engine['commit_matches'] if engine['commit_matches'] is not None else 'unknown'}"
+            )
+            if engine["load_problem"] and engine["load_problem"] != engine["fallback_reason"]:
+                lines.append(f"    {engine['load_problem']}")
         remediation = check.get("remediation")
         if remediation:
             lines.append(f"  Fix: {remediation}")

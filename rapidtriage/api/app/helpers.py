@@ -5,17 +5,21 @@ import hashlib
 import json
 import mimetypes
 import os
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 
 from fastapi import HTTPException
 from pydantic import BaseModel
 
+from ...core.browse import foreign_path_message
 from ...core.case import (
     CaseBookmarkError,
     build_case_summary,
     load_case_payload,
 )
+from ...core.case_catalog import default_case_catalog_path
 from ...core.evidence import identify_evidence
 from ...core.forensic_accuracy import build_accuracy_gate
 from ...core.jobs import (
@@ -25,6 +29,7 @@ from ...core.jobs import (
     job_progress_view,
     run_output_dir,
 )
+from ...core.local_paths import CASE_DB_ROOTS_ENV, configured_root_entries
 from ...core.run.plan import plan_counts_brief
 from ...core.run.summary import derive_counts
 from ...core.source_paths import (
@@ -69,17 +74,55 @@ def allowed_api_hosts() -> set[str]:
     return LOCAL_API_HOSTS | extra
 
 
-def resolve_request_reviewer(explicit: str | None) -> str | None:
-    """Resolve reviewer attribution for API review marks.
+#: Name of the per-user token (``RAPIDTRIAGE_TOKENS_FILE``) the current API request
+#: authenticated with; set by the auth middleware for the request's lifetime.
+REQUEST_TOKEN_ACTOR: ContextVar[str | None] = ContextVar("rapidtriage_request_token_actor", default=None)
 
-    An explicit request ``reviewer`` wins; otherwise ``RAPIDTRIAGE_REVIEWER``
-    supplies a server-side default for multi-examiner deployments. When
-    neither is set the mark keeps the previous reviewer/empty behavior.
+
+def token_actor() -> str | None:
+    """The current request's per-user token name (``None`` in single-token or no-auth mode)."""
+    return REQUEST_TOKEN_ACTOR.get()
+
+
+def server_actor() -> str | None:
+    """Who the server says acts: the per-user token's name, else ``RAPIDTRIAGE_REVIEWER``."""
+    return token_actor() or os.environ.get("RAPIDTRIAGE_REVIEWER", "").strip() or None
+
+
+#: Author an internal caller already decided (the action API's ``actor_reviewer``) for the
+#: endpoint it calls in-process; never set from a request body or header.
+DECIDED_AUTHOR: ContextVar[str | None] = ContextVar("rapidtriage_decided_author", default=None)
+
+
+@contextmanager
+def decided_author(author: str) -> Iterator[None]:
+    """Within the block :func:`resolve_request_reviewer` returns ``author`` as is."""
+    reset = DECIDED_AUTHOR.set(author)
+    try:
+        yield
+    finally:
+        DECIDED_AUTHOR.reset(reset)
+
+
+def resolve_request_reviewer(explicit: str | None) -> str | None:
+    """Author recorded for a web write (review marks, tags, notes, baselines, case audit).
+
+    An author decided in-process (:func:`decided_author`, e.g. ``agent:<name>@<person>``
+    from the action API, itself derived from the server's actor) is recorded as is.
+    Otherwise the server's actor (:func:`server_actor`) wins: a client-sent ``reviewer`` /
+    ``actor`` name is only a display value then. Only when the server names nobody (single
+    token, no ``RAPIDTRIAGE_REVIEWER``) the request's name is recorded; with neither the
+    mark keeps the previous reviewer/empty behavior.
     """
+    decided = DECIDED_AUTHOR.get()
+    if decided:
+        return decided
+    actor = server_actor()
+    if actor:
+        return actor
     if explicit and explicit.strip():
         return explicit.strip()
-    env_value = os.environ.get("RAPIDTRIAGE_REVIEWER", "").strip()
-    return env_value or None
+    return None
 
 
 def get_job(store: RunJobStore, run_id: str):
@@ -116,14 +159,24 @@ def run_not_finished_message(job: RunJob) -> str:
 
 
 def validate_run_evidence_source(raw_root: str) -> None:
+    foreign = foreign_path_message(raw_root)
+    if foreign:
+        raise HTTPException(status_code=400, detail=foreign)
     source = Path(raw_root).expanduser()
+    # Folders always run, so identifying one (a snapshot walk of the tree) would be discarded work.
+    # ``is_dir()`` answers False for a missing or unreadable path, which the guard below reports.
+    if source.is_dir():
+        return
     try:
+        if not source.exists():
+            # Without this the run is queued and dies later inside the engine with a misleading
+            # "[Errno 13] Permission denied" on the missing folder (remote check, 2026-11-28).
+            # exists() itself raises on EACCES/EPERM, so it stays inside the OSError guard.
+            raise HTTPException(status_code=400, detail=f"경로가 없습니다: {raw_root}")
         evidence = identify_evidence(source)
     except OSError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     result = evidence.to_dict()
-    if source.is_dir():
-        return
     if source.is_file() and not bool(result.get("can_extract")):
         detail = str(result.get("message") or "This evidence file cannot be scanned directly.")
         raise HTTPException(
@@ -291,57 +344,113 @@ def parse_source_preview_archive_request(raw_path: str) -> dict[str, str] | None
 
 
 def allowed_source_roots(summary: dict[str, object]) -> list[Path]:
-    roots: list[Path] = []
+    """The run's own source roots, limited to the server roots when the operator set them (``confine_run_roots``)."""
+    from .analyses import confine_run_roots
+
+    ordered: list[tuple[Path, bool]] = []  # (root, is a run output root), in lookup order
     for key in ("root", "scan_scope_root", "output_dir"):
         value = summary.get(key)
         if isinstance(value, str) and value:
-            roots.append(Path(value).expanduser().resolve())
+            ordered.append((Path(value).expanduser().resolve(), key == "output_dir"))
     source = summary.get("source")
     if isinstance(source, dict):
         for key in ("analysis_root", "stage_dir"):
             value = source.get(key)
             if isinstance(value, str) and value:
-                roots.append(Path(value).expanduser().resolve())
+                ordered.append((Path(value).expanduser().resolve(), key == "stage_dir"))
     try:
-        roots.append(run_output_dir(summary))
+        ordered.append((run_output_dir(summary), True))
     except RuntimeError:
         pass
+    kept_inputs, kept_outputs = confine_run_roots(
+        [root for root, is_output in ordered if not is_output], [root for root, is_output in ordered if is_output]
+    )
     deduped: list[Path] = []
-    for root in roots:
-        if root not in deduped:
+    for root, is_output in ordered:
+        if root in (kept_outputs if is_output else kept_inputs) and root not in deduped:
             deduped.append(root)
     return deduped
 
 
+def run_source_filter(summary: Mapping[str, object]) -> Callable[[str], bool] | None:
+    """With server roots set: whether a path a run summary names lies under the run's allowed roots.
+
+    Guards what a case-DB import opens on the summary's word (output files, docs
+    candidates it extracts, files and the evidence source it hashes): a summary
+    planted in an output folder must not pull server files outside the roots into
+    the index. ``None`` (no filter) when neither server root list is set.
+    """
+    from .analyses import ANALYSIS_OUTPUT_ROOTS_ENV, extra_analysis_roots
+
+    if not (extra_analysis_roots() or extra_analysis_roots(ANALYSIS_OUTPUT_ROOTS_ENV)):
+        return None
+    roots = allowed_source_roots(dict(summary))
+
+    def allowed(raw: str) -> bool:
+        try:
+            resolved = Path(str(raw)).expanduser().resolve()
+        except (OSError, RuntimeError, ValueError):
+            return False
+        return any(resolved == root or is_relative_to(resolved, root) for root in roots)
+
+    return allowed
+
+
+def summary_with_allowed_outputs(summary: Mapping[str, object], allowed: Callable[[str], bool] | None) -> dict[str, object]:
+    """``summary`` whose ``outputs`` keep only the files ``allowed`` (:func:`run_source_filter`) accepts."""
+    outputs = summary.get("outputs")
+    if allowed is None or not isinstance(outputs, Mapping):
+        return dict(summary)
+    return {**summary, "outputs": {key: value for key, value in outputs.items() if value and allowed(str(value))}}
+
+
+CASE_DB_SUFFIXES = (".db", ".sqlite", ".sqlite3")
+CASE_CATALOG_SUFFIXES = (".json",)
+
+
+def case_paths_home() -> Path:
+    """``~/.rapidtriage/cases``: the server account's own case-DB/catalog folder.
+
+    Only this folder: the rest of ``~/.rapidtriage`` (plugins, state) and the
+    server's working directory (often the account's home) are never targets.
+    """
+    return (Path.home() / ".rapidtriage" / "cases").resolve()
+
+
 def case_db_roots_from_env() -> set[Path]:
-    """Extra case-DB roots from RAPIDTRIAGE_CASE_DB_ROOTS (os.pathsep-separated:
-    colon on POSIX, semicolon on Windows)."""
-    roots: set[Path] = set()
-    for item in os.environ.get("RAPIDTRIAGE_CASE_DB_ROOTS", "").split(os.pathsep):
-        item = item.strip()
-        if item:
-            roots.add(Path(item).expanduser().resolve())
-    return roots
+    """Extra case-DB roots from RAPIDTRIAGE_CASE_DB_ROOTS (os.pathsep list: colon on POSIX,
+    semicolon on Windows), parsed like the server root lists: absolute local folders only."""
+    return {Path(entry).resolve() for entry in configured_root_entries(CASE_DB_ROOTS_ENV)}
 
 
 def allowed_case_db_roots(store: RunJobStore, extra_roots: Iterable[str | Path] = ()) -> set[Path]:
-    roots: set[Path] = {
-        (Path.home() / ".rapidtriage").resolve(),
-        Path.cwd().resolve(),
-    }
+    """``~/.rapidtriage/cases``, RAPIDTRIAGE_CASE_DB_ROOTS, ``create_app(case_db_roots=)`` and run
+    output folders (only those inside RAPIDTRIAGE_ANALYSIS_OUTPUT_ROOTS when it is set)."""
+    roots: set[Path] = {case_paths_home()}
     roots.update(case_db_roots_from_env())
     roots.update(Path(root).expanduser().resolve() for root in extra_roots)
+    from .analyses import confine_run_roots
+
+    run_outputs: list[Path] = []
     for job in store.list():
         if job.summary:
             try:
-                roots.add(run_output_dir(job.summary))
+                run_outputs.append(run_output_dir(job.summary))
             except RuntimeError:
                 continue
+    roots.update(confine_run_roots((), run_outputs)[1])
     return roots
 
 
 def case_db_path_restricted() -> bool:
     return not truthy_env("RAPIDTRIAGE_CASE_DB_UNRESTRICTED")
+
+
+def _case_path_name_problem(name: str, kind: str) -> str | None:
+    suffixes = CASE_CATALOG_SUFFIXES if kind == "case catalog" else CASE_DB_SUFFIXES
+    if name.startswith(".") or not name.lower().endswith(suffixes):
+        return f"{kind} file name must end in {'/'.join(suffixes)} and must not start with '.': {name!r}"
+    return None
 
 
 def _resolve_confined_case_path(
@@ -351,9 +460,26 @@ def _resolve_confined_case_path(
     *,
     kind: str,
 ) -> Path:
-    candidate = Path(raw_path).expanduser().resolve()
+    """403 unless the case DB/catalog path has an allowed file name, is outside every
+    evidence root and (restricted mode) lies under :func:`allowed_case_db_roots`."""
+    from .case_workspace import inside_evidence_roots
+
+    lexical = Path(os.path.abspath(Path(raw_path).expanduser()))
+    candidate = lexical.resolve()
+    for name in dict.fromkeys((lexical.name, candidate.name)):
+        problem = _case_path_name_problem(name, kind)
+        if problem is not None:
+            raise HTTPException(status_code=403, detail=problem)
+    if inside_evidence_roots(lexical) or inside_evidence_roots(candidate):
+        raise HTTPException(
+            status_code=403,
+            detail=f"{kind} path is inside an evidence root (RAPIDTRIAGE_ANALYSIS_ROOTS): {candidate}; "
+            "case databases and catalogs are never written into evidence",
+        )
     if not case_db_path_restricted():
         return candidate
+    if kind == "case catalog" and candidate == default_case_catalog_path().expanduser().resolve():
+        return candidate  # the catalog the route uses when none is named
     roots = allowed_case_db_roots(store, extra_roots)
     if any(is_relative_to(candidate, root) for root in roots):
         return candidate
@@ -361,8 +487,8 @@ def _resolve_confined_case_path(
         status_code=403,
         detail=(
             f"{kind} path is outside allowed case-db roots: {candidate}; "
-            "allowed roots are run output directories, the server working directory, "
-            "~/.rapidtriage, and RAPIDTRIAGE_CASE_DB_ROOTS entries "
+            "allowed roots are run output directories (inside RAPIDTRIAGE_ANALYSIS_OUTPUT_ROOTS when set), "
+            "~/.rapidtriage/cases, and RAPIDTRIAGE_CASE_DB_ROOTS entries "
             "(set RAPIDTRIAGE_CASE_DB_UNRESTRICTED=1 to disable this restriction)"
         ),
     )

@@ -26,7 +26,10 @@ from rapidtriage.artifacts.windows.execution import (
     parse_reg_value,
     srum_schema_row_identity,
 )
-from rapidtriage.artifacts.windows.os_account import build_os_account_trusted_diff
+from rapidtriage.artifacts.windows.os_account import (
+    build_os_account_trusted_diff,
+    collect_registry_export_hints,
+)
 from rapidtriage.artifacts.windows.prefetch import prefetch_header_hints
 from rapidtriage.artifacts.windows.recent_files import (
     join_lnk_base_suffix,
@@ -3069,6 +3072,31 @@ class RapidTriageWindowsArtifactsTests(unittest.TestCase):
             self.assertEqual(privilege_profile["row_type"], "privilege")
             self.assertIn("privilege", privilege_profile["trusted_diff_contract"]["required_fields_for_row_type"])
             self.assertIn("high-risk-privilege", privilege["details"]["risk_flags"])
+
+    def test_windows_os_account_reg_export_rows_do_not_change_after_yield(self) -> None:
+        # The run pump hands rows to a writer thread while the provider keeps going, so a row
+        # changed after its yield is serialized differently depending on thread timing.
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            build_windows_artifact_fixture(root)
+
+            yielded = [
+                (record, json.dumps(record.to_dict(), sort_keys=True))
+                for record in collect_registry_export_hints(root)
+            ]
+
+            self.assertIn("windows-account-lifecycle", {record.artifact_type for record, _ in yielded})
+            for record, at_yield in yielded:
+                self.assertEqual(json.dumps(record.to_dict(), sort_keys=True), at_yield, record.artifact_type)
+            summary = next(record for record, _ in yielded if record.artifact_type == "windows-os-account-summary")
+            names_hint = next(
+                hint
+                for hint in summary.details["account_lifecycle_hints"]
+                if str(hint["key"]).endswith("\\Users\\Names\\alice")
+            )
+            # Each hint keeps only the values of its own registry key; the RID key's F/V stay on the RID hint.
+            self.assertEqual(names_hint["raw_fields"], {"@": "1001"})
+            self.assertEqual(names_hint["sam_binary_fields"], {})
 
     def test_os_account_trusted_diff_blocks_unverified_account_state(self) -> None:
         rapid = [

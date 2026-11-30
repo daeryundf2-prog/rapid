@@ -391,11 +391,11 @@ rules:
 - id: media.phash_dup_cross_folder
   family: media-image
   grade: C
-  label_ko: 다른 폴더의 유사 이미지
-  rationale_ko: '서로 다른 폴더의 이미지 pHash 거리가 임계값 이하: 은닉 사본·재인코딩.'
-  false_positive_ko: 썸네일, 템플릿류.
+  label_ko: 다른 폴더의 유사 이미지(검증 필요)
+  rationale_ko: '서로 다른 폴더의 이미지 pHash 거리가 임계값 이하: 은닉 사본·재인코딩 후보. pHash는 밝기만 보므로 중복 판정 아님 — 근거 color_check에 2×2 색 비교 결과(일치·다름·미비교)를 남기며, 어느 쪽도 판정이 아님(흑백·세피아 사본은 색이 달라도 같은 그림, 문서·템플릿은 색이 같아도 다른 그림일 수 있음).'
+  false_positive_ko: 썸네일, 템플릿류, 같은 서식의 다른 문서, 밝기 패턴만 같은 다른 이미지(같은 그라데이션의 다른 색 등).
   sources: *id001
-  version: 1
+  version: 2
   status: verified
   params:
     max_distance: 8

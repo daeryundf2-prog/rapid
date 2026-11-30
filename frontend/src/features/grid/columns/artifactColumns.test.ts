@@ -28,6 +28,21 @@ function artifactRow(details: Record<string, unknown>, kind = "windows-prefetch"
   );
 }
 
+/** A coding-agent transcript row (claude-code JSONL): the path is the transcript file. */
+function agentRow(details: Record<string, unknown>, type = "agent-message"): GridRow {
+  return COLLECTIONS.artifacts.mapRow(
+    {
+      artifact_type: type,
+      path: "C:/Users/dori/.claude/projects/p/5f0c.jsonl",
+      details,
+      _kind: "claude-code",
+      _index: 3,
+    },
+    0,
+    { ref: { id: "artifacts", kind: "claude-code" } },
+  );
+}
+
 afterEach(() => {
   window.localStorage.clear();
   vi.restoreAllMocks();
@@ -214,7 +229,7 @@ describe("kind default columns (§4.3) and sort keys", () => {
     );
     // Browser: the visit columns (viewer redesign §7) — URL · 제목 · 방문 수 · 전환.
     expect(headers("browser")).toEqual(expect.arrayContaining(["URL", "제목", "방문 수", "전환", "시각"]));
-    // Kinds without a layout use the generic one (visual-polish S4): 시각 · 유형 · 항목 · 경로 · 선별 first.
+    // Kinds without a layout use the generic one (visual-polish S4): 시각 · 유형 · 항목 · 경로 · 판정 first.
     const generic = artifactColumnsForKind("android-apk");
     expect(generic.map((c) => c.header)).toEqual([
       "시각",
@@ -222,7 +237,7 @@ describe("kind default columns (§4.3) and sort keys", () => {
       "항목",
       "특이사항",
       "경로",
-      "선별",
+      "판정",
       "내용",
       "파서",
       "탐지 규칙",
@@ -236,7 +251,7 @@ describe("kind default columns (§4.3) and sort keys", () => {
       "항목",
       "특이사항",
       "경로",
-      "선별",
+      "판정",
     ]);
   });
 
@@ -340,6 +355,53 @@ describe("kind default columns (§4.3) and sort keys", () => {
       "2026-01-03T00:00:00Z",
     );
   });
+
+  it("coding-agent kinds: 역할 · 본문 · 도구 · 모델 by default, 명령 · 세션 · 작업 폴더 on demand", () => {
+    for (const kind of ["claude-code", "codex-cli", "gemini-cli", "omp-pi", "editor-chat"]) {
+      const kindCols = artifactColumnsForKind(kind).filter((c) => c.id.startsWith("d:"));
+      expect(
+        kindCols.filter((c) => c.presets.includes("analysis")).map((c) => c.header),
+        kind,
+      ).toEqual(["역할", "본문", "도구", "모델"]);
+      expect(
+        kindCols.map((c) => c.header),
+        kind,
+      ).toEqual(expect.arrayContaining(["명령", "세션", "작업 폴더"]));
+    }
+  });
+
+  it("an AI row reads its own turn: timestamp_utc as the row time, the prompt in 항목 and 본문", () => {
+    const prompt = `${"프롬프트 ".repeat(400)}끝`;
+    const message = agentRow({
+      timestamp_utc: "2026-11-20T04:05:06+00:00",
+      role: "user",
+      model: "claude-opus-4",
+      text: prompt,
+      session_id: "5f0c",
+      cwd: "/home/dori/work",
+    });
+    // The row time was blank before timestamp_utc joined TIME_KEYS (agent rows carry no other time).
+    expect(message.timestamp).toBe("2026-11-20T04:05:06+00:00");
+    // 항목 reads the prompt, never the JSONL file name.
+    expect(message.title.startsWith("프롬프트")).toBe(true);
+    expect(message.title).not.toContain("jsonl");
+    expect(message.fields.detail).toBe("사용자 · claude-opus-4");
+    const cols = new Map(artifactColumnsForKind("claude-code").map((c) => [c.header, c]));
+    expect(cols.get("본문")?.format?.(message)?.startsWith("프롬프트")).toBe(true);
+    // The cell clips; the row value keeps the whole prompt (text filter, CSV, viewer).
+    expect(cols.get("본문")?.value(message)).toBe(prompt);
+    expect(cols.get("역할")?.format?.(message)).toBe("사용자");
+    expect(cols.get("역할")?.tooltip?.(message)).toBe("원래 값: user");
+    expect(cols.get("모델")?.format?.(message)).toBe("claude-opus-4");
+
+    const call = agentRow(
+      { timestamp_utc: "2026-11-20T04:05:07+00:00", tool_name: "Bash", command_line: "rg -n needle src" },
+      "agent-tool-call",
+    );
+    expect(call.title).toBe("Bash rg -n needle src");
+    expect(cols.get("도구")?.format?.(call)).toBe("Bash");
+    expect(cols.get("명령")?.format?.(call)).toBe("rg -n needle src");
+  });
 });
 
 describe("summary rules (§4.3)", () => {
@@ -356,6 +418,22 @@ describe("summary rules (§4.3)", () => {
         null,
       ),
     ).toEqual({ title: "app.exe · ntdll.dll", detail: "r1" });
+  });
+  it("agent-*: the turn's text is the title, 역할 · 모델 · 도구 the detail; notes name the reason", () => {
+    expect(
+      summarizeArtifact("agent-message", { text: "로그 파일 찾아줘", role: "user" }, "C:/p/5f.jsonl"),
+    ).toEqual({ title: "로그 파일 찾아줘", detail: "사용자" });
+    expect(
+      summarizeArtifact(
+        "agent-tool-result",
+        { text: "3 matches", role: "tool", tool_name: "Grep", model: "gpt-5" },
+        null,
+      ),
+    ).toEqual({ title: "3 matches", detail: "도구 · gpt-5 · Grep" });
+    // A row with no text of its own still says what it is, not which file it came from.
+    expect(
+      summarizeArtifact("agent-parse-note", { reason: "source-unreadable" }, "C:/p/5f.jsonl").title,
+    ).toBe("source-unreadable");
   });
   it("windows-sam-*: account candidate · RID", () => {
     expect(

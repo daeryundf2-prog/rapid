@@ -238,29 +238,67 @@ test("prefers-reduced-motion removes animation and transitions", async ({ page }
   expect(offenders).toEqual([]);
 });
 
-test("dark is the default whatever the OS; a chosen light theme is applied and persists (U-V1)", async ({
+test("colour mode: follows the OS until chosen; the top-bar menu and 화면 설정 pick a mode by keyboard; it persists; print is light", async ({
   page,
 }) => {
   const background = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
-  const themeAttr = () => page.evaluate(() => document.documentElement.dataset.theme ?? null);
+  const html = page.locator("html");
   await page.emulateMedia({ colorScheme: "light" });
   await openRoute(page, "files");
   await page.evaluate(() => window.localStorage.removeItem("rapidtriage.v2.theme"));
   await page.reload();
-  // No stored choice: dark, even on a light OS.
-  expect(await themeAttr()).toBeNull();
-  const bgDefault = await background();
-  await page.emulateMedia({ colorScheme: "dark" });
-  await page.reload();
-  expect(await background()).toBe(bgDefault);
-  // Choosing light applies it at once and survives a reload.
-  await page.getByTestId("theme-toggle").click();
-  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  // No stored choice: the OS preference, live.
+  await expect(html).toHaveAttribute("data-theme", "light");
   const bgLight = await background();
-  expect(bgLight).not.toBe(bgDefault);
+  await page.emulateMedia({ colorScheme: "dark" });
+  await expect(html).toHaveAttribute("data-theme", "dark");
+  const bgDark = await background();
+  expect(bgDark).not.toBe(bgLight);
+  // Top-bar menu, keyboard only: focus the trigger, open with Enter, move to 고대비 다크, pick it.
+  const trigger = page.getByTestId("theme-menu");
+  await trigger.focus();
+  await page.keyboard.press("Enter");
+  const menu = page.getByRole("menu", { name: /색상 모드/ });
+  await expect(menu.getByRole("menuitemradio", { name: /시스템 설정 따르기/ })).toHaveAttribute(
+    "aria-checked",
+    "true",
+  );
+  await page.keyboard.press("ArrowDown"); // 다크
+  await page.keyboard.press("ArrowDown"); // 라이트
+  await page.keyboard.press("ArrowDown"); // 고대비 다크
+  await page.keyboard.press("Enter");
+  await expect(html).toHaveAttribute("data-theme", "hc-dark");
+  await expect(trigger).toBeFocused();
+  await expect(trigger).toHaveAttribute("aria-label", "색상 모드: 고대비 다크");
+  // The OS no longer decides; the choice survives a reload.
+  await page.emulateMedia({ colorScheme: "light" });
   await page.reload();
-  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
-  expect(await background()).toBe(bgLight);
+  await expect(html).toHaveAttribute("data-theme", "hc-dark");
+  // 화면 설정 from the same menu: a radio group; arrow keys change the mode at once.
+  await page.getByTestId("theme-menu").click();
+  await page.getByRole("menuitem", { name: "화면 설정…" }).click();
+  const dialog = page.getByRole("dialog", { name: "화면 설정" });
+  await expect(dialog.getByRole("radio", { name: /고대비 다크/ })).toBeFocused();
+  await page.keyboard.press("ArrowDown"); // 고대비 라이트
+  await expect(html).toHaveAttribute("data-theme", "hc-light");
+  for (const [name, mode] of [
+    [/색약 안전/, "cvd"],
+    [/저조도/, "dim"],
+    [/^라이트/, "light"],
+  ] as const) {
+    await dialog.getByRole("radio", { name }).check();
+    await expect(html).toHaveAttribute("data-theme", mode);
+  }
+  await dialog.getByRole("radio", { name: /시스템 설정 따르기/ }).check();
+  await expect(html).toHaveAttribute("data-theme", "light");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  // Print always uses the light palette (white paper), whatever the mode.
+  await page.evaluate(() => window.localStorage.setItem("rapidtriage.v2.theme", "dim"));
+  await page.reload();
+  await page.emulateMedia({ media: "print" });
+  expect(await background()).toBe("rgb(255, 255, 255)");
+  await page.emulateMedia({ media: "screen" });
   await page.evaluate(() => window.localStorage.removeItem("rapidtriage.v2.theme"));
 });
 
@@ -325,6 +363,10 @@ test("Q-A3: every visible control does something (request, URL/aria change, or d
   const unresponsive: string[] = [];
   for (const collection of COLLECTIONS) {
     await openRoute(page, collection);
+    // openRoute is a same-document hash change, so focus left by the previous collection's controls
+    // stays put (observed: on #main when 출력물 opened after 검토). Start each collection the way a fresh
+    // load does, from <body>: else the skip link (control 0) would focus the #main it is already on.
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     const total = await page.locator("button,[role=button],a[href]").count();
     for (let i = 0; i < total; i++) {
       // Re-open every few controls: an earlier click may have navigated or opened an overlay.
@@ -404,6 +446,10 @@ test("Q-A3: every visible control does something (request, URL/aria change, or d
       const changed = JSON.stringify(before) !== JSON.stringify(after);
       if (!requested && !changed) unresponsive.push(`${collection} ${label}`);
       await page.keyboard.press("Escape"); // close any overlay the click opened
+      // A click that opened ANOTHER run (the 처리 run list) shows that run's page, whose controls
+      // differ (e.g. its case's integrity seal in the top bar): the next index would point at a
+      // different control than this sweep counted. Go back to this run before the next one.
+      if (!after.url.includes(`/case/${runId}/`)) await openRoute(page, collection);
     }
   }
   expect(unresponsive, `unresponsive controls:\n${unresponsive.join("\n")}`).toEqual([]);

@@ -159,7 +159,7 @@ describe("loading state while a server filter scans (16)", () => {
 });
 
 describe("files default preset (17)", () => {
-  it("the default (분석) preset is 이름 · 수정 · NTFS 생성 · 크기 · 경로 · 선별 (visual-polish S4, P1 time first)", async () => {
+  it("the default (분석) preset is 이름 · 수정 · NTFS 생성 · 크기 · 경로 · 판정 (visual-polish S4, P1 time first)", async () => {
     setRoute(`#/case/${RUN}/explore/files`);
     installFetch({ "/files": paginatedFiles(2) });
     renderWithClient(<DataGrid />);
@@ -177,9 +177,10 @@ describe("files default preset (17)", () => {
       "path",
       "review",
     ]);
-    // No loaded row is reviewed or flagged yet: 선별 / 특이사항 wait in the 열 menu ("값이 없어 숨김", review #9);
-    // NTFS 생성 stays (its header links to the analysis that fills it).
-    expect(cols).toEqual(["title", "timestamp", "ntfsCreated", "size", "path"]);
+    // No loaded row is reviewed or flagged yet: 판정 / 특이사항 wait in the 열 menu ("값이 없어 숨김", review #9);
+    // NTFS 생성 has no value either: hidden too, the column note names it and runs the analysis (F27).
+    expect(cols).toEqual(["title", "timestamp", "size", "path"]);
+    await waitFor(() => expect(screen.getByTestId("grid-column-note").textContent).toContain("NTFS 생성"));
     expect(filesCollection.columns.find((c) => c.id === "ntfsCreated")?.presets).toEqual([
       "analysis",
       "source",
@@ -291,23 +292,20 @@ describe("pressed review toggles clear the mark (4)", () => {
       </>,
     );
     act(() => setViewerTarget(target({ sourcePath: row.sourcePath, ref: row.ref }), row));
-    // 재검토 lives in the viewer's review 더보기 menu (visual-polish S6) as a checked item.
+    // 재검토 is a header verdict button with its key (F20); pressed = this row is 재검토.
     const item = () => {
-      if (!document.querySelector('[data-command="viewer.mark.needs-review"]'))
-        fireEvent.click(screen.getByRole("button", { name: "더보기" }));
-      const el = document.querySelector<HTMLElement>('[data-command="viewer.mark.needs-review"]');
-      if (!el) throw new Error("no menu item");
+      const el = document.querySelector<HTMLElement>('.viewer-verdict[data-status-button="needs-review"]');
+      if (!el) throw new Error("no verdict button");
       return el;
     };
     const button = await waitFor(item);
-    expect(button.getAttribute("aria-checked")).toBe("true");
-    expect(screen.getByTestId("viewer-review-status").getAttribute("aria-label")).toBe("리뷰 상태: 재검토");
+    expect(button.getAttribute("aria-pressed")).toBe("true");
+    expect(screen.queryByTestId("viewer-review-status")).toBeNull();
     fireEvent.click(button);
     await waitFor(() => expect(calls.some((c) => c.url.pathname.endsWith("review-batch"))).toBe(true));
     const post = calls.find((c) => c.url.pathname.endsWith("review-batch"));
     expect(JSON.parse(String(post?.init?.body))).toMatchObject({ status: "unreviewed" });
-    await waitFor(() => expect(item().getAttribute("aria-checked")).toBe("false"));
-    expect(screen.getByTestId("viewer-review-status").getAttribute("aria-label")).toBe("리뷰 상태: 미검토");
+    await waitFor(() => expect(item().getAttribute("aria-pressed")).toBe("false"));
   });
 
   it("the grid overlay and optimistic patch clear the status", () => {

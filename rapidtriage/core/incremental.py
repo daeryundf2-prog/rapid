@@ -24,6 +24,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from .collector_errors import parser_error_reason_summary
 from .docs import write_result
 from .eventlog_channels import CHANNEL_COUNTS_KEY, EVENTLOG_KIND, ChannelCounter
 
@@ -404,6 +405,11 @@ def merge_delta_artifact_payload(
     summary["artifact_count"] = len(kept)
     summary["artifact_type_counts"] = dict(type_counts)
     summary["parser_error_count"] = len(parser_errors)
+    # The copied delta summary carries the delta's reason counts; the merged
+    # list is what the run reports on.
+    summary.pop("parser_error_reasons", None)
+    summary.pop("parser_error_next_actions", None)
+    summary.update(parser_error_reason_summary(parser_errors))
     summary["collection_status"] = "delta-merged"
     if str(merged.get("kind") or "") == EVENTLOG_KIND or CHANNEL_COUNTS_KEY in summary:
         channels = ChannelCounter()

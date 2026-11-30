@@ -24,10 +24,17 @@ from ...core.filetime import event_timestamp_utc_ticks
 from ...core.forensic_accuracy import build_accuracy_gate
 from ...core.json_safe import escape_lone_surrogates, json_default
 from ...core.models import ArtifactRecord
-from ...core.safe_xml import UnsafeXmlError, safe_xml_fromstring, safe_xml_parse
-from .._walk import iter_evidence_paths
+from ...core.native_engines import warn_fallback_notice
+from ...core.safe_xml import (
+    UnsafeXmlError,
+    reject_unsafe_xml_constructs,
+    safe_xml_fromstring,
+    safe_xml_parse,
+)
+from .._walk import iter_evidence_paths, sorted_evidence_files
 from .antiforensics import redact_recovery_passwords, redact_recovery_passwords_in
 from .evtx_engine import (
+    EVTX_ENGINE_AUTO,
     NativeEvtxChunkDecoder,
     count_python_fallback,
     requested_evtx_engine,
@@ -73,7 +80,17 @@ ETL_PROVIDER_HINTS = (
 ETL_URL_RE = re.compile(r"(?i)https?://[^\s\x00\"'<>]{4,300}")
 ETL_WINDOWS_PATH_RE = re.compile(r"(?i)(?:[a-z]:\\|\\\\|\\device\\)[^\x00\r\n\t\"'<>|]{4,260}")
 ETL_IP_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
-EVENT_EXPORT_HINTS = ("event", "evtx", "hayabusa", "chainsaw", "winevt", "winlog")
+# Name/path hints that mark a file as an exported event log outside
+# ``winevt``. The "strong" ones only occur on event log material; the bare
+# word "event" also occurs in unrelated application resources (a live C:
+# walk hit ``CalendarEventColorPickerDropdownView.xml`` and friends), so an
+# ``.xml`` match on it alone is not enough to read the file as a log.
+EVENT_EXPORT_STRONG_HINTS = ("evtx", "hayabusa", "chainsaw", "winevt", "winlog")
+EVENT_EXPORT_HINTS = ("event", *EVENT_EXPORT_STRONG_HINTS)
+# Root elements of an exported Windows event log: ``Events`` (wevtutil
+# ``/f:xml`` and Event Viewer "Save As XML") or a single ``Event``.
+EVENT_EXPORT_XML_ROOT_TAGS = {"Events", "Event"}
+EVENT_EXPORT_XML_SNIFF_BYTES = 64 * 1024
 LOGON_SESSION_EVENT_IDS = {"4624", "4634", "4647", "4672", "4778", "4779"}
 # Per-event output shape. ``full`` keeps every per-event validation/report
 # block (provider default, used by direct callers and fixtures); ``triage``
@@ -1508,10 +1525,10 @@ def discover_event_message_catalogs(root: Path) -> dict[str, dict[str, dict[str,
     """Find bounded provider message catalogs that travel with a case folder."""
 
     catalogs: list[dict[str, dict[str, dict[str, object]]]] = []
-    for path in sorted(iter_evidence_paths(root, "*"), key=lambda item: str(item).lower()):
+    for path in sorted_evidence_files(root):
         if len(catalogs) >= MAX_AUTO_MESSAGE_CATALOGS:
             break
-        if not path.is_file() or not looks_like_event_message_catalog(path):
+        if not looks_like_event_message_catalog(path):
             continue
         try:
             if path.stat().st_size > MAX_AUTO_MESSAGE_CATALOG_BYTES:
@@ -1810,7 +1827,7 @@ class WindowsEventLogProvider:
         self.message_catalog_path = message_catalog_path
         self.structure_rows = bool(structure_rows)
         self.record_detail = record_detail
-        # None: RAPIDTRIAGE_EVTX_ENGINE decides at collect time (default python).
+        # None: RAPIDTRIAGE_EVTX_ENGINE decides at collect time (default auto).
         self.evtx_engine = validate_evtx_engine(evtx_engine) if evtx_engine is not None else None
         self._message_catalog: dict[str, dict[str, dict[str, object]]] | None = None
 
@@ -1821,6 +1838,8 @@ class WindowsEventLogProvider:
         if not self.structure_rows or self.record_detail != EVENTLOG_RECORD_DETAIL_FULL:
             parts.append(f"structure_rows={int(self.structure_rows)};record_detail={self.record_detail}")
         engine = requested_evtx_engine(self.evtx_engine)
+        if engine == EVTX_ENGINE_AUTO and resolve_evtx_engine(self.evtx_engine).native_module is None:
+            engine = "python"  # auto without the Rust module writes the rows of python
         if engine != "python":
             # Same rows, but the eventlog-file row records the decoder engine.
             parts.append(f"evtx_engine={engine}")
@@ -1870,6 +1889,9 @@ class WindowsEventLogProvider:
         seen: set[Path] = set()
         message_catalog = self.message_catalog_for_root(root)
         engine = resolve_evtx_engine(self.evtx_engine)
+        if engine.notice_ko:
+            # Why a requested engine fell back: the console's, never a row's (the audit keeps why).
+            warn_fallback_notice(engine.notice_ko)
         triage_projector = native_triage_projector(engine.native_module) if triage else None
         with tempfile.TemporaryFile("w+", encoding="utf-8") as detection_spool:
 
@@ -1916,6 +1938,13 @@ class WindowsEventLogProvider:
                     )
                     for record in collector(path, message_catalog=message_catalog, stats=export_stats):
                         yield emit(record)
+                    shape = export_stats.get("xml_shape")
+                    if shape not in (None, "event-log") and not strong_eventlog_location(path, root):
+                        # An application resource that merely has "event" in its
+                        # name (CalendarPreviewEvent.xml, or a binary payload
+                        # behind an .xml name): not an event log, and not a
+                        # parser error either. It is dropped without a row.
+                        continue
                     yield emit(build_eventlog_export_file_record(path, stats=export_stats))
                 elif suffix == ".evtx":
                     native_stats: dict[str, int] = {}
@@ -1969,8 +1998,8 @@ def candidate_eventlog_paths(root: Path) -> Iterable[Path]:
             key=lambda item: str(item).lower(),
         )
 
-    for path in sorted(iter_evidence_paths(root, "*"), key=lambda item: str(item).lower()):
-        if not path.is_file() or path.suffix.lower() not in EVENTLOG_SUFFIXES:
+    for path in sorted_evidence_files(root):
+        if path.suffix.lower() not in EVENTLOG_SUFFIXES:
             continue
         lowered = str(path.relative_to(root)).lower()
         if path.suffix.lower() in ETL_SUFFIXES | {".evt"} or any(hint in lowered for hint in EVENT_EXPORT_HINTS):
@@ -2019,14 +2048,77 @@ def collect_legacy_evt(path: Path) -> Iterable[ArtifactRecord]:
     )
 
 
+def strong_eventlog_location(path: Path, root: Path) -> bool:
+    """True when the path itself marks the file as event log material.
+
+    ``Windows/System32/winevt/Logs`` and names carrying an export-tool hint
+    (``*evtx*``, ``hayabusa``, ``chainsaw``, ``winlog``) are event log
+    locations; an unreadable file there is worth a parser-error row. A file
+    picked up only because the word "event" appears in its name is not.
+    """
+    try:
+        lowered = str(path.relative_to(root)).lower()
+    except ValueError:
+        lowered = str(path).lower()
+    return any(hint in lowered for hint in EVENT_EXPORT_STRONG_HINTS)
+
+
+def exported_event_xml_shape(path: Path) -> tuple[str, str]:
+    """Classify an ``.xml`` candidate from its first element alone.
+
+    Returns ``(shape, detail)``: ``"event-log"`` when the first element is
+    ``Events``/``Event`` (what ``wevtutil qe /f:xml`` and Event Viewer write,
+    also the start tag a truncated export still has), ``"not-event-log"`` when
+    it is any other element (application resources such as
+    ``CalendarPreviewEvent.xml``), and ``"unreadable"`` when no element can be
+    read at all from the first :data:`EVENT_EXPORT_XML_SNIFF_BYTES` bytes
+    (binary payload behind an ``.xml`` name, empty or unreadable file).
+    ``detail`` names the element or the reason.
+    """
+    parser = ET.XMLPullParser(("start",))
+    read = 0
+    try:
+        with path.open("rb") as handle:
+            while read < EVENT_EXPORT_XML_SNIFF_BYTES:
+                block = handle.read(min(65536, EVENT_EXPORT_XML_SNIFF_BYTES - read))
+                if not block:
+                    break
+                read += len(block)
+                # The prefix is fed to an expanding parser: the same DTD/entity
+                # rejection safe_xml_parse applies must hold here.
+                reject_unsafe_xml_constructs(block)
+                parser.feed(block)
+                for _, element in parser.read_events():
+                    tag = strip_namespace(element.tag)
+                    shape = "event-log" if tag in EVENT_EXPORT_XML_ROOT_TAGS else "not-event-log"
+                    return shape, f"root element <{tag}>"
+    except ET.ParseError as exc:
+        return "unreadable", f"ParseError: {exc}"
+    except (OSError, ValueError) as exc:  # UnsafeXmlError is a ValueError
+        return "unreadable", f"{type(exc).__name__}: {exc}"
+    return "unreadable", f"no XML element in the first {read} byte(s)"
+
+
 def collect_xml_events(
     path: Path,
     *,
     message_catalog: Mapping[str, Mapping[str, Mapping[str, object]]] | None = None,
     stats: dict[str, object] | None = None,
 ) -> Iterable[ArtifactRecord]:
-    """Event rows of an exported XML file; ``stats`` receives the read outcome."""
+    """Event rows of an exported XML file; ``stats`` receives the read outcome.
+
+    An ``.xml`` file is only read as an event log when its first element says
+    it is one (``stats["xml_shape"]``); anything else is left alone, so a UI
+    resource with "event" in its name is never parsed as evidence and its
+    reason stays distinguishable from a damaged export (``ParseError``).
+    """
     stats = stats if stats is not None else {}
+    shape, detail = exported_event_xml_shape(path)
+    stats["xml_shape"] = shape
+    if shape != "event-log":
+        stats["error_type"] = "not-event-log-xml" if shape == "not-event-log" else "unreadable-xml"
+        stats["error"] = detail
+        return
     try:
         tree = safe_xml_parse(path)
     except (ET.ParseError, UnsafeXmlError, OSError) as exc:
@@ -2210,14 +2302,25 @@ def build_eventlog_export_file_record(path: Path, *, stats: Mapping[str, object]
         "export_missing_row_count": None if error_type else failed,
         "export_missing_row_count_status": "unknown-read-error" if error_type else "exact",
     }
+    xml_shape = str(stats.get("xml_shape") or "")
+    # An .xml that is not an event log at all stays apart from an event log
+    # export that is damaged (ParseError): both are reported, for different
+    # reasons, and nothing is hidden by the first one.
+    not_event_log = bool(xml_shape) and xml_shape != "event-log"
+    if xml_shape:
+        details["export_xml_shape"] = xml_shape
+    if not_event_log:
+        details["export_missing_row_count"] = 0
+        details["export_missing_row_count_status"] = "not-an-event-log"
     if status != "complete":
         cause = f"{error_type}: {error}" if error_type else f"{failed} unparsable row(s)"
         missing = "an unknown number of" if error_type else str(failed)
+        tail = "not read as an event log" if not_event_log else f"{missing} event row(s) not read ({emitted} read)"
         details.update(
             {
                 "parser_error": True,
                 "error_type": error_type or "unparsable-export-rows",
-                "error": f"{path.name}: {cause}; {missing} event row(s) not read ({emitted} read)",
+                "error": f"{path.name}: {cause}; {tail}",
             }
         )
     return ArtifactRecord(

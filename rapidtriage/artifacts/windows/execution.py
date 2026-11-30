@@ -8,12 +8,12 @@ import hashlib
 import json
 import math
 import re
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 
 from ...core.forensic_accuracy import build_accuracy_gate
 from ...core.models import ArtifactRecord
-from .._walk import iter_evidence_paths
+from .._walk import iter_evidence_paths, sorted_evidence_files
 from .antiforensics import redact_recovery_passwords
 from .common import build_forensic_review, iter_windows_user_homes
 from .ese import ESE_SCAN_READ_SIZE, build_ese_string_pivots, probe_ese_database
@@ -23,6 +23,7 @@ from .registry import (
     filetime_to_iso_ticks,
     read_u32,
 )
+from .registry_engine import with_registry_engine_fields
 from .srum_ese import analyze_srudb_native, iter_srudb_schema_rows
 
 PARSER_VERSION = "windows-execution-v15"
@@ -741,29 +742,29 @@ def build_execution_registry_record(path: Path, key: str, values: Mapping[str, s
 
 def collect_native_amcache_hives(root: Path) -> Iterable[ArtifactRecord]:
     seen: set[Path] = set()
-    for path in sorted(iter_evidence_paths(root, "*"), key=lambda item: str(item).lower()):
-        if not path.is_file() or path.name.upper() != AMCACHE_HIVE_NAME:
+    for path in sorted_evidence_files(root):
+        if path.name.upper() != AMCACHE_HIVE_NAME:
             continue
         resolved = path.resolve()
         if resolved in seen:
             continue
         seen.add(resolved)
-        yield from build_native_amcache_records(path)
+        yield from with_hive_engine(path, build_native_amcache_records)
 
 
 def collect_native_shimcache_system_hives(root: Path) -> Iterable[ArtifactRecord]:
     seen: set[Path] = set()
-    for path in sorted(iter_evidence_paths(root, "*"), key=lambda item: str(item).lower()):
-        if not path.is_file() or path.name.upper() != SYSTEM_HIVE_NAME:
+    for path in sorted_evidence_files(root):
+        if path.name.upper() != SYSTEM_HIVE_NAME:
             continue
         resolved = path.resolve()
         if resolved in seen:
             continue
         seen.add(resolved)
-        yield from build_native_shimcache_records(path)
+        yield from with_hive_engine(path, build_native_shimcache_records)
 
 
-def build_native_shimcache_records(path: Path) -> Iterable[ArtifactRecord]:
+def build_native_shimcache_records(path: Path, *, hive: object = None) -> Iterable[ArtifactRecord]:
     try:
         stat_result = path.stat()
         with path.open("rb") as handle:
@@ -772,7 +773,7 @@ def build_native_shimcache_records(path: Path) -> Iterable[ArtifactRecord]:
         return
 
     source_hashes = file_hashes(path)
-    schema_rows, schema_decode_profile = decode_shimcache_schema(path)
+    schema_rows, schema_decode_profile = decode_shimcache_schema(path if hive is None else hive)
     # String pivots are a fallback only: skipped when the structural decode produced rows.
     occurrences = [] if schema_rows else list(iter_registry_like_string_occurrences(blob))
     appcompat_markers = [
@@ -1154,17 +1155,17 @@ def build_shimcache_schema_entry_record(
 
 def collect_native_bam_dam_system_hives(root: Path) -> Iterable[ArtifactRecord]:
     seen: set[Path] = set()
-    for path in sorted(iter_evidence_paths(root, "*"), key=lambda item: str(item).lower()):
-        if not path.is_file() or path.name.upper() != SYSTEM_HIVE_NAME:
+    for path in sorted_evidence_files(root):
+        if path.name.upper() != SYSTEM_HIVE_NAME:
             continue
         resolved = path.resolve()
         if resolved in seen:
             continue
         seen.add(resolved)
-        yield from build_native_bam_dam_records(path)
+        yield from with_hive_engine(path, build_native_bam_dam_records)
 
 
-def build_native_bam_dam_records(path: Path) -> Iterable[ArtifactRecord]:
+def build_native_bam_dam_records(path: Path, *, hive: object = None) -> Iterable[ArtifactRecord]:
     try:
         stat_result = path.stat()
         with path.open("rb") as handle:
@@ -1173,7 +1174,7 @@ def build_native_bam_dam_records(path: Path) -> Iterable[ArtifactRecord]:
         return
 
     source_hashes = file_hashes(path)
-    schema_rows, schema_decode_profile = decode_bam_dam_schema(path)
+    schema_rows, schema_decode_profile = decode_bam_dam_schema(path if hive is None else hive)
     # String pivots are a fallback only: skipped when the structural decode produced rows.
     occurrences = [] if schema_rows else list(iter_registry_like_string_occurrences(blob))
     markers = [
@@ -1467,21 +1468,21 @@ def build_bam_dam_schema_entry_record(
 
 def collect_native_userassist_ntuser_hives(root: Path) -> Iterable[ArtifactRecord]:
     seen: set[Path] = set()
-    for path in sorted(iter_evidence_paths(root, "*"), key=lambda item: str(item).lower()):
-        if not path.is_file() or path.name.upper() != NTUSER_HIVE_NAME:
+    for path in sorted_evidence_files(root):
+        if path.name.upper() != NTUSER_HIVE_NAME:
             continue
         resolved = path.resolve()
         if resolved in seen:
             continue
         seen.add(resolved)
-        yield from build_native_userassist_records(path)
+        yield from with_hive_engine(path, build_native_userassist_records)
 
 
-def build_native_userassist_records(path: Path) -> Iterable[ArtifactRecord]:
+def build_native_userassist_records(path: Path, *, hive: object = None) -> Iterable[ArtifactRecord]:
     if not path.is_file():
         return
     source_hashes = file_hashes(path)
-    rows, profile = decode_userassist_schema(path)
+    rows, profile = decode_userassist_schema(path if hive is None else hive)
     for index, row in enumerate(rows):
         yield build_userassist_schema_entry_record(path, source_hashes, row, index)
 
@@ -1873,7 +1874,7 @@ def build_amcache_inventory_record(
     )
 
 
-def build_native_amcache_records(path: Path) -> Iterable[ArtifactRecord]:
+def build_native_amcache_records(path: Path, *, hive: object = None) -> Iterable[ArtifactRecord]:
     try:
         stat_result = path.stat()
         with path.open("rb") as handle:
@@ -1881,7 +1882,7 @@ def build_native_amcache_records(path: Path) -> Iterable[ArtifactRecord]:
     except OSError:
         return
     source_hashes = file_hashes(path)
-    schema_rows, schema_decode_profile = decode_amcache_schema_rows(path)
+    schema_rows, schema_decode_profile = decode_amcache_schema_rows(path if hive is None else hive)
     # Rows whose key, ancestor, value or data cell is free (positive cell size) are not current
     # inventory: they are disclosed on the hive record as recovery candidates only.
     free_cell_rows = [row for row in schema_rows if row.get("allocation_status") != "allocated"]
@@ -2373,8 +2374,8 @@ def srum_export_row_has_required_columns(row: Mapping[str, object]) -> bool:
 
 
 def collect_srum_imports(root: Path) -> Iterable[ArtifactRecord]:
-    for path in sorted(iter_evidence_paths(root, "*"), key=lambda item: str(item).lower()):
-        if not path.is_file() or path.suffix.lower() not in SRUM_IMPORT_SUFFIXES:
+    for path in sorted_evidence_files(root):
+        if path.suffix.lower() not in SRUM_IMPORT_SUFFIXES:
             continue
         if "srum" not in str(path).lower() and "srudb" not in str(path).lower():
             continue
@@ -7313,6 +7314,20 @@ def native_hive_from(blob_or_path: object) -> object:
     if isinstance(blob_or_path, (bytes, bytearray)):
         return NativeRegistryHive.from_bytes(bytes(blob_or_path))
     return blob_or_path
+
+
+def with_hive_engine(path: Path, build: Callable[..., Iterable[ArtifactRecord]]) -> Iterator[ArtifactRecord]:
+    """``build(path, hive=...)`` over the hive file ``path`` opened once; each row carries the registry
+    engine that read the hive (``native_registry_engine*``, none when Python runs as requested). A file
+    that is not a regf hive is built as before (``build(path)``: no engine read it)."""
+    hive = native_hive_from(path)
+    if hive is None:
+        yield from build(path)
+        return
+    try:
+        yield from with_registry_engine_fields(build(path, hive=hive), hive.engine_status)  # type: ignore[attr-defined]
+    finally:
+        hive.close()  # type: ignore[attr-defined]
 
 
 def native_control_sets(hive: object) -> list[object]:

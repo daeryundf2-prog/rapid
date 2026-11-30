@@ -69,6 +69,20 @@
         "parser_error_count": {
           "type": "integer"
         },
+        "parser_error_reasons": {
+          "type": "object",
+          "description": "Collection failures per machine-readable reason (core/collector_errors.py)",
+          "additionalProperties": {
+            "type": "integer"
+          }
+        },
+        "parser_error_next_actions": {
+          "type": "array",
+          "description": "What the analyst has to do next, e.g. read a locked file from a volume shadow copy",
+          "items": {
+            "type": "string"
+          }
+        },
         "collection_status": {
           "type": "string"
         },
@@ -310,8 +324,11 @@
                 "claude-code",
                 "codex-cli",
                 "gemini-cli",
+                "omp-pi",
                 "editor-chat",
                 "agent-mcp",
+                "cataly-hub",
+                "dori-state",
                 "orca-bots"
               ]
             }
@@ -401,6 +418,21 @@
           },
           "message": {
             "type": "string"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why the collection failed, decided from the exception type and errno (core/collector_errors.py)",
+            "enum": [
+              "locked",
+              "permission",
+              "io",
+              "corrupt",
+              "unknown"
+            ]
+          },
+          "next_action": {
+            "type": "string",
+            "description": "One line telling the analyst what to do, e.g. read the locked file from a volume shadow copy"
           },
           "path": {
             "type": [

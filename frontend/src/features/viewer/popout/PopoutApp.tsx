@@ -66,6 +66,11 @@ const MARK_KEYS: ReadonlyArray<{ id: string; shortcut: string; label: string }> 
   { id: "review.mark.excluded", shortcut: KEY_MAP.markExcluded, label: "제외 표시" },
   { id: "review.mark.needs-review", shortcut: KEY_MAP.markNeedsReview, label: "재검토 표시" },
   { id: "review.mark.bookmark", shortcut: KEY_MAP.bookmark, label: "북마크" },
+  {
+    id: "review.mark.include-in-report",
+    shortcut: KEY_MAP.markIncludeInReport,
+    label: "보고서 포함 표시",
+  },
 ];
 
 function windowBounds() {
@@ -101,6 +106,15 @@ export function PopoutApp() {
   useShortcuts();
   // The server catalogue (rules added after this bundle): loaded once the token is in.
   useFamilyCatalogLoader(phase === "ready");
+  // 시스템 설정 따르기: the window follows an OS light/dark change itself, at once (the main
+  // window only sends its state again on its next change; review #109).
+  useEffect(() => {
+    if (!window.matchMedia) return;
+    const list = window.matchMedia("(prefers-color-scheme: light)");
+    const onChange = () => useAppStore.getState().setSystemTheme(list.matches ? "light" : "dark");
+    list.addEventListener?.("change", onChange);
+    return () => list.removeEventListener?.("change", onChange);
+  }, []);
 
   const post = (message: PopoutToMain) => {
     try {

@@ -27,6 +27,7 @@ import { ApiError, downloadFile } from "../../api/client";
 import { DOCS_MATCHED } from "../../api/collections";
 import type { RunExtractResult } from "../../api/extract";
 import { getRunTree } from "../../api/runs";
+import { VerdictShape } from "../../components/VerdictGlyph";
 import { WaitPanel } from "../../components/WaitPanel";
 import { ZoneTime } from "../../components/ZoneTime";
 import type { CollectionRef, GridRow } from "../../contracts/collection";
@@ -43,10 +44,11 @@ import { flagsPartialNotice, flagsUnavailableReason, mergedKindNode, policyAbsen
 import { useDensity, useGridLocalStore, useRoute, useSelection, useToast, useViewerTarget } from "./adapter";
 import { BatchBar, batchBarState } from "./BatchBar";
 import { ColumnFilterRow } from "./ColumnFilterRow";
+import { ColumnNote, columnNoteScope, type HiddenColumnNote } from "./ColumnNote";
 import { collectionDef, lockedColumnId, presetColumnIds } from "./columns";
 import { analysisFamily } from "./columns/analysis";
 import { artifactTypeFamily, resolveArtifactFamily } from "./columns/artifacts";
-import { isRecord, REVIEW_LABELS } from "./columns/common";
+import { isRecord, rowMark } from "./columns/common";
 import { auxColumnIds } from "./columns/families";
 import {
   colsToKeys,
@@ -59,15 +61,24 @@ import {
   writeStoredFieldColumns,
 } from "./columns/fieldColumns";
 import { ntfsJoinOf } from "./columns/files";
-import { EmptyHintLink } from "./EmptyHintLink";
 import { GridEmpty, type GridEmptyState } from "./GridEmpty";
 import { ColumnMenu, DocsMatchedToggle, GridFooter, GridToolbar } from "./GridToolbar";
-import { buildViewerTarget, type GridCommandHost, runBatch, runNote, useGridCommands } from "./gridCommands";
+import {
+  buildViewerTarget,
+  followFocusKey,
+  type GridCommandHost,
+  rowFocusTarget,
+  runBatch,
+  runNote,
+  useGridCommands,
+} from "./gridCommands";
 import {
   type AutoHideReason,
+  autoHideKeep,
   compareValues,
   displayText,
   emptyColumnIds,
+  exportColumnSpecs,
   fitColumnWidths,
   formatCount,
   indexFromRef,
@@ -75,6 +86,7 @@ import {
   priorityHiddenColumns,
   resultSentence,
   serverPathFilter,
+  uniformColumns,
 } from "./gridUtils";
 import { RowMenu } from "./RowMenu";
 import { type CellValue, type ColumnSpec, DENSITY_ROW_HEIGHT, type GridPreset } from "./types";
@@ -95,8 +107,10 @@ type SortingState = { id: string; desc: boolean }[];
 type VisibilityState = Record<string, boolean>;
 type ColumnSizingState = Record<string, number>;
 
-/** Checkbox 16 + gap 4 + row-menu button 20 + padding 2×8. */
-const SELECT_COL_WIDTH = 56;
+/** Checkbox 16 + gap 2 + verdict glyph slot 14 + gap 2 + row-menu button 20 + padding 2×4 (F2: the
+ *  verdict lives in this sticky cell so width-priority column hiding can never drop it). 62, not
+ *  the roomier 76: 1280px beside the viewer (grid ≈ 512px) keeps 이름 · 수정 · 크기 (review #99). */
+const SELECT_COL_WIDTH = 62;
 /** The column menu moved to the 조건 줄 (U-F1): the header keeps no room for it. */
 const HEAD_TOOLS_WIDTH = 0;
 /** The header row is 32px at every density (visual-polish U-V4); rows follow the density. */
@@ -165,14 +179,6 @@ interface RowViewProps {
   headerZone: string;
 }
 
-/** Review mark shown as the row's tint (U-F8): the review status, else a 북마크 tag. */
-export function rowMark(row: GridRow): { id: string; label: string } | null {
-  if (row.reviewStatus) return { id: row.reviewStatus, label: REVIEW_LABELS[row.reviewStatus] };
-  if (row.tags.some((tag) => tag === "북마크" || tag === "bookmark"))
-    return { id: "bookmark", label: "북마크" };
-  return null;
-}
-
 const RowView = memo(function RowView(props: RowViewProps) {
   const { row, index, top, height, selected, focused, specs, widths, lefts, headerZone: zone } = props;
   const style = { transform: `translateY(${top}px)`, height };
@@ -222,6 +228,11 @@ const RowView = memo(function RowView(props: RowViewProps) {
           onChange={(event) => props.onToggle(index, event.target.checked)}
           onClick={(event) => event.stopPropagation()}
         />
+        {/* Fixed verdict slot (F2): same place on every row, empty when unmarked; the row's
+            aria-description names the verdict, so the shape itself is hidden from AT. */}
+        <span className="grid-verdict" aria-hidden="true" title={mark?.label}>
+          {mark ? <VerdictShape status={mark.id} /> : null}
+        </span>
         <button
           type="button"
           tabIndex={-1}
@@ -525,24 +536,43 @@ export function DataGrid(props: DataGridProps = {}) {
   }, [columns, preset]);
 
   // Responsive default layout (분석 기본 preset only): a default column with no value in any
-  // loaded row goes (시각, 선별 … — review #9), then the lowest-priority columns go while their
-  // minimum widths exceed the grid width. 항목 (the first priority id) always stays.
+  // loaded row goes (시각, 판정 … — review #9), so does one whose loaded rows all read the same
+  // (X7: the column note above the table names that value), then the lowest-priority columns go
+  // while their minimum widths exceed the grid width. 항목 (the first column) always stays.
   const widthPriority = preset === "analysis" ? def.widthPriority?.(ref, filterTypes) : undefined;
   const loadedRows = cq.loadedRows;
-  const emptyIds = useMemo(
+  // Empty / uniform candidates: the priority list past 항목, else every shown column past the first.
+  const autoCandidates = useMemo(() => {
+    if (preset !== "analysis") return [];
+    if (widthPriority) return widthPriority.slice(1);
+    return orderedColumns
+      .slice(1)
+      .filter((c) => visibility[c.id] !== false)
+      .map((c) => c.id);
+  }, [preset, widthPriority, orderedColumns, visibility]);
+  // A column the user filters or sorts by stays (review P2-2), like one shown explicitly.
+  const autoKeep = useMemo(
     () =>
-      widthPriority
-        ? emptyColumnIds(orderedColumns, loadedRows, {
-            candidates: widthPriority.slice(1),
-            keep: pinnedColumns,
-          })
-        : [],
-    [widthPriority, orderedColumns, loadedRows, pinnedColumns],
+      autoHideKeep(
+        pinnedColumns,
+        columnFilters,
+        sorting.map((item) => item.id),
+      ),
+    [pinnedColumns, columnFilters, sorting],
+  );
+  const emptyIds = useMemo(
+    () => emptyColumnIds(orderedColumns, loadedRows, { candidates: autoCandidates, keep: autoKeep }),
+    [autoCandidates, orderedColumns, loadedRows, autoKeep],
+  );
+  const uniformValues = useMemo(
+    () => uniformColumns(orderedColumns, loadedRows, { candidates: autoCandidates, keep: autoKeep }),
+    [autoCandidates, orderedColumns, loadedRows, autoKeep],
   );
   const autoHidden = useMemo(() => {
     const out = new Map<string, AutoHideReason>();
-    if (!widthPriority) return out;
     for (const id of emptyIds) out.set(id, "empty");
+    for (const id of uniformValues.keys()) out.set(id, "uniform");
+    if (!widthPriority) return out;
     const shown = orderedColumns
       .filter((c) => visibility[c.id] !== false && !out.has(c.id))
       .map((c) => ({ id: c.id, min: columnSizing[c.id] ?? c.minWidth ?? c.width }));
@@ -553,7 +583,16 @@ export function DataGrid(props: DataGridProps = {}) {
     });
     for (const id of hidden) out.set(id, "width");
     return out;
-  }, [widthPriority, emptyIds, pinnedColumns, orderedColumns, visibility, columnSizing, paneWidth]);
+  }, [
+    widthPriority,
+    emptyIds,
+    uniformValues,
+    pinnedColumns,
+    orderedColumns,
+    visibility,
+    columnSizing,
+    paneWidth,
+  ]);
   const tableVisibility = useMemo(() => {
     if (autoHidden.size === 0) return visibility;
     const next = { ...visibility };
@@ -604,6 +643,14 @@ export function DataGrid(props: DataGridProps = {}) {
 
   const visibleColumns = table.getVisibleLeafColumns();
   const specById = useMemo(() => new Map(columns.map((c) => [c.id, c])), [columns]);
+  const headerNotes = useMemo(() => {
+    const out = new Map<string, string>();
+    for (const spec of columns) {
+      const note = spec.headerNote?.(loadedRows);
+      if (note) out.set(spec.id, note);
+    }
+    return out;
+  }, [columns, loadedRows]);
   const specs = visibleColumns.map((c) => specById.get(c.id)).filter((c): c is ColumnSpec => !!c);
   // 항목 flexes into the pane width. Too wide (분석 기본 preset): default-width columns give back
   // width down to their minimum, lowest priority first, before anything is cut at the pane edge;
@@ -656,7 +703,21 @@ export function DataGrid(props: DataGridProps = {}) {
     [compactMode, displayRows, cq.getRow],
   );
 
-  const clampedFocus = displayCount === 0 ? -1 : Math.min(focusIdx, displayCount - 1);
+  // A verdict advance moves the cursor to a row by key; when the judged rows then leave the
+  // filtered / status-sorted list the rows shift up, and the cursor follows its row (review P1-2)
+  // until the analyst moves it.
+  const followRef = useRef<{ key: string; index: number } | null>(null);
+  if (followRef.current && followRef.current.index !== focusIdx) followRef.current = null;
+  const rawFocus = displayCount === 0 ? -1 : Math.min(focusIdx, displayCount - 1);
+  const clampedFocus = followRef.current
+    ? followFocusKey(followRef.current.key, rawFocus, displayCount, getDisplayRow)
+    : rawFocus;
+  useEffect(() => {
+    const follow = followRef.current;
+    if (!follow || clampedFocus < 0 || clampedFocus === focusIdx) return;
+    follow.index = clampedFocus;
+    setFocusIdx(clampedFocus);
+  }, [clampedFocus, focusIdx]);
   const focusIdxRef = useRef(clampedFocus);
   focusIdxRef.current = clampedFocus;
 
@@ -974,8 +1035,9 @@ export function DataGrid(props: DataGridProps = {}) {
     } else if (event.ctrlKey || event.metaKey) {
       toggleAt(index);
     } else {
+      // A plain click moves the cursor (and the viewer) only (F3): the checkbox, Space, Ctrl-click
+      // and Shift-click are the selection gestures, so focusing a row never ticks its box.
       anchorRef.current = index;
-      setSelectionKeys([row.rowKey]);
     }
   };
 
@@ -988,10 +1050,9 @@ export function DataGrid(props: DataGridProps = {}) {
     if (!row) return;
     userNavigated.current = true;
     setFocusIdx(index);
-    if (!selectedKeys.has(row.rowKey)) {
-      anchorRef.current = index;
-      setSelectionKeys([row.rowKey]);
-    }
+    // The menu acts on the selection when it holds this row, else on this row alone
+    // (gridCommands menuRows): opening it never ticks the row's checkbox (F3).
+    if (!selectedKeys.has(row.rowKey)) anchorRef.current = index;
     setMenuRow(index);
     setMenuAnchor({ x: event.clientX, y: event.clientY });
   };
@@ -1064,8 +1125,33 @@ export function DataGrid(props: DataGridProps = {}) {
     showExtract: setExtractResult,
     openTagPrompt: () => setTagPromptOpen(true),
     runIsActive: false,
-    getExportColumns: () => specs,
+    // Uniform / empty columns hidden on screen still go to the CSV (review P2-1).
+    getExportColumns: () =>
+      exportColumnSpecs(
+        table
+          .getAllLeafColumns()
+          .filter((c) => visibility[c.id] !== false)
+          .map((c) => specById.get(c.id))
+          .filter((c): c is ColumnSpec => !!c),
+        new Set(specs.map((c) => c.id)),
+        autoHidden,
+      ),
     getSelectedCount: () => selectedKeys.size,
+    moveFocus: (request) => {
+      const target = rowFocusTarget(request, clampedFocus, displayCount, getDisplayRow);
+      // The loaded end of a compact list with more pages is not the end of the list.
+      if (target === "end") return compactMode && cq.canLoadMore ? "unloaded" : "end";
+      if (target === "unloaded") return target;
+      const key = getDisplayRow(target)?.rowKey;
+      moveFocus(target, false);
+      followRef.current = key ? { key, index: target } : null;
+      // From the viewer (J / K, a verdict there): the row follows, DOM focus stays put.
+      if (!request.domFocus) wantDomFocus.current = false;
+      return "moved";
+    },
+    clearSelection: () => setSelectionKeys([]),
+    setSelection: (keys) => setSelectionKeys(keys),
+    isShown: (key) => (displayKeys ? displayKeys.has(key) : rowsByKey.has(key)),
   };
   useGridCommands(host);
 
@@ -1192,9 +1278,24 @@ export function DataGrid(props: DataGridProps = {}) {
   /** Header row (+ the column filter row when shown) precede the data rows in aria-rowindex. */
   const headRows = filterRowShown ? 2 : 1;
   const rowCountAria = (compactMode ? displayCount : (cq.total ?? -1)) + headRows;
-  // Files NTFS columns: until an NTFS-meta analysis is joined their headers link to running it.
+  // Files NTFS columns: until an NTFS-meta analysis is joined the column note offers running it.
   const ntfsJoin = ref.id === "files" ? ntfsJoinOf(cq.pageMeta) : null;
   const hintsActive = ref.id === "files" && !cq.isLoading && ntfsJoin === null;
+  // X7 / F27: what the auto-hidden uniform / empty columns said, kept in one line above the table.
+  const columnNotes: HiddenColumnNote[] = [];
+  for (const [id, reason] of autoHidden) {
+    const spec = specById.get(id);
+    if (!spec || reason === "width" || visibility[id] === false) continue;
+    columnNotes.push(
+      reason === "uniform"
+        ? { id, header: spec.header, kind: "uniform", value: uniformValues.get(id) ?? "" }
+        : { id, header: spec.header, kind: "empty" },
+    );
+  }
+  const columnHint = hintsActive
+    ? [...columnNotes.map((note) => specById.get(note.id)), ...specs].find((spec) => spec?.emptyHint)
+        ?.emptyHint
+    : undefined;
   const statusLines: { id: string; text: string }[] = [];
   if (cq.clientColumnFilters) {
     statusLines.push({
@@ -1411,6 +1512,16 @@ export function DataGrid(props: DataGridProps = {}) {
         </div>
       ) : null}
 
+      <ColumnNote
+        notes={columnNotes}
+        scope={columnNoteScope(cq.loadedRows.length, cq.total)}
+        hint={columnHint}
+        onShow={(id) => {
+          toggleColumn(id, true);
+          announce(`${specById.get(id)?.header ?? id} 열을 다시 표시했습니다.`);
+        }}
+      />
+
       <div className="grid-frame">
         <div
           ref={scrollRef}
@@ -1444,15 +1555,23 @@ export function DataGrid(props: DataGridProps = {}) {
                   className="grid-cell grid-cell-select"
                   style={{ width: SELECT_COL_WIDTH }}
                 >
-                  <span className="sr-only">선택</span>
+                  <span className="sr-only">선택과 판정</span>
                 </div>
                 {visibleColumns.map((column, i) => {
                   const spec = specs[i];
                   if (!spec) return null;
                   const sort = sortOf(spec);
                   const reason = sortReason(spec);
-                  // A time column names the display zone once here; its cells leave it out.
-                  const header = spec.zoneInHeader ? `${spec.header} (${timeHeaderZone})` : spec.header;
+                  // A time column names the display zone once here; its cells leave it out. A
+                  // header note says what some cells are (수정 (KST, 사본 시각 포함), F27).
+                  const note = headerNotes.get(spec.id);
+                  const header = spec.zoneInHeader
+                    ? `${spec.header} (${timeHeaderZone}${note ? `, ${note}` : ""})`
+                    : note
+                      ? `${spec.header} (${note})`
+                      : spec.header;
+                  // An empty column an analysis fills keeps its hint as the tooltip / description;
+                  // the run button lives in the column note above the table (F27).
                   const hint = hintsActive ? spec.emptyHint : undefined;
                   const hintId = `${hintPrefix}-empty-${spec.id}`;
                   const describedBy =
@@ -1494,12 +1613,9 @@ export function DataGrid(props: DataGridProps = {}) {
                         </span>
                       ) : null}
                       {hint ? (
-                        <>
-                          <span id={hintId} hidden>
-                            {hint.text}
-                          </span>
-                          <EmptyHintLink hint={hint} hintId={hintId} />
-                        </>
+                        <span id={hintId} hidden>
+                          {hint.text}
+                        </span>
                       ) : null}
                       <div
                         aria-hidden="true"

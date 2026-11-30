@@ -21,7 +21,6 @@ import math
 import os
 import random
 import struct
-import sys
 import tempfile
 import types
 import unittest
@@ -30,10 +29,21 @@ from collections.abc import Iterable, Mapping
 from datetime import datetime, timezone
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-
-from carving_r3_fixtures import evtx as carving_evtx
-from evtx_engine_corpus import (
+from rapidtriage.artifacts.windows import evtx_engine
+from rapidtriage.artifacts.windows.eventlog import (
+    EvtxChunkDecoder,
+    EvtxDecodeError,
+    WindowsEventLogProvider,
+    collect_native_evtx_events,
+    iter_evtx_chunk_record_slots,
+    render_evtx_element_xml,
+)
+from rapidtriage.cli.helpers import eventlog_collector_options
+from rapidtriage.core import native_engines
+from rapidtriage.core.artifacts import _dump_row, _row_dumper
+from rapidtriage.core.json_safe import json_default
+from tests.carving_r3_fixtures import evtx as carving_evtx
+from tests.evtx_engine_corpus import (
     CHUNK_SIZE,
     Chunk,
     Event,
@@ -46,7 +56,7 @@ from evtx_engine_corpus import (
     real64,
     wstr,
 )
-from windows_artifact_fixtures import (
+from tests.windows_artifact_fixtures import (
     build_chunk_template_evtx,
     build_corrupt_evtx_record_candidate,
     build_evtx_with_checked_chunk,
@@ -55,19 +65,6 @@ from windows_artifact_fixtures import (
     build_template_evtx,
 )
 
-from rapidtriage.artifacts.windows import evtx_engine
-from rapidtriage.artifacts.windows.eventlog import (
-    EvtxChunkDecoder,
-    EvtxDecodeError,
-    WindowsEventLogProvider,
-    collect_native_evtx_events,
-    iter_evtx_chunk_record_slots,
-    render_evtx_element_xml,
-)
-from rapidtriage.cli.helpers import eventlog_collector_options
-from rapidtriage.core.artifacts import _dump_row, _row_dumper
-from rapidtriage.core.json_safe import json_default
-
 NATIVE, NATIVE_REASON = evtx_engine.load_native_evtx_decoder()
 REQUIRE_NATIVE = os.environ.get("RAPIDTRIAGE_REQUIRE_NATIVE_EVTX") == "1"
 DECODE_ERRORS = (EvtxDecodeError, IndexError, struct.error, ValueError, RecursionError, UnicodeError)
@@ -75,7 +72,6 @@ ENGINE_FIELDS = (
     "native_evtx_engine",
     "native_evtx_engine_requested",
     *evtx_engine.python_fallback_fields({}),
-    "native_evtx_engine_notice_ko",
 )
 WHEN = datetime(2025, 5, 27, 1, 51, 29, tzinfo=timezone.utc)
 
@@ -371,22 +367,34 @@ class ProviderEngineSwitchTests(NativeEvtxTestCase):
 
 
 class EngineSelectionTests(unittest.TestCase):
-    def test_default_is_python_without_provenance_fields(self) -> None:
-        with unittest.mock.patch.dict(os.environ, {}, clear=False):
+    def test_default_without_module_is_python_without_provenance_fields(self) -> None:
+        with unittest.mock.patch.dict(os.environ, {}, clear=False), unittest.mock.patch(
+            "rapidtriage.core.native_accel.extension", return_value=None
+        ):
             os.environ.pop(evtx_engine.EVTX_ENGINE_ENV, None)
             selection = evtx_engine.resolve_evtx_engine(None)
             self.assertEqual(WindowsEventLogProvider().options_key, "")
-        self.assertEqual((selection.requested, selection.active), ("python", "python"))
+        self.assertEqual((selection.requested, selection.active), ("auto", "python"))
         self.assertIsNone(selection.native_module)
         self.assertEqual(selection.file_row_fields({}), {})
+
+    def test_default_with_module_is_rust_and_keys_the_collect_cache(self) -> None:
+        with unittest.mock.patch.dict(os.environ, {}, clear=False), unittest.mock.patch.object(
+            evtx_engine, "load_native_evtx_decoder", return_value=(object(), "")
+        ):
+            os.environ.pop(evtx_engine.EVTX_ENGINE_ENV, None)
+            selection = evtx_engine.resolve_evtx_engine(None)
+            # Same rows, but the eventlog-file row names the engine: cached python rows must not be reused.
+            self.assertEqual(WindowsEventLogProvider().options_key, "evtx_engine=auto")
+        self.assertEqual((selection.requested, selection.active), ("auto", "rust"))
 
     def test_rust_without_module_falls_back_with_notice(self) -> None:
         with unittest.mock.patch("rapidtriage.core.native_accel.extension", return_value=None):
             selection = evtx_engine.resolve_evtx_engine("rust")
         self.assertEqual((selection.requested, selection.active), ("rust", "python"))
-        fields = selection.file_row_fields({})
-        self.assertEqual(fields["native_evtx_engine"], "python")
-        self.assertIn("빌드되지 않았습니다", fields["native_evtx_engine_notice_ko"])
+        self.assertIn("빌드되지 않았습니다", selection.notice_ko)
+        # The notice is logged, never a row field: the row names only the engines.
+        self.assertEqual(selection.file_row_fields({}), {"native_evtx_engine": "python", "native_evtx_engine_requested": "rust"})
 
     def test_stale_module_falls_back_with_notice(self) -> None:
         stale = types.SimpleNamespace(
@@ -406,7 +414,8 @@ class EngineSelectionTests(unittest.TestCase):
         with unittest.mock.patch.dict(os.environ, {evtx_engine.EVTX_ENGINE_ENV: "Cython"}):
             selection = evtx_engine.resolve_evtx_engine(None)
         self.assertEqual((selection.requested, selection.active), ("cython", "python"))
-        self.assertIn("알 수 없는", selection.file_row_fields({})["native_evtx_engine_notice_ko"])
+        self.assertIn("알 수 없는", selection.notice_ko)
+        self.assertNotIn("native_evtx_engine_notice_ko", selection.file_row_fields({}))
 
     def test_option_validation_and_cli_flag(self) -> None:
         with self.assertRaises(ValueError):
@@ -423,13 +432,17 @@ class EngineSelectionTests(unittest.TestCase):
             path = Path(tmp) / "Windows" / "System32" / "winevt" / "Logs" / "Security.evtx"
             path.parent.mkdir(parents=True)
             path.write_bytes(corpus["inline-names.evtx"])
-            with unittest.mock.patch("rapidtriage.core.native_accel.extension", return_value=None):
+            native_engines.warn_fallback_notice.cache_clear()
+            self.addCleanup(native_engines.warn_fallback_notice.cache_clear)
+            with unittest.mock.patch("rapidtriage.core.native_accel.extension", return_value=None), self.assertLogs(native_engines.LOGGER.name, "WARNING") as logs:
                 rows = [row_payload(row) for row in WindowsEventLogProvider(evtx_engine="rust").collect(Path(tmp))]
             baseline = [row_payload(row) for row in WindowsEventLogProvider(evtx_engine="python").collect(Path(tmp))]
         file_row = next(row for row in rows if row["artifact_type"] == "eventlog-file")
         self.assertEqual(file_row["details"].pop("native_evtx_engine"), "python")
         self.assertEqual(file_row["details"].pop("native_evtx_engine_requested"), "rust")
-        self.assertTrue(file_row["details"].pop("native_evtx_engine_notice_ko"))
+        # Why Python ran is the console's (logged by the collector), never a row field.
+        self.assertNotIn("native_evtx_engine_notice_ko", file_row["details"])
+        self.assertTrue(any("빌드되지 않았습니다" in line for line in logs.output), logs.output)
         self.assertEqual(rows, baseline)
 
 

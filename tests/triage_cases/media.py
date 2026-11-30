@@ -97,8 +97,12 @@ CASES = {
             "rows": [
                 camera(perceptual_hash="c3a5f00f1e2d3c4b", width=1920, height=1080),
                 camera("backup_01.jpg", "C:\\Users\\analyst\\Documents\\old", perceptual_hash="c3a5f00f1e2d3c48", width=1920, height=1080),
+                # Same pHash, different colours (a greyscale/sepia copy reads like this): still flagged,
+                # the colour check goes into the evidence, never drops the pair (#117 review P1-b).
+                camera("blue.png", "C:\\Users\\analyst\\Desktop", perceptual_hash="0f0f0f0f0f0f0f0f", width=640, height=640, color_signature="00003e0000be00003e0000be"),
+                camera("red.png", "C:\\Users\\analyst\\Downloads", perceptual_hash="0f0f0f0f0f0f0f0f", width=640, height=640, color_signature="3c0000bc00003c0000bc0000"),
             ],
-            "flagged": [0, 1],
+            "flagged": [0, 1, 2, 3],
         },
         "negative": {
             "rows": [
