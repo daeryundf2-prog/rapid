@@ -253,6 +253,16 @@ describe("RDP direction · EXIF state · auto logon", () => {
       const kakaoCore = familyById("kakaotalk-memory")?.core_columns.map((c) => c.key) ?? [];
       expect(kakaoCore).toContain("message");
       expect(kakaoCore).toContain("chat_id");
+      // + 백엔드는 파싱하는데 계열이 없던 브라우저 유형 (4: profile-account, session-tab,
+      //   omnibox-shortcut, top-site).
+      // 동기화 계정과 탭 복원은 수집기가 읽어 두고도 열이 없어 공백이었다.
+      const accountCore = familyById("browser-profile-account")?.core_columns.map((c) => c.key) ?? [];
+      expect(accountCore).toContain("account_emails");
+      expect(accountCore).toContain("sync_has_setup_completed");
+      const tabCore = familyById("browser-session-tab")?.core_columns.map((c) => c.key) ?? [];
+      expect(tabCore).toContain("tab_id");
+      expect(tabCore).toContain("navigation_index");
+      expect(familyById("browser-omnibox-shortcut")?.core_columns[0]?.key).toBe("typed_text");
       expect(familyById("sam-account")?.core_columns.find((c) => c.key === "user_name")?.semantic).toBe(
         "account",
       );

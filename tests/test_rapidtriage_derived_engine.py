@@ -181,6 +181,8 @@ class CatalogSemanticTests(unittest.TestCase):
         # + R6 S2 lane A (1: av-product-presence)
         # + 메모리 분석 행·페이지파일을 크래시 덤프에서 떼어낸 것 (3: memory-row, disk-memory-file, kakaotalk-memory).
         self.assertEqual(len(catalog.families), 123)
+        # + 백엔드는 파싱하는데 계열이 없던 브라우저 유형 (4: profile-account, session-tab,
+        #   omnibox-shortcut, top-site).
         for family in catalog.families:
             columns = [*family["core_columns"], *(family.get("aux_columns") or [])]
             tagged = [column for column in columns if column.get("semantic")]

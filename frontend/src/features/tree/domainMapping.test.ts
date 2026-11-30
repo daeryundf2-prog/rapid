@@ -744,6 +744,9 @@ describe("domain counts over the r1 tree (routed kind nodes, zero reasons)", () 
       disabledReason: "제공자 건너뜀(NTUSER.DAT 없음)",
     });
     expect(node("domain:execution:exec-lnk")).toMatchObject({ count: 0, disabledReason: NO_DATA_REASON });
+    // LNK 와 Jump List 항목은 서로 다른 계열이라 노드도 다르다: 한 노드에 섞으면 두 계열에
+    // 걸쳐 familyForTypes 가 비고, 대상 경로·볼륨 시리얼 열이 요약 4열로 강등된다.
+    expect(node("domain:execution:exec-jumplist-entries")).toMatchObject({ count: 0 });
     expect(zeroReason(kindNode("x", "x", 0, { collection_status: "failed-isolated" }))).toBe(
       "제공자 실패(사유 미기재)",
     );

@@ -1,5 +1,5 @@
 {
- "version": "5925d4ace5cf5059",
+ "version": "7ea91a02e2218db7",
  "families": [
   {
    "id": "sam-account",
@@ -2462,6 +2462,287 @@
    "rules": []
   },
   {
+   "id": "browser-profile-account",
+   "label": "브라우저 프로필·계정",
+   "types": [
+    "browser-profile-account"
+   ],
+   "core_columns": [
+    {
+     "key": "profile_name",
+     "label": "프로필"
+    },
+    {
+     "key": "account_emails",
+     "semantic": "person",
+     "label": "계정 메일"
+    },
+    {
+     "key": "gaia_name",
+     "semantic": "person",
+     "label": "계정 이름"
+    },
+    {
+     "key": "gaia_id",
+     "semantic": "account",
+     "label": "계정 ID",
+     "format": "mono"
+    },
+    {
+     "key": "edge_account_type",
+     "label": "계정 종류(Edge)"
+    },
+    {
+     "key": "sync_has_setup_completed",
+     "label": "동기화 설정 완료"
+    },
+    {
+     "key": "sync_requested",
+     "label": "동기화 요청"
+    },
+    {
+     "key": "sync_keep_everything_synced",
+     "label": "전체 동기화"
+    },
+    {
+     "key": "profile_exit_type",
+     "label": "종료 상태"
+    },
+    {
+     "key": "browser",
+     "label": "브라우저"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "accounts",
+     "label": "계정 목록"
+    },
+    {
+     "key": "is_using_default_name",
+     "label": "기본 이름 사용"
+    },
+    {
+     "key": "profile",
+     "label": "프로필 경로",
+     "format": "path"
+    },
+    {
+     "key": "user",
+     "semantic": "account",
+     "label": "사용자"
+    },
+    {
+     "key": "source_path",
+     "semantic": "path",
+     "label": "원본 경로",
+     "format": "path"
+    }
+   ],
+   "rules": []
+  },
+  {
+   "id": "browser-session-tab",
+   "label": "세션·탭 복원",
+   "types": [
+    "browser-session-tab"
+   ],
+   "core_columns": [
+    {
+     "key": "timestamp",
+     "label": "이동 시각",
+     "format": "time",
+     "ts_kind": "navigated"
+    },
+    {
+     "key": "url",
+     "semantic": "url",
+     "label": "주소 (URL)",
+     "format": "url"
+    },
+    {
+     "key": "title",
+     "label": "제목"
+    },
+    {
+     "key": "tab_id",
+     "label": "탭 번호",
+     "format": "mono"
+    },
+    {
+     "key": "navigation_index",
+     "label": "탐색 순번",
+     "format": "number"
+    },
+    {
+     "key": "session_kind",
+     "label": "세션 종류"
+    },
+    {
+     "key": "session_file",
+     "label": "세션 파일"
+    },
+    {
+     "key": "transition_core",
+     "label": "전이 유형"
+    },
+    {
+     "key": "browser",
+     "label": "브라우저"
+    },
+    {
+     "key": "profile",
+     "label": "프로필"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "session_file_created_at",
+     "label": "세션 파일 생성",
+     "format": "time",
+     "ts_kind": "created"
+    },
+    {
+     "key": "command_id",
+     "label": "명령 ID",
+     "format": "mono"
+    },
+    {
+     "key": "snss_command_count",
+     "label": "SNSS 명령 수",
+     "format": "number"
+    },
+    {
+     "key": "parse_note",
+     "label": "파싱 비고"
+    },
+    {
+     "key": "user",
+     "semantic": "account",
+     "label": "사용자"
+    },
+    {
+     "key": "source_path",
+     "semantic": "path",
+     "label": "원본 경로",
+     "format": "path"
+    }
+   ],
+   "rules": []
+  },
+  {
+   "id": "browser-omnibox-shortcut",
+   "label": "주소창 직접 입력",
+   "types": [
+    "browser-omnibox-shortcut"
+   ],
+   "core_columns": [
+    {
+     "key": "typed_text",
+     "label": "입력한 글자"
+    },
+    {
+     "key": "fill_into_edit",
+     "label": "채워진 값"
+    },
+    {
+     "key": "url",
+     "semantic": "url",
+     "label": "주소 (URL)",
+     "format": "url"
+    },
+    {
+     "key": "contents",
+     "label": "표시 내용"
+    },
+    {
+     "key": "description",
+     "label": "설명"
+    },
+    {
+     "key": "number_of_hits",
+     "label": "선택 횟수",
+     "format": "number"
+    },
+    {
+     "key": "keyword",
+     "label": "검색 키워드"
+    },
+    {
+     "key": "browser",
+     "label": "브라우저"
+    },
+    {
+     "key": "profile",
+     "label": "프로필"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "user",
+     "semantic": "account",
+     "label": "사용자"
+    },
+    {
+     "key": "source_path",
+     "semantic": "path",
+     "label": "원본 경로",
+     "format": "path"
+    }
+   ],
+   "rules": []
+  },
+  {
+   "id": "browser-top-site",
+   "label": "자주 가는 사이트",
+   "types": [
+    "browser-top-site"
+   ],
+   "core_columns": [
+    {
+     "key": "url",
+     "semantic": "url",
+     "label": "주소 (URL)",
+     "format": "url"
+    },
+    {
+     "key": "title",
+     "label": "제목"
+    },
+    {
+     "key": "url_rank",
+     "label": "순위",
+     "format": "number"
+    },
+    {
+     "key": "browser",
+     "label": "브라우저"
+    },
+    {
+     "key": "profile",
+     "label": "프로필"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "timestamp_note",
+     "label": "시각 비고"
+    },
+    {
+     "key": "user",
+     "semantic": "account",
+     "label": "사용자"
+    },
+    {
+     "key": "source_path",
+     "semantic": "path",
+     "label": "원본 경로",
+     "format": "path"
+    }
+   ],
+   "rules": []
+  },
+  {
    "id": "carved-url-candidate",
    "label": "URL 카빙 후보",
    "types": [
@@ -2639,9 +2920,12 @@
      "format": "bytes"
     },
     {
-     "key": "sharing_link_count",
-     "label": "공유 링크 수",
-     "format": "number"
+     "key": "shared_with",
+     "semantic": "person_recipient",
+     "label": "공유 대상",
+     "aliases": [
+      "sharing_link_count"
+     ]
     },
     {
      "key": "ip_address",
@@ -2654,9 +2938,10 @@
      "format": "mono"
     },
     {
-     "key": "permission_count",
-     "label": "공유 권한 수",
-     "format": "number"
+     "key": "photo_taken_time",
+     "label": "촬영 시각",
+     "format": "time",
+     "ts_kind": "taken"
     },
     {
      "key": "latitude",
