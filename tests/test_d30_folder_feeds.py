@@ -160,6 +160,12 @@ class FolderFeedTests(unittest.TestCase):
         paths = [record["path"] for record in audit["provenance"]["options"]["known_good_hash_feed_files"]]
         self.assertEqual(paths, [str(self.feeds[0]), *map(str, self.feeds)])
 
+    def test_cli_feed_that_is_itself_a_link_names_the_real_path(self):
+        link = self.base / "kg-link.sha256"
+        link.symlink_to(self.feeds[0])
+        with self.assertRaisesRegex(OSError, "give the real file"):
+            run.archive_known_good_feeds([link], self.output / "archive")
+
     def test_folder_member_link_is_refused(self):
         link = self.folder / "alias.sha256"
         link.symlink_to(self.feeds[0])

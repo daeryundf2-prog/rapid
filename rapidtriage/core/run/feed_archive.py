@@ -158,7 +158,7 @@ def archive_known_good_feeds(
         archiver = _Archiver(archive_dir, archive_fd, observed)
         for raw in feeds:
             path = Path(raw) if approved_inputs else _feed_path(raw)
-            identity = approved_inputs[str(path)] if approved_inputs else approve_path(path)
+            identity = approved_inputs[str(path)] if approved_inputs else _cli_feed_identity(path)
             if stat.S_ISREG(identity[4]):
                 archiver.add_file(path, identity)
             else:
@@ -166,6 +166,19 @@ def archive_known_good_feeds(
     if skipped_links is not None:
         skipped_links.extend(archiver.skipped_links)
     return archiver.records
+
+
+def _cli_feed_identity(path: Path) -> FileIdentity:
+    """``approve_path`` for a CLI feed, telling the examiner what to give when the feed is a link."""
+    try:
+        return approve_path(path)
+    except OSError as exc:
+        if path.is_symlink():
+            raise OSError(
+                f"Known-good feed is a link, which is not followed: {path} — give the real file "
+                f"or folder path instead ({path.resolve()})"
+            ) from exc
+        raise
 
 
 def same_identity(expected: FileIdentity, current: FileIdentity) -> bool:

@@ -465,6 +465,34 @@
 
 ### Fixed
 
+- A rule file or known-good feed approved for a run was re-opened by path
+  when the run used it, so the file read could differ from the one approved
+  (D30 #16). Run requests now carry the approved identity (device, inode,
+  size, mtime, type) of the evidence root, each image segment, the rule file
+  and each feed; the rule file and feeds are read through descriptors pinned
+  without following links and checked against it, retries capture the
+  identities again (a folder only has to stay the same folder), and evidence
+  images are read in place with every segment (`.EAA`… after `.E99`) checked
+  before and after the image tools run — no copy of the image is made
+  (`tests/test_d30_approved_files.py`, `tests/test_approved_image_input.py`).
+- A known-good feed given as a folder left an empty receipt (`sha256: ''`,
+  no archived copy) although its members classified files (D30 #17). Each
+  feed-named member is now read once, hashed while copied to
+  `rapidtriage-known-good-feeds/<sha256>`, and classification parses that
+  archived copy; stage reuse binds to the member names and digests. Before
+  the receipt is written the originals are checked by identity only: a
+  replaced or touched member fails the run after the receipt is written
+  (`Known-good feed changed during the run` note), a `.DS_Store` or other
+  non-feed file does not, links that are not feeds are skipped and listed in
+  `known_good_feed_skipped_links`, and a CLI feed below a linked folder runs
+  (a feed that is itself a link is refused with the real path to give).
+  Trade-offs in `docs/rapidtriage-known-limitations.md` (Evidence Handling):
+  an in-place feed edit that keeps size and mtime is not re-detected (results
+  rest on the hashed archive copy), and images are bound by identity, not
+  content. `test_changed_member_during_run_is_recorded_as_failure` became
+  `test_replaced_member_during_run_is_recorded_as_failure` on purpose: the
+  same-size, mtime-restored edit it used is that undetected case, and the run
+  now keeps its receipt when it fails (`tests/test_d30_folder_feeds.py`).
 - "다시 실행" (fresh retry) of a run whose known-good feed or rule file sat in
   its own output folder was refused with 422: the retry writes a sibling
   folder, so the approved feed fell outside the new run's folders. A retry
