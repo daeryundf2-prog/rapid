@@ -205,7 +205,7 @@ describe("App shell", () => {
   it("global search routes to the search collection", async () => {
     renderApp();
     act(() => useAppStore.getState().navigate({ runId: "run-aaaaaaaa", collection: "files" }));
-    const input = screen.getByLabelText("전체 검색어");
+    const input = screen.getByLabelText("이 런 전체에서 검색");
     fireEvent.change(input, { target: { value: "powershell" } });
     fireEvent.submit(input);
     expect(window.location.hash).toBe("#/case/run-aaaaaaaa/explore/search?q=powershell");
