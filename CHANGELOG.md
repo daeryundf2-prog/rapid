@@ -465,6 +465,14 @@
 
 ### Fixed
 
+- A browser database that does not exist was counted as `corrupt` in the
+  run's parser-error reasons (the row's Korean `reason` text was no code, so
+  the row fell back to "reached the data and could not parse it").
+  `browser-parse-error` rows now carry `reason_code`, classified from the
+  exception where it was caught (missing → `io`, ACL → `permission`, a Win32
+  sharing violation → `locked`), and a row naming an `OSError` class in
+  `error_type` without any code is no longer called corrupt (D30 #13,
+  `tests/test_collector_error_reasons.py::RowReasonTests`).
 - Collector error reasons read each code in its own number space: a busy
   SQLite DB (`SQLITE_BUSY`/`LOCKED`) was `corrupt` and is now the new reason
   `busy` (no shadow-copy advice), a closed pipe (`EPIPE`, errno 32) was

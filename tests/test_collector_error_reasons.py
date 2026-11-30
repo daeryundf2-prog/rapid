@@ -8,6 +8,7 @@ file (re-running changes nothing).
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import gzip
 import io
@@ -40,6 +41,7 @@ if HAS_FASTAPI:
     )
 
 from rapidtriage.core.artifacts import (
+    observe_parser_error_row,
     run_artifact_collection,
 )
 from rapidtriage.core.collector_errors import (
@@ -48,6 +50,7 @@ from rapidtriage.core.collector_errors import (
     classify_row_parser_error,
     collector_error_entry,
     merge_reason_counts,
+    parser_error_reason_summary,
     reason_next_actions,
 )
 from rapidtriage.core.jobs import RunJobStore
@@ -188,6 +191,59 @@ class SourceSpecificCodeTests(unittest.TestCase):
                 self.assertEqual(classify_collector_error(error), reason)
                 self.assertEqual(classify_row_parser_error({"winerror": winerror, "errno": errno.EACCES}), reason)
         self.assertEqual(reason_next_actions({"locked": 1, "busy": 1, "io": 1}), [LOCKED_NEXT_ACTION_KO])
+
+
+class RowReasonTests(unittest.TestCase):
+    """D30 #13: row reasons come from the exception that made the row."""
+
+    def browser_row_reason(self, prepare, *, open_error: OSError | None = None) -> tuple[str, dict[str, object]]:
+        from rapidtriage.artifacts.windows.browser import BrowserRowContext, browser_sqlite_rows
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            path = Path(tmp_dir) / "History"
+            prepare(path)
+            errors: list[ArtifactRecord] = []
+            context = BrowserRowContext(provider="test", user="test", browser="test", profile="test")
+            opening = patch.object(Path, "open", side_effect=open_error) if open_error else contextlib.nullcontext()
+            try:
+                with opening:
+                    browser_sqlite_rows(context, path, errors, lambda *_args: [])
+            finally:
+                if path.exists():
+                    path.chmod(0o600)
+        ledger: list[dict[str, object]] = []
+        observe_parser_error_row(errors[0].to_dict(), ledger, kind="browser")
+        return ledger[0]["reason"], parser_error_reason_summary(ledger)
+
+    def test_missing_unreadable_and_malformed_browser_databases(self) -> None:
+        def unreadable(path: Path) -> None:
+            path.write_bytes(b"SQLite format 3\x00")
+            path.chmod(0)
+
+        cases = {
+            "io": lambda path: None,
+            "corrupt": lambda path: path.write_bytes(b"not sqlite at all"),
+        }
+        if os.geteuid() != 0:
+            cases["permission"] = unreadable
+        for reason, prepare in cases.items():
+            with self.subTest(reason=reason):
+                row_reason, summary = self.browser_row_reason(prepare)
+                self.assertEqual(row_reason, reason)
+                self.assertEqual(summary["parser_error_reasons"], {reason: 1})
+
+    def test_a_windows_sharing_violation_on_open_is_locked_not_permission(self) -> None:
+        row_reason, summary = self.browser_row_reason(
+            lambda path: path.write_bytes(b"SQLite format 3\x00"), open_error=windows_sharing_violation()
+        )
+        self.assertEqual(row_reason, "locked")
+        self.assertEqual(summary["parser_error_next_actions"], [LOCKED_NEXT_ACTION_KO])
+
+    def test_older_rows_naming_an_os_error_type_are_not_called_corrupt(self) -> None:
+        self.assertEqual(classify_row_parser_error({"error_type": "FileNotFoundError"}), "io")
+        self.assertEqual(classify_row_parser_error({"error_type": "PermissionError"}), "permission")
+        self.assertEqual(classify_row_parser_error({"error_type": "DatabaseError"}), "corrupt")
+
 
 
 class PayloadReasonTests(unittest.TestCase):

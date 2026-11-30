@@ -32,6 +32,7 @@ Windows build.
 from __future__ import annotations
 
 import binascii
+import builtins
 import errno
 import gzip
 import lzma
@@ -161,7 +162,8 @@ def classify_row_parser_error(details: Mapping[str, object]) -> str:
 
     The provider knows best: a row may carry its own ``reason`` /
     ``reason_code`` (classified where the exception was caught) or the
-    ``winerror`` / ``sqlite_errorcode`` / ``errno`` of the failed read.
+    ``winerror`` / ``sqlite_errorcode`` / ``errno`` of the failed read. An
+    ``error_type`` naming an ``OSError`` class is a failed read, not bad bytes.
     Without any of these, a parser-error row means the provider reached the
     data and could not parse it.
     """
@@ -181,6 +183,9 @@ def classify_row_parser_error(details: Mapping[str, object]) -> str:
         return coded
     if number is not None:
         return REASON_IO
+    error_type = getattr(builtins, str(details.get("error_type") or ""), None)
+    if isinstance(error_type, type) and issubclass(error_type, OSError):
+        return classify_collector_error(error_type())
     return REASON_CORRUPT
 
 
