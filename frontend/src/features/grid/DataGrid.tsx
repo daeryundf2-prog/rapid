@@ -118,6 +118,8 @@ const HEADER_HEIGHT = 32;
 const EMPTY_ROWS: GridRow[] = [];
 /** Skeleton rows while the first page loads (review #11). */
 const SKELETON_ROWS = [1, 2, 3, 4, 5, 6, 7, 8];
+/** Rows a Shift range loads by itself before it stops and says so. */
+const RANGE_LOAD_CAP_ROWS = 5000;
 const PRESETS: readonly GridPreset[] = ["analysis", "compact", "source", "axiom"];
 /** AXIOM preset (X13): the tag/status chip column is pinned right after the select cell. */
 const AXIOM_PINNED = "tagstatus";
@@ -449,16 +451,19 @@ export function DataGrid(props: DataGridProps = {}) {
     measure();
     return () => observer.disconnect();
   }, []);
-  /** Rows a Shift range loads by itself before it stops and says so. */
-const RANGE_LOAD_CAP_ROWS = 5000;
-
-/** Ids of the hidden sort-key hints ("실행 파일 정렬 (executable_hint 기준)"), referenced by aria-describedby. */
+  /** Ids of the hidden sort-key hints ("실행 파일 정렬 (executable_hint 기준)"), referenced by aria-describedby. */
   const hintPrefix = useId();
   const filterRef = useRef<HTMLInputElement>(null);
   const anchorRef = useRef<number | null>(null);
   const wantDomFocus = useRef(false);
   const userNavigated = useRef(false);
   const restoredRow = useRef(false);
+  /**
+   * A Shift range that spans unloaded pages, filled in as its pages arrive. `applied` is the
+   * selection it last wrote: any other change to the selection (Escape, a click, another listing,
+   * a batch command) means the analyst moved on, and the late pages must not overwrite it.
+   */
+  const pendingRange = useRef<{ anchor: number; target: number; applied: ReadonlySet<string> } | null>(null);
 
   // Preset / collection change resets the column model and view state.
   const collectionKey = `${ref.id}:${ref.kind ?? ""}:${ref.status ?? ""}:${ref.category ?? ""}:${ref.analysisId ?? ""}`;
@@ -476,6 +481,7 @@ const RANGE_LOAD_CAP_ROWS = 5000;
     setColumnSizing({});
     setFocusIdx(0);
     anchorRef.current = null;
+    pendingRange.current = null;
     restoredRow.current = false;
     // Focus is identified by the route's RowRef, never by a stale position: a new collection
     // starts unnavigated, so the automatic first-row focus never rewrites `row=`.
@@ -496,6 +502,7 @@ const RANGE_LOAD_CAP_ROWS = 5000;
     userNavigated.current = false;
     restoredRow.current = false;
     anchorRef.current = null;
+    pendingRange.current = null;
     setFocusIdx(0);
   }, [orderKey]);
 
@@ -902,9 +909,15 @@ const RANGE_LOAD_CAP_ROWS = 5000;
     }
   }, [itemSignature, displayCount]);
 
-  const setSelectionKeys = selection.select;
-  /** A range that spans unloaded pages: filled in as its pages arrive (see the effect below). */
-  const pendingRange = useRef<{ anchor: number; target: number } | null>(null);
+  const selectRaw = selection.select;
+  // Every selection write other than the pending range's own drops that range.
+  const setSelectionKeys = useCallback(
+    (keys: string[]) => {
+      pendingRange.current = null;
+      selectRaw(keys);
+    },
+    [selectRaw],
+  );
   const rangeKeys = useCallback(
     (from: number, to: number): string[] => {
       const keys: string[] = [];
@@ -933,7 +946,7 @@ const RANGE_LOAD_CAP_ROWS = 5000;
         const target = anchor + Math.sign(clamped - anchor) * (loadable - 1);
         const keys = rangeKeys(anchor, target);
         setSelectionKeys(keys);
-        pendingRange.current = { anchor, target };
+        pendingRange.current = { anchor, target, applied: useGridLocalStore.getState().selectedKeys };
         ensureRange(Math.min(anchor, target), Math.max(anchor, target));
         if (loadable < span) {
           announce(`범위가 커서 ${loadable.toLocaleString("ko-KR")}행까지 불러와 선택합니다`);
@@ -964,12 +977,18 @@ const RANGE_LOAD_CAP_ROWS = 5000;
   useEffect(() => {
     const pending = pendingRange.current;
     if (!pending) return;
+    // A failed page means the span never completes; the selection changed means it is no longer wanted.
+    if (cq.error || useGridLocalStore.getState().selectedKeys !== pending.applied) {
+      pendingRange.current = null;
+      return;
+    }
     const span = Math.abs(pending.target - pending.anchor) + 1;
     const keys = rangeKeys(pending.anchor, pending.target);
     if (keys.length === 0) return;
-    setSelectionKeys(keys);
+    selectRaw(keys);
+    pending.applied = useGridLocalStore.getState().selectedKeys;
     if (keys.length >= span) pendingRange.current = null;
-  }, [cq.loadedCount, rangeKeys, setSelectionKeys]);
+  }, [rangeKeys, selectRaw, cq.error]);
 
   const toggleAt = useCallback(
     (index: number, on?: boolean) => {
