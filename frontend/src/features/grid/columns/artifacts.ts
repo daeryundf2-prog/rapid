@@ -294,6 +294,63 @@ const SAM_COLUMNS: KindColumnDef[] = [
   },
 ];
 
+/** The same columns in the mixed kind grid: in the column menu, never a blank default column. */
+const onDemand = (columns: KindColumnDef[]): KindColumnDef[] =>
+  columns.map((column) => ({ ...column, presets: [] }));
+
+/**
+ * 파일 시그니처 불일치 전용 열 (rapidtriage/artifacts/windows/filesystem.py:996 의 레코드가 쓰는
+ * 키: detected_signature_kind 1010 · expected_extensions · mismatch_direction · source_size 1007 ·
+ * risk_flags). `windows-filesystem` 의 한 유형만 쓰므로 kind 기본 열에서는 내리고(아래
+ * KIND_COLUMNS), 유형 필터로 이 유형을 볼 때만 보여준다 — 카탈로그에 이 유형의 패밀리가 없어
+ * TYPE_FAMILY_COLUMNS 가 산다. 수정(modified_at)은 이 레코드가 쓰지 않는 키라 여기 없다.
+ */
+const FILE_SIGNATURE_COLUMNS: KindColumnDef[] = [
+  { header: "감지 서명", keys: ["detected_signature_kind"], width: 130 },
+  { header: "기대 확장자", keys: ["expected_extensions"], width: 140, list: true },
+  // Same `mismatch_direction` as files.json `file_signature` (files 시그니처 column).
+  {
+    header: "불일치 방향",
+    keys: ["mismatch_direction"],
+    width: 170,
+    display: (value) => (typeof value === "string" ? mismatchDirectionLabel(value) : ""),
+    tooltip: (d) => (typeof d.mismatch_direction === "string" ? d.mismatch_direction : ""),
+  },
+  { header: "크기", keys: ["source_size"], width: 100, bytes: true },
+  { header: "위험", keys: ["risk_flags"], width: 220, list: true },
+];
+
+/**
+ * 섞인 `windows-os-account` 격자의 기본 열: 어떤 유형이든 "무엇에 대한 행인지"(계정·서비스·권한·
+ * 비밀·장치 이름)와 "어느 레지스트리 키에서 나왔는지"를 읽는다. 키 이름은 수집기에서 확인한 것이다
+ * (rapidtriage/artifacts/windows/os_account.py: service_name·key 698·699, device_id·friendly_name
+ * 730·733, privilege 912, secret_name 808, group_name 1012, SAM 계정은 user_name·key_path 3440-3500).
+ */
+const OS_ACCOUNT_COLUMNS: KindColumnDef[] = [
+  {
+    header: "계정·대상",
+    keys: [
+      "user_name",
+      "user_name_candidate",
+      "group_name",
+      "group_name_candidate",
+      "service_name",
+      "display_name",
+      "privilege",
+      "secret_name",
+      "friendly_name",
+      "device_id",
+    ],
+    width: 220,
+  },
+  // 1440px 격자에 기본 열 여덟 개가 들어가는 폭 (KIND_COLUMNS 배치는 폭 우선순위 숨김을 쓰지 않는다).
+  { header: "키", keys: ["key", "key_path"], width: 240, mono: true },
+  { header: "위험", keys: ["risk_flags"], width: 180, list: true },
+  // SAM 전용 열은 열 선택 메뉴로 (계정 열은 위 계정·대상 이 같은 user_name 을 먼저 읽으므로 뺀다:
+  // 두 열이 같은 id `d:user_name` 을 쓰게 된다).
+  ...onDemand(SAM_COLUMNS.filter((column) => column.header !== "계정")),
+];
+
 /**
  * Column sets of artifact-type families (viewer redesign §7): used when the grid's 유형 filter
  * selects types of one family only (tree nodes such as 다운로드 · USB · SAM 계정 · 예약 작업).
@@ -349,6 +406,12 @@ export const TYPE_FAMILY_COLUMNS: Record<string, { types: readonly string[]; col
       { header: "작성자", keys: ["author"], width: 140 },
       { header: "트리거", keys: ["trigger_types"], width: 160, list: true },
     ],
+  },
+  // 시그니처 불일치: windows-filesystem 의 한 유형이고 카탈로그 패밀리가 없다 (familyForTypes 가
+  // 비어 TYPE_FAMILY_COLUMNS 가 쓰인다). kind 기본 열에서 내린 전용 열이 여기로 돌아온다.
+  "file-signature": {
+    types: ["file-signature-mismatch"],
+    columns: FILE_SIGNATURE_COLUMNS,
   },
 };
 
@@ -496,16 +559,23 @@ export const KIND_COLUMNS: Record<string, KindColumnDef[]> = {
     { header: "SHA-1", keys: ["sha1"], width: 200, mono: true },
     { header: "키 기록", keys: ["key_last_written_at"], width: 170 },
   ],
-  // 앱/앱 경로/오류 모듈/이벤트 시각 stay promotable but are not defaults until the WER parser
-  // decodes UTF-16 .wer files (their keys are garbled today; QA run-subset7).
+  // 섞인 kind (rapidtriage/artifacts/windows/system.py 가 25가지 유형을 같은 kind 로 쓴다): 앱 ·
+  // 앱 경로 · 오류 모듈 · 이벤트 시각 · 보고서 ID 는 wer-report 한 유형만 쓰는 키라서(system.py:4427
+  // → normalized_wer_report system.py:5981-5999) 나머지 예약 작업 · Defender · 방화벽 · Recall ·
+  // UWP · 웹셸 행에서는 전부 공백이었다. 기본 열은 거의 모든 유형이 쓰는 키만 남긴다: 크기·수정
+  // (source_details system.py:4501-4508, 파일 mtime), 위험(risk_flags — 예약 작업 4045, 프린트
+  // 스풀러 298, BITS 821·859, USB setupapi 1104, Wi-Fi 1353, Defender 정책 4099 …).
+  // WER 행은 유형 필터(오류 보고)를 걸면 카탈로그 wer 패밀리 열(application_name · application_path ·
+  // fault_module_name · event_time core, report_id aux)로 그대로 나온다.
   "windows-system": [
-    { header: "앱", keys: ["application_name"], width: 180 },
-    { header: "앱 경로", keys: ["application_path"], width: 320 },
-    { header: "오류 모듈", keys: ["fault_module_name"], width: 160 },
-    { header: "이벤트 시각", keys: ["event_time"], width: 170 },
-    { header: "보고서 ID", keys: ["report_id"], width: 220, mono: true },
     { header: "크기", keys: ["source_size"], width: 100, bytes: true },
     { header: "수정", keys: ["modified_at"], width: 170 },
+    { header: "위험", keys: ["risk_flags"], width: 220, list: true },
+    { header: "앱", keys: ["application_name"], width: 180, presets: [] },
+    { header: "앱 경로", keys: ["application_path"], width: 320, presets: [] },
+    { header: "오류 모듈", keys: ["fault_module_name"], width: 160, presets: [] },
+    { header: "이벤트 시각", keys: ["event_time"], width: 170, presets: [] },
+    { header: "보고서 ID", keys: ["report_id"], width: 220, mono: true, presets: [] },
   ],
   "macos-unified-log": [
     { header: "이벤트 유형", keys: ["event_type"], width: 110 },
@@ -515,22 +585,28 @@ export const KIND_COLUMNS: Record<string, KindColumnDef[]> = {
     { header: "메시지·진단 사유", keys: ["message", "reason"], width: 360 },
     { header: "원본 오프셋", keys: ["source_offset"], width: 120, number: true, mono: true },
   ],
-  // Accounts (SAM): 계정 · RID · 마지막 로그온 · 로그온 수.
-  "windows-os-account": SAM_COLUMNS,
+  // 섞인 kind (rapidtriage/artifacts/windows/os_account.py): SAM 계정 열(계정 · RID · 마지막 로그온 ·
+  // 로그온 수)은 windows-sam-* 과 windows-account-lifecycle 만 쓰는 키라, 행 수가 훨씬 많은
+  // 서비스 구성(686) · 마운트 장치(717) · 권한 할당(899) · LSA 비밀(795) · 그룹 구성원(999) 행에서는
+  // 모두 공백이었다. SAM 전용 열은 유형 필터(SAM 계정 = 카탈로그 sam-account 패밀리, 계정+그룹을
+  // 함께 고르면 TYPE_FAMILY_COLUMNS.sam)로 돌아온다.
+  "windows-os-account": OS_ACCOUNT_COLUMNS,
+  // 섞인 kind (rapidtriage/artifacts/windows/filesystem.py): 행의 대다수는 $MFT 레코드(mft-record,
+  // filesystem.py:2048)와 USN 레코드(usn-record, 2221)인데 기본 열 6개 중 3개는 한 유형
+  // (file-signature-mismatch)만 쓰는 키였고 크기 · 수정 · 위험도 레코드 행에는 없다. 두 레코드 유형이
+  // 모두 쓰는 키를 기본 열로 둔다: file_path(1940 · 2111), deleted_hint(1944 · 2114), reason_flags(2119).
   "windows-filesystem": [
-    { header: "감지 서명", keys: ["detected_signature_kind"], width: 130 },
-    { header: "기대 확장자", keys: ["expected_extensions"], width: 140, list: true },
-    // Same `mismatch_direction` as files.json `file_signature` (files 시그니처 column).
+    { header: "대상 경로", keys: ["file_path", "original_path", "target_name"], width: 300 },
+    { header: "변경 사유", keys: ["reason_flags", "reason"], width: 180, list: true },
     {
-      header: "불일치 방향",
-      keys: ["mismatch_direction"],
-      width: 170,
-      display: (value) => (typeof value === "string" ? mismatchDirectionLabel(value) : ""),
-      tooltip: (d) => (typeof d.mismatch_direction === "string" ? d.mismatch_direction : ""),
+      header: "삭제 추정",
+      keys: ["deleted_hint"],
+      width: 90,
+      get: (d) => (d.deleted_hint === true ? "삭제 추정" : ""),
     },
-    { header: "크기", keys: ["source_size"], width: 100, bytes: true },
-    { header: "수정", keys: ["modified_at"], width: 170 },
-    { header: "위험", keys: ["risk_flags"], width: 220, list: true },
+    ...onDemand(FILE_SIGNATURE_COLUMNS),
+    // 파일 단위 행($MFT · $J · $LogFile · 휴지통)만 쓰는 키: 열 선택 메뉴로.
+    { header: "수정", keys: ["modified_at"], width: 170, presets: [] },
   ],
   // Browser (all types): the visit columns; downloads etc. via the 유형 filter (TYPE_FAMILY_COLUMNS).
   browser: [
@@ -539,20 +615,10 @@ export const KIND_COLUMNS: Record<string, KindColumnDef[]> = {
     { header: "방문 수", keys: ["visit_count"], width: 80, number: true },
     { header: "전환", keys: ["transition_core", "transition"], width: 110 },
   ],
-  "media-image": [
-    { header: "이름", keys: ["entry_name"], width: 200 },
-    {
-      header: "크기",
-      keys: ["width", "height"],
-      width: 110,
-      get: (d) =>
-        typeof d.width === "number" && typeof d.height === "number" ? `${d.width}×${d.height}` : "",
-    },
-    { header: "형식", keys: ["source_format"], width: 90 },
-    { header: "용량", keys: ["source_size"], width: 100, bytes: true },
-    // visual_classification / modified_at are not written by the media parser (QA fill check).
-    { header: "유사 묶음", keys: ["similarity_bucket"], width: 120 },
-  ],
+  // media-image 의 KIND_COLUMNS 는 지웠다: 이 kind 가 쓰는 유형(media-image · media-video ·
+  // media-audio · media-image-unreadable, rapidtriage/artifacts/media.py:341·2302·2336)이 전부
+  // 카탈로그 media-image 패밀리에 들어 있어 — kind 를 그 패밀리가 claim 하고, 어떤 유형 조합을
+  // 골라도 familyForTypes 가 같은 패밀리를 돌려준다 — 이 목록이 쓰이는 경로가 없었다.
   // Mixed rows (mobile-app / -message / -export-source / -correlation-summary): message text, else the app.
   "mobile-export": [
     {

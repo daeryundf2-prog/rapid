@@ -206,15 +206,14 @@ describe("kind default columns (§4.3) and sort keys", () => {
     );
     expect(headers("recent-files")).not.toEqual(expect.arrayContaining(["인수"]));
     expect(headers("windows-os-account")).toEqual(
-      expect.arrayContaining(["계정", "RID", "마지막 로그온", "로그온 수", "역할", "마지막 기록"]),
+      expect.arrayContaining(["계정·대상", "키", "RID", "마지막 로그온", "로그온 수", "역할"]),
     );
     expect(headers("windows-filesystem")).toEqual(
       expect.arrayContaining(["감지 서명", "기대 확장자", "크기", "수정", "위험"]),
     );
-    expect(headers("media-image")).toEqual(
-      expect.arrayContaining(["이름", "크기", "형식", "용량", "유사 묶음"]),
-    );
-    expect(headers("media-image")).not.toEqual(expect.arrayContaining(["수정"]));
+    // media-image has no KIND_COLUMNS entry: every type of the kind is in the catalogue's
+    // media-image family, which also claims the kind, so the fallback list was unreachable.
+    expect(headers("media-image")).not.toEqual(expect.arrayContaining(["유사 묶음"]));
     expect(headers("mobile-export")).toEqual(
       expect.arrayContaining(["메시지·앱", "앱", "이벤트 유형", "출처 도구", "시각"]),
     );
@@ -264,6 +263,7 @@ describe("kind default columns (§4.3) and sort keys", () => {
       "d:value_type",
       "d:expected_extensions",
       "d:risk_flags",
+      "d:reason_flags",
     ]);
     for (const kind of Object.keys(KIND_COLUMNS)) {
       for (const column of artifactColumnsForKind(kind)) {
@@ -281,9 +281,11 @@ describe("kind default columns (§4.3) and sort keys", () => {
           continue;
         }
         expect(column.sortKey, `${kind}/${column.id}`).toBe(`details.${first}`);
-        const multi = (column.fieldKeys?.length ?? 0) > 1;
+        // A column that merges keys or shows a reading of one (삭제 추정 = deleted_hint === true)
+        // names the key it sorts on; one that shows its single key verbatim needs no hint.
+        const named = (column.fieldKeys?.length ?? 0) > 1 || column.id === "d:deleted_hint";
         expect(column.sortHint, `${kind}/${column.id}`).toBe(
-          multi ? `${column.header} 정렬 (${first} 기준)` : undefined,
+          named ? `${column.header} 정렬 (${first} 기준)` : undefined,
         );
       }
       const byId = new Map(artifactColumnsForKind(kind).map((c) => [c.id, c]));
@@ -325,26 +327,25 @@ describe("kind default columns (§4.3) and sort keys", () => {
     expect(cols.get("마지막 기록")?.filterKind).toBe("time");
   });
 
-  it("os-account (SAM): 계정 · RID · 마지막 로그온 · 로그온 수; RID tooltip carries rid_hex", () => {
-    const cols = artifactColumnsForKind("windows-os-account").filter(
-      (c) => c.id.startsWith("d:") && c.presets.includes("analysis"),
+  it("os-account: 계정·대상 · 키 · 위험 by default, the SAM columns on demand (RID tooltip stays)", () => {
+    const all = artifactColumnsForKind("windows-os-account").filter((c) => c.id.startsWith("d:"));
+    const cols = all.filter((c) => c.presets.includes("analysis"));
+    expect(cols.map((c) => c.header)).toEqual(["계정·대상", "키", "위험"]);
+    expect(all.map((c) => c.header)).toEqual(
+      expect.arrayContaining(["RID", "마지막 로그온", "로그온 수", "역할", "마지막 기록"]),
     );
-    expect(cols.map((c) => c.header)).toEqual(["계정", "RID", "마지막 로그온", "로그온 수"]);
     const row = artifactRow({ rid_decimal: 500, rid_hex: "0x1f4" }, "windows-os-account");
-    expect(cols[1]?.tooltip?.(row)).toBe("500 (0x1f4)");
+    expect(all.find((c) => c.header === "RID")?.tooltip?.(row)).toBe("500 (0x1f4)");
   });
 
-  it("kind columns read details (first non-empty key, list element, width×height, bytes)", () => {
+  it("kind columns read details (first non-empty key, list element)", () => {
     const pf = artifactRow({ header_executable_name: "CMD.EXE", run_count: 4 });
     const pfCols = new Map(artifactColumnsForKind("windows-prefetch").map((c) => [c.header, c]));
     expect(pfCols.get("실행 파일")?.format?.(pf)).toBe("CMD.EXE");
     expect(pfCols.get("실행 횟수")?.value(pf)).toBe(4);
     const sb = artifactRow({ shellbag_path_candidates: ["C:/a", "C:/b"] }, "windows-shellbags");
     expect(artifactColumnsForKind("windows-shellbags")[2]?.format?.(sb)).toBe("C:/a");
-    const media = artifactRow({ width: 640, height: 480, source_size: 2048 }, "media-image");
-    const mediaCols = new Map(artifactColumnsForKind("media-image").map((c) => [c.header, c]));
-    expect(mediaCols.get("크기")?.format?.(media)).toBe("640×480");
-    expect(mediaCols.get("용량")?.format?.(media)).toBe("2.0 KB");
+    // media-image reads the catalogue family layout (no KIND_COLUMNS entry); 해상도 lives there.
   });
 
   it("TIME_KEYS include last_written_at and target_modified_at (same list as the server)", () => {
