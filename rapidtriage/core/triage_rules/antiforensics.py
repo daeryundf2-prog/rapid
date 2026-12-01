@@ -23,6 +23,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
 from .base import (
+    PERSISTENCE_MARKERS,
     FlagContext,
     RowView,
     Rule,
@@ -33,6 +34,7 @@ from .base import (
     parse_time,
     register,
     select,
+    suspicious_command,
 )
 
 INSTALL_TYPES = frozenset({"windows-installed-program", "registry-install-state", "uwp-package"})
@@ -345,4 +347,205 @@ class VirtualMachinePresent(Rule):
                 config=config,
                 source=row.text("config_source_label", "config_source"),
             )
+        )
+
+
+#: hosts 로 눌러 막으면 백신이 갱신도 신고도 못 한다. 도메인이 아니라 **상표 토큰**으로
+#: 본다 — 벤더마다 도메인이 여러 개고(``*.avast.com``, ``*.avcdn.net``) 새 것이 계속 생긴다.
+#: 출처: MITRE ATT&CK T1562.001 Impair Defenses: Disable or Modify Tools 의 hosts 차단 기법.
+SECURITY_VENDOR_TOKENS = (
+    "avast",
+    "avg",
+    "avira",
+    "bitdefender",
+    "clamav",
+    "comodo",
+    "drweb",
+    "eset",
+    "fsecure",
+    "kaspersky",
+    "mcafee",
+    "malwarebytes",
+    "nod32",
+    "norton",
+    "panda",
+    "sophos",
+    "symantec",
+    "trendmicro",
+    "virustotal",
+    "ahnlab",
+    "alyac",
+    "estsecurity",
+    "hauri",
+    "v3lite",
+)
+#: 윈도우 자신의 보안·갱신 경로. 이쪽이 막히면 패치와 Defender 정의가 멈춘다.
+MICROSOFT_SECURITY_TOKENS = (
+    "windowsupdate",
+    "update.microsoft",
+    "msftncsi",
+    "msftconnecttest",
+    "wdcp.microsoft",
+    "wdcpalt.microsoft",
+    "smartscreen",
+    "definitionupdates",
+)
+
+
+def security_token_hit(host: str) -> tuple[str, str] | None:
+    """호스트 이름에 보안 벤더·윈도우 갱신 토큰이 들어 있으면 (토큰, 갈래)."""
+    lowered = host.lower()
+    for token in SECURITY_VENDOR_TOKENS:
+        if token in lowered:
+            return token, "security-vendor"
+    for token in MICROSOFT_SECURITY_TOKENS:
+        if token in lowered:
+            return token, "windows-update"
+    return None
+
+
+@register("antiforensics.hosts_security_block")
+class HostsSecurityBlock(Rule):
+    """보안 제품·윈도우 갱신 도메인을 hosts 로 눌러 막은 항목.
+
+    ``0.0.0.0`` / ``127.0.0.1`` 로 보내면 그 도메인은 끊긴다. 백신이 정의를 못 받고
+    윈도우가 패치를 못 받는다. 광고 차단 목록도 같은 방법을 쓰지만 **보안 벤더를**
+    막지는 않는다 — 그래서 대상 도메인으로 가른다.
+    """
+
+    selector = select(types={"hosts-entry"})
+
+    def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
+        # 널 라우팅이 아니면 리디렉션이고, 그건 다른 이야기다(아래 규칙).
+        if row.text("redirect_kind") != "loopback-or-null":
+            return None
+        for host in as_list(row.get("host_names")) or [row.text("host_name")]:
+            hit = security_token_hit(str(host))
+            if hit is None:
+                continue
+            token, category = hit
+            return RuleResult(
+                evidence(
+                    host_name=str(host),
+                    address=row.text("address"),
+                    matched_token=token,
+                    category=category,
+                    line=row.text("raw_line"),
+                ),
+                note=f"{host} 를 {row.text('address')} 로 눌러 막음",
+            )
+        return None
+
+
+#: ``hosts_redirect_kind`` (artifacts/windows/system.py:441-450) 가 내는 값 그대로.
+#: 널 라우팅이 아닌 두 가지는 모두 "다른 서버로 보낸다" 는 뜻이다.
+HOSTS_REDIRECT_KINDS = ("routable-address", "private-address")
+
+
+@register("antiforensics.hosts_redirect")
+class HostsRedirect(Rule):
+    """hosts 가 도메인을 다른 주소로 **돌려보내는** 항목.
+
+    널 라우팅(막기)과 달리 다른 서버로 보내는 것은 가로채기다. 기본 윈도우 hosts 에는
+    이런 줄이 없다. 사설 주소도 포함한다 — 같은 망 안의 가짜 서버로 보내는 것이
+    바깥 주소로 보내는 것보다 덜 위험하지 않다.
+    """
+
+    selector = select(types={"hosts-entry"})
+
+    def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
+        kind = row.text("redirect_kind")
+        if kind not in HOSTS_REDIRECT_KINDS:
+            return None
+        return RuleResult(
+            evidence(
+                host_name=row.text("host_name"),
+                address=row.text("address"),
+                redirect_kind=kind,
+                line=row.text("raw_line"),
+            ),
+            note=f"{row.text('host_name')} 를 {row.text('address')} 로 돌려보냄",
+        )
+
+
+#: 확장자가 이것들인데 내용이 실행 파일이면 위장이다. 사람이 두 번 누르는 것들.
+LURE_EXTENSIONS = frozenset(
+    {
+        ".pdf",
+        ".doc",
+        ".docx",
+        ".xls",
+        ".xlsx",
+        ".ppt",
+        ".pptx",
+        ".hwp",
+        ".hwpx",
+        ".txt",
+        ".jpg",
+        ".jpeg",
+        ".png",
+        ".gif",
+        ".mp4",
+        ".mp3",
+        ".zip",
+    }
+)
+
+
+@register("antiforensics.executable_wearing_a_document_extension")
+class ExecutableWearingADocumentExtension(Rule):
+    """내용은 윈도우 실행 파일인데 확장자는 문서·그림인 파일.
+
+    확장자-내용 불일치 전체가 아니라 **실행 파일이 미끼 확장자를 쓴 경우**만 본다.
+    앱이 JPEG 를 ``.png`` 로 저장하는 식의 불일치는 흔하고 위험하지 않다
+    (수집기가 ``same-category`` 로 이미 갈라 놓았다).
+    """
+
+    selector = select(types={"file-signature-mismatch"})
+
+    def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
+        if row.text("detected_signature_kind") != "windows-pe":
+            return None
+        suffix = row.text("actual_extension").lower()
+        if suffix not in LURE_EXTENSIONS:
+            return None
+        return RuleResult(
+            evidence(
+                extension=suffix,
+                detected=row.text("detected_content_label", "detected_signature_kind"),
+                mismatch_class=row.text("mismatch_class"),
+                signature=row.text("signature_hex"),
+                path=row.text("source_path", "path"),
+            ),
+            note=f"{suffix} 인데 내용은 실행 파일",
+        )
+
+
+@register("antiforensics.wmi_persistence_runs_a_command")
+class WmiPersistenceRunsACommand(Rule):
+    """WMI 구독 영속화 후보 중 **실행할 것을 들고 있는** 것.
+
+    WMI 저장소에서 찾은 문자열 전부가 영속화는 아니다. 명령·스크립트 후보가 붙은
+    것만이 "사건이 나면 이것을 실행한다" 는 뜻이다(CommandLineEventConsumer /
+    ActiveScriptEventConsumer).
+    """
+
+    selector = select(types={"wmi-persistence-candidate"})
+
+    def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
+        commands = as_list(row.get("command_candidates"))
+        scripts = as_list(row.get("script_candidates"))
+        if not commands and not scripts:
+            return None
+        reasons = suspicious_command(" ".join(str(item) for item in [*commands, *scripts]), PERSISTENCE_MARKERS)
+        return RuleResult(
+            evidence(
+                marker=row.text("marker_class", "entry_name"),
+                marker_kind=row.text("marker_kind"),
+                commands=[str(item) for item in commands[:5]],
+                scripts=[str(item) for item in scripts[:5]],
+                reasons=reasons,
+                source_offset=row.text("source_offset"),
+            ),
+            note="WMI 구독이 실행할 명령·스크립트를 들고 있음",
         )

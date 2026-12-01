@@ -91,7 +91,8 @@ families:
       full-scan-magic-header-check: 전체 파일 머리 서명 검사
   - key: validation_guidance
     label: 검증 안내
-  rules: []
+  rules:
+  - antiforensics.executable_wearing_a_document_extension
 # 어떤 무선망에 붙었나: WLAN 프로필 XML(레지스트리 계열 wlan-profile-registry와 키가 다르다).
 - id: wifi-profile
   label: 무선망 프로필 (WLAN XML)

@@ -83,6 +83,9 @@ families:
     format: bytes
   - key: validation_guidance
     label: 검증 안내
+  rules:
+  - antiforensics.hosts_security_block
+  - antiforensics.hosts_redirect
 - id: wmi-persistence
   label: WMI 구독 영속화
   types:
@@ -163,7 +166,8 @@ families:
     label: 저장소 파일 수정
     format: time
     ts_kind: modified
-  rules: []
+  rules:
+  - antiforensics.wmi_persistence_runs_a_command
 - id: system-log
   label: 시스템 로그
   types:
