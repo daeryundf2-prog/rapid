@@ -117,6 +117,8 @@ test("the photo decodes in the image tab", async ({ page }) => {
 
 test("the WAV cue seeks in the actual audio player", async ({ page }) => {
   const viewer = await openFile(page, "sound.wav");
+  // Sidecar cues are listed under the collapsed 전사·자막 확인 group.
+  await viewer.getByText(/전사·자막 확인/).click();
   const cue = viewer.getByRole("button", { name: /Audio cue/ });
   await expect(cue).toBeEnabled();
   await cue.click();

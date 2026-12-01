@@ -5,8 +5,8 @@ import plistlib
 from datetime import datetime, timezone
 from itertools import islice
 from pathlib import Path
-from xml.parsers.expat import ExpatError
 from xml.etree import ElementTree as ET
+from xml.parsers.expat import ExpatError
 
 from ...artifacts.windows.system_extras import WITHHELD_TEXT, is_secret_store_path
 from ...core.doc_text import decode_text_bytes

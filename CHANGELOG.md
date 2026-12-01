@@ -586,6 +586,16 @@
 
 ### Fixed
 
+- Integration of #122, #123, #125, #131, #150 and #154: `--replay-audit` restores
+  the media hash profile a run records (old audits replay the full profile;
+  other collector options are still refused); evidence rows carry one
+  `hash_compared_algorithm` (null without a comparison); the image header and
+  pixel guard applies in both media hash profiles; media checkpoints written
+  before the derived-media changes are recollected on resume; the native
+  Windows fingerprint listing keeps the same in-root file aliases as the walk;
+  the viewer's verdict history reloads when a hidden (assignment-only) mark
+  changes; the histogram's `instants=1` and `group=kind` combine.
+
 - A rule file or known-good feed approved for a run was re-opened by path
   when the run used it, so the file read could differ from the one approved
   (D30 #16). Run requests now carry the approved identity (device, inode,
