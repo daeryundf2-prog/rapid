@@ -1,6 +1,7 @@
 // PyO3 0.22's `#[pyfunction]` expansion converts `PyErr` into itself (clippy::useless_conversion).
 #![allow(clippy::useless_conversion)]
 
+use std::collections::BTreeMap;
 use std::fs::File;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -304,6 +305,139 @@ fn ewf_read(
     Ok(PyBytes::new_bound(py, &data).unbind())
 }
 
+fn image_result<T>(
+    py: Python<'_>,
+    result: crate::image::Audited<T>,
+) -> PyResult<(T, crate::image::Ranges)> {
+    match result {
+        Ok(output) => Ok(output),
+        Err((message, ranges)) => {
+            let category = message
+                .split_once(':')
+                .map(|(prefix, _)| prefix)
+                .filter(|prefix| {
+                    matches!(
+                        *prefix,
+                        "sharing-violation"
+                            | "access-denied"
+                            | "bitlocker-locked"
+                            | "bitlocker-encrypted"
+                    )
+                });
+            let error = PyRuntimeError::new_err(message.clone());
+            error.value_bound(py).setattr("image_byte_ranges", ranges)?;
+            if let Some(category) = category {
+                error.value_bound(py).setattr("error_category", category)?;
+            }
+            Err(error)
+        }
+    }
+}
+
+/// An open, indexed offline image. Its metadata cache and per-query audit log are
+/// shared by successive calls. Serialize operations when used from multiple threads.
+#[pyclass]
+struct NtfsImageIndex {
+    index: Mutex<crate::image::ImageIndex>,
+}
+
+#[pymethods]
+impl NtfsImageIndex {
+    fn list_files(&self, py: Python<'_>) -> PyResult<Vec<String>> {
+        py.allow_threads(|| {
+            self.index
+                .lock()
+                .map(|index| index.list_files())
+                .map_err(|_| PyRuntimeError::new_err("image index lock poisoned"))
+        })
+    }
+
+    fn list_metadata(&self, py: Python<'_>) -> PyResult<Vec<(String, u64, i128)>> {
+        py.allow_threads(|| {
+            self.index
+                .lock()
+                .map_err(|_| PyRuntimeError::new_err("image index lock poisoned"))?
+                .list_metadata()
+                .map_err(PyRuntimeError::new_err)
+        })
+    }
+
+    fn list_reparse_tags(&self, py: Python<'_>) -> PyResult<BTreeMap<String, u32>> {
+        py.allow_threads(|| {
+            self.index
+                .lock()
+                .map(|index| index.list_reparse_tags())
+                .map_err(|_| PyRuntimeError::new_err("image index lock poisoned"))
+        })
+    }
+
+    fn read_file(
+        &self,
+        py: Python<'_>,
+        relative_path: &str,
+        offset: u64,
+        length: usize,
+    ) -> PyResult<(Py<PyBytes>, crate::image::Ranges)> {
+        let result = py.allow_threads(|| {
+            self.index
+                .lock()
+                .map_err(|_| PyRuntimeError::new_err("image index lock poisoned"))
+                .map(|mut index| index.read(relative_path, offset, length))
+        })?;
+        let (bytes, ranges) = image_result(py, result)?;
+        Ok((PyBytes::new_bound(py, &bytes).unbind(), ranges))
+    }
+}
+
+/// Build the namespace once and return the handle plus all index-build physical reads.
+#[pyfunction]
+fn open_ntfs_image(
+    py: Python<'_>,
+    path: PathBuf,
+) -> PyResult<(NtfsImageIndex, crate::image::Ranges)> {
+    let (index, ranges) = image_result(
+        py,
+        py.allow_threads(|| crate::image::ImageIndex::open(&path)),
+    )?;
+    Ok((
+        NtfsImageIndex {
+            index: Mutex::new(index),
+        },
+        ranges,
+    ))
+}
+
+/// Exact relative names in a regular, offline volume image and the physical ranges read.
+#[pyfunction]
+fn list_ntfs_image(py: Python<'_>, path: PathBuf) -> PyResult<(Vec<String>, crate::image::Ranges)> {
+    image_result(py, py.allow_threads(|| crate::image::list(&path)))
+}
+
+/// A bounded slice of the unnamed stream and the physical ranges read, including metadata.
+#[pyfunction]
+fn read_ntfs_image(
+    py: Python<'_>,
+    path: PathBuf,
+    relative_path: String,
+    offset: u64,
+    length: usize,
+) -> PyResult<(Py<PyBytes>, crate::image::Ranges)> {
+    let (data, ranges) = image_result(
+        py,
+        py.allow_threads(|| crate::image::read(&path, &relative_path, offset, length)),
+    )?;
+    Ok((PyBytes::new_bound(py, &data).unbind(), ranges))
+}
+
+#[cfg(windows)]
+#[pyfunction]
+fn list_windows_directory(
+    py: Python<'_>,
+    path: PathBuf,
+) -> PyResult<Vec<crate::windows_listing::Entry>> {
+    Ok(py.allow_threads(|| crate::windows_listing::list_directory(&path))?)
+}
+
 /// Crate version; rapidtriage.core.e01_extract_engine refuses a build whose version differs from
 /// E01_EXTRACT_NATIVE_VERSION (a stale extension left in rapidtriage/native).
 #[pyfunction]
@@ -323,5 +457,11 @@ fn rapid_extract_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(engine_version, m)?)?;
     m.add_function(wrap_pyfunction!(extract_tree, m)?)?;
     m.add_function(wrap_pyfunction!(ewf_read, m)?)?;
+    #[cfg(windows)]
+    m.add_function(wrap_pyfunction!(list_windows_directory, m)?)?;
+    m.add_class::<NtfsImageIndex>()?;
+    m.add_function(wrap_pyfunction!(open_ntfs_image, m)?)?;
+    m.add_function(wrap_pyfunction!(list_ntfs_image, m)?)?;
+    m.add_function(wrap_pyfunction!(read_ntfs_image, m)?)?;
     Ok(())
 }

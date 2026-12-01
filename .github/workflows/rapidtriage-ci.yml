@@ -425,7 +425,7 @@ jobs:
       - name: Parity tests (Python vs Rust engine)
         env:
           RAPIDTRIAGE_REQUIRE_RUST_E01_EXTRACT: "1"
-        run: python -m unittest -v tests.test_e01_extract_rust_parity
+        run: python -m unittest -v tests.test_e01_extract_rust_parity tests.test_ntfs_image_media tests.test_live_fingerprint_listing
 
       - name: E01 suite on the Rust engine
         env:

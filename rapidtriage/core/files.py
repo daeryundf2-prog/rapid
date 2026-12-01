@@ -269,29 +269,18 @@ def iter_evidence_paths(root: Path, pattern: str = "*") -> Iterable[Path]:
         yield path
 
 
-def iter_evidence_files(root: Path) -> Iterable[Path]:
-    """Files below ``root`` (run-output folders pruned) **without a stat per path**.
+def evidence_file_link_filter(root: Path) -> Callable[[Path], bool]:
+    """The in-root file-alias policy of :func:`iter_evidence_files`, for any listing of ``root``.
 
-    ``iter_evidence_paths(root, "*")`` yields every path and callers then ask each one
-    ``is_file()``. On a mounted volume that is one stat per entry: over WSL's drvfs the same
-    subtree took 2.56 s that way and 0.16 s through a directory walk (16x), and a C: drive has
-    millions of entries. ``iter_files_no_links`` already knows which names are files.
-
-    A file link (``sample.zip`` -> ``bytes.bin``) is listed under its own name when its target
-    is a regular file inside ``root`` and outside the pruned run-output folders, as the
-    ``rglob`` + :class:`RootLinkGuard` walk did; links that lead out of ``root``, to a
-    directory, or nowhere are skipped.
+    True for a file link (``sample.zip`` -> ``bytes.bin``) whose target is a regular file inside
+    ``root`` and outside the pruned run-output folders, as the ``rglob`` + :class:`RootLinkGuard`
+    walk did; false for links that lead out of ``root``, to a directory, or nowhere. The run
+    fingerprint's native Windows listing applies the same rule, so both backends list the same
+    aliases (with their target's metadata).
     """
     root_path = Path(root)
     guard = RootLinkGuard(root_path)
     real_root = Path(os.path.realpath(root_path))
-
-    def prune(path: Path) -> bool:
-        try:
-            relative_parts = path.relative_to(root_path).parts
-        except ValueError:
-            relative_parts = path.parts
-        return _relative_has_tool_output_dir(root_path, relative_parts)
 
     def keep_file_link(path: Path) -> bool:
         if not guard.allows(path):
@@ -304,11 +293,34 @@ def iter_evidence_files(root: Path) -> Iterable[Path]:
         except (OSError, ValueError):
             return False
 
+    return keep_file_link
+
+
+def iter_evidence_files(root: Path) -> Iterable[Path]:
+    """Files below ``root`` (run-output folders pruned) **without a stat per path**.
+
+    ``iter_evidence_paths(root, "*")`` yields every path and callers then ask each one
+    ``is_file()``. On a mounted volume that is one stat per entry: over WSL's drvfs the same
+    subtree took 2.56 s that way and 0.16 s through a directory walk (16x), and a C: drive has
+    millions of entries. ``iter_files_no_links`` already knows which names are files.
+
+    A file link is listed under its own name when :func:`evidence_file_link_filter` keeps it
+    (target a regular file inside ``root``, outside the pruned run-output folders).
+    """
+    root_path = Path(root)
+
+    def prune(path: Path) -> bool:
+        try:
+            relative_parts = path.relative_to(root_path).parts
+        except ValueError:
+            relative_parts = path.parts
+        return _relative_has_tool_output_dir(root_path, relative_parts)
+
     indexed = collection_index.index_for(root_path) is not None
     paths = iter_files_no_links(
         root_path,
         prune_dir=prune,
-        keep_file_link=keep_file_link,
+        keep_file_link=evidence_file_link_filter(root_path),
         scandir=collection_index.scandir if indexed else None,
     )
     if indexed:

@@ -14,7 +14,6 @@ from collections.abc import (
 from pathlib import Path
 
 from .. import collection_index
-from ..files import iter_evidence_files
 from ..forensic_accuracy import build_accuracy_gate
 from ..incremental import fingerprint_file_index
 from ..link_safe_walk import info_is_link
@@ -27,6 +26,7 @@ from .constants import (
     INCREMENTAL_TRUSTED_DIFF_BLOCKER_68,
     REUSABLE_JSON_MAX_BYTES_ENV,
 )
+from .fingerprint_listing import fingerprint_metadata
 from .performance import performance_commercial_uplift_evidence
 
 __all__ = [
@@ -235,6 +235,7 @@ def build_run_input_fingerprint(
     evidence_identity: Mapping[str, object] | None = None,
     max_files: int = collection_index.FINGERPRINT_FILE_LIMIT,
     max_content_hash_bytes: int = DEFAULT_INCREMENTAL_HASH_MAX_BYTES,
+    live_listing: bool = False,
 ) -> dict[str, object]:
     """Build the bounded input fingerprint used for ``--resume`` decisions.
 
@@ -246,7 +247,7 @@ def build_run_input_fingerprint(
     (``fingerprint_reuse_blockers``): files above the hash cap, unreadable
     files and a truncated scan leave the source identity unproven.
     """
-    effective_max_content_hash_bytes = max_content_hash_bytes
+    effective_max_content_hash_bytes = 0 if live_listing else max_content_hash_bytes
     hasher = hashlib.sha256()
     identity = dict(evidence_identity or {})
     if identity:
@@ -259,37 +260,43 @@ def build_run_input_fingerprint(
     content_hashed_count = 0
     content_skipped_count = 0
     content_error_count = 0
+    iterator, listing = fingerprint_metadata(root, live_listing, max_files)
     try:
-        # iter_evidence_files, not iter_evidence_paths + is_file(): the fingerprint runs before
-        # anything else, and one stat per path costs minutes on a mounted volume.
+        # iter_evidence_files (fingerprint_metadata's walk), not iter_evidence_paths + is_file():
+        # the fingerprint runs before anything else, and one stat per path costs minutes on a
+        # mounted volume.
         root_is_dir = root.is_dir()
         real_root = os.path.realpath(root) if root_is_dir else ""
-        iterator = iter_evidence_files(root) if root_is_dir else iter([root])
-        for path in iterator:
+        for entry in iterator:
             if max_files and scanned_files >= max_files:
                 # Truncated only when a file exists beyond the limit: exactly
                 # max_files files is a complete scan.
                 truncated = True
                 break
             link_target = ""
-            try:
-                if root_is_dir:
-                    # One lstat for a regular file (as one stat before); an in-root file link
-                    # (iter_evidence_files lists those) also records where it points, so adding,
-                    # removing or retargeting an alias changes the fingerprint.
-                    stat = path.lstat()
-                    if info_is_link(stat):
+            if isinstance(entry, Path):
+                path = entry
+                try:
+                    if root_is_dir:
+                        # One lstat for a regular file (as one stat before); an in-root file link
+                        # (both listings keep those) also records where it points, so adding,
+                        # removing or retargeting an alias changes the fingerprint.
+                        stat = path.lstat()
+                        if info_is_link(stat):
+                            stat = path.stat()
+                            link_target = os.path.relpath(os.path.realpath(path), real_root).replace("\\", "/")
+                    else:
                         stat = path.stat()
-                        link_target = os.path.relpath(os.path.realpath(path), real_root).replace("\\", "/")
-                else:
-                    stat = path.stat()
-            except OSError:
-                continue
+                except OSError:
+                    continue
+                size_bytes, mtime_ns, mtime = stat.st_size, int(stat.st_mtime_ns), stat.st_mtime
+            else:
+                path, size_bytes, mtime_ns, mtime = entry
             relative = path.relative_to(root).as_posix() if root_is_dir else path.name
             normalized_relative = relative.replace("\\", "/")
             content_sha256, hash_status = hash_incremental_file_content(
                 path,
-                size_bytes=stat.st_size,
+                size_bytes=size_bytes,
                 max_content_hash_bytes=effective_max_content_hash_bytes,
             )
             reason = collection_index.collection_error_for(path)
@@ -302,15 +309,15 @@ def build_run_input_fingerprint(
             else:
                 content_skipped_count += 1
             hasher.update(normalized_relative.lower().encode("utf-8", errors="replace"))
-            hasher.update(str(stat.st_size).encode("ascii"))
-            hasher.update(str(int(stat.st_mtime_ns)).encode("ascii"))
+            hasher.update(str(size_bytes).encode("ascii"))
+            hasher.update(str(mtime_ns).encode("ascii"))
             if content_sha256:
                 hasher.update(content_sha256.encode("ascii"))
             record: dict[str, object] = {
                 "relative_path": normalized_relative,
                 "relative_path_exact": relative,
-                "size_bytes": stat.st_size,
-                "mtime_ns": int(stat.st_mtime_ns),
+                "size_bytes": size_bytes,
+                "mtime_ns": mtime_ns,
                 "sha256": content_sha256,
                 "hash_status": hash_status,
             }
@@ -321,13 +328,14 @@ def build_run_input_fingerprint(
                 record["collection_error"] = reason
             file_records.append(record)
             scanned_files += 1
-            total_size += stat.st_size
-            latest_mtime = max(latest_mtime, stat.st_mtime)
+            total_size += size_bytes
+            latest_mtime = max(latest_mtime, mtime)
     except OSError:
         truncated = True
     fingerprint_value = hasher.hexdigest()
     payload: dict[str, object] = {
         "command": "run-fingerprint",
+        "listing": listing,
         "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
         "root": str(root),
         "fingerprint": fingerprint_value,
@@ -346,7 +354,7 @@ def build_run_input_fingerprint(
         },
         "content_hash_policy": {
             "profile_version": "incremental-content-hash-policy-v1",
-            "hash_contents": True,
+            "hash_contents": not live_listing,
             "max_content_hash_bytes": effective_max_content_hash_bytes,
             "hash_algorithm": "sha256",
             "hashed_files": content_hashed_count,

@@ -6,9 +6,12 @@
 
 pub mod ewf;
 pub mod extract;
+pub mod image;
 pub mod lznt1;
 pub mod names;
 pub mod ntfs;
+#[cfg(windows)]
+pub mod windows_listing;
 
 #[cfg(feature = "python")]
 mod py;
