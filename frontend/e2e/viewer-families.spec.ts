@@ -144,6 +144,40 @@ test("Q-F3/Q-F4: Ctrl+Shift+V opens the viewer window; it follows J/K; closing i
   await expect(page.getByTestId("viewer-rail")).toBeVisible();
 });
 
+test("Enter while the viewer is in its window leaves the grid focused when that window closes", async ({
+  page,
+  context,
+}) => {
+  await open(page, `#/case/${runId}/explore/files`);
+  const row = (index: number) => page.locator(`[role="grid"] [data-row-key="files:/candidates/${index}"]`);
+  await row(1).click();
+  await expect(page.getByRole("region", { name: "원본 뷰어" })).toBeVisible();
+  await page.evaluate((token) => {
+    window.localStorage.setItem("rapidtriage.authToken", token);
+    window.sessionStorage.removeItem("rapidtriage.authToken");
+  }, TOKEN);
+  const popupPromise = context.waitForEvent("page");
+  await page.keyboard.press("Control+Shift+V");
+  const popup = await popupPromise;
+  await expect(popup.getByRole("region", { name: "원본 뷰어" })).toBeVisible();
+  await expect(page.getByTestId("viewer-popout-rail")).toBeVisible();
+  await row(2).click();
+  await row(2).focus();
+  await page.keyboard.press("Enter");
+  await expect(popup.locator(".viewer-title")).toContainText("web-activity");
+  await row(3).click();
+  await row(3).focus();
+  await popup.close();
+  await expect(page.getByTestId("viewer-popout-rail")).toHaveCount(0, { timeout: 5000 });
+  // The pane's viewer mounts again and loads row 3; an Enter made for the window must not pull
+  // focus into it once its content is in.
+  const viewer = page.getByRole("region", { name: "원본 뷰어" });
+  await expect(viewer.getByRole("tabpanel")).toBeVisible();
+  await expect(viewer.locator(".skeleton")).toHaveCount(0);
+  await page.waitForTimeout(1000);
+  await expect(row(3)).toBeFocused();
+});
+
 test("Q-F5: a catalogue family lays out its core columns in catalogue order", async ({ page, request }) => {
   const meta = await request.get("/api/meta/families", { headers: HEADERS });
   test.skip(!meta.ok(), "server has no /api/meta/families yet");
@@ -222,7 +256,7 @@ test("Q-F12: empty families are hidden; the toggle's n matches; the choice survi
   await page.getByTestId("tree-empty-toggle").click();
   await expect(tree.locator("[data-hidden-empty]")).toHaveCount(0);
   const hiddenName = "위치·여행";
-  await page.getByRole("searchbox", { name: "트리 검색" }).fill("위치");
+  await page.getByRole("searchbox", { name: "왼쪽 패널에서 찾기" }).fill("위치");
   await expect(tree.getByRole("treeitem", { name: new RegExp(`^${hiddenName}`) })).toBeVisible();
 });
 
@@ -328,4 +362,43 @@ test("Q-F14/Q-F15: R/X/B marks show one verdict glyph each, never a row tint; th
     .poll(async () => (await tail.getByRole("term").allInnerTexts()).map((t) => t.trim()).sort())
     .toEqual(["소스", "복구 방법", "삭제된 출처", "위치", "증거 번호", "파서 버전", "원본 행"].sort());
   for (const dd of await tail.getByRole("definition").allInnerTexts()) expect(dd.trim()).not.toBe("—");
+});
+
+test("a cold viewer deep link restores the selected file and metadata panel", async ({ page }) => {
+  await page.addInitScript((token) => sessionStorage.setItem("rapidtriage.authToken", token), TOKEN);
+  const row = encodeURIComponent("files||/candidates/0||");
+  await page.goto(`/v2/#/case/${runId}/explore/files?row=${row}&mode=meta`);
+  await expect(page.locator('[data-row-key="files:/candidates/0"]')).toHaveAttribute("tabindex", "0");
+  const viewer = page.getByRole("region", { name: "원본 뷰어" });
+  await expect(viewer.getByRole("tab", { name: "메타" })).toHaveAttribute("aria-selected", "true");
+  await expect(viewer.getByRole("tabpanel").locator(".meta-view")).toBeVisible();
+  await expect(page).toHaveURL(/row=files%7C%7C%2Fcandidates%2F0%7C%7C(&|$)/i);
+});
+
+test("the view shortcut opens cards while their chunk is loading", async ({ page }) => {
+  const cardModule = /\/(?:assets\/CardView-[^/]+\.js|src\/features\/views\/CardView\.tsx)(?:\?.*)?$/;
+  let release!: () => void;
+  const waiting = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(cardModule, async (route) => {
+    await waiting;
+    await route.continue();
+  });
+  try {
+    await open(page, `#/case/${runId}/explore/files`);
+    await expect(page.getByRole("button", { name: "행(카드) 보기" })).toBeVisible();
+    const request = page.waitForRequest(cardModule);
+    await page.keyboard.press("Alt+Shift+5");
+    await request;
+    await expect(page).toHaveURL(/view=cards/);
+    await expect(page.locator(".view-switch-body .skeleton")).toBeVisible();
+    // Another shortcut must still work before the module arrives.
+    await page.keyboard.press("Alt+Shift+1");
+    await expect(page.getByTestId("grid-region")).toBeVisible();
+    await page.keyboard.press("Alt+Shift+5");
+  } finally {
+    release();
+  }
+  await expect(page.getByTestId("card-list").getByRole("listitem").first()).toBeVisible();
 });

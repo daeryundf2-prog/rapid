@@ -40,7 +40,7 @@ could not, on every `registry-hive` row and on the rows other collectors decode 
 ShellBags, execution (Amcache, ShimCache, BAM/DAM, UserAssist), SAM accounts and groups, and the
 media players' NTUSER rows. A run on Python as requested (including `auto` without a usable build)
 writes no engine fields, so its output is unchanged. The run audit records every engine of the run
-(`provenance.options.tool_build.native_engines`: requested and active engine, why Python, the loaded
+(`provenance.options.tool_build.native_engines`: requested and selected engine, why Python, the loaded
 file with its sha256, version and source digest). Selection logic:
 `rapidtriage/artifacts/windows/registry_engine.py`.
 

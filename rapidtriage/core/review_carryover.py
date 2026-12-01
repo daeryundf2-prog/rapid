@@ -36,6 +36,7 @@ from .case import (
 )
 from .case_db import CaseDatabase, CaseDatabaseError
 from .case_db.review_conflict import ACTIVE_MARK_SQL
+from .case_db.review_verdict import CarriedReviewOrigin, verdict_select_sql
 from .case_db.run_locator import RunLocatorIndex, location_source
 from .run.persist import CASE_DB_FILE_NAME, run_case_id
 
@@ -218,13 +219,14 @@ def _carry_case_db_marks(
         source = sqlite3.connect(f"{database_path.resolve().as_uri()}?mode=ro", uri=True)
     except sqlite3.Error:
         return []
+    source.row_factory = sqlite3.Row
     translated = {name: str(original.local(str(raw))) for name, raw in original_outputs.items() if raw}
     entries: list[dict[str, object]] = []
     try:
         try:
             rows = source.execute(
                 "SELECT case_id, citation_id, target_type, target_id, status, verification_status, tags_json, note, "
-                "include_in_report, reviewer, assignee, priority, due_at "
+                f"include_in_report, reviewer, assignee, priority, due_at, updated_at, {verdict_select_sql(source)} "
                 f"FROM review_mark WHERE {ACTIVE_MARK_SQL} ORDER BY id"
             ).fetchall()
         except sqlite3.Error:
@@ -297,6 +299,10 @@ def _carry_case_db_marks(
                         assignee=str(row[10] or ""),
                         priority=str(row[11] or "normal"),
                         due_at=str(row[12] or ""),
+                        carry_origin=CarriedReviewOrigin(
+                            case_id=case_id, citation_id=citation_id, updated_at=str(row["updated_at"] or ""),
+                            status_by=str(row["status_by"] or ""), status_at=str(row["status_at"] or ""),
+                        ),
                     )
                 except CaseDatabaseError as exc:
                     entry["reason"] = f"replay-mark-failed: {exc}"

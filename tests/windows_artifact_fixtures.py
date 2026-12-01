@@ -1506,6 +1506,9 @@ def _write_user_profile_fixtures(profile_path: Path, reg_path: Path) -> None:
 [HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList\\S-1-5-21-1000]
 "ProfileImagePath"="C:\\Users\\alice"
 
+[HKEY_LOCAL_MACHINE\\SAM\\SAM\\Domains\\Account]
+"V"=hex:01,04,00,00,00,00,00,05,15,00,00,00,6f,00,00,00,de,00,00,00,4d,01,00,00
+
 [HKEY_LOCAL_MACHINE\\SAM\\SAM\\Domains\\Account\\Users\\Names\\alice]
 @=dword:000003e9
 

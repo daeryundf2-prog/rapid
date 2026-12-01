@@ -22,6 +22,21 @@ export const IMAGE_EXTENSIONS: ReadonlySet<string> = new Set([
   "ico",
 ]);
 
+/** Containers `mimetypes` reads as video/*: the server renders a poster frame from these. */
+export const VIDEO_EXTENSIONS: ReadonlySet<string> = new Set([
+  "mp4",
+  "m4v",
+  "mov",
+  "avi",
+  "mkv",
+  "webm",
+  "wmv",
+  "mpg",
+  "mpeg",
+  "3gp",
+  "ts",
+]);
+
 export function rowExtension(row: GridRow): string {
   const field = row.fields.extension;
   if (typeof field === "string" && field) return field.replace(/^\.+/, "").toLowerCase();
@@ -36,6 +51,20 @@ export function isImageRow(row: GridRow): boolean {
   if (type === "media-video" || type === "media-audio") return false;
   if (type === "media-image") return true;
   return IMAGE_EXTENSIONS.has(rowExtension(row));
+}
+
+/** A row with a source path whose extension is a video container the server can poster. */
+export function isVideoRow(row: GridRow): boolean {
+  if (!row.sourcePath) return false;
+  const type = (row.artifactType ?? "").toLowerCase();
+  if (type === "media-audio" || type === "media-image") return false;
+  if (type === "media-video") return true;
+  return VIDEO_EXTENSIONS.has(rowExtension(row));
+}
+
+/** Rows the 썸네일 격자 draws: pictures and films, so one pass covers both. */
+export function isTileRow(row: GridRow): boolean {
+  return isImageRow(row) || isVideoRow(row);
 }
 
 export function rowSize(row: GridRow): number | null {

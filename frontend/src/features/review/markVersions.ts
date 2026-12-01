@@ -1,10 +1,11 @@
 /**
  * Review-mark versions (design review F14, review P1-1 / P3-1 / P3-2 / P3-3).
  *
- * Every mark has a version token: its newest history version on the server, 0 when there is no
- * mark (never made, or cleared). A write sends, per target, the version of the mark the examiner
- * SAW (`expected_version`); the server answers 409 when another examiner changed it since,
- * instead of overwriting their decision.
+ * Every mark has a version token: its newest history version on the server, 0 when the target was
+ * never marked. A cleared or assignment-only mark keeps the version of its last write (audit
+ * 2026-11-29 #6/#8; the review map lists it under `hidden`). A write sends, per target, the version
+ * of the mark the examiner SAW (`expected_version`); the server answers 409 when another examiner
+ * changed it since, instead of overwriting their decision.
  *
  * What the examiner saw is pinned when the edit begins: a note form or the 메모·이력 panel pins
  * when it opens, a row action pins the version drawn on that row (`fields.markVersion`, from the
@@ -16,7 +17,7 @@
  * the current mark in the prompt). `resolvePin` replays those steps, in order, over a pin.
  */
 
-import type { ReviewMapMark } from "../../api/caseDb";
+import type { MarkVersionEntry } from "../../api/caseDb";
 
 /** Review-map key of a run-output locator: `collection|kind|locator` (the kind only for artifacts / analysis). */
 export function reviewKey(collection: string, kind: string, locator: string): string {
@@ -54,13 +55,14 @@ export function markWriteSeq(): number {
 }
 
 /**
- * A review-map load: every active mark it lists (a cleared mark is not listed). `since`: the
- * write sequence when the load started; a target the console wrote after that keeps its own
- * newer version. A complete map also says every other known target has no mark now (P3-3).
+ * A review-map load: every mark it lists, active (`marks`) and hidden (`hidden`: cleared or
+ * assignment-only), each with its version. `since`: the write sequence when the load started; a
+ * target the console wrote after that keeps its own newer version. A complete map also says every
+ * other known target has no mark now (P3-3).
  */
 export function rememberReviewMarks(
   runId: string,
-  marks: readonly ReviewMapMark[],
+  marks: readonly MarkVersionEntry[],
   truncated: boolean,
   since = Number.POSITIVE_INFINITY,
 ): void {
@@ -81,7 +83,7 @@ export function rememberReviewMarks(
   }
 }
 
-/** One mark a write stored: the version it replaced and the one it made (0 = cleared). */
+/** One mark a write stored: the version it replaced and the one it made (0 = no mark before). */
 export interface WrittenMark {
   target_type: string;
   target_id: string;

@@ -3,7 +3,7 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import json
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import IO, Any
@@ -33,8 +33,10 @@ ARTIFACT_RECORD_FIELDS_SOURCE = "details"
 # identical sibling in one output). Content = family, type, parser, source
 # path/offset and the row's details without position/run-volatile keys, so
 # inserting or removing another row never changes an id (r3; the r2 scheme
-# hashed the row position). See docs/rapidtriage-output-schemas.md.
-ARTIFACT_ID_SCHEME = "content-sha256-v2"
+# hashed the row position), and without decoder-engine provenance keys (v3;
+# v2 hashed them). See docs/rapidtriage-output-schemas.md.
+ARTIFACT_ID_SCHEME = "content-sha256-v3"
+ARTIFACT_ID_SCHEME_V2 = "content-sha256-v2"
 ARTIFACT_ID_VOLATILE_DETAIL_KEYS = frozenset(
     {
         "source_index",
@@ -645,13 +647,21 @@ def artifact_filter_terms(artifact_type: str, details: Mapping[str, object]) -> 
     return sorted(terms)
 
 
-def artifact_content_digest(record_core: Mapping[str, Any], details: Mapping[str, object] | None = None) -> str:
-    """sha256 over the row content that identifies it (no row position)."""
+def artifact_content_digest(
+    record_core: Mapping[str, Any],
+    details: Mapping[str, object] | None = None,
+    *,
+    scheme: str = ARTIFACT_ID_SCHEME,
+) -> str:
+    """sha256 over the row content that identifies it (no row position). ``scheme``
+    ``content-sha256-v2`` keeps the decoder-engine provenance keys (ids written before v3)."""
+    keep_engine_keys = scheme == ARTIFACT_ID_SCHEME_V2
     source = record_core.get("source") if isinstance(record_core.get("source"), Mapping) else {}
     stable_details = {
         str(key): value
         for key, value in (details or {}).items()
-        if str(key) not in ARTIFACT_ID_VOLATILE_DETAIL_KEYS and not str(key).startswith(ARTIFACT_ID_ENGINE_PROVENANCE_PREFIXES)
+        if str(key) not in ARTIFACT_ID_VOLATILE_DETAIL_KEYS
+        and (keep_engine_keys or not str(key).startswith(ARTIFACT_ID_ENGINE_PROVENANCE_PREFIXES))
     }
     material = {
         "family": record_core.get("artifact_family"),
@@ -677,6 +687,32 @@ def stable_artifact_id(
     if allocator is None:
         return f"artifact-{digest[:24]}"
     return allocator.allocate(digest)
+
+
+def rekey_artifact_ids(rows: Iterable[Mapping[str, object]]) -> Iterator[dict[str, object]]:
+    """Per stored row of one output (in output order), its id under each scheme.
+
+    ``rows`` are profile-expanded rows of one per-kind output (``iter_artifact_output_rows``).
+    Yields ``row_index``, ``stored_artifact_id``, the ``content-sha256-v2`` and
+    ``content-sha256-v3`` ids (``-N`` suffixes replayed per scheme) and ``stored_matches``: the
+    schemes whose id equals the stored one. Rows without an ArtifactRecordV1 are skipped."""
+    allocators = {ARTIFACT_ID_SCHEME_V2: ArtifactIdAllocator(), ARTIFACT_ID_SCHEME: ArtifactIdAllocator()}
+    for index, row in enumerate(rows):
+        record = row.get("artifact_record")
+        if not isinstance(record, Mapping):
+            continue
+        details = row.get("details") if isinstance(row.get("details"), Mapping) else {}
+        stored = str(record.get("artifact_id") or "")
+        ids = {
+            scheme: allocator.allocate(artifact_content_digest(record, details, scheme=scheme))
+            for scheme, allocator in allocators.items()
+        }
+        yield {
+            "row_index": index,
+            "stored_artifact_id": stored,
+            **ids,
+            "stored_matches": [scheme for scheme, value in ids.items() if value == stored],
+        }
 
 
 def read_jsonl_artifacts(path: Path) -> Iterable[dict[str, object]]:

@@ -18,7 +18,7 @@ import { useTimezone } from "../../state/hooks";
 import { formatTimeRange } from "../../utils/time";
 import { setTimeRange, useFilterStore } from "../filters/filterStore";
 import { fetchTimelineHistogram } from "./HistogramView";
-import { axisTicks, rangeOf } from "./histogram";
+import { axisTicks, rangeOf, type TimeBucket } from "./histogram";
 import { TimelineJump } from "./TimelineJump";
 import { applyRange, rangeText, type StripState, useTimelineCommands } from "./timelineCommands";
 import { extentOf, rangeFromBounds, stripBars, toIsoBounds } from "./timelineRange";
@@ -86,6 +86,10 @@ export function TimelineStrip({ runId }: { runId: string }) {
       ),
     [buckets, tz, axisWidth],
   );
+  // A keyboard range needs two ends: the first activation anchors a bar, the second closes it.
+  // The anchor is the bar's time span, not its index: the bars change under it (range, zoom data,
+  // time zone), and an index would then close the range on a time the analyst never anchored.
+  const [keyAnchor, setKeyAnchor] = useState<TimeBucket | null>(null);
   const live = useRef<StripState>({ range, extent, tz });
   live.current = { range, extent, tz };
 
@@ -97,7 +101,18 @@ export function TimelineStrip({ runId }: { runId: string }) {
         <span className="visually-hidden">시간 개요를 불러오는 중</span>
       </div>
     );
-  if (histogram.error || !histogram.data || !extent || (!range && buckets.length === 0)) return null;
+  if (histogram.error) {
+    // An error is not an empty range: say it, and offer the retry the strip otherwise lacks.
+    return (
+      <div className="tl-strip tl-strip-error" role="status">
+        <span>시간 개요를 불러오지 못했습니다.</span>
+        <button type="button" className="tl-strip-retry" onClick={() => void histogram.refetch()}>
+          다시 시도
+        </button>
+      </div>
+    );
+  }
+  if (!histogram.data || !extent || (!range && buckets.length === 0)) return null;
 
   const zoomTo = (a: number, b: number) => {
     const picked = rangeOf(buckets, a, b);
@@ -107,7 +122,24 @@ export function TimelineStrip({ runId }: { runId: string }) {
     announce(`시간 범위를 좁혔습니다: ${count.toLocaleString("ko-KR")}건`);
   };
 
+  const closeKeyRange = (anchor: TimeBucket, end: TimeBucket) => {
+    const fromMs = Math.min(anchor.startMs, end.startMs);
+    const toMs = Math.max(anchor.endMs, end.endMs);
+    setTimeRange(new Date(fromMs).toISOString(), new Date(toMs - 1).toISOString());
+    // The anchored bar may no longer be on screen; count only what the current bars show.
+    const count = buckets
+      .filter((x) => x.startMs >= fromMs && x.endMs <= toMs)
+      .reduce((sum, x) => sum + x.count, 0);
+    announce(`시간 범위를 좁혔습니다: ${count.toLocaleString("ko-KR")}건`);
+  };
+
   const onBarKey = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    if (event.key === "Escape" && keyAnchor !== null) {
+      event.preventDefault();
+      setKeyAnchor(null);
+      announce("구간 선택을 취소했습니다");
+      return;
+    }
     const target = { ArrowRight: index + 1, ArrowLeft: index - 1, Home: 0, End: buckets.length - 1 }[
       event.key
     ];
@@ -213,7 +245,8 @@ export function TimelineStrip({ runId }: { runId: string }) {
                 className="tl-strip-col"
                 data-bar-index={index}
                 data-selected={index >= lo && index <= hi ? "" : undefined}
-                aria-label={`${label} — 눌러서 이 구간 보기`}
+                data-anchor={keyAnchor && keyAnchor.startMs === bucket.startMs ? "" : undefined}
+                aria-label={`${label} — 시작과 끝 막대를 눌러 구간 보기`}
                 title={label}
                 tabIndex={index === active ? 0 : -1}
                 onFocus={() => setActive(index)}
@@ -225,11 +258,20 @@ export function TimelineStrip({ runId }: { runId: string }) {
                 onMouseUp={() => {
                   const anchor = drag?.anchor ?? index;
                   setDrag(null);
+                  setKeyAnchor(null);
                   zoomTo(anchor, index);
                 }}
                 onClick={(event) => {
                   // Keyboard activation (mouse clicks are handled on mouseup).
-                  if (event.detail === 0) zoomTo(index, index);
+                  if (event.detail !== 0) return;
+                  if (keyAnchor === null) {
+                    setKeyAnchor(bucket);
+                    announce(`${label} — 이 구간을 시작으로 잡았습니다. 끝 구간에서 Enter`);
+                    return;
+                  }
+                  const anchor = keyAnchor;
+                  setKeyAnchor(null);
+                  closeKeyRange(anchor, bucket);
                 }}
               >
                 <span

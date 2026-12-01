@@ -174,6 +174,17 @@ describe("conflict wording (F14, P2-1, P3-4)", () => {
     expect(reviewConflictsOf({ detail: "x" })).toBeNull();
   });
 
+  it("an assignment-only mark is off the board, but nobody cleared it (audit 2026-11-29 #6)", () => {
+    const assigned = parse({
+      exists: false,
+      status: "unreviewed",
+      changes: [
+        { version: 1, actor: "이영희", changed_at: "2026-11-28T06:00:00+00:00", fields: ["assignee"] },
+      ],
+    });
+    expect(conflictSentence(assigned, "utc", now)).toBe("이영희가 06:00 UTC에 담당자를 바꿈");
+  });
+
   it("an older server without changes keeps the verdict sentence", () => {
     const conflict = parse({
       status: "needs-review",

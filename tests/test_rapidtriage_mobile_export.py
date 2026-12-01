@@ -58,6 +58,76 @@ class RapidTriageMobileExportTests(unittest.TestCase):
                 profile["warnings"],
             )
 
+    def test_vendor_message_csv_preserves_roles_and_compact_timestamp_provenance(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            evidence = root / "evidence"
+            vendor = evidence / "Cellebrite UFED"
+            vendor.mkdir(parents=True)
+            (vendor / "export-metadata.json").write_text(
+                json.dumps({"vendor_tool": "Cellebrite Physical Analyzer"}), encoding="utf-8"
+            )
+            source = vendor / "Messages.csv"
+            source.write_text(
+                "\n".join(
+                    [
+                        "Timestamp,From,To,Body,Direction,Service,Participants",
+                        "20250201120000,,Example Recipient,Recipient only,outgoing,SMS,",
+                        "20240229120000,Example Sender,Example Sender,Self addressed,outgoing,SMS,",
+                        "20250229120000,,,Membership only,,SMS,Member A;Member B",
+                        "1738407600,Example Sender,,Epoch seconds,incoming,SMS,",
+                        "1738407600000,,,Epoch millis,,SMS,",
+                        "1738407600000000,,,Epoch micros,,SMS,",
+                        "17000000000000,,,Other 14-digit epoch,,SMS,",
+                        "2025-02-01 12:00:00+09:00,Example Sender,Example Recipient,Known offset,incoming,SMS,",
+                        "2025-02-01 12:00:00,Example Sender,Example Recipient,Unknown offset,incoming,SMS,",
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            output = root / "mobile-artifacts.json"
+
+            self.assertEqual(main(["artifacts", str(evidence), "--kind", "mobile-export", "--output", str(output)]), 0)
+            rows = {
+                row["details"]["message_text"]: row["details"]
+                for row in json.loads(output.read_text(encoding="utf-8"))["artifacts"]
+                if row["artifact_type"] == "mobile-message"
+            }
+            self.assertEqual(len(rows), 9)
+            self.assertEqual(rows["Unknown offset"]["timestamp_timezone"], "local-unknown")
+            self.assertEqual(rows["Unknown offset"]["timestamp_raw"], "2025-02-01 12:00:00")
+            recipient_only = rows["Recipient only"]
+            self.assertEqual((recipient_only["sender"], recipient_only["recipient"]), ("", "Example Recipient"))
+            self.assertEqual(recipient_only["participants"], ["Example Recipient"])
+            self.assertEqual(recipient_only["timestamp"], "2025-02-01T12:00:00")
+            self.assertEqual(recipient_only["timestamp_raw"], "20250201120000")
+            self.assertEqual(recipient_only["timestamp_status"], "compact-calendar-zone-unrecorded")
+            self.assertEqual(recipient_only["timestamp_timezone"], "local-unknown")
+            self.assertEqual(recipient_only["timestamp_kind"], "recorded-message-time")
+            self.assertEqual(recipient_only["message_role_basis"], "explicit-export-fields")
+
+            self_addressed = rows["Self addressed"]
+            self.assertEqual((self_addressed["sender"], self_addressed["recipient"]), ("Example Sender", "Example Sender"))
+            self.assertEqual(self_addressed["participants"], ["Example Sender"])
+            self.assertEqual(self_addressed["timestamp"], "2024-02-29T12:00:00")
+
+            membership = rows["Membership only"]
+            self.assertEqual((membership["sender"], membership["recipient"]), ("", ""))
+            self.assertEqual(membership["participants"], ["Member A", "Member B"])
+            self.assertEqual(membership["timestamp"], "")
+            self.assertEqual(membership["timestamp_raw"], "20250229120000")
+            self.assertEqual(membership["timestamp_status"], "invalid-compact-calendar")
+            self.assertNotIn("timestamp_timezone", membership)
+
+            self.assertEqual((rows["Epoch seconds"]["sender"], rows["Epoch seconds"]["recipient"]), ("Example Sender", ""))
+            for label in ("Epoch seconds", "Epoch millis", "Epoch micros"):
+                self.assertEqual(rows[label]["timestamp"], "2025-02-01T11:00:00+00:00")
+                self.assertNotIn("timestamp_status", rows[label])
+            self.assertEqual(rows["Other 14-digit epoch"]["timestamp"], "1970-07-16T18:13:20+00:00")
+            known_offset = rows["Known offset"]
+            self.assertEqual((known_offset["sender"], known_offset["recipient"]), ("Example Sender", "Example Recipient"))
+            self.assertEqual(known_offset["timestamp"], "2025-02-01T12:00:00+09:00")
+
     def test_mobile_export_collects_vendor_csv_and_json_rows(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)

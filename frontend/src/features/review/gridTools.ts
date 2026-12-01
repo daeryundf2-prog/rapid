@@ -18,7 +18,7 @@ import type { Command } from "../../contracts/command";
 import { useAppStore } from "../../state/store";
 import type { GridCommandHost } from "../grid/gridCommands";
 import { notifyReviewApplied, rememberWrite, reviewTargetOf } from "../grid/reviewActions";
-import { targetAsGridRow } from "../viewer/citation";
+import { targetAsGridRow } from "../viewer/reviewTarget";
 import { currentReviewer } from "./author";
 import { buildSelectionCsv, CSV_MAX_ROWS, downloadCsv } from "./csv";
 import { currentRowSource } from "./rowSource";

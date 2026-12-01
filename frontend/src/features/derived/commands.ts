@@ -11,7 +11,7 @@ import { NO_RUN_REASON } from "../../commands/reasons";
 import { registerCommands } from "../../commands/registry";
 import type { Command } from "../../contracts/command";
 import { useAppStore } from "../../state/store";
-import { writeClipboard } from "../viewer/commands";
+import { writeClipboard } from "../../utils/clipboard";
 import { DERIVED_TABLE_IDS, derivedMetaKey, startDerivedAnalysis } from "./api";
 import { useDerivedStore } from "./store";
 import { DERIVED_TABLE_LABELS, derivedCitation } from "./tables";

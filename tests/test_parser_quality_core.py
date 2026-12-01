@@ -512,6 +512,33 @@ class DocumentTextTests(unittest.TestCase):
         self.assertEqual(payload["summary"]["zero_text_count"], 1)
         self.assertEqual(payload["summary"]["match_count"], 1)
 
+    def test_scanned_pdf_and_numbers_only_xls_say_why_no_text_was_read(self) -> None:
+        # A scan (one image page, no text layer) and a numbers-only workbook hold real content
+        # whose text was not read: no-text with a reason the console shows as 글자 수 '모름'.
+        scan = (
+            b"%PDF-1.4\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n"
+            b"2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n"
+            b"3 0 obj << /Type /Page /Parent 2 0 R /Resources << /XObject << /Im1 5 0 R >> >> /Contents 4 0 R >> endobj\n"
+            b"4 0 obj << /Length 30 >>\nstream\nq 595 0 0 842 0 0 cm /Im1 Do Q\nendstream\nendobj\n"
+            b"5 0 obj << /Type /XObject /Subtype /Image /Width 1 /Height 1 /BitsPerComponent 8 /ColorSpace /DeviceGray /Length 1 >>\nstream\n\x00\nendstream\nendobj\n"
+            b"trailer << /Root 1 0 R >>\n%%EOF\n"
+        )
+        sheet = struct.pack("<IBB", 0, 0, 0) + bytes([len("급여"), 1]) + "급여".encode("utf-16le")
+        number = struct.pack("<HHH", 0, 0, 0) + struct.pack("<d", 1234567.0)
+        numbers_only = build_ole({"Workbook": biff(0x0809, b"\x00" * 16) + biff(0x0085, sheet) + biff(0x0203, number) + biff(0x000A, b"")})
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "scanned-contract.pdf").write_bytes(scan)
+            (root / "ledger.xls").write_bytes(numbers_only)
+            payload = run_docs_search(root, ["계약서"], manifest={"providers": []})
+        candidates = {Path(item["path"]).name: item for item in payload["candidates"]}
+        pdf = candidates["scanned-contract.pdf"]
+        self.assertEqual((pdf["text_status"], pdf["text_length"]), ("no-text", 0))
+        self.assertIn("이미지 전용 페이지 1/1", pdf["text_reason"])
+        xls = candidates["ledger.xls"]
+        self.assertEqual(xls["text_status"], "no-text")
+        self.assertIn("숫자만", xls["text_reason"])
+
     @unittest.skipUnless(sqlite_supports_trigram(), "SQLite < 3.34 has no trigram tokenizer")
     def test_trigram_index_finds_korean_substrings(self) -> None:
         connection = sqlite3.connect(":memory:")

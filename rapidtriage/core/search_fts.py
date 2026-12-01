@@ -28,6 +28,7 @@ import sqlite3
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 
+from .case_db.run_attribution import attributed_evidence_source_id
 from .case_db.schema import artifact_data_select_sql, artifact_row_data_json
 from .docs import build_preview
 from .json_stream import JsonStreamError, iter_array_items
@@ -257,7 +258,7 @@ def _match_clause(fts_table: str, query: str | None) -> tuple[str, str, list[obj
 
 def fts_unified_matches(
     db_path: Path,
-    outputs: Mapping[str, object],
+    summary: Mapping[str, object],
     keywords: Sequence[str],
     *,
     search_options: Mapping[str, object],
@@ -274,8 +275,13 @@ def fts_unified_matches(
 
     Returns ``(matches, document_errors, ocr_errors)``; ``matches`` holds at
     most ``limit`` visible rows (plus hidden known-good rows for the
-    suppression profile), in scan source order.
+    suppression profile), in scan source order. Only rows of the import
+    attributed to ``summary`` are read; a DB that cannot prove which import
+    holds this run raises :class:`CaseIndexError` (the caller scans instead).
     """
+    outputs = summary.get("outputs")
+    if not isinstance(outputs, Mapping):
+        raise CaseIndexError("run summary does not include outputs")
     mode = str(search_options.get("search_mode") or "exact")
     fuzzy_distance = int(search_options.get("fuzzy_distance") or 0)
     query = build_candidate_query(keywords, mode=mode, fuzzy_distance=fuzzy_distance)
@@ -308,10 +314,10 @@ def fts_unified_matches(
         raise CaseIndexError(f"case DB unavailable: {exc}") from exc
     connection.row_factory = sqlite3.Row
     try:
-        evidence = connection.execute("SELECT MAX(id) AS id FROM evidence_source").fetchone()
-        if evidence is None or evidence["id"] is None:
-            raise CaseIndexError("case DB has no imported run")
-        context.evidence_source_id = int(evidence["id"])
+        evidence_source_id = attributed_evidence_source_id(connection, summary)
+        if evidence_source_id is None:
+            raise CaseIndexError("case DB rows cannot be attributed to this run")
+        context.evidence_source_id = evidence_source_id
         handlers = {
             "documents": _documents,
             "files": _files,

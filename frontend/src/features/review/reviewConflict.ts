@@ -74,9 +74,20 @@ export function changedFields(conflict: ReviewConflict): string[] {
   return FIELD_WORDS.filter(([field]) => changed.has(field)).map(([, word]) => word);
 }
 
+/** Fields whose change can take a mark off the board (a clear); the workflow fields cannot. */
+const BOARD_FIELDS: Readonly<Record<string, true>> = {
+  status: true,
+  note: true,
+  tags: true,
+  include_in_report: true,
+  verification_status: true,
+};
+
 /**
  * "김철수가 14:05 KST에 ‘재검토’로 바꿈" when the verdict moved (its setter and time, not whoever
- * wrote last; P2-1), "이영희가 14:05 KST에 메모를 바꿈" when only other fields did (P3-4).
+ * wrote last; P2-1), "이영희가 14:05 KST에 메모를 바꿈" when only other fields did (P3-4). "표시를
+ * 지움" only when the newest write took the mark off the board: a mark that only ever carried an
+ * assignment is off the board too, but nobody cleared it (audit 2026-11-29 #6).
  */
 export function conflictSentence(conflict: ReviewConflict, tz: TimezoneChoice, now?: Date): string {
   const { current } = conflict;
@@ -86,11 +97,12 @@ export function conflictSentence(conflict: ReviewConflict, tz: TimezoneChoice, n
     return when ? `${when}에 ` : "";
   };
   const words = changedFields(conflict);
-  if (!current.exists) {
+  const cleared = !latest || latest.fields.some((field) => BOARD_FIELDS[field] === true);
+  if (!current.exists && cleared) {
     const who = withSubject(reviewerLabel(latest?.actor ?? current.reviewer));
     return `${who} ${at(latest?.changed_at ?? current.updated_at)}표시를 지움`;
   }
-  if (words.length === 0 || words[0] === "판정") {
+  if (current.exists && (words.length === 0 || words[0] === "판정")) {
     const who = withSubject(reviewerLabel(current.status_by || current.reviewer));
     const sentence = `${who} ${at(current.status_at || current.updated_at)}${quotedTo(conflictStatusLabel(current))} 바꿈`;
     const others = words.slice(1);

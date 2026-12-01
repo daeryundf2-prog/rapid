@@ -58,6 +58,17 @@ export default defineConfig({
   build: {
     outDir: "../rapidtriage/web/static/v2",
     emptyOutDir: true,
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            { name: "runtime", tags: ["$initial"], test: /[\\/]node_modules[\\/]/, priority: 2 },
+            { name: "families", test: /families\.fallback\.json$/, priority: 1 },
+            { name: "shell", tags: ["$initial"] },
+          ],
+        },
+      },
+    },
   },
   server: {
     port: 5174,

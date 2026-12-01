@@ -7,14 +7,16 @@ cdylib to `rapidtriage/native/<module><EXT_SUFFIX>`. The suffix carries the inte
 (`.cp312-win_amd64.pyd`, `.cpython-312-darwin.so`), so another Python version never imports
 the build. Each build carries the digest of the crate's sources (``RAPID_NATIVE_SOURCE_DIGEST``
 -> ``SOURCE_DIGEST``), and rapidtriage refuses a build whose digest is not the checkout's (stale).
-`rapidtriage.core.native_engines` lists the engines; each is used by default (``auto``) when it
-loads, and `rapidtriage doctor` shows which one runs:
+Collection uses the original Python walk by default. Set RAPIDTRIAGE_COLLECTION_INDEX=1 to enable
+the index and RAPIDTRIAGE_COLLECT_ENGINE=rust to select its Rust backend. The other engines use auto selection.
+`rapidtriage.core.native_engines` lists the engines and `rapidtriage doctor` shows which one runs.
 
 - `rapidcore` -> `rapidcore_native`: EVTX decoder (`RAPIDTRIAGE_EVTX_ENGINE`);
 - `rapid-registry` -> `rapid_registry_native`: registry hive reader (`RAPIDTRIAGE_REGISTRY_ENGINE`);
 - `rapid-ntfs` -> `rapid_ntfs_native`: $MFT / $UsnJrnl:$J parsers (`RAPIDTRIAGE_NTFS_ENGINE`);
 - `rapid-extract` -> `rapid_extract_native`: E01 -> NTFS extraction (`RAPIDTRIAGE_E01_EXTRACT_ENGINE`);
-- `rapid-memscan` -> `rapid_memscan_native`: hiberfil/pagefile residue scan (`RAPIDTRIAGE_MEMSCAN_ENGINE`).
+- `rapid-memscan` -> `rapid_memscan_native`: hiberfil/pagefile residue scan (`RAPIDTRIAGE_MEMSCAN_ENGINE`);
+- `rapid-collect` -> `rapid_collect_native`: shared collection index (`RAPIDTRIAGE_COLLECT_ENGINE`).
 
 The staged files are gitignored (rebuild after checkout); a wheel built afterwards carries them
 (hatch_build.py). Without `--crate`, every engine is built.
@@ -56,6 +58,7 @@ EXTENSION_CRATES = {
     "rapid-ntfs": ("rapid_ntfs", "rapid_ntfs_native"),
     "rapid-extract": ("rapid_extract", "rapid_extract_native"),
     "rapid-memscan": ("rapid_memscan", "rapid_memscan_native"),
+    "rapid-collect": ("rapid_collect", "rapid_collect_native"),
 }
 
 

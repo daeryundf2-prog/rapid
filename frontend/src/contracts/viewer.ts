@@ -33,7 +33,14 @@ export interface ViewerTarget {
    */
   isDirectory?: boolean;
   /** Byte offset / record locator to highlight (hex view, sqlite row). */
-  highlight?: { offset?: number; length?: number; table?: string; rowid?: number };
+  highlight?: {
+    offset?: number;
+    length?: number;
+    table?: string;
+    rowid?: number;
+    /** The record's message in a mail file: 1-based position as the email preview numbers it. */
+    message?: { index: number; subject?: string; messageId?: string };
+  };
 }
 
 export interface ViewerModeState {
