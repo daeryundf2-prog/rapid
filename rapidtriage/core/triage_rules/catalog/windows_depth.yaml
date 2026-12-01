@@ -316,7 +316,8 @@ families:
     label: 위험 표시
   - key: coverage_status
     label: 처리 상태
-  rules: []
+  rules:
+  - antiforensics.remote_session_moved_files
 # 누구에게 어떤 권한을 줬나(SECURITY 하이브 내보내기). SID 해석은 추정값이라 열 이름에 적는다.
 - id: windows-privilege-assignment
   label: 권한 부여(LSA 정책)

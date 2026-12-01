@@ -614,3 +614,31 @@ class HighRiskPrivilegeAssigned(Rule):
             ),
             note=f"{row.text('privilege')} 부여됨",
         )
+
+
+@register("antiforensics.remote_session_moved_files")
+class RemoteSessionMovedFiles(Rule):
+    """원격 제어 도구의 기록에 **파일 전송 흔적**이 있는 것.
+
+    AnyDesk·TeamViewer 가 깔려 있는 것 자체는 흔하다(원격 지원). 세션 기록에
+    전송 표시가 함께 있을 때가 자료 유출 후보다(T1219 + T1041).
+
+    수집기의 ``remote-control-file-transfer-candidate`` 플래그를 그대로 쓴다.
+    """
+
+    selector = select(types={"third-party-remote-control-artifact"})
+
+    def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
+        flags = [str(flag) for flag in as_list(row.get("risk_flags"))]
+        if "remote-control-file-transfer-candidate" not in flags:
+            return None
+        return RuleResult(
+            evidence(
+                product=row.text("product"),
+                role=row.text("artifact_role"),
+                transfers=[str(item) for item in as_list(row.get("file_transfer_indicators"))[:8]],
+                peer_ids=[str(item) for item in as_list(row.get("remote_id_candidates"))[:8]],
+                path=row.text("source_path", "path"),
+            ),
+            note=f"{row.text('product')} 세션 기록에 파일 전송 흔적",
+        )

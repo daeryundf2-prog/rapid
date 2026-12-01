@@ -646,3 +646,15 @@ rules:
   version: 1
   status: verified
   params: {}
+- id: antiforensics.remote_session_moved_files
+  family: remote-control
+  grade: B
+  label_ko: 원격 세션 중 파일 전송
+  rationale_ko: '원격 제어 도구 기록에 파일 전송 흔적이 있음: 원격 접속으로 자료를 옮긴 후보(도구가 깔려 있는 것 자체는 흔하다).'
+  false_positive_ko: 원격 지원 중 정상적인 파일 주고받기, 로그 문자열의 우연한 일치.
+  sources:
+  - https://attack.mitre.org/techniques/T1219/
+  - https://attack.mitre.org/techniques/T1041/
+  version: 1
+  status: provisional
+  params: {}

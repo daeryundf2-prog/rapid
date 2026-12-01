@@ -148,6 +148,30 @@ def privilege(name: str, principals: list[str]) -> dict[str, object]:
     }
 
 
+def remote_control(product: str, lines: list[str]) -> dict[str, object]:
+    """원격 제어 도구 행. 세션 프로필과 위험 표시는 **수집기 자신이** 로그 줄에서 뽑는다."""
+    from rapidtriage.artifacts.windows.system import (
+        remote_control_risk_flags,
+        remote_control_session_profile,
+    )
+
+    profile = remote_control_session_profile(product, lines, [], [])
+    return {
+        "kind": "windows-remote-access",
+        "row": {
+            "artifact_type": "third-party-remote-control-artifact",
+            "path": rf"C:\ProgramData\{product}\connection_trace.txt",
+            "details": {
+                "product": product,
+                "artifact_role": "session-log",
+                "file_transfer_indicators": profile["file_transfer_indicators"],
+                "remote_id_candidates": profile["remote_id_candidates"],
+                "risk_flags": remote_control_risk_flags(product, profile),
+            },
+        },
+    }
+
+
 def history(command: str, at: str) -> dict[str, object]:
     return {
         "kind": "windows-execution",
@@ -366,6 +390,24 @@ CASES = {
                 privilege("SeChangeNotifyPrivilege", ["Everyone"]),
                 privilege("SeShutdownPrivilege", ["BUILTIN\\Users"]),
                 privilege("SeTimeZonePrivilege", ["BUILTIN\\Users"]),
+            ],
+            "flagged": [],
+        },
+    },
+    "antiforensics.remote_session_moved_files": {
+        # 세션 기록에 전송 표시가 함께 있다.
+        "positive": {
+            "rows": [
+                remote_control("anydesk", ["2026-01-02 10:00:00 Incoming session 123456789 file transfer started"]),
+                remote_control("teamviewer", ["2026-01-03 11:00:00 session 987654321 upload report.xlsx"]),
+            ],
+            "flagged": [0, 1],
+        },
+        # 도구가 깔려 있고 접속한 것만으로는 유출이 아니다. 원격 지원은 흔하다.
+        "negative": {
+            "rows": [
+                remote_control("anydesk", ["2026-01-02 10:00:00 Incoming session 123456789 connected"]),
+                remote_control("teamviewer", ["2026-01-03 11:00:00 session 987654321 disconnected"]),
             ],
             "flagged": [],
         },
