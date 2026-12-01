@@ -521,6 +521,31 @@ class ExecutableWearingADocumentExtension(Rule):
         )
 
 
+#: WMI 저장소의 "명령 후보" 중 실제로는 **등록 정보**인 것들. 윈도우 자신이 수없이
+#: 넣어 둔다. 형님 PC 실제 저장소(44MB)에서 명령 후보가 붙은 37개 중 37개 전부가
+#: 이 모양이었다 — 걸러내지 않으면 규칙이 아니라 소음이다.
+#:
+#: - ``C:\WINDOWS\System32\Drivers\portcls.SYS[PortclsMof]`` — MOF 를 담은 파일
+#: - ``\\.\root\default:__Win32Provider.Name="LogFileEventConsumer"`` — 제공자 참조
+WMI_REGISTRATION_VALUE_RE = re.compile(
+    r"""(?ix)
+    ^ \s* (?:
+        .+ \. (?: sys | mof | dll | exe | mui ) \[ [^\]]+ \] |   # 파일[리소스이름]
+        \\\\ [^:]+ : __ \w+ \. \w+ = .*                          # \\.\root\...:__Class.Prop=
+    ) \s* $
+    """
+)
+
+
+def wmi_executable_values(items: Iterable[object]) -> list[str]:
+    """등록 정보를 걷어낸, 실제로 실행될 수 있는 값만."""
+    return [
+        text
+        for text in (str(item).strip() for item in items)
+        if text and not WMI_REGISTRATION_VALUE_RE.match(text)
+    ]
+
+
 @register("antiforensics.wmi_persistence_runs_a_command")
 class WmiPersistenceRunsACommand(Rule):
     """WMI 구독 영속화 후보 중 **실행할 것을 들고 있는** 것.
@@ -528,22 +553,26 @@ class WmiPersistenceRunsACommand(Rule):
     WMI 저장소에서 찾은 문자열 전부가 영속화는 아니다. 명령·스크립트 후보가 붙은
     것만이 "사건이 나면 이것을 실행한다" 는 뜻이다(CommandLineEventConsumer /
     ActiveScriptEventConsumer).
+
+    그런데 "명령 후보" 자리에는 **등록 정보**도 들어온다. 윈도우 자신이 드라이버
+    MOF 경로와 제공자 참조를 수없이 넣어 둔다. 실제 저장소에서 재 보니 명령 후보가
+    붙은 37개가 전부 그것이었다. :data:`WMI_REGISTRATION_VALUE_RE` 로 걷어낸다.
     """
 
     selector = select(types={"wmi-persistence-candidate"})
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
-        commands = as_list(row.get("command_candidates"))
-        scripts = as_list(row.get("script_candidates"))
+        commands = wmi_executable_values(as_list(row.get("command_candidates")))
+        scripts = wmi_executable_values(as_list(row.get("script_candidates")))
         if not commands and not scripts:
             return None
-        reasons = suspicious_command(" ".join(str(item) for item in [*commands, *scripts]), PERSISTENCE_MARKERS)
+        reasons = suspicious_command(" ".join([*commands, *scripts]), PERSISTENCE_MARKERS)
         return RuleResult(
             evidence(
                 marker=row.text("marker_class", "entry_name"),
                 marker_kind=row.text("marker_kind"),
-                commands=[str(item) for item in commands[:5]],
-                scripts=[str(item) for item in scripts[:5]],
+                commands=commands[:5],
+                scripts=scripts[:5],
                 reasons=reasons,
                 source_offset=row.text("source_offset"),
             ),

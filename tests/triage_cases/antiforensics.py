@@ -346,10 +346,17 @@ CASES = {
         },
         # 저장소에서 클래스 이름만 본 것은 영속화가 아니다. WMI 저장소에는
         # 이 클래스 이름들이 스키마로 늘 들어 있다.
+        #
+        # 아래 셋은 **실제 윈도우 PC 의 OBJECTS.DATA(44MB)에서 그대로 꺼낸 값**이다.
+        # "명령 후보" 자리에 들어오지만 실행할 명령이 아니라 등록 정보다. 걸러내지
+        # 않으면 명령 후보가 붙은 37개가 전부 올라왔다.
         "negative": {
             "rows": [
                 wmi("CommandLineEventConsumer"),
                 wmi("__EventFilter"),
+                wmi("__EventConsumer", commands=[r"C:\WINDOWS\System32\Drivers\portcls.SYS[PortclsMof]"]),
+                wmi("__EventConsumer", commands=['\\\\.\\root\\default:__Win32Provider.Name="LogFileEventConsumer"']),
+                wmi("__EventFilter", commands=[r"C:\WINDOWS\system32\ko-KR\kernelbase.dll.mui[MofResourceName]"]),
             ],
             "flagged": [],
         },
