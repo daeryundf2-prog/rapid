@@ -549,3 +549,40 @@ class WmiPersistenceRunsACommand(Rule):
             ),
             note="WMI 구독이 실행할 명령·스크립트를 들고 있음",
         )
+
+
+@register("antiforensics.webshell_takes_a_request_and_runs_it")
+class WebshellTakesARequestAndRunsIt(Rule):
+    """웹 소스 파일이 **요청 값을 받아 실행에 넘기는** 것.
+
+    웹셸의 정의 그대로다: 바깥에서 들어온 값(``$_GET`` · ``Request``)이 실행
+    원시연산(``eval`` · ``system`` · ``Process.Start``)에 닿는다. 둘 중 하나만
+    있는 소스는 흔하다 — 폼을 읽기만 하는 페이지, 내부 값으로만 명령을 부르는
+    배치 스크립트. **둘이 같은 파일에 있을 때만** 사람이 먼저 봐야 한다.
+
+    수집기가 이미 점수를 매겨 두었지만(``risk_score``) 점수는 항목 수에 비례할
+    뿐이라 임계값으로 쓰면 긴 정상 파일이 올라온다. 두 성질의 **동시 존재**로 본다.
+    """
+
+    selector = select(types={"webshell-source-candidate"})
+
+    def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
+        profile = row.get("webshell_semantic_profile")
+        if not isinstance(profile, Mapping):
+            return None
+        primitives = as_list(profile.get("execution_primitives"))
+        parameters = as_list(profile.get("request_parameters"))
+        if not primitives or not parameters:
+            return None
+        return RuleResult(
+            evidence(
+                extension=row.text("extension"),
+                execution_primitives=[str(item) for item in primitives[:8]],
+                request_parameter_count=len(parameters),
+                obfuscation=[str(item) for item in as_list(profile.get("obfuscation_indicators"))[:5]],
+                risk_score=row.text("risk_score"),
+                rule_validation=row.text("webshell_rule_validation_status"),
+                path=row.text("source_path", "path"),
+            ),
+            note="요청 값이 실행 원시연산에 닿음",
+        )

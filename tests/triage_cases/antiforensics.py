@@ -105,6 +105,29 @@ def wmi(marker_class: str, *, commands: list[str] | None = None, scripts: list[s
     }
 
 
+def web_source(name: str, body: str) -> dict[str, object]:
+    """웹 소스 한 행. 의미 프로필은 **수집기 자신이** 본문에서 뽑는다 —
+    픽스처가 프로필을 손으로 적으면 규칙은 통과해도 제품은 안 잡는다."""
+    from pathlib import Path
+
+    from rapidtriage.artifacts.windows.system import webshell_semantic_profile
+
+    return {
+        "kind": "windows-system",
+        "row": {
+            "artifact_type": "webshell-source-candidate",
+            "path": rf"C:\inetpub\wwwroot\{name}",
+            "details": {
+                "source_path": rf"C:\inetpub\wwwroot\{name}",
+                "extension": Path(name).suffix.lower(),
+                "webshell_semantic_profile": webshell_semantic_profile(Path(name), body),
+                "webshell_rule_validation_status": "not-attached",
+                "risk_score": 0,
+            },
+        },
+    }
+
+
 def history(command: str, at: str) -> dict[str, object]:
     return {
         "kind": "windows-execution",
@@ -283,6 +306,26 @@ CASES = {
             "rows": [
                 wmi("CommandLineEventConsumer"),
                 wmi("__EventFilter"),
+            ],
+            "flagged": [],
+        },
+    },
+    "antiforensics.webshell_takes_a_request_and_runs_it": {
+        # 요청 값이 실행에 닿는다 — PHP 와 ASP.NET 두 형태.
+        "positive": {
+            "rows": [
+                web_source("shell.php", "<?php system($_GET['cmd']); ?>"),
+                web_source("eval.aspx", '<% Response.Write(eval(Request["c"])) %>'),
+            ],
+            "flagged": [0, 1],
+        },
+        # 둘 중 하나만 있는 소스는 흔하다: 요청 값을 읽기만 하는 폼, 내부 값으로만
+        # 명령을 부르는 배포 스크립트, 그냥 정적 페이지.
+        "negative": {
+            "rows": [
+                web_source("form.php", "<?php echo htmlspecialchars($_GET['q']); ?>"),
+                web_source("deploy.php", "<?php system('git pull'); ?>"),
+                web_source("index.html", "<html><body>hi</body></html>"),
             ],
             "flagged": [],
         },

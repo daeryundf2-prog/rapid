@@ -879,7 +879,8 @@ families:
       source-rule-triage: 규칙 기반 선별
   - key: validation_guidance
     label: 검증 안내
-  rules: []
+  rules:
+  - antiforensics.webshell_takes_a_request_and_runs_it
 # 오류 행도 분석관이 읽어야 한다: 어떤 브라우저의 어느 파일이 왜 안 읽혔는지. 다른 읽기 실패 계열
 # (messenger-error, email-client-error)과 같이 semantic 태그는 달지 않는다(통합 보기 중복 집계 방지).
 - id: browser-error
