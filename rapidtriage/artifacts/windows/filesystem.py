@@ -241,10 +241,13 @@ class WindowsFilesystemProvider:
             if not family:
                 continue
             rows = iter_csv_rows(path) if path.suffix.lower() == ".csv" else iter_json_rows(path)
+            source_hashes: dict[str, str] | None = None
             for index, row in enumerate(rows):
                 if not isinstance(row, Mapping):
                     continue
-                yield build_filesystem_record(path, family, row, index)
+                if source_hashes is None:
+                    source_hashes = file_hashes(path)
+                yield build_filesystem_record(path, family, row, index, source_hashes=source_hashes)
 
 
 def collect_ads_stream_artifacts(root: Path) -> Iterable[ArtifactRecord]:
@@ -5117,7 +5120,14 @@ def iter_json_rows(path: Path) -> Iterable[Mapping[str, object]]:
             yield row
 
 
-def build_filesystem_record(path: Path, family: str, row: Mapping[str, object], index: int) -> ArtifactRecord:
+def build_filesystem_record(
+    path: Path,
+    family: str,
+    row: Mapping[str, object],
+    index: int,
+    *,
+    source_hashes: Mapping[str, str] | None = None,
+) -> ArtifactRecord:
     lowered = {normalize_key(key): value for key, value in row.items()}
     artifact_type = "mft-record" if family == "mft" else "usn-record"
     file_path = str(first_value(lowered, "fullpath", "path", "filename", "name") or "")
@@ -5144,7 +5154,7 @@ def build_filesystem_record(path: Path, family: str, row: Mapping[str, object], 
         "reportability": "triage",
         "source_path": str(path.resolve()),
         "source_format": path.suffix.lower().lstrip("."),
-        "source_hashes": file_hashes(path),
+        "source_hashes": dict(source_hashes) if source_hashes is not None else file_hashes(path),
         "source_index": index,
         "artifact_family": family,
         "record_number": record_number,
