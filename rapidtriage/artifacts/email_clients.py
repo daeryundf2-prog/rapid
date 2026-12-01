@@ -47,11 +47,11 @@ import re
 import sqlite3
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
-from email import policy
 from pathlib import Path
 
 from ..core.models import ArtifactRecord
 from .email_pst import (
+    HEADER_POLICY,
     base_details,
     calendar_record,
     contact_record,
@@ -471,7 +471,7 @@ class EmailClientsProvider:
         """Normalised rows of one RFC 5322 message (``email_pst.mbox_message`` + client attribution)."""
         from ..core.triage_rules.email import folder_is_deleted
 
-        parsed = email.message_from_bytes(raw, policy=policy.default)
+        parsed = email.message_from_bytes(raw, policy=HEADER_POLICY)
         status = mozilla_status(parsed)
         deleted = "deleted-folder" if folder_is_deleted(folder) else ""
         if status is not None:

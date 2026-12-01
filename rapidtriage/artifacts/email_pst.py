@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import datetime as dt
 import email
+import functools
 import hashlib
 import mimetypes
 import os
@@ -33,6 +34,28 @@ from pathlib import Path
 from ..core.models import ArtifactRecord
 from ..core.submission import compute_hashes
 from ..core.triage_rules.email import folder_is_deleted
+
+
+@functools.lru_cache(maxsize=4096)
+def _parsed_header(factory: Callable[[str, str], object], name: str, value: str) -> object:
+    return factory(name, "".join(policy.linesep_splitter.split(value)))  # same as EmailPolicy.header_fetch_parse
+
+
+class _MemoHeaderPolicy(policy.EmailPolicy):
+    """``policy.default`` whose header objects are parsed once per (name, raw value) and then reused.
+
+    The stdlib re-parses a header on every ``get``; Content-Type alone is parsed ~20 times per message by
+    ``get_body``/``iter_attachments``. Header objects are immutable and a pure function of (name, value),
+    so reuse yields identical values, defects and address parsing.
+    """
+
+    def header_fetch_parse(self, name, value):  # type: ignore[no-untyped-def]
+        if hasattr(value, "name"):
+            return value
+        return _parsed_header(self.header_factory, name, value)
+
+
+HEADER_POLICY = _MemoHeaderPolicy(header_factory=policy.default.header_factory)
 
 PARSER_VERSION = "email-pst-normalizer-v1"
 ICS_PARSER_VERSION = "ics-vevent-v1"
@@ -641,7 +664,7 @@ def header_text(headers: EmailMessage, name: str) -> str:
 
 def pffexport_message(item_dir: Path, *, folder: str, deleted: str) -> dict[str, object]:
     fields = dict(parse_label_lines(read_text_bounded(item_dir / "OutlookHeaders.txt")))
-    headers = HeaderParser(policy=policy.default).parsestr(read_text_bounded(item_dir / "InternetHeaders.txt"))
+    headers = HeaderParser(policy=HEADER_POLICY).parsestr(read_text_bounded(item_dir / "InternetHeaders.txt"))
     recipients = recipient_lists(read_text_bounded(item_dir / "Recipients.txt"))
     sender_name = first_value(fields, "sender name", "sent representing name")
     sender_address = first_value(fields, "sender email address", "sent representing email address")
@@ -905,7 +928,7 @@ def normalize_readpst_tree(export_dir: Path, *, base: Mapping[str, object]) -> t
                         if counts["messages"] >= EXPORT_ITEM_LIMIT:
                             counts["truncated"] = 1
                             break
-                        parsed = email.message_from_bytes(chunk, policy=policy.default)
+                        parsed = email.message_from_bytes(chunk, policy=HEADER_POLICY)
                         message = mbox_message(parsed, folder=folder, deleted=deleted)  # type: ignore[arg-type]
                         message["export_item"] = f"{item}#{index + 1}"
                         rows = message_records(message, base=base)
