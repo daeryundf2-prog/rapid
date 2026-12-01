@@ -337,10 +337,6 @@ def build_cases_router(store: RunJobStore, workspace: CaseWorkspace, run_waits: 
         root = checked_local_path(evidence_path, label="증거", confine_to_analysis_roots=True)
         if not Path(root).exists():
             raise HTTPException(status_code=422, detail=f"증거 경로가 없습니다: {root}")
-        try:
-            validate_run_evidence_source(root)
-        except HTTPException as exc:
-            raise HTTPException(status_code=422, detail=f"이 증거는 바로 처리할 수 없습니다: {exc.detail}") from exc
         output_dir: str | None = None
         explicit_output = bool(request.output_dir and request.output_dir.strip())
         if explicit_output:
@@ -352,6 +348,10 @@ def build_cases_router(store: RunJobStore, workspace: CaseWorkspace, run_waits: 
                 / f"{evidence_slug(str(evidence['evidence_number']))}-rapidtriage-run-{request.mode}-{stamp}"
             )
         run_request = run_request_from_body(request, root=root, output_dir=output_dir)
+        try:
+            validate_run_evidence_source(run_request.approved_root or root, run_request.approved_inputs)
+        except HTTPException as exc:
+            raise HTTPException(status_code=422, detail=f"이 증거는 바로 처리할 수 없습니다: {exc.detail}") from exc
         with submit_lock:
             if explicit_output and output_dir:
                 # Two concurrent runs in one folder overwrite each other's summary, case DB and snapshot.

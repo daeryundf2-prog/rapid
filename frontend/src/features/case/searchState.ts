@@ -1,7 +1,8 @@
 import { create } from "zustand";
 import type { SavedSearch } from "../../api/caseDb";
 import { DEFAULT_SEARCH_OPTIONS, type SearchOptions } from "../../api/keywordPacks";
-import { type QuestionPack, searchFromQuestion } from "../../api/questionPacks";
+import type { QuestionPack } from "../../api/questionPacks";
+import { searchFromQuestion } from "../../api/questionSearch";
 
 /**
  * Search terms in the top-bar text (the routed `q`): whitespace/comma separated, a `"quoted

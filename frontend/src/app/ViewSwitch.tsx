@@ -10,19 +10,35 @@
 import { type ReactNode, useEffect } from "react";
 import { DisabledReason } from "../a11y";
 import { effectiveView, VIEW_DEFS, viewAvailability } from "../features/views/availability";
-import { CardView } from "../features/views/CardView";
-import { ChatView } from "../features/views/ChatView";
 import { registerViewCommands, switchView } from "../features/views/commands";
-import { HistogramView } from "../features/views/HistogramView";
-import { MapView } from "../features/views/MapView";
-import { ThumbnailView } from "../features/views/ThumbnailView";
-import { TimelineStrip } from "../features/views/TimelineStrip";
 import { ToolbarLeadContext } from "../features/views/toolbarSlot";
 import { Icon, type IconName } from "../icons";
 import type { ExplorerView } from "../router";
 import { keyLabel } from "../shortcuts";
 import { useRoute } from "../state/hooks";
 import "../features/views/views.css";
+import { lazyFeature } from "../components/lazyFeature";
+
+const ThumbnailView = lazyFeature(() =>
+  import("../features/views/ThumbnailView").then((m) => m.ThumbnailView),
+);
+const ChatView = lazyFeature(() => import("../features/views/ChatView").then((m) => m.ChatView));
+const HistogramView = lazyFeature(() =>
+  import("../features/views/HistogramView").then((m) => m.HistogramView),
+);
+const CardView = lazyFeature(() => import("../features/views/CardView").then((m) => m.CardView));
+const MapView = lazyFeature(() => import("../features/views/MapView").then((m) => m.MapView));
+const TimelineStrip = lazyFeature(() =>
+  import("../features/views/TimelineStrip").then((m) => m.TimelineStrip),
+);
+
+const preloadView: Partial<Record<ExplorerView, () => void>> = {
+  thumbnails: ThumbnailView.preload,
+  chat: ChatView.preload,
+  histogram: HistogramView.preload,
+  cards: CardView.preload,
+  map: MapView.preload,
+};
 
 const VIEW_ICONS: Record<ExplorerView, IconName> = {
   columns: "columns",
@@ -63,6 +79,8 @@ export function ViewSwitch({ children }: { children: ReactNode }) {
             aria-pressed={active === def.id}
             aria-keyshortcuts={def.shortcut}
             title={`${def.label} (${keyLabel(def.shortcut)})`}
+            onPointerEnter={availability[def.id] ? undefined : preloadView[def.id]}
+            onFocus={availability[def.id] ? undefined : preloadView[def.id]}
             onClick={() => switchView(def.id)}
           >
             <Icon name={VIEW_ICONS[def.id]} />

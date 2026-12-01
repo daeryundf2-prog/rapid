@@ -1181,12 +1181,19 @@
   min-width: 0;
 }
 
+/* Always `.mono`, whose inherited size wins (shell.css); the size is not set here, so the
+   result does not depend on which stylesheet loads last (viewer.css is a lazy chunk). */
 .meta-hash-text {
   min-width: 0;
   overflow: hidden;
-  font-size: var(--fs-aux);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Path buttons: `.viewer-button { font: inherit }` must not undo `.mono` in either load order. */
+.viewer-button.mono {
+  font-family: var(--font-mono);
+  font-size: inherit;
 }
 
 .meta-copy.icon-btn {

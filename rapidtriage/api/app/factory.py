@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+import functools
+import gzip
 import hashlib
+import mimetypes
 import os
 import re
 import secrets
@@ -13,8 +16,9 @@ from fastapi import FastAPI, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
+from starlette.datastructures import Headers
 
 from ...core.case_db import open_case_database
 from ...core.crash import write_crash_report
@@ -67,14 +71,70 @@ from .search_index_service import (
 HTML_CACHE_CONTROL = "no-cache"
 
 
+# Text assets (the console bundle: ~1.8 MB of JS raw, ~0.5 MB gzipped) go out gzip-encoded when
+# the client accepts it. Compressed bodies are cached per file version; the file set is the fixed
+# bundle, so the cache stays small.
+COMPRESSIBLE_TYPES = ("text/", "application/javascript", "application/json", "image/svg+xml")
+COMPRESS_MIN_BYTES = 1024
+
+
+def accepts_gzip(accept_encoding: str) -> bool:
+    for part in accept_encoding.split(","):
+        coding, _, params = part.strip().partition(";")
+        if coding.strip().lower() not in ("gzip", "*"):
+            continue
+        quality = params.strip().lower()
+        if quality.startswith("q="):
+            try:
+                return float(quality[2:]) > 0
+            except ValueError:
+                return False
+        return True
+    return False
+
+
+@functools.lru_cache(maxsize=256)
+def _gzipped(path: str, mtime_ns: int, size: int) -> bytes:
+    del mtime_ns, size  # cache key only: a rebuilt file gets a new entry
+    return gzip.compress(Path(path).read_bytes(), compresslevel=6, mtime=0)
+
+
 class ConsoleStaticFiles(StaticFiles):
-    """StaticFiles that marks HTML responses ``Cache-Control: no-cache``."""
+    """StaticFiles that marks HTML ``Cache-Control: no-cache`` and gzips text assets."""
 
     async def get_response(self, path: str, scope):  # type: ignore[no-untyped-def]
         response = await super().get_response(path, scope)
         if response.headers.get("content-type", "").startswith("text/html"):
             response.headers["Cache-Control"] = HTML_CACHE_CONTROL
         return response
+
+    def file_response(self, full_path, stat_result, scope, status_code=200):  # type: ignore[no-untyped-def]
+        response = super().file_response(full_path, stat_result, scope, status_code)
+        # From the path, as FileResponse does: a 304 carries no Content-Type but still needs Vary.
+        content_type = mimetypes.guess_type(str(full_path))[0] or ""
+        if not content_type.startswith(COMPRESSIBLE_TYPES):
+            return response
+        response.headers["Vary"] = "Accept-Encoding"
+        request_headers = Headers(scope=scope)
+        if (
+            not isinstance(response, FileResponse)
+            or status_code != 200
+            or stat_result.st_size < COMPRESS_MIN_BYTES
+            or "range" in request_headers
+            or not accepts_gzip(request_headers.get("accept-encoding", ""))
+        ):
+            return response
+        headers = {
+            key: value
+            for key, value in response.headers.items()
+            if key not in ("content-length", "accept-ranges", "etag")
+        }
+        headers["Content-Encoding"] = "gzip"
+        # Weak: the gzip body is another representation, but If-None-Match (W/ stripped by
+        # StaticFiles) still revalidates it against the file's ETag.
+        headers["ETag"] = f'W/{response.headers["etag"]}'
+        body = _gzipped(str(full_path), stat_result.st_mtime_ns, stat_result.st_size)
+        return Response(body, status_code=status_code, headers=headers)
 
 
 ANALYSIS_POST_PATH = re.compile(r"/api/runs/[^/]+/analyses")

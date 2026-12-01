@@ -1,15 +1,4 @@
 import { create } from "zustand";
-import {
-  caseReportFile,
-  createCaseReport,
-  createReviewerBundle,
-  downloadFile,
-  getSubmissionManifest,
-  getValidationPackage,
-  reviewerBundleFile,
-  submissionManifestFile,
-  validationPackageFile,
-} from "../../api/reports";
 import { KEY_MAP } from "../../contracts/command";
 import { keyLabel } from "../../shortcuts";
 
@@ -110,6 +99,17 @@ async function runExport(
   runId: string,
   options: { format?: ReportFormat; meta?: Partial<ReportMeta> },
 ): Promise<string> {
+  const {
+    caseReportFile,
+    createCaseReport,
+    createReviewerBundle,
+    downloadFile,
+    getSubmissionManifest,
+    getValidationPackage,
+    reviewerBundleFile,
+    submissionManifestFile,
+    validationPackageFile,
+  } = await import("../../api/reports");
   switch (kind) {
     case "case-report": {
       const format = options.format ?? "html";

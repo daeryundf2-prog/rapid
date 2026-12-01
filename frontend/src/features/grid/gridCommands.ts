@@ -5,6 +5,7 @@ import type { CollectionRef, GridRow } from "../../contracts/collection";
 import type { Command, CommandContext } from "../../contracts/command";
 import type { MarkAction, ViewerMode, ViewerTarget } from "../../contracts/viewer";
 import { useAppStore } from "../../state/store";
+import { copyText } from "../../utils/clipboard";
 import { runDisabledReason } from "../analysis/commands";
 import { caseRoute, otherCaseIds } from "../analysis/crossCase";
 import { useAnalysisStore } from "../analysis/store";
@@ -159,18 +160,7 @@ export function citationText(row: GridRow, runId?: string | null): string {
   return parts.join(" ");
 }
 
-export async function copyText(text: string): Promise<void> {
-  if (navigator.clipboard?.writeText) {
-    await navigator.clipboard.writeText(text);
-    return;
-  }
-  const area = document.createElement("textarea");
-  area.value = text;
-  document.body.appendChild(area);
-  area.select();
-  document.execCommand("copy");
-  area.remove();
-}
+export { copyText };
 
 const NO_ROW = "행을 먼저 선택하세요.";
 const NO_SELECTION = "선택된 행이 없습니다.";
