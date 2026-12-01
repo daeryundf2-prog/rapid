@@ -528,10 +528,11 @@ kbd {
 }
 
 .global-search-icon {
+  display: inline-flex;
   position: absolute;
   left: var(--space-2);
   color: var(--text-muted);
-  pointer-events: none;
+  cursor: text;
 }
 
 /* Search options: an icon button at the end of the search field. */

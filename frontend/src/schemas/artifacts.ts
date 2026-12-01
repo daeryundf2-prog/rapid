@@ -102,9 +102,9 @@ collector: string
 error_type: string
 message: string
 /**
- * Why the collection failed, decided from the exception type and errno (core/collector_errors.py)
+ * Why the collection failed, decided from the exception type and the raising layer's code: Win32 winerror, SQLite result code, POSIX errno (core/collector_errors.py)
  */
-reason?: ("locked" | "permission" | "io" | "corrupt" | "unknown")
+reason?: ("locked" | "permission" | "busy" | "io" | "corrupt" | "unknown")
 /**
  * One line telling the analyst what to do, e.g. read the locked file from a volume shadow copy
  */
@@ -112,6 +112,12 @@ next_action?: string
 path?: (string | null)
 source?: (string | null)
 truncated_row_errors?: number
+/**
+ * Row errors past the listed 200, counted per reason (included in truncated_row_errors)
+ */
+truncated_row_error_reasons?: {
+[k: string]: number | undefined
+}
 }[]
 rule_set?: {
 path: string

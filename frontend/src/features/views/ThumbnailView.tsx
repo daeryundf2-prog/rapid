@@ -29,6 +29,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { create } from "zustand";
 import { announce, DisabledReason } from "../../a11y";
 import { ApiError } from "../../api/client";
 import { fetchSourceImage, fetchSourceThumbnailBlob, isArchiveEntryPath } from "../../api/viewer";
@@ -95,6 +96,12 @@ const thumbSlots = createLimiter(THUMB_CONCURRENCY);
 export const POSTER_CONCURRENCY = 2;
 const posterSlots = createLimiter(POSTER_CONCURRENCY);
 
+/**
+ * The server's 503 message while it cannot make thumbnails (썸네일 꺼짐(Pillow 없음)); null once one loads.
+ * Tiles then show the originals, so the grid says why instead of silently loading full-size files.
+ */
+export const useThumbsOff = create<{ reason: string | null }>(() => ({ reason: null }));
+
 /** Thumbnail first; the original only if the thumbnail call fails (not when aborted), an SVG as a data: URL. */
 export function loadThumbBlob(
   runId: string,
@@ -104,9 +111,12 @@ export function loadThumbBlob(
 ): Promise<Blob | string> {
   return thumbSlots(signal, async () => {
     try {
-      return await fetchSourceThumbnailBlob(runId, path, size, signal);
+      const thumb = await fetchSourceThumbnailBlob(runId, path, size, signal);
+      if (useThumbsOff.getState().reason !== null) useThumbsOff.setState({ reason: null });
+      return thumb;
     } catch (error) {
       if (signal.aborted) throw error;
+      if (error instanceof ApiError && error.status === 503) useThumbsOff.setState({ reason: error.message });
       return fetchSourceImage(runId, path, signal);
     }
   });
@@ -246,7 +256,7 @@ export function mergeImageRows(primary: readonly GridRow[], extra: readonly Grid
   const seen = new Set<string>();
   const out: GridRow[] = [];
   for (const row of [...primary, ...extra]) {
-    const key = (row.sourcePath ?? row.rowKey).toLowerCase();
+    const key = row.sourcePath ?? row.rowKey;
     if (seen.has(key)) continue;
     seen.add(key);
     out.push(row);
@@ -261,6 +271,13 @@ export function narrowRows(rows: readonly GridRow[], set: MediaSet | null): Grid
   return rows.filter((row) => wanted.has(mediaPathKey(row.sourcePath ?? "")));
 }
 
+function tileIndexForPath(rows: readonly GridRow[], path: string): number {
+  const exact = rows.findIndex((row) => row.sourcePath === path);
+  if (exact !== -1) return exact;
+  const key = mediaPathKey(path);
+  return rows.findIndex((row) => mediaPathKey(row.sourcePath ?? "") === key);
+}
+
 /** Where the active tile lands after narrowing / widening: the same image if still shown, else 0. */
 export function narrowedActiveIndex(
   rows: readonly GridRow[],
@@ -268,8 +285,7 @@ export function narrowedActiveIndex(
   activePath: string | null | undefined,
 ): number {
   if (!activePath) return 0;
-  const key = mediaPathKey(activePath);
-  const index = narrowRows(rows, set).findIndex((row) => mediaPathKey(row.sourcePath ?? "") === key);
+  const index = tileIndexForPath(narrowRows(rows, set), activePath);
   return index >= 0 ? index : 0;
 }
 
@@ -483,6 +499,7 @@ export function ThumbnailView() {
   );
   // Examiner protection (AXIOM E3): blurred thumbnails, Shift+B / toolbar toggle, kept across reloads.
   const mediaBlur = useViewPrefs((s) => s.mediaBlur);
+  const thumbsOff = useThumbsOff((s) => s.reason);
 
   if (cq.error && cq.loadedCount === 0) {
     return (
@@ -509,6 +526,11 @@ export function ThumbnailView() {
   }
 
   const activeRow = sorted[activeIndex];
+  const activeRef = activeRow?.ref;
+  const activeRefId =
+    activeRef?.collection === "artifacts"
+      ? activeRef.locator.replace("/artifacts/", `/${activeRef.kind}/`)
+      : (activeRef?.locator ?? null);
   const activeName = activeRow
     ? (activeRow.sourcePath ?? activeRow.title).split(/[\\/]/).pop() || activeRow.title
     : "";
@@ -536,8 +558,7 @@ export function ThumbnailView() {
     announce(`${set.label}: 이미지 ${keys.length}개를 선택했습니다. 선택 막대에서 태그를 붙일 수 있습니다`);
   };
   const focusPath = (path: string): boolean => {
-    const key = mediaPathKey(path);
-    const index = sorted.findIndex((row) => mediaPathKey(row.sourcePath ?? "") === key);
+    const index = tileIndexForPath(sorted, path);
     if (index < 0) return false;
     focusTile(index);
     return true;
@@ -626,6 +647,11 @@ export function ThumbnailView() {
           }
         />
       </div>
+      {thumbsOff ? (
+        <p className="explorer-note" role="status" data-testid="thumbs-off">
+          {thumbsOff} 지금은 원본 이미지를 그대로 불러와 표시합니다.
+        </p>
+      ) : null}
       {panel && runId ? (
         <div id={panelId}>
           <MediaExplorerPanel
@@ -634,6 +660,7 @@ export function ThumbnailView() {
             runId={runId}
             mode={panel}
             activePath={activeRow?.sourcePath ?? null}
+            activeRefId={activeRefId}
             activeName={activeName}
             loadedKeys={loadedKeys}
             onNarrow={narrowTo}

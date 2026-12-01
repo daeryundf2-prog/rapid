@@ -350,6 +350,14 @@ describe("artifact-kind-aware summaries and record locators", () => {
     expect(cols.map((c) => c.header)).toEqual(expect.arrayContaining(["이벤트ID", "채널", "메시지", "유형"]));
   });
 
+  it("eventlog: a rendered message keeps its own key=value text (D30-9)", () => {
+    const cells = ["denied", "granted"].map((decision) => {
+      const details = { ...evtx.details, event_message: `decision=${decision} | request finished` };
+      return String(map("artifacts", { ...evtx, details }, 0, "eventlog").fields.detail);
+    });
+    expect(cells).toEqual(["decision=denied | request finished", "decision=granted | request finished"]);
+  });
+
   it("prefetch / registry / recent-files / media titles come from the record", () => {
     const pf = map(
       "artifacts",

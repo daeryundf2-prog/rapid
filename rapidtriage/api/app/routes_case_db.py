@@ -46,7 +46,8 @@ from ...core.search import (
     SearchError,
     load_run_summary,
 )
-from .case_workspace import checked_output_path
+from ...core.submission import bookmark_in_report
+from .case_workspace import checked_output_path, checked_run_summary_path
 from .helpers import (
     get_job,
     resolve_request_reviewer,
@@ -69,6 +70,7 @@ from .models import (
 )
 from .routes_review_tools import apply_review_tag_batch
 from .run_review import (
+    hidden_mark_versions,
     review_conflict_http_error,
     review_map_entries,
     split_batch_targets,
@@ -90,10 +92,7 @@ def confined_run_summary(raw: str) -> tuple[dict[str, object], Callable[[str], b
     so the answer never tells whether a server path exists.
     """
     try:
-        path = Path(checked_output_path(raw, label="런 출력(run_output)"))
-        if path.is_dir():
-            path = Path(checked_output_path(str(path / "rapidtriage-run-summary.json"), label="런 출력(run_output)"))
-        summary = load_run_summary(path)
+        summary = load_run_summary(checked_run_summary_path(raw, label="런 출력(run_output)"))
         if not isinstance(summary, Mapping):
             raise ValueError("run summary is not a JSON object")
         allowed = run_source_filter(summary)
@@ -226,7 +225,7 @@ def build_case_db_router(
                 if isinstance(items, list):
                     bookmarks = len(items)
                     bookmarks_in_report = sum(
-                        1 for item in items if isinstance(item, dict) and item.get("include_in_report")
+                        1 for item in items if isinstance(item, dict) and bookmark_in_report(item)
                     )
             except (OSError, json.JSONDecodeError):
                 pass
@@ -380,7 +379,9 @@ def build_case_db_router(
 
         Read-only (never creates the DB). The console overlays ``status``/
         ``tags``/``note`` on grid rows by ``collection|kind|locator`` and lists
-        the marks on the review board.
+        the marks on the review board. ``hidden`` gives the version tokens of
+        marks the board leaves out (cleared or assignment-only), so a write to
+        such a row still expects the version it saw (audit 2026-11-29 #6/#8).
         """
         job = get_job(store, run_id)
         if job.summary is None:
@@ -394,6 +395,8 @@ def build_case_db_router(
             "exists": database_path.is_file(),
             "marks": [],
             "truncated": False,
+            "hidden": [],
+            "hidden_truncated": False,
         }
         if not database_path.is_file():
             return payload
@@ -402,12 +405,13 @@ def build_case_db_router(
             connection = sqlite3.connect(f"{database_path.as_uri()}?mode=ro", uri=True)
             connection.row_factory = sqlite3.Row
             try:
+                located_outputs = outputs if isinstance(outputs, dict) else {}
+                output_dir = _summary_output_dir(job.summary)
                 marks, truncated = review_map_entries(
-                    connection,
-                    case_id,
-                    outputs if isinstance(outputs, dict) else {},
-                    limit=limit,
-                    output_dir=_summary_output_dir(job.summary),
+                    connection, case_id, located_outputs, limit=limit, output_dir=output_dir
+                )
+                hidden, hidden_truncated = hidden_mark_versions(
+                    connection, case_id, located_outputs, limit=limit, output_dir=output_dir
                 )
             finally:
                 connection.close()
@@ -416,6 +420,8 @@ def build_case_db_router(
             return payload
         payload["marks"] = marks
         payload["truncated"] = truncated
+        payload["hidden"] = hidden
+        payload["hidden_truncated"] = hidden_truncated
         return payload
 
 
@@ -542,7 +548,7 @@ def build_case_db_router(
     @router.get("/api/case-catalog")
     def list_case_catalog(catalog: str | None = Query(None)) -> dict[str, object]:
         try:
-            catalog_path = resolve_request_catalog_path(catalog) if catalog else default_case_catalog_path()
+            catalog_path = resolve_request_catalog_path(catalog or default_case_catalog_path())
             case_catalog = CaseCatalog(catalog_path)
             return {"catalog": str(case_catalog.path), "cases": case_catalog.list_cases()}
         except CaseCatalogError as exc:
@@ -552,7 +558,7 @@ def build_case_db_router(
     @router.post("/api/case-catalog/add-run")
     def add_case_catalog_run(request: CaseCatalogAddRunRequest) -> dict[str, object]:
         try:
-            catalog_path = resolve_request_catalog_path(request.catalog) if request.catalog else default_case_catalog_path()
+            catalog_path = resolve_request_catalog_path(request.catalog or default_case_catalog_path())
             summary, _allowed = confined_run_summary(request.run_output)
             case_catalog = CaseCatalog(catalog_path)
             case = case_catalog.add_run(

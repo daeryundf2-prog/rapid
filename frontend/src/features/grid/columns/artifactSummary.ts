@@ -15,7 +15,11 @@ export interface RecordHighlight {
   length?: number;
   table?: string;
   rowid?: number;
+  message?: { index: number; subject?: string; messageId?: string };
 }
+
+/** Mail containers whose collector numbers messages from 0 (`source_index`, artifacts/email.py). */
+const MAIL_FORMATS: Record<string, true> = { mbox: true, eml: true, emlx: true, maildir: true };
 
 type Details = Record<string, unknown>;
 
@@ -57,10 +61,17 @@ function eventChannel(details: Details): string {
   return fromMessage?.[1]?.trim() ?? "";
 }
 
-/** event_message is "provider=… | channel=… | computer=… | user=… | …"; drop the leading key=value segments. */
+/**
+ * The native-EVTX preview prefixes event_message with the tool's own "provider=… | channel=… |
+ * computer=… | …" segments (eventlog.py native_evtx_message_preview): drop those labels only. A
+ * rendered message's own `key=value` text (decision=denied …) is the evidence and stays (D30-9).
+ */
+const TOOL_MESSAGE_PREFIX =
+  /^(?:\s*(?:provider|channel|computer|command|process|source_ip|user)=[^|]*\|)+\s*/;
+
 function eventMessage(details: Details): string {
   const raw = firstStr(details, ["message", "rendered_message", "event_message"]) ?? "";
-  return clip(raw.replace(/^(?:\s*\w+=[^|]*\|)+\s*/, ""));
+  return clip(raw.replace(TOOL_MESSAGE_PREFIX, ""));
 }
 
 /**
@@ -874,11 +885,21 @@ export function recordHighlight(details: Details): RecordHighlight | undefined {
       break;
     }
   }
-  const table = strOrNull(details.table);
-  const rowid = num(details.rowid);
+  // SQLite row locators: `table`/`rowid`, or `source_table`/`source_rowid` (ai_agent_editor,
+  // email_clients, generic.py, …): either way the selected record's own row (D30-2).
+  const table = strOrNull(details.table) ?? strOrNull(details.source_table);
+  const rowid = num(details.rowid) ?? num(details.source_rowid);
   if (table && rowid !== null) {
     out.table = table;
     out.rowid = rowid;
+  }
+  const index = num(details.source_index);
+  if (index !== null && index >= 0 && MAIL_FORMATS[str(details.source_format)] === true) {
+    out.message = { index: index + 1 };
+    const subject = strOrNull(details.subject);
+    const messageId = strOrNull(details.message_id);
+    if (subject) out.message.subject = subject;
+    if (messageId) out.message.messageId = messageId;
   }
   return Object.keys(out).length > 0 ? out : undefined;
 }

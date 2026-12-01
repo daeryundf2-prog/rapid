@@ -23,6 +23,7 @@ if HAS_FASTAPI:
     from rapidtriage.api.app import create_app
 from rapidtriage.cli import run_web_server
 from rapidtriage.core.jobs import RunJobStore
+from tests import no_browser
 from tests.test_rapidtriage_run import build_run_fixture
 
 TEST_API_TOKEN = "rapidtriage-test-token"
@@ -241,6 +242,26 @@ class RapidTriageWebServerSecurityTests(unittest.TestCase):
             os.environ.pop("RAPIDTRIAGE_DISABLE_AUTH", None)
             if previous_disable is not None:
                 os.environ["RAPIDTRIAGE_DISABLE_AUTH"] = previous_disable
+
+    def test_a_loopback_start_in_tests_never_reaches_a_real_browser(self) -> None:
+        # A real Chrome tab (127.0.0.1:8877/#token=fixed-token) once stole focus from GUI tests on
+        # the shared Mac: even with RAPIDTRIAGE_NO_BROWSER cleared, tests.no_browser only records.
+        class ImmediateTimer:
+            def __init__(self, _delay: float, function) -> None:
+                self.function = function
+
+            def start(self) -> None:
+                self.function()
+
+        fake_uvicorn = types.SimpleNamespace(run=lambda *args, **kwargs: None)
+        before = len(no_browser.OPENED)
+        with patch.dict(sys.modules, {"uvicorn": fake_uvicorn}), patch.dict(os.environ, {}, clear=False), patch(
+            "threading.Timer", ImmediateTimer
+        ):
+            os.environ.pop("RAPIDTRIAGE_NO_BROWSER", None)
+            os.environ.pop("RAPIDTRIAGE_DISABLE_AUTH", None)
+            self.assertEqual(run_web_server("127.0.0.1", 8877, auth_token="fixed-token"), 0)
+        self.assertEqual(no_browser.OPENED[before:], ["http://127.0.0.1:8877/#token=fixed-token"])
 
 
 if __name__ == "__main__":

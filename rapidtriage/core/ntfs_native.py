@@ -33,6 +33,7 @@ from typing import Any
 
 from .native_engines import (
     AUTO,
+    capture_native_import,
     requested_engine,
     stale_build_problem,
     warn_auto_fallback,
@@ -68,7 +69,8 @@ def load_native_ntfs_parser() -> tuple[Any, str]:
     if str(_NATIVE_DIR) not in sys.path:
         sys.path.insert(0, str(_NATIVE_DIR))
     try:
-        import rapid_ntfs_native  # type: ignore[import-not-found]
+        with capture_native_import("rapid_ntfs_native"):
+            import rapid_ntfs_native  # type: ignore[import-not-found]
     except ImportError as exc:
         return None, f"rapid_ntfs_native 확장 모듈이 빌드되지 않았습니다(scripts/build-native-accel.py): {exc}"
     version = str(rapid_ntfs_native.engine_version())

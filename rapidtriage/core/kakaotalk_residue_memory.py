@@ -90,6 +90,34 @@ class ResidueFormatError(ValueError):
     """A residue source is corrupt or uses a layout this reader does not support."""
 
 
+class ShortReadError(OSError):
+    """A read ended inside a range present when the source was measured."""
+
+    def __init__(self, offset: int, expected: int, actual: int):
+        super().__init__(f"short read at offset {offset}: expected {expected} bytes, read {actual}")
+        self.range = {"offset": offset, "expected": expected, "read": actual}
+
+
+def read_up_to(handle: BinaryIO, size: int) -> bytes:
+    """Fill one unbuffered read range, retrying short successful reads until EOF."""
+    data = handle.read(size)
+    if not data or len(data) == size:
+        return data
+    partial = bytearray(data)
+    while len(partial) < size:
+        chunk = handle.read(size - len(partial))
+        if not chunk:
+            break
+        partial.extend(chunk)
+    return bytes(partial)
+
+
+def check_measured_read(size: int, offset: int, needed: int, actual: int) -> None:
+    expected = min(needed, max(0, size - offset))
+    if actual < expected:
+        raise ShortReadError(offset, expected, actual)
+
+
 @dataclass
 class ResidueSourceStatus:
     path: Path
@@ -100,6 +128,7 @@ class ResidueSourceStatus:
     pages_read: int = 0
     segments_scanned: int = 0
     errors: list[str] = field(default_factory=list)
+    short_read: dict[str, int] | None = None
 
     @property
     def evidence_class(self) -> str:
@@ -119,6 +148,14 @@ class ResidueSourceStatus:
             "pages_read": self.pages_read,
             "segments_scanned": self.segments_scanned,
             "errors": list(self.errors),
+            **({
+                "short_read": self.short_read,
+                "parser_error": True,
+                "reason": "io",
+                "error_type": "ShortReadError",
+                "error": self.errors[-1],
+                "collection_status": "unreadable-partial",
+            } if self.short_read is not None else {}),
             "evidence_class": self.evidence_class,
             "confidence": self.confidence,
         }
@@ -228,6 +265,8 @@ def iter_residue_segments(
                 status.segments_scanned += 1
                 yield ResidueSegment(name, data, status, pages, owned_start, owned_end)
         except (OSError, ResidueFormatError) as exc:
+            if isinstance(exc, ShortReadError):
+                status.short_read = exc.range
             status.errors.append(str(exc))
             status.status = "partial" if status.pages_read else "error"
 
@@ -269,6 +308,8 @@ def iter_native_segments(
                 break
             except OSError as exc:
                 status.pages_read = reader.pages_read
+                if short_read := getattr(reader, "short_read", None):
+                    raise ShortReadError(*short_read) from None
                 raise python_read_error(handle, reader.failed_read) or exc from None
             except ValueError as exc:
                 # A corrupt compression set: the Python reader's ResidueFormatError, word for word.
@@ -374,23 +415,26 @@ def iter_raw_page_segments(
     status.layout = "raw-pages"
     overlap = min(RESIDUE_SEGMENT_OVERLAP_BYTES, segment_bytes // 2)
     step = segment_bytes - overlap
-    with source.open("rb") as handle:
+    # An overlapping seek into a BufferedReader can replay read-ahead bytes that have
+    # disappeared from the file. Each segment must observe its own read at this offset.
+    with source.open("rb", buffering=0) as handle:
         start = 0
-        while start < status.size:
+        while segment_bytes > 0 and start < status.size:
             handle.seek(start)
-            data = handle.read(segment_bytes)
+            expected = min(segment_bytes, status.size - start)
+            data = read_up_to(handle, expected)
             if not data:
-                break
-            last = start + len(data) >= status.size
+                raise ShortReadError(start, expected, 0)
+            last = len(data) < expected or start + len(data) == status.size
             pages = [
                 (offset, start + offset, (start + offset) // RESIDUE_PAGE_SIZE)
                 for offset in range(0, len(data), RESIDUE_PAGE_SIZE)
             ]
-            status.pages_read = (
-                start + len(data) + RESIDUE_PAGE_SIZE - 1
-            ) // RESIDUE_PAGE_SIZE
+            status.pages_read = max(status.pages_read, (start + len(data) + RESIDUE_PAGE_SIZE - 1) // RESIDUE_PAGE_SIZE)
             status.status = "read"
             yield data, pages, 0, len(data) if last else step
+            if len(data) < expected:
+                raise ShortReadError(start, expected, len(data))
             if last:
                 break
             start += step
@@ -445,7 +489,8 @@ def parse_hiberfil_header(header: bytes) -> HiberfilHeader:
 
 def read_hiberfil_header(handle: BinaryIO, status: ResidueSourceStatus) -> HiberfilHeader:
     """Parse the header page of an open hiberfil and record its layout in ``status``."""
-    header = handle.read(RESIDUE_PAGE_SIZE)
+    header = read_up_to(handle, RESIDUE_PAGE_SIZE)
+    check_measured_read(status.size, 0, RESIDUE_PAGE_SIZE, len(header))
     if len(header) < RESIDUE_PAGE_SIZE:
         raise ResidueFormatError("hiberfil is shorter than one header page")
     parsed = parse_hiberfil_header(header)
@@ -458,7 +503,7 @@ def iter_hiberfil_pages(
     source: Path, status: ResidueSourceStatus
 ) -> Iterator[tuple[int, int, bytes]]:
     """Yield ``(physical page number, compression set file offset, page bytes)``."""
-    with source.open("rb") as handle:
+    with source.open("rb", buffering=0) as handle:
         parsed = read_hiberfil_header(handle, status)
         descriptor_size = 4 if parsed.is_32bit else 8
         for first_page, page_total in parsed.restore_sets:
@@ -470,7 +515,8 @@ def iter_hiberfil_pages(
                         f"compression set at 0x{offset:x} is past the end of the file"
                     )
                 handle.seek(offset)
-                set_header = handle.read(4 + HIBR_MAX_PAGES_PER_SET * descriptor_size)
+                set_header = read_up_to(handle, 4 + HIBR_MAX_PAGES_PER_SET * descriptor_size)
+                check_measured_read(status.size, offset, 4, len(set_header))
                 (set_status,) = struct.unpack_from("<I", set_header, 0)
                 descriptor_count = set_status & 0xFF
                 # Compressed size: bits 8-28 (Volatility hib layer; bit 29 joins it before
@@ -486,6 +532,7 @@ def iter_hiberfil_pages(
                     raise ResidueFormatError(
                         f"corrupt compression set header at 0x{offset:x}"
                     )
+                check_measured_read(status.size, offset, 4 + descriptor_count * descriptor_size, len(set_header))
                 if len(set_header) < 4 + descriptor_count * descriptor_size:
                     raise ResidueFormatError(
                         f"truncated compression set descriptors at 0x{offset:x}"
@@ -509,7 +556,8 @@ def iter_hiberfil_pages(
                     )
                 data_offset = offset + 4 + descriptor_count * descriptor_size
                 handle.seek(data_offset)
-                compressed = handle.read(compressed_size)
+                compressed = read_up_to(handle, compressed_size)
+                check_measured_read(status.size, data_offset, compressed_size, len(compressed))
                 if len(compressed) != compressed_size:
                     raise ResidueFormatError(
                         f"compression set data at 0x{data_offset:x} is truncated"
@@ -571,7 +619,7 @@ def iter_hiberfil_segments(
                     if offset >= owned_end
                 ]
                 buffer = bytearray(buffer[owned_end:])
-    except ResidueFormatError:
+    except (ResidueFormatError, ShortReadError):
         if buffer:
             yield bytes(buffer), pages, 0, len(buffer)
         raise

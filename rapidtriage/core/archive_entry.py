@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import BinaryIO
 
+from .image_io import PILLOW_HEADER_ONLY_FORMATS, webp_size_from_prefix
 from .source_reader import ARCHIVED_SOURCE_SEPARATOR, zip_info_modified_at
 
 # Largest member served as bytes (the console renders PDFs up to the same size inline).
@@ -185,7 +186,10 @@ def entry_image_size(entry: ArchiveEntry) -> dict[str, int]:
         return {}
     with open_source(entry) as handle:
         try:
-            with Image.open(handle) as image:
+            webp_size = webp_size_from_prefix(handle.read(30))
+            if webp_size:
+                return {"width": webp_size[0], "height": webp_size[1]}
+            with Image.open(handle, formats=PILLOW_HEADER_ONLY_FORMATS) as image:
                 return {"width": image.width, "height": image.height}
         except (UnidentifiedImageError, Image.DecompressionBombError, OSError, ValueError):
             return {}

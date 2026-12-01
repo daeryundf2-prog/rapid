@@ -36,6 +36,7 @@ import {
   THUMB_CONCURRENCY,
   THUMB_SIZE,
   ThumbnailView,
+  useThumbsOff,
 } from "./ThumbnailView";
 import { createLimiter, gridMove, isImageRow, isTileRow, isVideoRow, sortThumbs } from "./thumbnails";
 import { useToolbarLead } from "./toolbarSlot";
@@ -336,6 +337,23 @@ describe("thumbnail loading", () => {
     await Promise.all(films);
     expect(peak).toBe(POSTER_CONCURRENCY);
   });
+
+  it("names 썸네일 꺼짐 from the server's 503 (no Pillow), shows the original, and clears once a thumbnail loads", async () => {
+    const off = "썸네일 꺼짐(Pillow 없음): 서버에 pip install 'rapidtriage[web]'로 Pillow를 설치하세요.";
+    let pillow = false;
+    installFetch({
+      "/source-thumbnail": () =>
+        pillow ? new Response("thumb", { status: 200 }) : jsonResponse({ detail: off }, 503),
+      "/source-file": () => new Response("original", { status: 200 }),
+    });
+    useThumbsOff.setState({ reason: null });
+    const fallback = await loadThumbBlob("run-1", "C:/x/a.jpg", new AbortController().signal);
+    expect(await (fallback as Blob).text()).toBe("original");
+    expect(useThumbsOff.getState().reason).toBe(off);
+    pillow = true;
+    await loadThumbBlob("run-1", "C:/x/b.jpg", new AbortController().signal);
+    expect(useThumbsOff.getState().reason).toBeNull();
+  });
 });
 
 describe("thumbnail model", () => {
@@ -461,6 +479,46 @@ describe("ThumbnailView", () => {
     );
     const thumb = calls.find((c) => c.url.includes("/source-thumbnail"));
     expect(new URL(thumb?.url ?? "", "http://x").searchParams.get("size")).toBe(String(THUMB_SIZE));
+  });
+
+  it("selects long, case-distinct references by their original row IDs", async () => {
+    const prefix = `C:\\${"section\\".repeat(520)}`;
+    const calls = installFetch({
+      "/files": () =>
+        jsonResponse({
+          candidates: [{ path: `${prefix}📷Age.png`, name: "📷Age.png", record_index: 27 }],
+          total: 1,
+        }),
+      "/artifacts": () =>
+        jsonResponse({
+          artifacts: {
+            "media-image": {
+              total: 1,
+              artifacts: [
+                {
+                  artifact_type: "media-image",
+                  record_index: 51,
+                  details: { source_path: `${prefix}📷age.png` },
+                },
+              ],
+            },
+          },
+        }),
+      "/media/similar": () => jsonResponse({ detail: "이미지 없음" }, 404),
+    });
+    renderQ(<ThumbnailView />);
+    const file = await screen.findByRole("gridcell", { name: /📷Age\.png/ });
+    act(() => file.focus());
+    fireEvent.click(screen.getByTestId("media-panel-similar"));
+    const requests = () =>
+      calls
+        .filter((call) => call.url.includes("/media/similar?"))
+        .map((call) => new URL(call.url, "http://x").searchParams);
+    await waitFor(() => expect(requests().at(-1)?.get("ref_id")).toBe("/candidates/27"));
+    const media = screen.getByRole("gridcell", { name: /📷age\.png/ });
+    act(() => media.focus());
+    await waitFor(() => expect(requests().at(-1)?.get("ref_id")).toBe("/media-image/51"));
+    expect(requests().every((params) => !params.has("ref") && params.toString().length < 100)).toBe(true);
   });
 
   it("사진 크기: a bigger tile asks the server for a bigger thumbnail and fits fewer per row", async () => {

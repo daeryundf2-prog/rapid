@@ -23,7 +23,6 @@ import {
   EXTRACT_LIMIT,
   MARK_LABELS,
   optimisticPatch,
-  reviewTargetOf,
   storeNotice,
 } from "./reviewActions";
 import type { ColumnSpec } from "./types";

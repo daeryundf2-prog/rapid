@@ -13,6 +13,7 @@ from typing import Any
 from urllib.parse import parse_qs, unquote, unquote_plus, urlparse
 
 from ...core.ai_service_domains import AI_CHAT_SERVICE_DOMAINS
+from ...core.collector_errors import classify_collector_error
 from ...core.forensic_accuracy import build_accuracy_gate
 from ...core.models import ArtifactRecord
 from ...core.sqlite_snapshot import sqlite_snapshot_reference
@@ -7689,26 +7690,31 @@ def browser_row_record(
 def browser_parse_error_record(
     context: BrowserRowContext, source_path: Path, *, reason: str, error: BaseException | None = None
 ) -> ArtifactRecord:
+    """``reason`` is the Korean explanation; ``reason_code`` is decided here from the exception
+    (a missing or locked file is not a corrupt one), absent when no exception was raised."""
+    details: dict[str, object] = {
+        "parser": BROWSER_ROW_PARSER,
+        "parser_version": PARSER_VERSION,
+        "coverage_status": "parser-error",
+        "parser_error": True,
+        "user": context.user,
+        "browser": context.browser,
+        "profile": context.profile,
+        "source_path": str(source_path),
+        "reason": reason,
+        "error_type": type(error).__name__ if error is not None else "",
+        "error_message": str(error) if error is not None else "",
+        "timestamp": None,
+        "timestamp_kind": "",
+    }
+    if error is not None:
+        details["reason_code"] = classify_collector_error(error)
     return ArtifactRecord(
         provider=context.provider,
         artifact_type="browser-parse-error",
         path=str(source_path),
         supported=True,
-        details={
-            "parser": BROWSER_ROW_PARSER,
-            "parser_version": PARSER_VERSION,
-            "coverage_status": "parser-error",
-            "parser_error": True,
-            "user": context.user,
-            "browser": context.browser,
-            "profile": context.profile,
-            "source_path": str(source_path),
-            "reason": reason,
-            "error_type": type(error).__name__ if error is not None else "",
-            "error_message": str(error) if error is not None else "",
-            "timestamp": None,
-            "timestamp_kind": "",
-        },
+        details=details,
     )
 
 

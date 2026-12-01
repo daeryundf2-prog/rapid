@@ -88,7 +88,7 @@ def stored_ocr_sidecar(store: RunJobStore, run_id: str, source_path: Path) -> di
         "status": found.get("status"),
         "source": "analysis",
         "analysis_id": found.get("analysis_id"),
-        "source_path": str(source_path),
+        "source_path": str(found.get("source_path") or ""),
     }
 
 
@@ -154,10 +154,12 @@ def build_media_router(
             return build_directory_preview(run_id, source_path)
         payload = build_source_preview(run_id, source_path)
         image = payload.get("image")
-        if isinstance(image, dict) and not (image.get("ocr_sidecar") or {}).get("text"):
+        sidecar = (image.get("ocr_sidecar") or {}) if isinstance(image, dict) else {}
+        if isinstance(image, dict) and (not sidecar.get("text") or sidecar.get("match") == "stem"):
             stored = stored_ocr_sidecar(store, run_id, source_path)
             if stored is not None:
-                # Reuse the OCR-batch analysis result instead of re-running OCR.
+                # Reuse the OCR-batch result of this exact file instead of re-running OCR;
+                # it also outranks a text file that only shares the image's stem.
                 image["ocr_sidecar"] = stored
         return payload
 

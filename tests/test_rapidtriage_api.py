@@ -3552,6 +3552,13 @@ class RapidTriageApiTests(unittest.TestCase):
             self.assertEqual(payload["case"]["bookmarks"][0]["review"]["include_in_report"], True)
             self.assertEqual(payload["case"]["bookmarks"][0]["review_history"][0]["action"], "created")
 
+            counted_response = client.get(f"/api/runs/{run_id}/review-counts")
+            self.assertEqual(counted_response.status_code, 200, counted_response.text)
+            counted = counted_response.json()
+            self.assertEqual(counted["case_json"], {"bookmarks": 2, "include_in_report": 1})
+            self.assertEqual(counted["include_in_report"], 0)  # case-DB marks are a separate store
+            self.assertEqual(counted["report_candidates"], 1)
+
             manifest_response = client.get(f"/api/runs/{run_id}/submission-manifest")
             self.assertEqual(manifest_response.status_code, 200, manifest_response.text)
             manifest = manifest_response.json()
@@ -3560,6 +3567,7 @@ class RapidTriageApiTests(unittest.TestCase):
                 manifest,
                 json.loads((REPO_ROOT / "rapidtriage" / "schemas" / "submission-manifest.schema.json").read_text(encoding="utf-8")),
             )
+            self.assertEqual(counted["report_candidates"], manifest["summary"]["report_candidate_count"])
             self.assertEqual(manifest["summary"]["hashed_item_count"], 1)
             self.assertEqual(manifest["hash_algorithms"], ["md5", "sha1", "sha256"])
             evidence = manifest["items"][0]["evidence"]
@@ -4703,6 +4711,18 @@ class RapidTriageApiTests(unittest.TestCase):
                     f"/api/runs/{run_id}/source-thumbnail", params={"path": str(photo), "size": 64}
                 )
             self.assertEqual(oversized.status_code, 413)
+
+    def test_video_poster_rejects_an_archive_member_before_decoding(self) -> None:
+        from fastapi import HTTPException
+
+        from rapidtriage.api.app.thumbnail import render_video_poster_jpeg
+        from rapidtriage.core.archive_entry import ArchiveEntry
+
+        entry = ArchiveEntry(Path("synthetic.zip"), "clip.mp4", 10, 10, "")
+        with self.assertRaises(HTTPException) as error:
+            render_video_poster_jpeg(entry, 160)
+        self.assertEqual(error.exception.status_code, 415)
+        self.assertIn("inside an archive", error.exception.detail)
 
     def test_source_thumbnail_posters_a_video_and_says_so_without_opencv(self) -> None:
         """The 썸네일 격자 shows films too: the route renders one frame, cached like an image's."""

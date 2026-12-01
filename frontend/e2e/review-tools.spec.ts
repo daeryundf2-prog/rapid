@@ -202,6 +202,23 @@ test("Q-X8: three tags with colours and keys, key tagging in the viewer, tree co
   expect(marks.some((mark) => mark.tags.includes("증거 A"))).toBe(false);
 });
 
+test("web-only install ([web] extra, as in CI): the server makes thumbnails and decodes previews", async ({
+  request,
+}) => {
+  const files = await request.get(`/api/runs/${runId}/files?offset=0&limit=100`, { headers: HEADERS });
+  const { candidates } = (await files.json()) as { candidates: Array<{ path: string }> };
+  const path = candidates.find((row) => row.path.endsWith("dup-1.png"))?.path ?? "";
+  expect(path).not.toBe("");
+  const query = `path=${encodeURIComponent(path)}`;
+  // Without Pillow this was 503 "thumbnail support requires Pillow" and the console loaded originals.
+  const thumb = await request.get(`/api/runs/${runId}/source-thumbnail?${query}`, { headers: HEADERS });
+  expect(thumb.status()).toBe(200);
+  expect(thumb.headers()["content-type"]).toBe("image/jpeg");
+  const preview = await request.get(`/api/runs/${runId}/source-preview?${query}`, { headers: HEADERS });
+  expect(preview.status()).toBe(200);
+  expect(await preview.json()).toMatchObject({ image: { decoded: true, width: 1, height: 1 } });
+});
+
 test("Q-X10: classic split and media blur survive a reload; baseline compare; 관련 미디어 n", async ({
   page,
   request,

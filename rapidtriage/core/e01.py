@@ -2136,7 +2136,10 @@ def _extract_e01_native_fallback(
     on_progress: ExtractProgress | None = None,
 ) -> E01ExtractionResult:
     """Recover files with pyewf + dissect.ntfs (in-process, no external tools)."""
-    from .e01_extract_engine import extract_engine_metadata
+    from .e01_extract_engine import (
+        E01_PYTHON_EXTRACT_ENGINE_LABEL,
+        extract_engine_metadata,
+    )
     from .e01_native import (
         MAX_NATIVE_EXTRACT_FILES,
         NATIVE_EXTRACT_FILES_CEILING,
@@ -2225,7 +2228,7 @@ def _extract_e01_native_fallback(
     stats = dict(result.get("stats") or {})
     # Present only when the Rust engine ran or a requested/attempted one fell back (e01_native).
     extract_engine = dict(result.get("extract_engine") or {})
-    engine_label = "pyewf+rapid-extract(rust)" if extract_engine.get("active") == "rust" else "pyewf+dissect.ntfs"
+    engine_label = "pyewf+rapid-extract(rust)" if extract_engine.get("active") == "rust" else E01_PYTHON_EXTRACT_ENGINE_LABEL
     recovered_manifest = build_recovered_root_manifest(extract_dir)
     recovered_manifest = {
         **recovered_manifest,

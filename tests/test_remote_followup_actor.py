@@ -30,7 +30,7 @@ from rapidtriage.api.app.helpers import REQUEST_TOKEN_ACTOR
 from rapidtriage.api.app.search_index_service import AUTO_INDEX_ENV, SEARCH_HISTORY
 from rapidtriage.core import bundle as bundle_module
 from rapidtriage.core.case_db import open_case_database
-from rapidtriage.core.jobs import RunJobStore
+from rapidtriage.core.jobs import RunControlConflict, RunJobStore, RunRequest
 from rapidtriage.core.schema_validation import load_schema, validate
 from rapidtriage.core.search_index.hashsets import DATA_DIR_ENV
 from rapidtriage.core.user_tokens import TOKENS_FILE_ENV, load_user_tokens
@@ -558,6 +558,40 @@ class RemovedRunsLogTests(unittest.TestCase):
         run_id = store.import_completed_run(self.output).run_id
         store.remove(run_id, actor="kim")
         self.assertEqual([record["removed_by"] for record in store.removed_runs()], ["kim"])
+
+    def test_an_active_run_is_not_removed_and_keeps_status_and_output_ownership(self) -> None:
+        """D30 #12: deleting a queued/running run is 409; status and the output folder claim stay."""
+        store = RunJobStore(state_path=self.root / "state" / "runs.json")
+        self.addCleanup(store._executor.shutdown)
+        token = "synthetic-token-" + "0" * 24
+        client = TestClient(create_app(store, auth_token=token), headers={"X-RapidTriage-Token": token})
+        entered, release = threading.Event(), threading.Event()
+
+        def paused(*_args, **_kwargs):
+            entered.set()
+            self.assertTrue(release.wait(10))
+            return {}
+
+        output_dir = self.root / "active-out"
+        request = RunRequest(root=str(self.output), mode="fraud", output_dir=str(output_dir))
+        with mock.patch("rapidtriage.core.jobs.execute_run_request", paused):
+            job = store.submit(request)
+            future = store.completion_future(job.run_id)
+            try:
+                self.assertTrue(entered.wait(10))
+                response = client.delete(f"/api/runs/{job.run_id}")
+                self.assertEqual(response.status_code, 409, response.text)
+                self.assertIn("진행 중", response.json()["detail"])
+                with self.assertRaises(RunControlConflict):
+                    store.remove(job.run_id)
+                self.assertEqual(client.get(f"/api/runs/{job.run_id}").status_code, 200)
+                self.assertEqual(store.busy_output_dir_job(output_dir), job.run_id)
+                self.assertEqual(store.removed_runs(), [])
+            finally:
+                release.set()
+                future.result(timeout=10)
+        self.assertEqual(client.delete(f"/api/runs/{job.run_id}").status_code, 204)
+        self.assertEqual(client.get(f"/api/runs/{job.run_id}").status_code, 404)
 
 
 if __name__ == "__main__":

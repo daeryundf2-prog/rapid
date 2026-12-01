@@ -8,7 +8,7 @@ import { mockFetch, renderWithQuery } from "./testUtils";
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
-  useSearchState.setState({ keywords: [], options: DEFAULT_SEARCH_OPTIONS, popoverOpen: false });
+  useSearchState.setState({ runId: null, keywords: [], options: DEFAULT_SEARCH_OPTIONS, popoverOpen: false });
 });
 
 describe("SearchOptionsButton", () => {
@@ -27,7 +27,7 @@ describe("SearchOptionsButton", () => {
       "POST /api/runs/r1/case-db/ensure": { database: "/o/case.db", case_id: "run-r1", imported: false },
       "POST /api/case-db/saved-searches": { name: "내 검색" },
     });
-    useSearchState.setState({ keywords: ["password"] });
+    useSearchState.setState({ keywords: ["password"], runId: "r1" });
     renderWithQuery(<SearchOptionsButton runId="r1" />);
     fireEvent.click(screen.getByRole("button", { name: "검색 옵션" }));
     fireEvent.change(screen.getByLabelText("검색 방식"), { target: { value: "regex" } });
