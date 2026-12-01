@@ -5,6 +5,15 @@ import { expect, vi } from "vitest";
 import { useGridLocalStore } from "./adapter";
 import { resetCaseDbHandles } from "./reviewActions";
 
+/** `vi.waitFor` 의 한도. 기본 1초는 **실제 시간**이고 가짜 타이머를 돌리지도 않는다
+ *  (확인: 가짜 시계 3초짜리 setTimeout 을 걸어 두면 1,001ms 에 끊긴다). 전체 스위트를
+ *  병렬로 돌리거나 다른 검사와 같이 돌리면 렌더가 1초를 넘겨, 조건이 참이 되기 전에
+ *  끊긴다 — 코드가 아니라 기계 부하를 재는 셈이다.
+ *
+ *  한도를 올려도 틀린 코드는 그대로 걸린다: 조건이 끝내 참이 되지 않으면 실패한다.
+ *  통과하는 경우는 조건이 참이 되는 즉시 끝나므로 전체 시간도 늘지 않는다. */
+export const WAIT_FOR = { timeout: 5000 } as const;
+
 export function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
