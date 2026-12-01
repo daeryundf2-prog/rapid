@@ -1626,13 +1626,6 @@ def match_keywords(
     return matched
 
 
-def regex_keyword_matches(text: str, pattern: str) -> bool:
-    try:
-        return re.search(normalize_nfc(pattern), normalize_nfc(text), flags=re.IGNORECASE | re.MULTILINE) is not None
-    except re.error:
-        return False
-
-
 def exact_or_stem_matches(lower_text: str, keyword: str) -> bool:
     if keyword in lower_text:
         return True

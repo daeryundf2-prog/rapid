@@ -1741,17 +1741,6 @@ def wifi_profile_risk_flags(profile: Mapping[str, object], review_profile: Mappi
     return unique_preserve_order(flags)
 
 
-def decode_best_effort(blob: bytes) -> str:
-    for encoding in ("utf-8-sig", "utf-16le", "cp949", "latin-1"):
-        try:
-            text = blob.decode(encoding, errors="ignore")
-        except LookupError:
-            continue
-        if text.strip():
-            return text
-    return ""
-
-
 def collect_explorer_cache_artifacts(root: Path) -> Iterable[ArtifactRecord]:
     for path in sorted_evidence_files(root):
         name = path.name.lower()

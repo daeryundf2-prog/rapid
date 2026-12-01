@@ -2552,11 +2552,6 @@ def commercial_blocker_text(item: dict[str, object]) -> str:
     return " | ".join(part for part in parts if part).strip()
 
 
-def classify_commercial_blocker_lane(text: str) -> str:
-    lanes = classify_commercial_blocker_lanes(text)
-    return lanes[0] if lanes else "known-answer-validation"
-
-
 def classify_commercial_blocker_lanes(text: str) -> list[str]:
     lowered = text.lower()
     lanes: list[str] = []
