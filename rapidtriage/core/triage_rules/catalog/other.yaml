@@ -166,7 +166,8 @@ families:
     label: 저장소 파일 수정
     format: time
     ts_kind: modified
-  rules: []
+  rules:
+  - antiforensics.wmi_persistence_runs_a_command
 - id: system-log
   label: 시스템 로그
   types:

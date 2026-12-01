@@ -23,6 +23,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
 from .base import (
+    PERSISTENCE_MARKERS,
     FlagContext,
     RowView,
     Rule,
@@ -33,6 +34,7 @@ from .base import (
     parse_time,
     register,
     select,
+    suspicious_command,
 )
 
 INSTALL_TYPES = frozenset({"windows-installed-program", "registry-install-state", "uwp-package"})
@@ -463,4 +465,87 @@ class HostsRedirect(Rule):
                 line=row.text("raw_line"),
             ),
             note=f"{row.text('host_name')} 를 {row.text('address')} 로 돌려보냄",
+        )
+
+
+#: 확장자가 이것들인데 내용이 실행 파일이면 위장이다. 사람이 두 번 누르는 것들.
+LURE_EXTENSIONS = frozenset(
+    {
+        ".pdf",
+        ".doc",
+        ".docx",
+        ".xls",
+        ".xlsx",
+        ".ppt",
+        ".pptx",
+        ".hwp",
+        ".hwpx",
+        ".txt",
+        ".jpg",
+        ".jpeg",
+        ".png",
+        ".gif",
+        ".mp4",
+        ".mp3",
+        ".zip",
+    }
+)
+
+
+@register("antiforensics.executable_wearing_a_document_extension")
+class ExecutableWearingADocumentExtension(Rule):
+    """내용은 윈도우 실행 파일인데 확장자는 문서·그림인 파일.
+
+    확장자-내용 불일치 전체가 아니라 **실행 파일이 미끼 확장자를 쓴 경우**만 본다.
+    앱이 JPEG 를 ``.png`` 로 저장하는 식의 불일치는 흔하고 위험하지 않다
+    (수집기가 ``same-category`` 로 이미 갈라 놓았다).
+    """
+
+    selector = select(types={"file-signature-mismatch"})
+
+    def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
+        if row.text("detected_signature_kind") != "windows-pe":
+            return None
+        suffix = row.text("actual_extension").lower()
+        if suffix not in LURE_EXTENSIONS:
+            return None
+        return RuleResult(
+            evidence(
+                extension=suffix,
+                detected=row.text("detected_content_label", "detected_signature_kind"),
+                mismatch_class=row.text("mismatch_class"),
+                signature=row.text("signature_hex"),
+                path=row.text("source_path", "path"),
+            ),
+            note=f"{suffix} 인데 내용은 실행 파일",
+        )
+
+
+@register("antiforensics.wmi_persistence_runs_a_command")
+class WmiPersistenceRunsACommand(Rule):
+    """WMI 구독 영속화 후보 중 **실행할 것을 들고 있는** 것.
+
+    WMI 저장소에서 찾은 문자열 전부가 영속화는 아니다. 명령·스크립트 후보가 붙은
+    것만이 "사건이 나면 이것을 실행한다" 는 뜻이다(CommandLineEventConsumer /
+    ActiveScriptEventConsumer).
+    """
+
+    selector = select(types={"wmi-persistence-candidate"})
+
+    def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
+        commands = as_list(row.get("command_candidates"))
+        scripts = as_list(row.get("script_candidates"))
+        if not commands and not scripts:
+            return None
+        reasons = suspicious_command(" ".join(str(item) for item in [*commands, *scripts]), PERSISTENCE_MARKERS)
+        return RuleResult(
+            evidence(
+                marker=row.text("marker_class", "entry_name"),
+                marker_kind=row.text("marker_kind"),
+                commands=[str(item) for item in commands[:5]],
+                scripts=[str(item) for item in scripts[:5]],
+                reasons=reasons,
+                source_offset=row.text("source_offset"),
+            ),
+            note="WMI 구독이 실행할 명령·스크립트를 들고 있음",
         )

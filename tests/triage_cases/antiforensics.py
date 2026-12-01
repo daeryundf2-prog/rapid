@@ -63,6 +63,48 @@ def hosts(address: str, names: list[str]) -> dict[str, object]:
     }
 
 
+def mismatch(path: str, extension: str, detected_kind: str) -> dict[str, object]:
+    """확장자-내용 불일치 한 행. ``mismatch_class`` 는 수집기와 같은 함수로 계산한다."""
+    from rapidtriage.artifacts.windows.filesystem import (
+        SIGNATURE_EXPECTED_KINDS_BY_EXTENSION,
+        signature_mismatch_class,
+    )
+
+    expected = SIGNATURE_EXPECTED_KINDS_BY_EXTENSION.get(extension)
+    return {
+        "kind": "windows-filesystem",
+        "row": {
+            "artifact_type": "file-signature-mismatch",
+            "path": path,
+            "details": {
+                "source_path": path,
+                "actual_extension": extension,
+                "detected_signature_kind": detected_kind,
+                "mismatch_class": signature_mismatch_class(detected_kind, expected),
+                "signature_hex": "4d5a90000300",
+            },
+        },
+    }
+
+
+def wmi(marker_class: str, *, commands: list[str] | None = None, scripts: list[str] | None = None) -> dict[str, object]:
+    """WMI 영속화 후보 한 행(artifacts/windows/system.py:6877-6882)."""
+    return {
+        "kind": "windows-system",
+        "row": {
+            "artifact_type": "wmi-persistence-candidate",
+            "path": r"C:\Windows\System32\wbem\Repository\OBJECTS.DATA",
+            "details": {
+                "marker_class": marker_class,
+                "marker_kind": "consumer" if "Consumer" in marker_class else "filter",
+                "command_candidates": commands or [],
+                "script_candidates": scripts or [],
+                "source_offset": 4096,
+            },
+        },
+    }
+
+
 def history(command: str, at: str) -> dict[str, object]:
     return {
         "kind": "windows-execution",
@@ -200,6 +242,47 @@ CASES = {
                 hosts("127.0.0.1", ["localhost"]),
                 hosts("0.0.0.0", ["ads.doubleclick.net"]),
                 hosts("::1", ["ip6-localhost"]),
+            ],
+            "flagged": [],
+        },
+    },
+    "antiforensics.executable_wearing_a_document_extension": {
+        # 내용은 PE 인데 이름은 사람이 두 번 누를 만한 것들.
+        "positive": {
+            "rows": [
+                mismatch(r"C:\Users\alice\Downloads\견적서.pdf", ".pdf", "windows-pe"),
+                mismatch(r"C:\Users\alice\Desktop\사진.jpg", ".jpg", "windows-pe"),
+                mismatch(r"C:\Users\alice\Downloads\첨부.hwp", ".hwp", "windows-pe"),
+            ],
+            "flagged": [0, 1, 2],
+        },
+        # 앱이 JPEG 를 .png 로 저장하는 흔한 불일치, 내용을 알아내지 못한 것,
+        # 그리고 실행 파일이 실행 파일 확장자를 쓴 것(불일치이긴 해도 위장이 아니다).
+        "negative": {
+            "rows": [
+                mismatch(r"C:\Users\alice\Pictures\shot.png", ".png", "jpeg"),
+                mismatch(r"C:\Users\alice\Downloads\blob.pdf", ".pdf", "binary-unknown"),
+                mismatch(r"C:\Program Files\app\setup.dat", ".dat", "windows-pe"),
+                mismatch(r"C:\Users\alice\Documents\report.pdf", ".pdf", "ole-cfb"),
+            ],
+            "flagged": [],
+        },
+    },
+    "antiforensics.wmi_persistence_runs_a_command": {
+        # 명령·스크립트를 들고 있는 후보: 사건이 나면 그것을 실행한다는 뜻이다.
+        "positive": {
+            "rows": [
+                wmi("CommandLineEventConsumer", commands=[r"powershell.exe -enc SQBFAFgA"]),
+                wmi("ActiveScriptEventConsumer", scripts=["CreateObject(\"WScript.Shell\").Run"]),
+            ],
+            "flagged": [0, 1],
+        },
+        # 저장소에서 클래스 이름만 본 것은 영속화가 아니다. WMI 저장소에는
+        # 이 클래스 이름들이 스키마로 늘 들어 있다.
+        "negative": {
+            "rows": [
+                wmi("CommandLineEventConsumer"),
+                wmi("__EventFilter"),
             ],
             "flagged": [],
         },

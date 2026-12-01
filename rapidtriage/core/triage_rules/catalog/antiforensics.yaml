@@ -598,3 +598,27 @@ rules:
   version: 1
   status: verified
   params: {}
+- id: antiforensics.executable_wearing_a_document_extension
+  family: file-signature-mismatch
+  grade: B
+  label_ko: 문서·그림 확장자를 쓴 실행 파일
+  rationale_ko: '내용은 윈도우 실행 파일(MZ/PE)인데 확장자는 문서·그림·압축: 위장(사람이 두 번 누르게 만드는 미끼 이름).'
+  false_positive_ko: 설치 관리자가 .zip 안에 넣어 둔 실행 본체, 확장자를 일부러 바꿔 보관한 도구.
+  sources:
+  - https://attack.mitre.org/techniques/T1036/008/
+  - https://learn.microsoft.com/en-us/windows/win32/debug/pe-format
+  version: 1
+  status: verified
+  params: {}
+- id: antiforensics.wmi_persistence_runs_a_command
+  family: wmi-persistence
+  grade: B
+  label_ko: WMI 구독이 명령을 실행함
+  rationale_ko: 'WMI 저장소의 영속화 후보에 명령·스크립트 후보가 붙어 있음: 사건이 나면 그것을 실행한다는 뜻(CommandLineEventConsumer·ActiveScriptEventConsumer).'
+  false_positive_ko: 관리 도구(SCCM·백신)가 만든 정상 구독, 저장소 조각에서 우연히 붙은 문자열.
+  sources:
+  - https://attack.mitre.org/techniques/T1546/003/
+  - https://learn.microsoft.com/en-us/windows/win32/wmisdk/receiving-a-wmi-event
+  version: 1
+  status: provisional
+  params: {}
