@@ -526,12 +526,6 @@ FILE_EVENT_FIELDS: tuple[tuple[str, str], ...] = (
     ("fs_accessed_at", "accessed"),
     ("fs_changed_at", "mft-changed"),
 )
-# Kept for compatibility with older imports; the generic walker is gone.
-TIMESTAMP_EVENT_NAMES: dict[str, str] = {
-    field.path.rsplit(".", 1)[-1].replace("[*]", "").replace("[]", ""): field.label
-    for fields in TIMELINE_FIELD_MAP.values()
-    for field in fields
-}
 
 
 # Bounded display previews (the full value stays in the source record):

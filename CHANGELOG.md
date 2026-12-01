@@ -525,6 +525,16 @@
   resolved forms (#91 re-review B2)
   (`tests/test_remote_followup_paths.py`).
 
+### Removed
+
+- Root-level legacy scripts outside the package: the old dashcam renamer and
+  ingester (`dashcam-rename` and `dashcam-ingest` replace them), `hash_videos.py`,
+  `requirements-rename-dashcam.txt` (the `[dashcam]` extra replaces it) and the
+  unrelated macOS cleaner (`mac-clean.sh`, its plan and README). Also the one-off
+  screenshot scripts `frontend/rt-shot*.mjs` (they carried a hard-coded, no longer
+  valid session token) and `frontend/e2e/shots.mjs`, and the unused compatibility
+  constants `EVENT_ID_CATEGORIES` and `TIMESTAMP_EVENT_NAMES`.
+
 ### Fixed
 
 - A rule file or known-good feed approved for a run was re-opened by path

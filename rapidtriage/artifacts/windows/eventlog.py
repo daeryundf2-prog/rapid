@@ -574,11 +574,6 @@ EVENT_CATEGORY_BY_CHANNEL = _event_category_index(1)
 EVENT_CATEGORY_DESCRIPTIONS = {
     category: description for entry in EVENT_CATEGORY_TABLE for category, description in entry[2].values()
 }
-# Flat EventID view kept for backward compatibility (descriptions only); it
-# is never used to classify an event.
-EVENT_ID_CATEGORIES = {
-    event_id: value for entry in reversed(EVENT_CATEGORY_TABLE) for event_id, value in entry[2].items()
-}
 HIGH_RISK_EVENT_CATEGORIES = frozenset(
     {
         "audit-log-cleared",
