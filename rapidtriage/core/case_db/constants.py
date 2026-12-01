@@ -459,6 +459,8 @@ CITATION_KIND_PREFIXES = {
     "hash": "HASH",
     "indexed_document": "IDX",
     "acquisition": "ACQ",
+    # Case memory entries (case_memory.py): analysis notes, not evidence.
+    "memory": "MEM",
 }
 
 
