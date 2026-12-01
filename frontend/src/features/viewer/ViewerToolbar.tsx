@@ -42,9 +42,7 @@ import {
 } from "../review/gridTools";
 import { useViewerRowContext, useViewerTarget } from "./adapter";
 import { markDisabledReason, targetAsGridRow } from "./citation";
-import { writeClipboard } from "./commands";
-import { layoutFields } from "./fieldSheets";
-import { PARTIAL_COPY_REASON, useFullRecordStatus } from "./fullRecord";
+import { VIEWER_COMMAND_IDS } from "./commands";
 import { type PivotId, recordPivots } from "./pivots";
 
 /** The verdicts with a header button and a key (F20): 관련 있음 R · 재검토 I · 제외 X · 북마크 B. */
@@ -109,6 +107,20 @@ export function propagationItems(row: GridRow | null, runId: string | null): Men
 }
 const EXCLUSIVE = ["relevant", "needs-review", "excluded"];
 
+/**
+ * Levels of the 더보기 menu (console complexity review: one flat list of 20 entries). MenuButton
+ * has no nested menus, so the one menu swaps its items: the first level keeps what the judging
+ * flow needs (보고서 포함 · 메모 · 원본 열기 · 인용 복사 · 같은 출처의 다른 행, each still one click away),
+ * and 복사… / 피벗… / 고급… open the rarer ones, each with a 뒤로 entry back to the first level.
+ * Everything behind a level is also a registered command (palette, keys).
+ */
+type MenuStage = "root" | "copy" | "advanced" | "pivot";
+const STAGE_BACK: Record<Exclude<MenuStage, "root">, MenuStage> = {
+  copy: "root",
+  advanced: "root",
+  pivot: "root",
+};
+
 /** Inline 메모 form: textarea (the row's current note, which a save replaces) + 저장/취소, Esc cancels. */
 function NoteForm({
   initial,
@@ -168,8 +180,11 @@ export function ViewerToolbar({
 }: ViewerToolbarProps) {
   const target = useViewerTarget();
   const row = useViewerRowContext();
-  const partialRecord = useFullRecordStatus(row, target?.runId ?? null);
   const { route, navigate } = useRoute();
+  /** The open level of the ⋯ menu, and a counter a level entry bumps to re-open it there. */
+  const [stage, setStage] = useState<MenuStage>("root");
+  const [reopen, setReopen] = useState(0);
+  const reopening = useRef(false);
   // The open note form, with the mark version pinned when it opened (P1-1): a review-map reload
   // while the examiner types must not turn someone else's newer note into the expected one.
   const [noteForm, setNoteForm] = useState<{ pin: ExpectedVersions; initial: string } | null>(null);
@@ -182,9 +197,25 @@ export function ViewerToolbar({
   const key = target ? noteKey(target.runId, target.ref) : "";
   const noteReason = target ? markDisabledReason(target, "relevant") : "뷰어에 표시된 행이 없습니다.";
 
-  // A different row closes the form.
+  // A different row closes the form and returns the menu to its first level.
   // biome-ignore lint/correctness/useExhaustiveDependencies: close on target change only
-  useEffect(() => setNoteForm(null), [key]);
+  useEffect(() => {
+    setNoteForm(null);
+    setStage("root");
+  }, [key]);
+
+  // MenuButton closes on every activation, so a level entry clicks the trigger again.
+  useEffect(() => {
+    if (reopen === 0) return;
+    reopening.current = true;
+    moreRef.current?.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]')?.click();
+    reopening.current = false;
+  }, [reopen]);
+
+  const goStage = (next: MenuStage) => {
+    setStage(next);
+    setReopen((count) => count + 1);
+  };
 
   const isPressed = (action: string): boolean => {
     if (applied.key === key && applied.actions.includes(action)) return true;
@@ -345,69 +376,74 @@ export function ViewerToolbar({
   /** The key that marks the row (R / X / I / B): the viewer command's own, else the shell's review.mark.*. */
   const markShortcut = (command: Command, action: string) =>
     command.shortcut ?? getCommand(`review.mark.${action}`)?.shortcut;
-
-  const reviewItems: MenuItem[] = [
-    ...others.map((command, index) => {
-      const action = markOf(command);
-      return {
-        id: command.id,
-        label: command.label.replace(/^표시: /, ""),
-        command: command.id,
-        status: action,
-        checked: isPressed(action),
-        shortcut: markShortcut(command, action),
-        disabledReason: command.disabledReason?.(ctx),
-        section: index === 0 ? "리뷰" : undefined,
-        onSelect: () => run(command),
-      };
-    }),
-    {
-      id: "viewer.note",
-      label: "메모…",
-      command: "viewer.note",
-      icon: "message",
-      disabledReason: noteReason,
-      onSelect: openNote,
-    },
-    // Review tools (AXIOM E3): note history with author/time, tag manager.
-    ...[NOTE_PANEL_COMMAND, TAG_MANAGER_COMMAND].map((id): MenuItem => {
-      const command = getCommand(id);
-      return {
-        id,
-        label: command?.label ?? id,
-        command: id,
-        icon: id === NOTE_PANEL_COMMAND ? "clock" : "tag",
-        disabledReason: command ? command.disabledReason?.(ctx) : POPOUT_ONLY_REASON,
-        onSelect: () => void runCommand(id),
-      };
-    }),
-    ...propagationItems(target ? (row ?? targetAsGridRow(target)) : null, target?.runId ?? null),
-  ];
-
-  const sourceItems: MenuItem[] = [
-    ...sourceCommands.map((command, index) => ({
+  /** 보고서 포함 (Shift+R) stays on the first level: it is the last step of the judging flow. */
+  const markItems: MenuItem[] = others.map((command, index) => {
+    const action = markOf(command);
+    return {
       id: command.id,
-      label: command.label,
+      label: command.label.replace(/^표시: /, ""),
       command: command.id,
-      icon: isIconName(command.icon) ? command.icon : undefined,
-      shortcut: command.shortcut,
+      status: action,
+      checked: isPressed(action),
+      shortcut: markShortcut(command, action),
       disabledReason: command.disabledReason?.(ctx),
-      section: index === 0 ? "원본" : undefined,
+      section: index === 0 ? "리뷰" : undefined,
       onSelect: () => run(command),
-    })),
-    {
-      id: "navigate.rows-for-source",
-      label: "같은 출처의 다른 행",
-      command: "navigate.rows-for-source",
-      icon: "list",
-      disabledReason: rowsForSource.reason,
-      onSelect: rowsForSource.run,
-    },
-  ];
+    };
+  });
 
-  // Pivots (viewer redesign §5): the same list as the grid row menu, each with its reason.
+  const noteItem: MenuItem = {
+    id: "viewer.note",
+    label: "메모…",
+    command: "viewer.note",
+    icon: "message",
+    disabledReason: noteReason,
+    onSelect: openNote,
+  };
+
+  // Review tools (AXIOM E3): note history with author/time, tag manager — behind 고급….
+  const reviewToolItems: MenuItem[] = [NOTE_PANEL_COMMAND, TAG_MANAGER_COMMAND].map((id, index): MenuItem => {
+    const command = getCommand(id);
+    return {
+      id,
+      label: command?.label ?? id,
+      command: id,
+      icon: id === NOTE_PANEL_COMMAND ? "clock" : "tag",
+      section: index === 0 ? "리뷰 도구" : undefined,
+      disabledReason: command ? command.disabledReason?.(ctx) : POPOUT_ONLY_REASON,
+      onSelect: () => void runCommand(id),
+    };
+  });
+
+  const sourceItem = (command: Command, section?: string): MenuItem => ({
+    id: command.id,
+    label: command.label,
+    command: command.id,
+    icon: isIconName(command.icon) ? command.icon : undefined,
+    shortcut: command.shortcut,
+    disabledReason: command.disabledReason?.(ctx),
+    section,
+    onSelect: () => run(command),
+  });
+  // 원본 열기 and 인용 복사 stay on the first level (one click, like before): citing the row is
+  // part of recording evidence. The other copies move behind 복사….
+  const openCommand = sourceCommands.find((command) => command.id === VIEWER_COMMAND_IDS.openOriginal);
+  const citeCommand = sourceCommands.find((command) => command.id === VIEWER_COMMAND_IDS.cite);
+  const copyCommands = sourceCommands.filter((command) => command !== openCommand && command !== citeCommand);
+
+  const rowsForSourceItem: MenuItem = {
+    id: "navigate.rows-for-source",
+    label: "같은 출처의 다른 행",
+    command: "navigate.rows-for-source",
+    icon: "list",
+    disabledReason: rowsForSource.reason,
+    onSelect: rowsForSource.run,
+  };
+
+  // Pivots (viewer redesign §5): the same list as the grid row menu, each with its reason. The
+  // same nine also exist as grid.pivot.* commands (palette, keys) — 피벗… only groups them.
   const pivotItems: MenuItem[] = recordPivots(target ? row : null, target?.runId ?? "", route.tz).map(
-    (pivot, index) => ({
+    (pivot) => ({
       id: `viewer.pivot.${pivot.id}`,
       label: pivot.value
         ? `${pivot.label}: ${pivot.value.length > 40 ? `${pivot.value.slice(0, 39)}…` : pivot.value}`
@@ -415,32 +451,57 @@ export function ViewerToolbar({
       command: `viewer.pivot.${pivot.id}`,
       icon: PIVOT_ICONS[pivot.id],
       disabledReason: pivot.reason,
-      section: index === 0 ? "피벗" : undefined,
       onSelect: () => {
         if (pivot.route) navigate(pivot.route);
       },
     }),
   );
-  const copyJsonItem: MenuItem = {
-    id: "viewer.copyRecordJson",
-    label: "레코드 JSON 복사",
-    command: "viewer.copyRecordJson",
-    icon: "copy",
-    disabledReason: !row
-      ? "뷰어에 표시된 레코드가 없습니다."
-      : partialRecord
-        ? PARTIAL_COPY_REASON
-        : undefined,
-    onSelect: () => {
-      if (!row || partialRecord) return;
-      const details = row.fields.details;
-      const record = details && typeof details === "object" ? details : layoutFields(row);
-      writeClipboard(JSON.stringify(record, null, 2)).then(
-        () => announce("레코드 JSON을 복사했습니다."),
-        (error: unknown) => announce(`복사 실패: ${error instanceof Error ? error.message : String(error)}`),
-      );
-    },
-  };
+
+  /** Entry that opens another level of the menu; "…" marks it as a group, like a submenu. */
+  const stageItem = (
+    to: Exclude<MenuStage, "root">,
+    label: string,
+    icon: MenuItem["icon"],
+    extra?: Partial<MenuItem>,
+  ): MenuItem => ({
+    id: `viewer.menu.${to}`,
+    label: `${label}…`,
+    command: `viewer.menu.${to}`,
+    icon,
+    onSelect: () => goStage(to),
+    ...extra,
+  });
+  const backItem = (from: Exclude<MenuStage, "root">, section: string): MenuItem => ({
+    id: "viewer.menu.back",
+    label: "뒤로",
+    command: "viewer.menu.back",
+    icon: "arrow-left",
+    section,
+    onSelect: () => goStage(STAGE_BACK[from]),
+  });
+
+  /** The entries of the open level. */
+  const menuItems: MenuItem[] =
+    stage === "copy"
+      ? [backItem("copy", "복사"), ...copyCommands.map((command) => sourceItem(command))]
+      : stage === "pivot"
+        ? [backItem("pivot", "피벗"), ...pivotItems]
+        : stage === "advanced"
+          ? [
+              backItem("advanced", "고급"),
+              ...reviewToolItems,
+              ...propagationItems(target ? (row ?? targetAsGridRow(target)) : null, target?.runId ?? null),
+            ]
+          : [
+              ...markItems,
+              noteItem,
+              ...(openCommand ? [sourceItem(openCommand, "원본")] : []),
+              ...(citeCommand ? [sourceItem(citeCommand, openCommand ? undefined : "원본")] : []),
+              rowsForSourceItem,
+              stageItem("copy", "복사", "copy", { separator: true }),
+              stageItem("pivot", "피벗", "filter"),
+              stageItem("advanced", "고급", "more"),
+            ];
 
   return (
     <>
@@ -451,10 +512,22 @@ export function ViewerToolbar({
             {scope.label}에 적용
           </span>
         ) : null}
-        <span ref={moreRef} className="viewer-actions-more">
+        {/* Opening the menu by hand always starts on the first level (Esc can leave it deeper). */}
+        <span
+          ref={moreRef}
+          className="viewer-actions-more"
+          onClickCapture={(event) => {
+            if (reopening.current) return;
+            if ((event.target as HTMLElement).closest('[aria-haspopup="menu"]')) setStage("root");
+          }}
+          onKeyDownCapture={(event) => {
+            if (event.key !== "ArrowDown") return;
+            if ((event.target as HTMLElement).closest('[aria-haspopup="menu"]')) setStage("root");
+          }}
+        >
           <MenuButton
             label="더보기"
-            items={[...reviewItems, ...sourceItems, copyJsonItem, ...pivotItems]}
+            items={menuItems}
             triggerClassName="viewer-icon-button"
             onDisabled={(reason) => announce(reason)}
             testId="viewer-actions-menu"

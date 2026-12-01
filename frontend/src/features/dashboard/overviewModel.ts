@@ -14,7 +14,7 @@ import {
   wallClockToMs,
   zoneName,
 } from "../../utils/time";
-import { canRehash, type Seal, unhashableSentence } from "../case/integrity";
+import { associationSentence, canRehash, type Seal, unhashableSentence } from "../case/integrity";
 import type { TimelineHistogramPayload } from "../views/histogram";
 
 const n = (value: number) => value.toLocaleString("ko-KR");
@@ -104,7 +104,11 @@ export function todoItems(input: TodoInput): TodoItem[] {
     });
   } else if (seal && seal.kind === "unverified") {
     const files = seal.counts.unverified - seal.unhashable.length;
-    const text = [files ? `증거 ${n(files)}건의 해시를 검증하지 않았습니다` : "", unhashableSentence(seal)];
+    const text = [
+      associationSentence(seal),
+      files ? `증거 ${n(files)}건의 해시를 검증하지 않았습니다` : "",
+      unhashableSentence(seal),
+    ];
     items.push({
       id: "hash",
       text: text.filter(Boolean).join(" "),

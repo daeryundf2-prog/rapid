@@ -34,6 +34,18 @@ describe("searchFromQuestion", () => {
     expect(searchFromQuestion(pack({ collections: ["derived", "registry"] })).options.sources).toEqual([]);
   });
 
+  it("adds the browser (web) scope when the question asks about browser artifacts", () => {
+    // core/search.py keeps browser rows in the `web` source: `artifacts` alone never returns them.
+    const browser = pack({
+      collections: ["artifacts", "timeline"],
+      artifact_kinds: ["browser", "browser-history"],
+    });
+    expect(searchFromQuestion(browser).options.sources).toEqual(["artifacts", "timeline", "web"]);
+    // An unscoped question already covers the web source.
+    expect(searchFromQuestion({ ...browser, collections: ["derived"] }).options.sources).toEqual([]);
+    expect(searchFromQuestion(pack()).options.sources).not.toContain("web");
+  });
+
   it("carries the keyword packs and normalises extensions to the search's bare form", () => {
     const { options } = searchFromQuestion(pack());
     expect(options.keywordPacks).toEqual(["exfiltration"]);

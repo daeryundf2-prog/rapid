@@ -7,7 +7,14 @@ import { ErrorText } from "./ErrorText";
 import { Modal } from "./Modal";
 import { ReasonButton } from "./ReasonButton";
 
-const ACTIVE = new Set(["queued", "running"]);
+/**
+ * Queued/running runs are not offered for deletion: cancel first, delete when done. The UI blocks
+ * it; the API-side refusal (409) is a separate backend fix (PR #163) and is not assumed here.
+ */
+export function runDeleteBlockedReason(status: string): string | undefined {
+  return status === "queued" || status === "running" ? "실행 중인 런은 먼저 취소해야 합니다" : undefined;
+}
+
 const STATUS_LABEL: Record<string, string> = {
   queued: "대기",
   running: "실행 중",
@@ -54,7 +61,7 @@ function RunRow({
       </button>
       <ReasonButton
         aria-label={`${label} 삭제`}
-        reason={ACTIVE.has(run.status) ? "실행 중인 런은 먼저 취소해야 합니다" : undefined}
+        reason={runDeleteBlockedReason(run.status)}
         onClick={() => confirmDelete(run.run_id)}
       >
         삭제

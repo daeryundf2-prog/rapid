@@ -422,6 +422,11 @@ export const KIND_COLUMNS: Record<string, KindColumnDef[]> = {
   "gemini-cli": AI_AGENT_COLUMNS,
   "omp-pi": AI_AGENT_COLUMNS,
   "editor-chat": AI_AGENT_COLUMNS,
+  // The three remaining agent kinds (rapidtriage/core/ai_agent_kinds.py) write the same row shape
+  // and were left out: their rows showed the JSONL file name with no 시각.
+  "agent-mcp": AI_AGENT_COLUMNS,
+  "cataly-hub": AI_AGENT_COLUMNS,
+  "dori-state": AI_AGENT_COLUMNS,
   // Prefetch: 실행 파일 · 실행 횟수 · 최근 실행 · 볼륨.
   "windows-prefetch": [
     { header: "실행 파일", keys: ["executable_hint", "header_executable_name"], width: 200 },
@@ -758,7 +763,10 @@ export const artifactsCollection: CollectionDef = {
     const hashes = isRecord(recordSource.hashes) ? recordSource.hashes : {};
     const kind = strOrNull(raw._kind) ?? ctx.ref.kind ?? "";
     const rowIndex = typeof raw._index === "number" ? raw._index : index;
-    const path = strOrNull(raw.path) ?? strOrNull(recordSource.source_path);
+    const path =
+      strOrNull(raw.path) ??
+      strOrNull(recordSource.source_path) ??
+      (kind === "media-image" || kind === "synthetic-media" ? strOrNull(details.source_path) : null);
     const provider = isRecord(raw.provider) ? strOrNull(raw.provider.name) : strOrNull(raw.provider);
     const artifactType = strOrNull(raw.artifact_type) ?? strOrNull(record.artifact_type);
     const summary = summarizeArtifact(artifactType, details, path);

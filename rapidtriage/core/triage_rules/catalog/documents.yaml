@@ -42,6 +42,15 @@ families:
     label: 잠금 호스트
   - key: company
     label: 회사
+  # 쪽 수·단어 수 decide whether a document is worth opening — "실제 데이터가 들어있는 문서"
+  # against a file that is only large. They were aux (hidden by default), so the examiner had to
+  # open the column menu for the one number that sorts the list.
+  - key: page_count
+    label: 쪽 수
+    format: number
+  - key: word_count
+    label: 단어 수
+    format: number
   aux_columns:
   - key: manager
     semantic: person
@@ -60,12 +69,6 @@ families:
     label: 총 편집 시간
     aliases:
     - total_edit_time_seconds
-  - key: page_count
-    label: 쪽 수
-    format: number
-  - key: word_count
-    label: 단어 수
-    format: number
   - key: keywords
     label: 키워드/메모
     aliases:

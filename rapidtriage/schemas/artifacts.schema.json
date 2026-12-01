@@ -328,7 +328,9 @@
                 "editor-chat",
                 "agent-mcp",
                 "cataly-hub",
-                "dori-state"
+                "dori-state",
+                "herdr-sessions",
+                "orca-bots"
               ]
             }
           },
@@ -420,10 +422,11 @@
           },
           "reason": {
             "type": "string",
-            "description": "Why the collection failed, decided from the exception type and errno (core/collector_errors.py)",
+            "description": "Why the collection failed, decided from the exception type and the raising layer's code: Win32 winerror, SQLite result code, POSIX errno (core/collector_errors.py)",
             "enum": [
               "locked",
               "permission",
+              "busy",
               "io",
               "corrupt",
               "unknown"
@@ -447,6 +450,13 @@
           },
           "truncated_row_errors": {
             "type": "integer"
+          },
+          "truncated_row_error_reasons": {
+            "type": "object",
+            "description": "Row errors past the listed 200, counted per reason (included in truncated_row_errors)",
+            "additionalProperties": {
+              "type": "integer"
+            }
           }
         }
       }
