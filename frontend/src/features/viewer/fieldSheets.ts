@@ -1037,6 +1037,93 @@ const TASK_CORE: FieldDef[] = [
   t(["modified_at"], "작업 파일 수정", "modified"),
 ];
 
+// hosts 항목 (artifacts/windows/system.py collect_hosts_file). 기본 hosts 는 주석뿐이라
+// 항목이 있다는 것 자체가 볼 거리다.
+const HOSTS_CORE: FieldDef[] = [
+  { key: ["host_name"], label: "호스트 이름" },
+  { key: ["address"], label: "가리키는 주소", format: "mono" },
+  { key: ["redirect_kind"], label: "주소 성격" },
+  { key: ["host_names"], label: "같은 줄의 이름들" },
+  { key: ["raw_line"], label: "원문", format: "mono" },
+  { key: ["line_number"], label: "줄 번호" },
+  { key: ["entry_count"], label: "항목 수" },
+  { key: ["comment_line_count"], label: "주석 줄 수" },
+  { key: ["unparsed_line_count"], label: "해석 못 한 줄" },
+  { key: ["has_entries"], label: "항목 있음" },
+  { key: ["modified_at"], label: "파일 수정", format: "time" },
+];
+
+// 사이트 아이콘 (browser.py chromium_favicon_reader). 방문 기록을 지워도 남는다.
+// 시각은 아이콘을 받아온 때이지 페이지를 본 때가 아니다.
+const FAVICON_CORE: FieldDef[] = [
+  { key: ["page_url"], label: "사이트 주소" },
+  { key: ["icon_url"], label: "아이콘 주소" },
+  { key: ["favicon_last_updated"], label: "아이콘 받은 시각", format: "time" },
+  { key: ["favicon_last_requested"], label: "마지막 요청", format: "time" },
+  { key: ["icon_width"], label: "가로" },
+  { key: ["icon_height"], label: "세로" },
+  { key: ["icon_bitmap_count"], label: "크기 종류 수" },
+  { key: ["icon_type"], label: "아이콘 종류" },
+  { key: ["parse_note"], label: "해석 비고" },
+];
+
+// 썸네일·아이콘 캐시 항목 (thumbcache). 원본 파일 경로가 캐시에 없다는 사실을 먼저 말한다.
+const THUMBCACHE_CORE: FieldDef[] = [
+  { key: ["thumbnail_preview"], label: "미리보기" },
+  { key: ["identifier_string"], label: "식별 문자열", format: "mono" },
+  { key: ["entry_hash"], label: "항목 해시", format: "mono" },
+  { key: ["thumbnail_cache_id"], label: "캐시 ID", format: "mono" },
+  { key: ["source_file_path_status"], label: "원본 경로 상태" },
+  { key: ["correlation_keys"], label: "대조할 곳" },
+  { key: ["data_format"], label: "이미지 형식" },
+  { key: ["width"], label: "가로" },
+  { key: ["height"], label: "세로" },
+  { key: ["cache_family"], label: "캐시 종류" },
+  { key: ["decode_status"], label: "디코딩 상태" },
+  { key: ["decode_reason"], label: "디코딩 사유" },
+  { key: ["timestamp_absent_reason"], label: "시각 없음 사유" },
+];
+
+// 확장자-내용 불일치 (filesystem.py). 갈래가 위장 후보와 흔한 혼동을 가른다.
+const SIGNATURE_MISMATCH_CORE: FieldDef[] = [
+  { key: ["actual_extension"], label: "파일 확장자", format: "mono" },
+  { key: ["detected_content_label"], label: "실제 내용 종류" },
+  { key: ["mismatch_class_label", "mismatch_class"], label: "불일치 갈래" },
+  { key: ["detected_content_category"], label: "실제 내용 갈래" },
+  { key: ["mismatch_direction"], label: "불일치 유형" },
+  { key: ["detected_content_basis"], label: "판정 근거" },
+  { key: ["detected_signature_kind"], label: "서명 종류", format: "mono" },
+  { key: ["signature_hex"], label: "서명 값(16진)", format: "mono" },
+  { key: ["header_hex"], label: "머리 16바이트", format: "mono" },
+  { key: ["expected_signature_kinds"], label: "확장자가 기대한 서명" },
+  { key: ["expected_extensions"], label: "이 서명의 정상 확장자" },
+  { key: ["content_entropy"], label: "내용 엔트로피" },
+];
+
+// 브라우저 프로필·세션 (browser.py). 계정과 탭 복원은 서로 다른 행이지만 같은 시트로 충분하다.
+const BROWSER_PROFILE_CORE: FieldDef[] = [
+  { key: ["url"], label: "주소 (URL)" },
+  { key: ["title"], label: "제목" },
+  { key: ["typed_text"], label: "입력한 글자" },
+  { key: ["fill_into_edit"], label: "채워진 값" },
+  { key: ["number_of_hits"], label: "선택 횟수" },
+  { key: ["url_rank"], label: "순위" },
+  { key: ["tab_id"], label: "탭 번호", format: "mono" },
+  { key: ["navigation_index"], label: "탐색 순번" },
+  { key: ["session_kind"], label: "세션 종류" },
+  { key: ["session_file"], label: "세션 파일" },
+  { key: ["transition_core"], label: "전이 유형" },
+  { key: ["account_emails"], label: "계정 메일" },
+  { key: ["gaia_name"], label: "계정 이름" },
+  { key: ["gaia_id"], label: "계정 ID", format: "mono" },
+  { key: ["edge_account_type"], label: "계정 종류(Edge)" },
+  { key: ["sync_has_setup_completed"], label: "동기화 설정 완료" },
+  { key: ["sync_requested"], label: "동기화 요청" },
+  { key: ["sync_keep_everything_synced"], label: "전체 동기화" },
+  { key: ["profile_exit_type"], label: "종료 상태" },
+  { key: ["parse_note"], label: "해석 비고" },
+];
+
 // WMI 구독 영속화 후보 (artifacts/windows/system.py wmi_persistence_candidate_details).
 // 오프셋이 먼저다: 분석관은 OBJECTS.DATA 원본을 직접 확인해야 한다.
 const WMI_PERSISTENCE_CORE: FieldDef[] = [
@@ -1638,6 +1725,40 @@ export const FIELD_SHEETS: readonly FieldSheet[] = [
   },
   { id: "wer", label: "오류 보고(WER)", types: ["wer-report"], core: WER_CORE, recordId: ["report_id"] },
   { id: "defender", label: "Defender", prefixes: ["defender-"], core: DEFENDER_CORE },
+  {
+    id: "hosts",
+    label: "hosts 항목",
+    types: ["hosts-entry", "hosts-file"],
+    core: HOSTS_CORE,
+    recordId: ["host_name"],
+  },
+  {
+    id: "favicon",
+    label: "사이트 아이콘",
+    types: ["browser-favicon-mapping"],
+    core: FAVICON_CORE,
+    recordId: ["page_url"],
+  },
+  {
+    id: "thumbcache",
+    label: "썸네일·아이콘 캐시 항목",
+    types: ["thumbcache-entry"],
+    core: THUMBCACHE_CORE,
+    recordId: ["entry_hash"],
+  },
+  {
+    id: "file-signature-mismatch",
+    label: "확장자-내용 불일치",
+    types: ["file-signature-mismatch"],
+    core: SIGNATURE_MISMATCH_CORE,
+  },
+  {
+    // 세 유형 모두 브라우저 프로필에서 나오고 보는 키가 겹친다: 한 시트로 충분하다.
+    id: "browser-profile",
+    label: "브라우저 프로필·세션",
+    types: ["browser-profile-account", "browser-session-tab", "browser-omnibox-shortcut", "browser-top-site"],
+    core: BROWSER_PROFILE_CORE,
+  },
   {
     id: "zone",
     label: "Zone.Identifier",

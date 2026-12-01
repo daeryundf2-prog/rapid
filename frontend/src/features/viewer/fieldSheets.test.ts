@@ -344,4 +344,42 @@ describe("field sheets: every family", () => {
     expect(callKeys.get("duration_seconds")).toBe("통화 시간(초)");
     expect(callKeys.get("contact_name")).toBe("상대");
   });
+
+  it("오늘 추가한 유형도 자기 시트를 쓴다: 뷰어가 영한 혼합 라벨로 떨어지지 않는다", () => {
+    // 시트가 없으면 GENERIC_SHEET 로 떨어지고 키는 humanizeKey 로 번역된다. 값은 살아
+    // 있지만 "favicon 마지막 updated" · "불일치 class 라벨" 처럼 반쯤 영어로 나온다.
+    // 그리드에는 한국어가 나오는데 상세 화면만 그러면 분석관이 두 번 배워야 한다.
+    const cases: Array<[string, string, Record<string, unknown>, [string, string]]> = [
+      ["hosts-entry", "hosts", { host_name: "av.test", address: "0.0.0.0" }, ["address", "가리키는 주소"]],
+      [
+        "browser-favicon-mapping",
+        "favicon",
+        { page_url: "https://x", favicon_last_updated: "2026-01-01T00:00:00+00:00" },
+        ["favicon_last_updated", "아이콘 받은 시각"],
+      ],
+      [
+        "thumbcache-entry",
+        "thumbcache",
+        { entry_hash: "a1", source_file_path_status: "not-stored-in-thumbcache" },
+        ["source_file_path_status", "원본 경로 상태"],
+      ],
+      [
+        "file-signature-mismatch",
+        "file-signature-mismatch",
+        { actual_extension: ".png", mismatch_class_label: "같은 갈래(흔한 혼동)" },
+        ["mismatch_class_label", "불일치 갈래"],
+      ],
+      [
+        "browser-session-tab",
+        "browser-profile",
+        { url: "https://x", tab_id: 3, navigation_index: 1 },
+        ["navigation_index", "탐색 순번"],
+      ],
+    ];
+    for (const [type, sheetId, details, [key, label]] of cases) {
+      const layout = recordLayout(artifact(type, details));
+      expect(layout.sheet.id, type).toBe(sheetId);
+      expect(new Map(layout.core.map((entry) => [entry.key, entry.label])).get(key), type).toBe(label);
+    }
+  });
 });
