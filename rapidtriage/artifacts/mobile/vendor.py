@@ -1,7 +1,8 @@
 from __future__ import annotations
 
+import hashlib
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping, MutableMapping, Sequence
 from pathlib import Path
 
 from .constants import (
@@ -550,6 +551,99 @@ def build_mobile_vendor_export_report_grade_validation_plan(
     return payload
 
 
+# ``details`` keys the schema matrix reads. The matrix body sees only these (projected where it
+# only tests truthiness or one sub-key), so a row's matrix is a pure function of the cache key
+# built in ``build_mobile_schema_compatibility_matrix``. Reading a new key: list it here.
+_SCHEMA_MATRIX_DETAIL_KEYS = (
+    "service",
+    "mobile_export_source_profile",
+    "vendor_export_manifest_profile",
+    "mobile_vendor_schema_mapper_manifest",
+    "mobile_vendor_export_validation_plan",
+    "ios_backup_root_profile",
+    "ios_backup_scope_profile",
+    "product_version",
+    "manifest_row_count",
+    "package",
+    "bundle_id",
+    "bundle",
+    "app_id",
+    "app_name",
+    "version",
+    "app_version",
+    "schema_version",
+)
+_SCHEMA_MATRIX_VALIDATION_KEYS = (
+    "required_backup_files_present",
+    "encrypted_backup_unlocked",
+    "values_redacted",
+    "secrets_extracted",
+)
+# Distinct matrix inputs kept per source; past this the cache restarts (costs time only).
+_SCHEMA_MATRIX_CACHE_LIMIT = 64
+
+
+class _SourceIndexSlot:
+    """Stand-in for ``source_index`` when serializing a cached matrix once (``default=str``)."""
+
+    def __str__(self) -> str:
+        return "\x00rapidtriage-schema-matrix-source-index\x00"
+
+
+def _schema_matrix_details(details: Mapping[str, object]) -> dict[str, object]:
+    scoped = {key: details[key] for key in _SCHEMA_MATRIX_DETAIL_KEYS if key in details}
+    validation_checks = details.get("validation_checks")
+    if isinstance(validation_checks, Mapping):
+        scoped["validation_checks"] = {
+            key: validation_checks[key] for key in _SCHEMA_MATRIX_VALIDATION_KEYS if key in validation_checks
+        }
+    strategy_profile = details.get("chat_app_strategy_profile")
+    if isinstance(strategy_profile, Mapping):
+        scoped["chat_app_strategy_profile"] = {"selected_track": strategy_profile.get("selected_track")}
+    if "risk_flags" in details:
+        scoped["risk_flags"] = bool(details["risk_flags"])
+    if "source_record_id" in details:
+        scoped["source_record_id"] = bool(details["source_record_id"])
+    return scoped
+
+
+class _Unfrozen(Exception):
+    pass
+
+
+def _frozen(value: object) -> object:
+    """Hashable form, equal only for values the matrix renders identically (types and order kept)."""
+    value_type = type(value)
+    if value_type in (str, int, bool) or value is None:
+        return (value_type, value)
+    if value_type is float:
+        return (float, repr(value))
+    if value_type is dict:
+        return (dict, tuple((_frozen(key), _frozen(item)) for key, item in value.items()))  # type: ignore[union-attr]
+    if value_type is list or value_type is tuple:
+        return (value_type, tuple(_frozen(item) for item in value))  # type: ignore[union-attr]
+    raise _Unfrozen
+
+
+def _schema_matrix_sha256_parts(matrix: Mapping[str, object]) -> tuple[object, bytes] | None:
+    """``stable_mobile_sha256`` of ``matrix`` split around its ``source_index`` value.
+
+    Returns the hash state of the text before the value and the encoded text after it, or
+    ``None`` when the split does not reproduce the real serialization.
+    """
+    probe = dict(matrix)
+    probe["source_index"] = _SourceIndexSlot()
+    slot = json.dumps(str(probe["source_index"]), ensure_ascii=False)
+    parts = json.dumps(probe, ensure_ascii=False, sort_keys=True, default=str).split(slot)
+    if len(parts) != 2:
+        return None
+    index_text = json.dumps(matrix["source_index"], ensure_ascii=False, sort_keys=True, default=str)
+    if parts[0] + index_text + parts[1] != json.dumps(matrix, ensure_ascii=False, sort_keys=True, default=str):
+        return None
+    prefix = hashlib.sha256(parts[0].encode("utf-8", errors="replace"))
+    return prefix, parts[1].encode("utf-8", errors="replace")
+
+
 def build_mobile_schema_compatibility_matrix(
     *,
     artifact_type: str,
@@ -560,7 +654,84 @@ def build_mobile_schema_compatibility_matrix(
     source_path: Path,
     details: Mapping[str, object],
     gap_ids: Sequence[str],
+    source_cache: MutableMapping[object, tuple[dict[str, object], tuple[object, bytes] | None]] | None = None,
 ) -> dict[str, object]:
+    """Schema compatibility matrix of one row.
+
+    ``source_cache`` (one empty dict per source file, owned by the caller) reuses the matrix of an
+    earlier row with the same inputs: only ``source_index`` and ``manifest_sha256`` are redone.
+    Rows then share the matrix's nested values, which nothing mutates after collection.
+    """
+    scoped = _schema_matrix_details(details)
+    key: object = None
+    if source_cache is not None:
+        try:
+            key = _frozen(
+                [
+                    artifact_type,
+                    source_tool,
+                    source_format,
+                    source_index is None,
+                    dict(source_hashes),
+                    str(source_path),
+                    list(gap_ids),
+                    scoped,
+                ]
+            )
+        except _Unfrozen:
+            key = None
+    entry = source_cache.get(key) if source_cache is not None and key is not None else None
+    if entry is None:
+        template = _schema_matrix_without_sha256(
+            artifact_type=artifact_type,
+            source_tool=source_tool,
+            source_format=source_format,
+            source_index=source_index,
+            source_hashes=source_hashes,
+            source_path=source_path,
+            details=scoped,
+            gap_ids=gap_ids,
+        )
+        if source_cache is None or key is None:
+            return _schema_matrix_with_sha256(template)
+        if len(source_cache) >= _SCHEMA_MATRIX_CACHE_LIMIT:
+            source_cache.clear()
+        entry = (template, _schema_matrix_sha256_parts(template))
+        source_cache[key] = entry
+    template, sha256_parts = entry
+    matrix = dict(template)
+    matrix["source_index"] = source_index
+    if sha256_parts is None:
+        return _schema_matrix_with_sha256(matrix)
+    prefix, suffix = sha256_parts
+    digest = prefix.copy()  # type: ignore[attr-defined]
+    digest.update(
+        json.dumps(source_index, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8", errors="replace")
+    )
+    digest.update(suffix)
+    matrix["manifest_sha256"] = digest.hexdigest()
+    return matrix
+
+
+def _schema_matrix_with_sha256(matrix: dict[str, object]) -> dict[str, object]:
+    matrix["manifest_sha256"] = stable_mobile_sha256(
+        {key: value for key, value in matrix.items() if key != "manifest_sha256"}
+    )
+    return matrix
+
+
+def _schema_matrix_without_sha256(
+    *,
+    artifact_type: str,
+    source_tool: str,
+    source_format: str,
+    source_index: int,
+    source_hashes: Mapping[str, str],
+    source_path: Path,
+    details: Mapping[str, object],
+    gap_ids: Sequence[str],
+) -> dict[str, object]:
+    """Matrix body; ``details`` is the ``_schema_matrix_details`` projection."""
     service = optional_text(details.get("service"))
     profile = chat_app_profile(service) if service else None
     source_profile = (
@@ -828,9 +999,6 @@ def build_mobile_schema_compatibility_matrix(
         "commercial_grade_ready": False,
         "ready_for_court_report": False,
     }
-    matrix["manifest_sha256"] = stable_mobile_sha256(
-        {key: value for key, value in matrix.items() if key != "manifest_sha256"}
-    )
     return matrix
 
 

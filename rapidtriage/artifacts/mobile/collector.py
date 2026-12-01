@@ -219,7 +219,25 @@ class MobileExportProvider:
             )
 
 
+class _SourcePath(type(Path())):  # type: ignore[misc]
+    """One export file whose non-strict ``resolve()`` runs once.
+
+    Every row of the file carries its resolved path about a dozen times, and each ``resolve``
+    costs a getcwd plus an lstat per path component.
+    """
+
+    def resolve(self, strict: bool = False) -> Path:
+        if strict:
+            return super().resolve(strict=True)
+        resolved = getattr(self, "_resolved", None)
+        if resolved is None:
+            resolved = super().resolve()
+            self._resolved = resolved
+        return resolved
+
+
 def collect_mobile_export(path: Path, *, hint: Path | None = None, source_tool: str = "") -> Iterable[ArtifactRecord]:
+    path = _SourcePath(path)
     hint_path = hint if hint is not None else Path(path.name)
     source_hashes = compute_hashes(path)
     source_tool = source_tool or detect_source_tool(hint_path)
@@ -235,6 +253,7 @@ def collect_mobile_export(path: Path, *, hint: Path | None = None, source_tool: 
     detected_types: set[str] = set()
     detected_type_counts: dict[str, int] = {}
     normalized_details: list[Mapping[str, object]] = []
+    schema_matrix_cache: dict[object, tuple[dict[str, object], tuple[object, bytes] | None]] = {}
     for index, row in enumerate(rows):
         if emitted >= MAX_ROWS_PER_SOURCE:
             break
@@ -262,6 +281,7 @@ def collect_mobile_export(path: Path, *, hint: Path | None = None, source_tool: 
             source_format=source_format,
             source_tool=source_tool,
             details=details,
+            schema_matrix_cache=schema_matrix_cache,
         )
     if emitted:
         source_profile = build_mobile_export_source_profile(
@@ -349,6 +369,7 @@ def build_record(
     source_format: str,
     source_tool: str,
     details: Mapping[str, object],
+    schema_matrix_cache: dict[object, tuple[dict[str, object], tuple[object, bytes] | None]] | None = None,
 ) -> ArtifactRecord:
     detail_payload = dict(details)
     detail_payload.setdefault("source_path", str(path.resolve()))
@@ -592,6 +613,7 @@ def build_record(
         source_path=path,
         details=detail_payload,
         gap_ids=schema_gap_ids,
+        source_cache=schema_matrix_cache,
     )
     detail_payload.setdefault("mobile_schema_compatibility_matrix", schema_compatibility_matrix)
     detail_payload.setdefault(
