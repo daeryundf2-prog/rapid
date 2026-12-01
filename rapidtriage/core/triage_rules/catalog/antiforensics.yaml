@@ -622,3 +622,15 @@ rules:
   version: 1
   status: provisional
   params: {}
+- id: antiforensics.webshell_takes_a_request_and_runs_it
+  family: webshell-source
+  grade: A
+  label_ko: 요청 값을 실행에 넘기는 웹 소스
+  rationale_ko: '웹 소스 파일에 요청 파라미터와 실행 원시연산이 함께 있음: 웹셸(바깥에서 들어온 값이 명령 실행에 닿는다).'
+  false_positive_ko: 관리 도구·설치 마법사처럼 의도적으로 명령을 실행하는 페이지, 템플릿 엔진 프레임워크 코드.
+  sources:
+  - https://attack.mitre.org/techniques/T1505/003/
+  - https://owasp.org/www-community/attacks/Command_Injection
+  version: 1
+  status: provisional
+  params: {}
