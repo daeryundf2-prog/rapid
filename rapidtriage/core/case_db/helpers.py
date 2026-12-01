@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import sqlite3
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
+from ..compare import stable_payload_sha256
 from ..docs import extract_text
 from ..submission import compute_hashes
 from ..textnorm import normalize_nfc, normalize_search_term, normalize_search_text
@@ -762,11 +762,6 @@ def nested_mapping_str(mapping: Mapping[str, object], *keys: str) -> str:
             return ""
         current = current.get(key)
     return str(current or "")
-
-
-def stable_payload_sha256(payload: Mapping[str, object] | Sequence[Mapping[str, object]]) -> str:
-    encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
-    return hashlib.sha256(encoded).hexdigest()
 
 
 def build_fts_query(keywords: list[str]) -> str:

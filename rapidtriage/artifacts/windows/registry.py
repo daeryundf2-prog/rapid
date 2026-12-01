@@ -13,6 +13,15 @@ from pathlib import Path
 from ...core.forensic_accuracy import build_accuracy_gate
 from ...core.models import ArtifactRecord
 from ...core.recovery import build_recovery_record
+from .._shared import (
+    counter_items,
+    decode_utf16le_string,
+    file_hashes,
+    read_u16,
+    read_u32,
+    read_u64,
+    sha256_text,
+)
 from .._walk import iter_evidence_paths, sorted_evidence_files
 from .registry_depth import (
     SECRET_PLACEHOLDER,
@@ -4418,10 +4427,6 @@ def stable_registry_json_sha256(value: Mapping[str, object] | Sequence[object] |
     return sha256_text(json.dumps(value, ensure_ascii=False, sort_keys=True, default=str, separators=(",", ":")))
 
 
-def sha256_text(value: str) -> str:
-    return hashlib.sha256(value.encode("utf-8", errors="replace")).hexdigest()
-
-
 def registry_key_tree_confidence(key_node: Mapping[str, object], path_confidence: str, hive_valid: bool) -> float:
     score = 0.42 if hive_valid else 0.2
     if key_node.get("allocation_status") == "allocated":
@@ -4613,54 +4618,14 @@ def extract_utf16le_strings(blob: bytes, *, min_chars: int = 4) -> list[str]:
     return strings
 
 
-def decode_utf16le_string(blob: bytes) -> str:
-    try:
-        return blob.decode("utf-16le", errors="ignore").strip("\x00\r\n\t ")
-    except UnicodeError:
-        return ""
-
-
 def filetime_to_iso(value: int) -> str:
     return filetime_to_iso_ticks(value)
-
-
-def read_u32(blob: bytes, offset: int) -> int:
-    if offset < 0 or offset + 4 > len(blob):
-        return 0
-    return int.from_bytes(blob[offset : offset + 4], "little", signed=False)
 
 
 def read_i32(blob: bytes, offset: int) -> int:
     if offset < 0 or offset + 4 > len(blob):
         return 0
     return int.from_bytes(blob[offset : offset + 4], "little", signed=True)
-
-
-def read_u16(blob: bytes, offset: int) -> int:
-    if offset < 0 or offset + 2 > len(blob):
-        return 0
-    return int.from_bytes(blob[offset : offset + 2], "little", signed=False)
-
-
-def read_u64(blob: bytes, offset: int) -> int:
-    if offset < 0 or offset + 8 > len(blob):
-        return 0
-    return int.from_bytes(blob[offset : offset + 8], "little", signed=False)
-
-
-def counter_items(counter: Counter[str], limit: int = 25) -> list[dict[str, object]]:
-    return [{"value": value, "count": count} for value, count in counter.most_common(limit)]
-
-
-def file_hashes(path: Path) -> dict[str, str]:
-    digest = hashlib.sha256()
-    try:
-        with path.open("rb") as handle:
-            for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-                digest.update(chunk)
-    except OSError:
-        return {}
-    return {"sha256": digest.hexdigest()}
 
 
 # ---------------------------------------------------------------------------

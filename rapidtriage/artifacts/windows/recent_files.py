@@ -15,6 +15,7 @@ from ...core.appid import appid_candidates
 from ...core.filetime import filetime_to_iso_7
 from ...core.forensic_accuracy import build_accuracy_gate
 from ...core.models import ArtifactRecord
+from .._shared import file_hashes
 from .common import (
     build_forensic_review,
     isoformat_from_timestamp,
@@ -3815,17 +3816,6 @@ def read_u32(data: bytes, offset: int) -> int:
 
 def read_u64(data: bytes, offset: int) -> int:
     return struct.unpack_from("<Q", data, offset)[0] if offset + 8 <= len(data) else 0
-
-
-def file_hashes(path: Path) -> dict[str, str]:
-    digest = hashlib.sha256()
-    try:
-        with path.open("rb") as handle:
-            for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-                digest.update(chunk)
-    except OSError:
-        return {}
-    return {"sha256": digest.hexdigest()}
 
 
 def sha256_bytes(data: bytes) -> str:

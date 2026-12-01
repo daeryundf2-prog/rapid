@@ -32,6 +32,16 @@ from ...core.safe_xml import (
     safe_xml_fromstring,
     safe_xml_parse,
 )
+from .._shared import (
+    counter_items,
+    decode_utf16le_string,
+    file_hashes,
+    read_prefix,
+    read_u16,
+    read_u32,
+    read_u64,
+    sha256_text,
+)
 from .._walk import iter_evidence_paths, sorted_evidence_files
 from .antiforensics import redact_recovery_passwords, redact_recovery_passwords_in
 from .evtx_engine import (
@@ -4435,10 +4445,6 @@ def native_evtx_should_emit_recovery_manifest(details: Mapping[str, object]) -> 
 
 def stable_eventlog_json_sha256(value: Mapping[str, object] | Sequence[object] | str) -> str:
     return sha256_text(json.dumps(value, ensure_ascii=False, sort_keys=True, default=str, separators=(",", ":")))
-
-
-def sha256_text(value: str) -> str:
-    return hashlib.sha256(value.encode("utf-8", errors="replace")).hexdigest()
 
 
 def evtx_commercial_blocker_analysis(blockers: Sequence[object]) -> list[dict[str, object]]:
@@ -10142,24 +10148,6 @@ def filetime_to_iso(value: int) -> str:
     return moment.isoformat()
 
 
-def read_u32(blob: bytes, offset: int) -> int:
-    if offset < 0 or offset + 4 > len(blob):
-        return 0
-    return int.from_bytes(blob[offset : offset + 4], "little", signed=False)
-
-
-def read_u16(blob: bytes, offset: int) -> int:
-    if offset < 0 or offset + 2 > len(blob):
-        return 0
-    return int.from_bytes(blob[offset : offset + 2], "little", signed=False)
-
-
-def read_u64(blob: bytes, offset: int) -> int:
-    if offset < 0 or offset + 8 > len(blob):
-        return 0
-    return int.from_bytes(blob[offset : offset + 8], "little", signed=False)
-
-
 def extract_utf16le_strings(blob: bytes, *, min_chars: int = 4) -> list[str]:
     strings: list[str] = []
     start: int | None = None
@@ -10185,13 +10173,6 @@ def extract_utf16le_strings(blob: bytes, *, min_chars: int = 4) -> list[str]:
         if len(text) >= min_chars:
             strings.append(text)
     return strings
-
-
-def decode_utf16le_string(blob: bytes) -> str:
-    try:
-        return blob.decode("utf-16le", errors="ignore").strip("\x00\r\n\t ")
-    except UnicodeError:
-        return ""
 
 
 def extract_ascii_strings(blob: bytes, *, min_chars: int = 5, limit: int = 250) -> list[str]:
@@ -10455,10 +10436,6 @@ def rule_matched_fields(rule: Mapping[str, object], details: Mapping[str, object
     return sorted(set(fields))
 
 
-def counter_items(counter: Counter[str], limit: int = 25) -> list[dict[str, object]]:
-    return [{"value": value, "count": count} for value, count in counter.most_common(limit)]
-
-
 def int_text(value: object) -> int | None:
     text = str(value or "").strip()
     if not text:
@@ -10561,22 +10538,3 @@ def prefixed_xml_values(node: ET.Element, prefix: str) -> dict[str, str]:
         key = f"{prefix}.{strip_namespace(child.tag)}.{index}"
         values[key] = text
     return values
-
-
-def file_hashes(path: Path) -> dict[str, str]:
-    digest = hashlib.sha256()
-    try:
-        with path.open("rb") as handle:
-            for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-                digest.update(chunk)
-    except OSError:
-        return {}
-    return {"sha256": digest.hexdigest()}
-
-
-def read_prefix(path: Path, limit: int) -> bytes:
-    try:
-        with path.open("rb") as handle:
-            return handle.read(limit)
-    except OSError:
-        return b""

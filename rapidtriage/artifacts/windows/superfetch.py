@@ -34,6 +34,7 @@ from pathlib import Path
 
 from ...core.audit import compute_sha256
 from ...core.models import ArtifactRecord
+from .._shared import read_prefix
 from .common import build_forensic_review, isoformat_from_timestamp
 
 PARSER = "windows-superfetch-candidate-scan"
@@ -260,14 +261,6 @@ def superfetch_profile(path: Path, size: int) -> dict[str, object]:
         "executable_name_candidate_count": len(names),
         "parser_confidence": "low" if paths or names else "none",
     }
-
-
-def read_prefix(path: Path, limit: int) -> bytes:
-    try:
-        with path.open("rb") as handle:
-            return handle.read(limit)
-    except OSError:
-        return b""
 
 
 def decode_superfetch_container(raw: bytes, size: int) -> tuple[str, bytes, str, dict[str, object]]:
