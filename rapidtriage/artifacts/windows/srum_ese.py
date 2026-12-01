@@ -146,7 +146,12 @@ def decode_srudb_ese_catalog(path: Path, *, max_bytes: int = SRUM_NATIVE_DECODE_
     ]
     if not db.tables:
         decode_status = "no-tables"
-    elif loss_locations or record_failures or any(table.catalog_incomplete for table in db.tables):
+    elif (
+        loss_locations
+        or record_failures
+        or db.catalog_anomalies
+        or any(table.catalog_incomplete for table in db.tables)
+    ):
         decode_status = "partial"
     else:
         decode_status = "decoded"
@@ -160,6 +165,9 @@ def decode_srudb_ese_catalog(path: Path, *, max_bytes: int = SRUM_NATIVE_DECODE_
         "loss_locations": loss_locations,
         "undecodable_record_count": len(record_failures),
         "undecodable_records": record_failures[:SRUM_UNDECODABLE_RECORD_LOCATION_CAP],
+        # Decodable catalog records not applied (out of key order, no table).
+        "catalog_anomaly_count": len(db.catalog_anomalies),
+        "catalog_anomalies": [dict(item) for item in db.catalog_anomalies[:SRUM_UNDECODABLE_RECORD_LOCATION_CAP]],
         "format_major": db.format_major,
         "format_minor": db.format_minor,
         "tables": tables,

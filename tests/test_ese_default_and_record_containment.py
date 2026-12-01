@@ -304,7 +304,8 @@ class EseCatalogCorruptionTests(unittest.TestCase):
         blob = image(nodes, [page(PAGE_ROOT_LEAF_NEW_RECORD, [int_row(111)]), page(PAGE_ROOT_LEAF_NEW_RECORD, [int_row(7, 8)])])
         db = EseDatabase(blob)
         self.assertEqual([(table.name, [c.name for c in table.columns]) for table in db.tables], [("T1", ["A"])])
-        self.assertIn("catalog-columns-without-table:objid=3:records=2", db.errors)
+        self.assertEqual(sum(error.startswith("catalog-columns-without-table:") for error in db.errors), 2)
+        self.assertEqual([item["claimed_objid"] for item in db.catalog_anomalies], [3, 3])
         # T1 neighbours the lost record, so it is marked; its own values are intact.
         self.assertTrue(db.tables[0].catalog_incomplete)
         self.assertEqual(
@@ -340,6 +341,97 @@ class EseCatalogCorruptionTests(unittest.TestCase):
         self.assertEqual((profile["catalog_decoded"], profile["catalog_status"]), (False, "incomplete"))
         self.assertEqual(profile["catalog_record_failure_count"], 1)
         self.assertEqual(profile["tables"], [{"name": "SystemIndex_PropertyStore", "columns": ["A", "C"], "catalog_incomplete": True}])
+
+    def test_column_record_naming_no_table_marks_its_table(self) -> None:
+        # Re-review repro C: B decodes but its ObjidTable byte reads 99.
+        nodes = [
+            catalog_with_tagged({2: 1, 3: 2, 4: 5}, "T1"),
+            catalog_with_tagged({1: 2, 2: 2, 3: 1, 4: 4, 5: 4}, "A"),
+            catalog_with_tagged({1: 99, 2: 2, 3: 2, 4: 4, 5: 4}, "B"),
+            catalog_with_tagged({1: 2, 2: 2, 3: 3, 4: 4, 5: 4}, "C"),
+        ]
+        db = EseDatabase(image(nodes, [page(PAGE_ROOT_LEAF_NEW_RECORD, [int_row(111, 222, 333)])]))
+        table = db.tables[0]
+        self.assertTrue(table.catalog_incomplete)
+        [(_node, row, markers)] = list(db.iter_table_rows(table))
+        self.assertEqual(dict(row), {"A": 111})  # never C=222
+        # B and C each break the key order alone (nothing follows to tell
+        # them apart): neither is applied, so C is absent, never B's bytes.
+        self.assertEqual(markers, ["table-catalog-incomplete"])
+        self.assertEqual(
+            [item["reason"] for item in db.catalog_anomalies], ["catalog-record-out-of-key-order"] * 2
+        )
+
+    def test_column_record_naming_another_table_is_not_attached(self) -> None:
+        # Re-review repro D: T1's B carries T2's objid.
+        nodes = [
+            catalog_with_tagged({2: 1, 3: 2, 4: 5}, "T1"),
+            catalog_with_tagged({1: 2, 2: 2, 3: 1, 4: 4, 5: 4}, "A"),
+            catalog_with_tagged({1: 3, 2: 2, 3: 2, 4: 4, 5: 4}, "B"),
+            catalog_with_tagged({1: 2, 2: 2, 3: 3, 4: 4, 5: 4}, "C"),
+            catalog_with_tagged({2: 1, 3: 3, 4: 6}, "T2"),
+            catalog_with_tagged({1: 3, 2: 2, 3: 1, 4: 4, 5: 4}, "X"),
+            catalog_with_tagged({1: 3, 2: 2, 3: 2, 4: 4, 5: 4}, "Y"),
+        ]
+        blob = image(nodes, [page(PAGE_ROOT_LEAF_NEW_RECORD, [int_row(111, 222, 333)]), page(PAGE_ROOT_LEAF_NEW_RECORD, [int_row(7, 8)])])
+        db = EseDatabase(blob)
+        t1, t2 = db.tables
+        self.assertEqual([c.name for c in t2.columns], ["X", "Y"])
+        self.assertTrue(t1.catalog_incomplete and t2.catalog_incomplete)
+        self.assertEqual([dict(row) for _n, row, _m in db.iter_table_rows(t1)], [{"A": 111}])
+        self.assertEqual(
+            [(dict(row), markers) for _n, row, markers in db.iter_table_rows(t2)],
+            [({"X": 7, "Y": 8}, ["table-catalog-incomplete"])],
+        )
+
+    def test_srum_orphaned_column_record_is_a_partial_decode(self) -> None:
+        nodes = [
+            catalog_with_tagged({2: 1, 3: 2, 4: 5}, TABLE_NAME),
+            catalog_with_tagged({1: 2, 2: 2, 3: 1, 4: 4, 5: 4}, "AutoIncId"),
+            catalog_with_tagged({1: 99, 2: 2, 3: 2, 4: 4, 5: 4}, "AppId"),
+            catalog_with_tagged({1: 2, 2: 2, 3: 3, 4: 4, 5: 4}, "UserId"),
+        ]
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)
+            (folder / "SRUDB.dat").write_bytes(image(nodes, [page(PAGE_ROOT_LEAF_NEW_RECORD, [int_row(1, 222, 333)])]))
+            records = list(collect_srum_dat_inventory(folder))
+        info = next(record.details for record in records if record.artifact_type == "srum-database-file")
+        catalog = info["native_ese_catalog"]
+        self.assertEqual((catalog["decode_status"], catalog["catalog_anomaly_count"]), ("partial", 2))
+        self.assertEqual(catalog["tables"][0]["walk_status"], "catalog-incomplete")
+        self.assertEqual(info["coverage_status"], "ese-partial-decode-catalog-incomplete")
+        [row] = [record.details for record in records if record.artifact_type == "srum-schema-row"]
+        self.assertEqual(row["row_fields"], {"AutoIncId": 1})  # UserId never takes AppId's 222
+        self.assertFalse(row["row_level_decoding_available"])
+        self.assertNotIn("UserId", row["row_fields"])
+
+    def test_catalog_record_offsets_place_fixed_columns_after_a_deleted_one(self) -> None:
+        # ESE stores each fixed column's RecordOffset (catalog field 9); a
+        # deleted fixed column may be purged from the catalog, leaving an
+        # identifier gap that the stored offsets bridge.
+        nodes = [
+            catalog_with_tagged({2: 1, 3: 2, 4: 5}, "T1"),
+            catalog_with_tagged({1: 2, 2: 2, 3: 1, 4: 4, 5: 4, 9: 4}, "A"),
+            catalog_with_tagged({1: 2, 2: 2, 3: 3, 4: 4, 5: 4, 9: 12}, "C"),
+        ]
+        db = EseDatabase(image(nodes, [page(PAGE_ROOT_LEAF_NEW_RECORD, [int_row(111, 222, 333)])]))
+        table = db.tables[0]
+        self.assertEqual(table.catalog_incomplete, [])
+        self.assertEqual([(dict(row), markers) for _n, row, markers in db.iter_table_rows(table)], [({"A": 111, "C": 333}, [])])
+
+    def test_fixed_identifier_gap_without_record_offsets_withholds_later_columns(self) -> None:
+        nodes = [
+            catalog_with_tagged({2: 1, 3: 2, 4: 5}, "T1"),
+            catalog_with_tagged({1: 2, 2: 2, 3: 1, 4: 4, 5: 4}, "A"),
+            catalog_with_tagged({1: 2, 2: 2, 3: 3, 4: 4, 5: 4}, "C"),
+        ]
+        db = EseDatabase(image(nodes, [page(PAGE_ROOT_LEAF_NEW_RECORD, [int_row(111, 222, 333)])]))
+        table = db.tables[0]
+        self.assertEqual(table.catalog_incomplete, ["fixed-column-identifier-gap:2"])
+        self.assertEqual(
+            [(dict(row), markers) for _n, row, markers in db.iter_table_rows(table)],
+            [({"A": 111}, ["table-catalog-incomplete", "C:fixed-offset-untrusted"])],
+        )
 
     def test_negative_tagged_region_is_rejected_without_extended_flag(self) -> None:
         # Small page, entries without the 0x4000 extended bit: before, the tag

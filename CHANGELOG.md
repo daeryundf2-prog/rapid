@@ -486,21 +486,34 @@
   native-ese-record-undecodable`. WebCache counts the record in the
   container's `row_count`/`error_count`/`undecodable_record_count` and keeps
   the other rows; Windows Mail `ese_tables[].records_undecodable`.
-  A corrupt catalog record (`catalog-record-undecodable:` error) no longer
-  fails the database and never shifts columns: columns and long-value trees
-  attach to their table by ObjidTable (not catalog order), column records of a
-  lost table record are reported (`catalog-columns-without-table:`), and the
-  table(s) next to the lost record are `catalog_incomplete`. Their rows carry
-  `table-catalog-incomplete`; fixed columns past the first identifier gap are
-  withheld (`<column>:fixed-offset-untrusted`, `unreadable_values` status
+  A corrupt catalog record no longer fails the database and never shifts
+  columns. Columns and long-value trees attach to their table by ObjidTable
+  (not catalog order). A catalog record is not applied when it cannot be
+  decoded (`catalog-record-undecodable:`), has a type outside 1..7
+  (`catalog-record-unknown-type:`), is off the MSysObjects primary-key order
+  `+ObjidTable +Type +Id` — not on every longest increasing run of keys, so
+  one flipped ObjidTable/Type/Id byte, and both records where two could be the
+  wrong one (`catalog-record-out-of-key-order:`) — or names no table
+  (`catalog-columns-without-table:`); the tables around it and the table it
+  names become `catalog_incomplete`, as does a table with a duplicate column
+  id. Fixed columns are read at the
+  catalog `RecordOffset` ESE stores for each of them (a deleted fixed column
+  may be gone from the catalog, so summing the remaining sizes was wrong
+  there); without stored offsets the summed offset is used only while fixed
+  identifiers run 1..n, and a gap (`fixed-column-identifier-gap:<n>`) withholds
+  every fixed column after it. Rows of a `catalog_incomplete` table carry
+  `table-catalog-incomplete`; withheld values are marked
+  `<column>:fixed-offset-untrusted` (`unreadable_values` status
   `catalog-incomplete-fixed-offset-untrusted`) instead of reading a
-  neighbour's bytes. SRUM: table `walk_status: catalog-incomplete`,
+  neighbour's bytes. SRUM: `catalog_anomaly_count`/`catalog_anomalies`,
+  `decode_status: partial`, table `walk_status: catalog-incomplete`,
   validation/coverage `ese-partial-decode-catalog-incomplete`, rows
   `row_level_decoding_available: false`, `coverage_status:
   native-ese-row-decode-catalog-incomplete`. Windows.edb catalog probe:
   `catalog_status: incomplete`, `catalog_decoded: false`,
-  `catalog_record_failure_count`, `catalog_incomplete_tables`, per-table
-  `catalog_incomplete` (`tests/test_ese_default_and_record_containment.py`).
+  `catalog_record_failure_count`, `catalog_anomaly_count`,
+  `catalog_incomplete_tables`, per-table `catalog_incomplete`
+  (`tests/test_ese_default_and_record_containment.py`).
 - `--replay-audit` warned about another native engine build (`빌드 SHA-256
   기록 …, 현재 …`) for an engine whose build made no row on either side: an
   engine pinned to `python` (the audit still records the loaded build) and
