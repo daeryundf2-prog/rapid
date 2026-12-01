@@ -17,6 +17,7 @@ from rapidtriage.artifacts.windows.recent_files import (
     WindowsRecentFilesProvider,
     appid_resolution_fields,
     build_appid_index,
+    prefetch_device_path_to_drive,
 )
 from rapidtriage.core.appid import appid_candidates, appid_for_path, resolve_appid
 from tests.windows_artifact_fixtures import build_minimal_lnk
@@ -136,6 +137,60 @@ class JumplistAppIdResolutionTests(unittest.TestCase):
             (programs / "Report.lnk").write_bytes(
                 build_minimal_lnk(document, dt.datetime(2026, 1, 1, tzinfo=dt.timezone.utc))
             )
+            index = build_appid_index(root)
+        self.assertNotIn(appid_candidates(document)[0][0], index)
+
+
+class AppIdIndexSourceTests(unittest.TestCase):
+    """바로가기만 보면 시작 메뉴에 올라온 앱만 잡힌다.
+
+    실제 사건 수집에서 점프리스트 111개 중 23개만 이름이 나왔다. 명령줄로만 실행한 앱은
+    바로가기가 없다. 프리패치와 Amcache 는 **실제로 실행된** 것의 전체 경로를 들고 있다.
+    """
+
+    def test_a_prefetch_volume_path_becomes_a_drive_path(self) -> None:
+        self.assertEqual(
+            prefetch_device_path_to_drive(r"\DEVICE\HARDDISKVOLUME3\WINDOWS\SYSTEM32\NOTEPAD.EXE"),
+            r"C:\WINDOWS\SYSTEM32\NOTEPAD.EXE",
+        )
+        # 그 형태가 아니면 쓰지 않는다 — 엉뚱한 경로를 만들지 않는다.
+        self.assertEqual(prefetch_device_path_to_drive(r"C:\Windows\notepad.exe"), "")
+        self.assertEqual(prefetch_device_path_to_drive(""), "")
+
+    def test_prefetch_fills_an_app_without_a_shortcut(self) -> None:
+        target = r"C:\PROGRAM FILES\TOOL\tool.exe"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            prefetch = root / "Windows" / "Prefetch"
+            prefetch.mkdir(parents=True)
+            device = "\\DEVICE\\HARDDISKVOLUME1\\PROGRAM FILES\\TOOL\\tool.exe"
+            (prefetch / "TOOL.EXE-ABCD1234.pf").write_bytes(
+                b"MAM\x84" + b"\x00" * 40 + device.encode("utf-16-le") + b"\x00\x00"
+            )
+            index = build_appid_index(root)
+        expected = dict(appid_candidates(target))
+        self.assertTrue(expected)
+        for appid in expected:
+            self.assertEqual(index.get(appid), target)
+
+    def test_amcache_paths_join_the_index(self) -> None:
+        target = r"C:\Users\alice\AppData\Local\Programs\app\app.exe"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            hive = root / "Windows" / "appcompat" / "Programs"
+            hive.mkdir(parents=True)
+            (hive / "Amcache.hve").write_bytes(b"regf" + b"\x00" * 32 + target.encode("utf-16-le") + b"\x00\x00")
+            index = build_appid_index(root)
+        self.assertIn(appid_candidates(target)[0][0], index)
+
+    def test_a_document_path_never_enters_the_index(self) -> None:
+        """실행 파일이 아닌 경로가 들어가면 점프리스트에 엉뚱한 이름이 붙는다."""
+        document = r"C:\Users\alice\Documents\report.docx"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            hive = root / "Windows" / "appcompat" / "Programs"
+            hive.mkdir(parents=True)
+            (hive / "Amcache.hve").write_bytes(b"regf" + document.encode("utf-16-le"))
             index = build_appid_index(root)
         self.assertNotIn(appid_candidates(document)[0][0], index)
 
