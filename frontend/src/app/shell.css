@@ -315,6 +315,12 @@ kbd {
   background: var(--accent);
 }
 
+/* Wait pill (components/WaitPanel): at the foot of the tree pane, not of the (longer) tree.
+   Here, not in the lazy tree.css: the region exists on stages that never load the tree. */
+[data-testid="tree-region"] {
+  position: relative;
+}
+
 /* Light-surfaced modes (라이트, 고대비 라이트) surface tiers (review #23): navigation (stage rail,
    tree) sits on surface-0, the working panes (grid, viewer) on white surface-1, split by 1px
    line-subtle dividers. */
@@ -528,10 +534,11 @@ kbd {
 }
 
 .global-search-icon {
+  display: inline-flex;
   position: absolute;
   left: var(--space-2);
   color: var(--text-muted);
-  pointer-events: none;
+  cursor: text;
 }
 
 /* Search options: an icon button at the end of the search field. */

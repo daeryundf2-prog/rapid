@@ -3,6 +3,7 @@ import { installFetch, jsonResponse, quickJsonResponse } from "../features/grid/
 import { ApiError } from "./client";
 import {
   fetchArtifactsPage,
+  fetchSearchRows,
   resetArtifactCountsCache,
   SORT_UNSUPPORTED_REASON,
   sortStateOf,
@@ -133,5 +134,16 @@ describe("409 stale sort index", () => {
     expect(error).toBeInstanceOf(ApiError);
     expect((error as ApiError).message).toBe("file changed");
     vi.useRealTimers();
+  });
+});
+
+describe("fetchSearchRows request", () => {
+  it("sends the fuzzy edit distance only in fuzzy mode", async () => {
+    const calls = installFetch({ "/search": () => jsonResponse({ matches: [] }) });
+    await fetchSearchRows("r1", { search: { keywords: ["chrome"], mode: "fuzzy", fuzzyDistance: 2 } }, 50);
+    await fetchSearchRows("r1", { search: { keywords: ["chrome"], mode: "exact", fuzzyDistance: 2 } }, 50);
+    expect(calls[0]?.url).toContain("fuzzy_distance=2");
+    expect(calls[0]?.url).toContain("search_mode=fuzzy");
+    expect(calls[1]?.url).not.toContain("fuzzy_distance");
   });
 });

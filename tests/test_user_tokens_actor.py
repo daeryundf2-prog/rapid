@@ -30,6 +30,7 @@ from rapidtriage.core.user_tokens import (
     UserTokenFileError,
     load_user_tokens,
 )
+from tests import no_browser  # noqa: F401 - no test opens a real browser
 
 HAS_FASTAPI = True
 try:

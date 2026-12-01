@@ -1,5 +1,10 @@
 import { useState } from "react";
-import { type EmailAttachmentPackage, fetchEmailAttachment, type SourcePreview } from "../../../api/viewer";
+import {
+  type EmailAttachmentPackage,
+  type EmailMessage,
+  fetchEmailAttachment,
+  type SourcePreview,
+} from "../../../api/viewer";
 import { errorText } from "../useAsync";
 import { highlight, keywordPattern } from "./Highlight";
 import { RedactionNote } from "./RedactionNote";
@@ -16,9 +21,15 @@ interface EmailViewProps {
   preview: SourcePreview;
   terms: string[];
   onCopy: (text: string, sentence: string) => void;
+  /**
+   * A record row's own message (`selectedEmailMessage`), or why it cannot be shown. Set: only that
+   * message is shown — never another message of the mailbox in its place (D30-22); the whole
+   * mailbox is an explicit click. Unset (a mail file opened as a file): every parsed message.
+   */
+  selection?: { message: EmailMessage } | { reason: string };
 }
 
-export function EmailView({ runId, preview, terms, onCopy }: EmailViewProps) {
+export function EmailView({ runId, preview, terms, onCopy, selection }: EmailViewProps) {
   const email = preview.email || {};
   const messages = email.messages || [];
   const diagnostics = email.parse_diagnostics || {};
@@ -29,6 +40,9 @@ export function EmailView({ runId, preview, terms, onCopy }: EmailViewProps) {
       Number(diagnostics.message_size_truncated_count || 0) > 0,
   );
   const [packages, setPackages] = useState<Record<string, EmailAttachmentPackage | string>>({});
+  const [showAll, setShowAll] = useState(false);
+  const shown =
+    !selection || showAll ? messages : "message" in selection ? [selection.message] : ([] as EmailMessage[]);
 
   const loadPackage = async (messageIndex: number, attachmentIndex: number) => {
     const key = `${messageIndex}:${attachmentIndex}`;
@@ -54,8 +68,22 @@ export function EmailView({ runId, preview, terms, onCopy }: EmailViewProps) {
         </p>
       ) : null}
       <p className="viewer-note">메시지 {email.message_count ?? messages.length}개</p>
+      {selection && !showAll ? (
+        <p
+          className={"reason" in selection ? "viewer-warning" : "viewer-note"}
+          role="note"
+          data-testid="email-selection"
+        >
+          {"reason" in selection
+            ? `${selection.reason} 메일함의 다른 메시지는 대신 표시하지 않습니다. 레코드는 메타 탭에서 확인하세요.`
+            : `선택한 레코드의 메시지(${selection.message.index}번째)만 표시합니다.`}{" "}
+          <button type="button" className="viewer-button" onClick={() => setShowAll(true)}>
+            메일함 전체 보기
+          </button>
+        </p>
+      ) : null}
       {preview.redacted ? <RedactionNote /> : null}
-      {messages.map((message) => (
+      {shown.map((message) => (
         <article key={message.index} className="email-message" aria-label={message.subject || "(제목 없음)"}>
           <h3 className="viewer-subtitle">{highlight(message.subject || "(제목 없음)", pattern)}</h3>
           <dl className="viewer-dl">

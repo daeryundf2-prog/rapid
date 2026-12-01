@@ -17,6 +17,10 @@ export interface ViewerController {
   copyHash(): Promise<void>;
   copyPath(): Promise<void>;
   copyCitation(): Promise<void>;
+  /** Whole decoded record of the viewer row as JSON (menu + palette). */
+  copyRecordJson(): Promise<void>;
+  /** Korean reason the record JSON cannot be copied (no row, record still loading). */
+  recordJsonReason(): string | undefined;
   mark(action: MarkAction): Promise<void>;
   back(): void;
   forward(): void;
@@ -29,6 +33,7 @@ export const VIEWER_COMMAND_IDS = {
   hash: "viewer.hash",
   copyPath: "viewer.copy-path",
   cite: "viewer.cite",
+  recordJson: "viewer.copyRecordJson",
   back: "viewer.back",
   forward: "viewer.forward",
   mark: (action: MarkAction) => `viewer.mark.${action}`,
@@ -79,6 +84,16 @@ export function buildViewerCommands(controller: ViewerController): Command[] {
       run: () => controller.copyCitation(),
     },
     {
+      // A registered command, not a menu-only entry: the 복사 level of the ⋯ menu holds it, and
+      // the palette reaches it from anywhere (console complexity review).
+      id: VIEWER_COMMAND_IDS.recordJson,
+      label: "레코드 JSON 복사",
+      group: "viewer",
+      icon: "copy",
+      disabledReason: () => controller.recordJsonReason(),
+      run: () => controller.copyRecordJson(),
+    },
+    {
       id: VIEWER_COMMAND_IDS.back,
       label: "뷰어 이전 대상",
       group: "viewer",
@@ -110,20 +125,4 @@ export function buildViewerCommands(controller: ViewerController): Command[] {
   return commands;
 }
 
-/** Clipboard write with a textarea fallback (non-secure contexts). */
-export async function writeClipboard(text: string): Promise<void> {
-  if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-    await navigator.clipboard.writeText(text);
-    return;
-  }
-  const area = document.createElement("textarea");
-  area.value = text;
-  area.setAttribute("readonly", "");
-  area.style.position = "fixed";
-  area.style.opacity = "0";
-  document.body.appendChild(area);
-  area.select();
-  const ok = typeof document.execCommand === "function" && document.execCommand("copy");
-  area.remove();
-  if (!ok) throw new Error("클립보드에 접근할 수 없습니다.");
-}
+export { writeClipboard } from "../../utils/clipboard";

@@ -7,7 +7,7 @@
 
 import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
-import { getReviewMap, type ReviewMapMark } from "../../api/caseDb";
+import { getReviewMap, type MarkVersionEntry, type ReviewMapMark } from "../../api/caseDb";
 import type { GridRow } from "../../contracts/collection";
 import { markWriteSeq, rememberReviewMarks, reviewKey } from "../review/markVersions";
 import { toReviewStatus } from "./columns/common";
@@ -19,13 +19,25 @@ export const reviewMapKey = (runId: string | null) => ["review-map", runId] as c
 
 /** Maps that list every mark of the run (not truncated): a row without one there has no mark. */
 const completeMaps = new WeakSet<ReviewMap>();
+/** Per map: version tokens of the marks the board leaves out (cleared / assignment-only), by key. */
+const hiddenVersions = new WeakMap<ReviewMap, ReadonlyMap<string, number>>();
 
-export function buildReviewMap(marks: readonly ReviewMapMark[], complete = false): ReviewMap {
+export function buildReviewMap(
+  marks: readonly ReviewMapMark[],
+  complete = false,
+  hidden: readonly MarkVersionEntry[] = [],
+): ReviewMap {
   const map = new Map<string, ReviewMapMark>();
   for (const mark of marks) {
     if (mark.collection && mark.locator) map.set(reviewKey(mark.collection, mark.kind, mark.locator), mark);
   }
+  const versions = new Map<string, number>();
+  for (const entry of hidden) {
+    if (entry.collection && entry.locator && typeof entry.version === "number")
+      versions.set(reviewKey(entry.collection, entry.kind, entry.locator), entry.version);
+  }
   if (complete) completeMaps.add(map);
+  if (versions.size) hiddenVersions.set(map, versions);
   return map;
 }
 
@@ -38,17 +50,20 @@ export function rowReviewKey(row: GridRow): string | null {
 
 /**
  * Row with the stored status/tags/note and the mark's version (`fields.markVersion`, what a write
- * from this row expects; F14), and the mark itself (`fields.reviewMark`: who set the verdict, when,
- * how many changes — the viewer's 판정 이력 line, craft-study S3). A row without a mark in a complete
- * map gets version 0 ("no mark"); otherwise rows without a mark are returned as-is.
+ * from this row expects; F14), and the mark itself (`fields.reviewMark`, for the viewer's
+ * 판정 이력). A row whose mark the board leaves out (cleared / assignment-only) gets that
+ * mark's version; a row without a mark in a complete map gets version 0 ("no mark").
+ * Otherwise rows without a mark are returned as-is.
  */
 export function overlayReview(row: GridRow, map: ReviewMap | undefined): GridRow {
   if (!map) return row;
   const key = rowReviewKey(row);
   const mark = key ? map.get(key) : undefined;
   if (!mark) {
-    return key && completeMaps.has(map) && row.fields.markVersion !== 0
-      ? { ...row, fields: { ...row.fields, markVersion: 0 } }
+    const hidden = key ? hiddenVersions.get(map)?.get(key) : undefined;
+    const version = hidden ?? (key && completeMaps.has(map) ? 0 : undefined);
+    return version !== undefined && row.fields.markVersion !== version
+      ? { ...row, fields: { ...row.fields, markVersion: version } }
       : row;
   }
   return {
@@ -78,9 +93,10 @@ export function useReviewMap(runId: string | null, enabled = true): ReviewMap | 
       const since = markWriteSeq();
       const payload = await getReviewMap(runId as string, signal);
       const marks = payload.marks ?? [];
-      const complete = payload.truncated !== true;
-      rememberReviewMarks(runId as string, marks, !complete, since);
-      return buildReviewMap(marks, complete);
+      const hidden = payload.hidden ?? [];
+      const complete = payload.truncated !== true && payload.hidden_truncated !== true;
+      rememberReviewMarks(runId as string, [...marks, ...hidden], !complete, since);
+      return buildReviewMap(marks, complete, hidden);
     },
     enabled: enabled && runId !== null,
     staleTime: 30_000,

@@ -181,7 +181,29 @@ describe("landing card (visual-polish S10)", () => {
     const remove = screen.getByRole("button", { name: /목록에서 지우기$/ });
     // Outside the link, so clicking it never navigates into the case.
     expect(screen.getByRole("link").contains(remove)).toBe(false);
+    expect(remove.getAttribute("title")).toBe("목록에서 지우기");
     fireEvent.click(remove);
     expect(useCaseDialogs.getState()).toMatchObject({ open: "delete", deleteRunId: "run-1aaaaaaa" });
+  });
+
+  it("a queued or running run is not offered for removal; the reason is its tooltip, not a loose line (D30-12)", () => {
+    useCaseDialogs.setState({ open: null, deleteRunId: null });
+    useAppStore.setState({
+      runs: [
+        {
+          run_id: "run-2bbbbbbb",
+          status: "running",
+          created_at: "2026-10-02T00:00:00Z",
+          request: { root: "C:/ev/b" },
+        },
+      ] as unknown as RunWithProgress[],
+    });
+    renderWithQuery(<Landing />);
+    const remove = screen.getByRole("button", { name: /목록에서 지우기$/ });
+    expect(remove.getAttribute("aria-disabled")).toBe("true");
+    expect(remove.getAttribute("title")).toBe("실행 중인 런은 먼저 취소해야 합니다");
+    expect(screen.getByText("실행 중인 런은 먼저 취소해야 합니다").className).toBe("visually-hidden");
+    fireEvent.click(remove);
+    expect(useCaseDialogs.getState()).toMatchObject({ open: null, deleteRunId: null });
   });
 });

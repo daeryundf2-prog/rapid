@@ -17,6 +17,16 @@ artifact_type_counts: {
 [k: string]: number | undefined
 }
 parser_error_count?: number
+/**
+ * Collection failures per machine-readable reason (core/collector_errors.py)
+ */
+parser_error_reasons?: {
+[k: string]: number | undefined
+}
+/**
+ * What the analyst has to do next, e.g. read a locked file from a volume shadow copy
+ */
+parser_error_next_actions?: string[]
 collection_status?: string
 matched_rule_count?: number
 ioc_hit_count?: number
@@ -91,9 +101,23 @@ kind: string
 collector: string
 error_type: string
 message: string
+/**
+ * Why the collection failed, decided from the exception type and the raising layer's code: Win32 winerror, SQLite result code, POSIX errno (core/collector_errors.py)
+ */
+reason?: ("locked" | "permission" | "busy" | "io" | "corrupt" | "unknown")
+/**
+ * One line telling the analyst what to do, e.g. read the locked file from a volume shadow copy
+ */
+next_action?: string
 path?: (string | null)
 source?: (string | null)
 truncated_row_errors?: number
+/**
+ * Row errors past the listed 200, counted per reason (included in truncated_row_errors)
+ */
+truncated_row_error_reasons?: {
+[k: string]: number | undefined
+}
 }[]
 rule_set?: {
 path: string

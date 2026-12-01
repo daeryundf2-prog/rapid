@@ -4,7 +4,7 @@ import { navigate, registerCommand } from "../tree/adapter";
 import { caseLinkOf } from "./caseLink";
 import { useCaseDialogs } from "./dialogs";
 import { EXPORT_ACTIONS, exportDisabledReason, performExport } from "./exports";
-import { useSearchState } from "./searchState";
+import { draftKeywordsFor, useSearchState } from "./searchState";
 
 export const RUN_ACTIVE_REASON = "실행 중 런이 있습니다";
 const NO_CASE = "열린 케이스가 없습니다";
@@ -161,11 +161,7 @@ export function buildCaseCommands(facts: CaseCommandFacts): Command[] {
       label: "현재 검색 저장…",
       group: "search",
       disabledReason: (ctx) =>
-        !ctx.runId
-          ? NO_CASE
-          : useSearchState.getState().keywords.length
-            ? undefined
-            : "저장할 검색어가 없습니다",
+        !ctx.runId ? NO_CASE : draftKeywordsFor(ctx.runId).length ? undefined : "저장할 검색어가 없습니다",
       run: () => useSearchState.getState().setPopoverOpen(true),
     },
     {

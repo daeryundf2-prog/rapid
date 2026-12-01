@@ -6,25 +6,43 @@
 
 import { useEffect } from "react";
 import { CommandButton } from "../commands/CommandButton";
-import { AnalysisPane } from "../features/analysis/AnalysisPane";
+import { lazyFeature } from "../components/lazyFeature";
 import { AnalysisProgressChip } from "../features/analysis/AnalysisProgressChip";
 import { useCaseDialogs } from "../features/case/dialogs";
 import { IntegritySeal } from "../features/case/IntegritySeal";
-import { DerivedPane } from "../features/derived/DerivedPane";
-import { FsExplorerLayout, fsExplorerOpen } from "../features/explorers/FsExplorer";
-import { RegistryExplorer } from "../features/explorers/RegistryExplorer";
-import { DataGrid } from "../features/grid/DataGrid";
-import { ProcessPage, ProcessPanel } from "../features/stages/ProcessStage";
-import { ReportPage, ReportPanel, ReviewPanel } from "../features/stages/ReviewReportStage";
-import { EvidenceTree } from "../features/tree/EvidenceTree";
-import { Viewer } from "../features/viewer/Viewer";
+import { fsExplorerOpen } from "../features/explorers/fsRoute";
 import { stageOf } from "../router";
 import { registerSlot, type SlotProps } from "../shell/slots";
 import { useRoute } from "../state/hooks";
 import { connectGridToShell } from "./gridBridge";
-import { IntakePane } from "./IntakePane";
 import { ViewSwitch } from "./ViewSwitch";
 import { connectViewerToShell } from "./viewerBridge";
+
+const AnalysisPane = lazyFeature(() =>
+  import("../features/analysis/AnalysisPane").then((m) => m.AnalysisPane),
+);
+const DerivedPane = lazyFeature(() => import("../features/derived/DerivedPane").then((m) => m.DerivedPane));
+const RegistryExplorer = lazyFeature(() =>
+  import("../features/explorers/RegistryExplorer").then((m) => m.RegistryExplorer),
+);
+const DataGrid = lazyFeature(() => import("../features/grid/DataGrid").then((m) => m.DataGrid));
+const EvidenceTree = lazyFeature(() => import("../features/tree/EvidenceTree").then((m) => m.EvidenceTree));
+const Viewer = lazyFeature(() => import("../features/viewer/Viewer").then((m) => m.Viewer));
+const FsExplorerLayout = lazyFeature(() =>
+  import("../features/explorers/FsExplorer").then((m) => m.FsExplorerLayout),
+);
+const ProcessPage = lazyFeature(() => import("../features/stages/ProcessStage").then((m) => m.ProcessPage));
+const ProcessPanel = lazyFeature(() => import("../features/stages/ProcessStage").then((m) => m.ProcessPanel));
+const ReportPage = lazyFeature(() =>
+  import("../features/stages/ReviewReportStage").then((m) => m.ReportPage),
+);
+const ReportPanel = lazyFeature(() =>
+  import("../features/stages/ReviewReportStage").then((m) => m.ReportPanel),
+);
+const ReviewPanel = lazyFeature(() =>
+  import("../features/stages/ReviewReportStage").then((m) => m.ReviewPanel),
+);
+const IntakePane = lazyFeature(() => import("./IntakePane").then((m) => m.IntakePane));
 
 /** S4 tree for the routed case; an explicit empty state otherwise. */
 function TreeSlot() {

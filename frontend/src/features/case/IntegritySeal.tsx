@@ -14,21 +14,22 @@ import { Popover } from "../../components/Popover";
 import { Icon, type IconName } from "../../icons";
 import { useTimezone } from "../../state/hooks";
 import { useAppStore } from "../../state/store";
+import { copyText } from "../../utils/clipboard";
 import { formatGridTime } from "../../utils/time";
-import { copyText } from "../grid/gridCommands";
 import { useRunCaseLink } from "./caseLink";
 import {
+  associationSentence,
   canRehash,
   caseQueryKey,
+  comparedAlgorithm,
   itemSeal,
   itemSealWord,
-  runEvidence,
+  runSeal,
   SEAL_META,
   type Seal,
   type SealKind,
   sealSentence,
-  sealStamp,
-  sealState,
+  sealStampText,
   unhashableSentence,
   useCaseDetail,
 } from "./integrity";
@@ -103,7 +104,7 @@ export function ItemSealChip({ item }: { item: CaseEvidence }) {
     <span className="seal-item" data-seal={kind} title={item.hash_message || item.hash_status_label}>
       <Icon name={SEAL_ICON[kind]} size={14} className="seal-glyph" />
       <span>{itemSealWord(item)}</span>
-      {kind === "matched" ? <span className="mono seal-stamp">{sealStamp(item)}</span> : null}
+      {kind === "matched" ? <span className="mono seal-stamp">{sealStampText(item)}</span> : null}
     </span>
   );
 }
@@ -133,15 +134,26 @@ const DIGESTS: ReadonlyArray<["sha256" | "sha1" | "md5", string]> = [
   ["md5", "MD5"],
 ];
 
-/** Per-evidence hash details: state, check time, expected value, computed digests (copyable), hash action. */
+/**
+ * Per-evidence hash details: state, check time, expected value, digests (copyable; the one the
+ * expected value was compared with says so, the others are computed values), hash action. A
+ * forced or unresolved run link says why the evidence checks below are not this run's.
+ */
 export function SealDetails({ caseId, seal }: { caseId: string; seal: Seal }) {
   const rehash = useRehash(caseId);
   const { timezone } = useTimezone();
   if (seal.kind === "na") return null;
   const folders = unhashableSentence(seal);
+  const association = associationSentence(seal);
   return (
     <div className="seal-details">
-      <p className="seal-summary">{SEAL_META[seal.kind].description}</p>
+      {association ? (
+        <p className="seal-summary" data-testid="seal-association">
+          {association}
+        </p>
+      ) : (
+        <p className="seal-summary">{SEAL_META[seal.kind].description}</p>
+      )}
       {folders ? (
         <p className="seal-summary" data-testid="seal-unhashable">
           {folders}
@@ -152,7 +164,12 @@ export function SealDetails({ caseId, seal }: { caseId: string; seal: Seal }) {
           마지막 검증 {formatGridTime(seal.checkedAt, timezone)}
         </p>
       ) : null}
-      <ul className="seal-list" aria-label="증거별 해시">
+      <ul
+        className="seal-list"
+        aria-label={
+          seal.association === "forced" ? "등록 증거별 해시 (이 런 입력의 대조 아님)" : "증거별 해시"
+        }
+      >
         {[...seal.items, ...seal.unhashable].map((item) => (
           <li key={item.citation_id} className="seal-entry">
             <div className="seal-entry-head">
@@ -177,7 +194,9 @@ export function SealDetails({ caseId, seal }: { caseId: string; seal: Seal }) {
               ) : null}
               {DIGESTS.filter(([key]) => item.hashes[key]).map(([key, label]) => (
                 <div key={key}>
-                  <dt>{label}</dt>
+                  <dt>
+                    {key === comparedAlgorithm(item) ? `${label} (기대값과 대조)` : `${label} (계산값)`}
+                  </dt>
                   <dd className="mono">
                     {item.hashes[key]}
                     <CopyDigest
@@ -211,19 +230,19 @@ export function SealDetails({ caseId, seal }: { caseId: string; seal: Seal }) {
   );
 }
 
-/** The seal of the open run's evidence (the case's when the snapshot names none); `null` while unknown. */
+/**
+ * The seal of the open run's evidence: its own item, never a forced or unresolved association's
+ * (those read 미검증 with the reason); `null` while unknown.
+ */
 export function useRunSeal(runId: string | null): { caseId: string; seal: Seal } | null {
   const snapshot = useRunCaseLink(runId);
   const caseId = snapshot.data?.source === "case-db" ? snapshot.data.case_id : null;
   const detail = useCaseDetail(caseId);
   if (!caseId || !detail.data) return null;
-  return {
-    caseId,
-    seal: sealState(runEvidence(detail.data.evidence, snapshot.data?.evidence_citation_id)),
-  };
+  return { caseId, seal: runSeal(detail.data.evidence, snapshot.data) };
 }
 
-/** Top-bar seal (after the case picker): shape + word (+ SHA-256 prefix when matched). */
+/** Top-bar seal (after the case picker): shape + word (+ the compared digest prefix when matched). */
 export function IntegritySeal() {
   const runId = useAppStore((s) => s.route.runId);
   const state = useRunSeal(runId);
@@ -268,7 +287,7 @@ export function IntegritySeal() {
         <Icon name={SEAL_ICON[kind]} size={14} className="seal-glyph" />
         <span className="seal-word-long">{meta.label}</span>
         <span className="seal-word-short">{meta.short}</span>
-        {state.seal.stamp ? <span className="mono seal-stamp">{state.seal.stamp}</span> : null}
+        {state.seal.stampText ? <span className="mono seal-stamp">{state.seal.stampText}</span> : null}
       </button>
       <Popover
         id={popoverId}

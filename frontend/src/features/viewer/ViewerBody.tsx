@@ -1,18 +1,32 @@
+import { useEffect } from "react";
 import type { SourceMetadata, SourcePreview } from "../../api/viewer";
+import { lazyFeature } from "../../components/lazyFeature";
 import type { ViewerMode, ViewerTarget } from "../../contracts/viewer";
 import type { useViewerRowContext } from "./adapter";
-import { naturalMode } from "./modes";
+import { isRecordTarget, naturalMode, selectedEmailMessage } from "./modes";
 import type { AsyncState } from "./useAsync";
-import { ArchiveView } from "./views/ArchiveView";
-import { DocumentView } from "./views/DocumentView";
-import { EmailView } from "./views/EmailView";
 import { FallbackView } from "./views/FallbackView";
 import { HexView } from "./views/HexView";
-import { ImageView } from "./views/ImageView";
-import { MediaView } from "./views/MediaView";
-import { MetaView } from "./views/MetaView";
-import { SourceView } from "./views/SourceView";
-import { SqliteView } from "./views/SqliteView";
+
+const ArchiveView = lazyFeature(() => import("./views/ArchiveView").then((m) => m.ArchiveView));
+const DocumentView = lazyFeature(() => import("./views/DocumentView").then((m) => m.DocumentView));
+const EmailView = lazyFeature(() => import("./views/EmailView").then((m) => m.EmailView));
+const ImageView = lazyFeature(() => import("./views/ImageView").then((m) => m.ImageView));
+const MediaView = lazyFeature(() => import("./views/MediaView").then((m) => m.MediaView));
+const SourceView = lazyFeature(() => import("./views/SourceView").then((m) => m.SourceView));
+const SqliteView = lazyFeature(() => import("./views/SqliteView").then((m) => m.SqliteView));
+const MetaView = lazyFeature(() => import("./views/MetaView").then((m) => m.MetaView));
+
+const FORMAT_VIEWS: Partial<Record<ViewerMode, { preload: () => void }>> = {
+  archive: ArchiveView,
+  document: DocumentView,
+  email: EmailView,
+  image: ImageView,
+  media: MediaView,
+  source: SourceView,
+  sqlite: SqliteView,
+  meta: MetaView,
+};
 
 export interface ViewerBodyProps {
   target: ViewerTarget;
@@ -37,7 +51,13 @@ export interface ViewerBodyProps {
 /** The active mode's view of the target: loading and error states first, then one view per mode. */
 export function ViewerBody(props: ViewerBodyProps) {
   const { target, mode, previewState, metadata, highlight } = props;
+  // Fetch the mode's view chunk alongside the preview (a deep link knows its mode before the
+  // preview arrives), so the view renders as soon as the preview does.
+  useEffect(() => {
+    FORMAT_VIEWS[mode]?.preload();
+  }, [mode]);
   const hexKey = `${target.sourcePath}|${highlight?.offset ?? ""}`;
+  const recordKey = `${target.ref.collection}:${target.ref.locator}`;
   const preview = previewState.status === "ok" ? previewState.data : null;
   if (
     props.resolving ||
@@ -120,7 +140,17 @@ export function ViewerBody(props: ViewerBodyProps) {
       );
     }
     case "sqlite":
-      return <SqliteView key={preview.path} runId={target.runId} preview={preview} highlight={highlight} />;
+      // Keyed by the record too: selecting another row of the same database re-opens on that row's
+      // table, never the previous row's page (D30-2).
+      return (
+        <SqliteView
+          key={`${preview.path}|${recordKey}`}
+          runId={target.runId}
+          preview={preview}
+          highlight={highlight}
+          record={isRecordTarget(target)}
+        />
+      );
     case "image":
       return (
         <ImageView
@@ -132,7 +162,20 @@ export function ViewerBody(props: ViewerBodyProps) {
         />
       );
     case "email":
-      return <EmailView runId={target.runId} preview={preview} terms={props.terms} onCopy={props.onCopy} />;
+      return (
+        <EmailView
+          key={`${preview.path}|${recordKey}`}
+          runId={target.runId}
+          preview={preview}
+          terms={props.terms}
+          onCopy={props.onCopy}
+          selection={
+            isRecordTarget(target) && highlight?.message
+              ? selectedEmailMessage(preview, highlight.message)
+              : undefined
+          }
+        />
+      );
     case "media":
       return (
         <MediaView

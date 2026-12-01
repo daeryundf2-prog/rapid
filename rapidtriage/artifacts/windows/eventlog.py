@@ -1451,7 +1451,7 @@ EVENT_SEMANTICS_ALIASES = {
 }
 
 
-def load_event_message_catalog(path: Path) -> dict[str, dict[str, dict[str, object]]]:
+def load_event_message_catalog(path: Path, *, expected_sha256: str | None = None) -> dict[str, dict[str, dict[str, object]]]:
     """Load a curated provider/event message catalog.
 
     Supported JSON shapes:
@@ -1485,8 +1485,15 @@ def load_event_message_catalog(path: Path) -> dict[str, dict[str, dict[str, obje
         catalog.setdefault(provider_key, {})[event_key] = metadata
 
     try:
-        text = path.read_text(encoding="utf-8-sig")
-    except (OSError, UnicodeError):
+        data = path.read_bytes()
+        if expected_sha256 and hashlib.sha256(data).hexdigest() != expected_sha256:
+            raise ValueError(f"message catalog SHA-256 changed: {path}")
+        text = data.decode("utf-8-sig")
+    except OSError:
+        if expected_sha256:
+            raise
+        return {}
+    except UnicodeError:
         return {}
 
     if path.suffix.lower() in {".man", ".xml"} or text.lstrip().startswith("<"):
@@ -1817,6 +1824,7 @@ class WindowsEventLogProvider:
         self,
         message_catalog_path: Path | None = None,
         *,
+        message_catalog_sha256: str | None = None,
         structure_rows: bool = True,
         record_detail: str = EVENTLOG_RECORD_DETAIL_FULL,
         evtx_engine: str | None = None,
@@ -1824,6 +1832,7 @@ class WindowsEventLogProvider:
         if record_detail not in EVENTLOG_RECORD_DETAILS:
             supported = ", ".join(EVENTLOG_RECORD_DETAILS)
             raise ValueError(f"unsupported eventlog record_detail: {record_detail} (supported: {supported})")
+        self.message_catalog_sha256 = message_catalog_sha256
         self.message_catalog_path = message_catalog_path
         self.structure_rows = bool(structure_rows)
         self.record_detail = record_detail
@@ -1835,6 +1844,8 @@ class WindowsEventLogProvider:
     def options_key(self) -> str:
         """Collect-cache discriminator for non-default output shapes."""
         parts = []
+        if self.message_catalog_path:
+            parts.append(f"catalog={self.message_catalog_path};sha256={self.message_catalog_sha256 or ''}")
         if not self.structure_rows or self.record_detail != EVENTLOG_RECORD_DETAIL_FULL:
             parts.append(f"structure_rows={int(self.structure_rows)};record_detail={self.record_detail}")
         engine = requested_evtx_engine(self.evtx_engine)
@@ -1847,11 +1858,13 @@ class WindowsEventLogProvider:
 
     def with_options(self, **options: object) -> WindowsEventLogProvider:
         catalog = options.get("message_catalog_path")
+        revision = options.get("message_catalog_sha256", self.message_catalog_sha256)
         structure_rows = options.get("structure_rows")
         record_detail = options.get("record_detail")
         evtx_engine = options.get("evtx_engine")
         return WindowsEventLogProvider(
             Path(str(catalog)).expanduser().resolve() if catalog else self.message_catalog_path,
+            message_catalog_sha256=str(revision) if revision else None,
             structure_rows=self.structure_rows if structure_rows is None else bool(structure_rows),
             record_detail=self.record_detail if record_detail is None else str(record_detail),
             evtx_engine=self.evtx_engine if evtx_engine is None else str(evtx_engine),
@@ -1862,7 +1875,10 @@ class WindowsEventLogProvider:
 
     def message_catalog(self) -> dict[str, dict[str, dict[str, object]]]:
         if self._message_catalog is None:
-            self._message_catalog = load_event_message_catalog(self.message_catalog_path) if self.message_catalog_path else {}
+            self._message_catalog = (
+                load_event_message_catalog(self.message_catalog_path, expected_sha256=self.message_catalog_sha256)
+                if self.message_catalog_path else {}
+            )
         return self._message_catalog
 
     def message_catalog_for_root(self, root: Path) -> dict[str, dict[str, dict[str, object]]]:

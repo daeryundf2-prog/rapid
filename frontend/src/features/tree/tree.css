@@ -111,7 +111,8 @@
   font-size: var(--fs-aux);
 }
 
-/* Counts: one plain style (review #7) — no pill, tabular figures, 0 dimmer than the rest. */
+/* Counts: one plain style (review #7) — no padding, tabular figures, 0 dimmer than the rest.
+   `.badge.muted` keeps its fill (shell.css); restated here so it holds in either load order. */
 .case-tree-item .badge {
   height: auto;
   padding: 0;
@@ -127,9 +128,8 @@
   color: var(--text-subtle);
 }
 
-/* Wait pill (components/WaitPanel): at the foot of the tree pane, not of the (longer) tree. */
-[data-testid="tree-region"] {
-  position: relative;
+.case-tree-item .badge.muted {
+  background: var(--bg-raised);
 }
 
 .case-tree > .wait-panel {

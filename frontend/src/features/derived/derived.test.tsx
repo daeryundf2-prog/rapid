@@ -123,6 +123,29 @@ describe("event summary sentence (Q-X7)", () => {
     expect(deriveColumn("event_summary_ko", {}, "eventlog-event")).toEqual({ missing: "이벤트 ID 없음" });
   });
 
+  it("applies a template only for its provider, not for another provider on the same channel (D30-8)", () => {
+    const other = {
+      event_id: "7045",
+      provider_name: "Synthetic-Example",
+      channel: "System",
+      event_label_ko: "일반 이벤트",
+      event_description: "Unclassified event",
+    };
+    expect(eventSummaryKo(other)).not.toContain("서비스 설치");
+    expect(
+      eventSummaryKo({ ...other, provider_name: "Service Control Manager", service_name: "Demo" }),
+    ).toContain("서비스");
+    // Real provider names: 1102 is written by Microsoft-Windows-Eventlog on the Security channel.
+    expect(
+      eventSummaryKo({
+        event_id: "1102",
+        channel: "Security",
+        provider_name: "Microsoft-Windows-Eventlog",
+        SubjectUserName: "alice",
+      }),
+    ).toBe("보안 로그 지움 — 계정 alice");
+  });
+
   it("falls back to the backend's own event name / description, never a bare 요약 없음", () => {
     // 템플릿이 없는 ID: 백엔드가 모든 행에 주는 event_label_ko 로 적는다(7040 서비스 시작 유형 변경).
     expect(
@@ -206,6 +229,12 @@ describe("RDP direction · EXIF state · auto logon", () => {
       );
       expect(familyById("media-image")?.core_columns.some((c) => c.derive === "exif_status")).toBe(true);
       expect(familyById("rdp")?.core_columns.some((c) => c.derive === "rdp_direction")).toBe(true);
+      // "실제 데이터가 들어있는 문서": 쪽 수·단어 수 decide whether to open one, so they are
+      // default columns of the document family, not entries of the column menu.
+      const documentCore = familyById("document")?.core_columns.map((c) => c.key) ?? [];
+      expect(documentCore).toContain("page_count");
+      expect(documentCore).toContain("word_count");
+      expect(familyById("document")?.aux_columns.map((c) => c.key)).not.toContain("page_count");
       // Every family of the backend catalogue was reviewed for semantic tags: 54 + r2 M1 (3) + M4 (1) + M2 (6) + M3 (2)
       // + console fix (cloud-sync split 2, messenger-error 1) + r3 O1 (10)
       // + r3 O3 (3: ntfs-timestamp-mismatch, ntfs-logfile-transaction, carved-file)

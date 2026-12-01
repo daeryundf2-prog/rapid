@@ -197,6 +197,20 @@
       "artifacts": []
     },
     {
+      "name": "herdr-sessions",
+      "description": "herdr 패널·세션 기록",
+      "target_platform": "any",
+      "supported": true,
+      "artifacts": []
+    },
+    {
+      "name": "orca-bots",
+      "description": "Orca 봇·작업 기록",
+      "target_platform": "any",
+      "supported": true,
+      "artifacts": []
+    },
+    {
       "name": "kakaotalk-macos-database-inventory",
       "description": "macOS KakaoTalk container and database inventory with SQLite openability checks",
       "target_platform": "macos",
@@ -14439,6 +14453,7 @@
             "export_failed_locations_truncated": false,
             "export_missing_row_count": 0,
             "export_missing_row_count_status": "exact",
+            "export_xml_shape": "event-log",
             "text_truncated_rows": 0,
             "payload_truncated_rows": 0,
             "text_truncated_field_counts": [],

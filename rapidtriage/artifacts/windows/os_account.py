@@ -24,6 +24,10 @@ from .registry import (
 PARSER_VERSION = "windows-os-account-v11"
 USER_PROFILE_ROOT = "Users"
 REGISTRY_EXPORT_EXT = ".reg"
+PROFILE_LIST_KEY = re.compile(
+    r"\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList\\(.*)\Z",
+    re.IGNORECASE,
+)
 SAM_HIVE_NAME = "SAM"
 SAM_V_DATA_BASE_OFFSET = 0xCC
 SAM_V_STRING_LAYOUT = (
@@ -38,6 +42,14 @@ SAM_V_STRING_LAYOUT = (
     ("workstations", 0x6C),
 )
 SAM_BUILTIN_KEY_NAMES = {"SAM", "Domains", "Account", "Users", "Names", "Builtin", "Aliases", "Groups"}
+HKLM = r"(?:HKEY_LOCAL_MACHINE|HKLM)"
+SAM_DOMAINS = HKLM + r"\\SAM\\SAM\\Domains"
+SAM_GROUP_KEY = re.compile(
+    SAM_DOMAINS + r"\\(Builtin\\Aliases|Account\\(?:Aliases|Groups))\\Names\\[^\\]+", re.IGNORECASE
+)
+SERVICE_KEY = re.compile(
+    HKLM + r"\\SYSTEM\\(?:CurrentControlSet|ControlSet[0-9]{3})\\Services\\[^\\]+", re.IGNORECASE
+)
 SAM_COMMON_GROUP_NAMES = {
     "account operators",
     "administrators",
@@ -211,6 +223,9 @@ def collect_registry_export_hints(root: Path) -> Iterable[ArtifactRecord]:
             "computer_names": sorted(hints["computer_names"]),
             "time_zones": sorted(hints["time_zones"]),
             "profile_sids": sorted(hints["profile_sids"]),
+            "unresolved_profile_keys": [
+                {"key": key, "reason": reason} for key, reason in sorted(hints["unresolved_profile_keys"].items())
+            ],
             "admin_group_hints": sorted(hints["admin_group_hints"]),
             "last_boot_times": sorted(hints["last_boot_times"]),
             "shutdown_times": sorted(hints["shutdown_times"]),
@@ -621,8 +636,11 @@ def sam_account_risk_flags(user_name: str, rid_hex: str, candidate: dict[str, ob
 def parse_registry_hints(text: str) -> dict[str, object]:
     hints = {
         "computer_names": set(),
+        "local_account_authorities": set(),
+        "sam_domain_sids": set(),
         "time_zones": set(),
         "profile_sids": set(),
+        "unresolved_profile_keys": {},
         "admin_group_hints": set(),
         "last_boot_times": set(),
         "shutdown_times": set(),
@@ -635,15 +653,21 @@ def parse_registry_hints(text: str) -> dict[str, object]:
         "account_lifecycle_hints": {},
     }
     current_key = ""
+    # reg.exe continues binary values after a comma and backslash.
+    text = re.sub(r",\\\r?\n[ \t]*(?=[a-fA-F0-9]{2}(?:,|[ \t]*\r?$))", ",", text, flags=re.MULTILINE)
     for raw_line in text.splitlines():
         line = raw_line.strip()
         if not line:
             continue
         if line.startswith("[") and line.endswith("]"):
             current_key = line.strip("[]")
-            sid_match = re.search(r"ProfileList\\([^\\\]]+)$", current_key, flags=re.IGNORECASE)
-            if sid_match:
-                hints["profile_sids"].add(sid_match.group(1))
+            if profile_key := PROFILE_LIST_KEY.search(current_key):
+                sid = canonical_sid(profile_key[1])
+                if sid:
+                    hints["profile_sids"].add(sid)
+                else:
+                    reason = "nested-profile-subkey" if "\\" in profile_key[1] else "invalid-profile-sid"
+                    hints["unresolved_profile_keys"][current_key] = reason
             if "Administrators" in current_key or current_key.endswith("\\00000220"):
                 hints["admin_group_hints"].add(current_key)
             account_name = account_name_from_key(current_key)
@@ -651,17 +675,22 @@ def parse_registry_hints(text: str) -> dict[str, object]:
                 account_hint_for_key(hints, current_key)["user_name"] = account_name
             register_structural_key_hint(hints, current_key)
             continue
-        name, value = parse_reg_value(line)
+        name, value = parse_reg_value(line, current_key)
         if not name:
             continue
         lowered_key = current_key.lower()
         lowered_name = name.lower()
+        if lowered_name == "v" and re.fullmatch(SAM_DOMAINS + r"\\Account", current_key, re.IGNORECASE):
+            hints["sam_domain_sids"].add(exported_sam_domain_sid(line))
         if lowered_name in {"computername", "hostname"}:
             hints["computer_names"].add(value)
+            if lowered_name == "computername" and re.fullmatch(
+                r"(?:hkey_local_machine|hklm)\\system\\(?:currentcontrolset|controlset[0-9]{3})"
+                r"\\control\\computername\\(?:activecomputername|computername)", lowered_key
+            ):
+                hints["local_account_authorities"].add(value.lower())
         elif lowered_name in {"timezonekeyname", "standardname", "daylightname"}:
             hints["time_zones"].add(value)
-        elif "profilelist" in lowered_key and lowered_name == "profileimagepath":
-            hints["profile_sids"].add(value)
         elif "administrators" in lowered_key:
             hints["admin_group_hints"].add(f"{name}={value}")
         elif lowered_name in {"lastbootuptime", "lastboottime", "systemboottime"}:
@@ -1043,13 +1072,25 @@ def build_system_security_records(path: Path, hints: dict[str, object], source_h
 def build_account_lifecycle_records(path: Path, hints: dict[str, object], source_hashes: dict[str, str]) -> Iterable[ArtifactRecord]:
     accounts = hints.get("account_lifecycle_hints") if isinstance(hints.get("account_lifecycle_hints"), dict) else {}
     groups = hints.get("group_memberships") if isinstance(hints.get("group_memberships"), dict) else {}
-    for index, account in enumerate(
-        sorted(consolidate_account_lifecycle_hints(accounts), key=lambda item: (str(item.get("user_name") or ""), str(item.get("rid") or "")))
-    ):
+    accounts = sorted(consolidate_account_lifecycle_hints(accounts),
+                      key=lambda item: (str(item.get("user_name") or ""), str(item.get("rid") or "")))
+    name_counts = Counter(str(account.get("user_name") or "").lower() for account in accounts)
+    local_hosts = hints["local_account_authorities"]
+    principals = [account_service_principal(account, local_hosts) for account in accounts]
+    principal_counts = Counter(principals)
+    domain_sids = hints["sam_domain_sids"]
+    domain_sid = next(iter(domain_sids)) if len(domain_sids) == 1 else ""
+    for index, account in enumerate(accounts):
         user_name = str(account.get("user_name") or "")
         rid = str(account.get("rid") or "")
-        group_rows = group_memberships_for_account(groups, user_name, rid)
-        security_context = account_security_context(account, group_rows, hints)
+        sid = str(account.get("sid") or "")
+        unique_name = name_counts[user_name.lower()] == 1
+        local_rid = rid if is_sam_user_key(str(account.get("key") or "")) else ""
+        group_rows, unresolved_reasons = group_memberships_for_account(
+            groups, user_name, local_rid, sid, unique_name, domain_sid
+        )
+        principal = principals[index]
+        security_context = account_security_context(principal, principal_counts[principal] == 1, group_rows, hints)
         security_context_rows = normalized_account_security_context_rows(
             account=account,
             group_rows=group_rows,
@@ -1124,6 +1165,7 @@ def build_account_lifecycle_records(path: Path, hints: dict[str, object], source
                 "user_name": user_name,
                 "rid": rid_decimal(rid),
                 "rid_hex": rid,
+                "sid": sid,
                 "profile_path": account.get("profile_path", ""),
                 "admin_hint": bool(account.get("admin_hint")),
                 "account_disabled_hint": bool(account.get("account_disabled_hint")),
@@ -1190,6 +1232,8 @@ def build_account_lifecycle_records(path: Path, hints: dict[str, object], source
                 "user_name": user_name,
                 "rid": rid,
                 "rid_decimal": rid_decimal(rid),
+                "sid": sid,
+                "group_membership_unresolved_reasons": unresolved_reasons,
                 "profile_path": account.get("profile_path", ""),
                 "created_at": account.get("created_at", ""),
                 "last_logon_at": account.get("last_logon_at", ""),
@@ -1263,13 +1307,15 @@ def build_account_lifecycle_records(path: Path, hints: dict[str, object], source
 def consolidate_account_lifecycle_hints(accounts: object) -> list[dict[str, object]]:
     if not isinstance(accounts, dict):
         return []
-    merged: dict[str, dict[str, object]] = {}
+    merged: dict[tuple[str, str], dict[str, object]] = {}
     for account in accounts.values():
         if not isinstance(account, dict):
             continue
-        key = str(account.get("user_name") or account.get("rid") or account.get("key") or "")
-        if not key:
-            continue
+        # ProfileList and SAM name/RID keys are separate evidence. A shared name
+        # alone cannot establish that they belong to the same security principal.
+        key = (str(account.get("key") or ""), "")
+        if is_sam_user_key(key[0]) and account.get("rid") and account.get("user_name"):
+            key = (str(account["rid"]), str(account["user_name"]).lower())
         target = merged.get(key)
         if target is None:
             # Deep copy: the summary row has already yielded these hints; the merges below must not reach them.
@@ -1351,6 +1397,8 @@ def add_structural_value_hint(hints: dict[str, object], key: str, name: str, val
         )
         if lowered_name in {"members", "member", "membersids", "sids"}:
             group["member_sids"] = split_sid_list(value)
+            group["member_sids_supplied"] = bool(value.strip())
+            group["single_member_sid"] = canonical_sid(value.strip().removeprefix("*"))
         elif lowered_name in {"membernames", "names", "membername"}:
             group["member_names"] = split_name_list(value)
     if key.lower().endswith("\\select") and lowered_name in {"current", "default", "lastknowngood"}:
@@ -1364,7 +1412,7 @@ def service_hint_for_key(hints: dict[str, object], key: str, service_name: str) 
     if not isinstance(services, dict):
         return {}
     return services.setdefault(
-        service_name,
+        key.lower(),
         {
             "key": key,
             "service_name": service_name,
@@ -2218,8 +2266,16 @@ def group_name_from_key(key: str) -> str:
     return group_match.group(1) if group_match else ""
 
 
+def canonical_sid(value: str) -> str:
+    if not re.fullmatch(r"S-1-[0-9]{1,15}(?:-[0-9]{1,10}){1,15}", value, re.IGNORECASE):
+        return ""
+    authority, *parts = map(int, value[4:].split("-"))
+    return value.upper() if authority < 2**48 and all(part < 2**32 for part in parts) else ""
+
+
 def split_sid_list(value: str) -> list[str]:
-    return sorted(set(re.findall(r"S-\d(?:-\d+)+", value)))
+    tokens = re.split(r"[,;|\s]+", value)
+    return sorted({sid for token in tokens if (sid := canonical_sid(token.removeprefix("*")))})
 
 
 def split_name_list(value: str) -> list[str]:
@@ -2236,6 +2292,8 @@ def normalized_group_memberships(groups: object) -> list[dict[str, object]]:
         member_sids = sorted(set(str(item) for item in list(group.get("member_sids") or []) if str(item)))
         member_names = sorted(set(str(item) for item in list(group.get("member_names") or []) if str(item)))
         group_name = str(group.get("group_name") or "")
+        group_scope = SAM_GROUP_KEY.fullmatch(str(group.get("key") or ""))
+        builtin = bool(group_scope and group_scope[1].lower() == r"builtin\aliases")
         rows.append(
             {
                 "key": group.get("key", ""),
@@ -2246,8 +2304,8 @@ def normalized_group_memberships(groups: object) -> list[dict[str, object]]:
                 "member_identifier_count": len(set(member_sids + [item.lower() for item in member_names])),
                 "member_count_semantics": "estimated from exported SID/name lists; SID-to-name correlation is not proven without native SAM/domain validation",
                 "membership_source_types": group_membership_source_types(member_sids, member_names),
-                "group_sid_candidates": group_sid_candidates(group_name),
-                "privileged_group": is_privileged_group_name(group_name),
+                "group_sid_candidates": group_sid_candidates(group_name) if builtin else [],
+                "privileged_group": builtin and is_privileged_group_name(group_name),
             }
         )
     return sorted(rows, key=lambda item: (str(item.get("group_name") or "").lower(), str(item.get("key") or "").lower()))
@@ -2289,24 +2347,52 @@ def privilege_principal_hints(item: Mapping[str, object]) -> list[dict[str, str]
     return hints
 
 
-def group_memberships_for_account(groups: object, user_name: str, rid: str) -> list[dict[str, object]]:
+def group_memberships_for_account(
+    groups: object, user_name: str, rid: str, sid: str, unique_name: bool, domain_sid: str,
+) -> tuple[list[dict[str, object]], list[str]]:
     if not isinstance(groups, dict):
-        return []
+        return [], []
+    unresolved: set[str] = set()
     matches: list[dict[str, object]] = []
-    sid_tail = f"-{rid_decimal(rid)}" if rid else ""
+    rid_number = rid_decimal(rid)
     for group in groups.values():
         if not isinstance(group, dict):
             continue
         member_sids = list(group.get("member_sids") or [])
         member_names = list(group.get("member_names") or [])
         name_match = user_name and any(str(item).lower() == user_name.lower() for item in member_names)
-        rid_match = sid_tail != "-0" and any(str(item).endswith(sid_tail) for item in member_sids)
+        group_scope = SAM_GROUP_KEY.fullmatch(str(group.get("key") or ""))
+        if not group_scope:
+            if name_match or (sid and sid in member_sids):
+                unresolved.add("group-key-authority-unconfirmed")
+            continue
+        builtin = group_scope[1].lower() == r"builtin\aliases"
         match_types = []
-        if name_match:
+        if sid:
+            if sid in member_sids:
+                match_types.append("sid")
+            elif name_match:
+                unresolved.add("group-member-sid-unconfirmed")
+        elif name_match and not unique_name:
+            unresolved.add("account-name-ambiguous")
+        elif name_match and not group.get("member_sids_supplied") and not member_sids and rid_number:
             match_types.append("name")
-        if rid_match:
-            match_types.append("rid-sid-tail")
-        if name_match or rid_match:
+        elif member_sids or group.get("member_sids_supplied"):
+            # A RID identifies a principal only inside its own account domain.
+            single_sid = str(group.get("single_member_sid") or "")
+            if (name_match and len(member_names) == 1 and rid_number
+                    and re.fullmatch(rf"S-1-5-21-(?:[0-9]+-){{3}}{rid_number}", single_sid)):
+                if not domain_sid:
+                    unresolved.add("account-domain-unconfirmed")
+                elif single_sid == f"{domain_sid}-{rid_number}":
+                    match_types.extend(["name", "rid-sid-tail"])
+                else:
+                    unresolved.add("account-domain-mismatch")
+            else:
+                unresolved.add("account-sid-unavailable")
+        elif name_match:
+            unresolved.add("account-identifier-incomplete")
+        if match_types:
             matches.append(
                 {
                     "group_name": group.get("group_name", ""),
@@ -2315,15 +2401,39 @@ def group_memberships_for_account(groups: object, user_name: str, rid: str) -> l
                     "match_types": match_types,
                     "member_sids": member_sids,
                     "member_names": member_names,
-                    "group_sid_candidates": group_sid_candidates(str(group.get("group_name") or "")),
-                    "privileged_group": is_privileged_group_name(str(group.get("group_name") or "")),
+                    "group_sid_candidates": group_sid_candidates(str(group.get("group_name") or "")) if builtin else [],
+                    "privileged_group": builtin and is_privileged_group_name(str(group.get("group_name") or "")),
                 }
             )
-    return sorted(matches, key=lambda item: str(item.get("group_name") or ""))
+    return sorted(matches, key=lambda item: str(item.get("group_name") or "")), sorted(unresolved)
+
+
+def service_principal(value: str, local_hosts: set[str]) -> tuple[str, str]:
+    # Quoted .reg strings escape the backslash in DOMAIN\name. Exports also
+    # occur with the separator already decoded. Keep UPN authorities distinct.
+    value = value.replace("\\\\", "\\").lower()
+    if "\\" in value:
+        authority, name = value.split("\\", 1)
+        if not authority or not name or "\\" in name:
+            return "", ""
+        return ("." if local_hosts == {authority} else authority), name
+    if value.count("@") == 1:
+        name, authority = value.split("@")
+        return ("@" + authority, name) if authority else ("", "")
+    return "", value
+
+
+def account_service_principal(account: Mapping[str, object], local_hosts: set[str]) -> tuple[str, str]:
+    authority, user = service_principal(str(account.get("user_name") or ""), local_hosts)
+    if is_sam_user_key(str(account.get("key") or "")):
+        # SAM represents local accounts. A qualified name in this field is conflicting evidence.
+        return ("." if not authority else ""), user
+    return (authority if account.get("sid") else ""), user
 
 
 def account_security_context(
-    account: Mapping[str, object],
+    principal: tuple[str, str],
+    unique_principal: bool,
     group_rows: list[dict[str, object]],
     hints: Mapping[str, object],
 ) -> dict[str, object]:
@@ -2352,23 +2462,40 @@ def account_security_context(
                 "risk_flags": privilege_risk_flags(privilege),
             }
         )
-    service_account_matches = [
-        {
+    service_account_matches = []
+    unresolved_reasons: set[str] = set()
+    authority, user = principal
+    host_names = hints["local_account_authorities"]
+    for service in services.values():
+        if not isinstance(service, Mapping):
+            continue
+        object_name = str(service.get("object_name") or "")
+        service_authority, service_user = service_principal(object_name, host_names)
+        if not user or service_user != user:
+            continue
+        key = str(service.get("key") or "")
+        if not SERVICE_KEY.fullmatch(key):
+            unresolved_reasons.add("service-key-authority-unconfirmed")
+            continue
+        if not unique_principal:
+            unresolved_reasons.add("account-name-ambiguous")
+            continue
+        if not authority or not service_authority or authority != service_authority:
+            unresolved_reasons.add("service-authority-unconfirmed")
+            continue
+        service_account_matches.append({
+            "key": key,
             "service_name": str(service.get("service_name") or ""),
-            "object_name": str(service.get("object_name") or ""),
+            "object_name": object_name,
             "image_path": str(service.get("image_path") or ""),
-        }
-        for service in services.values()
-        if isinstance(service, Mapping)
-        and str(account.get("user_name") or "").lower()
-        and str(account.get("user_name") or "").lower() in str(service.get("object_name") or "").lower()
-    ]
+        })
     return {
         "privileged_group_count": sum(1 for group in group_rows if group.get("privileged_group")),
         "group_sid_candidates": sorted(group_sid_set),
         "inherited_privilege_count": len(inherited_privileges),
         "inherited_privileges": sorted(inherited_privileges, key=lambda item: str(item.get("privilege") or "")),
         "service_account_matches": service_account_matches[:25],
+        "service_account_unresolved_reasons": sorted(unresolved_reasons),
         "service_account_match_count": len(service_account_matches),
         "lsa_sensitive_location_count": len(lsa_locations),
         "requires_native_sam_alias_validation": bool(group_rows),
@@ -2439,7 +2566,7 @@ def normalized_account_security_context_rows(
                     "object_name": str(service.get("object_name") or ""),
                     "image_path": str(service.get("image_path") or ""),
                     "risk_flags": service_risk_flags(service),
-                    "citation": {"source": "SYSTEM/Services ObjectName export hint"},
+                    "citation": {"source": "SYSTEM/Services ObjectName export hint", "key": str(service.get("key") or "")},
                     "reportability": "triage-pivot",
                 }
             )
@@ -2490,6 +2617,7 @@ def sam_security_context_manifest(
             "user_name": str(account.get("user_name") or ""),
             "rid": str(account.get("rid") or ""),
             "rid_decimal": rid_decimal(str(account.get("rid") or "")),
+            "sid": str(account.get("sid") or ""),
             "profile_path": str(account.get("profile_path") or ""),
             "account_disabled_hint": bool(account.get("account_disabled_hint")),
             "admin_hint": bool(account.get("admin_hint")),
@@ -2678,7 +2806,7 @@ def account_lifecycle_risk_flags(account: dict[str, object], group_rows: list[di
     if account.get("account_disabled_hint"):
         flags.append("disabled-account-hint")
     for group in group_rows:
-        if is_privileged_group_name(str(group.get("group_name") or "")):
+        if group.get("privileged_group"):
             flags.append("privileged-group-membership-hint")
     return sorted(set(flags))
 
@@ -2736,6 +2864,15 @@ def privilege_risk_flags(item: dict[str, object]) -> list[str]:
     return flags
 
 
+def profile_sid_from_key(key: str) -> str:
+    match = PROFILE_LIST_KEY.search(key)
+    return canonical_sid(match[1]) if match else ""
+
+
+def is_sam_user_key(key: str) -> bool:
+    return re.fullmatch(SAM_DOMAINS + r"\\Account\\Users\\(?:Names\\[^\\]+|[0-9A-F]{8})", key, re.IGNORECASE) is not None
+
+
 def account_name_from_key(key: str) -> str:
     match = re.search(r"\\Users\\Names\\([^\\\]]+)$", key, flags=re.IGNORECASE)
     return match.group(1) if match else ""
@@ -2755,12 +2892,12 @@ def account_hint_for_key(hints: dict[str, object], key: str) -> dict[str, object
     account_hints = hints["account_lifecycle_hints"]
     if not isinstance(account_hints, dict):
         return {}
-    account_key = account_name_from_key(key) or account_rid_from_key(key) or key
     hint = account_hints.setdefault(
-        account_key,
+        key,
         {
             "key": key,
             "rid": account_rid_from_key(key),
+            "sid": profile_sid_from_key(key),
             "user_name": account_name_from_key(key),
             "profile_path": "",
             "created_at": "",
@@ -3073,12 +3210,17 @@ def decode_reg_export(raw: bytes) -> str:
     return raw.decode("latin-1", errors="ignore")
 
 
-def parse_reg_value(line: str) -> tuple[str, str]:
+def parse_reg_value(line: str, key: str = "") -> tuple[str, str]:
     if "=" not in line:
         return "", ""
     raw_name, raw_value = line.split("=", 1)
     name = raw_name.strip().strip('"')
     value = raw_value.strip()
+    # reg.exe encodes a SAM Names RID in the default value's registry type.
+    if raw_name.strip() == "@" and account_name_from_key(key) and is_sam_user_key(key):
+        rid_type = re.fullmatch(r"hex\(([0-9a-f]{1,8})\):", value, re.IGNORECASE)
+        if rid_type:
+            return name, str(int(rid_type[1], 16))
     if value.startswith('"') and value.endswith('"'):
         value = value[1:-1]
     elif value.lower().startswith("hex(2):"):
@@ -3358,6 +3500,19 @@ def decode_sam_group_c(raw: bytes) -> dict[str, object]:
         "member_count": member_count,
         "member_rids": member_rids,
     }
+
+
+def exported_sam_domain_sid(line: str) -> str:
+    # Accept a complete binary Account V value ending in an S-1-5-21-X-Y-Z SID.
+    # Skipping malformed hex octets here could manufacture an identity.
+    match = re.fullmatch(r'"V"\s*=\s*hex(?:\(3\))?:([0-9a-f]{2}(?:,[0-9a-f]{2})*)', line, re.IGNORECASE)
+    if not match:
+        return ""
+    raw = bytes.fromhex(match[1].replace(",", " "))
+    tail = raw[-24:]
+    if not tail.startswith(b"\x01\x04\x00\x00\x00\x00\x00\x05\x15\x00\x00\x00"):
+        return ""
+    return decode_sid(tail)
 
 
 def sam_domain_sid(hive: object) -> str:

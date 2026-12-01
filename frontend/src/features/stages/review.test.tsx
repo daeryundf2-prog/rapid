@@ -121,7 +121,7 @@ describe("domain tree review fixes", () => {
     expect(domain.getAttribute("aria-expanded")).toBe("false");
     expect(window.location.hash).toBe("");
 
-    const search = screen.getByRole("searchbox", { name: "트리 검색" });
+    const search = screen.getByRole("searchbox", { name: "왼쪽 패널에서 찾기" });
     fireEvent.change(search, { target: { value: "powershell" } });
     const hit = await screen.findByRole("treeitem", { name: /^PowerShell 히스토리/ });
     expect(screen.getByRole("treeitem", { name: /^실행 흔적/ }).getAttribute("aria-expanded")).toBe("true");

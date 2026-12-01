@@ -63,9 +63,9 @@ Python's `bytes.find`, which keeps the automaton small whatever key stores the e
 
 ## Known limits
 
-- `tool_build.native_engines` in the run audit records the configured engine (`active: rust`); when
-  a Rust failure made Python redo a pass, the rows of that pass say so
-  (`native_memscan_engine: python` and the reason), the audit entry does not.
+- `tool_build.native_engines` in the run audit records the selected engine (`selected: rust`) and
+  no `executed` engine for the residue scan (`null`); when a Rust failure made Python redo a pass,
+  the rows of that pass say so (`native_memscan_engine: python` and the reason).
 - The Rust reader reopens the hiberfil path after Python parsed its header; a file replaced between
   the two opens is read with the old header's restoration sets.
 - With `--write-carves`, SQLite files carved before a Rust failure stay in the carve folder; the

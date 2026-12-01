@@ -209,8 +209,10 @@
   font-size: var(--fs-table-aux);
 }
 
-/* Toolbar buttons keep their label on one line: "조건" split into 조/건 at 390 (fe-audit A4). */
-.grid-btn {
+/* Toolbar buttons keep their label on one line: "조건" split into 조/건 at 390 (fe-audit A4).
+   Zero specificity: grid.css loads lazily (after controls.css), so `.icon-btn` and other
+   single-class modifiers must win regardless of stylesheet order. */
+:where(.grid-btn) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -231,16 +233,20 @@
   border-color: var(--accent);
 }
 
-.grid-btn:disabled {
+/* Icon buttons keep controls.css's disabled outline, whichever stylesheet loads last. */
+.grid-btn:disabled:where(:not(.icon-btn)) {
   background: var(--disabled-bg);
   color: var(--disabled-text);
   cursor: not-allowed;
 }
 
 .grid-btn[aria-disabled="true"] {
-  color: var(--text-muted);
   cursor: not-allowed;
   opacity: 0.7;
+}
+
+.grid-btn[aria-disabled="true"]:where(:not(.icon-btn)) {
+  color: var(--text-muted);
 }
 
 .grid-btn-quiet {

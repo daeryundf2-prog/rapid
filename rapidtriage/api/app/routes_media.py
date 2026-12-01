@@ -33,6 +33,7 @@ from .helpers import (
     get_job,
     is_image_preview_candidate,
     is_sqlite_candidate,
+    is_video_preview_candidate,
     resolve_allowed_source_file,
 )
 from .hex import (
@@ -62,6 +63,7 @@ from .thumbnail import (
     THUMBNAIL_MAX_SIZE,
     cached_thumbnail,
     render_thumbnail_jpeg,
+    render_video_poster_jpeg,
 )
 
 THUMBNAIL_CACHE_CONTROL = "private, max-age=86400"
@@ -86,7 +88,7 @@ def stored_ocr_sidecar(store: RunJobStore, run_id: str, source_path: Path) -> di
         "status": found.get("status"),
         "source": "analysis",
         "analysis_id": found.get("analysis_id"),
-        "source_path": str(source_path),
+        "source_path": str(found.get("source_path") or ""),
     }
 
 
@@ -117,18 +119,21 @@ def build_media_router(
         size: int = Query(THUMBNAIL_DEFAULT_SIZE, ge=16, le=THUMBNAIL_MAX_SIZE),
     ) -> Response:
         source_path = resolve_allowed_source_target(store, run_id, path, **row_ref)
-        if not is_image_preview_candidate(Path(source_path.name)):
-            raise HTTPException(status_code=415, detail="source file is not a supported image")
+        # A video gets a poster frame, so the 썸네일 격자 can show films next to photographs.
+        is_video = is_video_preview_candidate(Path(source_path.name))
+        if not is_video and not is_image_preview_candidate(Path(source_path.name)):
+            raise HTTPException(status_code=415, detail="source file is not a supported image or video")
+        render = render_video_poster_jpeg if is_video else render_thumbnail_jpeg
         headers = {"Cache-Control": THUMBNAIL_CACHE_CONTROL}
         if isinstance(source_path, ArchiveEntry):
             # Rendered from the member's bytes each time: nothing derived from it is written to disk.
-            return Response(content=render_thumbnail_jpeg(source_path, size), media_type="image/jpeg", headers=headers)
+            return Response(content=render(source_path, size), media_type="image/jpeg", headers=headers)
         summary = get_job(store, run_id).summary or {}
         output_value = summary.get("output_dir")
         output_dir = Path(output_value) if isinstance(output_value, str) and output_value else None
         if output_dir is not None and run_output_write_problem(output_dir) is not None:
             output_dir = None  # outside the output roots / in evidence: render in memory, cache nothing
-        cache_path, data = cached_thumbnail(source_path, size, output_dir)
+        cache_path, data = cached_thumbnail(source_path, size, output_dir, render)
         if cache_path is not None:
             return FileResponse(cache_path, media_type="image/jpeg", headers=headers)
         return Response(content=data or b"", media_type="image/jpeg", headers=headers)
@@ -149,10 +154,12 @@ def build_media_router(
             return build_directory_preview(run_id, source_path)
         payload = build_source_preview(run_id, source_path)
         image = payload.get("image")
-        if isinstance(image, dict) and not (image.get("ocr_sidecar") or {}).get("text"):
+        sidecar = (image.get("ocr_sidecar") or {}) if isinstance(image, dict) else {}
+        if isinstance(image, dict) and (not sidecar.get("text") or sidecar.get("match") == "stem"):
             stored = stored_ocr_sidecar(store, run_id, source_path)
             if stored is not None:
-                # Reuse the OCR-batch analysis result instead of re-running OCR.
+                # Reuse the OCR-batch result of this exact file instead of re-running OCR;
+                # it also outranks a text file that only shares the image's stem.
                 image["ocr_sidecar"] = stored
         return payload
 
