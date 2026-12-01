@@ -328,7 +328,9 @@
                 "editor-chat",
                 "agent-mcp",
                 "cataly-hub",
-                "dori-state"
+                "dori-state",
+                "herdr-sessions",
+                "orca-bots"
               ]
             }
           },

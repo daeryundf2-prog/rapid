@@ -107,6 +107,12 @@ export interface ReviewMapMark {
   target_kind?: string;
 }
 
+/** Where a mark lives and its version token: what the console needs to send `expected_version`. */
+export type MarkVersionEntry = Pick<
+  ReviewMapMark,
+  "target_type" | "target_id" | "version" | "collection" | "kind" | "locator"
+>;
+
 export interface ReviewMapPayload {
   run_id: string;
   database: string;
@@ -114,6 +120,10 @@ export interface ReviewMapPayload {
   exists: boolean;
   marks: ReviewMapMark[];
   truncated: boolean;
+  /** Marks the board leaves out (cleared, or only an assignment) with their version tokens: every
+   * write advanced them, so a write to such a row still expects the version it saw (audit #6/#8). */
+  hidden?: MarkVersionEntry[];
+  hidden_truncated?: boolean;
 }
 
 /** Read-only; never creates the case DB. */

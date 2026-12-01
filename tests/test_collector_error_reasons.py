@@ -40,7 +40,9 @@ if HAS_FASTAPI:
         group_problems,
     )
 
+from rapidtriage.core import collect_engine, files
 from rapidtriage.core.artifacts import (
+    UNREADABLE_PARTIAL_STATUS,
     MAX_ROW_PARSER_ERRORS_LISTED,
     count_parser_errors,
     observe_parser_error_row,
@@ -261,6 +263,43 @@ class RowReasonTests(unittest.TestCase):
 
 
 class PayloadReasonTests(unittest.TestCase):
+    def test_indexed_partial_rows_distinguish_source_change_from_sharing_violation(self) -> None:
+        for engine in ("python", "rust"):
+            with self.subTest(engine=engine), tempfile.TemporaryDirectory() as tmp, patch.dict(
+                os.environ, {"RAPIDTRIAGE_COLLECTION_INDEX": "1", "RAPIDTRIAGE_COLLECT_ENGINE": engine}
+            ):
+                if engine == "rust" and collect_engine.selected_module() is None:
+                    if os.environ.get("RAPIDTRIAGE_REQUIRE_NATIVE_ENGINES") == "1":
+                        self.fail("native collection engine required")
+                    self.skipTest("native collection engine unavailable")
+                root = Path(tmp).resolve() / "evidence"
+                root.mkdir()
+                changed = root / "row-0"
+                changed.write_bytes(b"original")
+                (root / "row-1").write_bytes(b"stable")
+                files.enable_evidence_path_cache(root)
+                try:
+                    changed.write_bytes(b"replacement")
+                    collector = FailingCollector(windows_sharing_violation())
+                    for mode in ("inline", "cached", "stream"):
+                        with self.subTest(mode=mode), patch(
+                            "rapidtriage.core.artifacts.get_artifact_collector", return_value=collector
+                        ):
+                            payload = run_artifact_collection(
+                                root, kind=collector.collector_kind, use_cache=mode == "cached",
+                                records_path=Path(tmp) / "rows.jsonl" if mode == "stream" else None,
+                            )
+                            summary = payload["summary"]
+                            self.assertEqual(summary["collection_status"], UNREADABLE_PARTIAL_STATUS)
+                            self.assertEqual(summary["artifact_count"], 2)
+                            self.assertEqual(summary["parser_error_reasons"], {"locked": 1, "io": 1})
+                            errors = {row["reason"]: row for row in payload["parser_errors"]}
+                            self.assertEqual(errors["io"]["message"], "changed during collection")
+                            self.assertEqual(errors["io"]["path"], str(changed))
+                            self.assertEqual(errors["locked"]["next_action"], LOCKED_NEXT_ACTION_KO)
+                finally:
+                    files.disable_evidence_path_cache(root)
+
     def test_each_failure_mode_lands_in_the_record_and_the_summary(self) -> None:
         expected = {
             "permission": PermissionError(errno.EACCES, "Access is denied"),

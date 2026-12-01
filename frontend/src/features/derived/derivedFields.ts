@@ -62,7 +62,7 @@ interface EventTemplate {
 }
 
 const SECURITY = ["security"];
-const SYSTEM_SCM = ["service control manager", "system"];
+const SYSTEM_SCM = ["service control manager"];
 const LSM = ["terminalservices-localsessionmanager"];
 const RCM = ["terminalservices-remoteconnectionmanager"];
 const PS_OPERATIONAL = ["powershell/operational", "microsoft-windows-powershell"];
@@ -255,7 +255,8 @@ export const EVENT_TEMPLATES: readonly EventTemplate[] = [
     text: (g) => `세션 연결 끊김: 계정 ${account(g, "AccountName", "target_user_name")}${client(g)}`,
   },
   // Security — log, services, shares, objects
-  { id: "1102", scope: SECURITY, text: (g) => `보안 로그 지움${by(g)}` },
+  // 1102 is written by the event log service itself (Microsoft-Windows-Eventlog), on Security.
+  { id: "1102", scope: ["microsoft-windows-eventlog"], text: (g) => `보안 로그 지움${by(g)}` },
   {
     id: "4697",
     scope: SECURITY,
@@ -426,8 +427,11 @@ function eventLabelSummary(fields: Record<string, unknown>, id: string): string 
 export function eventSummaryKo(fields: Record<string, unknown>): string {
   const id = eventId(fields);
   if (!id) return "요약 없음 (ID 없음)";
-  const where =
-    `${fieldOf(fields, "channel", "Channel")}\n${fieldOf(fields, "provider_name", "ProviderName", "provider")}`.toLowerCase();
+  // The provider decides which template applies (as the backend's event_category_for does): another
+  // provider writing the same ID to the same channel is not that event (D30-8). Only a row without
+  // a provider falls back to its channel.
+  const provider = fieldOf(fields, "provider_name", "ProviderName", "provider");
+  const where = (provider || fieldOf(fields, "channel", "Channel")).toLowerCase();
   const template = BY_ID.get(id)?.find((candidate) => candidate.scope.some((scope) => where.includes(scope)));
   if (!template) return eventLabelSummary(fields, id);
   const get: Get = (...names) => fieldOf(fields, ...names);

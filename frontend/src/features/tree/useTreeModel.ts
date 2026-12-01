@@ -122,8 +122,9 @@ export function useTreeState(runId: string | null): {
         evidence: data.evidence,
         analyses: data.analyses,
         onOpenSavedSearch: (search) => {
-          applySavedSearch(search);
-          if (runId) navigate({ runId, collection: "search" });
+          if (!runId) return;
+          applySavedSearch(search, runId);
+          navigate({ runId, collection: "search" });
         },
       }),
     [

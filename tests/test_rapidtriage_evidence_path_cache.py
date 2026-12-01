@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import errno
 import json
 import os
 import sys
@@ -7,6 +8,7 @@ import tempfile
 import threading
 import unittest
 import zipfile
+from contextvars import copy_context
 from pathlib import Path
 from unittest import mock
 
@@ -174,6 +176,35 @@ class EvidencePathCacheTests(unittest.TestCase):
                 self.assertEqual(rglob.call_count, 3)
                 self.assertEqual(files_module._EVIDENCE_PATH_CACHE, {})
 
+    def test_lazy_snapshot_walk_runs_outside_scope_lock(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            path = root / "sample"
+            path.touch()
+            enable_evidence_path_cache()
+            original = files_module._walk_evidence_paths
+
+            def check_walk(*args, **kwargs):
+                self.assertFalse(files_module.current_scope().lock.locked())
+                yield from original(*args, **kwargs)
+
+            with mock.patch.object(files_module, "_walk_evidence_paths", side_effect=check_walk):
+                self.assertEqual(list(iter_evidence_paths(root)), [path])
+
+    def test_cached_stat_error_retains_windows_sharing_violation(self) -> None:
+        from rapidtriage.core.collector_errors import classify_collector_error
+
+        enable_evidence_path_cache()
+        path = files_module._SnapshotPath("synthetic-source")
+        locked = PermissionError(errno.EACCES, "synthetic read failure", str(path))
+        locked.winerror = 32
+        with mock.patch.object(Path, "stat", side_effect=locked) as stat:
+            for _ in range(2):
+                with self.assertRaises(PermissionError) as raised:
+                    path.stat()
+                self.assertEqual(classify_collector_error(raised.exception), "locked")
+            stat.assert_called_once()
+
     def test_literal_pattern_casing_follows_selected_pathlib_behavior(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)
@@ -243,10 +274,14 @@ class ConcurrentWalkPublicationTests(unittest.TestCase):
                     self.assertTrue(release.wait(20))
                 yield from rows
 
+            def collect_earlier():
+                earlier.append([p.name for p in sorted_evidence_files(root)])
+
             with mock.patch.object(files_module, "iter_evidence_files", paused):
                 worker = threading.Thread(
                     name="earlier-walk",
-                    target=lambda: earlier.append([p.name for p in sorted_evidence_files(root)]),
+                    target=copy_context().run,
+                    args=(collect_earlier,),
                 )
                 worker.start()
                 self.assertTrue(ready.wait(20))
@@ -310,6 +345,31 @@ class InRootFileAliasTests(unittest.TestCase):
             self.assertEqual([Path(row.path).name for row in rows], ["bytes.bin"])
             self.assertEqual(rows[0].details["entry_count"], 1)
             self.assertTrue(all("server" not in json.dumps(row.to_dict()) for row in rows))
+
+    def test_indexed_fingerprint_retains_alias_target_and_collection_error(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir, mock.patch.dict(
+            os.environ, RAPIDTRIAGE_COLLECTION_INDEX="1", RAPIDTRIAGE_COLLECT_ENGINE="python"
+        ):
+            root = Path(tmp_dir)
+            self.build(root)
+            (root / "sample.zip").symlink_to("bytes.bin")
+            enable_evidence_path_cache(root)
+            try:
+                before = self.fingerprint(root)
+                rows = {row["relative_path"]: row for row in before["files"]}
+                self.assertEqual(rows["sample.zip"]["sha256"], rows["bytes.bin"]["sha256"])
+                self.assertEqual(rows["sample.zip"]["hash_status"], "hashed")
+                (root / "bytes.bin").write_bytes(b"changed during the run")
+                after = self.fingerprint(root)
+                alias = next(row for row in after["files"] if row["relative_path"] == "sample.zip")
+                self.assertEqual(alias["relative_path_exact"], "sample.zip")
+                self.assertEqual(alias["link_target"], "bytes.bin")
+                self.assertEqual(alias["collection_error"], "changed during collection")
+                self.assertEqual(alias["hash_status"], "error")
+                self.assertIsNone(alias["sha256"])
+                self.assertFalse(incremental_fingerprints_equivalent(before, after))
+            finally:
+                disable_evidence_path_cache(root)
 
     def test_adding_removing_or_retargeting_an_alias_changes_the_resume_fingerprint(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

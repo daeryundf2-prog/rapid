@@ -38,6 +38,7 @@ from rapidtriage.core import local_paths
 from rapidtriage.core.docs import scan_document_candidates
 from rapidtriage.core.files import iter_evidence_paths
 from rapidtriage.core.jobs import RunJobStore
+from tests import no_browser  # noqa: F401 - no test opens a real browser
 
 TOKEN = "remote-path-test-token"
 ROOTS_ENV = "RAPIDTRIAGE_ANALYSIS_ROOTS"

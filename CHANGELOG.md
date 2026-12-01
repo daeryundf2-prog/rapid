@@ -4,6 +4,42 @@
 
 ### Added
 
+- The `herdr-sessions` collector reads terminal layouts, named sessions and recovery
+  copies. Each pane identifies its workspace, tab, working directory, worktree and
+  detected agent from `session.json`, its `session-snapshots/` and `session-backups/`
+  copies and named sessions. The session ID or session-file path links it to its transcript.
+  Launch and resume records export the program and any `--env-file` paths. Other
+  arguments stay private. Recovery copies use the time in their filename and carry
+  `layout-preserved`. Name matching ignores case, and a copy with an out-of-range
+  timestamp retains an untimed row. Pane history from `session-history.json` defaults
+  to counts and SHA-256.
+  With `pane_history_text`, the collector redacts the whole text before retaining its
+  last 8,192 characters. It also reports pane starts and exits, workspace, tab, save
+  and API events, warnings, plugins, storage settings and the last detection-rule
+  check. See `docs/ai-agent-artifacts.md` (#87).
+- The `orca-bots` collector reads `profiles/<id>/profile-state.db`, legacy
+  `orca-data.json` and bot homes in `.orca/bots`. Records cover bot identity, agent,
+  model, permission mode, request channels, chat session and member count.
+  `bot-items.sqlite` supplies item status, links and history, `bot-work.sqlite`
+  links conversations to tasks, and `orchestration.db` supplies requests, outcomes
+  and worker dispatches with their worktree (`cwd`). Background look-around and
+  tidy-up runs and suggestions are included. `SOUL.md`, `MEMORY.md` and `memory/*.md`
+  yield size, line and character counts and SHA-256. Memory revisions identify their
+  editor and added/removed line counts. The `bot_memory_text` option enables redacted,
+  length-limited text. Cloud-profile records identify linked accounts from
+  `orca-profile-index.json` and the name and seal format of session, connector and
+  service credential files. Worker arguments, environment and
+  credential contents stay private. Both agent collectors include their text opt-ins
+  in the collection cache key. See `docs/ai-agent-artifacts.md` (#88).
+- Collection can share one file index among a run's stages and providers. Set
+  `RAPIDTRIAGE_COLLECTION_INDEX=1` to opt in. Its default scanner is Python,
+  and `RAPIDTRIAGE_COLLECT_ENGINE=rust` selects the optional native scanner.
+  The default run still uses the original Python walk, as do writable runs with
+  their own output inside evidence. Runs isolate their caches, verify file identity
+  before reading, retain partial directory results and report changed inputs. Reads
+  and full-file hashes are deferred until needed. Resume can discover delta scopes
+  added since the previous run (#130).
+
 - Console verdict keys (design-viewer-keys F15–F26): R/I/X/B, the batch bar, the row menu and
   the viewer header act on one scope (`reviewScope`: two or more selected rows, else the
   viewer's row) that the status bar names before and announces after; after a verdict the
@@ -229,6 +265,32 @@
   `tests/test_collector_error_reasons.py`).
 
 ### Changed
+
+- The gallery supports adjustable tile sizes, keyboard navigation and verdicts,
+  including clearing a judged selection before advancing. It pages automatically up to
+  a bound, identifies the last loaded tile and loads further pages on request. Videos
+  use first-frame posters in a separate queue. The server limits frame size, decode
+  time and simultaneous decodes and caches posters under the run output. An unavailable
+  poster leaves a placeholder without downloading the full video (#149, #151).
+- Common row and viewer actions, including citation copying, remain on the first menu
+  level. Advanced actions open a submenu that retains the same target. The search
+  field, tree filter, help and run controls identify their scope (#148). Artifact
+  rows from a shared file display the line or value that distinguishes the record.
+  Cron entries show the execution account and schedule, and service commands render
+  as readable text (#147).
+- Document listings show page, word and extracted character counts. Character-count
+  sorting and filtering distinguish measured zero from unknown, including scanned
+  PDFs and workbooks containing only numbers. Sheet names remain searchable (#152).
+- Mobile message previews retain the export path, row index, raw timestamp and
+  timezone certainty. Explicit fields determine sender and recipient. Parsed recorded
+  times can enter the timeline, with unzoned local times identified. Media cue seeks
+  require a valid in-range time, playback waits for the examiner, and failed previews
+  offer the original. Review totals include bookmarks marked for the report (#139).
+- The timeline histogram uses two keyboard endpoints anchored to time and reports
+  a failed load. Shift selection in the grid fetches pages spanning up to 5,000
+  rows and reports the actual selection. Changing the selection or listing, or a
+  page failure, cancels the pending range. The grid command module also drops an
+  unused import (#143, #144, #145).
 
 - Console colour modes: the top bar's 색상 모드 menu (keyboard: Tab, Enter or
   ↓, arrows, Enter) and a 화면 설정 dialog (radio group, also `app.settings`
@@ -493,84 +555,97 @@
   `test_replaced_member_during_run_is_recorded_as_failure` on purpose: the
   same-size, mtime-restored edit it used is that undetected case, and the run
   now keeps its receipt when it fails (`tests/test_d30_folder_feeds.py`).
-- "다시 실행" (fresh retry) of a run whose known-good feed or rule file sat in
-  its own output folder was refused with 422: the retry writes a sibling
-  folder, so the approved feed fell outside the new run's folders. A retry
-  copies those paths unchanged, so a retry (fresh or "이어서 실행") may now read
-  the stored paths in the output folder of any run in its retry chain
-  (`retry_of_run_id` back to the first request, as requested and as resolved)
-  while that folder still passes the output-folder check; a stored path
-  outside every approved folder, or an old folder now outside the output
-  roots, is still 422 (D30 #19,
-  `tests/test_rapidtriage_remote_path_confinement.py::RetryInputFileTests`).
-- A rule file or known-good feed named through another spelling of an allowed
-  folder was refused with 422: `evidence/demo.csv` for `Evidence/demo.csv` on
-  a case-insensitive volume (the same file). The root check still compares
-  path components first; when that fails, the components after the part the
-  path shares with a root's own spelling are probed top-down with `lstat`
-  (never followed) — a link there is refused as before, so nothing outside
-  the roots is followed (no network share is reached before the refusal) —
-  and the first directory the filesystem reports as the same directory as the
-  root (`os.path.samefile`) places the path under that root. The path is
-  stored in the root's spelling, evidence roots and output folders
-  (`checked_local_path`) included. A separate look-alike folder
-  (case-sensitive volume) is still refused (D30 #18,
-  `tests/test_rapidtriage_remote_path_confinement.py::SameFolderSpellingTests`,
-  `::OutsideLinkRepointTests`).
-- A file link inside the evidence root (`sample.zip` -> `bytes.bin` in the
-  same folder) dropped out of the collectors' file list when it moved to the
-  stat-free walk (#111): the archive inventory found nothing under the alias
-  name, and the resume fingerprint stayed the same when the alias was added.
-  `iter_evidence_files` lists a file link again when its target is a regular
-  file inside the root and outside run-output folders (links out of the root,
-  to a folder or nowhere stay skipped), and the fingerprint records each
-  link's `link_target`, so adding, removing or retargeting an alias blocks
-  reuse (D30 #11, `tests/test_rapidtriage_evidence_path_cache.py::InRootFileAliasTests`).
-- Two collectors walking the same root at once inside a run: the walk that
-  started first and finished last replaced the run's file list (a file the
-  other walk had already published disappeared from later collectors), and
-  every walk wrote its `lstat` results into the shared stat memo while it ran,
-  so one path could answer `stat` from one walk and `lstat` from another (sizes
-  1 and 3 for the same file). The first finished file list and snapshot are
-  the run's (a later walk returns the published one), and a snapshot walk
-  keeps its `lstat` results to itself until it is adopted (D30 #10,
-  `tests/test_rapidtriage_evidence_path_cache.py::ConcurrentWalkPublicationTests`).
-- Past the 200 listed parser-error rows every further row was counted under
-  the reason of the last listed one (200 corrupt + 1 permission + 1 locked
-  summed as `corrupt: 202`, and the VSS next action was lost). The absorbing
-  entry now also keeps `truncated_row_error_reasons` (`{reason: count}`) and
-  the reason counts read it; older outputs count as before (D30 #14,
-  `tests/test_collector_error_reasons.py::RowReasonTests::test_reasons_beyond_the_listed_rows_keep_their_own_counts`).
-- A browser database that does not exist was counted as `corrupt` in the
-  run's parser-error reasons (the row's Korean `reason` text was no code, so
-  the row fell back to "reached the data and could not parse it").
-  `browser-parse-error` rows now carry `reason_code`, classified from the
-  exception where it was caught (missing → `io`, ACL → `permission`, a Win32
-  sharing violation → `locked`), and a row naming an `OSError` class in
-  `error_type` without any code is no longer called corrupt (D30 #13,
-  `tests/test_collector_error_reasons.py::RowReasonTests`).
-- Collector error reasons read each code in its own number space: a busy
-  SQLite DB (`SQLITE_BUSY`/`LOCKED`) was `corrupt` and is now the new reason
-  `busy` (no shadow-copy advice), a closed pipe (`EPIPE`, errno 32) was
-  `locked` with the VSS next action and is now `io`, a bad gzip/zip/tar
-  stream was `io` and is now `corrupt`, and a parser-error row with a Win32
-  `winerror` beside the mapped `EACCES` follows the `winerror` (32/33
-  `locked`, 1392/1393 `corrupt`) as exceptions already did (D30 #15,
-  `tests/test_collector_error_reasons.py::SourceSpecificCodeTests`).
-- `DELETE /api/runs/{id}` on a queued or running run returned 204 and dropped
-  it from the store while its worker kept writing: the run's status answered
-  404 and its output folder stopped counting as busy, so another run could be
-  queued into it. The store now refuses (`RunControlConflict`, HTTP 409 "대기·진행
-  중인 런은 목록에서 지울 수 없습니다…"); a finished run is removed as before (D30 #12,
-  `tests/test_remote_followup_actor.py::RemovedRunsLogTests`).
-- A case DB holding two acquisitions answered a search of the first with the
-  second's rows under the first's pointers (FTS read the newest
-  `evidence_source`). Each `run.imported` audit event now records the
-  `evidence_source` it created and the run output files it read; the index
-  serves a run only from the import whose output files are the run's, and a
-  DB that cannot prove that (several older imports, or a single one of
-  another root) falls back to the scan of the run's own outputs (D30 #1,
-  `tests/test_rapidtriage_search_index.py::CollectionAttributionTests`).
+- A run's integrity seal checks the evidence it processed. An unresolved citation
+  or forced link to another path shows an unverified reason and lists the registered
+  evidence's own check separately. A digest match identifies the algorithm used
+  (`hash_compared_algorithm`), with other digests labelled as computed. Review undo
+  accepts only the exact fields preceding the undone version and returns 422 before
+  writing a mismatch. Hidden, cleared and assignment-only marks retain their versions,
+  allowing undo after a clear and 409 responses to stale changes. Renaming an applied
+  tag records the editor in each affected mark's history and refreshes the console's
+  versions (#126).
+- Every run import records the actor, summary SHA-256 and byte count. Re-importing
+  changed bytes preserves the original owner, times and transitions, adds a
+  `job-reimported` event and archives the previous summary in
+  `runs-import-revisions.jsonl`. The revision ID links the archive to its event.
+  Identical bytes create no revision. The first re-import of a legacy entry without
+  a digest records a null `prior_summary_sha256`. Both the import endpoint and
+  `load_run_summary` require a regular summary file of at most 64 MiB. The endpoint
+  rejects directories and links outside the output roots or into evidence with 422.
+  The default case catalog has the same evidence-root checks as a named catalog
+  (403), including a startup check in remote mode (#127).
+- Artifact IDs record the `content-sha256-v3` scheme. IDs whose v2 material included
+  native decoder keys change. `scripts/artifact-id-rekey.py` reports the old, new and
+  stored IDs without modifying rows. Run audits distinguish the selected engine from
+  the one that executed E01 extraction, include the fallback reason, and leave
+  execution null where engine attribution is per row. Replay checks the executed
+  engine, using `active` for older audits. Native receipts identify the loaded module
+  build. Replay verifies and restores the event-message catalog and records what a
+  bounded folder fingerprint actually compared (#128, #146).
+- Windows group membership and service-account links require matching account
+  identity, including machine or domain scope. Registry exports and mounted offline
+  hives retain a single account identity, profile paths stay out of the SID inventory,
+  and the current control set resolves duplicate service definitions. A source that
+  shrinks during a memory-residue read now records a partial read in the row and run
+  audit in both engines (#146).
+- Pillow 13 or newer is included in the web, full and test extras. Web startup and
+  smoke scripts on macOS and Linux select Python 3.11+ and reject an older venv.
+  `rapidtriage doctor` checks `web:thumbnails`. When a decoder is missing, the
+  collector reports unavailable pixel inspection and the UI explains the missing
+  thumbnail. Structural truncation can still produce an unreadable-image finding.
+  Newly installed Pillow is detected on the next image. Collection and thumbnails
+  enforce a 64-megapixel ceiling or Pillow's lower limit. Oversized images retain
+  header dimensions and `decoder-pixel-limit` metadata without canvas or EXIF
+  decoding. The WebP guard reads RIFF dimensions for VP8, VP8L and VP8X before
+  Pillow opens the file. JPEG, PNG, GIF, BMP, TIFF and WebP are the permitted
+  thumbnail formats. A decode or decompression-bomb failure stays local to the image.
+  Both Pillow paths scale 16-bit grayscale before color signatures and average
+  hashes are calculated (#116, #128).
+- Indexed search in a case with multiple acquisitions binds each run to its
+  `run.imported` event, evidence source and output files. When an older import
+  cannot establish that link, search scans the run's own outputs. The console
+  keeps search drafts per case, submits the displayed terms, includes web records
+  in browser questions, and applies both sets of extension filters. Quoted phrases
+  and commas in regular expressions survive the field, draft, grid and viewer.
+  The API request sends the chosen edit distance only in fuzzy mode (#142, #162, #163).
+- Record previews open on the selected record, including an individual message in a
+  mailbox. A whole-mailbox row still opens all messages. Source details use the
+  current run and preserve the explanation for a missing path. Automatic hashing
+  waits for the correct file preview and mode. Event templates use the provider,
+  including for event 1102, and rendered messages preserve their own key=value text
+  (#162).
+- An unknown artifact kind returns 422. A live run accepts available and planned
+  kinds and defers rejection until the plan is known (#141). Queued and running runs
+  retain their status and output-folder reservation. The console disables removal
+  with a reason and the API returns 409. Finished runs can still be removed (#162,
+  #163).
+- Fresh and resumed retries can read a stored feed or rule from any still-approved
+  output folder in the retry chain. Both original and resolved folder spellings are
+  checked against current output roots. Alternate spellings of the same approved
+  folder are stored in the root's spelling after component checks. Out-of-root
+  links, distinct look-alike directories and folders outside current roots are
+  rejected (#163).
+- A run publishes the first completed file list and its stat metadata together.
+  Competing walkers reuse that snapshot. In-root file aliases to regular files
+  outside run output are inventoried under their alias names. Adding, removing
+  or retargeting one changes the resume fingerprint. Directory, dangling and
+  out-of-root links remain excluded (#130, #163).
+- Parser errors beyond the first 200 examples retain counts by reason in
+  `truncated_row_error_reasons`. Older outputs retain their previous count semantics.
+  Missing browser databases, access failures and sharing violations carry their own
+  reason codes. An `OSError` type without a reason code no longer implies corrupt
+  data. SQLite contention is `busy`, a broken pipe is `io`, and malformed
+  compressed data is `corrupt`. Native system error codes take precedence over a
+  mapped errno when both are present (#163).
+- Verdict and numbered-tag shortcuts use the visible rows selected at keypress,
+  including when tag lookup completes later. A fully hidden selection produces no
+  write. Similar-image searches can use a row ID for a long path, compare SHA-256
+  against the chosen reference, and show the server's reason for a conflict. Stored
+  OCR prefers the exact path, reports its own source and leaves ambiguous aliases
+  unresolved. Stem-only sidecars apply to a unique image, including in the OCR queue.
+  Non-image siblings no longer mask a sidecar. Directory lookups avoid repeated scans
+  where timestamp precision supports reuse (#146, #165).
+
 - `--replay-audit` warned about another native engine build (`빌드 SHA-256
   기록 …, 현재 …`) for an engine whose build made no row on either side: an
   engine pinned to `python` (the audit still records the loaded build) and

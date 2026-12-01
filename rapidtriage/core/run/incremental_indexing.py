@@ -6,12 +6,14 @@ import datetime as dt
 import hashlib
 import json
 import os
+import re
 from collections.abc import (
     Mapping,
     Sequence,
 )
 from pathlib import Path
 
+from .. import collection_index
 from ..files import iter_evidence_files
 from ..forensic_accuracy import build_accuracy_gate
 from ..incremental import fingerprint_file_index
@@ -37,6 +39,7 @@ __all__ = [
     "build_run_evidence_identity",
     "build_run_input_fingerprint",
     "build_stage_reuse_binding",
+    "compare_replay_input_fingerprint",
     "fingerprint_reuse_blockers",
     "hash_incremental_file_content",
     "incremental_file_record_index",
@@ -230,7 +233,7 @@ def build_run_input_fingerprint(
     root: Path,
     *,
     evidence_identity: Mapping[str, object] | None = None,
-    max_files: int = 5000,
+    max_files: int = collection_index.FINGERPRINT_FILE_LIMIT,
     max_content_hash_bytes: int = DEFAULT_INCREMENTAL_HASH_MAX_BYTES,
 ) -> dict[str, object]:
     """Build the bounded input fingerprint used for ``--resume`` decisions.
@@ -282,13 +285,16 @@ def build_run_input_fingerprint(
                     stat = path.stat()
             except OSError:
                 continue
-            relative = str(path.relative_to(root)) if root_is_dir else path.name
+            relative = path.relative_to(root).as_posix() if root_is_dir else path.name
             normalized_relative = relative.replace("\\", "/")
             content_sha256, hash_status = hash_incremental_file_content(
                 path,
                 size_bytes=stat.st_size,
                 max_content_hash_bytes=effective_max_content_hash_bytes,
             )
+            reason = collection_index.collection_error_for(path)
+            if reason:
+                content_sha256, hash_status = None, "error"
             if hash_status == "hashed":
                 content_hashed_count += 1
             elif hash_status == "error":
@@ -302,6 +308,7 @@ def build_run_input_fingerprint(
                 hasher.update(content_sha256.encode("ascii"))
             record: dict[str, object] = {
                 "relative_path": normalized_relative,
+                "relative_path_exact": relative,
                 "size_bytes": stat.st_size,
                 "mtime_ns": int(stat.st_mtime_ns),
                 "sha256": content_sha256,
@@ -310,6 +317,8 @@ def build_run_input_fingerprint(
             if link_target:
                 hasher.update(b"\0link\0" + link_target.lower().encode("utf-8", errors="replace"))
                 record["link_target"] = link_target
+            if reason:
+                record["collection_error"] = reason
             file_records.append(record)
             scanned_files += 1
             total_size += stat.st_size
@@ -737,7 +746,11 @@ def hash_incremental_file_content(
         return None, "size-excluded"
     digest = hashlib.sha256()
     try:
-        with path.open("rb") as handle:
+        if collection_index.index_for(path) is not None:
+            cached = collection_index.indexed_hashes(path, path.stat())
+            if cached is not None:
+                return cached["sha256"], "hashed"
+        with collection_index.open_content(path) as handle:
             for chunk in iter(lambda: handle.read(1024 * 1024), b""):
                 digest.update(chunk)
     except OSError:
@@ -796,6 +809,83 @@ def fingerprint_reuse_blockers(
                 "(above the hash cap or unreadable)"
             )
     return blockers
+
+
+def _valid_fingerprint_coverage(payload: Mapping[str, object]) -> bool:
+    summary, files, policy = payload.get("summary"), payload.get("files"), payload.get("content_hash_policy")
+    if not isinstance(summary, dict) or not isinstance(files, list) or not isinstance(policy, dict):
+        return False
+    if not isinstance(policy.get("max_content_hash_bytes"), int) or not isinstance(policy.get("hash_contents", True), bool):
+        return False
+    if summary.get("scanned_file_count") != len(files) or not isinstance(summary.get("truncated"), bool):
+        return False
+    for row in files:
+        if not isinstance(row, dict) or not isinstance(row.get("relative_path"), str):
+            return False
+        if "relative_path_exact" in row:
+            exact = row["relative_path_exact"]
+            if not isinstance(exact, str) or exact.replace("\\", "/") != row["relative_path"]:
+                return False
+        digest = row.get("sha256")
+        if row.get("hash_status") == "hashed":
+            if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+                return False
+        elif digest is not None or row.get("hash_status") not in ("disabled", "size-excluded", "error"):
+            return False
+    return True
+
+
+def compare_replay_input_fingerprint(
+    replay_of: Mapping[str, object], current: Mapping[str, object],
+) -> dict[str, object]:
+    """Compare the bounded input scan to the fingerprint bytes covered by the original audit."""
+    result: dict[str, object] = {"status": "unavailable", "original": None, "current": current["fingerprint"], "reasons": []}
+    expected = replay_of.get("fingerprint_file_sha256")
+    if not expected or not replay_of.get("output_dir"):
+        return {**result, "reasons": ["Original audit has no unique fingerprint file SHA-256 or location."]}
+    path = Path(str(replay_of["output_dir"])) / "rapidtriage-run-fingerprint.json"
+    try:
+        if not path.is_file():
+            return {**result, "reasons": ["Original fingerprint file is missing or unreadable."]}
+        limit = reusable_json_max_bytes()
+        with path.open("rb") as handle:
+            size = os.fstat(handle.fileno()).st_size
+            if limit and size > limit:
+                return {**result, "reasons": ["Original fingerprint exceeds the JSON read limit."]}
+            data = handle.read(size + 1)
+            if len(data) != size:
+                return {**result, "reasons": ["Original fingerprint file changed during the read."]}
+        if hashlib.sha256(data).hexdigest() != expected:
+            return {**result, "reasons": ["Original fingerprint file SHA-256 differs from the audit."]}
+        previous = json.loads(data)
+    except (OSError, ValueError) as exc:
+        return {**result, "reasons": [f"Cannot read the original fingerprint: {exc}"]}
+    if not isinstance(previous, dict) or previous.get("command") != "run-fingerprint":
+        return {**result, "reasons": ["Original file contains no run fingerprint."]}
+    digest = previous.get("fingerprint")
+    if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+        return {**result, "reasons": ["Original file contains no valid fingerprint digest."]}
+
+    result["original"] = digest
+    if not _valid_fingerprint_coverage(previous):
+        return {**result, "status": "inconclusive", "reasons": ["Original fingerprint coverage is incomplete."]}
+    reasons = fingerprint_reuse_blockers(previous, current)
+    before, after = previous["files"], current["files"]
+    if digest != current["fingerprint"]:
+        status = "different"
+    elif len(before) != len(after) or any(
+        old["relative_path"] != new["relative_path"]
+        or ("relative_path_exact" in old and old["relative_path_exact"] != new["relative_path_exact"])
+        for old, new in zip(before, after)
+    ):
+        # The aggregate lowercases names and treats literal POSIX backslashes as separators.
+        reasons.append("Recorded relative paths differ.")
+        status = "different"
+    else:
+        if any("relative_path_exact" not in row and "/" in row["relative_path"] for row in before):
+            reasons.append("Original fingerprint normalized path separators and cannot establish exact names.")
+        status = "inconclusive" if reasons else "match"
+    return {**result, "status": status, "reasons": reasons}
 
 
 def incremental_fingerprints_equivalent(

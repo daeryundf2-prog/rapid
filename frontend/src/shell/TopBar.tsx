@@ -6,7 +6,7 @@ import { CommandButton } from "../commands/CommandButton";
 import { useCommandState } from "../commands/registry";
 import { MenuButton, type MenuItem } from "../components/MenuButton";
 import { SearchOptionsButton } from "../features/case/SearchOptionsPopover";
-import { useSearchState } from "../features/case/searchState";
+import { formatSearchQuery, parseSearchQuery, useSearchState } from "../features/case/searchState";
 import { Icon } from "../icons";
 import { keyLabel } from "../shortcuts";
 import { useRoute } from "../state/hooks";
@@ -79,8 +79,22 @@ function GlobalSearch() {
   const routedQuery = route.collection === "search" ? (route.q ?? "") : "";
   const [value, setValue] = useState(routedQuery);
   const hintId = useId();
+  const mode = useSearchState((s) => s.options.mode);
 
-  useEffect(() => setValue(routedQuery), [routedQuery]);
+  // A question or saved search chosen for this run fills the field: the text shown is the text
+  // submitted, so the request never mixes the old query with the new question (D30-5).
+  const draft = useSearchState((s) => (s.runId === route.runId ? s.keywords : null));
+  // Another case starts with its own (empty) field: case A's question never waits in case B's box.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reset on every case switch too
+  useEffect(() => setValue(routedQuery), [routedQuery, route.runId]);
+  useEffect(() => {
+    if (!draft?.length) return;
+    setValue((current) =>
+      JSON.stringify(parseSearchQuery(current, mode)) === JSON.stringify(draft)
+        ? current
+        : formatSearchQuery(draft),
+    );
+  }, [draft, mode]);
 
   const onSubmit = (event: FormEvent) => {
     event.preventDefault();
@@ -94,8 +108,8 @@ function GlobalSearch() {
       announce("검색어를 입력하세요");
       return;
     }
-    // S4's search options read the keywords; the grid builds the FTS request (searchPath()).
-    useSearchState.getState().setKeywords(q.split(/[\s,]+/).filter(Boolean));
+    // S4's search options read the keywords; the grid builds the request from the routed text.
+    useSearchState.getState().submitQuery(q, route.runId);
     openCollection("search", { q });
     // The analyst's next key is J: hand focus to the results grid once it renders.
     focusGridWhenReady();
@@ -104,15 +118,19 @@ function GlobalSearch() {
   return (
     <search className="global-search" aria-label="전체 검색">
       <form onSubmit={onSubmit}>
-        <Icon name="search" className="global-search-icon" />
+        <label htmlFor={GLOBAL_SEARCH_ID} className="global-search-icon">
+          <Icon name="search" />
+          <span className="visually-hidden">전체 검색어</span>
+        </label>
         <input
           id={GLOBAL_SEARCH_ID}
           type="search"
           value={value}
-          aria-label="전체 검색어"
+          // The scope, not a bare "검색어": this box searches the whole run, not the open list.
+          aria-label="이 런 전체에서 검색"
           aria-describedby={hintId}
           aria-disabled={route.runId ? undefined : true}
-          placeholder={route.runId ? "전체 검색 (Enter)" : NO_RUN_REASON}
+          placeholder={route.runId ? "이 런 전체에서 검색 (Enter)" : NO_RUN_REASON}
           onChange={(event) => setValue(event.target.value)}
         />
         <span id={hintId} className="visually-hidden">
@@ -196,7 +214,12 @@ export function TopBar() {
         <Slot name="case-picker" fallback={<CasePickerFallback />} />
         {/* Evidence integrity seal (F8): stays visible at every width, compact on phones. */}
         <Slot name="integrity-seal" />
-        <CommandButton command="case.run-dialog" variant="ghost" label="실행" testId="run-dialog-button" />
+        <CommandButton
+          command="case.run-dialog"
+          variant="ghost"
+          label="새 런 시작…"
+          testId="run-dialog-button"
+        />
       </div>
       <div className="topbar-search">
         {hasCase ? <GlobalSearch /> : null}

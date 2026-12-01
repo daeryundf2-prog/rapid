@@ -222,7 +222,7 @@ test("Q-F12: empty families are hidden; the toggle's n matches; the choice survi
   await page.getByTestId("tree-empty-toggle").click();
   await expect(tree.locator("[data-hidden-empty]")).toHaveCount(0);
   const hiddenName = "위치·여행";
-  await page.getByRole("searchbox", { name: "트리 검색" }).fill("위치");
+  await page.getByRole("searchbox", { name: "왼쪽 패널에서 찾기" }).fill("위치");
   await expect(tree.getByRole("treeitem", { name: new RegExp(`^${hiddenName}`) })).toBeVisible();
 });
 
@@ -319,14 +319,13 @@ test("Q-F14/Q-F15: R/X/B marks show one verdict glyph each, never a row tint; th
   const viewer = page.getByRole("region", { name: "원본 뷰어" });
   await viewer.getByRole("tab", { name: /메타/ }).click();
   const tail = viewer.getByTestId("evidence-info");
-  await expect(tail.getByRole("term")).toHaveText([
-    "소스",
-    "복구 방법",
-    "삭제된 출처",
-    "위치",
-    "증거 번호",
-    "파서 버전",
-    "원본 행",
-  ]);
+  // Facts without a value fold into "값 없음 n/7" (#138); expanding it shows all seven, each with
+  // its value or the reason it has none.
+  await expect(tail.getByRole("term").first()).toBeVisible();
+  const empty = tail.getByTestId("evidence-info-empty");
+  if (await empty.count()) await empty.locator("summary").click();
+  await expect
+    .poll(async () => (await tail.getByRole("term").allInnerTexts()).map((t) => t.trim()).sort())
+    .toEqual(["소스", "복구 방법", "삭제된 출처", "위치", "증거 번호", "파서 버전", "원본 행"].sort());
   for (const dd of await tail.getByRole("definition").allInnerTexts()) expect(dd.trim()).not.toBe("—");
 });

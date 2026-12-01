@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from ..ai_agent_kinds import AI_AGENT_LABELS
+from ..collection_index import FINGERPRINT_HASH_LIMIT
 from ..extract import SUPPORTED_DOC_KINDS
 
 __all__ = [
@@ -178,5 +179,5 @@ SCHEDULER_REPORT_GRADE_BLOCKERS = [
     "cross-platform-worker-quota-validation-required",
     "priority-starvation-regression-required",
 ]
-DEFAULT_INCREMENTAL_HASH_MAX_BYTES = 16 * 1024 * 1024
+DEFAULT_INCREMENTAL_HASH_MAX_BYTES = FINGERPRINT_HASH_LIMIT
 DEFAULT_REUSABLE_JSON_MAX_BYTES = 4 * 1024 * 1024 * 1024

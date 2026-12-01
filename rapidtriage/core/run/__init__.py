@@ -30,6 +30,7 @@ from pathlib import Path
 
 from ... import __version__
 from ...artifacts import all_providers, clear_collect_cache
+from .. import collection_index
 from ..approved_inputs import FileIdentity
 from ..archive_image import (
     ArchiveImageExtractionError,
@@ -51,6 +52,7 @@ from ..audit import (
     write_audit_record,
 )
 from ..carving import CarvingError, run_bounded_carving
+from ..collection_scope import scopes as collection_scopes
 from ..columnar_store import (
     ColumnarStoreUnavailable,
     convert_jsonl_to_parquet,
@@ -80,6 +82,10 @@ from ..e01 import (
     extract_e01_to_directory,
     is_e01_path,
 )
+from ..e01_extract_engine import (
+    E01_EXTRACT_METADATA_PREFIX,
+    E01_PYTHON_EXTRACT_ENGINE_LABEL,
+)
 from ..extract import (
     DEFAULT_EXTRACT_MANIFEST_NAME,
     SUPPORTED_DOC_KINDS,
@@ -93,6 +99,7 @@ from ..files import (
     MOBILE_INNER_INDEX_NAME,
     disable_evidence_path_cache,
     enable_evidence_path_cache,
+    inner_dir_pruned_below,
     path_is_within,
     register_run_output_dir,
     register_tool_output_dir,
@@ -119,7 +126,7 @@ from ..input_root import (
     derive_child_input_root,
     resolve_input_root,
 )
-from ..native_engines import engine_statuses
+from ..native_engines import PYTHON, collection_index_enabled, engine_statuses
 from ..reporting import (
     build_run_report_context,
     render_run_markdown_report,
@@ -501,6 +508,17 @@ def run_triage_mode(
         available = ", ".join(sorted(IMPLEMENTED_RUN_MODES))
         raise RunModeError(f"run mode '{normalized_mode}' is not implemented yet (currently available: {available})")
 
+    eventlog_options = (collector_options or {}).get("eventlog") or {}
+    if eventlog_options.get("message_catalog_path"):
+        catalog_path = Path(str(eventlog_options["message_catalog_path"])).expanduser().resolve()
+        revision = known_good_feed_sha256(catalog_path)
+        if not revision or eventlog_options.get("message_catalog_sha256", revision) != revision:
+            raise RunModeError(f"message_catalog_path: cannot verify the message catalog at {catalog_path}")
+        collector_options = {
+            **collector_options,
+            "eventlog": {**eventlog_options, "message_catalog_path": str(catalog_path), "message_catalog_sha256": revision},
+        }
+
     profile = RUN_PROFILES[normalized_mode]
     if not extract_enabled:
         # Extraction is opt-in (--extract). RUN_PROFILES still documents the
@@ -606,12 +624,32 @@ def run_triage_mode(
         progress.complete_stage("prepare")
         # Every provider walks the same evidence tree; the run-scoped path
         # cache makes each tree walk happen once per run (see core/files.py).
-        enable_evidence_path_cache()
         # R6 S2: this run's own adb copy folder is the only ``mobile-inner`` pruned from walks.
         own_inner_dir = output_dir / MOBILE_INNER_DIR_NAME
         register_tool_output_dir(own_inner_dir)
         register_run_output_dir(output_dir)
+        # A writable run can intentionally include its own changing output as evidence.
+        # Retain the original lazy provider snapshot and live files/docs reads in this layout.
+        live_output = (
+            path_is_within(output_dir, input_root.root_path)
+            and not inner_dir_pruned_below(input_root.root_path, output_dir)
+        )
+        use_index = not live_output and collection_index_enabled()
+        cache_enabled = False
         try:
+            if not use_index:
+                enable_evidence_path_cache()
+            else:
+                enable_evidence_path_cache(
+                    input_root.root_path, scan_root=resolve_scan_root(input_root.root_path, profile),
+                    # Fingerprint, media and duplicate digests belong to their tasks,
+                    # where progress and cooperative cancellation are available.
+                    prefetch_hashes=False,
+                    files_enabled=progress.task_should_run("files"),
+                    scratch_parent=output_dir.parent,
+                    signature_scan=progress.task_should_run("windows-filesystem"),
+                )
+            cache_enabled = True
             summary_payload = _run_triage_stages(
                 input_root,
                 image_result,
@@ -643,6 +681,7 @@ def run_triage_mode(
                 collector_options=collector_options,
                 case_db=case_db,
                 stage_reuse_blocked=stage_reuse_blocked,
+                live_output=live_output,
                 skip_groups=plan["options"]["skip_groups"],
                 skip_tasks=plan["options"]["skip_tasks"],
                 e01_partition_start_sector=e01_partition_start_sector,
@@ -652,7 +691,8 @@ def run_triage_mode(
         finally:
             unregister_tool_output_dir(own_inner_dir)
             unregister_run_output_dir(output_dir)
-            disable_evidence_path_cache()
+            if cache_enabled:
+                disable_evidence_path_cache(input_root.root_path if use_index else None)
     except BaseException as exc:
         control_watcher.stop()
         progress.fail(exc)
@@ -758,6 +798,7 @@ def _run_triage_stages(
     collector_options: Mapping[str, Mapping[str, object]] | None = None,
     case_db: bool = True,
     stage_reuse_blocked: bool = False,
+    live_output: bool = False,
     skip_groups: Sequence[str] = (),
     skip_tasks: Sequence[str] = (),
     e01_partition_start_sector: int | None = None,
@@ -838,6 +879,10 @@ def _run_triage_stages(
     )
     fingerprint_root = input_root.root_path
     current_fingerprint = build_run_input_fingerprint(fingerprint_root, evidence_identity=evidence_identity)
+    replay_comparison = None
+    if replay_of:
+        replay_comparison = compare_replay_input_fingerprint(replay_of, current_fingerprint)
+        replay_of = {**replay_of, "input_comparison": replay_comparison}
     finish_stage("fingerprint")
     previous_fingerprint = (
         load_reusable_json(
@@ -1611,7 +1656,11 @@ def _run_triage_stages(
         extra_steps=[*planned_out_steps, triage_step, derived_step],
         plan=final_plan,
     )
+    if changes := collection_index.collection_errors():
+        summary_payload["collection_errors"] = changes
     audit_output = output_dir / "rapidtriage-run-audit.json"
+    if replay_comparison:
+        summary_payload["replay_input_comparison"] = replay_comparison
     summary_payload["audit"] = str(audit_output)
     summary_payload["search_backend"] = str(case_db_record["search_backend"])
     summary_payload["case_db"] = dict(case_db_record)
@@ -1764,11 +1813,16 @@ def _run_triage_stages(
                 for key, value in (getattr(image_result, "recovered_root_manifest", None) or {}).items()
                 if key.startswith("native_e01_extract_engine")
             },
-            "tool_build": run_tool_build_identity(((collector_options or {}).get("eventlog") or {}).get("evtx_engine")),
+            "tool_build": run_tool_build_identity(
+                ((collector_options or {}).get("eventlog") or {}).get("evtx_engine"),
+                executed=native_engine_executions(getattr(image_result, "recovered_root_manifest", None)),
+                live_output=live_output,
+            ),
         },
         input_root=input_root,
         notes=[
             *plan_audit_notes(final_plan),
+            *short_read_audit_notes(artifact_payloads),
             AUDIT_OUTPUT_SNAPSHOT_NOTE,
         ],
         input_records=[
@@ -1833,15 +1887,53 @@ KNOWN_GOOD_FEED_ARCHIVE_DIR_NAME = "rapidtriage-known-good-feeds"
 COLUMNAR_ARTIFACTS_SIDECAR_NAME = "rapidtriage-columnar-artifacts-sidecar.json"
 
 
-def run_tool_build_identity(evtx_engine: object = None) -> dict[str, object]:
+def native_engine_executions(image_manifest: Mapping[str, object] | None) -> dict[str, dict[str, str]]:
+    """Per native engine that processed a run-level input, the engine that ran and why not Rust.
+
+    The E01 extraction is the run's one such input (``recovered_root_manifest`` of the image):
+    ``native_e01_extract_engine*`` when the Rust engine ran or a requested/attempted one fell back
+    (also at run time, on this image), else Python when the in-process extractor ran. Other
+    extraction tools and directory inputs give no entry. Every other engine decodes per file and
+    names itself in the rows (``native_*_engine``)."""
+    manifest = image_manifest or {}
+    prefix = E01_EXTRACT_METADATA_PREFIX
+    if manifest.get(prefix):
+        return {"e01-extract": {"engine": str(manifest[prefix]), "fallback_reason": str(manifest.get(f"{prefix}_fallback_reason") or "")}}
+    if manifest.get("engine") == E01_PYTHON_EXTRACT_ENGINE_LABEL:
+        return {"e01-extract": {"engine": PYTHON, "fallback_reason": ""}}
+    return {}
+
+
+def run_tool_build_identity(
+    evtx_engine: object = None, *, live_output: bool = False, executed: Mapping[str, Mapping[str, str]] | None = None
+) -> dict[str, object]:
     """Version and source digest of the rapidtriage package that ran, and its native engines.
 
-    ``native_engines`` (:func:`~rapidtriage.core.native_engines.engine_statuses`) names, per
-    engine, the one this run's rows use (``active``: Rust or Python, and why Python) and the loaded
-    Rust build (file, sha256, version, source digest): the package digest covers no compiled
-    engine. ``evtx_engine`` is the eventlog collector option (``collector_options``), which
-    overrides the environment for EVTX, so the EVTX entry is the selection the rows got."""
-    return {**package_source_identity(), "native_engines": engine_statuses(str(evtx_engine) if evtx_engine else None)}
+    ``native_engines`` names per engine (:func:`~rapidtriage.core.native_engines.engine_statuses`)
+    the loaded Rust build (file, sha256, version, source digest: the package digest covers no
+    compiled engine) and the engine selected from it and the request (``selected``; why Python in
+    ``fallback_reason``). ``executed`` (:func:`native_engine_executions`) is the engine that
+    processed the run's input and why it is not the selected one (``executed_fallback_reason``):
+    a Rust engine that fails on an input hands it to Python while its build still loads. ``None``
+    when the engine had no run-level input; its rows name the engine that decoded them.
+    The legacy active selection is unambiguous when there was no runtime fallback.
+    ``evtx_engine`` is the eventlog collector option (``collector_options``), which overrides the
+    environment for EVTX, so the EVTX entry is the selection the rows got."""
+    outcomes = executed or {}
+    engines = []
+    for status in engine_statuses(str(evtx_engine) if evtx_engine else None):
+        entry = dict(status)
+        if live_output and status["engine"] == "collect":
+            entry["active"] = PYTHON
+            entry["fallback_reason"] = "live-output-in-evidence: Python reads the changing run output"
+        outcome = outcomes.get(str(status["engine"]))
+        entry["selected"] = entry["active"]
+        entry["executed"] = outcome["engine"] if outcome else None
+        entry["executed_fallback_reason"] = outcome["fallback_reason"] if outcome else ""
+        if outcome and outcome["engine"] != entry["selected"]:
+            del entry["active"]
+        engines.append(entry)
+    return {**package_source_identity(), "native_engines": engines}
 
 
 @functools.cache
@@ -1879,6 +1971,17 @@ def plan_control_requests(plan: Mapping[str, object] | None) -> list[dict[str, o
     return [dict(item) for item in requests if isinstance(item, Mapping)] if isinstance(requests, list) else []
 
 
+def short_read_audit_notes(artifact_payloads: Mapping[str, Mapping[str, object]]) -> list[str]:
+    notes = []
+    for kind, payload in sorted(artifact_payloads.items()):
+        errors = payload.get("parser_errors")
+        if isinstance(errors, list):
+            for error in errors:
+                if isinstance(error, Mapping) and error.get("error_type") == "ShortReadError":
+                    notes.append(f"{kind}: {error.get('path')}: {error.get('message')}")
+    return notes
+
+
 def plan_audit_notes(plan: Mapping[str, object] | None) -> list[str]:
     """Korean audit notes: one per skipped/cancelled/partial plan task ("부분 런: ...")."""
     if not isinstance(plan, Mapping):
@@ -1896,8 +1999,11 @@ def plan_audit_notes(plan: Mapping[str, object] | None) -> list[str]:
                 continue
             requested = task.get("requested_by") if isinstance(task.get("requested_by"), Mapping) else {}
             who = f"{requested.get('actor')}, {requested.get('at')}" if requested else "사유 기록"
+            label = labels[status]
+            if status == "partial" and not requested and task.get("parser_error_count"):
+                label = "일부 완료(읽기 오류)"
             notes.append(
-                f"부분 런: 그룹 {group.get('label')} · 태스크 {task.get('label')} {labels[status]} ({who}) — {task.get('reason') or ''}"
+                f"부분 런: 그룹 {group.get('label')} · 태스크 {task.get('label')} {label} ({who}) — {task.get('reason') or ''}"
             )
     if plan.get("outcome") in {"partial", "cancelled"}:
         notes.append(f"런 결과: {plan.get('outcome')}")
@@ -2345,7 +2451,10 @@ def collect_artifact_stages(
         check_memory(kind)
 
     if pending or delta_pending:
-        executor = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="rapidtriage-artifact")
+        executor = ThreadPoolExecutor(
+            max_workers=max_workers, thread_name_prefix="rapidtriage-artifact",
+            initializer=collection_scopes.set, initargs=(collection_scopes.get(),),
+        )
         try:
             futures: dict[object, tuple[str, str, Path, object]] = {}
             # Run plan (P2 §3.3 b): only ``max_workers`` providers are submitted
