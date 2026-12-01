@@ -392,6 +392,12 @@ describe("chips and saved condition sets", () => {
       content: ["image"],
     });
     expect(normalizeFilters({ hours: "bad" }).hours).toBeUndefined();
+    // A saved 계열 set (계열 개요 → 타임라인) reapplies its family; non-strings are dropped.
+    saveCondition("계열 EVTX", { ...filters, family: ["eventlog"] });
+    expect(savedConditions().find((entry) => entry.name === "계열 EVTX")?.filters.family).toEqual([
+      "eventlog",
+    ]);
+    expect(normalizeFilters({ family: ["eventlog", 3, ""] }).family).toEqual(["eventlog"]);
   });
 });
 

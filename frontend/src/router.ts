@@ -175,6 +175,11 @@ export interface Route {
   content?: string[];
   /** Coordinate box `lat0,lon0,lat1,lon1` (map view cluster), URL `geo=`. */
   geo?: string;
+  /**
+   * Timeline event families (계열 개요 → 타임라인: `details.kind` of an artifact event, else
+   * `files` / `docs`), URL `family=evtx,prefetch`; the timeline listing only (server `family=`).
+   */
+  family?: string[];
 }
 
 /** fs-tree special nodes the files listing filters (`GET /files?special=`). */
@@ -443,6 +448,9 @@ export function parseHash(hash: string): Route {
       // 위치 상자: located rows are artifact rows (the server takes geo= on /artifacts only).
       const box = safeDecode(value);
       if (parseGeo(box)) route.geo = box;
+    } else if (key === "family" && value && route.collection === "timeline") {
+      const list = listParam(value);
+      if (list.length) route.family = list;
     } else if (key === "ext" && value) {
       const list = listParam(value);
       if (list.length) route.ext = list;
@@ -510,6 +518,8 @@ export function serializeRoute(route: Route): string {
   if (route.partial) query.push("partial=1");
   if (route.content?.length) query.push(`content=${route.content.map(encodeURIComponent).join(",")}`);
   if (route.geo) query.push(`geo=${route.geo}`);
+  if (collection === "timeline" && route.family?.length)
+    query.push(`family=${route.family.map(encodeURIComponent).join(",")}`);
   if (route.flagGrade) query.push(`flag_grade=${route.flagGrade}`);
   for (const id of route.flags ?? []) query.push(`flag=${encodeURIComponent(id)}`);
   for (const field of RECORD_FIELD_KEYS) {

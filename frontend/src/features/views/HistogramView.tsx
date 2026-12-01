@@ -43,13 +43,20 @@ import {
 import { useAutoLoad, useViewRows } from "./useViewRows";
 import { EmptyState, ErrorState, LoadingCard } from "./ViewState";
 
-/** The run's timeline histogram; `window` (inclusive ISO bounds) buckets only that range, finer. */
+/**
+ * The run's timeline histogram; `window` (inclusive ISO bounds) buckets only that range, finer;
+ * `group: "kind"` keys the per-bucket counts by artifact family instead of source (계열 개요).
+ */
 export function fetchTimelineHistogram(
   runId: string,
   signal?: AbortSignal,
   window?: { from: string; to: string },
+  group?: "kind",
 ): Promise<TimelineHistogramPayload> {
-  const query = window ? `?${new URLSearchParams(window).toString()}` : "";
+  const params = new URLSearchParams(window);
+  if (group) params.set("group", group);
+  const text = params.toString();
+  const query = text ? `?${text}` : "";
   return api<TimelineHistogramPayload>(`/api/runs/${encodeURIComponent(runId)}/timeline-histogram${query}`, {
     signal,
   });
@@ -103,7 +110,11 @@ function TimelineHistogram({ runId }: { runId: string }) {
   const hasFilter = filterFrom !== null || filterTo !== null;
   // GET /timeline-histogram takes no row conditions: say so instead of implying they shaped the bars.
   const unappliedConditions =
-    hasClock(filters) || Boolean(filters.partial) || Boolean(filters.content?.length) || Boolean(filters.geo);
+    hasClock(filters) ||
+    Boolean(filters.partial) ||
+    Boolean(filters.content?.length) ||
+    Boolean(filters.geo) ||
+    Boolean(filters.family?.length);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: reset when the bars change
   useEffect(() => {
@@ -302,8 +313,8 @@ function TimelineHistogram({ runId }: { runId: string }) {
         ) : null}
         {unappliedConditions ? (
           <span className="hist-filter" role="note">
-            조건 미적용: 요일·시간대·부분 결과·콘텐츠 유형·위치 조건은 이 막대(타임라인 전체)에 적용되지
-            않습니다.
+            조건 미적용: 요일·시간대·부분 결과·콘텐츠 유형·위치·계열 조건은 이 막대(타임라인 전체, 모든
+            계열)에 적용되지 않습니다.
           </span>
         ) : null}
         {hasFilter ? (

@@ -182,6 +182,19 @@ describe("condition line (U-F8)", () => {
     expect(savedConditions()).toEqual([]);
   });
 
+  it("a saved 계열 set applied outside the timeline leaves its family out (no chip a request ignores)", () => {
+    saveCondition("계열 EVTX", { ...EMPTY_FILTERS, from: "2026-01-01T00:00", family: ["eventlog"] });
+    bar();
+    fireEvent.click(screen.getByTestId("filter-popover-button"));
+    const panel = screen.getByRole("dialog", { name: "조건" });
+    // Said visibly before it is applied: 계열 only applies on the timeline.
+    expect(within(panel).getByText("계열 조건은 타임라인에서만 적용됩니다")).toBeTruthy();
+    fireEvent.click(within(panel).getByRole("button", { name: "계열 EVTX" }));
+    expect(useFilterStore.getState().filters.from).toBe("2026-01-01T00:00");
+    expect(useFilterStore.getState().filters.family).toBeUndefined();
+    removeSavedCondition("계열 EVTX");
+  });
+
   it("keeps the three most recent time ranges; storage failures are harmless", () => {
     rememberRange({ from: "2026-01-01T00:00" });
     rememberRange({ from: "2026-02-01T00:00", to: "2026-02-02T00:00" });

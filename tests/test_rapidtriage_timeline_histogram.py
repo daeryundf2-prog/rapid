@@ -115,6 +115,51 @@ class TimelineHistogramTests(unittest.TestCase):
             )
             self.assertEqual(bucket["count"], listed, bucket)
 
+    def test_group_kind_keys_artifact_events_by_family(self) -> None:
+        payload = {
+            "events": [
+                {"timestamp": "2024-01-01T10:00:00Z", "source": "artifacts", "details": {"kind": "browser"}},
+                {"timestamp": "2024-01-01T10:10:00Z", "source": "artifacts", "details": {"kind": "browser"}},
+                {"timestamp": "2024-01-01T11:00:00Z", "source": "artifacts", "details": {"kind": "eventlog"}},
+                {"timestamp": "2024-01-01T12:00:00Z", "source": "files"},
+                {"timestamp": "2024-01-01T12:30:00Z", "source": "artifacts", "details": {"kind": " "}},
+                # A document's details.kind is its file type, not a family: it stays `docs`.
+                {"timestamp": "2024-01-01T12:40:00Z", "source": "docs", "details": {"kind": "pdf"}},
+            ]
+        }
+        by_kind = build_timeline_histogram(payload, group="kind")
+        self.assertEqual(by_kind["group"], "kind")
+        self.assertEqual(
+            {item["name"]: item["count"] for item in by_kind["sources"]},
+            {"browser": 2, "eventlog": 1, "files": 1, "artifacts": 1, "docs": 1},
+        )
+        self.assertEqual(by_kind["other_sources"], [])
+        by_source = build_timeline_histogram(payload)
+        # The default response keeps its shape (no new keys).
+        self.assertNotIn("group", by_source)
+        self.assertNotIn("other_sources", by_source)
+        self.assertEqual({item["name"] for item in by_source["sources"]}, {"artifacts", "files", "docs"})
+        # Same buckets either way: only the per-bucket keys differ.
+        self.assertEqual([b["count"] for b in by_kind["buckets"]], [b["count"] for b in by_source["buckets"]])
+        # Families past the named rows fold into `__other__` and are listed by name.
+        capped = build_timeline_histogram(payload, group="kind", max_source_rows=2)
+        self.assertEqual([item["name"] for item in capped["sources"]], ["browser", "artifacts"])
+        self.assertEqual(capped["other_sources"], ["docs", "eventlog", "files"])
+
+    def test_group_kind_and_instants_only_combine(self) -> None:
+        # Both opt-ins at once: family keys over only the events a time condition can select.
+        payload = {
+            "events": [
+                {"timestamp": "2024-01-01T10:00:00Z", "timezone": "UTC", "source": "artifacts", "details": {"kind": "browser"}},
+                {"timestamp": "2024-01-01T10:05:00", "timezone": "local-unknown", "source": "artifacts", "details": {"kind": "browser"}},
+                {"timestamp": "2024-01-01T11:00:00Z", "source": "artifacts", "details": {"kind": "eventlog"}},
+            ]
+        }
+        result = build_timeline_histogram(payload, group="kind", instants_only=True)
+        self.assertEqual(result["group"], "kind")
+        self.assertEqual(result["zone_undetermined_events"], 1)
+        self.assertEqual({item["name"]: item["count"] for item in result["sources"]}, {"browser": 1, "eventlog": 1})
+
 
 if __name__ == "__main__":
     unittest.main()

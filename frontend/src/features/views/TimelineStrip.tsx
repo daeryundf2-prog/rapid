@@ -171,7 +171,14 @@ export function TimelineStrip({ runId }: { runId: string }) {
           <span className="tl-strip-span">
             {range ? rangeText(range, tz) : `전체 기간 ${formatTimeRange(spanFrom, spanTo, tz)}`}
           </span>
-          <span className="tl-strip-count">{total.toLocaleString("ko-KR")}건</span>
+          <span
+            className="tl-strip-count"
+            title={
+              filters.family?.length ? "시간 개요는 계열 조건 없이 모든 계열의 이벤트를 셉니다" : undefined
+            }
+          >
+            {total.toLocaleString("ko-KR")}건{filters.family?.length ? " (모든 계열)" : ""}
+          </span>
         </span>
         <button
           type="button"

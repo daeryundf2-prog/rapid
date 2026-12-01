@@ -22,6 +22,9 @@ export interface TimelineHistogramPayload {
   /** `instants=1` only: zone-undetermined wall clocks left out of the buckets. */
   zone_undetermined_events?: number;
   sources: Array<{ name: string; count: number }>;
+  /** `group=kind` only: the grouping, and the family keys folded into `__other__`. */
+  group?: string;
+  other_sources?: string[];
   buckets: Array<{
     index: number;
     start: string;

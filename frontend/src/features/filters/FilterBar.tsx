@@ -13,6 +13,7 @@ import { VerdictShape } from "../../components/VerdictGlyph";
 import type { ReviewStatus } from "../../contracts/collection";
 import { Icon } from "../../icons";
 import { useTimezone } from "../../state/hooks";
+import { useAppStore } from "../../state/store";
 import { toZonedInput, zonedInputToBound, zoneShort } from "../../utils/time";
 import { type Grade, useCatalog } from "../flags/catalog";
 import { REVIEW_LABELS } from "../grid/columns/common";
@@ -394,6 +395,8 @@ function RecentRanges({ onPick }: { onPick: (range: TimeRange) => void }) {
 /** Saved condition sets (U-F8 "조건 저장"): apply one, or delete it. */
 function SavedConditions({ onApply }: { onApply: (saved: SavedCondition) => void }) {
   const [list, setList] = useState(savedConditions);
+  const onTimeline = useAppStore((s) => s.route.collection === "timeline");
+  const noteId = useId();
   useEffect(() => {
     const refresh = () => setList(savedConditions());
     window.addEventListener("rapidtriage:conditions-saved", refresh);
@@ -404,21 +407,35 @@ function SavedConditions({ onApply }: { onApply: (saved: SavedCondition) => void
     <fieldset className="popover-section" aria-label="저장한 조건">
       <legend className="popover-title">저장한 조건</legend>
       <ul className="filter-saved">
-        {list.map((saved) => (
-          <li key={saved.name} className="filter-saved-item">
-            <button type="button" className="grid-btn grid-btn-quiet" onClick={() => onApply(saved)}>
-              {saved.name}
-            </button>
-            <button
-              type="button"
-              className="chip-remove"
-              aria-label={`${saved.name} 저장한 조건 삭제`}
-              onClick={() => setList(removeSavedCondition(saved.name))}
-            >
-              <Icon name="close" />
-            </button>
-          </li>
-        ))}
+        {list.map((saved, index) => {
+          // 계열 is the timeline listing's condition: said before the set is applied elsewhere.
+          const familyOff = !onTimeline && Boolean(saved.filters.family?.length);
+          return (
+            <li key={saved.name} className="filter-saved-item">
+              <button
+                type="button"
+                className="grid-btn grid-btn-quiet"
+                aria-describedby={familyOff ? `${noteId}-${index}` : undefined}
+                onClick={() => onApply(saved)}
+              >
+                {saved.name}
+              </button>
+              {familyOff ? (
+                <span id={`${noteId}-${index}`} className="filter-empty">
+                  계열 조건은 타임라인에서만 적용됩니다
+                </span>
+              ) : null}
+              <button
+                type="button"
+                className="chip-remove"
+                aria-label={`${saved.name} 저장한 조건 삭제`}
+                onClick={() => setList(removeSavedCondition(saved.name))}
+              >
+                <Icon name="close" />
+              </button>
+            </li>
+          );
+        })}
       </ul>
     </fieldset>
   );
@@ -710,8 +727,18 @@ export function FilterBar(props: FilterBarProps) {
             {variant === "explore" ? (
               <SavedConditions
                 onApply={(saved) => {
-                  setFilters({ ...saved.filters, columns: filters.columns });
-                  announce(`저장한 조건을 적용했습니다: ${saved.name}`);
+                  // 계열 is the timeline listing's condition (`family=`): elsewhere it would show a
+                  // chip no request applies, so it is left out there and said so.
+                  const offTimeline = useAppStore.getState().route.collection !== "timeline";
+                  const dropFamily = offTimeline && Boolean(saved.filters.family?.length);
+                  setFilters({
+                    ...saved.filters,
+                    columns: filters.columns,
+                    ...(dropFamily ? { family: undefined } : {}),
+                  });
+                  announce(
+                    `저장한 조건을 적용했습니다: ${saved.name}${dropFamily ? " (계열 조건은 타임라인에서만 적용됩니다)" : ""}`,
+                  );
                 }}
               />
             ) : null}

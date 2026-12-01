@@ -28,6 +28,10 @@ Query parameters (all optional, AND-ed with each other and with the listing's ot
   ``/artifacts`` only -- ``/files`` and ``/timeline`` answer a Korean 422). Lower edges are
   inclusive, upper edges exclusive (``lat_min <= lat < lat_max``) except at 90 / 180; a box with
   ``lon_min > lon_max`` crosses the antimeridian (``lon >= lon_min`` or ``lon < lon_max``).
+* ``family`` -- repeatable or comma-joined timeline event families (:func:`event_family`: an
+  artifact event's ``details.kind``, else ``files`` / ``docs``; the 계열 개요's ``group=kind``
+  histogram keys): the event's family is one of them. ``/timeline`` only (the other listings do
+  not declare it, so it is the strict-filter 422 there).
 
 Row time (keep aligned with the console's row mapping): artifacts = the first *parseable* scalar
 of ``details`` among ``artifact_sort.TIME_KEYS`` (an unparseable value falls through to the next
@@ -48,8 +52,8 @@ import re
 import threading
 from array import array
 from collections import OrderedDict
-from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from ...core.filetime import LOCAL_TIMEZONE_LABELS
@@ -550,6 +554,36 @@ def parse_content(values: Sequence[str]) -> frozenset[str] | None:
     return frozenset(parts)
 
 
+def event_family(event: Mapping[str, object]) -> str:
+    """The artifact family (``details.kind``, e.g. ``browser``) of a timeline event, else its source.
+
+    The ``group=kind`` histogram key and the ``family`` condition: one row per family in the
+    console's 계열 개요. Only artifact events (``source == "artifacts"``) take their ``details.kind``;
+    file and document events keep their source (``files`` / ``docs``) — a document's
+    ``details.kind`` is its file type.
+    """
+    source = str(event.get("source") or event.get("event_type") or "unknown")
+    details = event.get("details")
+    kind = details.get("kind") if source == "artifacts" and isinstance(details, Mapping) else None
+    if isinstance(kind, str) and kind.strip():
+        return kind.strip()
+    return source
+
+
+MAX_FAMILIES = 512
+
+
+def parse_family(values: Sequence[str]) -> frozenset[str] | None:
+    parts = _split(values)
+    if not parts:
+        return None
+    if len(parts) > MAX_FAMILIES:
+        raise ValueError(f"family 값이 너무 많습니다(최대 {MAX_FAMILIES}개)")
+    for part in parts:
+        _check_text("family", part)
+    return frozenset(parts)
+
+
 def parse_geo(raw: str | None) -> tuple[float, float, float, float] | None:
     text = _check_text("geo", (raw or "").strip())
     if not text:
@@ -607,6 +641,8 @@ class RowConditions:
     partial: bool = False
     content: frozenset[str] | None = None
     geo: tuple[float, float, float, float] | None = None
+    # Timeline event families (:func:`event_family`; ``/timeline`` only).
+    family: frozenset[str] | None = None
 
     @property
     def clock(self) -> bool:
@@ -653,10 +689,18 @@ class RowConditions:
                 return False
             if not in_geo_box(point, self.geo):
                 return False
+        if self.family is not None and event_family(row) not in self.family:
+            return False
         return True
 
     def predicate(self, collection: str, ntfs_time: NtfsTime | None = None) -> Callable[[Mapping[str, object]], bool]:
         return lambda row: self.matches(row, collection, ntfs_time)
+
+    def without_family(self) -> RowConditions | None:
+        """The same conditions minus ``family``; ``None`` when nothing else is left."""
+        rest = replace(self, family=None)
+        active = rest.uses_time or rest.partial or rest.content is not None or rest.geo is not None
+        return rest if active else None
 
     def cache_key(self) -> tuple[object, ...]:
         """Hashable identity of the conditions (matched-index caches)."""
@@ -670,6 +714,7 @@ class RowConditions:
             self.partial,
             tuple(sorted(self.content)) if self.content is not None else None,
             self.geo,
+            tuple(sorted(self.family)) if self.family is not None else None,
         )
 
     def describe(self) -> dict[str, object]:
@@ -693,6 +738,8 @@ class RowConditions:
             out["content"] = sorted(self.content)
         if self.geo is not None:
             out["geo"] = list(self.geo)
+        if self.family is not None:
+            out["family"] = sorted(self.family)
         return out
 
 
@@ -707,6 +754,7 @@ def parse_row_conditions(
     partial: bool = False,
     content: Sequence[str] = (),
     geo: str | None = None,
+    family: Sequence[str] = (),
 ) -> RowConditions | None:
     """Parse the query parameters (module doc); ``None`` when no condition is given."""
     zone, label = parse_tz(tz)
@@ -732,9 +780,14 @@ def parse_row_conditions(
         partial=bool(partial),
         content=parse_content(content),
         geo=parse_geo(geo),
+        family=parse_family(family),
     )
     active = (
-        conditions.uses_time or conditions.partial or conditions.content is not None or conditions.geo is not None
+        conditions.uses_time
+        or conditions.partial
+        or conditions.content is not None
+        or conditions.geo is not None
+        or conditions.family is not None
     )
     return conditions if active else None
 
@@ -762,6 +815,14 @@ class MatchedIndexCache:
 
     def __len__(self) -> int:
         return len(self._entries)
+
+    def touch(self, key: tuple[object, ...] | None) -> None:
+        """Mark ``key`` recently used when cached (never computes it)."""
+        if key is None:
+            return
+        with self._lock:
+            if key in self._entries:
+                self._entries.move_to_end(key)
 
     def get_or_compute(self, key: tuple[object, ...] | None, compute: Callable[[], Iterable[int]]) -> array:
         if key is not None:
@@ -808,6 +869,32 @@ def matched_indices(
         cache_key,
         lambda: (index for index, row in enumerate(rows) if isinstance(row, Mapping) and predicate(row)),
     )
+
+
+# A gap this short is read through (its rows parsed and dropped) rather than split into another
+# read: sparse matches (one in 64 rows) must not decode the rows between them.
+ROWS_AT_GAP = 8
+ROWS_AT_RUN = 4096
+
+
+def rows_at(rows: Sequence[object], positions: Iterable[int]) -> Iterator[tuple[int, object]]:
+    """``(position, row)`` for ascending ``positions``, read in contiguous runs (gaps of at most
+    :data:`ROWS_AT_GAP`, at most :data:`ROWS_AT_RUN` rows): an indexed output (``LazyRows``) parses
+    one slice per run instead of one file read per row."""
+    run: list[int] = []
+
+    def flush() -> Iterator[tuple[int, object]]:
+        window = rows[run[0] : run[-1] + 1]
+        for position in run:
+            yield position, window[position - run[0]]
+
+    for position in positions:
+        if run and (position - run[-1] > ROWS_AT_GAP or position - run[0] >= ROWS_AT_RUN):
+            yield from flush()
+            run = []
+        run.append(position)
+    if run:
+        yield from flush()
 
 
 def filter_rows_page(
