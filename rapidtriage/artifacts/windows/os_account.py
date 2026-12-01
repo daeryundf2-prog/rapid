@@ -2728,10 +2728,30 @@ def service_start_type_label(value: object) -> str:
     return labels.get(text, "")
 
 
+#: 다른 프로세스를 장악하거나 커널 코드를 올릴 수 있는 권한. 상수 이름은 윈도우가 정한
+#: 그대로다 — ``SeLoadDriverPrivilege`` 는 d 가 둘이다(전에 하나로 적혀 있어 이 권한만
+#: 한 번도 표시되지 않았다).
+#: https://learn.microsoft.com/en-us/windows/win32/secauthz/privilege-constants
+HIGH_RISK_PRIVILEGES = frozenset(
+    {
+        "sedebugprivilege",
+        "setcbprivilege",
+        "seimpersonateprivilege",
+        "seloaddriverprivilege",
+        # 토큰을 만들거나 다른 계정으로 바꿔 다는 것도 같은 무게다.
+        "secreatetokenprivilege",
+        "seassignprimarytokenprivilege",
+        "setakeownershipprivilege",
+        "serestoreprivilege",
+        "sebackupprivilege",
+    }
+)
+
+
 def privilege_risk_flags(item: dict[str, object]) -> list[str]:
     privilege = str(item.get("privilege") or "").lower()
     flags = ["privilege-assignment"]
-    if privilege in {"sedebugprivilege", "setcbprivilege", "seimpersonateprivilege", "seloadriverprivilege"}:
+    if privilege in HIGH_RISK_PRIVILEGES:
         flags.append("high-risk-privilege")
     return flags
 

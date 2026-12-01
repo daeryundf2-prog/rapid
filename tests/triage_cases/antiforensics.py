@@ -128,6 +128,26 @@ def web_source(name: str, body: str) -> dict[str, object]:
     }
 
 
+def privilege(name: str, principals: list[str]) -> dict[str, object]:
+    """LSA 권한 부여 한 행. ``risk_flags`` 는 수집기와 같은 함수가 매긴다."""
+    from rapidtriage.artifacts.windows.os_account import privilege_risk_flags
+
+    item = {"privilege": name, "assigned_principal_hints": principals}
+    return {
+        "kind": "windows-os-account",
+        "row": {
+            "artifact_type": "windows-privilege-assignment",
+            "path": r"C:\Windows\System32\config\SECURITY",
+            "details": {
+                **item,
+                "assigned_sids": ["S-1-5-21-1-1-1-1001"],
+                "risk_flags": privilege_risk_flags(item),
+                "key": r"\SECURITY\Policy\Accounts",
+            },
+        },
+    }
+
+
 def history(command: str, at: str) -> dict[str, object]:
     return {
         "kind": "windows-execution",
@@ -326,6 +346,26 @@ CASES = {
                 web_source("form.php", "<?php echo htmlspecialchars($_GET['q']); ?>"),
                 web_source("deploy.php", "<?php system('git pull'); ?>"),
                 web_source("index.html", "<html><body>hi</body></html>"),
+            ],
+            "flagged": [],
+        },
+    },
+    "antiforensics.high_risk_privilege_assigned": {
+        # 다른 프로세스를 장악하거나 커널 코드를 올릴 수 있는 권한.
+        "positive": {
+            "rows": [
+                privilege("SeDebugPrivilege", ["WORKGROUP\\alice"]),
+                privilege("SeLoadDriverPrivilege", ["S-1-5-21-1-1-1-1001"]),
+                privilege("SeImpersonatePrivilege", ["IIS APPPOOL\\DefaultAppPool"]),
+            ],
+            "flagged": [0, 1, 2],
+        },
+        # 모든 계정이 가지고 있거나 위험하지 않은 권한들.
+        "negative": {
+            "rows": [
+                privilege("SeChangeNotifyPrivilege", ["Everyone"]),
+                privilege("SeShutdownPrivilege", ["BUILTIN\\Users"]),
+                privilege("SeTimeZonePrivilege", ["BUILTIN\\Users"]),
             ],
             "flagged": [],
         },

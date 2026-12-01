@@ -586,3 +586,31 @@ class WebshellTakesARequestAndRunsIt(Rule):
             ),
             note="요청 값이 실행 원시연산에 닿음",
         )
+
+
+@register("antiforensics.high_risk_privilege_assigned")
+class HighRiskPrivilegeAssigned(Rule):
+    """LSA 정책이 **다른 프로세스를 장악할 수 있는 권한**을 누군가에게 준 것.
+
+    SeDebugPrivilege(다른 프로세스 메모리 읽기·쓰기) · SeImpersonatePrivilege
+    (다른 사용자로 가장) · SeLoadDriverPrivilege(커널 드라이버 적재) ·
+    SeTcbPrivilege(운영체제의 일부로 동작). 권한 상승의 마지막 한 칸이다.
+
+    수집기가 이미 ``high-risk-privilege`` 로 갈라 두었다. 그 판정을 그대로 쓴다 —
+    여기서 목록을 다시 적으면 두 곳이 어긋난다.
+    """
+
+    selector = select(types={"windows-privilege-assignment"})
+
+    def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
+        if "high-risk-privilege" not in [str(flag) for flag in as_list(row.get("risk_flags"))]:
+            return None
+        return RuleResult(
+            evidence(
+                privilege=row.text("privilege"),
+                principals=[str(item) for item in as_list(row.get("assigned_principal_hints"))[:8]],
+                sids=[str(item) for item in as_list(row.get("assigned_sids"))[:8]],
+                key=row.text("key"),
+            ),
+            note=f"{row.text('privilege')} 부여됨",
+        )

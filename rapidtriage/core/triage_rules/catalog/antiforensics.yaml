@@ -634,3 +634,15 @@ rules:
   version: 1
   status: provisional
   params: {}
+- id: antiforensics.high_risk_privilege_assigned
+  family: windows-privilege-assignment
+  grade: B
+  label_ko: 프로세스 장악 권한 부여
+  rationale_ko: 'LSA 정책이 SeDebug·SeImpersonate·SeLoadDriver·SeTcb 를 부여함: 다른 프로세스를 장악하거나 커널 코드를 올릴 수 있는 권한(권한 상승의 마지막 한 칸).'
+  false_positive_ko: 백업·가상화·보안 제품 서비스 계정, 관리자 그룹에 기본으로 붙는 항목.
+  sources:
+  - https://attack.mitre.org/techniques/T1134/
+  - https://learn.microsoft.com/en-us/windows/security/threat-protection/security-policy-settings/debug-programs
+  version: 1
+  status: verified
+  params: {}

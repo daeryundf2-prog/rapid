@@ -361,7 +361,8 @@ families:
       mapped-reg-export: reg 내보내기 정규화
   - key: validation_guidance
     label: 검증 안내
-  rules: []
+  rules:
+  - antiforensics.high_risk_privilege_assigned
 # 계정이 언제 생기고 언제 마지막으로 쓰였나. rid는 8자리 16진, rid_decimal이 10진이라 열을 나눈다.
 - id: windows-account-lifecycle
   label: 계정 생명주기(SAM·ProfileList)
