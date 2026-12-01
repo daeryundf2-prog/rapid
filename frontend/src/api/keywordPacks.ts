@@ -66,7 +66,3 @@ export function searchQueryString(keywords: string[], options: SearchOptions): s
   for (const pack of options.keywordPacks) params.append("keyword_pack", pack);
   return params.toString();
 }
-
-export function searchPath(runId: string, keywords: string[], options: SearchOptions): string {
-  return `/api/runs/${encodeURIComponent(runId)}/search?${searchQueryString(keywords, options)}`;
-}

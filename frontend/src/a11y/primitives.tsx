@@ -23,14 +23,6 @@ export const visuallyHiddenStyle: CSSProperties = {
   border: 0,
 };
 
-export function VisuallyHidden({ children, id }: { children: ReactNode; id?: string }) {
-  return (
-    <span id={id} style={visuallyHiddenStyle}>
-      {children}
-    </span>
-  );
-}
-
 /** Mount once at the app root. Renders one polite and one assertive status region. */
 export function LiveRegion() {
   const snap = useSyncExternalStore(subscribeAnnouncer, getAnnouncerSnapshot, getAnnouncerSnapshot);
