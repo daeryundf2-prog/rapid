@@ -13,6 +13,7 @@ from pathlib import Path
 
 from ...core.forensic_accuracy import build_accuracy_gate
 from ...core.models import ArtifactRecord
+from .._shared import file_hashes, parse_hex_bytes
 from .._walk import iter_evidence_paths, sorted_evidence_files
 from .antiforensics import redact_recovery_passwords
 from .common import build_forensic_review, iter_windows_user_homes
@@ -6887,19 +6888,6 @@ def iter_registry_like_string_occurrences(blob: bytes) -> Iterable[dict[str, obj
     yield from iter_utf16le_string_occurrences(blob)
 
 
-def iter_ascii_strings(blob: bytes, *, min_chars: int = 5) -> Iterable[str]:
-    current = bytearray()
-    for byte in blob:
-        if 32 <= byte <= 126:
-            current.append(byte)
-            continue
-        if len(current) >= min_chars:
-            yield current.decode("ascii", errors="ignore")
-        current.clear()
-    if len(current) >= min_chars:
-        yield current.decode("ascii", errors="ignore")
-
-
 def iter_ascii_string_occurrences(blob: bytes, *, min_chars: int = 5) -> Iterable[dict[str, object]]:
     current = bytearray()
     start = 0
@@ -6914,20 +6902,6 @@ def iter_ascii_string_occurrences(blob: bytes, *, min_chars: int = 5) -> Iterabl
         current.clear()
     if len(current) >= min_chars:
         yield {"text": current.decode("ascii", errors="ignore"), "offset": start, "encoding": "ascii"}
-
-
-def iter_utf16le_strings(blob: bytes, *, min_chars: int = 4) -> Iterable[str]:
-    current = bytearray()
-    for index in range(0, len(blob) - 1, 2):
-        value = int.from_bytes(blob[index : index + 2], "little", signed=False)
-        if 32 <= value <= 126 or value in {9, 10, 13}:
-            current.extend(blob[index : index + 2])
-            continue
-        if len(current) >= min_chars * 2:
-            yield current.decode("utf-16le", errors="ignore").strip()
-        current.clear()
-    if len(current) >= min_chars * 2:
-        yield current.decode("utf-16le", errors="ignore").strip()
 
 
 def iter_utf16le_string_occurrences(blob: bytes, *, min_chars: int = 4) -> Iterable[dict[str, object]]:
@@ -7248,32 +7222,8 @@ def parse_timestamp_value(value: str) -> str:
     return ""
 
 
-def parse_hex_bytes(value: str) -> bytes:
-    items = []
-    for item in value.replace("\\", "").replace("\n", "").split(","):
-        item = item.strip()
-        if not item:
-            continue
-        try:
-            items.append(int(item, 16))
-        except ValueError:
-            return b""
-    return bytes(items)
-
-
 def filetime_to_iso(value: int) -> str:
     return filetime_to_iso_ticks(value)
-
-
-def file_hashes(path: Path) -> dict[str, str]:
-    digest = hashlib.sha256()
-    try:
-        with path.open("rb") as handle:
-            for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-                digest.update(chunk)
-    except OSError:
-        return {}
-    return {"sha256": digest.hexdigest()}
 
 
 def path_modified_at(path: Path) -> str:

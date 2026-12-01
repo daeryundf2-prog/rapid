@@ -9,6 +9,7 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from ..core.models import ArtifactRecord
+from ._shared import file_hashes
 from ._walk import sorted_evidence_files
 from .linux_login import collect_login_accounting
 
@@ -792,14 +793,3 @@ def isoformat_from_unix(value: str) -> str:
         return dt.datetime.fromtimestamp(int(value), tz=dt.timezone.utc).isoformat()
     except (OSError, OverflowError, TypeError, ValueError):
         return ""
-
-
-def file_hashes(path: Path) -> dict[str, str]:
-    digest = hashlib.sha256()
-    try:
-        with path.open("rb") as handle:
-            for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-                digest.update(chunk)
-    except OSError:
-        return {}
-    return {"sha256": digest.hexdigest()}
