@@ -35,6 +35,7 @@
  */
 
 import { useMemo, useSyncExternalStore } from "react";
+import type { SearchOptions } from "../../api/keywordPacks";
 import {
   getCommand as getShellCommand,
   registerCommand as registerShellCommand,
@@ -45,6 +46,7 @@ import type { GridRow } from "../../contracts/collection";
 import type { Command, CommandContext } from "../../contracts/command";
 import type { ViewerMode, ViewerTarget } from "../../contracts/viewer";
 import { useAppStore } from "../../state/store";
+import { parseSearchQuery, useSearchState } from "../case/searchState";
 import { resetFullRecordCache, useFullRecordRow } from "./fullRecord";
 import { resetViewerSession } from "./session";
 
@@ -166,19 +168,17 @@ export function useViewerRowContext(): GridRow | null {
 /** Route `q=` keywords (S1 store); falls back to parsing the hash when no case is routed. */
 export function useHighlightTerms(): string[] {
   const routed = useAppStore((st) => (st.route.runId ? (st.route.q ?? "") : null));
-  if (routed !== null) return parseHighlightTerms(routed ? `?q=${encodeURIComponent(routed)}` : "");
+  const mode = useSearchState((s) => s.options.mode);
+  if (routed !== null) return parseSearchQuery(routed, mode);
   const hash = typeof window === "undefined" ? "" : window.location.hash;
-  return parseHighlightTerms(hash);
+  return parseHighlightTerms(hash, mode);
 }
 
-export function parseHighlightTerms(hash: string): string[] {
+export function parseHighlightTerms(hash: string, mode: SearchOptions["mode"] = "exact"): string[] {
   const queryIndex = hash.indexOf("?");
   if (queryIndex < 0) return [];
-  const q = new URLSearchParams(hash.slice(queryIndex + 1)).get("q") || "";
-  return q
-    .split(/[\s,]+/)
-    .map((term) => term.trim())
-    .filter((term) => term.length > 0);
+  // The routed search text: a `"quoted phrase"` is one term, as in the search request.
+  return parseSearchQuery(new URLSearchParams(hash.slice(queryIndex + 1)).get("q") || "", mode);
 }
 
 // ---------------------------------------------------------------------------

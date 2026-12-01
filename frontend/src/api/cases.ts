@@ -35,6 +35,8 @@ export interface CaseEvidence {
   hash_status: string;
   hash_status_label: string;
   hash_message: string;
+  /** The algorithm the expected value was compared with (md5 / sha1 / sha256); "" = no comparison. */
+  hash_compared_algorithm?: "md5" | "sha1" | "sha256" | "";
   hashes: Partial<Record<"md5" | "sha1" | "sha256", string>>;
   /** When the last hash finished (matched / computed / mismatched / failed), from the audit log. */
   hash_checked_at?: string | null;
@@ -107,6 +109,14 @@ export interface ProcessingSnapshotBody {
   safety?: Record<string, unknown>;
   resource_caps?: Record<string, unknown>;
   file?: string | null;
+  /** The run was linked to evidence whose path differs from the run's input (강제 연결). */
+  forced_link?: ForcedLink;
+}
+
+export interface ForcedLink {
+  reason: string;
+  run_root: string;
+  evidence_path: string;
 }
 
 export interface ProcessingSnapshot {

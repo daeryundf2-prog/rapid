@@ -11,6 +11,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import { announce } from "../../a11y";
 import { type CaseTag, postTagBatch } from "../../api/reviewTools";
 import type { GridRow } from "../../contracts/collection";
+import type { ViewerTarget } from "../../contracts/viewer";
 import { useAppStore } from "../../state/store";
 import { notifyReviewApplied, rememberWrite, reviewTargetOf } from "../grid/reviewActions";
 import { targetAsGridRow } from "../viewer/reviewTarget";
@@ -55,6 +56,25 @@ export async function resolveTagKey(runId: string, digit: number): Promise<{ tag
   throw new Error(unboundKeyReason(digit));
 }
 
+/** The row a tag key acts on, taken when the key is pressed. */
+export interface ContextRow {
+  target: ViewerTarget;
+  row: GridRow;
+}
+
+export const NO_CONTEXT_ROW_REASON = "표시할 행이 없습니다. 그리드에서 행을 선택하세요";
+
+/**
+ * The context row now (viewer target and its grid row). A digit key captures it before it waits
+ * for the tag bindings: moving the cursor meanwhile must not move the tag to the new row.
+ */
+export function captureContextRow(): ContextRow | null {
+  const state = useAppStore.getState();
+  const target = state.viewerTarget;
+  if (!target) return null;
+  return { target, row: state.viewerRow ?? targetAsGridRow(target) };
+}
+
 /** (run, row, tag) toggles in flight: a second press waits for the first instead of racing it. */
 const inflight = new Set<string>();
 
@@ -66,7 +86,7 @@ export function toggledTags(tags: readonly string[], name: string, add: boolean)
 }
 
 /**
- * Toggle a case tag on the context row (by id); says and shows the result once. Add or remove is
+ * Toggle a case tag on `context` (by id; captured when the key was pressed); says and shows the result once. Add or remove is
  * decided from the tags on screen; after the POST those tags are patched at once (viewer row and
  * the list's cached row), so a second press before the refetch lands toggles back correctly. A
  * press for the same row and tag while one is in flight is ignored.
@@ -74,11 +94,8 @@ export function toggledTags(tags: readonly string[], name: string, add: boolean)
 export async function toggleCaseTagOnContextRow(
   queryClient: QueryClient | null,
   tag: CaseTag,
+  { target, row }: ContextRow,
 ): Promise<void> {
-  const state = useAppStore.getState();
-  const target = state.viewerTarget;
-  if (!target) throw new Error("표시할 행이 없습니다. 그리드에서 행을 선택하세요");
-  const row = state.viewerRow ?? targetAsGridRow(target);
   const reviewTarget = reviewTargetOf(row);
   if (!reviewTarget) throw new Error(NO_LOCATOR_REASON);
   const flightKey = `${target.runId}|${row.rowKey}|${tag.id}`;

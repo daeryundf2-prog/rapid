@@ -12,6 +12,12 @@ from .hash_cache import compute_hashes_cached, compute_hashes_fresh
 HASH_ALGORITHMS = ("md5", "sha1", "sha256")
 
 
+def bookmark_in_report(bookmark: Mapping[str, object]) -> bool:
+    """A case bookmark is a report candidate only by its persisted review state."""
+    review = bookmark.get("review")
+    return isinstance(review, Mapping) and bool(review.get("include_in_report"))
+
+
 def build_submission_manifest(
     case_payload: Mapping[str, object],
     *,
@@ -29,7 +35,7 @@ def build_submission_manifest(
     for bookmark in rows:
         review = bookmark.get("review")
         review_payload = dict(review) if isinstance(review, Mapping) else {}
-        if not include_all and not bool(review_payload.get("include_in_report")):
+        if not include_all and not bookmark_in_report(bookmark):
             continue
         if max_items and len(items) >= max_items:
             skipped.append(build_skip(bookmark, reason="max-items"))

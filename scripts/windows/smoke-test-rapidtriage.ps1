@@ -46,15 +46,15 @@ function Find-SystemPython {
         return @{ Exe = $python.Source; Args = @() }
     }
     # Python312, Python312-32, Python313-arm64: order by the minor version, not every digit
-    # in the folder name, and skip interpreters older than the 3.10 floor.
+    # in the folder name, and skip interpreters older than the 3.11 floor of the web extra (Pillow 13).
     $installed = Get-ChildItem (Join-Path $env:LOCALAPPDATA "Programs\Python\Python3*\python.exe") -ErrorAction SilentlyContinue |
-        Where-Object { $_.Directory.Name -match "^Python3(\d+)" -and [int]$Matches[1] -ge 10 } |
+        Where-Object { $_.Directory.Name -match "^Python3(\d+)" -and [int]$Matches[1] -ge 11 } |
         Sort-Object { [int]($_.Directory.Name -replace "^Python3(\d+).*$", '$1') } -Descending |
         Select-Object -First 1
     if ($installed) {
         return @{ Exe = $installed.FullName; Args = @() }
     }
-    throw "Python was not found. Install Python 3.10+ and enable 'Add python.exe to PATH'."
+    throw "Python was not found. Install Python 3.11+ and enable 'Add python.exe to PATH'."
 }
 
 # Child output goes to the host so the function returns only the exit code.

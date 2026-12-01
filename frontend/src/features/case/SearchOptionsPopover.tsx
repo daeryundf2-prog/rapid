@@ -10,6 +10,7 @@ import { useSearchState } from "./searchState";
 import "./case.css";
 
 const loadQuestionPacks = () => import("../../api/questionPacks");
+const NO_KEYWORDS: string[] = [];
 
 function toggle(list: string[], value: string, on: boolean): string[] {
   return on ? [...list.filter((v) => v !== value), value] : list.filter((v) => v !== value);
@@ -74,7 +75,8 @@ export function SearchOptionsPopover({
 }) {
   const queryClient = useQueryClient();
   const options = useSearchState((s) => s.options);
-  const keywords = useSearchState((s) => s.keywords);
+  // Only a draft made for this run is saved here: case A's question never lands in case B (D30-6).
+  const keywords = useSearchState((s) => (s.runId === runId ? s.keywords : NO_KEYWORDS));
   const patch = useSearchState((s) => s.patchOptions);
   const reset = useSearchState((s) => s.resetOptions);
   const applyQuestion = useSearchState((s) => s.applyQuestion);
@@ -132,7 +134,7 @@ export function SearchOptionsPopover({
           onChange={(e) => {
             setChosenId(e.target.value);
             const chosen = questions.data?.packs.find((pack) => pack.id === e.target.value);
-            if (chosen) applyQuestion(chosen);
+            if (chosen) applyQuestion(chosen, runId);
           }}
         >
           <option value="">질문 고르기…</option>

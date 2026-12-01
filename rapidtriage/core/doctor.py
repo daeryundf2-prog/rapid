@@ -77,6 +77,7 @@ def run_doctor(
         check_package_import("rapidtriage", "core", required=True),
         check_package_import("fastapi", "web", required=False, extra="web"),
         check_package_import("uvicorn", "web", required=False, extra="web"),
+        check_thumbnail_support(),
         check_static_assets(static_root),
         check_app_data_dir(data_dir, write_probe=write_probe),
         check_tesseract(tool_resolver),
@@ -186,6 +187,29 @@ def package_version(package: str) -> str | None:
         except importlib.metadata.PackageNotFoundError:
             continue
     return None
+
+
+def check_thumbnail_support() -> DoctorCheck:
+    """Pillow decodes the console's thumbnails and image previews (source-thumbnail, source-preview)."""
+    try:
+        import PIL
+        from PIL import Image  # noqa: F401 - the module the thumbnail endpoint needs
+    except ImportError as exc:
+        return DoctorCheck(
+            name="web:thumbnails",
+            category="web",
+            status=WARN,
+            summary="썸네일 꺼짐(Pillow 없음): 콘솔 썸네일·이미지 미리보기(크기·pHash)를 만들지 않습니다.",
+            details={"package": "Pillow", "extra": "web", "error": str(exc)[:200]},
+            remediation="서버에 pip install 'rapidtriage[web]'로 Pillow를 설치하세요.",
+        )
+    return DoctorCheck(
+        name="web:thumbnails",
+        category="web",
+        status=OK,
+        summary="썸네일 켜짐: Pillow로 콘솔 썸네일·이미지 미리보기를 만듭니다.",
+        details={"package": "Pillow", "version": getattr(PIL, "__version__", None)},
+    )
 
 
 def check_static_assets(static_dir: Path) -> DoctorCheck:

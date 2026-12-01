@@ -63,7 +63,7 @@ export function matchesColumnFilter(spec: ColumnSpec, row: GridRow, filter: Colu
     const limit = Number(filter.value);
     if (!Number.isFinite(limit)) return true; // malformed bound: ignored (the input shows why)
     const value = numericValue(spec.value(row));
-    if (value === null) return false;
+    if (value === null) return spec.filterKeepsUnknown === true;
     return filter.op === ">" ? value >= limit : value <= limit;
   }
   if (kind === "time" && filter.op === ":" && filter.value.includes("..")) {

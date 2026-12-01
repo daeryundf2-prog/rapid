@@ -3,7 +3,7 @@ import type { SourceMetadata, SourcePreview } from "../../api/viewer";
 import { lazyFeature } from "../../components/lazyFeature";
 import type { ViewerMode, ViewerTarget } from "../../contracts/viewer";
 import type { useViewerRowContext } from "./adapter";
-import { naturalMode } from "./modes";
+import { isRecordTarget, naturalMode, selectedEmailMessage } from "./modes";
 import type { AsyncState } from "./useAsync";
 import { FallbackView } from "./views/FallbackView";
 import { HexView } from "./views/HexView";
@@ -57,6 +57,7 @@ export function ViewerBody(props: ViewerBodyProps) {
     FORMAT_VIEWS[mode]?.preload();
   }, [mode]);
   const hexKey = `${target.sourcePath}|${highlight?.offset ?? ""}`;
+  const recordKey = `${target.ref.collection}:${target.ref.locator}`;
   const preview = previewState.status === "ok" ? previewState.data : null;
   if (
     props.resolving ||
@@ -139,7 +140,17 @@ export function ViewerBody(props: ViewerBodyProps) {
       );
     }
     case "sqlite":
-      return <SqliteView key={preview.path} runId={target.runId} preview={preview} highlight={highlight} />;
+      // Keyed by the record too: selecting another row of the same database re-opens on that row's
+      // table, never the previous row's page (D30-2).
+      return (
+        <SqliteView
+          key={`${preview.path}|${recordKey}`}
+          runId={target.runId}
+          preview={preview}
+          highlight={highlight}
+          record={isRecordTarget(target)}
+        />
+      );
     case "image":
       return (
         <ImageView
@@ -151,7 +162,20 @@ export function ViewerBody(props: ViewerBodyProps) {
         />
       );
     case "email":
-      return <EmailView runId={target.runId} preview={preview} terms={props.terms} onCopy={props.onCopy} />;
+      return (
+        <EmailView
+          key={`${preview.path}|${recordKey}`}
+          runId={target.runId}
+          preview={preview}
+          terms={props.terms}
+          onCopy={props.onCopy}
+          selection={
+            isRecordTarget(target) && highlight?.message
+              ? selectedEmailMessage(preview, highlight.message)
+              : undefined
+          }
+        />
+      );
     case "media":
       return (
         <MediaView

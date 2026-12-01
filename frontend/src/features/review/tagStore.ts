@@ -16,7 +16,7 @@ import {
   listCaseTags,
   updateCaseTag,
 } from "../../api/reviewTools";
-import { ensureRunCaseDb, onReviewApplied } from "../grid/reviewActions";
+import { ensureRunCaseDb, notifyReviewApplied, onReviewApplied } from "../grid/reviewActions";
 import { currentReviewer } from "./author";
 
 export type TagLoadStatus = "idle" | "loading" | "ready" | "error";
@@ -139,6 +139,9 @@ export async function saveTagChanges(
   const handle = await tagHandle(runId);
   const { tag } = await updateCaseTag(runId, handle.case_id, tagId, { ...input, actor: currentReviewer() });
   await loadCaseTags(runId, { force: true });
+  // A rename rewrites the marks that carry the tag (new mark versions, audit 2026-11-29 #7):
+  // re-read the review map so the rows show the new name and expect the new versions.
+  if (input.name !== undefined) notifyReviewApplied(runId);
   return tag;
 }
 
@@ -146,6 +149,7 @@ export async function removeTag(runId: string, tagId: number): Promise<number> {
   const handle = await tagHandle(runId);
   const result = await deleteCaseTag(runId, handle.case_id, tagId, currentReviewer());
   await loadCaseTags(runId, { force: true });
+  if (result.removed_from_marks) notifyReviewApplied(runId);
   return result.removed_from_marks ?? 0;
 }
 

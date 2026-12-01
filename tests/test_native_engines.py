@@ -26,6 +26,7 @@ import rapidtriage
 from rapidtriage.artifacts.windows import evtx_engine, registry_engine
 from rapidtriage.artifacts.windows.eventlog import EVTX_NATIVE_DECODER_VERSION
 from rapidtriage.core import (
+    collect_engine,
     doctor,
     e01_extract_engine,
     memscan,
@@ -40,9 +41,11 @@ NATIVE_DIR = Path(rapidtriage.__file__).resolve().parent / "native"
 WARN_LOGGER = native_engines.LOGGER.name
 
 
-def default_engine_env() -> unittest.mock._patch_dict:  # type: ignore[name-defined]
-    """No RAPIDTRIAGE_*_ENGINE variable set: every engine on its default (auto)."""
+def auto_engine_env() -> unittest.mock._patch_dict:  # type: ignore[name-defined]
+    """Exercise auto selection for each engine, including the opt-in collector."""
     kept = {key: value for key, value in os.environ.items() if key not in ENGINE_ENV_VARS}
+    kept["RAPIDTRIAGE_COLLECTION_INDEX"] = "1"
+    kept[collect_engine.ENGINE_ENV] = "auto"
     return unittest.mock.patch.dict(os.environ, kept, clear=True)
 
 
@@ -52,7 +55,7 @@ class AutoSelectionTests(unittest.TestCase):
         self.addCleanup(native_engines.warn_auto_fallback.cache_clear)
         native_engines.warn_fallback_notice.cache_clear()
         self.addCleanup(native_engines.warn_fallback_notice.cache_clear)
-        patcher = default_engine_env()
+        patcher = auto_engine_env()
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -62,6 +65,35 @@ class AutoSelectionTests(unittest.TestCase):
         self.assertIn(f"Rust {label} 엔진을 쓸 수 없어 Python 엔진으로 처리합니다", messages[0])
         self.assertIn(reason, messages[0])
         self.assertIn("rapidtriage doctor", messages[0])
+
+    def test_collect_receipt_keeps_the_first_loaded_build_digest(self) -> None:
+        name = "fixture_collect_build"
+        collect_engine.load_collect_extension.cache_clear()
+        self.addCleanup(collect_engine.load_collect_extension.cache_clear)
+        self.addCleanup(sys.modules.pop, name, None)
+        spec = next(spec for spec in native_engines.ENGINES if spec.key == "collect")
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            unittest.mock.patch.object(sys, "path", [directory, *sys.path]),
+            unittest.mock.patch.object(collect_engine, "NATIVE_MODULE", name),
+            unittest.mock.patch.object(native_engines, "ENGINES", (spec,)),
+        ):
+            path = Path(directory) / f"{name}.py"
+            build = (
+                f"ABI_VERSION = {collect_engine.ABI_VERSION}\n"
+                f"SOURCE_DIGEST = {native_engines.checkout_source_digest('rapid-collect')!r}\n"
+                f"def engine_version(): return {collect_engine.ENGINE_VERSION!r}\n"
+                "def list_entries(*args): return []\n"
+                "def scan_files(*args): return []\n"
+            ).encode()
+            path.write_bytes(build)
+            self.assertIsNotNone(collect_engine.selected_module())
+            replacement = path.with_suffix(".staging")
+            replacement.write_bytes(build + b"# replacement\n")
+            replacement.replace(path)
+            status, = native_engines.engine_statuses()
+            self.assertEqual((status["active"], status["loaded"]), ("rust", True))
+            self.assertEqual(status["sha256"], hashlib.sha256(build).hexdigest())
 
     def test_auto_without_a_build_runs_python_warns_once_and_writes_python_rows(self) -> None:
         with unittest.mock.patch.object(evtx_engine, "load_native_evtx_decoder", return_value=(None, "no-evtx")):
@@ -137,6 +169,22 @@ class AutoSelectionTests(unittest.TestCase):
                     engine = memscan.resolve_memscan_engine()
         self.assertEqual((engine.requested, engine.active, engine.row_fields()), ("rust", "python", {}))
 
+    def test_collect_backend_follows_the_reported_selection(self) -> None:
+        module = types.ModuleType("rapid_collect_native")
+        for requested in ("auto", "rust", "python", "unknown"):
+            for build in (module, None):
+                reason = "" if build else "import-failed"
+                with self.subTest(requested=requested, installed=bool(build)), unittest.mock.patch.dict(
+                    os.environ, {collect_engine.ENGINE_ENV: requested}
+                ), unittest.mock.patch.object(collect_engine, "load_collect_extension", return_value=(build, reason)):
+                    selected = collect_engine.selected_module()
+                    status = next(entry for entry in native_engines.engine_statuses() if entry["engine"] == "collect")
+                    expected = build if requested in ("auto", "rust") else None
+                    self.assertIs(selected, expected)
+                    self.assertEqual(status["active"], "rust" if selected else "python")
+                    if requested in ("auto", "rust"):
+                        self.assertEqual(status["fallback_reason"], reason)
+
     def test_explicit_rust_without_a_build_logs_the_notice_and_keeps_it_out_of_the_rows(self) -> None:
         ntfs_native._warn_once.cache_clear()
         self.addCleanup(ntfs_native._warn_once.cache_clear)
@@ -185,6 +233,7 @@ class AutoSelectionTests(unittest.TestCase):
                 "ntfs": ("python", "python", "RAPIDTRIAGE_NTFS_ENGINE=python"),
                 "e01-extract": ("fortran", "python", "알 수 없는 값 RAPIDTRIAGE_E01_EXTRACT_ENGINE='fortran'"),
                 "memscan": ("auto", "python", "memscan-missing"),
+                "collect": ("auto", "python", "collect-missing"),
             },
         )
         self.assertEqual((statuses["registry"]["version"], statuses["registry"]["path"]), ("9.9.9", str(NATIVE_DIR / "x.so")))
@@ -220,10 +269,10 @@ class AutoSelectionTests(unittest.TestCase):
         self.assertEqual((ntfs["loaded"], ntfs["active"], ntfs["fallback_reason"], ntfs["note"]), (True, "python", "", native_engines.NTFS_RUN_NOTE))
         self.assertEqual(
             {key: s["active"] for key, s in statuses.items() if key != "ntfs"},
-            {"evtx": "rust", "registry": "rust", "e01-extract": "rust", "memscan": "rust"},
+            {"evtx": "rust", "registry": "rust", "e01-extract": "rust", "memscan": "rust", "collect": "rust"},
         )
         self.assertEqual(check.status, doctor.OK)
-        self.assertIn("Rust 엔진 4/5 사용 중", check.summary)
+        self.assertIn("Rust 엔진 5/6 사용 중", check.summary)
         self.assertIn(f"NTFS: {native_engines.NTFS_RUN_NOTE}", check.summary)
         text = doctor.format_doctor_text(
             {
@@ -245,13 +294,15 @@ class StaleBuildTests(unittest.TestCase):
     def setUp(self) -> None:
         native_engines.warn_auto_fallback.cache_clear()
         self.addCleanup(native_engines.warn_auto_fallback.cache_clear)
-        patcher = default_engine_env()
+        patcher = auto_engine_env()
         patcher.start()
         self.addCleanup(patcher.stop)
         # engine_statuses() under a patched checkout digest loads the real NTFS and E01 builds as
         # stale; their loaders cache that result, so keep it from leaking into later tests.
         ntfs_native.load_native_ntfs_parser.cache_clear()
         self.addCleanup(ntfs_native.load_native_ntfs_parser.cache_clear)
+        collect_engine.load_collect_extension.cache_clear()
+        self.addCleanup(collect_engine.load_collect_extension.cache_clear)
         e01_cache = unittest.mock.patch.object(e01_extract_engine, "_extension", None)
         e01_cache.start()
         self.addCleanup(e01_cache.stop)
@@ -316,6 +367,12 @@ class StaleBuildTests(unittest.TestCase):
                 unittest.mock.patch.dict(sys.modules, {memscan.MEMSCAN_NATIVE_MODULE: module}),
                 unittest.mock.patch.object(memscan, "_extension", None),
             ]
+        elif key == "collect":
+            module.ABI_VERSION = collect_engine.ABI_VERSION
+            module.list_entries = module.scan_files = unittest.mock.Mock()
+            collect_engine.load_collect_extension.cache_clear()
+            self.addCleanup(collect_engine.load_collect_extension.cache_clear)
+            patchers = [unittest.mock.patch.dict(sys.modules, {collect_engine.NATIVE_MODULE: module})]
         else:
             module.ABI_VERSION = e01_extract_engine.E01_EXTRACT_NATIVE_ABI_VERSION
             module.engine_version = lambda: e01_extract_engine.E01_EXTRACT_NATIVE_VERSION
@@ -416,11 +473,11 @@ def _write_one_record_evtx(path: Path) -> None:
 @unittest.skipUnless(REQUIRE or _all_engines_load(), "Rust engines not built (python scripts/build-native-accel.py)")
 class InstalledEnginesTests(unittest.TestCase):
     def setUp(self) -> None:
-        patcher = default_engine_env()
+        patcher = auto_engine_env()
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def test_every_engine_loads_from_this_package_and_is_the_default(self) -> None:
+    def test_every_engine_loads_from_this_package_in_auto_mode(self) -> None:
         for status in native_engines.engine_statuses():
             with self.subTest(engine=status["engine"]):
                 self.assertTrue(status["loaded"], f"{status['module']} did not load: {status['fallback_reason']}")
@@ -435,7 +492,8 @@ class InstalledEnginesTests(unittest.TestCase):
                 checkout = native_engines.checkout_source_digest(str(status["crate"]))
                 self.assertIn(checkout, (None, status["source_digest"]))
 
-    def test_default_selection_hands_each_parser_its_rust_engine(self) -> None:
+    def test_auto_selection_hands_each_parser_its_rust_engine(self) -> None:
+        self.assertIsNotNone(collect_engine.selected_module())
         self.assertIsNotNone(evtx_engine.resolve_evtx_engine(None).native_module)
         self.assertEqual(registry_engine.registry_engine_status()["active"], "rust")
         self.assertEqual(ntfs_native.resolve_ntfs_engine().active, "rust")
@@ -451,6 +509,24 @@ class InstalledEnginesTests(unittest.TestCase):
             python = native_accel._scan_evtx_python(path, 100_000)
         self.assertEqual(native, python)
         self.assertEqual([(r["record_id"], r["allocation_status"]) for r in native["records"]], [(1, "allocated"), (9, "slack")])
+
+    def test_installed_collect_engine_reads_a_head_and_full_hashes(self) -> None:
+        module = collect_engine.selected_module()
+        self.assertIsNotNone(module)
+        payload = bytes(range(256)) * 17
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / "sample.bin"
+            path.write_bytes(payload)
+            [(entries, directory_error)] = module.list_entries([root], 2)
+            [(name, info, stat_error)] = entries
+            self.assertEqual((name, stat_error, directory_error), (path.name, None, None))
+            # stat_result equality compares only ten tuple fields. Include the platform's
+            # named fields (e.g. nanoseconds, birth time and Windows reparse attributes).
+            self.assertIsInstance(info, os.stat_result)
+            self.assertEqual(info.__reduce__()[1], path.lstat().__reduce__()[1])
+            hashes = tuple(hashlib.new(algo, payload).hexdigest() for algo in ("md5", "sha1", "sha256"))
+            self.assertEqual(module.scan_files([(path, True)], 2), [(payload[:4096], hashes, None, None)])
 
 
 if __name__ == "__main__":

@@ -3,7 +3,7 @@
 //   GET /api/runs/{run}/fs-tree?path=&scope=&limit=&after=
 //   GET /api/runs/{run}/registry-tree[?hive=&key=&limit=&after=]
 //   GET /api/runs/{run}/registry-values?hive=&key=
-//   GET /api/runs/{run}/media/similar?ref=&max_distance=&limit=
+//   GET /api/runs/{run}/media/similar?ref_id=&max_distance=&limit=
 //   GET /api/runs/{run}/media/groups?by=camera|date[&key=]
 
 import { api } from "./client";
@@ -267,13 +267,13 @@ export const MAX_PHASH_DISTANCE = 16;
 
 export function fetchSimilarMedia(
   runId: string,
-  ref: string,
+  refId: string,
   options: { maxDistance?: number; limit?: number } = {},
   signal?: AbortSignal,
 ): Promise<SimilarMedia> {
   return api<SimilarMedia>(
     `/api/runs/${enc(runId)}/media/similar${query({
-      ref,
+      ref_id: refId,
       max_distance: options.maxDistance,
       limit: options.limit,
     })}`,
