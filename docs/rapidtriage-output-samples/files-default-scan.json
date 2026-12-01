@@ -1303,10 +1303,19 @@
     "fuzzy_text_duplicate_file_count": 0,
     "fuzzy_text_duplicate_group_count": 0,
     "fuzzy_text_duplicate_profile": {
+      "budget_exhausted": false,
+      "budget_skipped_pair_count": 0,
       "compared_text_file_count": 0,
       "eligible_text_file_count": 1,
+      "engine": null,
+      "engine_fallback_reason": "",
+      "engine_requested": null,
       "max_files": 200,
-      "truncated": false
+      "ratio_char_budget": 1073741824,
+      "ratio_char_count": 0,
+      "ratio_pair_count": 0,
+      "truncated": false,
+      "truncation_reasons": []
     },
     "fuzzy_text_duplicates_truncated": false,
     "hashed_candidate_count": 2,

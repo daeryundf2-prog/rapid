@@ -20,7 +20,7 @@ from itertools import chain
 from pathlib import Path, PurePosixPath
 from typing import BinaryIO, NamedTuple
 
-from . import collection_index
+from . import collection_index, textdup_engine
 from .approved_inputs import approve_path, approved_parent_fd, open_in_directory
 from .collection_scope import CollectionScope, current_scope, scopes
 from .extraction_failures import (
@@ -47,6 +47,8 @@ from .hash_cache import (
 from .input_root import InputRoot, resolve_input_root
 from .link_safe_walk import RootLinkGuard, info_is_link, iter_files_no_links
 from .models import FileCandidate
+from .native_engines import PYTHON as PYTHON_ENGINE
+from .native_engines import RUST as RUST_ENGINE
 from .native_engines import collection_index_enabled
 from .recovery import (
     CANDIDATE_KIND_EXISTING,
@@ -754,6 +756,14 @@ FUZZY_TEXT_EXTENSIONS = {
     ".conf",
     ".log",
 }
+
+# Total characters (len(left) + len(right) per pair, code points) the near-duplicate text
+# comparison hands difflib's ratio() in one run, charged in (left, right) pair order whatever the
+# engine or thread count. A run that reaches it compares no further pair by ratio() and discloses
+# that (fuzzy_text_duplicate_profile: budget_exhausted, budget_skipped_pair_count, truncated,
+# truncation_reasons). 2**30 holds every pair of 200 same-format texts of 32 KiB; it bounds the
+# work 200 texts of up to 256 KiB could otherwise ask for (about 10.4 billion characters).
+FUZZY_TEXT_RATIO_CHAR_BUDGET = 2**30
 
 # Category tables (parser-quality r1, finding Major 4). Membership is decided
 # by extension tables, a few exact file names, and content magic for
@@ -2933,10 +2943,12 @@ def build_fuzzy_text_duplicate_groups(
     max_files: int = 200,
     max_text_bytes: int = 256 * 1024,
     min_similarity: float = 0.82,
+    ratio_char_budget: int = FUZZY_TEXT_RATIO_CHAR_BUDGET,
     stats: dict[str, object] | None = None,
 ) -> list[dict[str, object]]:
     # Pairwise comparison is O(n^2): the first ``max_files`` eligible text
-    # files are compared and the remainder is disclosed via ``stats``.
+    # files are compared and the remainder is disclosed via ``stats``, as are
+    # the pairs left out by ``ratio_char_budget`` (near_duplicate_text_pairs).
     text_items = []
     eligible = 0
     for candidate in candidates:
@@ -2962,21 +2974,16 @@ def build_fuzzy_text_duplicate_groups(
                 "normalized_sha256": hashlib.sha256(normalized.encode("utf-8")).hexdigest(),
             }
         )
+    comparison = near_duplicate_text_pairs(
+        [item["normalized"] for item in text_items],
+        [item["tokens"] for item in text_items],
+        min_similarity=min_similarity,
+        ratio_char_budget=ratio_char_budget,
+    )
     adjacency: dict[int, set[int]] = {index: set() for index in range(len(text_items))}
-    for left_index, left in enumerate(text_items):
-        for right_index in range(left_index + 1, len(text_items)):
-            right = text_items[right_index]
-            token_score = jaccard_similarity(left["tokens"], right["tokens"])
-            if token_score < min_similarity:
-                matcher = difflib.SequenceMatcher(None, left["normalized"], right["normalized"])
-                if matcher.real_quick_ratio() < min_similarity:
-                    continue
-                if matcher.quick_ratio() < min_similarity:
-                    continue
-                if matcher.ratio() < min_similarity:
-                    continue
-            adjacency[left_index].add(right_index)
-            adjacency[right_index].add(left_index)
+    for left_index, right_index in comparison.pairs:
+        adjacency[left_index].add(right_index)
+        adjacency[right_index].add(left_index)
     groups: list[dict[str, object]] = []
     visited: set[int] = set()
     for start in range(len(text_items)):
@@ -3025,15 +3032,110 @@ def build_fuzzy_text_duplicate_groups(
             }
         )
     if stats is not None:
+        truncation_reasons = []
+        if eligible > max_files:
+            truncation_reasons.append("max_files")
+        if comparison.budget_skipped_pairs:
+            truncation_reasons.append("ratio_char_budget")
         stats.update(
             {
                 "eligible_text_file_count": eligible,
                 "compared_text_file_count": len(text_items),
                 "max_files": max_files,
-                "truncated": eligible > max_files,
+                "ratio_char_budget": ratio_char_budget,
+                "ratio_char_count": comparison.ratio_chars,
+                "ratio_pair_count": comparison.ratio_pairs,
+                "budget_skipped_pair_count": comparison.budget_skipped_pairs,
+                "budget_exhausted": bool(comparison.budget_skipped_pairs),
+                "truncated": bool(truncation_reasons),
+                "truncation_reasons": truncation_reasons,
+                "engine": comparison.engine,
+                "engine_requested": comparison.engine_requested,
+                "engine_fallback_reason": comparison.engine_fallback_reason,
             }
         )
     return groups
+
+
+class NearDuplicatePairs(NamedTuple):
+    """Linked ``(left, right)`` text pairs (sorted), the ``ratio()`` budget accounting, and the
+    engine that compared them (``None`` when there was no pair to compare)."""
+
+    pairs: list[tuple[int, int]]
+    ratio_pairs: int
+    ratio_chars: int
+    budget_skipped_pairs: int
+    engine: str | None = None
+    engine_requested: str | None = None
+    engine_fallback_reason: str = ""
+
+
+def near_duplicate_text_pairs(
+    texts: Sequence[str],
+    token_sets: Sequence[set[str]],
+    *,
+    min_similarity: float,
+    ratio_char_budget: int,
+) -> NearDuplicatePairs:
+    """The linked pairs of ``build_fuzzy_text_duplicate_groups`` on the engine
+    ``RAPIDTRIAGE_TEXTDUP_ENGINE`` selects (``rapid_textdup_native`` or
+    :func:`python_near_duplicate_pairs`, the reference; same pairs and accounting).
+    A failure of the Rust engine reruns the comparison in Python and records why."""
+    if len(texts) < 2:
+        return NearDuplicatePairs([], 0, 0, 0)
+    engine = textdup_engine.resolve_textdup_engine()
+    fallback_reason = ""
+    if engine.module is not None:
+        try:
+            pairs, ratio_pairs, ratio_chars, skipped = engine.module.near_duplicate_pairs(
+                list(texts), float(min_similarity), int(ratio_char_budget), textdup_engine.textdup_threads()
+            )
+            return NearDuplicatePairs(
+                [(int(left), int(right)) for left, right in pairs],
+                int(ratio_pairs), int(ratio_chars), int(skipped), RUST_ENGINE, engine.requested,
+            )
+        except BaseException as exc:
+            if not (isinstance(exc, Exception) or type(exc).__name__ == "PanicException"):
+                raise
+            fallback_reason = f"rust-failed: {type(exc).__name__}: {exc}"
+            textdup_engine.LOGGER.warning("Rust 근사 중복 텍스트 엔진이 실패해 Python 엔진으로 다시 비교합니다(%s).", fallback_reason)
+    result = python_near_duplicate_pairs(texts, token_sets, min_similarity=min_similarity, ratio_char_budget=ratio_char_budget)
+    return result._replace(engine=PYTHON_ENGINE, engine_requested=engine.requested, engine_fallback_reason=fallback_reason)
+
+
+def python_near_duplicate_pairs(
+    texts: Sequence[str],
+    token_sets: Sequence[set[str]],
+    *,
+    min_similarity: float,
+    ratio_char_budget: int,
+) -> NearDuplicatePairs:
+    """Reference comparison. A pair links when its token Jaccard similarity, else its
+    ``difflib.SequenceMatcher(None, left, right)`` ratio, reaches ``min_similarity``. ``ratio()``
+    gets at most ``ratio_char_budget`` characters (``len(left) + len(right)`` per pair) in
+    ``(left, right)`` order: the first pair that does not fit and every later pair that needs
+    ``ratio()`` are not linked and are counted in ``budget_skipped_pairs``."""
+    pairs: list[tuple[int, int]] = []
+    ratio_pairs = ratio_chars = skipped = 0
+    for left_index, left in enumerate(texts):
+        for right_index in range(left_index + 1, len(texts)):
+            right = texts[right_index]
+            if jaccard_similarity(token_sets[left_index], token_sets[right_index]) < min_similarity:
+                matcher = difflib.SequenceMatcher(None, left, right)
+                if matcher.real_quick_ratio() < min_similarity:
+                    continue
+                if matcher.quick_ratio() < min_similarity:
+                    continue
+                cost = len(left) + len(right)
+                if skipped or ratio_chars + cost > ratio_char_budget:
+                    skipped += 1
+                    continue
+                ratio_chars += cost
+                ratio_pairs += 1
+                if matcher.ratio() < min_similarity:
+                    continue
+            pairs.append((left_index, right_index))
+    return NearDuplicatePairs(pairs, ratio_pairs, ratio_chars, skipped)
 
 
 def normalized_text_for_duplicate_candidate(path: Path, *, max_text_bytes: int) -> str:

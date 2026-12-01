@@ -4,6 +4,24 @@
 
 ### Added
 
+- Near-duplicate text grouping of the files stage has a Rust engine
+  (`rapid-textdup`, module `rapid_textdup_native`, default `auto`,
+  `RAPIDTRIAGE_TEXTDUP_ENGINE` pins it). It ports CPython 3.12
+  `difflib.SequenceMatcher` line for line and returns the same linked pairs as
+  the Python reference (`files.python_near_duplicate_pairs`), so the group rows,
+  `group_fingerprint` and the duplicate manifest hash are byte-identical. Whole
+  stage, process CPU: 200 mixed 4 KiB texts 44.0 s → 0.61 s (0.21 s wall on 8
+  threads), 200 logs of one format 389.9 s → 9.2 s (2.5 s wall), 30 mixed
+  32 KiB texts 98.3 s → 1.9 s (0.8 s wall). The comparison now gives
+  `ratio()` at most 2^30 characters per run (`len(left) + len(right)` per pair,
+  in pair order, the same on both engines); pairs past it are not linked and
+  `fuzzy_text_duplicate_profile` discloses them (`budget_exhausted`,
+  `budget_skipped_pair_count`, `truncated`, `truncation_reasons`) with the
+  characters used and the engine that ran (`engine`, `engine_requested`,
+  `engine_fallback_reason`). No measured corpus reaches the budget. See
+  `docs/architecture/textdup-rust-engine.md`, `tests/test_textdup_rust_parity.py`
+  (20,000 fuzzed pairs bit-identical to `difflib`) and
+  `scripts/textdup-benchmark.py`.
 - The `herdr-sessions` collector reads terminal layouts, named sessions and recovery
   copies. Each pane identifies its workspace, tab, working directory, worktree and
   detected agent from `session.json`, its `session-snapshots/` and `session-backups/`

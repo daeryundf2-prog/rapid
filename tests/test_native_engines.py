@@ -33,6 +33,7 @@ from rapidtriage.core import (
     native_accel,
     native_engines,
     ntfs_native,
+    textdup_engine,
 )
 
 REQUIRE = os.environ.get("RAPIDTRIAGE_REQUIRE_NATIVE_ENGINES") == "1"
@@ -234,6 +235,7 @@ class AutoSelectionTests(unittest.TestCase):
                 "e01-extract": ("fortran", "python", "알 수 없는 값 RAPIDTRIAGE_E01_EXTRACT_ENGINE='fortran'"),
                 "memscan": ("auto", "python", "memscan-missing"),
                 "collect": ("auto", "python", "collect-missing"),
+                "textdup": ("auto", "python", "textdup-missing"),
             },
         )
         self.assertEqual((statuses["registry"]["version"], statuses["registry"]["path"]), ("9.9.9", str(NATIVE_DIR / "x.so")))
@@ -269,10 +271,10 @@ class AutoSelectionTests(unittest.TestCase):
         self.assertEqual((ntfs["loaded"], ntfs["active"], ntfs["fallback_reason"], ntfs["note"]), (True, "python", "", native_engines.NTFS_RUN_NOTE))
         self.assertEqual(
             {key: s["active"] for key, s in statuses.items() if key != "ntfs"},
-            {"evtx": "rust", "registry": "rust", "e01-extract": "rust", "memscan": "rust", "collect": "rust"},
+            {"evtx": "rust", "registry": "rust", "e01-extract": "rust", "memscan": "rust", "collect": "rust", "textdup": "rust"},
         )
         self.assertEqual(check.status, doctor.OK)
-        self.assertIn("Rust 엔진 5/6 사용 중", check.summary)
+        self.assertIn("Rust 엔진 6/7 사용 중", check.summary)
         self.assertIn(f"NTFS: {native_engines.NTFS_RUN_NOTE}", check.summary)
         text = doctor.format_doctor_text(
             {
@@ -303,6 +305,8 @@ class StaleBuildTests(unittest.TestCase):
         self.addCleanup(ntfs_native.load_native_ntfs_parser.cache_clear)
         collect_engine.load_collect_extension.cache_clear()
         self.addCleanup(collect_engine.load_collect_extension.cache_clear)
+        textdup_engine.load_textdup_extension.cache_clear()
+        self.addCleanup(textdup_engine.load_textdup_extension.cache_clear)
         e01_cache = unittest.mock.patch.object(e01_extract_engine, "_extension", None)
         e01_cache.start()
         self.addCleanup(e01_cache.stop)
@@ -373,6 +377,13 @@ class StaleBuildTests(unittest.TestCase):
             collect_engine.load_collect_extension.cache_clear()
             self.addCleanup(collect_engine.load_collect_extension.cache_clear)
             patchers = [unittest.mock.patch.dict(sys.modules, {collect_engine.NATIVE_MODULE: module})]
+        elif key == "textdup":
+            module.ABI_VERSION = textdup_engine.ABI_VERSION
+            module.engine_version = lambda: textdup_engine.ENGINE_VERSION
+            module.near_duplicate_pairs = module.sequence_ratios = unittest.mock.Mock()
+            textdup_engine.load_textdup_extension.cache_clear()
+            self.addCleanup(textdup_engine.load_textdup_extension.cache_clear)
+            patchers = [unittest.mock.patch.dict(sys.modules, {textdup_engine.NATIVE_MODULE: module})]
         else:
             module.ABI_VERSION = e01_extract_engine.E01_EXTRACT_NATIVE_ABI_VERSION
             module.engine_version = lambda: e01_extract_engine.E01_EXTRACT_NATIVE_VERSION
@@ -499,6 +510,7 @@ class InstalledEnginesTests(unittest.TestCase):
         self.assertEqual(ntfs_native.resolve_ntfs_engine().active, "rust")
         self.assertEqual(e01_extract_engine.e01_extract_engine_status()["active"], "rust")
         self.assertEqual(memscan.resolve_memscan_engine().active, "rust")
+        self.assertEqual(textdup_engine.resolve_textdup_engine().active, "rust")
 
     def test_rust_evtx_scan_runs_and_matches_python(self) -> None:
         self.assertEqual(native_accel.engine(), "pyo3-rapidcore")

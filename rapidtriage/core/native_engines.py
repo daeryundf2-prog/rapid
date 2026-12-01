@@ -87,6 +87,7 @@ ENGINES = (
     EngineSpec("e01-extract", "E01 추출", "rapid-extract", "rapid_extract_native", "RAPIDTRIAGE_E01_EXTRACT_ENGINE"),
     EngineSpec("memscan", "메모리 잔재 스캔", "rapid-memscan", "rapid_memscan_native", "RAPIDTRIAGE_MEMSCAN_ENGINE"),
     EngineSpec("collect", "파일 수집", "rapid-collect", "rapid_collect_native", "RAPIDTRIAGE_COLLECT_ENGINE"),
+    EngineSpec("textdup", "근사 중복 텍스트", "rapid-textdup", "rapid_textdup_native", "RAPIDTRIAGE_TEXTDUP_ENGINE"),
 )
 
 
@@ -247,6 +248,10 @@ def load_engine(key: str) -> tuple[ModuleType | None, str]:
         from .collect_engine import load_collect_extension
 
         return load_collect_extension()
+    if key == "textdup":
+        from .textdup_engine import load_textdup_extension
+
+        return load_textdup_extension()
     raise ValueError(f"unknown native engine: {key}")
 
 
