@@ -42,6 +42,27 @@ def listed(path: str) -> dict[str, object]:
     return {"files": "candidates", "row": {"path": path, "name": path.rsplit("\\", 1)[-1]}}
 
 
+def hosts(address: str, names: list[str]) -> dict[str, object]:
+    """hosts 한 줄. ``redirect_kind`` 는 수집기와 같은 함수로 계산한다 —
+    픽스처가 수집기와 다른 값을 쓰면 규칙은 통과해도 제품은 안 잡힌다."""
+    from rapidtriage.artifacts.windows.system import hosts_redirect_kind
+
+    return {
+        "kind": "windows-system",
+        "row": {
+            "artifact_type": "hosts-entry",
+            "path": r"C:\Windows\System32\drivers\etc\hosts",
+            "details": {
+                "address": address,
+                "host_name": names[0],
+                "host_names": names,
+                "redirect_kind": hosts_redirect_kind(address),
+                "raw_line": f"{address} {' '.join(names)}",
+            },
+        },
+    }
+
+
 def history(command: str, at: str) -> dict[str, object]:
     return {
         "kind": "windows-execution",
@@ -140,6 +161,47 @@ CASES = {
             ],
             "flagged": [],
             "incident": INCIDENT,
+        },
+    },
+    "antiforensics.hosts_security_block": {
+        # 백신 벤더 도메인과 윈도우 정의 갱신 경로를 눌러 막은 줄.
+        "positive": {
+            "rows": [
+                hosts("0.0.0.0", ["update.eset.com"]),
+                hosts("127.0.0.1", ["definitionupdates.microsoft.com"]),
+                hosts("0.0.0.0", ["ads.example.com", "cdn.kaspersky-labs.com"]),
+            ],
+            "flagged": [0, 1, 2],
+        },
+        # 광고 차단 목록은 같은 0.0.0.0 문법을 쓴다. localhost 는 모든 hosts 에 있다.
+        # 보안 벤더 도메인이라도 눌러 막지 않고 사내 미러로 돌린 것은 이 규칙이 아니다.
+        "negative": {
+            "rows": [
+                hosts("127.0.0.1", ["localhost"]),
+                hosts("0.0.0.0", ["ads.doubleclick.net"]),
+                hosts("0.0.0.0", ["telemetry.example.com", "tracker.example.net"]),
+                hosts("10.0.0.9", ["update.eset.com"]),
+            ],
+            "flagged": [],
+        },
+    },
+    "antiforensics.hosts_redirect": {
+        # 루프백이 아닌 주소로 보내는 줄 — 바깥이든 같은 망 안이든 가로채기다.
+        "positive": {
+            "rows": [
+                hosts("203.0.113.77", ["bank.example.co.kr"]),
+                hosts("192.168.10.5", ["intranet.corp"]),
+            ],
+            "flagged": [0, 1],
+        },
+        # 널 라우팅은 막는 것이지 돌리는 것이 아니다(위 규칙이 본다).
+        "negative": {
+            "rows": [
+                hosts("127.0.0.1", ["localhost"]),
+                hosts("0.0.0.0", ["ads.doubleclick.net"]),
+                hosts("::1", ["ip6-localhost"]),
+            ],
+            "flagged": [],
         },
     },
 }

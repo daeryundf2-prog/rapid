@@ -574,3 +574,27 @@ rules:
     - docker-desktop
     - wslvm
     - windows sandbox
+- id: antiforensics.hosts_security_block
+  family: hosts-entry
+  grade: B
+  label_ko: 보안 제품·윈도우 갱신 차단
+  rationale_ko: 'hosts 가 백신 벤더나 윈도우 갱신 도메인을 0.0.0.0·127.0.0.1 로 눌러 막음: 방어 무력화(정의 갱신·패치·신고가 끊긴다).'
+  false_positive_ko: 보안 제품 평가판을 쓰려고 갱신만 막아 둔 경우, 사내 망에서 갱신을 내부 서버로만 받게 한 구성.
+  sources:
+  - https://attack.mitre.org/techniques/T1562/001/
+  - https://learn.microsoft.com/en-us/troubleshoot/windows-server/networking/manage-hosts-file
+  version: 1
+  status: verified
+  params: {}
+- id: antiforensics.hosts_redirect
+  family: hosts-entry
+  grade: C
+  label_ko: hosts 도메인 가로채기
+  rationale_ko: 'hosts 가 도메인을 루프백이 아닌 다른 주소로 돌려보냄: 가로채기(기본 윈도우 hosts 에는 이런 줄이 없다).'
+  false_positive_ko: 개발용 도메인 고정, 사내 서버 지정, 라이선스 서버 우회 설정.
+  sources:
+  - https://attack.mitre.org/techniques/T1565/001/
+  - https://learn.microsoft.com/en-us/troubleshoot/windows-server/networking/manage-hosts-file
+  version: 1
+  status: verified
+  params: {}
