@@ -184,6 +184,46 @@ def review_map_entries(
     return entries, truncated
 
 
+def hidden_mark_versions(
+    connection: sqlite3.Connection,
+    case_id: str,
+    outputs: Mapping[str, object],
+    *,
+    limit: int,
+    output_dir: Path | None = None,
+) -> tuple[list[dict[str, object]], bool]:
+    """Version tokens of the marks the review map leaves out (cleared, or only an assignment).
+
+    Such a mark is not on the board, but every write to it advanced its version (audit
+    2026-11-29 #6/#8): the console needs the token to undo a clear or to change an assignment
+    without overwriting a write it never saw.
+    """
+    index = RunLocatorIndex(connection, case_id, outputs, output_dir=output_dir)
+    rows = connection.execute(
+        "SELECT target_type, target_id, "
+        "(SELECT COALESCE(MAX(h.version), 0) FROM review_mark_history h WHERE h.case_id = review_mark.case_id "
+        "AND h.target_type = review_mark.target_type AND h.target_id = review_mark.target_id) "
+        f"FROM review_mark WHERE case_id = ? AND NOT {ACTIVE_MARK_SQL} ORDER BY updated_at DESC, id DESC LIMIT ?",
+        (case_id, limit + 1),
+    ).fetchall()
+    entries: list[dict[str, object]] = []
+    for row in rows[:limit]:
+        target_type, target_id = str(row[0]), str(row[1])
+        entry: dict[str, object] = {
+            "target_type": target_type,
+            "target_id": target_id,
+            "version": int(row[2] or 0),
+            "collection": "",
+            "kind": "",
+            "locator": "",
+        }
+        location = index.locate(target_type, target_id)
+        if location is not None:
+            entry.update(location)
+        entries.append(entry)
+    return entries, len(rows) > limit
+
+
 def _artifact_record_time(connection: sqlite3.Connection, columns: str, target_id: str) -> str:
     """The artifact record's own ``timestamp`` (its event time), "" when it has none."""
     if not target_id.isdigit():

@@ -114,15 +114,21 @@ class ReviewConflictCoreTests(unittest.TestCase):
         self.assertEqual((row["status"], row["reviewer"]), ("needs-review", "lee"))
         self.assertEqual(_history_count(self.path), before)
 
-    def test_empty_expectation_means_no_mark_and_a_cleared_mark_counts_as_none(self) -> None:
+    def test_empty_expectation_means_no_mark_and_a_cleared_mark_keeps_its_token(self) -> None:
         self._mark("2", status="relevant", reviewer="kim")
         with self.assertRaises(ReviewConflictError) as caught:
             self._mark("2", status="excluded", expected_updated_at="")
         self.assertTrue(caught.exception.conflicts[0]["current"]["exists"])
-        # Toggled off (status back to unreviewed, nothing else): the board has no mark, so "" matches.
-        self._mark("2", status="unreviewed", reviewer="kim")
-        cleared = self._mark("2", status="excluded", reviewer="lee", expected_updated_at="")
-        self.assertEqual(cleared["status"], "excluded")
+        # Toggled off (status back to unreviewed, nothing else): the board has no mark, but the
+        # clear is a write, so "" no longer matches (audit 2026-11-29 #6/#8); its updated_at does.
+        toggled = self._mark("2", status="unreviewed", reviewer="kim")
+        with self.assertRaises(ReviewConflictError) as caught:
+            self._mark("2", status="excluded", reviewer="lee", expected_updated_at="")
+        current = caught.exception.conflicts[0]["current"]
+        self.assertFalse(current["exists"])
+        self.assertEqual(current["expected_updated_at"], toggled["updated_at"])
+        remade = self._mark("2", status="excluded", reviewer="lee", expected_updated_at=str(toggled["updated_at"]))
+        self.assertEqual(remade["status"], "excluded")
 
     def test_no_expectation_keeps_last_write_wins(self) -> None:
         self._mark("3", status="relevant", reviewer="kim")
@@ -174,10 +180,13 @@ class ReviewConflictCoreTests(unittest.TestCase):
         created = self._mark("2", note="메모", reviewer="kim", expected_version=0)
         self.assertEqual((created["previous_version"], created["version"]), (0, 1))
         cleared = self._mark("2", note="", reviewer="kim", expected_version=1)
-        # A cleared mark is "no mark": its token is 0 again, and 0 is what a reader of the board sends.
-        self.assertEqual((cleared["previous_version"], cleared["version"]), (1, 0))
-        remade = self._mark("2", status="relevant", reviewer="lee", expected_version=0)
-        self.assertEqual((remade["previous_version"], remade["version"]), (0, 3))
+        # A cleared mark leaves the board but keeps the version of its last write (audit 2026-11-29
+        # #6/#8): a reader that never saw the clear (0) conflicts; the clear's version is what Z sends.
+        self.assertEqual((cleared["previous_version"], cleared["version"]), (1, 2))
+        with self.assertRaises(ReviewConflictError):
+            self._mark("2", status="relevant", reviewer="lee", expected_version=0)
+        remade = self._mark("2", status="relevant", reviewer="lee", expected_version=2)
+        self.assertEqual((remade["previous_version"], remade["version"]), (2, 3))
 
     def test_bad_expected_version_is_refused(self) -> None:
         with self.assertRaisesRegex(CaseDatabaseError, "expected_version"):
@@ -203,14 +212,17 @@ class ReviewConflictCoreTests(unittest.TestCase):
         self.assertEqual((current["status_by"], current["status_at"]), ("kim", seen["status_at"]))
         self.assertEqual(current["reviewer"], "park")
 
-    def test_conflict_from_no_mark_lists_changes_since_the_mark_was_last_cleared(self) -> None:
+    def test_conflict_from_no_mark_lists_every_change_including_the_clear(self) -> None:
+        # "0" = the client saw no mark at all, so every write since is news to it, the clear too
+        # (a cleared mark keeps its version; audit 2026-11-29 #6/#8).
         self._mark("1", status="relevant", reviewer="kim")
         self._mark("1", status="unreviewed", reviewer="kim")
         self._mark("1", status="excluded", reviewer="lee")
         with self.assertRaises(ReviewConflictError) as caught:
             self._mark("1", status="relevant", reviewer="park", expected_version=0)
         changes = caught.exception.conflicts[0]["current"]["changes"]
-        self.assertEqual([(c["version"], c["actor"], c["fields"]) for c in changes], [(3, "lee", ["status"])])
+        self.assertEqual([(c["version"], c["actor"]) for c in changes], [(3, "lee"), (2, "kim"), (1, "kim")])
+        self.assertEqual([c["fields"] for c in changes[:2]], [["status"], ["status"]])
 
     def test_verdict_actor_and_time_stay_with_the_status_writer(self) -> None:
         # P2-1: lee decides; kim only adds a note and puts the row in the report.

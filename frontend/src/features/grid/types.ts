@@ -91,6 +91,11 @@ export interface ColumnSpec {
   /** A text filter matches the whole cell value (case-insensitive), never a part of it (e.g. 포함 / 미포함). */
   filterExact?: boolean;
   /**
+   * A number (min/max) filter keeps rows whose value is unknown (null) instead of dropping them:
+   * 글자 수 of a document whose text was never extracted is 모름, not below any bound.
+   */
+  filterKeepsUnknown?: boolean;
+  /**
    * The column is filled by an analysis job that has not run yet (e.g. files NTFS columns): the
    * header tooltip says so and the column note above the table offers the job's run command.
    */

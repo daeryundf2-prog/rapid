@@ -5,6 +5,7 @@ import json
 from collections.abc import Mapping
 from pathlib import Path
 
+from . import collection_index
 from .forensic_accuracy import build_accuracy_gate
 
 HASH_ALGORITHMS = ("md5", "sha1", "sha256")
@@ -54,19 +55,24 @@ def compute_hashes_fresh(path: Path, *, chunk_size: int = 8 * 1024 * 1024) -> di
     using :func:`compute_hashes_cached`.
     """
     resolved = path.expanduser().resolve()
+    with resolved.open("rb") as handle:
+        return _hash_stream(handle, chunk_size)
+
+
+def _hash_stream(handle, chunk_size: int) -> dict[str, str]:
     hashers = {
         "md5": hashlib.md5(usedforsecurity=False),
         "sha1": hashlib.sha1(usedforsecurity=False),
         "sha256": hashlib.sha256(),
     }
-    with resolved.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(chunk_size), b""):
-            for hasher in hashers.values():
-                hasher.update(chunk)
+    for chunk in iter(lambda: handle.read(chunk_size), b""):
+        for hasher in hashers.values():
+            hasher.update(chunk)
     return {name: hasher.hexdigest() for name, hasher in hashers.items()}
 
 
 def compute_hashes_cached(path: Path, *, chunk_size: int = 8 * 1024 * 1024) -> dict[str, str]:
+    collection_index.validate_content(path)
     resolved = path.expanduser().resolve()
     stat_result = resolved.stat()
     key = hash_cache_key(resolved, stat_result)
@@ -88,7 +94,13 @@ def compute_hashes_cached(path: Path, *, chunk_size: int = 8 * 1024 * 1024) -> d
         return dict(cached)
     _HASH_CACHE_STATS["misses"] += 1
     append_hash_cache_event("miss", resolved, key, cache_hit=False)
-    hashes = compute_hashes_fresh(resolved, chunk_size=chunk_size)
+    hashes = collection_index.indexed_hashes(path, stat_result)
+    if hashes is None:
+        if collection_index.index_for(path) is None:
+            hashes = compute_hashes_fresh(resolved, chunk_size=chunk_size)
+        else:
+            with collection_index.open_content(path) as stream:
+                hashes = _hash_stream(stream, chunk_size)
     _HASH_CACHE[key] = hashes
     _HASH_CACHE_PATH_INDEX.setdefault(resolved_text, set()).add(key)
     return dict(hashes)

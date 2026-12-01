@@ -34,6 +34,7 @@ from rapidtriage.cli.web import run_web_server
 from rapidtriage.core.case_db import CaseDatabase, apply_schema
 from rapidtriage.core.case_db.review_tools import list_case_tags
 from rapidtriage.core.jobs import RunJobStore
+from tests import no_browser  # noqa: F401 - no test opens a real browser
 
 TOKEN = "audit-token-0123456789abcdef"
 ROOTS_ENV = "RAPIDTRIAGE_ANALYSIS_ROOTS"

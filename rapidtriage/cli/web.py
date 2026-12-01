@@ -8,12 +8,14 @@ import sys
 import textwrap
 from pathlib import Path
 
+from ..core.case_catalog import default_case_catalog_path
 from ..core.local_paths import (
     ANALYSIS_OUTPUT_ROOTS_ENV,
     ANALYSIS_ROOTS_ENV,
     CASE_DB_ROOTS_ENV,
     configured_root_entries,
     overlapping_roots,
+    path_within,
 )
 from ..core.user_tokens import TOKENS_FILE_ENV, configured_tokens_file, load_user_tokens
 from .helpers import add_web_arguments
@@ -95,7 +97,8 @@ def require_server_roots(reason: str) -> None:
     through source-file and writes output anywhere (R1, R10), and the picker lists
     the whole server file system (R2). An output root (or a case-DB root) that is,
     contains, or lies in an evidence root puts run output (case databases) inside
-    the evidence.
+    the evidence; so does a default case catalog (the server account's
+    ``~/.rapidtriage/case-catalog.json``, used when a request names none) inside one.
     """
     entries = {env: configured_root_entries(env) for env in (ANALYSIS_ROOTS_ENV, ANALYSIS_OUTPUT_ROOTS_ENV)}
     missing = [env for env, values in entries.items() if not values]
@@ -112,6 +115,13 @@ def require_server_roots(reason: str) -> None:
                 f"{reason}: {env} must not be, contain, or lie inside a "
                 f"{ANALYSIS_ROOTS_ENV} folder ({wanted} would land in evidence): {listed}"
             )
+    default_catalog = str(default_case_catalog_path())
+    inside = [evidence for evidence in entries[ANALYSIS_ROOTS_ENV] if path_within(default_catalog, evidence)]
+    if inside:
+        raise RuntimeError(
+            f"{reason}: the default case catalog {default_catalog} lies inside a "
+            f"{ANALYSIS_ROOTS_ENV} folder (case catalogs would land in evidence): {'; '.join(inside)}"
+        )
 
 
 def run_web_server(

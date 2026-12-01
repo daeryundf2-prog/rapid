@@ -31,11 +31,31 @@ const SETS_PER_BATCH: usize = 512;
 #[derive(Debug)]
 pub enum ReadError {
     Format(String),
+    Short {
+        offset: u64,
+        expected: u64,
+        actual: u64,
+    },
     Io {
         error: io::Error,
         offset: u64,
         length: u64,
     },
+}
+
+// Compare a required range with the size captured before reading. An already damaged
+// input keeps its format error; a range that disappeared during the pass is a read failure.
+fn check_measured_read(size: u64, offset: u64, needed: u64, actual: u64) -> Result<(), ReadError> {
+    let expected = needed.min(size.saturating_sub(offset));
+    if actual < expected {
+        Err(ReadError::Short {
+            offset,
+            expected,
+            actual,
+        })
+    } else {
+        Ok(())
+    }
 }
 
 /// One segment: bytes, `(segment offset, source offset, page number)` per 4 KiB page, owned range.
@@ -84,6 +104,7 @@ pub struct RawReader {
     segment_bytes: u64,
     step: u64,
     start: u64,
+    deferred_error: Option<ReadError>,
     done: bool,
     pub pages_read: u64,
 }
@@ -97,25 +118,39 @@ impl RawReader {
             segment_bytes,
             step: segment_bytes - overlap,
             start: 0,
+            deferred_error: None,
             done: false,
             pages_read: 0,
         }
     }
 
     pub fn next_segment(&mut self) -> Result<Option<Segment>, ReadError> {
-        if self.done || self.start >= self.size {
+        if let Some(error) = self.deferred_error.take() {
+            return Err(error);
+        }
+        if self.done || self.start >= self.size || self.segment_bytes == 0 {
             self.done = true;
             return Ok(None);
         }
-        let mut data = vec![0u8; usize::try_from(self.segment_bytes).unwrap_or(usize::MAX)];
+        let expected = self.segment_bytes.min(self.size - self.start);
+        let mut data = vec![0u8; usize::try_from(expected).unwrap_or(usize::MAX)];
         let read = read_at(&self.file, self.start, &mut data)?;
         data.truncate(read);
-        if data.is_empty() {
+        let length = read as u64;
+        if length < expected {
+            let error = ReadError::Short {
+                offset: self.start,
+                expected,
+                actual: length,
+            };
             self.done = true;
-            return Ok(None);
+            if read == 0 {
+                return Err(error);
+            }
+            // Yield the bytes we actually obtained before reporting the incomplete read.
+            self.deferred_error = Some(error);
         }
-        let length = data.len() as u64;
-        let last = self.start + length >= self.size;
+        let last = self.done || self.start + length == self.size;
         let pages = (0..length)
             .step_by(PAGE_SIZE as usize)
             .map(|offset| {
@@ -126,7 +161,9 @@ impl RawReader {
                 )
             })
             .collect();
-        self.pages_read = (self.start + length).div_ceil(PAGE_SIZE);
+        self.pages_read = self
+            .pages_read
+            .max((self.start + length).div_ceil(PAGE_SIZE));
         let owned_end = if last { length } else { self.step };
         if last {
             self.done = true;
@@ -249,17 +286,7 @@ impl HiberReader {
         let mut header = vec![0u8; 4 + HIBR_MAX_PAGES_PER_SET as usize * self.descriptor_size];
         let read = read_at(&self.file, offset_u64, &mut header)?;
         header.truncate(read);
-        if header.len() < 4 {
-            // The file shrank after it was measured (the Python reader fails to unpack here).
-            return Err(ReadError::Io {
-                error: io::Error::new(
-                    io::ErrorKind::UnexpectedEof,
-                    "compression set header is shorter than the file size read before",
-                ),
-                offset: offset_u64,
-                length: header.capacity() as u64,
-            });
-        }
+        check_measured_read(self.size, offset_u64, 4, read as u64)?;
         let status = u32::from_le_bytes([header[0], header[1], header[2], header[3]]);
         let descriptor_count = (status & 0xFF) as usize;
         // Compressed size: bits 8-28 (see the Python reader).
@@ -274,6 +301,7 @@ impl HiberReader {
             )));
         }
         let descriptors_end = 4 + descriptor_count * self.descriptor_size;
+        check_measured_read(self.size, offset_u64, descriptors_end as u64, read as u64)?;
         if header.len() < descriptors_end {
             return Err(ReadError::Format(format!(
                 "truncated compression set descriptors at 0x{offset:x}"
@@ -300,6 +328,7 @@ impl HiberReader {
         let data_offset = offset_u64 + descriptors_end as u64;
         let mut compressed = vec![0u8; compressed_size as usize];
         let read = read_at(&self.file, data_offset, &mut compressed)?;
+        check_measured_read(self.size, data_offset, compressed_size, read as u64)?;
         if read as u64 != compressed_size {
             return Err(ReadError::Format(format!(
                 "compression set data at 0x{data_offset:x} is truncated"
@@ -319,7 +348,12 @@ impl HiberReader {
     /// Read the next batch of compression sets in file order and decompress it.
     fn fill_queue(&mut self) {
         let mut batch = Vec::new();
-        while batch.len() < SETS_PER_BATCH && self.read_error.is_none() {
+        // Read ahead only through the next segment boundary. The caller may observe
+        // a changing source between segments, as it can with the reference reader.
+        let mut pending_bytes = self.buffer.len() as u64;
+        let boundary = self.segment_bytes.saturating_add(self.overlap).max(1);
+        while batch.len() < SETS_PER_BATCH && pending_bytes < boundary && self.read_error.is_none()
+        {
             if !self.in_restore_set {
                 let Some(&(first_page, page_total)) = self.restore_sets.get(self.next_restore_set)
                 else {
@@ -339,6 +373,7 @@ impl HiberReader {
                     self.remaining = self
                         .remaining
                         .saturating_sub(set.page_numbers.len() as u128);
+                    pending_bytes += set.page_numbers.len() as u64 * PAGE_SIZE;
                     batch.push(set);
                 }
                 Err(error) => self.read_error = Some(error),
@@ -415,7 +450,7 @@ impl HiberReader {
                 let start = index * PAGE_SIZE as usize;
                 self.buffer
                     .extend_from_slice(&plain[start..start + PAGE_SIZE as usize]);
-                if self.buffer.len() as u64 >= self.segment_bytes + self.overlap {
+                if self.buffer.len() as u64 >= self.segment_bytes.saturating_add(self.overlap) {
                     if set.next_page == set.page_numbers.len() {
                         self.pages_read += set.page_numbers.len() as u64;
                         self.queue.pop_front();
@@ -428,9 +463,11 @@ impl HiberReader {
         }
         self.done = true;
         match self.read_error.take() {
-            // The Python reader yields what it holds before raising a format error, not an I/O error.
-            Some(ReadError::Format(message)) if !self.buffer.is_empty() => {
-                self.deferred_error = Some(ReadError::Format(message));
+            // Preserve previously decoded pages if the next set is incomplete.
+            Some(error @ (ReadError::Format(_) | ReadError::Short { .. }))
+                if !self.buffer.is_empty() =>
+            {
+                self.deferred_error = Some(error);
                 Ok(Some(self.whole_buffer()))
             }
             Some(error) => Err(error),

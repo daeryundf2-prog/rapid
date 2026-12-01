@@ -25,6 +25,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from .native_engines import capture_native_import
+
 EVTX_FILE_SIGNATURE = b"ElfFile\x00"
 EVTX_CHUNK_SIGNATURE = b"ElfChnk\x00"
 EVTX_RECORD_MAGIC = b"**\x00\x00"
@@ -43,7 +45,8 @@ def _load_extension():
     if str(_NATIVE_DIR) not in sys.path:
         sys.path.insert(0, str(_NATIVE_DIR))
     try:
-        import rapidcore_native  # type: ignore
+        with capture_native_import("rapidcore_native"):
+            import rapidcore_native  # type: ignore
 
         return rapidcore_native
     except ImportError:

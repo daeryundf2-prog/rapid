@@ -8,6 +8,7 @@ export const TEXT_STATUS_LABELS: Readonly<Record<string, string>> = {
   "no-text": "본문 없음",
   encrypted: "암호화",
   "image-only": "이미지만",
+  "numbers-only": "숫자만",
   "binary-rejected": "본문 아님(이진)",
   unsupported: "지원 안 함",
   "too-large": "크기 초과",
@@ -15,13 +16,34 @@ export const TEXT_STATUS_LABELS: Readonly<Record<string, string>> = {
 };
 
 /**
- * Korean text state of a docs row. A `no-text` PDF whose reason names image-only pages
- * ("이미지 전용 페이지 …: OCR 필요") reads "이미지만".
+ * Korean text state of a docs row. A `no-text` document whose reason says its content was not
+ * read as text reads "이미지만" (a scan: "이미지 전용 페이지 …: OCR 필요") or "숫자만" (an .xls
+ * with "문자열 셀 없음(숫자만 …)").
  */
 export function textStatusLabel(status: string, reason = ""): string {
   if (!status) return "";
-  if (status === "no-text" && /이미지|image/i.test(reason)) return TEXT_STATUS_LABELS["image-only"] as string;
+  const unread = status === "no-text" ? unreadContent(reason) : null;
+  if (unread) return TEXT_STATUS_LABELS[unread] as string;
   return TEXT_STATUS_LABELS[status] ?? status;
+}
+
+/** The kind of content a `no-text` reason says was there but not read as text; null = genuinely empty. */
+function unreadContent(reason: string): "image-only" | "numbers-only" | null {
+  if (/이미지|image|OCR/i.test(reason)) return "image-only";
+  if (/숫자/.test(reason)) return "numbers-only";
+  return null;
+}
+
+/**
+ * `text_length` when the text was actually read: ok, a genuinely empty no-text, or an older row
+ * with a count. A scan or a numbers-only workbook (no-text with such a reason) is unknown, not 0.
+ */
+function textLengthOf(raw: Record<string, unknown>): number | null {
+  if (typeof raw.text_length !== "number") return null;
+  const status = str(raw.text_status);
+  if (status === "ok") return raw.text_length;
+  if (status === "no-text") return unreadContent(str(raw.text_reason)) ? null : raw.text_length;
+  return !status && raw.text_length > 0 ? raw.text_length : null;
 }
 
 export const docsCollection: CollectionDef = {
@@ -66,6 +88,11 @@ export const docsCollection: CollectionDef = {
         textStatus: str(raw.text_status),
         textReason: str(raw.text_reason),
         encrypted: raw.encrypted === true,
+        // 글자 수 (core/doc_text.DocumentText.as_metadata): what separates a document with
+        // something in it from a 2 MB file whose pages are empty. Only a document whose text was
+        // read (ok / no-text) has a count: core/docs.py also writes 0 for too-large, encrypted,
+        // unsupported, binary-rejected and error documents, whose length is unknown, not 0.
+        textLength: textLengthOf(raw),
       },
     );
   },
@@ -88,6 +115,34 @@ export const docsCollection: CollectionDef = {
           .filter(Boolean)
           .join(" — "),
     }),
+    // Next to 본문 so the state and the amount read together: 본문 있음 · 12 글자 is a stub.
+    col.field(
+      "textLength",
+      "글자 수",
+      90,
+      ["analysis", "compact"],
+      (r) => (r.fields.textLength as number | null) ?? null,
+      {
+        align: "right",
+        // An unread document (모름) is not a hollow one: a 글자 수 filter keeps it in view.
+        filterKeepsUnknown: true,
+        format: (r) => {
+          const length = r.fields.textLength;
+          return typeof length === "number" ? length.toLocaleString("ko-KR") : "모름";
+        },
+        tooltip: (r) => {
+          const length = r.fields.textLength;
+          if (typeof length === "number")
+            return `추출한 본문 ${length.toLocaleString("ko-KR")}자 — 정렬·숫자 필터(cf=textLength>500)로 알맹이 없는 문서를 내린다(본문을 추출하지 못한 문서는 '모름'으로 남는다)`;
+          const status = fieldStr(r, "textStatus");
+          if (!status) return "본문 글자 수를 기록하지 않은 행입니다";
+          const why = [textStatusLabel(status, fieldStr(r, "textReason")), fieldStr(r, "textReason")]
+            .filter(Boolean)
+            .join(": ");
+          return `본문을 추출하지 못해 글자 수를 모릅니다 — ${why}`;
+        },
+      },
+    ),
     col.field("keywords", "일치 키워드", 180, ["analysis"], (r) => fieldStr(r, "keywords")),
     col.field("preview", "미리보기", 360, ["analysis"], (r) => fieldStr(r, "preview")),
     col.field("size", "크기", 90, ["analysis", "compact"], (r) => (r.fields.size as number | null) ?? null, {
