@@ -2164,13 +2164,6 @@ def timestamp_to_epoch(value: str) -> float:
     return (parsed - dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc)).total_seconds()
 
 
-def coerce_utc_timestamp(value: object, *, fallback: object = None) -> str | None:
-    if isinstance(value, (float, int)) and not isinstance(value, bool):
-        return dt.datetime.fromtimestamp(float(value), dt.timezone.utc).isoformat()
-    parsed = parse_iso_utc(fallback)
-    return parsed.isoformat() if parsed is not None else None
-
-
 def build_timeline_report(payload: Mapping[str, object]) -> str:
     inputs = payload.get("inputs", {})
     summary = payload.get("summary", {})

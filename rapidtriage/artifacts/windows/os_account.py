@@ -3178,10 +3178,6 @@ def user_account_control_flags(value: int) -> list[str]:
     return [label for bit, label in flags.items() if value & bit]
 
 
-def reg_binary_byte_count(value: str) -> int:
-    return len(parse_reg_binary(value))
-
-
 def parse_reg_binary(value: str) -> bytes:
     text = value.strip()
     if ":" in text:

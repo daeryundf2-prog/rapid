@@ -3600,46 +3600,6 @@ def registry_hbin_offset_for_cell(cell_offset: int) -> int:
     return HIVE_BIN_BASE_OFFSET + ((cell_offset - HIVE_BIN_BASE_OFFSET) // 4096) * 4096
 
 
-def registry_subkey_offsets_from_list(blob: bytes, list_offset: int, *, depth: int) -> list[int]:
-    if list_offset <= 0 or list_offset + 8 > len(blob) or depth > 4:
-        return []
-    cell_size = abs(read_i32(blob, list_offset))
-    if cell_size < 8 or list_offset + cell_size > len(blob):
-        return []
-    signature = blob[list_offset + 4 : list_offset + 6]
-    count = read_u16(blob, list_offset + 6)
-    if count > 8192:
-        return []
-    offsets: list[int] = []
-    if signature in {b"lf", b"lh"}:
-        cursor = list_offset + 8
-        for _ in range(count):
-            if cursor + 8 > list_offset + cell_size:
-                break
-            child = registry_relative_to_file_offset(read_u32(blob, cursor))
-            if child:
-                offsets.append(child)
-            cursor += 8
-    elif signature == b"li":
-        cursor = list_offset + 8
-        for _ in range(count):
-            if cursor + 4 > list_offset + cell_size:
-                break
-            child = registry_relative_to_file_offset(read_u32(blob, cursor))
-            if child:
-                offsets.append(child)
-            cursor += 4
-    elif signature == b"ri":
-        cursor = list_offset + 8
-        for _ in range(count):
-            if cursor + 4 > list_offset + cell_size:
-                break
-            nested = registry_relative_to_file_offset(read_u32(blob, cursor))
-            offsets.extend(registry_subkey_offsets_from_list(blob, nested, depth=depth + 1))
-            cursor += 4
-    return offsets
-
-
 def registry_value_offsets_for_key(blob: bytes, key_node: Mapping[str, object]) -> list[int]:
     value_count = int(key_node.get("value_count") or 0)
     value_list_offset = int(key_node.get("value_list_offset") or 0)

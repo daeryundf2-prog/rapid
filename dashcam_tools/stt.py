@@ -46,10 +46,6 @@ def load_whisper():
     return _whisper
 
 
-def whisper_available() -> bool:
-    return load_whisper() is not None
-
-
 def transcribe_video(
     video: Path,
     out_dir: Path,

@@ -534,6 +534,10 @@
   screenshot scripts `frontend/rt-shot*.mjs` (they carried a hard-coded, no longer
   valid session token) and `frontend/e2e/shots.mjs`, and the unused compatibility
   constants `EVENT_ID_CATEGORIES` and `TIMESTAMP_EVENT_NAMES`.
+- 45 helper functions that no code, test, script or string lookup referenced,
+  including the unused ShellItem name decoders in `shellitem.py` (ShellBags
+  decodes names with `shellbags.decode_shell_item_entry`; Taskband keeps
+  `iter_shellitems`). No parser output changes.
 
 ### Fixed
 

@@ -6882,11 +6882,6 @@ def looks_like_executable_path(value: str) -> bool:
     return any(token in lowered for token in (".exe", ".dll", ".ps1", ".bat", ".cmd", ".scr"))
 
 
-def iter_registry_like_strings(blob: bytes) -> Iterable[str]:
-    yield from iter_ascii_strings(blob)
-    yield from iter_utf16le_strings(blob)
-
-
 def iter_registry_like_string_occurrences(blob: bytes) -> Iterable[dict[str, object]]:
     yield from iter_ascii_string_occurrences(blob)
     yield from iter_utf16le_string_occurrences(blob)
@@ -7236,11 +7231,6 @@ def extract_execution_timestamp(artifact_type: str, values: Mapping[str, str]) -
         if parsed:
             return parsed, lowered_name
     return "", ""
-
-
-def extract_timestamp(values: Mapping[str, str]) -> str:
-    timestamp, _ = extract_execution_timestamp("", values)
-    return timestamp
 
 
 def parse_timestamp_value(value: str) -> str:

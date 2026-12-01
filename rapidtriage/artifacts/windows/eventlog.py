@@ -1717,13 +1717,6 @@ def manifest_message_string_id(message_ref: str) -> str:
     return ""
 
 
-def event_manifest_template_fields(provider: ET.Element) -> dict[str, list[str]]:
-    return {
-        template_id: [str(spec.get("name") or "") for spec in specs if str(spec.get("name") or "")]
-        for template_id, specs in event_manifest_template_field_specs(provider).items()
-    }
-
-
 def event_manifest_template_field_specs(provider: ET.Element) -> dict[str, list[dict[str, str]]]:
     templates: dict[str, list[dict[str, str]]] = {}
     for template in provider.iter():
@@ -3063,36 +3056,6 @@ def build_native_evtx_event_record(
     return event_record(path, "eventlog-event", details)
 
 
-def iter_evtx_record_blobs(blob: bytes) -> Iterable[tuple[int, bytes]]:
-    for candidate in iter_evtx_record_candidates(blob):
-        if candidate.parseable:
-            yield candidate.offset, candidate.record_blob
-
-
-def iter_native_evtx_chunks(blob: bytes) -> Iterable[dict[str, object]]:
-    if not blob_startswith(blob, EVTX_FILE_SIGNATURE):
-        return
-    declared_chunks = read_u16(blob, 42)
-    offset = EVTX_FILE_HEADER_SIZE
-    emitted = 0
-    while offset + len(EVTX_CHUNK_SIGNATURE) <= len(blob):
-        chunk_blob = blob[offset : min(len(blob), offset + EVTX_CHUNK_SIZE)]
-        if not blob_startswith(chunk_blob, EVTX_CHUNK_SIGNATURE):
-            next_signature = blob.find(EVTX_CHUNK_SIGNATURE, offset + 1)
-            if next_signature < 0:
-                return
-            offset = next_signature
-            continue
-        yield {
-            "chunk_offset": offset,
-            "chunk_blob": chunk_blob,
-            "declared_chunk_count": declared_chunks,
-            "chunk_index": emitted,
-        }
-        emitted += 1
-        offset += EVTX_CHUNK_SIZE
-
-
 def iter_evtx_record_candidates(
     blob: bytes | mmap.mmap, *, start: int = 0, end: int | None = None
 ) -> Iterable[NativeEvtxRecordCandidate]:
@@ -3363,15 +3326,6 @@ def native_evtx_allocation_status(chunk_context: Mapping[str, object]) -> str:
     if last_record_offset and relative_offset > last_record_offset:
         return "after-last-record-candidate"
     return "allocated-or-live-record"
-
-
-def native_evtx_recovery_confidence(
-    status: str,
-    integrity: Mapping[str, object],
-    chunk_context: Mapping[str, object],
-    binxml_status: str,
-) -> float:
-    return float(native_evtx_recovery_confidence_assessment(status, integrity, chunk_context, binxml_status)["score"])
 
 
 def native_evtx_recovery_confidence_assessment(
@@ -6152,11 +6106,6 @@ def parse_binxml_misc_token(blob: bytes, offset: int, *, current_path: str) -> d
         "value_fields": [field] if field.get("text") or field.get("confidence") else [],
         "warnings": warnings,
     }
-
-
-def read_inline_binxml_value_text(blob: bytes, offset: int) -> tuple[str, int, str]:
-    detail = read_inline_binxml_value_detail(blob, offset)
-    return str(detail.get("text") or ""), int(detail.get("next_offset") or offset + 1), str(detail.get("value_type") or "")
 
 
 def read_inline_binxml_value_detail(blob: bytes, offset: int) -> dict[str, object]:
@@ -9415,10 +9364,6 @@ def build_logon_session_record(
     )
 
 
-def logon_session_key(details: Mapping[str, object]) -> str:
-    return logon_session_key_and_basis(details)[0]
-
-
 def logon_session_key_and_basis(details: Mapping[str, object]) -> tuple[str, str]:
     data = details.get("data") if isinstance(details.get("data"), Mapping) else {}
     logon_id = str(details.get("logon_id") or "") or first_data_text(data, "TargetLogonId", "LogonId", "SubjectLogonId")
@@ -10085,13 +10030,6 @@ def _top_risk_events(rows: Sequence[dict[str, object]]) -> list[dict[str, object
     return sorted(rows, key=lambda item: int(item.get("risk_score") or 0), reverse=True)[: EventlogSummaryAccumulator.HIGH_RISK_KEEP]
 
 
-def build_eventlog_summary(root: Path, records: Iterable[ArtifactRecord]) -> ArtifactRecord | None:
-    accumulator = EventlogSummaryAccumulator()
-    for record in records:
-        accumulator.add(record)
-    return accumulator.build(root)
-
-
 @functools.lru_cache(maxsize=4096)
 def resolved_path_text(path: Path) -> str:
     """``str(path.resolve())`` memoized: every event of a log shares one source file."""
@@ -10488,11 +10426,6 @@ def rule_matched_fields(rule: Mapping[str, object], details: Mapping[str, object
             if any(term in text for term in terms):
                 fields.append(field)
     return sorted(set(fields))
-
-
-def increment_counter(counter: Counter[str], value: str) -> None:
-    if value:
-        counter[value] += 1
 
 
 def counter_items(counter: Counter[str], limit: int = 25) -> list[dict[str, object]]:
