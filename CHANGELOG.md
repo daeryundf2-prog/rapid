@@ -19,7 +19,7 @@
   `run --replay-audit` carries active notes and re-links their rows by content, or leaves
   them `unresolved`. The case report and the case-DB report export add an opt-in
   "분석 메모(참고)" appendix that keeps facts apart from analyst interpretation. Local only:
-  no LLM summaries or embeddings. See `docs/ai-action-api.md`.
+  no LLM summaries or embeddings. See `docs/ai-action-api.md` (#211).
 - The `herdr-sessions` collector reads terminal layouts, named sessions and recovery
   copies. Each pane identifies its workspace, tab, working directory, worktree and
   detected agent from `session.json`, its `session-snapshots/` and `session-backups/`
