@@ -54,7 +54,8 @@ export function changedLabel(entry: ReviewHistoryEntry): string {
   return names.length ? names.join(", ") : "변경 없음";
 }
 
-function HistoryItem({ entry, timezone }: { entry: ReviewHistoryEntry; timezone: string }) {
+/** One change of a mark: who · when · what changed (also the viewer's unfolded 판정 이력, craft-study S3). */
+export function HistoryItem({ entry, timezone }: { entry: ReviewHistoryEntry; timezone: string }) {
   const when = formatTimestamp(entry.changed_at, timezone);
   const noteChanged = entry.changed_fields.includes("note");
   const tagsChanged = entry.changed_fields.includes("tags");

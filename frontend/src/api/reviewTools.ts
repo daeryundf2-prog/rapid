@@ -221,13 +221,20 @@ export interface ReviewHistoryEntry {
   restored_at?: string;
 }
 
+/**
+ * A mark's change history, newest first: by run-output locator, or by the mark's own case-DB
+ * target (`target_type` / `target_id`, e.g. a review-board row, whose locator another target can share).
+ */
 export function getReviewHistory(
   runId: string,
-  target: { collection: string; kind?: string; locator: string },
+  target: { collection: string; kind?: string; locator: string } | { target_type: string; target_id: string },
   signal?: AbortSignal,
 ): Promise<{ entries: ReviewHistoryEntry[] }> {
-  const params = new URLSearchParams({ collection: target.collection, locator: target.locator });
-  if (target.kind) params.set("kind", target.kind);
+  const params =
+    "target_type" in target
+      ? new URLSearchParams({ target_type: target.target_type, target_id: target.target_id })
+      : new URLSearchParams({ collection: target.collection, locator: target.locator });
+  if ("locator" in target && target.kind) params.set("kind", target.kind);
   return api(`/api/runs/${enc(runId)}/review-history?${params.toString()}`, { signal });
 }
 
