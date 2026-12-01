@@ -329,7 +329,13 @@ export function activityBars(payload: TimelineHistogramPayload | undefined, tz: 
   let crosses = false;
   for (const event of events) {
     while (index < bars.length - 1 && event.at >= (bars[index] as ActivityBar).endMs) index += 1;
-    const bar = bars[index] as ActivityBar;
+    const bar = bars[index];
+    // A bucket before the first day the zone resolves (a repeated midnight: the day starts at its
+    // later instant) or past the last one fits no day: draw the server buckets themselves.
+    if (!bar || event.at < bar.startMs || event.at >= bar.endMs) {
+      crosses = true;
+      break;
+    }
     if (event.end > bar.endMs) crosses = true;
     bar.count += event.count;
   }

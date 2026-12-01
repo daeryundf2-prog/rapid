@@ -26,6 +26,7 @@ import {
 import { EvidenceTail, TAIL_REASONS } from "../viewer/views/MetaView";
 import { artifactColumnsForKind, isMixedGrid } from "./columns/artifacts";
 import { rowMark } from "./columns/common";
+import { renderWithClient } from "./testSupport";
 
 // viewer-families U-F8 (AXIOM observations): review stripe, mixed-family summary cells, the
 // fixed evidence tail, and the condition line's applied label / save / recent ranges.
@@ -157,7 +158,9 @@ describe("evidence tail (Q-F15)", () => {
 
 describe("condition line (U-F8)", () => {
   const bar = () =>
-    render(<FilterBar filterRef={{ current: null }} query="" onQuery={() => {}} onReturnToGrid={() => {}} />);
+    renderWithClient(
+      <FilterBar filterRef={{ current: null }} query="" onQuery={() => {}} onReturnToGrid={() => {}} />,
+    );
 
   it("an applied condition becomes the bold button label; 조건 저장 keeps it for the panel", () => {
     bar();
@@ -204,7 +207,7 @@ describe("condition line (U-F8)", () => {
 
 describe("adversarial review round 1", () => {
   const bar = (props: Partial<Parameters<typeof FilterBar>[0]> = {}) =>
-    render(
+    renderWithClient(
       <FilterBar
         filterRef={{ current: null }}
         query=""

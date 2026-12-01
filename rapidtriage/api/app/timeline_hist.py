@@ -10,6 +10,8 @@ from __future__ import annotations
 import datetime as dt
 from collections.abc import Mapping, Sequence
 
+from ...core.filetime import LOCAL_TIMEZONE_LABELS
+
 ISO_FORMATS = (
     "%Y-%m-%dT%H:%M:%S.%f%z",
     "%Y-%m-%dT%H:%M:%S%z",
@@ -73,14 +75,22 @@ def build_timeline_histogram(
     max_source_rows: int = MAX_SOURCE_ROWS,
     window_start: dt.datetime = DEFAULT_WINDOW_START,
     window_end: dt.datetime = DEFAULT_WINDOW_END,
+    instants_only: bool = False,
 ) -> dict[str, object]:
-    """Aggregate timeline events into time x source density buckets."""
+    """Aggregate timeline events into time x source density buckets.
+
+    ``instants_only``: leave out the wall clocks whose zone the evidence does not establish
+    (``timezone`` in ``LOCAL_TIMEZONE_LABELS``; by default they are bucketed as if UTC) and report
+    how many as ``zone_undetermined_events`` — the buckets then count exactly the events a timeline
+    time condition (``row_conditions.row_time``) can select (the console's 사건 기간 quick ranges).
+    """
     events = payload.get("events")
     if not isinstance(events, Sequence) or isinstance(events, (str, bytes)):
         events = []
 
     parsed_events: list[tuple[dt.datetime, str]] = []
     unparsed = 0
+    undetermined = 0
     out_of_range = 0
     oor_min: dt.datetime | None = None
     oor_max: dt.datetime | None = None
@@ -91,6 +101,9 @@ def build_timeline_histogram(
         timestamp = parse_event_timestamp(event.get("timestamp"))
         if timestamp is None:
             unparsed += 1
+            continue
+        if instants_only and str(event.get("timezone") or "") in LOCAL_TIMEZONE_LABELS:
+            undetermined += 1
             continue
         if not window_start <= timestamp < window_end:
             out_of_range += 1
@@ -104,6 +117,8 @@ def build_timeline_histogram(
         "out_of_range_count": out_of_range,
         "out_of_range_min": oor_min.isoformat() if oor_min else None,
         "out_of_range_max": oor_max.isoformat() if oor_max else None,
+        # Only on request: the default response keeps its keys.
+        **({"zone_undetermined_events": undetermined} if instants_only else {}),
     }
 
     if not parsed_events:

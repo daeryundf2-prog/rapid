@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import unittest
 
+from rapidtriage.api.app.row_conditions import parse_row_conditions
 from rapidtriage.api.app.timeline_hist import (
     build_timeline_histogram,
     choose_bucket_seconds,
@@ -85,6 +86,34 @@ class TimelineHistogramTests(unittest.TestCase):
         result = build_timeline_histogram({"events": ["x", 1, {"timestamp": "2024-01-01T00:00:00Z"}]})
         self.assertEqual(result["unparsed_events"], 2)
         self.assertEqual(result["parsed_events"], 1)
+
+    def test_instants_only_counts_what_a_time_condition_selects(self) -> None:
+        # 사건 기간 quick ranges (craft S2): a bucket's count = the events GET /timeline?from&to
+        # lists for it; zone-undetermined wall clocks are counted apart, not put at UTC.
+        events = [
+            {"timestamp": "2026-10-21T15:00:00Z", "timezone": "UTC", "source": "artifacts"},
+            {"timestamp": "2026-10-21T15:30:00", "source": "files"},
+            {"timestamp": "2026-10-21T15:40:00", "timezone": "local-unknown", "source": "artifacts"},
+            {"timestamp": "2026-10-21T16:10:00", "timezone": "exif-local", "source": "artifacts"},
+            {"timestamp": "2026-10-21T16:20:00+09:00", "timezone": "+09:00", "source": "docs"},
+            {"timestamp": "2026-10-21T17:05:00", "timezone": "device-local", "source": "artifacts"},
+        ]
+        default = build_timeline_histogram({"events": events})
+        self.assertNotIn("zone_undetermined_events", default)
+        self.assertEqual(default["parsed_events"], 6)
+        result = build_timeline_histogram({"events": events}, instants_only=True)
+        self.assertEqual(result["zone_undetermined_events"], 3)
+        self.assertEqual(result["parsed_events"], 3)
+        for bucket in result["buckets"]:
+            conditions = parse_row_conditions(time_from=bucket["start"], time_to=bucket["end"])
+            assert conditions is not None
+            listed = sum(
+                1
+                for event in events
+                if conditions.matches(event, "timeline")
+                and parse_event_timestamp(event["timestamp"]) < parse_event_timestamp(bucket["end"])
+            )
+            self.assertEqual(bucket["count"], listed, bucket)
 
 
 if __name__ == "__main__":

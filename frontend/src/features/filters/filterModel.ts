@@ -34,13 +34,7 @@ import {
   recordFieldsKey,
 } from "../../contracts/collection";
 import type { Route } from "../../router";
-import {
-  formatTimeRange,
-  minuteBound,
-  parseInstant,
-  startOfDayMs,
-  type TimezoneChoice,
-} from "../../utils/time";
+import { formatTimeRange, parseInstant, type TimezoneChoice } from "../../utils/time";
 import { CARVE_KINDS } from "../analysis/analysisForm";
 import { type Grade, isGrade } from "../flags/catalog";
 import { rowMatchesFlagFilter, ruleLabel } from "../flags/flags";
@@ -179,49 +173,6 @@ export function filtersEqual(a: FilterState, b: FilterState): boolean {
 
 export function hasActiveFilters(filters: FilterState): boolean {
   return !filtersEqual(filters, EMPTY_FILTERS);
-}
-
-// --- time presets -----------------------------------------------------------
-
-/** Relative ranges (r4 §2.3): 오늘 and 최근 1 / 7 / 30일, ending now. */
-export type TimePreset = "today" | "1d" | "7d" | "30d";
-
-export const TIME_PRESET_LABELS: Record<TimePreset, string> = {
-  today: "오늘",
-  "1d": "최근 1일",
-  "7d": "최근 7일",
-  "30d": "최근 30일",
-};
-
-const PRESET_DAYS: Record<Exclude<TimePreset, "today">, number> = { "1d": 1, "7d": 7, "30d": 30 };
-
-/** 오늘 = from the display zone's midnight; 최근 n일 = the last n×24 h; both minute bounds ending now. */
-export function presetRange(
-  preset: TimePreset,
-  tz: TimezoneChoice,
-  now: Date = new Date(),
-): { from: string; to: string } {
-  const start =
-    preset === "today" ? startOfDayMs(now.getTime(), tz) : now.getTime() - PRESET_DAYS[preset] * 86_400_000;
-  return { from: minuteBound(start), to: minuteBound(now.getTime()) };
-}
-
-/** Which preset (if any) the current range equals, with a minute of slack. */
-export function activePreset(
-  filters: FilterState,
-  tz: TimezoneChoice,
-  now: Date = new Date(),
-): TimePreset | null {
-  if (!filters.from || !filters.to) return null;
-  for (const preset of ["today", "1d", "7d", "30d"] as const) {
-    const range = presetRange(preset, tz, now);
-    if (
-      Math.abs(Date.parse(range.from) - Date.parse(filters.from)) <= 60_000 &&
-      Math.abs(Date.parse(range.to) - Date.parse(filters.to)) <= 60_000
-    )
-      return preset;
-  }
-  return null;
 }
 
 // --- partitioning -----------------------------------------------------------
@@ -615,7 +566,9 @@ export interface ChipLabelOptions {
 /**
  * "2026-10-22 13:45 ~ 14:59 KST": a time range read in the display zone, like the grid, the
  * 시간 개요 띠 and the palette. A bound is read as the server reads it (`Date.parse`: ISO as
- * written, `YYYY-MM-DDTHH:mm` as browser local); an unreadable one is shown as written.
+ * written, `YYYY-MM-DDTHH:mm` as browser local); an unreadable one is shown as written. Seconds
+ * show when the range does not start or end on a whole minute (커서 ±5분 around 14:10:27): a
+ * minute label would name rows the range leaves out.
  */
 export function timeRangeText(
   from: string | undefined,
@@ -627,7 +580,11 @@ export function timeRangeText(
   const toMs = range.to ? Date.parse(range.to) : null;
   if (Number.isNaN(fromMs) || Number.isNaN(toMs))
     return `${range.from?.replace("T", " ") ?? "…"} ~ ${range.to?.replace("T", " ") ?? "…"}`;
-  return formatTimeRange(fromMs, toMs, tz);
+  const { until } = timeWindow(range.from, range.to);
+  const seconds = (fromMs !== null && fromMs % 60_000 !== 0) || (until !== null && until % 60_000 !== 0);
+  // With seconds, the end reads as the last second the range covers: a `to` written to the minute
+  // ("14:16") covers through 14:16:59.
+  return formatTimeRange(fromMs, seconds && until !== null ? until - 1 : toMs, tz, { seconds });
 }
 
 function listText(names: string[], unit: string): string {
