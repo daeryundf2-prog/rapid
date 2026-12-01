@@ -96,6 +96,18 @@ describe("caseRanges", () => {
     expect(caseRanges(undefined, "utc")).toEqual({ ranges: [], days: [], total: 0, unit: "day" });
   });
 
+  it("labels both occurrences of a repeated midnight with their own offsets", () => {
+    const tz = "Asia/Amman";
+    const events = ["2021-10-28T21:58:00Z", "2021-10-28T22:00:00Z"];
+    const { ranges, unit } = caseRanges(histogramOf(events, 300_000), tz);
+    expect(unit).toBe("range");
+    expect(ranges.find((r) => r.id === "first")?.detail).toBe("10-29 00:55 ~ 00:59 UTC+03:00");
+    expect(ranges.find((r) => r.id === "last")?.detail).toBe("10-29 00:00 ~ 00:04 UTC+02:00");
+    const whole = ranges[0];
+    expect(timeRangeText(whole?.from, whole?.to, tz)).toBe("2021-10-29 00:55 UTC+03:00 ~ 00:04 UTC+02:00");
+    expect(selected(whole?.from, whole?.to, rowsOf(events))).toBe(2);
+  });
+
   it("odd-width server buckets keep their exact edges: a range selects exactly what it counts", () => {
     // 301 s buckets; one crosses UTC midnight, so the bars are the server buckets themselves.
     // The busiest bucket starts at 00:04:33 — a minute bound would pull in the 00:04:32 event.
@@ -115,6 +127,7 @@ describe("caseRanges", () => {
     // The bucket's last whole second as a second-precision `to`: the server includes that entire
     // second (no fraction of 00:09:33 dropped), nothing past it.
     expect(busiest).toMatchObject({ from: "2026-10-22T00:04:33.000Z", to: "2026-10-22T00:09:33Z" });
+    expect(busiest?.detail).toBe("10-22 00:04:33 ~ 00:09:33 UTC");
     for (const range of ranges) expect(selected(range.from, range.to, rowsOf(events))).toBe(range.count);
   });
 

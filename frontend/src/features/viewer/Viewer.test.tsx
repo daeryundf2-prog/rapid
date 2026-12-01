@@ -61,12 +61,13 @@ function routes(previewBody: unknown, extra: Record<string, Handler> = {}) {
 const region = () => screen.getByRole("region", { name: "원본 뷰어" });
 const tab = (name: string) => screen.getByRole("tab", { name });
 const live = () => (screen.getByTestId("live-polite").textContent ?? "").trim();
-/** Menu holding each viewer command (review #6): one "⋯" 더보기 menu with 리뷰 / 원본 sections. */
+/** Menu holding each viewer command (review #6): one "⋯" 더보기 menu. */
 const MENU_OF: Record<string, string> = {
   "viewer.open-original": "더보기",
   "viewer.hash": "더보기",
   "viewer.copy-path": "더보기",
   "viewer.cite": "더보기",
+  "viewer.copyRecordJson": "더보기",
   "navigate.rows-for-source": "더보기",
   "viewer.mark.needs-review": "더보기",
   "viewer.mark.excluded": "더보기",
@@ -74,13 +75,26 @@ const MENU_OF: Record<string, string> = {
   "viewer.mark.bookmark": "더보기",
   "viewer.note": "더보기",
 };
-/** The control of a viewer command, opening the menu that holds it first. */
+/** Commands one level inside the menu (console complexity review): the entry that opens the level. */
+const STAGE_OF: Record<string, string> = {
+  "viewer.hash": "viewer.menu.copy",
+  "viewer.copy-path": "viewer.menu.copy",
+  "viewer.copyRecordJson": "viewer.menu.copy",
+};
+/** The control of a viewer command, opening the menu (and the level) that holds it first. */
 const tool = (id: string) => {
   const selector = `[data-command="${id}"]`;
   const shown = document.querySelector(selector);
   if (shown) return shown as HTMLButtonElement;
   const menu = MENU_OF[id];
-  if (menu) fireEvent.click(screen.getByRole("button", { name: menu }));
+  if (menu) {
+    const trigger = screen.getByRole("button", { name: menu });
+    // A menu left open (on any level) closes first, so the next click opens it on its first one.
+    if (trigger.getAttribute("aria-expanded") === "true") fireEvent.click(trigger);
+    fireEvent.click(trigger);
+  }
+  const stage = STAGE_OF[id];
+  if (stage) fireEvent.click(document.querySelector(`[data-command="${stage}"]`) as HTMLButtonElement);
   return document.querySelector(selector) as HTMLButtonElement;
 };
 
@@ -329,6 +343,19 @@ describe("Viewer — loading, modes, focus", () => {
       requestViewerFocus();
     });
     await waitFor(() => expect(document.activeElement).toBe(tab("SQLite")));
+  });
+
+  it("honours an Enter request made before the viewer mounts only once", async () => {
+    routes(preview({ preview_type: "sqlite", extension: ".db", sqlite: { tables: [] } }));
+    setViewerTarget(target());
+    requestViewerFocus();
+    const first = render(<Viewer />);
+    await waitFor(() => expect(document.activeElement).toBe(tab("SQLite")));
+    first.unmount();
+
+    render(<Viewer />);
+    await screen.findByRole("tab", { name: "SQLite" });
+    expect(document.activeElement).toBe(document.body);
   });
 
   it("restores the URL mode= tab, mirrors tab choices back, and marks the selected tab for S1's focusViewer", async () => {

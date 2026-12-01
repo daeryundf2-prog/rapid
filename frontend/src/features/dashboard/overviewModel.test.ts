@@ -380,7 +380,7 @@ describe("날짜별 활동 (F6)", () => {
     );
     expect(activity.unit).toBe("range");
     expect(activity.busiest?.count).toBe(50);
-    expect(activity.busiest?.label).toBe("10-14 21:00–10-15 03:00");
+    expect(activity.busiest?.label).toBe("10-14 21:00 ~ 10-15 02:59 KST");
     // The bar opens exactly the bucket it counts, so the timeline shows the same number.
     expect(new Date(activity.busiest?.startMs ?? 0).toISOString()).toBe("2026-10-14T12:00:00.000Z");
     expect(new Date(activity.busiest?.endMs ?? 0).toISOString()).toBe("2026-10-14T18:00:00.000Z");

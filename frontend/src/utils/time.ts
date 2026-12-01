@@ -459,7 +459,10 @@ export function assumedUtcCandidates(
 
 /** Short name of the display zone at `date`: "KST" · "UTC" · "UTC+05:30" (no known abbreviation). */
 export function zoneShort(tz: TimezoneChoice, date: Date): string {
-  const zone = zoneLabel(tz, date);
+  return shortZoneLabel(zoneLabel(tz, date));
+}
+
+function shortZoneLabel(zone: string): string {
   return zone.startsWith("UTC") ? zone : zone.replace(/[+-]\d{2}:\d{2}$/, "") || zone;
 }
 
@@ -529,21 +532,33 @@ export function formatShortMinute(ms: number, tz: TimezoneChoice): string {
 /**
  * "2026-10-22 13:45 ~ 14:59 KST" — the end's date only when it differs from the start's
  * ("2026-10-22 00:00 ~ 2026-10-23 23:59 KST"); an open end reads "…". `seconds`: "13:45:27 ~
- * 13:55:27" for a range that does not sit on whole minutes.
+ * 13:55:27" for a range that does not sit on whole minutes. When the offset changes, each
+ * endpoint has its own zone and offset. `shortDate` omits the year for compact bucket labels.
  */
 export function formatTimeRange(
   fromMs: number | null,
   toMs: number | null,
   tz: TimezoneChoice,
-  options: { seconds?: boolean } = {},
+  options: { seconds?: boolean; shortDate?: boolean } = {},
 ): string {
   if (fromMs === null && toMs === null) return "";
-  const zoneAt = new Date(toMs ?? fromMs ?? 0);
   const precision = options.seconds ? "second" : "minute";
-  const from = fromMs === null ? "…" : formatTimestamp(new Date(fromMs), tz, { precision });
-  let to = toMs === null ? "…" : formatTimestamp(new Date(toMs), tz, { precision });
-  if (fromMs !== null && toMs !== null && from.slice(0, 10) === to.slice(0, 10)) to = to.slice(11);
-  return `${from} ~ ${to} ${zoneShort(tz, zoneAt)}`;
+  const fromDate = fromMs === null ? null : new Date(fromMs);
+  const toDate = toMs === null ? null : new Date(toMs);
+  const from = fromDate ? formatTimestamp(fromDate, tz, { precision }) : "…";
+  const to = toDate ? formatTimestamp(toDate, tz, { precision }) : "…";
+  const dateOffset = options.shortDate ? 5 : 0;
+  const first = fromDate ? from.slice(dateOffset) : from;
+  const last =
+    fromDate && toDate && from.slice(0, 10) === to.slice(0, 10)
+      ? to.slice(11)
+      : toDate
+        ? to.slice(dateOffset)
+        : to;
+  const fromZone = fromDate ? zoneLabel(tz, fromDate) : null;
+  const toZone = toDate && toMs !== fromMs ? zoneLabel(tz, toDate) : fromZone;
+  if (fromZone && toZone && fromZone !== toZone) return `${first} ${fromZone} ~ ${last} ${toZone}`;
+  return `${first} ~ ${last} ${shortZoneLabel(toZone ?? fromZone ?? "")}`;
 }
 
 /**

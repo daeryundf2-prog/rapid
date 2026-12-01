@@ -36,7 +36,8 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
+  gap: 4px;
+  min-width: 28px;
   height: 24px;
   padding: 0;
   border: 0;
@@ -44,6 +45,13 @@
   background: transparent;
   color: var(--text-muted);
   cursor: pointer;
+}
+
+/* The active view writes its name next to the icon (six bare icons said nothing). */
+.view-switch-active {
+  font-size: var(--fs-table-aux);
+  padding-right: var(--space-1);
+  white-space: nowrap;
 }
 
 .view-switch-button:hover:not([aria-disabled="true"]) {
@@ -210,8 +218,10 @@
   padding: 0 var(--space-2);
 }
 
+/* 사진 크기 (viewPrefs.THUMB_SIZES) sets --thumb-tile / --thumb-frame on .thumb-view; the tile is
+   8px narrower than the virtualizer's column width (4px margin on each side). */
 .thumb-tile {
-  width: 144px;
+  width: calc(var(--thumb-tile, 152px) - 8px);
   margin: 4px;
   display: flex;
   flex-direction: column;
@@ -234,14 +244,28 @@
 }
 
 .thumb-frame {
-  width: 128px;
-  height: 128px;
+  width: var(--thumb-frame, 128px);
+  height: var(--thumb-frame, 128px);
   display: flex;
   align-items: center;
   justify-content: center;
   background: var(--bg-panel);
   border: 1px solid var(--line-subtle);
   overflow: hidden;
+  position: relative;
+}
+
+/* A film's poster frame looks like a photograph: this corner badge says it plays. */
+.thumb-video-badge {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  padding: 0 var(--space-1);
+  font-size: 11px;
+  line-height: 16px;
+  color: #fff;
+  background: rgb(0 0 0 / 65%);
+  border-radius: var(--radius);
 }
 
 /* The caption row: the verdict shape (F2, never a frame tint) before the file name. */
@@ -261,6 +285,14 @@
 .thumb-placeholder {
   color: var(--text-muted);
   font-size: var(--fs-aux);
+}
+
+/* Why a film has no poster frame (no OpenCV on the server, an unreadable codec, …). */
+.thumb-reason {
+  display: block;
+  margin-top: 2px;
+  padding: 0 var(--space-1);
+  text-align: center;
 }
 
 .thumb-name {
@@ -608,6 +640,30 @@
 .tl-strip-error {
   font-size: var(--fs-table-aux);
   color: var(--danger);
+}
+
+/* The strip's own error row (the histogram request failed): the message plus a retry. */
+.tl-strip.tl-strip-error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tl-strip-retry {
+  font: inherit;
+  font-size: var(--fs-table-aux);
+  color: var(--text);
+  background: var(--surface-0);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 2px 8px;
+  cursor: pointer;
+}
+
+/* The bar waiting for its second end (keyboard range selection). */
+.tl-strip-col[data-anchor] {
+  outline: var(--focus-width) solid var(--accent);
+  outline-offset: -2px;
 }
 
 .tl-strip-bars {

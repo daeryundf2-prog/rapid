@@ -8,13 +8,14 @@ import type { ReviewCounts, ReviewMapMark } from "../../api/caseDb";
 import type { RunProblems } from "../../api/cases";
 import type { CanonicalCounts } from "../../api/runs";
 import {
+  formatTimeRange,
   formatTimestamp,
   startOfDayMs,
   type TimezoneChoice,
   wallClockToMs,
   zoneName,
 } from "../../utils/time";
-import { canRehash, type Seal, unhashableSentence } from "../case/integrity";
+import { associationSentence, canRehash, type Seal, unhashableSentence } from "../case/integrity";
 import type { TimelineHistogramPayload } from "../views/histogram";
 
 const n = (value: number) => value.toLocaleString("ko-KR");
@@ -104,7 +105,11 @@ export function todoItems(input: TodoInput): TodoItem[] {
     });
   } else if (seal && seal.kind === "unverified") {
     const files = seal.counts.unverified - seal.unhashable.length;
-    const text = [files ? `증거 ${n(files)}건의 해시를 검증하지 않았습니다` : "", unhashableSentence(seal)];
+    const text = [
+      associationSentence(seal),
+      files ? `증거 ${n(files)}건의 해시를 검증하지 않았습니다` : "",
+      unhashableSentence(seal),
+    ];
     items.push({
       id: "hash",
       text: text.filter(Boolean).join(" "),
@@ -281,9 +286,9 @@ function dayLabel(ms: number, tz: TimezoneChoice): string {
 }
 
 function rangeLabel(startMs: number, endMs: number, tz: TimezoneChoice): string {
-  const start = formatTimestamp(new Date(startMs), tz, { precision: "minute" }).slice(5);
-  const end = formatTimestamp(new Date(endMs), tz, { precision: "minute" }).slice(5);
-  return `${start}–${start.slice(0, 5) === end.slice(0, 5) ? end.slice(6) : end}`;
+  const seconds = startMs % 60_000 !== 0 || endMs % 60_000 !== 0;
+  // Buckets end at the next boundary. Label the last minute/second actually included.
+  return formatTimeRange(startMs, endMs - 1, tz, { seconds, shortDate: true });
 }
 
 /**

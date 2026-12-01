@@ -129,7 +129,7 @@ class CaseTagCoreTests(unittest.TestCase):
             self.assertEqual(counts["관심"], 2)
             row = connection.execute("SELECT tags_json, tag_ids_json FROM review_mark WHERE target_id = ?", (str(file_a),)).fetchone()
             self.assertEqual((json.loads(row[0]), json.loads(row[1])), (["관심"], [tag["id"]]))
-            update_case_tag(connection, "CASE-E3", tag["id"], name="핵심 관심")
+            update_case_tag(connection, "CASE-E3", tag["id"], name="핵심 관심", actor="검사관 C")
             row = connection.execute("SELECT tags_json FROM review_mark WHERE target_id = ?", (str(file_a),)).fetchone()
             self.assertEqual(json.loads(row[0]), ["핵심 관심"])
             # The same request again changes nothing.
@@ -142,7 +142,9 @@ class CaseTagCoreTests(unittest.TestCase):
             history = connection.execute(
                 "SELECT actor, changed_fields_json FROM review_mark_history WHERE target_id = ? ORDER BY version", (str(file_a),)
             ).fetchall()
-            self.assertEqual([entry[0] for entry in history], ["검사관 A", "검사관 B"])
+            # The rename is a change of each mark that carries the tag: a history version by the
+            # renamer (audit 2026-11-29 #7), between the tagging and the deletion.
+            self.assertEqual([entry[0] for entry in history], ["검사관 A", "검사관 C", "검사관 B"])
             self.assertTrue(all("tags" in json.loads(entry[1]) for entry in history))
             audit = {str(entry[0]) for entry in connection.execute("SELECT action FROM audit_event")}
             self.assertTrue({"tag.created", "tag.updated", "tag.deleted", "review.tags-applied"} <= audit)

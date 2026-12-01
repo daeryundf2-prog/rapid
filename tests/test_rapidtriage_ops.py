@@ -77,6 +77,7 @@ from rapidtriage.core.validation import (
     build_validation_package_assessment,
     build_validation_package_trusted_diff,
 )
+from tests import no_browser  # noqa: F401 - no test opens a real browser
 
 
 def load_build_release_module():
@@ -5411,7 +5412,10 @@ class RapidTriageOpsTests(unittest.TestCase):
     @unittest.skipUnless(HAS_FASTAPI, "fastapi is required for RapidTriage operations API tests")
     def test_run_jobs_include_step_status_for_recovery_visibility(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
-            root = Path(tmp_dir) / "missing"
+            # The API rejects a missing evidence directory with 400 before queueing
+            # (0fd1821b); an existing empty directory lets the bad mode fail in triage.
+            root = Path(tmp_dir) / "evidence"
+            root.mkdir()
             output_dir = Path(tmp_dir) / "run-out"
             client = TestClient(
                 create_app(RunJobStore(), auth_token="secret"),

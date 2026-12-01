@@ -18,6 +18,11 @@ import { Unavailable } from "./Unavailable";
 export const GALLERY_PAGE = 12;
 /** Largest JPEG the server renders (thumbnail.THUMBNAIL_MAX_SIZE). */
 const RENDITION_SIZE = 512;
+/** Caption notes of pixels the server did not read on purpose (not a damaged file). */
+const UNDECODED_NOTES: Record<string, string> = {
+  "decoder-unavailable": " · 썸네일 꺼짐(Pillow 없음)",
+  "decoder-pixel-limit": " · 픽셀 수 상한 초과 — 디코딩 안 함(메타데이터만)",
+};
 
 interface ImageViewProps {
   runId: string;
@@ -89,7 +94,9 @@ export function ImageView({ runId, preview, onOpenPath, onOpenOriginal }: ImageV
           </EvidenceImage>
           <figcaption className="viewer-note">
             {image.width && image.height ? `${image.width}×${image.height}` : "크기 알 수 없음"}
-            {image.decoded === false ? " · 디코딩 실패(메타데이터만)" : ""}
+            {image.decoded === false
+              ? (UNDECODED_NOTES[image.decode_status ?? ""] ?? " · 디코딩 실패(메타데이터만)")
+              : ""}
             {image.similarity_bucket ? ` · 유사 묶음 ${image.similarity_bucket}(pHash만 — 검증 필요)` : ""}
             {image.perceptual_hash ? ` · 지각 해시 ${image.perceptual_hash}` : ""}
             {classification ? ` · 분류 ${classification}` : ""}

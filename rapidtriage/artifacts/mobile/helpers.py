@@ -351,6 +351,31 @@ def normalize_timestamp(value: object) -> str:
         return text
 
 
+def csv_message_timestamp(value: object) -> dict[str, str]:
+    """Read compact wall-clock dates used in message CSV exports, without guessing a zone.
+
+    A 14-digit value in the 19xx/20xx calendar shape is ambiguous with an old
+    microsecond epoch; this CSV adapter treats the shape as a calendar field.
+    Non-calendar-shaped numeric inputs retain the existing epoch interpretation.
+    """
+    text = optional_text(value)
+    if len(text) != 14 or not text.isascii() or not text.isdigit() or not text.startswith(("19", "20")):
+        return {"timestamp": normalize_timestamp(value)}
+    try:
+        parsed = dt.datetime.strptime(text, "%Y%m%d%H%M%S")
+        if parsed.strftime("%Y%m%d%H%M%S") != text:
+            raise ValueError("noncanonical compact timestamp")
+    except ValueError:
+        # Never reinterpret a malformed calendar candidate as a plausible Unix epoch.
+        return {"timestamp": "", "timestamp_raw": text, "timestamp_status": "invalid-compact-calendar"}
+    return {
+        "timestamp": parsed.isoformat(),
+        "timestamp_raw": text,
+        "timestamp_status": "compact-calendar-zone-unrecorded",
+        "timestamp_timezone": "local-unknown",
+    }
+
+
 def source_format_for(path: Path) -> str:
     suffix = path.suffix.lower()
     if suffix == ".csv":

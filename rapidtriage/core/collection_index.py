@@ -1,0 +1,1066 @@
+"""Run-scoped directory listings and one-open signature/hash reads."""
+
+from __future__ import annotations
+
+import errno
+import hashlib
+import io
+import os
+import stat
+import sys
+import tempfile
+import threading
+import weakref
+from collections import Counter, deque
+from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager, nullcontext
+from contextvars import ContextVar
+from itertools import islice
+from pathlib import Path
+from typing import NamedTuple
+
+from .collect_engine import ENGINE_ENV, selected_module
+from .collection_scope import current_scope
+from .link_safe_walk import REPARSE_TAG_NAME_SURROGATE, info_is_link
+
+HEAD_BYTES = 4096
+BATCH_SIZE = 256
+MEMORY_HEAD_LIMIT = 8 * 1024 * 1024
+SCRATCH_HEAD_LIMIT = 64 * 1024 * 1024
+DUPLICATE_HASH_LIMIT = 50 * 1024 * 1024
+FINGERPRINT_FILE_LIMIT = 5000
+FINGERPRINT_HASH_LIMIT = 16 * 1024 * 1024
+
+
+def scratch_directory(root: Path, scratch_parent: Path | None) -> Path | None:
+    """Choose an existing temporary directory outside the evidence, without a write probe."""
+    # tempfile.gettempdir() creates a test file when first called. In particular,
+    # do not let it probe TMPDIR on a mounted evidence volume.
+    real_root = root.resolve()
+    candidates = [tempfile.tempdir, *(os.environ.get(key) for key in ("TMPDIR", "TEMP", "TMP")), scratch_parent]
+    if os.name != "nt":
+        candidates.append("/tmp")
+    for candidate in candidates:
+        if candidate is None:
+            continue
+        path = Path(os.fsdecode(candidate)).resolve()
+        if not path.is_relative_to(real_root) and path.is_dir() and os.access(path, os.W_OK):
+            return path
+    return None
+
+
+def _worker_count() -> int:
+    try:
+        count = int(os.environ.get("RAPIDTRIAGE_COLLECT_THREADS", "8"))
+    except ValueError:
+        count = 8
+    return min(64, max(1, count))
+
+
+def _os_error(code: int, path: str) -> OSError:
+    # Both listing backends encode Windows CRT errno as a negative number,
+    # keeping it distinct from Win32 error codes.
+    if os.name == "nt" and code >= 0:
+        # Windows converts the native code to the corresponding errno/subclass.
+        from ctypes import FormatError
+
+        return OSError(0, FormatError(code).strip(), path, code)
+    number = -code if os.name == "nt" else code
+    return OSError(number, os.strerror(number), path)
+
+
+def _code(exc: OSError) -> int:
+    winerror = getattr(exc, "winerror", None)
+    if winerror is not None:
+        return winerror
+    number = exc.errno or errno.EIO
+    return -number if os.name == "nt" else number
+
+
+class _DirectoryListing(list):
+    def __init__(self):
+        super().__init__()
+        self.inventory: dict[str, os.DirEntry[str]] = {}
+
+
+def _list_dir(directory: Path):
+    entries = _DirectoryListing()
+    try:
+        with os.scandir(directory) as iterator:
+            for item in iterator:
+                try:
+                    # Windows DirEntry.stat may omit inode and device; providers
+                    # expect the complete result that the old snapshot's lstat supplied.
+                    info = os.lstat(item.path) if os.name == "nt" else item.stat(follow_symlinks=False)
+                    entries.append((item.name, info, None))
+                    if os.name == "nt":
+                        entries.inventory[item.name] = item
+                except OSError as exc:
+                    entries.append((item.name, None, _code(exc)))
+                    entries.inventory[item.name] = item
+        return entries, None
+    except OSError as exc:
+        return entries, _code(exc)
+
+
+def _inventory_dirents(directory: Path, names):
+    # The providers need full lstat results, but the files stage used FindFirstFile
+    # metadata on Windows, and d_type on Unix even when lstat failed. Python
+    # already has those DirEntries; native listing rows carry only lstat.
+    if isinstance(names, _DirectoryListing):
+        return names.inventory
+    needed = {name for name, info, _ in names if info is None or os.name == "nt"}
+    entries = {}
+    if needed:
+        try:
+            with os.scandir(directory) as listing:
+                for item in listing:
+                    if item.name in needed:
+                        entries[item.name] = item
+        except OSError:
+            pass  # Retain any entries returned before the listing failed.
+    return entries
+
+
+# Distinct from positive system error codes and negative Windows CRT errno.
+CHANGED_DURING_COLLECTION = -(1 << 30)
+
+
+class ChangedDuringCollectionError(OSError):
+    def __init__(self, path):
+        super().__init__(errno.EIO, "file changed during collection", os.fspath(path))
+
+
+def check_version(path: Path, current: os.stat_result, expected: os.stat_result) -> None:
+    if (
+        not stat.S_ISREG(current.st_mode)
+        or info_is_link(current)
+        or not os.path.samestat(current, expected)
+        or current.st_size != expected.st_size
+        or current.st_mtime_ns != expected.st_mtime_ns
+    ):
+        raise ChangedDuringCollectionError(path)
+
+
+def _open_nofollow(path, flags):
+    return os.open(path, flags | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+
+
+def _check_descriptor(path, descriptor, expected):
+    try:
+        current = os.fstat(descriptor)
+    except OSError as exc:
+        raise ChangedDuringCollectionError(path) from exc
+    check_version(path, current, expected)
+
+
+def checked_open(path, expected, mode="rb", buffering=-1, encoding=None, errors=None, newline=None,
+                 *, source_path=None, on_changed=None):
+    # Keep the logical name on the stream even when an admitted link opens
+    # through its physical path. io.open handles all mode/buffering validation.
+    def opener(_name, flags):
+        if not hasattr(os, "O_NOFOLLOW"):
+            check_version(path, os.lstat(path), expected)
+        try:
+            descriptor = _open_nofollow(path, flags)
+        except OSError as exc:
+            if exc.errno is not None and exc.errno == getattr(errno, "ELOOP", None):
+                raise ChangedDuringCollectionError(path) from exc
+            check_version(path, os.lstat(path), expected)
+            raise
+        try:
+            _check_descriptor(path, descriptor, expected)
+        except BaseException:
+            os.close(descriptor)
+            raise
+        return descriptor
+
+    name = path if source_path is None else source_path
+    try:
+        stream = open(name, mode, buffering, encoding, errors, newline, opener=opener)
+    except ChangedDuringCollectionError:
+        if on_changed is not None:
+            on_changed(name)
+        raise
+
+    # BufferedReader and TextIOWrapper both close their raw FileIO, including
+    # after detach(). Keep native IO types and avoid retaining a bound method
+    # or the stream in its own callback, so refcount-based close still works.
+    buffer = stream.buffer if isinstance(stream, io.TextIOWrapper) else stream
+    raw = buffer.raw if isinstance(buffer, io.BufferedReader) else buffer
+    raw_ref = weakref.ref(raw)
+    close = type(raw).close
+
+    def checked_close():
+        handle = raw_ref()
+        if handle is None or handle.closed:
+            return
+        try:
+            _check_descriptor(path, handle.fileno(), expected)
+        except ChangedDuringCollectionError:
+            if on_changed is not None:
+                on_changed(name)
+            raise
+        finally:
+            close(handle)
+
+    raw.close = checked_close
+    return stream
+
+
+def _scan_file(job, native_reader=None):
+    path, hash_full, *stats = job
+    head = b""
+    head_complete = False
+    try:
+        # Direct users of the native batch API can also submit (path, hash)
+        # pairs. The index always supplies its original enumeration stat.
+        expected = stats[0] if stats else os.lstat(path)
+        with checked_open(path, expected) as handle:
+            if native_reader is not None:
+                descriptor = handle.fileno()
+                if os.name == "nt":
+                    import msvcrt
+
+                    descriptor = msvcrt.get_osfhandle(descriptor)
+                return native_reader(descriptor, hash_full)
+            head = handle.read(HEAD_BYTES)
+            if head.startswith(b"MZ"):
+                end = int.from_bytes(head[60:64], "little") + 4
+                if len(head) == HEAD_BYTES and HEAD_BYTES < end <= 65540:
+                    head += handle.read(end - len(head))
+            head_complete = True
+            if not hash_full:
+                return head, None, None, None
+            hashers = (
+                hashlib.md5(usedforsecurity=False),
+                hashlib.sha1(usedforsecurity=False),
+                hashlib.sha256(),
+            )
+            for hasher in hashers:
+                hasher.update(head)
+            for chunk in iter(lambda: handle.read(256 * 1024), b""):
+                for hasher in hashers:
+                    hasher.update(chunk)
+            return head, tuple(hasher.hexdigest() for hasher in hashers), None, None
+    except ChangedDuringCollectionError:
+        return b"", None, CHANGED_DURING_COLLECTION, CHANGED_DURING_COLLECTION
+    except OSError as exc:
+        code = _code(exc)
+        return head, None, None if head_complete else code, code if hash_full else None
+
+
+class Entry(NamedTuple):
+    """Provider lstat and, where it differs, the files walk's directory entry."""
+
+    path: str
+    info: os.stat_result | None
+    error: int | None
+    visible: bool
+    dirent: os.DirEntry[str] | None = None
+
+    @property
+    def name(self) -> str:
+        return os.path.basename(self.path)
+
+    def is_symlink(self) -> bool:
+        if self.dirent is not None:
+            return self.dirent.is_symlink()
+        return stat.S_ISLNK(self.stat().st_mode)
+
+    def stat(self, *, follow_symlinks: bool = False) -> os.stat_result:
+        if self.dirent is not None and (not follow_symlinks or self.info is None):
+            return self.dirent.stat(follow_symlinks=follow_symlinks)
+        if self.info is None:
+            if self.error is None:
+                raise OSError(errno.EIO, os.strerror(errno.EIO), self.path)
+            raise _os_error(self.error, self.path)
+        if follow_symlinks and info_is_link(self.info):
+            return os.stat(self.path)
+        return self.info
+
+    def _dirent_is_link(self) -> bool:
+        if self.info is not None:
+            return info_is_link(self.info)
+        # On Unix the no-follow d_type check already excludes symlinks.
+        return os.name == "nt" and info_is_link(self.dirent.stat(follow_symlinks=False))
+
+    def is_dir(self, *, follow_symlinks: bool = False) -> bool:
+        if self.dirent is not None:
+            return self.dirent.is_dir(follow_symlinks=follow_symlinks) and (
+                follow_symlinks or not self._dirent_is_link()
+            )
+        info = self.stat(follow_symlinks=follow_symlinks)
+        return stat.S_ISDIR(info.st_mode) and (follow_symlinks or not info_is_link(info))
+
+    def is_file(self, *, follow_symlinks: bool = False) -> bool:
+        if self.dirent is not None:
+            return self.dirent.is_file(follow_symlinks=follow_symlinks) and (
+                follow_symlinks or not self._dirent_is_link()
+            )
+        info = self.stat(follow_symlinks=follow_symlinks)
+        return stat.S_ISREG(info.st_mode) and (follow_symlinks or not info_is_link(info))
+
+
+class _DirectoryEntries:
+    """Keep the directory path once, and the usual child as just name -> lstat."""
+
+    __slots__ = ("children", "directory")
+
+    def __init__(self, directory: str):
+        self.directory = directory
+        self.children: dict[str, os.stat_result | Entry] = {}
+
+    def add(self, name: str, entry: Entry) -> None:
+        # The uncommon cases carry a listing error, a pruning decision or a
+        # Windows DirEntry. Keep all of that information for their consumers.
+        name = sys.intern(name)
+        if entry.visible and entry.info is not None and entry.dirent is None:
+            self.children[name] = entry.info
+        else:
+            self.children[name] = entry
+
+    def _entry(self, name: str, child: os.stat_result | Entry) -> Entry:
+        if isinstance(child, Entry):
+            return child
+        return Entry(os.path.join(self.directory, name), child, None, True)
+
+    def get(self, name: str) -> Entry | None:
+        child = self.children.get(name)
+        return None if child is None else self._entry(name, child)
+
+    def __iter__(self) -> Iterator[Entry]:
+        for name, child in self.children.items():
+            yield self._entry(name, child)
+
+    def __len__(self) -> int:
+        return len(self.children)
+
+
+class _JunctionDirectory(Entry):
+    """An internal mount-point entry with an admitted, cycle-free target listing."""
+
+    def is_dir(self, *, follow_symlinks: bool = False) -> bool:
+        return True
+
+
+class _JunctionEntries:
+    def __init__(self, directory: str, originals: _DirectoryEntries):
+        self.directory = directory
+        self.originals = originals
+
+    def get(self, name: str) -> Entry | None:
+        entry = self.originals.get(name)
+        return entry._replace(path=os.path.join(self.directory, name)) if entry else None
+
+    def __iter__(self):
+        for original in self.originals:
+            yield original._replace(path=os.path.join(self.directory, os.path.basename(original.path)))
+
+
+class Content(NamedTuple):
+    head: bytes | int | None  # bytes in memory, or offset in the scratch file
+    length: int
+    hashes: tuple[str, str, str] | None
+    head_error: int | None
+    hash_error: int | None
+    info: os.stat_result
+
+
+def _absolute(path: Path) -> str:
+    # Lexically collapsing ".." across a symlink can identify the wrong file.
+    if ".." in path.parts:
+        return os.path.realpath(path)
+    return str(path) if path.is_absolute() else os.path.abspath(path)
+
+
+def _below(path: str, root: str) -> bool:
+    # Path equality on Windows folds case even inside a case-sensitive NTFS directory.
+    return path == root or path.startswith(root.rstrip(os.sep) + os.sep)
+
+
+def _data_reparse_directory(info: os.stat_result) -> bool:
+    tag = getattr(info, "st_reparse_tag", 0)
+    return stat.S_ISDIR(info.st_mode) and bool(tag) and not tag & REPARSE_TAG_NAME_SURROGATE
+
+
+class CollectionIndex:
+    def __init__(self, root: Path):
+        self.root = root.absolute()
+        self.root_text = str(self.root)
+        self.real_root = os.path.realpath(self.root)
+        self.directories: dict[str, tuple[_DirectoryEntries | _JunctionEntries, int | None]] = {}
+        self.content: dict[str, Content] = {}
+        self.link_paths: set[str] = set()
+        self.alias_targets: dict[str, str] = {}
+        self.changed_paths: set[str] = set()
+        self.has_junctions = False
+        self.scratch = None
+        self.spill_failed = False
+        self.lock = threading.Lock()
+        self.head_bytes = 0
+
+    def key(self, path: str) -> str:
+        # Providers use both the spelling supplied by the operator and resolved paths.
+        if self.root_text == self.real_root or _below(path, self.root_text):
+            return path
+        if _below(path, self.real_root):
+            suffix = path[len(self.real_root):].lstrip(os.sep)
+            return os.path.join(self.root_text, suffix) if suffix else self.root_text
+        return path
+
+    def entry_for(self, key: str) -> Entry | None:
+        directory, name = os.path.split(self.key(key))
+        listing = self.directories.get(directory)
+        return listing[0].get(name) if listing else None
+
+    def read_path(self, path: Path) -> Path:
+        target = self.alias_targets.get(self.key(_absolute(path)))
+        if target is None:
+            return path
+        if self.key(os.path.realpath(path)) != target:
+            raise ChangedDuringCollectionError(path)
+        return Path(target)
+
+    def directory_key(self, directory: Path) -> str:
+        key = self.key(_absolute(directory))
+        if key not in self.directories and key not in self.link_paths and os.name == "nt":
+            if self.has_junctions and any(str(parent) in self.link_paths for parent in Path(key).parents):
+                return key
+            # A caller may use another capitalization on a case-insensitive volume.
+            # Never resolve a directory link into a walkable target.
+            try:
+                info = os.lstat(directory)
+            except OSError:
+                return key
+            if not info_is_link(info):
+                key = self.key(os.path.realpath(directory))
+        return key
+
+    def close(self):
+        with self.lock:
+            if self.scratch is not None:
+                self.scratch.close()
+                self.scratch = None
+
+    def build(
+        self,
+        prune: Callable[[Path], bool],
+        *,
+        scan_root: Path,
+        known_good_limit: int,
+        media_hashes: bool,
+        files_enabled: bool,
+        scratch_dir: Path | None,
+        hash_candidate: Callable[[Path], bool] | None = None,
+        signature_candidate: Callable[[Path], bool] | None = None,
+        prefetch_hashes: bool = True,
+    ) -> None:
+        from ..artifacts.media import (
+            AUDIO_EXTENSIONS,
+            IMAGE_EXTENSIONS,
+            PSD_EXTENSIONS,
+            VIDEO_EXTENSIONS,
+        )
+
+        media = (
+            IMAGE_EXTENSIONS | PSD_EXTENSIONS | AUDIO_EXTENSIONS | VIDEO_EXTENSIONS
+            if prefetch_hashes and media_hashes
+            else set()
+        )
+        module = selected_module()
+        workers = _worker_count()
+        # Auto can use the native walker, but OpenSSL's triple hash is faster
+        # than the native implementation on arm64. Explicit Rust stays available.
+        auto_hashing = prefetch_hashes and os.environ.get(ENGINE_ENV, "").strip().lower() == "auto"
+        native_scan = module if not auto_hashing else None
+        pool = nullcontext() if native_scan else ThreadPoolExecutor(max_workers=workers)
+        sizes: Counter[int] = Counter()
+        junctions: dict[str, str] = {}
+        link_files: dict[str, os.stat_result] = {}
+        link_names: dict[tuple[int, int] | str, list[str]] = {}
+
+        def identity(path: str, info: os.stat_result):
+            return (info.st_dev, info.st_ino) if info.st_ino else self.key(os.path.realpath(path))
+
+        with pool as executor:
+            pending = deque([self.root])
+            while pending:
+                batch = [
+                    pending.popleft() for _ in range(min(len(pending), BATCH_SIZE))
+                ]
+                results = (
+                    module.list_entries(batch, workers)
+                    if module
+                    else executor.map(_list_dir, batch)
+                )
+                for directory, (names, directory_error) in zip(batch, results):
+                    entries = _DirectoryEntries(str(directory))
+                    dirents = _inventory_dirents(directory, names)
+                    self.directories[str(directory)] = entries, directory_error
+                    for name, info, error in names:
+                        path = directory / name
+                        visible = not prune(path)
+                        if info is None:
+                            entry = Entry(str(path), None, error, visible, dirents.get(name))
+                            entries.add(name, entry)
+                            try:
+                                if visible and entry.dirent is not None and entry.is_dir():
+                                    pending.append(path)
+                            except OSError:
+                                pass
+                            continue
+                        if visible and info_is_link(info):
+                            # Preserve internal file links for providers; external targets and
+                            # directory loops are never opened by the scanner.
+                            self.link_paths.add(str(path))
+                            target = os.path.realpath(path)
+                            visible = _below(target, self.real_root)
+                            if visible:
+                                try:
+                                    followed = os.stat(path)
+                                except OSError:
+                                    pass  # dangling links remain visible in the snapshot
+                                else:
+                                    if stat.S_ISREG(followed.st_mode):
+                                        self.alias_targets[str(path)] = self.key(target)
+                                        link_files[str(path)] = followed
+                                        link_names.setdefault(identity(str(path), followed), []).append(self.key(target))
+                                    elif stat.S_ISDIR(followed.st_mode):
+                                        tag = getattr(info, "st_reparse_tag", 0)
+                                        if tag == 0xA0000003:
+                                            junctions[str(path)] = self.key(target)
+                                        elif _data_reparse_directory(info):
+                                            # A data-carrying reparse directory can have ordinary
+                                            # children. Redirected targets still use cycle-safe replay.
+                                            physical = os.path.join(self.real_root, path.relative_to(self.root))
+                                            if target == physical:
+                                                pending.append(path)
+                                                self.has_junctions = True
+                                            else:
+                                                junctions[str(path)] = self.key(target)
+                        entries.add(name, Entry(str(path), info, None, visible, dirents.get(name)))
+                        if visible and not info_is_link(info):
+                            if stat.S_ISDIR(info.st_mode):
+                                pending.append(path)
+                            elif (
+                                prefetch_hashes and files_enabled
+                                and stat.S_ISREG(info.st_mode)
+                                and path.is_relative_to(scan_root)
+                            ):
+                                if hash_candidate is None or hash_candidate(path):
+                                    sizes[info.st_size] += 1
+
+            if junctions:
+                self.has_junctions = True
+                for alias, original in self._junction_entries(junctions):
+                    info = link_files.get(original.path, original.info)
+                    if info is None or not original.visible or not stat.S_ISREG(info.st_mode):
+                        continue
+                    link_names.setdefault(identity(original.path, info), []).append(original.path)
+                    if prefetch_hashes and files_enabled and original.path not in link_files and Path(alias).is_relative_to(scan_root):
+                        if hash_candidate is None or hash_candidate(Path(alias)):
+                            sizes[info.st_size] += 1
+                    # Prefer the physical path for the one-open job for this file.
+                    link_files[alias] = info
+                    self.alias_targets[alias] = self.alias_targets.get(original.path, original.path)
+
+            def jobs():
+                number = 0
+                # Finalize linked targets after their aliases have contributed any hash requests.
+                deferred = {}
+                for entry, glob_match in self._ordered_entries():
+                    if not entry.visible:
+                        continue
+                    info = link_files.get(entry.path, entry.info)
+                    if info is None:
+                        continue
+                    if info_is_link(info) or not stat.S_ISREG(info.st_mode):
+                        continue
+                    if glob_match:
+                        number += 1
+                    path = Path(entry.path)
+                    size = info.st_size
+                    in_scope = files_enabled and path.is_relative_to(scan_root)
+                    full = prefetch_hashes and (
+                        glob_match and number <= FINGERPRINT_FILE_LIMIT
+                        and size <= FINGERPRINT_HASH_LIMIT
+                        or path.suffix.lower() in media
+                        or in_scope
+                        and (
+                            size <= known_good_limit
+                            or 0 < size <= DUPLICATE_HASH_LIMIT
+                            and sizes[size] > 1
+                        )
+                        and (hash_candidate is None or hash_candidate(path))
+                    )
+                    if not full and not in_scope and signature_candidate is not None and not signature_candidate(path):
+                        if not link_names or identity(entry.path, info) not in link_names:
+                            continue
+                    if link_names:
+                        key = identity(entry.path, info)
+                        if key in link_names:
+                            if key in deferred:
+                                first, requested, _ = deferred[key]
+                                full |= requested
+                                # Prefer the target's name if it was enumerated.
+                                if entry.path in link_files:
+                                    path = first
+                            deferred[key] = path, full, info
+                            link_names[key].append(entry.path)
+                            continue
+                    yield path, full, info
+                yield from deferred.values()
+
+            stream = jobs()
+            while batch := list(islice(stream, BATCH_SIZE)):
+                requests = [
+                    (Path(self.alias_targets.get(str(path), path)), full, info)
+                    for path, full, info in batch
+                ]
+                rows = (
+                    native_scan.scan_files(requests, workers)
+                    if native_scan
+                    else executor.map(_scan_file, requests)
+                )
+                for (path, _, info), (head, hashes, head_error, hash_error) in zip(
+                    batch, rows
+                ):
+                    location = self._store_head(head, scratch_dir)
+                    record = Content(location, len(head), hashes, head_error, hash_error, info)
+                    if head_error == CHANGED_DURING_COLLECTION:
+                        self.changed_paths.add(str(path))
+                    self.content[str(path)] = record
+                    if link_names:
+                        for alias in link_names.get(identity(str(path), info), ()):
+                            self.content[alias] = record
+
+    def _junction_entries(self, targets: dict[str, str]):
+        """Share physical directory listings under each acyclic, in-scope junction spelling."""
+        physical = self.directories.copy()
+        pending = []
+        for junction, target in targets.items():
+            ancestors = frozenset(str(parent) for parent in Path(junction).parents)
+            if target in physical and target not in ancestors:
+                pending.append((junction, target, ancestors))
+        while pending:
+            display, source, ancestors = pending.pop()
+            entries, error = physical[source]
+            ancestors = ancestors | {source}
+            self.directories[display] = _JunctionEntries(display, entries), error
+            for entry in entries:
+                name = os.path.join(display, os.path.basename(entry.path))
+                if entry.path in self.link_paths:
+                    self.link_paths.add(name)
+                yield name, entry
+                child = targets.get(entry.path, entry.path)
+                if child in physical and child not in ancestors:
+                    pending.append((name, child, ancestors))
+
+    def glob_entries(self) -> Iterator[Entry]:
+        """Replay Path.rglob('*') order and the interpreter's duplicate suppression."""
+        for entry, glob_match in self._ordered_entries():
+            if glob_match and entry.visible:
+                yield entry
+
+    def _ordered_entries(self):
+        # 3.10/3.11's recursive selector yields each Path only once. Windows Path
+        # equality folds case; keep the first spelling for glob consumers while the
+        # files stage retains every physical entry and its individual bytes.
+        modern = sys.version_info >= (3, 12)
+        seen: set[str] | None = set() if not modern and os.name == "nt" else None
+
+        def emit(directory):
+            entries, error = self.directories[directory]
+            if error is not None:
+                return
+            for entry in entries:
+                if seen is None:
+                    yield entry, True
+                else:
+                    folded = entry.path.lower()
+                    yield entry, folded not in seen
+                    seen.add(folded)
+
+        pending = [self.root_text]
+        if modern:
+            yield from emit(self.root_text)
+        while pending:
+            directory = pending.pop()
+            entries, error = self.directories[directory]
+            if error is not None:
+                continue
+            subdirs = [entry.path for entry in entries if entry.path in self.directories]
+            if modern:
+                for child in subdirs:
+                    yield from emit(child)
+            else:
+                yield from emit(directory)
+            pending.extend(subdirs if sys.version_info >= (3, 13) else reversed(subdirs))
+
+    def _store_head(self, head: bytes, scratch_dir: Path | None):
+        if self.head_bytes + len(head) <= MEMORY_HEAD_LIMIT:
+            self.head_bytes += len(head)
+            return head
+        if scratch_dir is None or self.spill_failed:
+            # The evidence may cover the only available temp volume. Keep RAM bounded
+            # and let a consumer read that prefix on demand.
+            return None
+        try:
+            if self.scratch is None:
+                # Publish only complete writes. A later disk-full error must leave
+                # all previously recorded offsets readable.
+                self.scratch = tempfile.TemporaryFile(dir=scratch_dir, buffering=0)
+            offset = self.scratch.tell()
+            if offset + len(head) > SCRATCH_HEAD_LIMIT:
+                return None
+            if self.scratch.write(head) == len(head):
+                return offset
+        except OSError:
+            pass
+        self.spill_failed = True
+        return None
+
+    def prefix(self, record: Content, length: int):
+        if isinstance(record.head, bytes):
+            return record.head[:length]
+        if record.head is not None:
+            with self.lock:
+                if self.scratch is None:
+                    return None
+                self.scratch.seek(record.head)
+                return self.scratch.read(min(record.length, length))
+        return None
+
+
+# Low-level callers can publish independent indexes without starting a run.
+# Replace the mapping on each change so copies of a context stay independent.
+_standalone: ContextVar[dict[str, CollectionIndex]] = ContextVar("standalone_indexes")
+
+
+def publish(index: CollectionIndex):
+    key = index.real_root if os.name == "nt" else index.root_text
+    _standalone.set({**_standalone.get({}), key: index})
+
+
+def remove(root: Path) -> CollectionIndex | None:
+    key = os.path.realpath(root) if os.name == "nt" else str(root.absolute())
+    indexes = _standalone.get({}).copy()
+    index = indexes.pop(key, None)
+    _standalone.set(indexes)
+    return index
+
+
+def clear():
+    for index in _standalone.get({}).values():
+        index.close()
+    _standalone.set({})
+
+
+def _active_indexes():
+    scope = current_scope()
+    if scope is not None:
+        return (scope.index,) if scope.index is not None else ()
+    return tuple(reversed(_standalone.get({}).values()))
+
+
+def index_for(path: Path) -> CollectionIndex | None:
+    indexes = _active_indexes()
+    if not indexes:
+        return None
+    key = _absolute(path)
+    for index in indexes:
+        if _below(key, index.root_text) or _below(key, index.real_root):
+            return index
+        if os.name == "nt":
+            # Check the physical root as well: folding alone can confuse two
+            # distinct case-sensitive directories on the same NTFS volume.
+            for spelling in (index.root, Path(index.real_root)):
+                absolute = Path(key)
+                if absolute.is_relative_to(spelling):
+                    rel = absolute.relative_to(spelling)
+                    ancestor = absolute.parents[len(rel.parts) - 1] if rel.parts else absolute
+                    if os.path.realpath(ancestor) == index.real_root:
+                        return index
+    return None
+
+
+def _content(path: Path):
+    indexes = _active_indexes()
+    if not indexes:
+        return None, None
+    key = _absolute(path)
+    for index in indexes:
+        record = index.content.get(index.key(key))
+        if record is not None:
+            return index, record
+        if os.name == "nt" and _below(os.path.normcase(key), os.path.normcase(index.root_text)):
+            # Resolve actual names through the filesystem for a caller using a
+            # different spelling. Case-sensitive directories can contain BOTH names.
+            record = index.content.get(index.key(os.path.realpath(key)))
+            if record is not None:
+                return index, record
+    return None, None
+
+
+def note_changed(path: Path) -> None:
+    index = index_for(path)
+    if index is not None:
+        with index.lock:
+            index.changed_paths.add(index.key(_absolute(path)))
+
+
+def collection_errors() -> list[dict[str, str]]:
+    paths = set()
+    for index in _active_indexes():
+        with index.lock:
+            paths.update(index.changed_paths)
+    return [{"path": path, "reason": "changed during collection"} for path in sorted(paths)]
+
+
+def read_expectation(path: Path) -> tuple[Path, os.stat_result | None]:
+    """Retain the lexical entry's identity before resolving an admitted alias."""
+    index, record = _content(path)
+    index = index or index_for(path)
+    if index is None:
+        return path, None
+    key = index.key(_absolute(path))
+    try:
+        if key in index.changed_paths or (record is not None and record.head_error == CHANGED_DURING_COLLECTION):
+            raise ChangedDuringCollectionError(path)
+        physical = index.read_path(path)
+        if record is not None:
+            return physical, record.info
+        entry = index.entry_for(_absolute(physical))
+        if entry is not None:
+            # A listed object without a successful lstat has no trusted identity.
+            # Keep any ordinary OS error (including Windows long-path failures).
+            if entry.info is None:
+                os.lstat(physical)
+                raise ChangedDuringCollectionError(path)
+            if not stat.S_ISREG(entry.info.st_mode) or info_is_link(entry.info):
+                raise ChangedDuringCollectionError(path)
+            return physical, entry.info
+        return path, None
+    except ChangedDuringCollectionError:
+        note_changed(path)
+        raise
+
+
+def validate_content(path: Path) -> os.stat_result | None:
+    physical, expected = read_expectation(path)
+    if expected is not None:
+        try:
+            check_version(path, os.lstat(physical), expected)
+        except ChangedDuringCollectionError:
+            note_changed(path)
+            raise
+    return expected
+
+
+@contextmanager
+def open_content(path: Path):
+    physical, expected = read_expectation(path)
+    if expected is None:
+        with Path(physical).open("rb") as stream:
+            yield stream
+        return
+    try:
+        with checked_open(physical, expected) as stream:
+            yield stream
+    except ChangedDuringCollectionError:
+        note_changed(path)
+        raise
+
+
+def collection_error_for(path: Path) -> str | None:
+    index = index_for(path)
+    if index is None:
+        return None
+    key = index.key(_absolute(path))
+    if key in index.changed_paths:
+        return "changed during collection"
+    if key not in index.content:
+        entry = index.entry_for(key)
+        if entry is None or entry.info is None or not stat.S_ISREG(entry.info.st_mode):
+            return None
+    try:
+        validate_content(path)
+    except ChangedDuringCollectionError:
+        return "changed during collection"
+    except OSError:
+        pass  # Ordinary missing/unreadable inputs retain the consumer's error.
+    return None
+
+
+def present(path: Path) -> bool:
+    try:
+        os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError:
+        pass  # Retain inaccessible entries and their original error semantics.
+    return True
+
+
+def read_head(path: Path, size: int) -> bytes:
+    """Read from a verified, fully prefetched snapshot when one is available."""
+    try:
+        return read_current_head(path, size)
+    except ChangedDuringCollectionError:
+        index, record = _content(path)
+        # A standalone prefetch may own a complete verified copy. Its provider
+        # snapshot can still serve those bytes after an in-place rewrite. The
+        # inventory reports the change and no live digest can be paired with it.
+        if (record is None or record.hashes is None or record.head_error is not None
+                or record.length != record.info.st_size
+                or not os.path.samestat(os.lstat(index.read_path(path)), record.info)):
+            raise
+        head = index.prefix(record, record.length)
+        if head is None:
+            raise
+        return head if size < 0 else head[:size]
+
+
+def read_current_head(path: Path, size: int) -> bytes:
+    """Read a prefix for a current evidence row, including checked cache misses."""
+    validate_content(path)
+    index, record = _content(path)
+    if record is not None and record.head_error is None and 0 <= size <= HEAD_BYTES:
+        head = index.prefix(record, size)
+        if head is not None:
+            return head
+    with open_content(path) as handle:
+        return handle.read(size)
+
+
+def magic_head(path: Path) -> bytes | None:
+    index, record = _content(path)
+    validate_content(path)
+    if record is None or record.head_error is not None:
+        return None
+    return index.prefix(record, record.length)
+
+
+def indexed_hashes(path: Path, stat_result: os.stat_result) -> dict[str, str] | None:
+    index, record = _content(path)
+    validate_content(path)
+    if record is None or record.hash_error is not None:
+        return None
+    old = record.info
+    try:
+        check_version(path, stat_result, old)
+    except ChangedDuringCollectionError:
+        note_changed(path)
+        raise
+    if record.hashes is None and record.length == old.st_size:
+        # A provider can select a short sidecar from parsing the parent. Its
+        # captured head already contains every byte required for the digest.
+        head = index.prefix(record, record.length)
+        if head is not None and record.head_error is None:
+            return {
+                "md5": hashlib.md5(head, usedforsecurity=False).hexdigest(),
+                "sha1": hashlib.sha1(head, usedforsecurity=False).hexdigest(),
+                "sha256": hashlib.sha256(head).hexdigest(),
+            }
+    return (
+        dict(zip(("md5", "sha1", "sha256"), record.hashes))
+        if record.hashes is not None
+        else None
+    )
+
+
+def _can_list_live(index: CollectionIndex, directory: Path) -> bool:
+    # A directory present at build time may itself have been replaced by a
+    # link. Check the whole route before opening an omitted directory live.
+    key = Path(index.key(_absolute(directory)))
+    root = next((p for p in (index.root, Path(index.real_root)) if key.is_relative_to(p)), None)
+    if root is None or os.path.realpath(root) != index.real_root:
+        return False
+    current = root
+    physical = index.real_root
+    visited = {physical}
+    for part in key.relative_to(root).parts:
+        current /= part
+        path_key = index.key(str(current))
+        if path_key in index.link_paths and path_key not in index.directories:
+            return False
+        physical = os.path.join(physical, part)
+        try:
+            info = os.lstat(current)
+        except OSError:
+            continue  # scandir reports a missing or unreadable directory to its caller
+        if info_is_link(info):
+            target = os.path.realpath(current)
+            plain_data_dir = _data_reparse_directory(info) and target == physical
+            admitted_junction = path_key in index.link_paths and path_key in index.directories
+            if not (plain_data_dir or admitted_junction) or not _below(target, index.real_root) or target in visited:
+                return False
+            physical = target
+        visited.add(physical)
+    return _below(os.path.realpath(directory), index.real_root)
+
+
+def scandir(directory: Path):
+    index = index_for(directory)
+    if index is None:
+        return os.scandir(directory)
+    key = index.directory_key(directory)
+    if key not in index.directories:
+        return os.scandir(directory) if _can_list_live(index, directory) else nullcontext(())
+    entries, error = index.directories[key]
+    if error is not None and not entries:
+        raise _os_error(error, str(directory))
+    entries = (entry for entry in entries if entry.info is None or present(Path(entry.path)))
+    if index.has_junctions:
+        entries = (
+            _JunctionDirectory(*entry) if entry.path in index.link_paths and entry.path in index.directories else entry
+            for entry in entries
+        )
+    if key != str(directory):
+        entries = (entry._replace(path=os.path.join(directory, os.path.basename(entry.path))) for entry in entries)
+    if error is not None:
+        def interrupted():
+            yield from entries
+            raise _os_error(error, str(directory))
+
+        return nullcontext(interrupted())
+    return nullcontext(entries)
+
+
+def document_walk(root: Path):
+    index = index_for(root)
+    if index is None:
+        yield from os.walk(root)
+        return
+    if index.directory_key(root) not in index.directories:
+        if _can_list_live(index, root):
+            for directory, dirs, names in os.walk(root):
+                # os.walk can follow Windows junctions even with followlinks=False.
+                yield directory, dirs, names
+                dirs[:] = [name for name in dirs if _can_list_live(index, Path(directory) / name)]
+        return
+    pending = [root]
+    while pending:
+        directory = pending.pop()
+        entries, error = index.directories[index.directory_key(directory)]
+        if error is not None:
+            continue
+        dirs, files = [], []
+        for entry in entries:
+            path = Path(entry.path)
+            if entry.info is not None and not present(path):
+                continue
+            # os.walk classifies links to directories as directories but does
+            # not descend into them. File links are vetted by the caller.
+            try:
+                is_dir = entry.is_dir(follow_symlinks=True)
+            except OSError:
+                is_dir = False
+            (dirs if is_dir else files).append(path.name)
+        yield directory, dirs, files
+        pending.extend(
+            directory / name for name in reversed(dirs)
+            if index.directory_key(directory / name) in index.directories
+        )
