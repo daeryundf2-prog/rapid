@@ -70,6 +70,7 @@ def build_plan_response(store: RunJobStore, run_id: str) -> dict[str, Any]:
                 case_db=request.case_db,
                 skip_groups=request.skip_groups,
                 skip_tasks=request.skip_tasks,
+                memory_residue=request.memory_residue,
                 actor="web" if job.origin == "web" else "cli",
             )
         except PlanTargetError:
@@ -118,12 +119,13 @@ def build_run_plan_router(store: RunJobStore) -> APIRouter:
         carve: bool = Query(False),
         extract: bool = Query(False),
         case_db: bool = Query(True),
+        memory_residue: bool | None = Query(None),
         input_kind: str | None = Query(None, max_length=64),
     ) -> dict[str, Any]:
         """Group checklist of the run dialog: ``{mode, groups:[{id, label, default_on, skippable, tasks}]}`` (no file access)."""
         if mode.lower() not in RUN_PROFILES:
             raise HTTPException(status_code=400, detail=f"지원하지 않는 모드입니다: {mode}")
-        return plan_preview(mode, carve=carve, extract=extract, case_db=case_db, input_kind=input_kind)
+        return plan_preview(mode, carve=carve, extract=extract, case_db=case_db, input_kind=input_kind, memory_residue=memory_residue)
 
     @router.get("/api/runs/{run_id}/plan")
     def get_run_plan(run_id: str, request: Request) -> Response:

@@ -174,6 +174,8 @@ class RunRequest:
     skip_tasks: tuple[str, ...] = ()
     approved_root: str | None = None
     approved_inputs: dict[str, FileIdentity] = field(default_factory=dict)
+    memory_residue: bool | None = None
+    media_hash_profile: str | None = None
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -197,12 +199,17 @@ class RunRequest:
             "hide_known_good": self.hide_known_good,
             "known_good_max_hash_bytes": self.known_good_max_hash_bytes,
             "case_db": self.case_db,
+            "media_hash_profile": self.media_hash_profile,
             "skip_groups": list(self.skip_groups),
             "skip_tasks": list(self.skip_tasks),
+            "memory_residue": self.memory_residue,
         }
 
     @classmethod
     def from_dict(cls, payload: Mapping[str, object]) -> RunRequest:
+        # Saved requests predating the option scheduled this task in every mode.
+        residue = payload.get("memory_residue", True)
+        media_profile = payload.get("media_hash_profile", "full")
         return cls(
             approved_root=str(payload["approved_root"]) if payload.get("approved_root") else None,
             approved_inputs={path: tuple(identity) for path, identity in (payload.get("approved_inputs") or {}).items()},
@@ -231,8 +238,10 @@ class RunRequest:
                 DEFAULT_KNOWN_GOOD_MAX_HASH_BYTES,
             ),
             case_db=bool(payload.get("case_db", True)),
+            media_hash_profile=None if media_profile is None else str(media_profile),
             skip_groups=string_tuple(payload.get("skip_groups", [])),
             skip_tasks=string_tuple(payload.get("skip_tasks", [])),
+            memory_residue=None if residue is None else bool(residue),
         )
 
 
@@ -724,6 +733,10 @@ class RunJobStore:
             input_kind=str(summary["input_kind"]) if summary.get("input_kind") else None,
             dry_run=bool(safety_options.get("dry_run", False)),
             read_only=bool(safety_options.get("read_only", False)),
+            memory_residue=bool(safety_options.get("memory_residue", True)),
+            media_hash_profile=str(safety_options.get("media_hash_profile", "full")),
+            skip_groups=string_tuple(safety_options.get("skip_groups", [])),
+            skip_tasks=string_tuple(safety_options.get("skip_tasks", [])),
             max_extract_size_bytes=int(safety_options.get("max_extract_size_bytes") or 0),
             max_file_count=int(safety_options.get("max_file_count") or 0),
             memory_cap_bytes=int(safety_options.get("memory_cap_bytes") or 0),
@@ -2446,8 +2459,10 @@ def execute_run_request(
             known_good_max_hash_bytes=request.known_good_max_hash_bytes,
             rule_set=rule_set,
             case_db=request.case_db,
+            media_hash_profile=request.media_hash_profile,
             skip_groups=request.skip_groups,
             skip_tasks=request.skip_tasks,
+            memory_residue=request.memory_residue,
             actor=actor,
             control_since=control_since,
         )

@@ -10,6 +10,7 @@ import os
 from collections.abc import Mapping
 from pathlib import Path
 
+from ..artifacts.media import MEDIA_HASH_PROFILES
 from ..core.cross_tool import iter_rows as iter_cross_tool_rows
 
 
@@ -85,6 +86,14 @@ def compact_commercial_readiness_payload(payload: dict[str, object], *, limit: i
         "full_report_hint": "Use --output-dir to write complete JSON/Markdown reports; stdout is compacted for terminal usability.",
     }
     return compact
+
+
+def add_media_hash_argument(command: argparse.ArgumentParser) -> None:
+    command.add_argument(
+        "--media-hash-profile", choices=MEDIA_HASH_PROFILES,
+        help="Image/video hashing policy. The default (evidence) streams SHA-256 and MD5 together and caps image decoding. "
+             "Full adds SHA-1 and restores legacy perceptual hashing.",
+    )
 
 
 def add_eventlog_output_arguments(command: argparse.ArgumentParser) -> None:

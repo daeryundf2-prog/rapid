@@ -60,6 +60,7 @@ from ..core.sample_case import DEFAULT_SAMPLE_DIR, DEFAULT_SAMPLE_MODE
 from ..core.validation_diff_runners import VERSION_PROBE_TIMEOUT_SECONDS
 from .helpers import (
     add_eventlog_output_arguments,
+    add_media_hash_argument,
     add_rules_argument,
     add_web_arguments,
 )
@@ -177,6 +178,7 @@ def build_parser() -> argparse.ArgumentParser:
     docs.add_argument("--output", default="rapidtriage-docs.json", help="JSON output path")
     docs.add_argument("--index-output", help="Optional processed-text inverted index JSON sidecar")
     docs.add_argument("--limit", type=int, default=0, help="Stop after scanning N candidates (0 means all)")
+    add_media_hash_argument(docs)
     add_rules_argument(docs)
 
     docs_index_search = sub.add_parser(
@@ -212,6 +214,7 @@ def build_parser() -> argparse.ArgumentParser:
             """
         ),
     )
+    add_media_hash_argument(manifest)
     manifest.add_argument("root", help="Directory to describe")
     manifest.add_argument("--input-kind", choices=SUPPORTED_INPUT_ROOT_KINDS, help="Override input root kind")
     manifest.add_argument("--output", default="rapidtriage-manifest.json", help="JSON output path")
@@ -238,6 +241,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="JSON provider/event message catalog for --kind eventlog rendering",
     )
     add_eventlog_output_arguments(artifacts)
+    add_media_hash_argument(artifacts)
     add_rules_argument(artifacts)
 
     email_external = sub.add_parser(
@@ -2153,11 +2157,14 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="TASK",
         help="Leave one run-plan task (provider kind or stage) out before the run starts (repeatable)",
     )
-    run.add_argument(
-        "--no-kakaotalk-memory",
-        dest="kakaotalk_memory",
-        action="store_false",
-        help="Do not run the automatic KakaoTalk memory analyses (dumps found anywhere, hiberfil/pagefile residue); same as --skip-task kakaotalk-memory",
+    residue = run.add_mutually_exclusive_group()
+    residue.add_argument(
+        "--memory-residue", dest="kakaotalk_memory", action="store_true", default=None,
+        help="Include the memory residue task (default in seizure, hacking and recovery modes)",
+    )
+    residue.add_argument(
+        "--no-memory-residue", "--no-kakaotalk-memory", dest="kakaotalk_memory", action="store_false", default=None,
+        help="Omit the memory residue task in any mode",
     )
     run.add_argument(
         "--print-plan",
@@ -2167,6 +2174,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Print the run plan (groups -> tasks) for these options and exit without running",
     )
     add_eventlog_output_arguments(run)
+    add_media_hash_argument(run)
     add_rules_argument(run)
 
     run_plan = sub.add_parser(

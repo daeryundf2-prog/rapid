@@ -394,6 +394,8 @@ export interface RunCreateBody {
   /** R4 V1: processing groups / tasks left out of the run plan (`GET /run-plan/preview` ids). */
   skip_groups?: string[];
   skip_tasks?: string[];
+  memory_residue?: boolean;
+  media_hash_profile?: "evidence" | "full";
 }
 
 export function createRun(body: RunCreateBody): Promise<RunJob> {

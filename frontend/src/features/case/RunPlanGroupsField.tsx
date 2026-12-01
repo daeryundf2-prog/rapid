@@ -44,10 +44,12 @@ export const runPlanPreviewKey = (form: Pick<RunForm, "mode" | "extract" | "inpu
 export function RunPlanGroupsField({
   form,
   onChange,
+  onMemoryResidueChange,
   idPrefix = "run",
 }: {
   form: RunForm;
   onChange: (skipGroups: string[]) => void;
+  onMemoryResidueChange?: (enabled: boolean) => void;
   idPrefix?: string;
 }) {
   const reasonId = useId();
@@ -155,7 +157,9 @@ export function RunPlanGroupsField({
               const required = !group.skippable;
               const gated = gatedGroupReason(group.id, form);
               const checked = runs(group);
-              const tasks = group.tasks?.length ?? 0;
+              const residue = group.tasks?.find((task) => task.id === "kakaotalk-memory");
+              const residueEnabled = form.memoryResidue ?? residue?.default_on ?? true;
+              const tasks = (group.tasks?.length ?? 0) - (residue && !residueEnabled ? 1 : 0);
               const gatedId = id(`${group.id}-gated`);
               return (
                 <li key={group.id}>
@@ -173,6 +177,18 @@ export function RunPlanGroupsField({
                     {tasks > 1 ? <span className="case-reason"> (태스크 {tasks})</span> : null}
                     {required ? <span className="case-reason"> · 필수</span> : null}
                   </label>
+                  {residue && onMemoryResidueChange ? (
+                    <label htmlFor={id("memory-residue")}>
+                      <input
+                        id={id("memory-residue")}
+                        type="checkbox"
+                        checked={checked && residueEnabled}
+                        disabled={!checked}
+                        onChange={(event) => onMemoryResidueChange(event.target.checked)}
+                      />{" "}
+                      {residue.label}
+                    </label>
+                  ) : null}
                   {gated ? (
                     <span id={gatedId} className="case-reason" data-testid={`run-plan-gated-${group.id}`}>
                       {` · ${gated}`}

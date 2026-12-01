@@ -220,6 +220,9 @@ class CaseIntakeApiTests(unittest.TestCase):
         self.assertEqual(rows["E-01"]["hashes"]["md5"], md5)
         self.assertEqual(rows["E-02"]["hash_status"], "mismatched")
         self.assertEqual(rows["E-03"]["hash_status"], "computed")
+        self.assertEqual(rows["E-01"]["hash_compared_algorithm"], "md5")
+        self.assertEqual(rows["E-02"]["hash_compared_algorithm"], "sha256")
+        self.assertIsNone(rows["E-03"]["hash_compared_algorithm"])
         self.assertEqual(plain.status_code, 201)
         bad = self.client.post(url, json={"evidence_number": "E-04", "source_type": "e01", "path": str(other),
                                           "verify_hash": True, "expected_hash": "xyz"})

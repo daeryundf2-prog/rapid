@@ -17,6 +17,7 @@ from rapidtriage.core.search_index.engine import (
     Budget,
     QueryRequest,
     SearchOptions,
+    run_count,
     run_hashes,
     run_query,
 )
@@ -32,7 +33,7 @@ from rapidtriage.core.search_index.hashsets import (
 )
 from rapidtriage.core.search_index.schema import INDEX_FILE_NAME
 from rapidtriage.core.search_index.textutil import normalize_hash
-from tests.search_index_fixture import build_fixture_run
+from tests.search_index_fixture import build_fixture_run, write_kind
 
 FILE_COUNT = 5000
 
@@ -154,6 +155,88 @@ class HashSearchTests(unittest.TestCase):
             create_hash_set(name="x", label="custom", data=b"0" * (50 * 1024 * 1024 + 1))
         self.assertEqual(caught.exception.status, 413)
         self.assertIsNone(hash_set_path("../../etc/passwd"))
+
+
+class MediaHashCoverageTests(unittest.TestCase):
+    def setUp(self) -> None:
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        base = Path(temp.name)
+        env = mock.patch.dict(os.environ, {DATA_DIR_ENV: str(base / "data")})
+        env.start()
+        self.addCleanup(env.stop)
+        fixture = build_fixture_run(base)
+        self.digest = _hashes("synthetic media")
+        rows = [
+            {"artifact_type": kind, "path": name, "details": {"hashes": {key: self.digest[key] for key in algorithms}}}
+            for kind, name, algorithms in (
+                ("media-video", "clip.mp4", ("md5", "sha256")),
+                ("media-image-unreadable", "frame.jpg", ("sha256",)),
+                ("media-audio", "sound.wav", ("md5", "sha1", "sha256")),
+            )
+        ]
+        summary = fixture["summary"]
+        run = fixture["run_dir"]
+        summary["outputs"]["artifacts_media-image"] = str(write_kind(run, "media-image", rows))
+        timeline_path = Path(summary["outputs"]["timeline"])
+        timeline = json.loads(timeline_path.read_bytes())
+        for timestamp in ("2025-05-01T00:00:00Z", "2025-05-02T00:00:00Z"):
+            timeline["events"].append({"timestamp": timestamp, "source": "artifacts", "details": {
+                "source_record": {"output": "artifacts_media-image", "row_index": 0}
+            }})
+        timeline_path.write_text(json.dumps(timeline), encoding="utf-8")
+        build_search_index(run, summary, run_id="coverage")
+        self.index = run / INDEX_FILE_NAME
+        self.meta = index_meta(self.index)
+
+    def test_direct_lookup_only_warns_for_requested_missing_algorithms(self) -> None:
+        for algorithm, count, total in (("sha1", 2, 1), ("md5", 1, 2), ("sha256", 0, 3)):
+            with self.subTest(algorithm=algorithm):
+                request = QueryRequest(q=f"{algorithm}:{self.digest[algorithm]}")
+                result = run_query(self.index, self.meta, request, budget=Budget(15))
+                self.assertEqual(result["page"]["total"], total)
+                self.assertEqual(result["media_missing_hash_counts"], {algorithm: count} if count else {})
+                warnings = result["query"]["parsed"]["warnings"]
+                if count:
+                    self.assertIn(f"{count}건", " ".join(warnings))
+                else:
+                    self.assertFalse(warnings)
+
+    def test_hash_set_inclusion_exclusion_and_hiding_report_coverage(self) -> None:
+        hashset = create_hash_set(name="synthetic", label="custom", data=self.digest["sha1"].encode())
+        term = f"hashset:{hashset['id']}"
+        for q, options in ((term, SearchOptions()), (f"in:artifacts -{term}", SearchOptions()),
+                           ("in:artifacts", SearchOptions(hide_hashsets=[hashset["id"]]))):
+            with self.subTest(q=q):
+                result = run_query(self.index, self.meta, QueryRequest(q=q, options=options),
+                                   budget=Budget(15), hashset_resolver=hash_set_path)
+                self.assertEqual(result["media_missing_hash_counts"], {"sha1": 2})
+                self.assertIn("2건", " ".join(result["query"]["parsed"]["warnings"]))
+
+    def test_older_index_without_coverage_metadata_remains_searchable(self) -> None:
+        previous_summary = dict(self.meta["summary"])
+        previous_summary.pop("media_missing_hash_counts")
+        previous_meta = {**self.meta, "summary": previous_summary}
+        result = run_hashes(self.index, previous_meta, [("md5", self.digest["md5"])], budget=Budget(15))
+        self.assertEqual(result["matched_count"], 1)
+        self.assertEqual(result["media_missing_hash_counts"], {"md5": 1})
+        self.assertIn("1건", " ".join(result["warnings"]))
+
+    def test_bulk_zero_hits_still_reports_missing_coverage(self) -> None:
+        pairs = list(_hashes("absent media").items())
+        result = run_hashes(self.index, self.meta, pairs, budget=Budget(15))
+        self.assertEqual(result["matched_count"], 0)
+        self.assertEqual(result["unmatched_count"], 3)
+        self.assertEqual(result["media_missing_hash_counts"], {"md5": 1, "sha1": 2})
+        self.assertEqual(len(result["warnings"]), 2)
+
+    def test_count_lookup_warns_even_for_no_matches(self) -> None:
+        result = run_count(self.index, self.meta, [{"q": "sha1:" + _hashes("missing")["sha1"]}],
+                           SearchOptions(), offset=0, budget=Budget(15))
+        item, = result["items"]
+        self.assertEqual(item["count"], 0)
+        self.assertEqual(item["media_missing_hash_counts"], {"sha1": 2})
+        self.assertIn("2건", " ".join(item["warnings"]))
 
 
 if __name__ == "__main__":

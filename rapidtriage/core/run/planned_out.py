@@ -14,12 +14,14 @@ import tempfile
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from ...artifacts import get_artifact_collector
+from ..artifacts import finalize_artifact_payload
 from ..docs import run_docs_search
 from ..files import run_files_scan
 from ..indicators import build_indicator_summary
 from ..input_root import InputRoot, derive_child_input_root
 from ..timeline import run_timeline
-from .plan import TASK_LABELS, iter_tasks
+from .plan import REASON_OPTION_OFF, TASK_LABELS, iter_tasks, utc_now
 from .steps import annotate_step
 
 __all__ = [
@@ -27,6 +29,7 @@ __all__ = [
     "mark_inputs_partial",
     "partial_provider_kinds",
     "plan_step_rows",
+    "planned_out_artifact_payload",
     "planned_out_docs_payload",
     "planned_out_files_payload",
     "planned_out_indicators_payload",
@@ -45,6 +48,28 @@ def _mark(payload: dict[str, object], status: str, reason: str | None) -> dict[s
         summary["plan_status"] = status
         summary["plan_reason"] = reason or ""
     return payload
+
+
+def planned_out_artifact_payload(input_root: InputRoot, kind: str, records_path: Path) -> dict[str, object]:
+    """Write an empty row stream for an option-disabled provider, including on resume."""
+    provider = get_artifact_collector(kind)
+    return finalize_artifact_payload({
+        "command": "artifacts",
+        "kind": kind,
+        "root": str(input_root.root_path),
+        "generated_at": utc_now(),
+        "provider": {
+            "name": provider.name, "description": provider.description,
+            "target_platform": provider.target_platform, "supported": provider.supported(),
+        },
+        "summary": {
+            "artifact_count": 0, "artifact_type_counts": {}, "parser_error_count": 0,
+            "collection_status": "skipped", "skip_reasons": {REASON_OPTION_OFF: 1},
+            "collection_notes": [REASON_OPTION_OFF],
+        },
+        "parser_errors": [],
+        "artifacts": [],
+    }, records_path=records_path)
 
 
 def planned_out_docs_payload(
@@ -129,7 +154,9 @@ def partial_provider_kinds(plan: Mapping[str, object] | None) -> list[str]:
     return [
         str(task.get("id"))
         for task in iter_tasks(plan)
-        if task.get("type") == "provider" and task.get("status") in {"partial", "cancelled", "skipped", "failed"}
+        if task.get("type") == "provider"
+        and task.get("status") in {"partial", "cancelled", "skipped", "failed"}
+        and (task.get("reason") != REASON_OPTION_OFF or task.get("requested_by"))
     ]
 
 

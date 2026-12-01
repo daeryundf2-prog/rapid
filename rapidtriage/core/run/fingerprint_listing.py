@@ -9,7 +9,11 @@ from itertools import islice
 from pathlib import Path
 
 from ..e01_extract_engine import load_extract_extension
-from ..files import _relative_has_tool_output_dir, evidence_file_link_filter, iter_evidence_files
+from ..files import (
+    _relative_has_tool_output_dir,
+    evidence_file_link_filter,
+    iter_evidence_files,
+)
 from ..link_safe_walk import WalkStats, info_is_link
 
 # Path, logical size, integer nanoseconds and the stat-compatible seconds summary.

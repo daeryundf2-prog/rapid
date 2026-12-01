@@ -52,6 +52,12 @@ class WebOnlyImageDecodingTests(unittest.TestCase):
         self.assertTrue(image["decoded"], image.get("error"))
         self.assertEqual((image["width"], image["height"]), (40, 20))
         self.assertEqual(preview["viewer_metadata"]["preview_status"], "available")
+        # The evidence media hash profile's header check imports Pillow late the same way: the
+        # dimensions are verified and the pixels decoded, not "Pillow is not installed".
+        with patch.object(media, "cv2", PillowCv2Compat()), patch.object(media, "Image", None):
+            record = build_image_record(self.photo, media_hash_profile="evidence")
+        self.assertTrue(record.details["decoded"], record.details.get("decode_reason"))
+        self.assertNotIn("perceptual_hash_status", record.details)
 
     def test_without_any_decoder_the_image_is_metadata_only_and_says_thumbnails_are_off(self) -> None:
         with patch.object(media, "cv2", PillowCv2Compat()), patch.object(media, "Image", None), patch.dict(
@@ -106,19 +112,24 @@ class WebOnlyImageDecodingTests(unittest.TestCase):
         root = self.photo.parent
         Image.new("L", (100, 100)).save(root / "bomb.png")  # 10,000 px > 2 × the patched 1,000
         Image.new("RGB", (20, 20)).save(root / "small.png")
-        with patch.object(media, "cv2", PillowCv2Compat()), patch.object(Image, "MAX_IMAGE_PIXELS", 1000):
-            records = list(media.MediaImageProvider().collect(root))
-        by_name = {Path(record.path).name: record for record in records}
-        self.assertEqual(set(by_name), {"photo.jpg", "bomb.png", "small.png"})
-        self.assertEqual(by_name["bomb.png"].details["decode_status"], "decoder-pixel-limit")
-        self.assertEqual(by_name["bomb.png"].artifact_type, "media-image")
-        # Re-review P3: the size still comes from the header, even past Pillow's bomb check.
-        self.assertEqual((by_name["bomb.png"].details["width"], by_name["bomb.png"].details["height"]), (100, 100))
-        self.assertTrue(by_name["small.png"].details["decoded"])
+        # Both media hash profiles keep every record; each names the ceiling its own way.
+        for profile, status in (("full", "decoder-pixel-limit"), ("evidence", "skipped-too-large")):
+            with self.subTest(profile=profile), patch.object(media, "cv2", PillowCv2Compat()), patch.object(
+                Image, "MAX_IMAGE_PIXELS", 1000
+            ):
+                records = list(media.MediaImageProvider(profile).collect(root))
+                by_name = {Path(record.path).name: record for record in records}
+                self.assertEqual(set(by_name), {"photo.jpg", "bomb.png", "small.png"})
+                self.assertEqual(by_name["bomb.png"].details["decode_status"], status)
+                self.assertEqual(by_name["bomb.png"].artifact_type, "media-image")
+                # Re-review P3: the size still comes from the header, even past Pillow's bomb check.
+                bomb = by_name["bomb.png"].details
+                self.assertEqual((bomb["width"], bomb["height"]), (100, 100))
+                self.assertTrue(by_name["small.png"].details["decoded"])
 
     def test_images_over_the_pixel_ceiling_are_not_decoded(self) -> None:
         # Review #116 P2-b: a small file with a huge canvas cost ~1.5 GB per decode.
-        with patch.object(media, "cv2", PillowCv2Compat()), patch.object(media, "IMAGE_DECODE_MAX_PIXELS", 100):
+        with patch.object(media, "cv2", PillowCv2Compat()), patch.object(media, "IMAGE_MAX_PIXELS", 100):
             record = build_image_record(self.photo)
         details = record.details
         self.assertFalse(details["decoded"])
@@ -135,7 +146,7 @@ class WebOnlyImageDecodingTests(unittest.TestCase):
         png = self.photo.with_name("wide.png")
         Image.new("RGBA", (40, 20)).save(png)
         real_load = PngImagePlugin.PngImageFile.load
-        with patch.object(media, "IMAGE_DECODE_MAX_PIXELS", 100), patch.object(
+        with patch.object(media, "IMAGE_MAX_PIXELS", 100), patch.object(
             PngImagePlugin.PngImageFile, "load", autospec=True, side_effect=real_load
         ) as load:
             self.assertIsNone(media.pillow_exif_gps_profile(png))
@@ -168,7 +179,7 @@ class WebOnlyImageDecodingTests(unittest.TestCase):
         webp = self.photo.with_name("wide.webp")
         Image.new("RGB", (40, 20)).save(webp, format="WEBP", lossless=True)
         real_open = WebPImagePlugin.WebPImageFile._open
-        with patch.object(media, "cv2", PillowCv2Compat()), patch.object(media, "IMAGE_DECODE_MAX_PIXELS", 100), patch.object(
+        with patch.object(media, "cv2", PillowCv2Compat()), patch.object(media, "IMAGE_MAX_PIXELS", 100), patch.object(
             thumbnail, "THUMBNAIL_MAX_PIXELS", 100
         ), patch.object(WebPImagePlugin.WebPImageFile, "_open", autospec=True, side_effect=real_open) as opened:
             details = build_image_record(webp).details

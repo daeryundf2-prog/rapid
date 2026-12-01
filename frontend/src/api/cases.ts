@@ -35,8 +35,8 @@ export interface CaseEvidence {
   hash_status: string;
   hash_status_label: string;
   hash_message: string;
-  /** The algorithm the expected value was compared with (md5 / sha1 / sha256); "" = no comparison. */
-  hash_compared_algorithm?: "md5" | "sha1" | "sha256" | "";
+  /** The algorithm the expected value was compared with (md5 / sha1 / sha256); null = no comparison. */
+  hash_compared_algorithm?: "md5" | "sha1" | "sha256" | null;
   hashes: Partial<Record<"md5" | "sha1" | "sha256", string>>;
   /** When the last hash finished (matched / computed / mismatched / failed), from the audit log. */
   hash_checked_at?: string | null;

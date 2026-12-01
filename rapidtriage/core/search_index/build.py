@@ -63,6 +63,7 @@ from .schema import (
     create_indexes,
     create_schema,
     detect_tokenizer,
+    media_missing_hash_counts,
     open_read_only,
     open_writable,
     read_meta,
@@ -1383,6 +1384,7 @@ def build_search_index(
         built_at = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
         build_summary: dict[str, object] = {
             "doc_count": writer.doc_count,
+            "media_missing_hash_counts": media_missing_hash_counts(connection),
             "row_count": writer.row_count,
             "by_domain": dict(sorted(writer.by_domain.items())),
             "text_bytes": writer.text_bytes,

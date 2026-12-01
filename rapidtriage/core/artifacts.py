@@ -68,6 +68,34 @@ class ArtifactCollectionError(ValueError):
     """Raised when the requested artifact collector is invalid."""
 
 
+def media_hash_audit_files(
+    payload: Mapping[str, object], *, payload_path: Path | None = None, reused: bool = False,
+) -> list[dict[str, object]]:
+    """Account for the digests in every emitted media row, including resumed collections."""
+    files = []
+    for row in iter_payload_records(payload, payload_path=payload_path, expand=True):
+        details = row.get("details") or {}
+        hashes = details.get("hashes") or {}
+        if not hashes:
+            continue
+        algorithms = sorted(hashes)
+        if details.get("perceptual_hash"):
+            algorithms.append("average-hash")
+            perceptual = "computed"
+        elif row.get("artifact_type") in ("media-video", "media-audio"):
+            perceptual = "not-applicable"
+        else:
+            perceptual = details.get("perceptual_hash_status") or details.get("decode_status", "unavailable")
+        decision = (row.get("incremental_reuse") or {}).get("decision", "collected")
+        files.append({
+            "path": row["path"],
+            "algorithms": algorithms,
+            "perceptual_hash_status": perceptual,
+            "collection": "reused-checkpoint" if reused else decision,
+        })
+    return files
+
+
 def resolve_collector_options(kind: str, collector_options: Mapping[str, object] | None) -> dict[str, object]:
     """Pipeline defaults for ``kind`` overlaid with caller-supplied options."""
     options = dict(DEFAULT_COLLECTOR_OPTIONS.get(kind.strip().lower(), {}))
@@ -113,6 +141,10 @@ def run_artifact_collection(
     options = resolve_collector_options(str(getattr(collector, "collector_kind", kind)), collector_options)
     if options and hasattr(collector, "with_options"):
         collector = collector.with_options(**options)
+    if kind == "media-image" and options == {"media_hash_profile": "full"}:
+        # The legacy payload omitted collector_options. The audit and run reuse
+        # binding record the selected profile separately from the artifact output.
+        options = {}
     if records_path is not None:
         return stream_artifact_collection(
             collector,
