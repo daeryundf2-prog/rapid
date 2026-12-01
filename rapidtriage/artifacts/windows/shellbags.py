@@ -809,6 +809,8 @@ def collect_native_shellbag_hive(path: Path, *, context: object = None) -> Itera
         entry_count = 0
         kind_counts: Counter[str] = Counter()
         reconciliation: Counter[str] = Counter()
+        # Resolved once per hive: every entry row and the summary carry the same source path.
+        source_path = str(path.resolve())
         for components, root_key in roots:
             for record in with_registry_engine_fields(
                 iter_bagmru_entries(
@@ -818,6 +820,7 @@ def collect_native_shellbag_hive(path: Path, *, context: object = None) -> Itera
                     components,
                     mount=mount,
                     source_hashes=source_hashes,
+                    source_path=source_path,
                     transaction_disclosure=disclosure,
                     reconciliation=reconciliation,
                 ),
@@ -830,7 +833,7 @@ def collect_native_shellbag_hive(path: Path, *, context: object = None) -> Itera
         yield ArtifactRecord(
             provider="windows-shellbags",
             artifact_type="shellbag-hive-summary",
-            path=str(path.resolve()),
+            path=source_path,
             supported=True,
             details={
                 "parser": "windows-shellbags-native-hive",
@@ -838,7 +841,7 @@ def collect_native_shellbag_hive(path: Path, *, context: object = None) -> Itera
                 "coverage_status": "native-bagmru-full-walk",
                 "reportability": "triage",
                 "label": "ShellBags 하이브 요약",
-                "source_path": str(path.resolve()),
+                "source_path": source_path,
                 "source_format": "registry-hive",
                 "source_hashes": dict(source_hashes),
                 "hive_name": path.name,
@@ -878,6 +881,7 @@ def iter_bagmru_entries(
     *,
     mount: Mapping[str, str],
     source_hashes: Mapping[str, str],
+    source_path: str,
     transaction_disclosure: Mapping[str, str],
     reconciliation: Counter[str],
 ) -> Iterable[ArtifactRecord]:
@@ -887,6 +891,7 @@ def iter_bagmru_entries(
     yield _shellbag_entry_record(
         path,
         source_hashes,
+        source_path=source_path,
         mount=mount,
         transaction_disclosure=transaction_disclosure,
         source_key_path=source_key_path,
@@ -952,6 +957,7 @@ def iter_bagmru_entries(
             record = _shellbag_entry_record(
                 path,
                 source_hashes,
+                source_path=source_path,
                 mount=mount,
                 transaction_disclosure=transaction_disclosure,
                 source_key_path=source_key_path,
@@ -990,6 +996,7 @@ def _shellbag_entry_record(
     path: Path,
     source_hashes: Mapping[str, str],
     *,
+    source_path: str,
     mount: Mapping[str, str],
     transaction_disclosure: Mapping[str, str],
     source_key_path: str,
@@ -1024,7 +1031,7 @@ def _shellbag_entry_record(
         "coverage_status": "native-bagmru-shellitem-decode",
         "reportability": "review",
         "label": "ShellBags 루트" if bagmru_root else "ShellBags 폴더 기록",
-        "source_path": str(path.resolve()),
+        "source_path": source_path,
         "source_format": "registry-hive",
         "source_hashes": dict(source_hashes),
         "hive_name": path.name,
@@ -1075,7 +1082,7 @@ def _shellbag_entry_record(
     return ArtifactRecord(
         provider="windows-shellbags",
         artifact_type="shellbag-entry",
-        path=str(path.resolve()),
+        path=source_path,
         supported=True,
         details=details,
     )
