@@ -25,7 +25,7 @@ import {
   toggleCaseTagOnContextRow,
 } from "../features/review/tagKeys";
 import { useCaseTagStore } from "../features/review/tagStore";
-import { markDisabledReason } from "../features/viewer/citation";
+import { markDisabledReason } from "../features/viewer/reviewTarget";
 import { useAppStore } from "../state/store";
 import { NO_RUN_REASON } from "./reasons";
 import { relabelCommand } from "./registry";
