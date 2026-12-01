@@ -133,7 +133,8 @@ FILE_NAME_RE = re.compile(r"^[^\\/:*?\"<>|\x00-\x1f]{1,200}\.[A-Za-z0-9]{1,6}$")
 ASCII_RUN_RE = re.compile(rb"[\x20-\x7e]{3,1024}")
 # UTF-16LE runs of ASCII and Hangul syllables (U+AC00-U+D7A3): Korean file names in log parameters.
 UTF16_RUN_RE = re.compile(rb"(?:[\x20-\x7e]\x00|[\x00-\xff][\xac-\xd7]){4,512}")
-LOG_KEYWORD_RE = re.compile(rb"(?i)upload|download|hydrat|delete|recycle|rename|move|shar(?:e|ing)")
+# An ODL record is parsed only if it contains one of these (ASCII case-insensitive substring; see ``LogKeywordScan``).
+LOG_KEYWORDS = (b"upload", b"download", b"hydrat", b"delete", b"recycle", b"rename", b"move", b"share", b"sharing")
 SOURCE_SUFFIX_EXCLUDED = ("-wal", "-shm", "-journal")
 # URL-like row fields: credential query values are replaced, the raw value's sha256 kept in ``<field>_sha256``.
 URL_FIELDS = ("site_url", "item_path", "url")
@@ -1322,15 +1323,17 @@ class CloudSyncCollector:
         emitted = 0
         scanned = 0
         seen: set[tuple[str, str, str]] = set()
+        keywords = LogKeywordScan(body)
         for start, end in odl_record_spans(body):
             scanned += 1
             if scanned > MAX_LOG_RECORDS_SCANNED:
                 instance.unparsed.append(f"{path.name}: 로그 레코드 탐색 상한 {MAX_LOG_RECORDS_SCANNED:,}건에서 중단")
                 break
             instance.bump("log_records")
-            record = body[start : min(end, start + MAX_LOG_RECORD_BYTES)]
-            if not LOG_KEYWORD_RE.search(record):
+            limit = min(end, start + MAX_LOG_RECORD_BYTES)
+            if not keywords.hit(start, limit):
                 continue
+            record = body[start:limit]
             parsed = parse_odl_record(record, mapping)
             if parsed is None:
                 continue
@@ -2012,6 +2015,41 @@ def odl_record_spans(body: bytes) -> Iterator[tuple[int, int]]:
         following = body.find(ODL_RECORD_SIGNATURE, start + 1)
         yield start, following if following >= 0 else len(body)
         start = following
+
+
+class LogKeywordScan:
+    """Whether ``body[start:limit]`` contains a ``LOG_KEYWORDS`` entry, ASCII case-insensitively, for non-decreasing ``start``.
+
+    The body is lowercased once (``bytes.lower`` folds A-Z only, as a bytes ``(?i)`` regex does) and each keyword's first
+    occurrence at or after ``start`` is kept, re-found with ``bytes.find`` only once ``start`` passes it: the body is scanned
+    about once per keyword instead of a regex run over every record.
+    """
+
+    __slots__ = ("ends", "first_end", "found", "lowered", "nearest")
+
+    def __init__(self, body: bytes) -> None:
+        self.lowered = body.lower()
+        self.found = [-1] * len(LOG_KEYWORDS)  # first occurrence at/after the last refresh start; len(body) + 1 = none
+        self.ends = [0] * len(LOG_KEYWORDS)  # found + len(keyword)
+        self.nearest = -1
+        self.first_end = 0
+
+    def hit(self, start: int, limit: int) -> bool:
+        if start > self.nearest:
+            lowered = self.lowered
+            found = self.found
+            ends = self.ends
+            for index, keyword in enumerate(LOG_KEYWORDS):
+                if found[index] < start:
+                    position = lowered.find(keyword, start)
+                    if position < 0:
+                        position = len(lowered) + 1
+                    found[index] = position
+                    ends[index] = position + len(keyword)
+            self.nearest = min(found)
+            self.first_end = min(ends)
+        # The occurrence ending first among those starting at/after ``start`` decides whether one fits before ``limit``.
+        return self.first_end <= limit
 
 
 def parsed_time(record: bytes) -> str | None:
