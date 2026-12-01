@@ -19,7 +19,7 @@ function toggle(list: string[], value: string, on: boolean): string[] {
 /**
  * Compact search-options popover for S1's top-bar search. Mount it next to the
  * search input: `<SearchOptionsButton runId={runId} />`. Options live in
- * `useSearchState` and are turned into a request with `searchPath()`.
+ * `useSearchState` and are turned into query parameters with `searchQueryString()`.
  */
 export function SearchOptionsButton({ runId }: { runId: string | null }) {
   const open = useSearchState((s) => s.popoverOpen);

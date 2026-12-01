@@ -3,7 +3,7 @@
    1. Element defaults wrapped in :where() — zero specificity, so any feature
       class (.grid-select, .filter-field input, …) still wins without !important.
    2. Shared classes: .button (+ .primary / .secondary / .ghost / .danger / .roomy),
-      .icon-btn, .segmented, .chip, .status-dot, .status-chip, .progress-thin,
+      .icon-btn, .segmented, .chip, .status-dot, .status-chip,
       .toast-region / .toast, .popover, .num.
    Colours come only from tokens.css. Icons are inline data-URI SVG (Lucide
    geometry); masks take their colour from a token, so they follow the theme. */
@@ -252,8 +252,7 @@ input[type="radio"]:disabled:checked {
 
 /* --- progress ---------------------------------------------------------------- */
 
-:where(progress),
-.progress-thin {
+:where(progress) {
   appearance: none;
   display: inline-block;
   height: 4px;
@@ -281,34 +280,10 @@ input[type="radio"]:disabled:checked {
   border-radius: 2px;
 }
 
-/* <div class="progress-thin"><span style="width: 42%"></span></div> (or --value: 42%) */
-.progress-thin > span {
-  display: block;
-  width: var(--value, 0%);
-  height: 100%;
-  border-radius: inherit;
-  background: var(--accent);
-  transition: width var(--motion) var(--ease);
-}
-
-.progress-thin.indeterminate > span {
-  width: 30%;
-  animation: rt-progress-slide 1.2s ease-in-out infinite;
-}
-
 .progress-label {
   color: var(--text-muted);
   font-size: var(--fs-table-aux);
   font-variant-numeric: tabular-nums;
-}
-
-@keyframes rt-progress-slide {
-  from {
-    transform: translateX(-100%);
-  }
-  to {
-    transform: translateX(340%);
-  }
 }
 
 /* --- buttons ------------------------------------------------------------------ */
