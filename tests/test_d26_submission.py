@@ -603,6 +603,62 @@ class ReplayHandOffTests(unittest.TestCase):
         other_value = {**row, "details": {**row["details"], "data": {"native_evtx_engine_mode": "off"}}}
         self.assertNotEqual(rows.identity(row), rows.identity(other_value))
 
+    def test_carry_match_tolerates_event_provenance_keys_only_when_the_original_lacks_them(self) -> None:
+        rows = review_carryover._Rows(Path("/out"), "/out", "/root")
+        before = {"artifact_type": "eventlog-event", "details": {"event_id": "4624", "timestamp": "2025-05-27T01:51:29+00:00"}}
+        after = {**before, "details": {**before["details"], "timestamp_source": "System/TimeCreated"}}
+        self.assertEqual(rows.identity(after, like=before), rows.identity(before))
+        # Both rows carry it: a different value is a different row.
+        self.assertNotEqual(rows.identity({**before, "details": {**before["details"], "timestamp_source": "record-header"}}, like=after),
+                            rows.identity(after))
+        # Any other added key still changes the row.
+        other = {**before, "details": {**before["details"], "logon_type": "10"}}
+        self.assertNotEqual(rows.identity(other, like=before), rows.identity(before))
+
+    def test_replay_of_an_audit_written_before_the_event_provenance_keys_carries_review_decisions(self) -> None:
+        # An audit from before triage event rows kept timestamp_source and EVTX detection rows the
+        # System-identity keys: the replay's rows gain those keys; the evidence is the same rows.
+        from rapidtriage.artifacts.windows import eventlog
+
+        build_detection = eventlog.build_builtin_detection_record
+
+        def detection_before(record, rule):
+            built = build_detection(record, rule)
+            for key in review_carryover.ADDED_PROVENANCE_DETAIL_KEYS:
+                built.details.pop(key, None)
+            return built
+
+        def eventlog_rows(output: Path) -> list[dict[str, object]]:
+            # Expanded rows (constant keys live in the payload's type profiles), as the carry reads them.
+            rows = review_carryover._Rows(output, str(output), "")
+            return [row for _index, row in rows.iter_rows(output / "artifacts" / "rapidtriage-artifacts-eventlog.json", "artifacts")]
+
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            write_selection(base / "selected")
+            original = base / "run"
+            with unittest.mock.patch.object(
+                eventlog, "EVENTLOG_TRIAGE_IDENTITY_KEYS",
+                tuple(key for key in eventlog.EVENTLOG_TRIAGE_IDENTITY_KEYS if key != "timestamp_source"),
+            ), unittest.mock.patch.object(eventlog, "build_builtin_detection_record", detection_before):
+                self.assertEqual(run_cli(str(base / "selected"), "--output-dir", str(original), *RUN_ARGS), 0)
+            client = api_test_client(RunJobStore(), case_db_roots=[temp])
+            with client:
+                import_and_mark(client, original)
+            replay = base / "replay"
+            self.assertEqual(
+                run_cli(str(base / "selected"), "--replay-audit", str(original / "rapidtriage-run-audit.json"),
+                        "--output-dir", str(replay)),
+                0,
+            )
+            for _kind, index, _note in (note for note in NOTES if note[0] == "eventlog"):
+                self.assertNotIn("timestamp_source", eventlog_rows(original)[index]["details"])
+                self.assertIn("timestamp_source", eventlog_rows(replay)[index]["details"])
+            carryover = json.loads((replay / "rapidtriage-review-carryover.json").read_text(encoding="utf-8"))
+            self.assertEqual(
+                carryover["summary"]["case_db_marks"], {"found": 10, "carried": 10, "not_carried": 0}, carryover["case_db_marks"]
+            )
+
     def test_stale_bookmark_is_not_carried(self) -> None:
         # The output was rewritten after the bookmark was saved: the row at its pointer is no
         # longer the reviewed one (its saved digest differs), so the replay must not certify it.

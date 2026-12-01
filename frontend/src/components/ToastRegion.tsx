@@ -1,4 +1,4 @@
-import { type KeyboardEvent, useEffect, useState } from "react";
+import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { Icon } from "../icons";
 import { TOAST_MS, type ToastItem, useToastStore } from "./toastStore";
 
@@ -14,8 +14,19 @@ function ToastView({ toast }: { toast: ToastItem }) {
 
   const close = () => {
     dismiss(toast.id);
-    // The focused toast is gone: hand focus back to the page instead of <body>.
-    document.getElementById("main")?.focus();
+    // A modal can still own the operation that produced this toast.
+    const dialogs = Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"][aria-modal="true"]'));
+    const dialog = dialogs.at(-1);
+    if (dialog) {
+      if (!dialog.contains(document.activeElement)) {
+        const control = dialog.querySelector<HTMLElement>(
+          'button:not([disabled]), a[href], input:not([disabled]):not([type="hidden"]), select, textarea',
+        );
+        (control ?? dialog).focus();
+      }
+    } else {
+      document.getElementById("main")?.focus();
+    }
   };
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "Escape") return;
@@ -46,14 +57,20 @@ function ToastView({ toast }: { toast: ToastItem }) {
 }
 
 /**
- * Bottom-right toast stack (visual-polish U-V7): max 3, non-errors close after 6 s, Esc closes
+ * Bottom-right toast stack (visual-polish U-V7): max 3 transient, non-errors close after 6 s, Esc closes
  * the focused one. Deliberately not a live region — see toastStore.ts.
  */
 export function ToastRegion() {
   const toasts = useToastStore((s) => s.toasts);
+  const region = useRef<HTMLDivElement>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: re-run on every toast change to keep the newest in view; the list is not read inside
+  useEffect(() => {
+    const element = region.current;
+    if (element && !element.contains(document.activeElement)) element.scrollTop = element.scrollHeight;
+  }, [toasts]);
   if (toasts.length === 0) return null;
   return (
-    <div className="toast-region" data-testid="toast-region">
+    <div ref={region} className="toast-region" data-testid="toast-region">
       {toasts.map((toast) => (
         <ToastView key={toast.id} toast={toast} />
       ))}

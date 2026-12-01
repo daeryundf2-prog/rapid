@@ -67,7 +67,12 @@ describe("media evidence preview", () => {
     Object.defineProperty(media, "duration", { value: 5 });
     if (details) details.open = true;
     expect(screen.getByText(/전체 구간이 아닐 수 있으며/)).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: /Valid fixture cue/ }));
+    // Cues wait for the player's metadata (its length) before they seek.
+    const valid = screen.getByRole("button", { name: /Valid fixture cue/ }) as HTMLButtonElement;
+    expect(valid.disabled).toBe(true);
+    fireEvent.loadedMetadata(media);
+    expect(valid.disabled).toBe(false);
+    fireEvent.click(valid);
     expect(media.currentTime).toBe(1.5);
     expect(play).not.toHaveBeenCalled();
     expect((screen.getByRole("button", { name: /Invalid fixture cue/ }) as HTMLButtonElement).disabled).toBe(

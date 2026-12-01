@@ -1,9 +1,15 @@
 from __future__ import annotations
 
 import json
+import plistlib
+from datetime import datetime, timezone
+from itertools import islice
 from pathlib import Path
+from xml.parsers.expat import ExpatError
 from xml.etree import ElementTree as ET
 
+from ...artifacts.windows.system_extras import WITHHELD_TEXT, is_secret_store_path
+from ...core.doc_text import decode_text_bytes
 from ...core.docs import redact_document_text
 from ...core.safe_xml import UnsafeXmlError, safe_xml_fromstring
 from .constants import (
@@ -19,6 +25,113 @@ from .viewer_core import (
 def write_json_file(path: Path, payload: dict[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def build_plist_preview(source_path: Path) -> dict[str, object]:
+    """Bounded key paths and typed values, never a rendered executable document."""
+    if is_secret_store_path(source_path):
+        return {"preview_type": "text", "text": WITHHELD_TEXT, "redacted": True}
+    try:
+        with source_path.open("rb") as handle:
+            raw = handle.read(STRUCTURED_PREVIEW_MAX_BYTES + 1)
+        if len(raw) > STRUCTURED_PREVIEW_MAX_BYTES:
+            return {
+                "preview_type": "binary",
+                "message": f"Property list preview exceeds {STRUCTURED_PREVIEW_MAX_BYTES} bytes.",
+            }
+        if not raw.startswith(b"bplist"):
+            original = decode_text_bytes(raw)
+            if redact_document_text(source_path, original) != original:
+                return {"preview_type": "text", "text": WITHHELD_TEXT, "redacted": True}
+        root = plistlib.loads(raw)
+    except (OSError, ValueError, LookupError, AttributeError, TypeError, OverflowError, RecursionError, ExpatError) as exc:
+        return {"preview_type": "binary", "message": f"Property list parse failed: {exc}"}
+
+    # Check decoded scalars together before adding path labels. A secret may span array items.
+    pending = [root]
+    seen: set[int] = set()
+    scalars: list[str] = []
+    chars = 0
+    while pending:
+        value = pending.pop()
+        if isinstance(value, (dict, list)):
+            identity = id(value)
+            if identity in seen:
+                # An aliased/cyclic container cannot be safely checked once per identity.
+                return {"preview_type": "text", "text": WITHHELD_TEXT, "redacted": True}
+            seen.add(identity)
+            if isinstance(value, dict):
+                pending.extend(reversed(value))
+                pending.extend(reversed(value.values()))
+            else:
+                pending.extend(reversed(value))
+        elif isinstance(value, (str, int)):
+            try:
+                scalar = str(value).strip()
+            except ValueError as exc:
+                return {"preview_type": "binary", "message": f"Property list value cannot be formatted: {exc}"}
+            chars += len(scalar) + 1
+            if chars > STRUCTURED_PREVIEW_MAX_BYTES:
+                return {"preview_type": "text", "text": WITHHELD_TEXT, "redacted": True}
+            scalars.append(scalar)
+    decoded_text = " ".join(scalars)
+    if redact_document_text(source_path, decoded_text) != decoded_text:
+        return {"preview_type": "text", "text": WITHHELD_TEXT, "redacted": True}
+
+    redacted = False
+    truncated = False
+    lines: list[str] = []
+
+    def text(value: str, cap: int) -> str:
+        nonlocal truncated, redacted
+        safe = redact_document_text(source_path, value)
+        redacted = redacted or safe != value
+        if len(safe) > cap:
+            truncated = True
+            safe = safe[:cap] + "…"
+        return json.dumps(safe, ensure_ascii=False)
+
+    def visit(value: object, path: str, depth: int) -> None:
+        nonlocal truncated
+        if len(lines) >= JSON_PREVIEW_ITEM_LIMIT:
+            truncated = True
+            return
+        if isinstance(value, dict):
+            lines.append(f"{path}: 사전 (키 {len(value)}개)")
+            if depth < 4:
+                for key, item in islice(value.items(), JSON_PREVIEW_ITEM_LIMIT):
+                    label = text(key, 80) if isinstance(key, str) else f"<{type(key).__name__} key>"
+                    visit(item, f"{path}[{label}]", depth + 1)
+            truncated = truncated or len(value) > JSON_PREVIEW_ITEM_LIMIT or (depth >= 4 and bool(value))
+        elif isinstance(value, list):
+            lines.append(f"{path}: 배열 (항목 {len(value)}개)")
+            if depth < 4:
+                for index, item in enumerate(value[:JSON_PREVIEW_ITEM_LIMIT]):
+                    visit(item, f"{path}[{index}]", depth + 1)
+            truncated = truncated or len(value) > JSON_PREVIEW_ITEM_LIMIT or (depth >= 4 and bool(value))
+        elif isinstance(value, bytes):
+            lines.append(f"{path}: 이진 데이터 ({len(value)}바이트)")
+        elif isinstance(value, datetime):
+            # plistlib returns naive datetimes that hold UTC; name the zone so it never reads as local time.
+            moment = value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+            lines.append(f"{path}: 날짜 {moment.isoformat().replace('+00:00', 'Z')} (UTC)")
+        elif isinstance(value, plistlib.UID):
+            lines.append(f"{path}: UID {value.data}")
+        else:
+            lines.append(f"{path}: {text(value, 256) if isinstance(value, str) else repr(value)}")
+
+    try:
+        visit(root, "$", 0)
+    except ValueError as exc:
+        return {"preview_type": "binary", "message": f"Property list value cannot be formatted: {exc}"}
+    body = "\n".join(lines)
+    return {
+        "preview_type": "text",
+        "text": body[:20000],
+        "redacted": redacted,
+        "truncated": truncated or len(body) > 20000,
+        "viewer_metadata": structured_viewer_metadata("plist", "bounded-plist-parse", "available"),
+    }
 
 
 def build_json_preview(source_path: Path, suffix: str) -> dict[str, object]:
@@ -62,6 +175,9 @@ def build_json_preview_from_text(
     every parsed string, where ``\\u`` escapes and ``\\n`` in a PEM block are decoded."""
     masked = redact_document_text(path, text)
     redacted = masked != text
+    withhold_line_numbers = suffix != ".json" and redacted
+    summary_truncated = False
+    line_info: dict[str, object] = {}
     try:
         if suffix == ".json":
             parsed = json.loads(masked)
@@ -70,24 +186,39 @@ def build_json_preview_from_text(
             preview = summarize_json_value(data)
             formatted = json.dumps(data, ensure_ascii=False, indent=2)
             item_count = json_item_count(data)
+            summary_truncated = item_count > JSON_PREVIEW_ITEM_LIMIT
         else:
             rows = []
             errors = []
-            for line_number, line in enumerate(masked.splitlines(), start=1):
+            displayed = []
+            records = []
+            lines = masked.removesuffix("\n").split("\n", JSON_PREVIEW_ITEM_LIMIT)
+            for line_number, line in enumerate(lines, start=1):
+                if line_number > JSON_PREVIEW_ITEM_LIMIT:
+                    summary_truncated = True
+                    break
+                displayed.append(line)
                 if not line.strip():
                     continue
-                if len(rows) >= JSON_PREVIEW_ITEM_LIMIT:
-                    break
                 try:
                     parsed = json.loads(line)
                 except json.JSONDecodeError as exc:
                     errors.append({"line": line_number, "error": str(exc)})
                     continue
                 value = redact_json_value(path, parsed)
-                redacted = redacted or value != parsed
+                if value != parsed:
+                    redacted = True
+                    displayed[-1] = json.dumps(value, ensure_ascii=True)
                 rows.append({"line": line_number, "value": summarize_json_value(value)})
-            preview = {"type": "jsonl", "rows": rows, "errors": errors[:5]}
-            formatted = "\n".join(masked.splitlines()[:JSON_PREVIEW_ITEM_LIMIT])
+                keys = list(value)[:6] if isinstance(value, dict) else []
+                records.append({"line": line_number, "keys": [key[:80] for key in keys]})
+            preview = {"type": "jsonl", "rows": rows, "errors": errors[:5], "error_count": len(errors)}
+            line_info = {
+                "records": records,
+                "invalid_count": len(errors),
+                "invalid_lines": [error["line"] for error in errors[:5]],
+            }
+            formatted = "\n".join(displayed)
             item_count = len(rows)
     except json.JSONDecodeError as exc:
         return {
@@ -98,18 +229,32 @@ def build_json_preview_from_text(
             "redacted": redacted,
             "viewer_metadata": structured_viewer_metadata("json", "parse-fallback-text", "parse-failed"),
         }
+    if withhold_line_numbers:
+        # Masking can collapse lines, so the excerpt's numbers are not the source's: keep the
+        # structured JSONL preview (each valid record is decoded-value redacted above) without
+        # assigning original line numbers to records or parse errors.
+        preview = {
+            "type": "jsonl",
+            "rows": [{"value": row["value"]} for row in rows],
+            "errors": [{"error": error["error"]} for error in errors[:5]],
+            "error_count": len(errors),
+        }
+        line_info = {"invalid_count": len(errors)}
+        strategy = "redacted-jsonl-text"
+        redacted = True
     return {
         "preview_type": "json",
         "message": message,
         "text": formatted[:20000],
-        "truncated": len(formatted) > 20000,
+        "truncated": len(formatted) > 20000 or (suffix != ".json" and summary_truncated),
         "redacted": redacted,
         "viewer_metadata": structured_viewer_metadata("json", strategy, "available"),
         "json": {
             "summary": preview,
             "item_count": item_count,
             "item_limit": JSON_PREVIEW_ITEM_LIMIT,
-            "truncated": item_count >= JSON_PREVIEW_ITEM_LIMIT,
+            "truncated": summary_truncated,
+            "line_info": line_info,
         },
     }
 

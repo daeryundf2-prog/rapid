@@ -6,6 +6,7 @@ import {
   type SourcePreview,
 } from "../../../api/viewer";
 import { errorText, useBlobUrl } from "../useAsync";
+import { ViewerSkeleton } from "../ViewerSkeleton";
 import { Unavailable } from "./Unavailable";
 
 /** Media is loaded as a blob (auth header); larger files are opened externally. */
@@ -48,6 +49,7 @@ export function MediaView({ runId, preview, onCopy, onOpenOriginal }: MediaViewP
   const [seekError, setSeekError] = useState<string | null>(null);
   // False once the element reports an error: a codec or container this browser does not play.
   const [playable, setPlayable] = useState(true);
+  const [mediaReady, setMediaReady] = useState(false);
   const sidecars = media.transcript_sidecars || [];
   const metadata = media.metadata || {};
 
@@ -99,11 +101,15 @@ export function MediaView({ runId, preview, onCopy, onOpenOriginal }: MediaViewP
       ) : !blob.url ? (
         // The whole file has to arrive before it plays (auth is a header, so <video src> cannot
         // range-request). The poster frame arrives in one small request, so the examiner sees what
-        // the film is while it loads instead of a sentence.
-        <div className="media-loading">
-          {poster ? <img className="media-poster" src={poster} alt={`${preview.name} 첫 장면`} /> : null}
-          <p className="viewer-note">미디어 불러오는 중… ({(preview.size / 1024 / 1024).toFixed(0)} MB)</p>
-        </div>
+        // the film is while it loads; until then (and for audio) the loading skeleton holds its place.
+        poster ? (
+          <div className="media-loading">
+            <img className="media-poster" src={poster} alt={`${preview.name} 첫 장면`} />
+            <p className="viewer-note">미디어 불러오는 중… ({(preview.size / 1024 / 1024).toFixed(0)} MB)</p>
+          </div>
+        ) : (
+          <ViewerSkeleton label="미디어 불러오는 중…" shape={isVideo ? "media" : "audio"} />
+        )
       ) : isVideo ? (
         // biome-ignore lint/a11y/useMediaCaption: evidence media has no caption track; transcript cues are listed below
         <video
@@ -116,6 +122,7 @@ export function MediaView({ runId, preview, onCopy, onOpenOriginal }: MediaViewP
           controls
           preload="metadata"
           aria-label={`${preview.name} 재생`}
+          onLoadedMetadata={() => setMediaReady(true)}
           onError={() => setPlayable(false)}
         />
       ) : (
@@ -129,6 +136,7 @@ export function MediaView({ runId, preview, onCopy, onOpenOriginal }: MediaViewP
           controls
           preload="metadata"
           aria-label={`${preview.name} 재생`}
+          onLoadedMetadata={() => setMediaReady(true)}
           onError={() => setPlayable(false)}
         />
       )}
@@ -162,7 +170,8 @@ export function MediaView({ runId, preview, onCopy, onOpenOriginal }: MediaViewP
               <ol className="media-cues">
                 {(sidecar.cues || []).map((cue, cueIndex) => {
                   const cueTime = parseCueTime(cue.start);
-                  const canSeek = Boolean(blob.url && playable && cueTime !== null);
+                  // A cue seeks once the player has read the media's metadata (its length).
+                  const canSeek = Boolean(blob.url && playable && mediaReady && cueTime !== null);
                   return (
                     // biome-ignore lint/suspicious/noArrayIndexKey: cue order is the identity (API index)
                     <li key={cueIndex}>
@@ -176,7 +185,7 @@ export function MediaView({ runId, preview, onCopy, onOpenOriginal }: MediaViewP
                             ? "시작 시각을 해석할 수 없습니다."
                             : canSeek
                               ? `${cue.start}로 이동`
-                              : "미디어를 재생할 수 없어 이동할 수 없습니다."
+                              : "재생을 준비 중이거나 이 파일을 재생할 수 없습니다."
                         }
                       >
                         <span className="mono">

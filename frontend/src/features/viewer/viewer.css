@@ -6,6 +6,7 @@
   flex-direction: column;
   height: 100%;
   min-width: 0;
+  min-height: 0;
   background: var(--bg-panel);
   color: var(--text);
   font-size: var(--fs-body);
@@ -986,13 +987,25 @@
 /* Image ------------------------------------------------------------------- */
 
 .image-main {
-  display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(12em, 1fr);
+  display: flex;
+  flex-wrap: wrap;
   gap: var(--space-3);
 }
 
 .image-figure {
+  flex: 2 1 18rem;
+  min-width: 0;
   margin: 0;
+}
+
+.image-figure figcaption {
+  overflow-wrap: anywhere;
+}
+
+.image-ocr {
+  flex: 1 1 13rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .image-original {
@@ -1647,4 +1660,49 @@ dd:focus-within .meta-colbtn,
 .detail-history-note {
   margin: 0;
   color: var(--text-muted);
+}
+
+.viewer-loading {
+  display: block;
+  width: 100%;
+}
+
+.viewer-skeleton {
+  display: grid;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
+.viewer-skeleton-line {
+  display: grid;
+  grid-template-columns: 2rem minmax(0, 1fr);
+  gap: var(--space-2);
+  align-items: center;
+  min-height: 1.5rem;
+}
+
+.viewer-skeleton[data-shape="table"] .viewer-skeleton-line {
+  grid-template-columns: 2fr 1fr 1fr;
+  border-bottom: 1px solid var(--line-subtle);
+}
+
+.viewer-skeleton-line:nth-child(even) .skeleton:last-child {
+  width: 75%;
+}
+
+.viewer-skeleton .viewer-skeleton-surface {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  max-height: 50vh;
+}
+
+.viewer-skeleton[data-shape="page"] .viewer-skeleton-surface {
+  aspect-ratio: 7 / 10;
+  max-height: 60vh;
+}
+
+.viewer-skeleton[data-shape="audio"] .viewer-skeleton-surface {
+  height: 3rem;
+  aspect-ratio: auto;
 }

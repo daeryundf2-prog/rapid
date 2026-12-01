@@ -6,11 +6,14 @@
  * docs/rapidtriage-output-schemas.md); several aliases of one fact are listed together and shown
  * once.
  *
- * Every other key of the record is classified, never dropped:
+ * Every other key of the record is classified, never dropped, and listed in groups that are folded
+ * by default (one click opens them; 핵심 and the record's table stay expanded):
  *  - 출처 (provenance): source path, container file hashes, record offsets, parser, decode state;
- *  - 기타 필드: anything else, expanded, with a humanised label (raw key as the tooltip);
+ *  - 기타 필드: anything else, with a humanised label (raw key as the tooltip);
  *  - 내부 검증 정보(증거 아님): governance/validation keys only (commercial_*, validation_*,
- *    blockers, *_plan*, readiness, grade …) — folded at the bottom.
+ *    blockers, *_plan*, readiness, grade …) — at the bottom.
+ * Evidence an examiner must see stays outside the folds: the file path and container hashes (파일 /
+ * 컨테이너 파일 해시), the record time with its zone, and the banners for unverified times or states.
  */
 
 import type { GridRow } from "../../contracts/collection";
@@ -326,7 +329,7 @@ const RECORD_CANDIDATE_CORE: FieldDef[] = [
 const PREFETCH_CORE: FieldDef[] = [
   { key: ["executable_hint", "header_executable_name", "filename_executable_hint"], label: "실행 파일" },
   { key: ["run_count"], label: "실행 횟수", format: "number" },
-  t(["last_run_at", "timestamp"], "최근 실행", "run"),
+  t("last_run_at", "최근 실행", "run"),
   { key: ["last_run_times"], label: "실행 시각 목록(최대 8)" },
   { key: ["prefetch_hash", "header_prefetch_hash"], label: "프리페치 해시", format: "mono" },
   { key: ["prefetch_version"], label: "버전" },
@@ -347,11 +350,12 @@ const PREFETCH_REF_CORE: FieldDef[] = [
   { key: ["volume_device_path"], label: "볼륨 장치 경로", format: "mono" },
   { key: ["load_order_index"], label: "로드 순서", format: "number" },
   { key: ["run_count"], label: "실행 횟수", format: "number" },
-  t(["last_run_at", "timestamp"], "최근 실행", "run"),
+  t("last_run_at", "최근 실행", "run"),
 ];
 
 const LNK_CORE: FieldDef[] = [
-  { key: ["target_path", "local_base_path", "entry_hint"], label: "대상 경로", format: "path" },
+  { key: ["target_path", "local_base_path"], label: "저장된 대상 경로", format: "path" },
+  { key: ["entry_hint"], label: "항목 이름 단서" },
   { key: ["command_line_arguments", "arguments"], label: "인수", format: "mono" },
   { key: ["working_dir", "working_directory"], label: "작업 폴더", format: "path" },
   { key: ["relative_path"], label: "상대 경로", format: "path" },
@@ -487,7 +491,7 @@ const REGISTRY_CORE: FieldDef[] = [
   { key: ["name", "value_name", "key_name"], label: "이름" },
   { key: ["value_type"], label: "값 종류" },
   { key: ["activity_value", "value_data", "data"], label: "데이터", format: "mono" },
-  t(["key_last_written_at", "last_written_at", "timestamp"], "키 마지막 기록", "last-written"),
+  t(["key_last_written_at", "last_written_at"], "키 마지막 기록", "last-written"),
   { key: ["label", "activity_label"], label: "활동" },
   { key: ["user_activity_category"], label: "활동 분류" },
   { key: ["mru_position"], label: "MRU 순서", format: "number" },

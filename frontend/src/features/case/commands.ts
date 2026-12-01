@@ -188,7 +188,7 @@ export function buildCaseCommands(facts: CaseCommandFacts): Command[] {
         if (!ctx.runId) return;
         try {
           const name = await performExport(action.kind, ctx.runId);
-          notify(`${name} 파일을 저장했습니다.`);
+          notify(`${name} 내려받기를 요청했습니다.`);
         } catch (error) {
           fail(error);
         }

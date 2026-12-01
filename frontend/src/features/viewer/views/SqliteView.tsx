@@ -7,11 +7,24 @@ import {
   type SqliteWalPreview,
 } from "../../../api/viewer";
 import { errorText, useAsync } from "../useAsync";
+import { ViewerSkeleton } from "../ViewerSkeleton";
 
 export const SQLITE_PAGE_SIZE = 200;
 
-function formatCell(value: unknown): string {
-  if (value === null || value === undefined) return "";
+function formatCell(value: unknown) {
+  if (value === undefined) return "—";
+  if (value === null)
+    return (
+      <em className="viewer-note" title="SQL NULL — 값 없음">
+        NULL
+      </em>
+    );
+  if (value === "")
+    return (
+      <em className="viewer-note" title="길이가 0인 텍스트">
+        빈 문자열
+      </em>
+    );
   if (typeof value === "object") return JSON.stringify(value);
   return String(value);
 }
@@ -184,7 +197,7 @@ export function SqliteView({ runId, preview, highlight, record }: SqliteViewProp
                 행을 선택한 레코드로 보지 마세요.
               </p>
             ) : null}
-            {page.status === "loading" ? <p className="viewer-note">행을 불러오는 중…</p> : null}
+            {page.status === "loading" ? <ViewerSkeleton label="행을 불러오는 중…" shape="table" /> : null}
             {page.status === "error" ? (
               <p className="viewer-error">테이블을 읽지 못했습니다: {page.error}</p>
             ) : null}
@@ -218,6 +231,10 @@ export function SqliteView({ runId, preview, highlight, record }: SqliteViewProp
                     다음 {SQLITE_PAGE_SIZE}행
                   </button>
                 </div>
+                <p className="viewer-note">
+                  PK는 기본 키, rowid는 SQLite 행 식별자입니다. 값 없음(NULL)과 길이가 0인 텍스트를
+                  구분합니다. 숫자의 단위나 시각 형식은 앱 스키마를 확인하세요.
+                </p>
                 <div className="viewer-table-wrap">
                   <table className="viewer-table">
                     <thead>
@@ -242,7 +259,7 @@ export function SqliteView({ runId, preview, highlight, record }: SqliteViewProp
                             key={`${row.row_number}-${row.rowid}`}
                             className={isTarget ? "is-hl-row" : undefined}
                           >
-                            <td>{String(row.rowid)}</td>
+                            <td>{row.rowid === "" ? "—" : String(row.rowid)}</td>
                             {page.data.columns.map((column) => (
                               <td key={column}>{formatCell(row.values[column])}</td>
                             ))}
