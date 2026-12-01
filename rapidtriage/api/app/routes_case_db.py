@@ -507,6 +507,7 @@ def build_case_db_router(
                 case_id=request.case_id,
                 include_all=request.include_all,
                 max_items=request.max_items,
+                include_case_memory=request.include_case_memory,
             )
         except CaseDatabaseError as exc:
             raise HTTPException(status_code=400, detail=str(exc))

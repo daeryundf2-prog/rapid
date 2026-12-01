@@ -11,12 +11,15 @@
   a name is ``RAPIDTRIAGE_REVIEWER`` or ``local-user``. With per-user tokens
   (``RAPIDTRIAGE_TOKENS_FILE``) the token decides: an ``agent:`` token is always that agent,
   a person's token records the person, or ``agent:<name>@<person>`` for an agent they run.
+  An optional ``memory`` writes a case-memory ``decision`` citing the marked rows in the
+  batch's own transaction (``routes_memory`` holds the other case-memory routes).
 """
 
 from __future__ import annotations
 
 import sqlite3
 from collections.abc import Callable, Sequence
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any, Literal
 
@@ -24,6 +27,14 @@ from fastapi import APIRouter, HTTPException
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, Field, StrictBool
 
+from ...core.case_db.case_memory import (
+    SOURCES_MAX,
+    CaseMemoryError,
+    MarkMemory,
+    clean_session_ref,
+    mark_memory_scope,
+    validate_draft,
+)
 from ...core.case_db.run_locator import (
     RunLocatorIndex,
     RunOutputRows,
@@ -48,6 +59,7 @@ from .helpers import (
     token_actor,
 )
 from .json_rows import LazyRows, large_output_index
+from .memory_sources import RunRows, memory_sources
 from .models import CaseDbReviewBatchRequest, RunCaseDbEnsureRequest
 from .routes_case_db import resolve_run_locator_targets
 from .routes_review_tools import check_tag_batch_fields
@@ -106,12 +118,21 @@ class SelectRequest(BaseModel):
     sample: int = Field(5, ge=0, le=50)
 
 
+class MarkMemoryNote(BaseModel):
+    """The ``decision`` note an applied mark writes with its marks (case memory)."""
+
+    text: str
+    claim_level: str | None = None
+    session_ref: str | None = None
+
+
 class MarkRequest(BaseModel):
     selection: ActionSelection
     mark: ActionMark
     # Only a JSON boolean: "false", "0", "no" or 0 must not apply by lax coercion (422 instead).
     dry_run: StrictBool = True
     actor: ActionActor = Field(default_factory=ActionActor)
+    memory: MarkMemoryNote | None = None
 
 
 ACTION_CATALOG: dict[str, object] = {
@@ -135,11 +156,67 @@ ACTION_CATALOG: dict[str, object] = {
             "id": "mark",
             "method": "POST",
             "path": "/api/runs/{run_id}/actions/mark",
-            "body": "{selection, mark: {status? | tag_ids? | add_tags? | include_in_report? | note?}, dry_run=true, actor: {kind: human|agent, name?}}",
-            "summary": "선택한 행 전부를 체크·태그한다. dry_run=true(기본)는 미리보기만, false(JSON 불리언)일 때 적용한다. 미리보기도 적용과 같은 검사로 거절한다. tag_ids는 다른 표시와 함께 보낼 수 없다.",
+            "body": "{selection, mark: {status? | tag_ids? | add_tags? | include_in_report? | note?}, dry_run=true, actor: {kind: human|agent, name?}, memory?: {text, claim_level?, session_ref?}}",
+            "summary": "선택한 행 전부를 체크·태그한다. dry_run=true(기본)는 미리보기만, false(JSON 불리언)일 때 적용한다. 미리보기도 적용과 같은 검사로 거절한다. tag_ids는 다른 표시와 함께 보낼 수 없다. memory를 보내면 적용할 때 선택 행을 근거로 하는 결정(decision) 메모를 같은 트랜잭션에 남긴다.",
         },
         {"id": "tags", "method": "GET", "path": "/api/cases/{case_id}/tags?run_id={run_id}", "summary": "태그 id 목록(mark.tag_ids에 쓴다)."},
-        {"id": "history", "method": "GET", "path": "/api/runs/{run_id}/review-history", "summary": "행별 표시 이력(작성자 agent:<이름> 포함)."},
+        {"id": "history", "method": "GET", "path": "/api/runs/{run_id}/review-history", "summary": "행별 표시 이력(작성자 agent:<이름> 포함). 항목마다 그 판정을 근거로 쓴 메모(memory_refs)."},
+        {
+            "id": "memory-brief",
+            "method": "GET",
+            "path": "/api/runs/{run_id}/memory/brief",
+            "query": "budget_tokens=2000(500-4000), since?=<brief_id>",
+            "summary": "세션 시작에 읽는 케이스 메모 요약. 남은 일 → 결정 → 사실 → 가설 순, 예산을 넘으면 한 줄로 줄이고 그래도 넘으면 개수만. 같은 brief_id면 같은 텍스트. since를 주면 그 뒤 바뀐 것만.",
+        },
+        {
+            "id": "memory-search",
+            "method": "GET",
+            "path": "/api/runs/{run_id}/memory",
+            "query": "q?, kind?, state=active|superseded|withdrawn|done|all, limit=20(≤100)",
+            "summary": "케이스 메모 검색(3자 이상 trigram FTS, 1-2자는 부분 문자열).",
+        },
+        {
+            "id": "memory-get",
+            "method": "GET",
+            "path": "/api/runs/{run_id}/memory/{citation_id}",
+            "query": "verify=true",
+            "summary": "메모 한 건의 본문·근거·이력. verify=true(기본)면 서버가 근거 행을 다시 읽어 행 요약·해시 일치·현재 판정을 준다. 보고서용 재확인은 이것으로 한다.",
+        },
+        {
+            "id": "memory-write",
+            "method": "POST",
+            "path": "/api/runs/{run_id}/memory",
+            "body": "{entries: [{kind: fact|decision|open_item|hypothesis, text, claim_level?, sources?: [{collection, kind?, locator}], valid_from?, valid_to?, supersedes?}], actor, session_ref?}",
+            "summary": "메모를 쓴다(한 번에 50건, 항목당 근거 200행, 본문 1,000자). 판정을 바꾸지 않고 철회할 수 있어 dry_run 없이 바로 적용한다. 사실에는 근거 행이 필요하다. supersedes는 이전 항목을 대체한다.",
+        },
+        {
+            "id": "memory-withdraw",
+            "method": "POST",
+            "path": "/api/runs/{run_id}/memory/{citation_id}/withdraw",
+            "body": "{reason, actor}",
+            "summary": "메모를 철회한다(사유 필수, 삭제 아님).",
+        },
+        {
+            "id": "memory-done",
+            "method": "POST",
+            "path": "/api/runs/{run_id}/memory/{citation_id}/done",
+            "body": "{note?, actor}",
+            "summary": "남은 일(open_item)을 완료로 닫는다.",
+        },
+        {
+            "id": "memory-reopen",
+            "method": "POST",
+            "path": "/api/runs/{run_id}/memory/{citation_id}/reopen",
+            "body": "{note?, actor}",
+            "summary": "완료한 남은 일을 다시 연다.",
+        },
+        {
+            "id": "memory-case",
+            "method": "GET",
+            "path": "/api/cases/{case_id}/memory",
+            "query": "state=active, kind?",
+            "summary": "워크스페이스 케이스에 연결된 런들의 메모를 런별 출처와 함께 합쳐 보여 준다(읽기 전용).",
+        },
     ],
 }
 
@@ -149,6 +226,61 @@ def _endpoint(router: APIRouter, name: str) -> Callable[..., Any]:
         if isinstance(route, APIRoute) and route.name == name:
             return route.endpoint
     raise RuntimeError(f"case-db router has no {name} route")
+
+
+def check_run_targets(store: RunJobStore, run_id: str, targets: list[dict[str, str]], tag_ids: Sequence[int] = ()) -> None:
+    """Refuse what writing to ``targets`` of the run would refuse, read-only.
+
+    Runs for a preview and before an apply (marks and memory sources), so both accept and
+    reject alike, and nothing (not even the case DB: ``ensure`` imports the whole run) is created
+    before the checks pass. With the run's case already imported the locators and ``tag_ids``
+    resolve exactly as the review batch resolves them; before that, locators are checked against
+    the run output rows the import would keep, and no tag exists yet.
+    """
+    job = get_job(store, run_id)
+    if job.summary is None:
+        raise HTTPException(status_code=409, detail=run_not_finished_message(job))
+    raw_outputs = job.summary.get("outputs")
+    outputs: dict[str, object] = raw_outputs if isinstance(raw_outputs, dict) else {}
+    try:
+        output_dir: Path | None = run_output_dir(job.summary)
+    except RuntimeError:
+        output_dir = None
+    database_path, case_id = canonical_run_case(job.summary, run_id)
+    imported = False
+    live_tags: set[int] = set()
+    if database_path.is_file():
+        try:
+            connection = sqlite3.connect(f"{database_path.as_uri()}?mode=ro", uri=True)
+            try:
+                index = RunLocatorIndex(connection, case_id, outputs, output_dir=output_dir)
+                imported = index.evidence_source_id is not None
+                if imported:
+                    resolve_run_locator_targets(targets, index.resolve)
+                if tag_ids:
+                    live_tags = {
+                        int(row[0])
+                        for row in connection.execute(
+                            "SELECT id FROM case_tag WHERE case_id = ? AND COALESCE(deleted_at, '') = ''", (case_id,)
+                        )
+                    }
+            finally:
+                connection.close()
+        except sqlite3.Error as exc:
+            raise HTTPException(status_code=400, detail=f"케이스 DB를 읽을 수 없습니다: {exc}") from exc
+    if not imported:
+        rows = RunOutputRows(outputs, output_dir=output_dir)
+        resolve_run_locator_targets(
+            targets,
+            lambda collection, locator, kind: (collection, locator) if rows.exists(collection, locator, kind) else None,
+        )
+    missing = [tag_id for tag_id in tag_ids if tag_id not in live_tags]
+    if missing:
+        raise HTTPException(status_code=404, detail=f"태그를 찾을 수 없습니다: {missing[0]}")
+
+
+def memory_http_error(exc: CaseMemoryError) -> HTTPException:
+    return HTTPException(status_code=exc.status, detail=str(exc))
 
 
 def build_actions_router(store: RunJobStore, case_db_router: APIRouter) -> APIRouter:
@@ -175,55 +307,43 @@ def build_actions_router(store: RunJobStore, case_db_router: APIRouter) -> APIRo
         resolved = resolve_selection(request.selection, load_events(run_id))
         return {"command": "actions.select", "version": API_VERSION, "run_id": run_id, **profile(resolved, sample=request.sample)}
 
-    def check_apply(run_id: str, targets: list[dict[str, str]], tag_ids: list[int]) -> None:
-        """Refuse what applying a mark to ``targets`` would refuse, read-only.
-
-        Runs for a preview and before an apply, so both accept and reject alike, and nothing
-        (not even the case DB: ``ensure`` imports the whole run) is created before the checks
-        pass. With the run's case already imported the locators and ``tag_ids`` resolve exactly
-        as the review batch resolves them; before that, locators are checked against the run
-        output rows the import would keep, and no tag exists yet.
-        """
-        job = get_job(store, run_id)
-        if job.summary is None:
-            raise HTTPException(status_code=409, detail=run_not_finished_message(job))
-        raw_outputs = job.summary.get("outputs")
-        outputs: dict[str, object] = raw_outputs if isinstance(raw_outputs, dict) else {}
+    def mark_memory(
+        run_id: str, request: MarkRequest, reviewer: str, targets: list[dict[str, str]], mark: dict[str, object]
+    ) -> MarkMemory:
+        """The decision note of an applied mark: its first ``SOURCES_MAX`` rows read and hashed now."""
+        note = request.memory
+        assert note is not None
         try:
-            output_dir: Path | None = run_output_dir(job.summary)
+            _, text, claim_level, _, _ = validate_draft(
+                kind="decision", text=note.text, claim_level=note.claim_level, source_count=min(len(targets), SOURCES_MAX)
+            )
+            session_ref = clean_session_ref(note.session_ref)
+        except CaseMemoryError as exc:
+            raise memory_http_error(exc) from exc
+        job = get_job(store, run_id)
+        try:
+            output_dir: Path | None = run_output_dir(job.summary or {})
         except RuntimeError:
             output_dir = None
-        database_path, case_id = canonical_run_case(job.summary, run_id)
-        imported = False
-        live_tags: set[int] = set()
-        if database_path.is_file():
-            try:
-                connection = sqlite3.connect(f"{database_path.as_uri()}?mode=ro", uri=True)
-                try:
-                    index = RunLocatorIndex(connection, case_id, outputs, output_dir=output_dir)
-                    imported = index.evidence_source_id is not None
-                    if imported:
-                        resolve_run_locator_targets(targets, index.resolve)
-                    if tag_ids:
-                        live_tags = {
-                            int(row[0])
-                            for row in connection.execute(
-                                "SELECT id FROM case_tag WHERE case_id = ? AND COALESCE(deleted_at, '') = ''", (case_id,)
-                            )
-                        }
-                finally:
-                    connection.close()
-            except sqlite3.Error as exc:
-                raise HTTPException(status_code=400, detail=f"케이스 DB를 읽을 수 없습니다: {exc}") from exc
-        if not imported:
-            rows = RunOutputRows(outputs, output_dir=output_dir)
-            resolve_run_locator_targets(
-                targets,
-                lambda collection, locator, kind: (collection, locator) if rows.exists(collection, locator, kind) else None,
-            )
-        missing = [tag_id for tag_id in tag_ids if tag_id not in live_tags]
-        if missing:
-            raise HTTPException(status_code=404, detail=f"태그를 찾을 수 없습니다: {missing[0]}")
+        sources = memory_sources(
+            RunRows(store, run_id, output_dir),
+            [{**target, "target_type": "", "target_id": ""} for target in targets[:SOURCES_MAX]],
+        )
+        return MarkMemory(
+            text=text,
+            claim_level=claim_level,
+            author=reviewer,
+            session_ref=session_ref,
+            sources={(source.collection, source.kind, source.locator): source for source in sources},
+            payload={
+                "origin": "actions.mark",
+                "mark": mark,
+                # Above SOURCES_MAX rows only the first ones are cited; the selection and its size say what was marked.
+                "selection": request.selection.model_dump(by_alias=True, exclude_none=True),
+                "selected_count": len(targets),
+                "sources_truncated": len(targets) > SOURCES_MAX,
+            },
+        )
 
     @router.post("/api/runs/{run_id}/actions/mark")
     def mark_rows(run_id: str, request: MarkRequest) -> dict[str, object]:
@@ -254,24 +374,36 @@ def build_actions_router(store: RunJobStore, case_db_router: APIRouter) -> APIRo
                 status_code=422,
                 detail=f"선택한 행이 {len(resolved.targets):,}건으로 한 번에 표시할 수 있는 {MAX_TARGETS:,}건을 넘습니다. 범위를 좁히세요.",
             )
-        check_apply(run_id, resolved.targets, request.mark.tag_ids or [])
+        if request.memory is not None:
+            # A preview refuses a note an apply would refuse; it never writes one.
+            try:
+                validate_draft(kind="decision", text=request.memory.text, claim_level=request.memory.claim_level)
+                clean_session_ref(request.memory.session_ref)
+            except CaseMemoryError as exc:
+                raise memory_http_error(exc) from exc
+        check_run_targets(store, run_id, resolved.targets, request.mark.tag_ids or [])
         if request.dry_run:
+            if request.memory is not None:
+                payload["memory"] = {"would_write": "decision", "source_count": min(len(resolved.targets), SOURCES_MAX)}
             return payload
+        memory = mark_memory(run_id, request, reviewer, resolved.targets, mark) if request.memory is not None else None
         handle = ensure_case_db(run_id, RunCaseDbEnsureRequest())
+        batch = CaseDbReviewBatchRequest(
+            database=str(handle["database"]),
+            case_id=str(handle["case_id"]),
+            run_id=run_id,
+            targets=resolved.targets,
+            reviewer=reviewer,
+            **mark,
+        )
         # The author is decided above (agent:<name>[@<person>]); the batch must not resolve it again.
-        with decided_author(reviewer):
-            result = review_batch(
-                CaseDbReviewBatchRequest(
-                    database=str(handle["database"]),
-                    case_id=str(handle["case_id"]),
-                    run_id=run_id,
-                    targets=resolved.targets,
-                    reviewer=reviewer,
-                    **mark,
-                )
-            )
+        # The decision note (if any) is written inside the batch's transaction (case_memory).
+        with decided_author(reviewer), (mark_memory_scope(memory) if memory is not None else nullcontext()):
+            result = review_batch(batch)
         payload["case_id"] = handle["case_id"]
         payload["updated_count"] = result.get("updated_count", 0)
+        if memory is not None:
+            payload["memory"] = memory.written
         return payload
 
     return router
