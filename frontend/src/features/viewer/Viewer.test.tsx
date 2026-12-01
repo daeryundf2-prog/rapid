@@ -345,6 +345,19 @@ describe("Viewer — loading, modes, focus", () => {
     await waitFor(() => expect(document.activeElement).toBe(tab("SQLite")));
   });
 
+  it("honours an Enter request made before the viewer mounts only once", async () => {
+    routes(preview({ preview_type: "sqlite", extension: ".db", sqlite: { tables: [] } }));
+    setViewerTarget(target());
+    requestViewerFocus();
+    const first = render(<Viewer />);
+    await waitFor(() => expect(document.activeElement).toBe(tab("SQLite")));
+    first.unmount();
+
+    render(<Viewer />);
+    await screen.findByRole("tab", { name: "SQLite" });
+    expect(document.activeElement).toBe(document.body);
+  });
+
   it("restores the URL mode= tab, mirrors tab choices back, and marks the selected tab for S1's focusViewer", async () => {
     routes(preview({ preview_type: "text", extension: ".txt", text: "hi" }));
     let routeMode: string | undefined;

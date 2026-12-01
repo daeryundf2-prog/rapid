@@ -14,6 +14,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
+from .approved_inputs import FileIdentity
 from .files import DEFAULT_KNOWN_GOOD_MAX_HASH_BYTES
 from .forensic_accuracy import build_accuracy_gate
 from .rules import RuleConfigError, load_rule_set
@@ -171,9 +172,13 @@ class RunRequest:
     case_db: bool = True
     skip_groups: tuple[str, ...] = ()
     skip_tasks: tuple[str, ...] = ()
+    approved_root: str | None = None
+    approved_inputs: dict[str, FileIdentity] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, object]:
         return {
+            "approved_root": self.approved_root,
+            "approved_inputs": {path: list(identity) for path, identity in self.approved_inputs.items()},
             "root": self.root,
             "mode": self.mode,
             "output_dir": self.output_dir,
@@ -199,6 +204,8 @@ class RunRequest:
     @classmethod
     def from_dict(cls, payload: Mapping[str, object]) -> RunRequest:
         return cls(
+            approved_root=str(payload["approved_root"]) if payload.get("approved_root") else None,
+            approved_inputs={path: tuple(identity) for path, identity in (payload.get("approved_inputs") or {}).items()},
             root=str(payload.get("root") or ""),
             mode=str(payload.get("mode") or ""),
             output_dir=str(payload["output_dir"]) if payload.get("output_dir") else None,
@@ -1051,7 +1058,9 @@ class RunJobStore:
         plan = progress.get("plan") if isinstance(progress, Mapping) else None
         return dict(plan) if isinstance(plan, Mapping) else None
 
-    def retry(self, run_id: str, *, resume: bool = False, owner: str | None = None) -> RunJob:
+    def retry(
+        self, run_id: str, *, resume: bool = False, owner: str | None = None, checked_request: RunRequest | None = None
+    ) -> RunJob:
         """Run a failed/cancelled/interrupted run again.
 
         ``resume`` ("이어서 실행") runs in the same output directory and reuses
@@ -1069,7 +1078,7 @@ class RunJobStore:
             previous = self._jobs[run_id]
             if previous.status not in RETRYABLE_RUN_STATUSES:
                 raise ValueError(RETRY_NOT_ALLOWED_MESSAGE)
-            request = previous.request
+            request = checked_request or previous.request
             if resume:
                 output_dir = previous.output_dir()
                 request = replace(
@@ -2406,7 +2415,7 @@ def execute_run_request(
     actor: str = "web",
     control_since: str | None = None,
 ) -> dict[str, object]:
-    root = Path(request.root).expanduser().resolve()
+    root = Path(request.approved_root) if request.approved_root else Path(request.root).expanduser().resolve()
     output_dir = (
         Path(request.output_dir).expanduser().resolve()
         if request.output_dir
@@ -2414,7 +2423,8 @@ def execute_run_request(
     )
     rule_set = None
     if request.rules:
-        rule_set = load_rule_set(Path(request.rules).expanduser().resolve())
+        expected = request.approved_inputs[request.rules] if request.approved_inputs else None
+        rule_set = load_rule_set(Path(request.rules), expected=expected)
     try:
         return run_triage_mode(
             root,
@@ -2430,6 +2440,7 @@ def execute_run_request(
             overwrite=request.overwrite,
             resume=request.resume,
             extract_enabled=request.extract,
+            approved_inputs=request.approved_inputs,
             known_good_hash_feeds=request.known_good_hash_feeds,
             hide_known_good=request.hide_known_good,
             known_good_max_hash_bytes=request.known_good_max_hash_bytes,

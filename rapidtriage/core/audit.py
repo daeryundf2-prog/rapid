@@ -5,9 +5,10 @@ import hashlib
 import json
 import os
 import shutil
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 
+from .approved_inputs import FileIdentity, input_record, open_approved
 from .input_root import InputRoot, resolve_input_root
 from .json_safe import json_default
 
@@ -98,7 +99,13 @@ def iter_regular_files(root: Path, *, max_dirs: int | None = None) -> Iterable[P
                 continue
 
 
-def describe_file(path: Path, *, label: str | None = None) -> dict[str, object]:
+def describe_file(path: Path, *, label: str | None = None, expected: FileIdentity | None = None) -> dict[str, object]:
+    if expected is not None:
+        digest = hashlib.sha256()
+        with open_approved(path, expected) as stream:
+            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(chunk)
+        return input_record(path, label or path.name, expected, digest.hexdigest())
     resolved = path.expanduser().resolve()
     stat_result = resolved.stat()
     return {
@@ -117,7 +124,9 @@ def write_audit_record(
     options: Mapping[str, object] | None = None,
     input_root: InputRoot | Path | None = None,
     input_files: Sequence[tuple[str, Path]] | None = None,
+    input_records: Sequence[Mapping[str, object]] = (),
     output_files: Sequence[tuple[str, Path]] | None = None,
+    verify_outputs: Callable[[], tuple[Sequence[Mapping[str, object]], Sequence[str]]] | None = None,
     notes: Sequence[str] | None = None,
     input_root_inventory_max_files: int | None = DEFAULT_AUDIT_ROOT_FILE_LIMIT,
     input_root_inventory_max_dirs: int | None = DEFAULT_AUDIT_ROOT_DIR_LIMIT,
@@ -136,7 +145,7 @@ def write_audit_record(
                 if input_root is not None
                 else None
             ),
-            "input_files": [
+            "input_files": list(input_records) + [
                 describe_file(path, label=label)
                 for label, path in dedupe_records(input_files or [])
                 if path.exists() and path.is_file()
@@ -151,6 +160,14 @@ def write_audit_record(
             ]
         },
     }
+    if verify_outputs is not None:
+        # A large output inventory can take time. Check volatile inputs and
+        # their archived copies immediately before publishing the receipt;
+        # what changed is recorded in the notes (the caller decides whether
+        # the run fails), so a failed run still leaves its receipt.
+        verified, changes = verify_outputs()
+        payload["integrity"]["generated_outputs"].extend(verified)
+        payload["provenance"]["notes"].extend(changes)
     audit_path.parent.mkdir(parents=True, exist_ok=True)
     audit_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2, default=json_default) + "\n", encoding="utf-8")
     return payload

@@ -9,7 +9,7 @@ import json
 import mimetypes
 import os
 import platform
-import shutil
+import stat
 import sys
 import time
 from collections import Counter
@@ -31,6 +31,7 @@ from pathlib import Path
 from ... import __version__
 from ...artifacts import all_providers, clear_collect_cache
 from .. import collection_index
+from ..approved_inputs import FileIdentity
 from ..archive_image import (
     ArchiveImageExtractionError,
     ArchiveImageExtractionResult,
@@ -47,6 +48,7 @@ from ..artifacts import (
 )
 from ..audit import (
     compute_sha256,
+    describe_file,
     write_audit_record,
 )
 from ..carving import CarvingError, run_bounded_carving
@@ -150,8 +152,14 @@ from ..virtual_disk import (
 )
 from ..vsc import build_vsc_image_workflow_handoff
 from ..wsl import warn_wsl_drive_paths
+from .approved_image import approved_image, check_approved_root
 from .checkpoints import *
 from .constants import *
+from .feed_archive import (
+    FEED_CHANGED_NOTE,
+    archive_known_good_feeds,
+    verified_feed_outputs,
+)
 from .incremental_indexing import *
 from .markdown import *
 from .memory import *
@@ -451,6 +459,7 @@ def run_triage_mode(
     resume: bool = False,
     extract_enabled: bool = False,
     known_good_hash_feeds: Sequence[str | Path] = (),
+    approved_inputs: Mapping[str, FileIdentity] | None = None,
     hide_known_good: bool = False,
     known_good_max_hash_bytes: int = DEFAULT_KNOWN_GOOD_MAX_HASH_BYTES,
     rule_set: RuleSet | None = None,
@@ -590,6 +599,12 @@ def run_triage_mode(
 
     try:
         record_memory_cap("prepare")
+        feed_identities: dict[Path, FileIdentity] = {}
+        feed_skipped_links: list[str] = []
+        known_good_feed_records = archive_known_good_feeds(
+            known_good_hash_feeds, output_dir / KNOWN_GOOD_FEED_ARCHIVE_DIR_NAME,
+            approved_inputs=approved_inputs, observed=feed_identities, skipped_links=feed_skipped_links,
+        )
         extract_reporter = image_extract_reporter(progress)
         try:
             input_root, image_result = prepare_run_input_root(
@@ -598,6 +613,7 @@ def run_triage_mode(
                 output_dir=output_dir,
                 e01_partition_start_sector=e01_partition_start_sector,
                 on_extract_progress=extract_reporter,
+                approved_inputs=approved_inputs,
             )
         finally:
             # The last throttled-away update: the task ends on the recovered tree's real counts.
@@ -653,6 +669,10 @@ def run_triage_mode(
                 resume=resume,
                 extract_enabled=extract_enabled,
                 known_good_hash_feeds=known_good_hash_feeds,
+                known_good_feed_records=known_good_feed_records,
+                feed_identities=feed_identities,
+                feed_skipped_links=feed_skipped_links,
+                approved_inputs=approved_inputs,
                 hide_known_good=hide_known_good,
                 known_good_max_hash_bytes=known_good_max_hash_bytes,
                 rule_set=rule_set,
@@ -766,6 +786,10 @@ def _run_triage_stages(
     resume: bool,
     extract_enabled: bool,
     known_good_hash_feeds: Sequence[str | Path],
+    known_good_feed_records: Sequence[Mapping[str, object]],
+    feed_identities: Mapping[Path, FileIdentity],
+    feed_skipped_links: Sequence[str],
+    approved_inputs: Mapping[str, FileIdentity] | None,
     hide_known_good: bool,
     known_good_max_hash_bytes: int,
     rule_set: RuleSet | None,
@@ -968,12 +992,6 @@ def _run_triage_stages(
     reused_outputs: set[str] = set()
     delta_applied_outputs: set[str] = set()
     checkpoint_records: list[dict[str, object]] = []
-    # The exact bytes of every known-good feed are kept with the outputs (named
-    # by SHA-256), so the audit can say which revision the run used and a
-    # colleague can replay with that revision after the original is updated.
-    known_good_feed_records = archive_known_good_feeds(
-        known_good_hash_feeds, output_dir / KNOWN_GOOD_FEED_ARCHIVE_DIR_NAME
-    )
     # Per-stage cache keys: a stage output is reused only with the same
     # evidence identity, the same content-hashed input fingerprint and the
     # same output-affecting options (e.g. --max-file-count).
@@ -987,10 +1005,10 @@ def _run_triage_stages(
         rule_set=rule_set,
         collector_options=collector_options,
         known_good={
-            "feeds": [str(Path(str(feed)).expanduser().resolve()) for feed in known_good_hash_feeds],
+            "feeds": [record["path"] for record in known_good_feed_records],
             # Content, not just path: revising a feed in place changes which
             # files are hidden/skipped, so files and files-extract must rebuild.
-            "feed_sha256": [str(record["sha256"]) or None for record in known_good_feed_records],
+            "feed_sha256": [record["sha256"] for record in known_good_feed_records],
             "hide": hide_known_good,
             "max_hash_bytes": known_good_max_hash_bytes,
         },
@@ -1218,6 +1236,7 @@ def _run_triage_stages(
                 limit=run_scan_limit,
                 rule_set=rule_set,
                 known_good_hash_feeds=known_good_hash_feeds,
+                known_good_feed_records=known_good_feed_records,
                 hide_known_good=hide_known_good,
                 known_good_max_hash_bytes=known_good_max_hash_bytes,
                 inventory_all_files=profile.inventory_all_files,
@@ -1742,13 +1761,10 @@ def _run_triage_stages(
             if "columnar_artifacts_jsonl" in outputs
             else []
         ),
-        *[
-            (f"known-good-feed-copy:{Path(str(record['path'])).name}", Path(str(record["archived_copy"])))
-            for record in known_good_feed_records
-            if record["archived_copy"]
-        ],
     ]
-    write_audit_record(
+    approved_image_identity = (approved_inputs or {}).get(str(image_result.source_path)) if image_result else None
+    rule_record = rule_set.source_record if rule_set else None
+    audit_payload = write_audit_record(
         audit_output,
         command="run",
         options={
@@ -1772,6 +1788,9 @@ def _run_triage_stages(
             "known_good_hash_feeds": [str(path) for path in known_good_hash_feeds],
             # Path, SHA-256, size and the archived copy of each feed revision used.
             "known_good_hash_feed_files": known_good_feed_records,
+            "known_good_feed_snapshot_version": 1,
+            # Links inside feed folders whose names are not feeds: neither followed nor read.
+            "known_good_feed_skipped_links": list(feed_skipped_links),
             "hide_known_good": hide_known_good,
             "known_good_max_hash_bytes": known_good_max_hash_bytes,
             "columnar_store": columnar_store,
@@ -1806,17 +1825,33 @@ def _run_triage_stages(
             *short_read_audit_notes(artifact_payloads),
             AUDIT_OUTPUT_SNAPSHOT_NOTE,
         ],
-        input_files=[
-            *([("image-source", image_result.source_path)] if image_result else []),
-            *[("known-good-feed", Path(str(record["path"]))) for record in known_good_feed_records],
-            *([("rules", Path(str(rule_set.path)))] if rule_set and rule_set.path else []),
+        input_records=[
+            *([describe_file(image_result.source_path, label="image-source", expected=approved_image_identity)]
+              if image_result and approved_image_identity else []),
+            *[{k: record[k] for k in ("label", "path", "sha256", "size", "modified_at")}
+              for record in known_good_feed_records if record["archived_copy"]],
+            *([rule_record] if rule_record else []),
         ],
+        input_files=[
+            *([("image-source", image_result.source_path)] if image_result and not approved_image_identity else []),
+            *([("rules", Path(str(rule_set.path)))] if rule_set and rule_set.path and not rule_record else []),
+        ],
+        verify_outputs=lambda: verified_feed_outputs(known_good_feed_records, feed_identities),
         output_files=audited_run_outputs(
             output_dir,
             [*listed_outputs, *run_stage_output_files],
-            live_files=(audit_output, output_dir / RUN_PROGRESS_FILE_NAME),
+            live_files=(
+                audit_output, output_dir / RUN_PROGRESS_FILE_NAME,
+                *(Path(str(row["archived_copy"])) for row in known_good_feed_records),
+            ),
         ),
     )
+    # The receipt names what the run classified with (the archived feed bytes) and, in
+    # its notes, any feed original that changed meanwhile; such a run is not reported
+    # as completed against a feed revision that no longer exists.
+    feed_changes = [note for note in audit_payload["provenance"]["notes"] if note.startswith(FEED_CHANGED_NOTE)]
+    if feed_changes:
+        raise OSError("; ".join(feed_changes))
     return summary_payload
 
 
@@ -1850,27 +1885,6 @@ AUDIT_OUTPUT_SNAPSHOT_NOTE = (
 )
 KNOWN_GOOD_FEED_ARCHIVE_DIR_NAME = "rapidtriage-known-good-feeds"
 COLUMNAR_ARTIFACTS_SIDECAR_NAME = "rapidtriage-columnar-artifacts-sidecar.json"
-
-
-def archive_known_good_feeds(feeds: Sequence[str | Path], archive_dir: Path) -> list[dict[str, object]]:
-    """Copy each known-good feed to ``archive_dir/<sha256><suffix>``.
-
-    Returns per feed its resolved path, SHA-256, size and the archived copy
-    (empty when the feed cannot be read or changed while being copied)."""
-    records: list[dict[str, object]] = []
-    for feed in feeds:
-        source = Path(str(feed)).expanduser().resolve()
-        digest = known_good_feed_sha256(source) or ""
-        record: dict[str, object] = {"path": str(source), "sha256": digest, "size": None, "archived_copy": ""}
-        if digest:
-            archive_dir.mkdir(parents=True, exist_ok=True)
-            target = archive_dir / f"{digest}{source.suffix}"
-            if known_good_feed_sha256(target) != digest:
-                shutil.copyfile(source, target)
-            if known_good_feed_sha256(target) == digest:
-                record.update(size=target.stat().st_size, archived_copy=str(target))
-        records.append(record)
-    return records
 
 
 def native_engine_executions(image_manifest: Mapping[str, object] | None) -> dict[str, dict[str, str]]:
@@ -2657,6 +2671,7 @@ def prepare_run_input_root(
     input_kind: str | None,
     output_dir: Path,
     e01_partition_start_sector: int | None = None,
+    approved_inputs: Mapping[str, FileIdentity] | None = None,
     on_extract_progress: Callable[[Mapping[str, int]], None] | None = None,
 ) -> tuple[
     InputRoot,
@@ -2665,7 +2680,28 @@ def prepare_run_input_root(
     if isinstance(root, InputRoot):
         return resolve_input_root(root, kind=input_kind), None
 
-    root_path = Path(root).expanduser().resolve()
+    root_path = Path(root).expanduser()
+    if approved_inputs:
+        expected = approved_inputs.get(str(root_path))
+        if expected is None:
+            raise OSError(f"Missing approval for run input: {root_path}")
+        check_approved_root(root_path, expected)
+        if stat.S_ISDIR(expected[4]):
+            return resolve_input_root(root_path, kind=input_kind), None
+        # The readers open the original segments by name (no private copy); every segment's
+        # identity is checked against the approval before and after they run.
+        with approved_image(root_path, approved_inputs) as image_path:
+            prepared, result = prepare_run_input_root(
+                image_path, input_kind=input_kind, output_dir=output_dir,
+                e01_partition_start_sector=e01_partition_start_sector, on_extract_progress=on_extract_progress,
+            )
+            if result is None:
+                raise RunModeError(f"Approved file has no image reader: {root_path}")
+            # Display the examiner's approved spelling of the source.
+            result = replace(result, source_path=root_path)
+            return replace(prepared, source_path=str(root_path)), result
+
+    root_path = root_path.resolve()
     if is_e01_path(root_path):
         try:
             result = extract_e01_to_directory(

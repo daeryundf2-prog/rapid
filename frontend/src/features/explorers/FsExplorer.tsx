@@ -22,7 +22,7 @@ import {
 } from "../../api/explorers";
 import { focusGridWhenReady } from "../../commands/builtin";
 import { Icon } from "../../icons";
-import type { FsSpecial, Route } from "../../router";
+import type { FsSpecial } from "../../router";
 import { useRoute } from "../../state/hooks";
 import { formatBytes } from "../grid/columns/common";
 import { errorText } from "../viewer/useAsync";
@@ -40,10 +40,7 @@ export function fsScopeOf(category: string | undefined): FsScope {
     : "candidates";
 }
 
-/** True when the route opens the file system explorer (folder or special node). */
-export function fsExplorerOpen(route: Pick<Route, "collection" | "dir" | "special">): boolean {
-  return route.collection === "files" && (route.dir !== undefined || Boolean(route.special));
-}
+export { fsExplorerOpen } from "./fsRoute";
 
 const n = (value: number) => value.toLocaleString("ko-KR");
 

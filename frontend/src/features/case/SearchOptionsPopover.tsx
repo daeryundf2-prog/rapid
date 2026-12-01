@@ -2,7 +2,6 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type RefObject, useId, useRef, useState } from "react";
 import { ensureCaseDb, saveSearch } from "../../api/caseDb";
 import { listKeywordPacks, SEARCH_SOURCES } from "../../api/keywordPacks";
-import { listQuestionPacks } from "../../api/questionPacks";
 import { Popover } from "../../components/Popover";
 import { Icon } from "../../icons";
 import { ErrorText } from "./ErrorText";
@@ -10,6 +9,7 @@ import { ReasonButton } from "./ReasonButton";
 import { useSearchState } from "./searchState";
 import "./case.css";
 
+const loadQuestionPacks = () => import("../../api/questionPacks");
 const NO_KEYWORDS: string[] = [];
 
 function toggle(list: string[], value: string, on: boolean): string[] {
@@ -37,6 +37,7 @@ export function SearchOptionsButton({ runId }: { runId: string | null }) {
         aria-haspopup="dialog"
         aria-controls={open && runId ? popoverId : undefined}
         reason={runId ? undefined : "열린 케이스가 없습니다"}
+        onPointerEnter={runId ? () => void loadQuestionPacks().catch(() => {}) : undefined}
         onClick={() => setOpen(!open)}
       >
         <Icon name="filter" />
@@ -82,7 +83,11 @@ export function SearchOptionsPopover({
   const [saveName, setSaveName] = useState("");
   const [chosenId, setChosenId] = useState("");
   const packs = useQuery({ queryKey: ["keyword-packs"], queryFn: listKeywordPacks, retry: false });
-  const questions = useQuery({ queryKey: ["question-packs"], queryFn: listQuestionPacks, retry: false });
+  const questions = useQuery({
+    queryKey: ["question-packs"],
+    queryFn: async () => (await loadQuestionPacks()).listQuestionPacks(),
+    retry: false,
+  });
   const chosenQuestion = questions.data?.packs.find((pack) => pack.id === chosenId);
 
   const save = useMutation({
