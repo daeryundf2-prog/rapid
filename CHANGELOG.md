@@ -538,6 +538,14 @@
   including the unused ShellItem name decoders in `shellitem.py` (ShellBags
   decodes names with `shellbags.decode_shell_item_entry`; Taskband keeps
   `iter_shellitems`). No parser output changes.
+- The legacy v1 console (`rapidtriage/web/static/*.js`, `*.css`, `index.html`), its
+  `/legacy` and `/assets` mounts and the `RAPIDTRIAGE_CONSOLE` switch. It was kept at
+  `/legacy` for one release after the redesigned console became the default; the
+  console at `/` (and `/v2`) is unchanged. `rapidtriage doctor` now checks the
+  committed console bundle (`v2/index.html`), and the validation package's
+  recommended commands build the console instead of syntax-checking `app.js`.
+  Known-answer evidence for #79 now points at the console's virtualized grid
+  (`frontend/src/features/grid/DataGrid.tsx`); #105 no longer lists the v1 file.
 
 ### Fixed
 

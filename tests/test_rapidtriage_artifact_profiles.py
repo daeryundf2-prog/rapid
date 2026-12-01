@@ -570,15 +570,6 @@ class UnicodeImagePathTests(unittest.TestCase):
 
 
 class RunListPollingTests(unittest.TestCase):
-    def test_console_backs_off_when_idle_and_renders_progress(self) -> None:
-        app_js = (Path(__file__).resolve().parents[1] / "rapidtriage" / "web" / "static" / "app.js").read_text(
-            encoding="utf-8"
-        )
-        self.assertNotIn("setInterval(loadRuns", app_js)
-        self.assertIn("const RUN_POLL_IDLE_MS = 5000;", app_js)
-        self.assertIn("const RUN_POLL_ACTIVE_MS = 1500;", app_js)
-        self.assertIn("${renderRunProgress(run.progress)}", app_js)
-
     def test_run_list_carries_compact_progress_for_active_runs(self) -> None:
         from rapidtriage.api.app.routes_runs import compact_run_progress
 
