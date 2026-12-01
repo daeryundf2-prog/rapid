@@ -2215,8 +2215,9 @@ export function layoutFields(row: GridRow | null): Record<string, unknown> {
   const { details, ...rest } = row.fields;
   const merged: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(rest)) {
-    // `detailsOmitted` (a list row's left-out keys) is disclosed by the record section, not a field.
-    if (key === "artifact_record" || key === "detailsOmitted") continue;
+    // `detailsOmitted` (a list row's left-out keys) is disclosed by the record section, not a field;
+    // `reviewMark` is the case-DB review mark the grid laid over the row, not part of the record.
+    if (key === "artifact_record" || key === "detailsOmitted" || key === "reviewMark") continue;
     merged[key] = value;
   }
   if (isRecord(details)) Object.assign(merged, details);

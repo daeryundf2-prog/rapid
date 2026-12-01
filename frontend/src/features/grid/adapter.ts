@@ -49,6 +49,18 @@ export interface Toast {
   tone: "error" | "info";
 }
 
+/**
+ * Where the focused row sits in the list on screen, under the current conditions (craft-study S3:
+ * the viewer's "12 / 720"): `index` 0-based of `count` rows; `more` when the list has pages it has
+ * not loaded past `count` (a client-filtered list), so the total is a lower bound.
+ */
+export interface ListPosition {
+  rowKey: string;
+  index: number;
+  count: number;
+  more: boolean;
+}
+
 interface LocalState {
   route: RouteState;
   selectedKeys: ReadonlySet<string>;
@@ -67,6 +79,9 @@ interface LocalState {
   /** Column ids the mounted grid currently shows (preset + visibility); null when no grid is mounted. */
   visibleColumnIds: string[] | null;
   setVisibleColumnIds: (ids: string[] | null) => void;
+  /** The focused row's place in the mounted grid's list; null when no grid is mounted. */
+  listPosition: ListPosition | null;
+  setListPosition: (position: ListPosition | null) => void;
   setRoute: (patch: Partial<RouteState>) => void;
   select: (keys: string[]) => void;
   setFocused: (key: string | null) => void;
@@ -99,6 +114,20 @@ export const useGridLocalStore = create<LocalState>((set) => ({
   commands: new Map(),
   visibleColumnIds: null,
   setVisibleColumnIds: (ids) => set({ visibleColumnIds: ids }),
+  listPosition: null,
+  setListPosition: (position) =>
+    set((s) => {
+      const prev = s.listPosition;
+      const same =
+        prev === position ||
+        (prev !== null &&
+          position !== null &&
+          prev.rowKey === position.rowKey &&
+          prev.index === position.index &&
+          prev.count === position.count &&
+          prev.more === position.more);
+      return same ? s : { listPosition: position };
+    }),
   setRoute: (patch) => set((s) => ({ route: { ...s.route, ...patch } })),
   select: (keys) => set({ selectedKeys: new Set(keys) }),
   setFocused: (key) => set({ focusedRowKey: key }),

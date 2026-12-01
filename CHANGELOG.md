@@ -59,6 +59,19 @@
   strict-filter 422. 날짜별 활동 reads the same histogram response, so the intake dashboard
   aggregates the timeline once (`rapidtriage/api/app/timeline_hist.py`,
   `rapidtriage/api/app/row_conditions.py`, `frontend/src/features/dashboard/FamilyOverview.tsx`).
+- Console detail head (craft-study S3): under the viewer header, the row's place in the list on
+  screen under the current conditions ("5 / 720", "+" when the count is a lower bound — unloaded
+  pages, or filters run on the loaded pages; ↑ ↓ run K / J and keep the keyboard focus — the same
+  buttons stay while the grid lists rows, aria-disabled with the reason at an end) and one line
+  of its verdict — glyph · verdict · who set it · when (display zone) · 변경 n회; a verdict Z put
+  back names that verdict's author and time (when the record has them) and who pressed Z; a
+  bookmark or report flag says when the mark last changed (마지막 변경, no name) — that unfolds
+  into the mark's change history (GET /review-history by the mark's own case-DB target, or by a
+  run-output row's locator when it has no active mark; loaded only when unfolded). The verdict
+  facts are the case-DB mark the grid lays over the row (`fields.reviewMark`, from GET
+  /review-map; never listed as a record field); a verdict or bookmark this console wrote and the
+  map has not read back says "저장 확인 중" instead of naming anyone
+  (`frontend/src/features/viewer/DetailContext.tsx`).
 
 - Console verdict keys (design-viewer-keys F15–F26): R/I/X/B, the batch bar, the row menu and
   the viewer header act on one scope (`reviewScope`: two or more selected rows, else the
