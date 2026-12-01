@@ -561,9 +561,16 @@
   id. Fixed columns are read at the
   catalog `RecordOffset` ESE stores for each of them (a deleted fixed column
   may be gone from the catalog, so summing the remaining sizes was wrong
-  there); without stored offsets the summed offset is used only while fixed
-  identifiers run 1..n, and a gap (`fixed-column-identifier-gap:<n>`) withholds
-  every fixed column after it. Rows of a `catalog_incomplete` table carry
+  there). Stored offsets are checked: fixed identifier 1 sits at 4 and each
+  next identifier right after the previous column, so only an identifier gap
+  may leave a hole; from the first break of that chain to the end of its run
+  of consecutive identifiers (`fixed-record-offset-mismatch:<id>`) and for
+  both columns of an overlap (`fixed-record-offset-overlap:<id>:<id>`) values
+  are withheld, and a column reaching past a record's fixed data gets no value
+  and `<column>:fixed-value-beyond-fixed-data`. Without stored offsets the
+  summed offset is used only while fixed identifiers run 1..n, and a gap
+  (`fixed-column-identifier-gap:<n>`) withholds every fixed column after it.
+  Rows of a `catalog_incomplete` table carry
   `table-catalog-incomplete`; withheld values are marked
   `<column>:fixed-offset-untrusted` (`unreadable_values` status
   `catalog-incomplete-fixed-offset-untrusted`) instead of reading a

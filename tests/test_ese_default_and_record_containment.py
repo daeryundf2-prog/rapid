@@ -419,6 +419,60 @@ class EseCatalogCorruptionTests(unittest.TestCase):
         self.assertEqual(table.catalog_incomplete, [])
         self.assertEqual([(dict(row), markers) for _n, row, markers in db.iter_table_rows(table)], [({"A": 111, "C": 333}, [])])
 
+    @staticmethod
+    def record_offset_db(offsets: dict[str, int], ids: tuple[int, ...] = (1, 2, 3)) -> EseDatabase:
+        """int32 columns A/B/C (values 111/222/333) with catalog RecordOffsets;
+        64 bytes of variable data follow the fixed data."""
+        nodes = [catalog_with_tagged({2: 1, 3: 2, 4: 5}, "T1")]
+        for identifier, name in zip(ids, "ABC"):
+            if name in offsets:
+                fields = {1: 2, 2: 2, 3: identifier, 4: 4, 5: 4, 9: offsets[name]}
+                nodes.append(catalog_with_tagged(fields, name))
+        values = b"".join(value.to_bytes(4, "little") for value in (111, 222, 333))
+        data = record(3, values, [b"Z" * 64], [])
+        return EseDatabase(image(nodes, [page(PAGE_ROOT_LEAF_NEW_RECORD, [data])]))
+
+    def test_record_offset_overshoot_is_withheld(self) -> None:
+        # 3rd review repro: C's RecordOffset 12 -> 44 read variable-data bytes.
+        db = self.record_offset_db({"A": 4, "B": 8, "C": 44})
+        table = db.tables[0]
+        self.assertEqual(table.catalog_incomplete, ["fixed-record-offset-mismatch:3"])
+        self.assertEqual(
+            [(dict(row), markers) for _n, row, markers in db.iter_table_rows(table)],
+            [({"A": 111, "B": 222}, ["table-catalog-incomplete", "C:fixed-offset-untrusted"])],
+        )
+
+    def test_record_offset_overlap_withholds_both_columns(self) -> None:
+        # 3rd review repro: B's RecordOffset 8 -> 10 overlaps C.
+        db = self.record_offset_db({"A": 4, "B": 10, "C": 12})
+        table = db.tables[0]
+        self.assertEqual(table.catalog_incomplete, ["fixed-record-offset-mismatch:2", "fixed-record-offset-overlap:2:3"])
+        self.assertEqual(
+            [(dict(row), markers) for _n, row, markers in db.iter_table_rows(table)],
+            [({"A": 111}, ["table-catalog-incomplete", "B:fixed-offset-untrusted", "C:fixed-offset-untrusted"])],
+        )
+        # After an identifier gap the chain cannot be checked; an overlap still
+        # withholds both columns, the first one included.
+        db = self.record_offset_db({"A": 4, "C": 6}, ids=(1, 3, 3))
+        table = db.tables[0]
+        self.assertEqual(table.catalog_incomplete, ["fixed-record-offset-overlap:1:3"])
+        [(_node, row, markers)] = list(db.iter_table_rows(table))
+        self.assertEqual((dict(row), markers), ({}, ["table-catalog-incomplete", "A:fixed-offset-untrusted", "C:fixed-offset-untrusted"]))
+
+    def test_fixed_value_past_the_record_fixed_data_is_withheld(self) -> None:
+        # Deleted-column layout (ids 1 and 3): C's RecordOffset starts a new
+        # run, so only the record bounds can catch an overshoot.
+        db = self.record_offset_db({"A": 4, "C": 44}, ids=(1, 3, 3))
+        table = db.tables[0]
+        self.assertEqual(table.catalog_incomplete, [])
+        [(_node, row, markers)] = list(db.iter_table_rows(table))
+        self.assertEqual((dict(row), markers), ({"A": 111}, ["C:fixed-value-beyond-fixed-data"]))
+        self.assertEqual(row.unreadable_values["C"]["status"], "fixed-value-beyond-fixed-data")
+        # The legitimate deleted-column layout keeps every value (main summed
+        # sizes and read C from B's bytes).
+        db = self.record_offset_db({"A": 4, "C": 12}, ids=(1, 3, 3))
+        self.assertEqual([dict(row) for _n, row, _m in db.iter_table_rows(db.tables[0])], [{"A": 111, "C": 333}])
+
     def test_fixed_identifier_gap_without_record_offsets_withholds_later_columns(self) -> None:
         nodes = [
             catalog_with_tagged({2: 1, 3: 2, 4: 5}, "T1"),

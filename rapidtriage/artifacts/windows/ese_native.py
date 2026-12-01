@@ -344,7 +344,9 @@ class EseRecordData:
     """Decode the fixed/variable/tagged regions of a leaf node payload."""
 
     __slots__ = (
+        "check_fixed_bounds",
         "data",
+        "fixed_data_end",
         "fixed_null_bitmap",
         "header_ok",
         "is_small_page",
@@ -367,11 +369,15 @@ class EseRecordData:
         new_record_format: bool,
         is_small_page: bool,
         lv_getter: Any = None,
+        check_fixed_bounds: bool = False,
     ):
         self.data = data
         self.new_record_format = new_record_format
         self.is_small_page = is_small_page
         self.lv_getter = lv_getter
+        # Table rows: a fixed column must end inside the record's fixed data.
+        # Catalog records keep the legacy read (their columns are known).
+        self.check_fixed_bounds = check_fixed_bounds
         self.header_ok = len(data) >= 4
         self.last_fixed_id = 0
         self.last_variable_id = 0
@@ -379,6 +385,7 @@ class EseRecordData:
         self.variable_data_start = 0
         self.variable_offsets: list[int] = []
         self.fixed_null_bitmap = b""
+        self.fixed_data_end = 0
         self.tagged_data_start = 0
         self.tagged_fields: list[EseTagField] = []
         # Separated long-value references whose pages could not be read, by
@@ -393,6 +400,8 @@ class EseRecordData:
         bitmap_start = self.variable_offset_start - bitmap_size
         if 0 <= bitmap_start <= len(data):
             self.fixed_null_bitmap = bytes(data[bitmap_start : self.variable_offset_start])
+        # Fixed values end where the null bitmap starts.
+        self.fixed_data_end = bitmap_start if 4 <= bitmap_start <= len(data) else len(data)
         num_variable = self.last_variable_id - 127
         self.variable_data_start = self.variable_offset_start + num_variable * 2
         if 0 < num_variable <= 128 and self.variable_offset_start + num_variable * 2 <= len(data):
@@ -535,6 +544,14 @@ class EseRecordData:
             return None, ["record-header-missing"]
         markers: list[str] = []
         if column.is_fixed:
+            if (
+                self.check_fixed_bounds
+                and column.identifier <= self.last_fixed_id
+                and 4 + column.fixed_offset + column.size > self.fixed_data_end
+            ):
+                # The column would reach past this record's fixed data (into
+                # the null bitmap or variable data): its offset or size is wrong.
+                return None, ["fixed-value-beyond-fixed-data"]
             raw = self._fixed(column)
         elif column.is_variable:
             raw = self._variable(column)
@@ -669,25 +686,42 @@ class EseTable:
         """Set each fixed column's offset and whether it can be trusted.
 
         With catalog RecordOffsets (what ESE writes for every fixed column)
-        each offset stands alone; overlapping offsets are untrusted from the
-        first overlap on. Without them the offset is the sum of the sizes of
-        the fixed columns before it, known only while identifiers run 1..n
-        without a gap; a gap withholds every fixed column after it.
+        the offsets are checked before use: fixed identifier 1 sits at 4 and
+        each next identifier right after the previous column (only a deleted,
+        purged column leaves an identifier gap, and only a gap may leave a
+        hole). From the first offset that breaks this chain to the end of its
+        run of consecutive identifiers values are withheld, and both columns
+        of any overlap are withheld. Without stored offsets the offset is the
+        sum of the preceding fixed sizes, known only while identifiers run
+        1..n; a gap withholds every fixed column after it.
         """
         fixed = sorted((c for c in self.columns if c.is_fixed), key=lambda c: c.identifier)
         if not fixed:
             return
         if all(c.catalog_record_offset for c in fixed):
-            end = 0
-            broken = False
+            untrusted: list[EseColumn] = []
+            previous: EseColumn | None = None
+            run_broken = False
             for column in fixed:
                 column.fixed_offset = column.catalog_record_offset - 4
-                if broken or column.fixed_offset < end:
-                    if not broken:
-                        self.catalog_incomplete.append(f"fixed-record-offset-overlap:{column.identifier}")
-                    broken = True
-                    column.offset_trusted = False
-                end = max(end, column.fixed_offset + column.size)
+                if previous is None or column.identifier != previous.identifier + 1:
+                    run_broken = column.identifier == 1 and column.fixed_offset != 0
+                else:
+                    run_broken = run_broken or column.fixed_offset != previous.fixed_offset + previous.size
+                if run_broken:
+                    untrusted.append(column)
+                previous = column
+            if untrusted:
+                self.catalog_incomplete.append(f"fixed-record-offset-mismatch:{untrusted[0].identifier}")
+            holder: EseColumn | None = None
+            for column in sorted(fixed, key=lambda c: (c.fixed_offset, c.identifier)):
+                if holder is not None and column.fixed_offset < holder.fixed_offset + holder.size:
+                    self.catalog_incomplete.append(f"fixed-record-offset-overlap:{holder.identifier}:{column.identifier}")
+                    untrusted.extend((holder, column))
+                if holder is None or column.fixed_offset + column.size > holder.fixed_offset + holder.size:
+                    holder = column
+            for column in untrusted:
+                column.offset_trusted = False
             return
         if any(c.catalog_record_offset for c in fixed):
             self.catalog_incomplete.append("fixed-record-offset-missing")
@@ -1170,6 +1204,7 @@ class EseDatabase:
                     new_record_format=bool(node.page_flags & PAGE_FLAG_NEW_RECORD_FORMAT),
                     is_small_page=self.is_small_page,
                     lv_getter=lv_getter,
+                    check_fixed_bounds=True,
                 )
                 for column in table.columns:
                     if column.is_fixed and not column.offset_trusted:
@@ -1186,6 +1221,13 @@ class EseDatabase:
                     value, column_markers = record.value(column)
                     if column_markers:
                         markers.extend(f"{column.name}:{m}" for m in column_markers)
+                        if "fixed-value-beyond-fixed-data" in column_markers:
+                            row.unreadable_values[column.name] = {
+                                "status": "fixed-value-beyond-fixed-data",
+                                "declared_record_offset": 4 + column.fixed_offset,
+                                "size": column.size,
+                                "fixed_data_end": record.fixed_data_end,
+                            }
                     if value is not None and not (
                         isinstance(value, list) and value and all(item is None for item in value)
                     ):
