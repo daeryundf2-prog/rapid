@@ -7,8 +7,10 @@ import functools
 import json
 import logging
 import re
+import stat
 import zipfile
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +21,7 @@ from fastapi.responses import (
 )
 from starlette.concurrency import run_in_threadpool
 
+from ...core.approved_inputs import FileIdentity, approve_path, same_directory
 from ...core.artifact_profiles import payload_record_count
 from ...core.browse import foreign_path_message
 from ...core.case_db.search import case_search_hit_type
@@ -42,12 +45,12 @@ from ...core.jobs import (
     run_output_dir,
 )
 from ...core.rules import YARA_RULE_EXTS
+from ...core.run.approved_image import image_input_paths
 from ...core.run.plan import PlanTargetError, plan_counts_brief, validate_skip_targets
 from ...core.visible_capabilities import build_visible_capability_response
 from .analyses import (
     ANALYSIS_OUTPUT_ROOTS_ENV,
     ANALYSIS_ROOTS_ENV,
-    _root_forms,
     confine_path,
     extra_analysis_roots,
     lexical_absolute_path,
@@ -355,7 +358,9 @@ RULE_FILE_SUFFIXES = frozenset({".json", ".yaml", ".yml", *YARA_RULE_EXTS})
 RUN_INPUT_FILE_SCOPE = f"런 증거 루트·출력 폴더 또는 서버 허용 루트({ANALYSIS_ROOTS_ENV}·{ANALYSIS_OUTPUT_ROOTS_ENV})"
 
 
-def run_input_file_roots(root: str, output_dir: str | Path) -> list[Path]:
+def run_input_file_roots(
+    root: str, output_dir: str | Path, *, approved_folders: Sequence[str] = ()
+) -> list[Path]:
     """Where a run may read a file the request names (rule file, known-good feed).
 
     The run's own evidence root and output folder (both already checked against
@@ -365,14 +370,24 @@ def run_input_file_roots(root: str, output_dir: str | Path) -> list[Path]:
     API serves (``archive_known_good_feeds``) and a rule file is read and
     parsed, so an unconfined path hands server files to whoever holds a token.
     """
-    roots = _root_forms([root, str(output_dir)])
-    for env in (ANALYSIS_ROOTS_ENV, ANALYSIS_OUTPUT_ROOTS_ENV):
-        roots.extend(form for form in extra_analysis_roots(env) if form not in roots)
+    # Keep the approved canonical evidence path. Re-resolving it here could
+    # add a different directory to the allowlist after capture_root checked it.
+    outputs = extra_analysis_roots(ANALYSIS_OUTPUT_ROOTS_ENV)
+    roots = [Path(root), *extra_analysis_roots(ANALYSIS_ROOTS_ENV), *outputs]
+    for raw in (output_dir, *approved_folders):
+        folder = Path(raw)
+        try:
+            resolved = (confine_path(str(folder), outputs, label="출력 폴더", scope=ANALYSIS_OUTPUT_ROOTS_ENV)
+                        if outputs else folder.resolve())
+        except HTTPException as exc:
+            raise as_422(exc) from exc
+        roots.extend((folder, resolved))
     return roots
 
 
 def checked_run_input_file(
-    raw: str, *, label: str, roots: list[Path], suffixes: frozenset[str] | set[str], allow_dir: bool = False
+    raw: str, *, label: str, roots: list[Path], suffixes: frozenset[str] | set[str], allow_dir: bool = False,
+    approved_inputs: dict[str, FileIdentity] | None = None,
 ) -> str:
     """A file a run reads: inside ``roots`` (422, like every other run path) and of a kind its reader supports (400).
 
@@ -380,15 +395,62 @@ def checked_run_input_file(
     link variant of an allowed folder is stored as the path the check accepted."""
     try:
         lexical = str(same_folder_spelling(Path(lexical_absolute_path(raw, label=label)), roots))
-        confine_path(lexical, roots, label=label, scope=RUN_INPUT_FILE_SCOPE)
+        resolved = confine_path(lexical, roots, label=label, scope=RUN_INPUT_FILE_SCOPE)
     except HTTPException as exc:
         raise as_422(exc) from exc
-    if Path(lexical).suffix.lower() not in suffixes and not (allow_dir and Path(lexical).is_dir()):
+    if approved_inputs is not None:
+        # Resolve the trusted root spelling only (e.g. /var on macOS).
+        # Every component below it, including the leaf, must be link-free.
+        base = max((p for p in roots if Path(lexical).is_relative_to(p)), key=lambda p: len(p.parts))
+        path = base.resolve() / Path(lexical).relative_to(base)
+        try:
+            if path != resolved:
+                raise OSError(f"Link in approved input path: {lexical}")
+            identity = approve_path(path)
+            if not allow_dir and not stat.S_ISREG(identity[4]):
+                raise OSError(f"Expected regular file: {path}")
+        except OSError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        directory_allowed = allow_dir and stat.S_ISDIR(identity[4])
+        lexical = str(path)
+        approved_inputs[lexical] = identity
+    else:
+        directory_allowed = allow_dir and Path(lexical).is_dir()
+    if not directory_allowed and Path(lexical).suffix.lower() not in suffixes:
         raise HTTPException(
             status_code=400,
             detail=f"{label} 파일 형식을 지원하지 않습니다({', '.join(sorted(suffixes))}): {lexical}",
         )
     return lexical
+
+
+@dataclass
+class RunInputApproval:
+    root: str = ""
+    identities: dict[str, FileIdentity] = field(default_factory=dict)
+
+    def capture_root(self, checked_root: str) -> None:
+        roots = extra_analysis_roots(ANALYSIS_ROOTS_ENV)
+        try:
+            path = (confine_path(checked_root, roots, label="런 증거", scope=ANALYSIS_ROOTS_ENV)
+                    if roots else Path(checked_root).resolve())
+            identity = approve_path(path)
+            members = image_input_paths(path) if stat.S_ISREG(identity[4]) else [path]
+            self.root = str(members[0])
+            self.identities[self.root] = identity
+            for member in members[1:]:
+                if roots:
+                    confine_path(str(member), roots, label="런 증거", scope=ANALYSIS_ROOTS_ENV)
+                segment = approve_path(member)
+                if not stat.S_ISREG(segment[4]):
+                    raise OSError(f"Expected regular image segment: {member}")
+                self.identities[str(member)] = segment
+        except HTTPException as exc:
+            raise as_422(exc) from exc
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=400, detail=f"경로가 없습니다: {exc.filename}") from exc
+        except OSError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 def checked_run_inputs(
@@ -400,6 +462,7 @@ def checked_run_inputs(
     read_only: bool,
     output_dir: str | None,
     approved_folders: Sequence[str] = (),
+    approval: RunInputApproval | None = None,
 ) -> tuple[str, str | None, str | None, tuple[str, ...]]:
     """Every path a run request names: ``root``, output folder, rule file, known-good feeds (422/400; R1·R10).
 
@@ -423,10 +486,19 @@ def checked_run_inputs(
         )
     except OSError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-    file_roots = run_input_file_roots(checked_root, own_output)
-    file_roots.extend(form for form in _root_forms(approved_folders) if form not in file_roots)
+    if approval is None:
+        input_root = str(Path(checked_root).resolve())
+    else:
+        approval.capture_root(checked_root)
+        input_root = approval.root
+    file_roots = run_input_file_roots(input_root, own_output, approved_folders=approved_folders)
+    if input_root != checked_root:
+        file_roots.insert(0, Path(checked_root))
     checked_rules = (
-        checked_run_input_file(rules, label="규칙 파일", roots=file_roots, suffixes=RULE_FILE_SUFFIXES)
+        checked_run_input_file(
+            rules, label="규칙 파일", roots=file_roots, suffixes=RULE_FILE_SUFFIXES,
+            approved_inputs=approval.identities if approval else None,
+        )
         if rules and rules.strip()
         else None
     )
@@ -437,6 +509,7 @@ def checked_run_inputs(
             roots=file_roots,
             suffixes=KNOWN_GOOD_FEED_FILE_SUFFIXES,
             allow_dir=True,
+            approved_inputs=approval.identities if approval else None,
         )
         for path in known_good_hash_feeds
         if path.strip()
@@ -451,6 +524,7 @@ def run_request_from_body(request: RunCreateRequest, *, root: str | None = None,
     (``checked_run_inputs``; 422/400). ``skip_groups``/``skip_tasks`` are
     run-plan ids (400 with a Korean message for unknown or unskippable ids).
     """
+    approval = RunInputApproval()
     root, output_dir, rules, known_good_hash_feeds = checked_run_inputs(
         root if root is not None else request.root,
         request.rules,
@@ -458,6 +532,7 @@ def run_request_from_body(request: RunCreateRequest, *, root: str | None = None,
         mode=request.mode,
         read_only=request.read_only,
         output_dir=output_dir if output_dir is not None else request.output_dir,
+        approval=approval,
     )
     skip_groups: tuple[str, ...] = ()
     skip_tasks: tuple[str, ...] = ()
@@ -468,6 +543,8 @@ def run_request_from_body(request: RunCreateRequest, *, root: str | None = None,
             raise HTTPException(status_code=400, detail=str(exc))
         skip_groups, skip_tasks = tuple(groups), tuple(tasks)
     return RunRequest(
+        approved_inputs=approval.identities,
+        approved_root=approval.root,
         root=root,
         mode=request.mode,
         output_dir=output_dir,
@@ -490,7 +567,7 @@ def run_request_from_body(request: RunCreateRequest, *, root: str | None = None,
     )
 
 
-def check_retry_paths(job: RunJob, *, resume: bool, lookup: Callable[[str], RunJob | None] | None = None) -> None:
+def check_retry_paths(job: RunJob, *, resume: bool, lookup: Callable[[str], RunJob | None] | None = None) -> RunRequest:
     """A retry re-runs the stored request: its paths must still be inside the server roots.
 
     A run registered before the roots were set (``runs.json``) or imported is
@@ -504,7 +581,8 @@ def check_retry_paths(job: RunJob, *, resume: bool, lookup: Callable[[str], RunJ
     """
     request = job.request
     target = job.output_dir() if resume else fresh_retry_output_dir(job)
-    checked_run_inputs(
+    approval = RunInputApproval()
+    root, _, rules, feeds = checked_run_inputs(
         request.root,
         request.rules,
         request.known_good_hash_feeds,
@@ -512,7 +590,20 @@ def check_retry_paths(job: RunJob, *, resume: bool, lookup: Callable[[str], RunJ
         read_only=request.read_only,
         output_dir=str(target) if target is not None else None,
         approved_folders=retry_chain_output_folders(job, lookup),
+        approval=approval,
     )
+    if request.approved_inputs:
+        for name in request.approved_inputs.keys() | approval.identities.keys():
+            previous = request.approved_inputs.get(name)
+            current = approval.identities.get(name)
+            # A folder (the evidence root, a feed folder) stays the same folder while entries
+            # come and go below it (run outputs, a .DS_Store); its members are captured anew.
+            if previous and current and stat.S_ISDIR(previous[4]) and same_directory(previous, current):
+                continue
+            if previous != current:
+                raise HTTPException(status_code=422, detail=f"Approved input changed before retry: {name}")
+    return replace(request, root=root, rules=rules, known_good_hash_feeds=feeds,
+                   approved_root=approval.root, approved_inputs=approval.identities)
 
 
 def retry_chain_output_folders(job: RunJob, lookup: Callable[[str], RunJob | None] | None) -> tuple[str, ...]:
@@ -576,7 +667,7 @@ def build_runs_router(
     async def create_run(request: RunCreateRequest) -> dict[str, Any]:
         def queue_run() -> str:
             run_request = run_request_from_body(request)
-            validate_run_evidence_source(run_request.root)
+            validate_run_evidence_source(run_request.approved_root or run_request.root, run_request.approved_inputs)
             try:
                 return store.submit(run_request, owner=server_actor()).run_id
             except RunOutputDirBusy as exc:
@@ -666,13 +757,13 @@ def build_runs_router(
         A fresh retry writes a new output folder (``<folder>-retry-<id>`` next to an explicit one);
         409 (Korean) while another queued/running run writes into the target folder."""
         resume = bool(body.resume) if body is not None else False
-        check_retry_paths(
+        checked_request = check_retry_paths(
             get_job(store, run_id),
             resume=resume,
             lookup=lambda previous_id: next((item for item in store.list() if item.run_id == previous_id), None),
         )
         try:
-            payload = store.retry(run_id, resume=resume, owner=server_actor()).to_dict(include_summary=True)
+            payload = store.retry(run_id, resume=resume, owner=server_actor(), checked_request=checked_request).to_dict(include_summary=True)
         except KeyError:
             raise HTTPException(status_code=404, detail="런을 찾을 수 없습니다")
         except ValueError as exc:
