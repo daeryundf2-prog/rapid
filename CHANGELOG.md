@@ -27,6 +27,22 @@
   `RAPIDTRIAGE_VIEWER_SCAN_ENGINE=python` to use the reference scanner. Ready
   sort responses identify the engine that built the index.
   [Viewer scan behavior and benchmarks](docs/architecture/viewer-jsonl-scan.md)
+- Case memory for multi-session work: examiners and agents keep notes in the run's case
+  DB. A note is a fact, a decision, an open item or a hypothesis. A fact cites at least one
+  run row, recorded with its locator, row SHA-256 and the row's verdict and verdict version
+  at that moment. Notes are append-only: a correction supersedes the old note and a
+  withdrawal needs a reason; nothing is deleted. Every write leaves a `memory.*` audit row in
+  the report's hash chain. `GET /api/runs/{id}/memory/brief` gives a session-start summary
+  (default 2,000, at most 4,000 estimated tokens). The same `brief_id` returns byte-identical
+  text, `since` lists only what changed, and a cited row re-marked after the note is flagged.
+  `memory/{id}?verify=true` re-reads the cited rows (digest and current verdict). Search uses
+  trigram FTS, or a substring scan for 1-2 characters. An applied `actions/mark` can write
+  its decision in the same transaction (`memory`). Review history lists the notes citing
+  each verdict. `/api/cases/{id}/memory` merges the notes of a workspace case's linked runs.
+  `run --replay-audit` carries active notes and re-links their rows by content, or leaves
+  them `unresolved`. The case report and the case-DB report export add an opt-in
+  "분석 메모(참고)" appendix that keeps facts apart from analyst interpretation. Local only:
+  no LLM summaries or embeddings. See `docs/ai-action-api.md`.
 - The `herdr-sessions` collector reads terminal layouts, named sessions and recovery
   copies. Each pane identifies its workspace, tab, working directory, worktree and
   detected agent from `session.json`, its `session-snapshots/` and `session-backups/`
