@@ -19,6 +19,8 @@ export interface TimelineHistogramPayload {
   range_start: string | null;
   range_end: string | null;
   max_bucket_count?: number;
+  /** `instants=1` only: zone-undetermined wall clocks left out of the buckets. */
+  zone_undetermined_events?: number;
   sources: Array<{ name: string; count: number }>;
   buckets: Array<{
     index: number;

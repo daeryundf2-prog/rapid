@@ -266,6 +266,27 @@
 
 ### Changed
 
+- Console time ranges follow the case, not the clock (craft-study S2): the 조건 panel's
+  오늘 / 최근 1 · 7 · 30일 ended now, so on a past case (events 2026-10-18 … 26 opened on
+  11-29) every one of them selected nothing. On the timeline listing they are replaced by 사건
+  전체 · 가장 붐빈 날 · 첫 활동 날 · 마지막 활동 날 with their event counts and one chip per
+  active day; every listing keeps 커서 ±5분 / ±1시간 / ±1일 around the grid's focused row (exact
+  instants like the viewer's ±5분 pivot, its zone named; none for a wall clock of undetermined
+  zone or a row the grid no longer shows). The other listings say why the case ranges are the
+  timeline's: their days are timeline events' days, and files / documents / artifacts filter on
+  their own row times. The days are the display zone's (when the server buckets cross local
+  midnight the panel says so and offers the buckets, with their exact edges), the range chip
+  keeps the zone ("시간 2026-10-22 00:00 ~ 23:59 KST"), and the counts come from
+  `GET /api/runs/{id}/timeline-histogram?instants=1` — new opt-in: only the events a time
+  condition can select, so with no other condition a range's count is the timeline list it opens
+  (the counts are the whole case's; other conditions still narrow the list); the zone-undetermined wall
+  clocks it leaves out are reported as `zone_undetermined_events` and named under the ranges (the
+  default response is unchanged). A pressed range clears on a second press; a cursor range stays
+  pressed on the instant it was applied to while the narrowed list moves the cursor
+  (`frontend/src/features/filters/caseRanges.ts`, `CaseQuickRanges.tsx`,
+  `rapidtriage/api/app/timeline_hist.py`).
+  Bucket labels name the last included minute or second; a range across an offset change
+  shows the offset at each endpoint.
 - The gallery supports adjustable tile sizes, keyboard navigation and verdicts,
   including clearing a judged selection before advancing. It pages automatically up to
   a bound, identifies the last loaded tile and loads further pages on request. Videos

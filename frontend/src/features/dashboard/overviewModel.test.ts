@@ -380,7 +380,7 @@ describe("날짜별 활동 (F6)", () => {
     );
     expect(activity.unit).toBe("range");
     expect(activity.busiest?.count).toBe(50);
-    expect(activity.busiest?.label).toBe("10-14 21:00–10-15 03:00");
+    expect(activity.busiest?.label).toBe("10-14 21:00 ~ 10-15 02:59 KST");
     // The bar opens exactly the bucket it counts, so the timeline shows the same number.
     expect(new Date(activity.busiest?.startMs ?? 0).toISOString()).toBe("2026-10-14T12:00:00.000Z");
     expect(new Date(activity.busiest?.endMs ?? 0).toISOString()).toBe("2026-10-14T18:00:00.000Z");
@@ -400,5 +400,13 @@ describe("날짜별 활동 (F6)", () => {
   it("is empty without events", () => {
     expect(activityBars(undefined, "utc").busiest).toBeNull();
     expect(activityBars(payload([["2026-01-01T00:00:00Z", 0]]), "utc").bars).toEqual([]);
+  });
+
+  it("a bucket in a repeated midnight hour (Asia/Amman 2021-10-29) falls back to the server buckets", () => {
+    // Amman's clocks went back at 01:00 → 00:00 on 10-29: midnight happens at 21:00Z and 22:00Z.
+    // The 21:00Z bucket precedes the day the zone resolves (22:00Z); it must not crash.
+    const activity = activityBars(payload([["2021-10-28T21:00:00Z", 1]]), "Asia/Amman");
+    expect(activity.total).toBe(1);
+    expect(activity.bars.reduce((sum, bar) => sum + bar.count, 0)).toBe(1);
   });
 });

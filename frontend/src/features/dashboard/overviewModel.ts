@@ -8,6 +8,7 @@ import type { ReviewCounts, ReviewMapMark } from "../../api/caseDb";
 import type { RunProblems } from "../../api/cases";
 import type { CanonicalCounts } from "../../api/runs";
 import {
+  formatTimeRange,
   formatTimestamp,
   startOfDayMs,
   type TimezoneChoice,
@@ -285,9 +286,9 @@ function dayLabel(ms: number, tz: TimezoneChoice): string {
 }
 
 function rangeLabel(startMs: number, endMs: number, tz: TimezoneChoice): string {
-  const start = formatTimestamp(new Date(startMs), tz, { precision: "minute" }).slice(5);
-  const end = formatTimestamp(new Date(endMs), tz, { precision: "minute" }).slice(5);
-  return `${start}–${start.slice(0, 5) === end.slice(0, 5) ? end.slice(6) : end}`;
+  const seconds = startMs % 60_000 !== 0 || endMs % 60_000 !== 0;
+  // Buckets end at the next boundary. Label the last minute/second actually included.
+  return formatTimeRange(startMs, endMs - 1, tz, { seconds, shortDate: true });
 }
 
 /**
@@ -329,7 +330,13 @@ export function activityBars(payload: TimelineHistogramPayload | undefined, tz: 
   let crosses = false;
   for (const event of events) {
     while (index < bars.length - 1 && event.at >= (bars[index] as ActivityBar).endMs) index += 1;
-    const bar = bars[index] as ActivityBar;
+    const bar = bars[index];
+    // A bucket before the first day the zone resolves (a repeated midnight: the day starts at its
+    // later instant) or past the last one fits no day: draw the server buckets themselves.
+    if (!bar || event.at < bar.startMs || event.at >= bar.endMs) {
+      crosses = true;
+      break;
+    }
     if (event.end > bar.endMs) crosses = true;
     bar.count += event.count;
   }
