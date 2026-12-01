@@ -658,7 +658,6 @@ class NativeEvtxDecodeTests(unittest.TestCase):
 
 
 class ProviderKeyedCategoryTests(unittest.TestCase):
-    @unittest.expectedFailure  # PR #221 preserves the exported GUID and classifies by exact provider identity.
     def test_service_install_export_requires_exact_named_provider_or_guid(self) -> None:
         scm = "{555908D1-A6D7-4695-8E1E-26931D2012F4}"
         other = "{00000000-0000-0000-0000-000000000001}"

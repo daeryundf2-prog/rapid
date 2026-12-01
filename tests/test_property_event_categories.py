@@ -27,7 +27,6 @@ class EventCategoryProperties(unittest.TestCase):
         for other in (f"fixture-{suffix}", f"{provider}-{suffix}"):
             self.assertEqual(event_category_for(event_id, "System", other)[0], "event")
 
-    @unittest.expectedFailure  # PR #221 distinguishes literal provider names from punctuation variants.
     @settings(max_examples=30, derandomize=True, database=None)
     @given(st.sampled_from(SERVICE_EVENTS), st.sampled_from([PROVIDER_SERVICE_CONTROL_MANAGER.replace(" ", "-"), "!"]))
     def test_punctuation_does_not_identify_the_service_provider(self, example, provider):

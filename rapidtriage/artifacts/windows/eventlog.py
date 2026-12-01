@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from ...core.artifact_profiles import cap_list_field
+from ...core.eventlog_channels import SCM_PROVIDERS
 from ...core.filetime import event_timestamp_utc_ticks
 from ...core.forensic_accuracy import build_accuracy_gate
 from ...core.json_safe import escape_lone_surrogates, json_default
@@ -405,6 +406,7 @@ NATIVE_EVTX_TRIAGE_VALUE_TYPES = {
 PROVIDER_SECURITY_AUDITING = "Microsoft-Windows-Security-Auditing"
 PROVIDER_EVENTLOG = "Microsoft-Windows-Eventlog"
 PROVIDER_SERVICE_CONTROL_MANAGER = "Service Control Manager"
+SCM_PROVIDER_GUID = "555908d1-a6d7-4695-8e1e-26931d2012f4"
 PROVIDER_TERMINAL_LSM = "Microsoft-Windows-TerminalServices-LocalSessionManager"
 PROVIDER_TERMINAL_RCM = "Microsoft-Windows-TerminalServices-RemoteConnectionManager"
 PROVIDER_SYSMON = "Microsoft-Windows-Sysmon"
@@ -472,7 +474,7 @@ EVENT_CATEGORY_TABLE: tuple[tuple[tuple[str, ...], tuple[str, ...], dict[str, tu
     ),
     ((PROVIDER_EVENTLOG,), ("System",), {"104": ("system-log-cleared", "Event log cleared")}),
     (
-        (PROVIDER_SERVICE_CONTROL_MANAGER,),
+        tuple(sorted(SCM_PROVIDERS)),
         ("System",),
         {
             "7045": ("service-installed", "Service installed"),
@@ -567,7 +569,7 @@ def _event_category_index(position: int) -> dict[tuple[str, str], tuple[str, str
     index: dict[tuple[str, str], tuple[str, str]] = {}
     for entry in EVENT_CATEGORY_TABLE:
         for key in entry[position]:
-            normalized = re.sub(r"[^a-z0-9]", "", key.lower())
+            normalized = key.casefold() if position == 0 else re.sub(r"[^a-z0-9]", "", key.lower())
             for event_id, value in entry[2].items():
                 index.setdefault((normalized, event_id), value)
     return index
@@ -2226,6 +2228,7 @@ def collect_xml_events(
             source_index=index,
             source_hashes=source_hashes,
             provider_name=attr_from_child(system, "Provider", "Name"),
+            provider_guid=attr_from_child(system, "Provider", "Guid"),
             event_id=text_from_child(system, "EventID"),
             record_id=text_from_child(system, "EventRecordID"),
             channel=text_from_child(system, "Channel"),
@@ -2986,6 +2989,7 @@ def build_native_evtx_event_record(
         source_index=source_index,
         source_hashes=context.source_hashes,
         provider_name=provider_name,
+        provider_guid=str(system_fields.get("ProviderGuid") or ""),
         event_id=str(system_fields.get("EventID") or ""),
         record_id=str(system_fields.get("EventRecordID") or record_id or ""),
         channel=channel,
@@ -7771,6 +7775,7 @@ def details_from_mapping(
         source_index=source_index,
         source_hashes=source_hashes,
         provider_name=str(first_value(lowered, "provider", "providername", "provider_name", "source") or ""),
+        provider_guid=str(first_value(lowered, "providerguid") or ""),
         event_id=str(event_id or ""),
         record_id=str(first_value(lowered, "recordid", "record_id", "eventrecordid") or ""),
         channel=str(first_value(lowered, "channel", "logname", "evtxchannel") or ""),
@@ -8338,6 +8343,7 @@ def normalize_event_details(
     event_created_at: str,
     data: Mapping[str, object],
     raw_preview: str,
+    provider_guid: str = "",
     user_sid: str = "",
     user_name: str = "",
     process_id: str = "",
@@ -8403,7 +8409,7 @@ def normalize_event_details(
         process_name = new_process_name
     if not command_line:
         command_line = pick_data_text("CommandLine", "ProcessCommandLine") or script_block_text
-    category, description = event_category_for(normalized_event_id, channel, provider_name, data)
+    category, description = event_category_for(normalized_event_id, channel, provider_name, data, provider_guid=provider_guid)
     channel_family_value = channel_family(channel)
     logon_id = identity["logon_id"]
     event_family = inferred_event_family(category, channel_family_value)
@@ -8520,6 +8526,7 @@ def normalize_event_details(
         "source_index": source_index,
         "source_hashes": dict(source_hashes),
         "provider_name": provider_name,
+        **({"provider_guid": provider_guid} if provider_guid else {}),
         "event_id": normalized_event_id,
         "event_category": category,
         "event_family": event_family,
@@ -10403,11 +10410,16 @@ def event_category_for(
     channel: str,
     provider_name: str = "",
     data: Mapping[str, object] | None = None,
+    *,
+    provider_guid: str = "",
 ) -> tuple[str, str]:
     """(category, description) keyed by (provider, EventID); (channel, EventID) only without a provider."""
-    provider_key = normalize_key(provider_name)
+    provider_key = provider_name.strip().casefold()
+    guid = provider_guid.strip().casefold()
+    if not provider_key and guid in (SCM_PROVIDER_GUID, "{" + SCM_PROVIDER_GUID + "}"):
+        provider_key = PROVIDER_SERVICE_CONTROL_MANAGER.casefold()
     channel_key = normalize_key(channel)
-    if provider_key:
+    if provider_key or guid:
         found = EVENT_CATEGORY_BY_PROVIDER.get((provider_key, event_id))
     else:
         found = EVENT_CATEGORY_BY_CHANNEL.get((channel_key, event_id))
@@ -10425,7 +10437,7 @@ def event_category_for(
                 category = "terminal-" + category.removeprefix("rdp-")
                 description = description.replace("Terminal Services", "Terminal session (origin not recorded)")
         return category, description
-    provider_or_channel = f"{provider_key} {channel_key}"
+    provider_or_channel = f"{normalize_key(provider_name)} {channel_key}"
     # DriverFrameworks-UserMode and Partition/Diagnostic are the connect/disconnect record of a
     # USB device; without them the event log side of a USB question was missing entirely.
     if any(

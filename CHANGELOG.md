@@ -621,6 +621,8 @@
 
 ### Fixed
 
+- EVTX summaries match exact provider names. Service Control Manager events also recognize its provider GUID, so similarly named providers keep their own descriptions.
+
 - Unified Search marks old Office text indexes stale and rebuilds affected DOCX
   and spreadsheet body text from available evidence without rewriting the case DB.
 - The default media profile uses native WebP dimensions to enforce pixel limits
