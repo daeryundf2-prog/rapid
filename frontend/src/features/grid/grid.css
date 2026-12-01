@@ -1016,28 +1016,8 @@
   white-space: nowrap;
 }
 
-/* U-F8: a reviewed row is tinted with its status colour (the 선별 chip names it); a selected row's
-   accent tint wins, and hover adds its 4% over either. No stripe on the row edge. */
-.grid-row[data-mark="relevant"] {
-  --row-bg: color-mix(in srgb, var(--status-relevant) 12%, var(--bg));
-}
-
-.grid-row[data-mark="excluded"] {
-  --row-bg: color-mix(in srgb, var(--status-excluded) 12%, var(--bg));
-}
-
-.grid-row[data-mark="needs-review"] {
-  --row-bg: color-mix(in srgb, var(--status-needs-review) 12%, var(--bg));
-}
-
-.grid-row[data-mark="include-in-report"] {
-  --row-bg: color-mix(in srgb, var(--status-report) 12%, var(--bg));
-}
-
-.grid-row[data-mark="bookmark"] {
-  --row-bg: color-mix(in srgb, var(--status-bookmark) 12%, var(--bg));
-}
-
+/* 선별 상태로 행에 색을 깔지 않는다(F2: 판정은 글자, 색이 아니다 — tokens.test.ts 가 지킨다).
+   행 배경은 선택·hover 만 쓴다. */
 /* U-F8 mixed-family grid: label above value inside one cell; the column is `stacked`, so the
    rows are STACKED_ROW_HEIGHT (40px) and the two 13px lines keep apart. */
 .sum-cell {
