@@ -5467,5 +5467,72 @@ def create_sqlite_fixture(path: Path, table: str, columns: list[str], values: tu
         connection.close()
 
 
+class HighRiskPrivilegeNamesTests(unittest.TestCase):
+    """위험 권한 목록의 이름은 윈도우가 정한 상수 그대로여야 한다.
+
+    ``SeLoadDriverPrivilege`` 가 ``seloadriverprivilege`` (d 하나)로 적혀 있어
+    **커널 드라이버 적재 권한만 한 번도 표시되지 않았다.** 오타는 테스트가 돌아도
+    조용하다 — 다른 권한들이 통과하기 때문이다.
+
+    https://learn.microsoft.com/en-us/windows/win32/secauthz/privilege-constants
+    """
+
+    def test_every_listed_name_is_a_real_privilege_constant(self) -> None:
+        from rapidtriage.artifacts.windows.os_account import HIGH_RISK_PRIVILEGES
+
+        # 윈도우가 정의한 이름들(위 문서). 목록에 적은 이름은 모두 여기 있어야 한다.
+        known = {
+            name.lower()
+            for name in (
+                "SeAssignPrimaryTokenPrivilege",
+                "SeAuditPrivilege",
+                "SeBackupPrivilege",
+                "SeChangeNotifyPrivilege",
+                "SeCreateGlobalPrivilege",
+                "SeCreatePagefilePrivilege",
+                "SeCreatePermanentPrivilege",
+                "SeCreateSymbolicLinkPrivilege",
+                "SeCreateTokenPrivilege",
+                "SeDebugPrivilege",
+                "SeEnableDelegationPrivilege",
+                "SeImpersonatePrivilege",
+                "SeIncreaseBasePriorityPrivilege",
+                "SeIncreaseQuotaPrivilege",
+                "SeIncreaseWorkingSetPrivilege",
+                "SeLoadDriverPrivilege",
+                "SeLockMemoryPrivilege",
+                "SeMachineAccountPrivilege",
+                "SeManageVolumePrivilege",
+                "SeProfileSingleProcessPrivilege",
+                "SeRelabelPrivilege",
+                "SeRemoteShutdownPrivilege",
+                "SeRestorePrivilege",
+                "SeSecurityPrivilege",
+                "SeShutdownPrivilege",
+                "SeSyncAgentPrivilege",
+                "SeSystemEnvironmentPrivilege",
+                "SeSystemProfilePrivilege",
+                "SeSystemtimePrivilege",
+                "SeTakeOwnershipPrivilege",
+                "SeTcbPrivilege",
+                "SeTimeZonePrivilege",
+                "SeTrustedCredManAccessPrivilege",
+                "SeUndockPrivilege",
+                "SeUnsolicitedInputPrivilege",
+            )
+        }
+        self.assertEqual(sorted(HIGH_RISK_PRIVILEGES - known), [])
+
+    def test_loading_a_kernel_driver_is_high_risk(self) -> None:
+        from rapidtriage.artifacts.windows.os_account import privilege_risk_flags
+
+        for name in ("SeLoadDriverPrivilege", "SeDebugPrivilege", "SeCreateTokenPrivilege"):
+            with self.subTest(name):
+                self.assertIn("high-risk-privilege", privilege_risk_flags({"privilege": name}))
+        for name in ("SeChangeNotifyPrivilege", "SeTimeZonePrivilege"):
+            with self.subTest(name):
+                self.assertNotIn("high-risk-privilege", privilege_risk_flags({"privilege": name}))
+
+
 if __name__ == "__main__":
     unittest.main()

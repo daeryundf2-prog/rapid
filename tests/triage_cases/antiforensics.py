@@ -128,6 +128,50 @@ def web_source(name: str, body: str) -> dict[str, object]:
     }
 
 
+def privilege(name: str, principals: list[str]) -> dict[str, object]:
+    """LSA 권한 부여 한 행. ``risk_flags`` 는 수집기와 같은 함수가 매긴다."""
+    from rapidtriage.artifacts.windows.os_account import privilege_risk_flags
+
+    item = {"privilege": name, "assigned_principal_hints": principals}
+    return {
+        "kind": "windows-os-account",
+        "row": {
+            "artifact_type": "windows-privilege-assignment",
+            "path": r"C:\Windows\System32\config\SECURITY",
+            "details": {
+                **item,
+                "assigned_sids": ["S-1-5-21-1-1-1-1001"],
+                "risk_flags": privilege_risk_flags(item),
+                "key": r"\SECURITY\Policy\Accounts",
+            },
+        },
+    }
+
+
+def remote_control(product: str, lines: list[str]) -> dict[str, object]:
+    """원격 제어 도구 행. 세션 프로필과 위험 표시는 **수집기 자신이** 로그 줄에서 뽑는다."""
+    from rapidtriage.artifacts.windows.system import (
+        remote_control_risk_flags,
+        remote_control_session_profile,
+    )
+
+    profile = remote_control_session_profile(product, lines, [], [])
+    return {
+        "kind": "windows-remote-access",
+        "row": {
+            "artifact_type": "third-party-remote-control-artifact",
+            "path": rf"C:\ProgramData\{product}\connection_trace.txt",
+            "details": {
+                "product": product,
+                "artifact_role": "session-log",
+                "file_transfer_indicators": profile["file_transfer_indicators"],
+                "remote_id_candidates": profile["remote_id_candidates"],
+                "risk_flags": remote_control_risk_flags(product, profile),
+            },
+        },
+    }
+
+
 def history(command: str, at: str) -> dict[str, object]:
     return {
         "kind": "windows-execution",
@@ -326,6 +370,44 @@ CASES = {
                 web_source("form.php", "<?php echo htmlspecialchars($_GET['q']); ?>"),
                 web_source("deploy.php", "<?php system('git pull'); ?>"),
                 web_source("index.html", "<html><body>hi</body></html>"),
+            ],
+            "flagged": [],
+        },
+    },
+    "antiforensics.high_risk_privilege_assigned": {
+        # 다른 프로세스를 장악하거나 커널 코드를 올릴 수 있는 권한.
+        "positive": {
+            "rows": [
+                privilege("SeDebugPrivilege", ["WORKGROUP\\alice"]),
+                privilege("SeLoadDriverPrivilege", ["S-1-5-21-1-1-1-1001"]),
+                privilege("SeImpersonatePrivilege", ["IIS APPPOOL\\DefaultAppPool"]),
+            ],
+            "flagged": [0, 1, 2],
+        },
+        # 모든 계정이 가지고 있거나 위험하지 않은 권한들.
+        "negative": {
+            "rows": [
+                privilege("SeChangeNotifyPrivilege", ["Everyone"]),
+                privilege("SeShutdownPrivilege", ["BUILTIN\\Users"]),
+                privilege("SeTimeZonePrivilege", ["BUILTIN\\Users"]),
+            ],
+            "flagged": [],
+        },
+    },
+    "antiforensics.remote_session_moved_files": {
+        # 세션 기록에 전송 표시가 함께 있다.
+        "positive": {
+            "rows": [
+                remote_control("anydesk", ["2026-01-02 10:00:00 Incoming session 123456789 file transfer started"]),
+                remote_control("teamviewer", ["2026-01-03 11:00:00 session 987654321 upload report.xlsx"]),
+            ],
+            "flagged": [0, 1],
+        },
+        # 도구가 깔려 있고 접속한 것만으로는 유출이 아니다. 원격 지원은 흔하다.
+        "negative": {
+            "rows": [
+                remote_control("anydesk", ["2026-01-02 10:00:00 Incoming session 123456789 connected"]),
+                remote_control("teamviewer", ["2026-01-03 11:00:00 session 987654321 disconnected"]),
             ],
             "flagged": [],
         },

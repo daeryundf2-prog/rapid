@@ -586,3 +586,59 @@ class WebshellTakesARequestAndRunsIt(Rule):
             ),
             note="요청 값이 실행 원시연산에 닿음",
         )
+
+
+@register("antiforensics.high_risk_privilege_assigned")
+class HighRiskPrivilegeAssigned(Rule):
+    """LSA 정책이 **다른 프로세스를 장악할 수 있는 권한**을 누군가에게 준 것.
+
+    SeDebugPrivilege(다른 프로세스 메모리 읽기·쓰기) · SeImpersonatePrivilege
+    (다른 사용자로 가장) · SeLoadDriverPrivilege(커널 드라이버 적재) ·
+    SeTcbPrivilege(운영체제의 일부로 동작). 권한 상승의 마지막 한 칸이다.
+
+    수집기가 이미 ``high-risk-privilege`` 로 갈라 두었다. 그 판정을 그대로 쓴다 —
+    여기서 목록을 다시 적으면 두 곳이 어긋난다.
+    """
+
+    selector = select(types={"windows-privilege-assignment"})
+
+    def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
+        if "high-risk-privilege" not in [str(flag) for flag in as_list(row.get("risk_flags"))]:
+            return None
+        return RuleResult(
+            evidence(
+                privilege=row.text("privilege"),
+                principals=[str(item) for item in as_list(row.get("assigned_principal_hints"))[:8]],
+                sids=[str(item) for item in as_list(row.get("assigned_sids"))[:8]],
+                key=row.text("key"),
+            ),
+            note=f"{row.text('privilege')} 부여됨",
+        )
+
+
+@register("antiforensics.remote_session_moved_files")
+class RemoteSessionMovedFiles(Rule):
+    """원격 제어 도구의 기록에 **파일 전송 흔적**이 있는 것.
+
+    AnyDesk·TeamViewer 가 깔려 있는 것 자체는 흔하다(원격 지원). 세션 기록에
+    전송 표시가 함께 있을 때가 자료 유출 후보다(T1219 + T1041).
+
+    수집기의 ``remote-control-file-transfer-candidate`` 플래그를 그대로 쓴다.
+    """
+
+    selector = select(types={"third-party-remote-control-artifact"})
+
+    def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
+        flags = [str(flag) for flag in as_list(row.get("risk_flags"))]
+        if "remote-control-file-transfer-candidate" not in flags:
+            return None
+        return RuleResult(
+            evidence(
+                product=row.text("product"),
+                role=row.text("artifact_role"),
+                transfers=[str(item) for item in as_list(row.get("file_transfer_indicators"))[:8]],
+                peer_ids=[str(item) for item in as_list(row.get("remote_id_candidates"))[:8]],
+                path=row.text("source_path", "path"),
+            ),
+            note=f"{row.text('product')} 세션 기록에 파일 전송 흔적",
+        )
