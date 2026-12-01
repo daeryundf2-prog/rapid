@@ -2357,9 +2357,9 @@ def scan_apk_string_pivots(archive: zipfile.ZipFile, entries: list[str]) -> list
             blob = archive.read(entry)[:APK_STRING_SCAN_LIMIT]
         except (KeyError, OSError, zipfile.BadZipFile):
             continue
-        text = blob.decode("latin-1", errors="ignore")
+        lowered_text = blob.decode("latin-1", errors="ignore").lower()
         for term in APK_SUSPICIOUS_STRING_TERMS:
-            if term.lower() in text.lower():
+            if term.lower() in lowered_text:
                 add_pivot(pivots, seen, entry, "suspicious-string", term)
         for match in URL_RE.finditer(blob):
             add_pivot(pivots, seen, entry, "url", match.group(0).decode("latin-1", errors="ignore"))
