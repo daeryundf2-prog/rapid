@@ -75,7 +75,7 @@ class ActionApiTests(unittest.TestCase):
         self.assertEqual(catalog.status_code, 200, catalog.text)
         body = catalog.json()
         self.assertEqual(body["version"], "1")
-        self.assertEqual({action["id"] for action in body["actions"]} >= {"select", "mark"}, True)
+        self.assertEqual({action["id"] for action in body["actions"]} >= {"select", "mark", "memory-brief", "memory-write"}, True)
         self.assertEqual(set(body["selection_forms"]), {"rows", "timeline", "related"})
 
     def test_time_window_around_an_anchor_matches_the_timeline_rows(self) -> None:
