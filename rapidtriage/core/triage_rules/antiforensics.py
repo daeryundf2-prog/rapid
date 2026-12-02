@@ -706,3 +706,55 @@ class ScriptableClientHoldsAPrivacyPermission(Rule):
             ),
             note=f"{row.text('service')} 가 바꿔 쓸 수 있는 대상에 허가됨",
         )
+
+
+def host_is_inside(host: str) -> bool:
+    """사설 대역·루프백·링크 로컬이면 참. 이름만 적힌 호스트는 **거짓**(어디인지 모른다).
+
+    ``ipaddress`` 가 대역 판정을 한다 — 직접 적으면 172.16-31 같은 자리에서 틀린다.
+    IPv6 도 같은 함수가 본다.
+    """
+    import ipaddress
+
+    text = host.strip().strip("[]")
+    try:
+        address = ipaddress.ip_address(text)
+    except ValueError:
+        return False
+    return bool(address.is_private or address.is_loopback or address.is_link_local or address.is_reserved)
+
+
+@register("antiforensics.saved_password_for_an_outside_host")
+class SavedPasswordForAnOutsideHost(Rule):
+    """PuTTY·WinSCP 세션이 **바깥 호스트의 비밀번호를 저장해 둔** 것.
+
+    저장된 비밀번호는 사람이 없어도 접속이 된다는 뜻이다. 자료를 밖으로 옮기는 데
+    아무 확인이 필요 없고, 그 PC 를 쓸 수 있는 누구나 같은 곳에 들어간다.
+
+    사내 서버는 흔하다. 바깥 주소일 때만 본다 — 사설 대역(10/172.16-31/192.168/
+    169.254)과 루프백은 제외한다. 이름만 적힌 호스트는 어디인지 알 수 없으므로
+    **바깥으로 보고** 사람이 판단하게 둔다(사내 호스트 이름이면 오탐이지만,
+    바깥 호스트를 놓치는 것보다 낫다 — 행에 호스트를 그대로 적는다).
+
+    비밀번호 값 자체는 수집기가 애초에 복사하지 않는다(``registry_depth.py:32``).
+    """
+
+    selector = select(types={"ssh-client-session"})
+
+    def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
+        if "ssh-password-saved" not in {str(flag) for flag in as_list(row.get("risk_flags"))}:
+            return None
+        host = row.text("host_name")
+        if not host or host_is_inside(host):
+            return None
+        return RuleResult(
+            evidence(
+                host_name=host,
+                port=row.text("port"),
+                user_name=row.text("user_name"),
+                protocol=row.text("protocol"),
+                client=row.text("client_label"),
+                session_name=row.text("session_name"),
+            ),
+            note=f"{row.text('client_label')} 가 {host} 의 비밀번호를 저장해 둠",
+        )

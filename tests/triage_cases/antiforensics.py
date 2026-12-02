@@ -192,6 +192,29 @@ def tcc(service: str, client: str, *, allowed: bool = True) -> dict[str, object]
     }
 
 
+def ssh_session(host: str, *, saved: bool, client: str = "PuTTY", protocol: str = "SSH") -> dict[str, object]:
+    """PuTTY·WinSCP 세션 한 행(registry_depth.py:1316-1331).
+
+    비밀번호 값은 수집기가 애초에 복사하지 않는다 — 행은 저장 여부만 말한다."""
+    return {
+        "kind": "windows-registry",
+        "row": {
+            "artifact_type": "ssh-client-session",
+            "path": r"C:\Users\alice\NTUSER.DAT",
+            "details": {
+                "session_name": f"{client}-{host}",
+                "host_name": host,
+                "port": 22,
+                "user_name": "alice",
+                "protocol": protocol,
+                "client_label": client,
+                "password_saved": saved,
+                "risk_flags": ["ssh-password-saved"] if saved else [],
+            },
+        },
+    }
+
+
 def history(command: str, at: str) -> dict[str, object]:
     return {
         "kind": "windows-execution",
@@ -455,6 +478,30 @@ CASES = {
                 tcc("kTCCServiceScreenCapture", "/Applications/Zoom.app/Contents/MacOS/zoom.us"),
                 tcc("kTCCServiceScreenCapture", "/usr/bin/osascript", allowed=False),
                 tcc("kTCCServiceSpeechRecognition", "/usr/bin/python3"),
+            ],
+            "flagged": [],
+        },
+    },
+    "antiforensics.saved_password_for_an_outside_host": {
+        # 바깥 호스트 + 비밀번호 저장. 주소와 이름 둘 다 본다.
+        "positive": {
+            "rows": [
+                # 203.0.113.0/24 와 2001:db8::/32 는 문서용 대역이라 ipaddress 가
+                # is_private 으로 본다 — 바깥 호스트 예시로는 쓸 수 없다.
+                ssh_session("93.184.216.34", saved=True),
+                ssh_session("backup.example.net", saved=True, client="WinSCP", protocol="SFTP"),
+                ssh_session("2606:2800:220:1:248:1893:25c8:1946", saved=True),
+            ],
+            "flagged": [0, 1, 2],
+        },
+        # 비밀번호를 저장하지 않았거나, 사내·루프백 주소.
+        "negative": {
+            "rows": [
+                ssh_session("93.184.216.34", saved=False),
+                ssh_session("192.168.10.20", saved=True),
+                ssh_session("172.20.5.5", saved=True),
+                ssh_session("127.0.0.1", saved=True),
+                ssh_session("::1", saved=True),
             ],
             "flagged": [],
         },

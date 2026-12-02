@@ -670,3 +670,15 @@ rules:
   version: 1
   status: provisional
   params: {}
+- id: antiforensics.saved_password_for_an_outside_host
+  family: ssh-client-session
+  grade: B
+  label_ko: 바깥 호스트의 비밀번호 저장
+  rationale_ko: 'PuTTY·WinSCP 세션이 사설 대역 밖 호스트의 비밀번호를 저장해 둠: 사람 확인 없이 접속되고, 그 PC 를 쓰는 누구나 같은 곳에 들어간다(자료 반출 경로).'
+  false_positive_ko: 사내 서버를 이름으로만 적어 둔 경우(대역을 알 수 없어 바깥으로 본다), 공용 테스트 서버, 본인 개인 서버.
+  sources:
+  - https://attack.mitre.org/techniques/T1555/
+  - https://attack.mitre.org/techniques/T1048/
+  version: 1
+  status: verified
+  params: {}
