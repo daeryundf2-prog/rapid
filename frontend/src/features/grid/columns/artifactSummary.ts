@@ -1,5 +1,5 @@
 import { artifactTypeLabel } from "../../filters/typeLabels";
-import { baseName, str, strOrNull } from "./common";
+import { baseName, isRecord, str, strOrNull } from "./common";
 
 export interface ArtifactSummary {
   /** The record's own one-line summary (never just the artifact type). */
@@ -61,17 +61,44 @@ function eventChannel(details: Details): string {
   return fromMessage?.[1]?.trim() ?? "";
 }
 
-/**
- * The native-EVTX preview prefixes event_message with the tool's own "provider=… | channel=… |
- * computer=… | …" segments (eventlog.py native_evtx_message_preview): drop those labels only. A
- * rendered message's own `key=value` text (decision=denied …) is the evidence and stays (D30-9).
- */
-const TOOL_MESSAGE_PREFIX =
-  /^(?:\s*(?:provider|channel|computer|command|process|source_ip|user)=[^|]*\|)+\s*/;
+// native_evtx_message_preview writes these prefixes in this order, using the indicator values.
+const PREVIEW_LABELS = [
+  ["provider", "provider_name"],
+  ["channel", "channel"],
+  ["computer", "computer"],
+  ["command", "command_line"],
+  ["process", "process_name"],
+  ["source_ip", "source_ip"],
+  ["user", "user_name"],
+] as const;
+
+// Older rows may have only a flattened preview. Recognize the ordered provider/channel header.
+const LEGACY_PREVIEW_HEADER =
+  /^provider=[^|]* \| channel=[^|]* \| (?:computer=[^|]* \| )?(?:command=[^|]* \| )?(?:process=[^|]* \| )?(?:source_ip=[^|]* \| )?(?:user=[^|]* \| )?/;
 
 function eventMessage(details: Details): string {
-  const raw = firstStr(details, ["message", "rendered_message", "event_message"]) ?? "";
-  return clip(raw.replace(TOOL_MESSAGE_PREFIX, ""));
+  const rendered = firstStr(details, ["message", "rendered_message"]);
+  if (rendered) return clip(rendered);
+
+  const raw = str(details.event_message);
+  const source = isRecord(details.message_rendering) ? details.message_rendering.message_source : null;
+  if (details.evtx_binxml_status === "decoded" || (source && source !== "binxml-rendered-preview")) {
+    return clip(raw);
+  }
+  if (source === "binxml-rendered-preview" || details.parser === "windows-eventlog-evtx-native") {
+    const indicators = isRecord(details.native_indicators) ? details.native_indicators : details;
+    let body = raw;
+    for (const [label, key] of PREVIEW_LABELS) {
+      const value = strOrNull(indicators[key]);
+      const prefix = `${label}=${value} | `;
+      if (value && body.startsWith(prefix)) body = body.slice(prefix.length);
+    }
+    return clip(body);
+  }
+  if (!details.parser && !details.source_format) {
+    return clip(raw.replace(LEGACY_PREVIEW_HEADER, ""));
+  }
+  return clip(raw);
 }
 
 /**

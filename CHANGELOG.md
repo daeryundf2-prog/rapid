@@ -527,6 +527,7 @@
 
 ### Fixed
 
+- Rendered EVTX messages preserve literal pipes and leading field names in grid previews.
 - EVTX summaries match exact provider names. Service Control Manager events also recognize its provider GUID, so similarly named providers keep their own descriptions.
 
 - A rule file or known-good feed approved for a run was re-opened by path
