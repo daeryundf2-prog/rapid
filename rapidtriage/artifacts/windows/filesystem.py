@@ -2,14 +2,19 @@ from __future__ import annotations
 
 import csv
 import datetime as dt
+import errno
 import hashlib
+import io
 import json
 import math
 import os
 import re
 import subprocess
+import tempfile
 from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
+from typing import BinaryIO
 
 from ...core import collection_index
 from ...core.extraction_failures import ADS_SOURCE_ID, iter_recovered_ads_rows
@@ -51,6 +56,7 @@ from .vss import collect_vss_shadow_copies
 
 PARSER_VERSION = "windows-filesystem-v9"
 SUPPORTED_SUFFIXES = {".csv", ".json", ".jsonl", ".ndjson"}
+IMPORT_MEMORY_LIMIT = 1024 * 1024
 MFT_HINTS = ("mft", "mftexcmd", "$mft")
 USN_HINTS = ("usn", "usnjrnl", "$j")
 NATIVE_SCAN_LIMIT = 16 * 1024 * 1024
@@ -270,17 +276,7 @@ class WindowsFilesystemProvider:
             family = artifact_family(path)
             if not family:
                 continue
-            rows = iter_csv_rows(path) if path.suffix.lower() == ".csv" else iter_json_rows(path)
-            source_hashes: dict[str, str] | None = None
-            hashed_version = None
-            for index, row in enumerate(rows):
-                if not isinstance(row, Mapping):
-                    continue
-                version = _import_source_version(path)
-                if not source_hashes or version is None or version != hashed_version:
-                    source_hashes = file_hashes(path)
-                    hashed_version = version
-                yield build_filesystem_record(path, family, row, index, source_hashes=source_hashes)
+            yield from _collect_import_records(path, family, root)
 
 
 def collect_ads_stream_artifacts(root: Path) -> Iterable[ArtifactRecord]:
@@ -5538,6 +5534,10 @@ def iter_json_rows(path: Path) -> Iterable[Mapping[str, object]]:
         text = path.read_text(encoding="utf-8-sig")
     except (OSError, UnicodeError):
         return
+    yield from _json_rows(path, text)
+
+
+def _json_rows(path: Path, text: str) -> Iterable[Mapping[str, object]]:
     if path.suffix.lower() in {".jsonl", ".ndjson"}:
         for line in text.splitlines():
             line = line.strip()
@@ -5560,6 +5560,134 @@ def iter_json_rows(path: Path) -> Iterable[Mapping[str, object]]:
             yield row
 
 
+@dataclass
+class _ImportSnapshot:
+    path: Path
+    content: BinaryIO
+    version: tuple[int, ...]
+    sha256: str = ""
+
+    def capture(self, raw: BinaryIO) -> None:
+        if _import_source_version(os.fstat(raw.fileno())) != self.version:
+            raise collection_index.ChangedDuringCollectionError(self.path)
+        size = self.version[2]
+        if isinstance(self.content, io.BytesIO) and size > IMPORT_MEMORY_LIMIT:
+            raise OSError(errno.ENOSPC, "No temporary directory outside the evidence root for this import")
+        self.content.seek(0)
+        self.content.truncate()
+        digest = hashlib.sha256()
+        for chunk in iter(lambda: raw.read(1024 * 1024), b""):
+            if self.content.tell() + len(chunk) > size:
+                raise collection_index.ChangedDuringCollectionError(self.path)
+            self.content.write(chunk)
+            digest.update(chunk)
+        if self.content.tell() != size or _import_source_version(os.fstat(raw.fileno())) != self.version:
+            raise collection_index.ChangedDuringCollectionError(self.path)
+        self.sha256 = digest.hexdigest()
+
+    def refresh_indexed_growth(self, source_path: Path) -> None:
+        # An admitted CSV may grow between rows. Reopen only the original
+        # object under its observed live identity, and publish no trusted hash.
+        info = source_path.stat()
+        live = _import_source_version(info)
+        if (live[:2] == self.version[:2] and info.st_size > self.version[2]
+                and _import_paths_match(self.path, source_path, live)):
+            with collection_index.checked_open(source_path, info) as raw:
+                self.version = live
+                self.capture(raw)
+
+
+def _import_rows(path: Path, stream: BinaryIO) -> Iterable[Mapping[str, object]]:
+    stream.seek(0)
+    csv_input = path.suffix.lower() == ".csv"
+    text = io.TextIOWrapper(stream, encoding="utf-8-sig", newline="" if csv_input else None)
+    try:
+        if csv_input:
+            yield from csv.DictReader(text)
+        else:
+            yield from _json_rows(path, text.read())
+    finally:
+        text.detach()  # The caller owns the snapshot or evidence descriptor.
+
+
+def _collect_import_records(path: Path, family: str, root: Path) -> Iterable[ArtifactRecord]:
+    next_index = 0
+    stalled_at = None
+    observed_source = False
+    reason = "changed during collection"
+    error_number = errno.EIO
+    scratch = collection_index.scratch_directory(root, None)
+    while True:
+        try:
+            source_path = Path(path).resolve()
+            version = _import_source_version(source_path.stat())
+            observed_source = True
+            with (io.BytesIO() if scratch is None else
+                  tempfile.SpooledTemporaryFile(max_size=IMPORT_MEMORY_LIMIT, dir=scratch)) as content:
+                snapshot = _ImportSnapshot(path, content, version)
+                hashes = file_hashes(snapshot)
+                if not snapshot.sha256:
+                    # A transient hash read can still yield unverified rows. Capture
+                    # their bytes and compare any later successful retry to that digest.
+                    with path.open("rb") as raw:
+                        snapshot.capture(raw)
+                start = next_index
+                for index, row in enumerate(_import_rows(path, content)):
+                    if index < next_index:
+                        continue
+                    if not hashes and index > start:
+                        retry = file_hashes(path)
+                        if retry.get("sha256") == snapshot.sha256:
+                            hashes = retry
+                    if not _import_paths_match(path, source_path, version):
+                        break
+                    next_index = index + 1
+                    yield build_filesystem_record(
+                        path, family, row, index, source_hashes=hashes, source_path=source_path,
+                    )
+                else:
+                    if _import_paths_match(path, source_path, version):
+                        return
+                if collection_index.index_for(path) is not None:
+                    collection_index.note_changed(path)
+                    snapshot.refresh_indexed_growth(source_path)
+                    for index, row in enumerate(_import_rows(path, content)):
+                        if index >= next_index:
+                            record = build_filesystem_record(
+                                path, family, row, index, source_hashes={}, source_path=source_path,
+                            )
+                            record.details.update(parser_error=True, reason=reason, errno=errno.EIO)
+                            yield record
+                    return
+        except collection_index.ChangedDuringCollectionError:
+            pass
+        except (UnicodeError, csv.Error):
+            return
+        except (FileNotFoundError, NotADirectoryError):
+            if not observed_source:
+                return
+            break
+        except OSError as exc:
+            reason = exc.strerror or str(exc)
+            error_number = exc.errno
+            break
+        # Reopen the new version and replay up to the next ordinal. Bound retries
+        # at one per ordinal if the file keeps changing without any progress.
+        if stalled_at == next_index:
+            break
+        stalled_at = next_index
+    if reason == "changed during collection":
+        collection_index.note_changed(path)
+    name = str(path.absolute())
+    yield ArtifactRecord(
+        provider=WindowsFilesystemProvider.name,
+        artifact_type="collection-error",
+        path=name,
+        supported=True,
+        details={"source_path": name, "parser_error": True, "reason": reason, "errno": error_number},
+    )
+
+
 def build_filesystem_record(
     path: Path,
     family: str,
@@ -5567,7 +5695,9 @@ def build_filesystem_record(
     index: int,
     *,
     source_hashes: Mapping[str, str] | None = None,
+    source_path: Path | None = None,
 ) -> ArtifactRecord:
+    resolved = str(source_path if source_path is not None else path.resolve())
     lowered = {normalize_key(key): value for key, value in row.items()}
     artifact_type = "mft-record" if family == "mft" else "usn-record"
     file_path = str(first_value(lowered, "fullpath", "path", "filename", "name") or "")
@@ -5592,7 +5722,7 @@ def build_filesystem_record(
         "parser_version": PARSER_VERSION,
         "coverage_status": "mapped",
         "reportability": "triage",
-        "source_path": str(path.resolve()),
+        "source_path": resolved,
         "source_format": path.suffix.lower().lstrip("."),
         "source_hashes": dict(source_hashes) if source_hashes is not None else file_hashes(path),
         "source_index": index,
@@ -5639,7 +5769,7 @@ def build_filesystem_record(
     return ArtifactRecord(
         provider=WindowsFilesystemProvider.name,
         artifact_type=artifact_type,
-        path=str(path.resolve()),
+        path=resolved,
         supported=True,
         details=details,
     )
@@ -6191,16 +6321,27 @@ def truthy(value: object) -> bool:
     return "deleted" in text and "not deleted" not in text
 
 
-def _import_source_version(path: Path) -> tuple[int, int, int, int, int] | None:
-    """Check the collection snapshot before reusing an import's provenance hash."""
-    try:
-        info = collection_index.validate_content(path) or path.stat()
-    except OSError:
-        return None
-    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+def _import_source_version(info: os.stat_result) -> tuple[int, ...]:
+    key = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns)
+    # Windows path stat and descriptor fstat have different st_ctime semantics.
+    return key if os.name == "nt" else (*key, info.st_ctime_ns)
 
 
-def file_hashes(path: Path) -> dict[str, str]:
+def _import_paths_match(path: Path, source_path: Path, version: tuple[int, ...]) -> bool:
+    # os.stat bypasses the run-scoped directory entry memo on a provider path.
+    return _import_source_version(os.stat(path)) == version and (
+        path == source_path or _import_source_version(source_path.stat()) == version
+    )
+
+
+def file_hashes(path: Path | _ImportSnapshot) -> dict[str, str]:
+    if isinstance(path, _ImportSnapshot):
+        try:
+            with collection_index.open_content(path.path) as raw:
+                path.capture(raw)
+        except OSError:
+            return {}
+        return {"sha256": path.sha256}
     digest = hashlib.sha256()
     try:
         if collection_index.index_for(path) is not None:

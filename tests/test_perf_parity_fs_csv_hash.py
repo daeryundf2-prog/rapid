@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import csv
 import dataclasses
+import errno
 import hashlib
 import json
 import os
@@ -12,6 +13,7 @@ from pathlib import Path
 from unittest import mock
 
 from rapidtriage.artifacts.windows import filesystem as fs
+from rapidtriage.core import artifacts, files
 
 
 def _old_import_records(root: Path) -> Iterable[object]:
@@ -141,6 +143,136 @@ class FilesystemCsvHashParityTest(unittest.TestCase):
             a = fs.build_filesystem_record(path, "mft", row, 0)
             b = fs.build_filesystem_record(path, "mft", row, 0, source_hashes=fs.file_hashes(path))
             self.assertEqual(_dump([a]), _dump([b]))
+
+    def test_changed_exports_bind_remaining_rows_to_their_own_bytes(self) -> None:
+        for suffix in ("csv", "json", "jsonl"):
+            for change in ("replace", "rewrite"):
+                with self.subTest(suffix=suffix, change=change), tempfile.TemporaryDirectory() as tmp:
+                    root = Path(tmp)
+                    path = root / f"MFT.{suffix}"
+                    versions = {}
+                    for label in ("a", "b"):
+                        data = [{"EntryNumber": i, "FullPath": f"{label}{i}"} for i in (1, 2)]
+                        if suffix == "csv":
+                            content = f"EntryNumber,FullPath\n1,{label}1\n2,{label}2\n"
+                        elif suffix == "json":
+                            content = json.dumps(data)
+                        else:
+                            content = "\n".join(json.dumps(row) for row in data)
+                        versions[label] = content.encode("utf-8")
+                    path.write_bytes(versions["a"])
+                    rows = (row for row in fs.WindowsFilesystemProvider().collect(root)
+                            if row.details.get("parser") == "windows-filesystem-import")
+                    first = next(rows)
+                    self.assertEqual(first.details["file_path"], "a1")
+                    self.assertEqual(first.details["source_hashes"]["sha256"], hashlib.sha256(versions["a"]).hexdigest())
+                    if change == "replace":
+                        replacement = root / "replacement.tmp"
+                        replacement.write_bytes(versions["b"])
+                        replacement.replace(path)
+                    else:
+                        path.write_bytes(versions["b"])
+                        timestamp = path.stat().st_mtime_ns + 2_000_000_000
+                        os.utime(path, ns=(timestamp, timestamp))
+                    remaining = list(rows)
+                    self.assertEqual(len(remaining), 1)
+                    second = remaining[0]
+                    self.assertEqual(second.details["file_path"], "b2")
+                    self.assertEqual(second.details["source_hashes"]["sha256"], hashlib.sha256(versions["b"]).hexdigest())
+
+    def test_replacement_during_initial_hash_restarts_or_reports_change(self) -> None:
+        replacement_bytes = b"EntryNumber,FullPath\n1,b\n"
+        real_hashes = fs.file_hashes
+
+        def collect(root: Path, *, keep_changing: bool):
+            path = root / "MFT.csv"
+            path.write_bytes(b"EntryNumber,FullPath\n1,a\n")
+
+            def replace_then_hash(source):
+                if keep_changing or hash_file.call_count == 1:
+                    replacement = root / "replacement.tmp"
+                    replacement.write_bytes(replacement_bytes)
+                    replacement.replace(path)
+                return real_hashes(source)
+
+            with mock.patch.object(fs, "file_hashes", side_effect=replace_then_hash) as hash_file:
+                return list(fs.WindowsFilesystemProvider().collect(root))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            rows = collect(Path(tmp), keep_changing=False)
+            imported = [row for row in rows if row.details.get("parser") == "windows-filesystem-import"]
+            self.assertEqual([row.details["file_path"] for row in imported], ["b"])
+            self.assertEqual(imported[0].details["source_hashes"], {"sha256": hashlib.sha256(replacement_bytes).hexdigest()})
+            changing = collect(Path(tmp), keep_changing=True)
+            errors = [row for row in changing if row.artifact_type == "collection-error"]
+            self.assertEqual([row.details["reason"] for row in errors], ["changed during collection"])
+            self.assertFalse(any(row.details.get("parser") == "windows-filesystem-import" for row in changing))
+
+    def test_run_index_flags_replacement_after_first_csv_row(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / "MFT.csv"
+            path.write_bytes(b"EntryNumber,FullPath\n1,a1\n2,a2\n")
+            with mock.patch.dict(os.environ, {"RAPIDTRIAGE_COLLECTION_INDEX": "1"}):
+                files.enable_evidence_path_cache(root)
+            try:
+                rows = (row for row in fs.WindowsFilesystemProvider().collect(root)
+                        if row.details.get("parser") == "windows-filesystem-import")
+                self.assertEqual(next(rows).details["file_path"], "a1")
+                replacement = root / "replacement.tmp"
+                replacement.write_bytes(b"EntryNumber,FullPath\n1,b1\n2,b2\n")
+                replacement.replace(path)
+                remaining = list(rows)
+                self.assertEqual(len(remaining), 1)
+                self.assertEqual(remaining[0].details["source_hashes"], {})
+                checked = artifacts.checked_artifact_row(remaining[0].to_dict(), indexed=True)
+                self.assertEqual(checked["artifact_type"], "collection-error")
+                self.assertEqual(checked["details"]["reason"], "changed during collection")
+            finally:
+                files.disable_evidence_path_cache(root)
+
+    def test_hash_and_rows_share_bytes_even_if_a_rewrite_preserves_file_identity(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / "MFT.json"
+            original = b'[{"EntryNumber":1,"FullPath":"a"}]'
+            rewritten = original.replace(b'"a"', b'"b"')
+            path.write_bytes(original)
+            first_stat = path.stat()
+            real_hashes = fs.file_hashes
+
+            def rewrite_then_hash(source):
+                path.write_bytes(rewritten)
+                os.utime(path, ns=(first_stat.st_atime_ns, first_stat.st_mtime_ns))
+                return real_hashes(source)
+
+            # Model filesystems where a separate change timestamp is unavailable.
+            file_version = fs._import_source_version
+
+            def version(info):
+                return file_version(info)[:4]
+
+            with mock.patch.object(fs, "_import_source_version", side_effect=version), mock.patch.object(
+                fs, "file_hashes", side_effect=rewrite_then_hash,
+            ):
+                rows = _new_import_records(root)
+            self.assertEqual([row.details["file_path"] for row in rows], ["b"])
+            self.assertEqual(rows[0].details["source_hashes"], {"sha256": hashlib.sha256(rewritten).hexdigest()})
+
+    def test_spill_requires_scratch_outside_the_evidence(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / "MFT.csv"
+            header = b"EntryNumber,FullPath\n"
+            with mock.patch.object(fs.collection_index, "scratch_directory", return_value=None), mock.patch.object(
+                fs.tempfile, "TemporaryFile", side_effect=AssertionError("unexpected disk spill"),
+            ):
+                path.write_bytes(header + b"1,small\n")
+                self.assertEqual(_new_import_records(root)[0].details["file_path"], "small")
+                path.write_bytes(header + b"2,large\n" * (fs.IMPORT_MEMORY_LIMIT // 8 + 1))
+                rows = list(fs.WindowsFilesystemProvider().collect(root))
+            errors = [row for row in rows if row.artifact_type == "collection-error"]
+            self.assertEqual([row.details["errno"] for row in errors], [errno.ENOSPC])
 
 
 if __name__ == "__main__":
