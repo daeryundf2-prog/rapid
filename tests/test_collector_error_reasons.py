@@ -164,7 +164,9 @@ class SourceSpecificCodeTests(unittest.TestCase):
             broken_pipe = self.raised(lambda: os.write(write_end, b"x"))
         finally:
             os.close(write_end)
-        self.assertEqual(broken_pipe.errno, errno.EPIPE)
+        # The OS picks the number: POSIX raises EPIPE, Windows EINVAL for the same dead pipe.
+        # What must hold on both is the reason the examiner reads.
+        self.assertIn(broken_pipe.errno, {errno.EPIPE, errno.EINVAL})
         self.assertEqual(self.entry(broken_pipe)["reason"], "io")
         self.assertNotIn("next_action", self.entry(broken_pipe))
 
@@ -231,7 +233,9 @@ class RowReasonTests(unittest.TestCase):
             "io": lambda path: None,
             "corrupt": lambda path: path.write_bytes(b"not sqlite at all"),
         }
-        if os.geteuid() != 0:
+        # root reads anything, and Windows ignores ``chmod(0)`` — measured: the file stays
+        # readable there, so the case would assert a permission error that never happens.
+        if hasattr(os, "geteuid") and os.geteuid() != 0:
             cases["permission"] = unreadable
         for reason, prepare in cases.items():
             with self.subTest(reason=reason):

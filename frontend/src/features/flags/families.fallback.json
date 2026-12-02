@@ -1,5 +1,5 @@
 {
- "version": "0813dac6b2cc15eb",
+ "version": "31a6a534427b273c",
  "families": [
   {
    "id": "sam-account",
@@ -5747,7 +5747,9 @@
      "ts_kind": "logon-end"
     }
    ],
-   "rules": []
+   "rules": [
+    "antiforensics.admin_session_from_outside"
+   ]
   },
   {
    "id": "eventlog-record-candidate",
@@ -5846,7 +5848,9 @@
     }
    ],
    "aux_columns": [],
-   "rules": []
+   "rules": [
+    "antiforensics.powershell_hid_or_fetched_what_it_ran"
+   ]
   },
   {
    "id": "execution",
@@ -6987,7 +6991,9 @@
      "format": "number"
     }
    ],
-   "rules": []
+   "rules": [
+    "antiforensics.shell_history_fetched_and_ran_something"
+   ]
   },
   {
    "id": "linux-auth-log",
@@ -7072,7 +7078,9 @@
      "format": "number"
     }
    ],
-   "rules": []
+   "rules": [
+    "antiforensics.privileged_run_of_something_changeable"
+   ]
   },
   {
    "id": "linux-auditd",
@@ -7225,7 +7233,9 @@
      "format": "number"
     }
    ],
-   "rules": []
+   "rules": [
+    "antiforensics.linux_autorun_runs_something_changeable"
+   ]
   },
   {
    "id": "linux-systemd-unit",
@@ -7282,7 +7292,9 @@
      "format": "number"
     }
    ],
-   "rules": []
+   "rules": [
+    "antiforensics.linux_autorun_runs_something_changeable"
+   ]
   },
   {
    "id": "linux-ssh",
@@ -7545,7 +7557,9 @@
      "label": "위험 표시"
     }
    ],
-   "rules": []
+   "rules": [
+    "antiforensics.a_second_root_account"
+   ]
   },
   {
    "id": "linux-journald",
@@ -8309,7 +8323,9 @@
      }
     }
    ],
-   "rules": []
+   "rules": [
+    "antiforensics.launch_agent_runs_something_changeable"
+   ]
   },
   {
    "id": "macos-user-profile",
@@ -14036,7 +14052,9 @@
      "label": "참고"
     }
    ],
-   "rules": []
+   "rules": [
+    "antiforensics.saved_password_for_an_outside_host"
+   ]
   },
   {
    "id": "ssh-key-file",
@@ -18136,14 +18154,14 @@
    "id": "antiforensics.wmi_persistence_runs_a_command",
    "family": "wmi-persistence",
    "grade": "B",
-   "label_ko": "WMI 구독이 명령을 실행함",
-   "rationale_ko": "WMI 저장소의 영속화 후보에 명령·스크립트 후보가 붙어 있음: 사건이 나면 그것을 실행한다는 뜻(CommandLineEventConsumer·ActiveScriptEventConsumer).",
+   "label_ko": "WMI 소비자 표식 주변의 명령·스크립트 후보",
+   "rationale_ko": "WMI 저장소에서 소비자 클래스와 해당 유형의 명령·스크립트 문자열이 가까이 발견됐다. 구성된 속성, 구독 바인딩과 실제 실행 이력은 각각 별도의 근거가 필요하다.",
    "false_positive_ko": "관리 도구(SCCM·백신)가 만든 정상 구독, 저장소 조각에서 우연히 붙은 문자열.",
    "sources": [
     "https://attack.mitre.org/techniques/T1546/003/",
     "https://learn.microsoft.com/en-us/windows/win32/wmisdk/receiving-a-wmi-event"
    ],
-   "version": 1,
+   "version": 2,
    "status": "provisional",
    "params": {}
   },
@@ -18205,6 +18223,127 @@
    ],
    "version": 1,
    "status": "provisional",
+   "params": {}
+  },
+  {
+   "id": "antiforensics.saved_password_for_an_outside_host",
+   "family": "ssh-client-session",
+   "grade": "B",
+   "label_ko": "바깥 호스트의 비밀번호 저장",
+   "rationale_ko": "PuTTY·WinSCP 세션이 사설 대역 밖 호스트의 비밀번호를 저장해 둠: 사람 확인 없이 접속되고, 그 PC 를 쓰는 누구나 같은 곳에 들어간다(자료 반출 경로).",
+   "false_positive_ko": "사내 서버를 이름으로만 적어 둔 경우(대역을 알 수 없어 바깥으로 본다), 공용 테스트 서버, 본인 개인 서버.",
+   "sources": [
+    "https://attack.mitre.org/techniques/T1555/",
+    "https://attack.mitre.org/techniques/T1048/"
+   ],
+   "version": 1,
+   "status": "verified",
+   "params": {}
+  },
+  {
+   "id": "antiforensics.linux_autorun_runs_something_changeable",
+   "family": "linux-cron",
+   "grade": "B",
+   "label_ko": "바꿔 쓸 수 있는 것을 도는 예약 작업·서비스",
+   "rationale_ko": "cron·systemd 가 /tmp·/dev/shm·/var/tmp·/home 의 파일을 돌리거나 curl·/dev/tcp/·base64 -d 같은 토막을 담고 있음: 영속화(그 자리의 내용은 언제든 바뀐다).",
+   "false_positive_ko": "사용자 홈에서 도는 개인 스크립트, 패키지 업데이트 작업, 개발용 서비스 유닛.",
+   "sources": [
+    "https://attack.mitre.org/techniques/T1053/003/",
+    "https://attack.mitre.org/techniques/T1543/002/"
+   ],
+   "version": 1,
+   "status": "verified",
+   "params": {}
+  },
+  {
+   "id": "antiforensics.launch_agent_runs_something_changeable",
+   "family": "macos-launch-agent",
+   "grade": "B",
+   "label_ko": "바꿔 쓸 수 있는 것을 도는 자동 실행 (LaunchAgent)",
+   "rationale_ko": "LaunchAgent·LaunchDaemon 이 /tmp·/private/tmp·/var/tmp·/Users/Shared 의 파일을 돌리거나 내려받아 실행하는 토막을 담고 있음: 플리스트는 그대로 두고 알맹이만 바꾸면 로그인할 때마다 새 내용이 돈다.",
+   "false_positive_ko": "설치 중 임시 경로를 쓰는 업데이터, 개발용 래퍼 스크립트, 공유 폴더를 쓰는 사내 배포 도구.",
+   "sources": [
+    "https://attack.mitre.org/techniques/T1543/001/",
+    "https://developer.apple.com/library/archive/documentation/MacOSX/Conceptual/BPSystemStartup/Chapters/CreatingLaunchdJobs.html"
+   ],
+   "version": 1,
+   "status": "verified",
+   "params": {}
+  },
+  {
+   "id": "antiforensics.shell_history_fetched_and_ran_something",
+   "family": "linux-shell-history",
+   "grade": "B",
+   "label_ko": "내려받아 실행한 셸 명령",
+   "rationale_ko": "셸 이력에 curl·wget·/dev/tcp/·base64 -d 같은 토막이나 /tmp·/dev/shm·/var/tmp·/home 의 파일을 돌린 줄이 있음: 사람이 직접 친 것이라 누가 무엇을 했는지 바로 드러난다.",
+   "false_positive_ko": "설치 안내문을 그대로 따라 친 설치 명령, 개발 중 임시 스크립트 실행, 평범한 다운로드.",
+   "sources": [
+    "https://attack.mitre.org/techniques/T1059/004/",
+    "https://attack.mitre.org/techniques/T1105/"
+   ],
+   "version": 1,
+   "status": "verified",
+   "params": {}
+  },
+  {
+   "id": "antiforensics.privileged_run_of_something_changeable",
+   "family": "linux-auth-log",
+   "grade": "B",
+   "label_ko": "권한 올려 돌린 바꿔 쓸 수 있는 것",
+   "rationale_ko": "auth.log 의 sudo·CRON 줄이 /tmp·/dev/shm·/var/tmp·/home 의 파일을 돌리거나 내려받아 실행하는 토막을 담고 있음: 사용자가 지울 수 있는 셸 이력과 달리 시스템이 적는 로그이고, sudo 는 권한을 올린 실행이다.",
+   "false_positive_ko": "설치 안내문을 따라 친 sudo 설치 명령, 홈에서 도는 개인 cron 스크립트, 개발용 임시 실행.",
+   "sources": [
+    "https://attack.mitre.org/techniques/T1548/003/",
+    "https://attack.mitre.org/techniques/T1059/004/"
+   ],
+   "version": 1,
+   "status": "verified",
+   "params": {}
+  },
+  {
+   "id": "antiforensics.powershell_hid_or_fetched_what_it_ran",
+   "family": "powershell",
+   "grade": "A",
+   "label_ko": "숨기거나 받아서 돌린 PowerShell",
+   "rationale_ko": "PowerShell 이력에 -enc·FromBase64String(무엇을 돌렸는지 감춤), Invoke-Expression·DownloadString(받은 것을 그대로 실행), vssadmin delete shadows(되돌릴 방법 제거)가 있음: 관리 업무로는 설명되지 않는 형태다.",
+   "false_positive_ko": "설치 안내문을 그대로 붙여 넣은 설치 스크립트, 사내 배포 도구, 디스크 정리 중의 그림자 복사본 삭제.",
+   "sources": [
+    "https://attack.mitre.org/techniques/T1059/001/",
+    "https://attack.mitre.org/techniques/T1027/010/",
+    "https://attack.mitre.org/techniques/T1490/"
+   ],
+   "version": 1,
+   "status": "verified",
+   "params": {}
+  },
+  {
+   "id": "antiforensics.admin_session_from_outside",
+   "family": "eventlog-logon-session",
+   "grade": "A",
+   "label_ko": "바깥에서 들어온 관리자 세션",
+   "rationale_ko": "로그온 세션이 공인 주소에서 시작했고 같은 세션에 특권 할당(4672)이 있음: 바깥에서 들어온 것만으로는 원격 근무와 구별되지 않지만, 관리자 권한까지 받았다면 다르다. RDP 가 아닌 네트워크 로그온(SMB·WinRM)도 본다.",
+   "false_positive_ko": "VPN 을 거치지 않는 원격 관리, 사외 IP 를 쓰는 사내망, 클라우드 점프 호스트에서의 정상 운영 작업.",
+   "sources": [
+    "https://attack.mitre.org/techniques/T1078/",
+    "https://attack.mitre.org/techniques/T1021/001/"
+   ],
+   "version": 1,
+   "status": "verified",
+   "params": {}
+  },
+  {
+   "id": "antiforensics.a_second_root_account",
+   "family": "linux-user",
+   "grade": "A",
+   "label_ko": "root 말고 또 있는 uid 0 계정",
+   "rationale_ko": "root 가 아닌 계정이 uid 0 을 가짐: uid 가 권한을 정하므로 이름과 무관하게 root 와 똑같이 할 수 있고, root 로그인을 막아 두어도 이 계정은 들어온다. 권한이 필요하면 sudo 를 주지 uid 0 을 주지 않는다.",
+   "false_positive_ko": "오래된 시스템의 toor 계정, 복구용으로 일부러 둔 계정, 이관 중 남은 계정.",
+   "sources": [
+    "https://attack.mitre.org/techniques/T1136/001/",
+    "https://attack.mitre.org/techniques/T1078/003/"
+   ],
+   "version": 1,
+   "status": "verified",
    "params": {}
   },
   {

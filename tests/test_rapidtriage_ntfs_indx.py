@@ -14,6 +14,7 @@ import unittest
 from pathlib import Path
 
 from rapidtriage.artifacts.windows.filesystem import (
+    build_indx_entry_record,
     collect_ntfs_indx_artifacts,
     is_native_indx_path,
 )
@@ -128,6 +129,18 @@ class IndxParserTests(unittest.TestCase):
         self.assertEqual(len(slack), 1)
         self.assertTrue(slack[0]["also_in_allocated"])
         self.assertIn("name-also-allocated-in-same-node", slack[0]["warnings"])
+
+    def test_slack_name_requires_same_record_and_sequence_to_match_live_entry(self) -> None:
+        for record, sequence in ((88, 1), (64, 2)):
+            with self.subTest(record=record, sequence=sequence):
+                entry = bytearray(index_entry(record, "alpha.txt", DELETED))
+                struct.pack_into("<Q", entry, 0, file_ref(record, sequence))
+                rows, scan = parse_indx_blob(standard_buffer(bytes(entry)))
+                slack = rows[-1]
+                details = build_indx_entry_record(Path("sample.indx"), slack, 2, scan, {}, "demo").details
+                self.assertFalse(slack["also_in_allocated"])
+                self.assertEqual(details["recovery"]["candidate_kind"], "deleted-entry")
+                self.assertIsNone(details["in_use"])
 
     def test_implausible_filetime_is_rejected_with_a_reason(self) -> None:
         broken = bytearray(index_entry(66, "ghost.txt", DELETED))

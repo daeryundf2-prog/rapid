@@ -8,9 +8,11 @@ key/value candidates, corrupt input producing no rows, the caps and their
 
 from __future__ import annotations
 
+import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from rapidtriage.artifacts.windows.browser import (
     BrowserRowContext,
@@ -30,6 +32,7 @@ from rapidtriage.artifacts.windows.browser_webstorage import (
     parse_local_storage_key,
     web_storage_directories,
 )
+from rapidtriage.core.link_safe_walk import RootLinkGuard
 from rapidtriage.core.triage_rules.catalog import load_catalog
 from tests import messenger_fixtures as fx
 
@@ -224,6 +227,43 @@ class IndexedDbDecodeTests(unittest.TestCase):
 
 
 class SessionStorageDecodeTests(unittest.TestCase):
+    def test_malformed_value_does_not_corrupt_a_valid_utf8_key(self) -> None:
+        key = "\x01색"
+        with tempfile.TemporaryDirectory() as tmp:
+            store = session_storage_store(Path(tmp), [(b"map-7-" + key.encode(), 1, b"\x01ab")])
+            entry, = decode(store, SESSION_STORAGE).entries
+        self.assertEqual(entry["storage_key"], key)
+        self.assertEqual(entry["storage_key_encoding"], "utf-8")
+        self.assertEqual(entry["value_encoding"], "invalid-utf-16le")
+
+    def test_invalid_utf8_key_reports_truncated_hex(self) -> None:
+        key = b"\xff" * 80
+        with tempfile.TemporaryDirectory() as tmp:
+            store = session_storage_store(Path(tmp), [(b"map-7-" + key, 1, b"")])
+            entry, = decode(store, SESSION_STORAGE).entries
+        self.assertEqual(entry["storage_key_encoding"], "invalid-utf-8")
+        self.assertEqual(entry["storage_key_hex"], key[:64].hex())
+        self.assertTrue(entry["storage_key_truncated"])
+
+    def test_marked_ascii_candidate_preserves_source_and_value_masking(self) -> None:
+        raw = b"\x01" + b"a" * 70
+        with tempfile.TemporaryDirectory() as tmp:
+            profile = Path(tmp)
+            session_storage_store(profile, [(b"map-7-\x01draft", 1, raw), (b"map-7-\x01password", 2, raw)])
+            context = BrowserRowContext(provider="p", user="demo", browser="chrome", profile="Default")
+            entries = {
+                row.details["storage_key"]: row.details
+                for row in collect_chromium_web_storage_rows(context, profile, WebStorageBudget(5))
+                if row.artifact_type == "browser-web-storage-entry"
+            }
+        candidate = entries["draft"]
+        self.assertEqual(candidate["storage_key_utf8"], "\x01draft")
+        self.assertEqual(candidate["storage_key_hex"], b"\x01draft".hex())
+        self.assertEqual(candidate["source_value_hex"], raw[:64].hex())
+        self.assertTrue(candidate["source_value_hex_truncated"])
+        self.assertTrue(entries["password"]["value_masked"])
+        self.assertNotIn("source_value_hex", entries["password"])
+
     def test_namespace_index_resolves_the_origin_of_map_rows(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             directory = session_storage_store(
@@ -471,6 +511,60 @@ class ProviderIntegrationTests(unittest.TestCase):
             self.assertTrue(details["timestamp"])
         hosts = {str(row["details"]["host"]) for row in origins}
         self.assertEqual(hosts, {"mail.google.com", "news.example.org"})
+
+    def test_session_storage_decodes_utf8_keys_and_raw_utf16_values(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = session_storage_store(
+                Path(tmp),
+                [
+                    (b"map-7-" + key.encode(), index, value.encode("utf-16le"))
+                    for index, (key, value) in enumerate([("색", "초안"), ("\x01색", "ā")], start=1)
+                ],
+            )
+            entries = entries_by_key(decode(directory, SESSION_STORAGE))
+        self.assertEqual(set(entries), {"색", "\x01색"})
+        self.assertEqual(entries["색"]["value_text"], "초안")
+        self.assertEqual(entries["\x01색"]["value_text"], "ā")
+        self.assertEqual(entries["색"]["storage_key_encoding"], "utf-8")
+        self.assertEqual(entries["색"]["value_encoding"], "utf-16le")
+
+    def test_web_storage_entry_timestamp_belongs_to_its_source_file(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            store = local_storage_store(
+                root.joinpath("Users", "demo", *CHROME), [(ls_key("https://test.example", "note"), 1, ls_value("abc"))]
+            )
+            (store / "CURRENT").touch()
+            os.utime(store / "CURRENT", (1577836800,) * 2)
+            os.utime(store / "000003.ldb", (946684800,) * 2)
+            rows = {r.artifact_type: r.details for r in WindowsBrowserArtifactsProvider().collect(root)}
+        entry = rows["browser-web-storage-entry"]
+        self.assertEqual(entry["source_file_name"], "000003.ldb")
+        self.assertTrue(entry["source_file_modified_at"].startswith("2000-01-01"))
+        self.assertEqual(entry["timestamp"], entry["source_file_modified_at"])
+        self.assertTrue(rows["browser-web-storage-origin"]["timestamp"].startswith("2020-01-01"))
+
+    def test_web_storage_respects_collection_root_guard_on_directories_and_files(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            profile = root.joinpath("Users", "demo", *CHROME)
+            local = local_storage_store(profile, [(ls_key("https://test.example", "keep"), 1, ls_value("abc"))])
+            refused_file = local / "000004.ldb"
+            refused_file.write_bytes(table([(ls_key("https://test.example", "omit"), 2, ls_value("abc"))]))
+            refused_dir = session_storage_store(profile, [(b"map-7-skip", 1, "text".encode("utf-16le"))])
+            consulted = set()
+
+            def allows(guard, path):
+                if Path(guard._root) == root:
+                    consulted.add(Path(path))
+                    return Path(path) not in {refused_dir, refused_file}
+                return True
+
+            with patch.object(RootLinkGuard, "allows", new=allows):
+                rows = list(WindowsBrowserArtifactsProvider().collect(root))
+        self.assertTrue({local, refused_dir, refused_file}.issubset(consulted))
+        keys = [r.details["storage_key"] for r in rows if r.artifact_type == "browser-web-storage-entry"]
+        self.assertEqual(keys, ["keep"])
 
     def test_profiles_without_web_storage_emit_no_rows(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

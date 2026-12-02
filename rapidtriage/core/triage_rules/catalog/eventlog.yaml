@@ -515,7 +515,8 @@ families:
     label: 로그오프 시각
     format: time
     ts_kind: logon-end
-  rules: []
+  rules:
+  - antiforensics.admin_session_from_outside
 - id: eventlog-record-candidate
   label: EVTX 레코드 후보
   types:
@@ -574,7 +575,8 @@ families:
     aliases:
     - user_name
   aux_columns: []
-  rules: []
+  rules:
+  - antiforensics.powershell_hid_or_fetched_what_it_ran
 rules:
 - id: eventlog.rdp_external_ip
   family: eventlog-event
