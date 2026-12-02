@@ -16,6 +16,7 @@ from ...core.forensic_accuracy import build_accuracy_gate
 from ...core.models import ArtifactRecord
 from ...core.safe_xml import UnsafeXmlError, safe_xml_parse
 from ...core.sqlite_snapshot import sqlite_snapshot_reference
+from ...core.wmi import WMI_COMMAND
 from .._walk import iter_evidence_paths, sorted_evidence_files
 from .antiforensics import collect_bitlocker_recovery_key_files
 from .common import (
@@ -6838,12 +6839,12 @@ def wmi_persistence_candidates(occurrences: Sequence[Mapping[str, object]]) -> l
         window = unique_strings([str(item.get("text") or "") for item in nearby(string_offset)])
         marker_names = {name for name, _ in WMI_PERSISTENCE_CLASS_MARKERS}
         wql = [value for value in window if WMI_WQL_RE.search(value)][:10]
-        script = [value for value in window if WMI_SCRIPT_TOKEN_RE.search(value)][:10]
-        commands = [
-            value
-            for value in window
-            if WINDOWS_PATH_RE.search(value) or any(lolbin in value.lower() for lolbin in TASK_LOLBINS)
-        ][:10]
+        script = []
+        commands = []
+        if matched[0][0] == "ActiveScriptEventConsumer":
+            script = [value for value in window if WMI_SCRIPT_TOKEN_RE.search(value)][:10]
+        elif matched[0][0] == "CommandLineEventConsumer":
+            commands = [value for value in window if WMI_COMMAND.match(value)][:10]
         urls = regex_candidates(window, URL_RE)[:10]
         properties = [name for name in WMI_PERSISTENCE_PROPERTY_MARKERS if any(name in value for value in window)]
         # 구조를 모르는 상태에서 "이름"으로 볼 수 있는 최대치: 창 안의 짧은
