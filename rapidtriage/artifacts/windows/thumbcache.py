@@ -3,9 +3,9 @@
 Field layout follows the libyal ``libwtcdb`` specification "Windows Explorer
 Thumbnail Cache database file format" (revision 0.0.7, May 2024):
 
-* file header, 24 bytes: ``CMMM`` signature, format version, cache type, offset
-  to first cache entry, offset to first available cache entry, number of cache
-  entries.
+* file header, 24 bytes: ``CMMM`` signature, format version and cache type.
+  Versions 20/21 then store first-entry offset, available offset and entry
+  count. Versions 30/31/32 store a reserved word and the two offsets.
 * cache entry, variable size: ``CMMM`` signature, cache entry size, entry hash
   (8 bytes), [format version 20 only] file extension (8 bytes UTF-16),
   identifier string size, padding size, data size, unknown, data checksum
@@ -34,6 +34,9 @@ from pathlib import Path
 from ..media import (
     DECODABLE_IMAGE_FORMATS,
     decode_image_bytes,
+    header_pixel_size,
+    pillow_image,
+    pixel_limit_reason,
     safe_thumbnail_preview,
     sniff_image_format,
 )
@@ -161,13 +164,18 @@ def parse_thumbcache_file(
             "entries_truncated": False,
             "decoded_image_count": 0,
         }
+    start = int(header["entry_scan_offset"])  # type: ignore[arg-type]
+    available = int(header["first_available_entry_offset"])  # type: ignore[arg-type]
+    # Bound the entire parser, including payload decoding, to the allocated bytes.
+    allocated = blob[:available]
+    entries_in_unread_tail = start < available and available > len(blob)
     entries = list(
         iter_thumbcache_entries(
-            blob,
+            allocated,
             format_version=int(header["format_version"]),  # type: ignore[arg-type]
-            start_offset=int(header["entry_scan_offset"]),  # type: ignore[arg-type]
+            start_offset=start,
             entry_limit=entry_limit,
-            scan_truncated=bool(header["scan_truncated"]),
+            scan_truncated=entries_in_unread_tail and bool(header["scan_truncated"]),
         )
     )
     truncated = len(entries) > entry_limit
@@ -177,7 +185,7 @@ def parse_thumbcache_file(
         "entry_limit": entry_limit,
         "entries": entries,
         "entry_count": len(entries),
-        "entries_truncated": truncated or bool(header["scan_truncated"]),
+        "entries_truncated": truncated or entries_in_unread_tail,
         "decoded_image_count": sum(1 for entry in entries if entry.get("decode_status") == "decoded"),
     }
 
@@ -207,9 +215,17 @@ def parse_thumbcache_header(blob: bytes) -> dict[str, object]:
             "reported_entry_count": 0,
             "entry_scan_offset": 0,
         }
-    version, cache_type, first_entry, first_available, entry_count = struct.unpack_from("<5I", blob, 4)
+    version, cache_type = struct.unpack_from("<2I", blob, 4)
+    if version in (30, 31, 32):
+        first_entry, first_available = struct.unpack_from("<2I", blob, 16)
+        entry_count = None
+    elif version in (20, 21):
+        first_entry, first_available, entry_count = struct.unpack_from("<3I", blob, 12)
+    else:
+        first_entry = first_available = entry_count = None
     status = "parsed" if version in ENTRY_HEADER_SIZES else "unsupported-format-version"
-    scan_offset = first_entry if FILE_HEADER_SIZE <= first_entry < len(blob) else FILE_HEADER_SIZE
+    if first_entry is not None and not FILE_HEADER_SIZE <= first_entry <= first_available:
+        status = "invalid-entry-range"
     type_names = CACHE_TYPE_NAMES.get(version, ())
     return {
         "header_status": status,
@@ -217,10 +233,10 @@ def parse_thumbcache_header(blob: bytes) -> dict[str, object]:
         "format_version_label": FORMAT_VERSION_LABELS.get(version, ""),
         "cache_type": int(cache_type),
         "cache_type_name": type_names[cache_type] if cache_type < len(type_names) else "",
-        "first_entry_offset": int(first_entry),
-        "first_available_entry_offset": int(first_available),
-        "reported_entry_count": int(entry_count),
-        "entry_scan_offset": int(scan_offset),
+        "first_entry_offset": first_entry,
+        "first_available_entry_offset": first_available,
+        "reported_entry_count": entry_count,
+        "entry_scan_offset": first_entry,
     }
 
 
@@ -309,7 +325,7 @@ def parse_thumbcache_entry(
             entry["decode_reason"] = f"항목이 읽기 상한({len(blob)}바이트) 뒤까지 이어집니다. 더 큰 상한으로 다시 읽어야 합니다."
         else:
             entry["decode_status"] = "entry-size-out-of-range"
-            entry["decode_reason"] = f"항목 크기 {entry_size}바이트가 파일에 남은 데이터를 넘습니다(절단된 캐시 또는 손상)."
+            entry["decode_reason"] = f"항목 크기 {entry_size}바이트가 파일에 남은 할당 범위를 넘습니다(절단된 캐시 또는 손상)."
         return entry
     identifier_offset = offset + header_size
     if identifier_size > THUMBCACHE_MAX_IDENTIFIER_BYTES or identifier_offset + identifier_size > offset + entry_size:
@@ -348,6 +364,21 @@ def parse_thumbcache_entry(
     if data_format not in DECODABLE_IMAGE_FORMATS:
         entry["decode_status"] = "decoder-unsupported-format"
         entry["decode_reason"] = f"{data_format} 데이터는 번들 디코더가 픽셀로 복원하지 못하는 형식입니다."
+        return entry
+    size = header_pixel_size(data)
+    if size is None:
+        if pillow_image() is None:
+            entry["decode_status"] = "decoder-unavailable"
+            entry["decode_reason"] = "이미지 헤더 크기를 확인하는 Pillow 모듈을 사용할 수 없습니다."
+            return entry
+        entry["decode_status"] = "image-decode-failed"
+        entry["decode_reason"] = "디코더가 이미지 헤더에서 크기를 확인하지 못했습니다."
+        return entry
+    limit_reason = pixel_limit_reason(size)
+    if limit_reason:
+        entry["decode_status"] = "decoder-pixel-limit"
+        entry["decode_reason"] = limit_reason
+        entry["width"], entry["height"] = size
         return entry
     image, decoder, decode_error = decode_image_bytes(data, data_format)
     if image is None:

@@ -37,7 +37,8 @@ families:
   - key: risk_score
     label: 위험 점수
     format: number
-  rules: []
+  rules:
+  - antiforensics.shell_history_fetched_and_ran_something
 # artifacts/linux.py:322-350 (collect_auth_logs) + parse_auth_log_line (linux.py:573-586):
 # event_type, timestamp_hint, process_hint, message, risk_flags, risk_score; user / src_ip /
 # src_port / command / pid come from the AUTH_PATTERNS groups (linux.py:47-53) that matched.
@@ -93,7 +94,8 @@ families:
   - key: risk_score
     label: 위험 점수
     format: number
-  rules: []
+  rules:
+  - antiforensics.privileged_run_of_something_changeable
 # artifacts/linux.py:353-381 (collect_auditd_logs) + parse_auditd_line (linux.py:384-411):
 # event_type, timestamp, audit_serial, uid, auid, ses, comm, exe, cwd, name, key, success,
 # raw_preview, risk_flags, risk_score.
@@ -190,7 +192,8 @@ families:
   - key: risk_score
     label: 위험 점수
     format: number
-  rules: []
+  rules:
+  - antiforensics.linux_autorun_runs_something_changeable
 # artifacts/linux.py:692-720 (collect_systemd_units) + parse_systemd_unit (linux.py:723-748):
 # unit_name, exec_start, exec_start_pre, user, description, wanted_by, risk_flags, risk_score.
 - id: linux-systemd-unit
@@ -226,7 +229,8 @@ families:
   - key: risk_score
     label: 위험 점수
     format: number
-  rules: []
+  rules:
+  - antiforensics.linux_autorun_runs_something_changeable
 # artifacts/linux.py:239-291 (collect_ssh_artifacts) + parse_authorized_key (linux.py:294-309).
 # authorized_keys: user, key_type, key_comment, options, key_sha256, raw_preview, risk_flags.
 # known_hosts: user, host_pattern, raw_preview. One family: both answer "이 계정이 어떤 SSH 상대를
@@ -397,7 +401,8 @@ families:
     format: number
   - key: risk_flags
     label: 위험 표시
-  rules: []
+  rules:
+  - antiforensics.a_second_root_account
 # artifacts/journald.py:134-148 (_row / _diagnostic) + journald.py:304-310 (entry):
 # timestamp, boot_id, sequence_number, journal_state, length, entry_array_offset, data_offsets,
 # realtime_raw, monotonic_raw, compact, keyed_hash, limitations, coverage_status, source_offset;

@@ -492,6 +492,40 @@ class SameFolderSpellingTests(unittest.TestCase):
             variant.write_text("b" * 64 + "\n", encoding="utf-8")
             self.assertEqual(self.check(self.case, variant), 422)
 
+    def test_a_root_spelling_wins_over_the_one_the_caller_typed(self) -> None:
+        """A path already inside a root still takes the root's spelling.
+
+        ``evidence`` *is* under ``Evidence`` where paths compare case-folded, so the early
+        "already inside" return handed back the caller's spelling and the run recorded a folder
+        name the examiner never allowed.
+
+        ``PureWindowsPath`` gives that comparison on any machine — this holds without a Windows
+        volume, and the Windows CI job that caught it stays green for the same reason.
+        """
+        from rapidtriage.api.app.analyses import same_folder_spelling
+
+        root = PureWindowsPath(r"C:\cases\Evidence")
+        typed = PureWindowsPath(r"C:\cases\evidence\sub\demo.csv")
+        self.assertTrue(typed.is_relative_to(root), "the flavour under test must compare case-folded")
+        # Compared as text on purpose: these paths are *equal* to each other, which is the whole
+        # problem — what differs is the spelling that gets recorded.
+        self.assertEqual(str(same_folder_spelling(typed, [root])), r"C:\cases\Evidence\sub\demo.csv")
+
+    def test_the_deepest_root_is_the_one_whose_spelling_is_taken(self) -> None:
+        from rapidtriage.api.app.analyses import same_folder_spelling
+
+        outer = PureWindowsPath(r"C:\Cases")
+        inner = PureWindowsPath(r"C:\cases\Evidence")
+        typed = PureWindowsPath(r"C:\CASES\EVIDENCE\demo.csv")
+        self.assertEqual(str(same_folder_spelling(typed, [outer, inner])), r"C:\cases\Evidence\demo.csv")
+
+    def test_a_path_whose_spelling_already_matches_is_left_alone(self) -> None:
+        from rapidtriage.api.app.analyses import same_folder_spelling
+
+        feed = self.case / "sub" / "demo.csv"
+        self.assertEqual(str(same_folder_spelling(feed, [self.case])), str(feed))
+        self.assertEqual(str(same_folder_spelling(feed, [self.base])), str(feed))
+
     def test_a_link_spelling_outside_the_roots_is_refused_before_it_is_followed(self) -> None:
         # PR #163 review P3: the outside part is lstat-ed, never followed (a link there could
         # name a network share), and a link is refused as before #18.

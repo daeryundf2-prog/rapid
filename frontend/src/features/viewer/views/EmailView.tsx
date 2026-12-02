@@ -32,7 +32,6 @@ interface EmailViewProps {
 export function EmailView({ runId, preview, terms, onCopy, selection }: EmailViewProps) {
   const email = preview.email || {};
   const messages = email.messages || [];
-  const threads = email.conversation_view?.threads || [];
   const diagnostics = email.parse_diagnostics || {};
   const pattern = keywordPattern(terms);
   const partial = Boolean(
@@ -42,8 +41,13 @@ export function EmailView({ runId, preview, terms, onCopy, selection }: EmailVie
   );
   const [packages, setPackages] = useState<Record<string, EmailAttachmentPackage | string>>({});
   const [showAll, setShowAll] = useState(false);
-  const shown =
-    !selection || showAll ? messages : "message" in selection ? [selection.message] : ([] as EmailMessage[]);
+  const wholeMailbox = !selection || showAll;
+  const threads = wholeMailbox ? (email.conversation_view?.threads ?? []) : [];
+  const shown = wholeMailbox
+    ? messages
+    : "message" in selection
+      ? [selection.message]
+      : ([] as EmailMessage[]);
 
   const loadPackage = async (messageIndex: number, attachmentIndex: number) => {
     const key = `${messageIndex}:${attachmentIndex}`;
@@ -68,10 +72,12 @@ export function EmailView({ runId, preview, terms, onCopy, selection }: EmailVie
           메일함 일부만 해석했습니다(크기·개수 한도). 전체 메일함으로 단정하지 마세요.
         </p>
       ) : null}
-      <p className="viewer-note">
-        메시지 {email.message_count ?? messages.length}개{threads.length ? ` · 대화 ${threads.length}개` : ""}
-      </p>
-      {selection && !showAll ? (
+      {wholeMailbox ? (
+        <p className="viewer-note">
+          메시지 {email.message_count ?? messages.length}개
+          {threads.length ? ` · 대화 ${threads.length}개` : ""}
+        </p>
+      ) : (
         <p
           className={"reason" in selection ? "viewer-warning" : "viewer-note"}
           role="note"
@@ -84,7 +90,7 @@ export function EmailView({ runId, preview, terms, onCopy, selection }: EmailVie
             메일함 전체 보기
           </button>
         </p>
-      ) : null}
+      )}
       {preview.redacted ? <RedactionNote /> : null}
       {/*
         "메일이 어떻게 왔다갔다했는지": the server already groups the mailbox into threads

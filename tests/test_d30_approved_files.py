@@ -28,7 +28,7 @@ class ApprovedFileTests(unittest.TestCase):
 
     def test_rule_replacement_after_approval_is_refused_before_parsing(self):
         path = self.evidence / "rules.json"
-        path.write_text('{"rules":[{"id":"original","keywords":["one"]}]}')
+        path.write_text('{"rules":[{"id":"original","keywords":["one"]}]}', encoding="utf-8")
         request = self.approve(rules=str(path))
         replacement = self.evidence / "revision"
         replacement.write_bytes(path.read_bytes())
@@ -45,7 +45,7 @@ class ApprovedFileTests(unittest.TestCase):
 
     def test_single_feed_replacement_after_approval_is_refused(self):
         path = self.evidence / "feed.sha256"
-        path.write_text(hashlib.sha256(b"example").hexdigest())
+        path.write_text(hashlib.sha256(b"example").hexdigest(), encoding="utf-8")
         request = self.approve(known_good_hash_feeds=[str(path)])
         replacement = self.evidence / "revision"
         replacement.write_bytes(path.read_bytes())
@@ -58,11 +58,11 @@ class ApprovedFileTests(unittest.TestCase):
         from fastapi import HTTPException
 
         path = self.evidence / "feed.sha256"
-        path.write_text("0" * 64)
+        path.write_text("0" * 64, encoding="utf-8")
         request = self.approve(known_good_hash_feeds=[str(path)])
         job = RunJob(run_id="synthetic", request=request, status="failed")
         self.assertEqual(check_retry_paths(job, resume=False).approved_inputs, request.approved_inputs)
-        path.write_text("updated")
+        path.write_text("updated", encoding="utf-8")
         with self.assertRaises(HTTPException) as refused:
             check_retry_paths(job, resume=True)
         self.assertIn("changed", refused.exception.detail)
