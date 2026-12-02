@@ -1,0 +1,257 @@
+WSL, no other QA test job from this lane running; CI=1; VITEST_MAX_WORKERS=1
+$ cd /home/dori/wt-winreview/frontend && npm run typecheck && npm test && npm run lint
+v22.22.2
+
+> rapidtriage-frontend@0.1.0 typecheck
+> tsc --noEmit
+
+
+> rapidtriage-frontend@0.1.0 test
+> vitest run
+
+
+ RUN  v5.0.1 /home/dori/wt-winreview/frontend
+
+Not implemented: navigation to another Document
+Not implemented: Window's focus() method
+
+ Test Files  162 passed | 1 skipped (163)
+      Tests  1763 passed | 3 skipped (1766)
+   Start at  15:10:24
+   Duration  455.10s (tests 49%, environment 33%, setup 8%, import 5%, transform 4%)
+
+Environment  jsdom was created 163 times · 143.18s total, 33% of tracked time
+             create it once per worker with pool: 'vmThreads' (keeps per-file isolation) or isolate: false (shares it across files)
+             learn more: https://vitest.dev/guide/improving-performance#test-environments
+
+
+> rapidtriage-frontend@0.1.0 lint
+> biome check .
+
+src/features/grid/columnNote.test.tsx:121:34 lint/complexity/noUselessFragments  FIXABLE  ━━━━━━━━━━
+
+  i This fragment is unnecessary.
+  
+    120 │   it("a copy-time cell carries the word 사본 with its tooltip, not italics alone", () => {
+  > 121 │     const { container } = render(<>{modifiedCell(copy, "2026-11-26 07:35:56 KST")}</>);
+        │                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    122 │     const cell = container.querySelector("[data-testid=files-copy-time]") as HTMLElement;
+    123 │     expect(cell.querySelector(".grid-copy-mark")?.textContent).toBe("사본");
+  
+  i A fragment is redundant if it contains only one child, or if it is the child of a html element, and is not a keyed fragment.
+  
+  i Unsafe fix: Remove the Fragment
+  
+    121 │ ····const·{·container·}·=·render(<>{modifiedCell(copy,·"2026-11-26·07:35:56·KST")}</>);
+        │                                  ---                                             ----  
+
+src/features/grid/columns/searchMatch.test.tsx:157:34 lint/complexity/noUselessFragments  FIXABLE  ━━━━━━━━━━
+
+  i This fragment is unnecessary.
+  
+    155 │     expect(headers).toContain("판정");
+    156 │     expect(row.fields.matchField).toBe("본문");
+  > 157 │     const { container } = render(<>{matchContextCell(row)}</>);
+        │                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    158 │     expect(container.querySelector("mark")?.textContent).toBe("Invoice");
+    159 │     expect(container.textContent).not.toContain("{");
+  
+  i A fragment is redundant if it contains only one child, or if it is the child of a html element, and is not a keyed fragment.
+  
+  i Unsafe fix: Remove the Fragment
+  
+    157 │ ····const·{·container·}·=·render(<>{matchContextCell(row)}</>);
+        │                                  ---                     ----  
+
+src/app/shell.css:713:3 lint/style/noDescendingSpecificity ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+  ! Descending specificity selector found. This selector specificity is (0, 2, 0)
+  
+    711 │      of vanishing behind the seal and 실행, and the search gives way down to its placeholder width.
+    712 │      (Own block with .topbar scope so other phone rules for .topbar-case stay untouched.) */
+  > 713 │   .topbar .topbar-case {
+        │   ^^^^^^^^^^^^^^^^^^^^
+    714 │     max-width: 50%;
+    715 │   }
+  
+  i This selector specificity is (0, 4, 0)
+  
+    692 │      theme/help buttons step aside until it loses focus), so the query stays readable. */
+    693 │   .topbar:has(.global-search:focus-within) .brand,
+  > 694 │   .topbar:has(.global-search:focus-within) .topbar-case,
+        │   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    695 │   .topbar:has(.global-search:focus-within) .topbar-actions {
+    696 │     display: none;
+  
+  i Descending specificity selector may not be applied. Consider rearranging the order of the selectors. See MDN web docs for more details.
+  
+
+src/app/shell.css:816:1 lint/style/noDescendingSpecificity ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+  ! Descending specificity selector found. This selector specificity is (0, 1, 0)
+  
+    814 │ }
+    815 │ 
+  > 816 │ .status-text {
+        │ ^^^^^^^^^^^^
+    817 │   overflow: hidden;
+    818 │   text-overflow: ellipsis;
+  
+  i This selector specificity is (0, 2, 0)
+  
+    791 │ }
+    792 │ 
+  > 793 │ .status-group > .status-text {
+        │ ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    794 │   flex: 0 1 auto;
+    795 │   min-width: 0;
+  
+  i Descending specificity selector may not be applied. Consider rearranging the order of the selectors. See MDN web docs for more details.
+  
+
+src/features/filters/filters.css:123:1 lint/style/noDescendingSpecificity ━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+  ! Descending specificity selector found. This selector specificity is (0, 1, 0)
+  
+    121 │ }
+    122 │ 
+  > 123 │ .filter-trigger {
+        │ ^^^^^^^^^^^^^^^
+    124 │   display: inline-flex;
+    125 │   align-items: center;
+  
+  i This selector specificity is (0, 2, 0)
+  
+    32 │ }
+    33 │ 
+  > 34 │ .filter-row .filter-trigger {
+       │ ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    35 │   flex-shrink: 1;
+    36 │   min-width: 0;
+  
+  i Descending specificity selector may not be applied. Consider rearranging the order of the selectors. See MDN web docs for more details.
+  
+
+src/features/viewer/viewer.css:1042:1 lint/style/noDescendingSpecificity ━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+  ! Descending specificity selector found. This selector specificity is (0, 1, 1)
+  
+    1040 │ }
+    1041 │ 
+  > 1042 │ .image-thumb span {
+         │ ^^^^^^^^^^^^^^^^^
+    1043 │   max-width: 100%;
+    1044 │   overflow: hidden;
+  
+  i This selector specificity is (0, 1, 2)
+  
+    322 │ }
+    323 │ 
+  > 324 │ .viewer-tabs-unavailable li > span {
+        │ ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    325 │   color: var(--text-muted);
+    326 │ }
+  
+  i Descending specificity selector may not be applied. Consider rearranging the order of the selectors. See MDN web docs for more details.
+  
+
+src/features/viewer/viewer.css:1063:1 lint/style/noDescendingSpecificity ━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+  ! Descending specificity selector found. This selector specificity is (0, 1, 1)
+  
+    1061 │ }
+    1062 │ 
+  > 1063 │ .email-threads li {
+         │ ^^^^^^^^^^^^^^^^^
+    1064 │   margin-bottom: var(--space-1);
+    1065 │ }
+  
+  i This selector specificity is (0, 1, 2)
+  
+    313 │ }
+    314 │ 
+  > 315 │ .viewer-tabs-unavailable li + li {
+        │ ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    316 │   margin-top: var(--space-1);
+    317 │ }
+  
+  i Descending specificity selector may not be applied. Consider rearranging the order of the selectors. See MDN web docs for more details.
+  
+
+src/features/viewer/viewer.css:1080:1 lint/style/noDescendingSpecificity ━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+  ! Descending specificity selector found. This selector specificity is (0, 1, 1)
+  
+    1078 │ }
+    1079 │ 
+  > 1080 │ .email-share-links li {
+         │ ^^^^^^^^^^^^^^^^^^^^^
+    1081 │   display: flex;
+    1082 │   flex-wrap: wrap;
+  
+  i This selector specificity is (0, 1, 2)
+  
+    313 │ }
+    314 │ 
+  > 315 │ .viewer-tabs-unavailable li + li {
+        │ ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    316 │   margin-top: var(--space-1);
+    317 │ }
+  
+  i Descending specificity selector may not be applied. Consider rearranging the order of the selectors. See MDN web docs for more details.
+  
+
+src/features/viewer/viewer.css:1110:1 lint/style/noDescendingSpecificity ━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+  ! Descending specificity selector found. This selector specificity is (0, 1, 1)
+  
+    1108 │ }
+    1109 │ 
+  > 1110 │ .email-attachments li {
+         │ ^^^^^^^^^^^^^^^^^^^^^
+    1111 │   display: flex;
+    1112 │   flex-wrap: wrap;
+  
+  i This selector specificity is (0, 1, 2)
+  
+    313 │ }
+    314 │ 
+  > 315 │ .viewer-tabs-unavailable li + li {
+        │ ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    316 │   margin-top: var(--space-1);
+    317 │ }
+  
+  i Descending specificity selector may not be applied. Consider rearranging the order of the selectors. See MDN web docs for more details.
+  
+
+src/features/viewer/viewer.css:1149:1 lint/style/noDescendingSpecificity ━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+  ! Descending specificity selector found. This selector specificity is (0, 1, 1)
+  
+    1147 │ }
+    1148 │ 
+  > 1149 │ .media-cues li {
+         │ ^^^^^^^^^^^^^^
+    1150 │   display: flex;
+    1151 │   align-items: flex-start;
+  
+  i This selector specificity is (0, 1, 2)
+  
+    313 │ }
+    314 │ 
+  > 315 │ .viewer-tabs-unavailable li + li {
+        │ ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    316 │   margin-top: var(--space-1);
+    317 │ }
+  
+  i Descending specificity selector may not be applied. Consider rearranging the order of the selectors. See MDN web docs for more details.
+  
+
+Checked 540 files in 2s. No fixes applied.
+Found 8 warnings.
+Found 2 infos.
+
+real	8m35.974s
+user	9m38.797s
+sys	0m49.701s
+[exit=0]

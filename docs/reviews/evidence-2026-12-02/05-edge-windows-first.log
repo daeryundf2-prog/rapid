@@ -1,0 +1,9 @@
+> Windows Node: node "$QC\tmp\edge-flow.mjs"
+SERVER {"base":"http://127.0.0.1:59384","initialRuns":0,"sourceSha256":"6445b394d85beda3907d1a6a80e023aa8c340b60fcc05483c6afe86ca4a139f7"}
+EDGE {"version":"158.0.4370.45","mode":"headed","ua":"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0","lang":"ko","viewport":[1440,900],"dpr":1.0000000149011612}
+SCREENSHOT "edge-01-landing"
+FAILED {"step":"selection-and-run","error":"locator.click: Timeout 10000ms exceeded.\nCall log:\n\u001b[2m  - waiting for getByRole('dialog', { name: '케이스 없이 빠른 런' }).getByRole('button', { name: 'inputs', exact: true })\u001b[22m\n"}
+PAGE {"url":"http://127.0.0.1:59384/v2/","text":"케이스 없이 빠른 런 → 찾아보기 → 서버 허용 루트(RAPIDTRIAGE_ANALYSIS_ROOTS·RAPIDTRIAGE_ANALYSIS_OUTPUT_ROOTS) → $QC\\tmp\\edge-flow-3Tzmrh\\inputs / outputs [개인 경로가 포함된 본문 발췌만 보존]","errors":[]}
+SCREENSHOT "edge-failed-selection-and-run"
+CLEANUP "isolated Edge and server exited"
+[exit=1]

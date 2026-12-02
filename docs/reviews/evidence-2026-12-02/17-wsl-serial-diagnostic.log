@@ -1,0 +1,26 @@
+WSL, no other QA test job from this lane running; CI=1; VITEST_MAX_WORKERS=1
+$ npm test -- src/features/grid/DataGrid.test.tsx src/features/grid/rangeSelectionAnnounce.test.tsx -t "a click moves the cursor without ticking the box|loads the pages a range spans and selects the whole range"
+v22.22.2
+
+> rapidtriage-frontend@0.1.0 test
+> vitest run src/features/grid/DataGrid.test.tsx src/features/grid/rangeSelectionAnnounce.test.tsx -t a click moves the cursor without ticking the box|loads the pages a range spans and selects the whole range
+
+
+ RUN  v5.0.1 /home/dori/wt-winreview/frontend
+
+
+ Test Files  2 passed (2)
+      Tests  2 passed | 36 skipped (38)
+   Start at  15:08:46
+   Duration  21.77s (tests 44%, transform 28%, environment 17%, import 7%, setup 4%)
+
+  Transform  transforming modules took 5.95s · 28% of tracked time, re-done on every run
+             persist transforms across runs with fsModuleCache: true
+             on CI this only helps when the cache directory is persisted between runs
+             learn more: https://vitest.dev/guide/improving-performance#caching-between-reruns
+
+
+real	0m23.365s
+user	0m19.255s
+sys	0m1.919s
+[exit=0]
