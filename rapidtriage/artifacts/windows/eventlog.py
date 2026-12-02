@@ -1218,6 +1218,19 @@ EVENT_MESSAGE_TEMPLATES: dict[str, tuple[str, str]] = {
     "104": ("system-log-cleared", "An event log was cleared. Channel={Channel}; user={SubjectUserName|User}."),
 }
 
+PROVIDER_MESSAGE_FAMILIES = {
+    PROVIDER_SYSMON.casefold(): "sysmon",
+    PROVIDER_DEFENDER.casefold(): "defender",
+    PROVIDER_WMI_ACTIVITY.casefold(): "wmi",
+    PROVIDER_FIREWALL.casefold(): "firewall",
+    "microsoft-windows-kernel-pnp": "kernelpnp",
+    "microsoft-windows-driverframeworks-usermode": "driverframeworksusermode",
+    "microsoft-windows-partition": "partition",
+    "microsoft-windows-wlan-autoconfig": "wlanautoconfig",
+    "microsoft-windows-printservice": "printservice",
+    "microsoft-windows-bits-client": "bitsclient",
+}
+
 PROVIDER_EVENT_MESSAGE_TEMPLATES = {
     "sysmon": {
         "1": "Sysmon process creation. Image={Image|ProcessName}; command={CommandLine}; parent={ParentImage|ParentProcessName}.",
@@ -7804,6 +7817,7 @@ def details_from_mapping(
 def render_event_message(
     *,
     provider_name: str,
+    provider_guid: str = "",
     event_id: str,
     category: str,
     data: Mapping[str, object],
@@ -7849,7 +7863,8 @@ def render_event_message(
             rendering["source_xml_path"] = "Event/RenderingInfo/Message"
         return rendering
 
-    catalog_entry = event_message_catalog_entry(message_catalog or {}, provider_name, event_id)
+    provider = resolved_event_provider(provider_name, provider_guid)
+    catalog_entry = event_message_catalog_entry(message_catalog or {}, provider_name or provider, event_id)
     if catalog_entry:
         message, missing_fields, used_fields = render_message_template(
             str(catalog_entry["message"]),
@@ -7911,7 +7926,7 @@ def render_event_message(
             ),
         }
 
-    template = event_message_template(provider_name, event_id, category)
+    template = event_message_template(provider, event_id, category)
     if template:
         message, missing_fields, used_fields = render_message_template(template, data)
         message_source = "rapidtriage-builtin-event-template"
@@ -8152,12 +8167,10 @@ def event_message_positional_values(data: Mapping[str, object]) -> list[str]:
 
 
 def event_message_template(provider_name: str, event_id: str, category: str) -> str:
-    provider_key = provider_name.lower()
-    provider_normalized = normalize_provider_catalog_key(provider_name)
-    for marker, templates in PROVIDER_EVENT_MESSAGE_TEMPLATES.items():
-        marker_normalized = normalize_provider_catalog_key(marker)
-        if (marker in provider_key or marker_normalized in provider_normalized) and event_id in templates:
-            return templates[event_id]
+    family = PROVIDER_MESSAGE_FAMILIES.get(provider_name.strip().casefold(), "")
+    family_template = PROVIDER_EVENT_MESSAGE_TEMPLATES.get(family, {}).get(event_id)
+    if family_template:
+        return family_template
     template_category, template = EVENT_MESSAGE_TEMPLATES.get(event_id, ("", ""))
     return template if template_category and template_category == category else ""
 
@@ -8169,9 +8182,8 @@ def event_message_catalog_entry(
 ) -> Mapping[str, object] | None:
     if not catalog:
         return None
-    provider_key = normalize_provider_catalog_key(provider_name)
     normalized_event_id = normalize_event_id(event_id)
-    for key in provider_catalog_keys(provider_key):
+    for key in provider_catalog_keys(provider_name):
         provider_catalog = catalog.get(key)
         if isinstance(provider_catalog, Mapping):
             entry = provider_catalog.get(normalized_event_id)
@@ -8185,12 +8197,12 @@ def event_message_catalog_entry(
     return None
 
 
-def provider_catalog_keys(provider_key: str) -> list[str]:
-    keys = [provider_key]
-    for marker in PROVIDER_EVENT_MESSAGE_TEMPLATES:
-        if marker in provider_key:
-            keys.append(marker)
-    return list(dict.fromkeys(key for key in keys if key))
+def provider_catalog_keys(provider_name: str) -> list[str]:
+    keys = [normalize_provider_catalog_key(provider_name)]
+    family = PROVIDER_MESSAGE_FAMILIES.get(provider_name.strip().casefold())
+    if family:
+        keys.append(family)
+    return keys
 
 
 def native_evtx_template_ids(data: Mapping[str, object]) -> list[str]:
@@ -8436,6 +8448,7 @@ def normalize_event_details(
             timestamp_fields["timestamp_100ns"] = filetime_to_iso_100ns(ticks)
     message_rendering = render_event_message(
         provider_name=provider_name,
+        provider_guid=provider_guid,
         event_id=normalized_event_id,
         category=category,
         data=data,
@@ -10405,6 +10418,19 @@ def event_risk_score(category: str, terms: list[str], has_rule: bool) -> int:
     return min(100, score)
 
 
+def resolved_event_provider(provider_name: str, provider_guid: str = "") -> str:
+    """Prefer an explicit provider name. Resolve GUIDs only for nameless records."""
+    name = provider_name.strip().casefold()
+    if name in SCM_PROVIDERS:
+        return PROVIDER_SERVICE_CONTROL_MANAGER.casefold()
+    if name:
+        return name
+    guid = provider_guid.strip().casefold()
+    if guid in (SCM_PROVIDER_GUID, "{" + SCM_PROVIDER_GUID + "}"):
+        return PROVIDER_SERVICE_CONTROL_MANAGER.casefold()
+    return ""
+
+
 def event_category_for(
     event_id: str,
     channel: str,
@@ -10414,12 +10440,9 @@ def event_category_for(
     provider_guid: str = "",
 ) -> tuple[str, str]:
     """(category, description) keyed by (provider, EventID); (channel, EventID) only without a provider."""
-    provider_key = provider_name.strip().casefold()
-    guid = provider_guid.strip().casefold()
-    if not provider_key and guid in (SCM_PROVIDER_GUID, "{" + SCM_PROVIDER_GUID + "}"):
-        provider_key = PROVIDER_SERVICE_CONTROL_MANAGER.casefold()
+    provider_key = resolved_event_provider(provider_name, provider_guid)
     channel_key = normalize_key(channel)
-    if provider_key or guid:
+    if provider_key or provider_guid.strip():
         found = EVENT_CATEGORY_BY_PROVIDER.get((provider_key, event_id))
     else:
         found = EVENT_CATEGORY_BY_CHANNEL.get((channel_key, event_id))
@@ -10437,19 +10460,24 @@ def event_category_for(
                 category = "terminal-" + category.removeprefix("rdp-")
                 description = description.replace("Terminal Services", "Terminal session (origin not recorded)")
         return category, description
-    provider_or_channel = f"{normalize_key(provider_name)} {channel_key}"
+    # A provider-specific channel can stand in for a missing identity only.
+    source = provider_key
+    if not source and not provider_guid.strip():
+        source = channel.partition("/")[0].strip().casefold()
+    family = PROVIDER_MESSAGE_FAMILIES.get(source)
     # DriverFrameworks-UserMode and Partition/Diagnostic are the connect/disconnect record of a
     # USB device; without them the event log side of a USB question was missing entirely.
-    if any(
-        marker in provider_or_channel
-        for marker in ("kernelpnp", "usbstor", "driverframeworks", "partitiondiagnostic")
+    if (
+        family in ("kernelpnp", "driverframeworksusermode")
+        or source == "usbstor"
+        or (family == "partition" and channel_key == "microsoftwindowspartitiondiagnostic")
     ):
         return "usb-device-event", "USB or Plug-and-Play device event"
-    if "wlanautoconfig" in provider_or_channel:
+    if family == "wlanautoconfig":
         return "wlan-autoconfig-event", "WLAN AutoConfig wireless event"
-    if "printservice" in provider_or_channel:
+    if family == "printservice":
         return "print-service-event", "PrintService document or queue event"
-    if "bitsclient" in provider_or_channel:
+    if family == "bitsclient":
         return "bits-client-event", "BITS Client transfer event"
     return "event", "Windows event log record"
 
