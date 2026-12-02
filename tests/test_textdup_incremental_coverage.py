@@ -1,0 +1,98 @@
+import hashlib
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from rapidtriage.core.run import run_triage_mode
+from rapidtriage.core.run.plan import GROUP_CATALOG, UNSKIPPABLE_GROUPS
+
+
+class IncrementalTextCoverageTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name) / "input"
+        self.root.mkdir()
+        self.out = Path(tmp.name) / "output"
+        for name, body in zip("abc", ("alpha beta gamma delta", "north south east west", "red green blue yellow")):
+            (self.root / f"{name}.txt").write_text(body, encoding="ascii")
+
+    def scan(self, *, resume=True):
+        skip = tuple(g for g, _, _ in GROUP_CATALOG if g != "files" and g not in UNSKIPPABLE_GROUPS)
+        with patch.dict(os.environ, RAPIDTRIAGE_TEXTDUP_ENGINE="python"):
+            run_triage_mode(self.root, mode="fraud", output_dir=self.out, skip_groups=skip,
+                            case_db=False, read_only=True, resume=resume)
+        return json.loads((self.out / "rapidtriage-files.json").read_bytes())
+
+    def check_report(self, result, status):
+        manifest = result["duplicate_content_manifest"]
+        assessment = result["duplicate_detection_assessment"]
+        plan = assessment["duplicate_content_report_grade_validation_plan"]
+        slot = next(row for row in plan["ready_slots"] + plan["blocking_slots"]
+                    if row["slot_id"] == "fuzzy-text-candidate-grouping")
+        self.assertEqual(slot["status"], status)
+        coverage = manifest["fuzzy_text_comparison_coverage"]
+        self.assertEqual(coverage, plan["fuzzy_text_comparison_coverage"])
+        digest = hashlib.sha256(json.dumps(coverage, sort_keys=True).encode()).hexdigest()
+        self.assertEqual(slot["evidence_hash"], digest)
+        self.assertEqual(manifest["fuzzy_text_comparison_coverage_hash"], digest)
+        self.assertEqual(plan["duplicate_content_manifest_hash"], manifest["manifest_hash"])
+        self.assertEqual(assessment["duplicate_content_manifest"], manifest)
+        return coverage
+
+    def test_delta_and_unchanged_replay_disclose_missing_cross_scope_pairs(self):
+        self.scan(resume=False)
+        (self.root / "b.txt").write_bytes((self.root / "a.txt").read_bytes())
+        changed = self.scan()
+        coverage = self.check_report(changed, "blocked")
+        scope = coverage["comparison_scope"]
+        self.assertEqual(coverage["evaluated_pair_count"], 0)
+        self.assertEqual(scope["current_candidate_count"], 3)
+        self.assertEqual(scope["source"]["relative_paths"], ["b.txt"])
+        self.assertEqual(scope["source"]["input_fingerprint"], changed["stage_reuse"]["input_fingerprint"])
+        self.assertEqual(self.check_report(self.scan(), "blocked"), coverage)
+
+        fresh = self.scan(resume=False)
+        self.assertEqual(self.check_report(fresh, "ready")["evaluated_pair_count"], 3)
+        self.assertEqual(fresh["duplicate_content_manifest"]["fuzzy_text_group_count"], 1)
+
+    def test_successive_deletions_keep_the_original_comparison_snapshot(self):
+        (self.root / "b.txt").write_bytes((self.root / "a.txt").read_bytes())
+        original = self.scan(resume=False)
+        source_fp = original["stage_reuse"]["input_fingerprint"]
+        previous_hash = original["duplicate_content_manifest"]["manifest_hash"]
+        for count, name in ((2, "b.txt"), (1, "c.txt")):
+            (self.root / name).unlink()
+            result = self.scan()
+            coverage = self.check_report(result, "blocked")
+            self.assertEqual(coverage["evaluated_pair_count"], 3)
+            scope = coverage["comparison_scope"]
+            self.assertEqual(scope["source"]["kind"], "full-scan")
+            self.assertEqual(scope["source"]["input_fingerprint"], source_fp)
+            self.assertEqual(scope["current_input_fingerprint"], result["stage_reuse"]["input_fingerprint"])
+            self.assertEqual(scope["current_candidate_count"], count)
+            self.assertTrue(scope["reused_result"])
+            digest = result["duplicate_content_manifest"]["manifest_hash"]
+            self.assertNotEqual(digest, previous_hash)
+            previous_hash = digest
+
+    def test_legacy_delta_reuse_with_unknown_source_is_blocked(self):
+        result = self.scan(resume=False)
+        # Older delta outputs expose the limitation only in the outer stage.
+        result["incremental_delta"] = {"mode": "delta-merged", "scope_file_count": 0}
+        (self.out / "rapidtriage-files.json").write_text(json.dumps(result), encoding="utf-8")
+        coverage = self.check_report(self.scan(), "blocked")
+        self.assertEqual(coverage["comparison_scope"]["source"]["kind"], "unknown")
+        self.assertIsNone(coverage["comparison_scope"]["source"]["input_fingerprint"])
+
+    def test_delta_including_every_current_candidate_can_be_ready(self):
+        self.scan(resume=False)
+        for path in self.root.glob("*.txt"):
+            path.write_text("new synthetic content for all", encoding="ascii")
+        result = self.scan()
+        coverage = self.check_report(result, "ready")
+        self.assertEqual(coverage["evaluated_pair_count"], 3)
+        self.assertEqual(coverage["comparison_scope"]["source"]["relative_paths"], ["a.txt", "b.txt", "c.txt"])

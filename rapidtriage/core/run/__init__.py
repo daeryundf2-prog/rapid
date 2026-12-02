@@ -119,6 +119,7 @@ from ..incremental import (
     materialize_delta_scope,
     merge_delta_artifact_payload,
     merge_delta_files_payload,
+    qualify_legacy_delta_report,
 )
 from ..indicators import build_indicator_summary
 from ..input_root import (
@@ -1220,6 +1221,7 @@ def _run_triage_stages(
                 previous_files_payload,
                 delta_files_payload,
                 delta=evidence_delta_context,
+                current_fingerprint=stage_bindings["files"]["input_fingerprint"],
             )
             files_payload["stage_reuse"] = dict(stage_bindings["files"])
             files_profile_reused = delta_files_payload is None
@@ -1247,6 +1249,7 @@ def _run_triage_stages(
     else:
         reused = False
     if reused:
+        qualify_legacy_delta_report(files_payload, stage_bindings["files"]["input_fingerprint"])
         reused_outputs.add("files")
         files_profile_reused = True
     record_run_checkpoint(

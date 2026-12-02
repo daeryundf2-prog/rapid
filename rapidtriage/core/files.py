@@ -3326,12 +3326,17 @@ def build_duplicate_content_manifest(
         selected = int(coverage["compared_text_file_count"])
         coverage["candidate_pair_count"] = selected * (selected - 1) // 2
         coverage["evaluated_pair_count"] = coverage["candidate_pair_count"] - int(coverage["budget_skipped_pair_count"])
-        manifest_core["fuzzy_text_comparison_coverage"] = coverage
-        manifest_core["fuzzy_text_comparison_coverage_hash"] = hashlib.sha256(
-            json.dumps(coverage, sort_keys=True).encode("utf-8")
-        ).hexdigest()
+        return bind_fuzzy_comparison_coverage(manifest_core, coverage)
     manifest_hash = hashlib.sha256(json.dumps(manifest_core, sort_keys=True).encode("utf-8")).hexdigest()
     return {**manifest_core, "manifest_hash": manifest_hash}
+
+
+def bind_fuzzy_comparison_coverage(manifest: Mapping[str, object], coverage: Mapping[str, object]) -> dict[str, object]:
+    core = dict(manifest)
+    core.pop("manifest_hash", None)
+    core["fuzzy_text_comparison_coverage"] = dict(coverage)
+    core["fuzzy_text_comparison_coverage_hash"] = hashlib.sha256(json.dumps(coverage, sort_keys=True).encode()).hexdigest()
+    return {**core, "manifest_hash": hashlib.sha256(json.dumps(core, sort_keys=True).encode()).hexdigest()}
 
 
 def duplicate_detection_assessment(
@@ -3464,7 +3469,9 @@ def duplicate_content_report_grade_validation_plan(
     duplicate_counts_hash = hashlib.sha256(json.dumps(duplicate_counts, sort_keys=True).encode("utf-8")).hexdigest()
     coverage = duplicate_manifest.get("fuzzy_text_comparison_coverage")
     coverage_hash = duplicate_manifest.get("fuzzy_text_comparison_coverage_hash")
-    partial_coverage = isinstance(coverage, Mapping) and bool(coverage.get("truncated"))
+    scope = coverage.get("comparison_scope") if isinstance(coverage, Mapping) else None
+    partial_scope = isinstance(scope, Mapping) and not scope.get("covers_current_candidates")
+    partial_coverage = partial_scope or (isinstance(coverage, Mapping) and bool(coverage.get("truncated")))
     fuzzy_slot = {
         "slot_id": "fuzzy-text-candidate-grouping",
         "status": "ready",
@@ -3477,7 +3484,7 @@ def duplicate_content_report_grade_validation_plan(
     if partial_coverage:
         fuzzy_slot.update(
             status="blocked",
-            blocker="fuzzy-text-comparison-truncated",
+            blocker="fuzzy-text-comparison-scope-limited" if partial_scope else "fuzzy-text-comparison-truncated",
             required_evidence="Complete the omitted text comparisons before reporting full candidate coverage.",
         )
     ready_slots: list[dict[str, object]] = [
