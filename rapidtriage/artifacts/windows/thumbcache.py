@@ -224,7 +224,11 @@ def parse_thumbcache_header(blob: bytes) -> dict[str, object]:
     else:
         first_entry = first_available = entry_count = None
     status = "parsed" if version in ENTRY_HEADER_SIZES else "unsupported-format-version"
-    if first_entry is not None and not FILE_HEADER_SIZE <= first_entry <= first_available:
+    # A Windows 7 cache may leave the first offset unset. Keep its raw value
+    # for review and validate the inferred start against the same allocation end.
+    inferred_start = version == 21 and first_entry == 0
+    scan_start = FILE_HEADER_SIZE if inferred_start else first_entry
+    if scan_start is not None and not FILE_HEADER_SIZE <= scan_start <= first_available:
         status = "invalid-entry-range"
     type_names = CACHE_TYPE_NAMES.get(version, ())
     return {
@@ -236,7 +240,8 @@ def parse_thumbcache_header(blob: bytes) -> dict[str, object]:
         "first_entry_offset": first_entry,
         "first_available_entry_offset": first_available,
         "reported_entry_count": entry_count,
-        "entry_scan_offset": first_entry,
+        "entry_scan_offset": scan_start,
+        "entry_scan_offset_inferred": inferred_start,
     }
 
 
