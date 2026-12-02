@@ -1019,20 +1019,15 @@ def _brief_digest(
     connection: sqlite3.Connection, case_id: str, entries: Sequence[Mapping[str, object]], budget: int
 ) -> tuple[str, int, int]:
     """``(digest, event watermark, verdict-history watermark)`` the brief is a pure function of."""
-    state = [
-        (
-            entry["citation_id"],
-            entry["state"],
-            [
-                current_verdict(connection, case_id, str(source["target_type"]), str(source["target_id"]))["version"]
-                for source in entry.get("sources") or []  # type: ignore[union-attr]
-            ]
-            if entry["state"] == "active"
-            else [],
-        )
-        for entry in entries
-    ]
-    digest = hashlib.sha256(_json({"case_id": case_id, "budget": budget, "entries": state}).encode("utf-8")).hexdigest()
+    digest = hashlib.sha256(_json({"case_id": case_id, "budget": budget}).encode("utf-8"))
+    for entry in entries:
+        # Citation IDs and version counters start over in another DB with the same case ID.
+        # Bind the cursor to the note contents, its sources and the verdicts being displayed.
+        verdicts = [
+            current_verdict(connection, case_id, str(source["target_type"]), str(source["target_id"]))
+            for source in entry["sources"]
+        ] if entry["state"] == "active" else []
+        digest.update(_json([entry, verdicts]).encode("utf-8"))
     event_mark = connection.execute("SELECT COALESCE(MAX(id), 0) FROM case_memory_event WHERE case_id = ?", (case_id,)).fetchone()[0]
     # Only re-marks of cited rows move the id: a mark elsewhere in the case leaves the brief as it is.
     history_mark = connection.execute(
@@ -1041,7 +1036,7 @@ def _brief_digest(
         "WHERE e.case_id = h.case_id AND s.target_type = h.target_type AND s.target_id = h.target_id)",
         (case_id,),
     ).fetchone()[0]
-    return digest, int(event_mark or 0), int(history_mark or 0)
+    return digest.hexdigest(), int(event_mark or 0), int(history_mark or 0)
 
 
 def _brief_id(digest: str, event_mark: int, history_mark: int) -> str:
@@ -1125,8 +1120,8 @@ def build_brief(
     Order: active open items, decisions, facts, hypotheses; newest first in each group. An entry
     that does not fit in full is cut to one line (``ID · 종류 · 앞 60자``); when not even that
     fits it is only counted (``omitted_count``; read it with ``memory-search``). Superseded,
-    withdrawn and done entries are only counted. ``brief_id`` hashes the entries' ids, states and
-    cited rows' verdict versions: the same id means the same text, byte for byte, so a session's
+    withdrawn and done entries are only counted. ``brief_id`` hashes the entries and their
+    cited rows' current verdicts: the same id means the same text, byte for byte, so a session's
     prompt cache holds. With ``since`` (an earlier ``brief_id``) only what changed after it is
     returned (``changes_since``; empty when nothing did).
     """
