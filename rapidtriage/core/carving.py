@@ -378,7 +378,9 @@ def run_bounded_carving(
     if resume or existing_extracts:
         try:
             if checkpoint_path.is_file():
-                state = _load_checkpoint(checkpoint_path, fingerprint, source_root, source_stamps, max_scan_bytes)
+                state = _load_checkpoint(
+                    checkpoint_path, fingerprint, source_root, source_stamps, max_scan_bytes, source_errors
+                )
                 scanned_hashes = state["scanned_sha256"]
                 if resume:
                     completed_sources = set(state["completed_sources"])
@@ -410,16 +412,23 @@ def run_bounded_carving(
             complete=complete,
         )
 
-    if not resumed:
-        for key, stamp in source_stamps.items():
-            if stamp is None or key in scanned_hashes:
-                continue
+    # Pin every newly readable window before processing any of its candidates.
+    # An unreadable source has an explicit failure record until it can be pinned.
+    needs_pin = source_stamps.keys() - scanned_hashes.keys()
+    for key in sorted(needs_pin):
+        path = source_root / key
+        stamp = source_stamps[key]
+        if stamp is not None:
             try:
-                with _open_source(source_root / key, stamp) as handle:
-                    scanned_hashes[key] = _hash_window(handle, min(stamp["size"], max_scan_bytes))
+                with _open_source(path, stamp) as handle:
+                    digest = _hash_window(handle, min(stamp["size"], max_scan_bytes))
+                scanned_hashes[key] = digest
             except OSError as exc:
                 source_errors[key] = f"read-error:{exc}"
-        # Bind even the very first extract to the entire input before publishing it.
+    for key, reason in source_errors.items():
+        path = str(source_root / key)
+        failed[path] = {"path": path, "reason": reason}
+    if not resumed or needs_pin:
         save_progress()
     if extract:
         carved_dir.mkdir(parents=True, exist_ok=True)
@@ -435,9 +444,9 @@ def run_bounded_carving(
             continue
         stamp = source_stamps[source_key]
         if source_key in source_errors:
-            failed[str(path)] = {"path": str(path), "reason": source_errors[source_key]}
             continue
         if stamp["size"] <= 0:
+            failed.pop(str(path), None)
             completed_sources.add(source_key)
             continue
         read_limit = min(stamp["size"], max_scan_bytes)
@@ -477,6 +486,13 @@ def run_bounded_carving(
         for path in sources
         if cap_reached and _source_key(path, source_root) not in completed_sources and str(path) not in failed
     ]
+    if cap_reached:
+        for row in failed.values():
+            row["retry_blocked"] = "candidate-cap-reached"
+    if resumed and entries:
+        # Retried files can precede results already present in the checkpoint.
+        source_order = {str(path): index for index, path in enumerate(sources)}
+        entries.sort(key=lambda row: source_order[row["source_path"]])
     report_skipped = [*failed.values(), *unprocessed]
 
     payload = {
@@ -1120,7 +1136,7 @@ def _audit_resume_refusal(output_dir: Path, root: Path, error: CarvingError) -> 
 
 def _load_checkpoint(
     checkpoint_path: Path, fingerprint: str, root: Path,
-    source_stamps: dict[str, dict[str, int] | None], max_scan_bytes: int,
+    source_stamps: dict[str, dict[str, int] | None], max_scan_bytes: int, source_errors: dict[str, str],
 ) -> dict[str, object]:
     try:
         state = json.loads(checkpoint_path.read_text(encoding="utf-8"))
@@ -1144,12 +1160,29 @@ def _load_checkpoint(
     recorded = state.get("source_stamps")
     if not isinstance(recorded, dict):
         raise CarvingError("cannot resume: missing checkpoint source identities")
-    for key in recorded.keys() | source_stamps.keys():
-        if key not in recorded or key not in source_stamps or recorded[key] != source_stamps[key]:
-            raise CarvingError(f"cannot resume: input source changed: {root / key}")
     hashes = state.get("scanned_sha256")
-    if not isinstance(hashes, dict) or hashes.keys() != source_stamps.keys():
+    if not isinstance(hashes, dict) or not hashes.keys() <= recorded.keys():
         raise CarvingError("cannot resume: missing checkpoint source hashes")
+    # A missing digest is valid only when preflight explicitly recorded why
+    # that file could not be read and no results from it were ever published.
+    missing = recorded.keys() - hashes.keys()
+    if missing:
+        unreadable = {
+            row["path"] for row in state.get("skipped", [])
+            if isinstance(row, dict) and isinstance(row.get("path"), str)
+            and str(row.get("reason")).startswith(("read-error:", "stat-error:"))
+        }
+        published = {
+            row.get("source_path") for row in state.get("entries", []) if isinstance(row, dict)
+        }
+        if any(str(root / key) not in unreadable or str(root / key) in published for key in missing):
+            raise CarvingError("cannot resume: missing checkpoint source hashes")
+    for key in recorded.keys() | source_stamps.keys():
+        if key not in recorded or key not in source_stamps:
+            raise CarvingError(f"cannot resume: input source changed: {root / key}")
+        if recorded[key] != source_stamps[key] and not (key in missing and recorded[key] is None):
+            raise CarvingError(f"cannot resume: input source changed: {root / key}")
+    completed = set(state["completed_sources"])
     for key, expected in hashes.items():
         stamp = source_stamps[key]
         path = root / key
@@ -1158,7 +1191,14 @@ def _load_checkpoint(
         try:
             with _open_source(path, stamp) as handle:
                 actual = _hash_window(handle, min(stamp["size"], max_scan_bytes))
-        except (CarvingError, OSError) as exc:
+        except OSError as exc:
+            if key in completed or isinstance(exc, FileNotFoundError):
+                raise CarvingError(f"cannot resume: cannot verify input source {path}: {exc}") from exc
+            # No completed result depends on this source. Keep its original pin
+            # and compare against it when permission or storage is restored.
+            source_errors[key] = f"read-error:{exc}"
+            continue
+        except CarvingError as exc:
             raise CarvingError(f"cannot resume: cannot verify input source {path}: {exc}") from exc
         if actual != expected:
             raise CarvingError(f"cannot resume: input source changed: {path}")
