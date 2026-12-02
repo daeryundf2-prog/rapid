@@ -2952,6 +2952,7 @@ def build_fuzzy_text_duplicate_groups(
     # the pairs left out by ``ratio_char_budget`` (near_duplicate_text_pairs).
     text_items = []
     eligible = 0
+    skipped_cap = 0
     # Collection order reflects host mtimes. Select files and orient asymmetric ratio()
     # comparisons by their evidence-relative paths before applying either budget.
     for candidate in sorted(candidates, key=lambda item: (item.relative_path or item.path, item.path)):
@@ -2959,6 +2960,7 @@ def build_fuzzy_text_duplicate_groups(
             continue
         eligible += 1
         if len(text_items) >= max_files:
+            skipped_cap += 1
             continue
         try:
             normalized = normalized_text_for_duplicate_candidate(Path(candidate.path), max_text_bytes=max_text_bytes)
@@ -3036,7 +3038,7 @@ def build_fuzzy_text_duplicate_groups(
         )
     if stats is not None:
         truncation_reasons = []
-        if eligible > max_files:
+        if skipped_cap:
             truncation_reasons.append("max_files")
         if comparison.budget_skipped_pairs:
             truncation_reasons.append("ratio_char_budget")
@@ -3044,6 +3046,7 @@ def build_fuzzy_text_duplicate_groups(
             {
                 "comparison_order": "relative-path-codepoint-ascending",
                 "eligible_text_file_count": eligible,
+                "skipped_cap_file_count": skipped_cap,
                 "compared_text_file_count": len(text_items),
                 "max_files": max_files,
                 "ratio_char_budget": ratio_char_budget,

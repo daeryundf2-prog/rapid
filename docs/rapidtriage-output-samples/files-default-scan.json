@@ -276,10 +276,11 @@
       "ratio_char_budget": 1073741824,
       "ratio_char_count": 0,
       "ratio_pair_count": 0,
+      "skipped_cap_file_count": 0,
       "truncated": false,
       "truncation_reasons": []
     },
-    "fuzzy_text_comparison_coverage_hash": "7715527a59104577a78480efb6f257701e83e1ce3ba75ee57bec6f9075b3bf4a",
+    "fuzzy_text_comparison_coverage_hash": "00c78ca7d5c4f4452da639ef97b2986abe2673f22fb5ac8be64b55b787090034",
     "fuzzy_text_file_count": 0,
     "fuzzy_text_group_count": 0,
     "fuzzy_text_group_head_hash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
@@ -346,10 +347,11 @@
         "ratio_char_budget": 1073741824,
         "ratio_char_count": 0,
         "ratio_pair_count": 0,
+        "skipped_cap_file_count": 0,
         "truncated": false,
         "truncation_reasons": []
       },
-      "fuzzy_text_comparison_coverage_hash": "7715527a59104577a78480efb6f257701e83e1ce3ba75ee57bec6f9075b3bf4a",
+      "fuzzy_text_comparison_coverage_hash": "00c78ca7d5c4f4452da639ef97b2986abe2673f22fb5ac8be64b55b787090034",
       "fuzzy_text_file_count": 0,
       "fuzzy_text_group_count": 0,
       "fuzzy_text_group_head_hash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
@@ -446,10 +448,11 @@
         "ratio_char_budget": 1073741824,
         "ratio_char_count": 0,
         "ratio_pair_count": 0,
+        "skipped_cap_file_count": 0,
         "truncated": false,
         "truncation_reasons": []
       },
-      "fuzzy_text_comparison_coverage_hash": "7715527a59104577a78480efb6f257701e83e1ce3ba75ee57bec6f9075b3bf4a",
+      "fuzzy_text_comparison_coverage_hash": "00c78ca7d5c4f4452da639ef97b2986abe2673f22fb5ac8be64b55b787090034",
       "fuzzy_text_group_count": 0,
       "fuzzy_text_group_head_hash": "<DUPLICATE_FUZZY_TEXT_GROUP_HEAD_HASH>",
       "fuzzy_text_grouping": true,
@@ -522,14 +525,14 @@
       "commercial_gap_ids": [
         "#77"
       ],
-      "duplicate_content_manifest_hash": "89ae5ab34b560c12ed80c99a824b3fbeae9b802bbcdc33e587f8befda4bc361f",
+      "duplicate_content_manifest_hash": "cca274d87a10989bc10a60046d46397fa9beeb1edef37512dbccc12c6de05725",
       "duplicate_file_count": 0,
       "duplicate_group_count": 0,
       "fuzzy_text_duplicate_file_count": 0,
       "fuzzy_text_duplicate_group_count": 0,
       "gap_id": "#33",
       "item_number": 33,
-      "manifest_hash": "83e7117602167b2c093b9a0aa5ac312ba533e19d6480fc2741e7b54a03a9ad12",
+      "manifest_hash": "3ab1f2337254211d81b6d7ae02b814600db6e3c09491a43958dadb7518183976",
       "near_duplicate_text_supported": true,
       "perceptual_media_similarity_supported": false,
       "profile_version": "duplicate-suppression-manifest-v1",
@@ -540,7 +543,7 @@
       "review_matrix_hash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
       "trusted_diff_blocker": "trusted-duplicate-file-manifest-diff-missing"
     },
-    "duplicate_suppression_manifest_hash": "83e7117602167b2c093b9a0aa5ac312ba533e19d6480fc2741e7b54a03a9ad12",
+    "duplicate_suppression_manifest_hash": "3ab1f2337254211d81b6d7ae02b814600db6e3c09491a43958dadb7518183976",
     "functional_priority_profile": {
       "batch_id": "commercial-uplift-031-035",
       "blockers": [
@@ -554,7 +557,7 @@
         "auto_suppression_enabled": false,
         "bounded_sha256_confirmation": true,
         "collapse_by_default_in_ui": false,
-        "duplicate_content_manifest_hash": "89ae5ab34b560c12ed80c99a824b3fbeae9b802bbcdc33e587f8befda4bc361f",
+        "duplicate_content_manifest_hash": "cca274d87a10989bc10a60046d46397fa9beeb1edef37512dbccc12c6de05725",
         "duplicate_file_count": 0,
         "duplicate_group_count": 0,
         "fuzzy_text_duplicate_file_count": 0,
@@ -563,7 +566,7 @@
         "representative_paths_listed": true,
         "review_matrix_hash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
         "same_size_candidate_bucketing": true,
-        "suppression_manifest_hash": "83e7117602167b2c093b9a0aa5ac312ba533e19d6480fc2741e7b54a03a9ad12"
+        "suppression_manifest_hash": "3ab1f2337254211d81b6d7ae02b814600db6e3c09491a43958dadb7518183976"
       },
       "gap_id": "#33",
       "implemented": true,
@@ -1363,6 +1366,7 @@
       "ratio_char_budget": 1073741824,
       "ratio_char_count": 0,
       "ratio_pair_count": 0,
+      "skipped_cap_file_count": 0,
       "truncated": false,
       "truncation_reasons": []
     },
