@@ -66,6 +66,15 @@ ARTIFACT_ID_ENGINE_PROVENANCE_PREFIXES = (
 )
 
 
+def evidence_details(row: Mapping[str, object]) -> object:
+    """Archived image rows may contain a producer dictionary alongside their evidence."""
+    details = row.get("details", {})
+    if (row.get("artifact_type") in ("media-image", "media-image-unreadable")
+            and isinstance(details, Mapping) and "media_scan_provenance" in details):
+        return {key: value for key, value in details.items() if key != "media_scan_provenance"}
+    return details
+
+
 class ArtifactIdAllocator:
     """Per-output id allocator: the first row with given content gets the
     plain content id, later identical rows ``-2``, ``-3`` ... in output order
