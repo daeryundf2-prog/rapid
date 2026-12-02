@@ -15,10 +15,11 @@ cannot be told apart is not carried and is listed with the reason in
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import json
 import re
 import sqlite3
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 
 from .artifact_profiles import iter_payload_records
@@ -39,6 +40,7 @@ from .case_db.review_conflict import ACTIVE_MARK_SQL
 from .case_db.review_verdict import CarriedReviewOrigin, verdict_select_sql
 from .case_db.run_locator import RunLocatorIndex, location_source
 from .run.persist import CASE_DB_FILE_NAME, run_case_id
+from .submission import iter_reference_rows
 
 CARRYOVER_FILE_NAME = "rapidtriage-review-carryover.json"
 CASE_JSON_FILE_NAME = "rapidtriage-case.json"
@@ -55,6 +57,26 @@ class _Rows:
         prefixes = ((recorded_output_dir, "<OUTPUT>"), (str(output_dir), "<OUTPUT>"), (root, "<ROOT>"))
         self.replacements = [(prefix, token) for prefix, token in prefixes if prefix]
         self.payloads: dict[Path, dict[str, object]] = {}
+        self.bookmark_indexes: dict[tuple[Path, str, str | None, Callable[[object], str]], dict[str, str | None]] = {}
+
+    def bookmark_index(
+        self, path: Path, pointer: str, digest: Callable[[object], str]
+    ) -> dict[str, str | None]:
+        """Index each collection and nested path once. Duplicate digests have no unique pointer."""
+        parts = pointer.split("/", 3)
+        key = (path, parts[1], parts[3] if len(parts) == 4 else None, digest)
+        if key not in self.bookmark_indexes:
+            payload = self.payload(path)
+            command = str(payload.get("command") or "")
+            index: dict[str, str | None] = {}
+            for location, row in iter_reference_rows(payload, command=command, pointer=pointer):
+                fingerprint = digest(row)
+                index[fingerprint] = None if fingerprint in index else location
+            self.bookmark_indexes[key] = index
+        return self.bookmark_indexes[key]
+
+    def replay_digest(self, row: object) -> str:
+        return hashlib.sha256(self.identity(row).encode("utf-8", "surrogatepass")).hexdigest()
 
     def local(self, raw: str) -> Path:
         """A path the run recorded, read under where its output folder is now."""
@@ -316,6 +338,49 @@ def _carry_case_db_marks(
     return entries
 
 
+def _find_bookmark_row(
+    original: _Rows, replay: _Rows, original_path: Path, replay_path: Path, pointer: str, expected: str
+) -> tuple[str | None, str]:
+    if not expected:
+        return _find_row(original, replay, original_path, replay_path, pointer)
+    # The saved digest identifies the exact original. Across runs, compare the same
+    # normalized content as DB marks so relocated paths and decoder metadata can differ.
+    parts = pointer.split("/", 3)
+    if len(parts) < 3 or parts[0]:
+        return None, "original-row-stale"
+    try:
+        int(parts[2])  # Match the array-index spellings accepted when creating a bookmark.
+    except ValueError:
+        return None, "original-row-stale"
+    try:
+        originals = original.bookmark_index(original_path, pointer, source_row_sha256)
+        if expected not in originals:
+            return None, "original-row-stale"
+        matched = originals[expected]
+        if matched is None:
+            return None, "row-ambiguous"
+        row = original.row(original_path, matched)
+        if source_row_sha256(row) != expected:
+            return None, "original-row-stale"
+        wanted = original.replay_digest(row)
+    except (OSError, ValueError) as exc:
+        return None, f"original-row-unreadable: {exc}"
+    try:
+        candidates = replay.bookmark_index(replay_path, matched, replay.replay_digest)
+        if wanted not in candidates:
+            return None, "row-changed"
+        target = candidates[wanted]
+        if target is None:
+            return None, "row-ambiguous"
+        # A malformed sidecar can contain non-object records skipped by iteration.
+        # Verify that the pointer resolves to the same record before transferring review.
+        if replay.payload(replay_path).get("records_path") and replay.replay_digest(replay.row(replay_path, target)) != wanted:
+            return None, "row-changed"
+    except (OSError, ValueError) as exc:
+        return None, f"replay-output-unreadable: {exc}"
+    return target, "same-pointer" if pointer == matched == target else "pointer-corrected"
+
+
 def _carry_case_bookmarks(original: _Rows, replay: _Rows, original_output: Path, replay_output: Path) -> list[dict[str, object]]:
     case_path = original_output / CASE_JSON_FILE_NAME
     if not case_path.is_file():
@@ -349,17 +414,9 @@ def _carry_case_bookmarks(original: _Rows, replay: _Rows, original_output: Path,
             entry["reason"] = "original-source-outside-output"
             continue
         replay_path = replay_output / relative
-        # A bookmark whose saved row digest no longer matches the row at its pointer (the output was
-        # rewritten after it was saved) names a row nobody reviewed: it is not carried.
-        expected = str(reference.get("row_sha256") or "")
-        try:
-            stale = bool(expected) and source_row_sha256(original.row(original_path, pointer)) != expected
-        except (OSError, CaseBookmarkError):
-            stale = False  # _find_row reports the unreadable row
-        if stale:
-            entry["reason"] = "original-row-stale"
-            continue
-        new_pointer, how = _find_row(original, replay, original_path, replay_path, pointer)
+        new_pointer, how = _find_bookmark_row(
+            original, replay, original_path, replay_path, pointer, str(reference.get("row_sha256") or "")
+        )
         if new_pointer is None:
             entry["reason"] = how
             continue

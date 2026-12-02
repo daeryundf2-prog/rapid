@@ -527,6 +527,10 @@
 
 ### Fixed
 
+- Replay carries bookmarks across reordered source rows when the saved digest identifies one row. Ambiguous matches stay in the carryover report.
+- Rendered EVTX messages preserve literal pipes and leading field names in grid previews.
+- EVTX summaries match exact provider names. Service Control Manager events also recognize its provider GUID, so similarly named providers keep their own descriptions.
+
 - A rule file or known-good feed approved for a run was re-opened by path
   when the run used it, so the file read could differ from the one approved
   (D30 #16). Run requests now carry the approved identity (device, inode,
