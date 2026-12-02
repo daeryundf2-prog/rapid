@@ -1283,6 +1283,69 @@ describe("HistogramView (timeline)", () => {
     events.off();
   });
 
+  it("labels the current server filter and opens only the clipped bucket in the grid", async () => {
+    useGridLocalStore.setState((s) => ({ route: { ...s.route, collection: { id: "timeline" } } }));
+    useAppStore.getState().patchRoute({ runId: "run-1", collection: "timeline", view: "histogram" });
+    const from = "2026-10-01T10:24:00.000Z";
+    const calls = installFetch({
+      "/timeline-histogram": (url) =>
+        jsonResponse(
+          url.searchParams.has("partial")
+            ? {
+                ...payload([["2026-10-01T10:00:00Z", 1]], 3600),
+                total_events: 9,
+                matched_events: 1,
+                partial_events: 1,
+                plot_start: from,
+                plot_end: "2026-10-02T00:00:00Z",
+              }
+            : timeline,
+        ),
+    });
+    renderQ(<HistogramView />);
+    expect(await screen.findByText(/전체 런 기준 · 이벤트 9건 중 막대 9건/)).toBeTruthy();
+    act(() => useAppStore.getState().patchRoute({ from, partial: true, weekdays: ["thu", "fri"] }));
+    expect(
+      await screen.findByText(/현재 필터 기준 · 이벤트 1건 중 막대 1건 · 집계 대상 중 부분 결과 1건/),
+    ).toBeTruthy();
+    const params = new URL(calls.at(-1)?.url ?? "", "http://localhost").searchParams;
+    expect(params.get("from")).toBe(from);
+    expect(params.get("partial")).toBe("1");
+    expect(params.getAll("weekday")).toEqual(["thu", "fri"]);
+    expect(params.get("tz")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /1건$/ }));
+    const route = useAppStore.getState().route;
+    expect(route.view).toBeUndefined();
+    expect(route.from).toBe(from);
+    expect(route.to).toBe("2026-10-01T10:59:59.999Z");
+    expect(route.partial).toBe(true);
+    expect(route.weekdays).toEqual(["thu", "fri"]);
+  });
+
+  it("discloses the whole-run fallback and clears grid-only filters on bucket drilldown", async () => {
+    useGridLocalStore.setState((s) => ({ route: { ...s.route, collection: { id: "timeline" } } }));
+    useAppStore.getState().patchRoute({
+      runId: "run-1",
+      collection: "timeline",
+      view: "histogram",
+      path: "synthetic",
+      q: "sample",
+      partial: true,
+    });
+    const calls = installFetch({ "/timeline-histogram": () => jsonResponse(timeline) });
+    renderQ(<HistogramView />);
+    expect(await screen.findByText(/전체 런 기준 \(행 필터 미적용\) · 이벤트 9건/)).toBeTruthy();
+    expect(calls[0]?.url).toBe("/api/runs/run-1/timeline-histogram");
+    fireEvent.click(screen.getByRole("button", { name: /6건$/ }));
+    const route = useAppStore.getState().route;
+    expect(route.view).toBeUndefined();
+    expect(route.path).toBeUndefined();
+    expect(route.q).toBeUndefined();
+    expect(route.partial).toBeUndefined();
+    expect(route.from).toBe("2026-10-01T11:00:00.000Z");
+    expect(route.to).toBe("2026-10-01T11:59:59.999Z");
+  });
+
   it("shows the descriptive empty state when no event has a usable time", async () => {
     useGridLocalStore.setState((s) => ({ route: { ...s.route, collection: { id: "timeline" } } }));
     installFetch({

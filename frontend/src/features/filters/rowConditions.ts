@@ -302,7 +302,7 @@ export type ServerConditionParams = Record<string, string | string[]>;
 export function serverConditionParams(
   filters: RowConditionFilters & { from?: string; to?: string },
   tz: string,
-  options: { time: boolean; geo: boolean },
+  options: { time: boolean; geo: boolean; timeline?: boolean },
 ): ServerConditionParams {
   const params: ServerConditionParams = {};
   if (options.time) {
@@ -310,7 +310,17 @@ export function serverConditionParams(
     const from = serverInstant(range.from);
     const to = serverUpperBound(range.to);
     if (from) params.from = from;
-    if (to) params.to = to;
+    if (to && range.to) {
+      // A chart selection stores an inclusive millisecond. The timeline API's fractional
+      // upper bound is inclusive to one microsecond. Carry the whole selected unit.
+      const unit = boundUnitMs(range.to);
+      if (options.timeline && unit !== 1_000 && unit !== 60_000) {
+        const lastMs = Date.parse(range.to) + unit - 1;
+        params.to = new Date(lastMs).toISOString().replace(/Z$/, "999Z");
+      } else {
+        params.to = to;
+      }
+    }
   }
   if (hasClock(filters)) {
     params.tz = zoneName(tz);

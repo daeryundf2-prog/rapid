@@ -16,14 +16,12 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
 import { announce, useRovingTabindex } from "../../a11y";
-import { api } from "../../api/client";
 import { getRunTree } from "../../api/runs";
 import type { GridRow } from "../../contracts/collection";
-import { useRoute as useAppRoute, useTimezone } from "../../state/hooks";
-import { zoneShort } from "../../utils/time";
+import { useRoute as useAppRoute } from "../../state/hooks";
 import { timeRangeText } from "../filters/filterModel";
 import { useFilterStore } from "../filters/filterStore";
-import { hasClock } from "../filters/rowConditions";
+import { timeWindow } from "../filters/rowConditions";
 import { useRoute } from "../grid/adapter";
 import { BaselineHistogram } from "../review/BaselineHistogram";
 import { errorText } from "../viewer/useAsync";
@@ -34,26 +32,18 @@ import {
   bucketAriaLabel,
   bucketLabel,
   type CategoryBar,
+  clockChangeNote,
   GRANULARITY_LABELS,
   type GranularityChoice,
   rangeOf,
   rebucket,
-  type TimelineHistogramPayload,
 } from "./histogram";
+import { histogramCounts, histogramQuery, useTimelineHistogramScope } from "./timelineHistogramQuery";
+import { clipToPlot } from "./timelineRange";
 import { useAutoLoad, useViewRows } from "./useViewRows";
 import { EmptyState, ErrorState, LoadingCard } from "./ViewState";
 
-/** The run's timeline histogram; `window` (inclusive ISO bounds) buckets only that range, finer. */
-export function fetchTimelineHistogram(
-  runId: string,
-  signal?: AbortSignal,
-  window?: { from: string; to: string },
-): Promise<TimelineHistogramPayload> {
-  const query = window ? `?${new URLSearchParams(window).toString()}` : "";
-  return api<TimelineHistogramPayload>(`/api/runs/${encodeURIComponent(runId)}/timeline-histogram${query}`, {
-    signal,
-  });
-}
+export { fetchTimelineHistogram } from "./timelineHistogramQuery";
 
 const CHART_HEIGHT = 160;
 
@@ -70,25 +60,20 @@ function ShowInColumns() {
 
 function TimelineHistogram({ runId }: { runId: string }) {
   const queryClient = useQueryClient();
-  const queryKey = useMemo(() => ["timeline-histogram", runId] as const, [runId]);
+  const { conditions, filters, basis, ignored, timezone, zone, openRows } = useTimelineHistogramScope();
+  // A date-only brush keeps the full-run overview available for choosing another period.
+  const dateOnly = conditions && Object.keys(conditions).every((key) => key === "from" || key === "to");
+  const chartBasis = dateOnly ? "전체 런 기준 (기간 필터 미적용)" : basis;
+  const query = histogramQuery(runId, dateOnly ? undefined : conditions);
   const [cancelled, setCancelled] = useState(false);
-  const histogram = useQuery({
-    queryKey,
-    queryFn: ({ signal }) => fetchTimelineHistogram(runId, signal),
-    enabled: !cancelled,
-    staleTime: 60_000,
-    retry: false,
-  });
+  const histogram = useQuery({ ...query, enabled: !cancelled });
   const [choice, setChoice] = useState<GranularityChoice>("auto");
-  const { timezone } = useTimezone();
-  // Day bars start at the display zone's midnight and every label reads in that zone (not UTC).
-  const { granularity, buckets } = useMemo(
-    () =>
-      histogram.data
-        ? rebucket(histogram.data, choice, timezone)
-        : { granularity: "day" as const, buckets: [] },
-    [histogram.data, choice, timezone],
-  );
+  const { granularity, buckets } = useMemo(() => {
+    if (!histogram.data) return { granularity: "day" as const, buckets: [] };
+    const bars = rebucket(histogram.data, choice, timezone);
+    return { granularity: bars.granularity, buckets: clipToPlot(bars.buckets, histogram.data) };
+  }, [histogram.data, choice, timezone]);
+  const changeNote = useMemo(() => clockChangeNote(buckets, timezone), [buckets, timezone]);
   const max = useMemo(() => Math.max(1, ...buckets.map((b) => b.count)), [buckets]);
   const [selection, setSelection] = useState<{ anchor: number; focus: number } | null>(null);
   const [active, setActive] = useState(0);
@@ -96,15 +81,8 @@ function TimelineHistogram({ runId }: { runId: string }) {
   const selectionRef = useRef(selection);
   selectionRef.current = selection;
   const barsRef = useRef<HTMLDivElement | null>(null);
-  const filters = useFilterStore((s) => s.filters);
-  const zone = zoneShort(timezone, new Date(buckets[0]?.startMs ?? Date.now()));
-  const filterFrom = filters.from ? Date.parse(filters.from) : null;
-  const filterTo = filters.to ? Date.parse(filters.to) : null;
-  const hasFilter = filterFrom !== null || filterTo !== null;
-  // GET /timeline-histogram takes no row conditions: say so instead of implying they shaped the bars.
-  const unappliedConditions =
-    hasClock(filters) || Boolean(filters.partial) || Boolean(filters.content?.length) || Boolean(filters.geo);
-
+  const hasFilter = Boolean(filters.from || filters.to);
+  const period = timeWindow(filters.from, filters.to);
   // biome-ignore lint/correctness/useExhaustiveDependencies: reset when the bars change
   useEffect(() => {
     setSelection(null);
@@ -114,7 +92,7 @@ function TimelineHistogram({ runId }: { runId: string }) {
   const apply = (a: number, b: number) => {
     const range = rangeOf(buckets, a, b);
     if (!range) return;
-    emitTimeRangeFilter(range.from, range.to);
+    openRows(range.from, range.to);
     const lo = Math.min(a, b);
     const hi = Math.max(a, b);
     const count = buckets.slice(lo, hi + 1).reduce((sum, x) => sum + x.count, 0);
@@ -178,7 +156,7 @@ function TimelineHistogram({ runId }: { runId: string }) {
       <LoadingCard
         label="타임라인 히스토그램을 만드는 중…"
         onCancel={() => {
-          void queryClient.cancelQueries({ queryKey });
+          void queryClient.cancelQueries({ queryKey: query.queryKey });
           setCancelled(true);
         }}
       />
@@ -197,11 +175,7 @@ function TimelineHistogram({ runId }: { runId: string }) {
     return (
       <EmptyState
         title="플롯할 타임라인 데이터가 없습니다."
-        hint={
-          data?.unparsed_events
-            ? `시각을 해석할 수 없는 이벤트 ${data.unparsed_events.toLocaleString("ko-KR")}건은 제외됩니다. 기간 또는 필터를 조정하세요.`
-            : "기간 또는 필터를 조정하세요."
-        }
+        hint={data ? histogramCounts(data, chartBasis) : "기간 또는 필터를 조정하세요."}
       />
     );
   }
@@ -215,9 +189,7 @@ function TimelineHistogram({ runId }: { runId: string }) {
     <div className="view-pane hist-view">
       <div className="view-toolbar">
         <span className="view-count">
-          이벤트 {data.parsed_events.toLocaleString("ko-KR")}건
-          {data.unparsed_events ? ` · 시각 없음 ${data.unparsed_events.toLocaleString("ko-KR")}건 제외` : ""}{" "}
-          · {zone}
+          {histogramCounts(data, chartBasis)} · {zone}
         </span>
         <label className="view-field">
           단위
@@ -232,7 +204,10 @@ function TimelineHistogram({ runId }: { runId: string }) {
         </label>
       </div>
       <p className="view-help">
-        막대를 누르거나 여러 막대를 끌어 시간 범위 필터를 적용합니다. Shift+화살표로 범위를 넓힙니다.
+        막대를 누르거나 여러 막대를 끌어 해당 구간의 행을 엽니다. 구간은 시작 시각을 포함하고 끝 시각을
+        제외합니다. Shift+화살표로 범위를 넓힙니다.
+        {ignored.length ? " 막대를 선택하면 기존 필터를 해제하고 해당 구간 전체를 엽니다." : ""}
+        {changeNote && ` ${changeNote}`}
       </p>
       <div
         ref={barsRef}
@@ -242,10 +217,6 @@ function TimelineHistogram({ runId }: { runId: string }) {
         style={{ height: CHART_HEIGHT }}
       >
         {buckets.map((bucket, index) => {
-          const inFilter =
-            hasFilter &&
-            (filterFrom === null || bucket.endMs > filterFrom) &&
-            (filterTo === null || bucket.startMs <= filterTo);
           const selected = index >= lo && index <= hi;
           const label = bucketAriaLabel(bucket, granularity, timezone);
           return (
@@ -255,13 +226,21 @@ function TimelineHistogram({ runId }: { runId: string }) {
               className="hist-bar"
               data-bar-index={index}
               data-selected={selected || undefined}
-              data-in-filter={inFilter || undefined}
+              data-in-filter={
+                (hasFilter &&
+                  (period.from === null || bucket.endMs > period.from) &&
+                  (period.until === null || bucket.startMs < period.until)) ||
+                undefined
+              }
               aria-label={label}
               aria-pressed={selected}
               title={label}
               tabIndex={index === active ? 0 : -1}
               onFocus={() => setActive(index)}
               onKeyDown={(event) => onKeyDown(event, index)}
+              onClick={(event) => {
+                if (event.detail === 0) apply(index, index);
+              }}
               onMouseDown={(event) => {
                 if (event.button !== 0) return;
                 dragging.current = true;
@@ -298,12 +277,6 @@ function TimelineHistogram({ runId }: { runId: string }) {
             선택: {bucketLabel(buckets[lo]?.startMs ?? 0, granularity, timezone)} ~{" "}
             {bucketLabel(buckets[hi]?.startMs ?? 0, granularity, timezone)} ({zone}) ·{" "}
             {selectedCount.toLocaleString("ko-KR")}건
-          </span>
-        ) : null}
-        {unappliedConditions ? (
-          <span className="hist-filter" role="note">
-            조건 미적용: 요일·시간대·부분 결과·콘텐츠 유형·위치 조건은 이 막대(타임라인 전체)에 적용되지
-            않습니다.
           </span>
         ) : null}
         {hasFilter ? (

@@ -102,6 +102,40 @@ describe("TimelineStrip", () => {
     expect(useFilterStore.getState().filters.to).toBe("2026-10-01T12:59:59.999Z");
   });
 
+  it("discloses an unconfirmed-only timeline and the partially collected source", async () => {
+    installFetch({
+      "/timeline-histogram": () =>
+        jsonResponse({
+          ...payload([], 3600),
+          total_events: 2,
+          matched_events: 2,
+          unconfirmed_events: 2,
+          inputs_partial: true,
+          partial_input_kinds: ["eventlog"],
+        }),
+    });
+    renderStrip();
+    const counts = await screen.findByText(/전체 런 기준 · 이벤트 2건 중 막대 0건/);
+    expect(counts.textContent).toContain("시간대 미확정 현지 시각 2건 제외");
+    expect(counts.textContent).toContain("부분 수집 출처: eventlog");
+    expect(await bars()).toHaveLength(0);
+  });
+
+  it("drills into an early event admitted by an open-ended range when the overview is empty", async () => {
+    const from = "1970-01-02T00:00:00.000Z";
+    useFilterStore.getState().patchFilters({ from });
+    installFetch({
+      "/timeline-histogram": (url) =>
+        jsonResponse(url.searchParams.has("from") ? payload([[from, 1]], 300) : payload([], 300)),
+    });
+    renderStrip();
+    const cols = await bars();
+    expect(cols).toHaveLength(1);
+    fireEvent.mouseUp(cols[0] as HTMLElement);
+    expect(useFilterStore.getState().filters.from).toBe(from);
+    expect(useFilterStore.getState().filters.to).toBe("1970-01-02T00:04:59.999Z");
+  });
+
   it("says the histogram failed instead of rendering nothing", async () => {
     installFetch({ "/timeline-histogram": () => jsonResponse({ detail: "boom" }, 500) });
     renderStrip();
