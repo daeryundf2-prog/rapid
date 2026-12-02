@@ -527,6 +527,9 @@
 
 ### Fixed
 
+- The filesystem tree's `후보 외 파일(인벤토리)` badge now matches its list of
+  scanned non-candidates. An empty inventory is shown with a reason when empty
+  nodes are revealed. The default `전체 파일` candidate list and scan totals are unchanged.
 - ESE (`ese_native.py`): a column with a catalog DefaultValue that a record
   did not store raised `TypeError` (the parsed default was parsed again), so
   one such record ended the whole `windows-execution` kind (`failed-isolated`,

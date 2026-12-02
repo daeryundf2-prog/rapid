@@ -612,7 +612,11 @@ export function domainNodeCount(target: DomainTarget, input: TreeModelInput): Do
     return node ? known(node.count, true) : { count: 0, disabledReason: NO_DERIVED_REASON };
   }
   if (target.collection === "files" && target.fileScope && !target.fileCategory) {
-    return inventoryTotal(input);
+    if (!tree) return { count: undefined };
+    const count = findServerNode(tree, "files")?.inventory_count;
+    return typeof count === "number"
+      ? known(count, true, "이 런에 기록된 후보 외 파일이 없습니다")
+      : { count: 0, disabledReason: NO_INVENTORY_REASON };
   }
   if (target.collection === "files" && !target.fileCategory) return known(counts?.files, Boolean(counts));
   if (target.collection === "docs") return known(docsCount(input), Boolean(counts) || Boolean(tree));
@@ -756,21 +760,9 @@ export function inventoryReason(
 export const NO_CHANNEL_COUNTS_REASON =
   "이 런의 이벤트 로그 출력에는 채널별 건수가 없습니다 — 이벤트 로그를 다시 수집하면 나타납니다";
 
-/** Why 전체 파일(인벤토리) is empty on a run whose files output predates the inventory. */
+/** Why the inventory node is empty when the run did not record an inventory. */
 export const NO_INVENTORY_REASON =
   "이 런의 파일 출력에는 인벤토리가 없습니다 — 선택한 범주의 후보만 기록되었습니다";
-
-/**
- * 전체 파일(인벤토리) count: every scanned file = the candidates (`files` node count) plus the
- * inventory-only rows (`files.inventory_count`, files outside the selected categories).
- */
-export function inventoryTotal(input: Pick<TreeModelInput, "summary" | "tree">): DomainCount {
-  if (!input.tree) return { count: undefined };
-  const node = findServerNode(input.tree, "files");
-  if (typeof node?.inventory_count !== "number") return { count: 0, disabledReason: NO_INVENTORY_REASON };
-  const candidates = node.count ?? input.summary?.summary?.counts?.files ?? 0;
-  return known(candidates + node.inventory_count, true);
-}
 
 const SKIP_STATUS_LABEL: Record<string, string> = {
   skipped: "제공자 건너뜀",
@@ -1032,12 +1024,21 @@ function domainNodes(input: TreeModelInput): TreeModelNode[] {
       flat.map((entry) => entry.def),
       flat.map((entry) => entry.count),
     );
-    const anyKnown = total !== undefined;
+    let count = total === undefined ? undefined : domainBadgeCount(total, children);
+    // Without filesystem artifacts, keep the parent badge's combined file count separate
+    // from the inventory-only child.
+    if (domain.id === "filesystem" && total === 0) {
+      const files = findServerNode(input.tree, "files");
+      if (typeof files?.inventory_count === "number") {
+        const candidates = files.count ?? input.summary?.summary?.counts?.files ?? 0;
+        count = Math.max(count ?? 0, candidates + files.inventory_count);
+      }
+    }
     return {
       id: `domain:${domain.id}`,
       label: domain.label,
       icon: domain.icon,
-      count: anyKnown ? domainBadgeCount(total as number, children) : undefined,
+      count,
       strongCount: true,
       route: children[0]?.route ?? { collection: "artifacts" },
       noSelect: true,
