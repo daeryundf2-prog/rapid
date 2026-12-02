@@ -2,7 +2,7 @@
 name = "rapid-textdup"
 version = "0.1.0"
 edition.workspace = true
-license.workspace = true
+license-file = "LICENSE.txt"
 repository.workspace = true
 description = "Near-duplicate text pairs of rapidtriage's files stage (difflib.SequenceMatcher port with a character budget), with optional PyO3 bindings"
 
