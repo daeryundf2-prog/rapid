@@ -346,7 +346,9 @@ def apply_replay_audit(args: argparse.Namespace, parser: argparse.ArgumentParser
             f"현재 {current_build['version']} {str(current_build['package_source_sha256'])[:12]}).",
             file=sys.stderr,
         )
-    for difference in replay_engine_differences(recorded_build.get("native_engines"), current_build["native_engines"]):
+    for difference in replay_engine_differences(
+        recorded_build.get("native_engines"), current_build["native_engines"], current_package=current_build,
+    ):
         print(f"경고: 감사 기록과 다른 네이티브 엔진으로 재생합니다 ({difference}).", file=sys.stderr)
     return rule_set
 
@@ -378,10 +380,12 @@ def _rust_build_hashes(entry: Mapping[str, object]) -> set[str]:
     return {str(entry.get("sha256") or "")}
 
 
-def replay_engine_differences(recorded: object, current: object) -> list[str]:
+def replay_engine_differences(
+    recorded: object, current: object, *, current_package: Mapping[str, object] | None = None,
+) -> list[str]:
     """Per engine recorded in the audit (``tool_build.native_engines``), how the current engine
     differs: the engine that processed the recorded run (``executed``, else ``selected``) against
-    the current selection. Compare build hashes only when Rust is the engine on either side.
+    the current selection, plus the builds that produced surviving media rows.
     An audit that predates the record, or an engine it does not name, is not compared."""
     if not isinstance(recorded, list) or not isinstance(current, list):
         return []
@@ -419,6 +423,16 @@ def replay_engine_differences(recorded: object, current: object) -> list[str]:
                 parts.append("결과 생성 빌드 확인 불가 (기록 SHA-256 없음)")
             elif recorded_sha != present.get("sha256") and (recorded_engine == "rust" or (current_engine == "rust" and not reused)):
                 parts.append(f"빌드 SHA-256 기록 {_short_sha256(recorded_sha)}, 현재 {_short_sha256(present.get('sha256'))}")
+        if current_package is not None and isinstance(entry.get("row_builds"), list):
+            for key, label in (("package_source_sha256", "패키지 SHA-256"), ("python_version", "Python")):
+                present_value = current_package.get(key)
+                values = {
+                    build[key] for build in entry["row_builds"]
+                    if isinstance(build, Mapping) and isinstance(build.get(key), str) and build[key] != present_value
+                }
+                if values and present_value:
+                    display = _short_sha256 if key == "package_source_sha256" else str
+                    parts.append(f"{label} 기록 {', '.join(display(v) for v in sorted(values))}, 현재 {display(present_value)}")
         if parts:
             differences.append(f"{entry.get('label') or entry.get('engine')}: {'; '.join(parts)}")
     return differences
