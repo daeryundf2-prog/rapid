@@ -7,8 +7,12 @@
 // PyO3 0.22's `#[pymethods]` expansion converts `PyErr` into itself (clippy::useless_conversion).
 #![allow(clippy::useless_conversion)]
 
+use std::borrow::Cow;
+use std::ffi::CStr;
+
 use pyo3::buffer::PyBuffer;
 use pyo3::exceptions::PyValueError;
+use pyo3::ffi;
 use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict, PyList, PyString, PyTuple};
@@ -172,18 +176,31 @@ fn value_data_object(py: Python<'_>, data: ValueData) -> PyObject {
 
 /// `str(name).casefold() == wanted_folded`: ASCII names fold in Rust, others through Python's
 /// own `str.casefold` so the Unicode tables match the running interpreter exactly.
-fn folded_equals(py: Python<'_>, name: &str, wanted_folded: &str) -> PyResult<bool> {
-    if name.is_ascii() {
-        return Ok(name.len() == wanted_folded.len()
-            && name
-                .bytes()
-                .zip(wanted_folded.bytes())
-                .all(|(left, right)| left.to_ascii_lowercase() == right));
+fn find_by_name<T>(
+    py: Python<'_>,
+    entries: Vec<T>,
+    wanted_folded: &str,
+    name: impl Fn(&T) -> &str,
+) -> PyResult<Option<T>> {
+    for entry in entries {
+        let raw = name(&entry);
+        let matches = if raw.is_ascii() {
+            raw.len() == wanted_folded.len()
+                && raw
+                    .bytes()
+                    .zip(wanted_folded.bytes())
+                    .all(|(left, right)| left.to_ascii_lowercase() == right)
+        } else {
+            let folded: String = PyString::new_bound(py, raw)
+                .call_method0(intern!(py, "casefold"))?
+                .extract()?;
+            folded == wanted_folded
+        };
+        if matches {
+            return Ok(Some(entry));
+        }
     }
-    let folded: String = PyString::new_bound(py, name)
-        .call_method0(intern!(py, "casefold"))?
-        .extract()?;
-    Ok(folded == wanted_folded)
+    Ok(None)
 }
 
 /// A Python int offset past `u32` can only fail `_cell`'s alignment or bounds check.
@@ -225,10 +242,23 @@ impl WalkEntry for PyEntry {
     }
 }
 
+/// A read-only view of a mutable exporter is still mutable through its owner. Recognize
+/// only the interpreter's immutable native mmap type, independent of Python module aliases.
+fn is_readonly_mmap(data: &Bound<'_, PyAny>, buffer: &PyBuffer<u8>) -> bool {
+    let ty = data.get_type_ptr();
+    // SAFETY: data owns a live reference to its type, whose tp_name is a C string.
+    buffer.readonly()
+        && unsafe {
+            ffi::PyType_GetFlags(ty) & ffi::Py_TPFLAGS_IMMUTABLETYPE != 0
+                && CStr::from_ptr((*ty).tp_name).to_bytes() == b"mmap.mmap"
+        }
+}
+
 /// Cell reader over a Python buffer. Methods mirror `NativeRegistryHive`.
 #[pyclass(name = "RegistryReader", module = "rapid_registry_native")]
 pub struct PyReader {
     buffer: Option<PyBuffer<u8>>,
+    detach_in_place: bool,
     geometry: Geometry,
     errors: Py<PyDict>,
 }
@@ -250,6 +280,20 @@ impl PyReader {
 
     fn hive(&self) -> PyResult<Hive<'_>> {
         Ok(Hive::new(self.data()?, self.geometry))
+    }
+
+    /// An exported view keeps its allocation alive, but even a read-only view may alias a
+    /// bytearray. Exact bytes and the stdlib's read-only file mapping are pinned and have
+    /// no Python writer. A mapped evidence file, as with any mmap read, must remain stable
+    /// throughout the scan. Never infer immutability from Py_buffer.readonly alone.
+    fn read<T>(&self, work: impl FnOnce(&Hive<'_>) -> T) -> PyResult<T> {
+        let data = if self.detach_in_place {
+            Cow::Borrowed(self.data()?)
+        } else {
+            Cow::Owned(self.data()?.to_vec())
+        };
+        let hive = Hive::new(&data, self.geometry);
+        Ok(work(&hive))
     }
 
     /// Apply journaled walk errors to the hive's `errors` Counter (`errors[key] += 1`).
@@ -287,18 +331,15 @@ impl PyReader {
     fn find_subkey(
         &self,
         py: Python<'_>,
-        hive: &Hive<'_>,
         subkey_count: u32,
         subkey_list_offset: u32,
         wanted_folded: &str,
         journal: &mut ErrorJournal,
     ) -> PyResult<Option<Key>> {
-        for child in hive.subkeys_of(subkey_count, subkey_list_offset, journal) {
-            if folded_equals(py, &child.name, wanted_folded)? {
-                return Ok(Some(child));
-            }
-        }
-        Ok(None)
+        self.read(|hive| {
+            let children = hive.subkeys_of(subkey_count, subkey_list_offset, journal);
+            find_by_name(py, children, wanted_folded, |key| &key.name)
+        })?
     }
 }
 
@@ -319,8 +360,11 @@ impl PyReader {
         if hbin_end > buffer.len_bytes() {
             return Err(PyValueError::new_err("hbin_end beyond the hive buffer"));
         }
+        let detach_in_place =
+            data.is_exact_instance_of::<PyBytes>() || is_readonly_mmap(data, &buffer);
         Ok(Self {
             buffer: Some(buffer),
+            detach_in_place,
             geometry: Geometry {
                 hbin_end,
                 minor_version,
@@ -339,9 +383,10 @@ impl PyReader {
 
     fn key_at(&self, py: Python<'_>, relative_offset: u64) -> PyResult<Option<Py<PyKey>>> {
         let mut journal = ErrorJournal::new();
-        let hive = self.hive()?;
-        let key = narrow_offset(relative_offset, &mut journal)
-            .and_then(|offset| hive.key_at(offset, &mut journal));
+        let key = self.read(|hive| {
+            narrow_offset(relative_offset, &mut journal)
+                .and_then(|offset| hive.key_at(offset, &mut journal))
+        })?;
         self.flush(py, journal)?;
         key.map(|key| py_key(py, key)).transpose()
     }
@@ -349,9 +394,8 @@ impl PyReader {
     fn subkeys(&self, py: Python<'_>, key: &Bound<'_, PyKey>) -> PyResult<Py<PyList>> {
         let key = key.get();
         let mut journal = ErrorJournal::new();
-        let children =
-            self.hive()?
-                .subkeys_of(key.subkey_count, key.subkey_list_offset, &mut journal);
+        let children = self
+            .read(|hive| hive.subkeys_of(key.subkey_count, key.subkey_list_offset, &mut journal))?;
         self.flush(py, journal)?;
         Self::keys_to_list(py, children)
     }
@@ -367,7 +411,6 @@ impl PyReader {
         let mut journal = ErrorJournal::new();
         let found = self.find_subkey(
             py,
-            &self.hive()?,
             key.subkey_count,
             key.subkey_list_offset,
             &wanted,
@@ -395,7 +438,6 @@ impl PyReader {
         if parts.is_empty() {
             return Ok(Some(start));
         }
-        let hive = self.hive()?;
         let mut journal = ErrorJournal::new();
         let (mut count, mut list) = {
             let key = start.get();
@@ -411,7 +453,7 @@ impl PyReader {
                     break;
                 }
             };
-            match self.find_subkey(py, &hive, count, list, &wanted, &mut journal) {
+            match self.find_subkey(py, count, list, &wanted, &mut journal) {
                 Ok(Some(child)) => {
                     count = child.subkey_count;
                     list = child.subkey_list_offset;
@@ -457,18 +499,18 @@ impl PyReader {
     fn values(&self, py: Python<'_>, key: &Bound<'_, PyKey>) -> PyResult<Py<PyList>> {
         let key = key.get();
         let mut journal = ErrorJournal::new();
-        let values = self
-            .hive()?
-            .values_of(key.value_count, key.value_list_offset, &mut journal);
+        let values =
+            self.read(|hive| hive.values_of(key.value_count, key.value_list_offset, &mut journal))?;
         self.flush(py, journal)?;
         Self::values_to_list(py, values)
     }
 
     fn value_at(&self, py: Python<'_>, relative_offset: u64) -> PyResult<Option<Py<PyValue>>> {
         let mut journal = ErrorJournal::new();
-        let hive = self.hive()?;
-        let value = narrow_offset(relative_offset, &mut journal)
-            .and_then(|offset| hive.value_at(offset, &mut journal));
+        let value = self.read(|hive| {
+            narrow_offset(relative_offset, &mut journal)
+                .and_then(|offset| hive.value_at(offset, &mut journal))
+        })?;
         self.flush(py, journal)?;
         value.map(|value| py_value(py, value)).transpose()
     }
@@ -482,16 +524,12 @@ impl PyReader {
         let wanted = casefold(py, name)?;
         let key = key.get();
         let mut journal = ErrorJournal::new();
-        let values = self
-            .hive()?
-            .values_of(key.value_count, key.value_list_offset, &mut journal);
+        let found = self.read(|hive| {
+            let values = hive.values_of(key.value_count, key.value_list_offset, &mut journal);
+            find_by_name(py, values, &wanted, |value| &value.name)
+        })?;
         self.flush(py, journal)?;
-        for value in values {
-            if folded_equals(py, &value.name, &wanted)? {
-                return py_value(py, value).map(Some);
-            }
-        }
-        Ok(None)
+        found?.map(|value| py_value(py, value)).transpose()
     }
 
     fn cell_allocated(&self, relative_offset: u64) -> PyResult<Option<bool>> {
@@ -502,7 +540,8 @@ impl PyReader {
     }
 
     fn value_data_allocated(&self, value: &Bound<'_, PyValue>) -> PyResult<Option<bool>> {
-        Ok(self.hive()?.value_data_allocated(&value.get().core()))
+        let value = value.get().core();
+        self.read(|hive| hive.value_data_allocated(&value))
     }
 
     fn value_bytes<'py>(
@@ -511,14 +550,16 @@ impl PyReader {
         value: &Bound<'py, PyValue>,
     ) -> PyResult<Bound<'py, PyBytes>> {
         let mut journal = ErrorJournal::new();
-        let raw = self.hive()?.value_bytes(&value.get().core(), &mut journal);
+        let value = value.get().core();
+        let raw = self.read(|hive| hive.value_bytes(&value, &mut journal))?;
         self.flush(py, journal)?;
         Ok(PyBytes::new_bound(py, &raw))
     }
 
     fn value_data(&self, py: Python<'_>, value: &Bound<'_, PyValue>) -> PyResult<PyObject> {
         let mut journal = ErrorJournal::new();
-        let data = self.hive()?.value_data(&value.get().core(), &mut journal);
+        let value = value.get().core();
+        let data = self.read(|hive| hive.value_data(&value, &mut journal))?;
         self.flush(py, journal)?;
         Ok(value_data_object(py, data))
     }
@@ -526,14 +567,20 @@ impl PyReader {
     /// ``[(name, value_data(value)) for value in values(key)]`` — the `values_dict` items.
     fn value_items(&self, py: Python<'_>, key: &Bound<'_, PyKey>) -> PyResult<Py<PyList>> {
         let key = key.get();
-        let hive = self.hive()?;
         let mut journal = ErrorJournal::new();
-        let values = hive.values_of(key.value_count, key.value_list_offset, &mut journal);
-        let mut items: Vec<PyObject> = Vec::with_capacity(values.len());
-        for value in values {
-            let data = hive.value_data(&value, &mut journal);
-            items.push((value.name, value_data_object(py, data)).into_py(py));
-        }
+        let decoded = self.read(|hive| {
+            hive.values_of(key.value_count, key.value_list_offset, &mut journal)
+                .into_iter()
+                .map(|value| {
+                    let data = hive.value_data(&value, &mut journal);
+                    (value.name, data)
+                })
+                .collect::<Vec<_>>()
+        })?;
+        let items: Vec<PyObject> = decoded
+            .into_iter()
+            .map(|(name, data)| (name, value_data_object(py, data)).into_py(py))
+            .collect();
         self.flush(py, journal)?;
         Ok(PyList::new_bound(py, items).unbind())
     }
@@ -543,7 +590,8 @@ impl PyReader {
         &self,
         py: Python<'py>,
     ) -> PyResult<(Bound<'py, PyList>, Bound<'py, PyDict>)> {
-        let (cells, stats) = scan::free_cell_candidates(&self.hive()?);
+        let (cells, stats) =
+            self.read(|hive| py.allow_threads(|| scan::free_cell_candidates(hive)))?;
         let candidates = PyList::empty_bound(py);
         for cell in cells {
             let row = PyDict::new_bound(py);
@@ -626,16 +674,20 @@ impl PyReader {
     #[pyo3(signature = (scan_end, min_chars = 4, max_strings = 250))]
     fn utf16le_strings(
         &self,
+        py: Python<'_>,
         scan_end: usize,
         min_chars: usize,
         max_strings: usize,
     ) -> PyResult<Vec<String>> {
-        let data = self.data()?;
-        Ok(scan::utf16le_strings(
-            &data[..scan_end.min(data.len())],
-            min_chars,
-            max_strings,
-        ))
+        self.read(|hive| {
+            py.allow_threads(|| {
+                scan::utf16le_strings(
+                    &hive.data[..scan_end.min(hive.data.len())],
+                    min_chars,
+                    max_strings,
+                )
+            })
+        })
     }
 }
 
@@ -653,33 +705,35 @@ impl PyKeyWalk {
     }
 
     fn __next__(&mut self, py: Python<'_>) -> PyResult<Option<(Py<PyTuple>, Py<PyKey>)>> {
-        let reader = self.reader.bind(py).borrow();
-        let hive = reader.hive()?;
+        let reader = self.reader.bind(py).try_borrow()?;
         let mut journal = ErrorJournal::new();
         let mut failure: Option<PyErr> = None;
-        let next = self.walk.next_entry(&hive, &mut journal, |parent, key| {
-            let parent_parts = parent.parts.bind(py);
-            let name = PyString::new_bound(py, &key.name);
-            let mut items: Vec<Bound<'_, PyAny>> = parent_parts.iter().collect();
-            items.push(name.into_any());
-            let parts = PyTuple::new_bound(py, items);
-            let (offset, subkey_count, subkey_list_offset) =
-                (key.offset, key.subkey_count, key.subkey_list_offset);
-            let key = match py_key(py, key) {
-                Ok(key) => key,
-                Err(error) => {
-                    failure.get_or_insert(error);
-                    Py::clone_ref(&parent.key, py)
+        let walk = &mut self.walk;
+        let next = reader.read(|hive| {
+            walk.next_entry(hive, &mut journal, |parent, key| {
+                let parent_parts = parent.parts.bind(py);
+                let name = PyString::new_bound(py, &key.name);
+                let mut items: Vec<Bound<'_, PyAny>> = parent_parts.iter().collect();
+                items.push(name.into_any());
+                let parts = PyTuple::new_bound(py, items);
+                let (offset, subkey_count, subkey_list_offset) =
+                    (key.offset, key.subkey_count, key.subkey_list_offset);
+                let key = match py_key(py, key) {
+                    Ok(key) => key,
+                    Err(error) => {
+                        failure.get_or_insert(error);
+                        Py::clone_ref(&parent.key, py)
+                    }
+                };
+                PyEntry {
+                    parts: parts.unbind(),
+                    key,
+                    offset,
+                    subkey_count,
+                    subkey_list_offset,
                 }
-            };
-            PyEntry {
-                parts: parts.unbind(),
-                key,
-                offset,
-                subkey_count,
-                subkey_list_offset,
-            }
-        });
+            })
+        })?;
         let next = next.map(|entry| (entry.parts.clone_ref(py), entry.key.clone_ref(py)));
         reader.flush(py, journal)?;
         if let Some(error) = failure {
@@ -691,8 +745,12 @@ impl PyKeyWalk {
 
 /// `bytes.decode("utf-16-le", errors="replace")` — exported for parity tests.
 #[pyfunction]
-fn decode_utf16le_replace(raw: &[u8]) -> String {
-    text::decode_utf16le(raw, true)
+fn decode_utf16le_replace(py: Python<'_>, raw: &[u8]) -> String {
+    if raw.len() >= 4096 {
+        py.allow_threads(|| text::decode_utf16le(raw, true))
+    } else {
+        text::decode_utf16le(raw, true)
+    }
 }
 
 /// `filetime_to_iso_ticks` — exported for parity tests.
@@ -704,6 +762,12 @@ fn filetime_to_iso_ticks(ticks: u64) -> String {
 #[pymodule]
 fn rapid_registry_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("ABI_VERSION", crate::ABI_VERSION)?;
+    // Source digest from scripts/build-native-accel.py (build.rs); the loader refuses a stale build.
+    module.add("SOURCE_DIGEST", env!("RAPID_NATIVE_SOURCE_DIGEST"))?;
+    module.add(
+        "BUILD_COMMIT",
+        option_env!("RAPID_NATIVE_BUILD_COMMIT").unwrap_or(""),
+    )?;
     module.add("__version__", env!("CARGO_PKG_VERSION"))?;
     module.add_class::<PyReader>()?;
     module.add_class::<PyKey>()?;

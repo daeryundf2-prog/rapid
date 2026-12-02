@@ -4,7 +4,7 @@
 Generates a synthetic $MFT and USN journal in a temporary directory (deleted
 afterwards; nothing touches Git), then parses both the way the NTFS-meta
 analysis does (2048-record $MFT chunks, 16 MiB USN windows) with each engine.
-Requires the extension: python scripts/build-rapid-ntfs.py
+Requires the extension: python scripts/build-native-accel.py --crate rapid-ntfs
 
 Usage: python scripts/bench-rapid-ntfs.py [--mft-records N] [--usn-records N] [--json]
 """

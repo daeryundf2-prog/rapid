@@ -9,6 +9,9 @@ import { ReasonButton } from "./ReasonButton";
 import { useSearchState } from "./searchState";
 import "./case.css";
 
+const loadQuestionPacks = () => import("../../api/questionPacks");
+const NO_KEYWORDS: string[] = [];
+
 function toggle(list: string[], value: string, on: boolean): string[] {
   return on ? [...list.filter((v) => v !== value), value] : list.filter((v) => v !== value);
 }
@@ -34,6 +37,7 @@ export function SearchOptionsButton({ runId }: { runId: string | null }) {
         aria-haspopup="dialog"
         aria-controls={open && runId ? popoverId : undefined}
         reason={runId ? undefined : "열린 케이스가 없습니다"}
+        onPointerEnter={runId ? () => void loadQuestionPacks().catch(() => {}) : undefined}
         onClick={() => setOpen(!open)}
       >
         <Icon name="filter" />
@@ -71,11 +75,20 @@ export function SearchOptionsPopover({
 }) {
   const queryClient = useQueryClient();
   const options = useSearchState((s) => s.options);
-  const keywords = useSearchState((s) => s.keywords);
+  // Only a draft made for this run is saved here: case A's question never lands in case B (D30-6).
+  const keywords = useSearchState((s) => (s.runId === runId ? s.keywords : NO_KEYWORDS));
   const patch = useSearchState((s) => s.patchOptions);
   const reset = useSearchState((s) => s.resetOptions);
+  const applyQuestion = useSearchState((s) => s.applyQuestion);
   const [saveName, setSaveName] = useState("");
+  const [chosenId, setChosenId] = useState("");
   const packs = useQuery({ queryKey: ["keyword-packs"], queryFn: listKeywordPacks, retry: false });
+  const questions = useQuery({
+    queryKey: ["question-packs"],
+    queryFn: async () => (await loadQuestionPacks()).listQuestionPacks(),
+    retry: false,
+  });
+  const chosenQuestion = questions.data?.packs.find((pack) => pack.id === chosenId);
 
   const save = useMutation({
     mutationFn: async () => {
@@ -113,6 +126,38 @@ export function SearchOptionsPopover({
       align="end"
       className="search-options-popover"
     >
+      <div className="case-field">
+        <label htmlFor="so-question">질문으로 시작</label>
+        <select
+          id="so-question"
+          value={chosenId}
+          onChange={(e) => {
+            setChosenId(e.target.value);
+            const chosen = questions.data?.packs.find((pack) => pack.id === e.target.value);
+            if (chosen) applyQuestion(chosen, runId);
+          }}
+        >
+          <option value="">질문 고르기…</option>
+          {questions.data?.categories.map((category) => (
+            <optgroup key={category} label={category}>
+              {questions.data?.packs
+                .filter((pack) => pack.category === category)
+                .map((pack) => (
+                  <option key={pack.id} value={pack.id}>
+                    {pack.question}
+                  </option>
+                ))}
+            </optgroup>
+          ))}
+        </select>
+        {questions.isError && <span className="case-error">질문 팩을 불러오지 못했습니다.</span>}
+        {chosenQuestion ? (
+          <p className="case-reason">
+            {chosenQuestion.note || "질문의 키워드를 검색어로 넣었습니다."} 검색어{" "}
+            {chosenQuestion.expanded_keywords.length}개.
+          </p>
+        ) : null}
+      </div>
       <div className="case-field">
         <label htmlFor="so-mode">검색 방식</label>
         <select

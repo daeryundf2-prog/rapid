@@ -523,7 +523,7 @@ class AnalysisApiTests(unittest.TestCase):
     def test_env_roots_parsing(self) -> None:
         good = str(self.base / "extra")
         value = os.pathsep.join([f'"{good}"', "relative-dir", "", "'~/x'"])
-        with patch.dict(os.environ, {analyses.ANALYSIS_ROOTS_ENV: value}), self.assertLogs(analyses.LOGGER, "WARNING") as logs:
+        with patch.dict(os.environ, {analyses.ANALYSIS_ROOTS_ENV: value}), self.assertLogs("rapidtriage.core.local_paths", "WARNING") as logs:
             roots = analyses.extra_analysis_roots()
         self.assertIn(Path(os.path.abspath(good)), roots)
         self.assertEqual({str(root) for root in roots} - {os.path.abspath(good), str(Path(good).resolve())}, set())
@@ -677,6 +677,10 @@ class AnalysisApiTests(unittest.TestCase):
         sidecar = preview.json()["image"]["ocr_sidecar"]
         self.assertEqual(sidecar["text"], "안녕 세계")
         self.assertEqual(sidecar["source"], "analysis")
+        # A plain text file that only shares the stem never replaces this image's stored OCR.
+        (self.evidence / "photo.txt").write_text("Synthetic inventory note", encoding="utf-8")
+        preview = self.client.get(f"/api/runs/{self.run_id}/source-preview", params={"path": str(self.evidence / "photo.png")})
+        self.assertEqual(preview.json()["image"]["ocr_sidecar"]["text"], "안녕 세계")
 
     def test_memory_import_rows(self) -> None:
         volatility = self.evidence / "vol"
@@ -1867,7 +1871,8 @@ class AnalysisApiTests(unittest.TestCase):
         (snapshot / "Users" / "gone.txt").write_text("deleted later", encoding="utf-8")
         elsewhere = self.base / "elsewhere"
         roots = os.pathsep.join(f'"{path}"' for path in (snapshot, self.evidence))
-        outputs = os.pathsep.join(f'"{path}"' for path in (snapshot, self.evidence, elsewhere))
+        # The run's own output folder is an output root too: writes into a run outside them are refused (403) first.
+        outputs = os.pathsep.join(f'"{path}"' for path in (snapshot, self.evidence, elsewhere, self.run_dir))
         with patch.dict(os.environ, {analyses.ANALYSIS_ROOTS_ENV: roots, analyses.ANALYSIS_OUTPUT_ROOTS_ENV: outputs}):
             for target in (snapshot / "out", snapshot, self.evidence / "out", self.evidence):
                 detail = self.submit("vsc-extract", {"snapshot_root": str(snapshot), "output_dir": str(target)}, expect=403)["detail"]
@@ -1975,6 +1980,23 @@ class AnalysisApiTests(unittest.TestCase):
         states = [{"analysis_id": directory.name, "kind": "ocr-batch", "status": "running", "row_count": 1}]
         self.assertEqual(analysis_kinds.find_ocr_result(self.run_dir, self.evidence / "a.png", states=states)["text"], "a")
         self.assertIsNone(analysis_kinds.find_ocr_result(self.run_dir, self.evidence / "b.png", states=states))
+
+    def test_ocr_reuse_never_returns_another_files_row(self) -> None:
+        directory = self.run_dir / "analyses" / "20990101T000000-bbbbbbbb"
+        directory.mkdir(parents=True)
+        state = {"analysis_id": directory.name, "kind": "ocr-batch", "status": "completed", "row_count": 2}
+        upper, lower = self.evidence / "snap" / "Page.png", self.evidence / "snap" / "page.png"
+        for order in ((upper, lower), (lower, upper)):
+            rows = [{"details": {"source_path": str(p), "status": "ok", "text": p.name}} for p in order]
+            (directory / "rows.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+            for path in (upper, lower):
+                found = analysis_kinds.find_ocr_result(self.run_dir, path, states=[state])
+                self.assertEqual((found["text"], found["source_path"]), (path.name, str(path)))
+            # Neither recorded exactly: the loose alias names two files -> ambiguous, nothing returned.
+            self.assertIsNone(analysis_kinds.find_ocr_result(self.run_dir, self.evidence / "snap" / "PAGE.png", states=[state]))
+        (directory / "rows.jsonl").write_text(json.dumps({"details": {"source_path": str(upper), "status": "ok", "text": "only"}}) + "\n", encoding="utf-8")
+        found = analysis_kinds.find_ocr_result(self.run_dir, self.evidence / "snap" / "PAGE.png", states=[state])
+        self.assertEqual((found["text"], found["source_path"]), ("only", str(upper)))
 
     def test_analysis_route_errors_are_korean(self) -> None:
         state = self.wait(str(self.submit("carve", {"ext": ".bin"})["analysis_id"]))
@@ -2281,12 +2303,14 @@ class AnalysisApiTests(unittest.TestCase):
             for target in (inputs, inputs / "out"):
                 detail = self.submit("vsc-extract", {**options, "output_dir": str(target)}, expect=403)["detail"]
                 self.assertIn("허용 범위", detail)
-            # An output root inside an operator input root is still evidence.
-            with patch.dict(os.environ, {analyses.ANALYSIS_OUTPUT_ROOTS_ENV: f'"{inputs / "out"}"'}):
+            # An output root inside an operator input root is still evidence. (The run's own
+            # output folder is listed too: writes into a run outside the output roots are refused first.)
+            run_output_root = f'"{self.run_dir}"'
+            with patch.dict(os.environ, {analyses.ANALYSIS_OUTPUT_ROOTS_ENV: f'"{inputs / "out"}"{os.pathsep}{run_output_root}'}):
                 detail = self.submit("vsc-extract", {**options, "output_dir": str(inputs / "out")}, expect=403)["detail"]
                 self.assertIn("증거 경로", detail)
             target = self.base / "exports"
-            with patch.dict(os.environ, {analyses.ANALYSIS_OUTPUT_ROOTS_ENV: f'"{target}"'}):
+            with patch.dict(os.environ, {analyses.ANALYSIS_OUTPUT_ROOTS_ENV: f'"{target}"{os.pathsep}{run_output_root}'}):
                 state = self.wait(str(self.submit("vsc-extract", {**options, "output_dir": str(target)})["analysis_id"]))
         self.assertEqual(state["status"], "completed", state)
         self.assertEqual(state["summary"]["copied_count"], 3)

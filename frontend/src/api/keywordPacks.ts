@@ -45,6 +45,7 @@ export const SEARCH_SOURCES: Array<{ id: string; label: string }> = [
   { id: "documents", label: "문서" },
   { id: "files", label: "파일" },
   { id: "artifacts", label: "아티팩트" },
+  { id: "web", label: "웹·브라우저" },
   { id: "timeline", label: "타임라인" },
   { id: "indicators", label: "지표" },
 ];

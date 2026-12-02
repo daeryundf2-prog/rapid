@@ -1,22 +1,31 @@
 name: RapidTriage CI
 
+# Actions minutes: macOS bills 10x and one hung macOS job (no timeout) used a whole month of
+# included minutes on 2026-11-30. So: pushes run only for main (PRs run via pull_request, not twice),
+# a newer push cancels the older PR run, every job has a timeout, and macOS legs run only on the
+# weekly schedule or a manual dispatch.
 on:
   push:
     branches:
-      - "**"
+      - main
   pull_request:
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
     name: Python test and release checks
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        os:
-          - ubuntu-latest
-          - windows-latest
-          - macos-latest
+        os: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["ubuntu-latest","windows-latest","macos-latest"]' || '["ubuntu-latest","windows-latest"]') }}
         python-version:
           - "3.11"
           - "3.12"
@@ -35,17 +44,25 @@ jobs:
           python -m pip install -U pip build
           python -m pip install -e ".[web,test]"
 
+      - name: Build the Rust engines (Windows, Python 3.12)
+        # The suite below then runs on the default engines a Windows install gets (auto -> Rust),
+        # and the RAPIDTRIAGE_REQUIRE_* variables turn a missing or unusable engine into a failure
+        # (tests/test_native_engines.py, the per-engine differential suites, and
+        # tests/test_native_engines_parity.py: same run rows as the Python engines).
+        if: matrix.os == 'windows-latest' && matrix.python-version == '3.12'
+        run: python scripts/build-native-accel.py --json
+
       - name: Run tests
+        env:
+          RAPIDTRIAGE_REQUIRE_NATIVE_ENGINES: ${{ matrix.os == 'windows-latest' && matrix.python-version == '3.12' && '1' || '' }}
+          RAPIDTRIAGE_REQUIRE_NATIVE_EVTX: ${{ matrix.os == 'windows-latest' && matrix.python-version == '3.12' && '1' || '' }}
+          RAPIDTRIAGE_REQUIRE_RUST_REGISTRY: ${{ matrix.os == 'windows-latest' && matrix.python-version == '3.12' && '1' || '' }}
+          RAPIDTRIAGE_REQUIRE_RAPID_NTFS: ${{ matrix.os == 'windows-latest' && matrix.python-version == '3.12' && '1' || '' }}
+          RAPIDTRIAGE_REQUIRE_RUST_MEMSCAN: ${{ matrix.os == 'windows-latest' && matrix.python-version == '3.12' && '1' || '' }}
         run: python -m unittest discover -s tests
 
-      - name: rapid-ntfs build and parity on Windows (.pyd staging)
-        if: matrix.os == 'windows-latest' && matrix.python-version == '3.12'
-        env:
-          RAPIDTRIAGE_REQUIRE_RAPID_NTFS: "1"
-        run: |
-          python scripts/build-rapid-ntfs.py --json
-          python -m unittest tests.test_rapid_ntfs_parity -v
-          python -c "import shutil; shutil.rmtree('rapidtriage/native')"
+      - name: Show the engines doctor reports
+        run: python -m rapidtriage doctor --no-write-probe
 
       - name: Compile package
         run: python -m compileall -q rapidtriage tests scripts
@@ -53,6 +70,11 @@ jobs:
       - name: Static analysis
         run: |
           python -m ruff check rapidtriage tests scripts
+          # 텍스트 파일을 encoding 없이 여는 것을 거부한다. 리눅스에서는 UTF-8 이
+          # 기본이라 통과하고 윈도우에서만 cp949 로 읽혀 한글이 조용히 깨진다 —
+          # 포렌식 결과가 틀리는데 예외도 경고도 없다. preview 규칙이라 따로 부른다
+          # (preview 를 통째로 켜면 관련 없는 수백 건이 따라온다).
+          python -m ruff check rapidtriage tests scripts --select PLW1514 --preview
           python -m vulture rapidtriage tests scripts --min-confidence 80
 
       - name: Audit Python dependencies
@@ -100,6 +122,7 @@ jobs:
   frontend:
     name: Frontend checks
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -153,6 +176,7 @@ jobs:
   contract-drift:
     name: Vendored contract drift check
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -170,6 +194,7 @@ jobs:
   rust-worker:
     name: Rust worker checks
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -199,7 +224,7 @@ jobs:
           RAPIDTRIAGE_REQUIRE_RAPID_NTFS: "1"
         run: |
           python -m pip install -e .
-          python scripts/build-rapid-ntfs.py --json
+          python scripts/build-native-accel.py --crate rapid-ntfs --json
           python -m unittest tests.test_rapid_ntfs_parity -v
 
       - name: Build rapid-worker
@@ -215,13 +240,11 @@ jobs:
     # against the Python decoder.
     name: Rust EVTX engine (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        os:
-          - ubuntu-latest
-          - windows-latest
-          - macos-latest
+        os: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["ubuntu-latest","windows-latest","macos-latest"]' || '["ubuntu-latest","windows-latest"]') }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -250,7 +273,7 @@ jobs:
         run: cargo test -p rapidcore --locked
 
       - name: Build rapidcore_native
-        run: python scripts/build-native-accel.py --json
+        run: python scripts/build-native-accel.py --crate rapidcore --json
 
       - name: Python/Rust EVTX row differential
         env:
@@ -263,6 +286,7 @@ jobs:
   rust-indicators:
     name: Rust indicator differential (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
@@ -295,13 +319,11 @@ jobs:
     # the existing registry suites re-run on the Rust engine, and a benchmark smoke.
     name: Rust registry engine (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        os:
-          - ubuntu-latest
-          - windows-latest
-          - macos-latest
+        os: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["ubuntu-latest","windows-latest","macos-latest"]' || '["ubuntu-latest","windows-latest"]') }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -358,6 +380,7 @@ jobs:
     # Rust engine, and a benchmark smoke.
     name: Rust E01 extract engine (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
@@ -402,7 +425,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y ewf-tools
 
       - name: Build and stage rapid_extract_native
-        run: python scripts/build-e01-extract-native.py --json
+        run: python scripts/build-native-accel.py --crate rapid-extract --json
 
       - name: Parity tests (Python vs Rust engine)
         env:
@@ -416,3 +439,131 @@ jobs:
 
       - name: Benchmark smoke
         run: python scripts/e01-extract-benchmark.py --files 2000 --dirs 20 --repeat 1 --json
+
+  rust-memscan:
+    # Rust memory residue scan (engines/rust/crates/rapid-memscan; default `auto`): crate checks and
+    # fuzz tests, the PyO3 extension build, the Python-vs-Rust differential suite (decompressors,
+    # segment readers and scanner on intact, damaged and fuzzed synthetic sources, provider rows,
+    # failure fallback; zero differences and no panic required), the residue suites on the Rust
+    # engine, and a benchmark smoke.
+    name: Rust memory residue scan (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["ubuntu-latest","windows-latest","macos-latest"]' || '["ubuntu-latest","windows-latest"]') }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Check crate formatting
+        working-directory: engines/rust
+        run: cargo fmt -p rapid-memscan -- --check
+
+      - name: Clippy
+        working-directory: engines/rust
+        run: |
+          cargo clippy -p rapid-memscan --all-targets --locked -- -D warnings
+          cargo clippy -p rapid-memscan --lib --features python --locked -- -D warnings
+
+      - name: Test crate (unit and fuzz tests)
+        working-directory: engines/rust
+        run: cargo test -p rapid-memscan --locked --release
+
+      - name: Install package
+        run: |
+          python -m pip install -U pip
+          python -m pip install -e ".[web,test]"
+
+      - name: Build and stage rapid_memscan_native
+        run: python scripts/build-native-accel.py --crate rapid-memscan --json
+
+      - name: Differential and fuzz tests (Python vs Rust engine)
+        env:
+          RAPIDTRIAGE_REQUIRE_RUST_MEMSCAN: "1"
+          RAPIDTRIAGE_MEMSCAN_FUZZ_CASES: "5000"
+        run: python -m unittest -v tests.test_memscan_rust_parity
+
+      - name: Residue suites on the Rust engine
+        env:
+          RAPIDTRIAGE_MEMSCAN_ENGINE: rust
+        run: python -m unittest tests.test_kakaotalk_residue_memory tests.test_kakaotalk_memory_auto
+
+      - name: Benchmark smoke
+        run: python scripts/memscan-benchmark.py --sizes 16 --threads 1,4 --json
+
+  native-wheels:
+    # Platform wheels carrying the Rust engines (hatch_build.py). Each wheel is installed into a
+    # clean venv and checked from outside the checkout, so the engines that load are the wheel's:
+    # every one must load and be the default engine (RAPIDTRIAGE_REQUIRE_NATIVE_ENGINES=1). The
+    # wheels are uploaded for `scripts/install-native-engines.py --wheel` (start-rapidtriage
+    # -NativeWheel / --native-wheel) on machines without a Rust toolchain.
+    name: Native wheel (${{ matrix.os }}, Python ${{ matrix.python-version }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      # macOS: the engines' minimum OS (cargo) and the wheel's platform tag (hatch_build.py) both
+      # follow this, so the wheel installs on macOS 11+ rather than only on the runner's version.
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["ubuntu-latest","windows-latest","macos-latest"]' || '["ubuntu-latest","windows-latest"]') }}
+        python-version:
+          - "3.11"
+          - "3.12"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Build and stage the Rust engines
+        run: |
+          python -m pip install -U pip build
+          python scripts/build-native-accel.py --json
+
+      - name: Build the platform wheel
+        shell: bash
+        run: |
+          python -m build --wheel --outdir native-dist
+          python -c "import glob, sysconfig, zipfile; from rapidtriage.core.native_engines import ENGINES; wheels = glob.glob('native-dist/*.whl'); assert len(wheels) == 1 and not wheels[0].endswith('-py3-none-any.whl'), wheels; engines = [n for n in zipfile.ZipFile(wheels[0]).namelist() if n.startswith('rapidtriage/native/')]; expected = ['rapidtriage/native/' + spec.module + sysconfig.get_config_var('EXT_SUFFIX') for spec in ENGINES]; print(wheels[0], engines); assert sorted(engines) == sorted(expected), engines"
+          # macOS: tagged for the deployment target, not the runner's OS version.
+          if [ "$RUNNER_OS" = "macOS" ]; then ls native-dist/*-macosx_11_0_arm64.whl; fi
+
+      - name: Install the wheel in a clean venv and require its engines
+        shell: bash
+        run: |
+          python -m venv "$RUNNER_TEMP/wheel-venv"
+          if [ "$RUNNER_OS" = "Windows" ]; then venv_python="$RUNNER_TEMP/wheel-venv/Scripts/python.exe"; else venv_python="$RUNNER_TEMP/wheel-venv/bin/python"; fi
+          "$venv_python" -m pip install -U pip
+          "$venv_python" -m pip install native-dist/*.whl
+          cd "$RUNNER_TEMP"
+          # The installed package, not the checkout, must be the one imported.
+          "$venv_python" -c "import os, sys, rapidtriage; package = os.path.realpath(rapidtriage.__file__); print(package); sys.exit(package.startswith(os.path.realpath(os.environ['GITHUB_WORKSPACE'])))"
+          RAPIDTRIAGE_REQUIRE_NATIVE_ENGINES=1 "$venv_python" "$GITHUB_WORKSPACE/tests/test_native_engines.py" -v
+          "$venv_python" -m rapidtriage doctor --no-write-probe
+
+      - name: Upload the wheel
+        uses: actions/upload-artifact@v4
+        with:
+          name: rapidtriage-wheel-${{ matrix.os }}-py${{ matrix.python-version }}
+          path: native-dist/*.whl
+          if-no-files-found: error

@@ -7,6 +7,7 @@ import type { ReviewCounts, SavedSearch } from "../../api/caseDb";
 import type { ExportEntry } from "../../api/dashboard";
 import type { CanonicalCounts, RunTree } from "../../api/runs";
 import type { ReviewStatus } from "../../contracts/collection";
+import { formatSearchQuery } from "../case/searchState";
 import { type ArtifactCategory, groupByCategory } from "../tree/categories";
 import { artifactKindNodes } from "../tree/model";
 
@@ -76,12 +77,6 @@ export function formatDuration(value: number | null | undefined): string {
   return `${Math.floor(m / 60)}시간 ${m % 60}분`;
 }
 
-export function formatTime(value: string | null | undefined): string {
-  if (!value) return "—";
-  const parsed = new Date(value);
-  return Number.isNaN(parsed.getTime()) ? value : parsed.toLocaleString("ko-KR");
-}
-
 // --- artifact categories ----------------------------------------------------
 
 export interface CategoryBar {
@@ -116,28 +111,23 @@ export function categoryBars(tree: RunTree | undefined): { bars: CategoryBar[]; 
 export interface ReviewSummaryRow {
   key: ReviewStatus | "bookmark";
   label: string;
-  /** CSS custom property (S10 tokens) with a fallback colour. */
+  /** The status token (tokens.css `--status-*`, no literal fallback: colours live only there). */
   color: string;
   count: number;
   status?: ReviewStatus;
 }
 
 export const REVIEW_ROWS: ReadonlyArray<Omit<ReviewSummaryRow, "count">> = [
-  { key: "relevant", label: "관련 있음", color: "var(--status-relevant, #ef6b6b)", status: "relevant" },
-  {
-    key: "needs-review",
-    label: "재검토",
-    color: "var(--status-needs-review, #5aa8ff)",
-    status: "needs-review",
-  },
-  { key: "excluded", label: "제외", color: "var(--status-excluded, #e8863a)", status: "excluded" },
+  { key: "relevant", label: "관련 있음", color: "var(--status-relevant)", status: "relevant" },
+  { key: "needs-review", label: "재검토", color: "var(--status-needs-review)", status: "needs-review" },
+  { key: "excluded", label: "제외", color: "var(--status-excluded)", status: "excluded" },
   {
     key: "include-in-report",
     label: "보고서 포함",
-    color: "var(--status-report, #a58bf0)",
+    color: "var(--status-report)",
     status: "include-in-report",
   },
-  { key: "bookmark", label: "리뷰보드 항목(북마크)", color: "var(--status-bookmark, #3fb96f)" },
+  { key: "bookmark", label: "리뷰보드 항목(북마크)", color: "var(--status-bookmark)" },
 ];
 
 export function reviewSummary(review: ReviewCounts | undefined): { rows: ReviewSummaryRow[]; total: number } {
@@ -176,7 +166,8 @@ export function keywordRows(profileKeywords: readonly string[], saved: readonly 
     rows.push({ id: `profile:${query}`, label: query, query, source: "profile" });
   }
   saved.forEach((search, index) => {
-    const query = (search.keywords ?? []).join(" ").trim();
+    // The same text the search field shows and the request parses: phrases stay one term (D30-5).
+    const query = formatSearchQuery((search.keywords ?? []).map(String)).trim();
     if (!query) return;
     rows.push({
       id: `saved:${index}:${search.name}`,

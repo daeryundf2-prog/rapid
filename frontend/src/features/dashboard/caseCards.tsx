@@ -11,29 +11,29 @@ import { announce } from "../../a11y";
 import {
   addCaseNote,
   type CaseDetail,
-  type CaseEvidence,
   type CaseNotes,
   deleteCaseNote,
-  getCase,
   getRunProblems,
   koCompare,
   listCaseNotes,
   type ProcessingSnapshot,
   type RunProblems,
-  rehashEvidence,
 } from "../../api/cases";
 import { CommandButton } from "../../commands/CommandButton";
 import { StatusBadge } from "../../components/Badge";
 import { ToneChip } from "../../components/ToneChip";
 import { serializeRoute } from "../../router";
+import { useTimezone } from "../../state/hooks";
+import { formatTimestamp } from "../../utils/time";
 import { LEVEL_LABEL } from "../case/CaseDialogs";
 import { useCaseDialogs } from "../case/dialogs";
+import { EvidenceHashButton, ItemSealChip } from "../case/IntegritySeal";
+import { caseQueryKey, useCaseDetail } from "../case/integrity";
 import { ReasonButton } from "../case/ReasonButton";
 import { summarizeRunRequest } from "../case/runSummary";
 import { EVIDENCE_TYPE_LABEL } from "../case/wizardModel";
 import { formatBytes } from "../tree/model";
 import { CardEmpty } from "./Card";
-import { formatTime } from "./model";
 
 const n = (value: number) => value.toLocaleString("ko-KR");
 export const PROBLEM_PREVIEW = 20;
@@ -43,16 +43,6 @@ const LEVEL_TONE: Record<string, "danger" | "warn" | "info"> = {
   warning: "warn",
   notice: "info",
 };
-const HASH_TONE: Record<string, "ok" | "danger" | "warn" | "info" | ""> = {
-  matched: "ok",
-  computed: "ok",
-  mismatched: "danger",
-  failed: "danger",
-  interrupted: "warn",
-  hashing: "info",
-};
-
-export const caseQueryKey = (caseId: string) => ["case", caseId] as const;
 export const caseNotesQueryKey = (caseId: string) => ["case-notes-db", caseId] as const;
 
 /** Case-side queries of the dashboard (the snapshot query is shared with CaseFeature's link store). */
@@ -62,19 +52,7 @@ export function useCaseIntakeData(
   runFinished: boolean,
 ) {
   const caseId = snapshot?.source === "case-db" ? snapshot.case_id : null;
-  const detail = useQuery({
-    queryKey: caseQueryKey(caseId ?? ""),
-    queryFn: () => getCase(caseId as string),
-    enabled: Boolean(caseId),
-    retry: false,
-    // Hash verification and sibling runs change in the background.
-    refetchInterval: (q) =>
-      q.state.data?.evidence.some(
-        (e) => e.hash_status === "hashing" || e.runs.some((r) => isActive(r.status)),
-      )
-        ? 3000
-        : false,
-  });
+  const detail = useCaseDetail(caseId);
   const notes = useQuery({
     queryKey: caseNotesQueryKey(caseId ?? ""),
     queryFn: () => listCaseNotes(caseId as string),
@@ -93,10 +71,6 @@ export function useCaseIntakeData(
   return { caseId, evidenceNumber, detail, notes, problems };
 }
 
-function isActive(status: string): boolean {
-  return status === "queued" || status === "running";
-}
-
 // --- 사건 정보 -------------------------------------------------------------------
 
 export function NoCaseLink() {
@@ -112,6 +86,7 @@ export function NoCaseLink() {
 }
 
 export function CaseInfoCard({ detail }: { detail: CaseDetail }) {
+  const { timezone } = useTimezone();
   const rows: Array<[string, string]> = [
     ["사건 번호", detail.case_number],
     ["사건명", detail.name],
@@ -119,11 +94,11 @@ export function CaseInfoCard({ detail }: { detail: CaseDetail }) {
     ["검사관", detail.examiner],
     ["의뢰처", detail.requester],
     ["소속", detail.organization],
-    ["상태", detail.status === "closed" ? "종결" : "진행 중"],
+    ["사건 상태", detail.status === "closed" ? "종결" : "진행 중"],
     ["설명", detail.description],
     ["케이스 폴더", detail.case_root],
     ["인용 ID 접두", detail.citation_prefix],
-    ["만든 시각", formatTime(detail.created_at)],
+    ["만든 시각", formatTimestamp(detail.created_at, timezone)],
   ];
   return (
     <div className="dash-case-info" data-testid="case-info">
@@ -148,38 +123,6 @@ export function CaseInfoCard({ detail }: { detail: CaseDetail }) {
 
 // --- 증거 목록 -------------------------------------------------------------------
 
-/** Hash statuses a file evidence item can be hashed (again) from: never asked, failed, cut by a restart. */
-const REHASH_FROM = new Set(["not-requested", "failed", "interrupted"]);
-
-/** "해시 계산" / "해시 다시 계산" for a file evidence item (POST …/evidence/{eid}/hash). */
-export function EvidenceHashButton({ caseId, item }: { caseId: string; item: CaseEvidence }) {
-  const client = useQueryClient();
-  const rehash = useMutation({
-    mutationFn: () => rehashEvidence(caseId, item.citation_id),
-    onSuccess: () => {
-      void client.invalidateQueries({ queryKey: caseQueryKey(caseId) });
-      announce(`증거 ${item.evidence_number} 해시 계산을 시작했습니다`);
-    },
-    onError: (error: unknown) =>
-      announce(`해시 계산 실패: ${error instanceof Error ? error.message : String(error)}`, {
-        politeness: "assertive",
-      }),
-  });
-  // Folder evidence (no size) is never hashed; a running hash cannot be restarted.
-  if (item.size_bytes === null || !REHASH_FROM.has(item.hash_status)) return null;
-  const label = item.hash_status === "not-requested" ? "해시 계산" : "해시 다시 계산";
-  return (
-    <ReasonButton
-      className="button ghost"
-      aria-label={`증거 ${item.evidence_number} ${label}`}
-      reason={rehash.isPending ? "요청 중입니다" : undefined}
-      onClick={() => rehash.mutate()}
-    >
-      {label}
-    </ReasonButton>
-  );
-}
-
 export function CaseEvidenceCard({ detail, currentRunId }: { detail: CaseDetail; currentRunId: string }) {
   const openDialog = useCaseDialogs((s) => s.openDialog);
   const evidence = [...detail.evidence].sort((a, b) => koCompare(a.evidence_number, b.evidence_number));
@@ -191,8 +134,8 @@ export function CaseEvidenceCard({ detail, currentRunId }: { detail: CaseDetail;
         <table className="data-table dash-table" aria-label="증거 목록">
           <thead>
             <tr>
-              <th scope="col">증거 번호</th>
-              <th scope="col">종류 · 이름</th>
+              <th scope="col">번호</th>
+              <th scope="col">증거</th>
               <th scope="col">해시</th>
               <th scope="col">런</th>
               <th scope="col">
@@ -205,17 +148,17 @@ export function CaseEvidenceCard({ detail, currentRunId }: { detail: CaseDetail;
               <tr key={item.citation_id}>
                 <th scope="row">{item.evidence_number}</th>
                 <td>
-                  <span>{EVIDENCE_TYPE_LABEL[item.source_type] ?? item.source_type}</span>
-                  <span className="dash-note"> · {item.display_name}</span>
+                  <span>{item.display_name}</span>{" "}
+                  <span className="dash-note">
+                    {EVIDENCE_TYPE_LABEL[item.source_type] ?? item.source_type}
+                  </span>
                   <div className="dash-note mono break-all" title={item.path}>
                     {item.path}
                     {item.size_bytes !== null ? ` (${formatBytes(item.size_bytes)})` : ""}
                   </div>
                 </td>
                 <td>
-                  <ToneChip tone={HASH_TONE[item.hash_status] ?? ""} title={item.hash_message || undefined}>
-                    {item.hash_status_label}
-                  </ToneChip>
+                  <ItemSealChip item={item} />
                   <EvidenceHashButton caseId={detail.case_id} item={item} />
                 </td>
                 <td>
@@ -284,59 +227,84 @@ const ORIGIN_NOTE: Record<string, string> = {
   "run-request": "케이스 없이 실행된 런 — 런 요청 기준입니다 (케이스에 고정되지 않음).",
 };
 
+/** One-line reading of the snapshot (the full table folds under 설정 전체 보기). */
+export function snapshotSummary(snapshot: ProcessingSnapshot, timezone: string): string {
+  const body = snapshot.snapshot;
+  const mode = summarizeRunRequest(body.request ?? null).find((row) => row.key === "mode")?.value;
+  const parts = [
+    mode ? `처리 모드 ${mode}` : "처리 모드 기록 없음",
+    `수집 계열 ${n(body.profile?.artifacts_kinds?.length ?? 0)}종`,
+    `프로필 키워드 ${n(body.profile?.keywords?.length ?? 0)}개`,
+  ];
+  return `${parts.join(", ")} (${formatTimestamp(snapshot.captured_at, timezone)} 고정)`;
+}
+
 export function SnapshotCard({ snapshot }: { snapshot: ProcessingSnapshot }) {
+  const { timezone } = useTimezone();
   const body = snapshot.snapshot;
   const rows = summarizeRunRequest(body.request ?? null);
   const keywords = body.profile?.keywords ?? [];
   const kinds = body.profile?.artifacts_kinds ?? [];
+  // The full table renders only while open: the folded card reads one line (and one copy of each
+  // value, so the summary is the only "처리 모드" on screen).
+  const [open, setOpen] = useState(false);
   return (
     <div className="dash-snapshot" data-testid="snapshot">
+      <p className="dash-snapshot-summary">{snapshotSummary(snapshot, timezone)}</p>
       <p className="dash-note">{ORIGIN_NOTE[String(body.origin)] ?? ORIGIN_NOTE["run-request"]}</p>
-      <dl className="detail-grid">
-        <dt>고정 시각</dt>
-        <dd>{formatTime(snapshot.captured_at)}</dd>
-        {body.evidence?.evidence_number ? (
+      <details className="dash-details" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
+        <summary>설정 전체 보기 ({n(rows.length)}항목)</summary>
+        {open ? (
           <>
-            <dt>증거</dt>
-            <dd>
-              {body.evidence.evidence_number} <span className="mono break-all">{body.evidence.path}</span>
-            </dd>
-          </>
-        ) : body.request?.root ? (
-          <>
-            <dt>증거 경로</dt>
-            <dd className="mono break-all">{String(body.request.root)}</dd>
+            <dl className="detail-grid">
+              <dt>고정 시각</dt>
+              <dd>{formatTimestamp(snapshot.captured_at, timezone)}</dd>
+              {body.evidence?.evidence_number ? (
+                <>
+                  <dt>증거</dt>
+                  <dd>
+                    {body.evidence.evidence_number}{" "}
+                    <span className="mono break-all">{body.evidence.path}</span>
+                  </dd>
+                </>
+              ) : body.request?.root ? (
+                <>
+                  <dt>증거 경로</dt>
+                  <dd className="mono break-all">{String(body.request.root)}</dd>
+                </>
+              ) : null}
+              {keywords.length ? (
+                <>
+                  <dt>프로필 키워드</dt>
+                  <dd>{[...keywords].sort(koCompare).join(", ")}</dd>
+                </>
+              ) : null}
+              {kinds.length ? (
+                <>
+                  <dt>수집 계열</dt>
+                  <dd>{n(kinds.length)}종</dd>
+                </>
+              ) : null}
+              {body.file ? (
+                <>
+                  <dt>스냅숏 파일</dt>
+                  <dd className="mono break-all">{body.file}</dd>
+                </>
+              ) : null}
+            </dl>
+            <table className="data-table dash-table" aria-label="처리 설정 스냅샷">
+              <tbody>
+                {rows.map((row) => (
+                  <tr key={row.key} data-key={row.key}>
+                    <th scope="row">{row.label}</th>
+                    <td className={row.key === "output_dir" ? "mono break-all" : undefined}>{row.value}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </>
         ) : null}
-        {keywords.length ? (
-          <>
-            <dt>프로필 키워드</dt>
-            <dd>{[...keywords].sort(koCompare).join(", ")}</dd>
-          </>
-        ) : null}
-        {kinds.length ? (
-          <>
-            <dt>수집 계열</dt>
-            <dd>{n(kinds.length)}종</dd>
-          </>
-        ) : null}
-        {body.file ? (
-          <>
-            <dt>스냅숏 파일</dt>
-            <dd className="mono break-all">{body.file}</dd>
-          </>
-        ) : null}
-      </dl>
-      <table className="data-table dash-table" aria-label="처리 설정 스냅샷">
-        <tbody>
-          {rows.map((row) => (
-            <tr key={row.key} data-key={row.key}>
-              <th scope="row">{row.label}</th>
-              <td className={row.key === "output_dir" ? "mono break-all" : undefined}>{row.value}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      </details>
     </div>
   );
 }
@@ -401,6 +369,7 @@ export function CaseMemoCard({
   examiner: string;
   notes: CaseNotes;
 }) {
+  const { timezone } = useTimezone();
   const client = useQueryClient();
   const textId = useId();
   const authorId = useId();
@@ -447,13 +416,13 @@ export function CaseMemoCard({
             <li key={note.id} className="dash-memo-item">
               <p className="dash-memo-meta">
                 <strong>{note.author || "작성자 미지정"}</strong> ·{" "}
-                <time dateTime={note.created_at}>{formatTime(note.created_at)}</time>
+                <time dateTime={note.created_at}>{formatTimestamp(note.created_at, timezone)}</time>
               </p>
               <p className="dash-memo-text">{note.text}</p>
               <button
                 type="button"
                 className="button ghost"
-                aria-label={`${note.author || "작성자 미지정"} 메모 삭제 (${formatTime(note.created_at)})`}
+                aria-label={`${note.author || "작성자 미지정"} 메모 삭제 (${formatTimestamp(note.created_at, timezone)})`}
                 onClick={() => remove.mutate(note.id)}
               >
                 삭제
@@ -509,8 +478,8 @@ export function CaseMemoCard({
         <ol className="dash-memo-history" aria-label="메모 이력">
           {notes.history.map((entry) => (
             <li key={entry.id}>
-              <time dateTime={entry.at}>{formatTime(entry.at)}</time> · {entry.actor || "작성자 미지정"} ·{" "}
-              {entry.action === "deleted" ? "삭제" : "작성"} —{" "}
+              <time dateTime={entry.at}>{formatTimestamp(entry.at, timezone)}</time> ·{" "}
+              {entry.actor || "작성자 미지정"} · {entry.action === "deleted" ? "삭제" : "작성"} —{" "}
               <span className="dash-memo-text">{entry.text}</span>
             </li>
           ))}

@@ -26,12 +26,21 @@ export const TIMESTAMP_KIND_LABELS: Readonly<Record<string, string>> = {
   registered: "등록",
   "first-connected": "최초 연결",
   "last-connected": "마지막 연결",
+  // registry.yaml 네트워크 프로필의 first_connected_at 이 쓰는 값. 등록돼 있지 않으면
+  // 시각 칩에 "first" 라고 영어로 나온다.
+  first: "최초 연결",
   "last-arrival": "마지막 연결",
   "last-removal": "마지막 분리",
   "first-install": "최초 설치",
   "download-start": "다운로드 시작",
   "download-end": "다운로드 완료",
   taken: "촬영",
+  // media.yaml / phone_link.yaml 의 EXIF 열. captured 는 DateTimeOriginal(셔터를 누른 때),
+  // digitized 는 DateTimeDigitized(필름 스캔 등 디지털이 된 때), gps 는 GPS 수신 시각이다.
+  // 셋은 서로 다른 사건이라 같은 "촬영" 으로 묶지 않는다.
+  captured: "촬영",
+  digitized: "디지털화",
+  gps: "GPS 시각",
   "archive-entry-modified": "압축 항목 수정",
   "last-logon": "마지막 로그온",
   "password-last-set": "암호 마지막 변경",
@@ -70,6 +79,9 @@ export const TIMESTAMP_KIND_LABELS: Readonly<Record<string, string>> = {
   "file-modified": "파일 수정",
   "volume-created": "볼륨 생성",
   "usn-change": "USN 변경",
+  // macOS LSQuarantineEvent (artifacts/macos.py extract_quarantine_rows): when the app
+  // downloaded/received the file and macOS attached the quarantine flag.
+  "quarantine-added": "내려받음(격리 등록)",
   "hive-last-written": "하이브 마지막 기록",
   "last-written-recovered": "키 마지막 기록(복구)",
   "item-created": "항목 생성",
@@ -114,6 +126,12 @@ export const TIMESTAMP_KIND_LABELS: Readonly<Record<string, string>> = {
   "cache-created": "캐시 생성",
   "cache-last-used": "캐시 마지막 사용",
   "cache-stored": "캐시 저장",
+  // Favicons: 아이콘을 받아온 때이지 페이지를 본 때가 아니다.
+  "favicon-updated": "아이콘 갱신",
+  "favicon-requested": "아이콘 요청",
+  // Web storage (Local Storage / Session Storage / IndexedDB) keeps no per-entry
+  // time: the row's time is the store file's mtime.
+  "source-file-modified": "원본 파일 수정",
   // Messenger / e-mail (R2 communication).
   sent: "발신",
   received: "수신",
@@ -122,9 +140,34 @@ export const TIMESTAMP_KIND_LABELS: Readonly<Record<string, string>> = {
   server: "서버 수신",
   start: "시작",
   end: "종료",
+  // Agent hub lanes and requests (artifacts/ai_agent_cataly.py), dori lanes and backlog items
+  // (artifacts/ai_agent_dori.py).
+  opened: "열림",
+  closed: "닫힘",
+  "status-changed": "상태 변경",
+  reported: "레인 보고",
+  checkpoint: "체크포인트",
+  "cost-recorded": "사용량 기록",
+  worklog: "워크로그",
+  lesson: "교훈 기록",
+  queued: "전달 대기 등록",
+  "delivery-attempted": "전달 시도",
+  "root-posted": "스레드 첫 메시지",
+  "reply-seen": "마지막으로 본 답글",
+  reviewed: "리뷰 판정",
+  paused: "일시 정지",
+  migrated: "세션 이전",
   // AI coding-agent transcripts (artifacts/ai_agents.py).
   "tool-call": "도구 호출",
   "tool-result": "도구 결과",
+  // agent-log rows (timeline.py maps them to "written", not journald's "logged").
+  written: "에이전트 로그",
+  // herdr layouts and agent-detection checks (artifacts/ai_agent_herdr.py).
+  "layout-preserved": "패널 배치 사본 보관",
+  "detection-checked": "감지 규칙 확인",
+  // Orca Bots cloud profile and session file (artifacts/ai_agent_orca.py).
+  linked: "계정 연결",
+  "session-saved": "세션 저장",
   // KakaoTalk shared picture: the time is read from the file name (local time, zone unknown).
   saved: "저장(파일 이름)",
   // Cloud sync (cloud_sync.py: f"cloud-{operation}" over OPERATION_LABELS, plus item times).

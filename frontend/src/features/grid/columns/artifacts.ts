@@ -1,13 +1,14 @@
 import { fetchArtifactsPage, locateArtifactRow } from "../../../api/collections";
 import { clipValue, flatValue } from "../../../utils/flatValue";
 import { formatGridTime, preciseTimeOf } from "../../../utils/time";
+import { riskFlagsText } from "../../filters/riskFlagLabels";
 import { artifactTypeLabel } from "../../filters/typeLabels";
 import { type CatalogFamily, familyForKind, familyForTypes } from "../../flags/catalog";
 import { parseFlags } from "../../flags/flags";
 import { kindsForCategory } from "../../tree/categories";
 import { serverPathFilter } from "../gridUtils";
 import type { CollectionDef, ColumnSpec } from "../types";
-import { recordHighlight, registryCellKindLabel, summarizeArtifact } from "./artifactSummary";
+import { AGENT_ROLE_KO, recordHighlight, registryCellKindLabel, summarizeArtifact } from "./artifactSummary";
 import {
   col,
   currentTimezone,
@@ -28,6 +29,8 @@ import { typeChipCell } from "./StatusCells";
 /** Row time = first of these details keys. Same order as the server's `sort=timestamp` (plan §4.1). */
 export const TIME_KEYS = [
   "timestamp",
+  // Coding-agent transcripts (agent-* rows) carry only this normalized time (ai_agent_records.Source.row).
+  "timestamp_utc",
   "time",
   "time_created",
   "last_run_at",
@@ -165,7 +168,7 @@ export function kindColumn(def: KindColumnDef): ColumnSpec {
     presets: def.presets ?? ["analysis", "axiom"],
     ...(def.mono ? { mono: true } : {}),
     ...(def.time
-      ? { filterKind: "time" as const }
+      ? { filterKind: "time" as const, ...(def.display ? {} : { zoneInHeader: true }) }
       : def.number || def.bytes
         ? { filterKind: "number" as const }
         : {}),
@@ -176,6 +179,10 @@ export function kindColumn(def: KindColumnDef): ColumnSpec {
     fieldKeys: def.keys,
     value: (row) => {
       const v = read(row);
+      // 계열 열과 같은 처리: 위험 표시는 읽을 수 있는 이름으로.
+      if (first === "risk_flags" && Array.isArray(v)) {
+        return riskFlagsText(v.map((item) => String(item)));
+      }
       return typeof v === "number" ? v : flatValue(v);
     },
     format: (row) => {
@@ -292,6 +299,63 @@ const SAM_COLUMNS: KindColumnDef[] = [
   },
 ];
 
+/** The same columns in the mixed kind grid: in the column menu, never a blank default column. */
+const onDemand = (columns: KindColumnDef[]): KindColumnDef[] =>
+  columns.map((column) => ({ ...column, presets: [] }));
+
+/**
+ * 파일 시그니처 불일치 전용 열 (rapidtriage/artifacts/windows/filesystem.py:996 의 레코드가 쓰는
+ * 키: detected_signature_kind 1010 · expected_extensions · mismatch_direction · source_size 1007 ·
+ * risk_flags). `windows-filesystem` 의 한 유형만 쓰므로 kind 기본 열에서는 내리고(아래
+ * KIND_COLUMNS), 유형 필터로 이 유형을 볼 때만 보여준다 — 카탈로그에 이 유형의 패밀리가 없어
+ * TYPE_FAMILY_COLUMNS 가 산다. 수정(modified_at)은 이 레코드가 쓰지 않는 키라 여기 없다.
+ */
+const FILE_SIGNATURE_COLUMNS: KindColumnDef[] = [
+  { header: "감지 서명", keys: ["detected_signature_kind"], width: 130 },
+  { header: "기대 확장자", keys: ["expected_extensions"], width: 140, list: true },
+  // Same `mismatch_direction` as files.json `file_signature` (files 시그니처 column).
+  {
+    header: "불일치 방향",
+    keys: ["mismatch_direction"],
+    width: 170,
+    display: (value) => (typeof value === "string" ? mismatchDirectionLabel(value) : ""),
+    tooltip: (d) => (typeof d.mismatch_direction === "string" ? d.mismatch_direction : ""),
+  },
+  { header: "크기", keys: ["source_size"], width: 100, bytes: true },
+  { header: "위험", keys: ["risk_flags"], width: 220, list: true },
+];
+
+/**
+ * 섞인 `windows-os-account` 격자의 기본 열: 어떤 유형이든 "무엇에 대한 행인지"(계정·서비스·권한·
+ * 비밀·장치 이름)와 "어느 레지스트리 키에서 나왔는지"를 읽는다. 키 이름은 수집기에서 확인한 것이다
+ * (rapidtriage/artifacts/windows/os_account.py: service_name·key 698·699, device_id·friendly_name
+ * 730·733, privilege 912, secret_name 808, group_name 1012, SAM 계정은 user_name·key_path 3440-3500).
+ */
+const OS_ACCOUNT_COLUMNS: KindColumnDef[] = [
+  {
+    header: "계정·대상",
+    keys: [
+      "user_name",
+      "user_name_candidate",
+      "group_name",
+      "group_name_candidate",
+      "service_name",
+      "display_name",
+      "privilege",
+      "secret_name",
+      "friendly_name",
+      "device_id",
+    ],
+    width: 220,
+  },
+  // 1440px 격자에 기본 열 여덟 개가 들어가는 폭 (KIND_COLUMNS 배치는 폭 우선순위 숨김을 쓰지 않는다).
+  { header: "키", keys: ["key", "key_path"], width: 240, mono: true },
+  { header: "위험", keys: ["risk_flags"], width: 180, list: true },
+  // SAM 전용 열은 열 선택 메뉴로 (계정 열은 위 계정·대상 이 같은 user_name 을 먼저 읽으므로 뺀다:
+  // 두 열이 같은 id `d:user_name` 을 쓰게 된다).
+  ...onDemand(SAM_COLUMNS.filter((column) => column.header !== "계정")),
+];
+
 /**
  * Column sets of artifact-type families (viewer redesign §7): used when the grid's 유형 filter
  * selects types of one family only (tree nodes such as 다운로드 · USB · SAM 계정 · 예약 작업).
@@ -348,6 +412,17 @@ export const TYPE_FAMILY_COLUMNS: Record<string, { types: readonly string[]; col
       { header: "트리거", keys: ["trigger_types"], width: 160, list: true },
     ],
   },
+  "wmi-persistence": {
+    types: ["wmi-persistence-candidate", "wmi-repository-file"],
+    columns: [
+      { header: "표식 종류", keys: ["marker_kind"], width: 190 },
+      { header: "클래스 표식", keys: ["marker_class", "entry_name"], width: 220, mono: true },
+      { header: "원본 오프셋", keys: ["source_offset"], width: 120, mono: true },
+      { header: "WQL 질의 후보", keys: ["wql_candidates"], width: 300, mono: true, list: true },
+      { header: "명령/경로 후보", keys: ["command_candidates"], width: 300, mono: true, list: true },
+      { header: "신뢰도", keys: ["parser_confidence"], width: 110 },
+    ],
+  },
 };
 
 /**
@@ -386,12 +461,45 @@ export const MESSENGER_DIRECTION_KO: Readonly<Record<string, string>> = {
   불명: "불명",
 };
 
+/**
+ * 코딩 에이전트 사용 기록 (claude-code · codex-cli · gemini-cli · omp-pi · editor-chat): one row is one
+ * transcript turn (ai_agent_records.Source.row). The examiner's question is "which prompt produced
+ * which answer", so 본문 (the message / tool text) is a default column beside 역할 · 도구 · 모델;
+ * 명령 · 세션 · 작업 폴더 stay one click away in the column menu.
+ */
+const AI_AGENT_COLUMNS: KindColumnDef[] = [
+  {
+    header: "역할",
+    keys: ["role"],
+    width: 90,
+    display: (value) => AGENT_ROLE_KO[String(value ?? "").toLowerCase()] ?? String(value ?? ""),
+    tooltip: (details) => (details.role ? `원래 값: ${String(details.role)}` : ""),
+  },
+  { header: "본문", keys: ["text"], width: 420 },
+  { header: "도구", keys: ["tool_name"], width: 140 },
+  { header: "모델", keys: ["model"], width: 150 },
+  { header: "명령", keys: ["command_line"], width: 280, mono: true, presets: [] },
+  { header: "세션", keys: ["session_id"], width: 200, mono: true, presets: [] },
+  { header: "작업 폴더", keys: ["cwd"], width: 220, presets: [] },
+];
+
 export const KIND_COLUMNS: Record<string, KindColumnDef[]> = {
   eventlog: [
     { header: "레벨", keys: ["level"], width: 80 },
     { header: "컴퓨터", keys: ["computer"], width: 160 },
     { header: "사용자", keys: ["user_name"], width: 140 },
   ],
+  // 코딩 에이전트 사용 기록: every agent kind writes the same transcript row shape.
+  "claude-code": AI_AGENT_COLUMNS,
+  "codex-cli": AI_AGENT_COLUMNS,
+  "gemini-cli": AI_AGENT_COLUMNS,
+  "omp-pi": AI_AGENT_COLUMNS,
+  "editor-chat": AI_AGENT_COLUMNS,
+  // The three remaining agent kinds (rapidtriage/core/ai_agent_kinds.py) write the same row shape
+  // and were left out: their rows showed the JSONL file name with no 시각.
+  "agent-mcp": AI_AGENT_COLUMNS,
+  "cataly-hub": AI_AGENT_COLUMNS,
+  "dori-state": AI_AGENT_COLUMNS,
   // Prefetch: 실행 파일 · 실행 횟수 · 최근 실행 · 볼륨.
   "windows-prefetch": [
     { header: "실행 파일", keys: ["executable_hint", "header_executable_name"], width: 200 },
@@ -466,16 +574,23 @@ export const KIND_COLUMNS: Record<string, KindColumnDef[]> = {
     { header: "SHA-1", keys: ["sha1"], width: 200, mono: true },
     { header: "키 기록", keys: ["key_last_written_at"], width: 170 },
   ],
-  // 앱/앱 경로/오류 모듈/이벤트 시각 stay promotable but are not defaults until the WER parser
-  // decodes UTF-16 .wer files (their keys are garbled today; QA run-subset7).
+  // 섞인 kind (rapidtriage/artifacts/windows/system.py 가 25가지 유형을 같은 kind 로 쓴다): 앱 ·
+  // 앱 경로 · 오류 모듈 · 이벤트 시각 · 보고서 ID 는 wer-report 한 유형만 쓰는 키라서(system.py:4427
+  // → normalized_wer_report system.py:5981-5999) 나머지 예약 작업 · Defender · 방화벽 · Recall ·
+  // UWP · 웹셸 행에서는 전부 공백이었다. 기본 열은 거의 모든 유형이 쓰는 키만 남긴다: 크기·수정
+  // (source_details system.py:4501-4508, 파일 mtime), 위험(risk_flags — 예약 작업 4045, 프린트
+  // 스풀러 298, BITS 821·859, USB setupapi 1104, Wi-Fi 1353, Defender 정책 4099 …).
+  // WER 행은 유형 필터(오류 보고)를 걸면 카탈로그 wer 패밀리 열(application_name · application_path ·
+  // fault_module_name · event_time core, report_id aux)로 그대로 나온다.
   "windows-system": [
-    { header: "앱", keys: ["application_name"], width: 180 },
-    { header: "앱 경로", keys: ["application_path"], width: 320 },
-    { header: "오류 모듈", keys: ["fault_module_name"], width: 160 },
-    { header: "이벤트 시각", keys: ["event_time"], width: 170 },
-    { header: "보고서 ID", keys: ["report_id"], width: 220, mono: true },
     { header: "크기", keys: ["source_size"], width: 100, bytes: true },
     { header: "수정", keys: ["modified_at"], width: 170 },
+    { header: "위험", keys: ["risk_flags"], width: 220, list: true },
+    { header: "앱", keys: ["application_name"], width: 180, presets: [] },
+    { header: "앱 경로", keys: ["application_path"], width: 320, presets: [] },
+    { header: "오류 모듈", keys: ["fault_module_name"], width: 160, presets: [] },
+    { header: "이벤트 시각", keys: ["event_time"], width: 170, presets: [] },
+    { header: "보고서 ID", keys: ["report_id"], width: 220, mono: true, presets: [] },
   ],
   "macos-unified-log": [
     { header: "이벤트 유형", keys: ["event_type"], width: 110 },
@@ -485,22 +600,28 @@ export const KIND_COLUMNS: Record<string, KindColumnDef[]> = {
     { header: "메시지·진단 사유", keys: ["message", "reason"], width: 360 },
     { header: "원본 오프셋", keys: ["source_offset"], width: 120, number: true, mono: true },
   ],
-  // Accounts (SAM): 계정 · RID · 마지막 로그온 · 로그온 수.
-  "windows-os-account": SAM_COLUMNS,
+  // 섞인 kind (rapidtriage/artifacts/windows/os_account.py): SAM 계정 열(계정 · RID · 마지막 로그온 ·
+  // 로그온 수)은 windows-sam-* 과 windows-account-lifecycle 만 쓰는 키라, 행 수가 훨씬 많은
+  // 서비스 구성(686) · 마운트 장치(717) · 권한 할당(899) · LSA 비밀(795) · 그룹 구성원(999) 행에서는
+  // 모두 공백이었다. SAM 전용 열은 유형 필터(SAM 계정 = 카탈로그 sam-account 패밀리, 계정+그룹을
+  // 함께 고르면 TYPE_FAMILY_COLUMNS.sam)로 돌아온다.
+  "windows-os-account": OS_ACCOUNT_COLUMNS,
+  // 섞인 kind (rapidtriage/artifacts/windows/filesystem.py): 행의 대다수는 $MFT 레코드(mft-record,
+  // filesystem.py:2048)와 USN 레코드(usn-record, 2221)인데 기본 열 6개 중 3개는 한 유형
+  // (file-signature-mismatch)만 쓰는 키였고 크기 · 수정 · 위험도 레코드 행에는 없다. 두 레코드 유형이
+  // 모두 쓰는 키를 기본 열로 둔다: file_path(1940 · 2111), deleted_hint(1944 · 2114), reason_flags(2119).
   "windows-filesystem": [
-    { header: "감지 서명", keys: ["detected_signature_kind"], width: 130 },
-    { header: "기대 확장자", keys: ["expected_extensions"], width: 140, list: true },
-    // Same `mismatch_direction` as files.json `file_signature` (files 시그니처 column).
+    { header: "대상 경로", keys: ["file_path", "original_path", "target_name"], width: 300 },
+    { header: "변경 사유", keys: ["reason_flags", "reason"], width: 180, list: true },
     {
-      header: "불일치 방향",
-      keys: ["mismatch_direction"],
-      width: 170,
-      display: (value) => (typeof value === "string" ? mismatchDirectionLabel(value) : ""),
-      tooltip: (d) => (typeof d.mismatch_direction === "string" ? d.mismatch_direction : ""),
+      header: "삭제 추정",
+      keys: ["deleted_hint"],
+      width: 90,
+      get: (d) => (d.deleted_hint === true ? "삭제 추정" : ""),
     },
-    { header: "크기", keys: ["source_size"], width: 100, bytes: true },
-    { header: "수정", keys: ["modified_at"], width: 170 },
-    { header: "위험", keys: ["risk_flags"], width: 220, list: true },
+    ...onDemand(FILE_SIGNATURE_COLUMNS),
+    // 파일 단위 행($MFT · $J · $LogFile · 휴지통)만 쓰는 키: 열 선택 메뉴로.
+    { header: "수정", keys: ["modified_at"], width: 170, presets: [] },
   ],
   // Browser (all types): the visit columns; downloads etc. via the 유형 filter (TYPE_FAMILY_COLUMNS).
   browser: [
@@ -509,20 +630,10 @@ export const KIND_COLUMNS: Record<string, KindColumnDef[]> = {
     { header: "방문 수", keys: ["visit_count"], width: 80, number: true },
     { header: "전환", keys: ["transition_core", "transition"], width: 110 },
   ],
-  "media-image": [
-    { header: "이름", keys: ["entry_name"], width: 200 },
-    {
-      header: "크기",
-      keys: ["width", "height"],
-      width: 110,
-      get: (d) =>
-        typeof d.width === "number" && typeof d.height === "number" ? `${d.width}×${d.height}` : "",
-    },
-    { header: "형식", keys: ["source_format"], width: 90 },
-    { header: "용량", keys: ["source_size"], width: 100, bytes: true },
-    // visual_classification / modified_at are not written by the media parser (QA fill check).
-    { header: "유사 묶음", keys: ["similarity_bucket"], width: 120 },
-  ],
+  // media-image 의 KIND_COLUMNS 는 지웠다: 이 kind 가 쓰는 유형(media-image · media-video ·
+  // media-audio · media-image-unreadable, rapidtriage/artifacts/media.py:341·2302·2336)이 전부
+  // 카탈로그 media-image 패밀리에 들어 있어 — kind 를 그 패밀리가 claim 하고, 어떤 유형 조합을
+  // 골라도 familyForTypes 가 같은 패밀리를 돌려준다 — 이 목록이 쓰이는 경로가 없었다.
   // Mixed rows (mobile-app / -message / -export-source / -correlation-summary): message text, else the app.
   "mobile-export": [
     {
@@ -559,6 +670,82 @@ export const KIND_COLUMNS: Record<string, KindColumnDef[]> = {
     { header: "후보 값", keys: ["candidate_value"], width: 320 },
     { header: "위험 점수", keys: ["risk_score"], width: 90, number: true },
     { header: "원본 오프셋", keys: ["source_offset"], width: 110, number: true, mono: true },
+  ],
+  // 메일 클라이언트 (email_clients.py): mbox·.eml 메시지가 대부분이고 계정·프로필·저장소 행이
+  // 섞인다. 항목 열은 제목(subject)이므로 여기서는 보낸이·받는이·폴더와, TIME_KEYS 에 없어
+  // 시각 열이 비던 보낸 시각(email_pst.py L850-851 date/submit_time)을 세운다.
+  "email-clients": [
+    { header: "보낸 시각", keys: ["date", "submit_time"], width: 180, time: true },
+    { header: "보낸이", keys: ["from"], width: 190 },
+    { header: "받는이", keys: ["to"], width: 190 },
+    { header: "폴더", keys: ["folder"], width: 150 },
+    { header: "메일 클라이언트", keys: ["mail_client_label_ko", "mail_client"], width: 130, presets: [] },
+  ],
+  // macOS 시스템 (macos.py): 격리 이벤트·TCC 권한·launchd·네이티브 재고가 한 kind 에 섞인다.
+  // TCC 행의 시각 키는 last_modified_at 이라 TIME_KEYS 의 시각 열에 잡히지 않는다(L421).
+  "macos-system": [
+    { header: "사용자·소유자", keys: ["user", "owner", "user_name"], width: 130 },
+    {
+      header: "권한 허용",
+      keys: ["allowed"],
+      width: 90,
+      display: (value) => (value === true ? "허용" : value === false ? "거부" : ""),
+      tooltip: (d) => (d.auth_reason ? `사유: ${String(d.auth_reason)}` : ""),
+    },
+    { header: "권한 기록", keys: ["last_modified_at"], width: 180, time: true },
+    { header: "위험", keys: ["risk_flags"], width: 220, list: true },
+    { header: "크기", keys: ["size", "source_size"], width: 100, bytes: true, presets: [] },
+  ],
+  // P2P·토렌트 (p2p.py): 토렌트·전송·공유 파일·검색어·설정이 한 kind 에 섞인다. 올린 바이트는
+  // 공유 행위의 근거라 기본 열로 둔다(_transfer_fields L425-426, known.met L610).
+  p2p: [
+    { header: "클라이언트", keys: ["client_label"], width: 120 },
+    { header: "상태", keys: ["state", "reason"], width: 110 },
+    { header: "저장 경로", keys: ["save_path", "incoming_dir"], width: 240 },
+    { header: "크기", keys: ["total_size", "file_size"], width: 110, bytes: true },
+    { header: "올린 바이트", keys: ["uploaded_bytes", "all_time_uploaded_bytes"], width: 110, bytes: true },
+  ],
+  // 원격 접속 (windows/remote_access.py): .rdp 설정·캐시·레지스트리 접속 대상·타사 원격 제어.
+  // 항목 열이 접속 대상/제품이므로 여기서는 역할·사용자·상대 ID 후보·위험.
+  "windows-remote-access": [
+    { header: "역할", keys: ["artifact_role", "evidence_strength"], width: 170 },
+    { header: "사용자", keys: ["user", "username_hint"], width: 130 },
+    { header: "상대 ID 후보", keys: ["remote_id_candidates"], width: 150, list: true },
+    { header: "위험", keys: ["risk_flags"], width: 200, list: true },
+    { header: "파일 수정", keys: ["source_file_mtime"], width: 180, time: true, presets: [] },
+  ],
+  // 휴대폰과 연결 (windows/phone_link.py): 메시지·통화·연락처·사진·기기 행이 섞인다.
+  // 항목 열이 본문/상대/파일 이름이므로 여기서는 방향·대화방·읽음·기기.
+  "windows-phone-link": [
+    { header: "방향·통화", keys: ["direction_ko", "call_type"], width: 110 },
+    { header: "대화방", keys: ["conversation_title", "thread_id"], width: 170 },
+    { header: "읽음·상태", keys: ["read_state", "status"], width: 110 },
+    { header: "기기", keys: ["device_id"], width: 170 },
+    { header: "원본 표", keys: ["source_table"], width: 150, presets: [] },
+  ],
+  // 메모리 (memory.py): Volatility 출력 행(프로세스·명령줄·네트워크·malfind)과 덤프 지표 행.
+  // 항목 열이 프로세스·명령줄·주소이므로 여기서는 플러그인·상태·오프셋·위험.
+  "memory-volatility": [
+    { header: "플러그인", keys: ["source_plugin"], width: 120 },
+    { header: "상태·종류", keys: ["state", "memory_file_kind"], width: 140 },
+    { header: "오프셋", keys: ["offset"], width: 130, mono: true },
+    { header: "위험", keys: ["risk_flags"], width: 220, list: true },
+    { header: "부모 PID", keys: ["ppid"], width: 90, presets: [] },
+  ],
+  // 카카오톡 (macOS) (kakaotalk_macos.py): 컨테이너 DB 행과 한 건의 요약 행. 항목 열은 증거
+  // 기준 상대 경로이므로 여기서는 DB 역할·열기 결과·크기·위험.
+  "kakaotalk-macos": [
+    { header: "DB 역할", keys: ["database_role"], width: 160 },
+    {
+      header: "열기 결과",
+      keys: ["sqlite_access"],
+      width: 180,
+      get: (d) => (isRecord(d.sqlite_access) ? d.sqlite_access.open_status : ""),
+      unsortable: true,
+    },
+    { header: "크기", keys: ["source_size"], width: 100, bytes: true },
+    { header: "위험", keys: ["risk_flags"], width: 220, list: true },
+    { header: "DB 수", keys: ["database_count"], width: 90, number: true, presets: [] },
   ],
   "generic-documents": [
     { header: "항목 수", keys: ["entry_count"], width: 90, number: true },
@@ -661,10 +848,15 @@ export function artifactColumnsForKind(kind: string | undefined, types?: readonl
       title: col.title("항목", 240),
       review: col.review(),
       type: typeColumn,
-      // eventlog keeps its 메시지 column (sorts on the key the cells show), off by default.
+      // 이벤트 로그는 메시지 column 을 기본 열로 둔다 (sorts on the key the cells show): 카탈로그
+      // core 열만으로는 "누가·무엇을 했는지"가 원문 그대로 보이지 않는다. 실제 카탈로그의 이벤트
+      // 레코드 패밀리는 eventlog-event, vitest·Playwright 의 mock 카탈로그는 "eventlog".
+      // 좁은 폭에서는 420px 를 다 쓰지 않고 minWidth 까지 줄어든다(familyWidthPriority 의 shrink).
       rest: [
         { ...timeColumn, presets: [] },
-        catalogued.id === "eventlog" ? { ...messageColumn, presets: [] } : quietDetailColumn,
+        catalogued.id === "eventlog" || catalogued.id === "eventlog-event"
+          ? { ...messageColumn, minWidth: 200 }
+          : quietDetailColumn,
         // The catalogue sets the examiner's default columns: 파서 stays in 원본 preset / 열 선택.
         ...tail.map((column) => ({ ...column, presets: column.presets.filter((p) => p !== "analysis") })),
       ],
@@ -723,7 +915,10 @@ export const artifactsCollection: CollectionDef = {
     const hashes = isRecord(recordSource.hashes) ? recordSource.hashes : {};
     const kind = strOrNull(raw._kind) ?? ctx.ref.kind ?? "";
     const rowIndex = typeof raw._index === "number" ? raw._index : index;
-    const path = strOrNull(raw.path) ?? strOrNull(recordSource.source_path);
+    const path =
+      strOrNull(raw.path) ??
+      strOrNull(recordSource.source_path) ??
+      (kind === "media-image" || kind === "synthetic-media" ? strOrNull(details.source_path) : null);
     const provider = isRecord(raw.provider) ? strOrNull(raw.provider.name) : strOrNull(raw.provider);
     const artifactType = strOrNull(raw.artifact_type) ?? strOrNull(record.artifact_type);
     const summary = summarizeArtifact(artifactType, details, path);

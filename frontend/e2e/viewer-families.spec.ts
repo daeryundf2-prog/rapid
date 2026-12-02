@@ -1,7 +1,7 @@
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 
 // viewer-families (docs/plans/viewer-families-2026-10-15.md §4): 조건 줄 + panel keyboard (Q-F1/Q-F2),
 // the viewer window (Q-F3/Q-F4), catalogue family columns (Q-F5), 특이사항 filter (Q-F9) and the
@@ -111,14 +111,17 @@ test("Q-F3/Q-F4: Ctrl+Shift+V opens the viewer window; it follows J/K; closing i
   await expect(popup).not.toHaveTitle(firstTitle, { timeout: 2000 });
   const elapsed = Date.now() - started;
   test.info().annotations.push({ type: "popout-follow-ms", description: String(elapsed) });
-  // R inside the window marks the same row in the main window (its grid shows the status).
+  // R inside the window marks the same row in the main window (its grid shows the verdict).
   await popup.locator("body").press("r");
-  await expect(page.locator('[role="grid"] [role="row"][aria-rowindex="3"]').first()).toContainText(
-    "관련 있음",
-    {
-      timeout: 5000,
-    },
+  await expect(page.locator('[role="grid"] [role="row"][aria-rowindex="3"]').first()).toHaveAttribute(
+    "aria-description",
+    "검토 표시: 관련 있음",
+    { timeout: 5000 },
   );
+  // The mark's toast (bottom-right) keeps clear of the rail: over the rail's foot a toast took the
+  // click meant for 되돌리기, and an error toast stays there until it is closed.
+  await expect(page.getByTestId("toast").first()).toBeVisible();
+  await page.getByTestId("viewer-popout-return").click({ trial: true, timeout: 2000 });
   // The token reached the window by postMessage (its sessionStorage copy had none), never the URL.
   const stored = await popup.evaluate(() => window.sessionStorage.getItem("rapidtriage.authToken"));
   expect(stored).toBe(TOKEN);
@@ -139,6 +142,40 @@ test("Q-F3/Q-F4: Ctrl+Shift+V opens the viewer window; it follows J/K; closing i
   await expect(page.getByTestId("viewer-popout-rail")).toHaveCount(0, { timeout: 5000 });
   // The link opened a list with no row selected: the pane is back as its ordinary rail.
   await expect(page.getByTestId("viewer-rail")).toBeVisible();
+});
+
+test("Enter while the viewer is in its window leaves the grid focused when that window closes", async ({
+  page,
+  context,
+}) => {
+  await open(page, `#/case/${runId}/explore/files`);
+  const row = (index: number) => page.locator(`[role="grid"] [data-row-key="files:/candidates/${index}"]`);
+  await row(1).click();
+  await expect(page.getByRole("region", { name: "원본 뷰어" })).toBeVisible();
+  await page.evaluate((token) => {
+    window.localStorage.setItem("rapidtriage.authToken", token);
+    window.sessionStorage.removeItem("rapidtriage.authToken");
+  }, TOKEN);
+  const popupPromise = context.waitForEvent("page");
+  await page.keyboard.press("Control+Shift+V");
+  const popup = await popupPromise;
+  await expect(popup.getByRole("region", { name: "원본 뷰어" })).toBeVisible();
+  await expect(page.getByTestId("viewer-popout-rail")).toBeVisible();
+  await row(2).click();
+  await row(2).focus();
+  await page.keyboard.press("Enter");
+  await expect(popup.locator(".viewer-title")).toContainText("web-activity");
+  await row(3).click();
+  await row(3).focus();
+  await popup.close();
+  await expect(page.getByTestId("viewer-popout-rail")).toHaveCount(0, { timeout: 5000 });
+  // The pane's viewer mounts again and loads row 3; an Enter made for the window must not pull
+  // focus into it once its content is in.
+  const viewer = page.getByRole("region", { name: "원본 뷰어" });
+  await expect(viewer.getByRole("tabpanel")).toBeVisible();
+  await expect(viewer.locator(".skeleton")).toHaveCount(0);
+  await page.waitForTimeout(1000);
+  await expect(row(3)).toBeFocused();
 });
 
 test("Q-F5: a catalogue family lays out its core columns in catalogue order", async ({ page, request }) => {
@@ -219,7 +256,7 @@ test("Q-F12: empty families are hidden; the toggle's n matches; the choice survi
   await page.getByTestId("tree-empty-toggle").click();
   await expect(tree.locator("[data-hidden-empty]")).toHaveCount(0);
   const hiddenName = "위치·여행";
-  await page.getByRole("searchbox", { name: "트리 검색" }).fill("위치");
+  await page.getByRole("searchbox", { name: "왼쪽 패널에서 찾기" }).fill("위치");
   await expect(tree.getByRole("treeitem", { name: new RegExp(`^${hiddenName}`) })).toBeVisible();
 });
 
@@ -250,33 +287,118 @@ test("Q-F13: every artifact = summary columns with label-above-value cells; one 
   await expect(page.getByRole("columnheader", { name: /주요 세부 정보/ })).toHaveCount(0);
 });
 
-test("Q-F14/Q-F15: R/X/B marks give one stripe each; the meta tail lists seven facts", async ({ page }) => {
+/** The verdict shape in the row's fixed select-column slot (F2), or null when the row has none. */
+function rowVerdict(row: Locator): Promise<string | null> {
+  return row.evaluate(
+    (el) => el.querySelector(".grid-cell-select .grid-verdict svg")?.getAttribute("data-verdict") ?? null,
+  );
+}
+
+test("Q-F14/Q-F15: R/X/B marks show one verdict glyph each, never a row tint; the meta tail lists seven facts", async ({
+  page,
+}) => {
   await open(page, `#/case/${runId}/explore/files`);
   const row = page.locator('[role="grid"] [role="row"][aria-rowindex="2"]').first();
+  // The pane background a row keeps whatever its verdict (F2: no review tint): the first opaque
+  // background behind the grid (light-surfaced modes paint the working pane white, review #23).
+  const pageBg = await page.evaluate(() => {
+    for (
+      let el: Element | null = document.querySelector('[data-testid="grid-region"]');
+      el;
+      el = el.parentElement
+    ) {
+      const bg = getComputedStyle(el).backgroundColor;
+      if (bg !== "rgba(0, 0, 0, 0)" && bg !== "transparent") return bg;
+    }
+    return getComputedStyle(document.body).backgroundColor;
+  });
+  // B on an unmarked row (other specs mark rows of this run, and a review status wins over the
+  // 북마크 tag): a 북마크 glyph and its accessible name. Pinned by its key: once marked it no
+  // longer matches :not([data-mark]).
+  const unmarked = page
+    .locator(
+      '[role="grid"] [role="row"][aria-rowindex]:not([aria-rowindex="1"]):not([aria-rowindex="2"]):not([data-mark])',
+    )
+    .first();
+  await expect(unmarked).toBeVisible();
+  const otherKey = await unmarked.getAttribute("data-row-key");
+  const other = page.locator(`[role="grid"] [role="row"][data-row-key="${otherKey}"]`);
+  await other.click();
+  await other.focus();
+  // A click moves the cursor only (F3): the row's checkbox stays clear.
+  await expect(other.getByRole("checkbox")).not.toBeChecked();
+  await page.keyboard.press("b");
+  await expect(other).toHaveAttribute("data-mark", "bookmark");
+  await expect(other).toHaveAttribute("aria-description", "검토 표시: 북마크");
+  await expect.poll(() => rowVerdict(other)).toBe("bookmark");
+  // R then X on one row: one mark at a time, its glyph follows the mark; the background stays.
   await row.click();
   await row.focus();
   await page.keyboard.press("r");
   await expect(row).toHaveAttribute("data-mark", "relevant");
-  await expect(row.locator(".grid-row-stripe")).toHaveAttribute("data-mark", "relevant");
+  // A verdict moves the list to the next row (판정 후 이동: 다음 행, F17); K comes back to judge it again.
+  await page.keyboard.press("k");
   await expect(row).toHaveAttribute("aria-description", "검토 표시: 관련 있음");
-  const box = await row.locator(".grid-row-stripe").boundingBox();
-  expect(Math.round(box?.width ?? 0)).toBe(6);
+  await expect.poll(() => rowVerdict(row)).toBe("relevant");
   await page.keyboard.press("x");
   await expect(row).toHaveAttribute("data-mark", "excluded");
-  await expect(row.locator(".grid-row-stripe")).toHaveCount(1);
+  await page.keyboard.press("k");
+  await expect(row).toHaveAttribute("aria-description", "검토 표시: 제외");
+  await expect.poll(() => rowVerdict(row)).toBe("excluded");
+  await page.mouse.move(0, 0);
+  expect(await row.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe(pageBg);
+  await expect(row.locator(".grid-row-stripe")).toHaveCount(0);
   // Meta tail.
   await page.keyboard.press("Enter");
   const viewer = page.getByRole("region", { name: "원본 뷰어" });
   await viewer.getByRole("tab", { name: /메타/ }).click();
   const tail = viewer.getByTestId("evidence-info");
-  await expect(tail.getByRole("term")).toHaveText([
-    "소스",
-    "복구 방법",
-    "삭제된 출처",
-    "위치",
-    "증거 번호",
-    "파서 버전",
-    "원본 행",
-  ]);
+  // Facts without a value fold into "값 없음 n/7" (#138); expanding it shows all seven, each with
+  // its value or the reason it has none.
+  await expect(tail.getByRole("term").first()).toBeVisible();
+  const empty = tail.getByTestId("evidence-info-empty");
+  if (await empty.count()) await empty.locator("summary").click();
+  await expect
+    .poll(async () => (await tail.getByRole("term").allInnerTexts()).map((t) => t.trim()).sort())
+    .toEqual(["소스", "복구 방법", "삭제된 출처", "위치", "증거 번호", "파서 버전", "원본 행"].sort());
   for (const dd of await tail.getByRole("definition").allInnerTexts()) expect(dd.trim()).not.toBe("—");
+});
+
+test("a cold viewer deep link restores the selected file and metadata panel", async ({ page }) => {
+  await page.addInitScript((token) => sessionStorage.setItem("rapidtriage.authToken", token), TOKEN);
+  const row = encodeURIComponent("files||/candidates/0||");
+  await page.goto(`/v2/#/case/${runId}/explore/files?row=${row}&mode=meta`);
+  await expect(page.locator('[data-row-key="files:/candidates/0"]')).toHaveAttribute("tabindex", "0");
+  const viewer = page.getByRole("region", { name: "원본 뷰어" });
+  await expect(viewer.getByRole("tab", { name: "메타" })).toHaveAttribute("aria-selected", "true");
+  await expect(viewer.getByRole("tabpanel").locator(".meta-view")).toBeVisible();
+  await expect(page).toHaveURL(/row=files%7C%7C%2Fcandidates%2F0%7C%7C(&|$)/i);
+});
+
+test("the view shortcut opens cards while their chunk is loading", async ({ page }) => {
+  const cardModule = /\/(?:assets\/CardView-[^/]+\.js|src\/features\/views\/CardView\.tsx)(?:\?.*)?$/;
+  let release!: () => void;
+  const waiting = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(cardModule, async (route) => {
+    await waiting;
+    await route.continue();
+  });
+  try {
+    await open(page, `#/case/${runId}/explore/files`);
+    await expect(page.getByRole("button", { name: "행(카드) 보기" })).toBeVisible();
+    const request = page.waitForRequest(cardModule);
+    await page.keyboard.press("Alt+Shift+5");
+    await request;
+    await expect(page).toHaveURL(/view=cards/);
+    await expect(page.locator(".view-switch-body .skeleton")).toBeVisible();
+    // Another shortcut must still work before the module arrives.
+    await page.keyboard.press("Alt+Shift+1");
+    await expect(page.getByTestId("grid-region")).toBeVisible();
+    await page.keyboard.press("Alt+Shift+5");
+  } finally {
+    release();
+  }
+  await expect(page.getByTestId("card-list").getByRole("listitem").first()).toBeVisible();
 });

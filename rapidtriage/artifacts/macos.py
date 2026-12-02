@@ -9,7 +9,7 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from ..core.models import ArtifactRecord
-from ._walk import iter_evidence_paths
+from ._walk import iter_evidence_paths, sorted_evidence_files
 from .windows.browser import (
     build_browser_artifacts,
     build_browser_storage_only_artifacts,
@@ -523,9 +523,7 @@ def collect_launch_agent_dir(path: Path, *, owner: str) -> Iterable[ArtifactReco
 
 
 def collect_macos_native_inventory(root: Path) -> Iterable[ArtifactRecord]:
-    for path in sorted(iter_evidence_paths(root, "*"), key=lambda item: str(item).lower()):
-        if not path.is_file():
-            continue
+    for path in sorted_evidence_files(root):
         relative_parts = path.relative_to(root).parts
         target = macos_native_target(relative_parts, path)
         if target is None:

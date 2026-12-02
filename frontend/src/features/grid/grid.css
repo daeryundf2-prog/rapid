@@ -8,7 +8,8 @@
   background: var(--bg);
   color: var(--text);
   font-family: var(--font-ui);
-  font-size: var(--fs-body);
+  /* Table cells and their aux text read at 13px (F4); panels and dialogs use --fs-body (14px). */
+  font-size: var(--fs-table);
   position: relative;
 }
 
@@ -167,9 +168,25 @@
   }
 }
 
-/* The primary keeps its accent edge (no status stripe); the ghost marks keep theirs. */
-.grid-batch .button.primary[data-status-button] {
-  border-left: 1px solid var(--accent);
+/* Phone width: the one line ran past the pane and cut 보고서 포함 · 북마크 · 선택 해제; the
+   marks wrap under the count instead, every label whole. */
+@container grid-frame (max-width: 600px) {
+  .grid-batch {
+    width: calc(100% - var(--space-4));
+  }
+
+  .grid-batch-row {
+    flex-wrap: wrap;
+    row-gap: var(--space-1);
+  }
+
+  .grid-batch-group {
+    flex-wrap: wrap;
+  }
+
+  .grid-batch-divider {
+    display: none;
+  }
 }
 
 .grid-filter input,
@@ -192,7 +209,15 @@
   font-size: var(--fs-table-aux);
 }
 
-.grid-btn {
+/* Toolbar buttons keep their label on one line: "조건" split into 조/건 at 390 (fe-audit A4).
+   Zero specificity: grid.css loads lazily (after controls.css), so `.icon-btn` and other
+   single-class modifiers must win regardless of stylesheet order. */
+:where(.grid-btn) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  flex: none;
   height: var(--control-h);
   padding: 0 var(--space-3);
   background: var(--bg-raised);
@@ -200,17 +225,28 @@
   border: 1px solid var(--line);
   border-radius: var(--radius);
   font: inherit;
+  white-space: nowrap;
   cursor: pointer;
 }
 
-.grid-btn:hover {
+.grid-btn:hover:not(:disabled) {
   border-color: var(--accent);
 }
 
+/* Icon buttons keep controls.css's disabled outline, whichever stylesheet loads last. */
+.grid-btn:disabled:where(:not(.icon-btn)) {
+  background: var(--disabled-bg);
+  color: var(--disabled-text);
+  cursor: not-allowed;
+}
+
 .grid-btn[aria-disabled="true"] {
-  color: var(--text-muted);
   cursor: not-allowed;
   opacity: 0.7;
+}
+
+.grid-btn[aria-disabled="true"]:where(:not(.icon-btn)) {
+  color: var(--text-muted);
 }
 
 .grid-btn-quiet {
@@ -318,12 +354,15 @@
   border-bottom: 1px solid var(--line-subtle);
 }
 
-/* Selection / hover / focus (review #1): three distinct signals that never stack into a box.
-   Selected = the accent tint (--bg-selected, shared with the tree) + a 2px accent bar on the
-   whole row; hover = a 4% text tint; the 1px accent outline is for keyboard focus only. */
+/* Cursor / selection / verdict (F3): three signals that never share a channel.
+   - Selected (checkbox) = the ticked box and the light accent tint (--bg-selected, shared with
+     the tree). Only the checkbox, Space, Ctrl-click and Shift-click select; a click moves the
+     cursor.
+   - Cursor (the J/K row the viewer shows) = a 2px inset accent ring drawn above the sticky
+     cells (::after), visible on a selected row too. Hover = a 4% text tint.
+   - Verdict = the glyph in the select column (no row tint, F2). */
 .grid-row.is-selected {
   background: var(--bg-selected);
-  box-shadow: inset 2px 0 0 var(--accent);
 }
 
 /* Cells inherit the row background; the tint is painted on the row and the sticky cells
@@ -332,9 +371,20 @@
   background: linear-gradient(var(--bg-hover), var(--bg-hover)), var(--bg);
 }
 
+/* The row's transform makes it a stacking context, so z-index 3 lifts the ring over the sticky
+   select / first cells (z-index 2). The keyboard focus ring is the same mark. */
+.grid-row.is-focused::after,
+.grid-row:focus-visible::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  box-shadow: inset 0 0 0 var(--focus-width) var(--focus);
+  pointer-events: none;
+}
+
 .grid-row:focus-visible {
-  outline: 1px solid var(--accent);
-  outline-offset: -1px;
+  outline: none;
 }
 
 .grid-cell {
@@ -359,13 +409,26 @@
   font-size: var(--fs-table-aux);
 }
 
-/* The select cell and the first data column never scroll out of view. */
+/* The select cell and the first data column never scroll out of view. Its 4px padding and 2px
+   gaps keep it at SELECT_COL_WIDTH (62px), so 1280px beside the viewer keeps 크기 (review #99). */
 .grid-cell-select {
   position: sticky;
   left: 0;
   z-index: 2;
-  gap: var(--space-1);
+  gap: 2px;
+  padding: 0 var(--space-1);
   background: inherit;
+}
+
+/* Fixed verdict slot between the checkbox and the row menu (F2): 14px wide whether or not
+   the row has a verdict, so the glyphs line up in one column. */
+.grid-verdict {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
 }
 
 .grid-cell-first {
@@ -395,10 +458,16 @@
   text-overflow: ellipsis;
 }
 
-/* Acquisition-copy host time (files 수정): shown, but not as an evidence time. */
+/* Acquisition-copy host time (files 수정): shown, but not as an evidence time — said with the
+   word "사본" after the time (F27), not by italics alone. */
 .grid-cell-copytime {
   color: var(--text-muted);
-  font-style: italic;
+}
+
+.grid-copy-mark {
+  margin-left: var(--space-1);
+  color: var(--text-muted);
+  font-size: var(--fs-table-aux);
 }
 
 .grid-header .grid-cell-select,
@@ -411,11 +480,6 @@
 
 .grid-hcell {
   position: relative;
-}
-
-/* The accent bar must stay on top of the sticky select cell, which covers the row's own edge. */
-.grid-row.is-selected > .grid-cell-select {
-  box-shadow: inset 2px 0 0 var(--accent);
 }
 
 .grid-sort {
@@ -549,6 +613,29 @@
   font-size: var(--fs-table-aux);
 }
 
+/* 진단 (F15): server page and timing behind one native disclosure, inline when open. */
+.grid-diag {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.grid-diag > summary {
+  cursor: pointer;
+  color: var(--text-muted);
+  border-radius: var(--radius);
+  padding: 0 var(--space-1);
+}
+
+.grid-diag > summary:hover {
+  color: var(--text);
+}
+
+.grid-diag > summary:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
 .grid-note {
   color: var(--text-muted);
 }
@@ -655,6 +742,104 @@
   border-bottom: 1px solid var(--line-subtle);
 }
 
+/* Column note (X7 / F27): the values of auto-hidden uniform columns, the empty ones and how to
+   fill them, one wrapping line above the table. Each column name re-shows its column. */
+.grid-colnote {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  margin: 0;
+  padding: var(--space-1) var(--space-2);
+  font-size: var(--fs-table-aux);
+  color: var(--text-muted);
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--line-subtle);
+}
+
+.grid-colnote-part {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  margin: 0;
+  min-width: 0;
+}
+
+.grid-colnote-item {
+  max-width: 100%;
+  min-height: 24px;
+  padding: 0 var(--space-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+  transition: background-color 160ms ease-out;
+}
+
+.grid-colnote-item:hover {
+  background: var(--bg-hover);
+}
+
+.grid-colnote-item:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+.grid-colnote-hint {
+  color: var(--text-muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .grid-colnote-item {
+    transition: none;
+  }
+}
+
+/* Search 일치 문맥 (F11): the hit inside plain context text. Weight + the selection wash, so it
+   reads without colour alone; text stays --text over --bg-selected (checked by check:contrast). */
+.search-hit {
+  padding: 0 1px;
+  border-radius: 2px;
+  background: var(--bg-selected);
+  color: var(--text);
+  font-weight: 600;
+  /* Still marked on a selected row (same wash). */
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 2px;
+  flex: none;
+}
+
+.search-context {
+  display: flex;
+  min-width: 0;
+}
+
+.search-before {
+  flex: 0 3 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+  /* Trimmed from its start (the <bdo> keeps reading order): the hit stays visible. */
+  direction: rtl;
+  text-align: left;
+}
+
+.search-after {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+
 .grid-fieldpicker {
   flex-basis: 100%;
   display: flex;
@@ -730,7 +915,7 @@
   outline-offset: 1px;
 }
 
-/* "→ 실행" link in the header of a column an analysis job fills. */
+/* Run button of an analysis job that fills empty columns (column note, viewer meta tab). */
 .grid-hint-link {
   flex: none;
   margin-left: var(--space-1);
@@ -832,52 +1017,27 @@
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
   color: var(--text-muted);
-  font-size: 10px;
-  line-height: 14px;
+  font-size: var(--fs-aux);
+  line-height: 18px;
   white-space: nowrap;
 }
 
-/* U-F8: review-mark stripe, 6px on the row's left edge (sticky with the select cell). */
-.grid-row-stripe {
-  position: absolute;
-  inset-block: 0;
-  left: 0;
-  width: 6px;
-}
-
-.grid-row-stripe[data-mark="relevant"] {
-  background: var(--status-relevant);
-}
-
-.grid-row-stripe[data-mark="excluded"] {
-  background: var(--status-excluded);
-}
-
-.grid-row-stripe[data-mark="needs-review"] {
-  background: var(--status-needs-review);
-}
-
-.grid-row-stripe[data-mark="include-in-report"] {
-  background: var(--status-report);
-}
-
-.grid-row-stripe[data-mark="bookmark"] {
-  background: var(--status-bookmark);
-}
-
-/* U-F8 mixed-family grid: label above value inside one cell (fits the 28px row). */
+/* 선별 상태로 행에 색을 깔지 않는다(F2: 판정은 글자, 색이 아니다 — tokens.test.ts 가 지킨다).
+   행 배경은 선택·hover 만 쓴다. */
+/* U-F8 mixed-family grid: label above value inside one cell; the column is `stacked`, so the
+   rows are STACKED_ROW_HEIGHT (40px) and the two 13px lines keep apart. */
 .sum-cell {
   display: flex;
   flex-direction: column;
   justify-content: center;
   min-width: 0;
-  line-height: 1.1;
+  line-height: 1.3;
 }
 
 .sum-label {
   overflow: hidden;
   color: var(--text-muted);
-  font-size: 10px;
+  font-size: var(--fs-aux);
   text-overflow: ellipsis;
   white-space: nowrap;
 }

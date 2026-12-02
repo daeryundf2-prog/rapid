@@ -11,11 +11,14 @@ import mmap
 import os
 import re
 import struct
-from collections import Counter
+import sys
+import threading
+import time
+from collections import Counter, OrderedDict
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 
-from ._walk import iter_evidence_paths
+from ._walk import sorted_evidence_files
 
 try:
     import cv2  # type: ignore[import-not-found]
@@ -24,15 +27,105 @@ except ModuleNotFoundError:
 
 try:
     from PIL import Image
-except ModuleNotFoundError:
+except ImportError:
     Image = None  # type: ignore[assignment]
 
+from ..core.collection_index import read_current_head
 from ..core.forensic_accuracy import build_accuracy_gate
-from ..core.image_io import imread_unicode_safe
+from ..core.image_io import PILLOW_OPEN_FORMATS, imread_unicode_safe, webp_header_size
 from ..core.models import ArtifactRecord
 from ..core.submission import compute_hashes
 
-PARSER_VERSION = "media-image-v5"
+
+def pillow_image():
+    """``PIL.Image``, or None while Pillow is not installed.
+
+    Retried on every call while missing: a server started before ``pip install
+    'rapidtriage[web]'`` otherwise kept decoding nothing (source-preview
+    ``decoded=false``) while ``source-thumbnail``, which imports Pillow per
+    request, already answered 200.
+    """
+    global Image
+    if Image is None:
+        try:
+            from PIL import Image as image_module
+        except ImportError:
+            return None
+        Image = image_module
+    return Image
+
+
+def open_evidence_image(image_module, path):
+    """``Image.open`` limited to the formats Rapid decodes (a renamed XBM/TGA/EPS is refused)."""
+    return image_module.open(path, formats=PILLOW_OPEN_FORMATS)
+
+
+def decode_pixel_limit(image_module) -> int:
+    """IMAGE_DECODE_MAX_PIXELS, or Pillow's own MAX_IMAGE_PIXELS when lower (as thumbnail.py)."""
+    limit = IMAGE_DECODE_MAX_PIXELS
+    if image_module.MAX_IMAGE_PIXELS:
+        limit = min(limit, int(image_module.MAX_IMAGE_PIXELS))
+    return limit
+
+
+def header_pixel_size(path: Path) -> tuple[int, int] | None:
+    """(width, height) from the header alone: no pixels decoded, and taken before Pillow's
+    decompression-bomb check, so an image over every limit still reports its size. WebP is parsed
+    natively (Pillow's WebP opener allocates the canvas); other formats by their plugin's header
+    parse, which allocates nothing (audited per format at 9000×9000)."""
+    try:
+        with open(path, "rb") as handle:
+            prefix = handle.read(16)
+    except OSError:
+        return None
+    if prefix[:4] == b"RIFF" and prefix[8:12] == b"WEBP":
+        return webp_header_size(path)
+    image_module = pillow_image()
+    # A stand-in Image module without the plugin registry (tests) has no header parser to offer.
+    if image_module is None or not hasattr(image_module, "OPEN"):
+        return None
+    try:
+        with open(path, "rb") as handle:
+            for format_id in PILLOW_OPEN_FORMATS:
+                if format_id not in image_module.OPEN:
+                    image_module.init()
+                factory, accept = image_module.OPEN.get(format_id, (None, None))
+                accepted = accept(prefix) if accept else factory is not None
+                if factory is None or not accepted or isinstance(accepted, str):
+                    continue
+                handle.seek(0)
+                try:
+                    image = factory(handle, str(path))
+                except Exception:  # not this format after all
+                    continue
+                return int(image.width), int(image.height)
+    except OSError:
+        return None
+    return None
+
+
+def pixels_over_ceiling(path: Path, image_module) -> bool:
+    """Header says more pixels than decode_pixel_limit: Pillow must not open (or decode) the file."""
+    size = header_pixel_size(path)
+    return size is not None and size[0] * size[1] > decode_pixel_limit(image_module)
+
+
+def pixel_limit_reason(size: tuple[int, int] | None) -> str:
+    """Why the pixels are not decoded (over decode_pixel_limit); "" within it or when the size is unknown."""
+    image_module = pillow_image()
+    if size is None or image_module is None:
+        return ""
+    width, height = size
+    limit = decode_pixel_limit(image_module)
+    if width * height <= limit:
+        return ""
+    return (
+        f"픽셀 수 {width}×{height}가 상한 {limit:,}을 넘어 디코딩하지 않았습니다(메모리 보호). "
+        f"{PIXEL_INTEGRITY_NOT_CHECKED}"
+    )
+
+
+PARSER_VERSION = "media-image-v6"  # v6: derived color_signature (rgb-mean-2x2)
 IMAGE_EXTENSIONS = {
     ".jpg",
     ".jpeg",
@@ -73,6 +166,19 @@ EXTENSION_FORMATS = {
 FORMAT_FAMILIES = {"heic": "heif", "heif": "heif"}
 # Formats the bundled decoders (OpenCV, Pillow fallback) can turn into pixels.
 DECODABLE_IMAGE_FORMATS = {"jpeg", "png", "bmp", "gif", "tiff", "webp"}
+# Decoded-pixel ceiling for records and previews (memory guard; thumbnail.THUMBNAIL_MAX_PIXELS):
+# a 160 KB palette PNG of 15000×11000 otherwise costs ~1.5 GB per decode.
+IMAGE_DECODE_MAX_PIXELS = 64_000_000
+PIXEL_INTEGRITY_NOT_CHECKED = "픽셀 무결성(손상 여부)은 검사하지 않았습니다."
+# Images read where neither OpenCV nor Pillow is installed (web-only install before Pillow was in
+# the [web] extra): metadata only — and pixel integrity unknown, not "undamaged".
+DECODER_UNAVAILABLE_REASON = (
+    "썸네일 꺼짐(Pillow 없음): 이미지 디코더가 설치되지 않아 픽셀(크기·pHash·썸네일)을 읽지 않았습니다. "
+    f"{PIXEL_INTEGRITY_NOT_CHECKED} 설치: pip install 'rapidtriage[web]'"
+)
+METADATA_ONLY_DECODE_STATUSES = frozenset({"decoder-unsupported-format", "decoder-unavailable", "decoder-pixel-limit"})
+# Statuses that never looked at the pixels: a damaged container (structure scan) keeps them unreadable.
+PIXELS_NOT_READ_STATUSES = frozenset({"decoder-unavailable", "decoder-pixel-limit"})
 HEIC_BRANDS = {"heic", "heix", "hevc", "hevx", "heim", "heis"}
 HEIF_GENERIC_BRANDS = {"mif1", "msf1", "mif2"}
 AVIF_BRANDS = {"avif", "avis"}
@@ -176,6 +282,24 @@ def stable_payload_sha256(value: object) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
+# Pillow modes of 16-bit grayscale. Pillow clips their samples (0-65535) when it converts them to
+# 8-bit modes, so they are scaled first (/257, as color_signature scales 16-bit OpenCV arrays).
+PILLOW_16_BIT_GRAY_MODES = frozenset({"I;16", "I;16L", "I;16B", "I;16N"})
+
+
+def pillow_8bit_gray(image):
+    """``image`` with 16-bit grayscale samples scaled to 8-bit ``L``; other modes unchanged."""
+    if image.mode == "I;16N":
+        # Older Pillow clips native-endian samples even on conversion to I.
+        mode = "I;16L" if sys.byteorder == "little" else "I;16B"
+        image = Image.frombytes(mode, image.size, image.tobytes())
+    # Pillow before 10.3 decodes 16-bit grayscale PNGs as I. Other formats can use I
+    # for genuine 32-bit samples, so the PNG source determines the scale in this case.
+    if image.mode in PILLOW_16_BIT_GRAY_MODES or (image.mode == "I" and image.format == "PNG"):
+        return image.convert("I").point(lambda value: value * (1 / 257) + 0.5).convert("L")
+    return image
+
+
 class PillowEncodedBytes:
     def __init__(self, data: bytes) -> None:
         self._data = data
@@ -223,10 +347,25 @@ class PillowCv2Compat:
     INTER_AREA = 3
 
     def imread(self, path: str, flags: int = -1):
-        if Image is None:
+        image_module = pillow_image()
+        if image_module is None:
+            return None
+        # 머리말이 한도를 넘으면 Pillow 에 열게 하지 않는다(경로가 있을 때만 잴 수 있다).
+        if pixels_over_ceiling(Path(path), image_module):
+            return None
+        return self.open_matrix(path)
+
+    def imdecode_bytes(self, blob: bytes):
+        """Pixels from in-memory bytes (``cv2.imdecode`` equivalent for the Pillow fallback)."""
+        return self.open_matrix(io.BytesIO(blob))
+
+    def open_matrix(self, source):
+        image_module = pillow_image()
+        if image_module is None:
             return None
         try:
-            with Image.open(path) as image:
+            with open_evidence_image(image_module, source) as handle:
+                image = pillow_8bit_gray(handle)
                 if image.mode not in {"L", "RGB", "RGBA"}:
                     image = image.convert("RGBA" if "A" in image.getbands() else "RGB")
                 return PillowMatrix(image.copy())
@@ -267,12 +406,14 @@ class MediaImageProvider:
         return True
 
     def collect(self, root: Path) -> Iterable[ArtifactRecord]:
-        for path in sorted(iter_evidence_paths(root, "*"), key=lambda item: str(item).lower()):
-            if path.is_file() and (path.suffix.lower() in IMAGE_EXTENSIONS or path.suffix.lower() in PSD_EXTENSIONS):
+        clear_sibling_stems_cache()  # folder listings never outlive one collection run
+        for path in sorted_evidence_files(root):
+            suffix = path.suffix.lower()
+            if suffix in IMAGE_EXTENSIONS or suffix in PSD_EXTENSIONS:
                 yield build_image_record(path)
-            elif path.is_file() and path.suffix.lower() in VIDEO_EXTENSIONS:
+            elif suffix in VIDEO_EXTENSIONS:
                 yield build_media_av_record(path, media_kind="video")
-            elif path.is_file() and path.suffix.lower() in AUDIO_EXTENSIONS:
+            elif suffix in AUDIO_EXTENSIONS:
                 yield build_media_av_record(path, media_kind="audio")
 
 
@@ -422,8 +563,7 @@ def wav_container_profile(blob: bytes) -> dict[str, object]:
 
 def read_prefix(path: Path, limit: int) -> bytes:
     try:
-        with path.open("rb") as handle:
-            return handle.read(limit)
+        return read_current_head(path, limit)
     except OSError:
         return b""
 
@@ -463,11 +603,16 @@ def preview_image_profile(path: Path) -> dict[str, object]:
         "height": None,
         "parse_status": "not-decoded",
     }
-    if Image is None:
+    image_module = pillow_image()
+    if image_module is None:
         profile["parse_status"] = "pillow-unavailable"
         return profile
+    if pixels_over_ceiling(path, image_module):
+        profile["parse_status"] = "pixel-limit"
+        profile["width"], profile["height"] = header_pixel_size(path) or (None, None)
+        return profile
     try:
-        with Image.open(path) as image:
+        with open_evidence_image(image_module, path) as image:
             profile.update(
                 {
                     "decoded": True,
@@ -477,7 +622,7 @@ def preview_image_profile(path: Path) -> dict[str, object]:
                     "parse_status": "decoded",
                 }
             )
-    except OSError as exc:
+    except Exception as exc:  # incl. DecompressionBombError: one sidecar never stops the video record
         profile["parse_status"] = "decode-failed"
         profile["error"] = str(exc)[:120]
     return profile
@@ -1851,10 +1996,15 @@ def extract_exif_gps_profile(path: Path, structure: Mapping[str, object] | None 
 
 
 def pillow_exif_gps_profile(path: Path) -> dict[str, object] | None:
-    if Image is None:
+    image_module = pillow_image()
+    if image_module is None:
+        return None
+    # Header size first: PNG keeps eXIf after the pixels (getexif() would decode the canvas) and
+    # Pillow's WebP opener allocates it — over the ceiling, Pillow does not touch the file.
+    if pixels_over_ceiling(path, image_module):
         return None
     try:
-        with Image.open(path) as image:
+        with open_evidence_image(image_module, path) as image:
             exif = image.getexif() if hasattr(image, "getexif") else {}
             if not exif:
                 return None
@@ -1910,7 +2060,7 @@ def pillow_exif_gps_profile(path: Path) -> dict[str, object] | None:
             gps = {name: gps_ifd[tag] for tag, name in EXIF_GPS_TAGS.items() if tag in gps_ifd}
             apply_gps_fields(profile, gps, label=path.name)
             return profile
-    except (OSError, AttributeError, TypeError, ValueError):
+    except Exception:  # incl. DecompressionBombError: a fallback never stops the media collector
         return None
 
 
@@ -2276,15 +2426,18 @@ def build_image_record(path: Path) -> ArtifactRecord:
     if isinstance(structure.get("psd"), Mapping):
         details.update(psd_detail_fields(structure["psd"]))  # type: ignore[arg-type]
     content_format = str(structure.get("content_format") or "")
-    image, decoder, decode_error = decode_image(resolved, content_format)
+    # Header-only size check first: a small file can hold a huge canvas (memory guard).
+    header_size = header_pixel_size(resolved) if content_format in DECODABLE_IMAGE_FORMATS else None
+    pixel_limit = pixel_limit_reason(header_size)
+    image, decoder, decode_error = (None, "", "") if pixel_limit else decode_image(resolved, content_format)
     if image is None:
-        decode_status, decode_reason = undecoded_reason(content_format, structure, decode_error)
+        decode_status, decode_reason = undecoded_reason(content_format, structure, decode_error, pixel_limit)
         details.update(
             {
                 "decoded": False,
                 "decode_status": decode_status,
                 "decode_reason": decode_reason,
-                "parser_confidence": 0.35 if decode_status != "decoder-unsupported-format" else 0.6,
+                "parser_confidence": 0.35 if decode_status not in METADATA_ONLY_DECODE_STATUSES else 0.6,
                 "ocr_candidate": True,
                 "note": decode_reason,
             }
@@ -2296,9 +2449,16 @@ def build_image_record(path: Path) -> ArtifactRecord:
             details["width"] = int(structure["ispe_width"])  # type: ignore[call-overload]
             details["height"] = int(structure["ispe_height"])  # type: ignore[call-overload]
             details["dimension_source"] = "heif-ispe"
-        # Unsupported-but-valid containers (HEIC/AVIF without a plugin) are not
-        # "unreadable": they keep the image type and say why pixels are missing.
-        artifact_type = "media-image" if decode_status == "decoder-unsupported-format" else "media-image-unreadable"
+        elif pixel_limit and header_size:
+            # Over the pixel ceiling: the size still comes from the header (no pixels decoded).
+            details["width"], details["height"] = header_size
+            details["dimension_source"] = "image-header"
+        # Unsupported-but-valid containers (HEIC/AVIF without a plugin), images read where no decoder is
+        # installed and images over the pixel ceiling are not "unreadable": they keep the image type and
+        # say why pixels are missing — unless the structure scan already found the container damaged.
+        damaged = decode_status in PIXELS_NOT_READ_STATUSES and bool(structure_problem(structure))
+        metadata_only = decode_status in METADATA_ONLY_DECODE_STATUSES and not damaged
+        artifact_type = "media-image" if metadata_only else "media-image-unreadable"
         details["coverage_status"] = (
             "container-metadata-only" if artifact_type == "media-image" else "unreadable-image-content"
         )
@@ -2318,6 +2478,10 @@ def build_image_record(path: Path) -> ArtifactRecord:
                 "channel_count": int(image.shape[2]) if len(image.shape) == 3 else 1,
                 "perceptual_hash": perceptual_hash,
                 "similarity_bucket": perceptual_hash[:8],
+                # Derived colour layout: pHash is brightness-only, so a blue and a red copy of one
+                # gradient share it; the similar-media endpoint compares this before calling a match.
+                "color_signature": safe_color_signature(image),
+                "color_signature_method": COLOR_SIGNATURE_METHOD,
                 "ocr_candidate": True,
                 "gallery_review_mode": image_gallery_review_mode(
                     perceptual_hash=perceptual_hash,
@@ -2387,9 +2551,14 @@ def image_format_fields(path: Path, structure: Mapping[str, object]) -> dict[str
     return fields
 
 
+def image_decoder_available() -> bool:
+    """OpenCV, or Pillow behind the PillowCv2Compat shim (the web-only install)."""
+    return not isinstance(cv2, PillowCv2Compat) or pillow_image() is not None
+
+
 def decode_image(path: Path, content_format: str) -> tuple[object | None, str, str]:
     """Decode pixels by content (not extension); OpenCV first, then Pillow."""
-    if content_format not in DECODABLE_IMAGE_FORMATS:
+    if content_format not in DECODABLE_IMAGE_FORMATS or not image_decoder_available():
         return None, "", ""
     error = ""
     try:
@@ -2399,30 +2568,62 @@ def decode_image(path: Path, content_format: str) -> tuple[object | None, str, s
         error = f"{type(exc).__name__}: {exc}"[:200]
     if image is not None:
         return image, "pillow" if isinstance(cv2, PillowCv2Compat) else "opencv", ""
-    if Image is not None and not isinstance(cv2, PillowCv2Compat):
-        pillow_image, pillow_error = pillow_decode_as_bgr(path)
+    if not isinstance(cv2, PillowCv2Compat) and pillow_image() is not None:
+        fallback, pillow_error = pillow_decode_as_bgr(path)
+        if fallback is not None:
+            return fallback, "pillow", ""
+        error = error or pillow_error
+    return None, "", error or "decoder returned no image"
+
+
+def decode_image_bytes(blob: bytes, content_format: str) -> tuple[object | None, str, str]:
+    """Decode pixels from bytes already in memory; nothing is written to disk.
+
+    Mirrors :func:`decode_image` for payloads carved out of a container (e.g. a
+    thumbcache cache entry), where no standalone image file exists on disk.
+    """
+    if content_format not in DECODABLE_IMAGE_FORMATS:
+        return None, "", ""
+    if isinstance(cv2, PillowCv2Compat):
+        image = cv2.imdecode_bytes(blob)
+        if image is not None:
+            return image, "pillow", ""
+        return None, "", "pillow decoder returned no image"
+    error = ""
+    try:
+        import numpy as np
+
+        image = cv2.imdecode(np.frombuffer(blob, dtype=np.uint8), cv2.IMREAD_UNCHANGED)
+    except Exception as exc:  # decoder errors are recorded, never fatal
+        image = None
+        error = f"{type(exc).__name__}: {exc}"[:200]
+    if image is not None:
+        return image, "opencv", ""
+    if Image is not None:
+        pillow_image, pillow_error = pillow_decode_as_bgr(io.BytesIO(blob))
         if pillow_image is not None:
             return pillow_image, "pillow", ""
         error = error or pillow_error
     return None, "", error or "decoder returned no image"
 
 
-def pillow_decode_as_bgr(path: Path) -> tuple[object | None, str]:
+def pillow_decode_as_bgr(source: Path | io.BytesIO) -> tuple[object | None, str]:
     try:
         import numpy as np
     except ImportError:
         return None, "numpy unavailable for Pillow fallback"
     try:
-        with Image.open(path) as handle:
+        with open_evidence_image(pillow_image(), source) as handle:
             handle.load()
-            bands = handle.getbands()
+            image = pillow_8bit_gray(handle)
+            bands = image.getbands()
             if "A" in bands:
                 mode = "RGBA"
-            elif handle.mode in {"1", "L"}:
+            elif image.mode in {"1", "L"}:
                 mode = "L"
             else:
                 mode = "RGB"
-            array = np.asarray(handle.convert(mode))
+            array = np.asarray(image.convert(mode))
     except Exception as exc:  # Pillow raises many decoder-specific errors
         return None, f"{type(exc).__name__}: {exc}"[:200]
     if array.ndim == 3 and array.shape[2] == 3:
@@ -2432,7 +2633,9 @@ def pillow_decode_as_bgr(path: Path) -> tuple[object | None, str]:
     return array, ""
 
 
-def undecoded_reason(content_format: str, structure: Mapping[str, object], error: str) -> tuple[str, str]:
+def undecoded_reason(
+    content_format: str, structure: Mapping[str, object], error: str, pixel_limit: str = ""
+) -> tuple[str, str]:
     if not content_format:
         status = str(structure.get("structure_status") or "")
         if status == "empty-or-unreadable":
@@ -2443,8 +2646,23 @@ def undecoded_reason(content_format: str, structure: Mapping[str, object], error
             "decoder-unsupported-format",
             f"{content_format.upper()} 컨테이너는 정상 인식했으나 내장 디코더가 이 형식을 지원하지 않아 픽셀(pHash·썸네일)을 만들지 않았습니다.",
         )
+    if pixel_limit:
+        return "decoder-pixel-limit", pixel_limit + structure_problem_note(structure)
+    if not image_decoder_available():
+        return "decoder-unavailable", DECODER_UNAVAILABLE_REASON + structure_problem_note(structure)
     detail = f" ({error})" if error else ""
     return "decode-failed", f"{content_format.upper()} 시그니처는 맞지만 디코더가 픽셀을 복원하지 못했습니다(손상·절단 가능성){detail}."
+
+
+def structure_problem(structure: Mapping[str, object]) -> str:
+    """The container structure scan's finding when it is not a clean parse ("eoi-missing" …), else ""."""
+    status = str(structure.get("structure_status") or "")
+    return "" if status in {"", "parsed", "not-scanned"} else status
+
+
+def structure_problem_note(structure: Mapping[str, object]) -> str:
+    problem = structure_problem(structure)
+    return f" 컨테이너 구조 검사: {problem}(절단·손상 가능성)." if problem else ""
 
 
 def image_exif_top_level_fields(profile: Mapping[str, object]) -> dict[str, object]:
@@ -3247,14 +3465,77 @@ def index_media_trusted_rows(number: int, rows: Sequence[Mapping[str, object]]) 
     return indexed
 
 
+_SIBLING_STEMS_LOCK = threading.Lock()
+_SIBLING_STEMS_CACHE: OrderedDict[tuple[str, int], Counter[str]] = OrderedDict()
+SIBLING_STEMS_CACHE_MAX_DIRECTORIES = 64
+# A folder changed this recently may change again within the same mtime tick (HFS+ 1 s,
+# FAT 2 s): its listing is used but not cached, or a same-tick addition would stay unseen.
+SIBLING_STEMS_RACY_NS = 3_000_000_000
+
+
+def clear_sibling_stems_cache() -> None:
+    """Forget every cached folder listing (each collection / OCR queue run starts clean)."""
+    with _SIBLING_STEMS_LOCK:
+        _SIBLING_STEMS_CACHE.clear()
+
+
+def _sibling_stems(directory: Path) -> Counter[str] | None:
+    """Casefolded stems of the images in ``directory``, listed once per directory version.
+
+    A collection asks this for every image with a stem sidecar: one ``listdir``
+    per folder (keyed by the folder's mtime) keeps a large folder linear. A
+    folder whose mtime is within ``SIBLING_STEMS_RACY_NS`` of now is listed
+    every time (racy-git rule for coarse mtime file systems).
+    """
+    try:
+        mtime_ns = directory.stat().st_mtime_ns
+    except OSError:
+        return None
+    key = (str(directory), mtime_ns)
+    with _SIBLING_STEMS_LOCK:
+        cached = _SIBLING_STEMS_CACHE.get(key)
+        if cached is not None:
+            _SIBLING_STEMS_CACHE.move_to_end(key)
+            return cached
+    try:
+        names = os.listdir(directory)
+    except OSError:
+        return None
+    # Only images compete for a stem sidecar: OCR outputs (.hocr/.tsv/.pdf) and edit
+    # sidecars (iOS .AAE) next to the one image never make its text ambiguous.
+    stems = Counter(Path(name).stem.casefold() for name in names if Path(name).suffix.lower() in IMAGE_EXTENSIONS)
+    if time.time_ns() - mtime_ns < SIBLING_STEMS_RACY_NS:
+        return stems
+    with _SIBLING_STEMS_LOCK:
+        _SIBLING_STEMS_CACHE[key] = stems
+        while len(_SIBLING_STEMS_CACHE) > SIBLING_STEMS_CACHE_MAX_DIRECTORIES:
+            _SIBLING_STEMS_CACHE.popitem(last=False)
+    return stems
+
+
+def stem_shared_with_sibling(path: Path) -> bool:
+    """Whether another image next to ``path`` has the same stem (``sample.png`` and ``sample.jpg``)."""
+    stems = _sibling_stems(path.parent)
+    if stems is None:
+        return True  # unknown neighbours: a stem-only sidecar cannot be attributed
+    own = 1 if path.suffix.lower() in IMAGE_EXTENSIONS else 0
+    return stems[path.stem.casefold()] > own
+
+
 def load_ocr_sidecar(path: Path) -> dict[str, object]:
-    candidates = [
-        path.with_name(f"{path.name}.ocr.txt"),
-        path.with_name(f"{path.stem}.ocr.txt"),
-        path.with_suffix(".txt"),
-    ]
-    for candidate in candidates:
-        if not candidate.is_file():
+    """OCR text kept next to ``path``.
+
+    ``<name>.ocr.txt`` names this file. A stem-only ``<stem>.ocr.txt`` or
+    ``<stem>.txt`` is adopted only while no other image shares the stem, and is
+    marked ``match="stem"`` so a stored OCR result for this exact file wins.
+    """
+    candidates = [(path.with_name(f"{path.name}.ocr.txt"), "file-name")]
+    stem_candidates = [(path.with_name(f"{path.stem}.ocr.txt"), "stem"), (path.with_suffix(".txt"), "stem")]
+    # The folder is listed only when a stem sidecar exists (most images have none).
+    if any(candidate.is_file() for candidate, _match in stem_candidates) and not stem_shared_with_sibling(path):
+        candidates += stem_candidates
+    for candidate, match in candidates:
+        if candidate == path or not candidate.is_file():
             continue
         try:
             raw = candidate.read_text(encoding="utf-8", errors="replace")
@@ -3274,6 +3555,7 @@ def load_ocr_sidecar(path: Path) -> dict[str, object]:
             "language_hint": language_hint_for_text(text),
             "quality_metrics": ocr_quality_metrics(text),
             "truncated": len(raw) > OCR_SIDECAR_MAX_CHARS,
+            "match": match,
         }
     return {}
 
@@ -3370,6 +3652,52 @@ def average_hash(image) -> str:
     mean_value = sum(values) / max(len(values), 1)
     bits = "".join("1" if value >= mean_value else "0" for value in values)
     return f"{int(bits, 2):016x}"
+
+
+COLOR_SIGNATURE_METHOD = "rgb-mean-2x2"
+
+
+def safe_color_signature(image) -> str:
+    try:
+        return color_signature(image)
+    except Exception:  # a derived hint: never fails the image record
+        return ""
+
+
+def color_signature(image) -> str:
+    """Mean R, G, B of each 2×2 quadrant (row-major) as 24 hex digits; "" for non-integer pixels.
+
+    Decoder-independent: OpenCV/Pillow-fallback arrays are BGR(A), PillowMatrix is RGB(A);
+    16-bit samples are scaled to 8 bits.
+    """
+    dtype = getattr(image, "dtype", None)
+    scale = 1
+    if dtype is not None:
+        if dtype.kind not in "ui" or dtype.itemsize > 2:
+            return ""
+        scale = 257 if dtype.itemsize == 2 else 1
+    rgb_order = isinstance(image, PillowMatrix)
+    rows = cv2.resize(image, (8, 8), interpolation=cv2.INTER_AREA).tolist()
+    sums = [[0, 0, 0] for _ in range(4)]
+    counts = [0, 0, 0, 0]
+    for y, row in enumerate(rows[:8]):
+        for x, pixel in enumerate(ensure_sequence(row)[:8]):
+            channels = [int(value) for value in ensure_sequence(pixel)]
+            if len(channels) < 3:
+                red = green = blue = channels[0]
+            elif rgb_order:
+                red, green, blue = channels[0], channels[1], channels[2]
+            else:
+                blue, green, red = channels[0], channels[1], channels[2]
+            cell = (y // 4) * 2 + (x // 4)
+            for index, value in enumerate((red, green, blue)):
+                sums[cell][index] += value
+            counts[cell] += 1
+    if not all(counts):
+        return ""
+    return "".join(
+        f"{min(255, round(total / count / scale)):02x}" for cell, count in zip(sums, counts) for total in cell
+    )
 
 
 def matrix_values(image) -> list[int]:

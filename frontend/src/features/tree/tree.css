@@ -34,9 +34,10 @@
   background: var(--bg-hover);
 }
 
+/* Selected: the tonal wash, the accent icon (below) and a heavier label; no side stripe. */
 .case-tree-item.selected {
   background: var(--bg-selected);
-  box-shadow: inset 2px 0 0 var(--accent);
+  font-weight: 600;
 }
 
 /* Top-level nodes (증거 소스 · 전체 보기 · the domains) read as section headers (review #7). */
@@ -110,7 +111,8 @@
   font-size: var(--fs-aux);
 }
 
-/* Counts: one plain style (review #7) — no pill, tabular figures, 0 dimmer than the rest. */
+/* Counts: one plain style (review #7) — no padding, tabular figures, 0 dimmer than the rest.
+   `.badge.muted` keeps its fill (shell.css); restated here so it holds in either load order. */
 .case-tree-item .badge {
   height: auto;
   padding: 0;
@@ -126,9 +128,8 @@
   color: var(--text-subtle);
 }
 
-/* Wait pill (components/WaitPanel): at the foot of the tree pane, not of the (longer) tree. */
-[data-testid="tree-region"] {
-  position: relative;
+.case-tree-item .badge.muted {
+  background: var(--bg-raised);
 }
 
 .case-tree > .wait-panel {

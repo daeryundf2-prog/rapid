@@ -15,10 +15,22 @@ export function errorText(error: unknown): string {
 }
 
 /**
+ * Milliseconds a new key waits before its request goes out. Holding J/K walks the grid a row at a
+ * time and each row fired preview + metadata + the auto hash at once; the rows passed through on
+ * the way to the one the examiner wants never need their data.
+ */
+export const ASYNC_SETTLE_MS = 180;
+
+/**
  * Load data for `key` (null = nothing to load). A new key aborts the
  * previous request, and stale results are never returned for a new key.
+ * The request waits `settleMs` so a key that changes again right away never reaches the server.
  */
-export function useAsync<T>(key: string | null, load: (signal: AbortSignal) => Promise<T>): AsyncState<T> {
+export function useAsync<T>(
+  key: string | null,
+  load: (signal: AbortSignal) => Promise<T>,
+  settleMs: number = ASYNC_SETTLE_MS,
+): AsyncState<T> {
   const [entry, setEntry] = useState<{ key: string | null; state: AsyncState<T> }>({
     key: null,
     state: IDLE,
@@ -32,18 +44,23 @@ export function useAsync<T>(key: string | null, load: (signal: AbortSignal) => P
     }
     const controller = new AbortController();
     setEntry({ key, state: LOADING });
-    loadRef.current(controller.signal).then(
-      (data) => {
-        if (!controller.signal.aborted) setEntry({ key, state: { status: "ok", data, error: null } });
-      },
-      (error: unknown) => {
-        if (!controller.signal.aborted) {
-          setEntry({ key, state: { status: "error", data: null, error: errorText(error) } });
-        }
-      },
-    );
-    return () => controller.abort();
-  }, [key]);
+    const timer = setTimeout(() => {
+      loadRef.current(controller.signal).then(
+        (data) => {
+          if (!controller.signal.aborted) setEntry({ key, state: { status: "ok", data, error: null } });
+        },
+        (error: unknown) => {
+          if (!controller.signal.aborted) {
+            setEntry({ key, state: { status: "error", data: null, error: errorText(error) } });
+          }
+        },
+      );
+    }, settleMs);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [key, settleMs]);
   if (key === null) return IDLE;
   return entry.key === key ? entry.state : LOADING;
 }

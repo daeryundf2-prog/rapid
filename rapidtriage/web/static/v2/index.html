@@ -5,19 +5,25 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="dark light" />
     <title>RapidForensic</title>
-    <!-- Apply a stored light theme before first paint (no dark flash); keep the key in sync with
-         state/slices/prefs.ts THEME_KEY. Dark (no attribute) is the default. -->
+    <!-- Apply the colour mode before first paint (no flash): the stored choice, else the OS
+         light/dark preference. Keep the key and the mode list in sync with
+         state/slices/prefs.ts THEME_KEY / THEMES. Without the attribute :root is dark. -->
     <script id="theme-boot">
       (() => {
         try {
           const t = localStorage.getItem("rapidtriage.v2.theme");
-          if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t);
+          const modes = ["dark", "light", "hc-dark", "hc-light", "cvd", "dim"];
+          const os = matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+          document.documentElement.setAttribute("data-theme", modes.includes(t) ? t : os);
         } catch {}
       })();
     </script>
-    <script type="module" crossorigin src="/v2/assets/index-DoZvAGTU.js"></script>
-    <link rel="stylesheet" crossorigin href="/v2/assets/index-0d-6kCDE.css">
-    <meta name="rapidtriage-console-source" content="sha256:1d50b8ce188cc3fc86a66a97921cae34c4181577776ebe8f13fd22b5b6721f79">
+    <script type="module" crossorigin src="/v2/assets/index-DENUye0B.js"></script>
+    <link rel="modulepreload" crossorigin href="/v2/assets/rolldown-runtime-hePW80VL.js">
+    <link rel="modulepreload" crossorigin href="/v2/assets/runtime-1XonQ-OW.js">
+    <link rel="modulepreload" crossorigin href="/v2/assets/families-FmFGHknk.js">
+    <link rel="stylesheet" crossorigin href="/v2/assets/index-BLrrAFWF.css">
+    <meta name="rapidtriage-console-source" content="sha256:9afa198f6302452b216e934697bfb259414c0f8b0fc9de4e3cadb2af1f9aed9b">
   </head>
   <body>
     <div id="root"></div>

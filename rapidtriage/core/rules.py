@@ -13,6 +13,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 from xml.etree import ElementTree as ET
 
+from .approved_inputs import FileIdentity, input_record, open_approved
 from .safe_xml import UnsafeXmlError, safe_xml_fromstring
 from .textnorm import normalize_search_term, normalize_search_text
 
@@ -42,6 +43,7 @@ class RuleSet:
     path: str
     format: str
     rules: tuple[Rule, ...]
+    source_record: dict[str, object] | None = None
 
     @property
     def rule_count(self) -> int:
@@ -180,15 +182,24 @@ class _FoldedContext:
     domains: tuple[str, ...]
 
 
-def load_rule_set(path: Path | str) -> RuleSet:
-    rule_path = Path(path).expanduser().resolve()
-    text = rule_path.read_text(encoding="utf-8")
+def load_rule_set(path: Path | str, *, expected: FileIdentity | None = None) -> RuleSet:
+    if expected is None:
+        rule_path = Path(path).expanduser().resolve()
+        return parse_rule_set(rule_path, rule_path.read_text(encoding="utf-8"))
+    rule_path = Path(path)
+    with open_approved(rule_path, expected) as stream:
+        data = stream.read()
+    record = input_record(rule_path, "rules", expected, hashlib.sha256(data).hexdigest())
+    return parse_rule_set(rule_path, data.decode("utf-8"), source_record=record)
+
+
+def parse_rule_set(rule_path: Path, text: str, *, source_record: dict[str, object] | None = None) -> RuleSet:
     format_name = detect_rule_format(rule_path, text)
     if format_name == "yara-lite":
         rules = parse_yara_lite_rules(text, rule_path)
         if not rules:
             raise RuleConfigError(f"YARA rule file did not contain supported string IOC rules: {rule_path}")
-        return RuleSet(path=str(rule_path), format=format_name, rules=tuple(rules))
+        return RuleSet(path=str(rule_path), format=format_name, rules=tuple(rules), source_record=source_record)
     if format_name == "json":
         data = json.loads(text)
     else:
@@ -197,7 +208,7 @@ def load_rule_set(path: Path | str) -> RuleSet:
     rules = tuple(normalize_rule(index, raw_rule) for index, raw_rule in enumerate(raw_rules, start=1))
     if not rules:
         raise RuleConfigError(f"rule file must contain at least one rule: {rule_path}")
-    return RuleSet(path=str(rule_path), format=format_name, rules=rules)
+    return RuleSet(path=str(rule_path), format=format_name, rules=rules, source_record=source_record)
 
 
 def detect_rule_format(path: Path, text: str) -> str:

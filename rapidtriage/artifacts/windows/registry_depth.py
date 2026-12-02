@@ -34,6 +34,13 @@ R5 L2 (:data:`R5_DEPTH_ARTIFACT_TYPES`, plan r5-residual §3 L2):
 * ``desktop-wallpaper`` -- ``Control Panel\\Desktop`` ``WallPaper``/``TranscodedImageCache`` and
   ``Explorer\\Wallpapers`` ``BackgroundHistoryPath<N>``.
 
+RecentApps (``Search\\RecentApps``, Windows 10 1607-1709 only):
+
+* ``recent-apps-entry`` -- one GUID subkey per executed program (``AppId``, ``AppPath``,
+  ``LaunchCount``, ``LastAccessedTime`` FILETIME).
+* ``recent-apps-item`` -- ``RecentItems\\<GUID>`` under a program (``Path``, ``DisplayName``,
+  ``LastAccessedTime``): a file opened with that program.
+
 NetworkList dates are SYSTEMTIME in *local* wall-clock time: they are kept
 without an offset (``timestamp_timezone = local-unknown``). Each decoder is
 isolated (one corrupt key never stops the others) and every type is capped at
@@ -82,9 +89,19 @@ R5_DEPTH_ARTIFACT_TYPES = (
     "office-identity",
     "desktop-wallpaper",
 )
+# RecentApps row types (kept apart from the R3/R5 contracts above).
+RECENT_APPS_ARTIFACT_TYPES = (
+    "recent-apps-entry",
+    "recent-apps-item",
+)
 
 NETWORKLIST = r"Microsoft\Windows NT\CurrentVersion\NetworkList"
 EXPLORER = r"Software\Microsoft\Windows\CurrentVersion\Explorer"
+# HKCU\Software\Microsoft\Windows\CurrentVersion\Search\RecentApps (Windows 10 1607-1709).
+RECENT_APPS = r"Software\Microsoft\Windows\CurrentVersion\Search\RecentApps"
+RECENT_ITEMS_SUBKEY = "RecentItems"
+# Windows keeps at most 10 RecentItems per program; the cap only bounds a tampered subkey list.
+MAX_RECENT_ITEMS_PER_APP = 64
 NETWORK_CATEGORY_LABELS = {0: "공용(Public)", 1: "개인(Private)", 2: "도메인(Domain)"}
 NETWORK_NAME_TYPE_LABELS = {6: "유선", 23: "VPN", 71: "무선(Wi-Fi)", 243: "모바일 광대역"}
 SHARE_SOURCE_LABELS = {
@@ -345,6 +362,10 @@ TIMESTAMP_KINDS = {
     "first_connected": "first-connected",
     "last_opened": "last-opened",
     "startup_disabled": "disabled",
+    # RecentApps: the program subkey's LastAccessedTime is a launch time, the item subkey's
+    # LastAccessedTime is when the file was opened with that program.
+    "last_run": "run",
+    "item_last_accessed": "last-accessed",
 }
 
 
@@ -963,6 +984,90 @@ def feature_usage_rows(source: KeySource) -> Iterable[DepthRow]:
             )
 
 
+def recent_apps_rows(source: KeySource) -> Iterable[DepthRow]:
+    """``Search\\RecentApps``: one row per executed program and per file opened with it.
+
+    Value names follow the documented RecentApps layout (``AppId``, ``AppPath``,
+    ``LaunchCount``, ``LastAccessedTime`` on the program GUID subkey; ``Path``,
+    ``DisplayName``, ``LastAccessedTime`` on ``RecentItems\\<GUID>``). The key is only
+    written by Windows 10 1607-1709, so rows left behind on a newer build are stale.
+    """
+    base = source.key(RECENT_APPS)
+    for app in source.subkeys(base) if base is not None else []:
+        app_id = text(app.values.get("AppId"))
+        app_path = text(app.values.get("AppPath"))
+        launch_count = as_int(app.values.get("LaunchCount"))
+        run_ticks = as_int(app.values.get("LastAccessedTime"))
+        last_run_at = filetime_text(run_ticks) if run_ticks else ""
+        items_key = next(
+            (child for child in source.subkeys(app) if child.name.casefold() == RECENT_ITEMS_SUBKEY.casefold()),
+            None,
+        )
+        all_items = source.subkeys(items_key) if items_key is not None else []
+        items = all_items[:MAX_RECENT_ITEMS_PER_APP]
+        identity = app_path or app_id or app.name
+        common = {
+            "user": source.user,
+            "app_guid": app.name,
+            "app_id": app_id,
+            "source_kind": "recent-apps",
+            "source_kind_label": "RecentApps(검색 최근 실행 앱)",
+        }
+        yield DepthRow(
+            "recent-apps-entry",
+            "RecentApps 실행 프로그램",
+            app,
+            {
+                **common,
+                "executable_path": app_path,
+                "executable_name": base_name(identity),
+                "launch_count": launch_count,
+                "last_run_at": last_run_at,
+                "last_run_filetime": str(run_ticks) if run_ticks else "",
+                "recent_item_count": len(items),
+                "recent_items_truncated": len(all_items) > MAX_RECENT_ITEMS_PER_APP,
+                "key_last_written_at": app.last_written,
+                "key_last_written_filetime": app.last_written_filetime,
+                "evidence_note": (
+                    "RecentApps는 Windows 10 1607~1709에서만 기록됩니다. LaunchCount·LastAccessedTime은 "
+                    "UserAssist/Prefetch/Amcache와 교차 검증하십시오."
+                ),
+            },
+            timestamp=last_run_at or app.last_written,
+            timestamp_label=("last_run" if last_run_at else "last_written" if app.last_written else ""),
+            preview=f"{base_name(identity)} ({launch_count if launch_count is not None else '-'}회)",
+        )
+        for item in items:
+            item_path = text(item.values.get("Path"))
+            display_name = text(item.values.get("DisplayName"))
+            item_ticks = as_int(item.values.get("LastAccessedTime"))
+            item_accessed_at = filetime_text(item_ticks) if item_ticks else ""
+            yield DepthRow(
+                "recent-apps-item",
+                "RecentApps 최근 항목",
+                item,
+                {
+                    **common,
+                    "application": base_name(identity),
+                    "item_guid": item.name,
+                    "item_path": item_path,
+                    "display_name": display_name,
+                    "file_name": base_name(item_path) if item_path else display_name,
+                    "last_accessed_at": item_accessed_at,
+                    "last_accessed_filetime": str(item_ticks) if item_ticks else "",
+                    "key_last_written_at": item.last_written,
+                    "key_last_written_filetime": item.last_written_filetime,
+                    "evidence_note": (
+                        "해당 프로그램으로 연 파일입니다. 항목은 최대 10개까지만 유지되며 GUID 알파벳 순으로 "
+                        "교체되므로 가장 최근 10개가 아닐 수 있습니다."
+                    ),
+                },
+                timestamp=item_accessed_at or item.last_written,
+                timestamp_label=("item_last_accessed" if item_accessed_at else "last_written" if item.last_written else ""),
+                preview=item_path or display_name or item.name,
+            )
+
+
 def taskband_rows(source: KeySource) -> Iterable[DepthRow]:
     key = source.key(f"{EXPLORER}\\Taskband")
     if key is None:
@@ -1326,6 +1431,7 @@ DECODERS_BY_HIVE: dict[str, tuple[Callable[[KeySource], Iterable[DepthRow]], ...
         default_browser_rows,
         pca_registry_rows,
         feature_usage_rows,
+        recent_apps_rows,
         taskband_rows,
         install_state_rows,
         startup_approved_rows,

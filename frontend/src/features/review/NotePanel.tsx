@@ -14,9 +14,15 @@ import { formatTimestamp } from "../../utils/time";
 import { ErrorText } from "../case/ErrorText";
 import { Modal } from "../case/Modal";
 import { ReasonButton } from "../case/ReasonButton";
-import { applyNote, reviewLocatorTarget, storeNotice } from "../grid/reviewActions";
+import {
+  applyNote,
+  pinExpected,
+  ReviewConflictError,
+  reviewLocatorTarget,
+  storeNotice,
+} from "../grid/reviewActions";
 import { noteKey, setSessionNote } from "../grid/sessionNotes";
-import { currentReviewer, DEFAULT_REVIEWER, setReviewer } from "./author";
+import { currentReviewer, DEFAULT_REVIEWER, setReviewer, undoText } from "./author";
 import type { NotePanelTarget } from "./uiStore";
 import "./review.css";
 
@@ -53,11 +59,25 @@ function HistoryItem({ entry, timezone }: { entry: ReviewHistoryEntry; timezone:
   const noteChanged = entry.changed_fields.includes("note");
   const tagsChanged = entry.changed_fields.includes("tags");
   const statusChanged = entry.changed_fields.includes("status");
+  const undone =
+    entry.kind === "undo" && typeof entry.undone_version === "number"
+      ? undoText(
+          {
+            undoneVersion: entry.undone_version,
+            undoneReviewer: entry.undone_reviewer,
+            restoredVersion: entry.restored_version,
+            restoredReviewer: entry.restored_reviewer,
+            actor: entry.author,
+          },
+          entry.restored_at ? formatTimestamp(entry.restored_at, timezone) : "",
+        )
+      : "";
   return (
     <li className="note-history-item" data-testid="note-history-item">
       <p className="note-history-head">
         <strong>{entry.author || "작성자 없음"}</strong> · <time dateTime={entry.changed_at}>{when}</time> ·{" "}
         {changedLabel(entry)}
+        {undone ? ` · ${undone}` : null}
       </p>
       {noteChanged ? (
         <p className="note-history-body">
@@ -101,6 +121,9 @@ export function NotePanel({ target, onClose }: { target: NotePanelTarget; onClos
   const lastNote = entries.find((entry) => entry.changed_fields.includes("note"));
   const current = typeof row.fields.note === "string" ? row.fields.note : (lastNote?.note_after ?? "");
   const [text, setText] = useState(current);
+  // The mark version this panel shows, pinned when it opened (P1-1): a background review-map reload
+  // must not make another examiner's newer note the one this save expects.
+  const [pin] = useState(() => pinExpected(runId, [row]));
   const [author, setAuthor] = useState(() =>
     currentReviewer() === DEFAULT_REVIEWER ? "" : currentReviewer(),
   );
@@ -113,12 +136,21 @@ export function NotePanel({ target, onClose }: { target: NotePanelTarget; onClos
     setBusy(true);
     setError(null);
     setReviewer(author);
-    try {
-      const result = await applyNote(runId, [row], text);
+    const saved = async (notice: string) => {
       setSessionNote(noteKey(runId, row.ref), text.trim());
-      announce(`메모를 저장했습니다 (작성자 ${currentReviewer()}).${storeNotice(result)}`);
+      announce(`메모를 저장했습니다 (작성자 ${currentReviewer()}).${notice}`);
       await queryClient.invalidateQueries({ queryKey: ["review-history", runId, row.rowKey] });
+    };
+    try {
+      await saved(storeNotice(await applyNote(runId, [row], text, { expected: pin })));
     } catch (failure) {
+      if (failure instanceof ReviewConflictError) {
+        // The conflict prompt decides: "내 판정으로" saved this note; "그대로 두기" keeps the text
+        // here (P3-4) and the history below shows the other examiner's note.
+        if ((await failure.choice) === "mine") await saved("");
+        else await queryClient.invalidateQueries({ queryKey: ["review-history", runId, row.rowKey] });
+        return;
+      }
       setError(failure instanceof Error ? failure.message : String(failure));
     } finally {
       setBusy(false);

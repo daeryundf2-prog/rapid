@@ -69,6 +69,20 @@
         "parser_error_count": {
           "type": "integer"
         },
+        "parser_error_reasons": {
+          "type": "object",
+          "description": "Collection failures per machine-readable reason (core/collector_errors.py)",
+          "additionalProperties": {
+            "type": "integer"
+          }
+        },
+        "parser_error_next_actions": {
+          "type": "array",
+          "description": "What the analyst has to do next, e.g. read a locked file from a volume shadow copy",
+          "items": {
+            "type": "string"
+          }
+        },
         "collection_status": {
           "type": "string"
         },
@@ -310,8 +324,13 @@
                 "claude-code",
                 "codex-cli",
                 "gemini-cli",
+                "omp-pi",
                 "editor-chat",
-                "agent-mcp"
+                "agent-mcp",
+                "cataly-hub",
+                "dori-state",
+                "herdr-sessions",
+                "orca-bots"
               ]
             }
           },
@@ -401,6 +420,22 @@
           "message": {
             "type": "string"
           },
+          "reason": {
+            "type": "string",
+            "description": "Why the collection failed, decided from the exception type and the raising layer's code: Win32 winerror, SQLite result code, POSIX errno (core/collector_errors.py)",
+            "enum": [
+              "locked",
+              "permission",
+              "busy",
+              "io",
+              "corrupt",
+              "unknown"
+            ]
+          },
+          "next_action": {
+            "type": "string",
+            "description": "One line telling the analyst what to do, e.g. read the locked file from a volume shadow copy"
+          },
           "path": {
             "type": [
               "string",
@@ -415,6 +450,13 @@
           },
           "truncated_row_errors": {
             "type": "integer"
+          },
+          "truncated_row_error_reasons": {
+            "type": "object",
+            "description": "Row errors past the listed 200, counted per reason (included in truncated_row_errors)",
+            "additionalProperties": {
+              "type": "integer"
+            }
           }
         }
       }

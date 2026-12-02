@@ -8,7 +8,8 @@
   background: var(--bg);
   color: var(--text);
   font-family: var(--font-ui);
-  font-size: var(--fs-body);
+  /* Card, thumbnail and chat lists read at the table size (F4, 13px). */
+  font-size: var(--fs-table);
 }
 
 /* Icon segment (visual-polish S1): sits on the filter-bar line in the column view, on its own
@@ -35,7 +36,8 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
+  gap: 4px;
+  min-width: 28px;
   height: 24px;
   padding: 0;
   border: 0;
@@ -43,6 +45,13 @@
   background: transparent;
   color: var(--text-muted);
   cursor: pointer;
+}
+
+/* The active view writes its name next to the icon (six bare icons said nothing). */
+.view-switch-active {
+  font-size: var(--fs-table-aux);
+  padding-right: var(--space-1);
+  white-space: nowrap;
 }
 
 .view-switch-button:hover:not([aria-disabled="true"]) {
@@ -209,8 +218,10 @@
   padding: 0 var(--space-2);
 }
 
+/* 사진 크기 (viewPrefs.THUMB_SIZES) sets --thumb-tile / --thumb-frame on .thumb-view; the tile is
+   8px narrower than the virtualizer's column width (4px margin on each side). */
 .thumb-tile {
-  width: 144px;
+  width: calc(var(--thumb-tile, 152px) - 8px);
   margin: 4px;
   display: flex;
   flex-direction: column;
@@ -222,36 +233,47 @@
   cursor: pointer;
 }
 
+/* As in the grid (F3): selected = the light accent tint; the current tile (arrow keys, the
+   viewer's image) = the 2px accent border, on a selected tile too. */
 .thumb-tile[aria-selected="true"] {
   background: var(--bg-selected);
-  border-color: var(--accent);
 }
 
 .thumb-tile[data-active] {
-  border-color: var(--line);
+  border-color: var(--focus);
 }
 
 .thumb-frame {
-  width: 128px;
-  height: 128px;
+  width: var(--thumb-frame, 128px);
+  height: var(--thumb-frame, 128px);
   display: flex;
   align-items: center;
   justify-content: center;
   background: var(--bg-panel);
   border: 1px solid var(--line-subtle);
   overflow: hidden;
+  position: relative;
 }
 
-.thumb-tile[data-review="relevant"] .thumb-frame {
-  box-shadow: inset 4px 0 0 var(--status-relevant);
+/* A film's poster frame looks like a photograph: this corner badge says it plays. */
+.thumb-video-badge {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  padding: 0 var(--space-1);
+  font-size: 11px;
+  line-height: 16px;
+  color: #fff;
+  background: rgb(0 0 0 / 65%);
+  border-radius: var(--radius);
 }
 
-.thumb-tile[data-review="excluded"] .thumb-frame {
-  box-shadow: inset 4px 0 0 var(--status-excluded);
-}
-
-.thumb-tile[data-review="needs-review"] .thumb-frame {
-  box-shadow: inset 4px 0 0 var(--status-needs-review);
+/* The caption row: the verdict shape (F2, never a frame tint) before the file name. */
+.thumb-caption {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  max-width: 136px;
 }
 
 .thumb-img {
@@ -265,8 +287,16 @@
   font-size: var(--fs-aux);
 }
 
+/* Why a film has no poster frame (no OpenCV on the server, an unreadable codec, …). */
+.thumb-reason {
+  display: block;
+  margin-top: 2px;
+  padding: 0 var(--space-1);
+  text-align: center;
+}
+
 .thumb-name {
-  max-width: 136px;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -378,12 +408,11 @@
   border-color: var(--warn);
 }
 
-.chat-row[data-review="relevant"] .chat-bubble {
-  box-shadow: inset 3px 0 0 var(--status-relevant);
-}
-
-.chat-row[data-review="excluded"] .chat-bubble {
-  box-shadow: inset 3px 0 0 var(--status-excluded);
+/* A message's verdict: the shared glyph and word under the text (F2), never a bubble tint. */
+.chat-verdict {
+  display: flex;
+  margin-top: var(--space-1);
+  font-size: var(--fs-table-aux);
 }
 
 .chat-text {
@@ -531,4 +560,221 @@
   text-align: right;
   font-variant-numeric: tabular-nums;
   font-weight: 600;
+}
+
+/* 시간 개요 띠 above the timeline grid (fe-audit A1) ------------------------- */
+
+.tl-strip {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-3);
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--line-subtle);
+}
+
+.view-switch-body > .tl-strip {
+  flex: 0 0 auto;
+}
+
+.tl-strip-loading {
+  height: 74px;
+}
+
+.tl-strip-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.tl-strip-range {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--space-3);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.tl-strip-count {
+  font-weight: 400;
+  color: var(--text-muted);
+}
+
+/* Folding is a phone-width control (below): the strip is always open when wider. */
+.tl-strip-fold {
+  display: none;
+}
+
+.tl-strip-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.tl-strip-jump {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-left: var(--space-2);
+  color: var(--text-muted);
+}
+
+.tl-strip-jump input {
+  width: 12.5em;
+  height: var(--control-h);
+  padding: 0 var(--space-2);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+  background: var(--surface-0);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.tl-strip-error {
+  font-size: var(--fs-table-aux);
+  color: var(--danger);
+}
+
+/* The strip's own error row (the histogram request failed): the message plus a retry. */
+.tl-strip.tl-strip-error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tl-strip-retry {
+  font: inherit;
+  font-size: var(--fs-table-aux);
+  color: var(--text);
+  background: var(--surface-0);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 2px 8px;
+  cursor: pointer;
+}
+
+/* The bar waiting for its second end (keyboard range selection). */
+.tl-strip-col[data-anchor] {
+  outline: var(--focus-width) solid var(--accent);
+  outline-offset: -2px;
+}
+
+.tl-strip-bars {
+  display: flex;
+  align-items: stretch;
+  gap: 1px;
+  height: 36px;
+}
+
+.tl-strip-empty {
+  margin: auto 0;
+  color: var(--text-muted);
+}
+
+.tl-strip-col {
+  flex: 1 1 0;
+  min-width: 2px;
+  padding: 0;
+  display: flex;
+  align-items: flex-end;
+  background: transparent;
+  border: none;
+  border-radius: 2px;
+  cursor: zoom-in;
+}
+
+.tl-strip-col:hover,
+.tl-strip-col[data-selected] {
+  background: var(--bg-selected);
+}
+
+.tl-strip-fill {
+  display: block;
+  width: 100%;
+  background: var(--accent);
+  border-radius: 1px 1px 0 0;
+}
+
+/* Day / hour labels, each at the start of its bar (left = index / bars), tick line above. */
+.tl-strip-axis {
+  position: relative;
+  height: calc(var(--fs-aux) * 1.5);
+  overflow: hidden;
+  font-size: var(--fs-aux);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.tl-strip-tick {
+  position: absolute;
+  top: 0;
+  padding-left: var(--space-1);
+  border-left: 1px solid var(--line);
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+/* Phone width (fe-audit A1 follow-up): the strip opens folded to its one-line summary (range ·
+   count) so the list starts high on the screen; open, the actions and the time field share one
+   row and the bars stay 36px. */
+@media (max-width: 599.98px) {
+  .tl-strip-bar {
+    flex-wrap: nowrap;
+    align-items: flex-start;
+  }
+
+  .tl-strip-range {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding-top: 10px;
+    white-space: normal;
+    word-break: keep-all;
+  }
+
+  .tl-strip-fold {
+    display: inline-flex;
+    flex: none;
+    width: 40px;
+    height: 40px;
+    justify-content: center;
+  }
+
+  .tl-strip:not([data-folded]) .tl-strip-bar {
+    flex-wrap: wrap;
+  }
+
+  .tl-strip-actions {
+    order: 1;
+    width: 100%;
+  }
+
+  .tl-strip-actions > .grid-btn {
+    flex: none;
+    height: 40px;
+  }
+
+  .tl-strip[data-folded] .tl-strip-actions,
+  .tl-strip[data-folded] .tl-strip-body {
+    display: none;
+  }
+
+  .tl-strip-jump {
+    margin-left: 0;
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
+  .tl-strip-jump input {
+    flex: 1;
+    min-width: 0;
+    width: auto;
+    height: 40px;
+  }
 }

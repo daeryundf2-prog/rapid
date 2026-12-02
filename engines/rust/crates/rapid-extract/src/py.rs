@@ -314,6 +314,12 @@ fn engine_version() -> &'static str {
 #[pymodule]
 fn rapid_extract_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("ABI_VERSION", crate::ABI_VERSION)?;
+    // Source digest from scripts/build-native-accel.py (build.rs); the loader refuses a stale build.
+    m.add("SOURCE_DIGEST", env!("RAPID_NATIVE_SOURCE_DIGEST"))?;
+    m.add(
+        "BUILD_COMMIT",
+        option_env!("RAPID_NATIVE_BUILD_COMMIT").unwrap_or(""),
+    )?;
     m.add_function(wrap_pyfunction!(engine_version, m)?)?;
     m.add_function(wrap_pyfunction!(extract_tree, m)?)?;
     m.add_function(wrap_pyfunction!(ewf_read, m)?)?;

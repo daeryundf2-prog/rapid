@@ -2136,7 +2136,10 @@ def _extract_e01_native_fallback(
     on_progress: ExtractProgress | None = None,
 ) -> E01ExtractionResult:
     """Recover files with pyewf + dissect.ntfs (in-process, no external tools)."""
-    from .e01_extract_engine import extract_engine_metadata
+    from .e01_extract_engine import (
+        E01_PYTHON_EXTRACT_ENGINE_LABEL,
+        extract_engine_metadata,
+    )
     from .e01_native import (
         MAX_NATIVE_EXTRACT_FILES,
         NATIVE_EXTRACT_FILES_CEILING,
@@ -2223,9 +2226,9 @@ def _extract_e01_native_fallback(
         recommended_start_sector=recommended_sector,
     )
     stats = dict(result.get("stats") or {})
-    # Present only when RAPIDTRIAGE_E01_EXTRACT_ENGINE asked for a non-default engine.
+    # Present only when the Rust engine ran or a requested/attempted one fell back (e01_native).
     extract_engine = dict(result.get("extract_engine") or {})
-    engine_label = "pyewf+rapid-extract(rust)" if extract_engine.get("active") == "rust" else "pyewf+dissect.ntfs"
+    engine_label = "pyewf+rapid-extract(rust)" if extract_engine.get("active") == "rust" else E01_PYTHON_EXTRACT_ENGINE_LABEL
     recovered_manifest = build_recovered_root_manifest(extract_dir)
     recovered_manifest = {
         **recovered_manifest,
@@ -2339,6 +2342,13 @@ def _extract_e01_native_fallback(
             f"{stats.get('name_collisions_unresolved'):,} recovered files were not written because no "
             "free output name was left for them or their folder; they are listed as unresolved in "
             "native_output_name_collisions and counted as errors."
+        )
+    if stats.get("time_restore_skips"):
+        warnings.append(
+            f"{stats.get('time_restore_skips'):,} recovered files keep their extraction time as file "
+            "time: their MFT record has no $STANDARD_INFORMATION or $FILE_NAME time from 1970 on, or "
+            "the output drive refused it. Parser fields read from those copies' file times "
+            "(source_file_mtime, ...) are not evidence times."
         )
     return E01ExtractionResult(
         source_path=source_path,

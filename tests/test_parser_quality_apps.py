@@ -306,6 +306,26 @@ class EdgeProfileRowsTests(unittest.TestCase):
             'CREATE TABLE "top_sites"(url TEXT NOT NULL PRIMARY KEY,url_rank INTEGER NOT NULL,title TEXT NOT NULL);',
             {"top_sites": [("https://www.naver.com/", 0, "NAVER")]},
         )
+        # Favicons: 방문 기록을 지워도 남는다. 두 번째 매핑은 아이콘이 없는 고아 행이라
+        # 아이콘 주소가 비어도 사이트 주소는 살아야 한다.
+        self.sqlite(
+            self.profile / "Favicons",
+            "CREATE TABLE favicons(id INTEGER PRIMARY KEY, url LONGVARCHAR, icon_type INTEGER DEFAULT 0);"
+            "CREATE TABLE favicon_bitmaps(id INTEGER PRIMARY KEY, icon_id INTEGER NOT NULL, last_updated INTEGER DEFAULT 0,"
+            " image_data BLOB, width INTEGER DEFAULT 0, height INTEGER DEFAULT 0, last_requested INTEGER DEFAULT 0);"
+            "CREATE TABLE icon_mapping(id INTEGER PRIMARY KEY, page_url LONGVARCHAR NOT NULL, icon_id INTEGER);",
+            {
+                "favicons": [(1, "https://is.kdca.go.kr/favicon.ico", 1)],
+                "favicon_bitmaps": [
+                    (1, 1, t0, b"\x89PNG", 16, 16, t0),
+                    (2, 1, t0 + 1_000_000, b"\x89PNG", 32, 32, 0),
+                ],
+                "icon_mapping": [
+                    (1, "https://is.kdca.go.kr/", 1),
+                    (2, "https://orphan.example/", 99),
+                ],
+            },
+        )
         bookmarks = {
             "roots": {
                 "bookmark_bar": {
@@ -377,11 +397,27 @@ class EdgeProfileRowsTests(unittest.TestCase):
         self.assertEqual(1, len(types["browser-autofill-address"]))
         self.assertEqual(1, len(types["browser-omnibox-shortcut"]))
         self.assertEqual(1, len(types["browser-top-site"]))
+        self.assertEqual(2, len(types["browser-favicon-mapping"]))
         self.assertEqual(1, len(types["browser-bookmark"]))
         self.assertEqual(1, len(types["browser-session-tab"]))
         self.assertEqual(2, len(types["browser-extension"]))
         self.assertEqual(1, len(types["browser-history-downloads"]))
         self.assertNotIn("browser-parse-error", types)
+
+        # Favicons 는 방문 기록을 지워도 남는 "어느 사이트에 갔나" 의 마지막 흔적이다.
+        favicons = {r.details["page_url"]: r.details for r in types["browser-favicon-mapping"]}
+        kdca = favicons["https://is.kdca.go.kr/"]
+        self.assertEqual("https://is.kdca.go.kr/favicon.ico", kdca["icon_url"])
+        # 크기별 비트맵이 여럿이면 가장 최근 것을 쓰고 개수를 남긴다.
+        self.assertEqual(2, kdca["icon_bitmap_count"])
+        self.assertEqual(32, kdca["icon_width"])
+        self.assertEqual("favicon-updated", kdca["timestamp_kind"])
+        self.assertEqual(kdca["favicon_last_updated"], kdca["timestamp"])
+        # 아이콘이 없는 고아 매핑에서도 사이트 주소는 살아야 한다 — 그게 증거다.
+        orphan = favicons["https://orphan.example/"]
+        self.assertEqual("", orphan["icon_url"])
+        self.assertEqual(0, orphan["icon_bitmap_count"])
+        self.assertIsNone(orphan["favicon_last_updated"])
 
         visit = next(r.details for r in types["browser-visit"] if r.details["source_row_id"] == 10)
         self.assertEqual("네이버 메인", visit["title"])

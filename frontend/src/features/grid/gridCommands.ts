@@ -1,17 +1,20 @@
 import { useEffect, useRef } from "react";
 import type { RunExtractResult } from "../../api/extract";
+import { runVerdict, SELECTION_SCOPE_MIN, verdictDisabledReason } from "../../commands/verdict";
 import type { CollectionRef, GridRow } from "../../contracts/collection";
 import type { Command, CommandContext } from "../../contracts/command";
-import type { ViewerMode, ViewerTarget } from "../../contracts/viewer";
+import type { MarkAction, ViewerMode, ViewerTarget } from "../../contracts/viewer";
 import { useAppStore } from "../../state/store";
+import { copyText } from "../../utils/clipboard";
 import { runDisabledReason } from "../analysis/commands";
 import { caseRoute, otherCaseIds } from "../analysis/crossCase";
 import { useAnalysisStore } from "../analysis/store";
 import { caseCitationParts, citationDisabledReason, resolveCaseLink } from "../case/caseLink";
 import { buildReviewToolGridCommands } from "../review/gridTools";
-import { registerRowSource } from "../review/rowSource";
+import { type RowFocusRequest, type RowFocusResult, registerRowSource } from "../review/rowSource";
 import { recordCitationParts } from "../viewer/citation";
-import { PIVOT_LABELS, PIVOT_ORDER, type PivotId, recordPivots } from "../viewer/pivots";
+import { PIVOT_LABELS, PIVOT_ORDER, PIVOT_SHORTCUTS, type PivotId, recordPivots } from "../viewer/pivots";
+import { cachedSourceRow } from "../viewer/sourceRecord";
 import { registerCommand, registerLocalCommand } from "./adapter";
 import { baseName, currentTimezone, isRecord } from "./columns/common";
 import {
@@ -21,7 +24,6 @@ import {
   EXTRACT_LIMIT,
   MARK_LABELS,
   optimisticPatch,
-  reviewTargetOf,
   storeNotice,
 } from "./reviewActions";
 import type { ColumnSpec } from "./types";
@@ -47,12 +49,21 @@ export interface GridCommandHost {
   getExportColumns?: () => ColumnSpec[];
   /** Selected keys, loaded or not (getSelectedRows only returns loaded rows). */
   getSelectedCount?: () => number;
+  /** Move the focused row (verdict advance, J / K from the viewer, Z back to the judged row). */
+  moveFocus?: (request: RowFocusRequest) => RowFocusResult;
+  clearSelection?: () => void;
+  setSelection?: (keys: string[]) => void;
+  isShown?: (key: string) => boolean;
 }
 
 export function buildViewerTarget(runId: string, row: GridRow, mode?: ViewerMode): ViewerTarget {
   const highlight = row.fields.highlight as ViewerTarget["highlight"] | undefined;
-  // Artifact rows open on the decoded record first (meta) unless a mode was asked for.
-  const isArtifact = row.ref.collection === "artifacts" || row.ref.locator.startsWith("/artifacts/");
+  // Rows that point at a decoded record open on it first (meta), hex second (F18): artifact rows,
+  // and timeline events that carry their source artifact record.
+  const isArtifact =
+    row.ref.collection === "artifacts" ||
+    row.ref.locator.startsWith("/artifacts/") ||
+    (row.ref.collection === "timeline" && isRecord(row.fields.sourceRecord));
   // Rows may ask for a mode (analysis carve hits open their source in hex at the offset).
   const rowMode =
     typeof row.fields.viewerMode === "string" ? (row.fields.viewerMode as ViewerMode) : undefined;
@@ -65,6 +76,70 @@ export function buildViewerTarget(runId: string, row: GridRow, mode?: ViewerMode
     ...(preferred && row.fields.isDirectory !== true ? { preferredMode: preferred } : {}),
     ...(highlight ? { highlight } : {}),
   };
+}
+
+/**
+ * Display index a RowFocusRequest lands on, else why not: "end" (no such row: end of the list,
+ * none unjudged, the key is not in the list) or "unloaded" (the 미판정 search reached rows not
+ * loaded yet; `rowAt` returns undefined for those — it stops there instead of guessing).
+ */
+export function rowFocusTarget(
+  request: RowFocusRequest,
+  focus: number,
+  count: number,
+  rowAt: (index: number) => GridRow | undefined,
+): number | "end" | "unloaded" {
+  if (count === 0) return "end";
+  if (request.key !== undefined) {
+    for (let i = 0; i < count; i += 1) if (rowAt(i)?.rowKey === request.key) return i;
+    return "end";
+  }
+  let from = Math.max(focus, 0);
+  const after = request.after?.length ? new Set(request.after) : null;
+  if (after) {
+    let seen = 0;
+    for (let i = 0; i < count && seen < after.size; i += 1) {
+      const key = rowAt(i)?.rowKey;
+      if (key !== undefined && after.has(key)) {
+        from = i;
+        seen += 1;
+      }
+    }
+  }
+  if (request.unreviewed) {
+    for (let i = from + 1; i < count; i += 1) {
+      const row = rowAt(i);
+      if (!row) return "unloaded";
+      if (!row.reviewStatus && !after?.has(row.rowKey)) return i;
+    }
+    return "end";
+  }
+  const next = from + (request.step ?? 1);
+  return next < 0 || next >= count ? "end" : next;
+}
+
+/** How far a followed row may have shifted (rows judged out of a filtered list in one batch). */
+const FOLLOW_WINDOW = 512;
+
+/**
+ * The display index of the row the list moved to by key (verdict advance, review P1-2): when
+ * judged rows leave a filtered / status-sorted list the rows below shift up, so the position the
+ * cursor was given now holds another row. Finds `key` near `focus` (nearest first); `focus` when
+ * the row is still there or gone.
+ */
+export function followFocusKey(
+  key: string,
+  focus: number,
+  count: number,
+  rowAt: (index: number) => GridRow | undefined,
+): number {
+  if (focus < 0 || rowAt(focus)?.rowKey === key) return focus;
+  for (let d = 1; d <= FOLLOW_WINDOW; d += 1) {
+    if (focus - d >= 0 && rowAt(focus - d)?.rowKey === key) return focus - d;
+    if (focus + d < count && rowAt(focus + d)?.rowKey === key) return focus + d;
+    if (focus - d < 0 && focus + d >= count) break;
+  }
+  return focus;
 }
 
 /**
@@ -85,18 +160,7 @@ export function citationText(row: GridRow, runId?: string | null): string {
   return parts.join(" ");
 }
 
-export async function copyText(text: string): Promise<void> {
-  if (navigator.clipboard?.writeText) {
-    await navigator.clipboard.writeText(text);
-    return;
-  }
-  const area = document.createElement("textarea");
-  area.value = text;
-  document.body.appendChild(area);
-  area.select();
-  document.execCommand("copy");
-  area.remove();
-}
+export { copyText };
 
 const NO_ROW = "행을 먼저 선택하세요.";
 const NO_SELECTION = "선택된 행이 없습니다.";
@@ -123,6 +187,8 @@ export function otherCasesOf(row: GridRow, runId: string | null): string[] {
 
 /** "선택 행 OCR 실행" (plan analysis-workbench-p1 §3.2 ocr-batch `target.locators`). */
 export const OCR_SELECTED_COMMAND = "grid.ocrSelected";
+/** The row menu's OCR entry: the right-clicked row, or the selection only when it holds that row. */
+export const ROW_OCR_COMMAND = "grid.row.ocr";
 export const OCR_NO_IMAGE_REASON = "선택한 행에 이미지가 없습니다.";
 export const OCR_COLLECTION_REASON = "파일·아티팩트 목록에서만 선택 행 OCR을 실행할 수 있습니다.";
 export const OCR_MAX_IMAGES = 1000;
@@ -152,6 +218,42 @@ export function ocrLocatorOf(row: GridRow): string | null {
     .replace(/^\./, "")
     .toLowerCase();
   return IMAGE_EXTENSIONS.has(ext) ? row.ref.locator : null;
+}
+
+/** An OCR command over `rows()` (image rows only, deduplicated locators). */
+function ocrCommand(
+  id: string,
+  host: () => GridCommandHost,
+  rows: () => GridRow[],
+  emptyReason: string,
+): Command {
+  const locators = () =>
+    new Set(
+      rows()
+        .map(ocrLocatorOf)
+        .filter((l): l is string => l !== null),
+    );
+  return {
+    id,
+    label: "선택 행 OCR 실행",
+    group: "grid",
+    icon: "image",
+    disabledReason: (ctx) => {
+      const h = host();
+      if (!h.runId) return "열린 케이스가 없습니다.";
+      if (h.collection.id !== "files" && h.collection.id !== "artifacts") return OCR_COLLECTION_REASON;
+      if (rows().length === 0) return emptyReason;
+      const images = locators();
+      if (images.size === 0) return OCR_NO_IMAGE_REASON;
+      if (images.size > OCR_MAX_IMAGES) return OCR_TOO_MANY_REASON;
+      return runDisabledReason("ocr-batch", { runId: ctx.runId ?? h.runId });
+    },
+    run: () => {
+      const images = [...locators()];
+      if (images.length)
+        useAnalysisStore.getState().openDialog({ kind: "ocr-batch", preset: { locators: images } });
+    },
+  };
 }
 
 export function batchCommandId(action: BatchAction): string {
@@ -264,53 +366,34 @@ export function buildGridCommands(hostRef: { current: GridCommandHost }): Comman
     },
   ];
 
+  // Palette / BatchBar: the ticked rows, else the focused row. The row menu has its own entry
+  // (ROW_OCR_COMMAND) that targets the right-clicked row instead (review #99 P2).
   const ocrRows = (): GridRow[] => {
-    const h = host();
-    const selected = h.getSelectedRows();
+    const selected = host().getSelectedRows();
     if (selected.length) return selected;
     const row = focused();
     return row ? [row] : [];
   };
-  commands.push({
-    id: OCR_SELECTED_COMMAND,
-    label: "선택 행 OCR 실행",
-    group: "grid",
-    icon: "image",
-    disabledReason: (ctx) => {
-      const h = host();
-      if (!h.runId) return "열린 케이스가 없습니다.";
-      if (h.collection.id !== "files" && h.collection.id !== "artifacts") return OCR_COLLECTION_REASON;
-      const rows = ocrRows();
-      if (rows.length === 0) return NO_SELECTION;
-      const images = new Set(rows.map(ocrLocatorOf).filter((l): l is string => l !== null));
-      if (images.size === 0) return OCR_NO_IMAGE_REASON;
-      if (images.size > OCR_MAX_IMAGES) return OCR_TOO_MANY_REASON;
-      return runDisabledReason("ocr-batch", { runId: ctx.runId ?? h.runId });
-    },
-    run: () => {
-      const locators = [
-        ...new Set(
-          ocrRows()
-            .map(ocrLocatorOf)
-            .filter((l): l is string => l !== null),
-        ),
-      ];
-      if (locators.length)
-        useAnalysisStore.getState().openDialog({ kind: "ocr-batch", preset: { locators } });
-    },
-  });
+  commands.push(ocrCommand(OCR_SELECTED_COMMAND, host, ocrRows, NO_SELECTION));
 
+  /** Verdicts the batch bar shows: the same commands as R / I / X / B (one scope, one write path). */
+  const VERDICT_ACTIONS: ReadonlySet<BatchAction> = new Set(ROW_MARK_ACTIONS);
   for (const action of BATCH_ACTIONS) {
+    const verdict = VERDICT_ACTIONS.has(action);
     commands.push({
       id: batchCommandId(action),
       label: MARK_LABELS[action],
       group: action === "extract" ? "export" : "review",
       icon: action === "extract" ? "download" : action,
-      disabledReason: () => {
+      disabledReason: (ctx) => {
         const h = host();
         const rows = h.getSelectedRows();
         if (rows.length === 0) return NO_SELECTION;
         if (!h.runId) return "열린 케이스가 없습니다.";
+        if (verdict) {
+          if (rows.length < SELECTION_SCOPE_MIN) return BATCH_NEEDS_TWO;
+          return verdictDisabledReason(action as MarkAction, gridScopeContext(h, ctx));
+        }
         if (action === "extract") {
           const paths = new Set(rows.map((r) => r.sourcePath).filter(Boolean));
           if (paths.size === 0) return NO_PATH;
@@ -318,10 +401,14 @@ export function buildGridCommands(hostRef: { current: GridCommandHost }): Comman
         }
         return undefined;
       },
-      run: async () => {
+      run: async (ctx) => {
         const h = host();
         if (action === "tag") {
           h.openTagPrompt();
+          return;
+        }
+        if (verdict) {
+          await runGridVerdict(h, action, ctx);
           return;
         }
         await runBatch(h, action);
@@ -332,14 +419,19 @@ export function buildGridCommands(hostRef: { current: GridCommandHost }): Comman
   for (const id of PIVOT_ORDER) {
     const pivotOf = () => {
       const row = focused();
-      return row
-        ? recordPivots(row, host().runId ?? "", useAppStore.getState().route.tz).find((p) => p.id === id)
-        : undefined;
+      if (!row) return undefined;
+      const runId = host().runId ?? "";
+      // A timeline event's decoded source record (once the viewer loaded it) fills 같은 대상.
+      return recordPivots(row, runId, useAppStore.getState().route.tz, cachedSourceRow(row, runId)).find(
+        (p) => p.id === id,
+      );
     };
     commands.push({
       id: pivotCommandId(id),
       label: PIVOT_LABELS[id],
       group: "grid",
+      // ±5분 · 같은 대상 · 같은 원본 have keys (F19); the viewer's pivot strip shows them.
+      ...(PIVOT_SHORTCUTS[id] ? { shortcut: PIVOT_SHORTCUTS[id] } : {}),
       icon:
         id === "timeline-window"
           ? "clock"
@@ -384,15 +476,36 @@ const ROW_MARK_LABELS: Partial<Record<BatchAction, string>> = {
   bookmark: "북마크",
 };
 
-/** Rows a row-menu mark applies to: the selection when it contains the focused row, else that row. */
-function menuRows(host: GridCommandHost): GridRow[] {
-  const row = host.getFocusedRow();
-  if (!row) return [];
-  const selected = host.getSelectedRows();
-  return selected.some((r) => r.rowKey === row.rowKey) ? selected : [row];
+/** The grid's own selection as the verdict scope's context (equal to the shell's mirror in the app). */
+function gridScopeContext(host: GridCommandHost, ctx: CommandContext): CommandContext {
+  return {
+    ...ctx,
+    runId: host.runId ?? ctx.runId,
+    selectedRowKeys: host.getSelectedRows().map((row) => row.rowKey),
+  };
 }
 
-/** Row-menu review commands (grid-local: the R/X/I/B shortcuts stay the shell's review.mark.*). */
+export const BATCH_NEEDS_TWO =
+  "두 행 이상 선택했을 때 씁니다. 한 행은 R · I · X · B 키나 행 메뉴로 판정하세요.";
+
+/** Batch bar / row menu verdict: the shared verdict flow (scope, advance, Z), errors as a toast. */
+async function runGridVerdict(
+  host: GridCommandHost,
+  action: BatchAction,
+  ctx: CommandContext,
+): Promise<void> {
+  try {
+    await runVerdict(null, action, { ctx: gridScopeContext(host, ctx) });
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    host.toast(`${MARK_LABELS[action]} 처리에 실패했습니다. ${reason}`, "error");
+  }
+}
+
+/**
+ * Row-menu review commands (grid-local): the same scope and write path as R / X / I / B
+ * (`reviewScope()`), so the menu's key hints tell the truth; the menu names the scope above them.
+ */
 export function buildRowMarkCommands(hostRef: { current: GridCommandHost }): Command[] {
   const host = () => hostRef.current;
   return ROW_MARK_ACTIONS.map(
@@ -401,20 +514,37 @@ export function buildRowMarkCommands(hostRef: { current: GridCommandHost }): Com
       label: ROW_MARK_LABELS[action] ?? MARK_LABELS[action],
       group: "review",
       icon: action === "bookmark" ? "bookmark" : "flag",
-      disabledReason: () => {
+      disabledReason: (ctx) => {
         const h = host();
         if (!h.runId) return "열린 케이스가 없습니다.";
-        const rows = menuRows(h);
-        if (rows.length === 0) return NO_ROW;
-        if (rows.some((r) => reviewTargetOf(r) === null))
-          return "출처 위치를 알 수 없는 행은 표시할 수 없습니다.";
-        return undefined;
+        return verdictDisabledReason(action as MarkAction, gridScopeContext(h, ctx));
       },
-      run: async () => {
-        const h = host();
-        await runMark(h, menuRows(h), action);
+      run: async (ctx) => {
+        await runGridVerdict(host(), action, ctx);
       },
     }),
+  );
+}
+
+/**
+ * The row menu's "선택 행 OCR 실행" (grid-local): the right-clicked row, or every ticked row when
+ * the right-clicked row is one of them; right-clicking an unticked row never runs OCR on earlier
+ * ticks (review #99 P2). The rule is spelled out here (not shared with the review items) because
+ * the review items' own targeting is being reworked separately (#106 reviewScope).
+ */
+export function buildRowOcrCommand(hostRef: { current: GridCommandHost }): Command {
+  const host = () => hostRef.current;
+  return ocrCommand(
+    ROW_OCR_COMMAND,
+    host,
+    () => {
+      const h = host();
+      const row = h.getFocusedRow();
+      if (!row) return [];
+      const ticked = h.getSelectedRows();
+      return ticked.some((r) => r.rowKey === row.rowKey) ? ticked : [row];
+    },
+    NO_ROW,
   );
 }
 
@@ -480,12 +610,18 @@ export function useGridCommands(host: GridCommandHost): void {
     const unregister = [
       ...buildGridCommands(hostRef).map(registerCommand),
       ...buildRowMarkCommands(hostRef).map(registerLocalCommand),
+      registerLocalCommand(buildRowOcrCommand(hostRef)),
       ...buildReviewToolGridCommands(hostRef).map(registerCommand),
-      // Shell review tools (tag propagation, digit keys) read the selection through this.
+      // Shell review tools (verdict keys, tag propagation, digit keys) read the list through this.
       registerRowSource({
         getSelectedRows: () => hostRef.current.getSelectedRows(),
+        getFocusedRow: () => hostRef.current.getFocusedRow(),
         patchRows: (keys, patch) => hostRef.current.patchRows(keys, patch),
         refetch: () => hostRef.current.refetch(),
+        moveFocus: (request) => hostRef.current.moveFocus?.(request) ?? "end",
+        clearSelection: () => hostRef.current.clearSelection?.(),
+        setSelection: (keys) => hostRef.current.setSelection?.(keys),
+        isShown: (key) => hostRef.current.isShown?.(key) ?? true,
       }),
     ];
     return () => {

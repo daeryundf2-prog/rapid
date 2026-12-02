@@ -7,8 +7,9 @@
 
 import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
-import { getReviewMap, type ReviewMapMark } from "../../api/caseDb";
+import { getReviewMap, type MarkVersionEntry, type ReviewMapMark } from "../../api/caseDb";
 import type { GridRow } from "../../contracts/collection";
+import { markWriteSeq, rememberReviewMarks, reviewKey } from "../review/markVersions";
 import { toReviewStatus } from "./columns/common";
 import { onReviewApplied, reviewLocatorTarget } from "./reviewActions";
 
@@ -16,15 +17,27 @@ export type ReviewMap = ReadonlyMap<string, ReviewMapMark>;
 
 export const reviewMapKey = (runId: string | null) => ["review-map", runId] as const;
 
-export function reviewKey(collection: string, kind: string, locator: string): string {
-  return `${collection}|${collection === "artifacts" || collection === "analysis" ? kind : ""}|${locator}`;
-}
+/** Maps that list every mark of the run (not truncated): a row without one there has no mark. */
+const completeMaps = new WeakSet<ReviewMap>();
+/** Per map: version tokens of the marks the board leaves out (cleared / assignment-only), by key. */
+const hiddenVersions = new WeakMap<ReviewMap, ReadonlyMap<string, number>>();
 
-export function buildReviewMap(marks: readonly ReviewMapMark[]): ReviewMap {
+export function buildReviewMap(
+  marks: readonly ReviewMapMark[],
+  complete = false,
+  hidden: readonly MarkVersionEntry[] = [],
+): ReviewMap {
   const map = new Map<string, ReviewMapMark>();
   for (const mark of marks) {
     if (mark.collection && mark.locator) map.set(reviewKey(mark.collection, mark.kind, mark.locator), mark);
   }
+  const versions = new Map<string, number>();
+  for (const entry of hidden) {
+    if (entry.collection && entry.locator && typeof entry.version === "number")
+      versions.set(reviewKey(entry.collection, entry.kind, entry.locator), entry.version);
+  }
+  if (complete) completeMaps.add(map);
+  if (versions.size) hiddenVersions.set(map, versions);
   return map;
 }
 
@@ -35,12 +48,23 @@ export function rowReviewKey(row: GridRow): string | null {
   return target ? reviewKey(target.collection, target.kind, target.locator) : null;
 }
 
-/** Row with the stored status/tags/note; rows without a mark are returned as-is. */
+/**
+ * Row with the stored status/tags/note and the mark's version (`fields.markVersion`, what a write
+ * from this row expects; F14). A row whose mark the board leaves out (cleared / assignment-only)
+ * gets that mark's version; a row without a mark in a complete map gets version 0 ("no mark");
+ * otherwise rows without a mark are returned as-is.
+ */
 export function overlayReview(row: GridRow, map: ReviewMap | undefined): GridRow {
-  if (!map || map.size === 0) return row;
+  if (!map) return row;
   const key = rowReviewKey(row);
   const mark = key ? map.get(key) : undefined;
-  if (!mark) return row;
+  if (!mark) {
+    const hidden = key ? hiddenVersions.get(map)?.get(key) : undefined;
+    const version = hidden ?? (key && completeMaps.has(map) ? 0 : undefined);
+    return version !== undefined && row.fields.markVersion !== version
+      ? { ...row, fields: { ...row.fields, markVersion: version } }
+      : row;
+  }
   return {
     ...row,
     // An explicit `unreviewed` mark (a cleared toggle) clears the row's status too.
@@ -53,15 +77,25 @@ export function overlayReview(row: GridRow, map: ReviewMap | undefined): GridRow
       ...row.fields,
       ...(mark.note ? { note: mark.note } : {}),
       includeInReport: mark.include_in_report,
+      ...(typeof mark.version === "number" ? { markVersion: mark.version } : {}),
     },
   };
 }
 
-/** The run's review map (cached; invalidated after every applied mark). */
+/** The run's review map (cached; invalidated after every applied mark). Each load also records the
+ * marks' versions, which the next write sends back (F14). */
 export function useReviewMap(runId: string | null, enabled = true): ReviewMap | undefined {
   const query = useQuery({
     queryKey: reviewMapKey(runId),
-    queryFn: async ({ signal }) => buildReviewMap((await getReviewMap(runId as string, signal)).marks ?? []),
+    queryFn: async ({ signal }) => {
+      const since = markWriteSeq();
+      const payload = await getReviewMap(runId as string, signal);
+      const marks = payload.marks ?? [];
+      const hidden = payload.hidden ?? [];
+      const complete = payload.truncated !== true && payload.hidden_truncated !== true;
+      rememberReviewMarks(runId as string, [...marks, ...hidden], !complete, since);
+      return buildReviewMap(marks, complete, hidden);
+    },
     enabled: enabled && runId !== null,
     staleTime: 30_000,
     retry: false,

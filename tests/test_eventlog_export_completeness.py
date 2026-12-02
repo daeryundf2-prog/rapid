@@ -5,6 +5,9 @@
   their positions instead of disappearing.
 - An unreadable export file is reported (file name, cause, missing rows)
   and counted as a parser error while its readable sibling keeps its rows.
+- An ``.xml`` is only read as an event log when its first element says it is
+  one: an application resource with "event" in its name is skipped, while a
+  damaged export keeps its own parser-error reason.
 - The triage projection links every event to an ``eventlog-file`` row that
   carries the export file's SHA-256.
 """
@@ -134,6 +137,116 @@ class EventlogExportCompletenessTests(unittest.TestCase):
             self.assertNotIn("source_hashes", event)
             self.assertEqual(file_rows[event["source_path"]]["source_hashes"]["sha256"], expected)
         self.assertEqual(next(iter(file_rows.values()))["export_read_status"], "complete")
+
+    def test_application_resource_xml_is_not_read_as_an_event_log(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            logs = root / LOGS
+            logs.mkdir(parents=True)
+            (logs / "events.xml").write_text(f"<Events>{xml_event(1)}</Events>", encoding="utf-8")
+            resources = root / "Program Files" / "WindowsApps" / "Calendar" / "Views"
+            resources.mkdir(parents=True)
+            (resources / "CalendarEventColorPickerDropdownView.xml").write_text(
+                '<UserControl xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">'
+                '<Grid><TextBlock Text="Event"/></Grid></UserControl>',
+                encoding="utf-8",
+            )
+            # Compiled view resource kept under an .xml name: not XML at all.
+            (resources / "CalendarPreviewEvent.xml").write_bytes(b"\x00\x01XBF\x00\xff<Event")
+            payload = run_artifact_collection(root, kind="eventlog", use_cache=False)
+
+        self.assertEqual(payload["parser_errors"], [])
+        self.assertEqual(payload["summary"]["parser_error_count"], 0)
+        events = [row for row in payload["artifacts"] if row["artifact_type"] == "eventlog-event"]
+        self.assertEqual([row["details"]["record_id"] for row in events], ["1"])
+        files = sorted(
+            Path(row["details"]["source_path"]).name
+            for row in payload["artifacts"]
+            if row["artifact_type"] == "eventlog-file"
+        )
+        self.assertEqual(files, ["events.xml"])
+
+    def test_npm_package_json_is_not_read_as_an_event_log(self) -> None:
+        """XML 쪽과 같은 원칙을 JSON 에도 적용한다.
+
+        실제 사건 수집에서 eventlog-event 195건이 전부 node_modules 안의 package.json
+        이었다. EVENT_EXPORT_HINTS 의 "event" 가 경로 전체에서 걸려(@aws-sdk/
+        eventstream-handler-node) npm 메타데이터가 이벤트 행이 됐다. 채널·계정·로그온
+        유형이 전부 빈 열로 나와 분석관이 이벤트 로그를 열면 npm 패키지 목록을 본다.
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            logs = root / LOGS
+            logs.mkdir(parents=True)
+            (logs / "events.xml").write_text(f"<Events>{xml_event(1)}</Events>", encoding="utf-8")
+            modules = root / "app" / "node_modules" / "@aws-sdk" / "eventstream-handler-node"
+            modules.mkdir(parents=True)
+            (modules / "package.json").write_text(
+                '{"name": "@aws-sdk/eventstream-handler-node", "version": "3.1.0", "license": "Apache-2.0"}',
+                encoding="utf-8",
+            )
+            # 진짜 내보내기는 같은 경로 규칙으로 발견되고 그대로 읽혀야 한다.
+            export = root / "triage" / "hayabusa-events.jsonl"
+            export.parent.mkdir(parents=True)
+            export.write_text(
+                '{"EventID": 4624, "Channel": "Security", "Computer": "PC1", "TimeCreated": "2026-01-01T00:00:00Z"}\n'
+                '{"EventID": 4688, "Channel": "Security", "Computer": "PC1", "TimeCreated": "2026-01-01T00:01:00Z"}\n',
+                encoding="utf-8",
+            )
+            payload = run_artifact_collection(root, kind="eventlog", use_cache=False)
+
+        self.assertEqual(payload["parser_errors"], [])
+        events = [row for row in payload["artifacts"] if row["artifact_type"] == "eventlog-event"]
+        # package.json 은 한 행도 남기지 않고, 진짜 이벤트 셋만 남는다.
+        self.assertEqual(sorted(row["details"]["event_id"] for row in events), ["1", "4624", "4688"])
+        sources = {Path(row["details"]["source_path"]).name for row in events}
+        self.assertNotIn("package.json", sources)
+
+    def test_damaged_export_and_non_event_xml_in_the_log_dir_report_distinct_reasons(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            logs = root / LOGS
+            logs.mkdir(parents=True)
+            (logs / "damaged-events.xml").write_text(f"<Events>{xml_event(1)}", encoding="utf-8")
+            (logs / "settings-event.xml").write_text("<Settings><Event/></Settings>", encoding="utf-8")
+            payload = run_artifact_collection(root, kind="eventlog", use_cache=False)
+
+        files = {
+            Path(row["details"]["source_path"]).name: row["details"]
+            for row in payload["artifacts"]
+            if row["artifact_type"] == "eventlog-file"
+        }
+        damaged = files["damaged-events.xml"]
+        self.assertEqual(damaged["export_xml_shape"], "event-log")
+        self.assertEqual(damaged["error_type"], "ParseError")
+        self.assertIsNone(damaged["export_missing_row_count"])
+        not_a_log = files["settings-event.xml"]
+        self.assertEqual(not_a_log["export_xml_shape"], "not-event-log")
+        self.assertEqual(not_a_log["error_type"], "not-event-log-xml")
+        self.assertIn("<Settings>", not_a_log["error"])
+        self.assertEqual(not_a_log["export_missing_row_count"], 0)
+        self.assertEqual(
+            sorted(error["error_type"] for error in payload["parser_errors"]),
+            ["ParseError", "not-event-log-xml"],
+        )
+        self.assertEqual([row["details"]["record_id"] for row in payload["artifacts"] if row["artifact_type"] == "eventlog-event"], [])
+
+    def test_xml_shape_is_read_from_the_first_element_only(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            export = root / "events.xml"
+            export.write_text(f"<Events>{xml_event(1)}</Events>", encoding="utf-8")
+            single = root / "one.xml"
+            single.write_text(xml_event(2), encoding="utf-8")
+            resource = root / "view.xml"
+            resource.write_text("<!-- note --><UserControl><Event/></UserControl>", encoding="utf-8")
+            empty = root / "empty.xml"
+            empty.write_bytes(b"")
+            self.assertEqual(eventlog.exported_event_xml_shape(export)[0], "event-log")
+            self.assertEqual(eventlog.exported_event_xml_shape(single)[0], "event-log")
+            self.assertEqual(eventlog.exported_event_xml_shape(resource), ("not-event-log", "root element <UserControl>"))
+            self.assertEqual(eventlog.exported_event_xml_shape(empty)[0], "unreadable")
+            self.assertEqual(eventlog.exported_event_xml_shape(root / "missing.xml")[0], "unreadable")
 
 
 if __name__ == "__main__":

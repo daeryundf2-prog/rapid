@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import textwrap
+from pathlib import Path
 
 from ..artifacts.kakaotalk_macos import (
     DEFAULT_MACOS_REPORT_MAX_CONTEXT_ROWS,
@@ -149,8 +150,9 @@ def build_parser() -> argparse.ArgumentParser:
         choices=REGISTRY_ENGINES,
         default=None,
         help=(
-            f"Registry hive reader: python (default) or rust (rapid_registry_native; overrides {REGISTRY_ENGINE_ENV}). "
-            "An unavailable Rust build falls back to Python with a notice on each registry-hive row"
+            f"Registry hive reader: auto (default: rust when rapid_registry_native loads, else python with a "
+            f"warning), python, or rust (overrides {REGISTRY_ENGINE_ENV}). "
+            "A requested but unavailable Rust build falls back to Python with a notice on each registry-hive row"
         ),
     )
     sub = parser.add_subparsers(dest="command", required=True)
@@ -1030,6 +1032,8 @@ def build_parser() -> argparse.ArgumentParser:
     doctor.add_argument("--host", default="127.0.0.1", help="Host to check for web port availability")
     doctor.add_argument("--port", type=int, default=8765, help="Port to check for web server availability")
     doctor.add_argument("--app-data-dir", help="Override the app data directory to probe")
+    doctor.add_argument("--input-path", type=Path, help="Check a planned input path for WSL drive access (default: current directory)")
+    doctor.add_argument("--output-dir", type=Path, help="Check a planned output directory for WSL drive access")
     doctor.add_argument("--no-write-probe", action="store_true", help="Do not create a temporary write probe file")
     doctor.add_argument("--strict", action="store_true", help="Return exit code 1 when any doctor check is error")
 

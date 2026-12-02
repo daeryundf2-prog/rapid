@@ -11,11 +11,11 @@ Verification legend: **U** = vitest unit (`frontend/src/a11y/a11y.test.tsx` and 
 | 1.3.2 Meaningful sequence | DOM order matches visual order (tree, grid, viewer) | 4.4 | Review in DOM, tab order walk | M |
 | 1.3.4 Orientation | No orientation lock; 1024 px narrow layout works | Q-A7 | Viewport run | E, M |
 | 1.3.5 Identify input purpose | Search/filter inputs named | 4.4 | `field-name` rule | E |
-| 1.4.1 Use of color | Review status, deleted marker and tags also carry text or icon | 4.5 tokens | Component review | M |
-| 1.4.3 Contrast (minimum) | Text >= 4.5:1 in dark, light, light-OS themes | 4.4 contrast | Pair table in `check-contrast.mjs` | C |
+| 1.4.1 Use of color | Review verdicts carry a shape and a word (`VerdictGlyph`: ◆ 관련, ◐ 재검토, ⊘ 제외, ribbon 북마크, page 보고서) in a fixed grid slot, never a row tint, and the same glyph in cards, thumbnails, chat and the viewer's status chip, in every colour mode. In every mode the status colours stay apart from each other and from danger / warn / accent (normal vision ΔE00 ≥ 20) and from --ok and the tags (≥ 11), and every one of those pairs stays ≥ 11 under deuteranopia, protanopia and tritanopia (1 above the ΔE00 10 floor); the 색약 안전 mode raises status pairs to the normal-vision bar under deuteranopia and protanopia; deleted marker and tags also carry text or icon | 4.5 tokens, F1/F2 | `VerdictGlyph.test.tsx`, status separation in `check-contrast.mjs` | U, C |
+| 1.4.3 Contrast (minimum) / 1.4.6 (enhanced) | Text >= 4.5:1 in every colour mode (dark, light, 색약 안전, 저조도, print); >= 7:1 (AAA) in 고대비 다크 and 고대비 라이트 | 4.4 contrast | Pair table in `check-contrast.mjs`, per mode | C |
 | 1.4.4 Resize text | 200% zoom without loss | Q-A7 | rem-based font tokens, manual zoom | M |
 | 1.4.10 Reflow | No 2-D scroll at 320 CSS px except grid/hex viewer | Q-A7 | Manual | M |
-| 1.4.11 Non-text contrast | Focus ring, control borders, status/tag indicators >= 3:1 | 4.4 contrast | `ui` pairs in `check-contrast.mjs` | C |
+| 1.4.11 Non-text contrast | Focus ring, control borders, status/tag indicators >= 3:1 in every colour mode; control borders, input edges and the focus ring >= 4.5:1 in the high-contrast modes | 4.4 contrast | `ui` / `line` pairs in `check-contrast.mjs` | C |
 | 1.4.12 Text spacing | No clipping with user spacing overrides | Q-A7 | Manual bookmarklet | M |
 | 1.4.13 Content on hover/focus | Disabled-reason tooltip shows on focus and hover, dismissible with Esc, stays while hovered | U3 / 4.4 | `DisabledReason` | U, M |
 | 2.1.1 Keyboard | Every function reachable: tree, grid, viewer tabs, palette, review marks | Q-A1 | Roving tabindex, shortcut map | U, E |
@@ -56,6 +56,6 @@ Browser: Firefox and Chrome on Windows with NVDA. Record date, versions, tester 
 5. Disabled control: focus it, the reason is read as a description, activating it does nothing.
 6. Palette: opens with Ctrl+K, focus trapped, Esc returns focus to the previous control.
 7. Review mark (R): confirmation announced politely; failure announced assertively.
-8. Light and dark theme, 200% zoom: no loss of content or focus indicator.
+8. Every colour mode (top-bar 색상 모드 menu or 화면 설정: 다크, 라이트, 고대비 다크, 고대비 라이트, 색약 안전, 저조도) and 200% zoom: no loss of content or focus indicator; the menu and the dialog announce the chosen mode.
 
 Known open items are tracked in the S5 report (contrast failures for `--line`, light `--text-muted` on `--bg-raised`, light `--accent` on `--bg-raised`, light `--warn` on `--bg`).
