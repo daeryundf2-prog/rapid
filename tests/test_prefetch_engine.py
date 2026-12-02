@@ -70,6 +70,8 @@ class PrefetchEngineTests(unittest.TestCase):
     def test_staged_kernel_matches_reference_on_multiblock_and_corrupt_sources(self):
         module, problem = memscan.load_memscan_extension()
         if module is None:
+            if os.environ.get("RAPIDTRIAGE_REQUIRE_NATIVE_ENGINES") == "1":
+                self.fail(problem)
             self.skipTest(problem)
         source = mam(bytes(range(256)) * 600)
         streams = [source, source[:-20], source[:8] + bytes(len(source) - 8)]
@@ -82,3 +84,13 @@ class PrefetchEngineTests(unittest.TestCase):
             patch.object(prefetch, "python_xpress_huffman_decompress", side_effect=AssertionError("unexpected fallback")),
         ):
             self.assertEqual([prefetch.decompress_mam_prefetch(s) for s in streams], expected)
+
+    def test_missing_staged_kernel_fails_in_required_mode(self):
+        case = PrefetchEngineTests("test_staged_kernel_matches_reference_on_multiblock_and_corrupt_sources")
+        with (
+            patch.dict(os.environ, {"RAPIDTRIAGE_REQUIRE_NATIVE_ENGINES": "1"}),
+            patch.object(memscan, "load_memscan_extension", return_value=(None, "synthetic-missing")),
+        ):
+            result = case.run()
+        self.assertEqual(len(result.failures), 1)
+        self.assertIn("synthetic-missing", result.failures[0][1])
