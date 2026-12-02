@@ -3,12 +3,10 @@
 from __future__ import annotations
 
 import datetime as dt
-import functools
 import hashlib
 import json
 import mimetypes
 import os
-import platform
 import stat
 import sys
 import time
@@ -28,7 +26,6 @@ from concurrent.futures import (
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
-from ... import __version__
 from ...artifacts import all_providers, clear_collect_cache
 from .. import collection_index
 from ..approved_inputs import FileIdentity
@@ -127,7 +124,13 @@ from ..input_root import (
     resolve_input_root,
 )
 from ..mediascan_engine import execution_outcome as mediascan_execution_outcome
-from ..native_engines import PYTHON, collection_index_enabled, engine_statuses
+from ..mediascan_engine import summarize_builds
+from ..native_engines import (
+    PYTHON,
+    collection_index_enabled,
+    engine_statuses,
+    package_source_identity,
+)
 from ..reporting import (
     build_run_report_context,
     render_run_markdown_report,
@@ -1820,6 +1823,7 @@ def _run_triage_stages(
                     **native_engine_executions(getattr(image_result, "recovered_root_manifest", None)),
                     **mediascan_execution_outcome(),
                 },
+                media_scan_builds=artifact_payloads.get("media-image", {}).get("media_scan_builds", []),
                 live_output=live_output,
             ),
         },
@@ -1898,7 +1902,7 @@ def native_engine_executions(image_manifest: Mapping[str, object] | None) -> dic
     ``native_e01_extract_engine*`` when the Rust engine ran or a requested/attempted one fell back
     (also at run time, on this image), else Python when the in-process extractor ran. Other
     extraction tools and directory inputs give no entry. Media scan outcomes are accumulated
-    separately in the collection scope to keep engine provenance out of the image rows."""
+    from the image rows in the final media checkpoint."""
     manifest = image_manifest or {}
     prefix = E01_EXTRACT_METADATA_PREFIX
     if manifest.get(prefix):
@@ -1909,7 +1913,8 @@ def native_engine_executions(image_manifest: Mapping[str, object] | None) -> dic
 
 
 def run_tool_build_identity(
-    evtx_engine: object = None, *, live_output: bool = False, executed: Mapping[str, Mapping[str, str]] | None = None
+    evtx_engine: object = None, *, live_output: bool = False, executed: Mapping[str, Mapping[str, str]] | None = None,
+    media_scan_builds: list[dict[str, object]] | None = None,
 ) -> dict[str, object]:
     """Version and source digest of the rapidtriage package that ran, and its native engines.
 
@@ -1931,6 +1936,10 @@ def run_tool_build_identity(
             entry["active"] = PYTHON
             entry["fallback_reason"] = "live-output-in-evidence: Python reads the changing run output"
         outcome = outcomes.get(str(status["engine"]))
+        if status["engine"] == "mediascan" and media_scan_builds is not None:
+            entry["executed_this_run"] = outcome["engine"] if outcome else None
+            entry["row_builds"] = media_scan_builds
+            outcome = summarize_builds(media_scan_builds)
         entry["selected"] = entry["active"]
         entry["executed"] = outcome["engine"] if outcome else None
         entry["executed_fallback_reason"] = outcome["fallback_reason"] if outcome else ""
@@ -1938,34 +1947,6 @@ def run_tool_build_identity(
             del entry["active"]
         engines.append(entry)
     return {**package_source_identity(), "native_engines": engines}
-
-
-@functools.cache
-def package_source_identity() -> dict[str, object]:
-    """Version and source digest of the rapidtriage package.
-
-    The digest covers every ``.py``/``.yaml``/``.yml`` file of the package
-    (relative path and bytes), so two runs with the same version string but
-    different code are told apart."""
-    package_root = Path(__file__).resolve().parents[2]
-    digest = hashlib.sha256()
-    count = 0
-    for path in sorted(package_root.rglob("*")):
-        if path.suffix not in {".py", ".yaml", ".yml"} or not path.is_file():
-            continue
-        digest.update(path.relative_to(package_root).as_posix().encode("utf-8"))
-        digest.update(b"\0")
-        digest.update(path.read_bytes())
-        digest.update(b"\0")
-        count += 1
-    return {
-        "name": "rapidtriage",
-        "version": __version__,
-        "python_version": platform.python_version(),
-        "package_source_sha256": digest.hexdigest(),
-        "package_source_file_count": count,
-        "hash_scope": "relative path + bytes of every .py/.yaml/.yml file in the rapidtriage package",
-    }
 
 
 def plan_control_requests(plan: Mapping[str, object] | None) -> list[dict[str, object]]:
@@ -2220,6 +2201,9 @@ def load_reusable_artifact_payload(
         same_input=False,
     )
     if payload is None:
+        return None
+    if payload.get("kind") == "media-image" and not isinstance(payload.get("media_scan_builds"), list):
+        # Legacy checkpoints cannot identify which engine produced each surviving image.
         return None
     summary = payload.get("summary") if isinstance(payload.get("summary"), Mapping) else {}
     if summary.get("collection_status") in NON_REUSABLE_COLLECTION_STATUSES:

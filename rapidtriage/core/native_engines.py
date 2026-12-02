@@ -34,6 +34,7 @@ import hashlib
 import importlib.util
 import logging
 import os
+import platform
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -42,6 +43,8 @@ from pathlib import Path
 from sys import modules
 from threading import RLock
 from types import ModuleType
+
+from .. import __version__
 
 AUTO = "auto"
 PYTHON = "python"
@@ -93,6 +96,39 @@ ENGINES = (
 
 _IMPORT_LOCK = RLock()
 _loaded_sha256: dict[ModuleType, str] = {}
+
+
+@cache
+def package_source_identity() -> dict[str, object]:
+    """Version and source digest of the rapidtriage package.
+
+    The digest covers every ``.py``/``.yaml``/``.yml`` file of the package
+    (relative path and bytes), so two runs with the same version string but
+    different code are told apart."""
+    package_root = Path(__file__).resolve().parents[1]
+    digest = hashlib.sha256()
+    count = 0
+    for path in sorted(package_root.rglob("*")):
+        if path.suffix not in {".py", ".yaml", ".yml"} or not path.is_file():
+            continue
+        digest.update(path.relative_to(package_root).as_posix().encode("utf-8"))
+        digest.update(b"\0")
+        digest.update(path.read_bytes())
+        digest.update(b"\0")
+        count += 1
+    return {
+        "name": "rapidtriage",
+        "version": __version__,
+        "python_version": platform.python_version(),
+        "package_source_sha256": digest.hexdigest(),
+        "package_source_file_count": count,
+        "hash_scope": "relative path + bytes of every .py/.yaml/.yml file in the rapidtriage package",
+    }
+
+
+def loaded_binary_sha256(module: ModuleType | None) -> str | None:
+    """Digest attested at import, even if the binary on disk has since changed."""
+    return _loaded_sha256.get(module) if module is not None else None
 
 
 def _file_identity(stat: os.stat_result) -> tuple[int, ...]:
@@ -357,7 +393,7 @@ def engine_statuses(evtx_option: str | None = None, *, diagnostics: bool = False
                 "abi_version": getattr(module, "ABI_VERSION", None) if module is not None else None,
                 "source_digest": (str(getattr(module, "SOURCE_DIGEST", "") or "") or None) if module is not None else None,
                 "path": path,
-                "sha256": _loaded_sha256.get(module) if isinstance(module, ModuleType) else None,
+                "sha256": loaded_binary_sha256(module) if isinstance(module, ModuleType) else None,
                 "fallback_reason": reason,
                 "note": spec.run_note if usable else "",
             }

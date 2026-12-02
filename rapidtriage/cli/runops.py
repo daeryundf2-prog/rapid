@@ -342,7 +342,16 @@ def _short_sha256(value: object) -> str:
 def _engine_of_rows(entry: Mapping[str, object]) -> object:
     """The engine an audit entry says processed the run: ``executed`` when the run had an input
     for it, else ``selected`` (``active`` in audits written before the two were split)."""
+    if "row_builds" in entry:
+        return entry.get("executed")
     return entry.get("executed") or entry.get("selected") or entry.get("active")
+
+
+def _rust_build_hashes(entry: Mapping[str, object]) -> set[str]:
+    builds = entry.get("row_builds")
+    if isinstance(builds, list):
+        return {str(build.get("sha256") or "") for build in builds if build.get("engine") == "rust"}
+    return {str(entry.get("sha256") or "")}
 
 
 def replay_engine_differences(recorded: object, current: object) -> list[str]:
@@ -361,11 +370,17 @@ def replay_engine_differences(recorded: object, current: object) -> list[str]:
         parts = []
         recorded_engine = _engine_of_rows(entry)
         current_engine = _engine_of_rows(present)
+        if recorded_engine is None and entry.get("row_builds") == []:
+            continue
         if recorded_engine != current_engine:
             parts.append(f"사용 엔진 기록 {recorded_engine}, 현재 {current_engine}")
         compare_build = recorded_engine in ("rust", "mixed") or current_engine in ("rust", "mixed")
-        if compare_build and entry.get("sha256") != present.get("sha256"):
-            parts.append(f"빌드 SHA-256 기록 {_short_sha256(entry.get('sha256'))}, 현재 {_short_sha256(present.get('sha256'))}")
+        if compare_build:
+            before, after = _rust_build_hashes(entry), _rust_build_hashes(present)
+            if before != after:
+                before_text = ", ".join(_short_sha256(h) for h in sorted(before)) or "없음"
+                after_text = ", ".join(_short_sha256(h) for h in sorted(after)) or "없음"
+                parts.append(f"빌드 SHA-256 기록 {before_text}, 현재 {after_text}")
         if parts:
             differences.append(f"{entry.get('label') or entry.get('engine')}: {'; '.join(parts)}")
     return differences
