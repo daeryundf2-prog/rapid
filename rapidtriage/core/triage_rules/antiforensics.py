@@ -668,3 +668,38 @@ class RemoteSessionMovedFiles(Rule):
             ),
             note=f"{row.text('product')} 세션 기록에 파일 전송 흔적",
         )
+
+
+@register("antiforensics.scriptable_client_holds_a_privacy_permission")
+class ScriptableClientHoldsAPrivacyPermission(Rule):
+    """macOS 개인정보 권한(TCC)을 **스크립트로 돌릴 수 있는 것**이 허가받은 상태.
+
+    화면 녹화·입력 감시·접근성·전체 디스크 접근은 한 번 허가되면 그 프로그램이
+    사용자를 그대로 들여다본다. 정식 앱이 받는 것은 흔하다. 문제는 받은 쪽이
+    ``osascript`` · ``python`` · ``sh`` 처럼 **내용을 바꿔 쓸 수 있는 것**이거나
+    사용자가 쓸 수 있는 경로에 있을 때다 — 권한은 그대로 두고 알맹이만 바꾼다.
+
+    수집기가 이미 네 가지로 갈라 두었다(``macos.py`` ``tcc_risk_flags``).
+    허가됨 + 고위험 서비스 + (스크립트 가능 or 사용자 경로)일 때만 본다.
+    """
+
+    selector = select(types={"macos-tcc-permission"})
+
+    def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
+        flags = {str(flag) for flag in as_list(row.get("risk_flags"))}
+        if not {"permission-allowed", "high-value-privacy-permission"} <= flags:
+            return None
+        changeable = flags & {"scriptable-client", "user-writable-client-path"}
+        if not changeable:
+            return None
+        return RuleResult(
+            evidence(
+                service=row.text("service"),
+                client=row.text("client"),
+                reasons=sorted(changeable),
+                scope=row.text("scope"),
+                owner=row.text("owner"),
+                risk_score=row.text("risk_score"),
+            ),
+            note=f"{row.text('service')} 가 바꿔 쓸 수 있는 대상에 허가됨",
+        )

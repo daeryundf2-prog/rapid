@@ -658,3 +658,15 @@ rules:
   version: 1
   status: provisional
   params: {}
+- id: antiforensics.scriptable_client_holds_a_privacy_permission
+  family: macos-tcc-permission
+  grade: B
+  label_ko: 바꿔 쓸 수 있는 대상에 준 개인정보 권한
+  rationale_ko: '화면 녹화·입력 감시·접근성·전체 디스크 접근이 osascript·python·sh 나 사용자 경로의 프로그램에 허가돼 있음: 권한은 그대로 두고 알맹이만 바꾸면 사용자를 계속 들여다볼 수 있다.'
+  false_positive_ko: 자동화 도구(Alfred·Hammerspoon·Keyboard Maestro), 사용자가 직접 설치한 정식 앱, 개발용 스크립트.
+  sources:
+  - https://attack.mitre.org/techniques/T1548/006/
+  - https://developer.apple.com/documentation/security/protecting-user-privacy
+  version: 1
+  status: provisional
+  params: {}

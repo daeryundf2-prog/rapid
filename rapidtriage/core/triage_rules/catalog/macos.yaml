@@ -113,7 +113,8 @@ families:
   - key: source_index
     label: 수집 순번
     format: number
-  rules: []
+  rules:
+  - antiforensics.scriptable_client_holds_a_privacy_permission
 - id: macos-launch-agent
   label: macOS 자동 실행 (LaunchAgent)
   types:

@@ -154,7 +154,7 @@ describe("search collection columns", () => {
     expect(headers).toContain("일치 문맥");
     expect(headers).toContain("판정");
     expect(row.fields.matchField).toBe("본문");
-    const { container } = render(<>{matchContextCell(row)}</>);
+    const { container } = render(matchContextCell(row));
     expect(container.querySelector("mark")?.textContent).toBe("Invoice");
     expect(container.textContent).not.toContain("{");
   });
