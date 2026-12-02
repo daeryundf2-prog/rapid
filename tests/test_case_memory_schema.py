@@ -87,6 +87,19 @@ class CaseMemorySchemaTests(unittest.TestCase):
             self.assertEqual(list_entries(connection, "c1"), [])
             self.assertEqual(search_entries(connection, "c1", query="반출")[0], [])
 
+    def test_db_export_warns_about_an_unresolved_replay_source(self) -> None:
+        source = MemorySource("files", "", "/candidates/2", UNRESOLVED_TARGET, "", "a" * 64)
+        (entry,) = self.write(MemoryDraft("fact", "missing in replay", sources=[source]), author="operator")
+        report = self.database.export_reviewed_items(case_id="c1", include_case_memory=True)["case_memory"]
+
+        self.assertFalse(report["rows_rechecked"])
+        self.assertEqual(report["warnings"], [
+            {"citation_id": entry["citation_id"], "locator": source.locator, "type": "unresolved"},
+        ])
+        source_line = next(line for line in report["markdown"].splitlines() if line.startswith("  - 근거:"))
+        self.assertIn("미연결", source_line)
+        self.assertNotIn("판정 unreviewed", source_line)
+
     def test_entries_are_append_only_except_their_state(self) -> None:
         (entry,) = self.write(MemoryDraft(kind="open_item", text="남은 일", claim_level="analyst-judgement"))
         with closing(sqlite3.connect(self.path)) as connection:
