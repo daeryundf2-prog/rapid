@@ -1563,6 +1563,7 @@ def load_event_message_catalog(path: Path, *, expected_sha256: str | None = None
         if not message:
             return
         metadata["message"] = message
+        metadata["catalog_provider"] = provider_key
         metadata.setdefault("source_type", "curated-message-catalog")
         metadata.setdefault("template_sha256", hashlib.sha256(message.encode("utf-8")).hexdigest())
         metadata.setdefault("catalog_path", str(path.resolve()))
@@ -1886,7 +1887,7 @@ def apply_manifest_insertions(message: str, fields: Sequence[str]) -> str:
 
 
 def normalize_provider_catalog_key(value: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "", value.lower())
+    return resolved_event_provider(value)
 
 
 class NativeEvtxRecordCandidate(NamedTuple):
@@ -7869,7 +7870,7 @@ def render_event_message(
         return rendering
 
     provider = resolved_event_provider(provider_name, provider_guid)
-    catalog_entry = event_message_catalog_entry(message_catalog or {}, provider_name or provider, event_id)
+    catalog_entry = event_message_catalog_entry(message_catalog or {}, provider_name, event_id, provider_guid=provider_guid)
     if catalog_entry:
         message, missing_fields, used_fields = render_message_template(
             str(catalog_entry["message"]),
@@ -8184,16 +8185,26 @@ def event_message_catalog_entry(
     catalog: Mapping[str, Mapping[str, Mapping[str, object]]],
     provider_name: str,
     event_id: str,
+    *,
+    provider_guid: str = "",
 ) -> Mapping[str, object] | None:
     if not catalog:
         return None
     normalized_event_id = normalize_event_id(event_id)
-    for key in provider_catalog_keys(provider_name):
+    keys = provider_catalog_keys(resolved_event_provider(provider_name, provider_guid))
+    # Older in-memory callers index explicit names by their compact spelling.
+    # A catalog loaded from a file always records its declared provider, so a
+    # legacy index lookup cannot substitute another provider's message.
+    candidates = [*keys, normalize_key(provider_name)] if provider_name.strip() else keys
+    for key in candidates:
         provider_catalog = catalog.get(key)
-        if isinstance(provider_catalog, Mapping):
-            entry = provider_catalog.get(normalized_event_id)
-            if isinstance(entry, Mapping) and entry.get("message"):
-                return entry
+        if not isinstance(provider_catalog, Mapping):
+            continue
+        entry = provider_catalog.get(normalized_event_id)
+        if not isinstance(entry, Mapping) or not entry.get("message"):
+            continue
+        if "catalog_provider" not in entry or entry["catalog_provider"] in keys:
+            return entry
     wildcard = catalog.get("*") or catalog.get("any")
     if isinstance(wildcard, Mapping):
         entry = wildcard.get(normalized_event_id)
@@ -8203,8 +8214,8 @@ def event_message_catalog_entry(
 
 
 def provider_catalog_keys(provider_name: str) -> list[str]:
-    keys = [normalize_provider_catalog_key(provider_name)]
-    family = PROVIDER_MESSAGE_FAMILIES.get(provider_name.strip().casefold())
+    keys = [provider_name] if provider_name else []
+    family = PROVIDER_MESSAGE_FAMILIES.get(provider_name)
     if family:
         keys.append(family)
     return keys
