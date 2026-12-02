@@ -630,7 +630,7 @@ def plan_outcome(plan: Mapping[str, object]) -> str:
         status = task.get("status")
         if status in {"partial", "cancelled"}:
             return "partial"
-        if status == "skipped" and task.get("requested_by") is not None and task.get("reason") != REASON_PRE_RUN:
+        if status == "skipped" and task.get("requested_by") is not None and task.get("reason") not in (REASON_PRE_RUN, REASON_OPTION_OFF):
             return "partial"
     return "complete"
 

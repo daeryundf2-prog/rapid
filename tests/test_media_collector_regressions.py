@@ -131,6 +131,21 @@ class MediaCollectorRegressionTests(unittest.TestCase):
                 self.assertFalse(preview["decoded"])
                 self.assertEqual((preview["width"], preview["height"]), (4, 3))
 
+    def test_byte_capped_webp_keeps_dimensions_without_opening_a_decoder(self):
+        poster = self.root / "clip.webp"
+        Image.new("RGB", (4, 3)).save(poster)
+        (self.root / "clip.mp4").write_bytes(b"synthetic video")
+        with (
+            patch.object(media, "IMAGE_MAX_SOURCE_BYTES", poster.stat().st_size - 1),
+            patch.object(media, "open_evidence_image", side_effect=AssertionError("opened over the byte cap")),
+        ):
+            video, still = media.MediaImageProvider().collect(self.root)
+        profile = video.details["preview_sidecars"][0]["image_profile"]
+        self.assertEqual(profile["parse_status"], "skipped-too-large")
+        self.assertEqual((profile["width"], profile["height"]), (4, 3))
+        self.assertEqual(still.details["decode_status"], "skipped-too-large")
+        self.assertEqual((still.details["width"], still.details["height"]), (4, 3))
+
     def test_corrupt_jpeg_header_keeps_unreadable_classification(self):
         source = self.root / "broken.jpg"
         source.write_bytes(b"\xff\xd8\xffsynthetic broken JPEG")
@@ -145,13 +160,21 @@ class MediaCollectorRegressionTests(unittest.TestCase):
                 self.assertEqual(row.details["parser_confidence"], 0.35)
                 self.assertTrue(row.details["decode_error"])
 
-    def test_oversized_unsupported_container_remains_a_size_skip(self):
+    def test_oversized_unsupported_container_keeps_its_heif_header_dimensions(self):
+        def box(kind, data):
+            return (len(data) + 8).to_bytes(4, "big") + kind + data
+
         source = self.root / "still.heic"
-        source.write_bytes(bytes.fromhex("00000018") + b"ftypheic" + bytes(4) + b"mif1heic")
+        extent = box(b"ispe", bytes(4) + (4).to_bytes(4, "big") + (3).to_bytes(4, "big"))
+        source.write_bytes(
+            box(b"ftyp", b"heic" + bytes(4) + b"mif1heic")
+            + box(b"meta", bytes(4) + box(b"iprp", box(b"ipco", extent)))
+        )
         with patch.object(media, "IMAGE_MAX_SOURCE_BYTES", 12), patch.object(media.Image, "open", side_effect=OSError):
             row, = media.MediaImageProvider().collect(self.root)
         self.assertEqual(row.artifact_type, "media-image")
         self.assertEqual(row.details["decode_status"], "skipped-too-large")
+        self.assertEqual((row.details["width"], row.details["height"], row.details["dimension_source"]), (4, 3, "heif-ispe"))
 
     def test_unavailable_header_reader_does_not_enter_pixel_decoder(self):
         # Genuinely missing Pillow: media.pillow_image() retries the import, so the cached module

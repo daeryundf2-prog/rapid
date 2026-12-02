@@ -1,6 +1,6 @@
 /**
  * 계열 개요 model (craft-study S1): one small multiple per artifact family over the case's common
- * date axis, from `GET …/timeline-histogram?group=kind` (per-bucket counts keyed by family: an
+ * date axis, from `GET …/timeline-histogram?group=kind&instants=1` (counts keyed by family: an
  * artifact event's `details.kind`, files / docs as themselves). Rows are sorted by event count; the
  * run tree names them; the tree's own empty-family rule (`filterEmptyNodes`) lists the families
  * with no result.

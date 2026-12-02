@@ -129,17 +129,39 @@ def _location_bound(key: str, copy_times: bool) -> bool:
 
 
 def _without_keys_added_since(row: object, original: object) -> object:
-    """``row`` without the :data:`ADDED_PROVENANCE_DETAIL_KEYS` its ``details`` carry but the
-    ``original`` row's do not (an audit written before the parser added them)."""
-    details = row.get("details") if isinstance(row, Mapping) else None
+    """Ignore only documented diagnostics that the original run did not record."""
+    if not isinstance(row, Mapping):
+        return row
+    details = row.get("details")
     if not isinstance(details, Mapping):
         return row
     before = original.get("details") if isinstance(original, Mapping) else None
     before = before if isinstance(before, Mapping) else {}
     added = {key for key in ADDED_PROVENANCE_DETAIL_KEYS if key in details and key not in before}
-    if not added:
-        return row
-    return {**row, "details": {key: value for key, value in details.items() if key not in added}}
+    if added:
+        details = {key: value for key, value in details.items() if key not in added}
+    if row.get("artifact_type") in ("media-video", "media-audio"):
+        details = _without_added_poster_reasons(details, before)
+    return row if details is row.get("details") else {**row, "details": details}
+
+
+def _without_added_poster_reasons(details: Mapping, before: Mapping) -> Mapping:
+    # Old poster profiles have no limit diagnostic. Match all other fields,
+    # including each poster's path and content digests, in their original order.
+    sidecars = details.get("preview_sidecars")
+    previous = before.get("preview_sidecars")
+    if not isinstance(sidecars, list) or not isinstance(previous, list) or len(sidecars) != len(previous):
+        return details
+    normalized = None
+    for index, (current, old) in enumerate(zip(sidecars, previous, strict=True)):
+        if not isinstance(current, Mapping) or not isinstance(old, Mapping):
+            continue
+        profile, old_profile = current.get("image_profile"), old.get("image_profile")
+        if isinstance(profile, Mapping) and isinstance(old_profile, Mapping) and "reason" in profile and "reason" not in old_profile:
+            if normalized is None:
+                normalized = list(sidecars)
+            normalized[index] = {**current, "image_profile": {key: item for key, item in profile.items() if key != "reason"}}
+    return details if normalized is None else {**details, "preview_sidecars": normalized}
 
 
 def _without_engine_provenance(row: object) -> object:

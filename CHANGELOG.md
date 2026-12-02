@@ -56,8 +56,9 @@
   (the families folded into `__other__`). `GET /api/runs/{id}/timeline` takes the row condition
   `family` (repeatable, at most 512; the same keys — `row_conditions.event_family`), which the
   timeline route keeps as URL `family=` with a 계열 chip; the other listings answer it with the
-  strict-filter 422. 날짜별 활동 reads the same histogram response, so the intake dashboard
-  aggregates the timeline once (`rapidtriage/api/app/timeline_hist.py`,
+  strict-filter 422. 날짜별 활동 shares the `group=kind&instants=1` response with 계열 개요;
+  both count only events their time filters can select and show omitted wall-clock counts
+  (`rapidtriage/api/app/timeline_hist.py`,
   `rapidtriage/api/app/row_conditions.py`, `frontend/src/features/dashboard/FamilyOverview.tsx`).
 - Console detail head (craft-study S3): under the viewer header, the row's place in the list on
   screen under the current conditions ("5 / 720", "+" when the count is a lower bound — unloaded
@@ -595,6 +596,15 @@
   Windows fingerprint listing keeps the same in-root file aliases as the walk;
   the viewer's verdict history reloads when a hidden (assignment-only) mark
   changes; the histogram's `instants=1` and `group=kind` combine.
+
+- Independent integration review follow-ups: indexed media digests read through the
+  collection's checked descriptor; replay preserves decisions on unchanged media when
+  only a legacy poster diagnostic was absent. Byte-capped media keeps header dimensions
+  without opening the pixel decoder. An explicit pre-run memory opt-out no longer prevents
+  resume reuse of completed file stages; coverage warnings still name the omission.
+  Intake pivots include fractions of the final second, full-detail EVTX rows verify
+  System time against the stored field, and XLSX phonetic annotations remain searchable
+  without being presented as cell values.
 
 - A rule file or known-good feed approved for a run was re-opened by path
   when the run used it, so the file read could differ from the one approved

@@ -17,6 +17,7 @@ from unittest.mock import patch
 
 from rapidtriage.artifacts import media
 from rapidtriage.cli import main
+from rapidtriage.core import files, hash_cache
 from rapidtriage.core.artifacts import media_hash_audit_files, run_artifact_collection
 from rapidtriage.core.audit import audit_path_for
 from rapidtriage.core.run import run_triage_mode
@@ -167,6 +168,27 @@ class MediaHashPolicyTests(unittest.TestCase):
             expected = {name: hashlib.new(name, data, usedforsecurity=False).hexdigest() for name in ("md5", "sha1", "sha256")}
             self.assertEqual(rows, [(path, expected) for path in paths])
             self.assertEqual(reads, dict.fromkeys(paths, 1))
+
+    def test_indexed_media_hash_uses_the_current_checked_file_not_a_queued_digest(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            path = root / "edited.mp4"
+            path.write_bytes(b"first local revision")
+            earlier = hash_cache.compute_hashes_fresh(path, algorithms=("md5", "sha256"))
+            current = b"the current local revision"
+            path.write_bytes(current)
+            with patch.dict(os.environ, {"RAPIDTRIAGE_COLLECTION_INDEX": "1", "RAPIDTRIAGE_COLLECT_ENGINE": "python"}):
+                files.enable_evidence_path_cache(root, prefetch_hashes=False)
+                try:
+                    # Model an unverified background result from an earlier revision without
+                    # racing a real file replacement or changing the indexed file's metadata.
+                    with patch.object(hash_cache, "compute_hashes_fresh", return_value=earlier):
+                        [(hashed_path, hashes)] = media.iter_media_hashes([path])
+                    self.assertEqual(hashed_path, path)
+                    self.assertEqual(hashes["sha256"], hashlib.sha256(current).hexdigest())
+                    self.assertEqual(hashes["md5"], hashlib.md5(current, usedforsecurity=False).hexdigest())
+                finally:
+                    files.disable_evidence_path_cache(root)
 
     def test_streamed_audit_includes_rows_beyond_preview_and_profile_changes(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

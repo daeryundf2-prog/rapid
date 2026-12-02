@@ -34,3 +34,22 @@ class MemoryOmissionTests(unittest.TestCase):
                 self.assertNotIn("의존성 없음", " ".join(step["warning_messages"]))
                 report = Path(summary["outputs"]["report"]).read_text(encoding="utf-8")
                 self.assertNotIn(f"{MEMORY_RESIDUE_TASK} 수집 건너뜀: 의존성 없음", report)
+
+    def test_explicit_omission_does_not_block_resume_of_completed_file_outputs(self):
+        with TemporaryDirectory() as tmp:
+            source = Path(tmp) / "source"
+            source.mkdir()
+            (source / "memo.txt").write_text("synthetic", encoding="utf-8")
+            output = Path(tmp) / "out"
+            argv = ["run", str(source), "--mode", "seizure", "--output-dir", str(output), "--no-kakaotalk-memory"]
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(main(argv), 0)
+                self.assertEqual(main([*argv, "--resume"]), 0)
+            plan = json.loads((output / "rapidtriage-run-plan.json").read_bytes())
+            summary = json.loads((output / "rapidtriage-run-summary.json").read_bytes())
+            self.assertEqual(
+                (plan["resumed_from"]["outcome"], "files" in summary["safety"]["reused_outputs"]),
+                ("complete", True),
+            )
+            timeline = json.loads(Path(summary["outputs"]["timeline"]).read_bytes())
+            self.assertIn(MEMORY_RESIDUE_TASK, timeline["partial_kinds"])

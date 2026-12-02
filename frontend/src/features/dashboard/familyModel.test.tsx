@@ -14,9 +14,9 @@ import { installFetch, jsonResponse, renderWithClient } from "../grid/testSuppor
 import type { TreeModelNode } from "../tree/model";
 import { filterEmptyNodes } from "../tree/model";
 import type { TimelineHistogramPayload } from "../views/histogram";
-import { FamilyOverview, inclusiveTo } from "./FamilyOverview";
+import { FamilyOverview } from "./FamilyOverview";
 import { emptyFamilies, familyOverview, fitBars, OTHER_FAMILY } from "./familyModel";
-import type { ActivityBar } from "./overviewModel";
+import { type ActivityBar, inclusiveTo } from "./overviewModel";
 
 const HOUR = 3_600_000;
 const T0 = Date.parse("2026-10-17T23:00:00Z"); // 10-18 08:00 KST
@@ -40,6 +40,7 @@ function histogram(counts: Record<number, Record<string, number>>, hours = 72): 
     total_events: total,
     parsed_events: total,
     unparsed_events: 0,
+    zone_undetermined_events: 0,
     bucket_seconds: 3600,
     bucket_count: buckets.length,
     range_start: buckets[0]?.start ?? null,
@@ -213,7 +214,7 @@ describe("familyOverview", () => {
 
   it("inclusiveTo: a whole-second end becomes that last second, read whole by the server", () => {
     expect(inclusiveTo(Date.parse("2026-10-18T15:00:00Z"))).toBe("2026-10-18T14:59:59Z");
-    expect(inclusiveTo(Date.parse("2026-10-18T15:00:00.500Z"))).toBe("2026-10-18T15:00:00.499Z");
+    expect(inclusiveTo(Date.parse("2026-10-18T15:00:00.500Z"))).toBe("2026-10-18T15:00:00.499999Z");
   });
 });
 
@@ -286,7 +287,7 @@ describe("FamilyOverview (접수)", () => {
     );
     const section = await screen.findByTestId("dash-families");
     await waitFor(() => expect(within(section).getAllByTestId("dash-family")).toHaveLength(5));
-    expect(calls[0]?.url).toBe("/api/runs/r1/timeline-histogram?group=kind");
+    expect(calls[0]?.url).toBe("/api/runs/r1/timeline-histogram?group=kind&instants=1");
     // Each row is scaled to its own busiest span, and the heading says so (review #125 P3-1).
     expect(
       within(section).getByRole("heading", { name: /막대 높이는 계열마다 그 계열의 가장 많은 \S+ 기준/ }),
@@ -344,6 +345,33 @@ describe("FamilyOverview (접수)", () => {
     expect(client.getQueryData(["timeline-histogram", "r1"])).toMatchObject({ buckets: PAYLOAD.buckets });
   });
 
+  it("counts only pivotable events and discloses unknown time zones without changing the default histogram", async () => {
+    const timed = histogram({ 0: { browser: 2 } });
+    installFetch({
+      "/timeline-histogram": (url) =>
+        jsonResponse(
+          url.searchParams.get("instants") === "1"
+            ? { ...timed, total_events: 3, zone_undetermined_events: 1 }
+            : histogram({ 0: { browser: 3 } }),
+        ),
+      "/timeline": () => jsonResponse({ events: events.slice(0, 2) }),
+    });
+    const { client } = renderWithClient(
+      <FamilyOverview
+        runId="r1"
+        completed
+        events={3}
+        tree={TREE}
+        review={{ marks: [], truncated: false }}
+        reviewFailed={false}
+      />,
+    );
+    const family = await screen.findByTestId("dash-family");
+    expect(family.textContent).toContain("2건");
+    expect(screen.getByText(/시간대가 정해지지 않은 현지 시각 1건/)).toBeTruthy();
+    expect(client.getQueryData(["timeline-histogram", "r1"])).toBeUndefined();
+  });
+
   it("타임라인에서 보기 opens that family's events of its busiest day in the display zone", async () => {
     installFetch({
       "/timeline-histogram": () => jsonResponse({ ...PAYLOAD, other_sources: ["prefetch", "lnk"] }),
@@ -363,11 +391,11 @@ describe("FamilyOverview (접수)", () => {
     await waitFor(() => expect(within(section).getAllByTestId("dash-family")).toHaveLength(5));
     const rows = within(section).getAllByTestId("dash-family");
     fireEvent.click(within(rows[3] as HTMLElement).getByRole("button", { name: /^파일 가장 많은 날 10-18/ }));
-    // 10-18 00:00 KST = 10-17 15:00Z, through 23:59:59.999 KST; only the 파일 events (family=files).
+    // 10-18 00:00 KST = 10-17 15:00Z, including fractions of the last second (family=files).
     expect(useAppStore.getState().route).toMatchObject({
       collection: "timeline",
       from: "2026-10-17T15:00:00.000Z",
-      to: "2026-10-18T14:59:59.999Z",
+      to: "2026-10-18T14:59:59Z",
       family: ["files"],
     });
     // 기타 계열: the families the server folded into it.

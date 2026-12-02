@@ -171,6 +171,25 @@ class RapidTriageDocsTests(unittest.TestCase):
             ],
         )
 
+    def test_xlsx_phonetic_annotations_are_searchable_but_not_part_of_cell_values(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            path = Path(tmp_dir) / "reading.xlsx"
+            with zipfile.ZipFile(path, "w") as archive:
+                archive.writestr(
+                    "xl/sharedStrings.xml",
+                    '<sst><si><t>漢字</t><rPh sb="0" eb="2"><t>カンジ</t></rPh></si></sst>',
+                )
+                archive.writestr(
+                    "xl/worksheets/sheet.xml",
+                    '<worksheet><sheetData><row><c r="A1" t="s"><v>0</v></c>'
+                    '<c r="B1" t="inlineStr"><is><r><t>日</t></r><r><t>本</t></r>'
+                    '<rPh sb="0" eb="2"><t>ニホン</t></rPh></is></c></row></sheetData></worksheet>',
+                )
+            text = extract_text(path, "xlsx")
+            preview, _ = extract_redacted_text(path, "xlsx", include_layout=True)
+        self.assertEqual(preview.splitlines()[1], "A1: 漢字\tB1: 日本")
+        self.assertEqual(text.split(), ["漢字", "日本", "カンジ", "ニホン"])
+
     def test_xlsx_extraction_finds_worksheets_through_workbook_relationships(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             path = Path(tmp_dir) / "payments.xlsx"

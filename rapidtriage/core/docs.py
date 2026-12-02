@@ -1132,11 +1132,12 @@ def _extract_office_open_xml_text(
             max_total_bytes=max_total_bytes,
             max_member_count=max_member_count,
         )
-        shared = (
-            [_office_text(item) for item in safe_xml_fromstring(archive.read(XLSX_SHARED_STRINGS)).findall("{*}si")]
-            if has_shared
-            else []
-        )
+        shared: list[str] = []
+        phonetics: list[str] = []
+        if has_shared:
+            strings = safe_xml_fromstring(archive.read(XLSX_SHARED_STRINGS))
+            shared = [_xlsx_text(item) for item in strings.findall("{*}si")]
+            phonetics.extend(_xlsx_phonetics(strings))
         used_shared: set[int] = set()
         sections: list[str] = []
         layouts: list[str] = []
@@ -1146,6 +1147,7 @@ def _extract_office_open_xml_text(
             if kind == "xlsx":
                 heading = name if label == name else f"{label} ({name})"
                 rows, values = _xlsx_rows(root, shared, used_shared, max_chars=remaining - len(heading) - 2)
+                phonetics.extend(_xlsx_phonetics(root))
                 if rows:
                     section = "\n".join([heading, *rows])
                     remaining -= len(section) + 2
@@ -1169,6 +1171,10 @@ def _extract_office_open_xml_text(
             sections.append(" ".join(unused))
             if include_layout:
                 layouts.append("\n".join([f"{XLSX_SHARED_STRINGS} (셀이 참조하지 않는 공유 문자열)", *unused]))
+        if phonetics:
+            sections.append(" ".join(phonetics))
+            if include_layout:
+                layouts.append("\n".join(["발음 주석 (셀 값 아님)", *phonetics]))
         plain = "\n\n".join(sections)
         canonical = " ".join(plain.split())
         if canonical != plain and redact_document_text(path, canonical) != canonical:
@@ -1200,6 +1206,24 @@ def _office_text(node: ET.Element) -> str:
     return "".join(pieces)
 
 
+def _xlsx_text(node: ET.Element | None) -> str:
+    """Base or formatted cell text; phonetic runs are annotations, not the value."""
+    if node is None:
+        return ""
+    pieces: list[str] = []
+    for child in node:
+        match child.tag.rsplit("}", 1)[-1]:
+            case "t":
+                pieces.append(child.text or "")
+            case "r":
+                pieces.append(child.findtext("{*}t") or "")
+    return "".join(pieces)
+
+
+def _xlsx_phonetics(node: ET.Element) -> list[str]:
+    return [text for item in node.iterfind(".//{*}rPh/{*}t") if (text := (item.text or "").strip())]
+
+
 def _xlsx_rows(
     sheet: ET.Element, shared: list[str], used_shared: set[int], *, max_chars: int
 ) -> tuple[list[str], list[str]]:
@@ -1220,7 +1244,7 @@ def _xlsx_rows(
                     used_shared.add(index)
                     value = shared[index]
                 case "inlineStr":
-                    value = _office_text(cell)
+                    value = _xlsx_text(cell.find("{*}is"))
             if not value and (formula := cell.findtext("{*}f")):
                 value = f"={formula}"
             if value:

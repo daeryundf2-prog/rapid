@@ -4,7 +4,7 @@
  * bar per day on the case's common date axis (merged spans when the column is too narrow for one
  * bar per day), its verdict glyph counts, the busiest bucket with a three-row preview, and 이 계열만
  * / 타임라인에서 보기 (that family's events in the span). Families with no result fold into one line.
- * Data: `GET …/timeline-histogram?group=kind` (read-only), the run tree (names, empty families),
+ * Data: `GET …/timeline-histogram?group=kind&instants=1`, the run tree (names, empty families),
  * the review map (verdicts) and, per opened preview, `GET …/timeline?from&to` (read-only).
  */
 
@@ -18,6 +18,7 @@ import { useRoute, useTimezone } from "../../state/hooks";
 import { formatTimeRange, formatTimestamp, zoneShort } from "../../utils/time";
 import { fetchTimelineHistogram } from "../views/HistogramView";
 import { FAMILY_VERDICTS, type FamilyRow, familyOverview, fitBars, OTHER_FAMILY } from "./familyModel";
+import { inclusiveTo } from "./overviewModel";
 
 /** One bar is at least 2 px with a 1 px gap. */
 const BAR_PITCH = 3;
@@ -33,17 +34,6 @@ interface TimelineEvent {
   source?: string;
   event_type?: string;
   details?: Record<string, unknown>;
-}
-
-/**
- * The inclusive `to` of `[…, endMs)` for the listing APIs: the last whole second (`…:59Z`, which
- * the server reads as covering that entire second) when the end sits on a second, else the last
- * millisecond — an event at 14:59:59.9995 belongs to a bucket ending at 15:00.
- */
-export function inclusiveTo(endMs: number): string {
-  return endMs % 1000 === 0
-    ? `${new Date(endMs - 1000).toISOString().slice(0, 19)}Z`
-    : new Date(endMs - 1).toISOString();
 }
 
 /** The first three events of the family in its busiest bucket (`family=`, record order). */
@@ -119,24 +109,28 @@ export function FamilyOverview({
   const headingId = useId();
   const { route, navigate } = useRoute();
   const { timezone } = useTimezone();
-  // The same request as 날짜별 활동 above (its buckets are the same; only the keys differ).
+  // Share the intake histogram: its counts must match the time filters that open them.
   const histogram = useQuery({
-    queryKey: ["timeline-histogram", runId, "kind"],
-    queryFn: ({ signal }) => fetchTimelineHistogram(runId, signal, undefined, "kind"),
+    queryKey: ["timeline-histogram", runId, "kind", "instants"],
+    queryFn: ({ signal }) => fetchTimelineHistogram(runId, signal, undefined, "kind", true),
     enabled,
     staleTime: 60_000,
     retry: false,
   });
-  // No console consumer reads the default response's per-bucket keys (the 시간 개요 띠 and the
-  // 히스토그램 view use the buckets only), and its buckets are these: seed it, so opening the
-  // timeline after 접수 does not aggregate the whole timeline again.
+  // Seed the default timeline histogram only when no events were excluded.
+  // Its consumers use the buckets, not the grouping keys.
   const queryClient = useQueryClient();
   useEffect(() => {
     const defaultKey = ["timeline-histogram", runId];
-    if (histogram.data && queryClient.getQueryData(defaultKey) === undefined)
+    if (
+      histogram.data?.zone_undetermined_events === 0 &&
+      queryClient.getQueryData(defaultKey) === undefined
+    ) {
       queryClient.setQueryData(defaultKey, histogram.data);
+    }
   }, [histogram.data, queryClient, runId]);
   const overview = familyOverview(histogram.data, timezone, tree, review?.marks);
+  const undetermined = histogram.data?.zone_undetermined_events ?? 0;
   // Families with records but no timed event are known only once the histogram answered (or the
   // run has no timed event at all); until then every family would look untimed.
   const untimed = histogram.isSuccess || events === 0 ? overview.untimed : [];
@@ -162,16 +156,14 @@ export function FamilyOverview({
   const tz = route.tz ? { tz: route.tz } : {};
   const unitWord =
     fitted.merged || overview.unit === "range" ? "구간" : overview.unit === "day" ? "날" : "달";
-  // That family's events in the span (`family=`: 기타 계열 = the families folded into it). The link
-  // ends on the span's last millisecond, like 날짜별 활동's and the 시간 개요 띠's own bounds (which
-  // read `to` as an exact instant).
+  // Keep the same exclusive span as the preview, including fractions of its final second.
   const familyKeys = (row: FamilyRow) => (row.key === OTHER_FAMILY ? [...overview.other] : [row.key]);
   const openTimeline = (row: FamilyRow, fromMs: number, toMs: number) =>
     navigate({
       runId,
       collection: "timeline",
       from: new Date(fromMs).toISOString(),
-      to: new Date(toMs - 1).toISOString(),
+      to: inclusiveTo(toMs),
       family: familyKeys(row),
       ...tz,
     });
@@ -319,6 +311,11 @@ export function FamilyOverview({
         </span>
       </h2>
       {body}
+      {undetermined ? (
+        <p className="dash-note">
+          시간대가 정해지지 않은 현지 시각 {n(undetermined)}건은 계열 막대와 시간 범위에서 제외됩니다.
+        </p>
+      ) : null}
       {/* From the run tree, apart from the chart: a run with no timed event still lists them. The
           empty families are the tree's own (its toggle "결과 없는 계열 n개" counts the same). */}
       {completed && (empty.length || untimed.length) ? (

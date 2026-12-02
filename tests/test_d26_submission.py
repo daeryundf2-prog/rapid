@@ -659,6 +659,78 @@ class ReplayHandOffTests(unittest.TestCase):
                 carryover["summary"]["case_db_marks"], {"found": 10, "carried": 10, "not_carried": 0}, carryover["case_db_marks"]
             )
 
+    def test_replay_carries_report_mark_and_bookmark_for_unchanged_legacy_poster(self) -> None:
+        from PIL import Image
+
+        from rapidtriage.artifacts import media
+
+        profile = media.preview_image_profile
+
+        def legacy_profile(path, *, capped=True):
+            fields = profile(path, capped=capped)
+            fields.pop("reason", None)  # Pre-profile audits recorded the pixel limit without this diagnostic.
+            return fields
+
+        with tempfile.TemporaryDirectory() as temp, unittest.mock.patch.object(media, "IMAGE_MAX_PIXELS", 10):
+            base = Path(temp)
+            selected = base / "selected"
+            selected.mkdir()
+            (selected / "clip.mp4").write_bytes(b"synthetic video")
+            Image.new("RGB", (4, 3)).save(selected / "clip.png")
+            original = base / "original"
+            with unittest.mock.patch.object(media, "preview_image_profile", legacy_profile):
+                self.assertEqual(run_cli(str(selected), "--output-dir", str(original), *RUN_ARGS,
+                                         "--media-hash-profile", "full"), 0)
+            rows = review_carryover._Rows(original, str(original), str(selected))
+            index, video = next(
+                (index, row) for index, row in rows.iter_rows(
+                    original / "artifacts/rapidtriage-artifacts-media-image.json", "artifacts"
+                ) if row["artifact_type"] == "media-video"
+            )
+            self.assertEqual(video["details"]["preview_sidecars"][0]["image_profile"]["parse_status"], "pixel-limit")
+            pointer = f"/artifacts/{index}"
+            with api_test_client(RunJobStore(), case_db_roots=[temp]) as client:
+                response = client.post("/api/runs/import", json={"output_dir": str(original)})
+                self.assertEqual(response.status_code, 201, response.text)
+                run_id = response.json().get("run_id") or response.json()["run"]["run_id"]
+                counts = client.get(f"/api/runs/{run_id}/review-counts").json()
+                mark = client.post("/api/case-db/review-batch", json={
+                    "database": counts["database"], "case_id": counts["case_id"], "run_id": run_id,
+                    "targets": [{"collection": "artifacts", "kind": "media-image", "locator": pointer}],
+                    "status": "relevant", "note": "Reviewed clip", "include_in_report": True,
+                })
+                self.assertEqual(mark.json().get("updated_count"), 1, mark.text)
+                bookmark = client.post(f"/api/runs/{run_id}/bookmarks", json={
+                    "source": "artifacts:media-image", "pointer": pointer,
+                    "note": "Bookmarked clip", "include_in_report": True,
+                })
+                self.assertEqual(bookmark.status_code, 200, bookmark.text)
+
+            for unchanged in (True, False):
+                with self.subTest(unchanged=unchanged):
+                    replay = base / ("same" if unchanged else "changed")
+                    if not unchanged:
+                        Image.new("RGB", (4, 3), "red").save(selected / "clip.png")
+                    self.assertEqual(run_cli(
+                        str(selected), "--replay-audit", str(original / "rapidtriage-run-audit.json"),
+                        "--output-dir", str(replay),
+                    ), 0)
+                    receipt = json.loads((replay / "rapidtriage-review-carryover.json").read_bytes())
+                    for key in ("case_db_marks", "case_bookmarks"):
+                        with self.subTest(kind=key):
+                            entry, = receipt[key]
+                            self.assertEqual(entry["carried"], unchanged, entry)
+                            self.assertTrue(entry["include_in_report"])
+                    if unchanged:
+                        with closing(sqlite3.connect(replay / CASE_DB_FILE_NAME)) as connection:
+                            self.assertEqual(connection.execute(
+                                "SELECT note FROM review_mark WHERE include_in_report = 1"
+                            ).fetchall(), [("Reviewed clip",)])
+                        case = json.loads((replay / "rapidtriage-case.json").read_bytes())
+                        bookmark, = case["bookmarks"]
+                        self.assertEqual(bookmark["note"], "Bookmarked clip")
+                        self.assertTrue(bookmark["review"]["include_in_report"])
+
     def test_stale_bookmark_is_not_carried(self) -> None:
         # The output was rewritten after the bookmark was saved: the row at its pointer is no
         # longer the reviewed one (its saved digest differs), so the replay must not certify it.

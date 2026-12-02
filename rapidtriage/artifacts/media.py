@@ -726,6 +726,9 @@ def image_header_profile(path: Path, *, source_size: int, capped: bool, load_pix
     }
     if capped and source_size > IMAGE_MAX_SOURCE_BYTES:
         profile.update(parse_status="skipped-too-large", reason=f"Source exceeds the {IMAGE_MAX_SOURCE_BYTES} byte limit")
+        if size := header_pixel_size(path):
+            profile.update(width=size[0], height=size[1])
+        return profile
     image_module = pillow_image()
     if image_module is None:
         if not capped:
@@ -737,14 +740,11 @@ def image_header_profile(path: Path, *, source_size: int, capped: bool, load_pix
     header_size = header_pixel_size(path)
     if header_size is not None and header_size[0] * header_size[1] > pixel_limit:
         profile.update(width=header_size[0], height=header_size[1])
-        if profile["parse_status"] != "skipped-too-large":
-            profile.update(parse_status=over_limit, reason=f"Image header exceeds the {pixel_limit} pixel limit")
+        profile.update(parse_status=over_limit, reason=f"Image header exceeds the {pixel_limit} pixel limit")
         return profile
     try:
         with open_evidence_image(image_module, path) as image:
             profile.update(width=int(image.width), height=int(image.height), mode=image.mode)
-            if profile["parse_status"] == "skipped-too-large":
-                return profile
             if image.width * image.height > pixel_limit:
                 profile.update(parse_status=over_limit, reason=f"Image header exceeds the {pixel_limit} pixel limit")
             elif load_pixels:
@@ -2597,9 +2597,14 @@ def build_image_record(
     ):
         header = image_header_profile(resolved, source_size=stat_result.st_size, capped=True, load_pixels=False)
     header_status = header.get("parse_status")
-    if header_status == "decode-failed" and content_format and content_format not in DECODABLE_IMAGE_FORMATS:
-        # Unsupported containers are only probed for dimensions when already over the byte cap.
-        header_status = "skipped-too-large"
+    if (
+        header_status == "skipped-too-large" and not header.get("width")
+        and content_format in DECODABLE_IMAGE_FORMATS and pillow_image() is not None
+    ):
+        # A recognized format with an unreadable bounded header is still an
+        # unreadable image. Do not enter the decoder to classify it.
+        header_status = "decode-failed"
+        header["error"] = "Image dimensions could not be read from the header"
     # Header-only size check first in every profile: a small file can hold a huge canvas (memory
     # guard). The evidence profile's header read above already applied it.
     header_size = (
@@ -2622,6 +2627,8 @@ def build_image_record(
         })
         if header.get("width") and header.get("height"):
             details.update(width=header["width"], height=header["height"], dimension_source="image-header")
+        elif structure.get("ispe_width") and structure.get("ispe_height"):
+            details.update(width=structure["ispe_width"], height=structure["ispe_height"], dimension_source="heif-ispe")
         artifact_type = "media-image"
     elif image is None:
         decode_status, decode_reason = undecoded_reason(content_format, structure, decode_error, pixel_limit)

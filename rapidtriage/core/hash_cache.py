@@ -77,6 +77,10 @@ PrefetchedHashes = tuple[HashCacheKey, Future[dict[str, str]]]
 
 def prefetch_hashes(path: Path, pool: Executor, algorithms: tuple[str, ...]) -> PrefetchedHashes | None:
     """Start a cold digest read. The consumer records cache accesses in evidence order."""
+    # Indexed reads must use the collection's checked descriptor, not a worker
+    # opening the pathname outside the active collection context.
+    if collection_index.index_for(path) is not None:
+        return None
     resolved = path.expanduser().resolve()
     try:
         key = hash_cache_key(resolved, resolved.stat())

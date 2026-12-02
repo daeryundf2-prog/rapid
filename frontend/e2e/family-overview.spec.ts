@@ -49,6 +49,7 @@ function wideHistogram() {
     total_events: total,
     parsed_events: total,
     unparsed_events: 0,
+    zone_undetermined_events: 0,
     bucket_seconds: 6 * 3600,
     bucket_count: buckets.length,
     range_start: buckets[0]?.start,
@@ -62,7 +63,7 @@ function wideHistogram() {
 
 async function openIntake(page: Page, tz: string, { mode, wide }: { mode?: string; wide?: boolean } = {}) {
   if (wide)
-    await page.route(/\/timeline-histogram\?group=kind$/, (route) =>
+    await page.route(/\/timeline-histogram\?group=kind&instants=1$/, (route) =>
       route.fulfill({ json: wideHistogram() }),
     );
   await page.goto(`/v2/#token=${TOKEN}`);

@@ -192,10 +192,21 @@ export function eventTimestampMeaning(fields: Record<string, unknown>): string {
   const source = recordField(fields, "timestamp_source");
   if (source === "record-header")
     return "EVTX 레코드 헤더의 시각입니다. System/TimeCreated 본문에서 확인한 값은 아닙니다.";
-  // The native EVTX parser sets System/TimeCreated only when it decoded that System value.
+  // Before the native parser fixed timestamp_source, a decoded row could label the
+  // header fallback as System time. Full-detail rows retain the original System field.
+  const system = fields.binxml_system_fields;
+  const storedTime = recordField(fields, "timestamp_100ns");
+  const nativeSystemTime =
+    source === "System/TimeCreated" &&
+    (!("binxml_system_fields" in fields) ||
+      (storedTime &&
+        system &&
+        typeof system === "object" &&
+        "TimeCreated" in system &&
+        system.TimeCreated === storedTime));
   const xmlSystemTime =
     recordField(fields, "parser") === "windows-eventlog-xml" && recordField(fields, "event_created_at");
-  if (source === "System/TimeCreated" || xmlSystemTime) {
+  if (nativeSystemTime || xmlSystemTime) {
     return "이벤트가 로그에 기록된 시스템 시각입니다. 같은 행의 활동 시각이나 파일 수정 시각과는 다를 수 있습니다.";
   }
   return "표시된 시각의 원본 위치를 확인할 수 없습니다. 수집 시각이나 파일 수정 시각으로 해석하지 마세요.";

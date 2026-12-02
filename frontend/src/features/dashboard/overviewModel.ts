@@ -19,6 +19,13 @@ import type { TimelineHistogramPayload } from "../views/histogram";
 
 const n = (value: number) => value.toLocaleString("ko-KR");
 
+/** The timeline's inclusive bound for an exclusive span end, without truncating a final second. */
+export function inclusiveTo(endMs: number): string {
+  return endMs % 1000 === 0
+    ? `${new Date(endMs - 1000).toISOString().slice(0, 19)}Z`
+    : `${new Date(endMs - 1).toISOString().slice(0, -1)}999Z`;
+}
+
 // --- 먼저 할 일 ---------------------------------------------------------------
 
 export type TodoId = "hash" | "problems" | "indicators" | "report-gap";

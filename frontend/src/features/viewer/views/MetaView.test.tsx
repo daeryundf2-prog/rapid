@@ -480,6 +480,30 @@ describe("MetaView evidence-first record (viewer redesign)", () => {
     expect(explanation.textContent).not.toContain("이벤트가 로그에 기록된 시스템 시각");
   });
 
+  it.each([
+    [{}, false],
+    [{ TimeCreated: "2024-04-01T12:34:56.1234568Z" }, false],
+    [{ TimeCreated: "2024-04-01T12:34:56.1234567Z" }, true],
+  ])("checks the stored System time on full-detail EVTX rows (%j)", (system, verified) => {
+    render4624({
+      ...LOGON,
+      source_format: "evtx",
+      timestamp_status: "ok",
+      timestamp_source: "System/TimeCreated",
+      timestamp_100ns: "2024-04-01T12:34:56.1234567Z",
+      binxml_system_fields: {
+        EventID: "4624",
+        ProviderName: LOGON.provider_name,
+        Channel: LOGON.channel,
+        ...system,
+      },
+    });
+    const explanation = screen.getByRole("region", { name: "이벤트 해설" });
+    expect(explanation.textContent).toContain(
+      verified ? "이벤트가 로그에 기록된 시스템 시각" : "시각의 원본 위치를 확인할 수 없습니다",
+    );
+  });
+
   it("4624 IpAddress: ‘-’ is explained as a logon without a network origin, not an unknown remote one", () => {
     render4624({ ...LOGON, event_data: { ...LOGON.event_data, IpAddress: "-" } });
     const table = screen.getByRole("table", { name: "EventData" }).textContent ?? "";

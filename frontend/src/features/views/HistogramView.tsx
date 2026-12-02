@@ -46,15 +46,18 @@ import { EmptyState, ErrorState, LoadingCard } from "./ViewState";
 /**
  * The run's timeline histogram; `window` (inclusive ISO bounds) buckets only that range, finer;
  * `group: "kind"` keys the per-bucket counts by artifact family instead of source (계열 개요).
+ * `instantsOnly` excludes wall clocks whose time zone is unknown, like the timeline's time filter.
  */
 export function fetchTimelineHistogram(
   runId: string,
   signal?: AbortSignal,
   window?: { from: string; to: string },
   group?: "kind",
+  instantsOnly = false,
 ): Promise<TimelineHistogramPayload> {
   const params = new URLSearchParams(window);
   if (group) params.set("group", group);
+  if (instantsOnly) params.set("instants", "1");
   const text = params.toString();
   const query = text ? `?${text}` : "";
   return api<TimelineHistogramPayload>(`/api/runs/${encodeURIComponent(runId)}/timeline-histogram${query}`, {
