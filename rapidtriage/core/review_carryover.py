@@ -45,6 +45,7 @@ from .submission import iter_reference_rows
 CARRYOVER_FILE_NAME = "rapidtriage-review-carryover.json"
 CASE_JSON_FILE_NAME = "rapidtriage-case.json"
 RUN_SUMMARY_FILE_NAME = "rapidtriage-run-summary.json"
+RAW_EVENT_DATA_KEYS = frozenset({"data", "event_data"})
 
 
 class _Rows:
@@ -80,7 +81,8 @@ class _Rows:
 
     def bookmark_digest(self, pointer: str) -> Callable[[object], str]:
         # A bookmark inside the raw event payload has no generated row metadata.
-        if pointer.split("/")[3:5] == ["details", "data"]:
+        parts = pointer.split("/")
+        if len(parts) >= 5 and parts[3] == "details" and parts[4] in RAW_EVENT_DATA_KEYS:
             return source_row_sha256
         return self.replay_digest
 
@@ -128,7 +130,7 @@ class _Rows:
             return {
                 # Captured data uses source-defined keys and values, including names
                 # such as artifact_id that are generated metadata elsewhere.
-                self._normalize(key): item if key == "data" else self._normalize(item)
+                self._normalize(key): item if key in RAW_EVENT_DATA_KEYS else self._normalize(item)
                 for key, item in value.items()
                 if not _location_bound(str(key), copy_times)
             }
