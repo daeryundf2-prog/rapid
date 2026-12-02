@@ -210,15 +210,17 @@ def _without_keys_added_since(row: object, original: object) -> object:
 
 
 def _proven_export_guid(details: Mapping) -> bool:
-    """Older JSON/CSV export rows lacked the promoted ProviderGuid; the retained source column must
-    hold exactly that value."""
+    """Older JSON/CSV export rows lacked the promoted ProviderGuid. The one retained source payload
+    (``data`` in full rows, ``event_data`` in triage rows), complete, must hold exactly that value."""
     guid = details.get("provider_guid")
     if not isinstance(guid, str) or not guid or details.get("source_format") not in EXPORT_SOURCE_FORMATS:
         return False
-    data = details.get("data")
-    if not isinstance(data, Mapping):
+    if any(details.get(flag) for flag in ("provider_guid_truncated", "event_data_truncated", "event_data_truncated_fields")):
         return False
-    columns = [value for key, value in data.items() if re.sub(r"[^a-z0-9]", "", str(key).lower()) == "providerguid"]
+    payloads = [details[key] for key in ("data", "event_data") if key in details]
+    if len(payloads) != 1 or not isinstance(payloads[0], Mapping):
+        return False
+    columns = [value for key, value in payloads[0].items() if re.sub(r"[^a-z0-9]", "", str(key).lower()) == "providerguid"]
     return columns == [guid]
 
 
