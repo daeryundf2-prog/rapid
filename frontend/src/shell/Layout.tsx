@@ -525,11 +525,14 @@ function useRowTapOpensViewer(enabled: boolean): void {
  * (un)registration, and the grid's own registrations looped.
  */
 function DrawerHandle() {
-  if (useCommandState("viewer.open").disabledReason) return null;
+  const disabledReason = useCommandState("viewer.open").disabledReason;
   return (
     // A bar under the list, not a floating button over the rows' text (before-03-390).
+    // Always rendered: hiding it until a row is selected made the viewer look absent, and the
+    // bar's own disabled reason is the only place the user learns a row opens it.
     <div className="drawer-handle">
       <CommandButton command="viewer.open" label="뷰어 열기" testId="viewer-drawer-open" />
+      {disabledReason ? <span className="drawer-handle-hint">{disabledReason}</span> : null}
     </div>
   );
 }
