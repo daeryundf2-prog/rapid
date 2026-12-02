@@ -46,7 +46,7 @@ from dataclasses import dataclass, field
 from ..report_markdown import markdown_code, markdown_text
 from ..textnorm import normalize_nfc
 from .base import CaseDatabaseError, now_iso
-from .review_conflict import mark_version
+from .review_conflict import HISTORY_VERSION_SQL, mark_version
 from .review_verdict import verdict_select_sql
 from .schema import register_schema_extension, sqlite_supports_trigram
 
@@ -954,12 +954,40 @@ def memory_refs_for_target(connection: sqlite3.Connection, case_id: str, target_
 # --- stale notes and the brief --------------------------------------------------------------
 
 
-def stale_sources(connection: sqlite3.Connection, case_id: str, entries: Sequence[Mapping[str, object]]) -> list[dict[str, object]]:
+_Verdicts = Mapping[tuple[str, str], Mapping[str, object]]
+
+
+def _brief_verdicts(connection: sqlite3.Connection, case_id: str) -> _Verdicts:
+    """Read the current verdict of each distinct active citation once for the whole snapshot."""
+    rows = connection.execute(
+        "SELECT cited.target_type, cited.target_id, review_mark.status, "
+        f"{verdict_select_sql(connection)}, {HISTORY_VERSION_SQL} AS version "
+        "FROM (SELECT DISTINCT s.target_type, s.target_id FROM case_memory_source s "
+        "JOIN case_memory_entry e ON e.id = s.entry_id WHERE e.case_id = ? AND e.state = 'active') cited "
+        "LEFT JOIN review_mark ON review_mark.case_id = ? AND review_mark.target_type = cited.target_type "
+        "AND review_mark.target_id = cited.target_id",
+        (case_id, case_id),
+    )
+    return {
+        (row["target_type"], row["target_id"]): {
+            "status": str(row["status"] or "unreviewed"), "version": int(row["version"] or 0),
+            "by": str(row["status_by"] or ""), "at": str(row["status_at"] or ""),
+        } if row["target_type"] != UNRESOLVED_TARGET and row["target_id"] else {
+            "status": "", "version": 0, "by": "", "at": "",
+        }
+        for row in rows
+    }
+
+
+def stale_sources(
+    connection: sqlite3.Connection, case_id: str, entries: Sequence[Mapping[str, object]], *, verdicts: _Verdicts | None = None,
+) -> list[dict[str, object]]:
     """Cited rows of ``entries`` whose verdict changed since the note: ``{citation_id, locator, was, now, by, at}``."""
     stale: list[dict[str, object]] = []
     for entry in entries:
         for source in entry.get("sources") or []:  # type: ignore[union-attr]
-            verdict = current_verdict(connection, case_id, str(source["target_type"]), str(source["target_id"]))
+            target = str(source["target_type"]), str(source["target_id"])
+            verdict = verdicts[target] if verdicts is not None else current_verdict(connection, case_id, *target)
             if _verdict_changed(source, verdict):
                 stale.append(
                     {
@@ -1016,18 +1044,18 @@ _GROUP_TITLES = {
 
 
 def _brief_digest(
-    connection: sqlite3.Connection, case_id: str, entries: Sequence[Mapping[str, object]], budget: int
+    connection: sqlite3.Connection, case_id: str, entries: Sequence[Mapping[str, object]], budget: int, verdicts: _Verdicts
 ) -> tuple[str, int, int]:
     """``(digest, event watermark, verdict-history watermark)`` the brief is a pure function of."""
     digest = hashlib.sha256(_json({"case_id": case_id, "budget": budget}).encode("utf-8"))
     for entry in entries:
         # Citation IDs and version counters start over in another DB with the same case ID.
         # Bind the cursor to the note contents, its sources and the verdicts being displayed.
-        verdicts = [
-            current_verdict(connection, case_id, str(source["target_type"]), str(source["target_id"]))
+        cited_verdicts = [
+            verdicts[str(source["target_type"]), str(source["target_id"])]
             for source in entry["sources"]
         ] if entry["state"] == "active" else []
-        digest.update(_json([entry, verdicts]).encode("utf-8"))
+        digest.update(_json([entry, cited_verdicts]).encode("utf-8"))
     event_mark = connection.execute("SELECT COALESCE(MAX(id), 0) FROM case_memory_event WHERE case_id = ?", (case_id,)).fetchone()[0]
     # Only re-marks of cited rows move the id: a mark elsewhere in the case leaves the brief as it is.
     history_mark = connection.execute(
@@ -1175,8 +1203,9 @@ def _build_brief_snapshot(
     active = [entry for entry in entries if entry["state"] == "active"]
     counts = {state: sum(1 for entry in entries if entry["state"] == state) for state in MEMORY_STATES}
     by_kind = {kind: sum(1 for entry in active if entry["kind"] == kind) for kind in MEMORY_KINDS}
+    verdicts = _brief_verdicts(connection, case_id) if any(entry["sources"] for entry in active) else {}
     if present:
-        digest, event_mark, history_mark = _brief_digest(connection, case_id, entries, budget)
+        digest, event_mark, history_mark = _brief_digest(connection, case_id, entries, budget, verdicts)
     else:
         digest, event_mark, history_mark = hashlib.sha256(_json({"case_id": case_id, "budget": budget}).encode()).hexdigest(), 0, 0
     brief_id = _brief_id(digest, event_mark, history_mark)
@@ -1195,7 +1224,7 @@ def _build_brief_snapshot(
         text, omitted = _change_text(changes, budget)
         return {**base, "since": since.strip(), "unchanged": unchanged, "changes_since": changes, "text": text,
                 "estimated_tokens": estimate_tokens(text), "omitted_count": omitted}
-    stale = stale_sources(connection, case_id, active) if present else []
+    stale = stale_sources(connection, case_id, active, verdicts=verdicts) if present else []
     header = [
         "# 케이스 메모 브리프(분석 메모·작업 기록이며 증거가 아님. 행의 판정은 검토 표시가 정본)",
         f"케이스 {case_id} · 활성 {counts['active']}건(남은 일 {by_kind['open_item']} · 결정 {by_kind['decision']} · "
