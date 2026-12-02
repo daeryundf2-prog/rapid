@@ -57,6 +57,7 @@ from rapidtriage.artifacts.mobile.vendor import (
     service_family,
     stable_mobile_sha256,
 )
+from rapidtriage.core import files
 from rapidtriage.core.artifacts import run_artifact_collection
 
 # --- old code, verbatim (only the function names changed) ---------------------------------------
@@ -607,6 +608,73 @@ class MessengerResolveParityTest(unittest.TestCase):
             self.assertEqual(matrix["source_path"], expected)
             digest = stable_mobile_sha256({key: value for key, value in matrix.items() if key != "manifest_sha256"})
             self.assertEqual(matrix["manifest_sha256"], digest)
+
+    def test_retargeted_different_export_keeps_message_and_summaries_on_original_source(self) -> None:
+        data = b"Service,Body,MessageId\nSMS,a1,1\nSMS,a2,2\n"
+        original = self.base / "a.csv"
+        replacement = self.base / "b.csv"
+        original.write_bytes(data)
+        replacement.write_bytes(data.replace(b"SMS,a", b"SMS,b"))
+        source = self.base / "Messages.csv"
+        try:
+            source.symlink_to(original)
+        except (OSError, NotImplementedError):
+            self.skipTest("symlinks unavailable")
+
+        rows = collector.collect_mobile_export(source)
+        self.assertEqual(next(rows).details["message_text"], "a1")
+        source.unlink()
+        source.symlink_to(replacement)
+        message, summary, correlation = rows
+        self.assertEqual(message.details["message_text"], "a2")
+        expected = str(original.resolve())
+        for record in (message, summary, correlation):
+            self.assertEqual(record.path, expected)
+            self.assertEqual(record.details["source_path"], expected)
+            self.assertEqual(record.details["source_hashes"]["sha256"], hashlib.sha256(data).hexdigest())
+            self.assertEqual(record.details["mobile_schema_compatibility_matrix"]["source_path"], expected)
+        for key in ("mobile_export_source_profile", "mobile_vendor_schema_mapper_manifest", "mobile_vendor_export_validation_plan"):
+            self.assertEqual(summary.details[key]["source_path"], expected)
+
+    def test_rewritten_export_hashes_match_parsed_bytes_despite_same_cache_key(self) -> None:
+        source = self.base / "Messages.csv"
+        data = b"Service,Body,MessageId\nSMS,two,1\n"
+        source.write_bytes(data.replace(b"two", b"one"))
+        original_stat = source.stat()
+        compute_hashes(source)
+        source.write_bytes(data)
+        os.utime(source, ns=(original_stat.st_atime_ns, original_stat.st_mtime_ns))
+        row = next(collector.collect_mobile_export(source))
+        self.assertEqual(row.details["message_text"], "two")
+        self.assertEqual(row.details["source_hashes"]["sha256"], hashlib.sha256(data).hexdigest())
+
+    def test_replaced_export_with_no_remaining_citation_reports_change(self) -> None:
+        path = self.base / "Messages.csv"
+        data = b"Service,Body,MessageId\nSMS,a1,1\nSMS,a2,2\n"
+        path.write_bytes(data)
+        rows = collector.collect_mobile_export(path)
+        self.assertEqual(next(rows).details["message_text"], "a1")
+        replacement = self.base / "replacement"
+        replacement.write_bytes(data.replace(b"SMS,a", b"SMS,b"))
+        replacement.replace(path)
+        with self.assertRaisesRegex(OSError, "file changed during collection"):
+            next(rows)
+
+    def test_replaced_indexed_export_cannot_cite_cached_directory_entry(self) -> None:
+        path = self.base / "Messages.csv"
+        data = b"Service,Body,MessageId\nSMS,a1,1\nSMS,a2,2\n"
+        path.write_bytes(data)
+        with mock.patch.dict(os.environ, {"RAPIDTRIAGE_COLLECTION_INDEX": "1"}):
+            files.enable_evidence_path_cache(self.base)
+        self.addCleanup(files.disable_evidence_path_cache, self.base)
+        indexed_path, = collector.sorted_evidence_files(self.base)
+        rows = collector.collect_mobile_export(indexed_path)
+        self.assertEqual(next(rows).details["message_text"], "a1")
+        replacement = self.base / "replacement"
+        replacement.write_bytes(data.replace(b"SMS,a", b"SMS,b"))
+        replacement.replace(path)
+        with self.assertRaisesRegex(OSError, "file changed during collection"):
+            next(rows)
 
     def test_provider_rows_identical_per_service(self) -> None:
         for services in (["KakaoTalk"], ["WhatsApp"], ["SMS"], ["WhatsApp", "KakaoTalk", "SMS", "Telegram"]):

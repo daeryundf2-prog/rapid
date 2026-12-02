@@ -3,7 +3,9 @@ from __future__ import annotations
 import csv
 import json
 from collections.abc import Iterable, Mapping
+from contextlib import nullcontext
 from pathlib import Path
+from typing import TextIO
 
 from .detect import (
     detect_artifact_type,
@@ -13,27 +15,33 @@ from .helpers import (
 )
 
 
-def load_rows(path: Path) -> list[Mapping[str, object]]:
-    suffix = path.suffix.lower()
-    if suffix == ".csv":
-        return load_csv_rows(path)
-    if suffix in {".jsonl", ".ndjson"}:
-        return load_jsonl_rows(path)
-    return load_json_rows(path)
+def load_rows(path: Path, *, stream: TextIO | None = None) -> list[Mapping[str, object]]:
+    return _load_rows(path, path.suffix.lower(), stream)
 
 
 def load_csv_rows(path: Path) -> list[Mapping[str, object]]:
-    try:
-        with path.open("r", encoding="utf-8-sig", errors="replace", newline="") as handle:
-            return [dict(row) for row in csv.DictReader(handle) if any((value or "").strip() for value in row.values())]
-    except (OSError, csv.Error):
-        return []
+    return _load_rows(path, ".csv")
 
 
 def load_jsonl_rows(path: Path) -> list[Mapping[str, object]]:
-    rows: list[Mapping[str, object]] = []
+    return _load_rows(path, ".jsonl")
+
+
+def load_json_rows(path: Path) -> list[Mapping[str, object]]:
+    return _load_rows(path, ".json")
+
+
+def _load_rows(path: Path, suffix: str, stream: TextIO | None = None) -> list[Mapping[str, object]]:
     try:
-        with path.open("r", encoding="utf-8-sig", errors="replace") as handle:
+        source = nullcontext(stream) if stream is not None else path.open(
+            "r", encoding="utf-8-sig", errors="replace", newline="" if suffix == ".csv" else None,
+        )
+        with source as handle:
+            if suffix == ".csv":
+                return [dict(row) for row in csv.DictReader(handle) if any((value or "").strip() for value in row.values())]
+            if suffix not in {".jsonl", ".ndjson"}:
+                return list(extract_mapping_rows(json.load(handle)))
+            rows: list[Mapping[str, object]] = []
             for line in handle:
                 line = line.strip()
                 if not line:
@@ -44,17 +52,14 @@ def load_jsonl_rows(path: Path) -> list[Mapping[str, object]]:
                     continue
                 if isinstance(value, Mapping):
                     rows.append(flatten_mapping(value))
+            return rows
     except OSError:
+        if stream is not None:
+            # A snapshot caller owns the read and must see any I/O failure.
+            raise
         return []
-    return rows
-
-
-def load_json_rows(path: Path) -> list[Mapping[str, object]]:
-    try:
-        payload = json.loads(path.read_text(encoding="utf-8-sig", errors="replace"))
-    except (OSError, json.JSONDecodeError):
+    except (csv.Error, json.JSONDecodeError):
         return []
-    return list(extract_mapping_rows(payload))
 
 
 def extract_mapping_rows(value: object) -> Iterable[Mapping[str, object]]:

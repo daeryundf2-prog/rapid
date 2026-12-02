@@ -1,11 +1,17 @@
 from __future__ import annotations
 
+import hashlib
+import io
+import os
 import plistlib
 import sqlite3
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
+from contextlib import contextmanager
 from copy import deepcopy
 from pathlib import Path
+from typing import BinaryIO
 
+from ...core import collection_index
 from ...core.files import inner_dir_pruned_below, path_is_within
 from ...core.models import ArtifactRecord
 from ...core.sqlite_snapshot import open_sqlite_snapshot
@@ -237,11 +243,90 @@ class _SourcePath(type(Path())):  # type: ignore[misc]
         return resolved
 
 
+class _HashingReader(io.RawIOBase):
+    """Hash the raw bytes consumed by the text decoder, including BOMs and newlines."""
+
+    def __init__(self, stream: BinaryIO) -> None:
+        self.stream = stream
+        self.hashers = (hashlib.md5(usedforsecurity=False), hashlib.sha1(usedforsecurity=False), hashlib.sha256())
+
+    def readable(self) -> bool:
+        return True
+
+    def readinto(self, buffer) -> int:
+        count = self.stream.readinto(buffer)
+        chunk = memoryview(buffer)[:count]
+        for hasher in self.hashers:
+            hasher.update(chunk)
+        return count
+
+
+def _export_version(info: os.stat_result) -> tuple[int, ...]:
+    identity = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns)
+    # Windows stat and fstat can report different timestamps in st_ctime.
+    return identity if os.name == "nt" else (*identity, info.st_ctime_ns)
+
+
+@contextmanager
+def _open_export(path: Path, target: Path) -> Iterator[tuple[BinaryIO, tuple[int, ...]]]:
+    version = _export_version(target.stat())
+    with collection_index.open_content(path) as stream:
+        if _export_version(os.fstat(stream.fileno())) != version:
+            raise collection_index.ChangedDuringCollectionError(path)
+        yield stream, version
+        if _export_version(os.fstat(stream.fileno())) != version or _export_version(target.stat()) != version:
+            raise collection_index.ChangedDuringCollectionError(path)
+
+
+class _ExportSnapshot:
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        # Run-scoped evidence paths memoize stat/resolve. Check citations against live entries.
+        self.target = Path(path).resolve()
+        with _open_export(path, self.target) as (stream, self.version):
+            reader = _HashingReader(stream)
+            newline = "" if path.suffix.lower() == ".csv" else None
+            with io.TextIOWrapper(io.BufferedReader(reader), encoding="utf-8-sig", errors="replace", newline=newline) as text:
+                self.rows = load_rows(path, stream=text)
+            self.hashes = {hasher.name: hasher.hexdigest() for hasher in reader.hashers}
+        self.checked_version = self.version
+        self.matches = True
+
+    def citation(self) -> Path:
+        current = _SourcePath(self.path)
+        try:
+            target = current.resolve()
+            version = _export_version(target.stat())
+            if version != self.checked_version:
+                matches = version == self.version
+                if not matches and target != self.target and version[2] == self.version[2]:
+                    # A moved link may still cite a byte-identical copy of the export.
+                    digest = hashlib.sha256()
+                    with _open_export(self.path, target) as (stream, version):
+                        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                            digest.update(chunk)
+                    matches = digest.hexdigest() == self.hashes["sha256"]
+                self.checked_version, self.matches = version, matches
+            if self.matches:
+                return current
+        except (OSError, RuntimeError):
+            pass  # A broken or changed link can still have a valid original citation.
+
+        original = _SourcePath(self.target)
+        try:
+            if original.resolve() == self.target and _export_version(self.target.stat()) == self.version:
+                return original
+        except (OSError, RuntimeError) as exc:
+            raise collection_index.ChangedDuringCollectionError(self.path) from exc
+        raise collection_index.ChangedDuringCollectionError(self.path)
+
+
 def collect_mobile_export(path: Path, *, hint: Path | None = None, source_tool: str = "") -> Iterable[ArtifactRecord]:
     hint_path = hint if hint is not None else Path(path.name)
-    source_hashes = compute_hashes(path)
+    snapshot = _ExportSnapshot(path)
+    source_hashes = snapshot.hashes
     source_tool = source_tool or detect_source_tool(hint_path)
-    rows = load_rows(path)
+    rows = snapshot.rows
     source_format = source_format_for(path)
     vendor_manifest_profile = build_vendor_export_manifest_profile(
         path,
@@ -274,7 +359,7 @@ def collect_mobile_export(path: Path, *, hint: Path | None = None, source_tool: 
             }
         )
         yield build_record(
-            _SourcePath(path),
+            snapshot.citation(),
             artifact_type=artifact_type,
             source_index=index,
             source_hashes=source_hashes,
@@ -284,6 +369,7 @@ def collect_mobile_export(path: Path, *, hint: Path | None = None, source_tool: 
             schema_matrix_cache=schema_matrix_cache,
         )
     if emitted:
+        path = snapshot.citation()
         source_profile = build_mobile_export_source_profile(
             path=path,
             source_format=source_format,
@@ -350,7 +436,7 @@ def collect_mobile_export(path: Path, *, hint: Path | None = None, source_tool: 
             },
         )
         yield build_record(
-            path,
+            snapshot.citation(),
             artifact_type="mobile-correlation-summary",
             source_index=0,
             source_hashes=source_hashes,
