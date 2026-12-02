@@ -100,6 +100,15 @@ class CaseMemorySchemaTests(unittest.TestCase):
         self.assertIn("미연결", source_line)
         self.assertNotIn("판정 unreviewed", source_line)
 
+    def test_report_fact_heading_covers_heuristic_claims(self) -> None:
+        self.write(MemoryDraft("fact", "inferred association", claim_level="heuristic", sources=[_source()]),
+                   author="operator")
+        report = self.database.export_reviewed_items(case_id="c1", include_case_memory=True)["case_memory"]
+        heading = next(line for line in report["markdown"].splitlines() if line.startswith("### A."))
+        self.assertIn("메모상 사실", heading)
+        self.assertNotIn("관찰 기록", heading)
+        self.assertIn("추정(heuristic)", report["markdown"])
+
     def test_entries_are_append_only_except_their_state(self) -> None:
         (entry,) = self.write(MemoryDraft(kind="open_item", text="남은 일", claim_level="analyst-judgement"))
         with closing(sqlite3.connect(self.path)) as connection:
