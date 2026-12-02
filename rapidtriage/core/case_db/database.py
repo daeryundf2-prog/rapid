@@ -106,7 +106,6 @@ from .reporting import (
     build_review_export_item,
     build_synthetic_media_summary,
 )
-from .run_attribution import RUN_IMPORTED_ACTION, run_import_attribution
 from .review import (
     acquisition_metadata_to_dict,
     build_case_search_review_workflow_summary,
@@ -133,6 +132,7 @@ from .review_schema import (
 )
 from .review_undo import UNDO_OF_VERSION_KEY, check_undo_versions, undo_detail
 from .review_verdict import CarriedReviewOrigin, verdict_changed
+from .run_attribution import RUN_IMPORTED_ACTION, run_import_attribution
 from .schema import (
     apply_schema,
     artifact_fts_is_external,

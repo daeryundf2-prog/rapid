@@ -118,7 +118,7 @@ describe("files copy time (F27)", () => {
   });
 
   it("a copy-time cell carries the word 사본 with its tooltip, not italics alone", () => {
-    const { container } = render(<>{modifiedCell(copy, "2026-11-26 07:35:56 KST")}</>);
+    const { container } = render(modifiedCell(copy, "2026-11-26 07:35:56 KST"));
     const cell = container.querySelector("[data-testid=files-copy-time]") as HTMLElement;
     expect(cell.querySelector(".grid-copy-mark")?.textContent).toBe("사본");
     expect(cell.getAttribute("title")).toBe("취득 사본의 시각 — 원본 시각 아님");

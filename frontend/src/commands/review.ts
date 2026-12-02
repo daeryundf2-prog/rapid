@@ -130,7 +130,10 @@ export async function applyToContextRow(
   label: string,
   tag?: string,
 ): Promise<void> {
-  const result = await applyReviewAction(target.runId, [row], action, tag ? { tag } : {});
+  const result = await applyReviewAction(target.runId, [row], action, {
+    ...(tag ? { tag } : {}),
+    surface: "shortcut",
+  });
   const text = `${label}: 1건 처리했습니다${storeNotice(result)}`;
   announce(text);
   useAppStore.getState().showNotice(text);
