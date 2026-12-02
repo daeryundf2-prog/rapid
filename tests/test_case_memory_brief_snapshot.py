@@ -5,11 +5,17 @@ from __future__ import annotations
 import sqlite3
 import tempfile
 import unittest
+from collections import Counter
 from contextlib import closing
 from pathlib import Path
 
 from rapidtriage.core.case_db import CaseDatabase
-from rapidtriage.core.case_db.case_memory import MemoryDraft, build_brief, write_entries
+from rapidtriage.core.case_db.case_memory import (
+    MemoryDraft,
+    MemorySource,
+    build_brief,
+    write_entries,
+)
 from rapidtriage.core.run.persist import run_case_id
 
 
@@ -63,3 +69,22 @@ class CaseMemoryBriefTests(unittest.TestCase):
                         delta = build_brief(writer, case_id, since=previous["brief_id"])
                         self.assertFalse(delta["unchanged"])
                 previous = current
+
+    def test_repeated_citations_share_verdict_and_schema_reads(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            database = CaseDatabase(Path(folder) / "case.db")
+            database.create_case(case_id="sample", name="sample")
+            source = MemorySource("timeline", "", "/events/0", "event", "1", "a" * 64)
+            with database.write_transaction() as writer:
+                drafts = [MemoryDraft("fact", f"sample {index}", sources=[source]) for index in range(50)]
+                write_entries(writer, "sample", drafts, author="operator")
+            with closing(sqlite3.connect(database.path)) as reader:
+                first = build_brief(reader, "sample")
+                queries = Counter()
+                reader.set_trace_callback(lambda sql: queries.update([sql.lstrip().split()[0].upper()]))
+                delta = build_brief(reader, "sample", since=first["brief_id"])
+                reader.set_trace_callback(None)
+            self.assertTrue(delta["unchanged"])
+            self.assertEqual(delta["text"], "")
+            # Fixed case metadata reads and one batch of sources and verdicts.
+            self.assertLessEqual(queries["SELECT"] + queries["PRAGMA"], 12, queries)
