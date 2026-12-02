@@ -104,6 +104,35 @@ class FilesystemCsvHashParityTest(unittest.TestCase):
             self.assertEqual([row.details["source_hashes"] for row in rows], [{}, expected, expected])
             self.assertEqual(hash_file.call_count, 2)
 
+    def test_append_invalidates_cached_source_hash(self) -> None:
+        for indexed in (False, True):
+            with self.subTest(indexed=indexed), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                path = root / "MFT.csv"
+                path.write_bytes(b"EntryNumber,FullPath\n1,one.txt\n2,two.txt\n")
+                if indexed:
+                    index = fs.collection_index.CollectionIndex(root)
+                    self.addCleanup(index.close)
+                    index.build(
+                        lambda _: False, scan_root=root, known_good_limit=-1,
+                        media_hashes=False, files_enabled=True, scratch_dir=None,
+                    )
+                    fs.collection_index.publish(index)
+                    self.addCleanup(fs.collection_index.remove, root)
+                rows = (
+                    row for row in fs.WindowsFilesystemProvider().collect(root)
+                    if row.details.get("parser") == "windows-filesystem-import"
+                )
+                first = next(rows)
+                initial = {"sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+                self.assertEqual(first.details["source_hashes"], initial)
+                with path.open("ab") as stream:
+                    stream.write(b"3,three.txt\n")
+                remaining = list(rows)
+                self.assertEqual([row.details["source_index"] for row in remaining], [1, 2])
+                expected = {} if indexed else {"sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+                self.assertEqual([row.details["source_hashes"] for row in remaining], [expected, expected])
+
     def test_explicit_source_hashes_matches_fallback(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "mft.csv"

@@ -242,11 +242,14 @@ class WindowsFilesystemProvider:
                 continue
             rows = iter_csv_rows(path) if path.suffix.lower() == ".csv" else iter_json_rows(path)
             source_hashes: dict[str, str] | None = None
+            hashed_version = None
             for index, row in enumerate(rows):
                 if not isinstance(row, Mapping):
                     continue
-                if not source_hashes:
+                version = _import_source_version(path)
+                if not source_hashes or version is None or version != hashed_version:
                     source_hashes = file_hashes(path)
+                    hashed_version = version
                 yield build_filesystem_record(path, family, row, index, source_hashes=source_hashes)
 
 
@@ -5749,6 +5752,15 @@ def truthy(value: object) -> bool:
     if text in {"false", "no", "0", "inuse", "in use"}:
         return False
     return "deleted" in text and "not deleted" not in text
+
+
+def _import_source_version(path: Path) -> tuple[int, int, int, int, int] | None:
+    """Check the collection snapshot before reusing an import's provenance hash."""
+    try:
+        info = collection_index.validate_content(path) or path.stat()
+    except OSError:
+        return None
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
 
 
 def file_hashes(path: Path) -> dict[str, str]:
