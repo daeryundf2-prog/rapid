@@ -70,6 +70,11 @@ jobs:
       - name: Static analysis
         run: |
           python -m ruff check rapidtriage tests scripts
+          # 텍스트 파일을 encoding 없이 여는 것을 거부한다. 리눅스에서는 UTF-8 이
+          # 기본이라 통과하고 윈도우에서만 cp949 로 읽혀 한글이 조용히 깨진다 —
+          # 포렌식 결과가 틀리는데 예외도 경고도 없다. preview 규칙이라 따로 부른다
+          # (preview 를 통째로 켜면 관련 없는 수백 건이 따라온다).
+          python -m ruff check rapidtriage tests scripts --select PLW1514 --preview
           python -m vulture rapidtriage tests scripts --min-confidence 80
 
       - name: Audit Python dependencies

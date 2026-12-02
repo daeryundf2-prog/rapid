@@ -6,16 +6,15 @@ import tempfile
 import threading
 import time
 import unittest
-from types import SimpleNamespace
 from array import array
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 try:
     from fastapi.testclient import TestClient
 
-    from rapidtriage.api.app import artifact_sort, create_app
-    from rapidtriage.api.app import routes_runs
+    from rapidtriage.api.app import artifact_sort, create_app, routes_runs
     from rapidtriage.api.app.routes_runs import unknown_artifact_kinds
 
     HAS_FASTAPI = True

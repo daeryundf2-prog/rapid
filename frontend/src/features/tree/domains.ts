@@ -488,6 +488,17 @@ export const DOMAINS: readonly DomainDef[] = [
         target: a("windows-os-account", ["windows-user-profile"]),
       },
       { id: "os-system", label: "시스템 정보(Windows)", target: a("windows-system") },
+      // hosts 파일: 이름 해석을 가로채는 가장 단순한 수단이고 디스크에 남는다. 기본 윈도우
+      // hosts 는 주석뿐이라 항목이 하나라도 있으면 그 자체가 볼 거리다.
+      {
+        id: "os-hosts-file",
+        label: "hosts 파일(이름 해석)",
+        target: a("windows-system", ["hosts-entry", "hosts-file"]),
+        typeLabels: {
+          "hosts-entry": "hosts 항목",
+          "hosts-file": "hosts 파일 요약",
+        },
+      },
       {
         id: "os-sysinfo",
         label: "시스템 정보(레지스트리)",
@@ -511,6 +522,25 @@ export const DOMAINS: readonly DomainDef[] = [
         },
       },
       { id: "os-linux", label: "Linux 시스템", target: a("linux-system") },
+      {
+        id: "os-linux-users",
+        label: "Linux 사용자 계정(passwd)",
+        target: a("linux-system", ["linux-user-profile"]),
+      },
+      {
+        id: "os-linux-ssh",
+        label: "Linux SSH 키·접속 이력",
+        target: a("linux-system", ["linux-ssh-authorized-key", "linux-ssh-known-host"]),
+        typeLabels: {
+          "linux-ssh-authorized-key": "허용 공개키(authorized_keys)",
+          "linux-ssh-known-host": "접속한 호스트(known_hosts)",
+        },
+      },
+      {
+        id: "os-linux-containers",
+        label: "컨테이너(Docker)",
+        target: a("linux-system", ["linux-container-config"]),
+      },
       {
         id: "os-linux-sessions",
         label: "Linux 로그인·세션 기록",
@@ -563,9 +593,53 @@ export const DOMAINS: readonly DomainDef[] = [
         target: a("macos-knowledgec", ["macos-knowledgec-event", "macos-knowledgec-diagnostic"]),
         typeLabels: { "macos-knowledgec-event": "활동 기록", "macos-knowledgec-diagnostic": "수집 진단" },
       },
+      {
+        id: "os-macos-quarantine",
+        label: "macOS 격리 기록(파일 출처)",
+        target: a("macos-system", ["macos-quarantine-event"]),
+      },
+      {
+        id: "os-macos-tcc",
+        label: "macOS 개인정보 권한(TCC)",
+        target: a("macos-system", ["macos-tcc-permission"]),
+      },
+      {
+        id: "os-macos-launch-agent",
+        label: "macOS 자동 실행(LaunchAgent)",
+        target: a("macos-system", ["macos-launch-agent"]),
+      },
       { id: "os-installed", label: "설치 프로그램(Windows)", target: a("windows-system", ["uwp-package"]) },
-      { id: "os-installed-linux", label: "설치 패키지(Linux)", target: a("linux-system", ["linux-package"]) },
+      {
+        id: "os-installed-linux",
+        label: "설치 패키지·변경 이력(Linux)",
+        target: a("linux-system", ["linux-package", "linux-package-event"]),
+        typeLabels: {
+          "linux-package": "설치 패키지(dpkg status)",
+          "linux-package-event": "패키지 변경 기록(dpkg.log)",
+        },
+      },
       { id: "os-tasks", label: "작업 스케줄러", target: a("windows-system", ["task-scheduler-task"]) },
+      // WMI 구독 영속화(T1546.003): OBJECTS.DATA 안 클래스 표식 후보가 먼저, 저장소 파일 인벤토리가 뒤.
+      {
+        id: "os-wmi-persistence",
+        label: "WMI 구독 영속화",
+        target: {
+          ...a("windows-system", ["wmi-persistence-candidate", "wmi-repository-file"]),
+          cols: [
+            "details.marker_kind",
+            "details.source_offset",
+            "details.wql_candidates",
+            "details.command_candidates",
+            "details.parser_confidence",
+            "details.entry_name",
+          ],
+        },
+        typeLabels: {
+          "wmi-persistence-candidate": "구독 영속화 후보",
+          "wmi-repository-file": "WMI 저장소 파일",
+        },
+        note: "OBJECTS.DATA에서 찾은 클래스 이름 표식과 그 주변 문자열입니다. 오프셋으로 원본을 확인하고, 필터–소비자 연결은 별도 WMI 파서로 검증하십시오",
+      },
       { id: "os-tasks-linux", label: "cron(Linux)", target: a("linux-system", ["linux-cron-entry"]) },
       {
         id: "os-services",
@@ -605,6 +679,7 @@ export const DOMAINS: readonly DomainDef[] = [
         target: a("windows-system", [
           "thumbnail-cache-file",
           "icon-cache-file",
+          "thumbcache-entry",
           "thumbnail-cache-entry-candidate",
           "icon-cache-entry-candidate",
           "thumbnail-cache-media-candidate",
@@ -613,6 +688,7 @@ export const DOMAINS: readonly DomainDef[] = [
         typeLabels: {
           "thumbnail-cache-file": "썸네일 캐시 파일",
           "icon-cache-file": "아이콘 캐시 파일",
+          "thumbcache-entry": "썸네일 캐시 항목(복원 이미지)",
           "thumbnail-cache-entry-candidate": "썸네일 캐시 항목 후보",
           "icon-cache-entry-candidate": "아이콘 캐시 항목 후보",
           "thumbnail-cache-media-candidate": "썸네일 캐시 이미지 후보",
@@ -662,6 +738,11 @@ export const DOMAINS: readonly DomainDef[] = [
     nodes: [
       { id: "exec-prefetch", label: "Prefetch", target: a("windows-prefetch", ["prefetch-file"]) },
       {
+        id: "exec-linux-shell-history",
+        label: "Linux 셸 명령 이력",
+        target: a("linux-system", ["linux-shell-history"]),
+      },
+      {
         id: "exec-carved",
         label: `실행 파일(PE) ${CARVED_LABEL}`,
         target: carved([...CARVED_KINDS.executables]),
@@ -676,6 +757,19 @@ export const DOMAINS: readonly DomainDef[] = [
         label: "Prefetch 참조 경로",
         target: a("windows-prefetch", ["prefetch-reference"]),
         detail: true,
+      },
+      {
+        id: "exec-superfetch",
+        label: "SuperFetch(Ag*.db)",
+        target: a("windows-prefetch", ["superfetch-db"]),
+        note: "SysMain이 Prefetch 폴더에 남기는 비공개 포맷 파일입니다 — 파일 인벤토리와 경계 있는 문자열 후보만 보여 줍니다",
+      },
+      {
+        id: "exec-superfetch-candidates",
+        label: "SuperFetch 경로 후보(증거 아님)",
+        target: a("windows-prefetch", ["superfetch-path-candidate"]),
+        detail: true,
+        nonEvidence: true,
       },
       { id: "exec-all", label: "실행 흔적 전체", target: a("windows-execution") },
       {
@@ -746,13 +840,23 @@ export const DOMAINS: readonly DomainDef[] = [
         },
         nonEvidence: true,
       },
+      // LNK 와 Jump List 항목은 카탈로그에서 서로 다른 계열(shortcut · jumplist)이다. 한 노드에
+      // 섞으면 familyForTypes 가 비어 요약 4열로 떨어져, 대상 경로·볼륨 시리얼·머신 ID 가
+      // 첫 화면에서 사라진다. 노드를 둘로 나눠 각자 자기 열을 쓴다.
       {
         id: "exec-lnk",
-        label: "LNK/Jump List",
-        target: a("recent-files", ["recent-shortcut", "shell-shortcut", "jumplist-entry"]),
+        label: "LNK 바로가기",
+        target: a("recent-files", ["recent-shortcut", "shell-shortcut"]),
         typeLabels: {
           "recent-shortcut": "최근 항목 바로가기",
           "shell-shortcut": "바탕화면·시작 메뉴 바로가기",
+        },
+      },
+      {
+        id: "exec-jumplist-entries",
+        label: "Jump List 항목",
+        target: a("recent-files", ["jumplist-entry"]),
+        typeLabels: {
           "jumplist-entry": "Jump List 항목",
         },
       },
@@ -806,6 +910,18 @@ export const DOMAINS: readonly DomainDef[] = [
         id: "exec-feature-usage",
         label: "작업 표시줄 사용(FeatureUsage)",
         target: { ...a("windows-registry", ["execution-feature-usage"]), cols: ["details.user"] },
+      },
+      {
+        id: "exec-recent-apps",
+        label: "RecentApps 실행 프로그램",
+        target: { ...a("windows-registry", ["recent-apps-entry"]), cols: ["details.user"] },
+        note: "Windows 10 1607~1709에서만 기록되는 키입니다 — 이후 버전 이미지의 값은 남아 있는 과거 기록입니다",
+      },
+      {
+        id: "exec-recent-apps-items",
+        label: "RecentApps 최근 항목",
+        target: { ...a("windows-registry", ["recent-apps-item"]), cols: ["details.user"] },
+        detail: true,
       },
       {
         id: "exec-pca-files",
@@ -881,6 +997,20 @@ export const DOMAINS: readonly DomainDef[] = [
         target: carved([...CARVED_KINDS.databases]),
       },
       { id: "fs-vsc", label: "볼륨 섀도우", target: run("vsc") },
+      // \System Volume Information의 VSS 카탈로그에서 찾은 쉐도 복사본(발견·생성 시각까지).
+      {
+        id: "fs-vss-shadow-copy",
+        label: "볼륨 쉐도 복사본(발견)",
+        target: a("windows-filesystem", ["vss-shadow-copy"]),
+        note: "이미지 안 \\System Volume Information의 VSS 카탈로그가 알려주는 과거 시점 목록 — 생성 시각·식별자·스토어 파일까지이고 과거 시점 파일 내용은 복원하지 않습니다",
+      },
+      {
+        id: "fs-vss-catalog",
+        label: "볼륨 쉐도 카탈로그",
+        target: a("windows-filesystem", ["vss-store-catalog"]),
+        detail: true,
+        note: "VSS 카탈로그 파일을 읽은 결과 — 쉐도 복사본이 없거나 카탈로그가 깨졌을 때도 그 사유를 이 행에서 확인합니다",
+      },
       { id: "fs-recycle", label: "삭제/휴지통", target: a("windows-filesystem", ["recycle-bin-entry"]) },
       // R5 L2: $Boot VBR + $Volume record (VSN pivots with LNK/Prefetch volume serials).
       {
@@ -910,6 +1040,17 @@ export const DOMAINS: readonly DomainDef[] = [
           "usn-record": "USN 레코드",
           "ntfs-logfile-transaction-candidate": "$LogFile 트랜잭션 후보",
         },
+      },
+      // 디렉터리 인덱스($I30): 노드 슬랙에 남은 삭제 파일 이름 + 사용 중 항목.
+      {
+        id: "fs-indx",
+        label: "디렉터리 인덱스($I30) 삭제 이름",
+        target: a("windows-filesystem", ["indx-slack-entry", "indx-allocated-entry"]),
+        typeLabels: {
+          "indx-slack-entry": "$I30 슬랙(삭제 후보)",
+          "indx-allocated-entry": "$I30 사용 중 항목",
+        },
+        note: "디렉터리 인덱스 노드의 슬랙에 남은 $FILE_NAME 항목 — MFT 레코드가 재사용된 뒤에도 이름과 네 가지 시각이 남습니다",
       },
       {
         id: "fs-strings",
@@ -1098,6 +1239,16 @@ export const DOMAINS: readonly DomainDef[] = [
         typeLabels: { "linux-journald-entry": "저널 항목", "linux-journald-diagnostic": "수집 진단" },
       },
       {
+        id: "evt-linux-auth",
+        label: "Linux 인증 로그(auth.log·secure)",
+        target: a("linux-system", ["linux-auth-log-event"]),
+      },
+      {
+        id: "evt-linux-auditd",
+        label: "Linux 감사 기록(auditd)",
+        target: a("linux-system", ["linux-auditd-event"]),
+      },
+      {
         id: "evt-macos-unified",
         label: "macOS 통합 로그",
         target: a("macos-unified-log", ["macos-unified-log-event", "macos-unified-log-diagnostic"]),
@@ -1180,6 +1331,12 @@ export const DOMAINS: readonly DomainDef[] = [
         },
       },
       { id: "web-sessions", label: "세션", target: a("browser", ["browser-session-tab"]) },
+      // 방문 기록을 지워도 Favicons 는 따로 남는다: 지워진 뒤 "어느 사이트에 갔나" 의 마지막 흔적.
+      {
+        id: "web-favicons",
+        label: "사이트 아이콘(기록 삭제 후 잔존)",
+        target: a("browser", ["browser-favicon-mapping"]),
+      },
       { id: "web-extensions", label: "확장", target: a("browser", ["browser-extension"]) },
       { id: "web-profile", label: "프로필 계정", target: a("browser", ["browser-profile-account"]) },
       {
@@ -1192,6 +1349,19 @@ export const DOMAINS: readonly DomainDef[] = [
       { id: "web-cache", label: "캐시(WebCache)", target: a("browser", ["webcachev01-ese-file"]) },
       // r2 M3: decoded Chromium Simple Cache / blockfile / CacheStorage entries and WebCache Content rows.
       { id: "web-cache-entries", label: "캐시 항목", target: a("browser", ["browser-cache-entry"]) },
+      // Local Storage / Session Storage / IndexedDB key-value candidates: where a web app
+      // keeps login tokens, user ids and cached web mail / messenger bodies.
+      {
+        id: "web-storage-entries",
+        label: "웹 저장소 항목",
+        target: a("browser", ["browser-web-storage-entry"]),
+      },
+      {
+        id: "web-storage-origins",
+        label: "웹 저장소 출처별 요약",
+        target: a("browser", ["browser-web-storage-origin"]),
+        detail: true,
+      },
       {
         // WebCacheV01 container rows reuse the browser row types: a server-filtered view
         // (`browser=ie-edge-legacy`), counted from `/tree` field_type_counts.browser.
@@ -1367,6 +1537,10 @@ export const DOMAINS: readonly DomainDef[] = [
           },
         ]),
       },
+      // 카카오톡 메모리 분석에서 나오는 행. kakaotalk-memory 종류를 받는 노드가 없어
+      // kakaotalk-memory-dump-skipped 가 어느 노드로도 도달되지 않았다(실제 사건 수집에서 확인).
+      // 분석 제외로 판정된 덤프도 "왜 제외됐나" 가 증거라 보여야 한다.
+      { id: "msg-kakao-memory", label: "카카오톡 메모리 분석", target: a("kakaotalk-memory") },
       { id: "msg-kakao-mac", label: "카카오톡(macOS)", target: a("kakaotalk-macos") },
       { id: "msg-eml-carved", label: `이메일(EML) ${CARVED_LABEL}`, target: carved([...CARVED_KINDS.email]) },
       // windows-messenger (plan r2-communication §3.1 M1): Teams·Slack·Discord·Telegram·WhatsApp·Skype·

@@ -1,9 +1,18 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render } from "@testing-library/react";
 import type { ReactElement, ReactNode } from "react";
-import { vi } from "vitest";
+import { expect, vi } from "vitest";
 import { useGridLocalStore } from "./adapter";
 import { resetCaseDbHandles } from "./reviewActions";
+
+/** `vi.waitFor` 의 한도. 기본 1초는 **실제 시간**이고 가짜 타이머를 돌리지도 않는다
+ *  (확인: 가짜 시계 3초짜리 setTimeout 을 걸어 두면 1,001ms 에 끊긴다). 전체 스위트를
+ *  병렬로 돌리거나 다른 검사와 같이 돌리면 렌더가 1초를 넘겨, 조건이 참이 되기 전에
+ *  끊긴다 — 코드가 아니라 기계 부하를 재는 셈이다.
+ *
+ *  한도를 올려도 틀린 코드는 그대로 걸린다: 조건이 끝내 참이 되지 않으면 실패한다.
+ *  통과하는 경우는 조건이 참이 되는 즉시 끝나므로 전체 시간도 늘지 않는다. */
+export const WAIT_FOR = { timeout: 5000 } as const;
 
 export function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -34,6 +43,20 @@ export interface FetchCall {
 }
 
 type Handler = (url: URL, init: RequestInit | undefined) => Response | Promise<Response>;
+
+/**
+ * `Response.blob()` 가 돌려준 값이 Blob 인지.
+ *
+ * `expect(value).toBeInstanceOf(Blob)` 는 이 환경에서 **Blob 인데도 실패**한다. jsdom 의
+ * 전역 `Blob` 과 fetch 구현이 만든 Blob 의 생성자가 서로 다른 realm 에 있기 때문이다.
+ * 값이 아니라 환경을 본 단언이라 쓸모가 없다 — 실제로 쓰는 모양(크기·타입·text())을 본다.
+ */
+export function expectBlob(value: unknown): void {
+  const blob = value as Blob;
+  expect(typeof blob?.size).toBe("number");
+  expect(typeof blob?.type).toBe("string");
+  expect(typeof blob?.text).toBe("function");
+}
 
 /** Replace global fetch with a router keyed by a path substring; records every call. */
 export function installFetch(routes: Record<string, Handler>): FetchCall[] {

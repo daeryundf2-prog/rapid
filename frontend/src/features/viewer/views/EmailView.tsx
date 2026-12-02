@@ -32,6 +32,7 @@ interface EmailViewProps {
 export function EmailView({ runId, preview, terms, onCopy, selection }: EmailViewProps) {
   const email = preview.email || {};
   const messages = email.messages || [];
+  const threads = email.conversation_view?.threads || [];
   const diagnostics = email.parse_diagnostics || {};
   const pattern = keywordPattern(terms);
   const partial = Boolean(
@@ -67,7 +68,9 @@ export function EmailView({ runId, preview, terms, onCopy, selection }: EmailVie
           메일함 일부만 해석했습니다(크기·개수 한도). 전체 메일함으로 단정하지 마세요.
         </p>
       ) : null}
-      <p className="viewer-note">메시지 {email.message_count ?? messages.length}개</p>
+      <p className="viewer-note">
+        메시지 {email.message_count ?? messages.length}개{threads.length ? ` · 대화 ${threads.length}개` : ""}
+      </p>
       {selection && !showAll ? (
         <p
           className={"reason" in selection ? "viewer-warning" : "viewer-note"}
@@ -83,6 +86,32 @@ export function EmailView({ runId, preview, terms, onCopy, selection }: EmailVie
         </p>
       ) : null}
       {preview.redacted ? <RedactionNote /> : null}
+      {/*
+        "메일이 어떻게 왔다갔다했는지": the server already groups the mailbox into threads
+        (email.build_email_conversation_viewer) and the viewer ignored the whole payload. Each row
+        is one conversation with who was in it, when it started and ended, and how many files moved.
+      */}
+      {threads.length ? (
+        <details className="email-threads" open={threads.length <= 12} data-testid="email-threads">
+          <summary>대화 {threads.length}개 — 누가, 언제부터 언제까지</summary>
+          <ol>
+            {threads.map((thread, order) => (
+              <li key={thread.thread_id ?? `${thread.subject}-${order}`}>
+                <b>{thread.subject || "(제목 없음)"}</b>
+                <span className="email-thread-meta">
+                  메시지 {thread.message_count ?? thread.message_order?.length ?? 0}개
+                  {thread.attachment_count ? ` · 첨부 ${thread.attachment_count}개` : ""}
+                  {thread.first_date ? ` · ${thread.first_date}` : ""}
+                  {thread.last_date && thread.last_date !== thread.first_date ? ` → ${thread.last_date}` : ""}
+                </span>
+                {thread.participants?.length ? (
+                  <span className="email-thread-people">{thread.participants.join(", ")}</span>
+                ) : null}
+              </li>
+            ))}
+          </ol>
+        </details>
+      ) : null}
       {shown.map((message) => (
         <article key={message.index} className="email-message" aria-label={message.subject || "(제목 없음)"}>
           <h3 className="viewer-subtitle">{highlight(message.subject || "(제목 없음)", pattern)}</h3>
@@ -97,6 +126,13 @@ export function EmailView({ runId, preview, terms, onCopy, selection }: EmailVie
                 <dd>{message.cc}</dd>
               </>
             ) : null}
+            {/* 숨은 참조: who else got it, the first question of a leak case. */}
+            {message.bcc ? (
+              <>
+                <dt>숨은 참조</dt>
+                <dd>{message.bcc}</dd>
+              </>
+            ) : null}
             <dt>날짜</dt>
             <dd>{message.date || "—"}</dd>
             {message.message_id ? (
@@ -105,11 +141,52 @@ export function EmailView({ runId, preview, terms, onCopy, selection }: EmailVie
                 <dd className="mono">{message.message_id}</dd>
               </>
             ) : null}
+            {/* 어떻게 오갔는지: this message answers the one it names. */}
+            {message.in_reply_to ? (
+              <>
+                <dt>답장 대상</dt>
+                <dd className="mono">{message.in_reply_to}</dd>
+              </>
+            ) : null}
           </dl>
           <pre className="viewer-pre email-body">
             {highlight(message.body_preview || "(본문 없음)", pattern)}
           </pre>
           {message.body_truncated ? <p className="viewer-note">본문 앞부분만 표시했습니다.</p> : null}
+          {/* 드라이브 링크가 언제 나갔는지: the links the body carries, next to that message's date. */}
+          {(message.share_links || []).length ? (
+            <section aria-label="공유 링크" className="email-share-links">
+              <h4>공유 링크 {message.share_links?.length}개</h4>
+              <ul>
+                {(message.share_links || []).map((link) => (
+                  <li key={link.url}>
+                    <span className="email-share-host">{link.host}</span>
+                    <span className="mono email-share-url">{link.url}</span>
+                    <button
+                      type="button"
+                      className="viewer-button"
+                      onClick={() =>
+                        onCopy(
+                          // Every recipient, labelled: a To-only line reads as if no one else got it.
+                          `${message.date || ""} ${message.from || ""} → ${[
+                            ["To", message.to],
+                            ["Cc", message.cc],
+                            ["Bcc", message.bcc],
+                          ]
+                            .filter(([, value]) => value)
+                            .map(([label, value]) => `${label}: ${value}`)
+                            .join(" ")} : ${link.url}`.trim(),
+                          "공유 링크를 발신 정보와 함께 복사했습니다.",
+                        )
+                      }
+                    >
+                      링크·발신 복사
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
           {(message.attachments || []).length ? (
             <section aria-label="첨부 파일">
               <h4>첨부 {message.attachment_count ?? message.attachments?.length}개</h4>

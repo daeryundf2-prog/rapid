@@ -5690,7 +5690,7 @@ class RapidTriageOpsTests(unittest.TestCase):
             output_dir = Path(tmp_dir) / "release"
             result = subprocess.run(
                 [
-                    "python",
+                    sys.executable,
                     "scripts/build-release.py",
                     "--output-dir",
                     str(output_dir),
@@ -6799,7 +6799,7 @@ class RapidTriageOpsTests(unittest.TestCase):
 
             verify = subprocess.run(
                 [
-                    "python",
+                    sys.executable,
                     "scripts/build-release.py",
                     "--output-dir",
                     str(output_dir),
@@ -6904,7 +6904,7 @@ class RapidTriageOpsTests(unittest.TestCase):
             output_dir = Path(tmp_dir) / "crash-smoke"
             result = subprocess.run(
                 [
-                    "python",
+                    sys.executable,
                     "scripts/crash-export-smoke.py",
                     "--output-dir",
                     str(output_dir),
@@ -6942,7 +6942,7 @@ class RapidTriageOpsTests(unittest.TestCase):
             output_dir = Path(tmp_dir) / "crash-smoke"
             smoke_result = subprocess.run(
                 [
-                    "python",
+                    sys.executable,
                     "scripts/crash-export-smoke.py",
                     "--output-dir",
                     str(output_dir),
@@ -6957,7 +6957,7 @@ class RapidTriageOpsTests(unittest.TestCase):
 
             review_result = subprocess.run(
                 [
-                    "python",
+                    sys.executable,
                     "scripts/crash-redaction-review.py",
                     str(output_dir / "crash-export-smoke.json"),
                     "--json",
@@ -6988,7 +6988,7 @@ class RapidTriageOpsTests(unittest.TestCase):
             output_path = Path(tmp_dir) / "parser-sandbox-smoke.json"
             result = subprocess.run(
                 [
-                    "python",
+                    sys.executable,
                     "scripts/parser-sandbox-smoke.py",
                     "--output",
                     str(output_path),
@@ -7019,7 +7019,7 @@ class RapidTriageOpsTests(unittest.TestCase):
             output_path = Path(tmp_dir) / "security-hardening-review.json"
             result = subprocess.run(
                 [
-                    "python",
+                    sys.executable,
                     "scripts/security-hardening-review.py",
                     "--output",
                     str(output_path),
@@ -7048,7 +7048,7 @@ class RapidTriageOpsTests(unittest.TestCase):
             output_path = Path(tmp_dir) / "external-commercial-evidence.template.json"
             result = subprocess.run(
                 [
-                    "python",
+                    sys.executable,
                     "scripts/external-release-evidence-template.py",
                     "--output",
                     str(output_path),
@@ -7074,7 +7074,7 @@ class RapidTriageOpsTests(unittest.TestCase):
             output_path = Path(tmp_dir) / "hostile-evidence-containment.template.json"
             result = subprocess.run(
                 [
-                    "python",
+                    sys.executable,
                     "scripts/hostile-evidence-containment-template.py",
                     "--output",
                     str(output_path),
@@ -7100,7 +7100,7 @@ class RapidTriageOpsTests(unittest.TestCase):
             output_path = Path(tmp_dir) / "independent-operations-evidence.template.json"
             result = subprocess.run(
                 [
-                    "python",
+                    sys.executable,
                     "scripts/independent-operations-evidence-template.py",
                     "--output",
                     str(output_path),
@@ -7300,7 +7300,7 @@ class RapidTriageOpsTests(unittest.TestCase):
             output_path = Path(tmp_dir) / "dependency-monitoring.json"
             result = subprocess.run(
                 [
-                    "python",
+                    sys.executable,
                     "scripts/check-dependencies.py",
                     "--output",
                     str(output_path),
@@ -7612,7 +7612,7 @@ class RapidTriageOpsTests(unittest.TestCase):
             )
 
             result = subprocess.run(
-                ["python", "scripts/summarize-smoke.py", str(smoke_dir)],
+                [sys.executable, "scripts/summarize-smoke.py", str(smoke_dir)],
                 cwd=Path(__file__).resolve().parent.parent,
                 encoding="utf-8", text=True,
                 capture_output=True,
@@ -7649,7 +7649,7 @@ class RapidTriageOpsTests(unittest.TestCase):
             evidence_dir = root / "release-evidence"
 
             release = subprocess.run(
-                ["python", "scripts/build-release.py", "--output-dir", str(release_dir), "--skip-build"],
+                [sys.executable, "scripts/build-release.py", "--output-dir", str(release_dir), "--skip-build"],
                 cwd=repo,
                 encoding="utf-8", text=True,
                 capture_output=True,
@@ -7694,7 +7694,7 @@ class RapidTriageOpsTests(unittest.TestCase):
 
             crash_smoke = subprocess.run(
                 [
-                    "python",
+                    sys.executable,
                     "scripts/crash-export-smoke.py",
                     "--output-dir",
                     str(crash_smoke_dir),
@@ -7708,7 +7708,7 @@ class RapidTriageOpsTests(unittest.TestCase):
             self.assertEqual(crash_smoke.returncode, 0, crash_smoke.stderr)
             crash_review = subprocess.run(
                 [
-                    "python",
+                    sys.executable,
                     "scripts/crash-redaction-review.py",
                     str(crash_smoke_dir / "crash-export-smoke.json"),
                     "--json",
@@ -7721,7 +7721,7 @@ class RapidTriageOpsTests(unittest.TestCase):
             self.assertEqual(crash_review.returncode, 0, crash_review.stderr)
             parser_sandbox = subprocess.run(
                 [
-                    "python",
+                    sys.executable,
                     "scripts/parser-sandbox-smoke.py",
                     "--output",
                     str(parser_sandbox_path),
@@ -7735,7 +7735,7 @@ class RapidTriageOpsTests(unittest.TestCase):
             self.assertEqual(parser_sandbox.returncode, 0, parser_sandbox.stderr)
             dependency_monitoring = subprocess.run(
                 [
-                    "python",
+                    sys.executable,
                     "scripts/check-dependencies.py",
                     "--output",
                     str(dependency_monitoring_path),
@@ -7748,7 +7748,7 @@ class RapidTriageOpsTests(unittest.TestCase):
             self.assertEqual(dependency_monitoring.returncode, 0, dependency_monitoring.stderr)
             security_hardening = subprocess.run(
                 [
-                    "python",
+                    sys.executable,
                     "scripts/security-hardening-review.py",
                     "--output",
                     str(security_hardening_path),
@@ -7952,7 +7952,7 @@ class RapidTriageOpsTests(unittest.TestCase):
 
             result = subprocess.run(
                 [
-                    "python",
+                    sys.executable,
                     "scripts/verify-release-evidence.py",
                     "--release-dir",
                     str(release_dir),
@@ -8046,7 +8046,7 @@ class RapidTriageOpsTests(unittest.TestCase):
             evidence_dir = root / "release-evidence"
 
             release = subprocess.run(
-                ["python", "scripts/build-release.py", "--output-dir", str(release_dir), "--skip-build"],
+                [sys.executable, "scripts/build-release.py", "--output-dir", str(release_dir), "--skip-build"],
                 cwd=repo,
                 encoding="utf-8", text=True,
                 capture_output=True,
@@ -8081,7 +8081,7 @@ class RapidTriageOpsTests(unittest.TestCase):
 
             result = subprocess.run(
                 [
-                    "python",
+                    sys.executable,
                     "scripts/verify-release-evidence.py",
                     "--release-dir",
                     str(release_dir),
@@ -8124,7 +8124,7 @@ class RapidTriageOpsTests(unittest.TestCase):
             external_evidence_path = root / "external-commercial-evidence.json"
 
             release = subprocess.run(
-                ["python", "scripts/build-release.py", "--output-dir", str(release_dir), "--skip-build"],
+                [sys.executable, "scripts/build-release.py", "--output-dir", str(release_dir), "--skip-build"],
                 cwd=repo,
                 encoding="utf-8", text=True,
                 capture_output=True,
@@ -8168,7 +8168,7 @@ class RapidTriageOpsTests(unittest.TestCase):
 
             result = subprocess.run(
                 [
-                    "python",
+                    sys.executable,
                     "scripts/verify-release-evidence.py",
                     "--release-dir",
                     str(release_dir),
@@ -8210,7 +8210,7 @@ class RapidTriageOpsTests(unittest.TestCase):
             hostile_evidence_path = root / "hostile-evidence-containment.json"
 
             release = subprocess.run(
-                ["python", "scripts/build-release.py", "--output-dir", str(release_dir), "--skip-build"],
+                [sys.executable, "scripts/build-release.py", "--output-dir", str(release_dir), "--skip-build"],
                 cwd=repo,
                 encoding="utf-8", text=True,
                 capture_output=True,
@@ -8254,7 +8254,7 @@ class RapidTriageOpsTests(unittest.TestCase):
 
             result = subprocess.run(
                 [
-                    "python",
+                    sys.executable,
                     "scripts/verify-release-evidence.py",
                     "--release-dir",
                     str(release_dir),
@@ -8296,7 +8296,7 @@ class RapidTriageOpsTests(unittest.TestCase):
             independent_evidence_path = root / "independent-operations-evidence.json"
 
             release = subprocess.run(
-                ["python", "scripts/build-release.py", "--output-dir", str(release_dir), "--skip-build"],
+                [sys.executable, "scripts/build-release.py", "--output-dir", str(release_dir), "--skip-build"],
                 cwd=repo,
                 encoding="utf-8", text=True,
                 capture_output=True,
@@ -8340,7 +8340,7 @@ class RapidTriageOpsTests(unittest.TestCase):
 
             result = subprocess.run(
                 [
-                    "python",
+                    sys.executable,
                     "scripts/verify-release-evidence.py",
                     "--release-dir",
                     str(release_dir),
