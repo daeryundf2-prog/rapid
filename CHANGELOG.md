@@ -525,6 +525,28 @@
   resolved forms (#91 re-review B2)
   (`tests/test_remote_followup_paths.py`).
 
+### Removed
+
+- Root-level legacy scripts outside the package: the old dashcam renamer and
+  ingester (`dashcam-rename` and `dashcam-ingest` replace them), `hash_videos.py`,
+  `requirements-rename-dashcam.txt` (the `[dashcam]` extra replaces it) and the
+  unrelated macOS cleaner (`mac-clean.sh`, its plan and README). Also the one-off
+  screenshot scripts `frontend/rt-shot*.mjs` (they carried a hard-coded, no longer
+  valid session token) and `frontend/e2e/shots.mjs`, and the unused compatibility
+  constants `EVENT_ID_CATEGORIES` and `TIMESTAMP_EVENT_NAMES`.
+- 45 helper functions that no code, test, script or string lookup referenced,
+  including the unused ShellItem name decoders in `shellitem.py` (ShellBags
+  decodes names with `shellbags.decode_shell_item_entry`; Taskband keeps
+  `iter_shellitems`). No parser output changes.
+- The legacy v1 console (`rapidtriage/web/static/*.js`, `*.css`, `index.html`), its
+  `/legacy` and `/assets` mounts and the `RAPIDTRIAGE_CONSOLE` switch. It was kept at
+  `/legacy` for one release after the redesigned console became the default; the
+  console at `/` (and `/v2`) is unchanged. `rapidtriage doctor` now checks the
+  committed console bundle (`v2/index.html`), and the validation package's
+  recommended commands build the console instead of syntax-checking `app.js`.
+  Known-answer evidence for #79 now points at the console's virtualized grid
+  (`frontend/src/features/grid/DataGrid.tsx`); #105 no longer lists the v1 file.
+
 ### Fixed
 
 - A rule file or known-good feed approved for a run was re-opened by path

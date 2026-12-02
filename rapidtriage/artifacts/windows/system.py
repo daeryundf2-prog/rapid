@@ -16,6 +16,7 @@ from ...core.forensic_accuracy import build_accuracy_gate
 from ...core.models import ArtifactRecord
 from ...core.safe_xml import UnsafeXmlError, safe_xml_parse
 from ...core.sqlite_snapshot import sqlite_snapshot_reference
+from .._shared import read_prefix
 from .._walk import iter_evidence_paths, sorted_evidence_files
 from .antiforensics import collect_bitlocker_recovery_key_files
 from .common import (
@@ -1737,17 +1738,6 @@ def wifi_profile_risk_flags(profile: Mapping[str, object], review_profile: Mappi
     if str((profile.get("mac_randomization") or {}).get("enabled") if isinstance(profile.get("mac_randomization"), Mapping) else "").lower() == "true":
         flags.append("wifi-mac-randomization-enabled")
     return unique_preserve_order(flags)
-
-
-def decode_best_effort(blob: bytes) -> str:
-    for encoding in ("utf-8-sig", "utf-16le", "cp949", "latin-1"):
-        try:
-            text = blob.decode(encoding, errors="ignore")
-        except LookupError:
-            continue
-        if text.strip():
-            return text
-    return ""
 
 
 def collect_explorer_cache_artifacts(root: Path) -> Iterable[ArtifactRecord]:
@@ -6969,14 +6959,6 @@ def wmi_repository_pivots(
         "commercial_grade_blockers": SYSTEM_REPORT_GRADE_BLOCKERS,
         "recommended_parsers": ["PyWMIPersistenceFinder", "python-cim", "Velociraptor WMI artifacts"],
     }
-
-
-def read_prefix(path: Path, limit: int) -> bytes:
-    try:
-        with path.open("rb") as handle:
-            return handle.read(limit)
-    except OSError:
-        return b""
 
 
 def extract_ascii_strings(blob: bytes, *, min_chars: int = 5) -> list[str]:

@@ -708,7 +708,7 @@ GUI 표시 권장:
 
 ## 22. 2026-05-14 구현 반영: GUI capability model 1차 연결
 
-이번 라운드에서 단순 문서 분류를 실제 GUI 설정으로 옮겼다. `rapidtriage/web/static/app_workbench_config.js`에 `VISIBLE_FORENSIC_CAPABILITY_GROUPS`와 `VISIBLE_CAPABILITY_STATUS_LABELS`를 추가했고, `rapidtriage/web/static/app.js`의 기능 지도 카드가 각 대분류 아래의 세부 기능 단계와 상태를 같이 보여주도록 연결했다.
+이번 라운드에서 단순 문서 분류를 실제 GUI 설정으로 옮겼다. 당시 v1 콘솔의 `app_workbench_config.js`에 `VISIBLE_FORENSIC_CAPABILITY_GROUPS`와 `VISIBLE_CAPABILITY_STATUS_LABELS`를 추가했고, v1 `app.js`의 기능 지도 카드가 각 대분류 아래의 세부 기능 단계와 상태를 같이 보여주도록 연결했다. (v1 콘솔은 이후 삭제됐다. 기능 목록 API는 `rapidtriage/core/visible_capabilities.py`에 남아 있다.)
 
 완료된 점:
 
@@ -808,7 +808,7 @@ GUI 표기 방식:
 
 구현 반영:
 
-1. `rapidtriage/web/static/app_workbench_config.js`에 위 capability group과 chip을 추가했다.
+1. 당시 v1 콘솔의 `app_workbench_config.js`(이후 삭제됨)에 위 capability group과 chip을 추가했다.
 2. `rapidtriage/core/visible_capabilities.py`에도 동일 capability를 추가해 `/api/forensic-capabilities`와 `/api/runs/{run_id}/capabilities`에서 같은 taxonomy가 보인다.
 3. 정적 테스트는 대표 capability ID가 GUI 설정에 반드시 노출되는지 확인한다.
 4. API 테스트는 AnyDesk, USBSTOR/setupapi, Print Spooler 같은 샘플 artifact row가 capability signal로 잡히는지 확인한다.
@@ -1427,13 +1427,9 @@ SQLite 기반 아티팩트는 브라우저 History, 카카오톡, Sticky Notes, 
   tests/test_rapidtriage_api.py \
   tests/test_rapidtriage_web_static.py
 
-node --check rapidtriage/web/static/app.js
-node --check rapidtriage/web/static/app_workbench_config.js
-
 .venv/bin/python -m unittest \
   tests.test_rapidtriage_api.RapidTriageApiTests.test_commercial_readiness_api_returns_compact_gui_gate \
   tests.test_rapidtriage_api.RapidTriageApiTests.test_commercial_readiness_api_can_attach_internal_validation_package \
-  tests.test_rapidtriage_api.RapidTriageApiTests.test_web_console_exposes_maestro_style_artifact_workbench \
   tests.test_rapidtriage_api.RapidTriageApiTests.test_source_search_rejects_oversized_docx_member_before_expanding \
   tests.test_rapidtriage_api.RapidTriageApiTests.test_source_search_rejects_pdf_stream_that_expands_past_limit \
   tests.test_rapidtriage_web_static

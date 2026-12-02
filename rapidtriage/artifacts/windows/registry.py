@@ -13,6 +13,15 @@ from pathlib import Path
 from ...core.forensic_accuracy import build_accuracy_gate
 from ...core.models import ArtifactRecord
 from ...core.recovery import build_recovery_record
+from .._shared import (
+    counter_items,
+    decode_utf16le_string,
+    file_hashes,
+    read_u16,
+    read_u32,
+    read_u64,
+    sha256_text,
+)
 from .._walk import iter_evidence_paths, sorted_evidence_files
 from .registry_depth import (
     SECRET_PLACEHOLDER,
@@ -3600,46 +3609,6 @@ def registry_hbin_offset_for_cell(cell_offset: int) -> int:
     return HIVE_BIN_BASE_OFFSET + ((cell_offset - HIVE_BIN_BASE_OFFSET) // 4096) * 4096
 
 
-def registry_subkey_offsets_from_list(blob: bytes, list_offset: int, *, depth: int) -> list[int]:
-    if list_offset <= 0 or list_offset + 8 > len(blob) or depth > 4:
-        return []
-    cell_size = abs(read_i32(blob, list_offset))
-    if cell_size < 8 or list_offset + cell_size > len(blob):
-        return []
-    signature = blob[list_offset + 4 : list_offset + 6]
-    count = read_u16(blob, list_offset + 6)
-    if count > 8192:
-        return []
-    offsets: list[int] = []
-    if signature in {b"lf", b"lh"}:
-        cursor = list_offset + 8
-        for _ in range(count):
-            if cursor + 8 > list_offset + cell_size:
-                break
-            child = registry_relative_to_file_offset(read_u32(blob, cursor))
-            if child:
-                offsets.append(child)
-            cursor += 8
-    elif signature == b"li":
-        cursor = list_offset + 8
-        for _ in range(count):
-            if cursor + 4 > list_offset + cell_size:
-                break
-            child = registry_relative_to_file_offset(read_u32(blob, cursor))
-            if child:
-                offsets.append(child)
-            cursor += 4
-    elif signature == b"ri":
-        cursor = list_offset + 8
-        for _ in range(count):
-            if cursor + 4 > list_offset + cell_size:
-                break
-            nested = registry_relative_to_file_offset(read_u32(blob, cursor))
-            offsets.extend(registry_subkey_offsets_from_list(blob, nested, depth=depth + 1))
-            cursor += 4
-    return offsets
-
-
 def registry_value_offsets_for_key(blob: bytes, key_node: Mapping[str, object]) -> list[int]:
     value_count = int(key_node.get("value_count") or 0)
     value_list_offset = int(key_node.get("value_list_offset") or 0)
@@ -4458,10 +4427,6 @@ def stable_registry_json_sha256(value: Mapping[str, object] | Sequence[object] |
     return sha256_text(json.dumps(value, ensure_ascii=False, sort_keys=True, default=str, separators=(",", ":")))
 
 
-def sha256_text(value: str) -> str:
-    return hashlib.sha256(value.encode("utf-8", errors="replace")).hexdigest()
-
-
 def registry_key_tree_confidence(key_node: Mapping[str, object], path_confidence: str, hive_valid: bool) -> float:
     score = 0.42 if hive_valid else 0.2
     if key_node.get("allocation_status") == "allocated":
@@ -4653,54 +4618,14 @@ def extract_utf16le_strings(blob: bytes, *, min_chars: int = 4) -> list[str]:
     return strings
 
 
-def decode_utf16le_string(blob: bytes) -> str:
-    try:
-        return blob.decode("utf-16le", errors="ignore").strip("\x00\r\n\t ")
-    except UnicodeError:
-        return ""
-
-
 def filetime_to_iso(value: int) -> str:
     return filetime_to_iso_ticks(value)
-
-
-def read_u32(blob: bytes, offset: int) -> int:
-    if offset < 0 or offset + 4 > len(blob):
-        return 0
-    return int.from_bytes(blob[offset : offset + 4], "little", signed=False)
 
 
 def read_i32(blob: bytes, offset: int) -> int:
     if offset < 0 or offset + 4 > len(blob):
         return 0
     return int.from_bytes(blob[offset : offset + 4], "little", signed=True)
-
-
-def read_u16(blob: bytes, offset: int) -> int:
-    if offset < 0 or offset + 2 > len(blob):
-        return 0
-    return int.from_bytes(blob[offset : offset + 2], "little", signed=False)
-
-
-def read_u64(blob: bytes, offset: int) -> int:
-    if offset < 0 or offset + 8 > len(blob):
-        return 0
-    return int.from_bytes(blob[offset : offset + 8], "little", signed=False)
-
-
-def counter_items(counter: Counter[str], limit: int = 25) -> list[dict[str, object]]:
-    return [{"value": value, "count": count} for value, count in counter.most_common(limit)]
-
-
-def file_hashes(path: Path) -> dict[str, str]:
-    digest = hashlib.sha256()
-    try:
-        with path.open("rb") as handle:
-            for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-                digest.update(chunk)
-    except OSError:
-        return {}
-    return {"sha256": digest.hexdigest()}
 
 
 # ---------------------------------------------------------------------------

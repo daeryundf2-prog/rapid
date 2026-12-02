@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import shutil
-import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -18,8 +16,6 @@ from rapidtriage.core.hash_cache import (
     compute_hashes_fresh,
     reset_hash_cache,
 )
-
-REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 def _minimal_mft_blob(record_count: int) -> bytes:
@@ -160,29 +156,6 @@ class Stage5HashCacheIndexTests(unittest.TestCase):
         compute_hashes_cached(file_a)
         manifest = hash_cache.build_hash_cache_manifest()
         self.assertGreaterEqual(manifest["stats"]["invalidations"], 1)
-
-
-class Stage5ColumnarPaginationTests(unittest.TestCase):
-    @unittest.skipUnless(shutil.which("node"), "node is required for JavaScript pagination checks")
-    def test_columnar_pagination_propagates_next_and_previous_offsets(self) -> None:
-        script = (
-            'import { columnarPagination } from "./rapidtriage/web/static/app_utils.js";\n'
-            "const first = columnarPagination({offset: 0, limit: 200, total_count: 450, returned_count: 200, has_more: true, next_offset: 200});\n"
-            "const middle = columnarPagination({offset: 200, limit: 200, total_count: 450, returned_count: 200, has_more: true, next_offset: 400, previous_offset: 0});\n"
-            "const last = columnarPagination({offset: 400, limit: 200, total_count: 450, returned_count: 50, has_more: false, next_offset: null, previous_offset: 200});\n"
-            'if (first.previous_offset !== null || first.next_offset !== 200) throw new Error("first page offsets wrong");\n'
-            'if (middle.previous_offset !== 0 || middle.next_offset !== 400) throw new Error("middle page offsets wrong");\n'
-            'if (last.previous_offset !== 200 || last.next_offset !== null) throw new Error("last page offsets wrong");\n'
-            "const derived = columnarPagination({offset: 400, limit: 200, total_count: 450, returned_count: 50, has_more: false, next_offset: null});\n"
-            'if (derived.previous_offset !== 200) throw new Error("previous_offset fallback wrong");\n'
-        )
-        result = subprocess.run(
-            ["node", "--input-type=module", "-e", script],
-            cwd=REPO_ROOT,
-            capture_output=True,
-            text=True,
-        )
-        self.assertEqual(result.returncode, 0, result.stderr)
 
 
 if __name__ == "__main__":

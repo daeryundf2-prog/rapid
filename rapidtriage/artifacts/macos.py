@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import datetime as dt
-import hashlib
 import plistlib
 import re
 import sqlite3
@@ -9,6 +8,7 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from ..core.models import ArtifactRecord
+from ._shared import file_hashes, read_prefix
 from ._walk import iter_evidence_paths, sorted_evidence_files
 from .windows.browser import (
     build_browser_artifacts,
@@ -619,14 +619,6 @@ def contains_path_sequence(parts: tuple[str, ...], required: tuple[str, ...]) ->
     return any(parts[index : index + len(required)] == required for index in range(len(parts) - len(required) + 1))
 
 
-def read_prefix(path: Path, limit: int) -> bytes:
-    try:
-        with path.open("rb") as handle:
-            return handle.read(limit)
-    except OSError:
-        return b""
-
-
 def extract_macos_strings(blob: bytes, *, min_chars: int = 4, limit: int = 250) -> list[str]:
     strings: list[str] = []
     for pattern, encoding in ((rb"[\x20-\x7e]{4,}", "utf-8"), (rb"(?:[\x20-\x7e]\x00){4,}", "utf-16le")):
@@ -684,14 +676,3 @@ def path_modified_at(path: Path) -> str:
         return dt.datetime.fromtimestamp(path.stat().st_mtime, tz=dt.timezone.utc).isoformat()
     except OSError:
         return ""
-
-
-def file_hashes(path: Path) -> dict[str, str]:
-    digest = hashlib.sha256()
-    try:
-        with path.open("rb") as handle:
-            for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-                digest.update(chunk)
-    except OSError:
-        return {}
-    return {"sha256": digest.hexdigest()}

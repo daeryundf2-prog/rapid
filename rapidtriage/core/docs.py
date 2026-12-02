@@ -49,7 +49,7 @@ from .json_safe import json_default
 from .link_safe_walk import RootLinkGuard
 from .models import DocumentCandidate, DocumentMatch
 from .provider_progress import PROVIDER_SCAN_REPORT_EVERY
-from .rules import RuleSet, annotate_docs_payload
+from .rules import RuleSet, _extract_pdf_literal_strings, annotate_docs_payload
 from .safe_xml import safe_xml_fromstring
 from .textnorm import locate_normalized, normalize_nfc, normalize_search_text
 
@@ -1205,23 +1205,6 @@ def _decompress_pdf_stream(stream: bytes, *, max_decompressed_bytes: int) -> byt
     if len(data) + len(tail) > max_decompressed_bytes:
         raise TextExtractionTooLarge("pdf stream expands beyond text extraction size limit")
     return data + tail
-
-
-def _extract_pdf_literal_strings(blob: bytes) -> list[str]:
-    found = []
-    for raw in re.findall(rb"\((.*?)(?<!\\)\)", blob, re.DOTALL):
-        text = (
-            raw.replace(b"\\n", b"\n")
-            .replace(b"\\r", b"\r")
-            .replace(b"\\t", b"\t")
-            .replace(b"\\(", b"(")
-            .replace(b"\\)", b")")
-            .replace(b"\\\\", b"\\")
-        )
-        cleaned = text.decode("latin-1", errors="ignore").strip()
-        if cleaned:
-            found.append(cleaned)
-    return found
 
 
 def _extract_rtf_text(path: Path) -> str:

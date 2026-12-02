@@ -28,12 +28,9 @@ TEST_API_TOKEN = "rapidtriage-test-token"
 
 
 def make_static_assets(root: Path) -> None:
-    root.mkdir(parents=True, exist_ok=True)
-    (root / "index.html").write_text("<html>rapidtriage</html>", encoding="utf-8")
-    (root / "app_workbench_config.js").write_text("const WORKBENCH_SMOKE_CHECKPOINTS = [];\n", encoding="utf-8")
-    (root / "app_state.js").write_text("function storageAvailable() { return false; }\n", encoding="utf-8")
-    (root / "app.js").write_text("console.log('rapidtriage');\n", encoding="utf-8")
-    (root / "styles.css").write_text("body {}\n", encoding="utf-8")
+    (root / "v2").mkdir(parents=True, exist_ok=True)
+    (root / "v2" / "index.html").write_text("<html>rapidtriage</html>", encoding="utf-8")
+    (root / "favicon.svg").write_text("<svg/>", encoding="utf-8")
 
 
 class RapidTriageDoctorTests(unittest.TestCase):

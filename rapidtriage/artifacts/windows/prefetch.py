@@ -2112,12 +2112,6 @@ def normalize_prefetch_list_item(value: object) -> str:
     return str(value).strip()
 
 
-def read_prefetch_executable_name(blob: bytes) -> str:
-    if len(blob) < 0x12:
-        return ""
-    return blob[0x10:0x4C].decode("utf-16le", errors="replace").split("\x00", 1)[0].strip()
-
-
 def extract_utf16le_strings(blob: bytes, *, min_chars: int = 4) -> list[str]:
     strings: list[str] = []
     current = bytearray()
