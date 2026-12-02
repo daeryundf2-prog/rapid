@@ -33,6 +33,32 @@ class WmiConsumerCandidateTests(unittest.TestCase):
         self.assertIn(path, candidate["command_candidates"])
         self.assertIsNotNone(flag(candidate))
 
+    def test_external_script_file_is_a_review_candidate(self):
+        script = r"C:\Demo\notice.vbs"
+        blob = b"ActiveScriptEventConsumer\0ScriptFileName\0" + script.encode() + b"\0"
+        candidate, = wmi_persistence_candidates(wmi_repository_string_occurrences(blob))
+        self.assertEqual(candidate["script_candidates"], [script])
+        self.assertIsNotNone(flag(candidate))
+
+    def test_unquoted_command_template_keeps_arguments_after_spaced_path(self):
+        command = r"C:\Program Files\Demo\viewer.exe /?"
+        blob = ("CommandLineEventConsumer\0CommandLineTemplate\0" + command + "\0").encode("utf-16le")
+        candidate, = wmi_persistence_candidates(wmi_repository_string_occurrences(blob))
+        self.assertEqual(candidate["command_candidates"], [command])
+        self.assertIsNotNone(flag(candidate))
+
+    def test_document_path_is_not_a_script_or_command(self):
+        for marker, prop in (("ActiveScriptEventConsumer", "ScriptFileName"),
+                             ("CommandLineEventConsumer", "CommandLineTemplate")):
+            with self.subTest(marker=marker):
+                document = r"C:\Demo\meeting notes.txt"
+                blob = "\0".join((marker, prop, document)).encode()
+                candidate, = wmi_persistence_candidates(wmi_repository_string_occurrences(blob))
+                self.assertIn(document, candidate["nearby_strings"])
+                self.assertEqual(candidate["script_candidates"], [])
+                self.assertEqual(candidate["command_candidates"], [])
+                self.assertIsNone(flag(candidate))
+
     def test_legacy_candidate_needs_matching_consumer_and_command(self):
         for marker, value in (("__EventFilter", "demo.exe"),
                               ("ActiveScriptEventConsumer", "demo.exe"),

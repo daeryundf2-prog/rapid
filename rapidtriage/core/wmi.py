@@ -7,7 +7,7 @@ import re
 _SUFFIX = r"\.(?:exe|com|bat|cmd)"
 WMI_COMMAND = re.compile(
     r"^\s*(?:"
-    rf'(?:[a-z]:\\|\\\\)[^:"<>|\r\n]+{_SUFFIX}\s*$'
+    rf'(?:[a-z]:\\|\\\\)[^:"<>|\r\n]+?{_SUFFIX}'
     rf'|"[^"]+{_SUFFIX}"'
     rf"|'[^']+{_SUFFIX}'"
     rf"""|[^\s"']+{_SUFFIX}"""

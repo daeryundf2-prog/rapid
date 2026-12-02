@@ -200,6 +200,7 @@ WMI_SCRIPT_TOKEN_RE = re.compile(
     r"(?i)\b(?:CreateObject|GetObject|ActiveXObject|WScript\.Shell|WScript\.Echo|Shell\.Application"
     r"|Scripting\.FileSystemObject|ExecQuery|ExecNotificationQuery|ExecMethod)\b"
 )
+WMI_SCRIPT_FILE_RE = re.compile(r'(?i)(?:[a-z]:)?[^:"<>|*?\r\n]+[.](?:vbs|vbe|js|jse|wsf)')
 # 클래스 표식 오프셋 기준 앞뒤로 이만큼의 문자열만 같은 레코드 후보로 본다.
 WMI_PERSISTENCE_WINDOW_BYTES = 4096
 WMI_PERSISTENCE_CANDIDATE_LIMIT = 200
@@ -6849,7 +6850,12 @@ def wmi_persistence_candidates(occurrences: Sequence[Mapping[str, object]]) -> l
         script = []
         commands = []
         if matched[0][0] == "ActiveScriptEventConsumer":
-            script = [value for value in window if WMI_SCRIPT_TOKEN_RE.search(value)][:10]
+            has_script_filename = any(value.casefold() == "scriptfilename" for value in window)
+            script = [
+                value for value in window
+                if WMI_SCRIPT_TOKEN_RE.search(value)
+                or (has_script_filename and WMI_SCRIPT_FILE_RE.fullmatch(value.strip('"')))
+            ][:10]
         elif matched[0][0] == "CommandLineEventConsumer":
             commands = [value for value in window if WMI_COMMAND.match(value)][:10]
         urls = regex_candidates(window, URL_RE)[:10]
