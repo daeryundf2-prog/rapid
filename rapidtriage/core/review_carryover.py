@@ -115,7 +115,7 @@ class _Rows:
         yield from enumerate(rows if isinstance(rows, list) else [])
 
     def identity(self, row: object) -> str:
-        normalized = self._normalize(_without_engine_provenance(row))
+        normalized = self._normalize(_replay_row_content(row))
         return json.dumps(normalized, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str)
 
     def _normalize(self, value: object) -> object:
@@ -150,14 +150,22 @@ def _location_bound(key: str, copy_times: bool) -> bool:
     return copy_times and key in ("modified_at", "modified_epoch")
 
 
-def _without_engine_provenance(row: object) -> object:
-    """``row`` without the keys of its ``details`` naming the engine that decoded it (another
-    installation may run the other engine): provenance, not content, left out where artifact ids
-    leave it out. Evidence values nested deeper (EventData names) keep counting."""
+def _replay_row_content(row: object) -> object:
+    """Ignore decoder provenance and redundant promoted fields when comparing runs."""
     details = row.get("details") if isinstance(row, Mapping) else None
     if not isinstance(details, Mapping):
         return row
     kept = {key: value for key, value in details.items() if not str(key).startswith(ARTIFACT_ID_ENGINE_PROVENANCE_PREFIXES)}
+    # JSON and CSV exports retain the verbatim source columns in data. Older
+    # parsers did not promote ProviderGuid into details. Ignore the extra copy
+    # only when the source proves the exact value and column is unambiguous.
+    if (row.get("artifact_type") in ("eventlog-event", "eventlog-detection")
+            and details.get("source_format") in ("json", "jsonl", "ndjson", "csv")
+            and isinstance(data := details.get("data"), Mapping)
+            and isinstance(guid := details.get("provider_guid"), str) and guid):
+        raw_guids = [value for key, value in data.items() if re.sub(r"[^a-z0-9]", "", str(key).lower()) == "providerguid"]
+        if raw_guids == [guid]:
+            kept.pop("provider_guid")
     return {**row, "details": kept}
 
 

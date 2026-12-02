@@ -69,3 +69,24 @@ class ReplayBookmarkTests(unittest.TestCase):
         decision = self.replay_bookmark([a, b], [b, a], [b, a], "/artifacts/0/details/data")
         self.assertTrue(decision["carried"], decision)
         self.assertEqual(decision["replay_pointer"], "/artifacts/1/details/data")
+
+    def test_old_export_bookmark_accepts_only_the_same_source_guid(self):
+        from rapidtriage.artifacts.windows.eventlog import details_from_mapping
+
+        guid = "{00000000-0000-0000-0000-000000000001}"
+        other = "{00000000-0000-0000-0000-000000000002}"
+        fields = dict(EventID=9000, ProviderName="Fixture", ProviderGuid=guid, Message="plain")
+        details = details_from_mapping(
+            fields, parser="windows-eventlog-json", source_format="json",
+            source_path=Path("sample.json"), source_index=0, source_hashes={},
+        )
+        legacy = dict(details)
+        del legacy["provider_guid"]
+        for candidate, expected in (
+            ({**details, "provider_guid": other}, "row-changed"),
+            ({**details, "provider_guid": other, "data": {**fields, "ProviderGuid": other}}, "row-changed"),
+            (details, "same-pointer"),
+        ):
+            with self.subTest(candidate_guid=candidate["provider_guid"], expected=expected):
+                decision = self.replay_bookmark([legacy], [legacy], [candidate])
+                self.assertEqual(decision.get("match") or decision.get("reason"), expected)
