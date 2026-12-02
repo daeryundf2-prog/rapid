@@ -4,23 +4,24 @@ import { announce } from "../../a11y";
 import { getReviewCounts } from "../../api/caseDb";
 import { useRunLive } from "../tree/adapter";
 import { useTreeCommands } from "../tree/commands";
-import {
-  AddEvidenceDialog,
-  AddRunDialog,
-  CaseEditDialog,
-  LinkCaseDialog,
-  ProblemsDialog,
-} from "./CaseDialogs";
-import { CasePicker, DeleteCaseDialog } from "./CasePicker";
-import { CaseWizard } from "./CaseWizard";
 import { useCaseLinks, useRunCaseLink } from "./caseLink";
 import { registerCaseCommands } from "./commands";
-import { DoctorDialog } from "./DoctorDialog";
 import { useCaseDialogs } from "./dialogs";
-import { ImportDialog } from "./ImportDialog";
-import { ReportDialog } from "./ReportDialog";
-import { RunDialog } from "./RunDialog";
 import "./case.css";
+import { lazyFeature } from "../../components/lazyFeature";
+
+const AddEvidenceDialog = lazyFeature(() => import("./CaseDialogs").then((m) => m.AddEvidenceDialog));
+const AddRunDialog = lazyFeature(() => import("./CaseDialogs").then((m) => m.AddRunDialog));
+const CaseEditDialog = lazyFeature(() => import("./CaseDialogs").then((m) => m.CaseEditDialog));
+const LinkCaseDialog = lazyFeature(() => import("./CaseDialogs").then((m) => m.LinkCaseDialog));
+const ProblemsDialog = lazyFeature(() => import("./CaseDialogs").then((m) => m.ProblemsDialog));
+const CasePicker = lazyFeature(() => import("./CasePicker").then((m) => m.CasePicker));
+const DeleteCaseDialog = lazyFeature(() => import("./CasePicker").then((m) => m.DeleteCaseDialog));
+const CaseWizard = lazyFeature(() => import("./CaseWizard").then((m) => m.CaseWizard));
+const DoctorDialog = lazyFeature(() => import("./DoctorDialog").then((m) => m.DoctorDialog));
+const ImportDialog = lazyFeature(() => import("./ImportDialog").then((m) => m.ImportDialog));
+const RunDialog = lazyFeature(() => import("./RunDialog").then((m) => m.RunDialog));
+const ReportDialog = lazyFeature(() => import("./ReportDialog").then((m) => m.ReportDialog));
 
 /**
  * Mount ONCE inside the shell (S1 Layout): registers every case.* / search.* /

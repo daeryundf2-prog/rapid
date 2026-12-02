@@ -16,7 +16,7 @@ import type { IconName } from "../../icons";
 import { useRoute } from "../../state/hooks";
 import { isRunActive } from "../../state/slices/runs";
 import { useRunCaseLink } from "../case/caseLink";
-import { runEvidence, sealState } from "../case/integrity";
+import { runSeal } from "../case/integrity";
 import { useSearchState } from "../case/searchState";
 import { reviewMapKey } from "../grid/reviewMap";
 import { Card, CardEmpty, CardError, CardLoading, useCardLayout } from "./Card";
@@ -67,8 +67,12 @@ export const CARD_IDS = [
 ] as const;
 export type CardId = (typeof CARD_IDS)[number];
 
-/** Collapsed until the examiner opens them (the overview above already carries their headline). */
-export const DEFAULT_COLLAPSED_CARDS: readonly CardId[] = CARD_IDS.slice(5);
+/**
+ * Collapsed until the examiner opens them (the overview above already carries their headline).
+ * 시작할 곳 stays open: whoever opens a case for the first time must see what to do next without
+ * hunting for it (console complexity review).
+ */
+export const DEFAULT_COLLAPSED_CARDS: readonly CardId[] = CARD_IDS.slice(5).filter((id) => id !== "start");
 
 const CARD_META: Record<CardId, { title: string; icon: IconName }> = {
   "case-info": { title: "사건 정보", icon: "inbox" },
@@ -126,10 +130,10 @@ export function CaseDashboard({ runId }: { runId: string }) {
     () => keywordRows(dashboard.data?.profile.keywords ?? [], saved.data ?? []),
     [dashboard.data, saved.data],
   );
+  // The run's own evidence only: a forced or unresolved link never borrows a check (audit #1).
   const seal = useMemo(
-    () =>
-      caseDetail ? sealState(runEvidence(caseDetail.evidence, snapshot.data?.evidence_citation_id)) : null,
-    [caseDetail, snapshot.data?.evidence_citation_id],
+    () => (caseDetail ? runSeal(caseDetail.evidence, snapshot.data) : null),
+    [caseDetail, snapshot.data],
   );
   const todo = useMemo(
     () =>
@@ -488,7 +492,7 @@ export function CaseDashboard({ runId }: { runId: string }) {
                 rows={keywords}
                 enabled={completed && !layout.collapsed.includes("keywords")}
                 onOpen={(row) => {
-                  if (row.savedSearch) applySaved(row.savedSearch);
+                  if (row.savedSearch) applySaved(row.savedSearch, runId);
                   go("search", { q: row.query });
                 }}
               />

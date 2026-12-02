@@ -36,7 +36,7 @@ import {
 import { reviewerLabel } from "../features/review/author";
 import { withSubject } from "../features/review/reviewConflict";
 import { currentRowSource, type RowFocusResult } from "../features/review/rowSource";
-import { targetAsGridRow } from "../features/viewer/citation";
+import { targetAsGridRow } from "../features/viewer/reviewTarget";
 import { readStored, writeStored } from "../state/storage";
 import { useAppStore } from "../state/store";
 import { formatTimestamp } from "../utils/time";
@@ -44,6 +44,8 @@ import { NO_RUN_REASON } from "./reasons";
 import { getCommand } from "./registry";
 
 export const NO_ROW_REASON = "표시할 행이 없습니다. 그리드에서 행을 선택하세요";
+export const ALL_SELECTED_HIDDEN_REASON =
+  "선택한 행이 모두 목록에 보이지 않습니다. 필터를 풀거나 행을 다시 선택하세요";
 
 // --- scope -------------------------------------------------------------------
 
@@ -112,6 +114,11 @@ export function reviewScope(ctx?: Pick<CommandContext, "selectedRowKeys" | "runI
         runId,
         restorable: true,
       };
+    }
+    if (rows.length === 0) {
+      // Every selected row is filtered out / not loaded: nothing on screen to judge. Never fall
+      // back to the viewer's row, which is one of the hidden ones (D28-01).
+      return { ...NO_SCOPE, label: hiddenSelectionText(hidden), hidden, runId };
     }
   }
   const target = state.viewerTarget;
@@ -362,7 +369,7 @@ export function verdictDisabledReason(
 ): string | undefined {
   if (!ctx.runId) return NO_RUN_REASON;
   const scope = reviewScope(ctx);
-  if (scope.kind === "none") return NO_ROW_REASON;
+  if (scope.kind === "none") return scope.hidden > 0 ? ALL_SELECTED_HIDDEN_REASON : NO_ROW_REASON;
   for (const row of scope.rows) {
     const reason = verdictRowReason(row, action);
     if (reason) return scope.kind === "selection" ? `선택한 행 중 ${reason}` : reason;
@@ -386,7 +393,8 @@ export async function runVerdict(
   options: { tag?: string; advance?: boolean; ctx?: Pick<CommandContext, "selectedRowKeys" | "runId"> } = {},
 ): Promise<VerdictResult> {
   const scope = reviewScope(options.ctx);
-  if (scope.kind === "none" || !scope.runId) throw new Error(NO_ROW_REASON);
+  if (scope.kind === "none" || !scope.runId)
+    throw new Error(scope.hidden > 0 ? ALL_SELECTED_HIDDEN_REASON : NO_ROW_REASON);
   const runId = scope.runId;
   const source = currentRowSource();
   const before = scope.rows.map(snapshot);

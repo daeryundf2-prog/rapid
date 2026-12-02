@@ -49,6 +49,7 @@ import { makeRecordField, type RecordField, recordByteRange } from "../record";
 import { hasRecordHead } from "../recordHeadModel";
 import { eventRecordXml, hasEventRecord, RECONSTRUCTED_LABEL } from "../recordXml";
 import { isSid, useSidName } from "../sidNames";
+import { MobileMessagePanel } from "./MobileMessagePanel";
 import { isRawToken, metaLabel, metaValueLabel, sectionLabels } from "./metaLabels";
 
 export const REVIEW_LABELS: Record<ReviewStatus, string> = {
@@ -801,6 +802,9 @@ function RecordSection({
           ) : null}
         </p>
       ) : null}
+      {row?.artifactType === "mobile-message" ? (
+        <MobileMessagePanel fields={fields} partial={Boolean(partial)} />
+      ) : null}
       {layout.core.length ? (
         <section aria-label="레코드 핵심" className="meta-record-group">
           <h4>핵심</h4>
@@ -1243,33 +1247,49 @@ export function MetaView({
 
 /**
  * The run's evidence source (partition) from the dashboard query the tree / 접수 already load (same
- * key); works without a QueryClient (unit tests render MetaView bare).
+ * key); works without a QueryClient (unit tests render MetaView bare). Answers only for `runId`:
+ * while another run's answer is all there is, the state is loading or failed — never the previous
+ * run's partition beside this run's evidence number (D30-4).
  */
-function useRunEvidence(runId: string): RunDashboard["evidence_source"] | null {
+type RunEvidenceState =
+  | { status: "ok"; evidence: RunDashboard["evidence_source"] | null }
+  | { status: "loading" | "error" };
+
+function useRunEvidence(runId: string): RunEvidenceState {
   const client = useContext(QueryClientContext);
-  const key = ["run-dashboard", runId];
-  const [data, setData] = useState<RunDashboard | undefined>(() => client?.getQueryData<RunDashboard>(key));
-  // biome-ignore lint/correctness/useExhaustiveDependencies: keyed on the run
+  const [fetched, setFetched] = useState<{ runId: string; state: RunEvidenceState } | null>(null);
   useEffect(() => {
     if (!client || !runId) return;
     let live = true;
     client
-      .fetchQuery({ queryKey: key, queryFn: () => getRunDashboard(runId), staleTime: 60_000 })
-      .then((next) => {
-        if (live) setData(next);
+      .fetchQuery({
+        queryKey: ["run-dashboard", runId],
+        queryFn: () => getRunDashboard(runId),
+        staleTime: 60_000,
       })
-      .catch(() => undefined);
+      .then((next) => {
+        if (live) setFetched({ runId, state: { status: "ok", evidence: next?.evidence_source ?? null } });
+      })
+      .catch(() => {
+        if (live) setFetched({ runId, state: { status: "error" } });
+      });
     return () => {
       live = false;
     };
   }, [client, runId]);
-  return data?.evidence_source ?? null;
+  if (!client || !runId) return { status: "ok", evidence: null };
+  if (fetched?.runId === runId) return fetched.state;
+  const cached = client.getQueryData<RunDashboard>(["run-dashboard", runId]);
+  if (cached) return { status: "ok", evidence: cached.evidence_source ?? null };
+  return { status: "loading" };
 }
 
 /** Why a tail fact is absent (U-F8: never a bare dash). */
 export const TAIL_REASONS = {
   source: "없음 — 원본 파일이 없는 파생 항목입니다",
   partition: "파티션 정보 없음(폴더·논리 증거)",
+  partitionLoading: "파티션 정보를 확인하는 중…",
+  partitionError: "파티션 정보를 불러오지 못했습니다",
   recovery: "없음 — 파서가 복구 방법을 기록하지 않았습니다",
   deletion: "없음 — 할당 상태가 기록되지 않았습니다",
   offset: "없음 — 원본 안 오프셋이 기록되지 않았습니다",
@@ -1327,10 +1347,17 @@ export function EvidenceTail({
   // Decoded records carry their byte range (EVTX record offset …) when no recovery offset exists.
   const info = { ...evidenceFacts, offset: evidenceFacts.offset ?? recordByteRange(row)?.offset ?? null };
   const evidence = useRunEvidence(target.runId);
-  const partition = evidence?.partitions.find((p) => p.number === evidence.selected_partition);
+  const partition =
+    evidence.status === "ok"
+      ? evidence.evidence?.partitions.find((p) => p.number === evidence.evidence?.selected_partition)
+      : undefined;
   const partitionText = partition
     ? `파티션 ${partition.number}${partition.filesystem ? ` (${partition.filesystem.toUpperCase()})` : ""}`
-    : TAIL_REASONS.partition;
+    : evidence.status === "loading"
+      ? TAIL_REASONS.partitionLoading
+      : evidence.status === "error"
+        ? TAIL_REASONS.partitionError
+        : TAIL_REASONS.partition;
   const parser = parserText(row);
   const sourceRecord = row?.fields.sourceRecord as { output?: unknown; row_index?: unknown } | undefined;
   const origin =
@@ -1347,8 +1374,9 @@ export function EvidenceTail({
   const facts: TailFact[] = [
     {
       term: "소스",
-      // 원본도 파티션도 없으면 두 사유를 함께 적는다 (어느 쪽도 지우지 않는다).
-      missing: target.sourcePath || partition ? null : `${TAIL_REASONS.source} · ${TAIL_REASONS.partition}`,
+      // 원본도 파티션도 없으면 두 사유를 함께 적는다 (어느 쪽도 지우지 않는다). 파티션만 있어도
+      // 원본이 없다는 사유는 남긴다 (D30-21).
+      missing: target.sourcePath || partition ? null : `${TAIL_REASONS.source} · ${partitionText}`,
       value: (
         <>
           <span className="meta-tail-sub">{partitionText}</span>{" "}
@@ -1361,7 +1389,9 @@ export function EvidenceTail({
             >
               {target.sourcePath}
             </button>
-          ) : null}
+          ) : (
+            <span className="meta-tail-sub">{TAIL_REASONS.source}</span>
+          )}
         </>
       ),
     },

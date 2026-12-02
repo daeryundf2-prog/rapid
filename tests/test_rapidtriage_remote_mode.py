@@ -9,6 +9,7 @@ import unittest
 from unittest.mock import patch
 
 from rapidtriage.cli import build_parser, main, run_web_server
+from tests import no_browser  # noqa: F401 - no test opens a real browser
 
 TOKEN_ENV_KEYS = (
     "RAPIDTRIAGE_TOKEN",

@@ -8,9 +8,11 @@ from pathlib import Path
 
 from ..artifacts.media import (
     IMAGE_EXTENSIONS,
+    clear_sibling_stems_cache,
     contains_hangul,
     language_hint_for_text,
     ocr_quality_metrics,
+    stem_shared_with_sibling,
 )
 from .forensic_accuracy import build_accuracy_gate
 from .submission import compute_hashes
@@ -91,6 +93,7 @@ def build_ocr_queue(
     if not resolved_root.is_dir():
         raise OcrQueueError(f"OCR queue root must be a directory: {resolved_root}")
 
+    clear_sibling_stems_cache()  # folder listings never outlive one queue run
     previous = load_previous_queue(previous_queue) if previous_queue else {}
     previous_by_path = {
         str(item.get("source_path") or ""): item
@@ -954,11 +957,18 @@ def load_translation_sidecar(path: Path) -> dict[str, object]:
 
 
 def ocr_sidecar_candidates(path: Path) -> list[Path]:
-    candidates = [
-        path.with_name(f"{path.name}.ocr.txt"),
-        path.with_name(f"{path.stem}.ocr.txt"),
-    ]
-    candidates.extend(path.with_suffix(suffix) for suffix in OCR_SIDECAR_CANDIDATE_SUFFIXES)
+    """OCR sidecars of ``path``: ``<name>.ocr.txt``, then the stem-only ones.
+
+    A stem-only sidecar (``<stem>.ocr.txt``, ``<stem>.txt``/``.srt``/``.vtt``) is
+    offered only while no other image shares the stem (``sample.png`` and
+    ``sample.jpg``): it could belong to either. The folder is listed only when
+    such a file exists (media.stem_shared_with_sibling).
+    """
+    stem_candidates: list[Path] = [path.with_name(f"{path.stem}.ocr.txt")]
+    stem_candidates.extend(path.with_suffix(suffix) for suffix in OCR_SIDECAR_CANDIDATE_SUFFIXES)
+    candidates = [path.with_name(f"{path.name}.ocr.txt")]
+    if any(candidate.is_file() for candidate in stem_candidates) and not stem_shared_with_sibling(path):
+        candidates.extend(stem_candidates)
     seen: set[Path] = set()
     unique: list[Path] = []
     for candidate in candidates:

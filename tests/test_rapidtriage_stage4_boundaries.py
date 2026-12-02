@@ -25,6 +25,7 @@ from rapidtriage.core.cloud_api import (
     url_origin,
     validate_hop_url,
 )
+from tests import no_browser  # noqa: F401 - no test opens a real browser
 
 HAS_FASTAPI = True
 try:

@@ -49,7 +49,11 @@ EVIDENCE_INTAKE_COLUMNS = (
     ("evidence_source", "hash_expected", "TEXT NOT NULL DEFAULT ''"),
     ("evidence_source", "hash_status", "TEXT NOT NULL DEFAULT ''"),
     ("evidence_source", "hash_message", "TEXT NOT NULL DEFAULT ''"),
+    # The algorithm the expected value was compared with (md5 / sha1 / sha256; "" = no comparison).
+    ("evidence_source", "hash_algorithm", "TEXT NOT NULL DEFAULT ''"),
 )
+# Expected-value length → algorithm, the rule the hash worker compares by.
+EXPECTED_HASH_ALGORITHMS = {32: "md5", 40: "sha1", 64: "sha256"}
 
 # One statement per blank-line-separated block (apply_intake_schema executes them one by one).
 INTAKE_SCHEMA_SQL = """
@@ -434,6 +438,14 @@ class CaseIntake:
     def _evidence_payload(row: sqlite3.Row) -> dict[str, object]:
         data = _row_dict(row)
         status = str(data.get("hash_status") or "not-requested")
+        expected = str(data.get("hash_expected") or "")
+        # Only a finished comparison has one; a row hashed before the column existed was compared
+        # by the same expected-length rule.
+        compared = (
+            str(data.get("hash_algorithm") or "") or EXPECTED_HASH_ALGORITHMS.get(len(expected), "")
+            if status in ("matched", "mismatched")
+            else ""
+        )
         return {
             "citation_id": data["citation_id"],
             "case_id": data["case_id"],
@@ -443,10 +455,13 @@ class CaseIntake:
             "path": data.get("original_path") or "",
             "size_bytes": data.get("size_bytes"),
             "hash_verify": bool(data.get("hash_verify")),
-            "hash_expected": data.get("hash_expected") or "",
+            "hash_expected": expected,
             "hash_status": status,
             "hash_status_label": HASH_STATUS_LABELS.get(status, status),
             "hash_message": data.get("hash_message") or "",
+            # The algorithm the expected value was compared with ("" = no comparison was made):
+            # the seal labels a match with this one, not with SHA-256 (audit 2026-11-29 #9).
+            "hash_compared_algorithm": compared,
             "hashes": {
                 key: data.get(f"hash_{key}")
                 for key in ("md5", "sha1", "sha256")
@@ -544,8 +559,15 @@ class CaseIntake:
             return None
 
     def set_evidence_hash(
-        self, citation_id: str, *, status: str, message: str = "", digests: Mapping[str, str] | None = None
+        self,
+        citation_id: str,
+        *,
+        status: str,
+        message: str = "",
+        digests: Mapping[str, str] | None = None,
+        algorithm: str = "",
     ) -> None:
+        """Store a hash outcome; ``algorithm`` names the digest compared with the expected value."""
         digests = digests or {}
         with self.connect() as connection:
             row = connection.execute(
@@ -556,17 +578,28 @@ class CaseIntake:
             connection.execute(
                 """
                 UPDATE evidence_source
-                SET hash_status = ?, hash_message = ?,
+                SET hash_status = ?, hash_message = ?, hash_algorithm = ?,
                     hash_md5 = COALESCE(?, hash_md5), hash_sha1 = COALESCE(?, hash_sha1),
                     hash_sha256 = COALESCE(?, hash_sha256)
                 WHERE citation_id = ?
                 """,
-                (status, message, digests.get("md5"), digests.get("sha1"), digests.get("sha256"), citation_id),
+                (
+                    status,
+                    message,
+                    algorithm,
+                    digests.get("md5"),
+                    digests.get("sha1"),
+                    digests.get("sha256"),
+                    citation_id,
+                ),
             )
             if status not in ("hashing",):
+                params: dict[str, object] = {"status": status, "message": message, **dict(digests)}
+                if algorithm:
+                    params["compared_algorithm"] = algorithm
                 _audit(
                     connection, str(row[0]), "evidence.hash", target_type="evidence_source", target_id=citation_id,
-                    actor="rapidtriage", params={"status": status, "message": message, **dict(digests)},
+                    actor="rapidtriage", params=params,
                 )
 
     def mark_interrupted_hashes(self, started_before: str) -> list[str]:

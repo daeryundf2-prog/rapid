@@ -116,6 +116,24 @@ class RapidTriageOcrQueueTests(unittest.TestCase):
             self.assertEqual(item["translation_sidecar"]["target_language"], "en")
             self.assertTrue(item["quality_metrics"]["korean_text_present"])
 
+    def test_ocr_queue_never_gives_one_stem_sidecar_to_two_images(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            (root / "solo.png").write_bytes(b"png")
+            (root / "solo.hocr").write_bytes(b"x")  # not an image: no ambiguity
+            (root / "solo.txt").write_text("solo text", encoding="utf-8")
+            for name in ("sample.png", "sample.jpg"):
+                (root / name).write_bytes(b"img")
+            (root / "sample.txt").write_text("Synthetic inventory note", encoding="utf-8")
+            (root / "sample.jpg.ocr.txt").write_text("jpg ocr", encoding="utf-8")
+
+            items = {Path(str(item["source_path"])).name: item for item in build_ocr_queue(root)["items"]}
+
+            self.assertEqual(items["solo.png"]["status"], "sidecar-imported")
+            self.assertEqual(items["sample.jpg"]["status"], "sidecar-imported")
+            self.assertEqual(items["sample.jpg"]["sidecar"]["text"], "jpg ocr")
+            self.assertNotEqual(items["sample.png"]["status"], "sidecar-imported")
+
     def test_ocr_queue_cli_writes_json_and_requeues_failures(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)

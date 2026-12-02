@@ -9,7 +9,7 @@ import { NO_RUN_REASON } from "../../commands/reasons";
 import { type Command, KEY_MAP } from "../../contracts/command";
 import { stageHasViewer, stageOf } from "../../router";
 import { useAppStore } from "../../state/store";
-import { markDisabledReason, targetAsGridRow } from "../viewer/citation";
+import { markDisabledReason, targetAsGridRow } from "../viewer/reviewTarget";
 import { propagateCommand } from "./gridTools";
 import { useReviewToolsUi } from "./uiStore";
 import { useViewPrefs } from "./viewPrefs";

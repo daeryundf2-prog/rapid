@@ -60,6 +60,8 @@ enum Reader {
 struct ResidueReader {
     reader: Reader,
     failed_read: Option<(u64, u64)>,
+    #[pyo3(get)]
+    short_read: Option<(u64, u64, u64)>,
 }
 
 #[pymethods]
@@ -71,6 +73,7 @@ impl ResidueReader {
         Ok(ResidueReader {
             reader: Reader::Raw(RawReader::new(file, size, segment_bytes)),
             failed_read: None,
+            short_read: None,
         })
     }
 
@@ -97,6 +100,7 @@ impl ResidueReader {
                 threads,
             ))),
             failed_read: None,
+            short_read: None,
         })
     }
 
@@ -129,6 +133,17 @@ impl ResidueReader {
         })?;
         let next = next.map_err(|error| match error {
             ReadError::Format(message) => PyValueError::new_err(message),
+            ReadError::Short {
+                offset,
+                expected,
+                actual,
+            } => {
+                self.failed_read = Some((offset, expected));
+                self.short_read = Some((offset, expected, actual));
+                PyOSError::new_err(format!(
+                    "short read at offset {offset}: expected {expected} bytes, read {actual}"
+                ))
+            }
             ReadError::Io {
                 error,
                 offset,

@@ -47,6 +47,26 @@ describe("review map overlay", () => {
     expect(overlayReview(hit, map).reviewStatus).toBe("relevant");
   });
 
+  it("a row whose mark left the board keeps that mark's version (audit 2026-11-29 #6/#8)", () => {
+    // Cleared (or assignment-only) marks are not on the board, but every write advanced them: the
+    // next write from that row (an undo of the clear, an assignment) must expect that version, not 0.
+    const map = buildReviewMap([], true, [
+      {
+        target_type: "file_record",
+        target_id: "12",
+        version: 4,
+        collection: "files",
+        kind: "",
+        locator: "/candidates/1",
+      },
+    ]);
+    const cleared = COLLECTIONS.files.mapRow({ path: "C:/e/a.txt" }, 1, { ref: { id: "files" } });
+    const never = COLLECTIONS.files.mapRow({ path: "C:/e/b.txt" }, 2, { ref: { id: "files" } });
+    expect(overlayReview(cleared, map).fields.markVersion).toBe(4);
+    expect(overlayReview(cleared, map).reviewStatus).toBe(cleared.reviewStatus);
+    expect(overlayReview(never, map).fields.markVersion).toBe(0);
+  });
+
   it("grid rows show the stored case-DB status after a reload (GET /review-map)", async () => {
     installFetch({
       "/files": filesHandler(5),
