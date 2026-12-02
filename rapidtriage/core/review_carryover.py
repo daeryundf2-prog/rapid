@@ -173,6 +173,8 @@ ADDED_PROVENANCE_DETAIL_KEYS = frozenset(
         "record_header_filetime", "timestamp_filetime",
     }
 )
+EVENT_ROW_TYPES = frozenset({"eventlog-event", "eventlog-detection"})
+EXPORT_SOURCE_FORMATS = frozenset({"json", "jsonl", "ndjson", "csv"})
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 
 
@@ -198,11 +200,26 @@ def _without_keys_added_since(row: object, original: object) -> object:
     before = original.get("details") if isinstance(original, Mapping) else None
     before = before if isinstance(before, Mapping) else {}
     added = {key for key in ADDED_PROVENANCE_DETAIL_KEYS if key in details and key not in before}
+    if "provider_guid" not in before and row.get("artifact_type") in EVENT_ROW_TYPES and _proven_export_guid(details):
+        added.add("provider_guid")
     if added:
         details = {key: value for key, value in details.items() if key not in added}
     if row.get("artifact_type") in ("media-video", "media-audio"):
         details = _without_added_poster_reasons(details, before)
     return row if details is row.get("details") else {**row, "details": details}
+
+
+def _proven_export_guid(details: Mapping) -> bool:
+    """Older JSON/CSV export rows lacked the promoted ProviderGuid; the retained source column must
+    hold exactly that value."""
+    guid = details.get("provider_guid")
+    if not isinstance(guid, str) or not guid or details.get("source_format") not in EXPORT_SOURCE_FORMATS:
+        return False
+    data = details.get("data")
+    if not isinstance(data, Mapping):
+        return False
+    columns = [value for key, value in data.items() if re.sub(r"[^a-z0-9]", "", str(key).lower()) == "providerguid"]
+    return columns == [guid]
 
 
 def _legacy_evtx_comparison(

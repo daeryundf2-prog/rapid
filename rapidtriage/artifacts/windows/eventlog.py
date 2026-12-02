@@ -8541,7 +8541,8 @@ def normalize_event_details(
         "source_index": source_index,
         "source_hashes": dict(source_hashes),
         "provider_name": provider_name,
-        **({"provider_guid": provider_guid} if provider_guid else {}),
+        # Native rows insert this field with their BinXML metadata in the established JSONL order.
+        **({"provider_guid": provider_guid} if provider_guid and not is_native_evtx else {}),
         "event_id": normalized_event_id,
         "event_category": category,
         "event_family": event_family,
