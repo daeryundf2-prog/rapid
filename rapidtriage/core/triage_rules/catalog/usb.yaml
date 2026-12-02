@@ -6,6 +6,7 @@ families:
   - windows-usb-device
   - registry-usb
   - usb-setupapi-device-install-candidate
+  - usb-setupapi-device
   core_columns:
   - key: first_install_at
     label: 최초 설치
@@ -41,11 +42,21 @@ families:
     label: 장치 종류
     aliases:
     - device_class_id
-  aux_columns:
+  # 마지막 연결·분리와 드라이브 문자는 USB 사건이 묻는 바로 그것이다. 보조 열이라
+  # 기본 화면에 없었고, 분석관이 열 메뉴를 열어야 "언제 꽂았나"를 볼 수 있었다.
+  - key: last_arrival_at
+    label: 마지막 연결
+    format: time
+    ts_kind: last-connected
+  - key: last_removal_at
+    label: 마지막 분리
+    format: time
+    ts_kind: last-removal
   - key: drive_letters
     label: 드라이브 문자
     aliases:
     - drive_letter
+  aux_columns:
   - key: volume_guids
     semantic: device
     label: 볼륨 GUID
@@ -74,14 +85,6 @@ families:
     label: 설치
     format: time
     ts_kind: installed
-  - key: last_arrival_at
-    label: 마지막 연결
-    format: time
-    ts_kind: last-connected
-  - key: last_removal_at
-    label: 마지막 분리
-    format: time
-    ts_kind: last-removal
   - key: usb_key_last_written_at
     label: 키 마지막 기록
     aliases:

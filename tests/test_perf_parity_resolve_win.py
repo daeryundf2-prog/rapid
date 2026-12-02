@@ -474,9 +474,9 @@ class WebcacheBaseResolveOnceParityTests(unittest.TestCase):
         webcache.parent.mkdir(parents=True)
         local = webcache.parent.parent
         outside = root / "examiner-secret.txt"
-        outside.write_text("not evidence")
+        outside.write_text("not evidence", encoding="utf-8")
         (root / "outside-dir").mkdir()
-        (root / "outside-dir" / "secret.txt").write_text("not evidence")
+        (root / "outside-dir" / "secret.txt").write_text("not evidence", encoding="utf-8")
         if ie == "dir":
             base = local / "INetCache" / "IE"
             base.mkdir(parents=True)
@@ -501,7 +501,7 @@ class WebcacheBaseResolveOnceParityTests(unittest.TestCase):
             (base / "ESCAPE00").symlink_to(root / "outside-dir", target_is_directory=True)
         legacy = local / "Temporary Internet Files" / "Content.IE5" / "LEGACY00"
         legacy.mkdir(parents=True)
-        (legacy / "old[1].htm").write_text("<html/>")
+        (legacy / "old[1].htm").write_text("<html/>", encoding="utf-8")
         return webcache
 
     def test_content_row_hash_follows_retargeted_base(self) -> None:

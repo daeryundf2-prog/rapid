@@ -16,7 +16,24 @@ from ...core.extraction_failures import ADS_SOURCE_ID, iter_recovered_ads_rows
 from ...core.filetime import filetime_to_iso_7
 from ...core.forensic_accuracy import build_accuracy_gate
 from ...core.models import ArtifactRecord
-from ...core.ntfs_native import PYTHON_ONLY_FIELDS, resolve_ntfs_engine
+from ...core.native_engines import PYTHON as PYTHON_ENGINE
+from ...core.native_engines import requested_engine
+from ...core.ntfs_indx import (
+    ARTIFACT_TYPE_ALLOCATED as ARTIFACT_TYPE_INDX_ALLOCATED,
+)
+from ...core.ntfs_indx import (
+    ARTIFACT_TYPE_SLACK as ARTIFACT_TYPE_INDX_SLACK,
+)
+from ...core.ntfs_indx import (
+    PARSER_VERSION as INDX_PARSER_VERSION,
+)
+from ...core.ntfs_indx import IndxScan, has_indx_signature, parse_indx_blob
+from ...core.ntfs_native import ENGINE_ENV as NTFS_ENGINE_ENV
+from ...core.ntfs_native import (
+    PYTHON_ONLY_FIELDS,
+    load_native_ntfs_parser,
+    resolve_ntfs_engine,
+)
 from ...core.provider_progress import (
     PROVIDER_SCAN_REPORT_EVERY,
     report_provider_progress,
@@ -30,6 +47,7 @@ from ...core.recovery import (
 from .._walk import iter_evidence_paths, sorted_evidence_files
 from .common import build_forensic_review
 from .system_extras import collect_ntfs_volume_information
+from .vss import collect_vss_shadow_copies
 
 PARSER_VERSION = "windows-filesystem-v9"
 SUPPORTED_SUFFIXES = {".csv", ".json", ".jsonl", ".ndjson"}
@@ -37,6 +55,8 @@ MFT_HINTS = ("mft", "mftexcmd", "$mft")
 USN_HINTS = ("usn", "usnjrnl", "$j")
 NATIVE_SCAN_LIMIT = 16 * 1024 * 1024
 NTFS_LOGFILE_SCAN_LIMIT = 8 * 1024 * 1024
+INDX_SCAN_LIMIT = 64 * 1024 * 1024
+INDX_ENTRY_LOCATOR_MIN_BYTES = 0x52  # entry header + $FILE_NAME header: enough to see the entry
 NTFS_LOGFILE_SIGNATURES = {
     "restart_page": b"RSTR",
     "log_record_page": b"RCRD",
@@ -193,6 +213,11 @@ USN_REPORT_GRADE_BLOCKERS = [
     "large-corpus-pagination-validation-required",
     "usn-trusted-timeline-diff-required",
 ]
+INDX_REPORT_GRADE_BLOCKERS = [
+    "bounded-indx-export-scan-not-full-volume-index-walk",
+    "indx-slack-entry-not-cross-checked-against-mft-record-reuse",
+    "indx-trusted-parser-diff-required",
+]
 MFT_TRUSTED_TOOLS = {"mftecmd", "tsk", "sleuthkit", "fls", "istat", "velociraptor"}
 USN_TRUSTED_TOOLS = {"mftecmd", "usnjrnl2csv", "usnparser", "velociraptor", "tsk", "sleuthkit"}
 QC_PREP_NTFS_ITEM_NUMBERS = {
@@ -210,7 +235,7 @@ FILE_NAME_NAMESPACE_NAMES = {
 class WindowsFilesystemProvider:
     name = "windows-filesystem"
     collector_kind = "windows-filesystem"
-    description = "Windows MFT and USN Journal imports plus bounded native NTFS inventory"
+    description = "Windows MFT, USN Journal and $I30 index imports plus bounded native NTFS inventory"
     target_platform = "windows"
 
     def supported(self) -> bool:
@@ -223,6 +248,8 @@ class WindowsFilesystemProvider:
         yield from collect_native_ntfs_artifacts(root)
         report_provider_progress("$LogFile 검사 중")
         yield from collect_ntfs_logfile_artifacts(root)
+        report_provider_progress("디렉터리 인덱스($I30) 검사 중")
+        yield from collect_ntfs_indx_artifacts(root)
         report_provider_progress("휴지통($Recycle.Bin) 검사 중")
         yield from collect_recycle_bin_artifacts(root)
         report_provider_progress("대체 데이터 스트림(ADS) 검사 중")
@@ -233,6 +260,9 @@ class WindowsFilesystemProvider:
         report_provider_progress("NTFS 볼륨 정보 확인 중")
         # R5 L2: $Boot VBR + $MFT record 3 ($Volume) -> ntfs-volume-information.
         yield from collect_ntfs_volume_information(root, self.name)
+        report_provider_progress("볼륨 쉐도 복사본(VSS) 카탈로그 확인 중")
+        # \System Volume Information VSS catalog -> vss-store-catalog / vss-shadow-copy.
+        yield from collect_vss_shadow_copies(root, self.name)
         report_provider_progress("MFT·USN 내보내기 파일(CSV/JSON) 검사 중")
         for path in sorted_evidence_files(root):
             if path.suffix.lower() not in SUPPORTED_SUFFIXES:
@@ -998,6 +1028,7 @@ def collect_signature_mismatch_artifacts(root: Path) -> Iterable[ArtifactRecord]
         by_extension[actual_extension] = by_extension.get(actual_extension, 0) + 1
         stat_result = path.stat()
         expected_sorted = sorted(expected_kinds) if expected_kinds is not None else []
+        mismatch_class = signature_mismatch_class(detected_kind, expected_kinds)
         record = ArtifactRecord(
             provider=WindowsFilesystemProvider.name,
             artifact_type="file-signature-mismatch",
@@ -1024,7 +1055,18 @@ def collect_signature_mismatch_artifacts(root: Path) -> Iterable[ArtifactRecord]
                 "expected_extensions": sorted(SIGNATURE_EXTENSIONS_BY_KIND.get(detected_kind, ())),
                 "expected_signature_kinds": expected_sorted,
                 "mismatch_direction": mismatch_direction,
-                "risk_flags": ["signature-extension-mismatch", f"signature-mismatch:{mismatch_direction}"],
+                "mismatch_class": mismatch_class,
+                "mismatch_class_label": SIGNATURE_MISMATCH_CLASS_LABELS_KO[mismatch_class],
+                "detected_content_category": CONTENT_CATEGORY_LABELS_KO.get(
+                    CONTENT_KIND_CATEGORIES.get(detected_kind, "unidentified"), "미식별"
+                ),
+                "risk_flags": [
+                    "signature-extension-mismatch",
+                    f"signature-mismatch:{mismatch_direction}",
+                    f"signature-mismatch-class:{mismatch_class}",
+                    # 갈래를 건너뛴 불일치만 사람이 먼저 봐야 한다.
+                    *(["signature-mismatch-disguise-candidate"] if mismatch_class == "cross-category" else []),
+                ],
                 "validation_required": True,
                 "validation_guidance": (
                     "확장자와 파일 내용(매직 헤더/구조)이 일치하지 않습니다. 재할당된 클러스터에 덮어쓴 잔존물, "
@@ -1102,6 +1144,75 @@ CONTENT_KIND_LABELS_KO = {
     "binary-unknown": "식별되지 않은 바이너리",
     "empty": "빈 파일",
 }
+#: 내용 종류가 속한 큰 갈래. 같은 갈래 안의 불일치(.png 인데 JPEG)는 앱이 저장할 때
+#: 흔히 생기는 잡음이고, 갈래를 건너뛰는 불일치(.pyc 인데 PDF, .jpg 인데 PE)가 위장 후보다.
+#: 실제 사건 수집에서 불일치 119건 중 74건이 이미지끼리의 혼동이었다 — 그대로 섞어 보여주면
+#: 분석관이 볼 것이 묻힌다. 숨기지는 않고 갈래를 적어 가려낼 수 있게 한다.
+CONTENT_KIND_CATEGORIES: dict[str, str] = {
+    "jpeg": "image",
+    "png": "image",
+    "gif": "image",
+    "webp": "image",
+    "pdf": "document",
+    "ole-cfb": "document",
+    "hwp-v3": "document",
+    "zip-ooxml": "archive",
+    "rar": "archive",
+    "7zip": "archive",
+    "gzip": "archive",
+    "windows-pe": "executable",
+    "windows-prefetch-scca": "windows-artifact",
+    "windows-prefetch-mam": "windows-artifact",
+    "windows-shell-link": "windows-artifact",
+    "windows-registry-hive": "windows-artifact",
+    "windows-evtx": "windows-artifact",
+    "windows-minidump": "windows-artifact",
+    "sqlite": "database",
+    "text": "text",
+    # 아래는 "무엇인지 모른다" 는 뜻이라 갈래로 판정하지 않는다.
+    "binary-unknown": "unidentified",
+    "high-entropy-binary": "unidentified",
+    "zero-filled": "unidentified",
+    "mostly-zero": "unidentified",
+    "empty": "unidentified",
+}
+CONTENT_CATEGORY_LABELS_KO = {
+    "image": "이미지",
+    "document": "문서",
+    "archive": "압축",
+    "executable": "실행 파일",
+    "windows-artifact": "윈도우 아티팩트",
+    "database": "데이터베이스",
+    "text": "텍스트",
+    "unidentified": "미식별",
+}
+SIGNATURE_MISMATCH_CLASS_LABELS_KO = {
+    "cross-category": "갈래 다름(위장 후보)",
+    "same-category": "같은 갈래(흔한 혼동)",
+    "unidentified-content": "내용 미식별",
+    "extension-without-expected-signature": "확장자 기준 없음",
+}
+
+
+def signature_mismatch_class(detected_kind: str, expected_kinds: frozenset[str] | None) -> str:
+    """불일치가 어느 갈래인지 — 위장 후보인지 흔한 잡음인지.
+
+    ``cross-category`` 만 사람이 먼저 봐야 한다. ``same-category`` 는 앱이 JPEG 를 ``.png``
+    로 저장하는 식의 흔한 일이고, ``unidentified-content`` 는 내용을 알아내지 못했다는 뜻이라
+    불일치라고 말할 근거가 약하다. **어느 쪽도 행에서 빼지 않는다** — 가려낼 수만 있게 한다.
+    """
+    detected_category = CONTENT_KIND_CATEGORIES.get(detected_kind, "unidentified")
+    if detected_category == "unidentified":
+        return "unidentified-content"
+    expected_categories = {
+        CONTENT_KIND_CATEGORIES.get(kind, "unidentified") for kind in (expected_kinds or ())
+    }
+    if not expected_categories:
+        # 확장자에 기대 서명이 없다: 내용이 무엇인지만 말할 수 있다.
+        return "extension-without-expected-signature"
+    return "same-category" if detected_category in expected_categories else "cross-category"
+
+
 SIGNATURE_EXPECTED_KINDS_BY_EXTENSION: dict[str, frozenset[str]] = {
     ".pf": frozenset({"windows-prefetch-scca", "windows-prefetch-mam"}),
     ".lnk": frozenset({"windows-shell-link"}),
@@ -1197,17 +1308,54 @@ def sniff_content_kind(blob: bytes) -> dict[str, object]:
 
 
 def byte_entropy(sample: bytes) -> float:
+    """Shannon entropy of the sample's byte histogram, rounded to 3 decimals.
+
+    The signature scan calls this for every evidence file, and counting 4 KiB in the interpreter
+    was ~0.3-0.43 ms of it, so the Rust engine (``rapid-ntfs``) fills the histogram when it is
+    built. **Only** the histogram: the bits are summed here either way, because CPython's ``sum``
+    compensates float error from 3.12 on and adds naively on 3.10/3.11 — a Rust-side sum would
+    land ~1e-14 away from one of them. Integer counts are exact on every interpreter, so both
+    engines round the same number. ``_byte_entropy_python`` is the contract both must meet
+    (``tests/test_rust_blob_stats.py``).
+    """
+    if not sample:
+        return 0.0
+    native = _blob_stats_native()
+    if native is None:
+        return _byte_entropy_python(sample)
+    return _entropy_of_histogram(native.byte_histogram(sample), len(sample))
+
+
+def _byte_entropy_python(sample: bytes) -> float:
     if not sample:
         return 0.0
     counts = [0] * 256
     for value in sample:
         counts[value] += 1
-    total = len(sample)
+    return _entropy_of_histogram(counts, len(sample))
+
+
+def _entropy_of_histogram(counts: Sequence[int], total: int) -> float:
+    """Bits per byte from 256 byte counts; the one place the floats are summed."""
     entropy = -sum((count / total) * math.log2(count / total) for count in counts if count)
     return round(entropy, 3)
 
 
 def looks_like_text(sample: bytes) -> bool:
+    """Whether the prefix reads as text (BOM, UTF-16LE shape, or printable ratio).
+
+    Counting printable bytes in the interpreter was ~0.38 ms per 4 KiB of text, so the Rust engine
+    runs it when it is built. An empty sample stays with Python, which raises ``ZeroDivisionError``
+    as it always has.
+    """
+    if sample:
+        native = _blob_stats_native()
+        if native is not None:
+            return native.looks_like_text(sample)
+    return _looks_like_text_python(sample)
+
+
+def _looks_like_text_python(sample: bytes) -> bool:
     if sample.startswith((b"\xef\xbb\xbf", b"\xff\xfe", b"\xfe\xff")):
         return True
     high_bytes = sample[1::2]
@@ -1218,6 +1366,22 @@ def looks_like_text(sample: bytes) -> bool:
         return False
     printable = sum(1 for value in sample if value in (9, 10, 13) or 32 <= value < 127 or value >= 0x80)
     return printable / len(sample) >= 0.97
+
+
+def _blob_stats_native() -> object | None:
+    """The rapid-ntfs build, or None when it is missing, stale, or turned off.
+
+    Same switch and same staleness checks as the native $MFT/$UsnJrnl parsers:
+    ``RAPIDTRIAGE_NTFS_ENGINE=python`` forces the interpreter, and a build of another crate
+    version or source digest never loads. ``hasattr`` keeps a build from before 0.1.1 out even if
+    the version check were ever relaxed.
+    """
+    if requested_engine(os.environ.get(NTFS_ENGINE_ENV)) == PYTHON_ENGINE:
+        return None
+    module, _problem = load_native_ntfs_parser()
+    if module is None or not hasattr(module, "byte_histogram"):
+        return None
+    return module
 
 
 def detect_file_signature(blob: bytes) -> dict[str, object] | None:
@@ -1295,6 +1459,279 @@ def is_native_usn_path(path: Path) -> bool:
 
 def is_native_logfile_path(path: Path) -> bool:
     return path.name.lower() == "$logfile"
+
+
+def is_native_indx_path(path: Path) -> bool:
+    """A ``$I30`` directory-index export: ``$I30``, ``<directory>_$I30`` / ``.$I30``, or ``*.indx``."""
+    name = path.name.lower()
+    return "$i30" in name or name == "$indx" or name.endswith(".indx")
+
+
+def indx_directory_name(path: Path) -> str:
+    """The directory an exported ``$I30`` stream indexes, from the export file name."""
+    name = path.name
+    lowered = name.lower()
+    if lowered.endswith(".indx"):
+        stem = name[: -len(".indx")]
+    else:
+        cut = lowered.rfind("$i30")
+        stem = name[:cut] if cut >= 0 else name
+    stem = stem.rstrip("._-: ")
+    return stem or path.parent.name
+
+
+def collect_ntfs_indx_artifacts(root: Path) -> Iterable[ArtifactRecord]:
+    """``$I30`` index buffers: allocated entries plus the deleted names left in node slack."""
+    for path in sorted_evidence_files(root):
+        if not path.is_file() or not is_native_indx_path(path):
+            continue
+        try:
+            source_size = path.stat().st_size
+        except OSError:
+            continue
+        blob = read_prefix(path, INDX_SCAN_LIMIT)
+        source_hashes = file_hashes(path)
+        directory_name = indx_directory_name(path)
+        if not has_indx_signature(blob):
+            empty = IndxScan(source_size=source_size, scan_bytes=len(blob))
+            empty.scan_truncated = source_size > len(blob)
+            yield build_indx_inventory_record(path, [], empty, source_hashes, directory_name)
+            continue
+        rows, scan = parse_indx_blob(blob, source_size=source_size)
+        yield build_indx_inventory_record(path, rows, scan, source_hashes, directory_name)
+        for index, row in enumerate(rows):
+            yield build_indx_entry_record(path, row, index, scan, source_hashes, directory_name)
+
+
+def indx_entry_recovery_record(row: Mapping[str, object], deleted: bool) -> dict[str, object]:
+    """Classify an index entry in the unified taxonomy.
+
+    A slack entry is deleted-*entry* evidence: the name and its ``$FILE_NAME``
+    times survived the directory node, but nothing about the file's data is
+    asserted (the clusters may have been reallocated long ago).
+    """
+    if deleted:
+        return build_recovery_record(
+            CANDIDATE_KIND_DELETED_ENTRY,
+            subtype="indx-node-slack-entry",
+            confidence="medium",
+            deletion_state="index-entry-in-node-slack",
+            source_record_id=row.get("file_record_number"),
+            source_offset=row.get("entry_offset"),
+            limitation=(
+                "Name and $FILE_NAME timestamps carved from directory index slack; "
+                "the MFT record may have been reused and file content is not recoverable from this row."
+            ),
+        )
+    return build_recovery_record(
+        CANDIDATE_KIND_EXISTING,
+        subtype="indx-allocated-entry",
+        confidence="high",
+        deletion_state="index-entry-allocated",
+        source_record_id=row.get("file_record_number"),
+        source_offset=row.get("entry_offset"),
+        limitation="Directory index entry; $FILE_NAME times are the index copy, not $STANDARD_INFORMATION.",
+    )
+
+
+def build_indx_entry_record(
+    path: Path,
+    row: Mapping[str, object],
+    index: int,
+    scan: IndxScan,
+    source_hashes: Mapping[str, str],
+    directory_name: str,
+) -> ArtifactRecord:
+    slack = str(row.get("entry_region")) == "slack"
+    # A slack copy of a name that is still in the node's used area is a compaction
+    # remnant, not a deletion (core.ntfs_indx marks it ``also_in_allocated``).
+    deleted = slack and not bool(row.get("also_in_allocated"))
+    file_name = str(row.get("file_name") or "")
+    file_path = f"{directory_name}\\{file_name}" if directory_name else file_name
+    created = str(row.get("created_at") or "")
+    modified = str(row.get("modified_at") or "")
+    timestamp = modified or created
+    file_attributes = int(row.get("file_attributes") or 0)
+    warnings = [str(item) for item in row.get("warnings") or []]
+    details = {
+        "parser": "windows-ntfs-indx-native",
+        "parser_version": PARSER_VERSION,
+        "indx_parser_version": INDX_PARSER_VERSION,
+        "coverage_status": "indx-node-slack-carve" if slack else "indx-node-allocated-entry",
+        "reportability": "triage",
+        "source_path": str(path.resolve()),
+        "source_format": "ntfs-index-allocation",
+        "source_hashes": dict(source_hashes),
+        "source_index": index,
+        "artifact_family": "indx",
+        "index_directory": directory_name,
+        "file_name": file_name,
+        "file_path": file_path,
+        "namespace": str(row.get("namespace") or ""),
+        "record_number": str(row.get("file_record_number") or ""),
+        "sequence_number": row.get("file_sequence_number", 0),
+        "file_reference": str(row.get("file_reference") or ""),
+        "parent_reference": str(row.get("parent_reference") or ""),
+        "parent_reference_decoded": {
+            "record_number": row.get("parent_record_number", 0),
+            "sequence_number": row.get("parent_sequence_number", 0),
+        },
+        "timestamp": timestamp,
+        "timestamp_source": "$FILE_NAME(INDX)" if timestamp else "not_available_indx_entry",
+        "fn_created_at": created,
+        "fn_modified_at": modified,
+        "fn_mft_modified_at": str(row.get("mft_modified_at") or ""),
+        "fn_accessed_at": str(row.get("accessed_at") or ""),
+        "allocated_size": row.get("allocated_size", 0),
+        "file_size": row.get("file_size", 0),
+        "file_attributes": file_attributes,
+        "file_attribute_names": flag_names(file_attributes, NTFS_FILE_ATTRIBUTE_NAMES),
+        "directory": bool(row.get("directory")),
+        "in_use": not slack,
+        "deleted_hint": deleted,
+        "entry_region": str(row.get("entry_region") or ""),
+        "also_in_allocated": bool(row.get("also_in_allocated")),
+        "entry_offset": row.get("entry_offset", 0),
+        "entry_length": row.get("entry_length", 0),
+        "index_buffer_offset": row.get("buffer_offset", 0),
+        "index_buffer_vcn": row.get("index_buffer_vcn", 0),
+        "usa_fixup_applied": bool(row.get("usa_fixup_applied")),
+        "scan_truncated": bool(scan.scan_truncated),
+        "recovery": indx_entry_recovery_record(row, deleted),
+        "validation_warnings": warnings,
+        "validation_status": "valid" if not warnings else "valid-with-warnings",
+        "validation_checks": {
+            "usa_fixup_applied": bool(row.get("usa_fixup_applied")),
+            "parent_reference_present": bool(row.get("parent_record_number")),
+            "file_name_decoded": bool(file_name),
+            "four_file_name_timestamps_plausible": all(
+                bool(row.get(key))
+                for key in ("created_at", "modified_at", "mft_modified_at", "accessed_at")
+            ),
+            "mft_record_cross_check_available": False,
+            "full_volume_index_walk_available": False,
+        },
+        "source_locator": {
+            "viewer": "source-hex-range",
+            "path": str(path.resolve()),
+            "byte_offset": int(row.get("entry_offset") or 0),
+            "byte_length": max(int(row.get("consumed_bytes") or 0), INDX_ENTRY_LOCATOR_MIN_BYTES),
+        },
+        "validation_required": True,
+        "validation_guidance": (
+            "Directory index ($I30) rows decode the index copy of $FILE_NAME. A slack row is a name that "
+            "was removed from the node; confirm the deletion and the file's fate against $MFT, $UsnJrnl and "
+            "$LogFile, and reparse with INDXParse/MFTECmd before reporting."
+        ),
+        "commercial_grade_ready": False,
+        "commercial_grade_blockers": list(INDX_REPORT_GRADE_BLOCKERS),
+    }
+    details["forensic_review"] = build_forensic_review(
+        gap_id="#12",
+        artifact_goal="$I30 directory index entry (deleted file name recovery)",
+        primary_evidence=[
+            f"name={file_name}" if file_name else "",
+            f"region={details['entry_region']}",
+            f"fn_created={created}" if created else "",
+            f"record={details['record_number']}" if details["record_number"] else "",
+        ],
+        validation_required=True,
+        commercial_grade_ready=False,
+        blockers=INDX_REPORT_GRADE_BLOCKERS,
+        caveats=[
+            "Slack entries are former index entries; the MFT record they name may have been reused.",
+            "Parent path is the exported directory name, not a volume-wide path reconstruction.",
+        ],
+    )
+    return ArtifactRecord(
+        provider=WindowsFilesystemProvider.name,
+        artifact_type=ARTIFACT_TYPE_INDX_SLACK if slack else ARTIFACT_TYPE_INDX_ALLOCATED,
+        path=str(path.resolve()),
+        supported=True,
+        details=details,
+    )
+
+
+def build_indx_inventory_record(
+    path: Path,
+    rows: Sequence[Mapping[str, object]],
+    scan: IndxScan,
+    source_hashes: Mapping[str, str],
+    directory_name: str,
+) -> ArtifactRecord:
+    stat_result = path.stat()
+    deleted_rows = [
+        row
+        for row in rows
+        if str(row.get("entry_region")) == "slack" and not bool(row.get("also_in_allocated"))
+    ]
+    details = {
+        "parser": "windows-ntfs-indx-inventory",
+        "parser_version": PARSER_VERSION,
+        "indx_parser_version": INDX_PARSER_VERSION,
+        "coverage_status": "indx-node-walk-and-slack-carve" if scan.buffers else "no-indx-signature",
+        "reportability": "inventory-only",
+        "source_path": str(path.resolve()),
+        "source_format": "ntfs-index-allocation",
+        "source_hashes": dict(source_hashes),
+        "artifact_family": "indx",
+        "index_directory": directory_name,
+        "size": stat_result.st_size,
+        "modified_at": dt.datetime.fromtimestamp(stat_result.st_mtime, dt.timezone.utc).isoformat(),
+        **scan.summary(),
+        "deleted_name_count": len(deleted_rows),
+        "deleted_name_samples": [str(row.get("file_name") or "") for row in deleted_rows[:50]],
+        "recovery_candidate_inventory": {
+            "schema": "candidate-kind-v1",
+            "scope": "bounded-index-buffer-scan",
+            "candidate_kind_counts": {
+                "existing": scan.allocated_entries,
+                "deleted-entry": len(deleted_rows),
+            },
+            "limitation": (
+                "Index slack names only; the MFT record of a slack name may have been reused and "
+                "file content recoverability is not asserted."
+            ),
+        },
+        "recommended_parsers": ["INDXParse.py", "MFTECmd (-f $I30)", "The Sleuth Kit/fls"],
+        "validation_required": True,
+        "validation_checks": {
+            "has_indx_buffers": bool(scan.buffers),
+            "all_buffers_fixup_valid": scan.buffers > 0 and scan.fixup_failed_buffers == 0,
+            "all_buffer_headers_plausible": scan.buffers > 0 and scan.malformed_buffers == 0,
+            "bounded_scan_completed": not scan.scan_truncated,
+            "mft_record_cross_check_available": False,
+            "full_volume_index_walk_available": False,
+        },
+        "commercial_grade_ready": False,
+        "commercial_grade_blockers": list(INDX_REPORT_GRADE_BLOCKERS),
+        "validation_guidance": (
+            "Bounded $I30 scan: index buffers found by their INDX signature, fixups applied, node slack "
+            "carved at 8-byte alignment. Validate recovered names with INDXParse/MFTECmd and correlate "
+            "with $MFT/$UsnJrnl before reporting a deletion."
+        ),
+    }
+    details["forensic_review"] = build_forensic_review(
+        gap_id="#12",
+        artifact_goal="$I30 directory index inventory",
+        primary_evidence=[
+            f"directory={directory_name}" if directory_name else "",
+            f"buffers={scan.buffers}",
+            f"allocated={scan.allocated_entries}",
+            f"slack={scan.slack_entries}",
+        ],
+        validation_required=True,
+        commercial_grade_ready=False,
+        blockers=INDX_REPORT_GRADE_BLOCKERS,
+        caveats=["Only exported $I30 streams are scanned; index buffers inside a raw image are not carved."],
+    )
+    return ArtifactRecord(
+        provider=WindowsFilesystemProvider.name,
+        artifact_type="indx-file",
+        path=str(path.resolve()),
+        supported=False,
+        details=details,
+    )
 
 
 def build_ntfs_logfile_inventory_record(path: Path) -> ArtifactRecord:
@@ -6559,6 +6996,43 @@ def mft_timestamp_validation(attributes: Mapping[str, object]) -> dict[str, obje
 MFT_TIMESTAMP_STOMPING_FIELDS = ("created_at", "modified_at", "mft_modified_at", "accessed_at")
 
 
+
+def sia_fna_direction(si_value: str, fn_value: str) -> str:
+    """SI 시각이 FN 보다 이른지 나중인지.
+
+    문자열 비교로 충분하다 — 두 값 모두 같은 ISO 8601 UTC 형식이다(``filetime_to_iso_7``).
+    파싱 실패 가능성을 만들지 않으려고 일부러 문자열로 비교한다.
+    """
+    if si_value < fn_value:
+        return "sia-earlier-than-fna"
+    if si_value > fn_value:
+        return "sia-later-than-fna"
+    return "equal"
+
+
+def whole_second_only(timestamps: Mapping[str, object]) -> bool:
+    """네 시각이 모두 소수부 0 인가(초 단위로만 적혔는가).
+
+    NTFS 는 100 나노초 단위로 시각을 적으므로 실제 파일 활동은 소수부가 거의 항상 0 이
+    아니다. timestomp 류 도구는 초 단위 값을 쓰기 때문에 네 시각이 모두 ``.0000000`` 이
+    된다. 값이 하나라도 비면 판단하지 않는다(False).
+    """
+    values = [str(timestamps.get(field) or "") for field in MFT_TIMESTAMP_STOMPING_FIELDS]
+    if not all(values):
+        return False
+    return all(".0000000" in value or "." not in value.split("+")[0].split("T")[-1] for value in values)
+
+
+def unique_preserve_order_list(values: list[str]) -> list[str]:
+    seen: set[str] = set()
+    unique: list[str] = []
+    for value in values:
+        if value and value not in seen:
+            seen.add(value)
+            unique.append(value)
+    return unique
+
+
 def mft_timestamp_stomping_analysis(
     standard_information: Mapping[str, object],
     file_name_entries: Sequence[object],
@@ -6570,6 +7044,7 @@ def mft_timestamp_stomping_analysis(
     )
     file_name_samples: list[dict[str, object]] = []
     mismatches: list[dict[str, object]] = []
+    indicators: list[str] = []
     for index, entry in enumerate(file_name_entries[:10]):
         if not isinstance(entry, Mapping):
             continue
@@ -6585,29 +7060,45 @@ def mft_timestamp_stomping_analysis(
             si_value = str(si_timestamps.get(field) or "")
             fn_value = str(fn_timestamps.get(field) or "")
             if si_value and fn_value and si_value != fn_value:
-                mismatches.append(
-                    {
-                        "field": field,
-                        "standard_information": si_value,
-                        "file_name": fn_value,
-                        "file_name_index": index,
-                        "file_name_value": sample["file_name"],
-                        "file_name_namespace": sample["namespace"],
-                    }
-                )
-    suspected = bool(mismatches)
+                direction = sia_fna_direction(si_value, fn_value)
+                mismatch = {
+                    "field": field,
+                    "standard_information": si_value,
+                    "file_name": fn_value,
+                    "file_name_index": index,
+                    "file_name_value": sample["file_name"],
+                    "file_name_namespace": sample["namespace"],
+                    "direction": direction,
+                }
+                mismatches.append(mismatch)
+                # $FILE_NAME 시각은 이름이 만들어질 때 찍히고 이름을 바꾸거나 옮길 때만
+                # 갱신된다. $STANDARD_INFORMATION 은 파일을 쓸 때마다 갱신된다. 그래서
+                # SI 가 FN 보다 "나중" 인 것은 수정된 파일의 정상 모습이다. 거꾸로 SI 가
+                # 더 이르면 누군가 시각을 과거로 돌렸다는 뜻이다.
+                if direction == "sia-earlier-than-fna":
+                    indicators.append(f"{field}:sia-earlier-than-fna")
+        # timestomp 류 도구는 초 단위로만 시각을 쓴다: 7자리 소수점이 전부 0 이 된다.
+        # 네 시각이 모두 그러면서 FN 쪽에는 소수부가 있으면 사람이 손댄 자국이다.
+        if whole_second_only(si_timestamps) and not whole_second_only(fn_timestamps):
+            indicators.append("sia-whole-second-precision")
+    indicators = unique_preserve_order_list(indicators)
+    suspected = bool(indicators)
     coverage_status = (
-        "sia-fna-mismatch-detected"
+        "sia-fna-anomaly-detected"
         if suspected
         else "sia-fna-compared"
         if si_timestamps and file_name_samples
         else "insufficient-sia-fna-timestamps"
     )
-    risk_flags = ["mft-sia-fna-timestamp-mismatch", "time-stomping-suspected"] if suspected else []
+    risk_flags = ["mft-sia-fna-timestamp-anomaly", "time-stomping-suspected"] if suspected else []
     return {
-        "profile_version": "mft-timestamp-stomping-analysis-v1",
+        "profile_version": "mft-timestamp-stomping-analysis-v2",
         "coverage_status": coverage_status,
         "suspected": suspected,
+        # 무엇을 보고 의심했는지. 비어 있으면 의심하지 않았다는 뜻이다.
+        "anomaly_indicators": indicators,
+        # 차이 목록은 의심 여부와 무관하게 그대로 남긴다 — 수정된 파일에서 SI 가 FN 보다
+        # 나중인 것은 정상이지만, 분석관이 값 자체를 봐야 할 때가 있다.
         "mismatch_count": len(mismatches),
         "mismatches": mismatches[:50],
         "standard_information_timestamps": dict(si_timestamps),

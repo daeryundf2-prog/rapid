@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { timestampKindLabel } from "./timeKinds";
@@ -20,9 +20,14 @@ const PARSER_SOURCES = [
   "rapidtriage/artifacts/windows/browser.py",
 ];
 const TIMELINE_SOURCE = "rapidtriage/core/timeline.py";
-const CATALOG_YAMLS = ["messenger", "email", "cloud", "browser"].map(
-  (name) => `rapidtriage/core/triage_rules/catalog/${name}.yaml`,
-);
+// 카탈로그 전부를 읽는다. 전에는 네 개(messenger·email·cloud·browser)만 읽어서
+// media.yaml 의 captured/digitized/gps 와 registry.yaml 의 first 가 라벨 없이
+// 지나갔다 — 사진 촬영 시각 칩에 "captured" 라고 영어로 나오고 있었다.
+const CATALOG_DIR = "rapidtriage/core/triage_rules/catalog";
+const CATALOG_YAMLS = readdirSync(join(REPO_ROOT, CATALOG_DIR))
+  .filter((name) => name.endsWith(".yaml"))
+  .sort()
+  .map((name) => `${CATALOG_DIR}/${name}`);
 
 /** Kinds built from f-strings (cloud_sync.py f"cloud-{operation}" over OPERATION_LABELS). */
 const CLOUD_OPERATIONS = ["upload", "download", "delete", "rename", "share"];
