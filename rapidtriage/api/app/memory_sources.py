@@ -24,7 +24,7 @@ from ...core.case import (
 )
 from ...core.case_db.case_memory import UNRESOLVED_TARGET, MemorySource
 from ...core.case_db.run_locator import location_source, parse_ordinal
-from ...core.jobs import RunJobStore
+from ...core.jobs import OutputJsonCache, RunJobStore
 from .analyses import read_analysis_row
 from .json_rows import JsonLayoutError, large_output_index
 
@@ -38,6 +38,8 @@ class RunRows:
         self.store = store
         self.run_id = run_id
         self.output_dir = output_dir
+        # A new memory request must check the bytes even when the grid has a warm cache.
+        self._outputs = OutputJsonCache()
         self._cache: dict[tuple[str, str, str], Mapping[str, object] | None] = {}
 
     def read(self, collection: str, kind: str, locator: str) -> Mapping[str, object] | None:
@@ -67,7 +69,7 @@ class RunRows:
         member = parts[1]
         path = self.store.output_path(self.run_id, output_name)
         if output_name.startswith("artifacts_"):
-            payload = self.store.read_output(self.run_id, output_name)
+            payload = self._outputs.read(path)
             row = next(iter_payload_records(payload, payload_path=path, offset=index, limit=1), None)
             return row if isinstance(row, Mapping) else None
         large = large_output_index(path)
@@ -75,7 +77,7 @@ class RunRows:
             rows: object = large.rows(member, index, index + 1)
             row = rows[0] if isinstance(rows, list) and rows else None
             return row if isinstance(row, Mapping) else None
-        items = self.store.read_output(self.run_id, output_name).get(member)
+        items = self._outputs.read(path).get(member)
         row = items[index] if isinstance(items, list) and index < len(items) else None
         return row if isinstance(row, Mapping) else None
 

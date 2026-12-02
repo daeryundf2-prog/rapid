@@ -328,6 +328,31 @@ class CaseMemoryApiTests(unittest.TestCase):
 
     # -- 6. verify -------------------------------------------------------------------------
 
+    def test_verification_reads_warm_timeline_output_in_each_request(self) -> None:
+        run_id = _start_run(self.client, self.base, "verify-warm")
+        (entry,) = self.written(
+            {"kind": "fact", "text": "synthetic note", "sources": [self.row(0), self.row(1)]},
+            run_id=run_id,
+        )
+        path = self.store.output_path(run_id, "timeline").resolve()
+        self.store.read_output(run_id, "timeline")
+        url = f"/api/runs/{run_id}/memory/{entry['citation_id']}"
+        open_path = Path.open
+        reads = []
+
+        def track_open(candidate, *args, **kwargs):
+            if candidate == path:
+                reads.append(candidate)
+            return open_path(candidate, *args, **kwargs)
+
+        with mock.patch.object(Path, "open", track_open):
+            for _ in range(2):
+                reads.clear()
+                response = self.client.get(url, params={"verify": True})
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertTrue(response.json()["verify"]["ok"])
+                self.assertEqual(reads, [path])
+
     def test_verify_rereads_the_cited_rows(self) -> None:
         (entry,) = self.written({"kind": "fact", "text": "검증 대상", "sources": [self.row(9)]})
         got = self.client.get(f"/api/runs/{self.run_id}/memory/{entry['citation_id']}").json()
