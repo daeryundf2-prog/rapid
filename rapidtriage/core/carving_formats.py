@@ -917,6 +917,16 @@ def _pe_layout(probe: bytes) -> dict[str, object] | str:
     return {"end": end, "dll": bool(characteristics & 0x2000), "machine": machine}
 
 
+def pe_image_file_end(probe: bytes) -> int | None:
+    """End of the on-disk headers, sections and certificate table of a PE image."""
+    if not probe.startswith(b"MZ"):
+        return None
+    layout = _pe_layout(probe)
+    if isinstance(layout, str):
+        return None
+    return int(layout["end"])
+
+
 def validate_pe(probe: bytes) -> str | None:
     layout = _pe_layout(probe)
     return layout if isinstance(layout, str) else None

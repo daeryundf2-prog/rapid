@@ -15,6 +15,7 @@ from pathlib import Path
 from xml.etree import ElementTree as ET
 from zipfile import ZipInfo
 
+from ..core.carving_formats import PE_PROBE_BYTES, pe_image_file_end
 from ..core.models import ArtifactRecord
 from ..core.safe_xml import UnsafeXmlError, safe_xml_fromstring
 from ..core.sqlite_snapshot import open_sqlite_snapshot
@@ -182,10 +183,17 @@ class GenericDocumentArtifactProvider:
 
 def collect_archive_inventory(root: Path) -> Iterable[ArtifactRecord]:
     for path in sorted_evidence_files(root):
-        if path.suffix.lower() not in ARCHIVE_SUFFIXES:
+        if path.suffix.lower() == ".exe":
+            profile = pe_zip_overlay_profile(path)
+            if profile is None:
+                continue
+            archive_format = "zip"
+        elif path.suffix.lower() in ARCHIVE_SUFFIXES:
+            profile = archive_inventory_profile(path)
+            archive_format = archive_format_hint(path)
+        else:
             continue
         stat_result = safe_stat(path)
-        profile = archive_inventory_profile(path)
         risk_flags = archive_risk_flags(profile)
         yield ArtifactRecord(
             provider=GenericDocumentArtifactProvider.name,
@@ -199,7 +207,7 @@ def collect_archive_inventory(root: Path) -> Iterable[ArtifactRecord]:
                 "source_hashes": safe_source_hashes(path),
                 "source_size": stat_result.get("size", 0),
                 "source_file_mtime": stat_result.get("modified_at", ""),
-                "archive_format": archive_format_hint(path),
+                "archive_format": archive_format,
                 "archive_inventory_profile": profile,
                 "entry_count": profile.get("entry_count", 0),
                 "encrypted_entry_count": profile.get("encrypted_entry_count", 0),
@@ -221,6 +229,33 @@ def collect_archive_inventory(root: Path) -> Iterable[ArtifactRecord]:
         )
 
 
+def pe_zip_overlay_profile(path: Path) -> dict[str, object] | None:
+    """Locate ZIP members by their central directory without extracting them."""
+    try:
+        with path.open("rb") as source:
+            image_end = pe_image_file_end(source.read(PE_PROBE_BYTES))
+            if not image_end or source.seek(0, 2) <= image_end:
+                return None
+            with zipfile.ZipFile(source) as archive:
+                entries = archive.infolist()
+                if not entries:
+                    return None
+                archive_offset = min(entry.header_offset for entry in entries)
+                if archive_offset < image_end:
+                    return None
+                source.seek(archive_offset)
+                if source.read(4) != b"PK\x03\x04":
+                    return None
+    except (OSError, ValueError, EOFError, NotImplementedError, zipfile.BadZipFile):
+        return None
+    return {
+        **zip_inventory_profile(entries),
+        "sfx": True,
+        "pe_image_end": image_end,
+        "archive_offset": archive_offset,
+    }
+
+
 def archive_inventory_profile(path: Path) -> dict[str, object]:
     if path.suffix.lower() in EXTENDED_ARCHIVE_FORMATS:
         return extended_archive_profile(path, EXTENDED_ARCHIVE_FORMATS[path.suffix.lower()])
@@ -237,6 +272,10 @@ def archive_inventory_profile(path: Path) -> dict[str, object]:
             "sample_entries": [],
             "validation_guidance": "ZIP metadata could not be opened. Validate with a dedicated archive parser.",
         }
+    return zip_inventory_profile(entries)
+
+
+def zip_inventory_profile(entries: Sequence[ZipInfo]) -> dict[str, object]:
     sample_entries: list[dict[str, object]] = []
     total_compressed = 0
     total_uncompressed = 0
