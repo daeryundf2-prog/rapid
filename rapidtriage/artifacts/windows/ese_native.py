@@ -30,6 +30,7 @@ import uuid
 from collections.abc import Iterable
 from typing import Any
 
+from ...core.collection_scope import record_decoder_execution
 from .ese_engine import load_ese_decoder, warn_decoder_failure
 
 ESE_MAGIC = 0x89ABCDEF
@@ -1199,11 +1200,13 @@ class EseDatabase:
         lv_getter = (lambda key, t=table: self.get_long_value(t, key)) if table.lv_root_page else None
         table_markers = [TABLE_CATALOG_INCOMPLETE] if table.catalog_incomplete else []
         decoder = None
+        used_python = used_rust = False
         if self._native is not None:
             try:
                 decoder = self._native.RecordDecoder([(column.name, column) for column in table.columns])
             except BaseException as exc:
                 warn_decoder_failure(exc)
+                record_decoder_execution("ese", "python", f"RecordDecoder: {type(exc).__name__}")
                 self._native = None
         for node in self.iter_leaf_nodes(root):
             row = EseRow()
@@ -1218,14 +1221,21 @@ class EseDatabase:
                     consumed = decoder.decode_into(row, node.data, new_format, self.is_small_page)
                 except BaseException as exc:
                     warn_decoder_failure(exc)
+                    record_decoder_execution("ese", "python", f"decode_into: {type(exc).__name__}")
                     self._native = decoder = None
                     row = EseRow()  # Discard any fields written before the kernel failed.
                     consumed = None
+                if consumed and not used_rust:
+                    record_decoder_execution("ese", "rust")
+                    used_rust = True
                 if consumed == len(columns):
                     yield node, row, markers
                     continue
                 if consumed:
                     columns = columns[consumed:]
+            if not used_python:
+                record_decoder_execution("ese", "python")
+                used_python = True
             try:
                 record = EseRecordData(
                     node.data,

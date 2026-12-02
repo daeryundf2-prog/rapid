@@ -928,20 +928,28 @@ FILETIME_EPOCH = datetime(1601, 1, 1, tzinfo=timezone.utc)
 
 def xpress_huffman_decompress(compressed: bytes, declared_size: int) -> bytes:
     """Decode a bounded MAM payload with the selected memscan kernel."""
+    from ...core.collection_scope import record_decoder_execution
     from ...core.memscan import is_engine_failure, resolve_memscan_engine
     from ...core.native_engines import RUST, warn_fallback_notice
 
     engine = resolve_memscan_engine()
+    reason = ""
     if engine.active == RUST:
         try:
-            return engine.module.xpress_huffman_decompress(compressed, declared_size)
+            decoded = engine.module.xpress_huffman_decompress(compressed, declared_size)
         except ValueError as exc:
             # The Rust kernel uses ValueError for the reference decoder's input errors.
+            record_decoder_execution("memscan", RUST)
             raise XpressHuffmanError(str(exc)) from exc
         except BaseException as exc:
             if not is_engine_failure(exc):
                 raise
+            reason = f"xpress_huffman_decompress: {type(exc).__name__}"
             warn_fallback_notice(f"Prefetch XPRESS Rust 엔진 오류로 Python 엔진을 사용합니다({exc}).")
+        else:
+            record_decoder_execution("memscan", RUST)
+            return decoded
+    record_decoder_execution("memscan", "python", reason)
     return python_xpress_huffman_decompress(compressed, declared_size)
 
 

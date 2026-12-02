@@ -363,7 +363,9 @@ def replay_engine_differences(recorded: object, current: object) -> list[str]:
         current_engine = _engine_of_rows(present)
         if recorded_engine != current_engine:
             parts.append(f"사용 엔진 기록 {recorded_engine}, 현재 {current_engine}")
-        if entry.get("sha256") != present.get("sha256") and "rust" in (recorded_engine, current_engine):
+        if entry.get("sha256") != present.get("sha256") and (
+            recorded_engine in ("rust", "mixed") or current_engine in ("rust", "mixed")
+        ):
             parts.append(f"빌드 SHA-256 기록 {_short_sha256(entry.get('sha256'))}, 현재 {_short_sha256(present.get('sha256'))}")
         if parts:
             differences.append(f"{entry.get('label') or entry.get('engine')}: {'; '.join(parts)}")
