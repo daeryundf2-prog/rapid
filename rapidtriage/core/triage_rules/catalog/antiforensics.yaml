@@ -694,3 +694,15 @@ rules:
   version: 1
   status: verified
   params: {}
+- id: antiforensics.launch_agent_runs_something_changeable
+  family: macos-launch-agent
+  grade: B
+  label_ko: 바꿔 쓸 수 있는 것을 도는 자동 실행 (LaunchAgent)
+  rationale_ko: 'LaunchAgent·LaunchDaemon 이 /tmp·/private/tmp·/var/tmp·/Users/Shared 의 파일을 돌리거나 내려받아 실행하는 토막을 담고 있음: 플리스트는 그대로 두고 알맹이만 바꾸면 로그인할 때마다 새 내용이 돈다.'
+  false_positive_ko: 설치 중 임시 경로를 쓰는 업데이터, 개발용 래퍼 스크립트, 공유 폴더를 쓰는 사내 배포 도구.
+  sources:
+  - https://attack.mitre.org/techniques/T1543/001/
+  - https://developer.apple.com/library/archive/documentation/MacOSX/Conceptual/BPSystemStartup/Chapters/CreatingLaunchdJobs.html
+  version: 1
+  status: verified
+  params: {}

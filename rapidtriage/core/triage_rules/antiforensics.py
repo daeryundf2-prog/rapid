@@ -802,3 +802,63 @@ class LinuxAutorunRunsSomethingChangeable(Rule):
             ),
             note=f"{'/'.join(sorted(reasons))}: {row.text('command', 'exec_start')[:60]}",
         )
+
+
+#: macOS 에서 누구나 쓸 수 있어 내용이 언제든 바뀌는 자리.
+#: ``/Users/`` 를 넣는 이유: LaunchAgent 는 홈에서 도는 것이 정상이지만, **그 플리스트가
+#: 시스템 폴더에 있으면서** 홈의 파일을 돌리는 것은 다른 이야기다. 그래서 아래 규칙은
+#: 플리스트가 어디 있는지와 함께 본다.
+MACOS_CHANGEABLE_DIRS = ("/tmp/", "/private/tmp/", "/var/tmp/", "/private/var/tmp/", "/Users/Shared/")
+
+
+def suspicious_shell_tokens() -> tuple[str, ...]:
+    """내려받아 실행하거나 역방향 셸을 여는 토막.
+
+    리눅스 수집기의 목록을 그대로 쓴다(``linux.py`` ``SUSPICIOUS_COMMAND_TOKENS``).
+    두 벌을 두면 한쪽만 늘어나 플랫폼마다 보는 것이 달라진다. 수집기 모듈은 늦게
+    부른다 — 규칙 모듈을 읽는 것만으로 아티팩트 패키지를 끌고 오지 않는다.
+    """
+    from ...artifacts.linux import SUSPICIOUS_COMMAND_TOKENS
+
+    return tuple(SUSPICIOUS_COMMAND_TOKENS)
+
+
+@register("antiforensics.launch_agent_runs_something_changeable")
+class LaunchAgentRunsSomethingChangeable(Rule):
+    """macOS 자동 실행(LaunchAgent/LaunchDaemon)이 **바꿔 쓸 수 있는 것**을 돌린다.
+
+    플리스트는 그대로 두고 그것이 가리키는 파일만 갈아 끼우면, 로그인할 때마다 새
+    내용이 돈다. ``/tmp`` · ``/private/tmp`` · ``/var/tmp`` · ``/Users/Shared`` 는
+    누구나 쓸 수 있는 자리다.
+
+    셸을 거쳐 내려받아 실행하는 형태(``curl … | sh``, ``base64 -d``, ``/dev/tcp/``)도
+    같이 본다 — :func:`suspicious_shell_tokens`.
+
+    수집기는 이 계열에 위험 표시를 매기지 않는다(``macos.py:513-521`` 은 사실만
+    낸다). 판정은 여기서 한다.
+    """
+
+    selector = select(types={"macos-launch-agent"})
+
+    def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
+        parts = [row.text("program"), *(str(item) for item in as_list(row.get("program_arguments")))]
+        command = " ".join(part for part in parts if part)
+        if not command:
+            return None
+        changeable = sorted({item for item in MACOS_CHANGEABLE_DIRS if item in command})
+        lowered = command.lower()
+        shell_tokens = sorted({token.strip() for token in suspicious_shell_tokens() if token in lowered})
+        if not changeable and not shell_tokens:
+            return None
+        return RuleResult(
+            evidence(
+                label=row.text("label"),
+                command=command[:300],
+                changeable_dirs=changeable,
+                shell_tokens=shell_tokens,
+                run_at_load=row.text("run_at_load"),
+                plist=row.text("source_path", "path"),
+                owner=row.text("owner"),
+            ),
+            note=f"{row.text('label')} 가 바꿔 쓸 수 있는 것을 돌림",
+        )
