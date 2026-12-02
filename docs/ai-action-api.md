@@ -88,6 +88,8 @@ curl -s -H "X-RapidTriage-Token: $TOKEN" -H "Content-Type: application/json" \
 
 응답: `{brief_id, text, estimated_tokens, entries, full_entries, one_line_entries, omitted_count, stale, counts}`. `brief_id`는 항목의 본문·작성 정보·상태와 근거 행의 현재 판정·버전에서 나온다. 같으면 텍스트가 바이트 단위로 같다. 세션 첫 턴에 `text`를 넣고 세션 동안 바꾸지 않으면 프롬프트 캐시가 유지된다. 세션 중간에 바뀐 것만 보려면 `?since=<brief_id>`를 보낸다: `{unchanged, changes_since: [...], text: 변경 알림}`(메모 생성·대체·철회·완료와 근거 행 판정 변경).
 
+변경 알림의 `text`도 요청한 예산에 맞춘다. `omitted_count`는 텍스트에서 생략한 변경 건수이며, `changes_since`에는 전체 변경 목록을 담는다.
+
 ### 보고서 전 재확인: `GET /api/runs/{run_id}/memory/{citation_id}?verify=true`
 
 서버가 근거 행을 런 출력에서 다시 읽어 행마다 `row_check: {status: ok|hash-mismatch|row-missing|unresolved, current: {summary, event_type, row_time, row_sha256}}`와 현재 판정(`verdict_now`, `verdict_changed`)을 준다. `verify.ok`가 거짓이면 `verify.warnings`가 이유다. 보고서에 쓸 사실은 메모를 그대로 옮기지 말고 이 호출로 확인한다. `select`로 다시 찾지 않아도 된다.
