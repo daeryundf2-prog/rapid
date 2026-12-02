@@ -621,6 +621,7 @@
 
 ### Fixed
 
+- Rendered EVTX messages preserve literal pipes and leading field names in grid previews.
 - EVTX summaries match exact provider names. Service Control Manager events also recognize its provider GUID, so similarly named providers keep their own descriptions.
 
 - Unified Search marks old Office text indexes stale and rebuilds affected DOCX

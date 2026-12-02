@@ -25,7 +25,7 @@ it("PR #162: rendered field values remain distinguishable before a shared messag
   checkRendered(renderedFields(["decision", "result", "phase", "outcome"]));
 });
 
-it.fails("#221 (D30 #9 on PR #162): a rendered field can have the same name as a tool label", () => {
+it("#221 (D30 #9 on PR #162): a rendered field can have the same name as a tool label", () => {
   checkRendered(["user=a | b", "user=c | b"]);
   checkRendered(renderedFields(["user", "process", "channel", "command"]));
 });
@@ -38,7 +38,7 @@ it("retains legacy native preview formatting", () => {
   expect(summarizeArtifact("eventlog-event", details, null).detail).toBe("body");
 });
 
-it.fails.each([
+it.each([
   ["event message", { event_message: message }],
   ["rendered message", { rendered_message: message, event_message: "fallback" }],
   [
@@ -62,7 +62,7 @@ it.fails.each([
   expect(summarizeArtifact("eventlog-event", details, null).detail).toBe(message);
 });
 
-it.fails("#221: an XML message preserves literal provider and channel fields", () => {
+it("#221: an XML message preserves literal provider and channel fields", () => {
   const details = {
     event_message: "provider=A | channel=B | detail",
     parser: "windows-eventlog-xml",
