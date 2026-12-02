@@ -162,7 +162,7 @@ class KeyRowCitationTests(unittest.TestCase):
                 self.assertEqual(len({(row["input_file"], row["output"], row["row_index"]) for row in rows}), 2)
                 self.assertEqual(details["source_record"]["input_file"], rows[0]["input_file"])
                 for row in rows:
-                    cited = json.loads(Path(row["input_file"]).read_text())["artifacts"][row["row_index"]]
+                    cited = json.loads(Path(row["input_file"]).read_text(encoding="utf-8"))["artifacts"][row["row_index"]]
                     self.assertEqual(cited["details"]["application"], row["value"])
                     self.assertEqual(Path(row["input_file"]).stem, row["value"])
                 self.assertEqual([row["value"] for row in rows], [Path(path).stem for path in inputs])
