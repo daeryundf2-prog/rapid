@@ -281,7 +281,8 @@ def _shadow_copy_row(
 ) -> ArtifactRecord:
     store_path = group.store_paths.get(entry.store_identifier)
     # A shadow copy row only exists when a catalog was read, so catalog_path is set.
-    primary = store_path or group.catalog_path or group.directory
+    primary = group.catalog_path
+    assert primary is not None
     details = _base_details(primary, hashes=False)
     payload = entry.payload()
     store_fields: dict[str, object] = {

@@ -15,6 +15,7 @@ from urllib.parse import parse_qs, unquote, unquote_plus, urlparse
 from ...core.ai_service_domains import AI_CHAT_SERVICE_DOMAINS
 from ...core.collector_errors import classify_collector_error
 from ...core.forensic_accuracy import build_accuracy_gate
+from ...core.link_safe_walk import RootLinkGuard
 from ...core.models import ArtifactRecord
 from ...core.sqlite_snapshot import sqlite_snapshot_reference
 from .._walk import iter_evidence_paths, sorted_evidence_files
@@ -378,6 +379,7 @@ class WindowsBrowserArtifactsProvider:
     def _collect_rows(self, root: Path) -> Iterable[ArtifactRecord]:
         cache_budget = CacheBudget(MAX_CACHE_ENTRIES)
         storage_budget = WebStorageBudget(MAX_WEB_STORAGE_ENTRIES)
+        storage_guard = RootLinkGuard(root)
         for user_root in iter_windows_user_homes(root):
             user_name = user_root.name
             for browser_name, relative_parts in CHROMIUM_BROWSER_ROOTS:
@@ -391,7 +393,7 @@ class WindowsBrowserArtifactsProvider:
                     if not profile_dir.is_dir():
                         continue
                     yield from self._collect_chromium_profile(
-                        user_name, browser_name, profile_dir, cache_budget, storage_budget
+                        user_name, browser_name, profile_dir, cache_budget, storage_budget, storage_guard
                     )
             for browser_name, roaming_parts, local_parts in CHROMIUM_SINGLE_PROFILE_ROOTS:
                 profile_dir = user_root.joinpath(*roaming_parts)
@@ -407,6 +409,7 @@ class WindowsBrowserArtifactsProvider:
                     profile_dir,
                     cache_budget,
                     storage_budget,
+                    storage_guard,
                     extra_cache_roots=(local_root,) if local_root.is_dir() else (),
                 )
 
@@ -447,6 +450,7 @@ class WindowsBrowserArtifactsProvider:
         profile_dir: Path,
         cache_budget: CacheBudget,
         storage_budget: WebStorageBudget,
+        storage_guard: RootLinkGuard,
         *,
         extra_cache_roots: tuple[Path, ...] = (),
     ) -> Iterable[ArtifactRecord]:
@@ -487,7 +491,7 @@ class WindowsBrowserArtifactsProvider:
         )
         context = BrowserRowContext(provider=self.name, user=user_name, browser=browser_name, profile=profile_dir.name)
         yield from collect_chromium_cache_rows(context, profile_dir, cache_budget, extra_roots=extra_cache_roots)
-        yield from collect_chromium_web_storage_rows(context, profile_dir, storage_budget)
+        yield from collect_chromium_web_storage_rows(context, profile_dir, storage_budget, guard=storage_guard)
 
 
 def collect_chromium_cache_rows(
@@ -562,7 +566,7 @@ def cache_entry_record(context: BrowserRowContext, entry: Mapping[str, object], 
 
 
 def collect_chromium_web_storage_rows(
-    context: BrowserRowContext, profile_dir: Path, budget: WebStorageBudget
+    context: BrowserRowContext, profile_dir: Path, budget: WebStorageBudget, *, guard: RootLinkGuard | None = None
 ) -> Iterable[ArtifactRecord]:
     """``browser-web-storage-entry`` / ``browser-web-storage-origin`` rows of a profile.
 
@@ -574,15 +578,18 @@ def collect_chromium_web_storage_rows(
     isolated as one ``browser-parse-error`` row and the profile keeps going.
     """
 
-    for store_kind, directory in web_storage_directories(profile_dir):
+    guard = guard or RootLinkGuard(profile_dir)
+    for store_kind, directory in web_storage_directories(profile_dir, guard=guard):
         try:
-            result = decode_web_storage_directory(directory, store_kind, budget)
+            result = decode_web_storage_directory(directory, store_kind, budget, guard=guard)
         except Exception as exc:  # one store must never stop the provider
             yield browser_parse_error_record(context, directory, reason=f"{store_kind}-store-failed", error=exc)
             continue
-        modified_at = web_storage_modified_at(directory)
+        modified_at = web_storage_modified_at(directory, guard)
         for entry in result.entries:
-            yield web_storage_entry_record(context, entry, directory, modified_at)
+            mtime = result.file_mtimes.get(str(entry["source_file"]))
+            entry_modified_at = isoformat_from_timestamp(mtime) if mtime is not None else ""
+            yield web_storage_entry_record(context, entry, directory, entry_modified_at)
         for summary in result.origins:
             yield web_storage_origin_record(context, summary, result, directory, modified_at)
         if result.error_count or result.files_truncated or "entry-cap-reached" in result.notes:
@@ -611,13 +618,15 @@ def collect_chromium_web_storage_rows(
             yield record
 
 
-def web_storage_modified_at(directory: Path) -> str:
+def web_storage_modified_at(directory: Path, guard: RootLinkGuard) -> str:
     """Newest mtime of the store's files — the only time web storage itself carries."""
 
+    if not guard.allows(directory):
+        return ""
     newest = 0.0
     try:
         for item in directory.iterdir():
-            if not item.is_file():
+            if not guard.allows(item) or not item.is_file():
                 continue
             try:
                 newest = max(newest, item.stat().st_mtime)
@@ -659,7 +668,10 @@ def web_storage_value_fields(entry: Mapping[str, object]) -> dict[str, object]:
 def web_storage_entry_record(
     context: BrowserRowContext, entry: Mapping[str, object], directory: Path, modified_at: str
 ) -> ArtifactRecord:
-    fields = {key: value for key, value in entry.items() if key != "value_text"}
+    fields = {
+        key: value for key, value in entry.items()
+        if key not in {"value_text", "source_value_hex", "source_value_hex_truncated"}
+    }
     origin = str(entry.get("origin") or "")
     fields.update(
         {
@@ -673,6 +685,9 @@ def web_storage_entry_record(
             **web_storage_value_fields(entry),
         }
     )
+    if "source_value_hex" in entry and not fields["value_masked"] and not fields["value_redacted"]:
+        fields["source_value_hex"] = entry["source_value_hex"]
+        fields["source_value_hex_truncated"] = entry["source_value_hex_truncated"]
     return browser_row_record(
         context,
         "browser-web-storage-entry",

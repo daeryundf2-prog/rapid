@@ -329,6 +329,31 @@ describe("server-masked previews say so in every text view", () => {
     expect(screen.getByTestId("source-redacted-note")).toBeTruthy();
   });
 
+  it("shows mailbox conversations only after a selected record opens the whole mailbox", () => {
+    const selected = { index: 1, subject: "Selected record" };
+    render(
+      <EmailView
+        runId="run-1"
+        preview={preview({
+          email: {
+            messages: [selected, { index: 2, subject: "Other message" }],
+            conversation_view: { threads: [{ subject: "Other conversation", participants: ["reader"] }] },
+          },
+        })}
+        selection={{ message: selected }}
+        terms={[]}
+        onCopy={() => undefined}
+      />,
+    );
+    expect(screen.getByRole("heading", { name: selected.subject })).toBeTruthy();
+    expect(screen.queryByText("Other conversation")).toBeNull();
+    expect(screen.queryByText("reader")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "메일함 전체 보기" }));
+    expect(screen.getByRole("heading", { name: "Other message" })).toBeTruthy();
+    expect(screen.getByText("Other conversation")).toBeTruthy();
+    expect(screen.getByText("reader")).toBeTruthy();
+  });
+
   it("메일: 대화 목록 · 숨은 참조 · 공유 링크가 화면에 나온다", () => {
     const copied: string[] = [];
     render(
