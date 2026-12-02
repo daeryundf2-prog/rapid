@@ -16,9 +16,7 @@ function firstPythonOnPath() {
     const probe = spawnSync(candidate, ["-c", "import sys; sys.exit(0)"], { stdio: "ignore" });
     if (probe.status === 0) return candidate;
   }
-  throw new Error(
-    "파이썬을 찾지 못했습니다. python3 를 설치하거나 RAPIDTRIAGE_PYTHON 에 경로를 주십시오.",
-  );
+  throw new Error("파이썬을 찾지 못했습니다. python3 를 설치하거나 RAPIDTRIAGE_PYTHON 에 경로를 주십시오.");
 }
 
 const here = dirname(fileURLToPath(import.meta.url));

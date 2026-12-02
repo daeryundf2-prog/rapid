@@ -537,7 +537,7 @@ describe("ThumbnailView", () => {
     await waitFor(() => expect(calls.some((c) => c.url.includes("/source-thumbnail"))).toBe(true));
     const sizeOf = (c: { url: string }) => new URL(c.url, "http://x").searchParams.get("size");
     expect(calls.filter((c) => c.url.includes("/source-thumbnail")).map(sizeOf)).toContain(
-      String(THUMB_SIZES["보통"].request),
+      String(THUMB_SIZES.보통.request),
     );
 
     const before = calls.length;
