@@ -316,7 +316,11 @@ export function partitionFilters(
   if (filters.content?.length) conditionLabels.push("콘텐츠 유형");
   const geoOnServer = ref.id === "artifacts";
   if (CONDITION_SERVER_COLLECTIONS.has(ref.id)) {
-    const params = serverConditionParams(filters, tz, { time: true, geo: geoOnServer });
+    const params = serverConditionParams(filters, tz, {
+      time: true,
+      geo: geoOnServer,
+      timeline: ref.id === "timeline",
+    });
     if (Object.keys(params).length) server.conditions = params;
     serverLabels.push(...conditionLabels);
     if (parseGeo(filters.geo)) (geoOnServer ? serverLabels : clientLabels).push("위치");
