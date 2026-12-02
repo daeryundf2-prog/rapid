@@ -83,7 +83,9 @@ def backward_imports() -> list[str]:
             crosses_cli = target == "cli" and source_layer in NEVER_IMPORT_CLI
             crosses_api = target == "api" and source_layer in NEVER_IMPORT_API
             if crosses_cli or crosses_api:
-                violations.append(f"{path.relative_to(REPO_ROOT)} -> {module}")
+                # 경로는 항상 `/` 로 적는다. 윈도우의 `\` 를 그대로 쓰면 아래 목록과
+                # 글자가 달라 같은 import 가 새 위반으로 보인다.
+                violations.append(f"{path.relative_to(REPO_ROOT).as_posix()} -> {module}")
     return sorted(set(violations))
 
 
