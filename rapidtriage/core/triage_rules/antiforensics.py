@@ -758,3 +758,47 @@ class SavedPasswordForAnOutsideHost(Rule):
             ),
             note=f"{row.text('client_label')} 가 {host} 의 비밀번호를 저장해 둠",
         )
+
+
+#: 리눅스에서 "알아서 도는 것" 들. 예약 작업과 서비스는 영속화의 두 기둥이다.
+LINUX_AUTORUN_TYPES = frozenset({"linux-cron-entry", "linux-systemd-unit"})
+
+
+@register("antiforensics.linux_autorun_runs_something_changeable")
+class LinuxAutorunRunsSomethingChangeable(Rule):
+    """리눅스 예약 작업·서비스가 **바꿔 쓸 수 있는 것**을 돌린다.
+
+    cron 과 systemd 는 리눅스 영속화의 두 기둥이다. 둘 다 정상 항목이 수십 개씩
+    있으므로 "있다" 만으로는 못 쓴다.
+
+    수집기가 다섯으로 갈라 둔다(``linux.py`` ``command_risk_flags`` ·
+    ``systemd_risk_flags``). 그중 둘만 본다.
+
+    * ``user-writable-exec-path`` — ``/tmp`` · ``/dev/shm`` · ``/var/tmp`` · ``/home``
+      의 파일을 돌린다. 그 자리는 누구나 쓸 수 있어 내용이 언제든 바뀐다.
+    * ``suspicious-command-token`` — ``curl`` · ``/dev/tcp/`` · ``base64 -d`` 처럼
+      내려받아 실행하거나 역방향 셸을 여는 토막.
+
+    ``runs-as-root`` 와 ``local-systemd-unit`` 만으로는 보지 않는다 — 정상 서비스
+    대부분이 그 둘이다. 다만 위 둘 중 하나와 겹치면 증거에 함께 적는다.
+    """
+
+    selector = select(types=LINUX_AUTORUN_TYPES)
+
+    def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
+        flags = {str(flag) for flag in as_list(row.get("risk_flags"))}
+        reasons = flags & {"user-writable-exec-path", "suspicious-command-token"}
+        if not reasons:
+            return None
+        return RuleResult(
+            evidence(
+                command=row.text("command", "exec_start"),
+                reasons=sorted(reasons),
+                also=sorted(flags - reasons),
+                schedule=row.text("schedule", "wanted_by"),
+                runs_as=row.text("user", "run_as"),
+                unit=row.text("unit_name", "source_path", "path"),
+                risk_score=row.text("risk_score"),
+            ),
+            note=f"{'/'.join(sorted(reasons))}: {row.text('command', 'exec_start')[:60]}",
+        )

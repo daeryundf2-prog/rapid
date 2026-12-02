@@ -682,3 +682,15 @@ rules:
   version: 1
   status: verified
   params: {}
+- id: antiforensics.linux_autorun_runs_something_changeable
+  family: linux-cron
+  grade: B
+  label_ko: 바꿔 쓸 수 있는 것을 도는 예약 작업·서비스
+  rationale_ko: 'cron·systemd 가 /tmp·/dev/shm·/var/tmp·/home 의 파일을 돌리거나 curl·/dev/tcp/·base64 -d 같은 토막을 담고 있음: 영속화(그 자리의 내용은 언제든 바뀐다).'
+  false_positive_ko: 사용자 홈에서 도는 개인 스크립트, 패키지 업데이트 작업, 개발용 서비스 유닛.
+  sources:
+  - https://attack.mitre.org/techniques/T1053/003/
+  - https://attack.mitre.org/techniques/T1543/002/
+  version: 1
+  status: verified
+  params: {}

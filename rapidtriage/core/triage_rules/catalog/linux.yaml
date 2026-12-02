@@ -190,7 +190,8 @@ families:
   - key: risk_score
     label: 위험 점수
     format: number
-  rules: []
+  rules:
+  - antiforensics.linux_autorun_runs_something_changeable
 # artifacts/linux.py:692-720 (collect_systemd_units) + parse_systemd_unit (linux.py:723-748):
 # unit_name, exec_start, exec_start_pre, user, description, wanted_by, risk_flags, risk_score.
 - id: linux-systemd-unit
@@ -226,7 +227,8 @@ families:
   - key: risk_score
     label: 위험 점수
     format: number
-  rules: []
+  rules:
+  - antiforensics.linux_autorun_runs_something_changeable
 # artifacts/linux.py:239-291 (collect_ssh_artifacts) + parse_authorized_key (linux.py:294-309).
 # authorized_keys: user, key_type, key_comment, options, key_sha256, raw_preview, risk_flags.
 # known_hosts: user, host_pattern, raw_preview. One family: both answer "이 계정이 어떤 SSH 상대를
