@@ -895,3 +895,36 @@ class ShellHistoryFetchedAndRanSomething(Rule):
             ),
             note=f"{row.text('user')} 가 친 명령: {row.text('command')[:60]}",
         )
+
+
+@register("antiforensics.privileged_run_of_something_changeable")
+class PrivilegedRunOfSomethingChangeable(Rule):
+    """시스템 로그에 남은 **권한 올린 실행**이 바꿔 쓸 수 있는 것을 돌렸다.
+
+    ``auth.log`` 의 ``sudo`` · ``CRON`` 줄이다. 셸 이력과 다른 점 둘:
+
+    * 사용자가 지울 수 있는 ``.bash_history`` 와 달리 **시스템이 적는 로그**다.
+    * ``sudo`` 는 권한을 올린 실행이다 — 같은 명령이라도 무게가 다르다.
+
+    판정은 수집기가 한다(``linux.py`` ``auth_log_risk_flags`` 가 ``command_risk_flags``
+    를 부른다). 예약 작업·서비스·셸 이력과 같은 눈이다.
+    """
+
+    selector = select(types={"linux-auth-log-event"})
+
+    def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
+        flags = {str(flag) for flag in as_list(row.get("risk_flags"))}
+        reasons = flags & {"user-writable-exec-path", "suspicious-command-token"}
+        if not reasons:
+            return None
+        return RuleResult(
+            evidence(
+                command=row.text("command")[:300],
+                reasons=sorted(reasons),
+                event_type=row.text("event_type"),
+                user_name=row.text("user"),
+                at=row.text("timestamp_hint"),
+                log=row.text("source_path", "path"),
+            ),
+            note=f"{row.text('event_type')}: {row.text('command')[:60]}",
+        )

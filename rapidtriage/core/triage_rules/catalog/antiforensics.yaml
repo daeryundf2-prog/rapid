@@ -718,3 +718,15 @@ rules:
   version: 1
   status: verified
   params: {}
+- id: antiforensics.privileged_run_of_something_changeable
+  family: linux-auth-log
+  grade: B
+  label_ko: 권한 올려 돌린 바꿔 쓸 수 있는 것
+  rationale_ko: 'auth.log 의 sudo·CRON 줄이 /tmp·/dev/shm·/var/tmp·/home 의 파일을 돌리거나 내려받아 실행하는 토막을 담고 있음: 사용자가 지울 수 있는 셸 이력과 달리 시스템이 적는 로그이고, sudo 는 권한을 올린 실행이다.'
+  false_positive_ko: 설치 안내문을 따라 친 sudo 설치 명령, 홈에서 도는 개인 cron 스크립트, 개발용 임시 실행.
+  sources:
+  - https://attack.mitre.org/techniques/T1548/003/
+  - https://attack.mitre.org/techniques/T1059/004/
+  version: 1
+  status: verified
+  params: {}

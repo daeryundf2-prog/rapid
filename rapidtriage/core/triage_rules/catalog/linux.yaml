@@ -94,7 +94,8 @@ families:
   - key: risk_score
     label: 위험 점수
     format: number
-  rules: []
+  rules:
+  - antiforensics.privileged_run_of_something_changeable
 # artifacts/linux.py:353-381 (collect_auditd_logs) + parse_auditd_line (linux.py:384-411):
 # event_type, timestamp, audit_serial, uid, auid, ses, comm, exe, cwd, name, key, success,
 # raw_preview, risk_flags, risk_score.
