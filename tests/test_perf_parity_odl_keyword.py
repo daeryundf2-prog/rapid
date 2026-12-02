@@ -83,6 +83,14 @@ def random_body(rng: random.Random) -> bytes:
 
 
 class OdlKeywordParityTests(unittest.TestCase):
+    def test_compressed_fixture_is_identical_across_build_times(self) -> None:
+        records = [odl_record(BASE_MS, "sync.cpp", "Upload", ["file.txt"])]
+        with mock.patch("time.time", return_value=1_700_000_000):
+            first = odl_file(records, compressed=True)
+        with mock.patch("time.time", return_value=1_700_000_001):
+            second = odl_file(records, compressed=True)
+        self.assertEqual(first, second)
+
     def test_every_byte_value_at_every_keyword_position(self) -> None:
         # Case folding: a bytes (?i) regex folds A-Z only, as bytes.lower() does; every other byte must match only itself.
         for keyword in KEYWORDS:
