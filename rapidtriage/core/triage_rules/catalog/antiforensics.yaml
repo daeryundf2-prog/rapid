@@ -613,13 +613,13 @@ rules:
 - id: antiforensics.wmi_persistence_runs_a_command
   family: wmi-persistence
   grade: B
-  label_ko: WMI 구독이 명령을 실행함
-  rationale_ko: 'WMI 저장소의 영속화 후보에 명령·스크립트 후보가 붙어 있음: 사건이 나면 그것을 실행한다는 뜻(CommandLineEventConsumer·ActiveScriptEventConsumer).'
+  label_ko: WMI 소비자 표식 주변의 명령·스크립트 후보
+  rationale_ko: WMI 저장소에서 소비자 클래스와 해당 유형의 명령·스크립트 문자열이 가까이 발견됐다. 구성된 속성, 구독 바인딩과 실제 실행 이력은 각각 별도의 근거가 필요하다.
   false_positive_ko: 관리 도구(SCCM·백신)가 만든 정상 구독, 저장소 조각에서 우연히 붙은 문자열.
   sources:
   - https://attack.mitre.org/techniques/T1546/003/
   - https://learn.microsoft.com/en-us/windows/win32/wmisdk/receiving-a-wmi-event
-  version: 1
+  version: 2
   status: provisional
   params: {}
 - id: antiforensics.webshell_takes_a_request_and_runs_it
