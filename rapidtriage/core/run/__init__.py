@@ -126,6 +126,7 @@ from ..input_root import (
     derive_child_input_root,
     resolve_input_root,
 )
+from ..mediascan_engine import execution_outcome as mediascan_execution_outcome
 from ..native_engines import PYTHON, collection_index_enabled, engine_statuses
 from ..reporting import (
     build_run_report_context,
@@ -1815,7 +1816,10 @@ def _run_triage_stages(
             },
             "tool_build": run_tool_build_identity(
                 ((collector_options or {}).get("eventlog") or {}).get("evtx_engine"),
-                executed=native_engine_executions(getattr(image_result, "recovered_root_manifest", None)),
+                executed={
+                    **native_engine_executions(getattr(image_result, "recovered_root_manifest", None)),
+                    **mediascan_execution_outcome(),
+                },
                 live_output=live_output,
             ),
         },
@@ -1893,8 +1897,8 @@ def native_engine_executions(image_manifest: Mapping[str, object] | None) -> dic
     The E01 extraction is the run's one such input (``recovered_root_manifest`` of the image):
     ``native_e01_extract_engine*`` when the Rust engine ran or a requested/attempted one fell back
     (also at run time, on this image), else Python when the in-process extractor ran. Other
-    extraction tools and directory inputs give no entry. Every other engine decodes per file and
-    names itself in the rows (``native_*_engine``)."""
+    extraction tools and directory inputs give no entry. Media scan outcomes are accumulated
+    separately in the collection scope to keep engine provenance out of the image rows."""
     manifest = image_manifest or {}
     prefix = E01_EXTRACT_METADATA_PREFIX
     if manifest.get(prefix):
@@ -1915,7 +1919,7 @@ def run_tool_build_identity(
     ``fallback_reason``). ``executed`` (:func:`native_engine_executions`) is the engine that
     processed the run's input and why it is not the selected one (``executed_fallback_reason``):
     a Rust engine that fails on an input hands it to Python while its build still loads. ``None``
-    when the engine had no run-level input; its rows name the engine that decoded them.
+    when there is no recorded execution. Media scans that used both backends report ``mixed``.
     The legacy active selection is unambiguous when there was no runtime fallback.
     ``evtx_engine`` is the eventlog collector option (``collector_options``), which overrides the
     environment for EVTX, so the EVTX entry is the selection the rows got."""

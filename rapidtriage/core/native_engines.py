@@ -87,6 +87,7 @@ ENGINES = (
     EngineSpec("e01-extract", "E01 추출", "rapid-extract", "rapid_extract_native", "RAPIDTRIAGE_E01_EXTRACT_ENGINE"),
     EngineSpec("memscan", "메모리 잔재 스캔", "rapid-memscan", "rapid_memscan_native", "RAPIDTRIAGE_MEMSCAN_ENGINE"),
     EngineSpec("collect", "파일 수집", "rapid-collect", "rapid_collect_native", "RAPIDTRIAGE_COLLECT_ENGINE"),
+    EngineSpec("mediascan", "미디어 바이트 스캔", "rapid-collect", "rapid_collect_native", "RAPIDTRIAGE_MEDIASCAN_ENGINE"),
 )
 
 
@@ -247,6 +248,10 @@ def load_engine(key: str) -> tuple[ModuleType | None, str]:
         from .collect_engine import load_collect_extension
 
         return load_collect_extension()
+    if key == "mediascan":
+        from .mediascan_engine import load_mediascan_extension
+
+        return load_mediascan_extension()
     raise ValueError(f"unknown native engine: {key}")
 
 
@@ -274,7 +279,8 @@ def _describe_build(
 ) -> None:
     # A loader can reject an imported module (stale sources or ABI). Keep its metadata
     # visible in doctor while preserving the loader's verdict and the audit schema.
-    candidate = module or sys.modules.get(spec.module)
+    import_name = f"rapidtriage.native.{spec.module}" if spec.crate == "rapid-collect" else spec.module
+    candidate = module or sys.modules.get(import_name)
     path = getattr(candidate, "__file__", None)
     if not path:
         # Failed imports, including a binary tagged for a different Python interpreter.
@@ -291,7 +297,10 @@ def _describe_build(
         entry["abi_version"] = abi
         entry["source_digest"] = getattr(candidate, "SOURCE_DIGEST", None) or None
     if path != entry["path"]:
-        entry.update(path=path, sha256=_file_sha256(path))
+        # Even a rejected module is already mapped. Its path may now hold a
+        # replacement, so identify the module by the bytes attested at import.
+        digest = _loaded_sha256.get(candidate) if isinstance(candidate, ModuleType) else _file_sha256(path)
+        entry.update(path=path, sha256=digest)
     build_commit = getattr(candidate, "BUILD_COMMIT", None) or None
     entry.update(
         built=candidate is not None or path is not None, load_problem=problem,
