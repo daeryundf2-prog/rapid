@@ -15,6 +15,7 @@ cannot be told apart is not carried and is listed with the reason in
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import json
 import re
 import sqlite3
@@ -64,6 +65,7 @@ class _Rows:
         prefixes = ((recorded_output_dir, "<OUTPUT>"), (str(output_dir), "<OUTPUT>"), (root, "<ROOT>"))
         self.replacements = [(prefix, token) for prefix, token in prefixes if prefix]
         self.payloads: dict[Path, dict[str, object]] = {}
+        self.positions: dict[tuple[Path, str], dict[bytes, list[int]]] = {}
 
     def local(self, raw: str) -> Path:
         """A path the run recorded, read under where its output folder is now."""
@@ -95,9 +97,19 @@ class _Rows:
         rows = payload.get(collection)
         yield from enumerate(rows if isinstance(rows, list) else [])
 
-    def identity(self, row: object) -> str:
+    def identity(self, row: object) -> bytes:
         normalized = self._normalize(_without_engine_provenance(row))
-        return json.dumps(normalized, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str)
+        encoded = json.dumps(normalized, sort_keys=True, separators=(",", ":"), default=str)
+        return hashlib.sha256(encoded.encode("ascii")).digest()
+
+    def matching_positions(self, path: Path, collection: str, identity: bytes) -> list[int]:
+        key = (path, collection)
+        if key not in self.positions:
+            positions: dict[bytes, list[int]] = {}
+            for index, row in self.iter_rows(path, collection):
+                positions.setdefault(self.identity(row), []).append(index)
+            self.positions[key] = positions
+        return self.positions[key].get(identity, [])
 
     def _normalize(self, value: object) -> object:
         if isinstance(value, str):
@@ -198,23 +210,38 @@ def _find_row(
         wanted = original.identity(original.row(original_path, pointer))
     except (OSError, CaseBookmarkError) as exc:
         return None, f"original-row-unreadable: {exc}"
-    try:
-        if replay.identity(replay.row(replay_path, pointer)) == wanted:
-            return pointer, "same-pointer"
-    except (OSError, CaseBookmarkError):
-        pass
     parts = pointer.split("/")
     try:
-        payload = replay.payload(replay_path)
+        command = str(replay.payload(replay_path).get("command") or "")
     except (OSError, CaseBookmarkError) as exc:
         return None, f"replay-output-unreadable: {exc}"
-    command = str(payload.get("command") or "")
-    if len(parts) != 3 or parts[1] not in (CASE_SOURCE_ROWS.get(command), *CASE_SOURCE_EXTRA_ROWS.get(command, ())):
+    indexed = (CASE_SOURCE_ROWS.get(command), *CASE_SOURCE_EXTRA_ROWS.get(command, ()))
+    if len(parts) != 3 or parts[1] not in indexed or not parts[2].isascii() or not parts[2].isdecimal():
+        # Only exact pointer matches are supported outside the indexed row arrays.
+        try:
+            if replay.identity(replay.row(replay_path, pointer)) == wanted:
+                return pointer, "same-pointer"
+        except (OSError, CaseBookmarkError):
+            pass
         return None, "row-changed"
-    matches = [index for index, row in replay.iter_rows(replay_path, parts[1]) if replay.identity(row) == wanted]
-    if len(matches) == 1:
-        return f"/{parts[1]}/{matches[0]}", "pointer-corrected"
-    return None, "row-ambiguous" if matches else "row-changed"
+    collection = parts[1]
+    try:
+        matches = replay.matching_positions(replay_path, collection, wanted)
+    except (OSError, CaseBookmarkError) as exc:
+        return None, f"replay-output-unreadable: {exc}"
+    if not matches:
+        return None, "row-changed"
+    try:
+        originals = original.matching_positions(original_path, collection, wanted)
+    except (OSError, CaseBookmarkError) as exc:
+        return None, f"original-row-unreadable: {exc}"
+    # A surviving duplicate at the same offset could be any of the original
+    # copies. Only keep a duplicate's pointer when both runs agree on the group.
+    if originals == matches and int(parts[2]) in matches:
+        return pointer, "same-pointer"
+    if len(originals) == len(matches) == 1:
+        return f"/{collection}/{matches[0]}", "pointer-corrected"
+    return None, "row-ambiguous"
 
 
 def _carry_case_db_marks(
