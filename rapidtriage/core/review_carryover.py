@@ -62,7 +62,7 @@ from .case_db.review_verdict import CarriedReviewOrigin, verdict_select_sql
 from .case_db.run_locator import ARTIFACT_LOCATOR_KEY, RunLocatorIndex, location_source
 from .case_db.schema import artifact_data_select_sql, artifact_row_data_json
 from .json_stream import iter_jsonl_lines
-from .run.persist import CASE_DB_FILE_NAME, run_case_id
+from .run.persist import CASE_DB_FILE_NAME, legacy_run_case_ids, run_case_id
 from .submission import iter_reference_rows
 
 CARRYOVER_FILE_NAME = "rapidtriage-review-carryover.json"
@@ -843,9 +843,18 @@ def _carry_case_memory(
     try:
         if not memory_tables_present(source):
             return []
-        cases = [str(row[0]) for row in source.execute("SELECT DISTINCT case_id FROM case_memory_entry ORDER BY case_id")]
+        # A copied audit folder can be renamed. The persisted case belongs to the recorded
+        # folder name; old databases may still use its double-prefix form.
+        recorded = Path(original.recorded_output_dir.replace("\\", "/") or original.output_dir)
+        case_ids = (run_case_id(recorded), *legacy_run_case_ids(recorded))
+        for case_id in case_ids:
+            if source.execute("SELECT 1 FROM case_record WHERE case_id = ?", (case_id,)).fetchone():
+                break
+        else:
+            return []
         # Oldest first, so the replay numbers the carried notes in their original order.
-        found = [note for case_id in cases for note in reversed(list_entries(source, case_id, states=("active",)))]
+        found = list_entries(source, case_id, states=("active",))
+        found.reverse()
         if not found:
             return []
         replay_db = replay_output / CASE_DB_FILE_NAME
