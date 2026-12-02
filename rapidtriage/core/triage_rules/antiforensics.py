@@ -1022,3 +1022,39 @@ class AdminSessionFromOutside(Rule):
             ),
             note=f"{row.text('user_name')} 가 {source_ip} 에서 관리자 권한으로 접속",
         )
+
+
+@register("antiforensics.a_second_root_account")
+class ASecondRootAccount(Rule):
+    """``root`` 말고 **uid 0 을 가진 계정**이 또 있다.
+
+    uid 가 권한을 정한다. 이름이 무엇이든 uid 0 이면 root 와 똑같이 할 수 있고,
+    ``root`` 로그인을 막아 두어도 이 계정은 들어온다. 이름이 평범할수록(``backup``,
+    ``support``) 목록에서 눈에 띄지 않는다.
+
+    정상적으로 이런 계정을 두는 일은 사실상 없다. 권한이 필요하면 ``sudo`` 를 준다.
+
+    ``root`` 자신은 당연히 uid 0 이므로 뺀다 — 그것까지 올리면 모든 리눅스 증거에서
+    한 건씩 뜨고 아무도 보지 않게 된다.
+    """
+
+    selector = select(types={"linux-user-profile"})
+
+    def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
+        if "uid-zero-account" not in {str(flag) for flag in as_list(row.get("risk_flags"))}:
+            return None
+        name = row.text("user").strip()
+        if name.lower() == "root":
+            return None
+        return RuleResult(
+            evidence(
+                user_name=name,
+                uid=row.text("uid"),
+                gid=row.text("gid"),
+                shell=row.text("shell"),
+                home=row.text("home"),
+                gecos=row.text("gecos"),
+                source=row.text("source_path", "path"),
+            ),
+            note=f"{name} 이 uid 0 이다 (root 와 같은 권한)",
+        )

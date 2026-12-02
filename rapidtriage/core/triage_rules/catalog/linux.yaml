@@ -401,7 +401,8 @@ families:
     format: number
   - key: risk_flags
     label: 위험 표시
-  rules: []
+  rules:
+  - antiforensics.a_second_root_account
 # artifacts/journald.py:134-148 (_row / _diagnostic) + journald.py:304-310 (entry):
 # timestamp, boot_id, sequence_number, journal_state, length, entry_array_offset, data_offsets,
 # realtime_raw, monotonic_raw, compact, keyed_hash, limitations, coverage_status, source_offset;

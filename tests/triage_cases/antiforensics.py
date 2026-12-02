@@ -368,6 +368,29 @@ def logon_session(
     }
 
 
+def linux_user(name: str, *, uid: str, shell: str = "/bin/bash") -> dict[str, object]:
+    """passwd 한 줄(linux.py:155-173). 위험 표시는 **수집기 자신이** uid·셸로 매긴다."""
+    from rapidtriage.artifacts.linux import linux_user_risk_flags
+
+    return {
+        "kind": "linux-system",
+        "row": {
+            "artifact_type": "linux-user-profile",
+            "path": "/etc/passwd",
+            "details": {
+                "user": name,
+                "uid": uid,
+                "gid": uid,
+                "shell": shell,
+                "home": f"/home/{name}" if name != "root" else "/root",
+                "gecos": "",
+                "source_path": "/etc/passwd",
+                "risk_flags": linux_user_risk_flags(uid=uid, shell=shell),
+            },
+        },
+    }
+
+
 def history(command: str, at: str) -> dict[str, object]:
     return {
         "kind": "windows-execution",
@@ -789,6 +812,27 @@ CASES = {
                 # 100.64/10 은 통신사 CGNAT 다. is_public_ip 가 공인으로 보지 않는다.
                 logon_session("100.64.0.1"),
                 logon_session("127.0.0.1", logon_type="2"),
+            ],
+            "flagged": [],
+        },
+    },
+    "antiforensics.a_second_root_account": {
+        # 이름이 무엇이든 uid 0 이면 root 와 같다.
+        "positive": {
+            "rows": [
+                linux_user("backup", uid="0"),
+                linux_user("support", uid="0", shell="/bin/sh"),
+                # 로그인 셸이 없어도 su 와 cron 은 돈다.
+                linux_user("sysmon", uid="0", shell="/usr/sbin/nologin"),
+            ],
+            "flagged": [0, 1, 2],
+        },
+        # root 자신은 당연히 uid 0 이다. 그것까지 올리면 모든 증거에서 한 건씩 뜬다.
+        "negative": {
+            "rows": [
+                linux_user("root", uid="0"),
+                linux_user("alice", uid="1000"),
+                linux_user("www-data", uid="33", shell="/usr/sbin/nologin"),
             ],
             "flagged": [],
         },

@@ -1,5 +1,5 @@
 {
- "version": "d5ff1030c719313d",
+ "version": "3b979b02717a09e2",
  "families": [
   {
    "id": "sam-account",
@@ -7557,7 +7557,9 @@
      "label": "위험 표시"
     }
    ],
-   "rules": []
+   "rules": [
+    "antiforensics.a_second_root_account"
+   ]
   },
   {
    "id": "linux-journald",
@@ -18324,6 +18326,21 @@
    "sources": [
     "https://attack.mitre.org/techniques/T1078/",
     "https://attack.mitre.org/techniques/T1021/001/"
+   ],
+   "version": 1,
+   "status": "verified",
+   "params": {}
+  },
+  {
+   "id": "antiforensics.a_second_root_account",
+   "family": "linux-user",
+   "grade": "A",
+   "label_ko": "root 말고 또 있는 uid 0 계정",
+   "rationale_ko": "root 가 아닌 계정이 uid 0 을 가짐: uid 가 권한을 정하므로 이름과 무관하게 root 와 똑같이 할 수 있고, root 로그인을 막아 두어도 이 계정은 들어온다. 권한이 필요하면 sudo 를 주지 uid 0 을 주지 않는다.",
+   "false_positive_ko": "오래된 시스템의 toor 계정, 복구용으로 일부러 둔 계정, 이관 중 남은 계정.",
+   "sources": [
+    "https://attack.mitre.org/techniques/T1136/001/",
+    "https://attack.mitre.org/techniques/T1078/003/"
    ],
    "version": 1,
    "status": "verified",
