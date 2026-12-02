@@ -2270,7 +2270,9 @@ def exif_gps_map_review_profile(profile: Mapping[str, object], *, source_path: P
     }
 
 
-def read_prefix_tail(path: Path, *, prefix_limit: int, tail_limit: int) -> tuple[int, bytes, bytes, int]:
+def read_prefix_tail(
+    path: Path, *, prefix_limit: int, tail_limit: int, raise_on_error: bool = False,
+) -> tuple[int, bytes, bytes, int]:
     try:
         size = path.stat().st_size
         with path.open("rb") as handle:
@@ -2283,6 +2285,8 @@ def read_prefix_tail(path: Path, *, prefix_limit: int, tail_limit: int) -> tuple
                 tail = handle.read(tail_limit)
             return size, prefix, tail, tail_offset
     except OSError:
+        if raise_on_error:
+            raise
         return 0, b"", b"", 0
 
 
@@ -2355,6 +2359,7 @@ class _MediaScan:
     tail_entropy: float
     signatures: list[dict[str, object]]
     hints: list[tuple[int, int, str]]
+    read_failed: bool = False
 
 
 @cache
@@ -2401,9 +2406,20 @@ def _scan_media_windows(
             mediascan_engine.record_execution("rust")
             return result
 
-    size, prefix, tail, tail_offset = read_prefix_tail(
-        path, prefix_limit=MEDIA_SUSPICION_PREFIX_BYTES, tail_limit=MEDIA_SUSPICION_TAIL_BYTES,
-    )
+    result = _python_media_scan(path, image_end_offset, stego=stego, authenticity=authenticity)
+    mediascan_engine.record_execution("python", reason)
+    return result
+
+
+def _python_media_scan(
+    path: Path, image_end_offset: int | None, *, stego: bool, authenticity: bool,
+) -> _MediaScan:
+    try:
+        size, prefix, tail, tail_offset = read_prefix_tail(
+            path, prefix_limit=MEDIA_SUSPICION_PREFIX_BYTES, tail_limit=MEDIA_SUSPICION_TAIL_BYTES, raise_on_error=True,
+        )
+    except OSError:
+        return _MediaScan(0, 0, 0.0, 0.0, [], [], read_failed=True)
     prefix_entropy = shannon_entropy(prefix) if stego else 0.0
     tail_entropy = shannon_entropy(tail) if stego and tail_offset else prefix_entropy
     signatures = embedded_payload_signature_candidates(
@@ -2420,7 +2436,6 @@ def _scan_media_windows(
                 index = lower.find(needle)
                 if index >= 0:
                     hints.append((i, base + index, window))
-    mediascan_engine.record_execution("python", reason)
     return _MediaScan(size, len(prefix) + (len(tail) if tail_offset else 0), prefix_entropy, tail_entropy, signatures, hints)
 
 
@@ -2435,7 +2450,9 @@ def image_byte_profiles(
 ) -> tuple[dict[str, object], dict[str, object]]:
     """Build both review profiles from the same bounded read."""
     scan = _scan_media_windows(path, _image_end_offset(structure))
-    return _steganography_profile(path, width, height, structure, scan), _authenticity_profile(classification, scan)
+    # On a failed shared read the authenticity profile still gets its original independent attempt.
+    authenticity_scan = _python_media_scan(path, None, stego=False, authenticity=True) if scan.read_failed else scan
+    return _steganography_profile(path, width, height, structure, scan), _authenticity_profile(classification, authenticity_scan)
 
 
 def steganography_suspicion_profile(
