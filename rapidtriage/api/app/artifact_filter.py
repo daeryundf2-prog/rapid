@@ -7,7 +7,7 @@ import threading
 import unicodedata
 from array import array
 from collections import OrderedDict
-from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -257,6 +257,7 @@ class KindMatches:
     scanned: int  # rows of the whole kind
     revision: Revision  # the JSONL file the offsets belong to
     profiles: Mapping[str, Mapping[str, object]] | None = None
+    engine: str = "python"
 
     def read(self, records_path: Path, window: range) -> list[dict[str, object]] | None:
         """The matches at ``window``; ``None`` when the JSONL is no longer the scanned revision."""
@@ -280,6 +281,82 @@ _KIND_MATCHES: OrderedDict[tuple[object, ...], KindMatches | None] = OrderedDict
 _KIND_MATCH_LOCK = threading.Lock()
 
 
+@dataclass(frozen=True)
+class _PathRowMatcher:
+    """The path and row conditions used by both implementations of a whole-kind scan."""
+
+    needle: str
+    row_filter: Callable[[Mapping[str, object]], bool] | None
+
+    def __call__(self, row: Mapping[str, object]) -> bool:
+        if self.needle and self.needle not in nfc_fold(row.get("path") or row.get("source_path")):
+            return False
+        return self.row_filter is None or self.row_filter(row)
+
+
+def _native_filter_rows(
+    records_path: Path,
+    profiles: Mapping[str, Mapping[str, object]] | None,
+    matches: Callable[[Mapping[str, object]], bool],
+) -> Iterator[tuple[int, int, bool | dict[str, object] | None, int]] | None:
+    from .row_conditions import TIME_KEYS, _ArtifactTimePredicate
+    from .viewer_scan import native_scanner
+
+    if type(matches) is not _PathRowMatcher:
+        return None
+    needle, row_filter = matches.needle, matches.row_filter
+    if not needle.isascii() or (row_filter is not None and type(row_filter) is not _ArtifactTimePredicate):
+        return None
+    if not needle and row_filter is None:
+        return None
+    scan_type = getattr(native_scanner(), "FilterScan", None)
+    if scan_type is None:
+        return None
+    time_keys = TIME_KEYS if row_filter is not None else ()
+    specs = {}
+    for name, profile in (profiles or {}).items():
+        if not isinstance(name, str) or not isinstance(profile, Mapping):
+            continue
+        # A wrong index on *any* coded column raises in expand_row, even for path misses.
+        codes = profile.get("codes")
+        lengths = {k: len(v) for k, v in codes.items() if isinstance(v, list)} if isinstance(codes, Mapping) else {}
+        levels = [profile]
+        contexts = profile.get("contexts")
+        if isinstance(contexts, Mapping):
+            levels.extend(context for context in contexts.values() if isinstance(context, Mapping))
+        supplies_time = any(k in lengths for k in time_keys) or any(
+            isinstance(level.get("details"), Mapping) and any(k in level["details"] for k in time_keys)
+            for level in levels
+        )
+        specs[name] = (lengths, supplies_time)
+    try:
+        scan = scan_type(records_path, needle, time_keys, specs)
+    except (OSError, TypeError, UnicodeEncodeError):
+        return None
+
+    def rows() -> Iterator[tuple[int, int, bool | dict[str, object] | None, int]]:
+        index = 0
+        while True:
+            try:
+                done, batch = scan.next_batch()
+            except OSError:
+                # PyO3's I/O exception can lose the platform errno and filename.
+                # Retry from the first record the scanner hasn't yielded.
+                yield from iter_jsonl_records(records_path, start=index)
+                return
+            for offset, line_number, value in batch:
+                if isinstance(value, bytes):
+                    value = parse_record_line(value, path=records_path, line_number=line_number)
+                elif type(value) is int:
+                    value = row_filter.matches_micros(value)
+                yield index, offset, value, line_number
+                index += 1
+            if done:
+                return
+
+    return rows()
+
+
 def kind_matches(
     key: tuple[object, ...],
     records_path: Path,
@@ -301,20 +378,25 @@ def kind_matches(
     records, offsets, ordinals = array("q"), array("q"), array("q")
     scanned = 0
     found: KindMatches | None = None
-    for index, offset, row, _line in iter_jsonl_records(records_path):
+    source = _native_filter_rows(records_path, profiles, matches)
+    engine = "rust" if source is not None else "python"
+    if source is None:
+        source = iter_jsonl_records(records_path)
+    for index, offset, row, _line in source:
         if row is None:
             continue
         if scanned >= scan_cap:
             break  # the streaming scan would stop here (truncated): not cacheable
         scanned += 1
-        if matches(expand_row(row, profiles)):
+        matched = row if isinstance(row, bool) else matches(expand_row(row, profiles))
+        if matched:
             if len(records) >= KIND_MATCH_CACHE_MAX_MATCHES:
                 return None
             records.append(index)
             offsets.append(offset)
             ordinals.append(scanned)
     else:
-        found = KindMatches(records, offsets, ordinals, scanned, revision, profiles)
+        found = KindMatches(records, offsets, ordinals, scanned, revision, profiles, engine)
     try:
         if file_revision(os.stat(records_path)) != revision:
             return None  # rewritten while scanned: neither cached nor used
@@ -381,6 +463,10 @@ def row_matcher(
     (other kinds, inventory rows) match only the ``none`` channel group.
     """
 
+    path_time = _PathRowMatcher(needle, row_filter)
+    if wanted_types is None and wanted_channels is None and not fields:
+        return path_time
+
     def matches(row: Mapping[str, object]) -> bool:
         if wanted_types is not None and str(row.get("artifact_type") or "") not in wanted_types:
             return False
@@ -390,9 +476,7 @@ def row_matcher(
             for field, values in fields.items():
                 if record_field_value(row, field) not in values:
                     return False
-        if needle and needle not in nfc_fold(row.get("path") or row.get("source_path")):
-            return False
-        return row_filter is None or row_filter(row)
+        return path_time(row)
 
     return matches
 

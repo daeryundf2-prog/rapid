@@ -12,8 +12,15 @@ use serde::de::{DeserializeSeed, Deserializer, IgnoredAny, MapAccess, SeqAccess,
 use serde::Deserialize;
 use serde_json::value::RawValue;
 
+mod filter;
 mod py;
-pub(crate) use py::register;
+
+type ProjectedRow = (u64, u64, pyo3::PyObject);
+
+pub(crate) fn register(module: &pyo3::Bound<'_, pyo3::types::PyModule>) -> pyo3::PyResult<()> {
+    py::register(module)?;
+    filter::register(module)
+}
 
 const BATCH_BYTES: u64 = 1024 * 1024;
 const BATCH_RECORDS: usize = 4096;
