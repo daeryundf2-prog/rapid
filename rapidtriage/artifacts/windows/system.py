@@ -6986,6 +6986,8 @@ def extract_ascii_strings(blob: bytes, *, min_chars: int = 5) -> list[str]:
     The Rust engine (``rapid-memscan``) runs this when it is built; the Python walk below is the
     fallback and stays the contract both must meet (``tests/test_rust_string_extraction.py``).
     """
+    if min_chars < 1:
+        raise ValueError("min_chars must be positive")
     native = _string_extraction_native()
     if native is not None:
         return native.extract_ascii_strings(blob, min_chars)
@@ -7013,6 +7015,8 @@ def extract_utf16_strings(blob: bytes, *, min_chars: int = 4) -> list[str]:
     The interpreter version costs ~4.7 s per 4 MiB — WMI repositories (8 MiB), spooler files and
     hiberfil/pagefile residue all go through it — so the Rust engine runs it when it is built.
     """
+    if min_chars < 1:
+        raise ValueError("min_chars must be positive")
     native = _string_extraction_native()
     if native is not None:
         return native.extract_utf16_strings(blob, min_chars)
