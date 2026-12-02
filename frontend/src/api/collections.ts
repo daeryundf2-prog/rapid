@@ -11,6 +11,8 @@ import {
   type ServerSort,
   type ServerSortState,
 } from "../contracts/collection";
+import { artifactRunRevision } from "../state/slices/runs";
+import { useAppStore } from "../state/store";
 import { ApiError, api } from "./client";
 import { type ArtifactsQuery, artifactsQueryString } from "./runs";
 
@@ -405,11 +407,26 @@ interface CrossKindBlock {
   truncated?: unknown;
 }
 
-/** `after=` cursors per filtered cross-kind listing: offset → cursor that resumes there. */
-const crossKindCursors = new Map<string, Map<number, string>>();
+interface ArtifactPagingCache {
+  revision: string | null;
+  counts?: { at: number; counts: [string, number][] };
+  /** For each filtered listing, the cursor that resumes at a given offset. */
+  cursors: Map<string, Map<number, string>>;
+}
+
+const artifactPagingCaches = new Map<string, ArtifactPagingCache>();
+
+function artifactPagingCache(runId: string): ArtifactPagingCache {
+  const revision = artifactRunRevision(useAppStore.getState(), runId);
+  const cached = artifactPagingCaches.get(runId);
+  if (cached && cached.revision === revision) return cached;
+  const cache: ArtifactPagingCache = { revision, cursors: new Map() };
+  artifactPagingCaches.set(runId, cache);
+  return cache;
+}
 
 export function resetCrossKindCursors(): void {
-  crossKindCursors.clear();
+  for (const cache of artifactPagingCaches.values()) cache.cursors.clear();
 }
 
 async function crossKindRequest(
@@ -478,7 +495,8 @@ async function fetchCrossKindPage(
       kinds,
     };
   }
-  const key = JSON.stringify([runId, kinds ?? null, filter ?? "", [...types].sort(), fl]);
+  const crossKindCursors = artifactPagingCache(runId).cursors;
+  const key = JSON.stringify([kinds ?? null, filter ?? "", [...types].sort(), fl]);
   const cursors = crossKindCursors.get(key) ?? new Map<number, string>();
   crossKindCursors.set(key, cursors);
   let pos = 0;
@@ -655,24 +673,24 @@ function kindTotal(page: ArtifactKindPage): number | null {
   return page.pagination?.filtered === true ? null : asRows(page.artifacts).length;
 }
 
-const countsCache = new Map<string, { at: number; counts: [string, number][] }>();
 const COUNTS_TTL_MS = 30_000;
 
 /** Per-kind record counts (sorted by kind), via a limit=1 probe; cached briefly. */
 async function artifactKindCounts(runId: string, signal?: AbortSignal): Promise<[string, number][]> {
-  const cached = countsCache.get(runId);
+  const cache = artifactPagingCache(runId);
+  const cached = cache.counts;
   if (cached && Date.now() - cached.at < COUNTS_TTL_MS) return cached.counts;
   const window = await artifactWindow(runId, { limit: 1 }, signal);
   const counts = Object.keys(window)
     .sort()
     .map((kind): [string, number] => [kind, kindTotal(window[kind] as ArtifactKindPage) ?? 0]);
-  countsCache.set(runId, { at: Date.now(), counts });
+  cache.counts = { at: Date.now(), counts };
   return counts;
 }
 
-export function resetArtifactCountsCache(): void {
-  countsCache.clear();
-  crossKindCursors.clear();
+export function resetArtifactCountsCache(runId?: string): void {
+  if (runId === undefined) artifactPagingCaches.clear();
+  else artifactPagingCaches.delete(runId);
 }
 
 function pageFlags(pages: ArtifactKindPage[]) {

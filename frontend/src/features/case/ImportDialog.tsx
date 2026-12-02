@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
+import { resetArtifactCountsCache } from "../../api/collections";
 import { importRun } from "../../api/runs";
 import { navigate } from "../tree/adapter";
 import { BrowsePanel } from "./BrowsePanel";
@@ -23,6 +24,10 @@ export function ImportDialog({
   const mutation = useMutation({
     mutationFn: () => importRun(outputDir.trim()),
     onSuccess: (job) => {
+      // The summary can be identical even when a referenced JSONL file was replaced.
+      resetArtifactCountsCache(job.run_id);
+      void queryClient.resetQueries({ queryKey: ["collection", job.run_id, "artifacts"] });
+      void queryClient.resetQueries({ queryKey: ["artifact-family-counts", job.run_id] });
       void queryClient.invalidateQueries({ queryKey: ["runs"] });
       onNotice?.("완료된 런을 불러왔습니다.");
       navigate({ runId: job.run_id, collection: "intake" });
