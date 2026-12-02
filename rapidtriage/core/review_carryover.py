@@ -50,6 +50,7 @@ from .case_db.review_verdict import CarriedReviewOrigin, verdict_select_sql
 from .case_db.run_locator import ARTIFACT_LOCATOR_KEY, RunLocatorIndex, location_source
 from .case_db.schema import artifact_data_select_sql, artifact_row_data_json
 from .run.persist import CASE_DB_FILE_NAME, run_case_id
+from .submission import iter_reference_rows
 
 CARRYOVER_FILE_NAME = "rapidtriage-review-carryover.json"
 CASE_JSON_FILE_NAME = "rapidtriage-case.json"
@@ -66,6 +67,21 @@ class _Rows:
         prefixes = ((recorded_output_dir, "<OUTPUT>"), (str(output_dir), "<OUTPUT>"), (root, "<ROOT>"))
         self.replacements = [(prefix, token) for prefix, token in prefixes if prefix]
         self.payloads: dict[Path, dict[str, object]] = {}
+        self.digest_indexes: dict[tuple[Path, str, str | None], dict[str, str | None]] = {}
+
+    def digest_index(self, path: Path, pointer: str) -> dict[str, str | None]:
+        """Saved row digest -> pointer in the pointer's collection and nested path, read once.
+        A digest that occurs more than once has no unique pointer (``None``)."""
+        parts = pointer.split("/", 3)
+        key = (path, parts[1], parts[3] if len(parts) == 4 else None)
+        if key not in self.digest_indexes:
+            payload = self.payload(path)
+            index: dict[str, str | None] = {}
+            for location, row in iter_reference_rows(payload, command=str(payload.get("command") or ""), pointer=pointer):
+                digest = source_row_sha256(row)
+                index[digest] = None if digest in index else location
+            self.digest_indexes[key] = index
+        return self.digest_indexes[key]
 
     def local(self, raw: str) -> Path:
         """A path the run recorded, read under where its output folder is now."""
@@ -326,9 +342,11 @@ def _original_outputs(original_output: Path) -> Mapping[str, object]:
 
 
 def _find_row(
-    original: _Rows, replay: _Rows, original_path: Path, replay_path: Path, pointer: str
+    original: _Rows, replay: _Rows, original_path: Path, replay_path: Path, pointer: str, *, unique: bool = False,
 ) -> tuple[str | None, str]:
-    """The replay pointer of the original row (same pointer first), or ``None`` and the reason."""
+    """The replay pointer of the original row (same pointer first), or ``None`` and the reason.
+
+    ``unique`` (bookmarks): no same-pointer shortcut; exactly one replay row may match."""
     try:
         suffix = split_json_pointer(pointer)[2:]
         row_pointer = "/".join(pointer.split("/")[:3])
@@ -346,11 +364,12 @@ def _find_row(
                 return reason
         return ""
 
-    try:
-        if how := match(replay.row(replay_path, row_pointer), same_pointer=True):
-            return pointer, how
-    except (OSError, CaseBookmarkError):
-        pass
+    if not unique:
+        try:
+            if how := match(replay.row(replay_path, row_pointer), same_pointer=True):
+                return pointer, how
+        except (OSError, CaseBookmarkError):
+            pass
     parts = pointer.split("/")
     try:
         payload = replay.payload(replay_path)
@@ -362,19 +381,61 @@ def _find_row(
     matches = []
     for index, row in replay.iter_rows(replay_path, parts[1]):
         try:
-            if how := match(row, same_pointer=False):
+            if how := match(row, same_pointer=unique and index == int(parts[2])):
                 matches.append((index, how))
         except CaseBookmarkError:
             continue
     if len(matches) != 1:
         return None, "row-ambiguous" if matches else "row-changed"
-    if suffix:
+    if suffix or unique:
         parent = original.identity(original_row)
         copies = sum(original.identity(row) == parent for _, row in original.iter_rows(original_path, parts[1]))
         if copies != 1:
             return None, "row-ambiguous"
     index, how = matches[0]
+    if unique:
+        # Iteration can skip malformed sidecar records. Verify through the bookmark writer's resolver.
+        try:
+            if not match(replay.row(replay_path, f"/{parts[1]}/{index}"), same_pointer=how == "same-pointer"):
+                return None, "row-changed"
+        except (OSError, CaseBookmarkError):
+            return None, "row-changed"
     return "/".join(["", parts[1], str(index), *parts[3:]]), how
+
+
+def _find_bookmark_row(
+    original: _Rows, replay: _Rows, original_path: Path, replay_path: Path, pointer: str, expected: str
+) -> tuple[str | None, str]:
+    """The reviewed original row: the saved pointer while it still has the saved digest, otherwise the one
+    row of its collection and nested path that has it. Then find that row once in the replay."""
+    parts = pointer.split("/", 3)
+    if len(parts) < 3 or parts[0]:
+        return None, "original-row-stale"
+    try:
+        int(parts[2])  # Match the array-index spellings accepted when creating a bookmark.
+    except ValueError:
+        return None, "original-row-stale"
+    try:
+        try:
+            unmoved = source_row_sha256(original.row(original_path, pointer)) == expected
+        except CaseBookmarkError:
+            unmoved = False  # The original output lost the saved index.
+        matched: str | None = pointer
+        if not unmoved:
+            located = original.digest_index(original_path, pointer)
+            if expected not in located:
+                return None, "original-row-stale"
+            matched = located[expected]
+            if matched is None:
+                return None, "original-row-ambiguous"
+            if source_row_sha256(original.row(original_path, matched)) != expected:
+                return None, "original-row-stale"
+    except (OSError, ValueError) as exc:
+        return None, f"original-row-unreadable: {exc}"
+    new_pointer, how = _find_row(original, replay, original_path, replay_path, matched, unique=True)
+    if how == "same-pointer" and matched != pointer:
+        how = "pointer-corrected"
+    return new_pointer, how
 
 
 def _matches_indexed_artifact(
@@ -569,20 +630,13 @@ def _carry_case_bookmarks(original: _Rows, replay: _Rows, original_output: Path,
             entry["reason"] = "original-source-outside-output"
             continue
         replay_path = replay_output / relative
-        # A bookmark whose saved row digest no longer matches the row at its pointer (the output was
-        # rewritten after it was saved) names a row nobody reviewed: it is not carried.
+        # The saved row digest names the reviewed row. Without it, or when no single row of the
+        # original output still has it (the output was rewritten), nobody reviewed a known row.
         expected = str(reference.get("row_sha256") or "")
         if not expected:
             entry["reason"] = "original-row-digest-missing"
             continue
-        try:
-            stale = source_row_sha256(original.row(original_path, pointer)) != expected
-        except (OSError, CaseBookmarkError):
-            stale = False  # _find_row reports the unreadable row
-        if stale:
-            entry["reason"] = "original-row-stale"
-            continue
-        new_pointer, how = _find_row(original, replay, original_path, replay_path, pointer)
+        new_pointer, how = _find_bookmark_row(original, replay, original_path, replay_path, pointer, expected)
         if new_pointer is None:
             entry["reason"] = how
             continue
