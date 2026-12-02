@@ -12,7 +12,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
 from ...core import collection_index
-from ...core.content_signatures import ARCHIVE_MAGIC_RULES
+from ...core.content_signatures import ARCHIVE_MAGIC_RULES, WINDOWS_PE_KIND
 from ...core.extraction_failures import ADS_SOURCE_ID, iter_recovered_ads_rows
 from ...core.filetime import filetime_to_iso_7
 from ...core.forensic_accuracy import build_accuracy_gate
@@ -92,7 +92,7 @@ MFT_RUNLIST_PREVIEW_BYTE_LIMIT = 256
 MFT_RUNLIST_PREVIEW_RUN_LIMIT = 64
 WINDOWS_PATH_RE = re.compile(r"(?i)(?:[a-z]:\\|\\\\|\\device\\)[^\x00\r\n\t\"'<>|]{4,260}")
 FILE_SIGNATURES: tuple[dict[str, object], ...] = (
-    {"kind": "windows-pe", "signature": b"MZ", "expected_extensions": {".exe", ".dll", ".sys", ".scr", ".cpl", ".ocx"}},
+    {"kind": WINDOWS_PE_KIND, "signature": b"MZ", "expected_extensions": {".exe", ".dll", ".sys", ".scr", ".cpl", ".ocx"}},
     {"kind": "pdf", "signature": b"%PDF", "expected_extensions": {".pdf"}},
     {"kind": "png", "signature": b"\x89PNG\r\n\x1a\n", "expected_extensions": {".png"}},
     {"kind": "jpeg", "signature": b"\xff\xd8\xff", "expected_extensions": {".jpg", ".jpeg", ".jpe"}},
@@ -651,7 +651,7 @@ def ads_risk_flags(
         flags.append("ads-suspicious-stream-name")
     if detected:
         flags.append("ads-embedded-file-signature")
-        if detected.get("kind") == "windows-pe":
+        if detected.get("kind") == WINDOWS_PE_KIND:
             flags.append("ads-executable-payload-candidate")
     if any(term in lowered_preview for term in ("powershell", "encodedcommand", "cmd.exe", "wscript", "mshta")):
         flags.append("ads-script-payload-candidate")
@@ -701,7 +701,7 @@ def ads_review_priority(
     zone_fields: Mapping[str, str],
     host_present: bool,
 ) -> str:
-    if detected and detected.get("kind") == "windows-pe":
+    if detected and detected.get("kind") == WINDOWS_PE_KIND:
         return "high-review-embedded-executable-stream"
     if Path(stream_name).suffix.lower() in ADS_SUSPICIOUS_STREAM_SUFFIXES:
         return "high-review-script-or-executable-stream"
@@ -1057,7 +1057,7 @@ CONTENT_MAGIC_RULES: tuple[tuple[str, int, tuple[bytes, ...]], ...] = (
     ("png", 0, (b"\x89PNG\r\n\x1a\n",)),
     ("gif", 0, (b"GIF87a", b"GIF89a")),
     ("pdf", 0, (b"%PDF",)),
-    ("windows-pe", 0, (b"MZ",)),
+    (WINDOWS_PE_KIND, 0, (b"MZ",)),
     ("ole-cfb", 0, (b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1",)),
     ("hwp-v3", 0, (b"HWP Document File",)),
     *ARCHIVE_MAGIC_RULES,

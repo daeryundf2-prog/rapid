@@ -1,4 +1,6 @@
-"""Archive magic recognized by the file-signature mismatch collector."""
+"""Content signatures shared by Windows filesystem collectors and triage rules."""
+
+WINDOWS_PE_KIND = "windows-pe"
 
 ARCHIVE_MAGIC_RULES = (
     ("zip-ooxml", 0, (b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08")),

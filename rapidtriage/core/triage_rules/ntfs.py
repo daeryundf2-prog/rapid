@@ -6,6 +6,7 @@ import datetime as dt
 from collections import defaultdict
 from collections.abc import Iterator, Mapping
 
+from ..content_signatures import WINDOWS_PE_KIND
 from ..ntfs_timestamps import SI_BEFORE_FN_MIN_DELTA_SECONDS
 from .base import (
     FlagContext,
@@ -193,11 +194,13 @@ class AdsExecutable(Rule):
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         stream = row.text("stream_name")
-        if stream.lower().strip(":").startswith("zone.identifier"):
+        if stream.lower().strip(":").removesuffix(":$data") == "zone.identifier":
             return None
-        kind = row.text("detected_signature_kind", "stream_family").lower()
+        kind = row.text("detected_signature_kind").lower()
+        if not kind and row.text("stream_family").lower() == f"embedded-{WINDOWS_PE_KIND}":
+            kind = WINDOWS_PE_KIND
         header = row.text("header_hex", "signature_hex").lower()
-        if kind not in {"pe", "windows-pe", "exe", "dll", "mz", "pe-executable", "executable"} and not header.startswith("4d5a"):
+        if kind != WINDOWS_PE_KIND and not header.startswith("4d5a"):
             return None
         return RuleResult(evidence(host=row.text("host_file_path", "host_file_name", "target_name"), stream_name=stream, signature=kind or header[:8]))
 
