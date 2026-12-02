@@ -928,3 +928,53 @@ class PrivilegedRunOfSomethingChangeable(Rule):
             ),
             note=f"{row.text('event_type')}: {row.text('command')[:60]}",
         )
+
+
+#: ``suspicious-command:<용어>`` 중 **그것만으로 설명이 안 되는** 것들.
+#: ``wmic`` · ``schtasks`` · ``rundll32`` 는 관리 업무에서도 매일 쓰이므로 여기 없다.
+#: 남긴 다섯은 "왜 그렇게 했는가" 에 평범한 답이 없다: 명령을 숨기거나, 받아서 바로 돌리거나,
+#: 복원 지점을 지운다.
+TELLING_POWERSHELL_TERMS = frozenset(
+    {"powershell -enc", "frombase64string", "invoke-expression", "downloadstring", "vssadmin delete shadows"}
+)
+
+
+@register("antiforensics.powershell_hid_or_fetched_what_it_ran")
+class PowershellHidOrFetchedWhatItRan(Rule):
+    """PowerShell 이력에 **숨긴 명령·받아서 돌린 명령·그림자 복사본 삭제**.
+
+    수집기는 열한 가지 용어에 ``suspicious-command:<용어>`` 를 붙인다
+    (``execution.py`` ``SUSPICIOUS_COMMAND_TERMS``). 그 전부를 보면 쓸모가 없다 —
+    ``wmic`` · ``schtasks`` · ``rundll32`` 는 관리 업무에서도 매일 쓰인다.
+
+    :data:`TELLING_POWERSHELL_TERMS` 다섯만 본다. 인코딩된 명령과 ``FromBase64String`` 은
+    **무엇을 돌렸는지 감추고**, ``Invoke-Expression`` 과 ``DownloadString`` 은 **받은 것을
+    그대로 돌리며**, ``vssadmin delete shadows`` 는 **되돌릴 방법을 없앤다**.
+
+    이력은 사람이 친 것이고 ``ConsoleHost_history.txt`` 는 지우기 쉽다 — 남아 있다는 것
+    자체가 증거다.
+    """
+
+    selector = select(types={"powershell-history-command"})
+
+    def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
+        terms = {
+            str(flag).split(":", 1)[1]
+            for flag in as_list(row.get("risk_flags"))
+            if str(flag).startswith("suspicious-command:")
+        }
+        telling = sorted(terms & TELLING_POWERSHELL_TERMS)
+        if not telling:
+            return None
+        return RuleResult(
+            evidence(
+                command_line=row.text("command_line")[:300],
+                terms=telling,
+                also=sorted(terms - set(telling)),
+                user_name=row.text("user"),
+                at=row.text("timestamp"),
+                history_file=row.text("source_path", "path"),
+                line_range=row.text("source_line_start"),
+            ),
+            note=f"{'/'.join(telling)}: {row.text('command_line')[:60]}",
+        )

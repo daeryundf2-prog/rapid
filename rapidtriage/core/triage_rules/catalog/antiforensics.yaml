@@ -730,3 +730,16 @@ rules:
   version: 1
   status: verified
   params: {}
+- id: antiforensics.powershell_hid_or_fetched_what_it_ran
+  family: powershell
+  grade: A
+  label_ko: 숨기거나 받아서 돌린 PowerShell
+  rationale_ko: 'PowerShell 이력에 -enc·FromBase64String(무엇을 돌렸는지 감춤), Invoke-Expression·DownloadString(받은 것을 그대로 실행), vssadmin delete shadows(되돌릴 방법 제거)가 있음: 관리 업무로는 설명되지 않는 형태다.'
+  false_positive_ko: 설치 안내문을 그대로 붙여 넣은 설치 스크립트, 사내 배포 도구, 디스크 정리 중의 그림자 복사본 삭제.
+  sources:
+  - https://attack.mitre.org/techniques/T1059/001/
+  - https://attack.mitre.org/techniques/T1027/010/
+  - https://attack.mitre.org/techniques/T1490/
+  version: 1
+  status: verified
+  params: {}

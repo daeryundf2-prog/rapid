@@ -574,7 +574,8 @@ families:
     aliases:
     - user_name
   aux_columns: []
-  rules: []
+  rules:
+  - antiforensics.powershell_hid_or_fetched_what_it_ran
 rules:
 - id: eventlog.rdp_external_ip
   family: eventlog-event
