@@ -563,6 +563,24 @@ class MessengerResolveParityTest(unittest.TestCase):
         self.assertEqual(old, new)
         return new
 
+    def test_modifying_returned_matrix_preserves_next_record_and_digest(self) -> None:
+        path = self.base / "Messages.csv"
+        path.write_text("Service,Body,MessageId\nSMS,one,1\nSMS,two,2\n", encoding="utf-8")
+        with old_code():
+            reference = old_collect_mobile_export(path)
+            next(reference)
+            expected = next(reference).to_dict()
+
+        rows = collector.collect_mobile_export(path)
+        first = next(rows).details["mobile_schema_compatibility_matrix"]
+        first["coverage"]["observed_row_count"] = 777
+        first["matrix_rows"].clear()
+        second = next(rows).to_dict()
+        matrix = second["details"]["mobile_schema_compatibility_matrix"]
+        digest = stable_mobile_sha256({key: value for key, value in matrix.items() if key != "manifest_sha256"})
+        self.assertEqual(matrix["manifest_sha256"], digest)
+        self.assertEqual(dumps_ordered(second), dumps_ordered(expected))
+
     def test_provider_rows_identical_per_service(self) -> None:
         for services in (["KakaoTalk"], ["WhatsApp"], ["SMS"], ["WhatsApp", "KakaoTalk", "SMS", "Telegram"]):
             root = self.base / "-".join(services).lower()

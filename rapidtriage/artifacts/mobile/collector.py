@@ -3,6 +3,7 @@ from __future__ import annotations
 import plistlib
 import sqlite3
 from collections.abc import Iterable, Mapping
+from copy import deepcopy
 from pathlib import Path
 
 from ...core.files import inner_dir_pruned_below, path_is_within
@@ -615,6 +616,9 @@ def build_record(
         gap_ids=schema_gap_ids,
         source_cache=schema_matrix_cache,
     )
+    if schema_matrix_cache is not None:
+        # Each returned record owns its editable nested fields, including on the first cache miss.
+        schema_compatibility_matrix = deepcopy(schema_compatibility_matrix)
     detail_payload.setdefault("mobile_schema_compatibility_matrix", schema_compatibility_matrix)
     detail_payload.setdefault(
         "mobile_schema_compatibility_matrix_hash",

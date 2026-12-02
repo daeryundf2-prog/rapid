@@ -660,7 +660,8 @@ def build_mobile_schema_compatibility_matrix(
 
     ``source_cache`` (one empty dict per source file, owned by the caller) reuses the matrix of an
     earlier row with the same inputs: only ``source_index`` and ``manifest_sha256`` are redone.
-    Rows then share the matrix's nested values, which nothing mutates after collection.
+    With a cache, nested values belong to its template. The collector copies the result
+    before exposing it in a mutable record.
     """
     scoped = _schema_matrix_details(details)
     key: object = None
