@@ -78,6 +78,12 @@ class _Rows:
     def replay_digest(self, row: object) -> str:
         return hashlib.sha256(self.identity(row).encode("utf-8", "surrogatepass")).hexdigest()
 
+    def bookmark_digest(self, pointer: str) -> Callable[[object], str]:
+        # A bookmark inside the raw event payload has no generated row metadata.
+        if pointer.split("/")[3:5] == ["details", "data"]:
+            return source_row_sha256
+        return self.replay_digest
+
     def local(self, raw: str) -> Path:
         """A path the run recorded, read under where its output folder is now."""
         path = Path(raw)
@@ -120,7 +126,9 @@ class _Rows:
         if isinstance(value, Mapping):
             copy_times = value.get("time_origin") == "acquisition-copy"
             return {
-                self._normalize(key): self._normalize(item)
+                # Captured data uses source-defined keys and values, including names
+                # such as artifact_id that are generated metadata elsewhere.
+                self._normalize(key): item if key == "data" else self._normalize(item)
                 for key, item in value.items()
                 if not _location_bound(str(key), copy_times)
             }
@@ -341,8 +349,6 @@ def _carry_case_db_marks(
 def _find_bookmark_row(
     original: _Rows, replay: _Rows, original_path: Path, replay_path: Path, pointer: str, expected: str
 ) -> tuple[str | None, str]:
-    if not expected:
-        return _find_row(original, replay, original_path, replay_path, pointer)
     # The saved digest identifies the exact original. Across runs, compare the same
     # normalized content as DB marks so relocated paths and decoder metadata can differ.
     parts = pointer.split("/", 3)
@@ -353,6 +359,8 @@ def _find_bookmark_row(
     except ValueError:
         return None, "original-row-stale"
     try:
+        if not expected:
+            expected = source_row_sha256(original.row(original_path, pointer))
         originals = original.bookmark_index(original_path, pointer, source_row_sha256)
         if expected not in originals:
             return None, "original-row-stale"
@@ -362,11 +370,15 @@ def _find_bookmark_row(
         row = original.row(original_path, matched)
         if source_row_sha256(row) != expected:
             return None, "original-row-stale"
-        wanted = original.replay_digest(row)
+        original_digest = original.bookmark_digest(pointer)
+        wanted = original_digest(row)
+        if original.bookmark_index(original_path, matched, original_digest).get(wanted) != matched:
+            return None, "row-ambiguous"
     except (OSError, ValueError) as exc:
         return None, f"original-row-unreadable: {exc}"
     try:
-        candidates = replay.bookmark_index(replay_path, matched, replay.replay_digest)
+        replay_digest = replay.bookmark_digest(matched)
+        candidates = replay.bookmark_index(replay_path, matched, replay_digest)
         if wanted not in candidates:
             return None, "row-changed"
         target = candidates[wanted]
@@ -374,7 +386,7 @@ def _find_bookmark_row(
             return None, "row-ambiguous"
         # A malformed sidecar can contain non-object records skipped by iteration.
         # Verify that the pointer resolves to the same record before transferring review.
-        if replay.payload(replay_path).get("records_path") and replay.replay_digest(replay.row(replay_path, target)) != wanted:
+        if replay.payload(replay_path).get("records_path") and replay_digest(replay.row(replay_path, target)) != wanted:
             return None, "row-changed"
     except (OSError, ValueError) as exc:
         return None, f"replay-output-unreadable: {exc}"
