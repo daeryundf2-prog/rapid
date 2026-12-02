@@ -21,8 +21,8 @@ class JobRemovalProperties(unittest.TestCase):
             root = Path(temp)
             store = jobs.RunJobStore()
             pending = {}
-            try:
-                with patch.object(jobs, "execute_run_request", return_value={}):
+            with patch.object(jobs, "execute_run_request", return_value={}):
+                try:
                     for number in numbers:
                         output = root / str(number)
                         output.mkdir()
@@ -35,10 +35,9 @@ class JobRemovalProperties(unittest.TestCase):
                         store.remove(run_id)
                         self.assertEqual({job.run_id for job in store.list()}, set(pending.values()))
                         self.assertEqual((root / str(number) / "marker").read_bytes(), bytes([number]))
-            finally:
-                store._executor.shutdown()
+                finally:
+                    store._executor.shutdown()
 
-    @unittest.skipUnless(hasattr(jobs, "REMOVE_ACTIVE_MESSAGE"), "PR #163 prevents removal of active jobs")
     @settings(max_examples=6, derandomize=True, database=None, deadline=None)
     @given(st.permutations((0, 1, 2)))
     def test_active_jobs_retain_their_futures_and_claims_in_any_removal_order(self, order):
@@ -52,8 +51,8 @@ class JobRemovalProperties(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as temp:
             store = jobs.RunJobStore(max_workers=1)
-            try:
-                with patch.object(jobs, "execute_run_request", side_effect=execute):
+            with patch.object(jobs, "execute_run_request", side_effect=execute):
+                try:
                     outputs = [Path(temp) / str(index) for index in range(3)]
                     running = [store.submit(jobs.RunRequest(root=temp, mode="fraud", output_dir=str(path)))
                                for path in outputs]
@@ -70,6 +69,16 @@ class JobRemovalProperties(unittest.TestCase):
                     release.set()
                     for job in running:
                         store.completion_future(job.run_id).result(timeout=3)
-            finally:
-                release.set()
-                store._executor.shutdown()
+                finally:
+                    release.set()
+                    store._executor.shutdown()
+
+    def test_failed_removal_assertion_drains_the_queue_inside_the_mock(self):
+        property_test = self.test_active_jobs_retain_their_futures_and_claims_in_any_removal_order
+        with (
+            patch.object(jobs, "execute_run_request", return_value={}) as escaped,
+            patch.object(jobs.RunJobStore, "remove", return_value=None),
+        ):
+            with self.assertRaisesRegex(AssertionError, "RunControlConflict not raised"):
+                property_test.hypothesis.inner_test(self, [0, 1, 2])
+            escaped.assert_not_called()
