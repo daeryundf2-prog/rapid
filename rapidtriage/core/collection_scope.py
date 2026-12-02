@@ -25,6 +25,7 @@ class CollectionScope:
     index: CollectionIndex | None = None
     active: bool = True
     # Shared by the scheduler and provider threads, including non-indexed runs.
+    media_scan_builds: dict[str, dict[str, object]] = field(default_factory=dict)
     media_scan_outcomes: set[tuple[str, str]] = field(default_factory=set)
 
 

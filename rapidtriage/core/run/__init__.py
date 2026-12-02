@@ -50,6 +50,7 @@ from ..audit import (
     write_audit_record,
 )
 from ..carving import CarvingError, run_bounded_carving
+from ..collection_scope import current_scope
 from ..collection_scope import scopes as collection_scopes
 from ..columnar_store import (
     ColumnarStoreUnavailable,
@@ -124,8 +125,8 @@ from ..input_root import (
     derive_child_input_root,
     resolve_input_root,
 )
+from ..mediascan_engine import build_ref, receipt_builds, summarize_builds
 from ..mediascan_engine import execution_outcome as mediascan_execution_outcome
-from ..mediascan_engine import summarize_builds
 from ..native_engines import (
     PYTHON,
     collection_index_enabled,
@@ -1844,7 +1845,7 @@ def _run_triage_stages(
                     **native_engine_executions(getattr(image_result, "recovered_root_manifest", None)),
                     **mediascan_execution_outcome(),
                 },
-                media_scan_builds=artifact_payloads.get("media-image", {}).get("media_scan_builds", []),
+                media_scan_builds=receipt_builds(artifact_payloads.get("media-image", {}).get("media_scan_builds", {})),
                 live_output=live_output,
             ),
         },
@@ -2223,9 +2224,6 @@ def load_reusable_artifact_payload(
     )
     if payload is None:
         return None
-    if payload.get("kind") == "media-image" and not isinstance(payload.get("media_scan_builds"), list):
-        # Legacy checkpoints cannot identify which engine produced each surviving image.
-        return None
     summary = payload.get("summary") if isinstance(payload.get("summary"), Mapping) else {}
     if summary.get("collection_status") in NON_REUSABLE_COLLECTION_STATUSES:
         # A cancelled (partial rows) or failed provider is collected again on resume.
@@ -2234,7 +2232,34 @@ def load_reusable_artifact_payload(
         records_path = resolve_records_path(payload, artifact_path)
         if records_path is None or not records_path.is_file():
             return None
+    if payload.get("kind") == "media-image" and not restore_media_scan_builds(payload, artifact_path):
+        return None
     return payload
+
+
+def restore_media_scan_builds(payload: Mapping[str, object], artifact_path: Path) -> bool:
+    """Resolve the checkpoint's per-image references against the producing run's audit."""
+    references = payload.get("media_scan_builds")
+    scope = current_scope()
+    if scope is None or not isinstance(references, dict):
+        return False
+    audit_path = artifact_path.parent.parent / "rapidtriage-run-audit.json"
+    try:
+        audit = json.loads(audit_path.read_bytes())
+        engines = audit["provenance"]["options"]["tool_build"]["native_engines"]
+        entry = next(engine for engine in engines if engine["engine"] == "mediascan")
+        producers = {}
+        for group in entry["row_builds"]:
+            build = dict(group)
+            build.pop("row_count")
+            producers[build_ref(build)] = build
+        if not all(isinstance(ref, str) and ref in producers for ref in references.values()):
+            return False
+    except (OSError, ValueError, TypeError, KeyError, StopIteration):
+        return False
+    with scope.lock:
+        scope.media_scan_builds.update(producers)
+    return True
 
 
 def collect_artifact_stages(

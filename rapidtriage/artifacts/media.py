@@ -2601,7 +2601,6 @@ def build_image_record(path: Path) -> ArtifactRecord:
         classification=classification,
         provenance=scan_provenance,
     )
-    details["media_scan_provenance"] = scan_provenance
     exif_gps_profile = extract_exif_gps_profile(resolved, structure)
     details.update(image_exif_top_level_fields(exif_gps_profile))
     details["steganography_suspicion_profile"] = steganography_profile
@@ -2618,7 +2617,8 @@ def build_image_record(path: Path) -> ArtifactRecord:
     details["image_gallery_manifest_hash"] = details["image_gallery_manifest"]["manifest_hash"]
     details["core_accuracy_gates"] = media_core_accuracy_gates(details=details, source_path=resolved)
     details["commercial_uplift_evidence"] = media_image_commercial_uplift_evidence(details=details, source_path=resolved)
-    return ArtifactRecord(
+    return mediascan_engine.ScannedImageRecord(
+        scan_build=scan_provenance,
         provider=MediaImageProvider.name,
         artifact_type=artifact_type,
         path=str(resolved),

@@ -28,7 +28,8 @@ records the selection and `executed` records what actually processed the
 images. It can be `rust`, `python`, `mixed` (both ran), or `null` (no scan
 recorded). A failed native scan is retried on Python. The entry records
 `executed_fallback_reason` for a runtime fallback and `sha256` for the
-loaded build. Each image row stores its producer in `details.media_scan_provenance`.
+loaded build. The media stage checkpoint maps each image artifact ID to the digest
+of its producer record in the run audit. Evidence rows contain only the scan results.
 The receipt's `row_builds` groups the surviving rows by engine, fallback reason,
 native binary SHA-256 when attempted, Python version and package source digest.
 On resume, `executed` includes reused rows and `executed_this_run` covers scans

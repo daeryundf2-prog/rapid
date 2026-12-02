@@ -514,8 +514,9 @@
       }
     },
     "media_scan_builds": {
-      "type": "array",
-      "description": "Distinct scan producers and their counts among image rows retained by this checkpoint.",
+      "type": ["object", "array"],
+      "description": "Map of image artifact IDs to producer digests resolved from the run audit. Legacy checkpoints stored aggregate arrays.",
+      "additionalProperties": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
       "items": {
         "type": "object",
         "additionalProperties": false,
