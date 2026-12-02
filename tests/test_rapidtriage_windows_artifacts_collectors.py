@@ -113,6 +113,7 @@ from rapidtriage.artifacts.windows.shellbags import (
 )
 from rapidtriage.artifacts.windows.srum_ese import build_srum_row_candidates
 from rapidtriage.artifacts.windows.system import (
+    ZONE_IDENTIFIER_PATTERN,
     build_system_trusted_diff,
     collect_hosts_file,
     collect_wmi_repository,
@@ -5841,10 +5842,16 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
             self.assertTrue(candidates[0].details["string_candidate_truncated"])
             self.assertEqual(candidates[0].details["string_candidate_total"], 300)
     def test_zone_identifier_strips_null_bytes_and_names_the_zone(self) -> None:
-        """실제 사건 수집에서 zone_id 63건이 전부 "2\\x00" 이었고 영역 이름 열은 비어 있었다."""
+        """실제 사건 수집에서 zone_id 63건이 전부 "2\\x00" 이었고 영역 이름 열은 비어 있었다.
+
+        파일 이름은 ``setup.exe.Zone.Identifier`` (점)을 쓴다. ``setup.exe:Zone.Identifier``
+        (콜론)는 윈도우에서 **파일 이름이 아니라 ADS 문법**이라, 그 경로에 쓰면 setup.exe 의
+        대체 스트림이 생기고 디렉터리에는 그 이름이 보이지 않는다. 리눅스에서만 통과하는
+        픽스처였다. 콜론 형태의 이름 해석은 아래에서 패턴으로 따로 본다.
+        """
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)
-            stream = root / "setup.exe:Zone.Identifier"
+            stream = root / "setup.exe.Zone.Identifier"
             # ADS 는 널로 끝나는 경우가 흔하다. str.strip() 은 널을 떼지 않는다.
             stream.write_bytes(
                 b"[ZoneTransfer]\r\nZoneId=3\x00\r\n"
@@ -5863,6 +5870,20 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
         # 계열이 기본 열로 두는 host_file_path 가 원본 파일을 가리켜야 한다.
         self.assertTrue(str(details["host_file_path"]).endswith("setup.exe"))
         self.assertNotIn("Zone.Identifier", str(details["host_file_path"]))
+
+    def test_both_spellings_of_the_stream_name_resolve_the_target(self) -> None:
+        """마운트 이미지는 콜론 이름을 그대로 내놓고, 추출 도구는 점으로 바꿔 놓기도 한다.
+
+        콜론 쪽은 윈도우에서 그 이름의 파일을 만들 수 없어 파일 없이 이름만 본다."""
+        for name, target in (
+            ("setup.exe:Zone.Identifier", "setup.exe"),
+            ("setup.exe.Zone.Identifier", "setup.exe"),
+            ("보고서 최종.hwp:Zone.Identifier", "보고서 최종.hwp"),
+        ):
+            with self.subTest(name):
+                match = ZONE_IDENTIFIER_PATTERN.match(name)
+                self.assertIsNotNone(match)
+                self.assertEqual(match.group("target"), target)
 
 
 if __name__ == "__main__":

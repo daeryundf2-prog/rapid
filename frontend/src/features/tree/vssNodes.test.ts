@@ -61,12 +61,16 @@ describe("VSS 발견 화면 연결", () => {
 
   it("빈 값의 사유를 읽을 수 있는 열이 계열에 들어 있다", () => {
     const copy = FALLBACK_CATALOG.families.find((item) => item.id === "vss-shadow-copy");
-    const keys = [...copy!.core_columns, ...(copy!.aux_columns ?? [])].map((item) => item.key);
+    // 계열이 없으면 여기서 멈춘다 — `!` 로 눌러 두면 계열이 사라져도 "열이 없다" 로만 깨져
+    // 진짜 원인(계열 자체가 빠짐)이 안 보인다.
+    if (!copy) throw new Error("vss-shadow-copy 계열이 카탈로그에 없다");
+    const keys = [...copy.core_columns, ...(copy.aux_columns ?? [])].map((item) => item.key);
     expect(keys).toContain("creation_time_status");
     expect(keys).toContain("store_information_status");
     expect(keys).toContain("block_remap_status");
     const catalog = FALLBACK_CATALOG.families.find((item) => item.id === "vss-store-catalog");
-    const catalogKeys = [...catalog!.core_columns, ...(catalog!.aux_columns ?? [])].map((item) => item.key);
+    if (!catalog) throw new Error("vss-store-catalog 계열이 카탈로그에 없다");
+    const catalogKeys = [...catalog.core_columns, ...(catalog.aux_columns ?? [])].map((item) => item.key);
     expect(catalogKeys).toContain("catalog_parse_status");
     expect(catalogKeys).toContain("scan_truncated");
     expect(catalogKeys).toContain("scan_truncated_reason");
