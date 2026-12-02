@@ -19,5 +19,5 @@ class EventCategoryProperties(unittest.TestCase):
         event_id, category = example
         provider = PROVIDER_SERVICE_CONTROL_MANAGER
         self.assertEqual(event_category_for(event_id, "System", provider)[0], category)
-        for other in (f"fixture-{suffix}", f"{provider}-{suffix}"):
+        for other in (f"fixture-{suffix}", f"{provider}-{suffix}", provider.replace(" ", "-"), "!"):
             self.assertEqual(event_category_for(event_id, "System", other)[0], "event")
