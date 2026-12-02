@@ -2246,13 +2246,25 @@ def restore_media_scan_builds(payload: Mapping[str, object], artifact_path: Path
     audit_path = artifact_path.parent.parent / "rapidtriage-run-audit.json"
     try:
         audit = json.loads(audit_path.read_bytes())
+        hashes = {row["label"]: row["sha256"] for row in audit["integrity"]["generated_outputs"]}
+        records = resolve_records_path(payload, artifact_path)
+        if records is None or hashes.get("artifacts-media-image-jsonl") != compute_sha256(records):
+            return False
+        if hashes.get("artifacts-media-image") != compute_sha256(artifact_path):
+            return False
         engines = audit["provenance"]["options"]["tool_build"]["native_engines"]
         entry = next(engine for engine in engines if engine["engine"] == "mediascan")
         producers = {}
+        counts = Counter(references.values())
         for group in entry["row_builds"]:
             build = dict(group)
-            build.pop("row_count")
-            producers[build_ref(build)] = build
+            if build.get("engine") not in ("python", "rust") or not isinstance(build.get("fallback_reason"), str):
+                return False
+            count = build.pop("row_count")
+            ref = build_ref(build)
+            if type(count) is not int or count <= 0 or counts.get(ref) != count or ref in producers:
+                return False
+            producers[ref] = build
         if not all(isinstance(ref, str) and ref in producers for ref in references.values()):
             return False
     except (OSError, ValueError, TypeError, KeyError, StopIteration):

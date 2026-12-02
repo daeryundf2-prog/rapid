@@ -277,6 +277,27 @@ class MediaScanParityTests(unittest.TestCase):
         refreshed = json.loads(checkpoint.read_bytes())
         self.assertEqual(refreshed["artifacts"][0]["artifact_record"]["artifact_id"], original_id)
 
+    def test_resume_checks_the_media_row_stream_and_producer_map(self):
+        source = self.root / "source"
+        source.mkdir()
+        (source / "first.jpg").write_bytes(b"\xff\xd8\xff\xd9")
+        (source / "second.jpg").write_bytes(b"\xff\xd8\xff\xd9gimp")
+        self.run_image_stage("python")
+        checkpoint = self.root / "output/artifacts/rapidtriage-artifacts-media-image.json"
+        records = checkpoint.with_suffix(".jsonl")
+        # A writer that knows nothing of producer references can rewrite rows while copying the map.
+        records.write_bytes(records.read_bytes().splitlines(keepends=True)[0])
+        for damage in ("short-stream", "missing-reference", "legacy-array", "malformed-array"):
+            with self.subTest(damage=damage):
+                if damage != "short-stream":
+                    payload = json.loads(checkpoint.read_bytes())
+                    payload["media_scan_builds"] = {"missing-reference": {}, "legacy-array": [], "malformed-array": [{}]}[damage]
+                    checkpoint.write_text(json.dumps(payload), encoding="utf-8")
+                with patch.object(media, "image_byte_profiles", wraps=media.image_byte_profiles) as scan:
+                    receipt = self.run_image_stage("rust")
+                self.assertEqual(scan.call_count, 2)
+                self.assertEqual([(b["engine"], b["row_count"]) for b in receipt["row_builds"]], [("rust", 2)])
+
     def test_native_read_error_retries_python_and_records_fallback(self) -> None:
         path = self.root / "fallback"
         path.write_bytes(bytes(32) + ZIP_HEADER + b"gImP")
