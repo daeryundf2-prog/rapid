@@ -347,7 +347,8 @@ def run_bounded_carving(
     # Do not feed a nested destination's own reports or extracts back into its scan.
     generated = {
         checkpoint_path, checkpoint_path.with_suffix(".json.tmp"),
-        output_dir / "rapidtriage-carve.json", output_dir / "rapidtriage-carve.audit.json",
+        output_dir / "rapidtriage-carve.json", output_dir / "rapidtriage-carve.json.tmp",
+        output_dir / "rapidtriage-carve.audit.json",
         output_dir / CARVE_RESUME_AUDIT,
     }
     sources = []
@@ -531,7 +532,8 @@ def run_bounded_carving(
         "entries": entries,
         "skipped": report_skipped,
     }
-    write_result(payload, output_dir / "rapidtriage-carve.json")
+    with _atomic_output(output_dir / "rapidtriage-carve.json") as tmp:
+        write_result(payload, tmp)
     save_progress(complete=not failed)
     return payload
 
@@ -610,6 +612,76 @@ def _hash_window(handle, remaining: int, *, copy_to=None) -> str:
     return digest.hexdigest()
 
 
+def _sync_directory(path: Path) -> None:
+    # Python cannot open a directory for fsync on Windows. File handles there are
+    # still flushed before the same-volume rename.
+    if os.name != "nt":
+        fd = os.open(path, os.O_RDONLY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
+
+@contextmanager
+def _atomic_output(path: Path):
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    try:
+        yield tmp
+        with tmp.open("r+b") as handle:
+            os.fsync(handle.fileno())
+        os.replace(tmp, path)
+        _sync_directory(path.parent)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _verify_extract(path: Path, entry: dict[str, object], *, sync: bool = False) -> None:
+    if path.is_symlink() or not path.is_file():
+        raise OSError(f"missing or invalid carved extract: {path}")
+    with path.open("r+b" if sync else "rb") as handle:
+        if sync:
+            os.fsync(handle.fileno())
+        size = os.fstat(handle.fileno()).st_size
+        if size != entry.get("size") or _hash_window(handle, size) != entry.get("sha256"):
+            raise OSError(f"carved extract failed verification: {path}")
+
+
+@contextmanager
+def _stage_extracts(output_dir: Path, entries: list[dict[str, object]], enabled: bool):
+    if not enabled:
+        yield output_dir
+        return
+
+    # The inner source handle performs its final identity check before control
+    # returns here. A refusal discards every candidate from this source.
+    with tempfile.TemporaryDirectory(prefix=".stage-", dir=output_dir) as tmp:
+        yield Path(tmp)
+        pending = {}
+        for entry in entries:
+            if entry["extracted_path"]:
+                staged = Path(str(entry["extracted_path"]))
+                target = output_dir / staged.name
+                if staged not in pending:
+                    _verify_extract(staged, entry, sync=True)
+                    pending[staged] = (target, entry)
+                entry["extracted_path"] = str(target)
+
+        with ExitStack() as rollback:
+            for staged, (target, entry) in pending.items():
+                if target.exists() or target.is_symlink():
+                    # A previous source (or an interrupted checkpoint write) can
+                    # have produced this exact name. Never overwrite its bytes.
+                    _verify_extract(target, entry)
+                    continue
+                os.replace(staged, target)
+                rollback.callback(target.unlink)
+            if pending:
+                _sync_directory(output_dir)
+            rollback.pop_all()
+
+
+
 def _scan_source(
     path: Path,
     *,
@@ -655,7 +727,12 @@ def _scan_source(
     tail = b""
     base = 0  # file offset of buffer[0]
     claims = _Claims()
-    with _open_source(path, expected_stamp) as source, ExitStack() as stack:
+    staged = extract and expected_sha256 is not None
+    with (
+        _stage_extracts(output_dir, entries, staged) as destination,
+        _open_source(path, expected_stamp) as source,
+        ExitStack() as stack,
+    ):
         handle = source
         if expected_sha256 is not None:
             # Candidate probes seek independently of the scanner. Serve every read from the
@@ -720,7 +797,7 @@ def _scan_source(
                         file_size=read_limit,
                         offset=offset,
                         signature=signature,
-                        output_dir=output_dir,
+                        output_dir=destination,
                         extract=extract,
                         max_carve_bytes=max_carve_bytes,
                         probe=probe,
@@ -737,7 +814,7 @@ def _scan_source(
                     rejections[signature.kind] = rejections.get(signature.kind, 0) + 1
                     if rejections[signature.kind] >= MAX_UNCOUNTED_REJECTIONS_PER_KIND:
                         capped_kinds.add(signature.kind)
-                if on_entry is not None:
+                if on_entry is not None and not staged:
                     on_entry(entry)
                 else:
                     entries.append(entry)
@@ -748,6 +825,10 @@ def _scan_source(
                 break
         if expected_stamp is not None and scanned != read_limit:
             raise CarvingError(f"carving input changed during scan: {path}")
+    if staged and on_entry is not None:
+        for entry in entries:
+            on_entry(entry)
+        entries.clear()
     if stats is not None and capped_kinds:
         stats.setdefault("rejection_capped_kinds", {})
         capped = stats["rejection_capped_kinds"]
@@ -827,6 +908,8 @@ def _build_candidate_entry(
             return None if formats.is_silent(early) else _rejected_entry(path, offset, signature, early)
     handle.seek(offset)
     window = handle.read(window_size)
+    if len(window) != window_size:
+        raise OSError(f"short read in candidate window: {path}")
     boundary = _safe_call(signature.walker, window) if signature.walker is not None else None
     if isinstance(boundary, str):
         return None if formats.is_silent(boundary) else _rejected_entry(path, offset, signature, boundary)
@@ -867,7 +950,8 @@ def _build_candidate_entry(
         entry[_CLAIM_END] = claim_end
     if extract:
         output_path = output_dir / f"{path.stem}-{offset:012x}-{digest[:12]}{signature.extension}"
-        output_path.write_bytes(carved)
+        if output_path.write_bytes(carved) != len(carved):
+            raise OSError(f"short write in carved extract: {output_path}")
         entry["extracted_path"] = str(output_path)
     return entry
 
@@ -1202,6 +1286,16 @@ def _load_checkpoint(
             raise CarvingError(f"cannot resume: cannot verify input source {path}: {exc}") from exc
         if actual != expected:
             raise CarvingError(f"cannot resume: input source changed: {path}")
+    for entry in state.get("entries", []):
+        if entry.get("extracted_path"):
+            # Locate outputs in this checkpoint's directory even if the operator
+            # moved the whole directory between runs.
+            target = checkpoint_path.parent / "carved" / Path(entry["extracted_path"]).name
+            try:
+                _verify_extract(target, entry)
+            except OSError as exc:
+                raise CarvingError(f"cannot resume: cannot verify carved extract {target}: {exc}") from exc
+            entry["extracted_path"] = str(target)
     return state
 
 
@@ -1233,9 +1327,8 @@ def _write_checkpoint(
         "scanned_files": scanned_files,
         "scanned_bytes": scanned_bytes,
     }
-    tmp_path = checkpoint_path.with_suffix(checkpoint_path.suffix + ".tmp")
-    tmp_path.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
-    os.replace(tmp_path, checkpoint_path)
+    with _atomic_output(checkpoint_path) as tmp:
+        tmp.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
 
 
 def count_kinds(entries: Sequence[dict[str, object]]) -> dict[str, int]:
