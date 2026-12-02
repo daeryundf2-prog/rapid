@@ -16,6 +16,7 @@ function entry(name: string, overrides: Partial<ArchiveEntryRow> = {}): ArchiveE
     name,
     path: `${ZIP}::${name}`,
     is_directory: false,
+    kind: "other",
     size: 2048,
     compressed_size: 512,
     modified_at: "2026-01-02T03:04:05+00:00",
@@ -27,8 +28,26 @@ function entry(name: string, overrides: Partial<ArchiveEntryRow> = {}): ArchiveE
   };
 }
 
-function page(entries: ArchiveEntryRow[], total = entries.length, offset = 0) {
-  return { total, offset, returned: entries.length, has_next: offset + entries.length < total, entries };
+function page(
+  entries: ArchiveEntryRow[],
+  total = entries.length,
+  offset = 0,
+  extra: Record<string, unknown> = {},
+) {
+  return {
+    total,
+    archive_total: total,
+    kind_counts: entries.reduce<Record<string, number>>((counts, item) => {
+      counts[item.kind] = (counts[item.kind] ?? 0) + 1;
+      return counts;
+    }, {}),
+    encrypted_count: entries.filter((item) => item.encrypted).length,
+    offset,
+    returned: entries.length,
+    has_next: offset + entries.length < total,
+    entries,
+    ...extra,
+  };
 }
 
 const zipPreview = preview({ path: ZIP, name: "bundle.zip", extension: ".zip" });
@@ -93,5 +112,84 @@ describe("ArchiveView", () => {
     });
     render(<ArchiveView runId="r1" preview={zipPreview} onOpenPath={() => undefined} />);
     expect(await screen.findByText(/ZIP 형식으로 읽을 수 없는/)).toBeTruthy();
+  });
+
+  it("안에 뭐가 있나: kind counts over the whole archive, each one a filter", async () => {
+    const calls = installFetch({
+      "source-archive-entries": (url) => {
+        const kind = url.searchParams.get("kind") ?? "";
+        const rows = [
+          entry("photos/a.jpg", { kind: "image" }),
+          entry("photos/b.png", { kind: "image" }),
+          entry("docs/plan.docx", { kind: "document" }),
+          entry("tool.exe", { kind: "executable" }),
+        ];
+        const kept = kind ? rows.filter((row) => row.kind === kind) : rows;
+        return {
+          ...page(kept, kept.length),
+          archive_total: rows.length,
+          kind_counts: { image: 2, document: 1, executable: 1 },
+        };
+      },
+    });
+    render(<ArchiveView runId="r1" preview={zipPreview} onOpenPath={() => undefined} />);
+    const kinds = await screen.findByTestId("archive-kinds");
+    // The counts say what is inside before anything is filtered, biggest first.
+    expect(kinds.textContent).toContain("전체 4");
+    expect(kinds.textContent).toContain("사진 2");
+    expect(kinds.textContent).toContain("문서 1");
+    expect(kinds.textContent).toContain("실행 파일 1");
+
+    fireEvent.click(within(kinds).getByRole("button", { name: "사진 2" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "tool.exe" })).toBeNull());
+    await waitFor(() => expect(calls.at(-1)?.url.searchParams.get("kind")).toBe("image"));
+    expect(screen.getByRole("button", { name: /photos\/\s*a\.jpg/ })).toBeTruthy();
+    // The filter is the server's, so a 10,000-member archive is not paged through in the browser.
+    expect(calls.at(-1)?.url.searchParams.get("kind")).toBe("image");
+    await waitFor(() =>
+      expect(
+        within(screen.getByTestId("archive-kinds"))
+          .getByRole("button", { name: "사진 2" })
+          .getAttribute("aria-pressed"),
+      ).toBe("true"),
+    );
+  });
+
+  it("keeps the focused search field mounted while a new filter is loading", async () => {
+    const calls = installFetch({ "source-archive-entries": () => page([entry("plan.txt")]) });
+    render(<ArchiveView runId="r1" preview={zipPreview} onOpenPath={() => undefined} />);
+    await screen.findByRole("button", { name: "plan.txt" });
+    const input = screen.getByRole("searchbox", { name: "이름으로 찾기" });
+    input.focus();
+    fireEvent.change(input, { target: { value: "p" } });
+    expect(document.activeElement === input).toBe(true);
+    fireEvent.change(input, { target: { value: "pl" } });
+    await waitFor(() => expect(calls.at(-1)?.url.searchParams.get("name_contains")).toBe("pl"));
+    expect(await screen.findByRole("button", { name: "plan.txt" })).toBeTruthy();
+    expect(document.activeElement === input).toBe(true);
+  });
+
+  it("이름으로 찾기: the search goes to the server and says how many of the whole it matched", async () => {
+    const calls = installFetch({
+      "source-archive-entries": (url) => {
+        const needle = (url.searchParams.get("name_contains") ?? "").toLowerCase();
+        const rows = [
+          entry("docs/plan.docx", { kind: "document" }),
+          entry("photos/a.jpg", { kind: "image" }),
+        ];
+        const kept = needle ? rows.filter((row) => row.name.toLowerCase().includes(needle)) : rows;
+        return { ...page(kept, kept.length), archive_total: 12044, kind_counts: { document: 1, image: 1 } };
+      },
+    });
+    render(<ArchiveView runId="r1" preview={zipPreview} onOpenPath={() => undefined} />);
+    await screen.findByRole("button", { name: /docs\/\s*plan\.docx/ });
+    fireEvent.change(screen.getByTestId("archive-search"), { target: { value: "PLAN" } });
+    await waitFor(() => expect(calls.at(-1)?.url.searchParams.get("name_contains")).toBe("PLAN"));
+    await waitFor(() => expect(screen.queryByRole("button", { name: /photos\/\s*a\.jpg/ })).toBeNull());
+    expect(calls.at(-1)?.url.searchParams.get("name_contains")).toBe("PLAN");
+    expect(screen.getByText("1개 / 전체 12,044개")).toBeTruthy();
+
+    fireEvent.change(screen.getByTestId("archive-search"), { target: { value: "없는이름" } });
+    expect(await screen.findByTestId("archive-no-match")).toBeTruthy();
   });
 });

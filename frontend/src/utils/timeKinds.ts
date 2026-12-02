@@ -26,12 +26,21 @@ export const TIMESTAMP_KIND_LABELS: Readonly<Record<string, string>> = {
   registered: "등록",
   "first-connected": "최초 연결",
   "last-connected": "마지막 연결",
+  // registry.yaml 네트워크 프로필의 first_connected_at 이 쓰는 값. 등록돼 있지 않으면
+  // 시각 칩에 "first" 라고 영어로 나온다.
+  first: "최초 연결",
   "last-arrival": "마지막 연결",
   "last-removal": "마지막 분리",
   "first-install": "최초 설치",
   "download-start": "다운로드 시작",
   "download-end": "다운로드 완료",
   taken: "촬영",
+  // media.yaml / phone_link.yaml 의 EXIF 열. captured 는 DateTimeOriginal(셔터를 누른 때),
+  // digitized 는 DateTimeDigitized(필름 스캔 등 디지털이 된 때), gps 는 GPS 수신 시각이다.
+  // 셋은 서로 다른 사건이라 같은 "촬영" 으로 묶지 않는다.
+  captured: "촬영",
+  digitized: "디지털화",
+  gps: "GPS 시각",
   "archive-entry-modified": "압축 항목 수정",
   "last-logon": "마지막 로그온",
   "password-last-set": "암호 마지막 변경",
@@ -70,6 +79,9 @@ export const TIMESTAMP_KIND_LABELS: Readonly<Record<string, string>> = {
   "file-modified": "파일 수정",
   "volume-created": "볼륨 생성",
   "usn-change": "USN 변경",
+  // macOS LSQuarantineEvent (artifacts/macos.py extract_quarantine_rows): when the app
+  // downloaded/received the file and macOS attached the quarantine flag.
+  "quarantine-added": "내려받음(격리 등록)",
   "hive-last-written": "하이브 마지막 기록",
   "last-written-recovered": "키 마지막 기록(복구)",
   "item-created": "항목 생성",
@@ -114,6 +126,12 @@ export const TIMESTAMP_KIND_LABELS: Readonly<Record<string, string>> = {
   "cache-created": "캐시 생성",
   "cache-last-used": "캐시 마지막 사용",
   "cache-stored": "캐시 저장",
+  // Favicons: 아이콘을 받아온 때이지 페이지를 본 때가 아니다.
+  "favicon-updated": "아이콘 갱신",
+  "favicon-requested": "아이콘 요청",
+  // Web storage (Local Storage / Session Storage / IndexedDB) keeps no per-entry
+  // time: the row's time is the store file's mtime.
+  "source-file-modified": "원본 파일 수정",
   // Messenger / e-mail (R2 communication).
   sent: "발신",
   received: "수신",
