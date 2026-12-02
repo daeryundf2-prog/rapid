@@ -761,8 +761,8 @@ FUZZY_TEXT_EXTENSIONS = {
 # comparison hands difflib's ratio() in one run, charged in (left, right) pair order whatever the
 # engine or thread count. A run that reaches it compares no further pair by ratio() and discloses
 # that (fuzzy_text_duplicate_profile: budget_exhausted, budget_skipped_pair_count, truncated,
-# truncation_reasons). 2**30 holds every pair of 200 same-format texts of 32 KiB; it bounds the
-# work 200 texts of up to 256 KiB could otherwise ask for (about 10.4 billion characters).
+# truncation_reasons). At 32,768 code points per file this fits 16,384 of 19,900 possible
+# ratio comparisons for 200 texts; pairs decided by cheaper filters do not consume it.
 FUZZY_TEXT_RATIO_CHAR_BUDGET = 2**30
 
 # Category tables (parser-quality r1, finding Major 4). Membership is decided
@@ -2951,7 +2951,9 @@ def build_fuzzy_text_duplicate_groups(
     # the pairs left out by ``ratio_char_budget`` (near_duplicate_text_pairs).
     text_items = []
     eligible = 0
-    for candidate in candidates:
+    # Collection order reflects host mtimes. Select files and orient asymmetric ratio()
+    # comparisons by their evidence-relative paths before applying either budget.
+    for candidate in sorted(candidates, key=lambda item: (item.relative_path or item.path, item.path)):
         if candidate.extension not in FUZZY_TEXT_EXTENSIONS or int(candidate.size) <= 0 or int(candidate.size) > max_text_bytes:
             continue
         eligible += 1
@@ -3039,6 +3041,7 @@ def build_fuzzy_text_duplicate_groups(
             truncation_reasons.append("ratio_char_budget")
         stats.update(
             {
+                "comparison_order": "relative-path-codepoint-ascending",
                 "eligible_text_file_count": eligible,
                 "compared_text_file_count": len(text_items),
                 "max_files": max_files,

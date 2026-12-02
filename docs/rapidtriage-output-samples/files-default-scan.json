@@ -1306,6 +1306,7 @@
       "budget_exhausted": false,
       "budget_skipped_pair_count": 0,
       "compared_text_file_count": 0,
+      "comparison_order": "relative-path-codepoint-ascending",
       "eligible_text_file_count": 1,
       "engine": null,
       "engine_fallback_reason": "",
