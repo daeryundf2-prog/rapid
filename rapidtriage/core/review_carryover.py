@@ -352,8 +352,11 @@ def _carry_case_bookmarks(original: _Rows, replay: _Rows, original_output: Path,
         # A bookmark whose saved row digest no longer matches the row at its pointer (the output was
         # rewritten after it was saved) names a row nobody reviewed: it is not carried.
         expected = str(reference.get("row_sha256") or "")
+        if not expected:
+            entry["reason"] = "original-row-digest-missing"
+            continue
         try:
-            stale = bool(expected) and source_row_sha256(original.row(original_path, pointer)) != expected
+            stale = source_row_sha256(original.row(original_path, pointer)) != expected
         except (OSError, CaseBookmarkError):
             stale = False  # _find_row reports the unreadable row
         if stale:
