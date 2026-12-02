@@ -8,6 +8,10 @@ selection from the engine that processed the input. #12 a 16-bit grayscale image
 
 from __future__ import annotations
 
+import contextlib
+import io
+import json
+import os
 import sys
 import tempfile
 import unittest
@@ -15,9 +19,14 @@ from pathlib import Path
 from unittest.mock import patch
 
 from rapidtriage.artifacts import media
+from rapidtriage.cli import main
 from rapidtriage.cli.runops import replay_engine_differences
 from rapidtriage.core import artifact_store, native_engines
-from rapidtriage.core.run import native_engine_executions, run_tool_build_identity
+from rapidtriage.core.run import (
+    native_engine_executions,
+    package_source_identity,
+    run_tool_build_identity,
+)
 
 try:
     from PIL import Image
@@ -128,6 +137,34 @@ class EngineAuditTests(unittest.TestCase):
         recorded = dict(entry, selected="rust", active="rust", sha256="1" * 64)
         current = dict(entry, selected="python", active="python", sha256=None)
         self.assertEqual(replay_engine_differences([recorded], [current]), [])
+
+    def test_standalone_carve_audits_the_engine_even_if_package_hash_cannot_be_read(self) -> None:
+        read_bytes = Path.read_bytes
+        package_source_identity.cache_clear()
+        self.addCleanup(package_source_identity.cache_clear)
+
+        def unreadable_package_data(path: Path) -> bytes:
+            if path.name == "url_classes.yaml":
+                raise PermissionError("synthetic package data denial")
+            return read_bytes(path)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "file.bin"
+            source.write_bytes(b"%PDF-1.4\n%%EOF")
+            output = Path(tmp) / "out"
+            stdout = io.StringIO()
+            with (
+                patch.object(Path, "read_bytes", unreadable_package_data),
+                patch.dict(os.environ, {"RAPIDTRIAGE_CARVE_ENGINE": "python"}),
+                contextlib.redirect_stdout(stdout),
+            ):
+                self.assertEqual(main(["carve", str(source), "--output-dir", str(output), "--json"]), 0)
+            self.assertEqual(json.loads(stdout.getvalue())["summary"]["candidate_count"], 1)
+            audit = json.loads((output / "rapidtriage-carve.audit.json").read_text())
+            build = audit["provenance"]["options"]["tool_build"]
+            self.assertIsNone(build["package_source_sha256"])
+            self.assertEqual(build["package_source_identity_error"], "PermissionError")
+            self.assertEqual([(entry["engine"], entry["executed"]) for entry in build["native_engines"]], [("carve", "python")])
 
 
 @unittest.skipIf(Image is None, "Pillow is required")

@@ -1955,7 +1955,21 @@ def run_tool_build_identity(
         if entry["executed"] is not None and entry["executed"] != entry["selected"]:
             del entry["active"]
         engines.append(entry)
-    return {**package_source_identity(), "native_engines": engines}
+    try:
+        identity = package_source_identity()
+    except OSError as exc:
+        if only_engine != "carve":
+            raise
+        # Standalone carving does not need every package source file to recover evidence.
+        # Keep the measured engine receipt and state that the package digest is unavailable.
+        identity = {
+            "name": "rapidtriage",
+            "version": __version__,
+            "python_version": platform.python_version(),
+            "package_source_sha256": None,
+            "package_source_identity_error": type(exc).__name__,
+        }
+    return {**identity, "native_engines": engines}
 
 
 @functools.cache
