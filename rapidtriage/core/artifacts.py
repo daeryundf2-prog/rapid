@@ -515,10 +515,11 @@ def _shallow_row(item: object) -> object:
 
 
 def _native_row_kernels(collector: object, collector_kind: str) -> object:
-    """``rapidcore_native`` for an eventlog collection on the Rust EVTX engine, else ``None``.
+    """Select the row writer independently for the kinds covered by byte-parity tests."""
+    if collector_kind in {"windows-prefetch", "windows-registry", "recent-files", "windows-shellbags"}:
+        from .native_accel import selected_row_kernels
 
-    Its row kernels give the same profiles and rows as the Python code.
-    """
+        return selected_row_kernels()
     if collector_kind != EVENTLOG_KIND:
         return None
     from ..artifacts.windows.evtx_engine import native_row_kernels
@@ -531,7 +532,7 @@ def _dump_row(row: object) -> str:
 
 
 def _row_dumper(native: object) -> Callable[[object], str]:
-    """``_dump_row``; with ``native`` (Rust EVTX engine) encoded in Rust, same text.
+    """``_dump_row``; encoded by rapidcore when available, with the same text.
 
     ``dump_json_row`` returns ``None`` for anything it cannot encode exactly
     (subclasses, non-str keys, lone surrogates, errors); Python encodes those.

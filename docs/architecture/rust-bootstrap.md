@@ -104,3 +104,9 @@ python scripts/evtx-engine-bench.py --records 500000
 ```
 
 `tests/test_evtx_engine_diff.py` compares every row field by field (full and triage detail, structure rows, provider-level rows) over a synthetic corpus (`tests/evtx_engine_corpus.py`: multi-chunk logs, slack and inactive chunks, truncated files, every BinXML value type and token, duplicate/invalid Data names, Korean and astral text, decoder errors) and seeded byte-level fuzzing. The benchmark reports decoder-only and full-row records/s per engine (process CPU time) and fails on any row difference. CI job "Rust EVTX engine" runs both on Linux, Windows and macOS.
+
+## Row encoding and profiles for other collectors
+
+The streaming writers for `windows-prefetch`, `windows-registry`, `recent-files` and `windows-shellbags` use rapidcore's JSON encoder and profile folding kernels. Select them with `RAPIDTRIAGE_ROW_ENGINE=auto|python|rust`. The default is `auto`. The `row-pipeline` entry in the run audit and doctor identifies the selected rapidcore build. Eventlog continues to select its row kernels through the EVTX engine. A value the encoder cannot reproduce exactly goes through the Python writer.
+
+Run `python -m unittest tests.test_artifact_row_kernels` with a staged rapidcore build to compare the two writers. In one paired synthetic collection per kind on macOS arm64, both JSONL and profile bytes matched. CPU times (Python to Rust) were 16.699 to 8.487 s for 8,736 prefetch rows, 0.754 to 0.479 s for 1,908 registry rows, 1.192 to 0.816 s for 260 recent-file rows and 0.315 to 0.261 s for 305 shellbags rows.

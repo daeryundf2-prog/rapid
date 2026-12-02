@@ -247,6 +247,7 @@ class AutoSelectionTests(unittest.TestCase):
             {key: (s["requested"], s["active"], s["fallback_reason"]) for key, s in statuses.items()},
             {
                 "evtx": ("auto", "python", "evtx-missing"),
+                "row-pipeline": ("auto", "python", "row-pipeline-missing"),
                 "registry": ("auto", "rust", ""),
                 "ntfs": ("python", "python", "RAPIDTRIAGE_NTFS_ENGINE=python"),
                 "e01-extract": ("fortran", "python", "알 수 없는 값 RAPIDTRIAGE_E01_EXTRACT_ENGINE='fortran'"),
@@ -289,10 +290,10 @@ class AutoSelectionTests(unittest.TestCase):
         self.assertEqual((ntfs["loaded"], ntfs["active"], ntfs["fallback_reason"], ntfs["note"]), (True, "python", "", native_engines.NTFS_RUN_NOTE))
         self.assertEqual(
             {key: s["active"] for key, s in statuses.items() if key != "ntfs"},
-            {"evtx": "rust", "registry": "rust", "e01-extract": "rust", "memscan": "rust", "collect": "rust", "textdup": "rust", "mediascan": "rust"},
+            {"evtx": "rust", "row-pipeline": "rust", "registry": "rust", "e01-extract": "rust", "memscan": "rust", "collect": "rust", "textdup": "rust", "mediascan": "rust"},
         )
         self.assertEqual(check.status, doctor.OK)
-        self.assertIn("Rust 엔진 7/8 사용 중", check.summary)
+        self.assertIn("Rust 엔진 8/9 사용 중", check.summary)
         self.assertIn(f"NTFS: {native_engines.NTFS_RUN_NOTE}", check.summary)
         text = doctor.format_doctor_text(
             {
@@ -370,6 +371,10 @@ class StaleBuildTests(unittest.TestCase):
             for name in ("EvtxChunkDecoder", *evtx_engine.NATIVE_ENGINE_FUNCTIONS):
                 setattr(module, name, object())
             module.evtx_decoder_version = lambda: EVTX_NATIVE_DECODER_VERSION
+            patchers = [unittest.mock.patch.object(native_accel, "_EXTENSION", module)]
+        elif key == "row-pipeline":
+            for name in native_accel.ROW_KERNEL_FUNCTIONS:
+                setattr(module, name, unittest.mock.Mock())
             patchers = [unittest.mock.patch.object(native_accel, "_EXTENSION", module)]
         elif key == "registry":
             module.ABI_VERSION = registry_engine.REGISTRY_NATIVE_ABI_VERSION

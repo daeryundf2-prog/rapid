@@ -1,0 +1,85 @@
+"""Selection and byte parity for the rapidcore kernels in the streaming row writer."""
+
+import json
+import os
+import tempfile
+import unittest
+from datetime import datetime, timezone
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from rapidtriage.artifacts.windows.recent_files import RECENT_ROOT
+from rapidtriage.core import artifacts, native_accel
+from tests.windows_artifact_fixtures import (
+    _write_prefetch_fixture,
+    build_minimal_lnk,
+    build_minimal_shellbags_registry_hive,
+)
+
+KINDS = ("windows-prefetch", "windows-registry", "recent-files", "windows-shellbags")
+
+
+class RowKernelSelectionTests(unittest.TestCase):
+    def test_only_verified_collectors_select_the_shared_kernels(self):
+        module = object()
+        with (
+            patch.dict(os.environ, {native_accel.ROW_ENGINE_ENV: "auto", "RAPIDTRIAGE_EVTX_ENGINE": "python"}),
+            patch.object(native_accel, "load_row_kernels", return_value=(module, "")),
+        ):
+            for kind in KINDS:
+                with self.subTest(kind=kind):
+                    self.assertIs(artifacts._native_row_kernels(object(), kind), module)
+            self.assertIsNone(artifacts._native_row_kernels(object(), "eventlog"))
+            self.assertIsNone(artifacts._native_row_kernels(object(), "windows-execution"))
+
+    def test_python_pin_and_broken_builds_use_reference_writer(self):
+        with patch.dict(os.environ, {native_accel.ROW_ENGINE_ENV: "python"}), patch.object(native_accel, "extension") as load:
+            self.assertIsNone(native_accel.selected_row_kernels())
+            load.assert_not_called()
+        with (
+            patch.dict(os.environ, {native_accel.ROW_ENGINE_ENV: "rust"}),
+            patch.object(native_accel, "extension", return_value=SimpleNamespace(dump_json_row=str)),
+        ):
+            module, reason = native_accel.load_row_kernels()
+            self.assertIsNone(module)
+            self.assertIn("profile_observe_details", reason)
+            self.assertIsNone(native_accel.selected_row_kernels())
+
+
+class RowWriterParityTests(unittest.TestCase):
+    def test_collector_jsonl_and_profile_bytes(self):
+        module, reason = native_accel.load_row_kernels()
+        if module is None:
+            if os.environ.get("RAPIDTRIAGE_REQUIRE_NATIVE_ENGINES") == "1":
+                self.fail(reason)
+            self.skipTest(reason)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "evidence"
+            stamp = datetime(2024, 1, 1, tzinfo=timezone.utc)
+            _write_prefetch_fixture(root / "Windows/Prefetch/SAMPLE.EXE-12345678.pf")
+            recent = (root / "Users/test").joinpath(*RECENT_ROOT)
+            recent.mkdir(parents=True)
+            for name in ("one", "two"):
+                (recent / f"{name}.lnk").write_bytes(build_minimal_lnk(rf"C:\data\{name}.txt", stamp))
+            hive = root / "Users/test/UsrClass.dat"
+            hive.write_bytes(build_minimal_shellbags_registry_hive(stamp))
+
+            for kind in KINDS:
+                with self.subTest(kind=kind):
+                    outputs = []
+                    for engine in ("python", "rust"):
+                        records = Path(tmp) / f"{kind}-{engine}.jsonl"
+                        with (
+                            patch.dict(os.environ, {native_accel.ROW_ENGINE_ENV: engine}),
+                            patch.object(module, "dump_json_row", wraps=module.dump_json_row) as dump,
+                            patch.object(module, "profile_observe_details", wraps=module.profile_observe_details) as observe,
+                        ):
+                            payload = artifacts.run_artifact_collection(root, kind=kind, records_path=records, use_cache=False)
+                        self.assertEqual(dump.called, engine == "rust")
+                        self.assertEqual(observe.called, engine == "rust")
+                        self.assertEqual(payload["summary"]["collection_status"], "completed", payload["parser_errors"])
+                        self.assertGreater(payload["record_count"], 1)
+                        profiles = json.dumps(payload[artifacts.PROFILES_PAYLOAD_KEY], ensure_ascii=False)
+                        outputs.append((records.read_bytes(), profiles.encode("utf-8")))
+                    self.assertEqual(outputs[0], outputs[1])
