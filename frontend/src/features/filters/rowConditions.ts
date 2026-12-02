@@ -229,11 +229,18 @@ export function rowMatchesConditions(row: GridRow, filters: RowConditionFilters,
   return true;
 }
 
+/** Fraction digits that Date.parse discards, including trailing zeros that specify precision. */
+function subMillisecondDigits(value: string | undefined): string {
+  return /:\d{2}\.\d{3}(\d+)/.exec(value ?? "")?.[1] ?? "";
+}
+
 /** An ISO instant for the server from a filter bound (`YYYY-MM-DDTHH:mm` = browser local, like the inputs). */
 export function serverInstant(value: string | undefined): string | undefined {
   if (!value) return undefined;
   const ms = Date.parse(value);
-  return Number.isNaN(ms) ? undefined : new Date(ms).toISOString();
+  return Number.isNaN(ms)
+    ? undefined
+    : new Date(ms).toISOString().replace(/Z$/, `${subMillisecondDigits(value)}Z`);
 }
 
 /** Milliseconds a `to` bound covers (server `bound_unit`): a minute / second / day as written, else exact. */
@@ -258,7 +265,14 @@ export function orderedRange(
 } {
   const a = from ? Date.parse(from) : Number.NaN;
   const b = to ? Date.parse(to) : Number.NaN;
-  if (from && to && !Number.isNaN(a) && !Number.isNaN(b) && a > b)
+  if (
+    from &&
+    to &&
+    !Number.isNaN(a) &&
+    !Number.isNaN(b) &&
+    (a > b ||
+      (a === b && subMillisecondDigits(from).padEnd(7, "0") > subMillisecondDigits(to).padEnd(7, "0")))
+  )
     return { from: to, to: from, reversed: true };
   return { ...(from ? { from } : {}), ...(to ? { to } : {}), reversed: false };
 }
@@ -302,7 +316,7 @@ export type ServerConditionParams = Record<string, string | string[]>;
 export function serverConditionParams(
   filters: RowConditionFilters & { from?: string; to?: string },
   tz: string,
-  options: { time: boolean; geo: boolean },
+  options: { time: boolean; geo: boolean; timeline?: boolean },
 ): ServerConditionParams {
   const params: ServerConditionParams = {};
   if (options.time) {
@@ -310,7 +324,17 @@ export function serverConditionParams(
     const from = serverInstant(range.from);
     const to = serverUpperBound(range.to);
     if (from) params.from = from;
-    if (to) params.to = to;
+    if (to && range.to) {
+      // A chart selection stores an inclusive millisecond. The timeline API's fractional
+      // upper bound is inclusive to one microsecond. Carry the whole selected unit.
+      const unit = boundUnitMs(range.to);
+      if (options.timeline && !subMillisecondDigits(range.to) && unit !== 1_000 && unit !== 60_000) {
+        const lastMs = Date.parse(range.to) + unit - 1;
+        params.to = new Date(lastMs).toISOString().replace(/Z$/, "999Z");
+      } else {
+        params.to = to;
+      }
+    }
   }
   if (hasClock(filters)) {
     params.tz = zoneName(tz);
