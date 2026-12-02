@@ -49,7 +49,7 @@ from .link_safe_walk import RootLinkGuard, info_is_link, iter_files_no_links
 from .models import FileCandidate
 from .native_engines import PYTHON as PYTHON_ENGINE
 from .native_engines import RUST as RUST_ENGINE
-from .native_engines import collection_index_enabled
+from .native_engines import collection_index_enabled, loaded_build_sha256
 from .recovery import (
     CANDIDATE_KIND_EXISTING,
     build_recovery_record,
@@ -2987,6 +2987,7 @@ def build_fuzzy_text_duplicate_groups(
         ratio_char_budget=ratio_char_budget,
         ratio_pair_work_limit=ratio_pair_work_limit,
         ratio_work_budget=ratio_work_budget,
+        stats=stats,
     )
     adjacency: dict[int, set[int]] = {index: set() for index in range(len(text_items))}
     for left_index, right_index in comparison.pairs:
@@ -3105,11 +3106,14 @@ def near_duplicate_text_pairs(
     ratio_char_budget: int,
     ratio_pair_work_limit: int = FUZZY_TEXT_RATIO_PAIR_WORK_LIMIT,
     ratio_work_budget: int = FUZZY_TEXT_RATIO_WORK_BUDGET,
+    stats: dict[str, object] | None = None,
 ) -> NearDuplicatePairs:
     """The linked pairs of ``build_fuzzy_text_duplicate_groups`` on the engine
     ``RAPIDTRIAGE_TEXTDUP_ENGINE`` selects (``rapid_textdup_native`` or
     :func:`python_near_duplicate_pairs`, the reference; same pairs and accounting).
     A failure of the Rust engine reruns the comparison in Python and records why."""
+    if stats is not None:
+        stats.pop("engine_sha256", None)
     if len(texts) < 2:
         return NearDuplicatePairs([], 0, 0, 0)
     engine = textdup_engine.resolve_textdup_engine()
@@ -3120,7 +3124,7 @@ def near_duplicate_text_pairs(
                 list(texts), float(min_similarity), int(ratio_char_budget), textdup_engine.textdup_threads(),
                 ratio_pair_work_limit, ratio_work_budget,
             )
-            return NearDuplicatePairs(
+            result = NearDuplicatePairs(
                 [(int(left), int(right)) for left, right in pairs],
                 int(ratio_pairs), int(ratio_chars), int(skipped), RUST_ENGINE, engine.requested,
                 ratio_work=work, pair_work_skipped_pairs=pair_skips, run_work_skipped_pairs=run_skips,
@@ -3130,6 +3134,10 @@ def near_duplicate_text_pairs(
                 raise
             fallback_reason = f"rust-failed: {type(exc).__name__}: {exc}"
             textdup_engine.LOGGER.warning("Rust 근사 중복 텍스트 엔진이 실패해 Python 엔진으로 다시 비교합니다(%s).", fallback_reason)
+        else:
+            if stats is not None:
+                stats["engine_sha256"] = loaded_build_sha256(engine.module)
+            return result
     result = python_near_duplicate_pairs(
         texts, token_sets, min_similarity=min_similarity, ratio_char_budget=ratio_char_budget,
         ratio_pair_work_limit=ratio_pair_work_limit, ratio_work_budget=ratio_work_budget,

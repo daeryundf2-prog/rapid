@@ -96,6 +96,11 @@ _IMPORT_LOCK = RLock()
 _loaded_sha256: dict[ModuleType, str] = {}
 
 
+def loaded_build_sha256(module: ModuleType | None) -> str | None:
+    """Digest captured when these module bytes were loaded, when available."""
+    return _loaded_sha256.get(module) if isinstance(module, ModuleType) else None
+
+
 def _file_identity(stat: os.stat_result) -> tuple[int, ...]:
     """What says "the same file with the same bytes": volume, file, size, write time.
 
@@ -363,7 +368,7 @@ def engine_statuses(evtx_option: str | None = None, *, diagnostics: bool = False
                 "abi_version": getattr(module, "ABI_VERSION", None) if module is not None else None,
                 "source_digest": (str(getattr(module, "SOURCE_DIGEST", "") or "") or None) if module is not None else None,
                 "path": path,
-                "sha256": _loaded_sha256.get(module) if isinstance(module, ModuleType) else None,
+                "sha256": loaded_build_sha256(module),
                 "fallback_reason": reason,
                 "note": spec.run_note if usable else "",
             }

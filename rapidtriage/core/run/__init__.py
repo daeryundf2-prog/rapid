@@ -127,7 +127,7 @@ from ..input_root import (
     derive_child_input_root,
     resolve_input_root,
 )
-from ..native_engines import PYTHON, collection_index_enabled, engine_statuses
+from ..native_engines import PYTHON, RUST, collection_index_enabled, engine_statuses
 from ..reporting import (
     build_run_report_context,
     render_run_markdown_report,
@@ -1918,6 +1918,8 @@ def native_engine_executions(
             "fallback_reason": str(profile.get("engine_fallback_reason") or ""),
             "execution_source": "reused-files-profile" if files_profile_reused else "files-profile",
         }
+        if profile["engine"] == RUST:
+            outcomes["textdup"]["executed_sha256"] = str(profile.get("engine_sha256") or "") or None
     return outcomes
 
 
@@ -1933,6 +1935,8 @@ def run_tool_build_identity(
     processed the run's input and why it is not the selected one (``executed_fallback_reason``):
     a Rust engine that fails on an input hands it to Python while its build still loads. ``None``
     when the engine had no run-level input; its rows name the engine that decoded them.
+    For Rust text comparisons, ``executed_sha256`` identifies the producer even on resume,
+    while ``sha256`` still describes the installation at the time of this receipt.
     The legacy active selection is unambiguous when there was no runtime fallback.
     ``evtx_engine`` is the eventlog collector option (``collector_options``), which overrides the
     environment for EVTX, so the EVTX entry is the selection the rows got."""
@@ -1949,6 +1953,8 @@ def run_tool_build_identity(
         entry["executed_fallback_reason"] = outcome["fallback_reason"] if outcome else ""
         if outcome and "execution_source" in outcome:
             entry["execution_source"] = outcome["execution_source"]
+        if outcome and "executed_sha256" in outcome:
+            entry["executed_sha256"] = outcome["executed_sha256"]
         if outcome and outcome["engine"] and outcome["engine"] != entry["selected"]:
             del entry["active"]
         engines.append(entry)
