@@ -51,6 +51,7 @@ from .routes_explorers import build_explorers_router
 from .routes_flags import build_flags_router
 from .routes_ioc import build_ioc_router
 from .routes_media import build_media_router
+from .routes_memory import build_memory_router
 from .routes_meta import build_meta_router
 from .routes_reports import build_reports_router
 from .routes_review_tools import build_review_tools_router
@@ -375,6 +376,7 @@ def create_app(
     case_db_router = build_case_db_router(store, open_request_case_database, resolve_request_catalog_path)
     api.include_router(case_db_router)
     api.include_router(build_actions_router(store, case_db_router))
+    api.include_router(build_memory_router(store, case_db_router, case_workspace))
     api.include_router(build_runs_router(store, run_waits))
     api.include_router(build_run_plan_router(store))
     api.include_router(build_cases_router(store, case_workspace, run_waits))

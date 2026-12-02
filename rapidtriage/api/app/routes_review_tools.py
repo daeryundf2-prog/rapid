@@ -44,9 +44,11 @@ from ...core.case_db import (
     list_case_tags,
     list_histogram_baselines,
     mark_version,
+    memory_refs_for_target,
     review_conflicts,
     review_mark_history_entries,
     update_case_tag,
+    write_pending_mark_memory,
 )
 from ...core.case_db.helpers import normalize_path_for_db
 from ...core.case_db.review_schema import COLOR_TOKEN_LABELS, COLOR_TOKENS
@@ -165,6 +167,8 @@ def apply_review_tag_batch(database: CaseDatabase, request: Any, targets: list[d
                 }
                 for target, before in zip(targets, previous, strict=True)
             ]
+            # The action API's mark decision note, in the same transaction as the tags (case_memory).
+            write_pending_mark_memory(connection, case_id, targets)
     except ReviewConflictError as exc:
         raise review_conflict_http_error(exc) from exc
     except CaseDatabaseError as exc:
@@ -472,7 +476,12 @@ def build_review_tools_router(
                     return payload
                 target_type, target_id = hit
             payload["target_type"], payload["target_id"] = target_type, target_id
-            payload["entries"] = review_mark_history_entries(connection, case_id, target_type, target_id)
+            entries = review_mark_history_entries(connection, case_id, target_type, target_id)
+            # The case-memory notes that cite the row at a version: "이 표시의 근거 결정 MEM-n".
+            refs = memory_refs_for_target(connection, case_id, target_type, target_id)
+            for entry in entries:
+                entry["memory_refs"] = refs.get(int(entry["version"]), [])  # type: ignore[call-overload]
+            payload["entries"] = entries
         except sqlite3.Error as exc:
             payload["error"] = str(exc)
         finally:

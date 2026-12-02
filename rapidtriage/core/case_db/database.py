@@ -34,6 +34,11 @@ from .bulk_import import (
     bulk_import_run_artifacts,
     bulk_import_run_events,
 )
+from .case_memory import (
+    case_memory_markdown,
+    case_memory_report,
+    write_pending_mark_memory,
+)
 from .constants import (
     ACQUISITION_HASH_GAP_ID,
     CASE_SEARCH_CURSOR_VERSION,
@@ -555,6 +560,7 @@ class CaseDatabase:
         hash_files: bool = True,
         on_progress: ImportProgress | None = None,
         source_allowed: Callable[[str], bool] | None = None,
+        api_run_id: str | None = None,
         actor: str = "local-user",
     ) -> dict[str, object]:
         """Import a run's outputs (files, docs, artifacts, indicators, timeline).
@@ -617,6 +623,9 @@ class CaseDatabase:
         counts.update(getattr(self, "_indicator_disclosure", {}) or {})
         counts["artifact_table_row_count"] = int(counts["artifact_count"]) + int(counts["indicator_count"])
         counts.update(self._link_counts(case_id))
+        attribution = run_import_attribution(evidence_source_id, outputs)
+        if api_run_id is not None:
+            attribution["api_run_id"] = api_run_id
         audit_id = self.add_audit_event(
             case_id=case_id,
             action=RUN_IMPORTED_ACTION,
@@ -624,7 +633,7 @@ class CaseDatabase:
             target_id=str(summary.get("outputs", {}).get("summary") or ""),
             actor=actor,
             params_json=json.dumps(
-                {"counts": counts, **run_import_attribution(evidence_source_id, outputs)},
+                {"counts": counts, **attribution},
                 ensure_ascii=False,
                 sort_keys=True,
             ),
@@ -1430,6 +1439,9 @@ class CaseDatabase:
                 priority=priority,
                 due_at=due_at,
             )
+            # The action API's mark may carry a decision note: written in this transaction, so a
+            # failed mark leaves no note and a failed note leaves no mark.
+            write_pending_mark_memory(connection, normalized_case_id, checked)
         return {
             "command": "case-review-batch",
             "generated_at": now_iso(),
@@ -1589,6 +1601,7 @@ class CaseDatabase:
         case_id: str,
         include_all: bool = False,
         max_items: int = 500,
+        include_case_memory: bool = False,
     ) -> dict[str, object]:
         normalized_case_id = normalize_identifier(case_id, fallback="case")
         bounded_limit = max(1, min(int(max_items or 500), 5000))
@@ -1625,6 +1638,9 @@ class CaseDatabase:
             clock_skew_analysis = build_clock_skew_analysis(connection, normalized_case_id)
             contamination_warnings = build_evidence_contamination_warnings(connection, normalized_case_id)
             synthetic_media_summary = build_synthetic_media_summary(connection, normalized_case_id)
+            # Opt-in appendix "분석 메모(참고)": the notes and their verdict checks (the run report
+            # also re-reads the cited rows from the run output; the case DB alone cannot).
+            case_memory = case_memory_report(connection, normalized_case_id) if include_case_memory else None
         status_counts: dict[str, int] = {}
         verification_counts: dict[str, int] = {}
         for item in items:
@@ -1800,6 +1816,7 @@ class CaseDatabase:
             "clock_skew_analysis": clock_skew_analysis,
             "contamination_warnings": contamination_warnings,
             "synthetic_media_summary": synthetic_media_summary,
+            **({"case_memory": {**case_memory, "markdown": case_memory_markdown(case_memory)}} if case_memory is not None else {}),
             "items": items,
         }
 
