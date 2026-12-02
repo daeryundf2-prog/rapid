@@ -4,45 +4,57 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from email.utils import format_datetime
 
-from hypothesis import given, settings
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 from rapidtriage.api.app import email
 
 
+def mailbox(rng):
+    size = rng.randint(2, 6)
+    offsets = [rng.randint(-720, 840) for _ in range(size)]
+    root = rng.randrange(size)
+    storage_order = rng.sample(range(size), k=size)
+    return offsets, root, storage_order
+
+
 class MailThreadProperties(unittest.TestCase):
     @settings(max_examples=24, derandomize=True, database=None)
-    @given(st.lists(st.integers(1, 50), min_size=2, max_size=6, unique=True), st.data())
-    def test_storage_order_preserves_thread_membership_without_message_ids(self, numbers, data):
+    @given(rng=st.randoms(use_true_random=True))
+    def test_storage_order_preserves_thread_membership_without_message_ids(self, rng):
         # Older exports can lack threading headers. Their subject and participants still group replies.
+        numbers = rng.sample(range(1, 51), k=rng.randint(2, 6))
         rows = [
             {"subject": "Subject" if index == 0 else "Re: Subject",
              "from": "a@example.test", "to": "b@example.test", "index": number}
             for index, number in enumerate(numbers)
         ]
         rows.append({"subject": "Other", "from": "a@example.test", "to": "b@example.test", "index": 0})
-        threads = email.build_email_threads(data.draw(st.permutations(rows)))
+        rng.shuffle(rows)
+        threads = email.build_email_threads(rows)
         self.assertCountEqual((set(thread["message_indices"]) for thread in threads), [set(numbers), {0}])
 
-    @unittest.skipUnless(hasattr(email, "parsed_message_date"), "PR #153 adds date-ordered mail conversations")
+    # The mail viewer shipped before its date-ordering fix. Rolling back that fix must still run this test.
+    @unittest.skipUnless(hasattr(email, "body_share_links"), "requires the PR #153 mail viewer")
     @settings(max_examples=32, derandomize=True, database=None)
-    @given(st.lists(st.integers(-720, 840), min_size=2, max_size=6), st.data())
-    def test_reordered_mailbox_keeps_root_and_instant_order(self, offsets, data):
+    @example(case=([0, 0], 1, [1, 0]))
+    @given(case=st.randoms(use_true_random=True).map(mailbox))
+    def test_reordered_mailbox_keeps_root_and_instant_order(self, case):
         # All instants are distinct. Equal or missing Date headers legitimately retain storage order.
+        offsets, root, storage_order = case
         start = datetime(2024, 1, 1, tzinfo=timezone.utc)
         rows = []
         for index, minutes in enumerate(offsets):
             local = (start + timedelta(minutes=index)).astimezone(timezone(timedelta(minutes=minutes)))
             rows.append({
                 "message_id": f"<{index}@example.test>",
-                "subject": "Root" if index == 0 else f"Reply {index}",
+                "subject": "Root" if index == root else f"Reply {index}",
                 "date": format_datetime(local),
-                "references": "<0@example.test>" if index else "",
+                "references": "" if index == root else f"<{root}@example.test>",
             })
-        storage_order = data.draw(st.permutations(rows))
-        stored = [dict(row, index=slot) for slot, row in enumerate(storage_order)]
+        stored = [dict(rows[index], index=slot) for slot, index in enumerate(storage_order)]
         threads = email.build_email_threads(stored)
         thread, = email.build_email_conversation_viewer(stored, threads)["threads"]
-        self.assertEqual(thread["subject"], rows[0]["subject"])
+        self.assertEqual(thread["subject"], rows[root]["subject"])
         self.assertEqual((thread["first_date"], thread["last_date"]), (rows[0]["date"], rows[-1]["date"]))
         self.assertEqual([row["message_id"] for row in thread["message_order"]], [row["message_id"] for row in rows])
