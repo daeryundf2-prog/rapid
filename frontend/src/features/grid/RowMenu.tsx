@@ -254,6 +254,7 @@ export function RowMenu({ id, anchor, context, onClose, onDisabled }: RowMenuPro
             title={entry.reason}
             data-disabled-reason={entry.reason || undefined}
             data-command={entry.command}
+            data-testid={`row-menu-${entry.command}`}
             onClick={() => {
               if (entry.reason) {
                 onDisabled(entry.reason);

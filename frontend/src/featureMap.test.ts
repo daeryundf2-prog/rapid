@@ -1,0 +1,123 @@
+// @vitest-environment jsdom
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import ts from "typescript";
+import { expect, it } from "vitest";
+import { generateMap } from "../scripts/feature-map";
+import { elements, withFeatureSelectors } from "./featureMap/elements";
+
+const frontend = dirname(dirname(fileURLToPath(import.meta.url)));
+const mapPath = join(frontend, "feature-map.json");
+
+it("keeps the checked-in console feature map synchronized with routes, controls and commands", () => {
+  const map = generateMap(join(frontend, "src"));
+  if (process.env.UPDATE_CONSOLE_FEATURE_MAP === "1")
+    writeFileSync(mapPath, `${JSON.stringify(map, null, 2)}\n`);
+  expect(JSON.parse(readFileSync(mapPath, "utf8"))).toEqual(map);
+});
+
+it("keeps an ambiguous action's selector across unrelated insertions", () => {
+  const action = "<button onClick={saveDraft}>{label}</button>";
+  const render = (other: string) => `function Editor(){return <>${other}${action}</>}`;
+  const id = elements("Editor.tsx", render("")).features[0]?.selector;
+  expect(id).toEqual({ testId: "editor.button.save-draft" });
+  expect(withFeatureSelectors("Editor.tsx", render("<button onClick={cancel}>{other}</button>"))).toContain(
+    'data-testid="editor.button.save-draft"',
+  );
+});
+
+it("gives a password input a DOM hook usable on the guest screen", () => {
+  const source = 'function TokenForm(){return <input type="password" aria-label="API 토큰" />}';
+  const selector = elements("TokenForm.tsx", source).features[0]?.selector;
+  expect(selector).toEqual({ testId: "token-form.input.api-토큰" });
+  expect(withFeatureSelectors("TokenForm.tsx", source)).toContain('data-testid="token-form.input.api-토큰"');
+});
+
+// Parse the entrypoint and its lazy chunks. A string in a stylesheet, comment,
+// documentation or another property must never rescue a removed DOM test hook.
+it("resolves mapped test hooks and accessible-name text against the shipped chunks", () => {
+  const assets = join(frontend, "../rapidtriage/web/static/v2/assets");
+  const ids = new Set<string>();
+  const patterns: RegExp[] = [];
+  const text = new Set<string>();
+  const nameTemplates: string[][] = [];
+  const roles = new Set<string>();
+  const htmlTags = new Set<string>();
+  for (const name of readdirSync(assets).filter((name) => name.endsWith(".js"))) {
+    const source = ts.createSourceFile(
+      name,
+      readFileSync(join(assets, name), "utf8"),
+      ts.ScriptTarget.Latest,
+      true,
+      ts.ScriptKind.JS,
+    );
+    function visit(node: ts.Node) {
+      if (ts.isStringLiteralLike(node)) text.add(node.text.trim().replace(/\s+/g, " "));
+      if (ts.isCallExpression(node) && node.arguments[0] && ts.isStringLiteralLike(node.arguments[0]))
+        htmlTags.add(node.arguments[0].text);
+      if (
+        ts.isPropertyAssignment(node) &&
+        node.name.getText().replace(/["']/g, "") === "role" &&
+        ts.isStringLiteralLike(node.initializer)
+      )
+        roles.add(node.initializer.text);
+      if (ts.isTemplateExpression(node))
+        nameTemplates.push([node.head.text, ...node.templateSpans.map((s) => s.literal.text)]);
+      if (
+        ts.isPropertyAssignment(node) &&
+        /^(?:data-testid|testId)$/.test(node.name.getText().replace(/["']/g, ""))
+      ) {
+        const expr = node.initializer;
+        if (ts.isStringLiteralLike(expr)) ids.add(expr.text);
+        if (ts.isTemplateExpression(expr)) {
+          const pieces = [expr.head.text, ...expr.templateSpans.map((span) => span.literal.text)];
+          if (pieces.some(Boolean))
+            patterns.push(
+              new RegExp(`^${pieces.map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(".+")}$`),
+            );
+        }
+      }
+      ts.forEachChild(node, visit);
+    }
+    visit(source);
+  }
+  const roleTags: Record<string, string[]> = {
+    button: ["button", "summary"],
+    textbox: ["input", "textarea"],
+    searchbox: ["input"],
+    combobox: ["select"],
+    slider: ["input"],
+    spinbutton: ["input"],
+    checkbox: ["input"],
+    radio: ["input"],
+    link: ["a"],
+    list: ["ul", "ol"],
+    region: ["section"],
+    navigation: ["nav"],
+    group: ["fieldset", "details"],
+    table: ["table"],
+    complementary: ["aside"],
+    main: ["main"],
+    search: ["search"],
+  };
+  const map: ReturnType<typeof generateMap> = JSON.parse(readFileSync(mapPath, "utf8"));
+  const missing = Object.entries(map.features)
+    .filter(([, { selector }]) => {
+      if ("testId" in selector)
+        return !ids.has(selector.testId) && !patterns.some((p) => p.test(selector.testId));
+      if (!roles.has(selector.role) && !roleTags[selector.role]?.some((tag) => htmlTags.has(tag)))
+        return true;
+      if (!selector.name || /^\{\w+\}$/.test(selector.name) || text.has(selector.name)) return false;
+      const name = selector.name;
+      // Dynamic labels are retained as template literals by the build (e.g. collection label + " 목록").
+      return !nameTemplates.some((parts) => {
+        if (!parts.some((p) => p.trim())) return false;
+        const escaped = parts.map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+        const match = new RegExp(`^${escaped.join("(.+)")}$`).exec(name);
+        return !!match && match.slice(1).every((value) => /^\{\w+\}$/.test(value) || text.has(value));
+      });
+    })
+    .map(([key]) => key);
+  expect(missing, "Rebuild the console, then regenerate the map if the public selector changed").toEqual([]);
+}, 30_000);

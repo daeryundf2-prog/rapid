@@ -139,3 +139,15 @@ describe("HelpOverlay", () => {
     expect(useAppStore.getState().helpOpen).toBe(false);
   });
 });
+
+it("exposes the mapped command selector after palette filtering", async () => {
+  const { commandFeatures } = await import("../../scripts/feature-map-commands");
+  const feature = commandFeatures()["command.app.theme.toggle"];
+  if (!feature) throw new Error("Theme command missing from the console feature map");
+  const { theme } = setup();
+  fireEvent.change(input(), { target: { value: "테마" } });
+  const option = screen.getByTestId(feature.selector.testId);
+  expect(option.getAttribute("role")).toBe("option");
+  fireEvent.click(option);
+  expect(theme).toHaveBeenCalledOnce();
+});

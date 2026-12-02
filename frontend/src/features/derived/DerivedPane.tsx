@@ -244,7 +244,12 @@ function DerivedTablePane() {
 
   if (meta.isPending) {
     return (
-      <section className="derived-pane" aria-busy="true" aria-labelledby={headingId}>
+      <section
+        className="derived-pane"
+        data-testid="derived-pane"
+        aria-busy="true"
+        aria-labelledby={headingId}
+      >
         <h2 id={headingId} className="derived-title">
           통합 보기 · {label}
         </h2>
@@ -256,7 +261,7 @@ function DerivedTablePane() {
   if (meta.isError || !source) {
     const reason = meta.isError ? errorText(meta.error) : (meta.data?.reason ?? "통합 보기 결과가 없습니다.");
     return (
-      <section className="derived-pane" aria-labelledby={headingId}>
+      <section className="derived-pane" data-testid="derived-pane" aria-labelledby={headingId}>
         <h2 id={headingId} className="derived-title">
           통합 보기 · {label}
         </h2>
