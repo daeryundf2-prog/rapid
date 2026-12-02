@@ -41,7 +41,7 @@ from .browser_cache import (
     header_fields,
     parse_raw_headers,
 )
-from .ese_native import EseDatabase, EseTable
+from .ese_native import RECORD_STRUCTURE_INVALID, EseDatabase, EseTable
 
 WEBCACHE_PARSER = "windows-webcachev01-rows"
 WEBCACHE_PARSER_VERSION = "webcache-ese-rows-v1"
@@ -240,7 +240,12 @@ def decode_webcache(path: Path, *, max_rows: int = MAX_WEBCACHE_ROWS) -> WebCach
         return result
     containers: list[dict[str, Any]] = []
     try:
-        for _node, row, _markers in database.iter_table_rows(containers_table):
+        for node, row, markers in database.iter_table_rows(containers_table):
+            undecodable = _undecodable_marker(markers)
+            if undecodable:
+                # Counted with its location; an empty row names no container.
+                result.errors.append(f"Containers:{undecodable}:offset={node.record_file_offset}")
+                continue
             containers.append(row)
     except Exception as exc:
         result.errors.append(f"containers-table-unreadable:{type(exc).__name__}")
@@ -268,6 +273,15 @@ def decode_webcache(path: Path, *, max_rows: int = MAX_WEBCACHE_ROWS) -> WebCach
         error_count = 0
         for node, row, markers in _safe_rows(database, table, entry):
             row_count += 1
+            undecodable = _undecodable_marker(markers)
+            if undecodable:
+                # The record is counted (row_count, error_count) at its
+                # offset; it has no decoded values to map into a browser row.
+                error_count += 1
+                entry["undecodable_record_count"] = int(entry.get("undecodable_record_count") or 0) + 1
+                if len(result.errors) < 20:
+                    result.errors.append(f"{name}:{undecodable}:offset={node.record_file_offset}")
+                continue
             if len(result.rows) >= max_rows:
                 result.truncated = True
                 continue
@@ -292,6 +306,10 @@ def decode_webcache(path: Path, *, max_rows: int = MAX_WEBCACHE_ROWS) -> WebCach
         entry["row_count"] = row_count
         entry["error_count"] = int(entry.get("error_count") or 0) + error_count
     return result
+
+
+def _undecodable_marker(markers: list[str]) -> str:
+    return next((marker for marker in markers if marker.startswith(RECORD_STRUCTURE_INVALID)), "")
 
 
 def _safe_rows(database: EseDatabase, table: EseTable, entry: dict[str, object]):
