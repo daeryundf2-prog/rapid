@@ -4,6 +4,7 @@
 
 ### Added
 
+- The streaming Prefetch, registry, recent-files and shellbags collectors can use rapidcore for JSONL encoding and profile folding. Select the Python writer with `RAPIDTRIAGE_ROW_ENGINE=python`.
 - SRUM, WebCache and Windows Mail can decode ESE records with the optional
   `rapid-ese` engine. Select the reference with `RAPIDTRIAGE_ESE_ENGINE=python`.
   The run audit records the selected build. See `docs/architecture/ese-rust-engine.md`.

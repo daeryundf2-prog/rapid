@@ -82,6 +82,7 @@ class EngineSpec:
 
 ENGINES = (
     EngineSpec("evtx", "EVTX", "rapidcore", "rapidcore_native", "RAPIDTRIAGE_EVTX_ENGINE"),
+    EngineSpec("row-pipeline", "행 인코딩·프로필", "rapidcore", "rapidcore_native", "RAPIDTRIAGE_ROW_ENGINE"),
     EngineSpec("registry", "레지스트리", "rapid-registry", "rapid_registry_native", "RAPIDTRIAGE_REGISTRY_ENGINE"),
     EngineSpec("ntfs", "NTFS", "rapid-ntfs", "rapid_ntfs_native", "RAPIDTRIAGE_NTFS_ENGINE", run_note=NTFS_RUN_NOTE),
     EngineSpec("e01-extract", "E01 추출", "rapid-extract", "rapid_extract_native", "RAPIDTRIAGE_E01_EXTRACT_ENGINE"),
@@ -228,6 +229,10 @@ def load_engine(key: str) -> tuple[ModuleType | None, str]:
         from ..artifacts.windows.evtx_engine import load_native_evtx_decoder
 
         return load_native_evtx_decoder()
+    if key == "row-pipeline":
+        from .native_accel import load_row_kernels
+
+        return load_row_kernels()
     if key == "registry":
         from ..artifacts.windows.registry_engine import load_registry_extension
 
