@@ -548,6 +548,76 @@ export function buildRowOcrCommand(hostRef: { current: GridCommandHost }): Comma
   );
 }
 
+/** Row menu "선택 행 추출": the right-clicked row, or every ticked row when it is one of them. */
+export const ROW_EXTRACT_COMMAND = "grid.row.extract";
+
+/** Copy the given rows out of the evidence tree and hand the manifest to the shell. */
+export async function runExtractRows(host: GridCommandHost, rows: GridRow[]): Promise<boolean> {
+  if (rows.length === 0 || !host.runId) return false;
+  try {
+    const result = await applyReviewAction(host.runId, rows, "extract");
+    if (result.extract) host.showExtract(result.extract);
+    return true;
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    host.toast(`${MARK_LABELS.extract} 처리에 실패했습니다. ${reason}`, "error");
+    return false;
+  }
+}
+
+export function buildRowExtractCommand(hostRef: { current: GridCommandHost }): Command {
+  const host = () => hostRef.current;
+  // Right-clicking a ticked row extracts the ticks; right-clicking an unticked row extracts
+  // only that row, so earlier ticks never ride along unannounced (same rule as grid.row.ocr).
+  const targets = () => {
+    const h = host();
+    const row = h.getFocusedRow();
+    if (!row) return [];
+    const ticked = h.getSelectedRows();
+    return ticked.some((r) => r.rowKey === row.rowKey) ? ticked : [row];
+  };
+  return {
+    id: ROW_EXTRACT_COMMAND,
+    label: "선택 행 추출",
+    group: "export",
+    icon: "download",
+    disabledReason: () => {
+      const h = host();
+      if (!h.runId) return "열린 케이스가 없습니다.";
+      const rows = targets();
+      if (rows.length === 0) return NO_ROW;
+      if (!rows.some((r) => r.sourcePath)) return NO_PATH;
+      if (rows.length > EXTRACT_LIMIT) return `한 번에 ${EXTRACT_LIMIT}건까지 추출할 수 있습니다.`;
+      return undefined;
+    },
+    run: async () => {
+      await runExtractRows(host(), targets());
+    },
+  };
+}
+
+/** Row menu "태그": tags the right-clicked row (or the ticks that include it) through the prompt. */
+export const ROW_TAG_COMMAND = "grid.row.tag";
+
+export function buildRowTagCommand(hostRef: { current: GridCommandHost }): Command {
+  const host = () => hostRef.current;
+  return {
+    id: ROW_TAG_COMMAND,
+    label: "태그",
+    group: "review",
+    icon: "tag",
+    disabledReason: () => (host().runId ? undefined : "열린 케이스가 없습니다."),
+    run: async () => {
+      const h = host();
+      const row = h.getFocusedRow();
+      if (!row) return;
+      const ticked = h.getSelectedRows();
+      if (!ticked.some((r) => r.rowKey === row.rowKey)) h.setSelection?.([row.rowKey]);
+      h.openTagPrompt();
+    },
+  };
+}
+
 /** Apply a batch mark with optimistic update + rollback and a Korean error toast. */
 export async function runBatch(host: GridCommandHost, action: BatchAction, tag?: string): Promise<boolean> {
   return runMark(host, host.getSelectedRows(), action, tag);
@@ -611,6 +681,8 @@ export function useGridCommands(host: GridCommandHost): void {
       ...buildGridCommands(hostRef).map(registerCommand),
       ...buildRowMarkCommands(hostRef).map(registerLocalCommand),
       registerLocalCommand(buildRowOcrCommand(hostRef)),
+      registerLocalCommand(buildRowExtractCommand(hostRef)),
+      registerLocalCommand(buildRowTagCommand(hostRef)),
       ...buildReviewToolGridCommands(hostRef).map(registerCommand),
       // Shell review tools (verdict keys, tag propagation, digit keys) read the list through this.
       registerRowSource({
