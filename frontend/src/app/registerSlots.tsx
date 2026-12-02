@@ -28,6 +28,9 @@ const RegistryExplorer = lazyFeature(() =>
 const DataGrid = lazyFeature(() => import("../features/grid/DataGrid").then((m) => m.DataGrid));
 const EvidenceTree = lazyFeature(() => import("../features/tree/EvidenceTree").then((m) => m.EvidenceTree));
 const Viewer = lazyFeature(() => import("../features/viewer/Viewer").then((m) => m.Viewer));
+const SearchWorkspace = lazyFeature(() =>
+  import("../features/search/SearchWorkspace").then((m) => m.SearchWorkspace),
+);
 const FsExplorerLayout = lazyFeature(() =>
   import("../features/explorers/FsExplorer").then((m) => m.FsExplorerLayout),
 );
@@ -87,6 +90,10 @@ function GridSlot() {
       <DataGrid />
     </ViewSwitch>
   );
+  // 검색 결과: the run's searches as chips, the status line and the compare table above the grid.
+  if (route.runId && route.collection === "search") {
+    return <SearchWorkspace runId={route.runId}>{grid}</SearchWorkspace>;
+  }
   // 파일 시스템 탐색기 (r4 §2.2): folder tree beside the grid of the selected folder.
   return route.runId && fsExplorerOpen(route) ? <FsExplorerLayout>{grid}</FsExplorerLayout> : grid;
 }
