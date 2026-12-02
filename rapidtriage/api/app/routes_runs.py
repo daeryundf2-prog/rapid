@@ -149,7 +149,7 @@ from .runops import (
     build_run_viewer_workflow_validation,
 )
 from .search_index_service import search_index_available
-from .timeline_hist import build_timeline_histogram, parse_event_timestamp
+from .timeline_hist import build_timeline_histogram
 from .tree import build_run_issues, build_run_tree, live_run_block
 from .triage_flags import (
     FlagQuery,
@@ -195,6 +195,7 @@ def row_conditions_or_422(
     partial: str | None,
     content: list[str],
     geo: str | None = None,
+    error_prefix: str = "",
 ) -> RowConditions | None:
     """``from``/``to``/``weekday``/``hours``/``offhours``/``tz``/``partial``/``content``/``geo`` -> conditions (Korean 422)."""
     try:
@@ -210,7 +211,7 @@ def row_conditions_or_422(
             geo=geo,
         )
     except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc))
+        raise HTTPException(status_code=422, detail=f"{error_prefix}{exc}")
 
 
 GEO_ARTIFACTS_ONLY = (
@@ -1099,18 +1100,29 @@ def build_runs_router(
         run_id: str,
         time_from: str | None = Query(default=None, alias="from"),
         time_to: str | None = Query(default=None, alias="to"),
+        weekday: list[str] = Query(default=[]),
+        hours: str | None = Query(default=None),
+        offhours: str | None = Query(default=None),
+        tz: str | None = Query(default=None),
+        partial: str | None = Query(default=None),
+        content: list[str] = Query(default=[]),
+        geo: str | None = Query(default=None),
     ) -> dict[str, object]:
-        """Time x source buckets of the whole timeline; ``from``/``to`` (inclusive ISO instants)
-        bucket only that window, so a zoomed range gets its own finer buckets (console 시간 개요)."""
+        """Time × source counts over the same row conditions as the timeline listing."""
+        reject_geo(geo)
+        conditions = row_conditions_or_422(
+            time_from=time_from,
+            time_to=time_to,
+            weekday=weekday,
+            hours=hours,
+            offhours=offhours,
+            tz=tz,
+            partial=partial,
+            content=content,
+            error_prefix="히스토그램 범위 시각 또는 행 조건 오류: ",
+        )
         payload = get_named_output(store, run_id, "timeline")
-        window: dict[str, dt.datetime] = {}
-        for key, raw, shift in (("window_start", time_from, dt.timedelta(0)), ("window_end", time_to, dt.timedelta(microseconds=1))):
-            if raw:
-                parsed = parse_event_timestamp(raw)
-                if parsed is None:
-                    raise HTTPException(status_code=422, detail=f"히스토그램 범위 시각을 읽을 수 없습니다: {raw}")
-                window[key] = parsed + shift
-        return build_timeline_histogram(payload, **window)
+        return build_timeline_histogram(payload, conditions=conditions)
 
 
     @router.get("/api/runs/{run_id}/indicators")
