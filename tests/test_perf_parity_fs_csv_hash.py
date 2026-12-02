@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import csv
 import dataclasses
+import hashlib
 import json
 import os
 import tempfile
 import unittest
 from collections.abc import Iterable, Mapping
 from pathlib import Path
+from unittest import mock
 
 from rapidtriage.artifacts.windows import filesystem as fs
 
@@ -83,6 +85,24 @@ class FilesystemCsvHashParityTest(unittest.TestCase):
             except OSError:
                 self.skipTest("symlinks unsupported")
             self.assertEqual(_dump(_old_import_records(root)), _dump(_new_import_records(root)))
+
+    def test_retries_hash_after_transient_read_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "MFT.csv"
+            path.write_bytes(b"EntryNumber,FullPath\n1,one.txt\n2,two.txt\n3,three.txt\n")
+            expected = {"sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+            real_hashes = fs.file_hashes
+
+            def fail_first_read(source: Path) -> dict[str, str]:
+                if hash_file.call_count == 1:
+                    with mock.patch.object(fs.collection_index, "open_content", side_effect=OSError("synthetic read failure")):
+                        return real_hashes(source)
+                return real_hashes(source)
+
+            with mock.patch.object(fs, "file_hashes", side_effect=fail_first_read) as hash_file:
+                rows = _new_import_records(path.parent)
+            self.assertEqual([row.details["source_hashes"] for row in rows], [{}, expected, expected])
+            self.assertEqual(hash_file.call_count, 2)
 
     def test_explicit_source_hashes_matches_fallback(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

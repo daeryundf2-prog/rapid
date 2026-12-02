@@ -245,7 +245,7 @@ class WindowsFilesystemProvider:
             for index, row in enumerate(rows):
                 if not isinstance(row, Mapping):
                     continue
-                if source_hashes is None:
+                if not source_hashes:
                     source_hashes = file_hashes(path)
                 yield build_filesystem_record(path, family, row, index, source_hashes=source_hashes)
 
