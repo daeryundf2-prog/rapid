@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
+import os
 import sqlite3
 import struct
 import tempfile
@@ -3418,6 +3420,64 @@ class RapidTriageApiTests(unittest.TestCase):
             self.assertEqual(response.status_code, 400)
             self.assertIn("Mount or export the evidence first", response.json()["detail"])
 
+    def test_create_run_rejects_a_missing_root_before_queueing(self) -> None:
+        # A typo in the remote console used to queue a run that died inside the engine with
+        # "[Errno 13] Permission denied" on the folder that simply is not there.
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            client = api_test_client(RunJobStore())
+
+            response = client.post(
+                "/api/runs",
+                json={
+                    "root": str(Path(tmp_dir) / "no-such-folder"),
+                    "mode": "seizure",
+                    "read_only": True,
+                    "wait": False,
+                },
+            )
+
+            self.assertEqual(response.status_code, 400)
+            self.assertIn("경로가 없습니다", response.json()["detail"])
+
+    def test_create_run_rejects_a_windows_path_on_a_posix_server(self) -> None:
+        if os.sep != "/":
+            self.skipTest("POSIX-only message")
+        client = api_test_client(RunJobStore())
+
+        response = client.post(
+            "/api/runs",
+            json={"root": "D:\\evidence\\case001", "mode": "seizure", "read_only": True, "wait": False},
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("윈도우 경로입니다", response.json()["detail"])
+
+    def test_create_run_answers_400_when_the_evidence_folder_cannot_be_read(self) -> None:
+        # A folder the service account cannot traverse: Path.exists() raises EACCES there, so the
+        # existence check has to stay inside the OSError guard or the analyst gets a 500.
+        if os.name == "nt" or os.geteuid() == 0:
+            self.skipTest("POSIX permissions needed, and root bypasses them")
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            closed = Path(tmp_dir) / "closed"
+            (closed / "evidence").mkdir(parents=True)
+            closed.chmod(0o000)
+            try:
+                client = api_test_client(RunJobStore())
+                response = client.post(
+                    "/api/runs",
+                    json={
+                        "root": str(closed / "evidence"),
+                        "mode": "seizure",
+                        "read_only": True,
+                        "wait": False,
+                    },
+                )
+            finally:
+                closed.chmod(0o700)
+
+            self.assertEqual(response.status_code, 400, response.text)
+            self.assertIn("Permission denied", response.json()["detail"])
+
     def test_bookmark_api_writes_run_case_file(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir) / "case-root"
@@ -3492,6 +3552,13 @@ class RapidTriageApiTests(unittest.TestCase):
             self.assertEqual(payload["case"]["bookmarks"][0]["review"]["include_in_report"], True)
             self.assertEqual(payload["case"]["bookmarks"][0]["review_history"][0]["action"], "created")
 
+            counted_response = client.get(f"/api/runs/{run_id}/review-counts")
+            self.assertEqual(counted_response.status_code, 200, counted_response.text)
+            counted = counted_response.json()
+            self.assertEqual(counted["case_json"], {"bookmarks": 2, "include_in_report": 1})
+            self.assertEqual(counted["include_in_report"], 0)  # case-DB marks are a separate store
+            self.assertEqual(counted["report_candidates"], 1)
+
             manifest_response = client.get(f"/api/runs/{run_id}/submission-manifest")
             self.assertEqual(manifest_response.status_code, 200, manifest_response.text)
             manifest = manifest_response.json()
@@ -3500,6 +3567,7 @@ class RapidTriageApiTests(unittest.TestCase):
                 manifest,
                 json.loads((REPO_ROOT / "rapidtriage" / "schemas" / "submission-manifest.schema.json").read_text(encoding="utf-8")),
             )
+            self.assertEqual(counted["report_candidates"], manifest["summary"]["report_candidate_count"])
             self.assertEqual(manifest["summary"]["hashed_item_count"], 1)
             self.assertEqual(manifest["hash_algorithms"], ["md5", "sha1", "sha256"])
             evidence = manifest["items"][0]["evidence"]
@@ -3776,7 +3844,9 @@ class RapidTriageApiTests(unittest.TestCase):
             suspicious.write_text("needle exfil staging note\n", encoding="utf-8")
             disguised = root / "holiday.jpg"
             disguised.write_bytes(b"MZ\x90\x00not actually a jpeg")
-            feed = Path(tmp_dir) / "known-good.csv"
+            # The feed lies in the case folder: a run only reads rule/feed files from its own
+            # root or output folder (or a server root) -- see checked_run_inputs.
+            feed = root / "known-good.csv"
             feed.write_text(hashlib.sha256(known_good.read_bytes()).hexdigest() + "\n", encoding="utf-8")
             client = api_test_client(RunJobStore())
 
@@ -4641,6 +4711,245 @@ class RapidTriageApiTests(unittest.TestCase):
                     f"/api/runs/{run_id}/source-thumbnail", params={"path": str(photo), "size": 64}
                 )
             self.assertEqual(oversized.status_code, 413)
+
+    def test_video_poster_rejects_an_archive_member_before_decoding(self) -> None:
+        from fastapi import HTTPException
+
+        from rapidtriage.api.app.thumbnail import render_video_poster_jpeg
+        from rapidtriage.core.archive_entry import ArchiveEntry
+
+        entry = ArchiveEntry(Path("synthetic.zip"), "clip.mp4", 10, 10, "")
+        with self.assertRaises(HTTPException) as error:
+            render_video_poster_jpeg(entry, 160)
+        self.assertEqual(error.exception.status_code, 415)
+        self.assertIn("inside an archive", error.exception.detail)
+
+    def test_source_thumbnail_posters_a_video_and_says_so_without_opencv(self) -> None:
+        """The 썸네일 격자 shows films too: the route renders one frame, cached like an image's."""
+        try:
+            from PIL import Image
+        except ModuleNotFoundError:
+            self.skipTest("Pillow is required for thumbnail tests")
+        import sys
+        import types
+
+        with tempfile.TemporaryDirectory() as temp:
+            root, run_dir, run_id, client = self._artifact_run_fixture(temp)
+            clip = root / "clip.mp4"
+            clip.write_bytes(b"\x00" * 64)  # the bytes never reach Pillow: OpenCV reads the frame
+
+            # Without OpenCV the route says what is missing instead of pretending there is no preview.
+            with patch.dict(sys.modules, {"cv2": None}):
+                missing = client.get(f"/api/runs/{run_id}/source-thumbnail", params={"path": str(clip)})
+            self.assertEqual(missing.status_code, 503)
+            self.assertIn("OpenCV", missing.json()["detail"])
+
+            # With it, one frame three seconds in becomes the JPEG, and it is cached like an image's.
+            # The stand-in is OpenCV's own shape: a BGR frame, and cvtColor to swap it (so this
+            # module never needs numpy — neither in the server nor here).
+            width, height = 32, 16
+            bgr = bytes([40, 60, 200]) * (width * height)  # blue 40, green 60, red 200
+            seeks: list[tuple[int, float]] = []
+
+            class FakeFrame:
+                def __init__(self, data: bytes) -> None:
+                    self._data = data
+                    self.shape = (height, width, 3)
+
+                def tobytes(self) -> bytes:
+                    return self._data
+
+            class FakeCapture:
+                def __init__(self, _path: str, *_options: object) -> None:
+                    pass
+
+                def get(self, prop: int) -> float:
+                    return {3: width, 4: height}.get(prop, 0)
+
+                def isOpened(self) -> bool:
+                    return True
+
+                def set(self, prop: int, value: float) -> None:
+                    seeks.append((prop, value))
+
+                def read(self):
+                    return True, FakeFrame(bgr)
+
+                def release(self) -> None:
+                    return None
+
+            def fake_cvt(frame, code):
+                assert code == 4, "the frame is converted from BGR to RGB"
+                raw = frame.tobytes()
+                return FakeFrame(bytes(b for i in range(0, len(raw), 3) for b in raw[i : i + 3][::-1]))
+
+            fake_cv2 = types.SimpleNamespace(
+                VideoCapture=FakeCapture,
+                CAP_FFMPEG=1900,
+                CAP_PROP_POS_MSEC=0,
+                CAP_PROP_POS_FRAMES=1,
+                CAP_PROP_FRAME_WIDTH=3,
+                CAP_PROP_FRAME_HEIGHT=4,
+                CAP_PROP_OPEN_TIMEOUT_MSEC=53,
+                CAP_PROP_READ_TIMEOUT_MSEC=54,
+                CAP_PROP_N_THREADS=70,
+                COLOR_BGR2RGB=4,
+                cvtColor=fake_cvt,
+            )
+            with patch.dict(sys.modules, {"cv2": fake_cv2}):
+                response = client.get(
+                    f"/api/runs/{run_id}/source-thumbnail", params={"path": str(clip), "size": 128}
+                )
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(response.headers["content-type"], "image/jpeg")
+            with Image.open(io.BytesIO(response.content)) as poster:
+                self.assertEqual(poster.format, "JPEG")
+                self.assertLessEqual(max(poster.size), 128)
+                # BGR became RGB: the frame is red, not blue.
+                red, green, blue = poster.convert("RGB").getpixel((2, 2))
+                self.assertGreater(red, blue)
+                self.assertGreater(red, green)
+            # The poster is taken a few seconds in, not at frame 0.
+            self.assertEqual(seeks[0], (0, 3000.0))
+
+            digest = hashlib.sha256(str(clip.resolve()).encode("utf-8")).hexdigest()
+            self.assertTrue((run_dir / "thumbs" / f"{digest}-128.jpg").is_file())
+
+    def test_video_poster_bounds_pixels_memory_time_and_parallel_decodes(self) -> None:
+        """An 8K clip is shrunk before any copy, a bigger frame is refused, a stuck read times out,
+        and only VIDEO_POSTER_CONCURRENCY frames are decoded at once."""
+        try:
+            from PIL import Image
+        except ModuleNotFoundError:
+            self.skipTest("Pillow is required for thumbnail tests")
+        import sys
+        import threading
+        import time
+        import types
+
+        from fastapi import HTTPException
+
+        from rapidtriage.api.app import thumbnail
+
+        class FakeFrame:
+            def __init__(self, width: int, height: int) -> None:
+                self.shape = (height, width, 3)
+
+            def tobytes(self) -> bytes:
+                height, width = self.shape[:2]
+                return bytes([40, 60, 200]) * (width * height)
+
+        events: list[tuple] = []
+        state = {"width": 7680, "height": 4320, "stated": True, "read": "ok", "running": 0, "peak": 0}
+        counter = threading.Lock()
+        release_reads = threading.Event()
+        release_reads.set()
+
+        class FakeCapture:
+            def __init__(self, path: str, api: int = -1, params: list[int] | None = None) -> None:
+                events.append(("open", api, tuple(params or ())))
+
+            def isOpened(self) -> bool:
+                return True
+
+            def get(self, prop: int) -> float:
+                if not state["stated"]:
+                    return 0
+                return {3: state["width"], 4: state["height"]}.get(prop, 0)
+
+            def set(self, prop: int, value: float) -> None:
+                return None
+
+            def read(self):
+                with counter:
+                    state["running"] += 1
+                    state["peak"] = max(state["peak"], state["running"])
+                release_reads.wait(5)
+                with counter:
+                    state["running"] -= 1
+                events.append(("read",))
+                if state["read"] == "stall":
+                    time.sleep(0.05)
+                    return False, None
+                return True, FakeFrame(state["width"], state["height"])
+
+            def release(self) -> None:
+                return None
+
+        def fake_resize(frame, dsize, interpolation):
+            events.append(("resize", frame.shape[1], frame.shape[0], dsize, interpolation))
+            return FakeFrame(*dsize)
+
+        def fake_cvt(frame, code):
+            # Every copy after the decoder's own frame is tile-sized.
+            events.append(("cvt", frame.shape[1], frame.shape[0]))
+            return frame
+
+        fake_cv2 = types.SimpleNamespace(
+            VideoCapture=FakeCapture,
+            CAP_FFMPEG=1900,
+            CAP_PROP_POS_MSEC=0,
+            CAP_PROP_POS_FRAMES=1,
+            CAP_PROP_FRAME_WIDTH=3,
+            CAP_PROP_FRAME_HEIGHT=4,
+            CAP_PROP_OPEN_TIMEOUT_MSEC=53,
+            CAP_PROP_READ_TIMEOUT_MSEC=54,
+            CAP_PROP_N_THREADS=70,
+            COLOR_BGR2RGB=4,
+            INTER_AREA=3,
+            resize=fake_resize,
+            cvtColor=fake_cvt,
+        )
+        with tempfile.TemporaryDirectory() as temp, patch.dict(sys.modules, {"cv2": fake_cv2}):
+            clip = Path(temp) / "clip.mp4"
+            clip.write_bytes(b"\x00" * 64)
+
+            # 8K: shrunk to the tile with INTER_AREA before the colour swap, the bytes and Pillow.
+            data = thumbnail.render_video_poster_jpeg(clip, 160)
+            with Image.open(io.BytesIO(data)) as poster:
+                self.assertEqual(poster.size, (160, 90))
+            self.assertIn(("resize", 7680, 4320, (160, 90), 3), events)
+            self.assertIn(("cvt", 160, 90), events)
+            # The open and read budgets go to the FFmpeg backend, with one decoder thread (frame
+            # threading holds a full-size frame per thread).
+            timeout_ms = int(thumbnail.VIDEO_POSTER_TIMEOUT_SECONDS * 1000)
+            self.assertEqual(events[0], ("open", 1900, (53, timeout_ms, 54, timeout_ms, 70, 1)))
+
+            # A frame larger than 8K is refused before a single frame is decoded.
+            events.clear()
+            state.update(width=15360, height=8640)
+            with self.assertRaises(HTTPException) as too_big:
+                thumbnail.render_video_poster_jpeg(clip, 160)
+            self.assertEqual(too_big.exception.status_code, 413)
+            self.assertNotIn(("read",), events)
+            # ... and after it when the container does not state its frame size.
+            state.update(stated=False)
+            with self.assertRaises(HTTPException) as unstated:
+                thumbnail.render_video_poster_jpeg(clip, 160)
+            self.assertEqual(unstated.exception.status_code, 413)
+            state.update(width=640, height=360, stated=True)
+
+            # A read that outlasts the budget is a timeout, not "no readable frame".
+            state.update(read="stall")
+            with patch.object(thumbnail, "VIDEO_POSTER_TIMEOUT_SECONDS", 0.01):
+                with self.assertRaises(HTTPException) as stalled:
+                    thumbnail.render_video_poster_jpeg(clip, 160)
+            self.assertEqual(stalled.exception.status_code, 504)
+            state.update(read="ok")
+
+            # Six tiles at once: at most VIDEO_POSTER_CONCURRENCY frames are decoded together.
+            release_reads.clear()
+            state.update(peak=0)
+            workers = [
+                threading.Thread(target=thumbnail.render_video_poster_jpeg, args=(clip, 160)) for _ in range(6)
+            ]
+            for worker in workers:
+                worker.start()
+            time.sleep(0.2)
+            release_reads.set()
+            for worker in workers:
+                worker.join(10)
+            self.assertEqual(state["peak"], thumbnail.VIDEO_POSTER_CONCURRENCY)
 
     def test_artifacts_path_filter_reports_scan_truncation(self) -> None:
         from rapidtriage.api.app.artifact_filter import filter_artifact_page

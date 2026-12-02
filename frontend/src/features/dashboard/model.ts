@@ -7,6 +7,7 @@ import type { ReviewCounts, SavedSearch } from "../../api/caseDb";
 import type { ExportEntry } from "../../api/dashboard";
 import type { CanonicalCounts, RunTree } from "../../api/runs";
 import type { ReviewStatus } from "../../contracts/collection";
+import { formatSearchQuery } from "../case/searchState";
 import { type ArtifactCategory, groupByCategory } from "../tree/categories";
 import { artifactKindNodes } from "../tree/model";
 
@@ -74,12 +75,6 @@ export function formatDuration(value: number | null | undefined): string {
   const m = Math.floor(s / 60);
   if (m < 60) return `${m}분 ${Math.round(s % 60)}초`;
   return `${Math.floor(m / 60)}시간 ${m % 60}분`;
-}
-
-export function formatTime(value: string | null | undefined): string {
-  if (!value) return "—";
-  const parsed = new Date(value);
-  return Number.isNaN(parsed.getTime()) ? value : parsed.toLocaleString("ko-KR");
 }
 
 // --- artifact categories ----------------------------------------------------
@@ -171,7 +166,8 @@ export function keywordRows(profileKeywords: readonly string[], saved: readonly 
     rows.push({ id: `profile:${query}`, label: query, query, source: "profile" });
   }
   saved.forEach((search, index) => {
-    const query = (search.keywords ?? []).join(" ").trim();
+    // The same text the search field shows and the request parses: phrases stay one term (D30-5).
+    const query = formatSearchQuery((search.keywords ?? []).map(String)).trim();
     if (!query) return;
     rows.push({
       id: `saved:${index}:${search.name}`,

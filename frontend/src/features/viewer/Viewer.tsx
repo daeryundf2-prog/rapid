@@ -20,6 +20,7 @@ import { currentTimezone } from "../grid/columns/common";
 import { storeNotice } from "../grid/reviewActions";
 import { useViewPrefs } from "../review/viewPrefs";
 import {
+  acknowledgeViewerFocus,
   dispatchCommand,
   getCommand,
   registerCommand,
@@ -42,6 +43,8 @@ import {
   type ViewerController,
   writeClipboard,
 } from "./commands";
+import { layoutFields } from "./fieldSheets";
+import { PARTIAL_COPY_REASON, useFullRecordStatus } from "./fullRecord";
 import { targetKey } from "./history";
 import { ModeTabs, panelId, tabId, tabModes, VIEWER_PANEL_ID } from "./ModeTabs";
 import { resolveModes } from "./modes";
@@ -86,6 +89,8 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
   const classicSplit = useViewPrefs((s) => s.classicSplit);
   const row = useViewerRowContext();
   const focusSeq = useViewerFocusRequest();
+  // What the row still lacks (the 레코드 JSON 복사 command refuses a partial record).
+  const partialRecord = useFullRecordStatus(row, target?.runId ?? null);
   const ctx = useCommandContext();
   const terms = useHighlightTerms();
   useCommandsVersion();
@@ -142,10 +147,6 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
   }, [fileKey, path, runId, freeSha, preview?.container_path, hashedForFile]);
 
   const metaSize = metaState.status === "ok" ? metaState.data.size : null;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: auto-hash once per file when metadata arrives
-  useEffect(() => {
-    if (metaSize !== null && metaSize <= AUTO_HASH_MAX_BYTES) ensureSha256().catch(() => undefined);
-  }, [fileKey, metaSize]);
 
   // Decoded artifact rows carry the record's byte range (F2): hex opens there.
   const highlight = useMemo(
@@ -205,6 +206,19 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
   const recordFirst = target?.ref.collection === "artifacts" || target?.preferredMode === "meta";
   const tabs = tabModes(modes, recordFirst);
   const hasActiveTab = tabs.some((m) => m.mode === activeMode);
+
+  // The SHA-256 of a small file is read when the 메타 tab is on screen, which is where it is shown.
+  // Hashing every row the examiner passes through made the server read the whole file each time.
+  // 메타 counts as shown only once chosen or resolved — not as the placeholder while the preview
+  // is still deciding (a document that ends on 문서 never asked for its hash, D30-20). Record rows
+  // resolve to 메타 before their preview arrives, so the preview must have settled too.
+  const previewSettled = previewState.status !== "loading" && previewState.status !== "idle";
+  const metaShown = userChoice === "meta" || (userChoice === null && best === "meta" && previewSettled);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: hash once per file, when 메타 is shown
+  useEffect(() => {
+    if (!metaShown) return;
+    if (metaSize !== null && metaSize <= AUTO_HASH_MAX_BYTES) ensureSha256().catch(() => undefined);
+  }, [fileKey, metaSize, metaShown]);
   const selectMode = useCallback(
     (mode: ViewerMode) => {
       if (key) setUserMode({ key, mode });
@@ -246,9 +260,8 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
         const url = URL.createObjectURL(blob.slice(0, blob.size, "application/octet-stream"));
         const anchor = document.createElement("a");
         anchor.href = url;
-        anchor.download = baseName(
-          preview?.container_path ?? target.sourcePath.split("::")[0] ?? target.sourcePath,
-        );
+        // An archive member downloads as itself (source-file streams the member's bytes).
+        anchor.download = baseName(target.sourcePath);
         document.body.appendChild(anchor);
         anchor.click();
         anchor.remove();
@@ -289,6 +302,21 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
         announce(`인용 복사 실패: ${errorText(error)}`);
       }
     },
+    recordJsonReason: () => {
+      if (!row) return "뷰어에 표시된 레코드가 없습니다.";
+      return partialRecord ? PARTIAL_COPY_REASON : undefined;
+    },
+    copyRecordJson: async () => {
+      if (!row || partialRecord) return;
+      const details = row.fields.details;
+      const record = details && typeof details === "object" ? details : layoutFields(row);
+      try {
+        await writeClipboard(JSON.stringify(record, null, 2));
+        announce("레코드 JSON을 복사했습니다.");
+      } catch (error) {
+        announce(`복사 실패: ${errorText(error)}`);
+      }
+    },
     mark: async (action: MarkAction) => {
       if (!target) return;
       try {
@@ -324,6 +352,8 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
         copyHash: () => controller.current?.copyHash() ?? Promise.resolve(),
         copyPath: () => controller.current?.copyPath() ?? Promise.resolve(),
         copyCitation: () => controller.current?.copyCitation() ?? Promise.resolve(),
+        copyRecordJson: () => controller.current?.copyRecordJson() ?? Promise.resolve(),
+        recordJsonReason: () => controller.current?.recordJsonReason() ?? NO_TARGET_REASON,
         mark: (action) => controller.current?.mark(action) ?? Promise.resolve(),
         back: () => controller.current?.back(),
         forward: () => controller.current?.forward(),
@@ -345,6 +375,7 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
     byId(VIEWER_COMMAND_IDS.hash),
     byId(VIEWER_COMMAND_IDS.copyPath),
     byId(VIEWER_COMMAND_IDS.cite),
+    byId(VIEWER_COMMAND_IDS.recordJson),
   ];
   const markCommands = commands.filter((command) => command.id.startsWith("viewer.mark."));
   const runCommand = useCallback(
@@ -371,18 +402,13 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
 
   // ---- focus on Enter-open ------------------------------------------------
   const regionRef = useRef<HTMLElement>(null);
-  const initialFocusSeq = useRef(focusSeq);
-  const [pendingFocus, setPendingFocus] = useState(false);
   useEffect(() => {
-    if (focusSeq !== initialFocusSeq.current) setPendingFocus(true);
-  }, [focusSeq]);
-  useEffect(() => {
-    if (!pendingFocus || previewState.status === "loading") return;
+    if (!focusSeq || previewState.status === "loading") return;
     const tab = regionRef.current?.querySelector<HTMLElement>(`#${tabId(activeMode)}`);
     if (target && tab) tab.focus();
     else regionRef.current?.focus();
-    setPendingFocus(false);
-  }, [pendingFocus, previewState.status, activeMode, target]);
+    acknowledgeViewerFocus(focusSeq);
+  }, [focusSeq, previewState.status, activeMode, target]);
 
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (!event.altKey || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return;
@@ -425,7 +451,6 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
           modes.some((m) => m.mode === "sqlite" && m.available),
         )
       : null;
-  const citeCommand = byId(VIEWER_COMMAND_IDS.cite);
   const openRecordLocation = (open: RecordOpen) => {
     if (!target) return;
     if (open.kind === "route") {
@@ -531,13 +556,7 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
       <FlagBanner key={row?.rowKey ?? key ?? "none"} row={row} />
       {/* 함께 볼 것 (F19): ±5분 · 같은 대상 · 같은 원본 파일 with counts and keys. */}
       {target && row && headModel ? (
-        <RecordHead
-          model={headModel}
-          target={target}
-          row={row}
-          cite={{ reason: citeCommand.disabledReason?.(ctx), run: () => runCommand(citeCommand) }}
-          onOpen={openRecordLocation}
-        />
+        <RecordHead model={headModel} target={target} row={row} onOpen={openRecordLocation} />
       ) : null}
       {target ? <PivotStrip row={row} runId={target.runId} /> : null}
       <ModeTabs modes={modes} active={activeMode} onSelect={selectMode} recordFirst={recordFirst} />

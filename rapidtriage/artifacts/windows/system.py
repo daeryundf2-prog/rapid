@@ -16,14 +16,23 @@ from ...core.forensic_accuracy import build_accuracy_gate
 from ...core.models import ArtifactRecord
 from ...core.safe_xml import UnsafeXmlError, safe_xml_parse
 from ...core.sqlite_snapshot import sqlite_snapshot_reference
-from .._walk import iter_evidence_paths
+from ...core.wmi import WMI_COMMAND
+from .._walk import iter_evidence_paths, sorted_evidence_files
 from .antiforensics import collect_bitlocker_recovery_key_files
 from .common import (
     build_forensic_review,
     isoformat_from_timestamp,
     open_sqlite_snapshot,
 )
+from .execution import (
+    iter_ascii_string_occurrences,
+    iter_utf16le_string_occurrences,
+    occurrence_window_lookup,
+)
 from .system_extras import collect_system_extras
+from .thumbcache import DAMAGED_ENTRY_STATUSES as THUMBCACHE_DAMAGED_STATUSES
+from .thumbcache import PARSER_VERSION as THUMBCACHE_PARSER_VERSION
+from .thumbcache import parse_thumbcache_file
 
 PARSER_VERSION = "windows-system-v8"
 TASKS_ROOT = ("Windows", "System32", "Tasks")
@@ -154,6 +163,49 @@ WMI_PERSISTENCE_TERMS = (
     "mshta",
     "certutil",
 )
+# WMI 이벤트 구독 영속화 클래스. ``__EventFilter`` (WQL 트리거) + 소비자 +
+# ``__FilterToConsumerBinding`` 세 쌍이 전형적인 파일리스 영속화이고, 타이머
+# 지시 클래스는 필터를 주기/절대 시각으로 구동한다. CIM 리포지터리의 클래스·
+# 속성 이름은 UTF-16LE 로 저장되지만 OBJECTS.DATA 안에는 ASCII 사본도 섞여
+# 있어 두 인코딩을 모두 훑는다. 긴 이름을 먼저 둬서 ``CommandLineEventConsumer``
+# 가 ``__EventConsumer`` 보다 먼저 잡히게 한다.
+WMI_PERSISTENCE_CLASS_MARKERS = (
+    ("__FilterToConsumerBinding", "filter-to-consumer-binding"),
+    ("__IntervalTimerInstruction", "interval-timer-instruction"),
+    ("__AbsoluteTimerInstruction", "absolute-timer-instruction"),
+    ("CommandLineEventConsumer", "command-line-consumer"),
+    ("ActiveScriptEventConsumer", "active-script-consumer"),
+    ("__EventConsumer", "event-consumer-base"),
+    ("__EventFilter", "event-filter"),
+)
+# 위 클래스들에만 나오는 속성 이름(MS WMI 클래스 문서). 클래스 표식 주변에
+# 같이 있으면 신뢰도를 올리는 보강 증거로만 쓴다.
+WMI_PERSISTENCE_PROPERTY_MARKERS = (
+    "CommandLineTemplate",
+    "ExecutablePath",
+    "RunInteractively",
+    "ScriptingEngine",
+    "ScriptText",
+    "ScriptFileName",
+    "KillTimeout",
+    "QueryLanguage",
+    "EventNamespace",
+    "MaintainSecurityContext",
+    "IntervalBetweenEvents",
+    "SkipIfPassed",
+)
+WMI_WQL_RE = re.compile(r"(?i)\bSELECT\b\s+.{0,400}?\bFROM\b\s+[A-Za-z_][A-Za-z0-9_]{2,80}")
+# WSH/VBScript/JScript 본문에만 나오는 호출 이름(ActiveScriptEventConsumer.ScriptText 조각 추정용).
+WMI_SCRIPT_TOKEN_RE = re.compile(
+    r"(?i)\b(?:CreateObject|GetObject|ActiveXObject|WScript\.Shell|WScript\.Echo|Shell\.Application"
+    r"|Scripting\.FileSystemObject|ExecQuery|ExecNotificationQuery|ExecMethod)\b"
+)
+WMI_SCRIPT_FILE_RE = re.compile(r'(?i)(?:[a-z]:)?[^:"<>|*?\r\n]+[.](?:vbs|vbe|js|jse|wsf)')
+# 클래스 표식 오프셋 기준 앞뒤로 이만큼의 문자열만 같은 레코드 후보로 본다.
+WMI_PERSISTENCE_WINDOW_BYTES = 4096
+WMI_PERSISTENCE_CANDIDATE_LIMIT = 200
+WMI_PERSISTENCE_NEARBY_LIMIT = 24
+WMI_PERSISTENCE_PREVIEW_CHARS = 400
 WINDOWS_PATH_RE = re.compile(r"(?i)(?:[a-z]:\\|\\\\|\\device\\)[^\x00\r\n\t\"'<>|]{4,260}")
 URL_RE = re.compile(r"(?i)https?://[^\s\x00\"'<>]{4,300}")
 IP_RE = re.compile(r"(?<!\d)(?:\d{1,3}\.){3}\d{1,3}(?!\d)")
@@ -161,6 +213,14 @@ FIREWALL_LOG_PATHS = (
     ("Windows", "System32", "LogFiles", "Firewall", "pfirewall.log"),
     ("Windows", "System32", "LogFiles", "Firewall", "pfirewall.log.old"),
 )
+# hosts 와 그 곁의 이름 해석 설정 파일. 경로는 윈도우가 고정으로 쓰는 자리다.
+HOSTS_FILE_PATHS = (
+    ("Windows", "System32", "drivers", "etc", "hosts"),
+    ("Windows", "System32", "drivers", "etc", "hosts.ics"),
+)
+HOSTS_MAX_LINES = 5000
+HOSTS_MAX_ENTRIES = 1000
+HOSTS_MAX_NAMES_PER_LINE = 20
 WER_ROOTS = (
     ("ProgramData", "Microsoft", "Windows", "WER"),
     ("Users",),
@@ -177,12 +237,16 @@ SYSTEM_NATIVE_CAPABILITIES = {
     "firewall_w3c_log_parsing": True,
     "wer_key_value_normalization": True,
     "wmi_repository_string_pivots": True,
+    # 클래스 이름 표식을 파일 오프셋과 함께 찾는 것까지만 한다. 레코드
+    # 구조를 읽은 것이 아니므로 native_wmi_repository_decode 는 그대로 False.
+    "wmi_persistence_class_marker_scan": True,
     "taskcache_registry_correlation": False,
     "task_security_descriptor_validation": False,
     "defender_event_mpcmdrun_correlation": False,
     "firewall_rule_store_correlation": False,
     "wer_dump_cab_reportqueue_correlation": False,
     "native_wmi_repository_decode": False,
+    "wmi_filter_consumer_binding_reconstruction": False,
 }
 SYSTEM_REPORT_GRADE_BLOCKERS = [
     "task-cache-registry-correlation-not-implemented",
@@ -192,6 +256,7 @@ SYSTEM_REPORT_GRADE_BLOCKERS = [
     "firewall-rule-store-correlation-not-implemented",
     "wer-dump-cab-reportqueue-correlation-not-implemented",
     "native-wmi-repository-decoding-not-implemented",
+    "wmi-filter-consumer-binding-reconstruction-not-implemented",
     "known-answer-system-artifact-corpus-required",
     "windows-system-trusted-artifact-diff-required",
 ]
@@ -207,6 +272,26 @@ SYSTEM_TRUSTED_TOOLS = {
     "wmi explorer",
 }
 ZONE_IDENTIFIER_PATTERN = re.compile(r"(?i)(?P<target>.+)(?::Zone\.Identifier|\.Zone\.Identifier)$")
+#: ZoneId 숫자의 뜻(URLZONE_*). 숫자만 보여주면 3 이 인터넷이라는 걸 외우게 된다.
+ZONE_ID_NAMES_KO = {
+    "0": "로컬 컴퓨터",
+    "1": "로컬 인트라넷",
+    "2": "신뢰할 수 있는 사이트",
+    "3": "인터넷",
+    "4": "제한된 사이트",
+}
+
+
+def zone_host_file_path(path: Path) -> str:
+    """Zone.Identifier 스트림이 붙어 있는 원본 파일의 경로."""
+    text = str(path.resolve())
+    for suffix in (":Zone.Identifier", ".Zone.Identifier"):
+        lowered = text.lower()
+        if lowered.endswith(suffix.lower()):
+            return text[: -len(suffix)]
+    return text
+
+
 REMOTE_CONTROL_PRODUCTS = {
     "anydesk": ("anydesk", "ad_svc.trace"),
     "teamviewer": ("teamviewer", "connections_incoming", "tvnetwork"),
@@ -252,11 +337,138 @@ class WindowsSystemArtifactsProvider:
         yield from collect_bitlocker_recovery_key_files(root, self.name)
         # R5 L2: startup folders, SSH, Office Backstage, VM, wallets, credential stores, McAfee, wallpaper.
         yield from collect_system_extras(root, self.name)
+        # hosts 파일: 이름 해석을 가로채는 가장 단순한 수단이고 디스크에 남는다. 지금까지
+        # 어느 수집기도 읽지 않았다.
+        yield from collect_hosts_file(root)
+
+
+def collect_hosts_file(root: Path) -> Iterable[ArtifactRecord]:
+    """``drivers\\etc\\hosts`` 의 항목 한 줄에 한 행.
+
+    이름 해석을 가로채는 가장 단순한 수단이다. 악성코드는 보안 제품 도메인을 127.0.0.1 로
+    묶고, 사내 유출 사건에서는 외부 호스트를 사설 IP 로 돌린다. 파일은 디스크에 그대로
+    남는데 지금까지 어느 수집기도 읽지 않았다.
+
+    기본 윈도우 hosts 는 주석뿐이므로 **항목이 하나라도 있으면 그 자체가 단서**다. 그 사실을
+    행에 적는다 — 판정은 하지 않는다.
+    """
+    for parts in HOSTS_FILE_PATHS:
+        path = root.joinpath(*parts)
+        if not path.is_file():
+            continue
+        try:
+            stat_result = path.stat()
+        except OSError:
+            continue
+        entries: list[dict[str, object]] = []
+        comment_lines = 0
+        unparsed_lines = 0
+        for index, line in enumerate(read_lines(path, limit=HOSTS_MAX_LINES)):
+            stripped = line.strip()
+            if not stripped:
+                continue
+            if stripped.startswith("#"):
+                comment_lines += 1
+                continue
+            parts = stripped.split("#", 1)[0].split()
+            if len(parts) < 2:
+                unparsed_lines += 1
+                continue
+            address, *names = parts
+            entries.append(
+                {
+                    "line_number": index + 1,
+                    "address": address,
+                    "host_names": names[:HOSTS_MAX_NAMES_PER_LINE],
+                    "host_name": names[0],
+                    "redirect_kind": hosts_redirect_kind(address),
+                    "raw_line": stripped[:300],
+                }
+            )
+            if len(entries) >= HOSTS_MAX_ENTRIES:
+                break
+        source = source_details(path, "hosts-file")
+        for entry in entries:
+            yield ArtifactRecord(
+                provider=WindowsSystemArtifactsProvider.name,
+                artifact_type="hosts-entry",
+                path=str(path.resolve()),
+                supported=True,
+                details={
+                    **source,
+                    "coverage_status": "parsed",
+                    "reportability": "triage",
+                    "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
+                    "timestamp_label": "modified",
+                    "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
+                    "source_size": stat_result.st_size,
+                    "source_hashes": {"sha256": compute_sha256(path)},
+                    **entry,
+                    "risk_flags": hosts_risk_flags(str(entry["address"]), entry["host_names"]),
+                    "validation_guidance": (
+                        "hosts 항목은 이름 해석을 바꾼다는 사실만 말한다. 누가 언제 넣었는지는 "
+                        "파일 시각·$MFT·$UsnJrnl 과 대조해야 한다."
+                    ),
+                },
+            )
+        yield ArtifactRecord(
+            provider=WindowsSystemArtifactsProvider.name,
+            artifact_type="hosts-file",
+            path=str(path.resolve()),
+            supported=True,
+            details={
+                **source,
+                "coverage_status": "parsed",
+                "reportability": "triage",
+                "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
+                "timestamp_label": "modified",
+                "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
+                "source_size": stat_result.st_size,
+                "source_hashes": {"sha256": compute_sha256(path)},
+                "entry_count": len(entries),
+                "comment_line_count": comment_lines,
+                "unparsed_line_count": unparsed_lines,
+                "scan_truncated": len(entries) >= HOSTS_MAX_ENTRIES,
+                # 기본 윈도우 hosts 는 주석만 있다: 항목이 있다는 것 자체가 볼 거리다.
+                "has_entries": bool(entries),
+                "risk_flags": ["hosts-entries-present"] if entries else [],
+                "validation_guidance": (
+                    "기본 hosts 는 주석뿐이다. 항목이 있으면 누가 언제 넣었는지 파일 시각과 "
+                    "$MFT·$UsnJrnl 로 확인한다."
+                ),
+            },
+        )
+
+
+def hosts_redirect_kind(address: str) -> str:
+    """항목이 어디로 보내는지 — 차단인지 다른 호스트로 돌리는지."""
+    value = address.strip().lower()
+    if value in {"127.0.0.1", "::1", "0.0.0.0", "0:0:0:0:0:0:0:1"}:
+        return "loopback-or-null"
+    if value.startswith(("10.", "192.168.", "169.254.")) or any(
+        value.startswith(f"172.{octet}.") for octet in range(16, 32)
+    ):
+        return "private-address"
+    return "routable-address"
+
+
+def hosts_risk_flags(address: str, names: object) -> list[str]:
+    flags = ["hosts-entry"]
+    kind = hosts_redirect_kind(address)
+    if kind == "loopback-or-null":
+        flags.append("hosts-blocks-name")
+    elif kind == "routable-address":
+        # 바깥 주소로 돌리는 항목은 가로채기 후보다.
+        flags.append("hosts-redirects-to-routable-address")
+    listed = names if isinstance(names, list) else []
+    if any(str(name).lower().startswith(("localhost", "::1")) for name in listed):
+        flags.append("hosts-default-localhost-entry")
+    return sorted(set(flags))
 
 
 def collect_print_spooler_artifacts(root: Path) -> Iterable[ArtifactRecord]:
-    for path in sorted(iter_evidence_paths(root, "*"), key=lambda item: str(item).lower()):
-        if not path.is_file() or path.suffix.lower() not in {".spl", ".shd"}:
+    for path in sorted_evidence_files(root):
+        if path.suffix.lower() not in {".spl", ".shd"}:
             continue
         lower = str(path).lower()
         if "spool" not in lower and "printer" not in lower:
@@ -537,8 +749,8 @@ def remote_control_risk_flags(product: str, profile: Mapping[str, object]) -> li
 
 def collect_windows_recall_artifacts(root: Path) -> Iterable[ArtifactRecord]:
     emitted = 0
-    for path in sorted(iter_evidence_paths(root, "*"), key=lambda item: str(item).lower()):
-        if not path.is_file() or emitted >= 2000:
+    for path in sorted_evidence_files(root):
+        if emitted >= 2000:
             continue
         role = windows_recall_path_role(path)
         if not role:
@@ -781,9 +993,7 @@ def remote_control_product_for_path(path: Path) -> str:
 
 
 def collect_bits_qmgr_artifacts(root: Path) -> Iterable[ArtifactRecord]:
-    for path in sorted(iter_evidence_paths(root, "*"), key=lambda item: str(item).lower()):
-        if not path.is_file():
-            continue
+    for path in sorted_evidence_files(root):
         lower = str(path).lower().replace("\\", "/")
         if path.name.lower() not in BITS_QMGR_NAMES and not (
             "network/downloader" in lower and path.suffix.lower() in {".dat", ".db"}
@@ -1061,8 +1271,8 @@ def bits_qmgr_risk_flags(
 
 
 def collect_setupapi_usb_artifacts(root: Path) -> Iterable[ArtifactRecord]:
-    for path in sorted(iter_evidence_paths(root, "*"), key=lambda item: str(item).lower()):
-        if not path.is_file() or path.name.lower() != "setupapi.dev.log":
+    for path in sorted_evidence_files(root):
+        if path.name.lower() != "setupapi.dev.log":
             continue
         stat_result = path.stat()
         scanned = [0]
@@ -1121,6 +1331,13 @@ def collect_setupapi_usb_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                 ],
             },
         )
+        # One row per device, beside the log-level summary above. The registry row
+        # (`windows-usb-device`) is keyed on the serial; a single summary row full of nested
+        # profiles could not sit next to it, so SetupAPI's own view of a device never joined the
+        # USB family. These rows carry the family's own keys (serial_number · vid · pid · vendor ·
+        # product · first/last install context), so the grid, the USB family and 통합 보기's
+        # device table tie all three sources together by serial.
+        yield from setupapi_usb_device_rows(path, usb_review_profile)
 
 
 def parse_setupapi_usb_entries(path: Path, scanned: list[int] | None = None) -> list[dict[str, object]]:
@@ -1306,6 +1523,62 @@ def setupapi_usb_review_profile(entries: Sequence[Mapping[str, object]]) -> dict
     }
 
 
+def setupapi_usb_device_rows(path: Path, profile: Mapping[str, object]) -> Iterable[ArtifactRecord]:
+    """One ``usb-setupapi-device`` row per device SetupAPI installed, in the USB family's own keys.
+
+    The summary row keeps the log-level numbers and the whole profile; these rows are what the
+    examiner reads next to the registry's ``windows-usb-device``. Only the listed sample is turned
+    into rows (the summary says how many were seen and whether the list was cut).
+    """
+    devices = profile.get("devices") if isinstance(profile.get("devices"), Sequence) else []
+    for device in devices:
+        if not isinstance(device, Mapping):
+            continue
+        serial = str(device.get("serial_number_candidate") or "")
+        device_id = str(device.get("device_id") or device.get("normalized_device_id") or "")
+        first = str(device.get("first_timestamp_hint") or "")
+        last = str(device.get("last_timestamp_hint") or "")
+        yield ArtifactRecord(
+            provider=WindowsSystemArtifactsProvider.name,
+            artifact_type="usb-setupapi-device",
+            path=str(path.resolve()),
+            supported=True,
+            details={
+                **source_details(path, "setupapi-dev-log"),
+                "reportability": "triage",
+                "coverage_status": "parsed",
+                # The USB family reads these keys, so this row sits beside the registry's.
+                "serial_number": serial,
+                "vid": str(device.get("vendor_id") or ""),
+                "pid": str(device.get("product_id") or ""),
+                "vendor": str(device.get("storage_vendor") or ""),
+                "product": str(device.get("storage_product") or ""),
+                "revision": str(device.get("storage_revision") or ""),
+                "device_type": str(device.get("device_class") or ""),
+                "usb_instance_id": device_id,
+                # SetupAPI records an install context, never a connection: the first one is the
+                # first time Windows set the device up on this machine.
+                "first_install_at": first,
+                "install_at": last,
+                "timestamp": first or last,
+                "install_context_count": int(device.get("install_context_count") or 0),
+                "setupapi_line_numbers": [
+                    line for line in (device.get("line_numbers") or []) if isinstance(line, int)
+                ][:20],
+                "device_id_spellings": device.get("device_id_spellings") or [],
+                "evidence_source": "setupapi.dev.log",
+                "risk_flags": ["setupapi-usb-device-install"]
+                + (["usb-storage-device-candidate"] if device.get("contains_storage_hint") else [])
+                + ([] if serial else ["usb-serial-not-in-device-id"]),
+                "validation_required": True,
+                "validation_guidance": (
+                    "SetupAPI 는 설치 맥락만 증명한다. 드라이브 문자와 최초·최종 연결은 "
+                    "USBSTOR·Enum\\USB·MountedDevices 와 대조해야 한다."
+                ),
+            },
+        )
+
+
 def setupapi_usb_risk_flags(profile: Mapping[str, object]) -> list[str]:
     flags = ["setupapi-usb-device-install"]
     if int(profile.get("device_count") or 0) > 1:
@@ -1318,8 +1591,8 @@ def setupapi_usb_risk_flags(profile: Mapping[str, object]) -> list[str]:
 
 
 def collect_wifi_profile_artifacts(root: Path) -> Iterable[ArtifactRecord]:
-    for path in sorted(iter_evidence_paths(root, "*"), key=lambda item: str(item).lower()):
-        if not path.is_file() or path.suffix.lower() != ".xml":
+    for path in sorted_evidence_files(root):
+        if path.suffix.lower() != ".xml":
             continue
         normalized = str(path).lower().replace("\\", "/")
         if WIFI_PROFILE_ROOT_MARKER not in normalized and "wlan" not in path.name.lower():
@@ -1480,9 +1753,7 @@ def decode_best_effort(blob: bytes) -> str:
 
 
 def collect_explorer_cache_artifacts(root: Path) -> Iterable[ArtifactRecord]:
-    for path in sorted(iter_evidence_paths(root, "*"), key=lambda item: str(item).lower()):
-        if not path.is_file():
-            continue
+    for path in sorted_evidence_files(root):
         name = path.name.lower()
         if not (name.startswith("thumbcache_") or name.startswith("iconcache_")):
             continue
@@ -1492,6 +1763,9 @@ def collect_explorer_cache_artifacts(root: Path) -> Iterable[ArtifactRecord]:
         stat_result = path.stat()
         source_sha256 = compute_sha256(path)
         signature_profile = explorer_cache_signature_profile(path)
+        cache_profile = parse_thumbcache_file(path)
+        entry_summary = explorer_cache_entry_summary(cache_profile)
+        decoded_entries = int(entry_summary["decoded_image_count"])
         yield ArtifactRecord(
             provider=WindowsSystemArtifactsProvider.name,
             artifact_type=artifact_type,
@@ -1501,31 +1775,47 @@ def collect_explorer_cache_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                 **source_details(path, "windows-explorer-cache"),
                 "source_hashes": {"sha256": source_sha256},
                 "cache_signature_profile": signature_profile,
+                "thumbcache_entry_profile": entry_summary,
                 "cache_family": "thumbnail" if artifact_type == "thumbnail-cache-file" else "icon",
                 "cache_name": path.name,
+                "cache_size_class": entry_summary["size_class"],
                 "size": stat_result.st_size,
                 "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
                 "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
-                "coverage_status": "cache-file-inventory",
+                "coverage_status": (
+                    "cache-entries-decoded" if decoded_entries else
+                    "cache-entries-undecoded" if entry_summary["entry_count"] else "cache-file-inventory"
+                ),
                 "reportability": "triage",
                 "parser_confidence": "medium",
                 "validation_required": True,
                 "validation_guidance": (
-                    "Explorer thumbnail/icon cache file is inventoried for review. Full cache entry decoding, "
-                    "image extraction, and trusted thumbnail-cache diff validation are still required before "
-                    "report-grade image-viewing conclusions."
+                    "Explorer thumbnail/icon cache file is inventoried for review; decoded cache entries are "
+                    "emitted as thumbcache-entry rows. The cache stores no source file path, so entry hashes "
+                    "must be matched against thumbcache_idx.db or the Windows.edb System.ThumbnailCacheId "
+                    "property, and a trusted thumbnail-cache diff is still required before report-grade "
+                    "image-viewing conclusions."
                 ),
                 "commercial_grade_ready": False,
-                "commercial_grade_blockers": [
-                    "thumbnail-cache-entry-decoder-not-implemented",
-                    "thumbnail-cache-known-answer-corpus-required",
-                ],
+                "commercial_grade_blockers": (
+                    ([] if decoded_entries else ["thumbnail-cache-entry-decoder-produced-no-image"])
+                    + [
+                        "thumbnail-cache-source-path-correlation-required",
+                        "thumbnail-cache-known-answer-corpus-required",
+                    ]
+                ),
             },
         )
         yield from build_explorer_cache_candidate_records(
             path,
             parent_artifact_type=artifact_type,
             signature_profile=signature_profile,
+            source_sha256=source_sha256,
+        )
+        yield from build_thumbcache_entry_records(
+            path,
+            parent_artifact_type=artifact_type,
+            cache_profile=cache_profile,
             source_sha256=source_sha256,
         )
 
@@ -1670,6 +1960,183 @@ def build_explorer_cache_candidate_records(
                     ],
                 },
             )
+
+
+def explorer_cache_entry_summary(cache_profile: Mapping[str, object]) -> dict[str, object]:
+    """Header-level view of the decoded cache entries, carried on the cache file row."""
+    entries = cache_profile.get("entries")
+    entry_list = [entry for entry in entries if isinstance(entry, Mapping)] if isinstance(entries, list) else []
+    status_counts: dict[str, int] = {}
+    format_counts: dict[str, int] = {}
+    for entry in entry_list:
+        status = str(entry.get("decode_status") or "")
+        status_counts[status] = status_counts.get(status, 0) + 1
+        data_format = str(entry.get("data_format") or "")
+        if data_format:
+            format_counts[data_format] = format_counts.get(data_format, 0) + 1
+    return {
+        "profile_version": "thumbcache-entry-profile-v1",
+        "parser": THUMBCACHE_PARSER_VERSION,
+        "header_status": str(cache_profile.get("header_status") or ""),
+        "format_version": explorer_cache_candidate_int(cache_profile.get("format_version")),
+        "format_version_label": str(cache_profile.get("format_version_label") or ""),
+        "cache_type": cache_profile.get("cache_type"),
+        "cache_type_name": str(cache_profile.get("cache_type_name") or ""),
+        "size_class": str(cache_profile.get("size_class") or ""),
+        "first_entry_offset": cache_profile.get("first_entry_offset"),
+        "first_available_entry_offset": cache_profile.get("first_available_entry_offset"),
+        "reported_entry_count": cache_profile.get("reported_entry_count"),
+        "entry_count": len(entry_list),
+        "entry_limit": explorer_cache_candidate_int(cache_profile.get("entry_limit")),
+        "entries_truncated": bool(cache_profile.get("entries_truncated")),
+        "scan_bytes": explorer_cache_candidate_int(cache_profile.get("scan_bytes")),
+        "scan_truncated": bool(cache_profile.get("scan_truncated")),
+        "decoded_image_count": explorer_cache_candidate_int(cache_profile.get("decoded_image_count")),
+        "decode_status_counts": status_counts,
+        "data_format_counts": format_counts,
+        "source_path_recoverable": False,
+        "validation_required": True,
+    }
+
+
+def build_thumbcache_entry_records(
+    path: Path,
+    *,
+    parent_artifact_type: str,
+    cache_profile: Mapping[str, object],
+    source_sha256: str,
+) -> Iterable[ArtifactRecord]:
+    """One ``thumbcache-entry`` row per decoded cache entry (image bytes stay in memory)."""
+    entries = cache_profile.get("entries")
+    if not isinstance(entries, list):
+        return
+    cache_family = "thumbnail" if parent_artifact_type == "thumbnail-cache-file" else "icon"
+    source_path = str(path.resolve())
+    stat_result = path.stat()
+    for entry in entries:
+        if not isinstance(entry, Mapping):
+            continue
+        data_offset = explorer_cache_candidate_int(entry.get("data_offset"))
+        data_size = explorer_cache_candidate_int(entry.get("data_size"))
+        entry_hash = str(entry.get("entry_hash") or "")
+        identifier = str(entry.get("identifier_string") or "")
+        thumbnail_cache_id = str(entry.get("thumbnail_cache_id") or "")
+        decode_status = str(entry.get("decode_status") or "")
+        decoded = decode_status == "decoded"
+        preview = entry.get("thumbnail_preview") if isinstance(entry.get("thumbnail_preview"), Mapping) else {}
+        row_hash = explorer_cache_candidate_hash(
+            source_sha256,
+            "thumbcache-entry",
+            {
+                "offset": entry.get("entry_offset"),
+                "length": entry.get("entry_size"),
+                "sha256": entry.get("data_sha256") or entry_hash,
+            },
+        )
+        details: dict[str, object] = {
+            **source_details(path, "windows-thumbcache-entry"),
+            "source_hashes": {"sha256": source_sha256},
+            "parent_artifact_type": parent_artifact_type,
+            "cache_family": cache_family,
+            "cache_name": path.name,
+            "cache_size_class": str(cache_profile.get("size_class") or ""),
+            "cache_type_name": str(cache_profile.get("cache_type_name") or ""),
+            "format_version": explorer_cache_candidate_int(cache_profile.get("format_version")),
+            "format_version_label": str(cache_profile.get("format_version_label") or ""),
+            "entry_index": explorer_cache_candidate_int(entry.get("entry_index")),
+            "entry_offset": explorer_cache_candidate_int(entry.get("entry_offset")),
+            "entry_size": explorer_cache_candidate_int(entry.get("entry_size")),
+            "entry_hash": entry_hash,
+            "thumbnail_cache_id": thumbnail_cache_id,
+            "identifier_string": identifier,
+            "identifier_string_size": explorer_cache_candidate_int(entry.get("identifier_string_size")),
+            "padding_size": explorer_cache_candidate_int(entry.get("padding_size")),
+            "data_offset": data_offset,
+            "data_size": data_size,
+            "data_format": str(entry.get("data_format") or ""),
+            "data_sha256": str(entry.get("data_sha256") or ""),
+            "data_header_hex": str(entry.get("data_header_hex") or ""),
+            "data_checksum": str(entry.get("data_checksum") or ""),
+            "header_checksum": str(entry.get("header_checksum") or ""),
+            "decode_status": decode_status,
+            "decode_reason": str(entry.get("decode_reason") or ""),
+            "decoded": decode_status == "decoded",
+            # Cache entries carry no timestamp of their own; the cache file time is the only one.
+            "source_file_mtime": isoformat_from_timestamp(stat_result.st_mtime),
+            "timestamp": None,
+            "timestamp_absent_reason": "thumbcache-entry-has-no-embedded-timestamp",
+            "source_file_path_known": False,
+            "source_file_path_status": "not-stored-in-thumbcache",
+            "row_hash": row_hash,
+            "source_locator": {
+                "viewer": "embedded-media-range",
+                "source_path": source_path,
+                "parent_artifact_type": parent_artifact_type,
+                "offset": data_offset,
+                "length": data_size,
+                "media_type": str(entry.get("data_format") or ""),
+                "source_sha256": source_sha256,
+                "row_hash": row_hash,
+            },
+            "correlation_keys": {
+                "entry_hash": entry_hash,
+                "thumbnail_cache_id": thumbnail_cache_id,
+                "windows_search_edb_property": "System.ThumbnailCacheId",
+                "windows_search_edb_artifact_types": ["windows-search-edb-row-candidate", "windows-search-edb-file"],
+                "thumbcache_index_file": "thumbcache_idx.db",
+            },
+            "thumbcache_entry_review_profile": {
+                "profile_version": "thumbcache-entry-review-v1",
+                "decode_status": decode_status,
+                "image_recovered_without_source_file": decode_status == "decoded",
+                "preview_inline_only": True,
+                "preview_written_to_disk": False,
+                "source_path_recoverable": False,
+                "reportability": "triage-thumbcache-entry",
+                "next_validation": [
+                    "match the entry hash against thumbcache_idx.db (IMMM) and Windows.edb System.ThumbnailCacheId",
+                    *(["correlate the recovered picture with MFT/USN, LNK, JumpList and ShellBags file evidence"] if decoded else []),
+                    "diff against a trusted thumbnail cache tool before report-grade conclusions",
+                ],
+            },
+            "risk_flags": unique_preserve_order(
+                [
+                    "thumbcache-entry",
+                    f"{cache_family}-cache-entry",
+                    *(["thumbnail-image-recovered-from-cache"] if decode_status == "decoded" else []),
+                    *(["thumbcache-entry-undecoded"] if decode_status != "decoded" else []),
+                    *(["thumbcache-entry-damaged"] if decode_status in THUMBCACHE_DAMAGED_STATUSES else []),
+                ]
+            ),
+            "validation_required": True,
+            "validation_guidance": (
+                "Thumbcache cache entries do not store the original file path: this row proves a thumbnail "
+                "existed in the cache, not which file it came from. Match entry_hash / thumbnail_cache_id "
+                "against thumbcache_idx.db (IMMM index) or the Windows.edb System.ThumbnailCacheId property, "
+                "then corroborate with file-system and shell artifacts. The preview is an inline, bounded "
+                "re-encode held in memory; no extracted image is written to disk."
+                if decoded else
+                "The parser did not establish a thumbnail image at this offset. Inspect the decode reason "
+                "and compare the source bytes with a trusted cache parser before drawing conclusions."
+            ),
+            "commercial_grade_ready": False,
+            "commercial_grade_blockers": [
+                "thumbnail-cache-source-path-correlation-required",
+                "thumbnail-cache-trusted-tool-diff-required",
+            ],
+        }
+        if preview:
+            details["thumbnail_preview"] = dict(preview)
+        for optional_key in ("decode_error", "decoder", "width", "height", "file_extension"):
+            if entry.get(optional_key) not in (None, ""):
+                details[optional_key] = entry[optional_key]
+        yield ArtifactRecord(
+            provider=WindowsSystemArtifactsProvider.name,
+            artifact_type="thumbcache-entry",
+            path=source_path,
+            supported=decode_status not in THUMBCACHE_DAMAGED_STATUSES and decode_status != "beyond-scan-window",
+            details=details,
+        )
 
 
 def explorer_cache_candidate_int(value: object) -> int:
@@ -1977,11 +2444,9 @@ def profile_sid_candidates(root: Path | None, profile_name: str, *, max_files: i
     profile_token = rf"\\users\\{re.escape(profile_name.lower())}"
     sid_candidates: list[dict[str, object]] = []
     scanned = 0
-    for candidate in sorted(iter_evidence_paths(root, "*"), key=lambda item: str(item).lower()):
+    for candidate in sorted_evidence_files(root):
         if scanned >= max_files:
             break
-        if not candidate.is_file():
-            continue
         lowered_name = candidate.name.lower()
         lowered_path = str(candidate).lower()
         if not (
@@ -3086,10 +3551,10 @@ def correlate_web_requests_to_files(root: Path, parsed_log: Mapping[str, object]
     basenames = set(basename_sources)
     matches: list[dict[str, object]] = []
     if basenames:
-        for candidate in sorted(iter_evidence_paths(root, "*"), key=lambda item: str(item).lower()):
+        for candidate in sorted_evidence_files(root):
             if len(matches) >= 50:
                 break
-            if not candidate.is_file() or candidate.name.lower() not in basenames:
+            if candidate.name.lower() not in basenames:
                 continue
             basename_source = basename_sources.get(candidate.name.lower(), {})
             matches.append(
@@ -3129,9 +3594,7 @@ def web_request_basename_sources(uri_samples: Sequence[object]) -> dict[str, dic
 
 
 def collect_webshell_and_server_log_artifacts(root: Path) -> Iterable[ArtifactRecord]:
-    for path in sorted(iter_evidence_paths(root, "*"), key=lambda item: str(item).lower()):
-        if not path.is_file():
-            continue
+    for path in sorted_evidence_files(root):
         lowered = str(path).lower()
         suffix = path.suffix.lower()
         if suffix in {".asp", ".aspx", ".ashx", ".asmx", ".php", ".jsp", ".jspx", ".cshtml"}:
@@ -3520,8 +3983,8 @@ def correlate_webshell_to_web_logs(root: Path, path: Path, *, max_logs: int = 80
     normalized_times: list[str] = []
     suspicious_count = 0
     scanned_logs = 0
-    for log_path in sorted(iter_evidence_paths(root, "*"), key=lambda item: str(item).lower()):
-        if scanned_logs >= max_logs or not log_path.is_file():
+    for log_path in sorted_evidence_files(root):
+        if scanned_logs >= max_logs:
             continue
         lowered = str(log_path).lower()
         if log_path.suffix.lower() not in {".log", ".txt"} or not any(token in lowered for token in ("inetpub", "logfiles", "apache", "nginx")):
@@ -3937,7 +4400,7 @@ def collect_task_scheduler(root: Path) -> Iterable[ArtifactRecord]:
     tasks_root = root.joinpath(*TASKS_ROOT)
     if not tasks_root.is_dir():
         return
-    for path in sorted((item for item in iter_evidence_paths(tasks_root, "*") if item.is_file()), key=lambda item: str(item).lower()):
+    for path in sorted_evidence_files(tasks_root):
         try:
             xml_root = safe_xml_parse(path).getroot()
         except (ET.ParseError, UnsafeXmlError, OSError):
@@ -4062,8 +4525,8 @@ def collect_task_scheduler(root: Path) -> Iterable[ArtifactRecord]:
 
 
 def collect_defender_policy_artifacts(root: Path) -> Iterable[ArtifactRecord]:
-    for path in sorted(iter_evidence_paths(root, "*"), key=lambda item: str(item).lower()):
-        if not path.is_file() or path.suffix.lower() not in DEFENDER_POLICY_SUFFIXES:
+    for path in sorted_evidence_files(root):
+        if path.suffix.lower() not in DEFENDER_POLICY_SUFFIXES:
             continue
         lower_path = str(path).lower().replace("/", "\\")
         if not any(term in lower_path for term in DEFENDER_POLICY_PATH_TERMS):
@@ -4455,11 +4918,22 @@ def collect_wmi_repository(root: Path) -> Iterable[ArtifactRecord]:
     repository = root.joinpath(*WMI_REPOSITORY_ROOT)
     if not repository.is_dir():
         return
-    for path in sorted((item for item in iter_evidence_paths(repository, "*") if item.is_file()), key=lambda item: str(item).lower()):
+    for path in sorted_evidence_files(repository):
         if path.name.upper() not in WMI_REPOSITORY_NAMES and path.suffix.upper() not in WMI_REPOSITORY_SUFFIXES:
             continue
         stat_result = path.stat()
-        pivots = wmi_repository_pivots(path)
+        source_hashes = {"sha256": compute_sha256(path)}
+        modified_at = isoformat_from_timestamp(stat_result.st_mtime)
+        blob = read_prefix(path, WMI_SCAN_LIMIT)
+        occurrences = wmi_repository_string_occurrences(blob)
+        scan_truncated = len(blob) < stat_result.st_size
+        # 클래스 이름이 평문으로 남는 것은 레코드 본문(OBJECTS.DATA)뿐이다.
+        # INDEX.BTR 은 해시된 키, MAPPING*.MAP 은 페이지 번호만 담는다.
+        candidates = (
+            wmi_persistence_candidates(occurrences) if path.suffix.upper() == ".DATA" else []
+        )
+        pivots = wmi_repository_pivots(path, blob, occurrences, candidates)
+        shown = candidates[:WMI_PERSISTENCE_CANDIDATE_LIMIT]
         yield ArtifactRecord(
             provider=WindowsSystemArtifactsProvider.name,
             artifact_type="wmi-repository-file",
@@ -4470,14 +4944,110 @@ def collect_wmi_repository(root: Path) -> Iterable[ArtifactRecord]:
                 "entry_name": path.name,
                 "relative_repository_path": str(path.relative_to(repository)),
                 "size": stat_result.st_size,
-                "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
-                "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
+                "modified_at": modified_at,
+                "timestamp": modified_at,
                 "timestamp_source": "wmi_repository_modified_at",
-                "source_hashes": {"sha256": compute_sha256(path)},
+                "source_hashes": source_hashes,
                 **pivots,
+                "scan_truncated": scan_truncated,
+                "unscanned_bytes": max(0, stat_result.st_size - len(blob)),
+                "persistence_candidate_total": len(candidates),
+                "persistence_candidate_shown": len(shown),
+                "persistence_candidate_limit": WMI_PERSISTENCE_CANDIDATE_LIMIT,
+                "persistence_candidate_truncated": len(candidates) > WMI_PERSISTENCE_CANDIDATE_LIMIT,
+                "persistence_marker_kinds": unique_preserve_order([str(row["marker_kind"]) for row in candidates]),
                 "note": "WMI repository file inventoried with bounded string pivots for persistence review; validate findings with a dedicated WMI repository parser.",
             }),
         )
+        for index, candidate in enumerate(shown):
+            yield ArtifactRecord(
+                provider=WindowsSystemArtifactsProvider.name,
+                artifact_type="wmi-persistence-candidate",
+                path=str(path.resolve()),
+                supported=True,
+                details=wmi_persistence_candidate_details(
+                    path,
+                    repository,
+                    candidate,
+                    index=index,
+                    source_hashes=source_hashes,
+                    modified_at=modified_at,
+                    scan_bytes=len(blob),
+                    scan_truncated=scan_truncated,
+                    total=len(candidates),
+                ),
+            )
+
+
+def wmi_persistence_candidate_details(
+    path: Path,
+    repository: Path,
+    candidate: Mapping[str, object],
+    *,
+    index: int,
+    source_hashes: Mapping[str, str],
+    modified_at: str,
+    scan_bytes: int,
+    scan_truncated: bool,
+    total: int,
+) -> dict[str, object]:
+    """``wmi-persistence-candidate`` 행 본문.
+
+    ``timestamp`` 는 저장소 파일의 수정 시각이다. 구독이 만들어진 시각이
+    아니다(CIM 레코드 안의 시각은 디코드하지 않았다).
+    """
+    validation_checks = {
+        "class_marker_present": True,
+        "wql_query_candidate_present": bool(candidate.get("wql_candidates")),
+        "command_or_script_candidate_present": bool(
+            candidate.get("command_candidates") or candidate.get("script_candidates")
+        ),
+        "subscription_property_names_present": bool(candidate.get("property_marker_hits")),
+        "native_wmi_repository_decoded": False,
+        "consumer_filter_binding_reconstructed": False,
+    }
+    return {
+        **source_details(path, "wmi-repository"),
+        "source_hashes": dict(source_hashes),
+        "entry_name": path.name,
+        "relative_repository_path": str(path.relative_to(repository)),
+        "source_index": index,
+        "evidence_class": "wmi-persistence-string-candidate",
+        "label": "WMI 구독 영속화 후보 — 문자열 표식",
+        "severity": "none",
+        "recovery_method": "carved",
+        "coverage_status": "bounded-string-pivot",
+        "reportability": "triage",
+        "timestamp": modified_at,
+        "timestamp_source": "wmi_repository_modified_at",
+        "modified_at": modified_at,
+        **{key: value for key, value in candidate.items()},
+        "scan_bytes": scan_bytes,
+        "scan_window_bytes": WMI_PERSISTENCE_WINDOW_BYTES,
+        "scan_truncated": scan_truncated,
+        "string_candidate_total": total,
+        "string_candidate_limit": WMI_PERSISTENCE_CANDIDATE_LIMIT,
+        "string_candidate_truncated": total > WMI_PERSISTENCE_CANDIDATE_LIMIT,
+        "binding_reconstructed": False,
+        "validation_required": True,
+        "validation_checks": validation_checks,
+        "validation_guidance": (
+            "문자열 스캔 결과입니다. source_offset 으로 원본 OBJECTS.DATA 를 직접 확인하고, "
+            "필터·소비자·바인딩의 실제 연결은 WMI 리포지터리 파서(python-cim, PyWMIPersistenceFinder)나 "
+            "Autoruns·WMI-Activity EVTX 로 교차 검증하십시오. 같은 창 안에 있다는 사실이 "
+            "같은 레코드라는 뜻은 아닙니다."
+        ),
+        "commercial_grade_ready": False,
+        "commercial_grade_blockers": [
+            "native-wmi-repository-decoding-not-implemented",
+            "wmi-filter-consumer-binding-reconstruction-not-implemented",
+        ],
+        "note": (
+            "OBJECTS.DATA 본문에서 WMI 구독 클래스 이름을 찾고 그 앞뒤 "
+            f"{WMI_PERSISTENCE_WINDOW_BYTES} 바이트 안의 문자열을 모은 후보입니다. "
+            "레코드 구조는 디코드하지 않았습니다."
+        ),
+    }
 
 
 def collect_zone_identifier_ads(root: Path) -> Iterable[ArtifactRecord]:
@@ -4488,6 +5058,7 @@ def collect_zone_identifier_ads(root: Path) -> Iterable[ArtifactRecord]:
         target_name = match.group("target") if match else path.name
         fields = parse_key_value_file(path)
         stat_result = path.stat()
+        zone_id = fields.get("ZoneId", "")
         yield ArtifactRecord(
             provider=WindowsSystemArtifactsProvider.name,
             artifact_type="zone-identifier",
@@ -4496,9 +5067,16 @@ def collect_zone_identifier_ads(root: Path) -> Iterable[ArtifactRecord]:
             details={
                 **source_details(path, "ini-ads-export"),
                 "target_name": target_name,
-                "zone_id": fields.get("ZoneId", ""),
+                # 대상 파일의 전체 경로: ":Zone.Identifier" 를 떼면 원본 파일이다. 계열이
+                # host_file_path 를 기본 열로 두는데 백엔드가 내지 않아 공백이었다.
+                "host_file_path": zone_host_file_path(path),
+                "stream_name": path.name.split(":", 1)[1] if ":" in path.name else "Zone.Identifier",
+                "zone_id": zone_id,
+                # 숫자만으로는 읽히지 않는다. 3 이 인터넷이라는 걸 외우게 하지 않는다.
+                "zone_name": ZONE_ID_NAMES_KO.get(zone_id, ""),
                 "referrer_url": fields.get("ReferrerUrl", ""),
                 "host_url": fields.get("HostUrl", ""),
+                "last_writer_package_family_name": fields.get("LastWriterPackageFamilyName", ""),
                 "fields": fields,
                 "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
                 "raw_preview": preview_text(path),
@@ -4814,6 +5392,12 @@ def system_validation_matrix(artifact_family: str, checks: dict[str, object]) ->
                     "passed": bool(
                         checks.get("persistence_terms_present") or checks.get("path_or_url_pivots_present")
                     ),
+                    "severity": "high",
+                },
+                {
+                    "id": "wmi-subscription-class-markers",
+                    "label": "WMI event-subscription class names located with file offsets",
+                    "passed": bool(checks.get("persistence_class_markers_present")),
                     "severity": "high",
                 },
                 {
@@ -6116,10 +6700,16 @@ def wer_time_to_iso(value: str) -> str:
 
 
 def unique_preserve_order(values: list[str]) -> list[str]:
+    """순서를 지키며 중복을 지운다. 빈 값은 버린다.
+
+    호출하는 쪽이 ``"flag" if condition else ""`` 로 목록을 만드는 자리가 있어서, 조건이
+    거짓이면 빈 문자열이 그대로 위험 표시에 남았다(실제 사건 수집의 아이콘 캐시 행 2건).
+    화면에는 빈 칩으로 보인다.
+    """
     unique: list[str] = []
     seen: set[str] = set()
     for value in values:
-        if value in seen:
+        if not value or value in seen:
             continue
         seen.add(value)
         unique.append(value)
@@ -6196,19 +6786,133 @@ def parse_firewall_log(path: Path) -> list[dict[str, str]]:
 
 
 def parse_key_value_file(path: Path, *, limit: int | None = 300) -> dict[str, str]:
+    """``key=value`` 줄을 읽는다. 널 바이트는 떼어낸다.
+
+    ``str.strip()`` 은 공백만 떼고 ``\\x00`` 은 남긴다. Zone.Identifier 같은 ADS 는 널로
+    끝나는 경우가 흔해서 실제 사건 수집의 63건이 전부 ``ZoneId`` 값이 ``"2\\x00"`` 으로
+    나왔다 — 화면에도 그대로 찍히고 ``"2"`` 와 비교해도 걸리지 않는다.
+    """
     fields: dict[str, str] = {}
     for line in read_lines(path, limit=limit):
-        stripped = line.strip()
+        stripped = line.strip().strip("\x00").strip()
         if not stripped or stripped.startswith("[") or "=" not in stripped:
             continue
         key, value = stripped.split("=", 1)
-        fields[key.strip()] = value.strip()
+        fields[key.strip().strip("\x00").strip()] = value.strip().strip("\x00").strip()
     return fields
 
 
-def wmi_repository_pivots(path: Path) -> dict[str, object]:
-    blob = read_prefix(path, WMI_SCAN_LIMIT)
-    strings = unique_strings([*extract_ascii_strings(blob), *extract_utf16_strings(blob)])
+def wmi_repository_string_occurrences(blob: bytes) -> list[dict[str, object]]:
+    """``blob`` 안의 ASCII·UTF-16LE 문자열을 바이트 오프셋과 함께 돌려준다.
+
+    UTF-16 은 짝수/홀수 정렬을 모두 훑는다(``extract_utf16_strings`` 도 같은
+    두 정렬을 본다). CIM 레코드 본문이 항상 짝수 오프셋에서 시작한다는 보장이
+    없기 때문이다. 목록 순서는 ASCII → UTF-16 으로, 기존 피벗이 쓰던
+    ``[*extract_ascii_strings(blob), *extract_utf16_strings(blob)]`` 와 같다.
+    """
+    occurrences: list[dict[str, object]] = [dict(item) for item in iter_ascii_string_occurrences(blob)]
+    for shift in (0, 1):
+        for item in iter_utf16le_string_occurrences(blob[shift:] if shift else blob):
+            occurrences.append({**item, "offset": int(item.get("offset") or 0) + shift})
+    return occurrences
+
+
+def wmi_persistence_candidates(occurrences: Sequence[Mapping[str, object]]) -> list[dict[str, object]]:
+    """``OBJECTS.DATA`` 안의 WMI 구독 영속화 클래스 표식과 그 주변 문자열.
+
+    CIM 레코드 구조를 디코드한 것이 아니라 문자열 스캔이다. 한 행이 말하는
+    것은 두 가지뿐이다: (1) 이 오프셋에 이 클래스 이름이 있다, (2) 앞뒤
+    ``WMI_PERSISTENCE_WINDOW_BYTES`` 바이트 안에 이런 문자열이 같이 있다.
+    필터와 소비자의 바인딩(``__FilterToConsumerBinding`` 의 Filter/Consumer
+    참조)은 복원하지 않으며, 같은 창 안에 있다는 것 이상을 주장하지 않는다.
+
+    ``source_offset`` 은 클래스 이름이 시작하는 바이트 위치다. UTF-16 문자열의
+    앞뒤 공백이 추출 단계에서 잘린 경우에 한해 그만큼 어긋날 수 있으므로,
+    확인은 ``string_offset`` 부터 읽는 것이 안전하다.
+    """
+    nearby = occurrence_window_lookup(occurrences, WMI_PERSISTENCE_WINDOW_BYTES)
+    candidates: list[dict[str, object]] = []
+    for occurrence in occurrences:
+        text = str(occurrence.get("text") or "")
+        lowered = text.lower()
+        matched = [(name, kind) for name, kind in WMI_PERSISTENCE_CLASS_MARKERS if name.lower() in lowered]
+        if not matched:
+            continue
+        string_offset = int(occurrence.get("offset") or 0)
+        encoding = str(occurrence.get("encoding") or "")
+        # 분석관이 헥스 뷰어에서 바로 찾아갈 지점: 포함 문자열의 시작이 아니라
+        # 클래스 이름 자체의 시작 오프셋. UTF-16LE 는 문자당 2바이트다.
+        char_bytes = 2 if encoding == "utf-16le" else 1
+        marker_offset = string_offset + lowered.index(matched[0][0].lower()) * char_bytes
+        window = unique_strings([str(item.get("text") or "") for item in nearby(string_offset)])
+        marker_names = {name for name, _ in WMI_PERSISTENCE_CLASS_MARKERS}
+        wql = [value for value in window if WMI_WQL_RE.search(value)][:10]
+        script = []
+        commands = []
+        if matched[0][0] == "ActiveScriptEventConsumer":
+            has_script_filename = any(value.casefold() == "scriptfilename" for value in window)
+            script = [
+                value for value in window
+                if WMI_SCRIPT_TOKEN_RE.search(value)
+                or (has_script_filename and WMI_SCRIPT_FILE_RE.fullmatch(value.strip('"')))
+            ][:10]
+        elif matched[0][0] == "CommandLineEventConsumer":
+            commands = [value for value in window if WMI_COMMAND.match(value)][:10]
+        urls = regex_candidates(window, URL_RE)[:10]
+        properties = [name for name in WMI_PERSISTENCE_PROPERTY_MARKERS if any(name in value for value in window)]
+        # 구조를 모르는 상태에서 "이름"으로 볼 수 있는 최대치: 창 안의 짧은
+        # 식별자 문자열. 클래스/속성 이름, 경로, URL, 질의문은 뺀다.
+        names = [
+            value
+            for value in window
+            if 3 <= len(value) <= 64
+            and " " not in value
+            and not any(name.lower() in value.lower() for name in marker_names)
+            and not any(name in value for name in WMI_PERSISTENCE_PROPERTY_MARKERS)
+            and not WINDOWS_PATH_RE.search(value)
+            and not URL_RE.search(value)
+            and not WMI_WQL_RE.search(value)
+        ][:10]
+        risk_flags = [f"wmi-persistence:{kind}" for _, kind in matched]
+        if wql:
+            risk_flags.append("wmi-wql-filter-candidate")
+        if commands:
+            risk_flags.append("wmi-command-candidate")
+        if script:
+            risk_flags.append("wmi-script-candidate")
+        if urls:
+            risk_flags.append("wmi-url-candidate")
+        candidates.append(
+            {
+                "source_offset": marker_offset,
+                "string_offset": string_offset,
+                "source_encoding": encoding,
+                "marker_class": matched[0][0],
+                "marker_kind": matched[0][1],
+                "marker_classes": [name for name, _ in matched],
+                "marker_text": text[:WMI_PERSISTENCE_PREVIEW_CHARS],
+                "wql_candidates": wql,
+                "command_candidates": commands,
+                "script_candidates": script,
+                "name_candidates": names,
+                "url_candidates": urls,
+                "property_marker_hits": properties,
+                "nearby_strings": [value[:WMI_PERSISTENCE_PREVIEW_CHARS] for value in window[:WMI_PERSISTENCE_NEARBY_LIMIT]],
+                "nearby_string_count": len(window),
+                "risk_flags": unique_preserve_order(risk_flags),
+                "parser_confidence": "high" if (wql or commands or script) else ("medium" if properties else "low"),
+            }
+        )
+    return sorted(candidates, key=lambda row: (int(row["source_offset"]), str(row["marker_class"])))
+
+
+def wmi_repository_pivots(
+    path: Path,
+    blob: bytes,
+    occurrences: Sequence[Mapping[str, object]],
+    candidates: Sequence[Mapping[str, object]] = (),
+) -> dict[str, object]:
+    strings = unique_strings([str(item.get("text") or "") for item in occurrences])
     interesting = [
         value
         for value in strings
@@ -6217,11 +6921,14 @@ def wmi_repository_pivots(path: Path) -> dict[str, object]:
     path_candidates = regex_candidates(strings, WINDOWS_PATH_RE)[:50]
     url_candidates = regex_candidates(strings, URL_RE)[:50]
     risk_flags = [f"wmi-string:{term}" for term in WMI_PERSISTENCE_TERMS if any(term in value.lower() for value in strings)]
+    marker_kinds = unique_preserve_order([str(row.get("marker_kind") or "") for row in candidates])
+    risk_flags.extend(f"wmi-persistence:{kind}" for kind in marker_kinds if kind)
     validation_checks = {
         "repository_file_readable": bool(blob),
         "bounded_strings_extracted": bool(strings),
         "persistence_terms_present": bool(interesting),
         "path_or_url_pivots_present": bool(path_candidates or url_candidates),
+        "persistence_class_markers_present": bool(candidates),
         "native_wmi_repository_decoded": False,
         "consumer_filter_binding_reconstructed": False,
     }
@@ -6235,7 +6942,7 @@ def wmi_repository_pivots(path: Path) -> dict[str, object]:
         "risk_flags": risk_flags,
         "risk_score": min(100, len(risk_flags) * 15),
         "reportability": "triage",
-        "parser_confidence": "medium" if interesting else "low",
+        "parser_confidence": "medium" if (interesting or candidates) else "low",
         "validation_required": True,
         "validation_checks": validation_checks,
         "core_accuracy_gates": system_core_accuracy_gates(
@@ -6287,6 +6994,20 @@ def read_prefix(path: Path, limit: int) -> bytes:
 
 
 def extract_ascii_strings(blob: bytes, *, min_chars: int = 5) -> list[str]:
+    """Printable ASCII runs of at least ``min_chars`` bytes.
+
+    The Rust engine (``rapid-memscan``) runs this when it is built; the Python walk below is the
+    fallback and stays the contract both must meet (``tests/test_rust_string_extraction.py``).
+    """
+    if min_chars < 1:
+        raise ValueError("min_chars must be positive")
+    native = _string_extraction_native()
+    if native is not None:
+        return native.extract_ascii_strings(blob, min_chars)
+    return _extract_ascii_strings_python(blob, min_chars=min_chars)
+
+
+def _extract_ascii_strings_python(blob: bytes, *, min_chars: int = 5) -> list[str]:
     strings: list[str] = []
     current = bytearray()
     for byte in blob:
@@ -6302,6 +7023,20 @@ def extract_ascii_strings(blob: bytes, *, min_chars: int = 5) -> list[str]:
 
 
 def extract_utf16_strings(blob: bytes, *, min_chars: int = 4) -> list[str]:
+    """Printable UTF-16LE runs at both byte alignments.
+
+    The interpreter version costs ~4.7 s per 4 MiB — WMI repositories (8 MiB), spooler files and
+    hiberfil/pagefile residue all go through it — so the Rust engine runs it when it is built.
+    """
+    if min_chars < 1:
+        raise ValueError("min_chars must be positive")
+    native = _string_extraction_native()
+    if native is not None:
+        return native.extract_utf16_strings(blob, min_chars)
+    return _extract_utf16_strings_python(blob, min_chars=min_chars)
+
+
+def _extract_utf16_strings_python(blob: bytes, *, min_chars: int = 4) -> list[str]:
     strings: list[str] = []
     for start in (0, 1):
         current = bytearray()
@@ -6316,6 +7051,25 @@ def extract_utf16_strings(blob: bytes, *, min_chars: int = 4) -> list[str]:
         if len(current) >= min_chars * 2:
             strings.append(current.decode("utf-16le", errors="ignore").strip())
     return strings
+
+
+def _string_extraction_native() -> object | None:
+    """The Rust engine, or None when it is not built, is stale, or was turned off.
+
+    The same ``RAPIDTRIAGE_MEMSCAN_ENGINE`` switch and staleness checks as the residue scan: a
+    build of another contract never loads, and ``=python`` forces the fallback.
+    """
+    import os
+
+    from ...core import memscan
+    from ...core.native_engines import requested_engine
+
+    if requested_engine(os.environ.get(memscan.MEMSCAN_ENGINE_ENV)) == "python":
+        return None
+    module, _problem = memscan.load_memscan_extension()
+    if module is None or not hasattr(module, "extract_utf16_strings"):
+        return None
+    return module
 
 
 def unique_strings(values: list[str]) -> list[str]:

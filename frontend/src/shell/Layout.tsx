@@ -22,6 +22,7 @@ import {
 } from "../commands/builtin";
 import { CommandButton } from "../commands/CommandButton";
 import { runCommand, useCommandState } from "../commands/registry";
+import { lazyFeature } from "../components/lazyFeature";
 import { ToastRegion } from "../components/ToastRegion";
 import { KEY_MAP } from "../contracts/command";
 import { ActionsHost } from "../features/actions/ActionsHost";
@@ -41,10 +42,11 @@ import { treePanelHidden } from "../state/slices/prefs";
 import { useAppStore } from "../state/store";
 import { CommandPalette } from "./CommandPalette";
 import { HelpOverlay } from "./HelpOverlay";
-import { SettingsOverlay } from "./SettingsOverlay";
 import { StatusBar } from "./StatusBar";
 import { Slot } from "./slots";
 import { TopBar } from "./TopBar";
+
+const SettingsOverlay = lazyFeature(() => import("./SettingsOverlay").then((m) => m.SettingsOverlay));
 
 /** Below this width the viewer becomes an overlay drawer (plan §4.1). */
 export const DRAWER_QUERY = "(max-width: 1199.98px)";
@@ -667,6 +669,7 @@ export function Layout() {
   const drawer = useMediaQuery(DRAWER_QUERY);
   const setViewerIsDrawer = useAppStore((s) => s.setViewerIsDrawer);
   useEffect(() => setViewerIsDrawer(drawer), [drawer, setViewerIsDrawer]);
+  const settingsOpen = useAppStore((s) => s.settingsOpen);
   const hasCase = useAppStore((s) => Boolean(s.route.runId));
   // The panel drawer exists only while a case (and so a panel) is open.
   const treeDrawer = useMediaQuery(TREE_DRAWER_QUERY) && hasCase;
@@ -712,7 +715,7 @@ export function Layout() {
       <ToastRegion />
       <CommandPalette />
       <HelpOverlay />
-      <SettingsOverlay />
+      {settingsOpen && <SettingsOverlay />}
       <ReviewToolsHost />
       <ActionsHost />
     </div>

@@ -568,6 +568,198 @@ families:
     semantic: account
     label: 사용자
   rules: []
+- id: browser-web-storage-entry
+  label: 웹 저장소 항목
+  types:
+  - browser-web-storage-entry
+  # Local Storage / Session Storage / IndexedDB key-value candidates. 시각 is the store
+  # file's mtime (web storage keeps no per-entry time). 값 미리보기 is bounded (8192자);
+  # the whole value is read from 원본 파일 at 원본 오프셋 in the viewer. A value whose key
+  # names a secret or personal field is masked (값 SHA-256 and 값 길이 still match equal
+  # values); otherwise tokens found inside the kept text are redacted.
+  core_columns:
+  - key: timestamp
+    label: 시각
+    format: time
+    ts_kind: source-file-modified
+  - key: origin
+    label: 출처 (Origin)
+  - key: store_kind
+    label: 저장소 종류
+    value_labels:
+      local-storage: Local Storage
+      session-storage: Session Storage
+      indexeddb: IndexedDB
+  - key: storage_key
+    label: 키
+    aliases:
+    - storage_key_hex
+  - key: value_preview
+    # Only a value the key named a secret is a credential row (like 자동완성): a body
+    # that merely had a token redacted inside it is still a body, not a credential.
+    semantic: credential
+    semantic_when:
+      mask_reason:
+      - secret-field-name
+    label: 값 미리보기
+  - key: value_length
+    label: 값 길이
+    format: number
+  - key: value_sha256
+    semantic: hash
+    label: 값 SHA-256
+    format: mono
+  - key: host
+    label: 호스트
+  - key: browser
+    label: 브라우저
+  - key: profile
+    label: 프로필
+  aux_columns:
+  - key: mask_reason
+    label: 마스킹·가림 사유
+    value_labels:
+      secret-field-name: 비밀 키 이름
+      personal-field-name: 개인정보 키 이름
+      secret-pattern-redacted: 값 안의 토큰 가림
+  - key: value_masked
+    label: 값 마스킹됨
+  - key: value_redacted
+    label: 값 일부 가림
+  - key: value_truncated
+    label: 값 잘림
+  - key: value_encoding
+    label: 값 인코딩
+    value_labels:
+      utf-16le: UTF-16LE(0x00 표시자)
+      latin-1: Latin-1(0x01 표시자)
+      unmarked-latin-1: 표시자 없음(Latin-1로 읽음)
+      v8-string-scan: V8 직렬화 문자열 스캔
+      utf-8: UTF-8
+      binary: 이진(문자열 없음)
+  - key: value_bytes
+    label: 값 바이트 수
+    format: bytes
+  - key: value_status
+    label: 값 상태
+  - key: origin_source
+    label: 출처 판별 근거
+    value_labels:
+      directory-name: 디렉터리 이름
+      leveldb-key-prefix: LevelDB 키 접두사
+      session-storage-namespace: 세션 네임스페이스 색인
+      string-scan-key-prefix: 문자열 스캔 키 접두사
+      unparsed: 판별 못 함
+      unresolved-namespace: 네임스페이스 미해결
+  - key: recovery_method
+    label: 복구 방식
+    value_labels:
+      leveldb-record: LevelDB 레코드
+      string-scan: 문자열 스캔(프레이밍 복구 실패)
+  - key: storage_key_encoding
+    label: 키 인코딩
+  - key: storage_key_hex
+    label: 키(16진)
+    format: mono
+  - key: storage_key_bytes
+    label: 키 바이트 수
+    format: bytes
+  - key: deleted
+    label: 삭제 표식
+  - key: source_file
+    label: 원본 파일
+    format: path
+  - key: source_offset
+    label: 원본 오프셋
+    format: number
+  - key: entry_offset
+    label: 블록 내 오프셋
+    format: number
+  - key: source_format
+    label: 원본 형식
+    value_labels:
+      leveldb-log: LevelDB 로그(.log)
+      leveldb-table: LevelDB 테이블(.ldb)
+  - key: leveldb_sequence
+    label: LevelDB 시퀀스
+    format: number
+  - key: leveldb_checksum_ok
+    label: 체크섬 일치
+  - key: session_storage_map_id
+    label: 세션 맵 ID
+  - key: store_path
+    label: 저장소 경로
+    format: path
+  - key: source_file_modified_at
+    label: 원본 파일 수정 시각
+    format: time
+    ts_kind: source-file-modified
+  - key: user
+    semantic: account
+    label: 사용자
+  rules: []
+- id: browser-web-storage-origin
+  label: 웹 저장소 출처 요약
+  types:
+  - browser-web-storage-origin
+  # One row per origin of one store directory: how many key-value candidates it holds
+  # and which keys they are (the entry rows carry the values).
+  core_columns:
+  - key: timestamp
+    label: 시각
+    format: time
+    ts_kind: source-file-modified
+  - key: origin
+    label: 출처 (Origin)
+  - key: store_kind
+    label: 저장소 종류
+    value_labels:
+      local-storage: Local Storage
+      session-storage: Session Storage
+      indexeddb: IndexedDB
+  - key: entry_count
+    label: 항목 수
+    format: number
+  - key: value_bytes_total
+    label: 값 총 바이트
+    format: bytes
+  - key: key_samples
+    label: 키 표본
+  - key: host
+    label: 호스트
+  - key: browser
+    label: 브라우저
+  - key: profile
+    label: 프로필
+  aux_columns:
+  - key: deleted_count
+    label: 삭제 표식 수
+    format: number
+  - key: string_scan_entry_count
+    label: 문자열 스캔 항목 수
+    format: number
+  - key: entries_truncated
+    label: 항목 상한 도달
+  - key: files_truncated
+    label: 파일 상한 도달
+  - key: files_read
+    label: 읽은 파일 수
+    format: number
+  - key: key_samples_truncated
+    label: 키 표본 잘림
+  - key: origin_cap_reached
+    label: 출처 상한 도달
+  - key: origin_source
+    label: 출처 판별 근거
+  - key: notes
+    label: 처리 메모
+  - key: store_path
+    label: 저장소 경로
+    format: path
+  - key: user
+    semantic: account
+    label: 사용자
+  rules: []
 - id: web-upload-candidate
   label: 웹메일·웹하드 업로드 후보
   types:
@@ -776,6 +968,221 @@ families:
   - key: client_id_policy
     label: 수집 정책
   rules: []
+# 브라우저 프로필·동기화 계정. 수집기가 계정 메일·gaia_id·동기화 설정·비정상 종료까지
+# 읽는데(artifacts/windows/browser.py:8505-8578) 계열이 없어 열이 전부 공백이었다.
+- id: browser-profile-account
+  label: 브라우저 프로필·계정
+  types:
+  - browser-profile-account
+  core_columns:
+  - key: profile_name
+    label: 프로필
+  - key: account_emails
+    semantic: person
+    label: 계정 메일
+  - key: gaia_name
+    semantic: person
+    label: 계정 이름
+  - key: gaia_id
+    semantic: account
+    label: 계정 ID
+    format: mono
+  - key: edge_account_type
+    label: 계정 종류(Edge)
+  - key: sync_has_setup_completed
+    label: 동기화 설정 완료
+  - key: sync_requested
+    label: 동기화 요청
+  - key: sync_keep_everything_synced
+    label: 전체 동기화
+  - key: profile_exit_type
+    label: 종료 상태
+  - key: browser
+    label: 브라우저
+  aux_columns:
+  - key: accounts
+    label: 계정 목록
+  - key: is_using_default_name
+    label: 기본 이름 사용
+  - key: profile
+    label: 프로필 경로
+    format: path
+  - key: user
+    semantic: account
+    label: 사용자
+  - key: source_path
+    semantic: path
+    label: 원본 경로
+    format: path
+  rules: []
+# 세션·탭 복원(SNSS). 탭 번호·탐색 순번까지 파싱하는데(browser.py:8300-8358) 계열이 없어
+# URL·제목만 보이고 "어느 탭의 몇 번째 이동인지" 가 사라졌다.
+- id: browser-session-tab
+  label: 세션·탭 복원
+  types:
+  - browser-session-tab
+  core_columns:
+  - key: timestamp
+    label: 이동 시각
+    format: time
+    ts_kind: navigated
+  - key: url
+    semantic: url
+    label: 주소 (URL)
+    format: url
+  - key: title
+    label: 제목
+  - key: tab_id
+    label: 탭 번호
+    format: mono
+  - key: navigation_index
+    label: 탐색 순번
+    format: number
+  - key: session_kind
+    label: 세션 종류
+  - key: session_file
+    label: 세션 파일
+  - key: transition_core
+    label: 전이 유형
+  - key: browser
+    label: 브라우저
+  - key: profile
+    label: 프로필
+  aux_columns:
+  - key: session_file_created_at
+    label: 세션 파일 생성
+    format: time
+    ts_kind: created
+  - key: command_id
+    label: 명령 ID
+    format: mono
+  - key: snss_command_count
+    label: SNSS 명령 수
+    format: number
+  - key: parse_note
+    label: 파싱 비고
+  - key: user
+    semantic: account
+    label: 사용자
+  - key: source_path
+    semantic: path
+    label: 원본 경로
+    format: path
+  rules: []
+# 주소창 직접 입력(Shortcuts) · 자주 가는 사이트(Top Sites). 둘 다 북마크 노드에 섞여
+# 요약 열로 강등돼 있었다. 직접 입력 텍스트는 "무엇을 치고 들어갔나" 의 증거다.
+- id: browser-omnibox-shortcut
+  label: 주소창 직접 입력
+  types:
+  - browser-omnibox-shortcut
+  core_columns:
+  - key: typed_text
+    label: 입력한 글자
+  - key: fill_into_edit
+    label: 채워진 값
+  - key: url
+    semantic: url
+    label: 주소 (URL)
+    format: url
+  - key: contents
+    label: 표시 내용
+  - key: description
+    label: 설명
+  - key: number_of_hits
+    label: 선택 횟수
+    format: number
+  - key: keyword
+    label: 검색 키워드
+  - key: browser
+    label: 브라우저
+  - key: profile
+    label: 프로필
+  aux_columns:
+  - key: user
+    semantic: account
+    label: 사용자
+  - key: source_path
+    semantic: path
+    label: 원본 경로
+    format: path
+  rules: []
+- id: browser-top-site
+  label: 자주 가는 사이트
+  types:
+  - browser-top-site
+  core_columns:
+  - key: url
+    semantic: url
+    label: 주소 (URL)
+    format: url
+  - key: title
+    label: 제목
+  - key: url_rank
+    label: 순위
+    format: number
+  - key: browser
+    label: 브라우저
+  - key: profile
+    label: 프로필
+  aux_columns:
+  - key: timestamp_note
+    label: 시각 비고
+  - key: user
+    semantic: account
+    label: 사용자
+# Favicons DB. 방문 기록을 지워도 아이콘 매핑은 따로 남는 경우가 많다 — 지워진 뒤에도
+# "어느 사이트에 갔나" 를 말해 주는 마지막 흔적이다.
+- id: browser-favicon-mapping
+  label: 사이트 아이콘(기록 삭제 후 잔존)
+  types:
+  - browser-favicon-mapping
+  core_columns:
+  - key: favicon_last_updated
+    label: 아이콘 받은 시각
+    format: time
+    ts_kind: favicon-updated
+  - key: page_url
+    semantic: url
+    label: 사이트 주소
+    format: url
+  - key: icon_url
+    semantic: url
+    label: 아이콘 주소
+    format: url
+  - key: favicon_last_requested
+    label: 마지막 요청
+    format: time
+    ts_kind: favicon-requested
+  - key: icon_width
+    label: 가로
+    format: number
+  - key: icon_height
+    label: 세로
+    format: number
+  - key: icon_bitmap_count
+    label: 크기 종류 수
+    format: number
+  - key: browser
+    label: 브라우저
+  - key: profile
+    label: 프로필
+  - key: user
+    semantic: account
+    label: 사용자
+  aux_columns:
+  - key: icon_id
+    label: 아이콘 ID
+    format: mono
+  - key: icon_type
+    label: 아이콘 종류
+    format: number
+  - key: parse_note
+    label: 해석 비고
+  - key: source_path
+    semantic: path
+    label: 원본 경로
+    format: path
+  rules: []
 # R5 L3: URL carving of page files / unallocated dumps (analysis url-carve, typed rows). The URL feeds
 # 통합 보기 › URL 분류 like a visit; the row keeps no page body.
 - id: carved-url-candidate
@@ -844,6 +1251,148 @@ families:
     value_labels:
       'true': 예(스캔 상한)
       'false': 아니요
+  rules: []
+- id: browser-ai-usage
+  label: AI 서비스 사용 기록
+  types:
+  - browser-ai-usage
+  - macos-browser-ai-usage
+  core_columns:
+  - key: last_seen_at
+    label: 마지막 방문
+    format: time
+    ts_kind: ai-usage-visited
+  - key: first_seen_at
+    label: 처음 방문
+    format: time
+    ts_kind: ai-usage-visited
+  - key: ai_service_counts
+    label: 서비스별 방문 수
+  - key: ai_usage_count
+    label: 방문 수
+    format: number
+  - key: ai_conversation_candidate_count
+    label: 대화 후보 수
+    format: number
+  - key: browser
+    label: 브라우저
+  - key: profile
+    label: 프로필
+  - key: user
+    semantic: account
+    label: 사용자
+  - key: source_path
+    semantic: path
+    label: 원본 경로
+    format: path
+  aux_columns:
+  - key: ai_usage
+    label: 방문 기록
+  - key: ai_conversation_candidates
+    label: 대화 후보
+  - key: ai_transcript_validation_status
+    label: 대화 복원 검증 상태
+  - key: browser_storage_inventory_count
+    label: 저장소 항목 수
+    format: number
+  - key: risk_flags
+    label: 위험 신호
+  - key: triage_recommendation
+    label: 분류 권고
+  rules: []
+- id: browser-ai-conversation
+  label: AI 질문·답변 후보
+  types:
+  - browser-ai-conversation
+  - macos-browser-ai-conversation
+  core_columns:
+  - key: ai_conversation_candidate_count
+    label: 대화 후보 수
+    format: number
+  - key: question_count
+    label: 질문 수
+    format: number
+  - key: answer_count
+    label: 답변 수
+    format: number
+  - key: ai_service_counts
+    label: 서비스별 건수
+  - key: complete_pair_count
+    label: 완성된 문답 쌍
+    format: number
+  - key: transcript_completeness_score
+    label: 복원 완성도
+    format: number
+  - key: transcript_validation_status
+    label: 검증 상태
+  - key: browser
+    label: 브라우저
+  - key: profile
+    label: 프로필
+  - key: user
+    semantic: account
+    label: 사용자
+  aux_columns:
+  - key: source_path
+    semantic: path
+    label: 프로필 경로
+    format: path
+  - key: transcript_pair_count
+    label: 문답 쌍 수
+    format: number
+  - key: orphan_question_count
+    label: 짝 없는 질문 수
+    format: number
+  - key: orphan_answer_count
+    label: 짝 없는 답변 수
+    format: number
+  - key: pairing_confidence_summary
+    label: 쌍 신뢰도 요약
+  - key: source_storage_summary
+    label: 출처 저장소 요약
+  - key: conversation_candidates
+    label: 대화 후보 행
+  - key: transcript_pairs
+    label: 문답 쌍
+  - key: commercial_grade_blockers
+    label: 보고 등급 제약
+  rules: []
+- id: browser-storage-inventory
+  label: 브라우저 저장소 목록
+  types:
+  - browser-storage-inventory
+  - macos-browser-storage-inventory
+  core_columns:
+  - key: inventory_count
+    label: 저장소 항목 수
+    format: number
+  - key: sensitive_inventory_count
+    label: 민감 항목 수
+    format: number
+  - key: storage_type_counts
+    label: 저장소 종류별 수
+  - key: browser
+    label: 브라우저
+  - key: profile
+    label: 프로필
+  - key: user
+    semantic: account
+    label: 사용자
+  - key: source_path
+    semantic: path
+    label: 프로필 경로
+    format: path
+  aux_columns:
+  - key: storage_inventory
+    label: 저장소 항목
+  - key: browser_storage_review_profile
+    label: 검토 프로필
+  - key: validation_checks
+    label: 검증 점검
+  - key: privacy_legal_warning
+    label: 개인정보 주의
+  - key: browser_secret_legal_warning
+    label: 비밀값 취급 주의
   rules: []
 rules:
 - id: browser.dl_from_filesharing

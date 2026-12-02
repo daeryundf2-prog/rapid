@@ -1211,6 +1211,23 @@ export const VISIBLE_FORENSIC_CAPABILITY_GROUPS = [
         nextAction: "bounded page map과 path-centered create/rename/delete 힌트는 가능, full redo/undo decoder와 trusted parser diff 필요",
       },
       {
+        id: "indx-slack-deleted-names",
+        label: "$I30 인덱스 슬랙 삭제 파일명 복구",
+        status: "partial",
+        artifactTypes: ["indx-slack-entry", "indx-allocated-entry", "indx-file"],
+        terms: [
+          "$i30",
+          "indx",
+          "index allocation",
+          "directory index",
+          "index slack",
+          "deleted file name",
+          "indx-slack-entry",
+          "indx-allocated-entry",
+        ],
+        nextAction: "내보낸 $I30 스트림의 노드 슬랙에서 삭제된 이름과 $FILE_NAME 시각 4개를 복구; 볼륨 전체 인덱스 순회와 MFT 재사용 교차확인 필요",
+      },
+      {
         id: "recycle-bin-ir-map",
         label: "Recycle Bin $I/$R 매핑",
         status: "partial",

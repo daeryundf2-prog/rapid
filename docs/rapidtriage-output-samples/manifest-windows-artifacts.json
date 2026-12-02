@@ -197,6 +197,20 @@
       "artifacts": []
     },
     {
+      "name": "herdr-sessions",
+      "description": "herdr 패널·세션 기록",
+      "target_platform": "any",
+      "supported": true,
+      "artifacts": []
+    },
+    {
+      "name": "orca-bots",
+      "description": "Orca 봇·작업 기록",
+      "target_platform": "any",
+      "supported": true,
+      "artifacts": []
+    },
+    {
       "name": "kakaotalk-macos-database-inventory",
       "description": "macOS KakaoTalk container and database inventory with SQLite openability checks",
       "target_platform": "macos",
@@ -4265,6 +4279,10 @@
             "container_hint": "custom-binary",
             "jumplist_kind": "automatic",
             "application_id_hash": "5f7b5f1e01b83767",
+            "application_name": "",
+            "application_path": "",
+            "application_name_status": "appid-not-matched-in-evidence",
+            "application_name_basis": "",
             "ole_parse_status": "not-ole",
             "ole_stream_count": 0,
             "ole_streams": [],
@@ -4506,7 +4524,7 @@
               "full_shell_item_property_store_decode": false,
               "destlist_deleted_entry_recovery": false,
               "destlist_account_metadata_decode": false,
-              "appid_hash_mapping": false
+              "appid_hash_mapping": true
             },
             "commercial_uplift_evidence": {
               "batch_id": "commercial-uplift-011-015",
@@ -4811,7 +4829,7 @@
               },
               "appid_mapping": {
                 "application_id_hash": "5f7b5f1e01b83767",
-                "application_name_mapping_available": false,
+                "application_name_mapping_available": true,
                 "blocker": "application-id-hash-to-application-name-map-not-bundled"
               },
               "citation_refs": [
@@ -4838,7 +4856,7 @@
                 {
                   "kind": "jumplist-appid-hash",
                   "application_id_hash": "5f7b5f1e01b83767",
-                  "mapping_available": false
+                  "mapping_available": true
                 }
               ],
               "reportability": {
@@ -4906,6 +4924,10 @@
             "container_hint": "custom-binary",
             "jumplist_kind": "custom",
             "application_id_hash": "9b9cdc69c1c24e2b",
+            "application_name": "",
+            "application_path": "",
+            "application_name_status": "appid-not-matched-in-evidence",
+            "application_name_basis": "",
             "ole_parse_status": "not-ole",
             "ole_stream_count": 0,
             "ole_streams": [],
@@ -5147,7 +5169,7 @@
               "full_shell_item_property_store_decode": false,
               "destlist_deleted_entry_recovery": false,
               "destlist_account_metadata_decode": false,
-              "appid_hash_mapping": false
+              "appid_hash_mapping": true
             },
             "commercial_uplift_evidence": {
               "batch_id": "commercial-uplift-011-015",
@@ -5452,7 +5474,7 @@
               },
               "appid_mapping": {
                 "application_id_hash": "9b9cdc69c1c24e2b",
-                "application_name_mapping_available": false,
+                "application_name_mapping_available": true,
                 "blocker": "application-id-hash-to-application-name-map-not-bundled"
               },
               "citation_refs": [
@@ -5479,7 +5501,7 @@
                 {
                   "kind": "jumplist-appid-hash",
                   "application_id_hash": "9b9cdc69c1c24e2b",
-                  "mapping_available": false
+                  "mapping_available": true
                 }
               ],
               "reportability": {
@@ -5889,7 +5911,7 @@
               "full_shell_item_property_store_decode": false,
               "destlist_deleted_entry_recovery": false,
               "destlist_account_metadata_decode": false,
-              "appid_hash_mapping": false
+              "appid_hash_mapping": true
             },
             "forensic_review": {
               "gap_id": "#17",
@@ -13946,7 +13968,7 @@
     },
     {
       "name": "windows-filesystem",
-      "description": "Windows MFT and USN Journal imports plus bounded native NTFS inventory",
+      "description": "Windows MFT, USN Journal and $I30 index imports plus bounded native NTFS inventory",
       "target_platform": "windows",
       "supported": true,
       "artifacts": [
@@ -14439,6 +14461,7 @@
             "export_failed_locations_truncated": false,
             "export_missing_row_count": 0,
             "export_missing_row_count_status": "exact",
+            "export_xml_shape": "event-log",
             "text_truncated_rows": 0,
             "payload_truncated_rows": 0,
             "text_truncated_field_counts": [],
@@ -26713,12 +26736,14 @@
               "firewall_w3c_log_parsing": true,
               "wer_key_value_normalization": true,
               "wmi_repository_string_pivots": true,
+              "wmi_persistence_class_marker_scan": true,
               "taskcache_registry_correlation": false,
               "task_security_descriptor_validation": false,
               "defender_event_mpcmdrun_correlation": false,
               "firewall_rule_store_correlation": false,
               "wer_dump_cab_reportqueue_correlation": false,
-              "native_wmi_repository_decode": false
+              "native_wmi_repository_decode": false,
+              "wmi_filter_consumer_binding_reconstruction": false
             },
             "commercial_uplift_evidence": {
               "batch_id": "commercial-uplift-016-020",
@@ -26804,7 +26829,8 @@
                 "task-history-event-correlation-not-implemented",
                 "task-security-descriptor-validation-not-implemented",
                 "wer-dump-cab-reportqueue-correlation-not-implemented",
-                "windows-system-trusted-artifact-diff-required"
+                "windows-system-trusted-artifact-diff-required",
+                "wmi-filter-consumer-binding-reconstruction-not-implemented"
               ],
               "caveats": [
                 "This row is triage-grade until correlated with EVTX, registry, filesystem timeline, and known-answer fixtures.",
@@ -26821,6 +26847,7 @@
               "firewall-rule-store-correlation-not-implemented",
               "wer-dump-cab-reportqueue-correlation-not-implemented",
               "native-wmi-repository-decoding-not-implemented",
+              "wmi-filter-consumer-binding-reconstruction-not-implemented",
               "known-answer-system-artifact-corpus-required",
               "windows-system-trusted-artifact-diff-required"
             ],
@@ -27004,7 +27031,8 @@
                 "task-history-event-correlation-not-implemented",
                 "task-security-descriptor-validation-not-implemented",
                 "wer-dump-cab-reportqueue-correlation-not-implemented",
-                "windows-system-trusted-artifact-diff-required"
+                "windows-system-trusted-artifact-diff-required",
+                "wmi-filter-consumer-binding-reconstruction-not-implemented"
               ],
               "report_guidance": "Use this system row as a triage/correlation pivot. Do not report full semantics until artifact-specific trusted diff and cross-source correlation are attached."
             },
@@ -27267,12 +27295,14 @@
               "firewall_w3c_log_parsing": true,
               "wer_key_value_normalization": true,
               "wmi_repository_string_pivots": true,
+              "wmi_persistence_class_marker_scan": true,
               "taskcache_registry_correlation": false,
               "task_security_descriptor_validation": false,
               "defender_event_mpcmdrun_correlation": false,
               "firewall_rule_store_correlation": false,
               "wer_dump_cab_reportqueue_correlation": false,
-              "native_wmi_repository_decode": false
+              "native_wmi_repository_decode": false,
+              "wmi_filter_consumer_binding_reconstruction": false
             },
             "commercial_uplift_evidence": {
               "batch_id": "commercial-uplift-016-020",
@@ -27358,7 +27388,8 @@
                 "task-history-event-correlation-not-implemented",
                 "task-security-descriptor-validation-not-implemented",
                 "wer-dump-cab-reportqueue-correlation-not-implemented",
-                "windows-system-trusted-artifact-diff-required"
+                "windows-system-trusted-artifact-diff-required",
+                "wmi-filter-consumer-binding-reconstruction-not-implemented"
               ],
               "caveats": [
                 "This row is triage-grade until correlated with EVTX, registry, filesystem timeline, and known-answer fixtures.",
@@ -27375,6 +27406,7 @@
               "firewall-rule-store-correlation-not-implemented",
               "wer-dump-cab-reportqueue-correlation-not-implemented",
               "native-wmi-repository-decoding-not-implemented",
+              "wmi-filter-consumer-binding-reconstruction-not-implemented",
               "known-answer-system-artifact-corpus-required",
               "windows-system-trusted-artifact-diff-required"
             ],
@@ -27563,7 +27595,8 @@
                 "task-history-event-correlation-not-implemented",
                 "task-security-descriptor-validation-not-implemented",
                 "wer-dump-cab-reportqueue-correlation-not-implemented",
-                "windows-system-trusted-artifact-diff-required"
+                "windows-system-trusted-artifact-diff-required",
+                "wmi-filter-consumer-binding-reconstruction-not-implemented"
               ],
               "report_guidance": "Use this system row as a triage/correlation pivot. Do not report full semantics until artifact-specific trusted diff and cross-source correlation are attached."
             },
@@ -27910,12 +27943,14 @@
               "firewall_w3c_log_parsing": true,
               "wer_key_value_normalization": true,
               "wmi_repository_string_pivots": true,
+              "wmi_persistence_class_marker_scan": true,
               "taskcache_registry_correlation": false,
               "task_security_descriptor_validation": false,
               "defender_event_mpcmdrun_correlation": false,
               "firewall_rule_store_correlation": false,
               "wer_dump_cab_reportqueue_correlation": false,
-              "native_wmi_repository_decode": false
+              "native_wmi_repository_decode": false,
+              "wmi_filter_consumer_binding_reconstruction": false
             },
             "commercial_uplift_evidence": {
               "batch_id": "commercial-uplift-016-020",
@@ -28008,7 +28043,8 @@
                 "task-history-event-correlation-not-implemented",
                 "task-security-descriptor-validation-not-implemented",
                 "wer-dump-cab-reportqueue-correlation-not-implemented",
-                "windows-system-trusted-artifact-diff-required"
+                "windows-system-trusted-artifact-diff-required",
+                "wmi-filter-consumer-binding-reconstruction-not-implemented"
               ],
               "caveats": [
                 "This row is triage-grade until correlated with EVTX, registry, filesystem timeline, and known-answer fixtures.",
@@ -28230,7 +28266,8 @@
                 "task-history-event-correlation-not-implemented",
                 "task-security-descriptor-validation-not-implemented",
                 "wer-dump-cab-reportqueue-correlation-not-implemented",
-                "windows-system-trusted-artifact-diff-required"
+                "windows-system-trusted-artifact-diff-required",
+                "wmi-filter-consumer-binding-reconstruction-not-implemented"
               ],
               "report_guidance": "Use this system row as a triage/correlation pivot. Do not report full semantics until artifact-specific trusted diff and cross-source correlation are attached."
             },
@@ -28650,12 +28687,14 @@
               "firewall_w3c_log_parsing": true,
               "wer_key_value_normalization": true,
               "wmi_repository_string_pivots": true,
+              "wmi_persistence_class_marker_scan": true,
               "taskcache_registry_correlation": false,
               "task_security_descriptor_validation": false,
               "defender_event_mpcmdrun_correlation": false,
               "firewall_rule_store_correlation": false,
               "wer_dump_cab_reportqueue_correlation": false,
-              "native_wmi_repository_decode": false
+              "native_wmi_repository_decode": false,
+              "wmi_filter_consumer_binding_reconstruction": false
             },
             "commercial_uplift_evidence": {
               "batch_id": "commercial-uplift-016-020",
@@ -28750,7 +28789,8 @@
                 "wer-dump-cab-reportqueue-correlation-not-implemented",
                 "wer-dump-file-correlation-not-implemented",
                 "wer-reportqueue-state-validation-not-implemented",
-                "windows-system-trusted-artifact-diff-required"
+                "windows-system-trusted-artifact-diff-required",
+                "wmi-filter-consumer-binding-reconstruction-not-implemented"
               ],
               "caveats": [
                 "This row is triage-grade until correlated with EVTX, registry, filesystem timeline, and known-answer fixtures.",
@@ -28994,7 +29034,8 @@
                 "wer-dump-cab-reportqueue-correlation-not-implemented",
                 "wer-dump-file-correlation-not-implemented",
                 "wer-reportqueue-state-validation-not-implemented",
-                "windows-system-trusted-artifact-diff-required"
+                "windows-system-trusted-artifact-diff-required",
+                "wmi-filter-consumer-binding-reconstruction-not-implemented"
               ],
               "report_guidance": "Use this system row as a triage/correlation pivot. Do not report full semantics until artifact-specific trusted diff and cross-source correlation are attached."
             },
@@ -29156,6 +29197,7 @@
               "bounded_strings_extracted": true,
               "persistence_terms_present": false,
               "path_or_url_pivots_present": false,
+              "persistence_class_markers_present": false,
               "native_wmi_repository_decoded": false,
               "consumer_filter_binding_reconstructed": false
             },
@@ -29224,6 +29266,12 @@
                 "severity": "high"
               },
               {
+                "id": "wmi-subscription-class-markers",
+                "label": "WMI event-subscription class names located with file offsets",
+                "passed": false,
+                "severity": "high"
+              },
+              {
                 "id": "wmi-native-report-grade",
                 "label": "Native WMI repository namespaces/classes/consumer-filter bindings decoded",
                 "passed": false,
@@ -29238,6 +29286,7 @@
               "artifact_family": "wmi",
               "failed_check_ids": [
                 "wmi-persistence-pivots",
+                "wmi-subscription-class-markers",
                 "wmi-native-report-grade"
               ],
               "blockers": [
@@ -29256,12 +29305,14 @@
               "firewall_w3c_log_parsing": true,
               "wer_key_value_normalization": true,
               "wmi_repository_string_pivots": true,
+              "wmi_persistence_class_marker_scan": true,
               "taskcache_registry_correlation": false,
               "task_security_descriptor_validation": false,
               "defender_event_mpcmdrun_correlation": false,
               "firewall_rule_store_correlation": false,
               "wer_dump_cab_reportqueue_correlation": false,
-              "native_wmi_repository_decode": false
+              "native_wmi_repository_decode": false,
+              "wmi_filter_consumer_binding_reconstruction": false
             },
             "commercial_uplift_evidence": {
               "batch_id": "commercial-uplift-016-020",
@@ -29289,6 +29340,7 @@
               ],
               "failed_validation_matrix_ids": [
                 "wmi-persistence-pivots",
+                "wmi-subscription-class-markers",
                 "wmi-native-report-grade"
               ],
               "report_grade_status": "validation-required",
@@ -29348,7 +29400,8 @@
                 "task-history-event-correlation-not-implemented",
                 "task-security-descriptor-validation-not-implemented",
                 "wer-dump-cab-reportqueue-correlation-not-implemented",
-                "windows-system-trusted-artifact-diff-required"
+                "windows-system-trusted-artifact-diff-required",
+                "wmi-filter-consumer-binding-reconstruction-not-implemented"
               ],
               "caveats": [
                 "This row is triage-grade until correlated with EVTX, registry, filesystem timeline, and known-answer fixtures.",
@@ -29365,6 +29418,7 @@
               "firewall-rule-store-correlation-not-implemented",
               "wer-dump-cab-reportqueue-correlation-not-implemented",
               "native-wmi-repository-decoding-not-implemented",
+              "wmi-filter-consumer-binding-reconstruction-not-implemented",
               "known-answer-system-artifact-corpus-required",
               "windows-system-trusted-artifact-diff-required"
             ],
@@ -29373,6 +29427,13 @@
               "python-cim",
               "Velociraptor WMI artifacts"
             ],
+            "scan_truncated": false,
+            "unscanned_bytes": 0,
+            "persistence_candidate_total": 0,
+            "persistence_candidate_shown": 0,
+            "persistence_candidate_limit": 200,
+            "persistence_candidate_truncated": false,
+            "persistence_marker_kinds": [],
             "note": "WMI repository file inventoried with bounded string pivots for persistence review; validate findings with a dedicated WMI repository parser.",
             "system_source_citation_profile": {
               "profile_version": "windows-system-source-citation-profile-v1",
@@ -29522,6 +29583,7 @@
                 "consumer_filter_binding_reconstructed",
                 "native_wmi_repository_decoded",
                 "path_or_url_pivots_present",
+                "persistence_class_markers_present",
                 "persistence_terms_present"
               ],
               "report_grade_ready": false,
@@ -29534,7 +29596,8 @@
                 "task-history-event-correlation-not-implemented",
                 "task-security-descriptor-validation-not-implemented",
                 "wer-dump-cab-reportqueue-correlation-not-implemented",
-                "windows-system-trusted-artifact-diff-required"
+                "windows-system-trusted-artifact-diff-required",
+                "wmi-filter-consumer-binding-reconstruction-not-implemented"
               ],
               "report_guidance": "Use this system row as a triage/correlation pivot. Do not report full semantics until artifact-specific trusted diff and cross-source correlation are attached."
             },
@@ -29581,6 +29644,7 @@
                   "bounded_strings_extracted": true,
                   "persistence_terms_present": false,
                   "path_or_url_pivots_present": false,
+                  "persistence_class_markers_present": false,
                   "native_wmi_repository_decoded": false,
                   "consumer_filter_binding_reconstructed": false
                 },
@@ -29589,6 +29653,7 @@
                 ],
                 "failed_validation_matrix_ids": [
                   "wmi-persistence-pivots",
+                  "wmi-subscription-class-markers",
                   "wmi-native-report-grade"
                 ],
                 "trusted_diff_attached": false,
@@ -29666,9 +29731,13 @@
             "source_format": "ini-ads-export",
             "source_size": 119,
             "target_name": "report.zip",
+            "host_file_path": "<ROOT>/Users/alice/Downloads/report.zip",
+            "stream_name": "Zone.Identifier",
             "zone_id": "3",
+            "zone_name": "인터넷",
             "referrer_url": "https://mail.example.com/message/1",
             "host_url": "https://download.example.com/report.zip",
+            "last_writer_package_family_name": "",
             "fields": {
               "ZoneId": "3",
               "ReferrerUrl": "https://mail.example.com/message/1",

@@ -33,6 +33,7 @@ from typing import Any
 
 from .native_engines import (
     AUTO,
+    capture_native_import,
     requested_engine,
     stale_build_problem,
     warn_auto_fallback,
@@ -46,8 +47,10 @@ ENGINES = (AUTO_ENGINE, PYTHON_ENGINE, RUST_ENGINE)
 
 # engines/rust/crates/rapid-ntfs version the Python reference is diffed against
 # (tests/test_rapid_ntfs_parity.py). A build reporting another version is stale
-# and is not used; bump both together whenever either parser changes.
-RAPID_NTFS_VERSION = "0.1.0"
+# and is not used; bump both together whenever either parser changes. This is
+# the crate's contract number: the extension's surface changed in 0.1.1
+# (byte_entropy / looks_like_text), so a 0.1.0 build must not be loaded.
+RAPID_NTFS_VERSION = "0.1.1"
 
 # Field groups of the Python records that the Rust records leave out.
 PYTHON_ONLY_FIELDS = {
@@ -66,7 +69,8 @@ def load_native_ntfs_parser() -> tuple[Any, str]:
     if str(_NATIVE_DIR) not in sys.path:
         sys.path.insert(0, str(_NATIVE_DIR))
     try:
-        import rapid_ntfs_native  # type: ignore[import-not-found]
+        with capture_native_import("rapid_ntfs_native"):
+            import rapid_ntfs_native  # type: ignore[import-not-found]
     except ImportError as exc:
         return None, f"rapid_ntfs_native 확장 모듈이 빌드되지 않았습니다(scripts/build-native-accel.py): {exc}"
     version = str(rapid_ntfs_native.engine_version())

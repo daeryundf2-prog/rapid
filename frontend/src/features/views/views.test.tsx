@@ -4,23 +4,54 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RunTree } from "../../api/runs";
 import { ViewSwitch } from "../../app/ViewSwitch";
 import { resetCommandRegistry } from "../../commands/registry";
+import { verdictFlowCommands } from "../../commands/review";
+import { runVerdict } from "../../commands/verdict";
 import type { GridRow } from "../../contracts/collection";
+import type { CommandContext } from "../../contracts/command";
 import { parseHash, serializeRoute } from "../../router";
 import { dispatchShortcut, eventToShortcut } from "../../shortcuts";
 import { resetAppStore, useAppStore } from "../../state/store";
 import { useGridLocalStore } from "../grid/adapter";
-import { installFetch, jsonResponse, mockLayout, queryWrapper, resetGridStore } from "../grid/testSupport";
-import { useViewPrefs } from "../review/viewPrefs";
+import {
+  expectBlob,
+  installFetch,
+  jsonResponse,
+  mockLayout,
+  queryWrapper,
+  resetGridStore,
+} from "../grid/testSupport";
+import { PAGE_SIZE } from "../grid/useCollectionQuery";
+import { currentRowSource } from "../review/rowSource";
+import { THUMB_SIZES, useViewPrefs } from "../review/viewPrefs";
 import { effectiveView, viewAvailability, viewDisabledReason } from "./availability";
 import { ChatView } from "./ChatView";
 import { groupConversations, highlightParts, highlightTerms, isMessageRow } from "./chat";
 import { HistogramView } from "./HistogramView";
 import { barsFromRows, barsFromTree, rangeOf, rebucket, type TimelineHistogramPayload } from "./histogram";
-import { loadThumbBlob, THUMB_CONCURRENCY, THUMB_SIZE, ThumbnailView } from "./ThumbnailView";
-import { createLimiter, gridMove, isImageRow, sortThumbs } from "./thumbnails";
+import {
+  loadPosterBlob,
+  loadThumbBlob,
+  POSTER_CONCURRENCY,
+  THUMB_AUTOLOAD_ROWS,
+  THUMB_CONCURRENCY,
+  THUMB_SIZE,
+  ThumbnailView,
+  useThumbsOff,
+} from "./ThumbnailView";
+import { createLimiter, gridMove, isImageRow, isTileRow, isVideoRow, sortThumbs } from "./thumbnails";
 import { useToolbarLead } from "./toolbarSlot";
 
 let restoreLayout: () => void = () => {};
+
+/** 다음 행 / 이전 행 read the list, not the context; this is enough to call disabledReason. */
+const VIEW_CTX: CommandContext = {
+  runId: "run-1",
+  collection: "files",
+  selectedRowKeys: [],
+  focusedRowKey: null,
+  viewerHasTarget: true,
+  runIsActive: false,
+};
 
 beforeEach(() => {
   resetCommandRegistry();
@@ -255,13 +286,13 @@ describe("thumbnail loading", () => {
           : new Response("original", { status: 200 }),
     });
     const ok = await loadThumbBlob("run-1", "C:/x/a.jpg", new AbortController().signal);
-    expect(ok).toBeInstanceOf(Blob);
+    expectBlob(ok);
     expect(await (ok as Blob).text()).toBe("thumb");
     expect(calls.map((c) => c.url.split("?")[0])).toEqual(["/api/runs/run-1/source-thumbnail"]);
     expect(new URL(calls[0]?.url ?? "", "http://x").searchParams.get("size")).toBe(String(THUMB_SIZE));
 
     const fallback = await loadThumbBlob("run-1", "C:/x/bad.png", new AbortController().signal);
-    expect(fallback).toBeInstanceOf(Blob);
+    expectBlob(fallback);
     expect(await (fallback as Blob).text()).toBe("original");
     expect(calls.slice(1).map((c) => c.url.split("?")[0])).toEqual([
       "/api/runs/run-1/source-thumbnail",
@@ -273,6 +304,55 @@ describe("thumbnail loading", () => {
     const svg = await loadThumbBlob("run-1", "C:/x/bad.svg", new AbortController().signal);
     expect(typeof svg).toBe("string");
     expect(String(svg)).toMatch(/^data:image\/svg\+xml;base64,/);
+  });
+
+  it("decodes at most POSTER_CONCURRENCY film posters at once; pictures do not wait behind them", async () => {
+    let inFlight = 0;
+    let peak = 0;
+    const pending: Array<() => void> = [];
+    installFetch({
+      "/source-thumbnail": (url) => {
+        if (url.searchParams.get("path")?.endsWith(".jpg")) return new Response("thumb", { status: 200 });
+        inFlight += 1;
+        peak = Math.max(peak, inFlight);
+        return new Promise<Response>((resolve) =>
+          pending.push(() => {
+            inFlight -= 1;
+            resolve(new Response("poster", { status: 200 }));
+          }),
+        );
+      },
+    });
+    const signal = new AbortController().signal;
+    const films = ["a", "b", "c", "d", "e", "f"].map((name) =>
+      loadPosterBlob("run-1", `C:/x/${name}.mp4`, signal),
+    );
+    await waitFor(() => expect(pending.length).toBe(POSTER_CONCURRENCY));
+    // Six films queued, yet a picture still gets a thumbnail slot right away.
+    expectBlob(await loadThumbBlob("run-1", "C:/x/p.jpg", signal));
+    for (let released = 0; released < films.length; released += 1) {
+      await waitFor(() => expect(pending.length).toBeGreaterThan(0));
+      pending.shift()?.();
+    }
+    await Promise.all(films);
+    expect(peak).toBe(POSTER_CONCURRENCY);
+  });
+
+  it("names 썸네일 꺼짐 from the server's 503 (no Pillow), shows the original, and clears once a thumbnail loads", async () => {
+    const off = "썸네일 꺼짐(Pillow 없음): 서버에 pip install 'rapidtriage[web]'로 Pillow를 설치하세요.";
+    let pillow = false;
+    installFetch({
+      "/source-thumbnail": () =>
+        pillow ? new Response("thumb", { status: 200 }) : jsonResponse({ detail: off }, 503),
+      "/source-file": () => new Response("original", { status: 200 }),
+    });
+    useThumbsOff.setState({ reason: null });
+    const fallback = await loadThumbBlob("run-1", "C:/x/a.jpg", new AbortController().signal);
+    expect(await (fallback as Blob).text()).toBe("original");
+    expect(useThumbsOff.getState().reason).toBe(off);
+    pillow = true;
+    await loadThumbBlob("run-1", "C:/x/b.jpg", new AbortController().signal);
+    expect(useThumbsOff.getState().reason).toBeNull();
   });
 });
 
@@ -290,6 +370,20 @@ describe("thumbnail model", () => {
     expect(sortThumbs(images, "name-asc").map((r) => r.rowKey)).toEqual(["a", "b", "c"]);
     expect(sortThumbs(images, "date-desc").map((r) => r.rowKey)).toEqual(["a", "b", "c"]);
     expect(sortThumbs(images, "size-asc").map((r) => r.rowKey)).toEqual(["b", "c", "a"]);
+  });
+
+  it("films join the grid: isVideoRow by extension or kind, isTileRow is both", () => {
+    const clip = row({ rowKey: "m", sourcePath: "C:/x/clip.mp4" });
+    const kindClip = row({ rowKey: "k", sourcePath: "C:/x/no-extension", artifactType: "media-video" });
+    const photo = row({ rowKey: "p", sourcePath: "C:/x/p.jpg" });
+    const sound = row({ rowKey: "s", sourcePath: "C:/x/s.mp3" });
+    const text = row({ rowKey: "t", sourcePath: "C:/x/notes.txt" });
+    expect([clip, kindClip].every(isVideoRow)).toBe(true);
+    expect([photo, sound, text].some(isVideoRow)).toBe(false);
+    // A film is not a still image: the gallery draws both, the image-only passes stay unchanged.
+    expect(isImageRow(clip)).toBe(false);
+    expect([clip, kindClip, photo].every(isTileRow)).toBe(true);
+    expect([sound, text].some(isTileRow)).toBe(false);
   });
 
   it("moves like an ARIA grid", () => {
@@ -385,6 +479,237 @@ describe("ThumbnailView", () => {
     );
     const thumb = calls.find((c) => c.url.includes("/source-thumbnail"));
     expect(new URL(thumb?.url ?? "", "http://x").searchParams.get("size")).toBe(String(THUMB_SIZE));
+  });
+
+  it("selects long, case-distinct references by their original row IDs", async () => {
+    const prefix = `C:\\${"section\\".repeat(520)}`;
+    const calls = installFetch({
+      "/files": () =>
+        jsonResponse({
+          candidates: [{ path: `${prefix}📷Age.png`, name: "📷Age.png", record_index: 27 }],
+          total: 1,
+        }),
+      "/artifacts": () =>
+        jsonResponse({
+          artifacts: {
+            "media-image": {
+              total: 1,
+              artifacts: [
+                {
+                  artifact_type: "media-image",
+                  record_index: 51,
+                  details: { source_path: `${prefix}📷age.png` },
+                },
+              ],
+            },
+          },
+        }),
+      "/media/similar": () => jsonResponse({ detail: "이미지 없음" }, 404),
+    });
+    renderQ(<ThumbnailView />);
+    const file = await screen.findByRole("gridcell", { name: /📷Age\.png/ });
+    act(() => file.focus());
+    fireEvent.click(screen.getByTestId("media-panel-similar"));
+    const requests = () =>
+      calls
+        .filter((call) => call.url.includes("/media/similar?"))
+        .map((call) => new URL(call.url, "http://x").searchParams);
+    await waitFor(() => expect(requests().at(-1)?.get("ref_id")).toBe("/candidates/27"));
+    const media = screen.getByRole("gridcell", { name: /📷age\.png/ });
+    act(() => media.focus());
+    await waitFor(() => expect(requests().at(-1)?.get("ref_id")).toBe("/media-image/51"));
+    expect(requests().every((params) => !params.has("ref") && params.toString().length < 100)).toBe(true);
+  });
+
+  it("사진 크기: a bigger tile asks the server for a bigger thumbnail and fits fewer per row", async () => {
+    const calls = installFetch({
+      "/files": () =>
+        jsonResponse({
+          candidates: names.map((name) => ({ path: `C:/case/${name}`, name, extension: name.split(".")[1] })),
+          total: names.length,
+        }),
+      "/source-thumbnail": () => new Response("thumb", { status: 200 }),
+    });
+    renderQ(<ThumbnailView />);
+    const grid = await screen.findByRole("grid", { name: /이미지 7개/ });
+    // 800 px / 152 px = 5 per row at 보통.
+    expect(grid.getAttribute("aria-colcount")).toBe("5");
+    await waitFor(() => expect(calls.some((c) => c.url.includes("/source-thumbnail"))).toBe(true));
+    const sizeOf = (c: { url: string }) => new URL(c.url, "http://x").searchParams.get("size");
+    expect(calls.filter((c) => c.url.includes("/source-thumbnail")).map(sizeOf)).toContain(
+      String(THUMB_SIZES.보통.request),
+    );
+
+    const before = calls.length;
+    fireEvent.change(screen.getByTestId("thumb-size"), { target: { value: "아주 크게" } });
+    // 800 px / 376 px = 2 per row, and the server renders the bigger edge.
+    await waitFor(() => expect(grid.getAttribute("aria-colcount")).toBe("2"));
+    await waitFor(() =>
+      expect(
+        calls
+          .slice(before)
+          .filter((c) => c.url.includes("/source-thumbnail"))
+          .map(sizeOf),
+      ).toContain(String(THUMB_SIZES["아주 크게"].request)),
+    );
+    // The choice survives a reload.
+    expect(useViewPrefs.getState().thumbSize).toBe("아주 크게");
+  });
+
+  it("J / K from the viewer walk the gallery: the next key is the next picture", async () => {
+    installFetch({
+      "/files": () =>
+        jsonResponse({
+          candidates: names.map((name) => ({ path: `C:/case/${name}`, name, extension: name.split(".")[1] })),
+          total: names.length,
+        }),
+      "/source-thumbnail": () => new Response("thumb", { status: 200 }),
+    });
+    renderQ(<ThumbnailView />);
+    const grid = await screen.findByRole("grid", { name: /이미지 7개/ });
+    const cells = () => Array.from(grid.querySelectorAll<HTMLElement>('[role="gridcell"]'));
+    await waitFor(() => expect(cells().length).toBe(7));
+    act(() => cells()[0]?.focus());
+    expect(useGridLocalStore.getState().target?.sourcePath).toBe("C:/case/a.jpg");
+    // The gallery registers itself as the row source, so 다음 행 / 이전 행 work from the viewer.
+    const stepCommands = verdictFlowCommands(null);
+    const next = stepCommands.find((c) => c.id === "navigate.row.next");
+    const prev = stepCommands.find((c) => c.id === "navigate.row.prev");
+    expect(next?.disabledReason?.(VIEW_CTX)).toBeUndefined();
+    act(() => void next?.run?.(VIEW_CTX));
+    await waitFor(() => expect(useGridLocalStore.getState().target?.sourcePath).toBe("C:/case/b.png"));
+    act(() => void prev?.run?.(VIEW_CTX));
+    await waitFor(() => expect(useGridLocalStore.getState().target?.sourcePath).toBe("C:/case/a.jpg"));
+  });
+
+  it("a verdict on a selection clears it, so the next key judges the picture on screen", async () => {
+    installFetch({
+      "/files": () =>
+        jsonResponse({
+          candidates: names.map((name) => ({ path: `C:/case/${name}`, name, extension: name.split(".")[1] })),
+          total: names.length,
+        }),
+      "/source-thumbnail": () => new Response("thumb", { status: 200 }),
+      "/case-db/ensure": () => jsonResponse({ database: "D:/out/rapidtriage-case.db", case_id: "run-out" }),
+      "/review-batch": () => jsonResponse({ ok: true }),
+    });
+    renderQ(<ThumbnailView />);
+    const grid = await screen.findByRole("grid", { name: /이미지 7개/ });
+    const cells = () => Array.from(grid.querySelectorAll<HTMLElement>('[role="gridcell"]'));
+    await waitFor(() => expect(cells().length).toBe(7));
+    act(() => cells()[0]?.focus());
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: " " });
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: "ArrowRight" });
+    await waitFor(() => expect(document.activeElement?.getAttribute("data-thumb-index")).toBe("1"));
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: " " });
+    expect(useGridLocalStore.getState().selectedKeys.size).toBe(2);
+
+    await act(() =>
+      runVerdict(null, "relevant", {
+        ctx: { runId: "run-1", selectedRowKeys: [...useGridLocalStore.getState().selectedKeys] },
+      }),
+    );
+    // The cursor moved past the batch, and the batch is no longer selected: the next R / X acts on
+    // c.gif, not again on a.jpg + b.png.
+    await waitFor(() => expect(useGridLocalStore.getState().target?.sourcePath).toBe("C:/case/c.gif"));
+    expect(useGridLocalStore.getState().selectedKeys.size).toBe(0);
+  });
+
+  it("at the loaded end with rows still unscanned, a step says 'unloaded', not 'none left'", async () => {
+    // A full page of pictures fills the viewport, so the automatic scan stops with rows left.
+    installFetch({
+      "/files": (url) => {
+        const offset = Number(url.searchParams.get("offset") ?? 0);
+        const limit = Number(url.searchParams.get("limit") ?? 0);
+        return jsonResponse({
+          candidates: Array.from({ length: Math.min(limit, 1000 - offset) }, (_, i) => ({
+            path: `C:/case/p${String(offset + i).padStart(4, "0")}.jpg`,
+            name: `p${String(offset + i).padStart(4, "0")}.jpg`,
+            extension: "jpg",
+          })),
+          total: 1000,
+        });
+      },
+      "/source-thumbnail": () => new Response("thumb", { status: 200 }),
+    });
+    renderQ(<ThumbnailView />);
+    const grid = await screen.findByRole("grid", { name: `썸네일 격자, 이미지 ${PAGE_SIZE}개` });
+    const first = await waitFor(() => {
+      const cell = grid.querySelector<HTMLElement>('[data-thumb-index="0"]');
+      expect(cell).not.toBeNull();
+      return cell as HTMLElement;
+    });
+    act(() => first.focus());
+    fireEvent.keyDown(first, { key: "End", ctrlKey: true });
+    const source = currentRowSource();
+    const lastPath = `C:/case/p${String(PAGE_SIZE - 1).padStart(4, "0")}.jpg`;
+    await waitFor(() => expect(source?.getFocusedRow?.()?.sourcePath).toBe(lastPath));
+    expect(source?.moveFocus?.({ step: 1, domFocus: false })).toBe("unloaded");
+    expect(source?.moveFocus?.({ unreviewed: true, domFocus: false })).toBe("unloaded");
+  });
+
+  it("더 불러오기 fetches at once, without waiting for a scroll to the end", async () => {
+    // The automatic scan reaches its ceiling; its last page is pictures enough to fill the screen.
+    const lastAuto = THUMB_AUTOLOAD_ROWS - PAGE_SIZE;
+    const calls = installFetch({
+      "/files": (url) => {
+        const offset = Number(url.searchParams.get("offset") ?? 0);
+        const limit = Number(url.searchParams.get("limit") ?? 0);
+        const ext = offset >= lastAuto ? "jpg" : "txt";
+        return jsonResponse({
+          candidates: Array.from({ length: limit }, (_, i) => ({
+            path: `C:/case/f${offset + i}.${ext}`,
+            name: `f${offset + i}.${ext}`,
+            extension: ext,
+          })),
+          total: THUMB_AUTOLOAD_ROWS * 2,
+        });
+      },
+      "/source-thumbnail": () => new Response("thumb", { status: 200 }),
+    });
+    renderQ(<ThumbnailView />);
+    const more = await screen.findByRole("button", { name: "더 불러오기" }, { timeout: 20_000 });
+    const offsets = () =>
+      calls
+        .filter((c) => c.url.includes("/files"))
+        .map((c) => Number(new URL(c.url, "http://x").searchParams.get("offset")));
+    // The scan stopped at its ceiling (the page past it is prefetched).
+    const scannedTo = Math.max(...offsets());
+    expect(scannedTo).toBeGreaterThanOrEqual(lastAuto);
+    fireEvent.click(more);
+    await waitFor(() => expect(Math.max(...offsets())).toBeGreaterThan(scannedTo));
+  }, 30_000);
+
+  it("a film the server cannot poster stays a placeholder that says why, never the whole original", async () => {
+    const calls = installFetch({
+      "/files": () =>
+        jsonResponse({
+          candidates: [
+            { path: "C:/case/dashcam1.mp4", name: "dashcam1.mp4", extension: "mp4", size: 2_000_000_000 },
+            { path: "C:/case/dashcam2.mov", name: "dashcam2.mov", extension: "mov", size: 2_000_000_000 },
+            { path: "C:/case/p.jpg", name: "p.jpg", extension: "jpg" },
+          ],
+          total: 3,
+        }),
+      // The server's own answer without the optional [dashcam] extra.
+      "/source-thumbnail": (url) =>
+        url.searchParams.get("path")?.endsWith(".jpg")
+          ? jsonResponse({ detail: "unsupported" }, 415)
+          : jsonResponse(
+              { detail: "video poster frames require OpenCV (pip install 'rapidtriage[dashcam]')" },
+              503,
+            ),
+      "/source-file": () => new Response("original", { status: 200 }),
+    });
+    renderQ(<ThumbnailView />);
+    await screen.findByRole("grid", { name: /이미지 3개/ });
+    await waitFor(() => expect(screen.getAllByText("영상 미리 보기 없음")).toHaveLength(2));
+    expect(screen.getAllByText("서버에 OpenCV 없음")).toHaveLength(2);
+    const originals = calls
+      .filter((c) => c.url.includes("/source-file"))
+      .map((c) => new URL(c.url, "http://x").searchParams.get("path"));
+    // The photograph may still fall back to its original; a film never does.
+    expect(originals).toEqual(["C:/case/p.jpg"]);
   });
 
   it("explains an empty node", async () => {

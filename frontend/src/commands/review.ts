@@ -16,21 +16,26 @@ import type { MarkAction, ViewerTarget } from "../contracts/viewer";
 import { applyReviewAction, type BatchAction, storeNotice } from "../features/grid/reviewActions";
 import { currentRowSource } from "../features/review/rowSource";
 import {
+  type ContextRow,
+  captureContextRow,
+  NO_CONTEXT_ROW_REASON,
   resolveTagKey,
   TAG_KEY_DIGITS,
   tagKeyReason,
   toggleCaseTagOnContextRow,
 } from "../features/review/tagKeys";
 import { useCaseTagStore } from "../features/review/tagStore";
-import { markDisabledReason, targetAsGridRow } from "../features/viewer/citation";
+import { markDisabledReason } from "../features/viewer/reviewTarget";
 import { useAppStore } from "../state/store";
 import { NO_RUN_REASON } from "./reasons";
 import { relabelCommand } from "./registry";
 import {
   ADVANCE_LABELS,
   ADVANCE_MODES,
+  ALL_SELECTED_HIDDEN_REASON,
   focusInViewer,
   NO_ROW_REASON,
+  reviewScope,
   runVerdict,
   UNLOADED_END,
   undoDisabledReason,
@@ -48,7 +53,7 @@ const MARKS: ReadonlyArray<{ action: MarkAction; label: string; shortcut?: strin
   { action: "excluded", label: "제외 표시", shortcut: KEY_MAP.markExcluded },
   { action: "needs-review", label: "재검토 표시", shortcut: KEY_MAP.markNeedsReview },
   { action: "bookmark", label: "북마크", shortcut: KEY_MAP.bookmark },
-  { action: "include-in-report", label: "보고서 포함 표시" },
+  { action: "include-in-report", label: "보고서 포함 표시", shortcut: KEY_MAP.markIncludeInReport },
 ];
 
 /** The row the tag keys act on: the viewer target (it follows grid focus). */
@@ -117,18 +122,18 @@ export function verdictFlowCommands(queryClient: QueryClient | null): Command[] 
   ];
 }
 
-/** Apply a mark or tag to the context row; refreshes cached grid pages of the run on success. */
+/** Apply a mark or tag to `context` (captured at the key press); refreshes cached grid pages of the run on success. */
 export async function applyToContextRow(
   queryClient: QueryClient | null,
+  { target, row }: ContextRow,
   action: BatchAction,
   label: string,
   tag?: string,
 ): Promise<void> {
-  const target = reviewTarget();
-  if (!target) throw new Error(NO_ROW_REASON);
-  // Prefer the grid's own row (exact pointer/case-db fields); otherwise derive it from the target.
-  const row = useAppStore.getState().viewerRow ?? targetAsGridRow(target);
-  const result = await applyReviewAction(target.runId, [row], action, tag ? { tag } : {});
+  const result = await applyReviewAction(target.runId, [row], action, {
+    ...(tag ? { tag } : {}),
+    surface: "shortcut",
+  });
   const text = `${label}: 1건 처리했습니다${storeNotice(result)}`;
   announce(text);
   useAppStore.getState().showNotice(text);
@@ -221,13 +226,20 @@ export function reviewCommands(queryClient: QueryClient | null): Command[] {
     group: "review",
     shortcut: String(level),
     icon: "tag",
-    disabledReason: (ctx) => reasonFor("relevant", ctx.runId) ?? tagKeyReason(ctx.runId, level),
+    disabledReason: (ctx) => {
+      // Like R/X/I/B: when every selected row is filtered out, the viewer's row is one of the
+      // hidden ones and must not be tagged either.
+      const scope = reviewScope(ctx);
+      if (scope.kind === "none" && scope.hidden > 0) return ALL_SELECTED_HIDDEN_REASON;
+      return reasonFor("relevant", ctx.runId) ?? tagKeyReason(ctx.runId, level);
+    },
     run: async () => {
-      const target = reviewTarget();
-      if (!target) throw new Error(NO_ROW_REASON);
-      const resolved = await resolveTagKey(target.runId, level);
-      if (resolved.tag) await toggleCaseTagOnContextRow(queryClient, resolved.tag);
-      else await applyToContextRow(queryClient, "tag", `태그 '${resolved.name}'`, resolved.name);
+      // The row is fixed at the key press: the bindings load below may outlast a cursor move.
+      const context = captureContextRow();
+      if (!context) throw new Error(NO_CONTEXT_ROW_REASON);
+      const resolved = await resolveTagKey(context.target.runId, level);
+      if (resolved.tag) await toggleCaseTagOnContextRow(queryClient, resolved.tag, context);
+      else await applyToContextRow(queryClient, context, "tag", `태그 '${resolved.name}'`, resolved.name);
     },
   });
   const priorities = PRIORITY_LEVELS.map((level) => tagKey(level, tagKeyCommandId(level)));

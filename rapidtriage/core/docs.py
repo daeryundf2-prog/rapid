@@ -23,6 +23,10 @@ from xml.etree import ElementTree as ET
 from ..artifacts import all_providers, collect_cached
 from ..artifacts.windows.antiforensics import redact_recovery_key_text
 from ..artifacts.windows.system_extras import redact_secret_store_text
+from . import collection_index
+from .artifacts import UNREADABLE_PARTIAL_STATUS, checked_artifact_row
+from .collection_scope import scopes as collection_scopes
+from .collector_errors import collector_error_entry
 from .doc_text import (
     OLE_SIGNATURE,
     DocumentText,
@@ -34,6 +38,7 @@ from .doc_text import (
     extract_pdf_document_text,
     extract_ppt_text,
     extract_xls_text,
+    read_document_bytes,
 )
 from .doc_text import (
     finalize as finalize_document_text,
@@ -149,7 +154,8 @@ def scan_document_candidates(
     candidates: list[DocumentCandidate] = []
     seen = 0
     guard = RootLinkGuard(input_root.root_path)
-    for dirpath, dirnames, files in os.walk(input_root.root_path):
+    index = collection_index.index_for(input_root.root_path)
+    for dirpath, dirnames, files in collection_index.document_walk(input_root.root_path):
         dirnames[:] = [name for name in dirnames if not is_tool_output_dir(Path(dirpath) / name)]
         for name in files:
             seen += 1
@@ -159,10 +165,25 @@ def scan_document_candidates(
             suffix = path.suffix.lower()
             if suffix not in SUPPORTED_DOC_EXTS:
                 continue
-            if not guard.allows(path):
-                continue  # a link out of the run root: never index the server's own files
+            change_reason = ""
             try:
+                if not guard.allows(path):
+                    entry = index.entry_for(str(path.absolute())) if index is not None else None
+                    if entry is None or not entry.visible:
+                        continue
+                    # An admitted file or its parent now points outside the root.
+                    raise collection_index.ChangedDuringCollectionError(path)
                 stat = path.stat()
+                if index is not None:
+                    stat = collection_index.validate_content(path) or stat
+            except collection_index.ChangedDuringCollectionError as exc:
+                collection_index.note_changed(path)
+                key = index.key(str(path.absolute()))
+                record = index.content.get(key) or index.entry_for(key)
+                if record is None or record.info is None:
+                    continue
+                stat = record.info
+                change_reason = str(exc)
             except OSError:
                 continue
             candidates.append(
@@ -172,6 +193,8 @@ def scan_document_candidates(
                     size=stat.st_size,
                     modified_at=dt.datetime.fromtimestamp(stat.st_mtime, tz=dt.timezone.utc).isoformat(),
                     modified_at_origin=origin,
+                    text_status="error" if change_reason else "",
+                    text_reason=change_reason,
                 )
             )
             if limit and len(candidates) >= limit:
@@ -301,9 +324,14 @@ def build_manifest(
             row = collect_summary_row(provider, progress_key)
             if progress is not None:
                 collection_status = str(row.get("collection_status") or "")
-                status = {"failed-isolated": "error", "cancelled-partial": "partial"}.get(collection_status, "completed")
-                if status == "partial" and not int(row.get("artifact_count") or 0):
-                    status = "cancelled"
+                status = {
+                    "failed-isolated": "error",
+                    "cancelled-partial": "partial",
+                    UNREADABLE_PARTIAL_STATUS: "partial",
+                }.get(collection_status, "completed")
+                if status == "partial" and collection_status != UNREADABLE_PARTIAL_STATUS:
+                    if not int(row.get("artifact_count") or 0):
+                        status = "cancelled"
                 stuck_thread = row.pop("provider_thread_left_running", None)
                 progress.provider_finished(
                     progress_key,
@@ -320,17 +348,16 @@ def build_manifest(
             "supported": provider.supported(),
         }
         try:
-            row["artifacts"] = [item.to_dict() for item in collect_cached(provider, root_path)]
+            indexed = collection_index.index_for(root_path) is not None
+            row["artifacts"] = [
+                checked_artifact_row(item.to_dict(), indexed=indexed)
+                for item in collect_cached(provider, root_path)
+            ]
         except Exception as exc:
             row["artifacts"] = []
             row["collection_status"] = "failed-isolated"
             row["parser_errors"] = [
-                {
-                    "kind": progress_key,
-                    "collector": str(provider.name),
-                    "error_type": type(exc).__name__,
-                    "message": str(exc),
-                }
+                collector_error_entry(exc, kind=progress_key, collector_name=str(provider.name))
             ]
             if progress is not None:
                 progress.provider_finished(progress_key, status="error", artifact_count=0)
@@ -342,6 +369,7 @@ def build_manifest(
     with ThreadPoolExecutor(
         max_workers=manifest_collect_workers(len(providers)),
         thread_name_prefix="rapidtriage-manifest",
+        initializer=collection_scopes.set, initargs=(collection_scopes.get(),),
     ) as executor:
         # executor.map yields in submission order, keeping the manifest
         # provider order deterministic regardless of completion order.
@@ -460,7 +488,10 @@ def run_docs_search(
             on_progress(done, f"문서 텍스트 추출 중 · {done:,}/{len(candidates):,}개")
         extraction_error = ""
         try:
-            result = extract_document_text(Path(candidate.path), candidate.kind)
+            path = Path(candidate.path)
+            if candidate.text_status == "error":
+                raise collection_index.ChangedDuringCollectionError(path)
+            result = extract_document_text(path, candidate.kind)
         except TextExtractionTooLarge as exc:
             result = DocumentText("", status="too-large", reason=f"{exc}")
             extraction_error = f"{type(exc).__name__}: {exc}"
@@ -470,9 +501,9 @@ def run_docs_search(
         except (OSError, UnicodeError, zipfile.BadZipFile, ET.ParseError, ValueError, struct.error, IndexError, KeyError) as exc:
             result = DocumentText("", status="error", reason=f"{type(exc).__name__}: {exc}")
             extraction_error = f"{type(exc).__name__}: {exc}"
-            extraction_errors.append(
-                document_extraction_error(candidate, "text-extraction-failed", exc, recoverable=True)
-            )
+            reason = ("changed-during-collection" if isinstance(exc, collection_index.ChangedDuringCollectionError)
+                      else "text-extraction-failed")
+            extraction_errors.append(document_extraction_error(candidate, reason, exc, recoverable=True))
         text = result.text
         candidate.text_status = result.status
         candidate.extraction_method = result.method
@@ -895,7 +926,12 @@ def extract_document_text(
     ``core.doc_text``; the other kinds wrap :func:`extract_text`. An OOXML
     file that is an OLE container is an encrypted Office document.
     """
-    result = _extract_document_text(path, kind, max_input_bytes=max_input_bytes)
+    collection_index.validate_content(path)
+    try:
+        result = _extract_document_text(path, kind, max_input_bytes=max_input_bytes)
+    finally:
+        # A parse failure can also be the first symptom of a concurrent edit.
+        collection_index.validate_content(path)
     redacted = redact_document_text(path, result.text)
     return result if redacted == result.text else replace(result, text=redacted)
 
@@ -917,7 +953,7 @@ def _extract_document_text(path: Path, kind: str, *, max_input_bytes: int) -> Do
     if kind == "pdf":
         return extract_pdf_document_text(path)
     if kind in OFFICE_OPEN_XML_EXTS or kind in HANCOM_OOXML_KINDS or kind in OPEN_DOCUMENT_EXTS:
-        with path.open("rb") as handle:
+        with collection_index.open_content(path) as handle:
             head = handle.read(8)
         if head == OLE_SIGNATURE:
             if kind in HANCOM_OOXML_KINDS:
@@ -997,7 +1033,7 @@ def _extract_text(
     if kind in HANCOM_OOXML_KINDS:
         kind = HANCOM_OOXML_KINDS[kind]
     if kind in TEXT_EXTS:
-        return decode_text_bytes(path.read_bytes())
+        return decode_text_bytes(read_document_bytes(path))
     if kind == "eml":
         return _extract_eml_text(path)
     if kind == "mbox":
@@ -1007,7 +1043,7 @@ def _extract_text(
     if kind in {"ost", "pst"}:
         return _extract_bounded_container_text(path)
     if kind in HTML_EXTS:
-        return _strip_markup(decode_text_bytes(path.read_bytes()))
+        return _strip_markup(decode_text_bytes(read_document_bytes(path)))
     if kind in OFFICE_OPEN_XML_EXTS:
         return _extract_office_open_xml_text(
             path,
@@ -1066,7 +1102,7 @@ def _extract_office_open_xml_text(
         "pptx": ("ppt/slides/slide",),
         "xlsx": ("xl/sharedStrings.xml", "xl/worksheets/sheet"),
     }[kind]
-    with zipfile.ZipFile(path) as archive:
+    with collection_index.open_content(path) as stream, zipfile.ZipFile(stream) as archive:
         texts = []
         names = [
             name
@@ -1093,7 +1129,7 @@ def _extract_open_document_text(
     max_total_bytes: int = MAX_ZIP_TEXT_TOTAL_BYTES,
     max_member_count: int = MAX_ZIP_TEXT_MEMBER_COUNT,
 ) -> str:
-    with zipfile.ZipFile(path) as archive:
+    with collection_index.open_content(path) as stream, zipfile.ZipFile(stream) as archive:
         if "content.xml" not in archive.namelist():
             return ""
         _check_zip_member_limits(
@@ -1129,7 +1165,7 @@ def _extract_pdf_text(
     PDF (and a multi-GB docs index) without adding readable text. A file
     without any stream (rare hand-written PDFs) is still scanned whole.
     """
-    data = path.read_bytes()
+    data = read_document_bytes(path)
     snippets: list[str] = []
     found_stream = False
     for match in _PDF_STREAM_RE.finditer(data):
@@ -1189,7 +1225,7 @@ def _extract_pdf_literal_strings(blob: bytes) -> list[str]:
 
 
 def _extract_rtf_text(path: Path) -> str:
-    text = path.read_text(encoding="utf-8", errors="ignore")
+    text = read_document_bytes(path).decode("utf-8", errors="ignore")
     text = re.sub(r"\\'[0-9a-fA-F]{2}", " ", text)
     text = re.sub(r"\\[a-zA-Z]+\d* ?", " ", text)
     text = text.replace("{", " ").replace("}", " ")
@@ -1197,12 +1233,12 @@ def _extract_rtf_text(path: Path) -> str:
 
 
 def _extract_eml_text(path: Path) -> str:
-    message = email.message_from_bytes(path.read_bytes(), policy=policy.default)
+    message = email.message_from_bytes(read_document_bytes(path), policy=policy.default)
     return _email_message_to_text(message)
 
 
 def _extract_mbox_text(path: Path, *, message_limit: int = 25) -> str:
-    data = path.read_bytes()
+    data = read_document_bytes(path)
     chunks = re.split(rb"\n(?=From [^\n]+\n)", data)
     texts: list[str] = []
     for chunk in chunks[:message_limit]:
@@ -1222,7 +1258,7 @@ def _extract_bounded_container_text(path: Path, *, scan_limit: int = BOUNDED_MAI
 
 
 def _read_prefix(path: Path, limit: int) -> bytes:
-    with path.open("rb") as handle:
+    with collection_index.open_content(path) as handle:
         return handle.read(limit)
 
 

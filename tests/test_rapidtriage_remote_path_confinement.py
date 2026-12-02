@@ -38,6 +38,7 @@ from rapidtriage.core import local_paths
 from rapidtriage.core.docs import scan_document_candidates
 from rapidtriage.core.files import iter_evidence_paths
 from rapidtriage.core.jobs import RunJobStore
+from tests import no_browser  # noqa: F401 - no test opens a real browser
 
 TOKEN = "remote-path-test-token"
 ROOTS_ENV = "RAPIDTRIAGE_ANALYSIS_ROOTS"
@@ -140,6 +141,55 @@ class RemotePathConfinementTests(unittest.TestCase):
         for response in (rules, feeds):
             self.assertEqual(response.status_code, 422, response.text)
         self.assertEqual(self.store.list(), [])
+
+    # --- fix 1b: rule file / known-good feed with no server roots set ------------------
+
+    def test_rules_and_feeds_outside_the_run_folders_are_refused_without_roots(self) -> None:
+        # Without the server roots these two paths were unchecked: the rule file was read and
+        # parsed, and the feed's bytes were copied into the output folder the output-file API
+        # serves (archive_known_good_feeds) -- any server file for whoever holds a token.
+        secret_rules = self.home / "secrets" / "id_fake.yaml"
+        secret_rules.write_bytes(SECRET.encode("utf-8"))
+        with self._no_roots():
+            rules = self._run(self.case_dir, self.output_root / "n1", rules=str(secret_rules))
+            feeds = self._run(self.case_dir, self.output_root / "n2", known_good_hash_feeds=[str(self.secret)])
+        for response in (rules, feeds):
+            self.assertEqual(response.status_code, 422, response.text)
+            self.assertIn("허용 범위", response.json()["detail"])
+            self.assertNotIn(SECRET.strip(), response.text)
+        self.assertEqual(self.store.list(), [])
+        self.assertEqual(files_under(self.output_root), set())
+
+    def test_a_feed_inside_the_run_folders_is_accepted_without_roots(self) -> None:
+        feed = self.case_dir / "known-good.csv"
+        feed.write_text(f"{'a' * 64}\n", encoding="utf-8")
+        with self._no_roots():
+            response = self._run(self.case_dir, self.output_root / "ok", known_good_hash_feeds=[str(feed)])
+        self.assertEqual(response.status_code, 202, response.text)
+        self.assertEqual(self.store.list()[0].request.known_good_hash_feeds, (str(feed),))
+
+    def test_a_feed_under_the_server_roots_outside_the_run_folders_is_accepted(self) -> None:
+        # The operator's roots stay the wider allowance: a shared feed next to the cases is fine.
+        feed = self.evidence / "known-good.csv"
+        feed.write_text(f"{'b' * 64}\n", encoding="utf-8")
+        with self._roots():
+            response = self._run(self.case_dir, self.output_root / "ok2", known_good_hash_feeds=[str(feed)])
+        self.assertEqual(response.status_code, 202, response.text)
+        self.assertEqual(self.store.list()[0].request.known_good_hash_feeds, (str(feed),))
+
+    def test_a_feed_or_rule_file_of_an_unsupported_kind_is_400(self) -> None:
+        # In the allowed folders too, only what the readers parse: not a key file or a database.
+        key = self.case_dir / "id_fake_key"
+        key.write_bytes(SECRET.encode("utf-8"))
+        with self._roots():
+            feeds = self._run(self.case_dir, self.output_root / "s1", known_good_hash_feeds=[str(key)])
+            rules = self._run(self.case_dir, self.output_root / "s2", rules=str(key))
+        for response in (feeds, rules):
+            self.assertEqual(response.status_code, 400, response.text)
+            self.assertIn("형식을 지원하지 않습니다", response.json()["detail"])
+            self.assertNotIn(SECRET.strip(), response.text)
+        self.assertEqual(self.store.list(), [])
+        self.assertEqual(files_under(self.output_root), set())
 
     def test_run_inside_roots_is_accepted_and_serves_its_evidence(self) -> None:
         with self._roots():
@@ -404,6 +454,236 @@ class EvidenceWalkLinkTests(unittest.TestCase):
         documents = {Path(candidate.path).name for candidate in scan_document_candidates(self.root)}
         for names in (cached, uncached, documents):
             self.assertEqual(names, {"note.txt", "in_link.txt"})
+
+
+@unittest.skipUnless(HAS_FASTAPI, "fastapi is required for RapidTriage API tests")
+class SameFolderSpellingTests(unittest.TestCase):
+    """D30 #18: an allowed file named through another spelling of the same folder is the same file."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name)  # unresolved: /var vs /private/var on macOS is a spelling too
+        self.case = self.base / "Evidence"
+        self.case.mkdir()
+        self.feed = self.case / "demo.csv"
+        self.feed.write_text("a" * 64 + "\n", encoding="utf-8")
+        saved = {key: os.environ.pop(key) for key in (ROOTS_ENV, OUTPUT_ROOTS_ENV) if key in os.environ}
+        self.addCleanup(os.environ.update, saved)
+
+    def check(self, root: Path, feed: Path):
+        from fastapi import HTTPException
+
+        from rapidtriage.api.app.routes_runs import checked_run_inputs
+
+        try:
+            return checked_run_inputs(
+                str(root), None, [str(feed)], mode="fraud", read_only=True, output_dir=str(self.base / "out")
+            )[3]
+        except HTTPException as exc:
+            return exc.status_code
+
+    def test_a_case_variant_follows_what_the_volume_says(self) -> None:
+        variant = self.base / "evidence" / "demo.csv"
+        if variant.exists() and variant.samefile(self.feed):
+            self.assertEqual(self.check(self.case, variant), (str(self.feed),))
+        else:
+            (self.base / "evidence").mkdir()
+            variant.write_text("b" * 64 + "\n", encoding="utf-8")
+            self.assertEqual(self.check(self.case, variant), 422)
+
+    def test_a_root_spelling_wins_over_the_one_the_caller_typed(self) -> None:
+        """A path already inside a root still takes the root's spelling.
+
+        ``evidence`` *is* under ``Evidence`` where paths compare case-folded, so the early
+        "already inside" return handed back the caller's spelling and the run recorded a folder
+        name the examiner never allowed.
+
+        ``PureWindowsPath`` gives that comparison on any machine — this holds without a Windows
+        volume, and the Windows CI job that caught it stays green for the same reason.
+        """
+        from rapidtriage.api.app.analyses import same_folder_spelling
+
+        root = PureWindowsPath(r"C:\cases\Evidence")
+        typed = PureWindowsPath(r"C:\cases\evidence\sub\demo.csv")
+        self.assertTrue(typed.is_relative_to(root), "the flavour under test must compare case-folded")
+        # Compared as text on purpose: these paths are *equal* to each other, which is the whole
+        # problem — what differs is the spelling that gets recorded.
+        self.assertEqual(str(same_folder_spelling(typed, [root])), r"C:\cases\Evidence\sub\demo.csv")
+
+    def test_the_deepest_root_is_the_one_whose_spelling_is_taken(self) -> None:
+        from rapidtriage.api.app.analyses import same_folder_spelling
+
+        outer = PureWindowsPath(r"C:\Cases")
+        inner = PureWindowsPath(r"C:\cases\Evidence")
+        typed = PureWindowsPath(r"C:\CASES\EVIDENCE\demo.csv")
+        self.assertEqual(str(same_folder_spelling(typed, [outer, inner])), r"C:\cases\Evidence\demo.csv")
+
+    def test_a_path_whose_spelling_already_matches_is_left_alone(self) -> None:
+        from rapidtriage.api.app.analyses import same_folder_spelling
+
+        feed = self.case / "sub" / "demo.csv"
+        self.assertEqual(str(same_folder_spelling(feed, [self.case])), str(feed))
+        self.assertEqual(str(same_folder_spelling(feed, [self.base])), str(feed))
+
+    def test_a_link_spelling_outside_the_roots_is_refused_before_it_is_followed(self) -> None:
+        # PR #163 review P3: the outside part is lstat-ed, never followed (a link there could
+        # name a network share), and a link is refused as before #18.
+        symlink_or_skip(self, self.base / "alias", self.case)
+        with patch.object(os.path, "samefile", wraps=os.path.samefile) as samefile:
+            self.assertEqual(self.check(self.case, self.base / "alias" / "demo.csv"), 422)
+        followed = [call for call in samefile.call_args_list if "alias" in str(call)]
+        self.assertEqual(followed, [])
+
+    def test_a_lookalike_folder_outside_the_roots_is_still_refused(self) -> None:
+        other = self.base / "Evidence-other"
+        other.mkdir()
+        (other / "demo.csv").write_text("c" * 64 + "\n", encoding="utf-8")
+        self.assertEqual(self.check(self.case, other / "demo.csv"), 422)
+
+
+@unittest.skipUnless(HAS_FASTAPI, "fastapi is required for RapidTriage API tests")
+class OutsideLinkRepointTests(unittest.TestCase):
+    """PR #163 review P1: a link outside the roots must never be the stored path of an approved root."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        base = Path(tmp.name).resolve()
+        self.allowed = base / "allowed"
+        self.allowed.mkdir()
+        (self.allowed / "f.txt").write_text("evidence\n", encoding="utf-8")
+        self.out_root = base / "outroot"
+        (self.out_root / "o").mkdir(parents=True)
+        self.secret = base / "secret"
+        (self.secret / "o").mkdir(parents=True)
+        (self.secret / "f.txt").write_text(SECRET, encoding="utf-8")
+        self.writable = base / "user-writable"
+        self.writable.mkdir()
+        self.env = patch.dict(os.environ, {ROOTS_ENV: str(self.allowed), OUTPUT_ROOTS_ENV: str(self.out_root)})
+        self.env.start()
+        self.addCleanup(self.env.stop)
+
+    def approve_then_repoint(self, link: Path, target: Path, check, new_target: Path) -> str | None:
+        """The approved path after the link is re-pointed, or ``None`` when the link was refused."""
+        from fastapi import HTTPException
+
+        symlink_or_skip(self, link, target)
+        try:
+            approved = check(str(link))
+        except HTTPException as exc:
+            self.assertEqual(exc.status_code, 422)
+            return None
+        link.unlink()
+        link.symlink_to(new_target, target_is_directory=True)
+        return approved
+
+    def test_an_evidence_root_through_an_outside_link_cannot_be_repointed_outside(self) -> None:
+        from rapidtriage.api.app.case_workspace import checked_local_path
+
+        approved = self.approve_then_repoint(
+            self.writable / "lnk", self.allowed,
+            lambda raw: checked_local_path(raw, label="런 증거", confine_to_analysis_roots=True), self.secret,
+        )
+        if approved is not None:
+            self.assertNotIn(SECRET, (Path(approved) / "f.txt").read_text(encoding="utf-8"))
+
+    def test_an_output_folder_through_an_outside_link_cannot_be_repointed_outside(self) -> None:
+        from rapidtriage.api.app.case_workspace import checked_output_path
+
+        approved = self.approve_then_repoint(
+            self.writable / "olnk", self.out_root,
+            lambda raw: checked_output_path(raw + "/o", label="출력 폴더"), self.secret,
+        )
+        if approved is not None:
+            self.assertTrue(Path(approved).resolve().is_relative_to(self.out_root))
+
+
+@unittest.skipUnless(HAS_FASTAPI, "fastapi is required for RapidTriage API tests")
+class RetryInputFileTests(unittest.TestCase):
+    """D30 #19: a fresh retry may read the files the first request had approved in its own output folder."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        base = Path(tmp.name).resolve()
+        self.case = base / "evidence" / "case1"
+        self.case.mkdir(parents=True)
+        self.output_root = base / "out-root"
+        self.output = self.output_root / "run1"
+        self.output.mkdir(parents=True)
+        self.feed = self.output / "known-good.sha256"
+        self.feed.write_text("a" * 64 + "\n", encoding="utf-8")
+        self.secret = base / "home" / "secret.sha256"
+        self.secret.parent.mkdir()
+        self.secret.write_text("b" * 64 + "\n", encoding="utf-8")
+        saved = {key: os.environ.pop(key) for key in (ROOTS_ENV, OUTPUT_ROOTS_ENV) if key in os.environ}
+        self.addCleanup(os.environ.update, saved)
+
+    def retry(self, feed: Path, *, resume: bool):
+        from fastapi import HTTPException
+
+        from rapidtriage.api.app.routes_runs import check_retry_paths
+        from rapidtriage.core.jobs import RunJob, RunRequest
+
+        request = RunRequest(
+            root=str(self.case), mode="fraud", read_only=True, output_dir=str(self.output),
+            known_good_hash_feeds=(str(feed),),
+        )
+        try:
+            check_retry_paths(RunJob(run_id="synthetic", request=request), resume=resume)
+            return "accepted"
+        except HTTPException as exc:
+            return exc.status_code
+
+    def test_fresh_retry_and_resume_both_accept_the_first_requests_output_folder_feed(self) -> None:
+        from rapidtriage.api.app.routes_runs import checked_run_inputs
+
+        checked_run_inputs(
+            str(self.case), None, [str(self.feed)], mode="fraud", read_only=True, output_dir=str(self.output)
+        )
+        self.assertEqual(self.retry(self.feed, resume=True), "accepted")
+        self.assertEqual(self.retry(self.feed, resume=False), "accepted")
+
+    def test_the_old_output_folder_is_not_trusted_once_it_is_outside_the_output_roots(self) -> None:
+        other_root = self.output_root.parent / "other-root"
+        other_root.mkdir()
+        with patch.dict(os.environ, {OUTPUT_ROOTS_ENV: str(other_root)}):
+            self.assertEqual(self.retry(self.feed, resume=False), 422)
+
+    def test_a_stored_feed_outside_every_approved_folder_is_still_refused(self) -> None:
+        self.assertEqual(self.retry(self.secret, resume=False), 422)
+
+    def test_a_retry_of_a_retry_and_its_resume_follow_the_chain_to_the_first_request(self) -> None:
+        # PR #163 review P2: retries copy the feed path while the output folder moves.
+        from dataclasses import replace
+
+        from fastapi import HTTPException
+
+        from rapidtriage.api.app.routes_runs import check_retry_paths
+        from rapidtriage.core.jobs import RunJob, RunRequest, fresh_retry_output_dir
+
+        first = RunJob(run_id="run1", request=RunRequest(
+            root=str(self.case), mode="fraud", read_only=True, output_dir=str(self.output),
+            known_good_hash_feeds=(str(self.feed),),
+        ))
+        jobs = {"run1": first}
+        previous = first
+        for index in range(2):
+            retried = RunJob(
+                run_id=f"retry{index + 1}",
+                request=replace(previous.request, output_dir=fresh_retry_output_dir(previous)),
+                retry_of_run_id=previous.run_id,
+            )
+            jobs[retried.run_id] = retried
+            previous = retried
+        for run_id in ("retry1", "retry2"):
+            for resume in (False, True):
+                with self.subTest(run_id=run_id, resume=resume):
+                    check_retry_paths(jobs[run_id], resume=resume, lookup=jobs.get)
+        # Without the chain the stored feed is outside the retried run's folders.
+        with self.assertRaises(HTTPException):
+            check_retry_paths(jobs["retry2"], resume=False)
 
 
 class RemoteModeRequiresRootsTests(unittest.TestCase):

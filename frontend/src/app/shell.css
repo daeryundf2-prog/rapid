@@ -205,6 +205,13 @@ kbd {
   background: var(--surface-0);
 }
 
+/* The left panel has no inner scroller: a tree taller than the window scrolls the panel itself
+   (docked and in the narrow drawer alike). */
+.pane-frame[data-testid="tree-region"] {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
 /* Viewer pane (탐색·검토, wide): the viewer, or the 36px rail while collapsed. */
 .viewer-slot {
   flex: 1;
@@ -313,6 +320,12 @@ kbd {
 .resize-handle[data-resize-handle-state="drag"]::after,
 .resize-handle:focus-visible::after {
   background: var(--accent);
+}
+
+/* Wait pill (components/WaitPanel): at the foot of the tree pane, not of the (longer) tree.
+   Here, not in the lazy tree.css: the region exists on stages that never load the tree. */
+[data-testid="tree-region"] {
+  position: relative;
 }
 
 /* Light-surfaced modes (라이트, 고대비 라이트) surface tiers (review #23): navigation (stage rail,
@@ -528,10 +541,11 @@ kbd {
 }
 
 .global-search-icon {
+  display: inline-flex;
   position: absolute;
   left: var(--space-2);
   color: var(--text-muted);
-  pointer-events: none;
+  cursor: text;
 }
 
 /* Search options: an icon button at the end of the search field. */
@@ -1522,6 +1536,12 @@ kbd {
 
 .break-all {
   word-break: break-all;
+}
+
+/* A long value in a table cell (an output folder) wraps inside the cell instead of pushing the
+   table past its card: the cell's nowrap + ellipsis would otherwise beat .break-all. */
+.data-table td.break-all {
+  white-space: normal;
 }
 
 .vtable {

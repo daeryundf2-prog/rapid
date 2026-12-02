@@ -499,3 +499,22 @@ describe("MetaView evidence-first record (viewer redesign)", () => {
     expect(document.body.textContent).not.toContain("\u4e00\u9fa5\ua000");
   });
 });
+
+describe("값 없는 줄은 그리지 않는다 (440px chrome)", () => {
+  it("파일·검증·리뷰 섹션은 값이 있는 줄만 낸다", () => {
+    show({});
+    const file = screen.getByRole("region", { name: "파일 정보" });
+    expect(Array.from(file.querySelectorAll("dt")).map((dt) => dt.textContent)).toEqual(["경로"]);
+    expect(file.textContent).not.toContain("—");
+    const checked = screen.getByRole("region", { name: "검증 상태" });
+    expect(Array.from(checked.querySelectorAll("dt")).map((dt) => dt.textContent)).toEqual(["해시 상태"]);
+    const review = screen.getByRole("region", { name: "리뷰 상태" });
+    expect(Array.from(review.querySelectorAll("dt")).map((dt) => dt.textContent)).toEqual(["상태"]);
+  });
+
+  it("컨테이너 파일 해시: 제목이 고지문을 대신한다", () => {
+    show({});
+    const hash = screen.getByRole("region", { name: "컨테이너 파일 해시" });
+    expect(hash.textContent).not.toContain("레코드가 들어 있는 원본 파일 전체의 해시입니다");
+  });
+});

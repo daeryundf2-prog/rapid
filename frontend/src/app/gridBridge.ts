@@ -13,8 +13,10 @@ import { expandViewerPane, focusViewer, MAIN_ID } from "../commands/builtin";
 import type { CollectionQuery, CollectionRef } from "../contracts/collection";
 import { encodeRowRef, type RowRef } from "../contracts/rowRef";
 import type { ViewerTarget } from "../contracts/viewer";
-import { useSearchState } from "../features/case/searchState";
+import { parseSearchQuery, useSearchState } from "../features/case/searchState";
 import { type RouteState, useGridLocalStore } from "../features/grid/adapter";
+import { parseSearchInput, searchSpecOf } from "../features/search/queryModel";
+import { usePopoutHost } from "../features/viewer/popout/host";
 import { collectionChanged, stageHasViewer, stageOf } from "../router";
 import { useAppStore } from "../state/store";
 
@@ -41,17 +43,19 @@ function sameCollection(a: CollectionRef, b: CollectionRef): boolean {
   );
 }
 
-/** Search spec for the grid from the routed keywords + S4's options popover. */
+/**
+ * Search spec for the grid: the routed searches (chips, `"phrases"` kept whole, their combine)
+ * + every option S4's popover shows, so what is displayed is what is requested (D30-5).
+ */
 export function searchSpec(q: string | undefined): CollectionQuery["search"] {
-  const keywords = (q ?? "").split(/[\s,]+/).filter(Boolean);
-  if (keywords.length === 0) return undefined;
   const { options } = useSearchState.getState();
-  return {
-    keywords,
-    mode: options.mode,
-    sources: options.sources.length ? options.sources : undefined,
-    hideKnownGood: options.hideKnownGood,
-  };
+  // A regex owns its own commas and spaces (`a{2,4}`): the whole text is one pattern, never chips.
+  const selection =
+    options.mode === "regex"
+      ? { searches: parseSearchQuery(q, "regex"), combine: "any" as const }
+      : parseSearchInput(q ?? "");
+  if (selection.searches.length === 0) return undefined;
+  return searchSpecOf(selection, options);
 }
 
 /** The grid route the shell route implies. */
@@ -115,6 +119,8 @@ export function connectGridToShell(): () => void {
   document.addEventListener("pointerdown", markTouched, true);
 
   const offApp = useAppStore.subscribe((state, prev) => {
+    // Another run: the previous run's search draft must not reach this run's request (D30-6).
+    if (state.route.runId !== prev.route.runId) useSearchState.getState().enterRun(state.route.runId);
     // A new collection, server order or filter re-resolves the focused row from `row=`:
     // until the analyst moves again, automatic focus must not rewrite the URL row.
     if (
@@ -180,7 +186,8 @@ export function connectGridToShell(): () => void {
       const pendingDeepLink =
         !userTouchedGrid &&
         app.route.row !== undefined &&
-        app.route.row.collection === app.route.collection &&
+        // A search hit keeps its own collection in its ref (files, artifacts, …).
+        (app.route.row.collection === app.route.collection || app.route.collection === "search") &&
         rowKey(app.route.row) !== rowKey(grid.target.ref);
       if (pendingDeepLink) {
         // Auto-focus of row 0 before the grid restores the `row=` deep link: ignore it.
@@ -211,7 +218,9 @@ export function connectGridToShell(): () => void {
       const s = useAppStore.getState();
       if (s.viewerIsDrawer) s.setOverlay("viewerDrawer", true);
       else expandViewerPane();
-      focusViewer();
+      // Viewer in its own window: no Viewer here to take the request, and a pending one would
+      // pull focus off the grid when that window closes and the pane's Viewer mounts.
+      if (usePopoutHost.getState().status !== "open") focusViewer();
     }
   });
 

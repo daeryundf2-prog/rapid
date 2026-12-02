@@ -44,6 +44,7 @@ from .native_engines import (
     ENGINE_CHOICES,
     PYTHON,
     RUST,
+    capture_native_import,
     requested_engine,
     stale_build_problem,
     warn_auto_fallback,
@@ -53,7 +54,7 @@ MEMSCAN_ENGINE_ENV = "RAPIDTRIAGE_MEMSCAN_ENGINE"
 MEMSCAN_THREADS_ENV = "RAPIDTRIAGE_MEMSCAN_THREADS"
 MEMSCAN_NATIVE_MODULE = "rapid_memscan_native"
 # Must equal ABI_VERSION in engines/rust/crates/rapid-memscan/src/lib.rs.
-MEMSCAN_NATIVE_ABI_VERSION = 2
+MEMSCAN_NATIVE_ABI_VERSION = 4
 # engines/rust/crates/rapid-memscan version this package was checked against
 # (tests/test_memscan_rust_parity.py); bump both together.
 MEMSCAN_NATIVE_VERSION = "0.1.0"
@@ -80,7 +81,8 @@ def load_memscan_extension() -> tuple[ModuleType | None, str]:
         if str(NATIVE_DIR) not in sys.path:
             sys.path.insert(0, str(NATIVE_DIR))
         try:
-            module: ModuleType | None = importlib.import_module(MEMSCAN_NATIVE_MODULE)
+            with capture_native_import(MEMSCAN_NATIVE_MODULE):
+                module: ModuleType | None = importlib.import_module(MEMSCAN_NATIVE_MODULE)
             problem = ""
         except ImportError as exc:
             module, problem = None, f"import-failed: {exc}"

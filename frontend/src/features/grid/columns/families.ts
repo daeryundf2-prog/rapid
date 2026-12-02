@@ -14,6 +14,7 @@ import { clipValue, flatValue } from "../../../utils/flatValue";
 import { formatGridTime, preciseTimeOf } from "../../../utils/time";
 import { timestampKindLabel } from "../../../utils/timeKinds";
 import { deriveColumn, missingText } from "../../derived/derivedFields";
+import { riskFlagsText } from "../../filters/riskFlagLabels";
 import { artifactTypeLabel } from "../../filters/typeLabels";
 import {
   type CatalogColumn,
@@ -423,6 +424,10 @@ export function catalogColumn(def: CatalogColumn, aux = false): ColumnSpec {
     value: (row) => {
       const hit = read(row);
       if (!hit) return null;
+      // 위험 표시는 기계 코드 목록이다: 읽을 수 있는 이름으로 바꾼다(모르는 값은 원문 그대로).
+      if (def.key === "risk_flags" && Array.isArray(hit.value)) {
+        return riskFlagsText(hit.value.map((item) => String(item)));
+      }
       return typeof hit.value === "number" ? hit.value : flatValue(hit.value);
     },
     format: (row) => {
@@ -526,9 +531,50 @@ export function familyLayout(family: CatalogFamily, parts: FamilyLayoutParts): C
   ];
 }
 
-/** Priority of a family layout (responsive hiding, empty columns go first): 항목 > 특이사항 > core. */
+/** 사람을 가리키는 semantic 태그(누가): 계정 · 사람 · 자격 증명 (MONO_FORMATS 와 같은 꼴). */
+const WHO_SEMANTICS: ReadonlySet<string> = new Set([
+  "account",
+  "person",
+  "person_sender",
+  "person_recipient",
+  "credential",
+]);
+/** 실행된 것(무엇을): 경로 · 주소 semantic 과 명령줄 계열 키. */
+const WHAT_SEMANTICS: ReadonlySet<string> = new Set(["path", "url"]);
+const COMMAND_KEY = /(^|_)(command|command_line|cmdline)(_|$)/;
+
+/**
+ * 조사 질문별 core 열 등급 (낮을수록 좁은 폭에서 오래 남는다): 언제(시각) > 무엇(파생 요약) >
+ * 누가(계정) > 무엇을(경로·명령줄) > 메시지 > 어디(장치·IP) > 그 밖(카탈로그 순서 그대로).
+ * semantic 태그가 없는 열은 서로의 상대 순서를 바꾸지 않으므로, 식별자 열(레코드 ID …)은
+ * 카탈로그 순서 그대로 뒤에 남아 계정·명령줄보다 먼저 숨는다.
+ */
+function coreColumnRank(def: CatalogColumn): number {
+  if (def.format === "time") return 0;
+  if (def.derive) return 1;
+  if (WHO_SEMANTICS.has(def.semantic ?? "")) return 2;
+  if (WHAT_SEMANTICS.has(def.semantic ?? "") || COMMAND_KEY.test(def.key)) return 3;
+  if (def.semantic === "device") return 5;
+  return 6;
+}
+
+/** 이벤트 로그 레이아웃이 기본 열로 두는 메시지 열(artifacts.ts); 다른 패밀리에서는 숨어 있다. */
+const MESSAGE_COLUMN_ID = "detail";
+const MESSAGE_COLUMN_RANK = 4;
+
+/**
+ * Priority of a family layout (responsive hiding, empty columns go first): 항목 > 특이사항 >
+ * core 열을 증거 가치 순으로(coreColumnRank, 같은 등급이면 카탈로그 순서) > 선별 > 유형.
+ */
 export function familyWidthPriority(family: CatalogFamily): string[] {
-  return ["title", "flags", ...family.core_columns.map((def) => familyColumnId(def.key)), "review", "type"];
+  const ranked = family.core_columns.map((def, index) => ({
+    id: familyColumnId(def.key),
+    rank: coreColumnRank(def),
+    index,
+  }));
+  ranked.push({ id: MESSAGE_COLUMN_ID, rank: MESSAGE_COLUMN_RANK, index: ranked.length });
+  ranked.sort((a, b) => a.rank - b.rank || a.index - b.index);
+  return ["title", "flags", ...ranked.map((column) => column.id), "review", "type"];
 }
 
 /** Column ids of a family's auxiliary columns (열 선택 › 카탈로그 보조 열 모두 추가/제거). */
@@ -610,6 +656,7 @@ function summaryColumn(
     minWidth: 120,
     presets: ["analysis", "compact", "axiom"],
     filterKind: "text",
+    stacked: true,
     ...(options.time ? { zoneInHeader: true } : {}),
     value: (row) => pick(row)?.value ?? null,
     format: (row) => {

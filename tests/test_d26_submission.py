@@ -42,6 +42,9 @@ from rapidtriage.core.case import (
     load_source_payload,
     source_row_sha256,
 )
+from rapidtriage.core.case_db import CaseDatabase, update_case_tag
+from rapidtriage.core.files import run_files_scan
+from rapidtriage.core.run.persist import CASE_DB_FILE_NAME, run_case_id
 from rapidtriage.core.schema_validation import load_schema, validate
 from rapidtriage.core.submission import build_submission_manifest
 from tests.test_d16_ntfs_usb import HiveWriter, Key, storage, usb
@@ -323,7 +326,7 @@ class ExtraRowReMatchTests(unittest.TestCase):
             evidence.write_text("synthetic", encoding="utf-8")
             row = {"path": str(evidence), "name": "evidence.txt", "size": 9}
             files_json = base / "files.json"
-            files_json.write_text(json.dumps({"command": "files", "candidates": [], "inventory": [{"path": "a"}, row]}))
+            files_json.write_text(json.dumps({"command": "files", "candidates": [], "inventory": [{"path": "a"}, row]}), encoding="utf-8")
             bookmark = {
                 "bookmark_id": "INV-1",
                 "summary": "evidence.txt",
@@ -341,7 +344,7 @@ class ExtraRowReMatchTests(unittest.TestCase):
             # The output is regenerated with one more inventory row before it.
             files_json.write_text(
                 json.dumps({"command": "files", "candidates": [], "inventory": [{"path": "a"}, {"path": "b"}, row]})
-            )
+            , encoding="utf-8")
             manifest = build_submission_manifest({"bookmarks": [bookmark]}, allowed_roots=[base])
         self.assertEqual(manifest["summary"]["missing_count"], 0)
         reference = manifest["items"][0]["reference"]
@@ -379,6 +382,78 @@ class GeneratedSourceSchemaTests(unittest.TestCase):
                 if extra:
                     timeline = json.loads((output_dir / "rapidtriage-timeline.json").read_text(encoding="utf-8"))
                     self.assertEqual(timeline["plan_status"], "skipped")
+
+
+class ReplayVerdictProvenanceTests(unittest.TestCase):
+    def test_tag_rename_carries_the_original_verdict_and_a_separate_history_event(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            selection = base / "selection"
+            selection.mkdir()
+            (selection / "sample.txt").write_text("synthetic text", encoding="utf-8")
+            files_json = json.dumps(run_files_scan(selection, inventory_all_files=True))
+
+            def make_run(output: Path) -> tuple[CaseDatabase, dict[str, object]]:
+                output.mkdir()
+                files_path = output / "rapidtriage-files.json"
+                files_path.write_text(files_json, encoding="utf-8")
+                summary_path = output / "rapidtriage-run-summary.json"
+                summary = {"root": str(selection), "outputs": {"files": str(files_path), "summary": str(summary_path)}}
+                summary_path.write_text(json.dumps(summary), encoding="utf-8")
+                database = CaseDatabase(output / CASE_DB_FILE_NAME)
+                database.import_run_output(summary, case_id=run_case_id(output), hash_files=False)
+                return database, summary
+
+            original = base / "original"
+            source, _ = make_run(original)
+            case_id = run_case_id(original)
+            with source.connect() as connection:
+                target_id = str(connection.execute("SELECT id FROM file_record").fetchone()[0])
+            verdict_time = "2025-01-01T10:00:00+00:00"
+            with unittest.mock.patch("rapidtriage.core.case_db.database.now_iso", return_value=verdict_time):
+                source.mark_review(case_id=case_id, target_type="file_record", target_id=target_id,
+                                   status="relevant", tags=["first"], reviewer="reviewer-a")
+            with source.write_transaction() as connection:
+                tag_id = connection.execute("SELECT id FROM case_tag WHERE name = 'first'").fetchone()[0]
+                update_case_tag(connection, case_id, tag_id, name="renamed", actor="reviewer-b")
+
+            for legacy in (False, True):
+                with self.subTest(legacy=legacy):
+                    if legacy:
+                        # A read-only source predating the verdict columns still has the append-only history.
+                        with source.connect() as connection:
+                            connection.execute("ALTER TABLE review_mark DROP COLUMN status_by")
+                            connection.execute("ALTER TABLE review_mark DROP COLUMN status_at")
+                    replay = base / ("legacy-replay" if legacy else "replay")
+                    destination, summary = make_run(replay)
+                    record = review_carryover.carry_review_decisions(
+                        original_output=original, recorded_output_dir=str(original), recorded_root=str(selection),
+                        replay_output=replay, replay_summary=summary,
+                    )
+                    self.assertEqual(record["summary"]["case_db_marks"], {"found": 1, "carried": 1, "not_carried": 0})
+                    with destination.connect() as connection:
+                        mark = connection.execute(
+                            "SELECT reviewer, status, status_by, status_at, tags_json, target_id FROM review_mark"
+                        ).fetchone()
+                        self.assertEqual(tuple(mark[:4]), ("reviewer-b", "relevant", "reviewer-a", verdict_time))
+                        self.assertEqual(json.loads(mark[4]), ["renamed"])
+                        (history,) = connection.execute("SELECT kind, actor, changed_at FROM review_mark_history")
+                        self.assertEqual(tuple(history[:2]), ("carry", "rapidtriage-replay"))
+                        self.assertNotEqual(history[2], verdict_time)
+                        (audit,) = connection.execute("SELECT actor, timestamp FROM audit_event WHERE action = 'review.carried'")
+                        self.assertEqual(tuple(audit), tuple(history[1:]))
+                    # Undoing a later verdict must still identify the author of the verdict being restored.
+                    target = {"target_type": "file_record", "target_id": mark[5]}
+                    changed = destination.mark_review(case_id=run_case_id(replay), **target, status="excluded", reviewer="reviewer-c")
+                    destination.mark_reviews_batch(
+                        case_id=run_case_id(replay), reviewer="reviewer-c",
+                        targets=[{**target, "undo_of_version": changed["version"]}],
+                    )
+                    with destination.connect() as connection:
+                        (undo,) = connection.execute(
+                            "SELECT restored_reviewer, restored_at FROM review_mark_history WHERE kind = 'undo'"
+                        )
+                        self.assertEqual(tuple(undo), ("reviewer-a", verdict_time))
 
 
 @unittest.skipUnless(HAS_FASTAPI, "fastapi is required for RapidTriage API tests")

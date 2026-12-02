@@ -154,9 +154,20 @@ export interface CollectionQuery {
   sort?: ServerSort;
   /** Search-collection only. */
   search?: {
+    /** The searches shown together (one chip each); a scan request sends them as its keywords. */
     keywords: string[];
+    /** `all`: only rows every search matches (index searches). Default `any`. */
+    combine?: "any" | "all";
     mode: "exact" | "fuzzy" | "regex";
+    /** Edit distance for `mode: "fuzzy"` (0-2, the server's `fuzzy_distance`). */
+    fuzzyDistance?: number;
     sources?: string[];
+    /** The search options' extensions (bare, no dot); intersected with the grid's `extension`. */
+    extensions?: string[];
+    pathContains?: string;
+    proximityWindow?: number;
+    ocr?: boolean;
+    keywordPacks?: string[];
     hideKnownGood?: boolean;
   };
 }
@@ -167,7 +178,7 @@ export interface CollectionPage<Row = GridRow> {
   total: number | null;
   offset: number;
   limit: number;
-  /** "fts" | "scan" | "file" — surfaced in the grid footer. */
+  /** "index" | "fts" | "scan" | "file" — surfaced in the grid footer. */
   backend: string;
   truncated: boolean;
   elapsedMs: number;

@@ -28,7 +28,10 @@ Rust sources; its engines were built with it and are not compared.
 
 from __future__ import annotations
 
+import collections.abc
+import contextlib
 import hashlib
+import importlib.util
 import logging
 import os
 import subprocess
@@ -36,11 +39,14 @@ import sys
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
+from sys import modules
+from threading import RLock
 from types import ModuleType
 
 AUTO = "auto"
 PYTHON = "python"
 RUST = "rust"
+COLLECT_DEFAULT = PYTHON
 ENGINE_CHOICES = (AUTO, PYTHON, RUST)
 BUILD_HINT = "python scripts/build-native-accel.py"
 # How to replace a stale build: another commit's wheel carries other sources and is refused too.
@@ -56,10 +62,11 @@ NATIVE_DIR = Path(__file__).resolve().parents[1] / "native"
 # scripts/build-native-accel.py hands a crate's source digest to its build.rs through this variable;
 # build.rs compiles it into the module as SOURCE_DIGEST (empty for a plain cargo build).
 SOURCE_DIGEST_ENV = "RAPID_NATIVE_SOURCE_DIGEST"
-# Why a loaded rapid-ntfs build does not decode the rows of a run.
+# Why a loaded rapid-ntfs build does not decode the rows of a run, and where it does run.
 NTFS_RUN_NOTE = (
     "런의 $MFT·$UsnJrnl 수집기는 Rust 레코드에 없는 필드(Python 전용)를 읽어 항상 Python 파서로 처리합니다. "
-    "Rust NTFS 엔진은 웹 콘솔의 NTFS 메타 분석에서만 씁니다."
+    "Rust NTFS 엔진은 웹 콘솔의 NTFS 메타 분석, 그리고 런에서는 파일 서명 검사의 바이트 통계"
+    "(엔트로피 히스토그램·텍스트 판정)에만 씁니다. 그 통계 값은 두 엔진이 비트 단위로 같습니다."
 )
 
 
@@ -80,12 +87,66 @@ ENGINES = (
     EngineSpec("ntfs", "NTFS", "rapid-ntfs", "rapid_ntfs_native", "RAPIDTRIAGE_NTFS_ENGINE", run_note=NTFS_RUN_NOTE),
     EngineSpec("e01-extract", "E01 추출", "rapid-extract", "rapid_extract_native", "RAPIDTRIAGE_E01_EXTRACT_ENGINE"),
     EngineSpec("memscan", "메모리 잔재 스캔", "rapid-memscan", "rapid_memscan_native", "RAPIDTRIAGE_MEMSCAN_ENGINE"),
+    EngineSpec("collect", "파일 수집", "rapid-collect", "rapid_collect_native", "RAPIDTRIAGE_COLLECT_ENGINE"),
 )
 
 
-def requested_engine(value: str | None) -> str:
-    """The requested engine: ``value`` (an option or environment value) lower-cased, else ``auto``."""
-    return str(value or AUTO).strip().lower() or AUTO
+_IMPORT_LOCK = RLock()
+_loaded_sha256: dict[ModuleType, str] = {}
+
+
+def _file_identity(stat: os.stat_result) -> tuple[int, ...]:
+    """What says "the same file with the same bytes": volume, file, size, write time.
+
+    **``st_ctime_ns`` is not in it.** On Windows ``os.stat`` reports the creation time there
+    while ``os.fstat`` reports NTFS change time, so a path and an open handle to *one* file
+    never agree — :func:`_file_sha256` then refuses every digest and the engine audit loses
+    the bytes it attests. The builder replaces atomically, which moves ``st_ino`` and
+    ``st_mtime_ns`` anyway.
+    """
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns
+
+
+@contextlib.contextmanager
+def capture_native_import(name: str) -> collections.abc.Iterator[None]:
+    """Bind a verified file digest to the module at its first observed import.
+
+    The builder stages by atomic replacement. Hash the candidate and verify
+    that the loader's path still identifies those same bytes after import.
+    """
+    with _IMPORT_LOCK:
+        if name in modules:
+            # An earlier import either captured its digest or cannot be attested.
+            yield
+            return
+        spec = importlib.util.find_spec(name)
+        if not spec or not spec.origin:
+            yield
+            return
+        try:
+            before = _file_identity(os.stat(spec.origin))
+            digest = _file_sha256(spec.origin, expected_identity=before)
+        except OSError:
+            # A module can still be usable without a verifiable file identity.
+            digest = None
+        yield
+        module = modules.get(name)
+        path = getattr(module, "__file__", None)
+        if digest is not None and module is not None and path:
+            try:
+                if _file_identity(os.stat(path)) == before:
+                    _loaded_sha256[module] = digest
+            except OSError:
+                pass
+
+
+def collection_index_enabled() -> bool:
+    return os.environ.get("RAPIDTRIAGE_COLLECTION_INDEX", "0").strip() == "1"
+
+
+def requested_engine(value: str | None, *, default: str = AUTO) -> str:
+    """The requested engine: ``value`` (an option or environment value) lower-cased, else the engine default."""
+    return str(value or default).strip().lower() or default
 
 
 @cache
@@ -191,6 +252,10 @@ def load_engine(key: str) -> tuple[ModuleType | None, str]:
         from .memscan import load_memscan_extension
 
         return load_memscan_extension()
+    if key == "collect":
+        from .collect_engine import load_collect_extension
+
+        return load_collect_extension()
     raise ValueError(f"unknown native engine: {key}")
 
 
@@ -201,11 +266,14 @@ def _module_version(module: ModuleType, method: str = "engine_version") -> str |
         return None
 
 
-def _file_sha256(path: str | None) -> str | None:
+def _file_sha256(path: str | None, *, expected_identity: tuple[int, ...] | None = None) -> str | None:
     if not path:
         return None
     try:
-        return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+        with open(path, "rb") as handle:
+            if expected_identity is not None and _file_identity(os.fstat(handle.fileno())) != expected_identity:
+                return None
+            return hashlib.sha256(handle.read()).hexdigest()
     except OSError:
         return None
 
@@ -241,8 +309,9 @@ def _describe_build(
 
 
 def engine_statuses(evtx_option: str | None = None, *, diagnostics: bool = False) -> list[dict[str, object]]:
-    """One entry per engine: requested engine, the engine the run's rows use (``active``), the loaded
-    build (file, sha256, version, source digest), why Python runs and, for NTFS, where Rust runs.
+    """One entry per engine: requested engine, the engine selected from it and the build (``active``;
+    a run's audit calls it ``selected`` and adds the engine that ran, see ``run_tool_build_identity``),
+    the loaded build (file, sha256, version, source digest), why Python runs and, for NTFS, where Rust runs.
 
     ``evtx_option``: the eventlog collector's ``evtx_engine`` option, which overrides
     ``RAPIDTRIAGE_EVTX_ENGINE`` for the run's EVTX rows (as :func:`requested_evtx_engine` does)."""
@@ -257,16 +326,20 @@ def engine_statuses(evtx_option: str | None = None, *, diagnostics: bool = False
             # A broken third-party/legacy build can throw while exposing its version.
             module, problem = None, f"load-failed: {exc}"
         option = evtx_option if spec.key == "evtx" else None
-        requested = requested_engine(option or os.environ.get(spec.env_var))
+        value = option or os.environ.get(spec.env_var)
+        requested = requested_engine(value, default=COLLECT_DEFAULT if spec.key == "collect" else AUTO)
         source = "--eventlog-evtx-engine" if option else spec.env_var
         usable = module is not None and requested in (AUTO, RUST)
         active = RUST if usable and not spec.run_note else PYTHON
-        if usable:
+        if spec.key == "collect" and not collection_index_enabled():
+            active = PYTHON
+            reason = "RAPIDTRIAGE_COLLECTION_INDEX=0"
+        elif usable:
             reason = ""
         elif requested not in ENGINE_CHOICES:
             reason = f"알 수 없는 값 {source}={requested!r}"
         elif requested == PYTHON:
-            reason = f"{source}=python"
+            reason = f"{source}=python" if value and value.strip() else "default: python"
         else:
             reason = problem
         path = getattr(module, "__file__", None) if module is not None else None
@@ -284,7 +357,7 @@ def engine_statuses(evtx_option: str | None = None, *, diagnostics: bool = False
                 "abi_version": getattr(module, "ABI_VERSION", None) if module is not None else None,
                 "source_digest": (str(getattr(module, "SOURCE_DIGEST", "") or "") or None) if module is not None else None,
                 "path": path,
-                "sha256": _file_sha256(path),
+                "sha256": _loaded_sha256.get(module) if isinstance(module, ModuleType) else None,
                 "fallback_reason": reason,
                 "note": spec.run_note if usable else "",
             }

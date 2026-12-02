@@ -34,6 +34,7 @@ import type { CollectionRef, GridRow } from "../../contracts/collection";
 import type { CommandContext } from "../../contracts/command";
 import { Icon } from "../../icons";
 import { useTimezone } from "../../state/hooks";
+import { emit, gridSorted, surfaceOf } from "../../telemetry/telemetry";
 import { headerZone } from "../../utils/time";
 import { runCommandId } from "../analysis/commands";
 import { setColumnFilter } from "../filters/columnFilters";
@@ -89,7 +90,13 @@ import {
   uniformColumns,
 } from "./gridUtils";
 import { RowMenu } from "./RowMenu";
-import { type CellValue, type ColumnSpec, DENSITY_ROW_HEIGHT, type GridPreset } from "./types";
+import {
+  type CellValue,
+  type ColumnSpec,
+  DENSITY_ROW_HEIGHT,
+  type GridPreset,
+  STACKED_ROW_HEIGHT,
+} from "./types";
 import {
   artifactTypesOfTree,
   categoryScopeText,
@@ -118,6 +125,8 @@ const HEADER_HEIGHT = 32;
 const EMPTY_ROWS: GridRow[] = [];
 /** Skeleton rows while the first page loads (review #11). */
 const SKELETON_ROWS = [1, 2, 3, 4, 5, 6, 7, 8];
+/** Rows a Shift range loads by itself before it stops and says so. */
+const RANGE_LOAD_CAP_ROWS = 5000;
 const PRESETS: readonly GridPreset[] = ["analysis", "compact", "source", "axiom"];
 /** AXIOM preset (X13): the tag/status chip column is pinned right after the select cell. */
 const AXIOM_PINNED = "tagstatus";
@@ -401,12 +410,6 @@ export function DataGrid(props: DataGridProps = {}) {
   const toast = useToast();
 
   const [preset, setPreset] = useState<GridPreset>(() => readPreset(props.initialPreset ?? "analysis"));
-  // AXIOM's two-line titles need at least the roomy 32px row; that is a property of the preset,
-  // not a change of the global density preference (review nit).
-  const rowHeight = Math.max(
-    DENSITY_ROW_HEIGHT[density],
-    preset === "axiom" ? DENSITY_ROW_HEIGHT.comfortable : 0,
-  );
   const [visibility, setVisibility] = useState<VisibilityState>(() => visibilityFor(baseColumns, preset));
   const [sorting, setSorting] = useState<SortingState>([]);
   const columnFilters = useFilterStore((s) => s.filters.columns);
@@ -456,6 +459,12 @@ export function DataGrid(props: DataGridProps = {}) {
   const wantDomFocus = useRef(false);
   const userNavigated = useRef(false);
   const restoredRow = useRef(false);
+  /**
+   * A Shift range that spans unloaded pages, filled in as its pages arrive. `applied` is the
+   * selection it last wrote: any other change to the selection (Escape, a click, another listing,
+   * a batch command) means the analyst moved on, and the late pages must not overwrite it.
+   */
+  const pendingRange = useRef<{ anchor: number; target: number; applied: ReadonlySet<string> } | null>(null);
 
   // Preset / collection change resets the column model and view state.
   const collectionKey = `${ref.id}:${ref.kind ?? ""}:${ref.status ?? ""}:${ref.category ?? ""}:${ref.analysisId ?? ""}`;
@@ -473,6 +482,7 @@ export function DataGrid(props: DataGridProps = {}) {
     setColumnSizing({});
     setFocusIdx(0);
     anchorRef.current = null;
+    pendingRange.current = null;
     restoredRow.current = false;
     // Focus is identified by the route's RowRef, never by a stale position: a new collection
     // starts unnavigated, so the automatic first-row focus never rewrites `row=`.
@@ -493,6 +503,7 @@ export function DataGrid(props: DataGridProps = {}) {
     userNavigated.current = false;
     restoredRow.current = false;
     anchorRef.current = null;
+    pendingRange.current = null;
     setFocusIdx(0);
   }, [orderKey]);
 
@@ -599,6 +610,15 @@ export function DataGrid(props: DataGridProps = {}) {
     for (const id of autoHidden.keys()) next[id] = false;
     return next;
   }, [visibility, autoHidden]);
+  // AXIOM's two-line titles need at least the roomy 32px row, and a shown label-over-value column
+  // the stacked row; both are properties of the columns on screen, not a change of the global
+  // density preference (review nit).
+  const stackedShown = orderedColumns.some((c) => c.stacked && tableVisibility[c.id] !== false);
+  const rowHeight = Math.max(
+    DENSITY_ROW_HEIGHT[density],
+    preset === "axiom" ? DENSITY_ROW_HEIGHT.comfortable : 0,
+    stackedShown ? STACKED_ROW_HEIGHT : 0,
+  );
   const toggleColumn = useCallback((id: string, visible: boolean) => {
     // Showing a column is explicit: it stays on screen however narrow the grid gets.
     setPinnedColumns((prev) => {
@@ -899,7 +919,15 @@ export function DataGrid(props: DataGridProps = {}) {
     }
   }, [itemSignature, displayCount]);
 
-  const setSelectionKeys = selection.select;
+  const selectRaw = selection.select;
+  // Every selection write other than the pending range's own drops that range.
+  const setSelectionKeys = useCallback(
+    (keys: string[]) => {
+      pendingRange.current = null;
+      selectRaw(keys);
+    },
+    [selectRaw],
+  );
   const rangeKeys = useCallback(
     (from: number, to: number): string[] => {
       const keys: string[] = [];
@@ -921,7 +949,20 @@ export function DataGrid(props: DataGridProps = {}) {
       if (extend) {
         const anchor = anchorRef.current ?? focusIdxRef.current;
         anchorRef.current = anchor;
-        setSelectionKeys(rangeKeys(anchor, clamped));
+        const span = Math.abs(clamped - anchor) + 1;
+        // Load what the range covers, up to a cap: Shift+End on a million rows must not queue
+        // hundreds of page requests. The selection follows as the pages arrive.
+        const loadable = Math.min(span, RANGE_LOAD_CAP_ROWS);
+        const target = anchor + Math.sign(clamped - anchor) * (loadable - 1);
+        const keys = rangeKeys(anchor, target);
+        setSelectionKeys(keys);
+        pendingRange.current = { anchor, target, applied: useGridLocalStore.getState().selectedKeys };
+        ensureRange(Math.min(anchor, target), Math.max(anchor, target));
+        if (loadable < span) {
+          announce(`범위가 커서 ${loadable.toLocaleString("ko-KR")}행까지 불러와 선택합니다`);
+        } else if (keys.length < loadable) {
+          announce(`범위 ${loadable.toLocaleString("ko-KR")}행의 목록을 불러오는 중입니다`);
+        }
       }
       setFocusIdx(clamped);
       const nextRow = getDisplayRow(clamped);
@@ -940,6 +981,24 @@ export function DataGrid(props: DataGridProps = {}) {
       publishNow,
     ],
   );
+
+  // A Shift range that crossed unloaded pages is re-applied as each page arrives, so the
+  // selection ends up covering the whole (capped) span instead of the first loaded page only.
+  useEffect(() => {
+    const pending = pendingRange.current;
+    if (!pending) return;
+    // A failed page means the span never completes; the selection changed means it is no longer wanted.
+    if (cq.error || useGridLocalStore.getState().selectedKeys !== pending.applied) {
+      pendingRange.current = null;
+      return;
+    }
+    const span = Math.abs(pending.target - pending.anchor) + 1;
+    const keys = rangeKeys(pending.anchor, pending.target);
+    if (keys.length === 0) return;
+    selectRaw(keys);
+    pending.applied = useGridLocalStore.getState().selectedKeys;
+    if (keys.length >= span) pendingRange.current = null;
+  }, [rangeKeys, selectRaw, cq.error]);
 
   const toggleAt = useCallback(
     (index: number, on?: boolean) => {
@@ -1172,7 +1231,7 @@ export function DataGrid(props: DataGridProps = {}) {
   // One polite sentence per result of a query the analyst asked for (collection, filters, sort).
   // Background refetches (job polling, review overlays) that only change the count stay silent,
   // and the elapsed time is not part of the key.
-  const resultCount = compactMode ? displayCount : (cq.total ?? displayCount);
+  const resultCount = compactMode ? displayCount : (cq.total ?? cq.countedTotal ?? displayCount);
   const filterSig = useFilterStore((s) => JSON.stringify(s.filters));
   const querySig = `${runId}|${collectionKey}|${q}|${routeSort ? `${routeSort.key}:${routeSort.order}` : ""}|${filterSig}`;
   const announcedFor = useRef("");
@@ -1203,10 +1262,28 @@ export function DataGrid(props: DataGridProps = {}) {
     if (!artifactKind && !isTimeline) return isAnalysis ? SORT_ANALYSIS_REASON : SORT_KIND_REASON;
     return spec.sortKey ? null : (spec.unsortableReason ?? SORT_COLUMN_REASON);
   };
+  const reportSort = (spec: ColumnSpec, direction: "asc" | "desc") => {
+    if (!runId) return;
+    emit(
+      gridSorted({
+        runId,
+        surface: surfaceOf(ref.id),
+        columnKind:
+          spec.compare || /time|date/i.test(spec.id) ? "time" : spec.align === "right" ? "number" : "text",
+        direction,
+        scope: serverSorted ? "server" : "loaded",
+        loadedRows: cq.loadedCount,
+        totalRows: cq.total,
+      }),
+    );
+  };
   const cycleSort = (spec: ColumnSpec) => {
     const current = sortOf(spec);
+    if (serverSorted && (sortReason(spec) || !spec.sortKey)) return;
+    // The third click clears the sort: only an applied order is reported.
+    if (current !== "descending") reportSort(spec, current === "none" ? "asc" : "desc");
     if (serverSorted) {
-      if (sortReason(spec) || !spec.sortKey) return;
+      if (!spec.sortKey) return;
       setSortNotice(null);
       setSort(
         current === "none"
@@ -1277,7 +1354,7 @@ export function DataGrid(props: DataGridProps = {}) {
   }, [ref.id, filterRowShown, treeTypes, cq.loadedRows]);
   /** Header row (+ the column filter row when shown) precede the data rows in aria-rowindex. */
   const headRows = filterRowShown ? 2 : 1;
-  const rowCountAria = (compactMode ? displayCount : (cq.total ?? -1)) + headRows;
+  const rowCountAria = (compactMode ? displayCount : (cq.total ?? cq.countedTotal ?? -1)) + headRows;
   // Files NTFS columns: until an NTFS-meta analysis is joined the column note offers running it.
   const ntfsJoin = ref.id === "files" ? ntfsJoinOf(cq.pageMeta) : null;
   const hintsActive = ref.id === "files" && !cq.isLoading && ntfsJoin === null;
@@ -1346,7 +1423,7 @@ export function DataGrid(props: DataGridProps = {}) {
                 }
               : compactMode
                 ? { icon: "filter", text: "조건에 맞는 행이 없습니다. 불러온 행 안에서만 필터합니다." }
-                : { icon: "inbox", text: "이 노드에는 표시할 행이 없습니다." };
+                : { icon: "inbox", text: def.emptyText ?? "이 노드에는 표시할 행이 없습니다." };
 
   const serverFiltering =
     cq.serverColumnFilters || storeTypes.length > 0 || Boolean(storePath) || Boolean(serverPathFilter(q));
@@ -1716,7 +1793,7 @@ export function DataGrid(props: DataGridProps = {}) {
           ) : null}
         </div>
         {/* First page: what is loading and for how long, over the skeleton rows. */}
-        {displayCount === 0 && cq.isLoading && runId ? (
+        {displayCount === 0 && cq.isLoading && runId && ref.id !== "search" ? (
           <WaitPanel
             className="floating grid-wait"
             label={serverFiltering ? "조건에 맞는 행 찾는 중…" : `${def.label} 목록 불러오는 중…`}
@@ -1741,7 +1818,7 @@ export function DataGrid(props: DataGridProps = {}) {
       <GridFooter
         page={currentPage}
         pageCount={cq.pageCount}
-        total={cq.total}
+        total={cq.total ?? cq.countedTotal}
         shown={displayCount}
         backend={cq.backend}
         elapsedMs={cq.elapsedMs}

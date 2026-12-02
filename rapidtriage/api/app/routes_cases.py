@@ -20,10 +20,12 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Query
 from starlette.concurrency import run_in_threadpool
 
+from ...core import telemetry
 from ...core.case_db.base import CaseDatabaseError
 from ...core.case_db.intake import CaseConflictError, CaseNotFoundError
 from ...core.jobs import ACTIVE_JOB_STATUSES, RunJobStore, RunOutputDirBusy
 from ...core.run.profiles import RUN_PROFILES
+from ...core.telemetry.derive import evidence_input_kind
 from .case_workspace import (
     SNAPSHOT_FILE_NAME,
     CaseWorkspace,
@@ -184,7 +186,13 @@ def build_cases_router(store: RunJobStore, workspace: CaseWorkspace, run_waits: 
             _raise(exc)
         except sqlite3.IntegrityError as exc:
             raise _integrity_conflict(exc) from exc
-        return {"command": "case.create", "case": case_detail(case)}
+        detail = case_detail(case)
+        telemetry.record(
+            "case_created",
+            {"evidence_slots": len(detail["evidence"]), "source": "wizard"},
+            case_id=str(case["case_id"]),
+        )
+        return {"command": "case.create", "case": detail}
 
     @router.get("/api/cases")
     def list_cases() -> dict[str, Any]:
@@ -266,6 +274,17 @@ def build_cases_router(store: RunJobStore, workspace: CaseWorkspace, run_waits: 
                 case_id=case_id, citation_id=str(evidence["citation_id"]), path=path,
                 expected=request.expected_hash,
             )
+        if telemetry.is_recording():
+            # run_readiness reads the evidence header: only worth it when the event is written.
+            telemetry.record(
+                "evidence_added",
+                {
+                    "input_kind": evidence_input_kind(request.source_type, path),
+                    "size_bucket": telemetry.size_bucket(size),
+                    "format_supported": run_readiness(path)[0],
+                },
+                case_id=case_id,
+            )
         return {"command": "case.evidence.add", "evidence": {**workspace.present_evidence(evidence), "runs": []}}
 
     @router.post("/api/cases/{case_id}/evidence/{citation_id}/hash", status_code=202)
@@ -337,10 +356,6 @@ def build_cases_router(store: RunJobStore, workspace: CaseWorkspace, run_waits: 
         root = checked_local_path(evidence_path, label="증거", confine_to_analysis_roots=True)
         if not Path(root).exists():
             raise HTTPException(status_code=422, detail=f"증거 경로가 없습니다: {root}")
-        try:
-            validate_run_evidence_source(root)
-        except HTTPException as exc:
-            raise HTTPException(status_code=422, detail=f"이 증거는 바로 처리할 수 없습니다: {exc.detail}") from exc
         output_dir: str | None = None
         explicit_output = bool(request.output_dir and request.output_dir.strip())
         if explicit_output:
@@ -352,6 +367,10 @@ def build_cases_router(store: RunJobStore, workspace: CaseWorkspace, run_waits: 
                 / f"{evidence_slug(str(evidence['evidence_number']))}-rapidtriage-run-{request.mode}-{stamp}"
             )
         run_request = run_request_from_body(request, root=root, output_dir=output_dir)
+        try:
+            validate_run_evidence_source(run_request.approved_root or root, run_request.approved_inputs)
+        except HTTPException as exc:
+            raise HTTPException(status_code=422, detail=f"이 증거는 바로 처리할 수 없습니다: {exc.detail}") from exc
         with submit_lock:
             if explicit_output and output_dir:
                 # Two concurrent runs in one folder overwrite each other's summary, case DB and snapshot.
@@ -365,6 +384,7 @@ def build_cases_router(store: RunJobStore, workspace: CaseWorkspace, run_waits: 
                 job = store.submit(run_request, owner=server_actor())
             except RunOutputDirBusy as exc:
                 raise HTTPException(status_code=409, detail=str(exc))
+        telemetry.link_run_case(job.run_id, case_id)
         snapshot = build_processing_snapshot(run_request=run_request, case=case, evidence=evidence, origin="case-run")
         # Written into the run's own output folder right after the run is queued, before its first
         # step, so the file is part of the run output from the start; the path is also recorded in
@@ -467,6 +487,7 @@ def build_cases_router(store: RunJobStore, workspace: CaseWorkspace, run_waits: 
             raise _integrity_conflict(exc) from exc
         except OSError as exc:
             raise HTTPException(status_code=422, detail=f"증거 경로를 읽을 수 없습니다: {exc}") from exc
+        telemetry.link_run_case(job.run_id, case_id)
         return {"command": "case.run.link", "case_id": case_id, "snapshot": saved,
                 "snapshot_file": file_path, "snapshot_file_error": file_error}
 

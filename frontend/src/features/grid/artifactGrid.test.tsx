@@ -13,6 +13,7 @@ import {
   renderWithClient,
   resetGridStore,
   sortedArtifactsHandler,
+  WAIT_FOR,
 } from "./testSupport";
 
 // Generous async timeouts: these tests must not depend on machine speed (CI under load).
@@ -137,10 +138,13 @@ describe("artifacts header sort (server, whole kind)", () => {
     expect(sortCalls("asc")).toHaveLength(1);
     await tick(1);
     expect(sortCalls("asc")).toHaveLength(2);
-    await vi.waitFor(() => expect(status().textContent).toBe("정렬: 실행 횟수 오름차순 (전체 30건)"));
+    await vi.waitFor(
+      () => expect(status().textContent).toBe("정렬: 실행 횟수 오름차순 (전체 30건)"),
+      WAIT_FOR,
+    );
     expect(announceMock).toHaveBeenCalledWith("정렬: 실행 횟수 오름차순 (전체 30건)");
     expect(header("실행 횟수").getAttribute("aria-sort")).toBe("ascending");
-    await vi.waitFor(() => expect(titleOf(0)).toBe("APP0.EXE"));
+    await vi.waitFor(() => expect(titleOf(0)).toBe("APP0.EXE"), WAIT_FOR);
 
     fireEvent.click(within(header("실행 횟수")).getByRole("button"));
     await settle();
@@ -148,8 +152,11 @@ describe("artifacts header sort (server, whole kind)", () => {
     expect(sortCalls("desc")).toHaveLength(1);
     await tick(1000);
     expect(sortCalls("desc")).toHaveLength(2);
-    await vi.waitFor(() => expect(status().textContent).toBe("정렬: 실행 횟수 내림차순 (전체 30건)"));
-    await vi.waitFor(() => expect(titleOf(0)).toBe("APP17.EXE"));
+    await vi.waitFor(
+      () => expect(status().textContent).toBe("정렬: 실행 횟수 내림차순 (전체 30건)"),
+      WAIT_FOR,
+    );
+    await vi.waitFor(() => expect(titleOf(0)).toBe("APP17.EXE"), WAIT_FOR);
     expect(rowAt(0).getAttribute("data-row-key")).toBe(`artifacts:${KIND}:/artifacts/17`);
     const sorted = calls.filter((c) => c.url.includes("sort=details.run_count"));
     expect(sorted.some((c) => c.url.includes("order=desc"))).toBe(true);
@@ -215,10 +222,11 @@ describe("focus follows the RowRef under a server sort (locate=)", () => {
     await settle();
     expect(status().textContent).toMatch(/생성 중/);
     await tick(1000);
-    await vi.waitFor(() => expect(status().textContent).toMatch(/^정렬:/));
+    await vi.waitFor(() => expect(status().textContent).toMatch(/^정렬:/), WAIT_FOR);
     // Record 3 has run_count 21 → position 21 in ascending order.
-    await vi.waitFor(() =>
-      expect(focused().getAttribute("data-row-key")).toBe(`artifacts:${KIND}:/artifacts/3`),
+    await vi.waitFor(
+      () => expect(focused().getAttribute("data-row-key")).toBe(`artifacts:${KIND}:/artifacts/3`),
+      WAIT_FOR,
     );
     expect(focused().getAttribute("data-index")).toBe("21");
     off();

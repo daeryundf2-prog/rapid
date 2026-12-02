@@ -6,6 +6,7 @@ from collections import Counter
 from collections.abc import Mapping
 from pathlib import Path
 
+from ..collector_errors import REASON_LABELS_KO, reason_next_actions
 from ..extract import extract_manifest_disabled
 
 __all__ = [
@@ -115,10 +116,25 @@ def build_step_rows(
         skipped = str(kind_summary.get("collection_status") or "") == "skipped"
         notes = [str(item) for item in kind_summary.get("collection_notes") or [] if str(item)]
         skip_reasons = kind_summary.get("skip_reasons") if isinstance(kind_summary.get("skip_reasons"), Mapping) else {}
+        error_reasons = (
+            kind_summary.get("parser_error_reasons")
+            if isinstance(kind_summary.get("parser_error_reasons"), Mapping)
+            else {}
+        )
         messages: list[str]
         if parser_error_count:
             level = "failed"
-            messages = [f"{kind} parser reported {parser_error_count} isolated error(s)."]
+            # One message, as before: the reason breakdown and the next action ride
+            # along so they do not inflate ``summary.counts.validation_issues``.
+            parts = [f"{kind} parser reported {parser_error_count} isolated error(s)."]
+            if error_reasons:
+                breakdown = ", ".join(
+                    f"{REASON_LABELS_KO.get(str(reason), str(reason))} {count}건"
+                    for reason, count in error_reasons.items()
+                )
+                parts.append(f"사유: {breakdown}.")
+            parts.extend(reason_next_actions(error_reasons))
+            messages = [" ".join(parts)]
         elif skipped:
             level = "notice"
             reasons = ", ".join(f"{reason} ({count})" for reason, count in skip_reasons.items()) or "의존성 없음"
@@ -138,6 +154,7 @@ def build_step_rows(
             "output": str(outputs[f"artifacts_{kind}"]),
             "artifact_count": artifact_count,
             "parser_error_count": parser_error_count,
+            **({"parser_error_reasons": dict(error_reasons)} if error_reasons else {}),
         }
         if notes:
             row["collection_notes"] = notes

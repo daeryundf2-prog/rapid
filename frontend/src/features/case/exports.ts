@@ -1,15 +1,6 @@
 import { create } from "zustand";
-import {
-  caseReportFile,
-  createCaseReport,
-  createReviewerBundle,
-  downloadFile,
-  getSubmissionManifest,
-  getValidationPackage,
-  reviewerBundleFile,
-  submissionManifestFile,
-  validationPackageFile,
-} from "../../api/reports";
+import { KEY_MAP } from "../../contracts/command";
+import { keyLabel } from "../../shortcuts";
 
 export type ExportKind = "case-report" | "reviewer-bundle" | "submission-manifest" | "validation-package";
 
@@ -63,8 +54,7 @@ export interface ReportMeta {
   investigator: string;
 }
 
-export const NO_CANDIDATES_REASON =
-  "보고서에 포함한 항목이 0건입니다. 검토 보드에서 행의 ⋯ 메뉴(행 메뉴) › ‘보고서 포함 표시’로 넣으세요";
+export const NO_CANDIDATES_REASON = `보고서에 포함한 항목이 0건입니다. 그리드에서 행에 포커스를 두고 ${keyLabel(KEY_MAP.markIncludeInReport)}, 또는 행의 ⋯ 메뉴 › ‘보고서 포함 표시’로 넣으세요`;
 
 export function exportDisabledReason(
   action: ExportAction,
@@ -109,6 +99,17 @@ async function runExport(
   runId: string,
   options: { format?: ReportFormat; meta?: Partial<ReportMeta> },
 ): Promise<string> {
+  const {
+    caseReportFile,
+    createCaseReport,
+    createReviewerBundle,
+    downloadFile,
+    getSubmissionManifest,
+    getValidationPackage,
+    reviewerBundleFile,
+    submissionManifestFile,
+    validationPackageFile,
+  } = await import("../../api/reports");
   switch (kind) {
     case "case-report": {
       const format = options.format ?? "html";

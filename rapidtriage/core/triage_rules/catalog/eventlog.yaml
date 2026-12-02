@@ -34,6 +34,12 @@ families:
   - key: event_label_ko
     label: 이벤트명
     width: 180
+  - key: level
+    label: 레벨
+    aliases:
+    - Level
+    format: eventLevel
+    width: 90
   - key: computer
     semantic: device
     label: 컴퓨터
@@ -45,6 +51,11 @@ families:
   - key: target_user_name
     semantic: account
     label: 대상 계정
+  - key: user_name
+    semantic: account
+    label: 사용자
+    aliases:
+    - user
   - key: logon_type
     label: 로그온 유형
     format: logonType
@@ -67,12 +78,6 @@ families:
     label: 명령줄
     format: mono
     width: 260
-  - key: logon_id
-    label: 로그온 ID (LogonId)
-    aliases:
-    - target_logon_id
-    - subject_logon_id
-    format: mono
   - key: record_id
     label: 레코드 ID
     aliases:
@@ -84,21 +89,17 @@ families:
   - key: rdp_direction
     label: RDP 방향
     derive: rdp_direction
-  - key: level
-    label: 레벨
-    aliases:
-    - Level
-    format: eventLevel
   - key: provider_name
     label: 제공자
     aliases:
     - ProviderName
     - provider
-  - key: user_name
-    semantic: account
-    label: 사용자
+  - key: logon_id
+    label: 로그온 ID (LogonId)
     aliases:
-    - user
+    - target_logon_id
+    - subject_logon_id
+    format: mono
   - key: user_sid
     semantic: account
     label: 사용자 SID
@@ -514,7 +515,8 @@ families:
     label: 로그오프 시각
     format: time
     ts_kind: logon-end
-  rules: []
+  rules:
+  - antiforensics.admin_session_from_outside
 - id: eventlog-record-candidate
   label: EVTX 레코드 후보
   types:
@@ -573,7 +575,8 @@ families:
     aliases:
     - user_name
   aux_columns: []
-  rules: []
+  rules:
+  - antiforensics.powershell_hid_or_fetched_what_it_ran
 rules:
 - id: eventlog.rdp_external_ip
   family: eventlog-event

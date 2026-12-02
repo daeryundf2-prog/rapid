@@ -92,6 +92,8 @@ export interface VisualClassification {
 
 export interface ImagePreviewPayload {
   decoded?: boolean;
+  /** Why `decoded` is false; "decoder-unavailable" = the server has no Pillow (썸네일 꺼짐), not a damaged file. */
+  decode_status?: string;
   width?: number | null;
   height?: number | null;
   hashes?: Record<string, string>;
@@ -117,23 +119,55 @@ export interface EmailAttachment {
   exportable?: boolean;
 }
 
+/** A cloud-storage link found in a message body (email.body_share_links). */
+export interface EmailShareLink {
+  url: string;
+  host: string;
+}
+
 export interface EmailMessage {
   index: number;
   subject?: string;
   from?: string;
   to?: string;
   cc?: string;
+  bcc?: string;
   date?: string;
   message_id?: string;
+  in_reply_to?: string;
+  references?: string;
+  share_links?: EmailShareLink[];
   attachments?: EmailAttachment[];
   attachment_count?: number;
   body_preview?: string;
   body_truncated?: boolean;
 }
 
+/** One thread of the mailbox (email.build_email_conversation_viewer). */
+export interface EmailThread {
+  thread_id?: string;
+  subject?: string;
+  message_count?: number;
+  participants?: string[];
+  first_date?: string;
+  last_date?: string;
+  attachment_count?: number;
+  message_order?: {
+    index?: number;
+    date?: string;
+    from?: string;
+    to?: string;
+    subject?: string;
+    message_id?: string;
+    reply_to?: string;
+  }[];
+}
+
 export interface EmailPreviewPayload {
   message_count?: number;
   messages?: EmailMessage[];
+  thread_count?: number;
+  conversation_view?: { threads?: EmailThread[] };
   parse_diagnostics?: {
     source_truncated?: boolean;
     message_limit_reached?: boolean;
@@ -350,7 +384,7 @@ export interface MediaCuePackage {
 
 const ARCHIVE_SEPARATOR = "::";
 
-/** `archive.zip::entry/x.json` → file APIs (metadata, hash, download, hex range) act on the container. */
+/** `archive.zip::entry/x.json` → source-metadata (size, hash) describes the container. */
 export function fileApiPath(path: string): string {
   const index = path.indexOf(ARCHIVE_SEPARATOR);
   return index > 0 ? path.slice(0, index) : path;
@@ -427,8 +461,66 @@ export function fetchSourceText(
   maxBytes: number,
   signal?: AbortSignal,
 ): Promise<SourceText> {
-  const params = query({ path: fileApiPath(path), max_bytes: maxBytes });
+  const params = query({ path, max_bytes: maxBytes });
   return api<SourceText>(`${runBase(runId)}/source-text?${params}`, { signal });
+}
+
+/** One member of `GET /source-archive-entries` (core/archive_entry.list_archive_entries). */
+export interface ArchiveEntryRow {
+  name: string;
+  /** `archive.zip::name`: opens the member in the viewer. */
+  path: string;
+  is_directory: boolean;
+  /** folder · archive · image · video · audio · document · email · executable · database · other. */
+  kind: string;
+  size: number;
+  compressed_size: number;
+  modified_at: string;
+  encrypted: boolean;
+  nested_archive: boolean;
+  openable: boolean;
+  /** Why the member is not served (encrypted, zip bomb, too large, unsafe name, folder). */
+  refusal_reason: string;
+}
+
+export interface ArchiveEntryPage {
+  /** Members the list pages through: the filter's result, or the whole archive with no filter. */
+  total: number;
+  /** Members in the archive, filter or not. */
+  archive_total?: number;
+  /** How many of each kind the archive holds (always the whole archive). */
+  kind_counts?: Record<string, number>;
+  encrypted_count?: number;
+  offset: number;
+  returned: number;
+  has_next: boolean;
+  entries: ArchiveEntryRow[];
+}
+
+/** A page of a ZIP's members read from its central directory (server caps `limit` at 1000).
+ *
+ * `nameContains` and `kind` filter the whole directory on the server: a name in a 10,000-member
+ * archive is found without paging through it.
+ */
+export function fetchArchiveEntries(
+  runId: string,
+  path: string,
+  offset: number,
+  limit: number,
+  signal?: AbortSignal,
+  nameContains = "",
+  kind = "",
+): Promise<ArchiveEntryPage> {
+  return api<ArchiveEntryPage>(
+    `${runBase(runId)}/source-archive-entries?${query({
+      path,
+      offset,
+      limit,
+      ...(nameContains ? { name_contains: nameContains } : {}),
+      ...(kind ? { kind } : {}),
+    })}`,
+    { signal },
+  );
 }
 
 /** Server caps `limit` at 500 (SQLITE_TABLE_PAGE_MAX_ROWS). */
@@ -508,8 +600,9 @@ export function fetchMediaCue(
   );
 }
 
+/** The original's bytes; an `archive.zip::entry` path streams that member, never the container. */
 export function sourceFileUrl(runId: string, path: string): string {
-  return `${runBase(runId)}/source-file?${query({ path: fileApiPath(path) })}`;
+  return `${runBase(runId)}/source-file?${query({ path })}`;
 }
 
 /**
@@ -596,7 +689,7 @@ export async function fetchSourceImage(
 export const THUMBNAIL_DEFAULT_SIZE = 160;
 
 export function sourceThumbnailUrl(runId: string, path: string, size = THUMBNAIL_DEFAULT_SIZE): string {
-  return `${runBase(runId)}/source-thumbnail?${query({ path: fileApiPath(path), size })}`;
+  return `${runBase(runId)}/source-thumbnail?${query({ path, size })}`;
 }
 
 export async function fetchSourceThumbnailBlob(

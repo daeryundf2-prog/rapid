@@ -8,9 +8,12 @@ import { useEffect } from "react";
 import { create } from "zustand";
 import { NO_RUN_REASON } from "../../commands/reasons";
 import { registerCommands } from "../../commands/registry";
+import { lazyFeature } from "../../components/lazyFeature";
 import type { Command } from "../../contracts/command";
 import { propagationRows } from "../review/gridTools";
-import { ActionDialog, type ActionDialogTarget } from "./ActionDialog";
+import type { ActionDialogTarget } from "./ActionDialog";
+
+const ActionDialog = lazyFeature(() => import("./ActionDialog").then((m) => m.ActionDialog));
 
 export const ANALYZE_COMMAND = "actions.analyze";
 export const RELATED_COMMAND = "actions.related";

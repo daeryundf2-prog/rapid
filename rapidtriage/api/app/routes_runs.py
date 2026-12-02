@@ -7,8 +7,11 @@ import functools
 import json
 import logging
 import re
+import stat
+import time
 import zipfile
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -19,11 +22,15 @@ from fastapi.responses import (
 )
 from starlette.concurrency import run_in_threadpool
 
+from ...core import telemetry
+from ...core.approved_inputs import FileIdentity, approve_path, same_directory
 from ...core.artifact_profiles import payload_record_count
+from ...core.browse import foreign_path_message
 from ...core.case_db.search import case_search_hit_type
 from ...core.columnar_store import query_columnar_artifact_records
 from ...core.eventlog_channels import ChannelFilter
 from ...core.extract import DEFAULT_EXTRACT_MANIFEST_NAME, ExtractError, run_extract
+from ...core.files import KNOWN_GOOD_FEED_FILE_SUFFIXES
 from ...core.indicators import (
     IndicatorSummaryError,
     build_indicator_ti_enrichment_package,
@@ -39,9 +46,19 @@ from ...core.jobs import (
     fresh_retry_output_dir,
     run_output_dir,
 )
+from ...core.rules import YARA_RULE_EXTS
+from ...core.run.approved_image import image_input_paths
 from ...core.run.plan import PlanTargetError, plan_counts_brief, validate_skip_targets
 from ...core.visible_capabilities import build_visible_capability_response
-from .analyses import ANALYSIS_OUTPUT_ROOTS_ENV, extra_analysis_roots, run_scope
+from .analyses import (
+    ANALYSIS_OUTPUT_ROOTS_ENV,
+    ANALYSIS_ROOTS_ENV,
+    confine_path,
+    extra_analysis_roots,
+    lexical_absolute_path,
+    run_scope,
+    same_folder_spelling,
+)
 from .analysis_kinds import cross_case_eligibility
 from .artifact_filter import (
     FILES_COLLECTIONS,
@@ -55,7 +72,12 @@ from .artifact_filter import (
     parse_field_filters,
 )
 from .artifact_sort import SORT_ORDERS, paginate_sorted_artifact_output
-from .case_workspace import checked_local_path, checked_output_path
+from .case_workspace import (
+    as_422,
+    checked_local_path,
+    checked_output_path,
+    checked_run_summary_path,
+)
 from .dashboard import (
     build_run_dashboard,
     notes_output_dir,
@@ -311,6 +333,16 @@ EVENT_RECORD_FIELDS = frozenset({"event_id", "record_id", "evtx_record_state", "
 EVENT_RECORD_TYPES = frozenset({"eventlog-event"})
 
 
+def record_timeline_entered(run_id: str, page: Mapping[str, object], latency_ms: int) -> None:
+    """``timeline_entered`` of a first timeline page: event count bucket and server time only."""
+    pagination = page.get("pagination") if isinstance(page.get("pagination"), Mapping) else {}
+    count = pagination.get("matched", pagination.get("total"))
+    if not isinstance(count, int):
+        events = page.get("events")
+        count = len(events) if isinstance(events, list) else None
+    telemetry.record(
+        "timeline_entered", {"event_count_bucket": telemetry.count_bucket(count), "latency_ms": latency_ms}, run_id=run_id
+    )
 def checked_run_output_dir(output_dir: str | None, *, root: str, mode: str, read_only: bool) -> str | None:
     """A run output folder inside ``RAPIDTRIAGE_ANALYSIS_OUTPUT_ROOTS`` and outside the evidence roots (422 otherwise; R1·R10).
 
@@ -333,35 +365,186 @@ def checked_run_output_dir(output_dir: str | None, *, root: str, mode: str, read
     return None
 
 
-def checked_run_inputs(root: str, rules: str | None, known_good_hash_feeds: Sequence[str]) -> tuple[str, str | None, tuple[str, ...]]:
-    """``root``, rule file and known-good feeds inside ``RAPIDTRIAGE_ANALYSIS_ROOTS`` (422 otherwise; R1)."""
+#: What a rule file may be named (``core.rules.detect_rule_format``: YARA-lite, JSON, YAML).
+RULE_FILE_SUFFIXES = frozenset({".json", ".yaml", ".yml", *YARA_RULE_EXTS})
+RUN_INPUT_FILE_SCOPE = f"런 증거 루트·출력 폴더 또는 서버 허용 루트({ANALYSIS_ROOTS_ENV}·{ANALYSIS_OUTPUT_ROOTS_ENV})"
+
+
+def run_input_file_roots(
+    root: str, output_dir: str | Path, *, approved_folders: Sequence[str] = ()
+) -> list[Path]:
+    """Where a run may read a file the request names (rule file, known-good feed).
+
+    The run's own evidence root and output folder (both already checked against
+    the server roots) plus every configured server root. The run's own folders
+    are the floor, so a deployment that set no root list still confines these
+    files: a feed's bytes are copied into the output folder that the output-file
+    API serves (``archive_known_good_feeds``) and a rule file is read and
+    parsed, so an unconfined path hands server files to whoever holds a token.
+    """
+    # Keep the approved canonical evidence path. Re-resolving it here could
+    # add a different directory to the allowlist after capture_root checked it.
+    outputs = extra_analysis_roots(ANALYSIS_OUTPUT_ROOTS_ENV)
+    roots = [Path(root), *extra_analysis_roots(ANALYSIS_ROOTS_ENV), *outputs]
+    for raw in (output_dir, *approved_folders):
+        folder = Path(raw)
+        try:
+            resolved = (confine_path(str(folder), outputs, label="출력 폴더", scope=ANALYSIS_OUTPUT_ROOTS_ENV)
+                        if outputs else folder.resolve())
+        except HTTPException as exc:
+            raise as_422(exc) from exc
+        roots.extend((folder, resolved))
+    return roots
+
+
+def checked_run_input_file(
+    raw: str, *, label: str, roots: list[Path], suffixes: frozenset[str] | set[str], allow_dir: bool = False,
+    approved_inputs: dict[str, FileIdentity] | None = None,
+) -> str:
+    """A file a run reads: inside ``roots`` (422, like every other run path) and of a kind its reader supports (400).
+
+    Returned in the spelling of the root it is in (``same_folder_spelling``), so a case or
+    link variant of an allowed folder is stored as the path the check accepted."""
+    try:
+        lexical = str(same_folder_spelling(Path(lexical_absolute_path(raw, label=label)), roots))
+        resolved = confine_path(lexical, roots, label=label, scope=RUN_INPUT_FILE_SCOPE)
+    except HTTPException as exc:
+        raise as_422(exc) from exc
+    if approved_inputs is not None:
+        # Resolve the trusted root spelling only (e.g. /var on macOS).
+        # Every component below it, including the leaf, must be link-free.
+        base = max((p for p in roots if Path(lexical).is_relative_to(p)), key=lambda p: len(p.parts))
+        path = base.resolve() / Path(lexical).relative_to(base)
+        try:
+            if path != resolved:
+                raise OSError(f"Link in approved input path: {lexical}")
+            identity = approve_path(path)
+            if not allow_dir and not stat.S_ISREG(identity[4]):
+                raise OSError(f"Expected regular file: {path}")
+        except OSError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        directory_allowed = allow_dir and stat.S_ISDIR(identity[4])
+        lexical = str(path)
+        approved_inputs[lexical] = identity
+    else:
+        directory_allowed = allow_dir and Path(lexical).is_dir()
+    if not directory_allowed and Path(lexical).suffix.lower() not in suffixes:
+        raise HTTPException(
+            status_code=400,
+            detail=f"{label} 파일 형식을 지원하지 않습니다({', '.join(sorted(suffixes))}): {lexical}",
+        )
+    return lexical
+
+
+@dataclass
+class RunInputApproval:
+    root: str = ""
+    identities: dict[str, FileIdentity] = field(default_factory=dict)
+
+    def capture_root(self, checked_root: str) -> None:
+        roots = extra_analysis_roots(ANALYSIS_ROOTS_ENV)
+        try:
+            path = (confine_path(checked_root, roots, label="런 증거", scope=ANALYSIS_ROOTS_ENV)
+                    if roots else Path(checked_root).resolve())
+            identity = approve_path(path)
+            members = image_input_paths(path) if stat.S_ISREG(identity[4]) else [path]
+            self.root = str(members[0])
+            self.identities[self.root] = identity
+            for member in members[1:]:
+                if roots:
+                    confine_path(str(member), roots, label="런 증거", scope=ANALYSIS_ROOTS_ENV)
+                segment = approve_path(member)
+                if not stat.S_ISREG(segment[4]):
+                    raise OSError(f"Expected regular image segment: {member}")
+                self.identities[str(member)] = segment
+        except HTTPException as exc:
+            raise as_422(exc) from exc
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=400, detail=f"경로가 없습니다: {exc.filename}") from exc
+        except OSError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+def checked_run_inputs(
+    root: str,
+    rules: str | None,
+    known_good_hash_feeds: Sequence[str],
+    *,
+    mode: str,
+    read_only: bool,
+    output_dir: str | None,
+    approved_folders: Sequence[str] = (),
+    approval: RunInputApproval | None = None,
+) -> tuple[str, str | None, str | None, tuple[str, ...]]:
+    """Every path a run request names: ``root``, output folder, rule file, known-good feeds (422/400; R1·R10).
+
+    ``root`` follows ``RAPIDTRIAGE_ANALYSIS_ROOTS`` and the output folder
+    ``RAPIDTRIAGE_ANALYSIS_OUTPUT_ROOTS``; the rule file and the feeds must lie
+    under the run's own root/output folder or a configured root
+    (``run_input_file_roots``), which also holds with neither list set.
+    """
+    # A path from the other OS is named before the root list is consulted: "윈도우 경로입니다 …"
+    # tells the examiner what to type, where a confinement 422 only says it is outside the roots.
+    foreign = foreign_path_message(root)
+    if foreign:
+        raise HTTPException(status_code=400, detail=foreign)
     checked_root = checked_local_path(root, label="런 증거", confine_to_analysis_roots=True)
+    checked_output = checked_run_output_dir(output_dir, root=checked_root, mode=mode, read_only=read_only)
+    try:
+        # Probing the root (is_file/resolve) raises EACCES on a folder the service account cannot
+        # traverse: that is the examiner's path, a 400, not a crash report.
+        own_output = checked_output or default_run_output_dir(
+            Path(checked_root).resolve(), mode, read_only=read_only
+        )
+    except OSError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    if approval is None:
+        input_root = str(Path(checked_root).resolve())
+    else:
+        approval.capture_root(checked_root)
+        input_root = approval.root
+    file_roots = run_input_file_roots(input_root, own_output, approved_folders=approved_folders)
+    if input_root != checked_root:
+        file_roots.insert(0, Path(checked_root))
     checked_rules = (
-        checked_local_path(rules, label="규칙 파일", confine_to_analysis_roots=True) if rules and rules.strip() else None
+        checked_run_input_file(
+            rules, label="규칙 파일", roots=file_roots, suffixes=RULE_FILE_SUFFIXES,
+            approved_inputs=approval.identities if approval else None,
+        )
+        if rules and rules.strip()
+        else None
     )
     feeds = tuple(
-        checked_local_path(path.strip(), label="known-good 해시 피드", confine_to_analysis_roots=True)
+        checked_run_input_file(
+            path.strip(),
+            label="known-good 해시 피드",
+            roots=file_roots,
+            suffixes=KNOWN_GOOD_FEED_FILE_SUFFIXES,
+            allow_dir=True,
+            approved_inputs=approval.identities if approval else None,
+        )
         for path in known_good_hash_feeds
         if path.strip()
     )
-    return checked_root, checked_rules, feeds
+    return checked_root, checked_output, checked_rules, feeds
 
 
 def run_request_from_body(request: RunCreateRequest, *, root: str | None = None, output_dir: str | None = None) -> RunRequest:
     """``RunRequest`` for a ``POST /api/runs`` body (also case runs: ``root``/``output_dir`` overrides).
 
-    Paths are confined to the server roots (``checked_run_inputs``,
-    ``checked_run_output_dir``; 422). ``skip_groups``/``skip_tasks`` are
+    Paths are confined to the server roots and to the run's own folders
+    (``checked_run_inputs``; 422/400). ``skip_groups``/``skip_tasks`` are
     run-plan ids (400 with a Korean message for unknown or unskippable ids).
     """
-    root, rules, known_good_hash_feeds = checked_run_inputs(
-        root if root is not None else request.root, request.rules, request.known_good_hash_feeds
-    )
-    output_dir = checked_run_output_dir(
-        output_dir if output_dir is not None else request.output_dir,
-        root=root,
+    approval = RunInputApproval()
+    root, output_dir, rules, known_good_hash_feeds = checked_run_inputs(
+        root if root is not None else request.root,
+        request.rules,
+        request.known_good_hash_feeds,
         mode=request.mode,
         read_only=request.read_only,
+        output_dir=output_dir if output_dir is not None else request.output_dir,
+        approval=approval,
     )
     skip_groups: tuple[str, ...] = ()
     skip_tasks: tuple[str, ...] = ()
@@ -372,6 +555,8 @@ def run_request_from_body(request: RunCreateRequest, *, root: str | None = None,
             raise HTTPException(status_code=400, detail=str(exc))
         skip_groups, skip_tasks = tuple(groups), tuple(tasks)
     return RunRequest(
+        approved_inputs=approval.identities,
+        approved_root=approval.root,
         root=root,
         mode=request.mode,
         output_dir=output_dir,
@@ -394,16 +579,94 @@ def run_request_from_body(request: RunCreateRequest, *, root: str | None = None,
     )
 
 
-def check_retry_paths(job: RunJob, *, resume: bool) -> None:
+def check_retry_paths(job: RunJob, *, resume: bool, lookup: Callable[[str], RunJob | None] | None = None) -> RunRequest:
     """A retry re-runs the stored request: its paths must still be inside the server roots.
 
     A run registered before the roots were set (``runs.json``) or imported is
-    otherwise re-run against evidence or into a folder outside them.
+    otherwise re-run against evidence or into a folder outside them. A retry
+    copies the rule file and feeds unchanged while its output folder moves, so
+    those stored paths may also lie in an output folder of a run earlier in the
+    retry chain (``retry_of_run_id`` up to the first request, ``lookup`` finds
+    each run): the folder that request approved them in. A folder counts only
+    while it still passes the output-folder check, and only the stored paths are
+    read from it.
     """
     request = job.request
-    root, _, _ = checked_run_inputs(request.root, request.rules, request.known_good_hash_feeds)
     target = job.output_dir() if resume else fresh_retry_output_dir(job)
-    checked_run_output_dir(str(target) if target is not None else None, root=root, mode=request.mode, read_only=request.read_only)
+    approval = RunInputApproval()
+    root, _, rules, feeds = checked_run_inputs(
+        request.root,
+        request.rules,
+        request.known_good_hash_feeds,
+        mode=request.mode,
+        read_only=request.read_only,
+        output_dir=str(target) if target is not None else None,
+        approved_folders=retry_chain_output_folders(job, lookup),
+        approval=approval,
+    )
+    if request.approved_inputs:
+        for name in request.approved_inputs.keys() | approval.identities.keys():
+            previous = request.approved_inputs.get(name)
+            current = approval.identities.get(name)
+            # A folder (the evidence root, a feed folder) stays the same folder while entries
+            # come and go below it (run outputs, a .DS_Store); its members are captured anew.
+            if previous and current and stat.S_ISDIR(previous[4]) and same_directory(previous, current):
+                continue
+            if previous != current:
+                raise HTTPException(status_code=422, detail=f"Approved input changed before retry: {name}")
+    return replace(request, root=root, rules=rules, known_good_hash_feeds=feeds,
+                   approved_root=approval.root, approved_inputs=approval.identities)
+
+
+def retry_chain_output_folders(job: RunJob, lookup: Callable[[str], RunJob | None] | None) -> tuple[str, ...]:
+    """Output folders (as requested and as resolved) of ``job`` and every run it retries that still pass the output-folder check."""
+    folders: list[str] = []
+    seen: set[str] = set()
+    current: RunJob | None = job
+    while current is not None and current.run_id not in seen:
+        seen.add(current.run_id)
+        request = current.request
+        resolved = current.output_dir()
+        for candidate in (request.output_dir, str(resolved) if resolved is not None else None):
+            if not candidate or candidate in folders:
+                continue
+            try:
+                checked = checked_run_output_dir(
+                    candidate, root=request.root, mode=request.mode, read_only=request.read_only
+                )
+            except HTTPException:
+                continue
+            if checked:
+                folders.append(checked)
+        current = lookup(current.retry_of_run_id) if lookup is not None and current.retry_of_run_id else None
+    return tuple(folders)
+
+
+def unknown_artifact_kinds(
+    wanted: set[str],
+    outputs: Mapping[str, object],
+    live: Mapping[str, object] | None,
+    *,
+    plan_known: bool = False,
+) -> list[str]:
+    """Requested artifact kinds this run cannot serve (empty when every one is known).
+
+    A finished run knows its kinds from the ``artifacts_<kind>`` outputs. A live run
+    also has the plan's pending kinds (``live["pending_kinds"]``): a planned provider
+    whose output has not appeared yet is not an unknown kind, and the same request
+    succeeds once it finishes. While a live run has neither, the server cannot tell —
+    an empty answer means "nothing contradicted this", never "the kind exists".
+    """
+    available = {name.removeprefix("artifacts_") for name in outputs if name.startswith("artifacts_")}
+    if live is not None:
+        available.update(str(item) for item in live.get("available_kinds") or [])
+        available.update(str(item) for item in live.get("pending_kinds") or [])
+        if not plan_known:
+            # The plan has not been read, so the server holds part of the run's kind list: a
+            # provider that has not written its output yet looks unknown. Say nothing rather
+            # than answering 422 for a kind the run is going to produce.
+            return []
+    return sorted(wanted - available)
 
 
 def build_runs_router(
@@ -416,7 +679,7 @@ def build_runs_router(
     async def create_run(request: RunCreateRequest) -> dict[str, Any]:
         def queue_run() -> str:
             run_request = run_request_from_body(request)
-            validate_run_evidence_source(run_request.root)
+            validate_run_evidence_source(run_request.approved_root or run_request.root, run_request.approved_inputs)
             try:
                 return store.submit(run_request, owner=server_actor()).run_id
             except RunOutputDirBusy as exc:
@@ -435,10 +698,11 @@ def build_runs_router(
     @router.post("/api/runs/import", status_code=201)
     def import_run(request: RunImportRequest) -> dict[str, Any]:
         # Output roots only: an imported run's folder is written to (extract,
-        # notes, reports, analyses), so it may never be an evidence folder.
-        output_dir = checked_output_path(request.output_dir, label="가져올 런 출력 폴더")
+        # notes, reports, analyses), so it may never be an evidence folder. The
+        # summary file inside it is checked too and read bounded (audit 1129 #4).
+        summary_path = checked_run_summary_path(request.output_dir, label="가져올 런 출력 폴더")
         try:
-            job = store.import_completed_run(output_dir, owner=server_actor())
+            job = store.import_completed_run(summary_path, owner=server_actor())
         except (FileNotFoundError, OSError, json.JSONDecodeError, ValueError) as exc:
             raise HTTPException(status_code=400, detail=str(exc))
         return job.to_dict(include_summary=True)
@@ -474,11 +738,15 @@ def build_runs_router(
 
     @router.delete("/api/runs/{run_id}", status_code=204)
     def delete_run(run_id: str) -> None:
-        """Removes the run from the list (its folder stays); the store records who removed it."""
+        """Removes the run from the list (its folder stays); the store records who removed it.
+
+        409 while the run is queued/running (its status and output folder claim stay)."""
         try:
             store.remove(run_id, actor=server_actor())
         except KeyError:
             raise HTTPException(status_code=404, detail="런을 찾을 수 없습니다")
+        except RunControlConflict as exc:
+            raise HTTPException(status_code=409, detail=str(exc))
 
 
     @router.post("/api/runs/{run_id}/cancel")
@@ -501,9 +769,13 @@ def build_runs_router(
         A fresh retry writes a new output folder (``<folder>-retry-<id>`` next to an explicit one);
         409 (Korean) while another queued/running run writes into the target folder."""
         resume = bool(body.resume) if body is not None else False
-        check_retry_paths(get_job(store, run_id), resume=resume)
+        checked_request = check_retry_paths(
+            get_job(store, run_id),
+            resume=resume,
+            lookup=lambda previous_id: next((item for item in store.list() if item.run_id == previous_id), None),
+        )
         try:
-            payload = store.retry(run_id, resume=resume, owner=server_actor()).to_dict(include_summary=True)
+            payload = store.retry(run_id, resume=resume, owner=server_actor(), checked_request=checked_request).to_dict(include_summary=True)
         except KeyError:
             raise HTTPException(status_code=404, detail="런을 찾을 수 없습니다")
         except ValueError as exc:
@@ -674,6 +946,14 @@ def build_runs_router(
         An undeclared query parameter is a Korean 422 listing the supported ones (never
         ignored); every page echoes the filters it applied as ``applied_filters``.
         """
+        started = time.perf_counter()
+
+        def respond(page: dict[str, object]) -> dict[str, object]:
+            # The first page of a timeline view = the analyst entered the timeline.
+            if offset == 0 and not cursor:
+                record_timeline_entered(run_id, page, int((time.perf_counter() - started) * 1000))
+            return with_applied_filters(project_page(page, "events") if list_view else page, applied_filters)
+
         list_view = parse_view(view)
         reject_geo(geo)
         conditions = row_conditions_or_422(
@@ -692,7 +972,7 @@ def build_runs_router(
             page = indexed[0] if indexed is not None else None
             if page is None:
                 page = paginate_payload(get_named_output(store, run_id, "timeline"), "events", offset=offset, limit=limit, cursor=cursor)
-            return with_applied_filters(project_page(page, "events") if list_view else page, applied_filters)
+            return respond(page)
         if limit <= 0:
             raise HTTPException(status_code=400, detail=FILTER_LIMIT_MESSAGE)
         timeline_path = get_output_path(store, run_id, "timeline")
@@ -720,7 +1000,7 @@ def build_runs_router(
             scope = ("timeline", run_id, stamp) if output_stamp(timeline_path) == stamp else None
             events = head.get("events") if isinstance(head.get("events"), list) else []
             page = _timeline_rows_page(head, events, scope, conditions, sort_order, offset=offset, limit=limit, locate=locate)
-        return with_applied_filters(project_page(page, "events") if list_view else page, applied_filters)
+        return respond(page)
 
 
     def _timeline_rows_page(
@@ -1028,10 +1308,21 @@ def build_runs_router(
         list_view = parse_view(view)
         job = get_job(store, run_id)
         live: dict[str, object] | None = None
+        live_plan_known = False
+        gave_up: set[str] = set()
         if job.summary is None:
             # Live browsing (plan P2 §3.4): the provider kinds finished so far.
             live = live_run_block(store, run_id, job)
-            live.pop("kind_states", None)
+            # The states come from the plan: their presence is how far the kind list is known.
+            plan_states = live.pop("kind_states", None) or {}
+            live_plan_known = bool(plan_states)
+            # A provider the plan already gave up on will never write its output: its kind is
+            # unknown now, exactly as it is once the run finishes without that output.
+            gave_up = {
+                name
+                for name, state in plan_states.items()
+                if str((state or {}).get("state") or "") in {"skipped", "cancelled"}
+            }
             if not live["available_kinds"] and job.status not in ACTIVE_RUN_STATUSES:
                 raise HTTPException(status_code=409, detail=run_not_finished_message(job))
             outputs = {name: str(path) for name, path in store.provisional_outputs(run_id).items()}
@@ -1040,6 +1331,24 @@ def build_runs_router(
         if not isinstance(outputs, dict):
             raise HTTPException(status_code=409, detail="run has no outputs")
         wanted_kinds = {item.strip() for item in kind if item.strip()}
+        # An unknown kind is a 422, not an empty page: a typo or a stale link must not look like
+        # "this run has no such data" (the other filters already answer a bad value this way).
+        live_for_kinds = (
+            {**live, "pending_kinds": [k for k in live.get("pending_kinds") or [] if k not in gave_up]}
+            if live is not None and gave_up
+            else live
+        )
+        unknown_kinds = unknown_artifact_kinds(
+            wanted_kinds, outputs, live_for_kinds, plan_known=live is not None and live_plan_known
+        )
+        if unknown_kinds:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"지원하지 않는 유형입니다: {', '.join(unknown_kinds)}"
+                    " (/tree 또는 artifacts?limit=1 응답의 유형 목록을 확인하세요)"
+                ),
+            )
         wanted_types = frozenset(item.strip() for item in artifact_type if item.strip()) or None
         try:
             wanted_channels = normalize_channel_filter(channel, channel_group)

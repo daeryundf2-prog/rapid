@@ -9,7 +9,7 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from ..core.models import ArtifactRecord
-from ._walk import iter_evidence_paths
+from ._walk import sorted_evidence_files
 from .linux_login import collect_login_accounting
 
 PARSER_VERSION = "linux-system-v2"
@@ -631,7 +631,7 @@ def collect_cron(root: Path) -> Iterable[ArtifactRecord]:
         if path.is_file():
             yield from collect_cron_file(path, owner=path.name, has_user_field=cron_file_has_user_field(path))
         elif path.is_dir():
-            for cron_file in sorted((item for item in iter_evidence_paths(path, "*") if item.is_file()), key=lambda item: str(item).lower()):
+            for cron_file in sorted_evidence_files(path):
                 yield from collect_cron_file(
                     cron_file,
                     owner=cron_file.name,
@@ -748,13 +748,16 @@ def parse_systemd_unit(path: Path) -> dict[str, object]:
     return details if details.get("exec_start") or details.get("exec_start_pre") else {}
 
 
+#: 누구나 쓸 수 있어 내용이 언제든 바뀌는 자리. 여기 있는 것을 돌리면, 자동 실행
+#: 항목은 그대로 두고 알맹이만 갈아 끼울 수 있다.
+USER_WRITABLE_EXEC_DIRS = ("/tmp/", "/dev/shm/", "/var/tmp/", "/home/")
+
+
 def systemd_risk_flags(details: dict[str, object], unit_path: Path) -> list[str]:
     flags: list[str] = []
     command = " ".join([*list(details.get("exec_start", [])), *list(details.get("exec_start_pre", []))])
     if str(details.get("user") or "") in {"", "root"}:
         flags.append("runs-as-root")
-    if any(path in command for path in ("/tmp/", "/dev/shm/", "/var/tmp/", "/home/")):
-        flags.append("user-writable-exec-path")
     if unit_path.parts[-3:-1] == ("etc", "systemd"):
         flags.append("local-systemd-unit")
     flags.extend(command_risk_flags(command))
@@ -762,10 +765,18 @@ def systemd_risk_flags(details: dict[str, object], unit_path: Path) -> list[str]
 
 
 def command_risk_flags(command: str) -> list[str]:
+    """자동 실행 명령의 위험 표시. cron 과 systemd 가 같은 눈으로 본다.
+
+    경로 검사는 systemd 에만 있었다. cron 이 ``/tmp/update.sh`` 를 돌려도 아무
+    표시가 없어서, 같은 수법이 예약 작업으로 오면 화면에 안 드러났다.
+    """
     lowered = command.lower()
+    flags: list[str] = []
     if any(token in lowered for token in SUSPICIOUS_COMMAND_TOKENS):
-        return ["suspicious-command-token"]
-    return []
+        flags.append("suspicious-command-token")
+    if any(directory in command for directory in USER_WRITABLE_EXEC_DIRS):
+        flags.append("user-writable-exec-path")
+    return flags
 
 
 def command_risk_score(flags: list[str]) -> int:

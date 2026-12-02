@@ -21,6 +21,8 @@ from ._walk import iter_evidence_paths
 from .ai_agent_cataly import cataly, identify_cataly
 from .ai_agent_dori import dori, identify_dori
 from .ai_agent_editor import editor, editor_value, prompt_history
+from .ai_agent_herdr import herdr, identify_herdr
+from .ai_agent_orca import identify_orca, orca
 from .ai_agent_records import Source, content, items, mapping
 from .ai_agent_sessions import (
     claude,
@@ -148,7 +150,7 @@ def identify(parts: tuple[str, ...]) -> tuple[str, str] | None:
     if name.endswith(".json") and len(parts) >= 5 and parts[-5] in EDITORS and parts[-4:-1] == (
             "user", "globalstorage", "emptywindowchatsessions"):
         return "editor-chat", "document"
-    return identify_cataly(parts) or identify_dori(parts)
+    return identify_cataly(parts) or identify_dori(parts) or identify_herdr(parts) or identify_orca(parts)
 
 
 def configuration(src, doc):
@@ -408,13 +410,21 @@ def parse_document(suffix, text):
         import yaml
 
         try:
-            return yaml.safe_load(text)
+            from ..core.yaml_fast import safe_load
+
+            return safe_load(text)
         except yaml.YAMLError as error:
             raise ValueError(str(error)) from error
     return json.loads(text)
 
 
-def read_source(src, path, mode):
+def read_source(src, path, mode, *, pane_history_text=False, bot_memory_text=False):
+    if src.agent == "herdr-sessions":
+        yield from herdr(src, path, mode, pane_history_text)
+        return
+    if src.agent == "orca-bots":
+        yield from orca(src, path, mode, bot_memory_text)
+        return
     if src.agent == "cataly-hub":
         yield from cataly(src, path, mode, line_records)
         return
@@ -448,12 +458,26 @@ def read_source(src, path, mode):
         yield from parse_record(src, doc, mode)
 
 
+#: Collector options that export text otherwise withheld.
+OPT_IN_TEXT = ("pane_history_text", "bot_memory_text")
+
+
 class AiAgentProvider:
     target_platform = "any"
 
-    def __init__(self, kind: str):
+    def __init__(self, kind: str, *, pane_history_text: bool = False, bot_memory_text: bool = False):
         self.collector_kind = self.name = kind
         self.description = AI_AGENT_LABELS[kind]
+        # Opt-in text (``collector_options``): herdr pane screen history and Orca bot memory.
+        self.pane_history_text = pane_history_text is True
+        self.bot_memory_text = bot_memory_text is True
+        # The collect cache keys on this, so an opt-in run never hands its text to a default run, nor the reverse.
+        self.options_key = "|".join(name for name in OPT_IN_TEXT if getattr(self, name))
+
+    def with_options(self, *, pane_history_text: object = False, bot_memory_text: object = False,
+                     **_ignored: object) -> AiAgentProvider:
+        return AiAgentProvider(self.collector_kind, pane_history_text=pane_history_text is True,
+                               bot_memory_text=bot_memory_text is True)
 
     def supported(self) -> bool:
         return True
@@ -487,7 +511,8 @@ class AiAgentProvider:
                     if src.agent is None:
                         continue
                     mode = "session"
-                with closing(read_source(src, path, mode)) as rows:
+                with closing(read_source(src, path, mode, pane_history_text=self.pane_history_text,
+                                         bot_memory_text=self.bot_memory_text)) as rows:
                     for index, row in enumerate(rows):
                         if index == ROWS_PER_SOURCE:
                             yield src.note("row-limit")

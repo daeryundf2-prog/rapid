@@ -62,7 +62,7 @@ describe("run form", () => {
       "파티션 시작 섹터는 0 이상의 정수여야 합니다.",
     );
     expect(validateRunForm({ ...DEFAULT_RUN_FORM, root: "D:/e", hideKnownGood: true }).hideKnownGood).toBe(
-      "known-good 해시 목록을 지정해야 숨길 수 있습니다.",
+      "알려진 정상 해시 목록을 지정해야 숨길 수 있습니다.",
     );
     expect(Object.keys(validateRunForm({ ...DEFAULT_RUN_FORM, root: "D:/e" }))).toEqual([]);
   });
@@ -287,11 +287,9 @@ describe("ReportDialog / export commands", () => {
     const withZero = buildCaseCommands({ reportCandidates: 0 });
     const reason = (id: string, over = {}) =>
       withZero.find((c) => c.id === id)?.disabledReason?.({ ...ctx, ...over });
-    // The reason names the real way to include (row menu › 보고서 포함 표시; no key on main), F16.
-    expect(NO_CANDIDATES_REASON).toBe(
-      "보고서에 포함한 항목이 0건입니다. 검토 보드에서 행의 ⋯ 메뉴(행 메뉴) › ‘보고서 포함 표시’로 넣으세요",
-    );
+    // The three gated exports share one reason, and that reason names the key that lifts it.
     expect(reason("export.case-report")).toBe(NO_CANDIDATES_REASON);
+    expect(reason("export.case-report")).toContain("Shift R");
     expect(reason("export.reviewer-bundle")).toBe(NO_CANDIDATES_REASON);
     expect(reason("export.submission-manifest")).toBe(NO_CANDIDATES_REASON);
     expect(reason("export.validation-package")).toBeUndefined();

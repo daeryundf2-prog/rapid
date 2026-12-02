@@ -39,6 +39,7 @@ import ntpath
 import os
 import queue
 import re
+import stat
 import threading
 import time
 import uuid
@@ -360,9 +361,64 @@ def precheck_links(lexical: Path, roots: list[Path], *, label: str, scope: str) 
     raise _link_escape(label, scope, current)
 
 
+def same_folder_spelling(lexical: Path, roots: list[Path]) -> Path:
+    """``lexical`` respelled under the root it is really in, else ``lexical`` unchanged.
+
+    A path already under a root keeps its own tail but takes **the root's spelling**: the run
+    records the folder the way it was allowed, whatever the caller typed.
+
+    The root check compares path components, so another spelling of an allowed folder
+    (``evidence`` for ``Evidence`` on a case-insensitive volume, a Unicode-normalization or 8.3
+    variant) failed it. When ``lexical`` is outside every root by components, the components
+    after the part it shares with a root's own spelling are probed top-down with ``lstat`` (never
+    followed): a link there refuses the respelling before anything follows it (an outside link
+    could lead to a network share, or be re-pointed after the check), and the first directory
+    the filesystem reports as the same directory as the root (``os.path.samefile``: device and
+    inode) puts ``lexical`` under the root's spelling. A folder that only looks alike (a separate
+    ``evidence`` on a case-sensitive volume) is another directory and stays outside. A path on
+    another drive/anchor is never probed. The result still goes through the link walk and the
+    resolved check.
+    """
+    from ...core.link_safe_walk import info_is_link
+
+    inside = [root for root in roots if _under_any(lexical, [root])]
+    if inside:
+        # Under a root already. On Windows ``Path`` compares case-folded, so "evidence" counts as
+        # under "Evidence" and the probe below never runs — the caller's spelling would be the
+        # one recorded. Respell the root part so the run names the folder the way it was allowed.
+        root = max(inside, key=lambda candidate: len(candidate.parts))
+        return root.joinpath(*lexical.relative_to(root).parts)
+    parts = lexical.parts
+    for root in roots:
+        shared = 0
+        for mine, theirs in zip(parts, root.parts):
+            if mine != theirs:
+                break
+            shared += 1
+        if shared == 0:
+            continue  # another drive or anchor: nothing to probe
+        for depth in range(shared + 1, len(parts) + 1):
+            probe = Path(*parts[:depth])
+            try:
+                info = os.lstat(probe)
+            except (OSError, ValueError):
+                break
+            if info_is_link(info):
+                return lexical
+            if not stat.S_ISDIR(info.st_mode):
+                break
+            try:
+                if os.path.samefile(probe, root):
+                    return root.joinpath(*parts[depth:])
+            except (OSError, ValueError):
+                break
+    return lexical
+
+
 def confine_path(raw: str, roots: list[Path], *, label: str, scope: str) -> Path:
-    """Lexical form check, lexical root check, lexical link walk, then resolve and re-check."""
-    lexical = Path(lexical_absolute_path(raw, label=label))
+    """Lexical form check, root check (by components, else by folder identity), lexical link walk,
+    then resolve and re-check."""
+    lexical = same_folder_spelling(Path(lexical_absolute_path(raw, label=label)), roots)
     if not _under_any(lexical, roots):
         raise HTTPException(status_code=403, detail=f"{label} 경로가 허용 범위({scope}) 밖에 있습니다: {lexical}")
     precheck_links(lexical, roots, label=label, scope=scope)

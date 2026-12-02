@@ -42,6 +42,7 @@ from typing import Any
 from .native_engines import (
     AUTO,
     ENGINE_CHOICES,
+    capture_native_import,
     requested_engine,
     stale_build_problem,
     warn_auto_fallback,
@@ -53,13 +54,15 @@ E01_EXTRACT_READER_ENV = "RAPIDTRIAGE_E01_EXTRACT_READER"
 E01_EXTRACT_ENGINES = ENGINE_CHOICES
 E01_EXTRACT_NATIVE_MODULE = "rapid_extract_native"
 # Must equal ABI_VERSION in engines/rust/crates/rapid-extract/src/lib.rs.
-E01_EXTRACT_NATIVE_ABI_VERSION = 5
+E01_EXTRACT_NATIVE_ABI_VERSION = 6
 # engines/rust/crates/rapid-extract version this package was checked against
 # (tests/test_e01_extract_rust_parity.py). A build reporting another version is stale and refused:
 # bump the crate version and this constant together.
 E01_EXTRACT_NATIVE_VERSION = "0.1.0"
 # Run-metadata field prefix (cf. native_mft_engine* of the rapid-ntfs bridge).
 E01_EXTRACT_METADATA_PREFIX = "native_e01_extract_engine"
+# ``engine`` of the recovered-root manifest when the Python engine (pyewf + dissect.ntfs) recovered the files.
+E01_PYTHON_EXTRACT_ENGINE_LABEL = "pyewf+dissect.ntfs"
 E01_EXTRACT_BUILD_HINT = "python scripts/build-native-accel.py --crate rapid-extract"
 # Error prefix of the extension when the free-space reserve would be reached (extract.rs).
 E01_EXTRACT_SPACE_RESERVE_ERROR = "free-space-reserve"
@@ -76,7 +79,8 @@ def load_extract_extension() -> tuple[ModuleType | None, str]:
         if str(NATIVE_DIR) not in sys.path:
             sys.path.insert(0, str(NATIVE_DIR))
         try:
-            module: ModuleType | None = importlib.import_module(E01_EXTRACT_NATIVE_MODULE)
+            with capture_native_import(E01_EXTRACT_NATIVE_MODULE):
+                module: ModuleType | None = importlib.import_module(E01_EXTRACT_NATIVE_MODULE)
             problem = ""
         except ImportError as exc:
             module, problem = None, f"import-failed: {exc}"

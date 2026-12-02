@@ -19,6 +19,9 @@ export type Density = "compact" | "default" | "comfortable";
 /** Row height in px per density token (plan 4.5: 24/28/32). */
 export const DENSITY_ROW_HEIGHT: Record<Density, number> = { compact: 24, default: 28, comfortable: 32 };
 
+/** Row height while a `stacked` column is shown: two 13px lines (label over value) with air. */
+export const STACKED_ROW_HEIGHT = 40;
+
 export const DENSITY_LABELS: Record<Density, string> = {
   compact: "촘촘하게",
   default: "기본",
@@ -60,6 +63,8 @@ export interface ColumnSpec {
    * `render` cell hides it itself (`cellTime`).
    */
   zoneInHeader?: boolean;
+  /** The cell renders a label over its value (two lines): the grid rows grow to STACKED_ROW_HEIGHT. */
+  stacked?: boolean;
   /** Rich cell content (chips, icons); falls back to the display text when absent. */
   render?: (row: GridRow) => ReactNode;
   /**
@@ -91,6 +96,11 @@ export interface ColumnSpec {
   /** A text filter matches the whole cell value (case-insensitive), never a part of it (e.g. 포함 / 미포함). */
   filterExact?: boolean;
   /**
+   * A number (min/max) filter keeps rows whose value is unknown (null) instead of dropping them:
+   * 글자 수 of a document whose text was never extracted is 모름, not below any bound.
+   */
+  filterKeepsUnknown?: boolean;
+  /**
    * The column is filled by an analysis job that has not run yet (e.g. files NTFS columns): the
    * header tooltip says so and the column note above the table offers the job's run command.
    */
@@ -121,6 +131,8 @@ export interface CollectionDef {
   id: CollectionId;
   /** Korean label for headings and the empty state. */
   label: string;
+  /** Sentence of the empty grid when the default ("이 노드에는 표시할 행이 없습니다.") would mislead. */
+  emptyText?: string;
   columns: ColumnSpec[];
   /** Kind-aware column set (e.g. eventlog adds 이벤트ID/채널/메시지); defaults to `columns`. */
   /** Columns of one kind; `types` = the grid's 유형 filter (artifact type families pick their own set). */

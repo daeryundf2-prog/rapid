@@ -262,6 +262,13 @@ max_extract_size_bytes: number
 max_file_count: number
 [k: string]: unknown | undefined
 }
+/**
+ * Run-wide collection failures per reason (core/collector_errors.py)
+ */
+parser_error_reasons?: {
+[k: string]: number | undefined
+}
+parser_error_next_actions?: string[]
 step_count: number
 warning_count: number
 highest_warning_level: string

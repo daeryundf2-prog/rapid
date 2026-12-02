@@ -4,6 +4,42 @@
 
 ### Added
 
+- The `herdr-sessions` collector reads terminal layouts, named sessions and recovery
+  copies. Each pane identifies its workspace, tab, working directory, worktree and
+  detected agent from `session.json`, its `session-snapshots/` and `session-backups/`
+  copies and named sessions. The session ID or session-file path links it to its transcript.
+  Launch and resume records export the program and any `--env-file` paths. Other
+  arguments stay private. Recovery copies use the time in their filename and carry
+  `layout-preserved`. Name matching ignores case, and a copy with an out-of-range
+  timestamp retains an untimed row. Pane history from `session-history.json` defaults
+  to counts and SHA-256.
+  With `pane_history_text`, the collector redacts the whole text before retaining its
+  last 8,192 characters. It also reports pane starts and exits, workspace, tab, save
+  and API events, warnings, plugins, storage settings and the last detection-rule
+  check. See `docs/ai-agent-artifacts.md` (#87).
+- The `orca-bots` collector reads `profiles/<id>/profile-state.db`, legacy
+  `orca-data.json` and bot homes in `.orca/bots`. Records cover bot identity, agent,
+  model, permission mode, request channels, chat session and member count.
+  `bot-items.sqlite` supplies item status, links and history, `bot-work.sqlite`
+  links conversations to tasks, and `orchestration.db` supplies requests, outcomes
+  and worker dispatches with their worktree (`cwd`). Background look-around and
+  tidy-up runs and suggestions are included. `SOUL.md`, `MEMORY.md` and `memory/*.md`
+  yield size, line and character counts and SHA-256. Memory revisions identify their
+  editor and added/removed line counts. The `bot_memory_text` option enables redacted,
+  length-limited text. Cloud-profile records identify linked accounts from
+  `orca-profile-index.json` and the name and seal format of session, connector and
+  service credential files. Worker arguments, environment and
+  credential contents stay private. Both agent collectors include their text opt-ins
+  in the collection cache key. See `docs/ai-agent-artifacts.md` (#88).
+- Collection can share one file index among a run's stages and providers. Set
+  `RAPIDTRIAGE_COLLECTION_INDEX=1` to opt in. Its default scanner is Python,
+  and `RAPIDTRIAGE_COLLECT_ENGINE=rust` selects the optional native scanner.
+  The default run still uses the original Python walk, as do writable runs with
+  their own output inside evidence. Runs isolate their caches, verify file identity
+  before reading, retain partial directory results and report changed inputs. Reads
+  and full-file hashes are deferred until needed. Resume can discover delta scopes
+  added since the previous run (#130).
+
 - Console verdict keys (design-viewer-keys F15–F26): R/I/X/B, the batch bar, the row menu and
   the viewer header act on one scope (`reviewScope`: two or more selected rows, else the
   viewer's row) that the status bar names before and announces after; after a verdict the
@@ -217,8 +253,44 @@
   `scripts/memscan-benchmark.py` times both
   (`docs/architecture/memscan-rust-engine.md`,
   `tests/test_memscan_rust_parity.py`).
+- A failed collection records why it failed, not just the exception name: every
+  `parser_errors` entry carries `reason` (`locked`, `permission`, `io`,
+  `corrupt`, `unknown`), decided from the exception type, `errno` and Windows
+  `winerror` (never from the message text, which Windows localizes). A locked
+  file also carries the next action — read it from a volume shadow copy — and
+  the per-kind summary, the artifact step and the run summary's `processing`
+  block count the failures per reason (`parser_error_reasons`), so 잠긴 하이브
+  12건 no longer sits in the same bucket as 12 corrupt files
+  (`GET /api/runs/{id}/problems` groups them apart;
+  `tests/test_collector_error_reasons.py`).
 
 ### Changed
+
+- The gallery supports adjustable tile sizes, keyboard navigation and verdicts,
+  including clearing a judged selection before advancing. It pages automatically up to
+  a bound, identifies the last loaded tile and loads further pages on request. Videos
+  use first-frame posters in a separate queue. The server limits frame size, decode
+  time and simultaneous decodes and caches posters under the run output. An unavailable
+  poster leaves a placeholder without downloading the full video (#149, #151).
+- Common row and viewer actions, including citation copying, remain on the first menu
+  level. Advanced actions open a submenu that retains the same target. The search
+  field, tree filter, help and run controls identify their scope (#148). Artifact
+  rows from a shared file display the line or value that distinguishes the record.
+  Cron entries show the execution account and schedule, and service commands render
+  as readable text (#147).
+- Document listings show page, word and extracted character counts. Character-count
+  sorting and filtering distinguish measured zero from unknown, including scanned
+  PDFs and workbooks containing only numbers. Sheet names remain searchable (#152).
+- Mobile message previews retain the export path, row index, raw timestamp and
+  timezone certainty. Explicit fields determine sender and recipient. Parsed recorded
+  times can enter the timeline, with unzoned local times identified. Media cue seeks
+  require a valid in-range time, playback waits for the examiner, and failed previews
+  offer the original. Review totals include bookmarks marked for the report (#139).
+- The timeline histogram uses two keyboard endpoints anchored to time and reports
+  a failed load. Shift selection in the grid fetches pages spanning up to 5,000
+  rows and reports the actual selection. Changing the selection or listing, or a
+  page failure, cancels the pending range. The grid command module also drops an
+  unused import (#143, #144, #145).
 
 - Console colour modes: the top bar's 색상 모드 menu (keyboard: Tab, Enter or
   ↓, arrows, Enter) and a 화면 설정 dialog (radio group, also `app.settings`
@@ -455,6 +527,125 @@
 
 ### Fixed
 
+- A rule file or known-good feed approved for a run was re-opened by path
+  when the run used it, so the file read could differ from the one approved
+  (D30 #16). Run requests now carry the approved identity (device, inode,
+  size, mtime, type) of the evidence root, each image segment, the rule file
+  and each feed; the rule file and feeds are read through descriptors pinned
+  without following links and checked against it, retries capture the
+  identities again (a folder only has to stay the same folder), and evidence
+  images are read in place with every segment (`.EAA`… after `.E99`) checked
+  before and after the image tools run — no copy of the image is made
+  (`tests/test_d30_approved_files.py`, `tests/test_approved_image_input.py`).
+- A known-good feed given as a folder left an empty receipt (`sha256: ''`,
+  no archived copy) although its members classified files (D30 #17). Each
+  feed-named member is now read once, hashed while copied to
+  `rapidtriage-known-good-feeds/<sha256>`, and classification parses that
+  archived copy; stage reuse binds to the member names and digests. Before
+  the receipt is written the originals are checked by identity only: a
+  replaced or touched member fails the run after the receipt is written
+  (`Known-good feed changed during the run` note), a `.DS_Store` or other
+  non-feed file does not, links that are not feeds are skipped and listed in
+  `known_good_feed_skipped_links`, and a CLI feed below a linked folder runs
+  (a feed that is itself a link is refused with the real path to give).
+  Trade-offs in `docs/rapidtriage-known-limitations.md` (Evidence Handling):
+  an in-place feed edit that keeps size and mtime is not re-detected (results
+  rest on the hashed archive copy), and images are bound by identity, not
+  content. `test_changed_member_during_run_is_recorded_as_failure` became
+  `test_replaced_member_during_run_is_recorded_as_failure` on purpose: the
+  same-size, mtime-restored edit it used is that undetected case, and the run
+  now keeps its receipt when it fails (`tests/test_d30_folder_feeds.py`).
+- A run's integrity seal checks the evidence it processed. An unresolved citation
+  or forced link to another path shows an unverified reason and lists the registered
+  evidence's own check separately. A digest match identifies the algorithm used
+  (`hash_compared_algorithm`), with other digests labelled as computed. Review undo
+  accepts only the exact fields preceding the undone version and returns 422 before
+  writing a mismatch. Hidden, cleared and assignment-only marks retain their versions,
+  allowing undo after a clear and 409 responses to stale changes. Renaming an applied
+  tag records the editor in each affected mark's history and refreshes the console's
+  versions (#126).
+- Every run import records the actor, summary SHA-256 and byte count. Re-importing
+  changed bytes preserves the original owner, times and transitions, adds a
+  `job-reimported` event and archives the previous summary in
+  `runs-import-revisions.jsonl`. The revision ID links the archive to its event.
+  Identical bytes create no revision. The first re-import of a legacy entry without
+  a digest records a null `prior_summary_sha256`. Both the import endpoint and
+  `load_run_summary` require a regular summary file of at most 64 MiB. The endpoint
+  rejects directories and links outside the output roots or into evidence with 422.
+  The default case catalog has the same evidence-root checks as a named catalog
+  (403), including a startup check in remote mode (#127).
+- Artifact IDs record the `content-sha256-v3` scheme. IDs whose v2 material included
+  native decoder keys change. `scripts/artifact-id-rekey.py` reports the old, new and
+  stored IDs without modifying rows. Run audits distinguish the selected engine from
+  the one that executed E01 extraction, include the fallback reason, and leave
+  execution null where engine attribution is per row. Replay checks the executed
+  engine, using `active` for older audits. Native receipts identify the loaded module
+  build. Replay verifies and restores the event-message catalog and records what a
+  bounded folder fingerprint actually compared (#128, #146).
+- Windows group membership and service-account links require matching account
+  identity, including machine or domain scope. Registry exports and mounted offline
+  hives retain a single account identity, profile paths stay out of the SID inventory,
+  and the current control set resolves duplicate service definitions. A source that
+  shrinks during a memory-residue read now records a partial read in the row and run
+  audit in both engines (#146).
+- Pillow 13 or newer is included in the web, full and test extras. Web startup and
+  smoke scripts on macOS and Linux select Python 3.11+ and reject an older venv.
+  `rapidtriage doctor` checks `web:thumbnails`. When a decoder is missing, the
+  collector reports unavailable pixel inspection and the UI explains the missing
+  thumbnail. Structural truncation can still produce an unreadable-image finding.
+  Newly installed Pillow is detected on the next image. Collection and thumbnails
+  enforce a 64-megapixel ceiling or Pillow's lower limit. Oversized images retain
+  header dimensions and `decoder-pixel-limit` metadata without canvas or EXIF
+  decoding. The WebP guard reads RIFF dimensions for VP8, VP8L and VP8X before
+  Pillow opens the file. JPEG, PNG, GIF, BMP, TIFF and WebP are the permitted
+  thumbnail formats. A decode or decompression-bomb failure stays local to the image.
+  Both Pillow paths scale 16-bit grayscale before color signatures and average
+  hashes are calculated (#116, #128).
+- Indexed search in a case with multiple acquisitions binds each run to its
+  `run.imported` event, evidence source and output files. When an older import
+  cannot establish that link, search scans the run's own outputs. The console
+  keeps search drafts per case, submits the displayed terms, includes web records
+  in browser questions, and applies both sets of extension filters. Quoted phrases
+  and commas in regular expressions survive the field, draft, grid and viewer.
+  The API request sends the chosen edit distance only in fuzzy mode (#142, #162, #163).
+- Record previews open on the selected record, including an individual message in a
+  mailbox. A whole-mailbox row still opens all messages. Source details use the
+  current run and preserve the explanation for a missing path. Automatic hashing
+  waits for the correct file preview and mode. Event templates use the provider,
+  including for event 1102, and rendered messages preserve their own key=value text
+  (#162).
+- An unknown artifact kind returns 422. A live run accepts available and planned
+  kinds and defers rejection until the plan is known (#141). Queued and running runs
+  retain their status and output-folder reservation. The console disables removal
+  with a reason and the API returns 409. Finished runs can still be removed (#162,
+  #163).
+- Fresh and resumed retries can read a stored feed or rule from any still-approved
+  output folder in the retry chain. Both original and resolved folder spellings are
+  checked against current output roots. Alternate spellings of the same approved
+  folder are stored in the root's spelling after component checks. Out-of-root
+  links, distinct look-alike directories and folders outside current roots are
+  rejected (#163).
+- A run publishes the first completed file list and its stat metadata together.
+  Competing walkers reuse that snapshot. In-root file aliases to regular files
+  outside run output are inventoried under their alias names. Adding, removing
+  or retargeting one changes the resume fingerprint. Directory, dangling and
+  out-of-root links remain excluded (#130, #163).
+- Parser errors beyond the first 200 examples retain counts by reason in
+  `truncated_row_error_reasons`. Older outputs retain their previous count semantics.
+  Missing browser databases, access failures and sharing violations carry their own
+  reason codes. An `OSError` type without a reason code no longer implies corrupt
+  data. SQLite contention is `busy`, a broken pipe is `io`, and malformed
+  compressed data is `corrupt`. Native system error codes take precedence over a
+  mapped errno when both are present (#163).
+- Verdict and numbered-tag shortcuts use the visible rows selected at keypress,
+  including when tag lookup completes later. A fully hidden selection produces no
+  write. Similar-image searches can use a row ID for a long path, compare SHA-256
+  against the chosen reference, and show the server's reason for a conflict. Stored
+  OCR prefers the exact path, reports its own source and leaves ambiguous aliases
+  unresolved. Stem-only sidecars apply to a unique image, including in the OCR queue.
+  Non-image siblings no longer mask a sidecar. Directory lookups avoid repeated scans
+  where timestamp precision supports reuse (#146, #165).
+
 - `--replay-audit` warned about another native engine build (`빌드 SHA-256
   기록 …, 현재 …`) for an engine whose build made no row on either side: an
   engine pinned to `python` (the audit still records the loaded build) and
@@ -506,6 +697,20 @@
   values on every path (web runs, CLI `run`, `artifacts`); lifecycle rows are
   unchanged
   (`tests/test_rapidtriage_windows_artifacts.py::test_windows_os_account_reg_export_rows_do_not_change_after_yield`).
+- A run's `rules` file and its `known_good_hash_feeds` were taken from
+  anywhere on the server when neither root list was set (and from any
+  evidence root otherwise): the rule file is read and parsed, and every feed's
+  bytes are copied into the run output folder
+  (`rapidtriage-known-good-feeds/<sha256>`), where the output-file API hands
+  them to whoever holds a token. `POST /api/runs`, `POST
+  /api/cases/{id}/runs` and retry now take these two only from under the run's
+  own evidence root or output folder, `RAPIDTRIAGE_ANALYSIS_ROOTS` or
+  `RAPIDTRIAGE_ANALYSIS_OUTPUT_ROOTS` (422 with a Korean reason, no run
+  created), and only files their reader parses: rule files `.yaml`, `.yml`,
+  `.json`, `.yar`, `.yara`; feeds `.txt`, `.hash`, `.hashes`, `.md5`,
+  `.sha1`, `.sha256`, `.csv`, `.json`, `.zip` or a folder of them (400
+  otherwise). The CLI is unchanged: it reads the examiner's own files
+  (`tests/test_rapidtriage_remote_path_confinement.py`).
 - `wait: true` on `POST /api/runs` and `POST /api/cases/{id}/runs` ran the
   whole run inside a request thread, so 40 concurrent requests exhausted the
   server's thread pool and `/api/health`, `/` and the run list stopped
@@ -656,6 +861,18 @@
   as Grok / You.com. The AI-uplift `supported_ai_services` list no longer
   repeats a service per host; its manifest hash changes with it
   (`tests/test_ai_service_domains.py`).
+- Native E01 extraction (`python-native-ewf`, both the Python and the Rust
+  engine) wrote every recovered file without its NTFS times, so each copy
+  carried the extraction time. Parsers that read a copy's file time
+  (`source_file_mtime`, event log file `modified_at`, profile and search index
+  times, and the hashes and ids derived from them) reported extraction time as
+  evidence time, and two runs of one image gave different rows. Each recovered
+  file, deleted-sweep file and the `MFT.bin` dump now gets its record's
+  `$STANDARD_INFORMATION` last access / modification time (else the first
+  `$FILE_NAME` pair); a record with no time from 1970 on keeps the extraction
+  time and is counted in `time_restore_skips`, with a warning
+  (`tests/test_e01_native_times.py`, mtimes in
+  `tests/test_e01_extract_rust_parity.py`; extension ABI 6).
 - "더 보기" in the console's text view decoded the original as UTF-8 only, so
   a CP949, UTF-16 or UTF-32 file turned into replacement characters once
   expanded. It now decodes in the order of the server preview
@@ -896,9 +1113,46 @@
   its first 5,000 entries (and the inventory fingerprint) no longer depend on
   the order files were created in on drives that list in creation order
   (exFAT, tmpfs). **Output change:** manifest entry order.
+- Merge audit 2026-11-29 group D (`tests/test_audit_1129_collectors.py`):
+  - #13 `cataly-hub` reads store text columns as bytes and decodes them, so an
+    event text with an embedded NUL is no longer cut at the NUL and a store
+    row has the same `text` and `text-length-limit` flag as its
+    `events.jsonl` copy.
+  - #14 a dori launchd `agent-service` names `Program` when set (launchd runs
+    it with `ProgramArguments` as argv), else the first `ProgramArguments`
+    entry.
+  - #15 a dori migration journal is an unfinished move: its timeline event is
+    `started` (the journal's `at`), no longer `migrated`.
+    **Output change:** `agent-migration` timeline label.
+  - #16 evidence identification marks a snapshot candidate count that hit the
+    50-candidate cap with another candidate past it as `scan_truncated: true`,
+    with `scan_stop_reason` (`candidate-limit` or `entry-budget`).
+  - #17 dori brief (`.migrate-<ms>`, `.handoff`) and `*.noverdict.txt` name
+    markers match in any case, as discovery does; the lane key keeps its
+    spelling.
 
 ### Added
 
+- The console searches a run through its search index instead of scanning the
+  outputs. The first page of hits is shown as soon as the index answers
+  (`POST /search/query` with `aggregates: false`, then cursor pages as the grid
+  scrolls); totals are counted apart (`POST /search/count`) and shown on the
+  grid without sizing it. A run without a usable index, or a search with an
+  option only the scan has (fuzzy or regex mode, hide known-good, the timeline
+  source), still uses `GET /search`, and the status line above the grid says so.
+  That line also shows what a running search is looking through, the elapsed
+  time and a cancel button, and the index state: none (with 색인 만들기), a build's
+  progress with its cancel, or stale. Every search of a run stays as a chip with
+  its own count (kept per run in the browser). A chip shows its search alone;
+  함께 보기 shows several at once, as rows any of them match or only rows all of
+  them match, and 검색 비교 opens a table of each search's total, the rows only it
+  has, the rows it shares with each other search and its rows per forensic
+  domain; every number opens those rows. Plain words typed in the search box
+  are one search each as before; a text that uses the query grammar (an
+  operator or a `field:` clause) is one search. An index hit keeps the address
+  of its record, so review marks apply to the record, the viewer loads the full
+  artifact record, and 원본 목록에서 보기 in the row menu opens the hit in its own
+  list (`frontend/src/features/search/`).
 - The console viewer shows a file in a view of its own type instead of a hex
   dump. A PDF renders as pages in the browser's PDF viewer, from the bytes of
   `GET /api/runs/{run}/source-file`, whether or not text could be extracted; a

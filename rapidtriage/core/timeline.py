@@ -129,7 +129,29 @@ TIMELINE_FIELD_MAP: dict[str, tuple[TimelineField, ...]] = {
     "agent-backlog-item": (F("timestamp_utc", "opened"), F("closed_utc", "closed")),
     "agent-loop-run": (F("timestamp_utc", "run"),),
     "agent-pause": (F("timestamp_utc", "paused"),),
-    "agent-migration": (F("timestamp_utc", "migrated"),),
+    # ``at`` is when the move began (dori sets it once, when the journal is created); the journal is removed when the
+    # move completes, so a journal is never a completed move whatever its ``phase``.
+    "agent-migration": (F("timestamp_utc", "started"),),
+    # herdr layouts, logs, plugins and detection-rule checks (artifacts/ai_agent_herdr.py).
+    "agent-terminal-pane": (F("timestamp_utc", "layout-preserved"),),
+    "agent-pane-spawned": (F("timestamp_utc", "started"),),
+    "agent-pane-exited": (F("timestamp_utc", "ended"),),
+    "agent-terminal-event": (F("timestamp_utc", "event"),),
+    "agent-terminal-plugin": (F("timestamp_utc", "installed"),),
+    "agent-terminal-update-check": (F("timestamp_utc", "detection-checked"),),
+    # Orca Bots records (artifacts/ai_agent_orca.py).
+    "agent-bot": (F("timestamp_utc", "created"), F("updated_utc", "last-updated")),
+    "agent-bot-work": (F("timestamp_utc", "started"), F("closed_utc", "ended")),
+    "agent-bot-item": (F("timestamp_utc", "created"), F("updated_utc", "last-updated"), F("closed_utc", "completed")),
+    "agent-bot-item-event": (F("timestamp_utc", "event"),),
+    "agent-bot-request": (F("timestamp_utc", "sent"), F("outcome_utc", "completed")),
+    "agent-bot-dispatch": (F("timestamp_utc", "started"), F("updated_utc", "last-updated")),
+    "agent-bot-memory-change": (F("timestamp_utc", "modified"),),
+    "agent-bot-run": (F("timestamp_utc", "started"), F("ended_utc", "ended")),
+    "agent-bot-suggestion": (F("timestamp_utc", "created"),),
+    "agent-cloud-profile": (F("timestamp_utc", "created"), F("last_opened_utc", "last-opened"),
+                            F("linked_utc", "linked")),
+    "agent-secret-file": (F("saved_utc", "session-saved"),),
     # --- execution -------------------------------------------------------
     "prefetch-file": (
         F("last_run_times[*]", "run"),
@@ -175,6 +197,17 @@ TIMELINE_FIELD_MAP: dict[str, tuple[TimelineField, ...]] = {
         F("attributes[].file_name.timestamps.modified_at", "fn-modified"),
     ),
     "usn-record": (F("timestamp", "usn-change"),),
+    # $I30 index entries carry only the $FILE_NAME copy of the four times (allocated and slack
+    # alike); a slack row is the name of a file whose entry was removed from the directory node.
+    **{
+        name: (
+            F("fn_created_at", "fn-created"),
+            F("fn_modified_at", "fn-modified"),
+            F("fn_mft_modified_at", "fn-mft-modified"),
+            F("fn_accessed_at", "fn-accessed"),
+        )
+        for name in ("indx-slack-entry", "indx-allocated-entry")
+    },
     # --- registry --------------------------------------------------------
     "registry-deleted-cell-candidate": (F("last_written_at", "last-written-recovered"),),
     "registry-key-recovery-candidate": (F("last_written_at", "last-written-recovered"),),
@@ -218,6 +251,12 @@ TIMELINE_FIELD_MAP: dict[str, tuple[TimelineField, ...]] = {
     "usb-setupapi-device-install-candidate": (
         F("install_entries[].section_start", "install-section-start", timezone="local-unknown"),
     ),
+    # 장치별로 묶은 SetupAPI 행(system.py:1541). 설치 맥락이지 연결이 아니므로 첫 설치와
+    # 마지막 설치만 사건으로 올린다. 역시 오프셋 없는 현지 시각이라 zone 을 단정하지 않는다.
+    "usb-setupapi-device": (
+        F("first_install_at", "first-install", timezone="local-unknown"),
+        F("install_at", "install-section-start", timezone="local-unknown"),
+    ),
     "windows-service-config": (F("key_last_written_at", "last-written"),),
     # R3 O1 registry depth. NetworkList dates are SYSTEMTIME in local wall-clock time; key-level
     # LastWrite times (MRU lists, FeatureUsage, PCA Store, KnownDLLs) are one event per key.
@@ -238,6 +277,8 @@ TIMELINE_FIELD_MAP: dict[str, tuple[TimelineField, ...]] = {
     "execution-pca": (F("last_run_at", "run"), F("event_at", "pca-event"), F("key_last_written_at", "last-written", scope="key")),
     "execution-feature-usage": (F("key_last_written_at", "last-written", scope="key"),),
     "registry-taskband-pin": (F("key_last_written_at", "last-written", scope="key"),),
+    "recent-apps-entry": (F("last_run_at", "run"), F("key_last_written_at", "last-written", scope="key")),
+    "recent-apps-item": (F("last_accessed_at", "last-accessed"), F("key_last_written_at", "last-written", scope="key")),
     "linux-utmp": (F("timestamp", "session-record"),),
     "linux-wtmp": (F("timestamp", "session-record"),),
     "linux-btmp": (F("timestamp", "failed-logon"),),
@@ -310,6 +351,17 @@ TIMELINE_FIELD_MAP: dict[str, tuple[TimelineField, ...]] = {
         F("accessed_at", "indexed-accessed"),
     ),
     "windows-filesystem-usn": (),
+    # 오늘 추가한 유형 중 자체 사건 시각이 없는 것들. 행의 timestamp/timestamp_kind 가 있는
+    # 유형(hosts-entry, vss-shadow-copy, browser-session-tab 등)은 그 계약으로 이미 타임라인에
+    # 오르므로 여기 적지 않는다. 여기 빈 튜플로 적는 것은 "시각이 없는 것이 맞다" 는 선언이고,
+    # 보고서의 '타임라인 미반영' 집계에서 '매핑 없음' 이 아니라 '설계상 제외' 로 세어진다.
+    "vss-store-catalog": (),
+    # 썸네일 캐시 항목에는 자체 시각이 없다(thumbcache-entry-has-no-embedded-timestamp).
+    # 캐시 파일 mtime 을 항목 시각처럼 올리면 거짓 사건이 된다.
+    "thumbcache-entry": (),
+    # WMI 영속화 후보는 저장소 파일에서 찾은 문자열이다. 파일 수정 시각은 있지만 그것이
+    # 그 구독이 만들어진 때는 아니다.
+    "wmi-persistence-candidate": (),
     "usn-journal-inventory": (
         F(
             "timeline_review_candidates[].timestamp",
@@ -332,6 +384,11 @@ TIMELINE_FIELD_MAP: dict[str, tuple[TimelineField, ...]] = {
     "browser-top-site": (),
     "browser-acquisition-anomaly": (),
     "browser-parse-error": (),
+    # 오늘 추가한 브라우저 유형 중 자체 사건 시각이 없는 것들. 탭 복원(browser-session-tab)과
+    # 아이콘 매핑(browser-favicon-mapping)은 행의 timestamp 로 이미 오른다.
+    "browser-omnibox-shortcut": (),
+    "browser-profile-account": (),
+    "browser-web-storage-origin": (),
     "browser-ai-usage": (F("ai_usage[].last_visited_at", "ai-usage-visited"),),
     "browser-download": _BROWSER_FIELDS,
     "browser-cookie": (F("created_at", "cookie-created"), F("last_accessed_at", "cookie-accessed")),

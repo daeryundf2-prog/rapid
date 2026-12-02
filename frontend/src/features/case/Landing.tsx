@@ -14,11 +14,14 @@ import { RUN_MODE_LABEL, runDisplayName } from "../../app/collections";
 import { CommandButton } from "../../commands/CommandButton";
 import { StatusBadge } from "../../components/Badge";
 import { MiddlePath } from "../../components/MiddlePath";
+import { Icon } from "../../icons";
 import { serializeRoute } from "../../router";
 import { BrandMark } from "../../shell/BrandMark";
 import { keyLabel } from "../../shortcuts";
 import { useRuns, useTimezone } from "../../state/hooks";
 import { formatTimestamp } from "../../utils/time";
+import { runDeleteBlockedReason } from "./CasePicker";
+import { useCaseDialogs } from "./dialogs";
 import "./case.css";
 
 /** Recent cases listed on the landing (latest activity first). */
@@ -120,6 +123,7 @@ export function recentCaseRow(
 function RecentCases() {
   const { runs } = useRuns();
   const { timezone } = useTimezone();
+  const confirmDelete = useCaseDialogs((s) => s.confirmDelete);
   const cases = useQuery({ queryKey: ["cases"], queryFn: listCases, retry: false });
   const index = cases.data ? caseIndex(cases.data) : null;
   const recent = [...runs]
@@ -139,6 +143,7 @@ function RecentCases() {
         <ul className="landing-cases">
           {recent.map(({ run, row }) => {
             const when = row.activeAt ? formatTimestamp(row.activeAt, timezone, { precision: "minute" }) : "";
+            const removeBlocked = runDeleteBlockedReason(String(run.status));
             return (
               <li key={run.run_id}>
                 <a
@@ -164,6 +169,28 @@ function RecentCases() {
                     </span>
                   ) : null}
                 </a>
+                {/* Remove the row from the list (the output folder stays; 케이스 열기 reopens it).
+                    A queued/running run is not offered for removal (D30-12): deleting it would drop
+                    its status and output-folder claim while the worker still runs. The reason is the
+                    tooltip and the accessible description, not a line under the row. */}
+                <button
+                  type="button"
+                  className="landing-case-remove"
+                  aria-label={`${row.name} 목록에서 지우기`}
+                  aria-disabled={removeBlocked ? true : undefined}
+                  aria-describedby={removeBlocked ? `landing-remove-${run.run_id}` : undefined}
+                  title={removeBlocked ?? "목록에서 지우기"}
+                  onClick={() => {
+                    if (!removeBlocked) confirmDelete(run.run_id);
+                  }}
+                >
+                  <Icon name="trash" />
+                </button>
+                {removeBlocked ? (
+                  <span id={`landing-remove-${run.run_id}`} className="visually-hidden">
+                    {removeBlocked}
+                  </span>
+                ) : null}
               </li>
             );
           })}
