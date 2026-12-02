@@ -12,7 +12,12 @@
 //! layer (`--features python`, module `rapid_ntfs_native`) can hand them to the
 //! existing consumers unchanged. Fields the port deliberately leaves out are
 //! listed in `docs/architecture/rapid-ntfs.md`.
+//!
+//! [`blobstats`] is not a parser port: it holds the byte statistics the file-signature scan runs
+//! over the first 4 KiB of every evidence file (`sniff_content_kind`), which were the most
+//! expensive interpreter loop on that path.
 
+pub mod blobstats;
 pub mod bytes;
 pub mod filetime;
 pub mod flags;

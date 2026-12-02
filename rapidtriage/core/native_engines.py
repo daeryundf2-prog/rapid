@@ -62,10 +62,11 @@ NATIVE_DIR = Path(__file__).resolve().parents[1] / "native"
 # scripts/build-native-accel.py hands a crate's source digest to its build.rs through this variable;
 # build.rs compiles it into the module as SOURCE_DIGEST (empty for a plain cargo build).
 SOURCE_DIGEST_ENV = "RAPID_NATIVE_SOURCE_DIGEST"
-# Why a loaded rapid-ntfs build does not decode the rows of a run.
+# Why a loaded rapid-ntfs build does not decode the rows of a run, and where it does run.
 NTFS_RUN_NOTE = (
     "런의 $MFT·$UsnJrnl 수집기는 Rust 레코드에 없는 필드(Python 전용)를 읽어 항상 Python 파서로 처리합니다. "
-    "Rust NTFS 엔진은 웹 콘솔의 NTFS 메타 분석에서만 씁니다."
+    "Rust NTFS 엔진은 웹 콘솔의 NTFS 메타 분석, 그리고 런에서는 파일 서명 검사의 바이트 통계"
+    "(엔트로피 히스토그램·텍스트 판정)에만 씁니다. 그 통계 값은 두 엔진이 비트 단위로 같습니다."
 )
 
 
@@ -95,7 +96,15 @@ _loaded_sha256: dict[ModuleType, str] = {}
 
 
 def _file_identity(stat: os.stat_result) -> tuple[int, ...]:
-    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+    """What says "the same file with the same bytes": volume, file, size, write time.
+
+    **``st_ctime_ns`` is not in it.** On Windows ``os.stat`` reports the creation time there
+    while ``os.fstat`` reports NTFS change time, so a path and an open handle to *one* file
+    never agree — :func:`_file_sha256` then refuses every digest and the engine audit loses
+    the bytes it attests. The builder replaces atomically, which moves ``st_ino`` and
+    ``st_mtime_ns`` anyway.
+    """
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns
 
 
 @contextlib.contextmanager

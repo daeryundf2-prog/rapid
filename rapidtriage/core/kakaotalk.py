@@ -2257,7 +2257,20 @@ def derive_kakaotalk_postpatch_v2_dek_candidates(
         from Crypto.Cipher import AES  # type: ignore[import-not-found]
         from Crypto.Hash import SHA256  # type: ignore[import-not-found]
         from Crypto.Protocol.KDF import HKDF  # type: ignore[import-not-found]
-    except ImportError:
+    except ImportError as exc:
+        # 암호 라이브러리가 없으면 복호화는 못 한다. 그래도 조용히 빈 결과를 내면 분석관은
+        # "키가 없다" 로 읽는다 — 실제로는 appstate.dat 이 있는데 풀지 못한 것이다.
+        # 이 함수의 계약대로 왜 건너뛰었는지 진단에 남긴다.
+        if diagnostics is not None:
+            for key_store_path in key_store_files:
+                diagnostics.append(
+                    {
+                        "key_store_path": str(key_store_path.resolve()),
+                        "skipped": f"pycryptodome 없음: {exc}",
+                        "skipped_reason_code": "pycryptodome-missing",
+                        "remediation": "pip install 'rapidtriage[kakaotalk]'",
+                    }
+                )
         return []
 
     file_index = build_kakaotalk_relative_file_index(root)

@@ -2,8 +2,8 @@
 
 Both parsers run on the same synthetic $MFT and $UsnJrnl:$J blobs (clean,
 windowed and byte-fuzzed); every field the Rust port emits must equal the
-Python value with the same type. The Rust-only ``timestamps_filetime``
-siblings are checked against the generator's 100 ns ticks instead.
+Python value with the same type. The ``timestamps_filetime`` siblings are also
+checked against the generator's 100 ns ticks.
 
 Skipped when the extension is not built, unless
 ``RAPIDTRIAGE_REQUIRE_RAPID_NTFS=1`` (CI) turns a missing build into a failure.
@@ -40,7 +40,6 @@ PYTHON_ONLY_CHECKS = {
     "attribute_list_unresolved_extension_records",
 }
 PYTHON_ONLY_HASH_KEYS = {"record_sha256_before", "record_sha256_after", "sha256", "resident_data_hashes", "preview_sha256"}
-RUST_ONLY_KEYS = {"timestamps_filetime"}
 
 
 def _without(value: object, keys: set[str]) -> object:
@@ -89,7 +88,7 @@ class RapidNtfsParityTests(unittest.TestCase):
         python = filesystem.parse_mft_record_headers(blob)
         rust = EXTENSION.parse_mft_record_headers(blob)
         self.assertEqual(len(rust), len(python))
-        diff = differences([python_mft_projection(item) for item in python], _without(rust, RUST_ONLY_KEYS))
+        diff = differences([python_mft_projection(item) for item in python], rust)
         self.assertEqual(diff, [], "\n".join(diff[:20]))
         return rust
 
@@ -352,8 +351,8 @@ class _RowSink:
         self.rows.append(row)
 
 
-# Keys a consumer of Rust records must never read: Python-only (absent there) or Rust-only.
-UNREADABLE_KEYS = PYTHON_ONLY_MFT_KEYS | PYTHON_ONLY_CHECKS | PYTHON_ONLY_HASH_KEYS | RUST_ONLY_KEYS | {"cursor_window_profile"}
+# NTFS-meta reads only the common display fields; also verify it does not read the raw ticks.
+UNREADABLE_KEYS = PYTHON_ONLY_MFT_KEYS | PYTHON_ONLY_CHECKS | PYTHON_ONLY_HASH_KEYS | {"timestamps_filetime", "cursor_window_profile"}
 
 
 class _ReadTracker(dict):  # type: ignore[type-arg]

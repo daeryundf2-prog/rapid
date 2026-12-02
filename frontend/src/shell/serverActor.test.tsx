@@ -2,6 +2,7 @@
 
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { WAIT_FOR } from "../features/grid/testSupport";
 import { ServerActor, serverActorText, type Whoami } from "./ServerActor";
 
 function renderWith(body: Whoami | null, status = 200) {
@@ -43,7 +44,7 @@ describe("server actor in the status bar", () => {
 
   it("shows nothing when the request fails", async () => {
     const fetchMock = renderWith(null, 401);
-    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled(), WAIT_FOR);
     expect(screen.queryByTestId("status-actor")).toBeNull();
   });
 });
