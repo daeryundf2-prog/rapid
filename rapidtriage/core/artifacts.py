@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import datetime as dt
+import errno
 import json
 import threading
 import time
@@ -9,7 +10,13 @@ from collections import Counter, deque
 from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 
-from ..artifacts import artifact_collectors, collect_cached, get_artifact_collector
+from ..artifacts import (
+    PARTIAL_ROWS_ATTR,
+    artifact_collectors,
+    collect_cached,
+    get_artifact_collector,
+)
+from . import collection_index
 from .artifact_profiles import (
     PROFILES_PAYLOAD_KEY,
     StreamingProfileBuilder,
@@ -21,6 +28,13 @@ from .artifact_store import (
     adapt_artifact_row,
     artifact_record_contract_summary,
     attach_artifact_record_contracts,
+)
+from .collection_scope import scopes as collection_scopes
+from .collector_errors import (
+    NEXT_ACTIONS_KO,
+    classify_row_parser_error,
+    collector_error_entry,
+    parser_error_reason_summary,
 )
 from .eventlog_channels import EVENTLOG_KIND, ChannelCounter
 from .input_root import InputRoot, resolve_input_root
@@ -41,6 +55,12 @@ ARTIFACT_PREVIEW_LIMIT = 200
 # projection; ``record_detail="full"`` restores every per-event block.
 DEFAULT_COLLECTOR_OPTIONS: dict[str, dict[str, object]] = {
     "eventlog": {"structure_rows": False, "record_detail": "triage"},
+    # herdr pane scrollback (``session-history.json``) is exported as metadata and a hash unless the examiner
+    # opts in; the payload's ``collector_options`` records the choice.
+    "herdr-sessions": {"pane_history_text": False},
+    # Orca bot memory (``SOUL.md``, ``MEMORY.md``, ``memory/*.md`` and memory change lines) is exported as counts
+    # and a hash unless the examiner opts in; the payload's ``collector_options`` records the choice.
+    "orca-bots": {"bot_memory_text": False},
 }
 
 
@@ -109,21 +129,29 @@ def run_artifact_collection(
 
     parser_errors: list[dict[str, str]] = []
     collection_status = "completed"
+    artifacts = []
     try:
-        items = collect_cached(collector, input_root.root_path) if use_cache else list(collector.collect(input_root.root_path))
-        artifacts = [item.to_dict() for item in items]
-        del items
+        if use_cache:
+            items = collect_cached(collector, input_root.root_path)
+            artifacts = [item.to_dict() for item in items]
+            del items
+        else:
+            # Row by row: one unreadable path (another user's profile, a locked hive) must not
+            # throw away everything the collector already found on a live system.
+            for item in collector.collect(input_root.root_path):
+                artifacts.append(item.to_dict())
     except Exception as exc:
-        artifacts = []
-        collection_status = "failed-isolated"
+        if not artifacts:
+            kept = getattr(exc, PARTIAL_ROWS_ATTR, None)
+            artifacts = [item.to_dict() for item in kept] if kept else []
+        collection_status = UNREADABLE_PARTIAL_STATUS if isinstance(exc, OSError) and artifacts else "failed-isolated"
+        if collection_status == "failed-isolated":
+            artifacts = []
         parser_errors.append(
-            {
-                "kind": kind,
-                "collector": str(getattr(collector, "name", kind)),
-                "error_type": type(exc).__name__,
-                "message": str(exc),
-            }
+            collector_error_entry(exc, kind=kind, collector_name=str(getattr(collector, "name", kind)))
         )
+    if collection_index.index_for(input_root.root_path) is not None:
+        artifacts = [checked_artifact_row(row, indexed=True) for row in artifacts]
     artifact_type_counts = Counter()
     skip_reasons: Counter[str] = Counter()
     collector_kind = str(getattr(collector, "collector_kind", kind))
@@ -135,7 +163,8 @@ def run_artifact_collection(
         if channels is not None:
             channels.observe(artifact if isinstance(artifact, dict) else {})
         observe_skipped_row(artifact, skip_reasons)
-        observe_parser_error_row(artifact, parser_errors, kind=kind)
+        if observe_parser_error_row(artifact, parser_errors, kind=kind) and collection_status == "completed":
+            collection_status = UNREADABLE_PARTIAL_STATUS
     if collection_status == "completed" and artifacts and sum(skip_reasons.values()) == len(artifacts):
         collection_status = "skipped"
 
@@ -154,6 +183,7 @@ def run_artifact_collection(
             "artifact_count": len(artifacts),
             "artifact_type_counts": dict(artifact_type_counts),
             "parser_error_count": count_parser_errors(parser_errors),
+            **parser_error_reason_summary(parser_errors),
             "collection_status": collection_status,
             **collector_disclosure(collector),
             **skipped_row_summary(skip_reasons),
@@ -188,14 +218,15 @@ def observe_skipped_row(row: object, skip_reasons: Counter[str]) -> None:
 MAX_ROW_PARSER_ERRORS_LISTED = 200
 
 
-def observe_parser_error_row(row: object, parser_errors: list[dict[str, object]], *, kind: str) -> None:
+def observe_parser_error_row(row: object, parser_errors: list[dict[str, object]], *, kind: str) -> bool:
     """Provider rows flagged ``parser_error: true`` (e.g. browser-parse-error)
-    count as parser errors, not only collector exceptions (parser-quality r1)."""
+    count as parser errors. Return whether an unreadable range left the source incomplete."""
     if not isinstance(row, dict):
-        return
+        return False
     details = row.get("details") if isinstance(row.get("details"), dict) else {}
     if row.get("parser_error") is not True and details.get("parser_error") is not True:
-        return
+        return False
+    reason = classify_row_parser_error(details)
     entry: dict[str, object] = {
         "kind": kind,
         "collector": str(row.get("provider") or kind),
@@ -203,11 +234,20 @@ def observe_parser_error_row(row: object, parser_errors: list[dict[str, object]]
         "message": str(details.get("error") or details.get("message") or details.get("reason") or "parser_error row"),
         "path": str(row.get("path") or ""),
         "source": "row",
+        "reason": reason,
     }
+    if reason in NEXT_ACTIONS_KO:
+        entry["next_action"] = NEXT_ACTIONS_KO[reason]
     if len([item for item in parser_errors if item.get("source") == "row"]) < MAX_ROW_PARSER_ERRORS_LISTED:
         parser_errors.append(entry)
     else:
-        parser_errors[-1]["truncated_row_errors"] = int(parser_errors[-1].get("truncated_row_errors") or 0) + 1
+        # Past the listed rows only counts are kept, per reason (the summary and
+        # its next actions read them), on the last entry.
+        absorbing = parser_errors[-1]
+        absorbing["truncated_row_errors"] = int(absorbing.get("truncated_row_errors") or 0) + 1
+        by_reason = absorbing.setdefault("truncated_row_error_reasons", {})
+        by_reason[reason] = int(by_reason.get(reason) or 0) + 1
+    return details.get("collection_status") == UNREADABLE_PARTIAL_STATUS
 
 
 def count_parser_errors(parser_errors: list[dict[str, object]]) -> int:
@@ -250,6 +290,10 @@ _STREAM_BUFFER_BYTES = 1 << 20
 CANCEL_CHECK_ROWS = 200
 CANCEL_CHECK_SECONDS = 1.0
 CANCELLED_PARTIAL_STATUS = "cancelled-partial"
+#: A path the collector could not read (permission, I/O) ended the collection, but the rows found
+#: before it are kept: on a live Windows system another user's profile, ``C:\Windows\Prefetch``
+#: and locked hives are routinely unreadable, and dropping the whole collector loses real evidence.
+UNREADABLE_PARTIAL_STATUS = "unreadable-partial"
 # A cancellable collection runs the provider in its own daemon thread
 # ("rapidtriage-provider-<kind>") so a cancel lands even while the provider
 # is inside one long call: the writer closes and finishes the JSONL with the
@@ -287,12 +331,14 @@ class _ProviderPump:
         self._done = False
         self._error: BaseException | None = None
         self.cancelled = False
+        self._collection_scopes = collection_scopes.get()
         self.thread = threading.Thread(target=self._produce, name=f"{PROVIDER_THREAD_PREFIX}{kind}", daemon=True)
 
     def start(self) -> None:
         self.thread.start()
 
     def _produce(self) -> None:
+        collection_scopes.set(self._collection_scopes)
         with provider_progress_sink(self._on_message):
             self._produce_rows()
 
@@ -365,6 +411,49 @@ def _remove_temp_files(*paths: Path) -> None:
     for path in paths:
         with contextlib.suppress(OSError):
             path.unlink(missing_ok=True)
+
+
+def _artifact_source_paths(row: dict, details: Mapping) -> Iterator[object]:
+    yield details.get("source_path")
+    yield details.get("source_file")
+    yield row.get("path")
+    if details.get("paired_payload_kind") == "file":
+        yield details.get("paired_payload_path")
+    for key in ("transcript_sidecars", "preview_sidecars", "codec_metadata_sidecars"):
+        sidecars = details.get(key)
+        if isinstance(sidecars, (list, tuple)):
+            for sidecar in sidecars:
+                if isinstance(sidecar, Mapping):
+                    yield sidecar.get("path")
+    for key in ("ocr_sidecar", "translation_sidecar"):
+        sidecar = details.get(key)
+        if isinstance(sidecar, Mapping):
+            yield sidecar.get("source_path")
+
+
+def checked_artifact_row(row: object, *, indexed: bool) -> object:
+    """Replace derived fields if a provider's source changed before publication."""
+    if not indexed or not isinstance(row, dict):
+        return row
+    details = row.get("details")
+    details = details if isinstance(details, Mapping) else {}
+    seen: set[str] = set()
+    for source in _artifact_source_paths(row, details):
+        if not isinstance(source, str) or source in seen or not Path(source).is_absolute():
+            continue
+        seen.add(source)
+        reason = collection_index.collection_error_for(Path(source))
+        if reason:
+            return {
+                "provider": row.get("provider"),
+                "artifact_type": "collection-error",
+                "path": source,
+                "supported": row.get("supported"),
+                # ChangedDuringCollectionError carries EIO. Keep that classification
+                # when a source change is reported as a row instead of raised.
+                "details": {"source_path": source, "parser_error": True, "reason": reason, "errno": errno.EIO},
+            }
+    return row
 
 
 def _shallow_row(item: object) -> object:
@@ -473,6 +562,7 @@ def stream_artifact_collection(
     parser_errors: list[dict[str, str]] = []
     collection_status = "completed"
     id_allocator = ArtifactIdAllocator()
+    indexed = collection_index.index_for(input_root.root_path) is not None
     cancelled = False
     next_check = time.monotonic() + CANCEL_CHECK_SECONDS
     generator = None
@@ -497,7 +587,7 @@ def stream_artifact_collection(
             for index, item in enumerate(source, start=1):
                 # Rows are serialized and dropped right away and nothing below
                 # mutates nested values, so the provider's details are not copied.
-                row = _shallow_row(item)
+                row = checked_artifact_row(_shallow_row(item), indexed=indexed)
                 adapted, error = adapt_artifact_row(
                     row,
                     index=index,
@@ -520,7 +610,8 @@ def stream_artifact_collection(
                     if artifact_type:
                         type_counts[str(artifact_type)] += 1
                     observe_skipped_row(adapted, skip_reasons)
-                    observe_parser_error_row(adapted, parser_errors, kind=kind)
+                    if observe_parser_error_row(adapted, parser_errors, kind=kind):
+                        collection_status = UNREADABLE_PARTIAL_STATUS
                     builder.observe(adapted)
                 if channels is not None:
                     channels.observe(adapted if isinstance(adapted, dict) else {})
@@ -547,24 +638,21 @@ def stream_artifact_collection(
         cancelled = False
         if pump is not None:
             pump.request_stop()  # e.g. the writer failed: the provider must not keep running
-        collection_status = "failed-isolated"
+        unreadable_partial = isinstance(exc, OSError) and record_count > 0
+        collection_status = UNREADABLE_PARTIAL_STATUS if unreadable_partial else "failed-isolated"
         parser_errors.append(
-            {
-                "kind": kind,
-                "collector": str(getattr(collector, "name", kind)),
-                "error_type": type(exc).__name__,
-                "message": str(exc),
-            }
+            collector_error_entry(exc, kind=kind, collector_name=str(getattr(collector, "name", kind)))
         )
-        # Same as the in-memory path: an isolated failure keeps no rows.
-        record_count = valid_count = invalid_count = 0
-        contract_errors = []
-        type_counts = Counter()
-        skip_reasons = Counter()
-        channels = ChannelCounter() if collector_kind == EVENTLOG_KIND else None
-        builder = StreamingProfileBuilder(native=native)
-        annotator = StreamingArtifactAnnotator(rule_set) if rule_set is not None else None
-        raw_path.write_text("", encoding="utf-8")
+        if not unreadable_partial:
+            # Same as the in-memory path: an isolated failure keeps no rows.
+            record_count = valid_count = invalid_count = 0
+            contract_errors = []
+            type_counts = Counter()
+            skip_reasons = Counter()
+            channels = ChannelCounter() if collector_kind == EVENTLOG_KIND else None
+            builder = StreamingProfileBuilder(native=native)
+            annotator = StreamingArtifactAnnotator(rule_set) if rule_set is not None else None
+            raw_path.write_text("", encoding="utf-8")
     except BaseException:
         # Not an isolated provider failure (e.g. interpreter shutdown): stop
         # the provider thread and leave no temporary file behind.
@@ -620,6 +708,7 @@ def stream_artifact_collection(
             "artifact_count": record_count,
             "artifact_type_counts": dict(type_counts),
             "parser_error_count": count_parser_errors(parser_errors),
+            **parser_error_reason_summary(parser_errors),
             "collection_status": (
                 CANCELLED_PARTIAL_STATUS
                 if cancelled

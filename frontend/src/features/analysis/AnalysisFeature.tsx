@@ -1,8 +1,10 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
-import { AnalysisDialog } from "./AnalysisDialog";
+import { lazyFeature } from "../../components/lazyFeature";
 import { registerAnalysisCommands } from "./commands";
 import { useAnalyses, useAnalysisStore } from "./store";
+
+const AnalysisDialog = lazyFeature(() => import("./AnalysisDialog").then((m) => m.AnalysisDialog));
 
 /**
  * Mount ONCE in the app (next to CaseFeature): registers the analysis.* commands, keeps

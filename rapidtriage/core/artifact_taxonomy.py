@@ -21,6 +21,8 @@ KNOWN_DYNAMIC_ARTIFACT_TYPES = {
     "browser-extension-inventory",
     "browser-session-storage-inventory",
     "browser-sync-inventory",
+    "browser-web-storage-entry",
+    "browser-web-storage-origin",
     "chat-app-inventory",
     "chat-attachment",
     "chat-contact",
@@ -49,10 +51,15 @@ KNOWN_DYNAMIC_ARTIFACT_TYPES = {
     "memory-network",
     "memory-process",
     "notification-database",
+    "thumbcache-entry",
     "thumbnail-cache-entry-candidate",
     "thumbnail-cache-file",
     "thumbnail-cache-media-candidate",
     "uwp-package",
+    # VSS discovery rows of the windows-filesystem kind (artifacts/windows/vss.py; the type is a
+    # module constant, not a literal at the make_record call, so the source scan cannot see it).
+    "vss-shadow-copy",
+    "vss-store-catalog",
     # R3 O1 registry depth (registry_depth.DepthRow positional artifact types) and PCA text files.
     "registry-network-profile",
     "registry-network-share",
@@ -65,6 +72,8 @@ KNOWN_DYNAMIC_ARTIFACT_TYPES = {
     "execution-feature-usage",
     "registry-taskband-pin",
     "registry-taskband-summary",
+    "recent-apps-entry",
+    "recent-apps-item",
     "linux-utmp",
     "linux-wtmp",
     "linux-btmp",
@@ -154,8 +163,10 @@ TAXONOMY_TARGETS: tuple[TaxonomyTarget, ...] = (
         category="image-workflow",
         title="Volume Shadow Copy direct discovery and extraction",
         expectation="Discover, mount, compare, and extract VSC snapshots from an image workflow, not only already-mounted folders.",
+        required_collectors=("windows-filesystem",),
+        expected_artifact_types=("vss-shadow-copy", "vss-store-catalog"),
         required_doc_markers=("Volume Shadow", "VSC"),
-        required_test_markers=("vsc",),
+        required_test_markers=("vsc", "vss"),
     ),
     TaxonomyTarget(
         id="filesystem-inventory",
@@ -245,6 +256,7 @@ TAXONOMY_TARGETS: tuple[TaxonomyTarget, ...] = (
             "userassist-entry",
             "task-scheduler-task",
             "wmi-repository-file",
+            "wmi-persistence-candidate",
             "wer-report",
             "defender-support-log",
             "firewall-log",
@@ -343,6 +355,7 @@ TAXONOMY_TARGETS: tuple[TaxonomyTarget, ...] = (
         required_collectors=("windows-system",),
         expected_artifact_types=(
             "thumbnail-cache-file",
+            "thumbcache-entry",
             "thumbnail-cache-entry-candidate",
             "thumbnail-cache-media-candidate",
             "icon-cache-file",
@@ -617,8 +630,26 @@ TAXONOMY_TARGETS: tuple[TaxonomyTarget, ...] = (
         title="LotL and fileless activity",
         expectation="Correlate PowerShell, WMI, WMIC, scheduled tasks, registry, event logs, services, and script evidence.",
         required_collectors=("windows-execution", "eventlog", "windows-registry"),
-        expected_artifact_types=("powershell-history-command", "wmi-repository-file", "task-scheduler-task"),
+        expected_artifact_types=(
+            "powershell-history-command",
+            "wmi-repository-file",
+            "wmi-persistence-candidate",
+            "task-scheduler-task",
+        ),
         required_test_markers=("powershell", "wmi"),
+    ),
+    TaxonomyTarget(
+        id="wmi-subscription-persistence",
+        category="dfir-threat-memory",
+        title="WMI event subscription persistence",
+        expectation=(
+            "Locate __EventFilter, event consumer, __FilterToConsumerBinding, and timer instruction class "
+            "markers inside OBJECTS.DATA with file offsets, and surface the WQL, command, and script strings "
+            "around them as candidates; filter-to-consumer bindings stay unreconstructed."
+        ),
+        required_collectors=("windows-system",),
+        expected_artifact_types=("wmi-repository-file", "wmi-persistence-candidate"),
+        required_test_markers=("wmi-persistence-candidate", "CommandLineEventConsumer"),
     ),
     TaxonomyTarget(
         id="webshell-server-logs",

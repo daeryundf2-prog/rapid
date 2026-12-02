@@ -6,10 +6,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useToastStore } from "../../components/toastStore";
 import type { GridRow } from "../../contracts/collection";
 import type { CommandContext } from "../../contracts/command";
+import { useAnalysisStore } from "../analysis/store";
 import { getRegisteredCommand, useGridLocalStore } from "./adapter";
 import { DataGrid } from "./DataGrid";
+import { OCR_SELECTED_COMMAND } from "./gridCommands";
+import { ROW_MENU_PIVOT_IDS } from "./RowMenu";
 import { applyReviewAction } from "./reviewActions";
 import {
+  fileCandidates,
   filesHandler,
   installFetch,
   jsonResponse,
@@ -170,22 +174,85 @@ describe("DataGrid keyboard", () => {
     expect(useGridLocalStore.getState().selectedKeys.size).toBe(3);
   });
 
-  it("click, Ctrl-click and Shift-click select single / toggle / range", async () => {
+  it("a click moves the cursor without ticking the box; Ctrl-click and Shift-click select (F3)", async () => {
     await renderFiles();
     fireEvent.mouseDown(rowAt(2));
-    expect(useGridLocalStore.getState().selectedKeys.size).toBe(1);
+    // The cursor (J/K row, the viewer's row) moved; the checkbox did not.
+    expect(useGridLocalStore.getState().selectedKeys.size).toBe(0);
+    expect(rowAt(2).classList.contains("is-focused")).toBe(true);
+    expect(rowAt(2).getAttribute("aria-selected")).toBe("false");
+    expect((within(rowAt(2)).getByRole("checkbox") as HTMLInputElement).checked).toBe(false);
+    expect(useGridLocalStore.getState().target?.ref.locator).toBe("/candidates/2");
+    fireEvent.mouseDown(rowAt(2), { ctrlKey: true });
     fireEvent.mouseDown(rowAt(4), { ctrlKey: true });
     expect([...useGridLocalStore.getState().selectedKeys]).toEqual([
       "files:/candidates/2",
       "files:/candidates/4",
     ]);
+    // A plain click keeps the ticked rows ticked and only moves the cursor.
+    fireEvent.mouseDown(rowAt(5));
+    expect(useGridLocalStore.getState().selectedKeys.size).toBe(2);
+    expect(rowAt(5).classList.contains("is-focused")).toBe(true);
+    expect(rowAt(4).classList.contains("is-focused")).toBe(false);
     fireEvent.mouseDown(rowAt(6), { shiftKey: true });
-    // Range from anchor (row 4) to row 6 replaces the selection.
+    // Range from the anchor (the clicked row 5) to row 6 replaces the selection.
     expect([...useGridLocalStore.getState().selectedKeys].sort()).toEqual([
-      "files:/candidates/4",
       "files:/candidates/5",
       "files:/candidates/6",
     ]);
+  });
+
+  it("opening the row's context menu does not tick its checkbox (F3)", async () => {
+    await renderFiles();
+    fireEvent.contextMenu(rowAt(3));
+    expect(useGridLocalStore.getState().selectedKeys.size).toBe(0);
+    expect(rowAt(3).classList.contains("is-focused")).toBe(true);
+    expect(screen.getByRole("menu")).toBeTruthy();
+  });
+
+  it("the row menu's OCR targets the right-clicked row unless the ticked rows hold it (review #99 P2)", async () => {
+    installFetch({
+      "/files": (url) => {
+        const offset = Number(url.searchParams.get("offset") ?? 0);
+        const limit = Number(url.searchParams.get("limit") ?? 0);
+        const candidates = fileCandidates(offset, Math.min(offset + limit, 20)).map((c) => ({
+          ...c,
+          path: c.path.replace(/\.txt$/, ".png"),
+          name: c.name.replace(/\.txt$/, ".png"),
+          extension: ".png",
+        }));
+        return jsonResponse({ candidates, total: 20, offset, limit });
+      },
+    });
+    renderWithClient(<DataGrid />);
+    await waitFor(() => expect(rows().length).toBeGreaterThan(0));
+    useAnalysisStore.setState({ dialog: null });
+    const runMenuOcr = (index: number) => {
+      fireEvent.contextMenu(rowAt(index));
+      // OCR sits one level in (고급…), with the other rare per-row actions.
+      fireEvent.click(screen.getByRole("menuitem", { name: /고급…/ }));
+      const item = within(screen.getByRole("menu"))
+        .getAllByRole("menuitem")
+        .find((i) => i.querySelector(".menu-item-label")?.textContent === "선택 행 OCR 실행") as HTMLElement;
+      expect(item.getAttribute("aria-disabled")).toBeNull();
+      fireEvent.click(item);
+      return useAnalysisStore.getState().dialog?.preset;
+    };
+    // Nothing ticked: the right-clicked row.
+    expect(runMenuOcr(4)).toEqual({ locators: ["/candidates/4"] });
+    // Rows 1 and 2 ticked, row 3 right-clicked: row 3 alone, never the earlier ticks.
+    fireEvent.mouseDown(rowAt(1), { ctrlKey: true });
+    fireEvent.mouseDown(rowAt(2), { ctrlKey: true });
+    expect(runMenuOcr(3)).toEqual({ locators: ["/candidates/3"] });
+    // A ticked row right-clicked: the whole selection (as the menu's review items do).
+    expect(runMenuOcr(1)).toEqual({ locators: ["/candidates/1", "/candidates/2"] });
+    // The BatchBar / palette command still runs on the selection.
+    fireEvent.contextMenu(rowAt(5));
+    void getRegisteredCommand(OCR_SELECTED_COMMAND)?.run(ctx());
+    expect(useAnalysisStore.getState().dialog?.preset).toEqual({
+      locators: ["/candidates/1", "/candidates/2"],
+    });
+    useAnalysisStore.setState({ dialog: null });
   });
 
   it("Enter publishes the ViewerTarget and requests viewer focus", async () => {
@@ -229,17 +296,16 @@ describe("DataGrid keyboard", () => {
   it("/ focuses the filter input (not while typing elsewhere)", async () => {
     await renderFiles();
     fireEvent.keyDown(document.body, { key: "/" });
-    expect(document.activeElement).toBe(screen.getByPlaceholderText(/필터/));
+    expect(document.activeElement).toBe(screen.getByPlaceholderText(/이 목록에서 찾기/));
   });
 
-  it("Shift+F10 opens the row menu with the seven grid.* commands and the review items; Esc closes it", async () => {
+  it("Shift+F10 opens the row menu on 원본 보기 · 인용 복사 · 같은 출처 행 · the verdicts; Esc closes it", async () => {
     await renderFiles();
     rowAt(0).focus();
     fireEvent.keyDown(rowAt(0), { key: "F10", shiftKey: true });
     const menu = await screen.findByRole("menu", { name: "행 메뉴" });
     expect(screen.getAllByRole("button", { name: "행 메뉴" })[0]?.getAttribute("aria-expanded")).toBe("true");
     const items = within(menu).getAllByRole("menuitem");
-    const labels = items.map((i) => i.querySelector(".menu-item-label")?.textContent);
     // Review #13: right-aligned key hints from the registry, and a disabled item's reason line.
     const keys = Object.fromEntries(
       items.map((i) => [
@@ -253,40 +319,51 @@ describe("DataGrid keyboard", () => {
       "재검토 표시": "I",
       "제외 표시": "X",
       북마크: "B",
+      "보고서 포함 표시": "Shift R",
     });
-    expect(keys["보고서 포함 표시"]).toBeUndefined();
-    const ocr = items.find((i) => i.dataset.command === "grid.ocrSelected");
-    expect(ocr?.querySelector(".menu-item-reason")?.textContent).toBe(
-      ocr?.getAttribute("data-disabled-reason"),
-    );
-    expect(labels).toEqual([
-      "원본 보기",
-      "헥스로 보기",
-      "경로 복사",
-      "인용 복사",
-      "타임라인에서 보기",
-      "같은 출처 행",
-      "선택 행 OCR 실행",
-      // Record pivots (viewer redesign §5), each disabled with a reason when the row lacks the field.
-      "같은 사용자/SID",
-      "같은 로그온 ID",
-      "같은 해시",
-      "같은 대상 경로/실행 파일",
-      "같은 레지스트리 키",
-      "같은 출처 파일",
-      "타임라인 ±5분",
-      "탐지 → 원 이벤트 열기",
-      "원본 아티팩트 열기",
-      "관련 있음 표시",
-      "재검토 표시",
-      "제외 표시",
-      "보고서 포함 표시",
-      "북마크",
+    // Everything an examiner does on nearly every row is one click in; the rest is one level in.
+    // 인용 복사 stays one click: citing the row is part of recording evidence, not a rare action.
+    expect(items.map((i) => i.dataset.command)).toEqual([
+      "grid.openSource",
+      "grid.copyCitation",
+      "grid.sameSource",
+      "grid.row.relevant",
+      "grid.row.needs-review",
+      "grid.row.excluded",
+      "grid.row.include-in-report",
+      "grid.row.bookmark",
+      "grid.menu.pivot",
+      "grid.menu.advanced",
     ]);
     // Review items are always listed and enabled for a row with a run-output locator.
     const relevant = within(menu).getByRole("menuitem", { name: "관련 있음 표시" });
     expect(relevant.getAttribute("aria-disabled")).toBeNull();
-    fireEvent.keyDown(menu, { key: "Escape" });
+
+    // 고급…: the rarer per-row actions, with a disabled entry's reason line and a 뒤로 entry.
+    fireEvent.click(within(menu).getByRole("menuitem", { name: /고급…/ }));
+    const advanced = screen.getByRole("menu", { name: "행 메뉴" });
+    expect(
+      within(advanced)
+        .getAllByRole("menuitem")
+        .map((i) => i.dataset.command),
+    ).toEqual(["grid.menu.back", "grid.openHex", "grid.copyPath", "grid.showInTimeline", "grid.row.ocr"]);
+    const ocr = within(advanced)
+      .getAllByRole("menuitem")
+      .find((i) => i.dataset.command === "grid.row.ocr") as HTMLElement;
+    expect(ocr.querySelector(".menu-item-reason")?.textContent).toBe(
+      ocr.getAttribute("data-disabled-reason"),
+    );
+    // 뒤로 returns to the first level, 피벗… holds the nine record pivots (viewer redesign §5).
+    fireEvent.click(within(advanced).getByRole("menuitem", { name: "뒤로" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /피벗…/ }));
+    const pivots = within(screen.getByRole("menu", { name: "행 메뉴" }))
+      .getAllByRole("menuitem")
+      .map((i) => i.dataset.command)
+      .slice(1);
+    expect(pivots).toEqual([...ROW_MENU_PIVOT_IDS]);
+    // Each pivot is a registered command as well: the palette reaches it without the menu.
+    for (const id of ROW_MENU_PIVOT_IDS) expect(getRegisteredCommand(id), id).toBeDefined();
+    fireEvent.keyDown(screen.getByRole("menu", { name: "행 메뉴" }), { key: "Escape" });
     expect(screen.queryByRole("menu")).toBeNull();
   });
 
@@ -331,8 +408,9 @@ describe("DataGrid keyboard", () => {
     expect(button.getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(button);
     const menu = await screen.findByRole("menu", { name: "행 메뉴" });
-    // 7 row actions + 9 pivots + 5 review marks (+ contextual entries that apply).
-    expect(within(menu).getAllByRole("menuitem")).toHaveLength(21);
+    // 3 row actions + 5 review marks + 피벗… + 고급… (+ contextual entries that apply): the
+    // 9 pivots and the 4 rarer actions are one level in (console complexity review: 21 entries).
+    expect(within(menu).getAllByRole("menuitem")).toHaveLength(10);
     const trigger = screen.getAllByRole("button", { name: "행 메뉴" })[1] as HTMLButtonElement;
     expect(trigger.getAttribute("aria-expanded")).toBe("true");
     expect(trigger.getAttribute("aria-controls")).toBe(menu.id);
@@ -357,7 +435,7 @@ describe("DataGrid keyboard", () => {
 describe("DataGrid filter", () => {
   it("filters the loaded rows client-side and says so in the footer", async () => {
     await renderFiles(600);
-    const input = screen.getByPlaceholderText(/필터/);
+    const input = screen.getByPlaceholderText(/이 목록에서 찾기/);
     fireEvent.change(input, { target: { value: "file-12" } });
     await waitFor(() => expect(screen.getByText(/서버 필터 미지원/)).toBeTruthy());
     // file-12, file-120..129 (all in the first page of 250) = 11 rows.
@@ -369,7 +447,9 @@ describe("DataGrid filter", () => {
 
   it("shows an empty message when nothing matches", async () => {
     await renderFiles(50);
-    fireEvent.change(screen.getByPlaceholderText(/필터/), { target: { value: "zzzz-no-match" } });
+    fireEvent.change(screen.getByPlaceholderText(/이 목록에서 찾기/), {
+      target: { value: "zzzz-no-match" },
+    });
     await waitFor(() => expect(screen.getByText(/조건에 맞는 행이 없습니다/)).toBeTruthy());
   });
 });
@@ -468,11 +548,17 @@ describe("DataGrid batch commands", () => {
         { collection: "files", locator: "/candidates/1" },
       ],
     });
-    // Grid feedback goes to the shell toast stack (U-V7).
+    // The verdict flow announces the result and the undo key (F17) through the shell toast stack.
     await waitFor(() =>
-      expect(useToastStore.getState().toasts.some((t) => /관련: 2건 처리했습니다/.test(t.text))).toBe(true),
+      expect(useToastStore.getState().toasts.some((t) => /관련 있음 2건 · Z 되돌리기/.test(t.text))).toBe(
+        true,
+      ),
     );
-    expect(within(rowAt(0)).getByText("관련 있음")).toBeTruthy();
+    // The verdict shows in the select column's fixed slot and as the chip's glyph + word (F2).
+    expect(
+      rowAt(0).querySelector('.grid-cell-select .grid-verdict svg[data-verdict="relevant"]'),
+    ).not.toBeNull();
+    expect(rowAt(0).getAttribute("aria-description")).toBe("검토 표시: 관련 있음");
   });
 
   it("rolls the optimistic mark back and shows a Korean error toast when the API fails", async () => {
@@ -597,9 +683,9 @@ describe("DataGrid notes and AXIOM preset", () => {
     const chipCell = rowAt(0).querySelector<HTMLElement>('[data-col="tagstatus"]');
     const titleCell = rowAt(0).querySelector<HTMLElement>('[data-col="title"]');
     expect(chipCell?.classList.contains("grid-cell-first")).toBe(true);
-    expect(chipCell?.style.left).toBe("56px");
+    expect(chipCell?.style.left).toBe("62px");
     expect(titleCell?.classList.contains("grid-cell-first")).toBe(true);
-    expect(titleCell?.style.left).toBe("206px");
+    expect(titleCell?.style.left).toBe("212px");
 
     // Two rows: the batch bar is for multi-selections (review #2).
     rowAt(0).focus();
@@ -650,20 +736,19 @@ describe("DataGrid row commands", () => {
 describe("DataGrid scale", () => {
   it("renders a 281,595-row collection from the first page only and virtualizes the rows", async () => {
     const calls = installFetch({ "/files": filesHandler(281595) });
-    const started = performance.now();
     renderWithClient(<DataGrid />);
     await waitFor(() => expect(rows().length).toBeGreaterThan(0));
-    const elapsed = performance.now() - started;
     expect(screen.getByRole("grid").getAttribute("aria-rowcount")).toBe("281596");
-    // Virtualized: only the viewport window (+ overscan) is in the DOM.
+    // 가상화의 계약은 **DOM 에 든 행 수**다. 28만 행을 다 그리는 퇴행이면 이 수가 터진다.
+    //
+    // 전에는 벽시계(`performance.now()`)로도 쟀다. 1초로 뒀다가 부하 걸린 병렬 실행에서
+    // 떨어져 3초로 늘렸고, 3초도 떨어졌다(이 기계에서 5.6초). 기계가 바쁘면 떨어지는 검사는
+    // 퇴행을 잡는 게 아니라 운을 잰다. 아래 세 수가 진짜 계약이고 시간과 무관하게 성립한다.
     expect(rows().length).toBeLessThan(80);
-    // First page plus the single prefetched next page, nothing else.
+    // 첫 페이지와 미리 받는 다음 페이지 하나뿐. 전체를 받으면 1,127번이 된다.
     await waitFor(() => expect(calls.length).toBeGreaterThanOrEqual(1));
     expect(calls.length).toBeLessThanOrEqual(2);
     expect(calls.every((c) => /offset=(0|250)&limit=250/.test(c.url))).toBe(true);
-    // Wall-clock guard only catches gross regressions (e.g. rendering every row); the row and page
-    // counts above are the real contract. 1 s flaked under a loaded parallel vitest run.
-    expect(elapsed).toBeLessThan(3000);
     await waitFor(() => expect(screen.getByText(/페이지 1\/1,127/)).toBeTruthy());
     expect(screen.getByText(/총 281,595건/)).toBeTruthy();
   });

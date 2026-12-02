@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GridRow } from "../../contracts/collection";
 import { parseHash } from "../../router";
 import { useAppStore } from "../../state/store";
+import { minuteBound } from "../../utils/time";
 import {
   RECENT_RANGES_KEY,
   recentRanges,
@@ -24,7 +25,7 @@ import {
 } from "../tree/model";
 import { EvidenceTail, TAIL_REASONS } from "../viewer/views/MetaView";
 import { artifactColumnsForKind, isMixedGrid } from "./columns/artifacts";
-import { rowMark } from "./DataGrid";
+import { rowMark } from "./columns/common";
 
 // viewer-families U-F8 (AXIOM observations): review stripe, mixed-family summary cells, the
 // fixed evidence tail, and the condition line's applied label / save / recent ranges.
@@ -101,7 +102,7 @@ describe("mixed-family grid (Q-F13)", () => {
 });
 
 describe("evidence tail (Q-F15)", () => {
-  it("seven facts, each a value or 없음 with its reason", () => {
+  it("값 있는 줄만 펴 두고, 없는 줄은 접힘 안에서 왜 없는지 말한다", () => {
     const row = artifactRow("eventlog-event", { parser: "windows-eventlog", parser_version: "2.1" });
     render(
       <EvidenceTail
@@ -111,10 +112,20 @@ describe("evidence tail (Q-F15)", () => {
       />,
     );
     const block = screen.getByTestId("evidence-info");
-    const terms = within(block)
-      .getAllByRole("term")
-      .map((t) => t.textContent);
-    expect(terms).toEqual(["소스", "복구 방법", "삭제된 출처", "위치", "증거 번호", "파서 버전", "원본 행"]);
+    const open = Array.from(block.querySelector("dl")?.querySelectorAll("dt") ?? []).map(
+      (dt) => dt.textContent,
+    );
+    expect(open).toEqual(["소스", "증거 번호", "파서 버전"]);
+    const empty = screen.getByTestId("evidence-info-empty") as HTMLDetailsElement;
+    expect(empty.open).toBe(false);
+    expect(empty.querySelector("summary")?.textContent).toBe("값 없음 4/7");
+    expect(Array.from(empty.querySelectorAll("dt")).map((dt) => dt.textContent)).toEqual([
+      "복구 방법",
+      "삭제된 출처",
+      "위치",
+      "원본 행",
+    ]);
+    // 일곱 가지 사실은 그대로다: 값이 없는 것은 사유가 대신 적혀 있다.
     const text = block.textContent ?? "";
     expect(text).toContain(TAIL_REASONS.recovery);
     expect(text).toContain(TAIL_REASONS.deletion);
@@ -181,7 +192,8 @@ describe("condition line (U-F8)", () => {
     ]);
     bar();
     fireEvent.click(screen.getByTestId("filter-popover-button"));
-    fireEvent.click(screen.getByRole("button", { name: /^최근 시간 범위 적용: 2026-04-01 00:00 ~ …$/ }));
+    // The stored local bound reads in the display zone (browser local here), the zone named.
+    fireEvent.click(screen.getByRole("button", { name: /^최근 시간 범위 적용: 2026-04-01 00:00 ~ … \S+$/ }));
     expect(useFilterStore.getState().filters.from).toBe("2026-04-01T00:00");
     vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
       throw new Error("quota");
@@ -250,7 +262,8 @@ describe("adversarial review round 1", () => {
     fireEvent.change(screen.getByLabelText("시작 시각"), { target: { value: "2026-01-02T03:04" } });
     expect(recentRanges()).toEqual([]);
     fireEvent.keyDown(screen.getByRole("dialog", { name: "조건" }), { key: "Escape" });
-    expect(recentRanges()).toEqual([{ from: "2026-01-02T03:04" }]);
+    // The typed display-zone time is stored as its UTC minute.
+    expect(recentRanges()).toEqual([{ from: minuteBound(new Date(2026, 0, 2, 3, 4).getTime()) }]);
   });
 
   it("#15 열 구성 / 밀도 are display settings: no count or bold label, their own chip list", () => {

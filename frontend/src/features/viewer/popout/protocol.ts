@@ -16,6 +16,7 @@
 
 import type { GridRow } from "../../../contracts/collection";
 import type { ViewerMode, ViewerTarget } from "../../../contracts/viewer";
+import type { Theme } from "../../../state/slices/prefs";
 import { readStoredJson, writeStored } from "../../../state/storage";
 
 export const POPOUT_CHANNEL = "rapidforensic.viewer";
@@ -54,7 +55,8 @@ export interface PopoutState {
   mode?: ViewerMode;
   /** Resolved display timezone ("local" | "utc" | IANA). */
   tz: string;
-  theme: "dark" | "light" | null;
+  /** Explicit colour mode; null = follow the OS (the popout applies the same rule). */
+  theme: Theme | null;
   /** Route `q=` (document / source highlight). */
   q?: string;
   runId: string | null;

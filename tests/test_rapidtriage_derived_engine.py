@@ -60,6 +60,7 @@ NO_IDENTIFIER_FAMILIES = frozenset(
         "email-client-error",  # mail client store read failures (r5 L1)
         "ntfs-logfile-transaction",  # LSN / op codes; file names are bare candidates, not paths (R3 §3.3)
         "logon-banner",  # caption/text of a legal notice (R5 L2)
+        "browser-error",  # browser store read failures (windows_depth; same as messenger-error)
     }
 )
 
@@ -178,8 +179,27 @@ class CatalogSemanticTests(unittest.TestCase):
         # + r3 O1 (10) + r3 O3 (ntfs-timestamp-mismatch, ntfs-logfile-transaction, carved-file)
         # + R5 L3 (11: location-url-candidate, browser-analytics-cookie, carved-url-candidate, 6 p2p, 2 android-backup)
         # + R5 L2 (15: startup, banner, Office x2, SSH x5, VM, wallet, AV, wallpaper, credential stores, NTFS volume)
+        # + R6 S2 lane A (1: av-product-presence)
+        # + 메모리 분석 행·페이지파일을 크래시 덤프에서 떼어낸 것 (3: memory-row, disk-memory-file, kakaotalk-memory).
+        self.assertEqual(len(catalog.families), 174)
+        # + 백엔드는 파싱하는데 계열이 없던 브라우저 유형 (4: profile-account, session-tab,
+        #   omnibox-shortcut, top-site).
+        # + hosts 파일 항목 (1: hosts-entry).
+        # + execution gaps (3: recent-apps, recent-apps-item, superfetch).
+        # + R6 S2 lane A (1: av-product-presence) + $I30 index (1: indx).
+        # + R6 S2 lane A (1: av-product-presence) + thumbcache entry decoding (1: thumbcache-entry).
+        # + Favicons 매핑 (1: browser-favicon-mapping).
+        # + 레지스트리 키 구조 (1: registry-key-tree-node).
+        # + WMI 구독 영속화 (1: wmi-persistence).
+        # + web storage (2: browser-web-storage-entry, browser-web-storage-origin).
+        # + Linux (10: shell history, auth log, auditd, cron, systemd, SSH, package, container, user, journald).
+        # + macOS 계열 (5: quarantine, TCC, LaunchAgent, 사용자 계정, APFS 스냅샷)
+        # + 브라우저 AI/저장소 계열 (3: ai-usage, ai-conversation, storage-inventory).
+        # + windows_depth.yaml (15: 숨긴 파일, WLAN 프로필, 스티커 메모, 원격 제어, 권한 부여, 계정 생명주기,
+        #   UWP, 인쇄 작업, Recall, 검색 색인 항목, NTFS 저널 파일, WebCache, 데스크톱 클라우드 동기화,
+        #   웹셸, 브라우저 처리 오류).
+        # + R6 S2 lane A (1: av-product-presence) + VSS 발견 (2: vss-shadow-copy, vss-store-catalog).
         # + R6 S2 lane A (1: av-product-presence).
-        self.assertEqual(len(catalog.families), 120)
         for family in catalog.families:
             columns = [*family["core_columns"], *(family.get("aux_columns") or [])]
             tagged = [column for column in columns if column.get("semantic")]

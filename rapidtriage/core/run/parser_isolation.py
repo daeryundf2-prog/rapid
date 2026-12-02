@@ -10,6 +10,11 @@ from collections.abc import (
     Sequence,
 )
 
+from ..collector_errors import (
+    NEXT_ACTIONS_KO,
+    classify_collector_error,
+    parser_error_reason_summary,
+)
 from ..forensic_accuracy import build_accuracy_gate
 from ..input_root import InputRoot
 from .constants import (
@@ -64,6 +69,7 @@ def isolated_parser_error_payload(kind: str, *, input_root: InputRoot, exc: Exce
             "artifact_count": 0,
             "artifact_type_counts": {},
             "parser_error_count": 1,
+            **parser_error_reason_summary([error_record]),
             "commercial_gap_ids": [PARSER_CRASH_ISOLATION_GAP_ID],
             "commercial_grade_ready": False,
         },
@@ -103,12 +109,14 @@ def isolated_parser_error_record(
             sort_keys=True,
         ).encode("utf-8")
     ).hexdigest()
-    return {
+    reason = classify_collector_error(exc)
+    record: dict[str, object] = {
         "kind": kind,
         "error_type": error_type,
         "message": message,
         "error_hash": error_hash,
         "isolated": True,
+        "reason": reason,
         "crash_context": {
             "profile_version": "isolated-parser-crash-context-v1",
             "input_kind": input_root.kind,
@@ -120,6 +128,10 @@ def isolated_parser_error_record(
         "commercial_gap_ids": [PARSER_CRASH_ISOLATION_GAP_ID],
         "review_hint": "Treat this parser output as incomplete and validate the source with a trusted parser before reporting.",
     }
+    action = NEXT_ACTIONS_KO.get(reason)
+    if action:
+        record["next_action"] = action
+    return record
 
 
 def parser_crash_isolation_manifest(

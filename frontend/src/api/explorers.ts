@@ -3,7 +3,7 @@
 //   GET /api/runs/{run}/fs-tree?path=&scope=&limit=&after=
 //   GET /api/runs/{run}/registry-tree[?hive=&key=&limit=&after=]
 //   GET /api/runs/{run}/registry-values?hive=&key=
-//   GET /api/runs/{run}/media/similar?ref=&max_distance=&limit=
+//   GET /api/runs/{run}/media/similar?ref_id=&max_distance=&limit=
 //   GET /api/runs/{run}/media/groups?by=camera|date[&key=]
 
 import { api } from "./client";
@@ -236,6 +236,10 @@ export interface SimilarMediaItem {
   locator: string;
   distance: number;
   same_hash: boolean;
+  /** Coarse colour layouts agree; null when either image has no colour signature (older runs). */
+  color_match?: boolean | null;
+  /** "same-hash" · "phash-and-color" · "phash-color-differs" · "phash-only" (absent on older servers). */
+  similarity?: string;
   sha256: string | null;
   camera: string | null;
   captured_at: string | null;
@@ -263,13 +267,13 @@ export const MAX_PHASH_DISTANCE = 16;
 
 export function fetchSimilarMedia(
   runId: string,
-  ref: string,
+  refId: string,
   options: { maxDistance?: number; limit?: number } = {},
   signal?: AbortSignal,
 ): Promise<SimilarMedia> {
   return api<SimilarMedia>(
     `/api/runs/${enc(runId)}/media/similar${query({
-      ref,
+      ref_id: refId,
       max_distance: options.maxDistance,
       limit: options.limit,
     })}`,

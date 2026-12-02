@@ -19,7 +19,9 @@ from rapidtriage.artifacts.kakaotalk_macos import (
     hashed_macos_device_uuid,
     recover_user_id_from_sha512_directory_hash,
 )
+from rapidtriage.artifacts.macos import MacOsSystemArtifactsProvider, browser_records
 from rapidtriage.cli import main
+from rapidtriage.core.triage_rules.catalog import load_catalog
 
 
 class RapidTriageMacOsArtifactsTests(unittest.TestCase):
@@ -478,6 +480,87 @@ class RapidTriageMacOsArtifactsTests(unittest.TestCase):
             self.assertEqual(coverage["row_limit"], 5)
             self.assertTrue(coverage["truncated"])
             self.assertIn("Context export warning", html_text)
+
+
+# macOS 수집기가 내는 아티팩트 유형 -> 그 유형을 받는 계열 (triage_rules/catalog/macos.yaml, browser.yaml).
+MACOS_SYSTEM_FAMILIES = {
+    "macos-quarantine-event": "macos-quarantine",
+    "macos-tcc-permission": "macos-tcc-permission",
+    "macos-launch-agent": "macos-launch-agent",
+    "macos-user-profile": "macos-user-profile",
+    "macos-apfs-snapshot-hint": "macos-apfs-snapshot",
+}
+MACOS_BROWSER_FAMILIES = {
+    "macos-browser-ai-usage": "browser-ai-usage",
+    "macos-browser-ai-conversation": "browser-ai-conversation",
+    "macos-browser-storage-inventory": "browser-storage-inventory",
+}
+
+
+class MacOsCatalogColumnTests(unittest.TestCase):
+    """계열 열의 key 는 artifacts/macos.py 가 실제로 내보내는 details 키여야 한다.
+
+    (백엔드에 없는 키를 가리키는 열은 분석관 화면에서 빈 칸이거나 엉뚱한 값이 된다.)
+    """
+
+    def assert_columns_are_emitted(self, emitted: dict[str, set[str]], mapping: dict[str, str]) -> None:
+        families = {str(family["id"]): family for family in load_catalog().families}
+        for artifact_type, family_id in mapping.items():
+            self.assertIn(artifact_type, emitted, artifact_type)
+            self.assertEqual(load_catalog().family_for(artifact_type, "macos-system"), family_id)
+            family = families[family_id]
+            keys = emitted[artifact_type]
+            columns = [*family["core_columns"], *(family.get("aux_columns") or [])]
+            self.assertLessEqual(len(family["core_columns"]), 10, family_id)
+            missing = [
+                str(column["key"])
+                for column in columns
+                if column["key"] not in keys and not (set(column.get("aliases") or ()) & keys)
+            ]
+            self.assertEqual(missing, [], f"{family_id}: 백엔드가 내지 않는 키를 가리키는 열")
+
+    def test_macos_system_family_columns_are_keys_the_collector_emits(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            build_macos_fixture(root)
+            records = list(MacOsSystemArtifactsProvider().collect(root))
+        emitted: dict[str, set[str]] = {}
+        for record in records:
+            emitted.setdefault(record.artifact_type, set()).update(record.details)
+        self.assert_columns_are_emitted(emitted, MACOS_SYSTEM_FAMILIES)
+
+    def test_macos_browser_family_columns_are_keys_the_collector_emits(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            profile_dir = Path(tmp_dir).joinpath(
+                "Users", "alice", "Library", "Application Support", "Google", "Chrome", "Default"
+            )
+            (profile_dir / "Local Storage" / "leveldb").mkdir(parents=True)
+            (profile_dir / "Local Storage" / "leveldb" / "000003.log").write_bytes(
+                b"\x00chatgpt.com\x00"
+                b'{"role":"user","content":"How do I triage a macOS LaunchAgent?"}\n'
+                b'{"role":"assistant","content":"Read the plist Label, Program, ProgramArguments, and RunAtLoad."}\n'
+            )
+            history = profile_dir / "History"
+            history.write_bytes(b"SQLite format 3\x00macos chrome history placeholder")
+            records = browser_records(
+                Path(tmp_dir) / "Users" / "alice",
+                "chrome",
+                "Default",
+                history,
+                [
+                    {
+                        "url": "https://chatgpt.com/c/mac-triage",
+                        "title": "ChatGPT",
+                        "visit_count": 3,
+                        "last_visited_at": "2026-01-02T03:04:05+00:00",
+                    }
+                ],
+                [],
+            )
+        emitted: dict[str, set[str]] = {}
+        for record in records:
+            emitted.setdefault(record.artifact_type, set()).update(record.details)
+        self.assert_columns_are_emitted(emitted, MACOS_BROWSER_FAMILIES)
 
 
 def build_macos_fixture(root: Path) -> None:

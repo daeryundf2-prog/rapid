@@ -30,27 +30,17 @@
   background: var(--bg-hover);
 }
 
-.card-item[aria-current="true"],
+/* Cursor / selection / verdict as in the grid (F3): the selected card has the light accent
+   tint, the current card (J/K, the viewer's row) a 2px inset accent ring — on a selected card
+   too — and the verdict is the glyph chip, never a card tint (F2). */
 .card-item[data-selected] {
   background: var(--bg-selected);
 }
 
+.card-item[aria-current="true"],
 .card-item:focus-visible {
-  outline: var(--focus-width) solid var(--focus);
-  outline-offset: calc(-1 * var(--focus-width));
-}
-
-/* Review stripe on the left edge (like the grid rows, U-F8). */
-.card-item[data-review="relevant"] {
-  box-shadow: inset 4px 0 0 var(--status-relevant);
-}
-
-.card-item[data-review="needs-review"] {
-  box-shadow: inset 4px 0 0 var(--status-needs-review);
-}
-
-.card-item[data-review="excluded"] {
-  box-shadow: inset 4px 0 0 var(--status-excluded);
+  outline: none;
+  box-shadow: inset 0 0 0 var(--focus-width) var(--focus);
 }
 
 .card-main {

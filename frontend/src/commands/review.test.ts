@@ -14,7 +14,8 @@ import { dispatchShortcut } from "../shortcuts";
 import { resetAppStore, useAppStore } from "../state/store";
 import { caseCommands, NO_RUN_REASON, ROWS_FOR_SOURCE_INTAKE_REASON } from "./builtin";
 import { registerCommands, resetCommandRegistry, runCommand } from "./registry";
-import { NO_ROW_REASON, reviewCommands } from "./review";
+import { reviewCommands } from "./review";
+import { NO_ROW_REASON } from "./verdict";
 
 const s = () => useAppStore.getState();
 const target = (locator: string): ViewerTarget => ({
@@ -73,6 +74,24 @@ describe("review keys", () => {
       run_id: "r1",
       status: "relevant",
       targets: [{ collection: "files", locator: "/candidates/1" }],
+    });
+    row.remove();
+  });
+
+  it("Shift+R marks 보고서 포함, the status every report export needs", async () => {
+    s().navigate({ runId: "r1", collection: "files" });
+    s().setViewerTarget(target("/candidates/3"));
+    const row = document.createElement("div");
+    row.setAttribute("role", "row");
+    document.body.append(row);
+    const event = new KeyboardEvent("keydown", { key: "R", shiftKey: true, bubbles: true, cancelable: true });
+    Object.defineProperty(event, "target", { value: row });
+    expect(dispatchShortcut(event)).toBe(true);
+    await vi.waitFor(() => expect(posts).toHaveLength(2));
+    expect(posts[1]?.body).toMatchObject({
+      run_id: "r1",
+      include_in_report: true,
+      targets: [{ collection: "files", locator: "/candidates/3" }],
     });
     row.remove();
   });

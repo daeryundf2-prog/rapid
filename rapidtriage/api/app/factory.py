@@ -1,5 +1,10 @@
 from __future__ import annotations
 
+import asyncio
+import functools
+import gzip
+import hashlib
+import mimetypes
 import os
 import re
 import secrets
@@ -11,22 +16,33 @@ from fastapi import FastAPI, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
+from starlette.datastructures import Headers
 
 from ...core.case_db import open_case_database
 from ...core.crash import write_crash_report
 from ...core.jobs import RunJobStore, default_job_store
+from ...core.user_tokens import (
+    TOKENS_FILE_ENV,
+    TokenFileWatch,
+    configured_tokens_file,
+)
 from .analyses import ANALYSIS_RUNNER, COMPLETION_HOOKS
-from .case_workspace import CaseWorkspace
+from .body_limit import HASH_SET_UPLOAD_MAX_BYTES, RequestBodyLimit, max_body_bytes
+from .case_workspace import CaseWorkspace, run_output_write_problem
 from .constants import MUTATING_METHODS
 from .helpers import (
+    REQUEST_TOKEN_ACTOR,
     allowed_api_hosts,
     request_host,
     resolve_case_catalog_path,
     resolve_case_db_path,
+    server_actor,
+    token_actor,
     truthy_env,
 )
+from .routes_actions import build_actions_router
 from .routes_analyses import build_analyses_router, korean_body_errors
 from .routes_case_db import build_case_db_router
 from .routes_cases import CASE_FIELD_LABELS, build_cases_router
@@ -42,6 +58,7 @@ from .routes_run_plan import build_run_plan_router
 from .routes_runs import build_runs_router
 from .routes_search import build_search_router
 from .routes_search_index import build_search_index_router
+from .run_wait import RunWaits, chain_stop_signals
 from .search_index_service import (
     auto_build_on_completion,
     auto_incremental_after_analysis,
@@ -53,14 +70,70 @@ from .search_index_service import (
 HTML_CACHE_CONTROL = "no-cache"
 
 
+# Text assets (the console bundle: ~1.8 MB of JS raw, ~0.5 MB gzipped) go out gzip-encoded when
+# the client accepts it. Compressed bodies are cached per file version; the file set is the fixed
+# bundle, so the cache stays small.
+COMPRESSIBLE_TYPES = ("text/", "application/javascript", "application/json", "image/svg+xml")
+COMPRESS_MIN_BYTES = 1024
+
+
+def accepts_gzip(accept_encoding: str) -> bool:
+    for part in accept_encoding.split(","):
+        coding, _, params = part.strip().partition(";")
+        if coding.strip().lower() not in ("gzip", "*"):
+            continue
+        quality = params.strip().lower()
+        if quality.startswith("q="):
+            try:
+                return float(quality[2:]) > 0
+            except ValueError:
+                return False
+        return True
+    return False
+
+
+@functools.lru_cache(maxsize=256)
+def _gzipped(path: str, mtime_ns: int, size: int) -> bytes:
+    del mtime_ns, size  # cache key only: a rebuilt file gets a new entry
+    return gzip.compress(Path(path).read_bytes(), compresslevel=6, mtime=0)
+
+
 class ConsoleStaticFiles(StaticFiles):
-    """StaticFiles that marks HTML responses ``Cache-Control: no-cache``."""
+    """StaticFiles that marks HTML ``Cache-Control: no-cache`` and gzips text assets."""
 
     async def get_response(self, path: str, scope):  # type: ignore[no-untyped-def]
         response = await super().get_response(path, scope)
         if response.headers.get("content-type", "").startswith("text/html"):
             response.headers["Cache-Control"] = HTML_CACHE_CONTROL
         return response
+
+    def file_response(self, full_path, stat_result, scope, status_code=200):  # type: ignore[no-untyped-def]
+        response = super().file_response(full_path, stat_result, scope, status_code)
+        # From the path, as FileResponse does: a 304 carries no Content-Type but still needs Vary.
+        content_type = mimetypes.guess_type(str(full_path))[0] or ""
+        if not content_type.startswith(COMPRESSIBLE_TYPES):
+            return response
+        response.headers["Vary"] = "Accept-Encoding"
+        request_headers = Headers(scope=scope)
+        if (
+            not isinstance(response, FileResponse)
+            or status_code != 200
+            or stat_result.st_size < COMPRESS_MIN_BYTES
+            or "range" in request_headers
+            or not accepts_gzip(request_headers.get("accept-encoding", ""))
+        ):
+            return response
+        headers = {
+            key: value
+            for key, value in response.headers.items()
+            if key not in ("content-length", "accept-ranges", "etag")
+        }
+        headers["Content-Encoding"] = "gzip"
+        # Weak: the gzip body is another representation, but If-None-Match (W/ stripped by
+        # StaticFiles) still revalidates it against the file's ETag.
+        headers["ETag"] = f'W/{response.headers["etag"]}'
+        body = _gzipped(str(full_path), stat_result.st_mtime_ns, stat_result.st_size)
+        return Response(body, status_code=status_code, headers=headers)
 
 
 ANALYSIS_POST_PATH = re.compile(r"/api/runs/[^/]+/analyses")
@@ -89,6 +162,17 @@ REVIEW_BATCH_FIELD_LABELS = {
 }
 # Case intake routes (AXIOM adoption E1): every validation error in Korean.
 CASE_INTAKE_PATH = re.compile(r"/api/cases(/.*)?|/api/runs/[^/]+/(problems|processing-snapshot)")
+# Mutating run sub-routes write into the run's output folder (extract, notes,
+# reports, bookmarks, analyses, search history...). Cancelling only stops work;
+# retry checks its own paths (``check_retry_paths``).
+RUN_WRITE_PATH = re.compile(r"/api/runs/(?P<run_id>[^/]+)/(?P<rest>.+)")
+RUN_WRITE_EXEMPT = re.compile(r"cancel|retry|analyses/[^/]+/cancel")
+# GET run sub-routes that also write into the run's output folder: deliverables
+# (and their audit records) regenerated on download, the extract zip. The
+# thumbnail cache is skipped instead (``routes_media``).
+RUN_GET_WRITE = re.compile(
+    r"submission-manifest(/file)?|validation-package(/file)?|case-report/file(/[^/]+)?|reviewer-bundle/file|extract/[^/]+/file"
+)
 
 
 def _without_surrogates(value: object) -> object:
@@ -109,21 +193,33 @@ def create_app(
     case_db_roots: Iterable[str | Path] | None = None,
     auto_search_index: bool = False,
     cases_db_path: str | Path | None = None,
+    tokens_file: str | Path | None = None,
 ) -> FastAPI:
     store = job_store or default_job_store
     # Workspace case DB (cases, evidence, notes, processing snapshots); opened on first use.
     case_workspace = CaseWorkspace(store, Path(cases_db_path) if cases_db_path else None)
     # Identifies this app's analyses in the process-wide runner.
     analysis_owner = object()
+    run_waits = RunWaits()
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
-        yield
-        # Shutdown: cancel this app's running analyses at their next unit, drop its queued ones.
+        # SIGTERM / Ctrl-C answers the waiting ``wait: true`` requests at once (the signal
+        # handler only schedules the release on this loop), so the server stops in seconds.
+        loop = asyncio.get_running_loop()
+        restore_signals = chain_stop_signals(lambda: loop.call_soon_threadsafe(run_waits.release_all))
+        try:
+            yield
+        finally:
+            restore_signals()
+        # Shutdown: queued runs never start (interrupted); cancel this app's running analyses at
+        # their next unit, drop its queued ones.
+        store.interrupt_queued()
         ANALYSIS_RUNNER.shutdown(owner=analysis_owner)
 
     api = FastAPI(title="rapidtriage local API", version="0.2.0", lifespan=lifespan)
     api.state.analysis_owner = analysis_owner
+    api.state.run_waits = run_waits
     api.state.case_workspace = case_workspace
     if auto_search_index:
         # Search index (plan search §0 결정 1): full build when a run completes, incremental
@@ -159,9 +255,27 @@ def create_app(
             "cannot be combined with an explicit auth token; refusing to weaken authentication silently"
         )
     configured_token = auth_token or os.environ.get("RAPIDTRIAGE_AUTH_TOKEN") or ""
-    expected_token = "" if auth_disabled else configured_token or secrets.token_urlsafe(32)
-    api.state.auth_required = bool(expected_token)
+    # Per-user tokens (RAPIDTRIAGE_TOKENS_FILE): the token names the request's actor. A shared
+    # token next to them would let anyone act unattributed, and no-auth would ignore them.
+    # The file is re-read when it changes (a bad edit keeps the last good set).
+    tokens_path = configured_tokens_file(tokens_file)
+    user_tokens = TokenFileWatch(tokens_path) if tokens_path is not None else None
+    if user_tokens is not None and (auth_disabled or configured_token):
+        raise RuntimeError(
+            f"conflicting authentication settings: {TOKENS_FILE_ENV} cannot be combined with a single "
+            "auth token or RAPIDTRIAGE_DISABLE_AUTH; use one per-user token per person"
+        )
+    expected_token = "" if auth_disabled or user_tokens is not None else configured_token or secrets.token_urlsafe(32)
+    api.state.auth_required = bool(expected_token) or user_tokens is not None
     api.state.auth_token = expected_token
+    # Header values arrive as latin-1 text: ``encode("latin-1")`` gives back the bytes sent, so a
+    # non-ASCII header is a 401, not a TypeError in compare_digest (audit GAP-7). Fixed-length
+    # digests, as for per-user tokens.
+    expected_digest = hashlib.sha256(expected_token.encode("utf-8", "surrogateescape")).digest()
+    # The API schema and its docs pages need the token too when auth is on (audit GAP-8).
+    schema_paths = frozenset(
+        path for path in (api.openapi_url, api.docs_url, api.swagger_ui_oauth2_redirect_url, api.redoc_url) if path
+    )
     configured_case_db_roots = frozenset(case_db_roots or ())
     api.state.case_db_roots = configured_case_db_roots
 
@@ -171,6 +285,30 @@ def create_app(
 
     def resolve_request_catalog_path(raw_path: str | Path) -> Path:
         return resolve_case_catalog_path(store, raw_path, configured_case_db_roots)
+
+    @api.middleware("http")
+    async def refuse_run_writes_outside_output_roots(request: Request, call_next):
+        """403 for a write into a run output folder outside the output roots or inside an evidence root.
+
+        Runs registered before the server roots were set, or imported from an
+        evidence folder, otherwise keep writing into the evidence (review F2), also
+        through the GET routes that regenerate a file (#91 re-review B4).
+        Registered before the auth middleware, so it runs after it.
+        """
+        match = RUN_WRITE_PATH.fullmatch(request.url.path)
+        method = request.method.upper()
+        if match is not None and (
+            (method in MUTATING_METHODS and not RUN_WRITE_EXEMPT.fullmatch(match["rest"]))
+            or (method in {"GET", "HEAD"} and RUN_GET_WRITE.fullmatch(match["rest"]))
+        ):
+            try:
+                output_dir = store.get(match["run_id"]).output_dir()
+            except KeyError:
+                output_dir = None  # the route answers 404
+            problem = run_output_write_problem(output_dir) if output_dir is not None else None
+            if problem is not None:
+                return JSONResponse(status_code=403, content={"detail": problem})
+        return await call_next(request)
 
     @api.middleware("http")
     async def require_auth_token(request: Request, call_next):
@@ -185,16 +323,32 @@ def create_app(
                     origin_host = request_host(origin.split("//", 1)[-1])
                     if origin_host and origin_host not in allowed_hosts:
                         return JSONResponse(status_code=403, content={"detail": "RapidTriage API origin is not allowed"})
-            if expected_token and request.url.path.startswith("/api"):
+            token_name: str | None = None
+            path = request.url.path
+            if (expected_token or user_tokens is not None) and (path.startswith("/api") or path in schema_paths):
                 if "token" in request.query_params:
                     return JSONResponse(
                         status_code=401,
                         content={"detail": "query token authentication is disabled; use X-RapidTriage-Token header"},
                     )
                 supplied = request.headers.get("X-RapidTriage-Token")
-                if supplied is None or not secrets.compare_digest(supplied, expected_token):
+                if user_tokens is not None:
+                    token_name = user_tokens.actor_for(supplied) if supplied is not None else None
+                    authorized = token_name is not None
+                else:
+                    authorized = supplied is not None and secrets.compare_digest(
+                        hashlib.sha256(supplied.encode("latin-1")).digest(), expected_digest
+                    )
+                if not authorized:
                     return JSONResponse(status_code=401, content={"detail": "missing or invalid RapidTriage auth token"})
-            return await call_next(request)
+            # Who acts is the server's call (per-user token, else RAPIDTRIAGE_REVIEWER); every
+            # write path reads it through helpers.resolve_request_reviewer / server_actor.
+            actor_reset = REQUEST_TOKEN_ACTOR.set(token_name)
+            try:
+                request.state.actor = server_actor()
+                return await call_next(request)
+            finally:
+                REQUEST_TOKEN_ACTOR.reset(actor_reset)
         except Exception as exc:
             report = write_crash_report(
                 exc,
@@ -213,11 +367,17 @@ def create_app(
                 },
             )
 
+    # Outermost: 413 for an oversized body, by Content-Length before auth or any route reads it,
+    # else once the bytes read pass the cap (audit GAP-6).
+    api.add_middleware(RequestBodyLimit, max_bytes=max_body_bytes(), upload_max_bytes=HASH_SET_UPLOAD_MAX_BYTES)
+
     api.include_router(build_meta_router(store))
-    api.include_router(build_case_db_router(store, open_request_case_database, resolve_request_catalog_path))
-    api.include_router(build_runs_router(store))
+    case_db_router = build_case_db_router(store, open_request_case_database, resolve_request_catalog_path)
+    api.include_router(case_db_router)
+    api.include_router(build_actions_router(store, case_db_router))
+    api.include_router(build_runs_router(store, run_waits))
     api.include_router(build_run_plan_router(store))
-    api.include_router(build_cases_router(store, case_workspace))
+    api.include_router(build_cases_router(store, case_workspace, run_waits))
     api.include_router(build_flags_router(store))
     api.include_router(build_derived_router(store))
     api.include_router(build_explorers_router(store))
@@ -234,6 +394,17 @@ def create_app(
             lambda raw_path: resolve_case_db_path(store, raw_path, configured_case_db_roots),
         )
     )
+
+    @api.get("/api/whoami")
+    def whoami() -> dict[str, object]:
+        """The name this server records for the caller's writes (never the token).
+
+        ``source``: ``token`` (per-user token), ``env`` (``RAPIDTRIAGE_REVIEWER``) or ``None``
+        when the server names nobody (writes then fall back to the request's name or ``local-user``).
+        """
+        actor = server_actor()
+        source = "token" if token_actor() else "env" if actor else None
+        return {"actor": actor, "source": source, "per_user_tokens": user_tokens is not None}
 
     if static_dir.is_dir():
         api.mount("/assets", ConsoleStaticFiles(directory=static_dir), name="rapidtriage-assets")

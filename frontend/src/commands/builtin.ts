@@ -15,20 +15,35 @@ import { COLLECTION_NODES, runDisplayName } from "../app/collections";
 import { type Command, type CommandContext, KEY_MAP } from "../contracts/command";
 import { conditionsCommand } from "../features/filters/conditionPanel";
 import { useViewPrefs } from "../features/review/viewPrefs";
+import { STAGE_HEADING_ID } from "../features/stages/stages";
 import { treeEmptyCommand } from "../features/tree/treePrefs";
 import { focusPopout } from "../features/viewer/popout/host";
 import { NO_VIEWER_REASON, stageHasViewer, stageOf } from "../router";
 import { topOverlay, viewerPaneCollapsed } from "../state/slices/overlays";
-import { DENSITIES, DENSITY_LABEL } from "../state/slices/prefs";
+import {
+  DENSITIES,
+  DENSITY_LABEL,
+  THEME_LABEL,
+  THEMES,
+  themeAnnouncement,
+  treePanelHidden,
+} from "../state/slices/prefs";
 import { anyRunActive, currentRun } from "../state/slices/runs";
 import { useAppStore } from "../state/store";
 import { CANCEL_ALL_CONFIRM, confirmAction, NO_RUN_REASON } from "./reasons";
 import { registerCommands } from "./registry";
 import { reviewCommands } from "./review";
+import { focusInViewer } from "./verdict";
 
 export { NO_RUN_REASON };
 
 const needsRun = (ctx: CommandContext) => (ctx.runId ? undefined : NO_RUN_REASON);
+
+/** Say the mode now on screen (after a palette / top-bar colour-mode change). */
+function announceTheme(): void {
+  const s = useAppStore.getState();
+  announce(themeAnnouncement(s.theme, s.systemTheme));
+}
 
 /** Ids of DOM landmarks the commands move focus to (Layout renders them). */
 export const MAIN_ID = "main";
@@ -39,6 +54,9 @@ export const VIEWER_EXPAND_ID = "viewer-expand";
 /** Narrow layout: the stage panel (tree) drawer and the stage rail button that toggles it. */
 export const TREE_DRAWER_ID = "tree-drawer";
 export const TREE_TOGGLE_ID = "tree-drawer-toggle";
+/** Wide layout: the folded stage panel's strip button, and the panel's own 접기 button. */
+export const TREE_EXPAND_ID = "tree-expand";
+export const TREE_COLLAPSE_ID = "tree-collapse";
 
 function focusById(id: string, preferSelector?: string): void {
   const run = () => {
@@ -101,7 +119,18 @@ export function collapseViewerPane(): void {
   focusById(VIEWER_EXPAND_ID);
 }
 
-export const TREE_INLINE_REASON = "창이 넓을 때는 패널이 항상 표시됩니다";
+/**
+ * Wide layout (F24): fold the stage panel to its strip or bring it back, pinned for the current
+ * collection kind; focus lands on what is left (the strip's button / the panel heading).
+ */
+export function toggleTreePanel(): void {
+  const s = useAppStore.getState();
+  if (s.treeIsDrawer) return;
+  const hidden = !treePanelHidden(s);
+  s.setTreePanelHidden(hidden);
+  announce(hidden ? "단계 패널을 접었습니다" : "단계 패널을 펼쳤습니다");
+  focusById(hidden ? TREE_EXPAND_ID : STAGE_HEADING_ID);
+}
 
 /** Narrow layout: show the stage panel (tree) drawer; focus lands on its heading, like a stage switch. */
 export function openTreeDrawer(): void {
@@ -304,9 +333,14 @@ export function appCommands(): Command[] {
       group: "app",
       shortcut: "Escape",
       icon: "close",
-      disabledReason: () => (topOverlay(store()) ? undefined : "닫을 창이 없습니다"),
+      // With nothing open, Esc in the (wide) viewer goes back to the same grid row (F17).
+      disabledReason: () => (topOverlay(store()) || focusInViewer() ? undefined : "닫을 창이 없습니다"),
       run: () => {
         const top = topOverlay(store());
+        if (!top) {
+          focusMain();
+          return;
+        }
         // The tree drawer hands focus back to its toggle, the viewer drawer to the page.
         if (top === "treeDrawer") closeTreeDrawer();
         else store().closeTopOverlay();
@@ -315,18 +349,47 @@ export function appCommands(): Command[] {
     },
     {
       id: "app.theme.toggle",
-      label: "테마 전환 (다크/라이트)",
+      label: "색상 모드 전환 (다크/라이트)",
       group: "app",
       icon: "sun",
-      run: () => store().toggleTheme(),
+      run: () => {
+        store().toggleTheme();
+        announceTheme();
+      },
     },
     {
       id: "app.theme.system",
-      label: "테마: 기본(다크)으로 되돌리기",
+      label: "색상 모드: 시스템 설정 따르기",
       group: "app",
       icon: "monitor",
-      disabledReason: () => (store().theme === null ? "이미 기본 테마(다크)입니다" : undefined),
-      run: () => store().setTheme(null),
+      disabledReason: () => (store().theme === null ? "이미 시스템 설정을 따릅니다" : undefined),
+      run: () => {
+        store().setTheme(null);
+        announceTheme();
+      },
+    },
+    ...THEMES.map(
+      (theme): Command => ({
+        id: `app.theme.${theme}`,
+        label: `색상 모드: ${THEME_LABEL[theme]}`,
+        group: "app",
+        icon: "contrast",
+        disabledReason: () => (store().theme === theme ? "현재 색상 모드입니다" : undefined),
+        run: () => {
+          store().setTheme(theme);
+          announceTheme();
+        },
+      }),
+    ),
+    {
+      id: "app.settings",
+      label: "화면 설정 (색상 모드)",
+      group: "app",
+      icon: "settings",
+      run: () => {
+        store().setOverlay("palette", false);
+        store().setOverlay("settings", true);
+      },
     },
     {
       id: "app.density.cycle",
@@ -540,15 +603,16 @@ export function caseCommands(queryClient: QueryClient): Command[] {
       },
     },
     {
-      // Narrow layout (< 900 px): the stage's left panel is a drawer; the stage rail shows the button.
+      // The stage's left panel: a drawer on a narrow window (< 900px), a foldable column on a wide one.
       id: "tree.panel",
-      label: "단계 패널(탐색 트리) 열기/닫기",
+      label: "단계 패널(탐색 트리) 열기/접기",
       group: "navigate",
       shortcut: KEY_MAP.treePanel,
       icon: "sidebar",
-      disabledReason: (ctx) => needsRun(ctx) ?? (store().treeIsDrawer ? undefined : TREE_INLINE_REASON),
+      disabledReason: (ctx) => needsRun(ctx),
       run: () => {
-        if (store().treeDrawerOpen) closeTreeDrawer();
+        if (!store().treeIsDrawer) toggleTreePanel();
+        else if (store().treeDrawerOpen) closeTreeDrawer();
         else openTreeDrawer();
       },
     },

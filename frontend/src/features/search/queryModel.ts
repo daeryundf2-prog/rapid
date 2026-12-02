@@ -8,6 +8,7 @@
  * `field:` clause) is one search, read by the server as written.
  */
 
+import type { SearchOptions } from "../../api/keywordPacks";
 import type { CollectionQuery } from "../../contracts/collection";
 
 /** How several searches show together: `any` = a row of any search, `all` = rows every search matches. */
@@ -122,20 +123,35 @@ export function onlyQuery(search: string, others: readonly string[]): string {
   return others.length ? `(${search}) AND NOT (${combineSearches(others, "any")})` : search;
 }
 
-/** The grid's search spec for a selection under the search options (mode, sources, known-good). */
-export function searchSpecOf(
-  selection: SearchSelection,
-  options: {
-    readonly mode: SearchSpec["mode"];
-    readonly sources: readonly string[];
-    readonly hideKnownGood: boolean;
-  },
-): SearchSpec {
+/**
+ * A chip keeps its quotes so the query text reads back to the same selection; the request does
+ * not. `"blue phrase"` is **one keyword** `blue phrase` — the backend matches the text, and a
+ * keyword with quotes in it matches nothing.
+ */
+function asKeyword(search: string): string {
+  const quoted = /^"([^"]*)"$/.exec(search);
+  return quoted?.[1] ?? search;
+}
+
+/**
+ * The grid's search spec for a selection under the search options.
+ *
+ * **Every option the popover shows is passed through.** Dropping one here is invisible: the
+ * popover still shows it, the backend still accepts it, and the search quietly ignores it.
+ * The `searchSpecOf` tests hold this against `SearchOptions` by name.
+ */
+export function searchSpecOf(selection: SearchSelection, options: SearchOptions): SearchSpec {
   return {
-    keywords: [...selection.searches],
+    keywords: selection.searches.map(asKeyword),
     combine: selection.combine,
     mode: options.mode,
+    ...(options.mode === "fuzzy" ? { fuzzyDistance: options.fuzzyDistance } : {}),
     sources: options.sources.length ? [...options.sources] : undefined,
+    extensions: options.extensions.length ? [...options.extensions] : undefined,
+    pathContains: options.pathContains.trim() || undefined,
+    proximityWindow: options.proximityWindow > 0 ? options.proximityWindow : undefined,
+    ocr: options.ocr,
+    keywordPacks: options.keywordPacks.length ? [...options.keywordPacks] : undefined,
     hideKnownGood: options.hideKnownGood,
   };
 }

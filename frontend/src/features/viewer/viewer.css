@@ -50,6 +50,12 @@
   gap: var(--space-1);
 }
 
+/* The history buttons' disabled-reason tooltip opens over the verdict row below them (F20):
+   it is read, never in the way of a click on 관련 있음 / 재검토 underneath. */
+.viewer-header [role="tooltip"] {
+  pointer-events: none;
+}
+
 .viewer-heading {
   flex: 1;
   min-width: 0;
@@ -135,26 +141,37 @@
   border-color: var(--line);
 }
 
-/* Header actions (visual-polish S5/S6): 관련 있음 · status dot · 더보기 · ⋯ ------- */
+/* Header (F20): history · title on the first line (never covered), the verdict buttons on their own
+   line below it, the ⋯ menu at the end of that line. */
 
 .viewer-header {
   flex-wrap: wrap;
+  row-gap: var(--space-1);
 }
 
 .viewer-header > .note-form {
   flex-basis: 100%;
+  order: 3;
   padding: var(--space-2) 0 0;
   border-bottom: 0;
 }
 
 .viewer-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-1);
-  flex: none;
+  flex-basis: 100%;
+  order: 2;
 }
 
-.viewer-primary,
+.viewer-actions-more {
+  margin-left: auto;
+}
+
+/* One verdict button per key: text + key cap; pressed = filled with the status colour
+   (components/status.css `[data-status-button][aria-pressed]`). */
+.viewer-verdict,
 .viewer-tool-trigger {
   display: inline-flex;
   align-items: center;
@@ -171,34 +188,24 @@
   cursor: pointer;
 }
 
-.viewer-primary {
-  border-color: var(--accent);
-  background: var(--accent);
-  color: var(--on-accent);
+.viewer-verdict:hover:not([aria-pressed="true"]):not([aria-disabled="true"]) {
+  background: var(--bg-hover);
+}
+
+.viewer-verdict[aria-pressed="true"] {
   font-weight: 600;
 }
 
-.viewer-primary[aria-pressed="true"] {
-  border-color: var(--status-relevant);
-  background: var(--status-relevant);
-  color: var(--status-relevant-on);
-}
-
-.viewer-primary[aria-disabled="true"] {
-  border-color: var(--line);
-  background: var(--disabled-bg);
-  color: var(--disabled-text);
+.viewer-verdict[aria-disabled="true"] {
+  border-style: dashed;
+  color: var(--text-muted);
   cursor: not-allowed;
 }
 
-/* The primary carries data-status-button for the shared colours, but no left status stripe. */
-.viewer-primary[data-status-button]:not([aria-pressed="true"]) {
-  border-left-width: 1px;
-  border-left-color: var(--accent);
-}
-
-.viewer-primary[aria-disabled="true"][data-status-button]:not([aria-pressed="true"]) {
-  border-left-color: var(--line);
+.viewer-scope {
+  color: var(--text-muted);
+  font-size: var(--fs-aux);
+  white-space: nowrap;
 }
 
 .viewer-tool-trigger {
@@ -212,18 +219,10 @@
   color: var(--text);
 }
 
-.viewer-primary:focus-visible,
+.viewer-verdict:focus-visible,
 .viewer-tool-trigger:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
-}
-
-/* Review status as a chip (dot + text) beside the primary action (review #6). */
-.viewer-status {
-  display: inline-flex;
-  align-items: center;
-  font-size: var(--fs-aux);
-  white-space: nowrap;
 }
 
 /* Mode tabs --------------------------------------------------------------- */
@@ -269,15 +268,203 @@
   font-weight: 600;
 }
 
-/* Unavailable mode: dimmed (still ≥ 4.5:1), no strike-through — the line read as noise in the
-   light theme where --line is dark (B2 #10); the reason is the tab's tooltip. */
-/* Not applicable to this row (review #6): every tab stays in the strip (one tablist, stable
-   e2e names), but the inapplicable ones recede to 45%; the reason is the tooltip. */
-.viewer-tab[aria-disabled="true"] {
-  cursor: not-allowed;
+/* Modes this row cannot show are not tabs (F25): they sit in one 쓸 수 없는 보기 n disclosure after
+   the tabs, each with its reason as text (the old 45% tabs measured 2.65:1). */
+.viewer-tabs-unavailable {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  margin-left: auto;
+}
+
+.viewer-tabs-unavailable > summary {
+  display: inline-flex;
+  align-items: center;
+  height: var(--row-h-roomy);
+  padding: 0 var(--space-2);
   color: var(--text-muted);
-  font-weight: 400;
-  opacity: 0.45;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.viewer-tabs-unavailable > summary:hover {
+  color: var(--text);
+}
+
+.viewer-tabs-unavailable > summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.viewer-tabs-unavailable > ul {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  z-index: 20;
+  width: min(22rem, 80vw);
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  list-style: none;
+  background: var(--bg-popover);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-pop);
+  white-space: normal;
+}
+
+.viewer-tabs-unavailable li + li {
+  margin-top: var(--space-1);
+}
+
+.viewer-tabs-unavailable li > strong {
+  margin-right: var(--space-2);
+  color: var(--text);
+}
+
+.viewer-tabs-unavailable li > span {
+  color: var(--text-muted);
+}
+
+/* Tabs + the 쓸 수 없는 보기 disclosure share the strip's line and its bottom rule. */
+.viewer-tabs-row {
+  display: flex;
+  align-items: center;
+  border-bottom: 1px solid var(--line);
+}
+
+.viewer-tabs-row > .viewer-tabs {
+  flex: 1 1 auto;
+  min-width: 0;
+  border-bottom: 0;
+}
+
+.viewer-tabs-loading {
+  padding: 0 var(--space-2);
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+/* 레코드 요약 (F18): 대상 · 시각 always open; 증거 · 원본 · 위치 folded (the meta view repeats them)
+   with 원본 위치 열기 on the same line as the fold. */
+.record-head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-1) var(--space-3);
+  border-bottom: 1px solid var(--line-subtle);
+}
+
+.record-head-lines {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 0 var(--space-3);
+  margin: 0;
+  font-size: var(--fs-table-aux);
+}
+
+.record-head-lines dt {
+  color: var(--text-muted);
+}
+
+.record-head-lines dd {
+  min-width: 0;
+  margin: 0;
+}
+
+.record-head-target {
+  font-weight: 600;
+}
+
+.record-head-path {
+  display: flex;
+}
+
+/* One record locator part per line (레코드= · 원본 레코드= · SQLite … · 바이트=). */
+.record-head-loc {
+  display: block;
+}
+
+/* The fold and the one button of the head share a line: 440px 에서 머리글은 세 줄이면 충분하다. */
+.record-head-row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.record-head-more {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: var(--fs-table-aux);
+}
+
+.record-head-more > .record-head-lines {
+  padding-top: var(--space-1);
+}
+
+.record-head-open {
+  flex: none;
+}
+
+/* 함께 볼 것 (F19): the pivots that can run, on one line — labels are short and the count box has a
+   fixed width, so "세는 중" → "12건" never rewraps the strip. */
+.viewer-pivots {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: nowrap;
+  gap: var(--space-1);
+  padding: var(--space-1) var(--space-3);
+  border-bottom: 1px solid var(--line-subtle);
+}
+
+.viewer-pivot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1);
+  /* Equal shares of the strip: a chip's width never depends on its count text. */
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: 16rem;
+  height: 26px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-table-aux);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.viewer-pivot-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.viewer-pivot:hover {
+  background: var(--bg-hover);
+}
+
+.viewer-pivot:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.viewer-pivot-count {
+  flex: none;
+  min-width: 3.5ch;
+  text-align: right;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 누를 수 없는 피벗은 칩 대신 이 접힘 하나로 모은다 (사유는 펼치면 그대로 읽힌다). */
+.viewer-pivot-why {
+  flex: 0 1 auto;
+  min-width: 0;
+  padding-top: 2px;
+  font-size: var(--fs-table-aux);
 }
 
 /* Panel ------------------------------------------------------------------- */
@@ -416,7 +603,7 @@
 }
 
 .viewer-hit {
-  background: color-mix(in srgb, var(--warn) 35%, transparent);
+  background: var(--hit-bg);
   color: var(--text);
   box-shadow: inset 0 -2px 0 var(--warn);
 }
@@ -471,7 +658,7 @@
 }
 
 .viewer-table .is-hl-row td {
-  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  background: var(--hl-row-bg);
 }
 
 /* Source / document ------------------------------------------------------- */
@@ -576,6 +763,7 @@
   gap: var(--space-2);
   height: 100%;
   min-height: 320px;
+  container: hexview / inline-size;
 }
 
 .hex-toolbar {
@@ -600,6 +788,9 @@
 }
 
 .hex-status {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-2);
   color: var(--text-muted);
   font-size: var(--fs-table-aux);
 }
@@ -629,8 +820,8 @@
 .hex-row {
   display: flex;
   align-items: center;
-  gap: var(--space-3);
-  padding: 0 var(--space-2);
+  gap: var(--space-2);
+  padding: 0 var(--space-1);
   white-space: pre;
 }
 
@@ -644,7 +835,7 @@
 
 .hex-bytes {
   display: flex;
-  gap: 0.6ch;
+  gap: 0.4ch;
 }
 
 .hex-byte,
@@ -653,12 +844,12 @@
 }
 
 .hex-byte:nth-child(8) {
-  margin-right: 0.6ch;
+  margin-right: 0.4ch;
 }
 
 .hex-byte.is-hl,
 .hex-char.is-hl {
-  background: color-mix(in srgb, var(--accent) 30%, transparent);
+  background: var(--hl-bg);
   color: var(--text);
 }
 
@@ -667,9 +858,29 @@
   box-shadow: inset 0 -2px 0 var(--warn);
 }
 
+/* 2px cursor (F26): visible at 200% zoom and to low-vision readers. */
 .hex-byte.is-cursor,
 .hex-char.is-cursor {
-  outline: 1px solid var(--accent);
+  outline: 2px solid var(--accent);
+  outline-offset: 0;
+}
+
+/* The default viewer width (~440px) fits 16 bytes (F25): the character column and the "0x"
+   prefix give way below the full row width; the cursor status line names the character, and
+   문자 열 brings the column back (the row then scrolls sideways on purpose). */
+.hex-ascii-toggle {
+  display: none;
+}
+
+@container hexview (max-width: 560px) {
+  .hex-view:not([data-ascii="show"]) .hex-ascii,
+  .hex-0x {
+    display: none;
+  }
+
+  .hex-ascii-toggle {
+    display: inline-flex;
+  }
 }
 
 .hex-legend {
@@ -843,6 +1054,44 @@
 
 /* Email / media ----------------------------------------------------------- */
 
+/* 대화 목록: one line per thread (누가 · 언제부터 언제까지 · 첨부 몇 개). */
+.email-threads > ol {
+  margin: var(--space-1) 0 0;
+  padding-left: var(--space-4);
+}
+
+.email-threads li {
+  margin-bottom: var(--space-1);
+}
+
+.email-thread-meta,
+.email-thread-people {
+  display: block;
+  font-size: var(--fs-table-aux);
+  color: var(--fg-muted);
+}
+
+/* 공유 링크: the host first, so a Drive link is recognisable before the URL is read. */
+.email-share-links ul {
+  margin: 0;
+  padding-left: var(--space-4);
+}
+
+.email-share-links li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+
+.email-share-host {
+  font-weight: 600;
+}
+
+.email-share-url {
+  overflow-wrap: anywhere;
+}
+
 .email-message {
   padding: var(--space-2) 0;
   border-bottom: 1px solid var(--line);
@@ -874,6 +1123,21 @@
   display: block;
   width: 100%;
   max-height: 50vh;
+  background: var(--bg);
+}
+
+/* While the bytes arrive: the poster frame, so the examiner already sees what the film is. */
+.media-loading {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.media-poster {
+  display: block;
+  width: 100%;
+  max-height: 50vh;
+  object-fit: contain;
   background: var(--bg);
 }
 
@@ -955,12 +1219,19 @@
   min-width: 0;
 }
 
+/* Always `.mono`, whose inherited size wins (shell.css); the size is not set here, so the
+   result does not depend on which stylesheet loads last (viewer.css is a lazy chunk). */
 .meta-hash-text {
   min-width: 0;
   overflow: hidden;
-  font-size: var(--fs-aux);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Path buttons: `.viewer-button { font: inherit }` must not undo `.mono` in either load order. */
+.viewer-button.mono {
+  font-family: var(--font-mono);
+  font-size: inherit;
 }
 
 .meta-copy.icon-btn {
@@ -1084,6 +1355,93 @@ dd:focus-within .meta-colbtn,
 .grid-case-link:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
+}
+
+/* ZIP entry list (압축 목록) ---------------------------------------------------- */
+
+/* 안에 뭐가 들어 있나: one count per kind, each a filter. Counted over the whole archive. */
+.archive-kinds {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  margin-bottom: var(--space-2);
+}
+
+.archive-kinds .viewer-button[aria-pressed="true"] {
+  background: var(--bg-selected);
+  border-color: var(--focus);
+}
+
+.archive-encrypted-count {
+  font-size: var(--fs-table-aux);
+  color: var(--text-muted);
+}
+.archive-pager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+  font-size: var(--fs-table-aux);
+  color: var(--text-muted);
+}
+
+/* Fill the pane: the name column wraps so sizes and times stay in view. */
+.viewer-table.archive-table {
+  width: 100%;
+}
+
+.archive-table .archive-name {
+  min-width: 9em;
+  overflow-wrap: break-word;
+}
+
+.archive-table .archive-num,
+.archive-table .archive-time {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.archive-table .archive-num {
+  text-align: right;
+}
+
+.archive-open {
+  min-height: 24px;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.archive-open:hover {
+  text-decoration-thickness: 2px;
+}
+
+.archive-open:active {
+  color: var(--text);
+}
+
+.archive-open:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.archive-closed {
+  color: var(--text-muted);
+}
+
+.archive-state {
+  display: block;
+  color: var(--text-muted);
+  word-break: keep-all;
 }
 
 /* Record view, evidence first (viewer redesign) -------------------------------- */

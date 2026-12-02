@@ -63,6 +63,9 @@ def build_image_preview(source_path: Path, *, image_url: str, run_id: str | None
         )
         image_payload = {
             "decoded": bool(details.get("decoded")),
+            # Why there are no pixels (decoder-unavailable = 썸네일 꺼짐(Pillow 없음), not a damaged file).
+            "decode_status": str(details.get("decode_status") or ""),
+            "decode_reason": str(details.get("decode_reason") or ""),
             "width": details.get("width"),
             "height": details.get("height"),
             "channel_count": details.get("channel_count"),

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import csv
 import datetime as dt
 import difflib
@@ -14,10 +15,14 @@ import sys
 import threading
 import zipfile
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from itertools import chain
 from pathlib import Path, PurePosixPath
-from typing import NamedTuple
+from typing import BinaryIO, NamedTuple
 
+from . import collection_index
+from .approved_inputs import approve_path, approved_parent_fd, open_in_directory
+from .collection_scope import CollectionScope, current_scope, scopes
 from .extraction_failures import (
     ADS_SOURCE_ID,
     FLS_LISTING_NAME,
@@ -40,7 +45,9 @@ from .hash_cache import (
     hash_cache_assessment,
 )
 from .input_root import InputRoot, resolve_input_root
+from .link_safe_walk import RootLinkGuard, info_is_link, iter_files_no_links
 from .models import FileCandidate
+from .native_engines import collection_index_enabled
 from .recovery import (
     CANDIDATE_KIND_EXISTING,
     build_recovery_record,
@@ -249,16 +256,96 @@ def iter_evidence_paths(root: Path, pattern: str = "*") -> Iterable[Path]:
     for the same root, a sub-root, or a simple name pattern are answered from
     that snapshot with results identical to the uncached walk.
     """
-    if _EVIDENCE_PATH_CACHE_ENABLED and _evidence_pattern_is_cacheable(pattern):
+    scope = current_scope()
+    if scope is not None and _evidence_pattern_is_cacheable(pattern):
         cached = _cached_evidence_paths(root, pattern)
         if cached is not None:
-            yield from cached
+            if scope.index is None:
+                yield from cached
+            else:
+                yield from (path for path in cached if collection_index.present(path))
             return
     for path, _relative in _walk_evidence_paths(root, pattern):
         yield path
 
 
-def _walk_evidence_paths(root: Path, pattern: str) -> Iterable[tuple[Path, Path]]:
+def iter_evidence_files(root: Path) -> Iterable[Path]:
+    """Files below ``root`` (run-output folders pruned) **without a stat per path**.
+
+    ``iter_evidence_paths(root, "*")`` yields every path and callers then ask each one
+    ``is_file()``. On a mounted volume that is one stat per entry: over WSL's drvfs the same
+    subtree took 2.56 s that way and 0.16 s through a directory walk (16x), and a C: drive has
+    millions of entries. ``iter_files_no_links`` already knows which names are files.
+
+    A file link (``sample.zip`` -> ``bytes.bin``) is listed under its own name when its target
+    is a regular file inside ``root`` and outside the pruned run-output folders, as the
+    ``rglob`` + :class:`RootLinkGuard` walk did; links that lead out of ``root``, to a
+    directory, or nowhere are skipped.
+    """
+    root_path = Path(root)
+    guard = RootLinkGuard(root_path)
+    real_root = Path(os.path.realpath(root_path))
+
+    def prune(path: Path) -> bool:
+        try:
+            relative_parts = path.relative_to(root_path).parts
+        except ValueError:
+            relative_parts = path.parts
+        return _relative_has_tool_output_dir(root_path, relative_parts)
+
+    def keep_file_link(path: Path) -> bool:
+        if not guard.allows(path):
+            return False
+        try:
+            target = Path(os.path.realpath(path))
+            if not stat_module.S_ISREG(target.stat().st_mode):
+                return False
+            return not _relative_has_tool_output_dir(real_root, target.relative_to(real_root).parts)
+        except (OSError, ValueError):
+            return False
+
+    indexed = collection_index.index_for(root_path) is not None
+    paths = iter_files_no_links(
+        root_path,
+        prune_dir=prune,
+        keep_file_link=keep_file_link,
+        scandir=collection_index.scandir if indexed else None,
+    )
+    if indexed:
+        # Indexed paths verify the enumerated identity when opened for reading.
+        yield from map(_SnapshotPath, paths)
+    else:
+        yield from paths
+
+
+def sorted_evidence_files(root: Path) -> list[Path]:
+    """``iter_evidence_files`` in the case-insensitive path order collectors scan in.
+
+    Inside a run (the evidence path cache is on) the list is built once per root: a dozen
+    collectors ask for the same files and a mounted volume is slow to walk even once.
+    """
+    scope = current_scope()
+    if scope is None:
+        return sorted(iter_evidence_files(root), key=lambda item: str(item).lower())
+    root_key = str(root) if scope.index is not None else _evidence_cache_key(root)
+    with scope.lock:
+        cached = scope.sorted_files.get(root_key)
+    if cached is None:
+        files = sorted(iter_evidence_files(root), key=lambda item: str(item).lower())
+        with scope.lock:
+            cached = scope.sorted_files.setdefault(root_key, files) if scope.active else files
+    elif scope.index is not None:
+        return [path for path in cached if collection_index.present(path)]
+    return list(cached)
+
+
+def _walk_evidence_paths(
+    root: Path, pattern: str, *, on_lstat: Callable[[str, os.stat_result], None] | None = None
+) -> Iterable[tuple[Path, Path]]:
+    # rglob yields file links (and descends junctions on Windows): skip any path
+    # that leaves ``root`` through one, so the run never reads the analysis
+    # server's own files through a link in the evidence.
+    guard = RootLinkGuard(root, on_lstat=on_lstat)
     for path in root.rglob(pattern):
         try:
             relative = path.relative_to(root)
@@ -266,74 +353,177 @@ def _walk_evidence_paths(root: Path, pattern: str) -> Iterable[tuple[Path, Path]
             relative = path
         if _relative_has_tool_output_dir(root, relative.parts):
             continue
+        if not guard.allows(path):
+            continue
         yield path, relative
 
 
-class _EvidencePathSnapshot:
-    __slots__ = ("entries", "root_text")
+def _seed_stat_memo_locked(scope: CollectionScope, lstats: Mapping[str, os.stat_result]) -> None:
+    """Seed the run's stat memo with the adopted walk's ``lstat`` results (a non-link stats the
+    same followed). Paths the memo already answers keep their answer, so ``stat``/``lstat`` of one
+    path never mix two walks. Call with ``scope.lock`` held."""
+    for path, info in lstats.items():
+        if (path, False) in scope.stats or (path, True) in scope.stats:
+            continue
+        scope.stats[(path, False)] = info
+        if not info_is_link(info):
+            scope.stats[(path, True)] = info
 
-    def __init__(self, root_text: str, entries: list[tuple[Path, str]]) -> None:
+
+class _IndexedSnapshotEntries:
+    """Replay the index in walk order, constructing Paths only as requested."""
+
+    __slots__ = ("index", "prefix_length")
+
+    def __init__(self, index: collection_index.CollectionIndex):
+        self.index = index
+        self.prefix_length = len(index.root_text.rstrip(os.sep)) + 1
+
+    def __iter__(self):
+        for entry in self.index.glob_entries():
+            yield _SnapshotPath(entry.path), entry.path[self.prefix_length:]
+
+
+class _EvidencePathSnapshot:
+    __slots__ = ("entries", "root_text", "sorted_all", "sorted_files")
+
+    def __init__(self, root_text: str, entries: Iterable[tuple[Path, str]]) -> None:
         self.root_text = root_text
         # (path as yielded by the walk, path relative to the snapshot root)
         self.entries = entries
+        self.sorted_all: tuple[Path, ...] | None = None
+        self.sorted_files: tuple[Path, ...] | None = None
 
 
-# Run-scoped evidence path cache. A single run calls iter_evidence_paths(root,
-# "*") ~100 times across providers; on a 600k-file tree each walk costs
-# minutes. While enabled, the first call for a root materializes the pruned
-# ``rglob("*")`` walk once and every later call for that root (or any
-# sub-root below it) filters the snapshot instead of walking the disk again.
-# The evidence tree is treated as immutable for the duration of a run. The
-# cache is OFF by default so CLI collectors and unit tests keep the uncached
-# behavior; run_triage_mode enables it after preparing the input root and
-# disables (and clears) it in a ``finally``.
-_EVIDENCE_PATH_CACHE: dict[str, _EvidencePathSnapshot] = {}
-_EVIDENCE_PATH_CACHE_ENABLED = False
-# Concurrent runs in one server process each enable/disable the cache; it is
-# only switched off (and cleared) when the last active run disables it.
-_EVIDENCE_PATH_CACHE_USERS = 0
-_EVIDENCE_PATH_CACHE_LOCK = threading.Lock()
+def _listed_paths(paths: tuple[Path, ...], scope: CollectionScope) -> Sequence[Path]:
+    if scope.index is None:
+        return paths
+    return [path for path in paths if collection_index.present(path)]
+
+
+def sorted_evidence_paths(root: Path, *, files_only: bool = False) -> Sequence[Path]:
+    """Paths in stable, case-insensitive order, shared by passes over the same run root."""
+    scope = current_scope()
+    if scope is not None and not scope.legacy:
+        with scope.lock:
+            snapshot = scope.snapshots.get(_evidence_cache_key(root))
+            # Aliases and subroots retain the path spelling of the caller.
+            if snapshot is not None and snapshot.root_text == str(root):
+                if snapshot.sorted_all is None:
+                    paths = (path for path, _ in snapshot.entries)
+                    snapshot.sorted_all = tuple(sorted(paths, key=lambda path: str(path).lower()))
+                if not files_only:
+                    return _listed_paths(snapshot.sorted_all, scope)
+                if snapshot.sorted_files is None:
+                    snapshot.sorted_files = tuple(path for path in snapshot.sorted_all if path.is_file())
+                return _listed_paths(snapshot.sorted_files, scope)
+    entries = iter_evidence_paths(root, "*")
+    if files_only:
+        entries = (path for path in entries if path.is_file())
+    return sorted(entries, key=lambda path: str(path).lower())
+
+
+# Compatibility for callers inspecting the current run's cache diagnostics.
+def __getattr__(name: str):
+    scope = current_scope()
+    if name == "_EVIDENCE_PATH_CACHE_ENABLED":
+        return scope is not None
+    if name == "_EVIDENCE_PATH_CACHE_USERS":
+        return len(scopes.get())
+    if name == "_EVIDENCE_PATH_CACHE":
+        return scope.snapshots if scope else {}
+    if name == "_EVIDENCE_STAT_MEMO":
+        return scope.stats if scope else {}
+    if name == "_EVIDENCE_RESOLVE_MEMO":
+        return scope.resolves if scope else {}
+    raise AttributeError(name)
+
+
 # pathlib matches glob patterns case-insensitively exactly when the path
 # flavour normalizes case (Windows); mirror that decision for cache filters.
 _EVIDENCE_PATH_CASE_SENSITIVE = os.path.normcase("Aa") == "Aa"
 
 
-def enable_evidence_path_cache() -> None:
-    """Turn the run-scoped evidence path cache on (cleared on first enable)."""
-    global _EVIDENCE_PATH_CACHE_ENABLED, _EVIDENCE_PATH_CACHE_USERS
-    with _EVIDENCE_PATH_CACHE_LOCK:
-        if _EVIDENCE_PATH_CACHE_USERS == 0:
-            _EVIDENCE_PATH_CACHE.clear()
-        _EVIDENCE_PATH_CACHE_USERS += 1
-        _EVIDENCE_PATH_CACHE_ENABLED = True
+def enable_evidence_path_cache(
+    root: Path | None = None,
+    *,
+    scan_root: Path | None = None,
+    known_good_limit: int = -1,
+    media_hashes: bool = True,
+    files_enabled: bool = True,
+    scratch_parent: Path | None = None,
+    categories: Sequence[str] = (),
+    path_contains: Sequence[str] = (),
+    signature_scan: bool = True,
+    prefetch_hashes: bool = True,
+) -> None:
+    """Start a collection for a run root. Rootless callers retain the lazy path-only cache."""
+    root = root.absolute() if root is not None and root.is_dir() else None
+    scope = CollectionScope(root, legacy=not collection_index_enabled())
+    scopes.set((*scopes.get(), scope))
+    if root is None or scope.legacy:
+        return
+    index = None
+    try:
+        index = collection_index.CollectionIndex(root)
+        scratch = collection_index.scratch_directory(root, scratch_parent)
+        path_filters = normalize_text_filters(path_contains)
+        selected = set(categories)
+        selected_extensions = {ext for cat in selected for ext in CATEGORY_RULES[cat]["extensions"]}
+
+        def hash_candidate(path: Path) -> bool:
+            if path_filters and normalized_path_mismatch(str(path), path_filters):
+                return False
+            extension = path.suffix.lower()
+            # An ambiguous extension can qualify by its header after opening.
+            if (not selected or extension in selected_extensions or extension in MAGIC_PROBE_EXTENSIONS
+                    or extension not in _KNOWN_CATEGORY_EXTENSIONS):
+                return True
+            matched, _, _ = classify_file_categories(path, root=scan_root or root)
+            return not selected.isdisjoint(matched)
+
+        def signature_candidate(path: Path) -> bool:
+            return signature_scan and not _signature_skip_reason(path.name, path.suffix.lower())
+
+        index.build(
+            is_tool_output_dir, scan_root=scan_root or root, known_good_limit=known_good_limit,
+            media_hashes=media_hashes, files_enabled=files_enabled, scratch_dir=scratch,
+            hash_candidate=hash_candidate if categories or path_filters else None,
+            signature_candidate=signature_candidate, prefetch_hashes=prefetch_hashes,
+        )
+        scope.snapshots[_evidence_cache_key(root)] = _EvidencePathSnapshot(str(root), _IndexedSnapshotEntries(index))
+        scope.index = index
+    except BaseException:
+        if index is not None:
+            index.close()
+        disable_evidence_path_cache(root)
+        raise
 
 
-def disable_evidence_path_cache() -> None:
-    """Release one enable; the last release turns the cache off and frees it."""
-    global _EVIDENCE_PATH_CACHE_ENABLED, _EVIDENCE_PATH_CACHE_USERS
-    with _EVIDENCE_PATH_CACHE_LOCK:
-        _EVIDENCE_PATH_CACHE_USERS = max(0, _EVIDENCE_PATH_CACHE_USERS - 1)
-        if _EVIDENCE_PATH_CACHE_USERS == 0:
-            _EVIDENCE_PATH_CACHE_ENABLED = False
-            _EVIDENCE_PATH_CACHE.clear()
-            _EVIDENCE_STAT_MEMO.clear()
-            _EVIDENCE_RESOLVE_MEMO.clear()
-
-
-# Per-run memo of stat()/resolve() answers for snapshot paths. Every provider
-# filters the shared snapshot with ``path.is_file()`` and many call
-# ``path.resolve()`` per candidate; on Windows each of those is a metadata
-# syscall costing milliseconds, repeated ~50 times per file per run. Like the
-# path snapshot itself, the memo assumes the evidence tree is immutable for
-# the duration of a run and is cleared when the cache is disabled.
-_EVIDENCE_STAT_MEMO: dict[tuple[str, bool], object] = {}
-_EVIDENCE_RESOLVE_MEMO: dict[tuple[str, bool], str] = {}
+def disable_evidence_path_cache(root: Path | None = None) -> None:
+    """Release a run's caches, including any references its workers inherited."""
+    stack = scopes.get()
+    if not stack:
+        return
+    scope = stack[-1]
+    if root is not None and scope.root != root.absolute():
+        scope = next((item for item in reversed(stack) if item.root == root.absolute()), scope)
+    scopes.set(tuple(item for item in stack if item is not scope))
+    scope.active = False
+    if scope.index is not None:
+        scope.index.close()
+        scope.index = None
+    scope.snapshots.clear()
+    scope.sorted_files.clear()
+    scope.stats.clear()
+    scope.resolves.clear()
 
 
 class _StatError(NamedTuple):
     errno: int | None
     strerror: str | None
     filename: object
+    winerror: int | None
 
 
 class _SnapshotPath(type(Path())):  # type: ignore[misc]
@@ -347,11 +537,36 @@ class _SnapshotPath(type(Path())):  # type: ignore[misc]
 
     __slots__ = ()
 
+    def open(self, mode="r", buffering=-1, encoding=None, errors=None, newline=None):
+        if mode in ("r", "rb", "br", "rt", "tr"):
+            actual, expected = collection_index.read_expectation(self)
+            if expected is not None:
+                return collection_index.checked_open(
+                    actual, expected, mode, buffering, encoding, errors, newline,
+                    source_path=self, on_changed=collection_index.note_changed,
+                )
+        return super().open(mode, buffering, encoding, errors, newline)
+
     def stat(self, *, follow_symlinks: bool = True):  # type: ignore[override]
-        if not _EVIDENCE_PATH_CACHE_ENABLED:
+        scope = current_scope()
+        if scope is None:
             return super().stat(follow_symlinks=follow_symlinks)
-        key = (str(self), follow_symlinks)
-        cached = _EVIDENCE_STAT_MEMO.get(key)
+        path = str(self)
+        if scope.index is not None:
+            entry = scope.index.entry_for(path)
+            if entry is not None and entry.visible and entry.info is not None:
+                if not follow_symlinks or not info_is_link(entry.info):
+                    # A path retained by a provider before unlink must report
+                    # ENOENT even if its original directory entry is cached.
+                    if stat_module.S_ISREG(entry.info.st_mode):
+                        live = os.lstat(self)
+                        try:
+                            collection_index.check_version(self, live, entry.info)
+                        except collection_index.ChangedDuringCollectionError:
+                            collection_index.note_changed(self)
+                    return entry.info
+        key = (path, follow_symlinks)
+        cached = scope.stats.get(key)
         if cached is None:
             try:
                 cached = super().stat(follow_symlinks=follow_symlinks)
@@ -359,12 +574,15 @@ class _SnapshotPath(type(Path())):  # type: ignore[misc]
                 # Keep only the error fields: caching the exception itself
                 # would pin its traceback (and every caller frame's locals,
                 # e.g. decoded images) for the rest of the run.
-                cached = _StatError(exc.errno, exc.strerror, exc.filename)
-            _EVIDENCE_STAT_MEMO[key] = cached
+                cached = _StatError(exc.errno, exc.strerror, exc.filename, getattr(exc, "winerror", None))
+            scope.stats[key] = cached
         if isinstance(cached, _StatError):
             # A fresh instance per raise (OSError(errno, ...) maps to the
             # matching subclass, e.g. FileNotFoundError).
-            raise OSError(cached.errno, cached.strerror, cached.filename)
+            error = OSError(cached.errno, cached.strerror, cached.filename)
+            if cached.winerror is not None:
+                error.winerror = cached.winerror
+            raise error
         return cached
 
     def _memo_mode(self) -> int | None:
@@ -374,30 +592,31 @@ class _SnapshotPath(type(Path())):  # type: ignore[misc]
             return None
 
     def is_file(self, *args: object, **kwargs: object) -> bool:  # type: ignore[override]
-        if args or kwargs or not _EVIDENCE_PATH_CACHE_ENABLED:
+        if args or kwargs or current_scope() is None:
             return super().is_file(*args, **kwargs)
         mode = self._memo_mode()
         return mode is not None and stat_module.S_ISREG(mode)
 
     def is_dir(self, *args: object, **kwargs: object) -> bool:  # type: ignore[override]
-        if args or kwargs or not _EVIDENCE_PATH_CACHE_ENABLED:
+        if args or kwargs or current_scope() is None:
             return super().is_dir(*args, **kwargs)
         mode = self._memo_mode()
         return mode is not None and stat_module.S_ISDIR(mode)
 
     def exists(self, *args: object, **kwargs: object) -> bool:  # type: ignore[override]
-        if args or kwargs or not _EVIDENCE_PATH_CACHE_ENABLED:
+        if args or kwargs or current_scope() is None:
             return super().exists(*args, **kwargs)
         return self._memo_mode() is not None
 
     def resolve(self, strict: bool = False):  # type: ignore[override]
-        if not _EVIDENCE_PATH_CACHE_ENABLED:
+        scope = current_scope()
+        if scope is None:
             return super().resolve(strict=strict)
         key = (str(self), strict)
-        cached = _EVIDENCE_RESOLVE_MEMO.get(key)
+        cached = scope.resolves.get(key)
         if cached is None:
             cached = str(super().resolve(strict=strict))
-            _EVIDENCE_RESOLVE_MEMO[key] = cached
+            scope.resolves[key] = cached
         return type(self)(cached)
 
 
@@ -411,32 +630,50 @@ def _evidence_pattern_is_cacheable(pattern: str) -> bool:
 
 
 def _evidence_cache_key(path: Path) -> str:
-    return os.path.normcase(os.path.abspath(str(path)))
+    # GetFinalPathNameByHandle retains distinct names in a case-sensitive NTFS
+    # directory and canonicalizes aliases on an ordinary case-insensitive volume.
+    scope = current_scope()
+    if scope is not None and scope.legacy:
+        return os.path.normcase(os.path.abspath(path))
+    return os.path.realpath(path) if os.name == "nt" else os.path.abspath(path)
 
 
-def _cached_evidence_paths(root: Path, pattern: str) -> list[Path] | None:
+def _cached_evidence_paths(root: Path, pattern: str) -> Iterable[Path] | None:
     """Answer ``iter_evidence_paths(root, pattern)`` from the run cache.
 
     Returns ``None`` when the cache cannot answer (cache disabled meanwhile,
     or ``root`` is not an existing directory) so the caller walks normally.
     """
     root_key = _evidence_cache_key(root)
-    with _EVIDENCE_PATH_CACHE_LOCK:
-        if not _EVIDENCE_PATH_CACHE_ENABLED:
+    scope = current_scope()
+    if scope is None:
+        return None
+    with scope.lock:
+        located = _locate_evidence_snapshot(root, root_key, scope)
+    if located is None:
+        if not root.is_dir():
             return None
-        located = _locate_evidence_snapshot(root, root_key)
-        if located is None:
-            if not root.is_dir():
+        # Walked outside the lock: on a mounted volume this takes minutes, and holding the lock
+        # here left the other scheduler workers waiting on one thread instead of collecting.
+        # The walk's lstat results stay with it until it is adopted: a concurrent walk of the
+        # same root that publishes first must not end up with this walk's attributes.
+        lstats: dict[str, os.stat_result] = {}
+        entries = [
+            (_SnapshotPath(path), str(relative))
+            for path, relative in _walk_evidence_paths(root, "*", on_lstat=lstats.__setitem__)
+        ]
+        with scope.lock:
+            if not scope.active:
                 return None
-            entries = [(_SnapshotPath(path), str(relative)) for path, relative in _walk_evidence_paths(root, "*")]
-            snapshot = _EvidencePathSnapshot(str(root), entries)
-            # An ancestor snapshot answers every sub-root, so drop snapshots
-            # this one now covers to keep memory bounded to one tree.
-            prefix = root_key.rstrip(os.sep) + os.sep
-            for key in [key for key in _EVIDENCE_PATH_CACHE if key.startswith(prefix)]:
-                del _EVIDENCE_PATH_CACHE[key]
-            _EVIDENCE_PATH_CACHE[root_key] = snapshot
-            located = (snapshot, "")
+            located = _locate_evidence_snapshot(root, root_key, scope)
+            if located is None:
+                snapshot = _EvidencePathSnapshot(str(root), entries)
+                prefix = root_key.rstrip(os.sep) + os.sep
+                for key in [key for key in scope.snapshots if key.startswith(prefix)]:
+                    del scope.snapshots[key]
+                scope.snapshots[root_key] = snapshot
+                _seed_stat_memo_locked(scope, lstats)
+                located = (snapshot, "")
     snapshot, sub_relative = located
     matcher = None if pattern == "*" else _evidence_name_matcher(pattern)
     if not sub_relative:
@@ -445,15 +682,14 @@ def _cached_evidence_paths(root: Path, pattern: str) -> list[Path] | None:
         else:
             candidates = (_SnapshotPath(root, relative) for _path, relative in snapshot.entries)
     else:
-        prefix = os.path.normcase(sub_relative) + os.sep
-        prefix_length = len(prefix)
+        prefix = (os.path.normcase(sub_relative) if scope.legacy else sub_relative) + os.sep
         candidates = (
-            _SnapshotPath(root, relative[prefix_length:])
+            _SnapshotPath(root, relative[len(prefix):])
             for _path, relative in snapshot.entries
-            if len(relative) > prefix_length and os.path.normcase(relative[:prefix_length]) == prefix
+            if (os.path.normcase(relative) if scope.legacy else relative).startswith(prefix)
         )
     if matcher is None:
-        return list(candidates)
+        return candidates
     if not glob.has_magic(pattern) and _literal_pattern_uses_pattern_casing():
         # Python <3.12 pathlib answers a literal (non-wildcard) name with
         # _PreciseSelector: for every directory of the walk (pre-order, the
@@ -462,7 +698,7 @@ def _cached_evidence_paths(root: Path, pattern: str) -> list[Path] | None:
         # matching, so a case-insensitive filesystem (macOS, Windows) gives
         # the same hits as the uncached walk.
         return _literal_matches_like_pathlib(root, candidates, pattern)
-    return [path for path in candidates if matcher(path.name)]
+    return (path for path in candidates if matcher(path.name))
 
 
 def _literal_matches_like_pathlib(root: Path, candidates: Iterable[Path], pattern: str) -> list[Path]:
@@ -478,14 +714,14 @@ def _literal_pattern_uses_pattern_casing() -> bool:
     return sys.version_info < (3, 12)
 
 
-def _locate_evidence_snapshot(root: Path, root_key: str) -> tuple[_EvidencePathSnapshot, str] | None:
+def _locate_evidence_snapshot(root: Path, root_key: str, scope: CollectionScope) -> tuple[_EvidencePathSnapshot, str] | None:
     """Find the cached snapshot covering ``root`` and ``root``'s path below it."""
-    snapshot = _EVIDENCE_PATH_CACHE.get(root_key)
+    snapshot = scope.snapshots.get(root_key)
     if snapshot is not None:
         return snapshot, ""
-    absolute = Path(os.path.abspath(str(root)))
+    absolute = root.absolute() if scope.legacy else Path(root_key)
     for ancestor in absolute.parents:
-        snapshot = _EVIDENCE_PATH_CACHE.get(_evidence_cache_key(ancestor))
+        snapshot = scope.snapshots.get(os.path.normcase(str(ancestor)) if scope.legacy else str(ancestor))
         if snapshot is None:
             continue
         relative = absolute.relative_to(ancestor)
@@ -746,6 +982,7 @@ def run_files_scan(
     limit: int = 0,
     rule_set: RuleSet | None = None,
     known_good_hash_feeds: Sequence[str | Path] | None = None,
+    known_good_feed_records: Sequence[Mapping[str, object]] | None = None,
     hide_known_good: bool = False,
     known_good_max_hash_bytes: int = DEFAULT_KNOWN_GOOD_MAX_HASH_BYTES,
     inventory_all_files: bool = False,
@@ -777,7 +1014,7 @@ def run_files_scan(
         inventory=inventory,
     )
 
-    known_good_index = load_known_good_hash_feeds(known_good_hash_feeds or [])
+    known_good_index = load_known_good_hash_feeds(known_good_hash_feeds or [], archived=known_good_feed_records)
     known_good_result = apply_known_good_hash_profile(
         candidates,
         known_good_index=known_good_index,
@@ -811,6 +1048,15 @@ def run_files_scan(
             candidate_payload["hashes"] = dict(hashes)
             candidate_payload["hash_scope"] = "file-content"
     fuzzy_text_groups = build_fuzzy_text_duplicate_groups(visible_candidates, stats=fuzzy_stats)
+    if collection_index.index_for(input_root.root_path) is not None:
+        for row in chain(candidate_payloads, inventory or ()):
+            path = Path(row["path"])
+            reason = collection_index.collection_error_for(path)
+            if reason:
+                row["collection_error"] = reason
+                row["file_signature"] = {"status": "read-error", "error": "changed during collection"}
+                row.pop("hashes", None)
+                row.pop("hash_scope", None)
     time_provenance = build_file_time_provenance(visible_candidates, time_origin=time_origin, input_kind=input_root.kind)
     duplicate_content_manifest = build_duplicate_content_manifest(
         duplicate_groups,
@@ -1052,7 +1298,7 @@ def scan_file_candidates(
     while pending:
         current = pending.pop()
         try:
-            with os.scandir(current) as entries:
+            with collection_index.scandir(current) as entries:
                 for entry in entries:
                     try:
                         if entry.is_dir(follow_symlinks=False):
@@ -1248,7 +1494,43 @@ def build_sidecar_file_candidate(root: Path, sidecar: SidecarFile, categories: S
     return candidate
 
 
-def load_known_good_hash_feeds(paths: Sequence[str | Path]) -> dict[str, object]:
+def _parsed_feeds(
+    paths: Sequence[str | Path], archived: Sequence[Mapping[str, object]] | None
+) -> Iterator[tuple[Path, dict[str, object]]]:
+    if archived is not None:
+        # The archive folder is pinned once; each copy is opened relative to it.
+        with contextlib.ExitStack() as pinned:
+            folders: dict[Path, int | None] = {}
+            for record in archived:
+                source = Path(str(record["path"]))
+                archive = Path(str(record["archived_copy"]))
+                if archive.parent not in folders:
+                    folders[archive.parent] = pinned.enter_context(approved_parent_fd(archive))
+                folder_fd = folders[archive.parent]
+                # Parse the same private bytes that were hashed: hash the pinned copy, then
+                # rewind that descriptor for the parser (no second copy in memory or TMPDIR).
+                expected = approve_path(archive, dir_fd=folder_fd)
+                with open_in_directory(archive, folder_fd, expected) as stream:
+                    digest = hashlib.sha256()
+                    for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                        digest.update(chunk)
+                    if digest.hexdigest() != record["sha256"]:
+                        raise FileScanError(f"archived known-good feed digest changed: {source}")
+                    stream.seek(0)
+                    parsed = _parse_known_good_stream(source, stream)
+                yield source, parsed
+        return
+    for path in expand_known_good_hash_feed_paths(paths):
+        if not path.exists():
+            raise FileScanError(f"known-good hash feed not found: {path}")
+        if not path.is_file():
+            raise FileScanError(f"known-good hash feed is not a file: {path}")
+        yield path, parse_known_good_hash_feed(path)
+
+
+def load_known_good_hash_feeds(
+    paths: Sequence[str | Path], *, archived: Sequence[Mapping[str, object]] | None = None
+) -> dict[str, object]:
     """Load analyst-provided known-good hash feeds without requiring a full NSRL install."""
 
     index: dict[str, set[str]] = {algorithm: set() for algorithm in KNOWN_GOOD_HASH_ALGORITHMS}
@@ -1258,14 +1540,9 @@ def load_known_good_hash_feeds(paths: Sequence[str | Path]) -> dict[str, object]
     duplicate_count = 0
     rejected_token_count = 0
 
-    for feed_path in expand_known_good_hash_feed_paths(paths):
-        if not feed_path.exists():
-            raise FileScanError(f"known-good hash feed not found: {feed_path}")
-        if not feed_path.is_file():
-            raise FileScanError(f"known-good hash feed is not a file: {feed_path}")
+    for feed_path, parsed_feed in _parsed_feeds(paths, archived):
         feed_paths.append(feed_path)
         before_count = sum(len(values) for values in index.values())
-        parsed_feed = parse_known_good_hash_feed(feed_path)
         raw_records = parsed_feed["records"]
         accepted_for_feed = 0
         rejected_for_feed = 0
@@ -1419,14 +1696,17 @@ def extract_hash_feed_tokens(path: Path) -> list[str]:
 
 
 def parse_known_good_hash_feed(path: Path) -> dict[str, object]:
+    with path.open("rb") as stream:
+        return _parse_known_good_stream(path, stream)
+
+
+def _parse_known_good_stream(path: Path, stream: BinaryIO) -> dict[str, object]:
+    """Parse the open feed while retaining its supplied name and source metadata."""
     suffix = path.suffix.lower()
     if suffix == ".zip":
-        return parse_known_good_zip_feed(path)
+        return parse_known_good_zip_feed(path, stream)
     if suffix == ".json":
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except UnicodeDecodeError:
-            data = json.loads(path.read_text(encoding="utf-8-sig"))
+        data = json.loads(stream.read().decode("utf-8-sig"))
         records: list[dict[str, object]] = []
         if isinstance(data, Mapping) and data.get("profile_version") == "known-good-index-v1" and isinstance(data.get("records"), list):
             for item in data.get("records", []):
@@ -1451,9 +1731,9 @@ def parse_known_good_hash_feed(path: Path) -> dict[str, object]:
             "nsrl_rds_header_detected": False,
         }
     if suffix == ".csv":
-        text = path.read_text(encoding="utf-8-sig", errors="replace")
+        text = stream.read().decode("utf-8-sig", errors="replace")
         return parse_known_good_csv_text(path, text)
-    text = path.read_text(encoding="utf-8", errors="replace")
+    text = stream.read().decode("utf-8", errors="replace")
     header = next(csv.reader(text.splitlines()), [])
     if is_nsrl_rds_csv_headers(header):
         return parse_known_good_csv_text(path, text)
@@ -1471,7 +1751,7 @@ def parse_known_good_hash_feed(path: Path) -> dict[str, object]:
     }
 
 
-def parse_known_good_zip_feed(path: Path) -> dict[str, object]:
+def parse_known_good_zip_feed(path: Path, stream: BinaryIO | None = None) -> dict[str, object]:
     records: list[dict[str, object]] = []
     header_fields: list[str] = []
     hash_column_fields: list[str] = []
@@ -1483,7 +1763,7 @@ def parse_known_good_zip_feed(path: Path) -> dict[str, object]:
     parsed_count = 0
 
     try:
-        with zipfile.ZipFile(path) as archive:
+        with zipfile.ZipFile(stream if stream is not None else path) as archive:
             for index, info in enumerate(archive.infolist()):
                 if index >= KNOWN_GOOD_ZIP_MAX_MEMBERS:
                     skipped_members.append(
@@ -2001,8 +2281,9 @@ def apply_file_signature_profile(
         if not expected and rules["sniff"] is None:
             return signature
         try:
-            with Path(path_text).open("rb") as handle:
-                header = handle.read(SHARED_SIGNATURE_SCAN_BYTES if rules["sniff"] is not None else MAX_SIGNATURE_HEADER_BYTES)
+            header = collection_index.read_current_head(
+                Path(path_text), SHARED_SIGNATURE_SCAN_BYTES if rules["sniff"] is not None else MAX_SIGNATURE_HEADER_BYTES
+            )
         except OSError as exc:
             read_error_count += 1
             return {**signature, "status": "read-error", "error": exc.__class__.__name__}
@@ -2258,7 +2539,15 @@ def probe_category_magic(path: Path, extension: str) -> str | None:
     so a PE needs ``e_lfanew`` pointing at a ``PE`` signature header.
     """
     try:
-        with open(path, "rb") as handle:
+        head = collection_index.magic_head(path)
+        if head is not None:
+            magic_id = detect_category_magic(head[:CATEGORY_MAGIC_HEADER_BYTES], extension)
+            if magic_id == "windows-pe":
+                offset = int.from_bytes(head[60:64], "little")
+                if not 0x40 <= offset <= 0x10000 or head[offset:offset + 4] != b"PE\x00\x00":
+                    return None
+            return magic_id
+        with collection_index.open_content(path) as handle:
             header = handle.read(CATEGORY_MAGIC_HEADER_BYTES)
             magic_id = detect_category_magic(header, extension) if header else None
             if magic_id == "windows-pe":
@@ -2537,7 +2826,7 @@ def first_contains(text: str, values: Iterable[str]) -> str | None:
 def build_duplicate_content_groups(
     candidates: Sequence[FileCandidate],
     *,
-    max_hash_bytes: int = 50 * 1024 * 1024,
+    max_hash_bytes: int = collection_index.DUPLICATE_HASH_LIMIT,
     max_files_to_hash: int = 0,
     max_groups: int = 0,
     stats: dict[str, object] | None = None,
@@ -2674,12 +2963,18 @@ def build_fuzzy_text_duplicate_groups(
             }
         )
     adjacency: dict[int, set[int]] = {index: set() for index in range(len(text_items))}
-    for left_index, left in enumerate(text_items):
-        for right_index in range(left_index + 1, len(text_items)):
-            right = text_items[right_index]
+    # 오른쪽 문서를 바깥에 둔다. ``SequenceMatcher`` 는 **seq2 의 인덱스만** 캐시하므로
+    # (``set_seq2`` 가 b2j 를 다시 만들고 ``set_seq1`` 은 만들지 않는다) 쌍마다 새
+    # matcher 를 만들면 그 인덱스를 n 번 다시 만든다. seq2 를 고정하고 seq1 만 바꾸면
+    # 같은 쌍·같은 순서·같은 값으로 1.45배 빨라진다(문서 120개 합성 측정, 값 전수 일치).
+    for right_index, right in enumerate(text_items):
+        matcher = difflib.SequenceMatcher(None)
+        matcher.set_seq2(right["normalized"])
+        for left_index in range(right_index):
+            left = text_items[left_index]
             token_score = jaccard_similarity(left["tokens"], right["tokens"])
             if token_score < min_similarity:
-                matcher = difflib.SequenceMatcher(None, left["normalized"], right["normalized"])
+                matcher.set_seq1(left["normalized"])
                 if matcher.real_quick_ratio() < min_similarity:
                     continue
                 if matcher.quick_ratio() < min_similarity:
@@ -2748,7 +3043,7 @@ def build_fuzzy_text_duplicate_groups(
 
 
 def normalized_text_for_duplicate_candidate(path: Path, *, max_text_bytes: int) -> str:
-    raw = path.read_bytes()[:max_text_bytes]
+    raw = collection_index.read_current_head(path, max_text_bytes)
     text = raw.decode("utf-8", errors="ignore").lower()
     normalized_chars = [char if char.isalnum() else " " for char in text]
     return " ".join("".join(normalized_chars).split())

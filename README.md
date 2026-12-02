@@ -73,7 +73,9 @@ RapidForensic은 아래 질문을 빠르게 답해야 하는 분석관을 기준
 ### 권장 런타임
 
 - Python 3.12 권장
-- 최소 Python 3.10+ 필요
+- 최소 Python 3.10+ 필요(CLI), 웹 콘솔(`[web]` extra)은 Python 3.11+ 필요
+  — 증거 이미지를 디코딩하는 Pillow 13(알려진 권고 0건)이 3.11 이상만 지원해서,
+  3.10에서 `.[web]` 설치는 일부러 실패합니다.
 - Python 3.9는 지원하지 않습니다. 최신 타입 문법과 보안 패치가 적용된
   의존성을 위해 Python 3.10 이상을 사용하세요.
 - 대용량 케이스는 SSD 권장
@@ -89,7 +91,7 @@ python -m pip install -e '.[web,test,kakaotalk,columnar]'
 rapidtriage doctor
 ```
 
-`python3.12`가 없다면 설치된 Python 3.10+ 인터프리터를 사용하세요.
+`python3.12`가 없다면 설치된 Python 3.11+ 인터프리터를 사용하세요(`web` extra 때문).
 
 ### Windows PowerShell
 
@@ -102,6 +104,16 @@ rapidtriage doctor
 ```
 
 `py -3.12`가 없다면 Python 3.12를 설치하거나 `py -3.11`을 사용하세요. python.org 사용자 설치에서 "Add python.exe to PATH"를 켜지 않아 `py`가 인식되지 않으면 첫 줄을 `& "$env:LOCALAPPDATA\Programs\Python\Python312\python.exe" -m venv .venv`로 바꾸거나, 이 경우를 스스로 찾는 `scripts\windows\start-rapidtriage.ps1` 런처를 쓰세요.
+
+WSL에서 입력이나 출력이 `/mnt/c`, `/mnt/d` 같은 Windows 드라이브에 있으면
+파일을 열거나 메타데이터를 읽는 비용 때문에 스캔이 느려질 수 있습니다.
+WSL에서 `rapidtriage doctor --input-path /mnt/c/evidence --output-dir /mnt/d/results`로
+경로를 확인하세요. 실행 중 경고가 나와도 수집은 계속됩니다. Windows PowerShell에서
+위 가상 환경을 활성화한 뒤 같은 실행 옵션과 Windows 경로를 사용하세요.
+
+```powershell
+python -m rapidtriage run 'C:\evidence' --mode fraud --read-only --output-dir 'D:\results'
+```
 
 ### 웹 UI 실행
 

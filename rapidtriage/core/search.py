@@ -8,6 +8,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from . import run_summary_file
 from .analysis import build_search_analysis
 from .artifact_profiles import iter_artifact_output_rows
 from .docs import build_preview, extract_text
@@ -125,7 +126,7 @@ def run_unified_search(
         try:
             fts_result = fts_unified_matches(
                 index_path,
-                outputs,
+                summary,
                 normalized,
                 search_options=search_options,
                 sources=normalized_sources,
@@ -1043,17 +1044,29 @@ def search_reportability_decision(
     }
 
 
+RUN_SUMMARY_MAX_BYTES = run_summary_file.RUN_SUMMARY_MAX_BYTES
+
+
 def load_run_summary(run_summary: Mapping[str, object] | Path) -> Mapping[str, object]:
+    """The run summary mapping, or the ``rapidtriage-run-summary.json`` at/in ``run_summary``.
+
+    Only a regular file up to ``RUN_SUMMARY_MAX_BYTES`` is read
+    (:func:`~rapidtriage.core.run_summary_file.read_run_summary_bytes`): a device or
+    FIFO (``/dev/zero``) would otherwise exhaust memory or block the worker.
+    """
     if isinstance(run_summary, Mapping):
         return run_summary
     path = Path(run_summary).expanduser().resolve()
     if path.is_dir():
-        path = path / "rapidtriage-run-summary.json"
+        path = path / run_summary_file.RUN_SUMMARY_NAME
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        data = run_summary_file.read_run_summary_bytes(path, max_bytes=RUN_SUMMARY_MAX_BYTES)
+        return json.loads(data.decode("utf-8"))
     except FileNotFoundError as exc:
         raise SearchError(f"run summary not found: {path}") from exc
-    except json.JSONDecodeError as exc:
+    except run_summary_file.RunSummaryFileError as exc:
+        raise SearchError(str(exc)) from exc
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
         raise SearchError(f"invalid run summary JSON: {path}") from exc
 
 

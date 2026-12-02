@@ -18,10 +18,11 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query
+from starlette.concurrency import run_in_threadpool
 
 from ...core.case_db.base import CaseDatabaseError
 from ...core.case_db.intake import CaseConflictError, CaseNotFoundError
-from ...core.jobs import RunJobStore, RunOutputDirBusy
+from ...core.jobs import ACTIVE_JOB_STATUSES, RunJobStore, RunOutputDirBusy
 from ...core.run.profiles import RUN_PROFILES
 from .case_workspace import (
     SNAPSHOT_FILE_NAME,
@@ -41,6 +42,7 @@ from .helpers import (
     get_job,
     job_output_dir,
     resolve_request_reviewer,
+    server_actor,
     validate_run_evidence_source,
 )
 from .models import (
@@ -54,6 +56,7 @@ from .models import (
 )
 from .routes_runs import run_request_from_body
 from .run_problems import PROBLEM_MAX_LIMIT, PROBLEM_PREVIEW_LIMIT, build_run_problems
+from .run_wait import RunWaits
 
 #: Korean field names for 422 bodies on these routes (factory exception handler).
 CASE_FIELD_LABELS = {
@@ -128,7 +131,7 @@ def _write_snapshot_file(output_dir: Path | None, snapshot: dict[str, object]) -
         return None, f"스냅숏 파일을 쓰지 못했습니다: {exc}"
 
 
-def build_cases_router(store: RunJobStore, workspace: CaseWorkspace) -> APIRouter:
+def build_cases_router(store: RunJobStore, workspace: CaseWorkspace, run_waits: RunWaits) -> APIRouter:
     router = APIRouter()
     # The output-folder check and the submit are one step (two case runs cannot both pass the check).
     submit_lock = threading.Lock()
@@ -267,13 +270,17 @@ def build_cases_router(store: RunJobStore, workspace: CaseWorkspace) -> APIRoute
 
     @router.post("/api/cases/{case_id}/evidence/{citation_id}/hash", status_code=202)
     def rehash_evidence(case_id: str, citation_id: str, actor: str = Query("", max_length=200)) -> dict[str, Any]:
-        """Hash (again) a file evidence item: after a restart (`interrupted`), a failure, or never asked."""
+        """Hash (again) a file evidence item: after a restart (`interrupted`), a failure, or never asked.
+
+        The stored path is checked against the server roots of *now* (``RAPIDTRIAGE_ANALYSIS_ROOTS``,
+        422 like a case run): a server restarted with narrower roots never reads outside them.
+        """
         case = case_or_404(case_id)
         try:
             current = intake().get_evidence(case_id, citation_id)
         except CaseDatabaseError as exc:
             _raise(exc)
-        path = Path(str(current["path"]))
+        path = Path(checked_local_path(str(current["path"]), label="증거", confine_to_analysis_roots=True))
         if not path.is_file():
             raise HTTPException(status_code=422, detail="파일 증거만 해시를 계산할 수 있습니다 (폴더·없는 경로 제외)")
         if workspace.hash_running(citation_id):
@@ -315,8 +322,8 @@ def build_cases_router(store: RunJobStore, workspace: CaseWorkspace) -> APIRoute
 
     # --- runs --------------------------------------------------------------------
 
-    @router.post("/api/cases/{case_id}/runs", status_code=202)
-    def create_case_run(case_id: str, request: CaseRunCreateRequest) -> dict[str, Any]:
+    def queue_case_run(case_id: str, request: CaseRunCreateRequest) -> tuple[str, dict[str, Any]]:
+        """Queue the case run and record its processing snapshot: ``(run_id, snapshot fields)``."""
         case = case_or_404(case_id)
         try:
             evidence = intake().get_evidence(case_id, request.evidence_citation_id.strip())
@@ -330,10 +337,6 @@ def build_cases_router(store: RunJobStore, workspace: CaseWorkspace) -> APIRoute
         root = checked_local_path(evidence_path, label="증거", confine_to_analysis_roots=True)
         if not Path(root).exists():
             raise HTTPException(status_code=422, detail=f"증거 경로가 없습니다: {root}")
-        try:
-            validate_run_evidence_source(root)
-        except HTTPException as exc:
-            raise HTTPException(status_code=422, detail=f"이 증거는 바로 처리할 수 없습니다: {exc.detail}") from exc
         output_dir: str | None = None
         explicit_output = bool(request.output_dir and request.output_dir.strip())
         if explicit_output:
@@ -345,6 +348,10 @@ def build_cases_router(store: RunJobStore, workspace: CaseWorkspace) -> APIRoute
                 / f"{evidence_slug(str(evidence['evidence_number']))}-rapidtriage-run-{request.mode}-{stamp}"
             )
         run_request = run_request_from_body(request, root=root, output_dir=output_dir)
+        try:
+            validate_run_evidence_source(run_request.approved_root or root, run_request.approved_inputs)
+        except HTTPException as exc:
+            raise HTTPException(status_code=422, detail=f"이 증거는 바로 처리할 수 없습니다: {exc.detail}") from exc
         with submit_lock:
             if explicit_output and output_dir:
                 # Two concurrent runs in one folder overwrite each other's summary, case DB and snapshot.
@@ -355,18 +362,13 @@ def build_cases_router(store: RunJobStore, workspace: CaseWorkspace) -> APIRoute
                         detail=f"같은 출력 폴더를 쓰는 런({busy})이 대기·실행 중입니다. 출력 폴더를 비우거나 다른 폴더를 지정하세요",
                     )
             try:
-                job = store.submit(run_request) if not request.wait else None
-            except RunOutputDirBusy as exc:
-                raise HTTPException(status_code=409, detail=str(exc))
-        if job is None:
-            try:
-                job = store.run_sync(run_request)
+                job = store.submit(run_request, owner=server_actor())
             except RunOutputDirBusy as exc:
                 raise HTTPException(status_code=409, detail=str(exc))
         snapshot = build_processing_snapshot(run_request=run_request, case=case, evidence=evidence, origin="case-run")
-        # Written into the run's own output folder: with wait=false (the default) this happens right
-        # after the run is queued, before its first step, so the file is part of the run output from
-        # the start; the path is also recorded in the case audit (run.created params).
+        # Written into the run's own output folder right after the run is queued, before its first
+        # step, so the file is part of the run output from the start; the path is also recorded in
+        # the case audit (run.created params).
         file_path, file_error = _write_snapshot_file(job_output_dir(job), snapshot)
         snapshot["file"] = file_path
         try:
@@ -377,14 +379,18 @@ def build_cases_router(store: RunJobStore, workspace: CaseWorkspace) -> APIRoute
             )
         except CaseDatabaseError as exc:
             _raise(exc)
-        return {
-            "command": "case.run.create",
-            "case_id": case_id,
-            "run": store.get(job.run_id).to_dict(include_summary=request.wait),
-            "snapshot": saved,
-            "snapshot_file": file_path,
-            "snapshot_file_error": file_error,
-        }
+        return job.run_id, {"snapshot": saved, "snapshot_file": file_path, "snapshot_file_error": file_error}
+
+    @router.post("/api/cases/{case_id}/runs", status_code=202)
+    async def create_case_run(case_id: str, request: CaseRunCreateRequest) -> dict[str, Any]:
+        run_id, snapshot_fields = await run_in_threadpool(queue_case_run, case_id, request)
+        if request.wait:
+            await run_waits.wait(store, run_id)
+        # Read after the wait: a run that ended right after the cap is reported as ended (PR #89 review P3).
+        run = await run_in_threadpool(lambda: store.get(run_id).to_dict(include_summary=request.wait))
+        if request.wait:
+            run["wait_timed_out"] = run["status"] in ACTIVE_JOB_STATUSES
+        return {"command": "case.run.create", "case_id": case_id, "run": run, **snapshot_fields}
 
     @router.post("/api/cases/{case_id}/runs/link", status_code=201)
     def link_case_run(case_id: str, request: CaseRunLinkRequest) -> dict[str, Any]:

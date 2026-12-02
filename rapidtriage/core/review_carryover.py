@@ -22,6 +22,7 @@ from collections.abc import Iterator, Mapping
 from pathlib import Path
 
 from .artifact_profiles import iter_payload_records
+from .artifact_store import ARTIFACT_ID_ENGINE_PROVENANCE_PREFIXES
 from .case import (
     CASE_SOURCE_EXTRA_ROWS,
     CASE_SOURCE_ROWS,
@@ -31,9 +32,12 @@ from .case import (
     load_source_payload,
     resolve_case_source_row,
     save_case_payload,
+    source_row_sha256,
 )
 from .case_db import CaseDatabase, CaseDatabaseError
-from .case_db.run_locator import ACTIVE_MARK_SQL, RunLocatorIndex, location_source
+from .case_db.review_conflict import ACTIVE_MARK_SQL
+from .case_db.review_verdict import CarriedReviewOrigin, verdict_select_sql
+from .case_db.run_locator import RunLocatorIndex, location_source
 from .run.persist import CASE_DB_FILE_NAME, run_case_id
 
 CARRYOVER_FILE_NAME = "rapidtriage-review-carryover.json"
@@ -83,7 +87,8 @@ class _Rows:
         yield from enumerate(rows if isinstance(rows, list) else [])
 
     def identity(self, row: object) -> str:
-        return json.dumps(self._normalize(row), ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str)
+        normalized = self._normalize(_without_engine_provenance(row))
+        return json.dumps(normalized, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str)
 
     def _normalize(self, value: object) -> object:
         if isinstance(value, str):
@@ -113,6 +118,17 @@ def _location_bound(key: str, copy_times: bool) -> bool:
     if DERIVED_DIGEST_KEY_RE.search(key) or key in COPY_TIME_KEYS:
         return True
     return copy_times and key in ("modified_at", "modified_epoch")
+
+
+def _without_engine_provenance(row: object) -> object:
+    """``row`` without the keys of its ``details`` naming the engine that decoded it (another
+    installation may run the other engine): provenance, not content, left out where artifact ids
+    leave it out. Evidence values nested deeper (EventData names) keep counting."""
+    details = row.get("details") if isinstance(row, Mapping) else None
+    if not isinstance(details, Mapping):
+        return row
+    kept = {key: value for key, value in details.items() if not str(key).startswith(ARTIFACT_ID_ENGINE_PROVENANCE_PREFIXES)}
+    return {**row, "details": kept}
 
 
 def carry_review_decisions(
@@ -203,13 +219,14 @@ def _carry_case_db_marks(
         source = sqlite3.connect(f"{database_path.resolve().as_uri()}?mode=ro", uri=True)
     except sqlite3.Error:
         return []
+    source.row_factory = sqlite3.Row
     translated = {name: str(original.local(str(raw))) for name, raw in original_outputs.items() if raw}
     entries: list[dict[str, object]] = []
     try:
         try:
             rows = source.execute(
                 "SELECT case_id, citation_id, target_type, target_id, status, verification_status, tags_json, note, "
-                "include_in_report, reviewer, assignee, priority, due_at "
+                f"include_in_report, reviewer, assignee, priority, due_at, updated_at, {verdict_select_sql(source)} "
                 f"FROM review_mark WHERE {ACTIVE_MARK_SQL} ORDER BY id"
             ).fetchall()
         except sqlite3.Error:
@@ -282,6 +299,10 @@ def _carry_case_db_marks(
                         assignee=str(row[10] or ""),
                         priority=str(row[11] or "normal"),
                         due_at=str(row[12] or ""),
+                        carry_origin=CarriedReviewOrigin(
+                            case_id=case_id, citation_id=citation_id, updated_at=str(row["updated_at"] or ""),
+                            status_by=str(row["status_by"] or ""), status_at=str(row["status_at"] or ""),
+                        ),
                     )
                 except CaseDatabaseError as exc:
                     entry["reason"] = f"replay-mark-failed: {exc}"
@@ -328,6 +349,16 @@ def _carry_case_bookmarks(original: _Rows, replay: _Rows, original_output: Path,
             entry["reason"] = "original-source-outside-output"
             continue
         replay_path = replay_output / relative
+        # A bookmark whose saved row digest no longer matches the row at its pointer (the output was
+        # rewritten after it was saved) names a row nobody reviewed: it is not carried.
+        expected = str(reference.get("row_sha256") or "")
+        try:
+            stale = bool(expected) and source_row_sha256(original.row(original_path, pointer)) != expected
+        except (OSError, CaseBookmarkError):
+            stale = False  # _find_row reports the unreadable row
+        if stale:
+            entry["reason"] = "original-row-stale"
+            continue
         new_pointer, how = _find_row(original, replay, original_path, replay_path, pointer)
         if new_pointer is None:
             entry["reason"] = how

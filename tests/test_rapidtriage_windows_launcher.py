@@ -57,6 +57,7 @@ printf '%s\\n' "$*" >> "$FAKE_CALL_LOG"
 echo "child output: completed"
 case "$*" in
   *doctor*) exit "${FAKE_DOCTOR_EXIT:-0}" ;;
+  *install-native-engines*) exit "${FAKE_NATIVE_EXIT:-0}" ;;
 esac
 exit 0
 """
@@ -122,9 +123,10 @@ class RapidTriageWindowsLauncherExitCodeTests(unittest.TestCase):
 
     @unittest.skipIf(os.name == "nt", "the stand-in .venv python is a POSIX shell script")
     def test_launcher_runs_every_install_step_and_propagates_doctor_failure(self) -> None:
-        for doctor_exit in (0, 7):
-            with self.subTest(doctor_exit=doctor_exit), tempfile.TemporaryDirectory() as tmp:
-                root = Path(tmp) / "install dir 한글"
+        # A failed Rust engine setup (exit 1) must not stop the install; a doctor failure must.
+        for doctor_exit, native_exit, with_wheel in ((0, 0, False), (7, 0, False), (0, 1, True)):
+            with self.subTest(doctor_exit=doctor_exit, native_exit=native_exit), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp).resolve() / "install dir 한글"
                 script = root / "scripts" / "windows" / "start-rapidtriage.ps1"
                 script.parent.mkdir(parents=True)
                 shutil.copyfile(LAUNCHER, script)
@@ -133,11 +135,18 @@ class RapidTriageWindowsLauncherExitCodeTests(unittest.TestCase):
                 fake_python.write_text(FAKE_VENV_PYTHON, encoding="utf-8")
                 fake_python.chmod(0o755)
                 call_log = Path(tmp) / "calls.txt"
+                wheel = Path(tmp).resolve() / "rapidtriage-0.2.0-cp312-cp312-win_amd64.whl"
+                wheel.write_bytes(b"")
 
                 result = run_powershell(
                     str(script),
                     "-DoctorOnly",
-                    env={"FAKE_CALL_LOG": str(call_log), "FAKE_DOCTOR_EXIT": str(doctor_exit)},
+                    *(("-NativeWheel", str(wheel)) if with_wheel else ()),
+                    env={
+                        "FAKE_CALL_LOG": str(call_log),
+                        "FAKE_DOCTOR_EXIT": str(doctor_exit),
+                        "FAKE_NATIVE_EXIT": str(native_exit),
+                    },
                 )
 
                 self.assertEqual(result.returncode, doctor_exit, result.stdout + result.stderr)
@@ -146,6 +155,7 @@ class RapidTriageWindowsLauncherExitCodeTests(unittest.TestCase):
                     [
                         "-m pip install -U pip",
                         "-m pip install -e .[web]",
+                        "scripts/install-native-engines.py" + (f" --wheel {wheel}" if with_wheel else ""),
                         "-m rapidtriage doctor --host 127.0.0.1 --port 8765",
                     ],
                 )

@@ -6,6 +6,8 @@ members = [
   "crates/rapid-ntfs",
   "crates/rapid-registry",
   "crates/rapid-extract",
+  "crates/rapid-memscan",
+  "crates/rapid-collect",
 ]
 resolver = "2"
 

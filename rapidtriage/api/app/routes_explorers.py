@@ -6,7 +6,7 @@
   or one key's child keys (``registry_tree``).
 * ``GET /api/runs/{run_id}/registry-values?hive=&key=&limit=`` -- a key's
   values, citation and linked artifact rows.
-* ``GET /api/runs/{run_id}/media/similar?ref=&max_distance=&limit=`` -- pHash
+* ``GET /api/runs/{run_id}/media/similar?ref_id=&max_distance=&limit=`` -- pHash
   neighbours of one image (``media_similar``).
 * ``GET /api/runs/{run_id}/media/groups?by=camera|date&key=`` -- EXIF camera /
   capture-day groups (``key`` = that group's paths).
@@ -53,6 +53,7 @@ from .media_similar import (
     parse_group_by,
     parse_media_limit,
     require_ref,
+    require_ref_id,
     similar_media,
 )
 from .registry_tree import (
@@ -302,12 +303,15 @@ def build_explorers_router(store: RunJobStore) -> APIRouter:
     def get_media_similar(
         run_id: str,
         ref: str | None = Query(default=None),
+        ref_id: str | None = Query(default=None),
         max_distance: str | None = Query(default=None),
         limit: str | None = Query(default=None),
     ) -> dict[str, object]:
         """유사 사진 찾기: ``media-image`` rows whose pHash is within ``max_distance`` (0–16, default 8)
-        bits of the reference image ``ref`` (its source path): ``{ref, max_distance, limit, items: [{path,
-        name, kind, record_index, locator, distance, same_hash, sha256, camera, captured_at}], counts:
+        bits of ``ref_id`` (/<media-image|synthetic-media|candidates|inventory>/<record_index>)
+        or the legacy ``ref`` source path: ``{ref, max_distance, limit, items: [{path,
+        name, kind, record_index, locator, distance, same_hash, color_match, similarity, sha256, camera,
+        captured_at}], counts:
         {indexed, with_phash, same_hash, near, matched, returned}, index}``. Sorted by distance then
         path; ``limit`` 1–500 (default 100). ``ref`` not in the image rows: 404; without a pHash: 409;
         bad parameters: Korean 422."""
@@ -315,8 +319,11 @@ def build_explorers_router(store: RunJobStore) -> APIRouter:
         distance = parse_distance(max_distance)
         page_limit = parse_media_limit(limit)
         index = load_media_index(store, run_id)
-        entry = require_ref(index, ref)
-        return {"run_id": run_id, **similar_media(index, entry, max_distance=distance, limit=page_limit)}
+        if ref_id is not None and ref is not None:
+            raise HTTPException(status_code=422, detail="ref_id와 ref 중 하나만 지정하세요")
+        entry = require_ref_id(index, ref_id, store, run_id) if ref_id is not None else require_ref(index, ref)
+        matches = similar_media(index, entry, max_distance=distance, limit=page_limit, path_reference=ref_id is None)
+        return {"run_id": run_id, **matches}
 
     @router.get("/api/runs/{run_id}/media/groups")
     def get_media_groups(

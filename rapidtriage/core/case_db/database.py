@@ -8,6 +8,7 @@ import os
 import sqlite3
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
+from dataclasses import asdict
 from pathlib import Path
 
 from ..artifact_profiles import iter_artifact_output_row_views
@@ -115,7 +116,23 @@ from .review import (
     saved_search_to_dict,
     source_citation_package_hash,
 )
-from .review_schema import sync_review_mark_tag_ids, tag_names_for_ids
+from .review_conflict import (
+    EXPECTED_UPDATED_AT_KEY,
+    EXPECTED_VERSION_KEY,
+    ReviewConflictError,
+    mark_version,
+    review_conflicts,
+)
+from .review_schema import (
+    apply_review_schema,
+    mark_tag_names,
+    migrate_string_tags,
+    sync_review_mark_tag_ids,
+    tag_names_for_ids,
+)
+from .review_undo import UNDO_OF_VERSION_KEY, check_undo_versions, undo_detail
+from .review_verdict import CarriedReviewOrigin, verdict_changed
+from .run_attribution import RUN_IMPORTED_ACTION, run_import_attribution
 from .schema import (
     apply_schema,
     artifact_fts_is_external,
@@ -125,6 +142,7 @@ from .schema import (
     insert_document_trigram_row,
     list_tables,
     register_case_db_functions,
+    register_schema_extension,
 )
 from .search import (
     CASE_SEARCH_HIT_TYPE_LABELS,
@@ -238,6 +256,10 @@ class CitationAllocator:
         self._flushed = self._last + 1
 
 
+# Seconds a connection waits for another writer's lock before "database is
+# locked": concurrent console users serialise on the write lock (R4).
+CASE_DB_BUSY_TIMEOUT_SECONDS = 30.0
+
 # Key added to imported artifact rows: which run output row they came from.
 ARTIFACT_SOURCE_LOCATOR_KEY = "source_locator"
 
@@ -278,7 +300,7 @@ class CaseDatabase:
     @contextmanager
     def connect(self) -> Iterator[sqlite3.Connection]:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        connection = sqlite3.connect(self.path)
+        connection = sqlite3.connect(self.path, timeout=CASE_DB_BUSY_TIMEOUT_SECONDS)
         connection.row_factory = sqlite3.Row
         # SQL functions of the compressed artifact layout (view/triggers).
         register_case_db_functions(connection)
@@ -305,6 +327,21 @@ class CaseDatabase:
             raise
         finally:
             connection.close()
+
+    @contextmanager
+    def write_transaction(self) -> Iterator[sqlite3.Connection]:
+        """``connect()`` with the schema applied, then ``BEGIN IMMEDIATE``.
+
+        For read-modify-write of review state: the write lock is taken before
+        the first read, so concurrent writers serialise instead of acting on a
+        stale read (lost tags, duplicate marks).
+        """
+        with self.connect() as connection:
+            apply_schema(connection)
+            # apply_schema may have written (migrations); end that transaction first.
+            connection.commit()
+            connection.execute("BEGIN IMMEDIATE")
+            yield connection
 
     def initialize(self) -> dict[str, object]:
         assert_supported_existing_schema_version(self.path)
@@ -517,6 +554,8 @@ class CaseDatabase:
         document_texts: Iterable[tuple[str, str, str | None]] | None = None,
         hash_files: bool = True,
         on_progress: ImportProgress | None = None,
+        source_allowed: Callable[[str], bool] | None = None,
+        actor: str = "local-user",
     ) -> dict[str, object]:
         """Import a run's outputs (files, docs, artifacts, indicators, timeline).
 
@@ -530,7 +569,12 @@ class CaseDatabase:
         again. ``hash_files=False`` skips re-hashing the evidence source and
         every file candidate (hashes the run already recorded are kept); the
         run pipeline's persist step uses it so a 100+ GB image is not read
-        again just to build the search index.
+        again just to build the search index. ``actor`` is recorded on the
+        ``run.imported`` audit event (the web server passes its actor).
+
+        ``source_allowed(path)`` (API imports under server roots) gates every
+        evidence path the summary names: a refused path is never opened, so it is
+        neither hashed (recorded hashes only) nor text-extracted.
         """
         summary = load_run_summary(run_summary)
         outputs = summary.get("outputs")
@@ -547,7 +591,9 @@ class CaseDatabase:
         if case_row is None:
             self.create_case(case_id=case_id, name=case_name, case_root=case_root)
 
-        evidence_source_id = self._insert_evidence_source(case_id, summary, hash_source=hash_files)
+        evidence_source_id = self._insert_evidence_source(
+            case_id, summary, hash_source=hash_files, source_allowed=source_allowed
+        )
         # Parser-quality r1: rows link to each other (file_record <- artifact /
         # indexed_document / event, artifact <- event) through these maps.
         self._file_ids = {}
@@ -557,8 +603,12 @@ class CaseDatabase:
         self._import_progress = on_progress
         counts = {
             "evidence_source_count": 1,
-            "file_record_count": self._import_files(case_id, evidence_source_id, outputs, hash_files=hash_files),
-            "indexed_document_count": self._import_docs(case_id, evidence_source_id, outputs, document_texts=document_texts),
+            "file_record_count": self._import_files(
+                case_id, evidence_source_id, outputs, hash_files=hash_files, source_allowed=source_allowed
+            ),
+            "indexed_document_count": self._import_docs(
+                case_id, evidence_source_id, outputs, document_texts=document_texts, source_allowed=source_allowed
+            ),
             "artifact_count": self._import_artifacts(case_id, evidence_source_id, outputs),
             "indicator_count": self._import_indicators(case_id, evidence_source_id, outputs),
             "event_count": self._import_timeline(case_id, evidence_source_id, outputs),
@@ -569,10 +619,15 @@ class CaseDatabase:
         counts.update(self._link_counts(case_id))
         audit_id = self.add_audit_event(
             case_id=case_id,
-            action="run.imported",
+            action=RUN_IMPORTED_ACTION,
             target_type="run-summary",
             target_id=str(summary.get("outputs", {}).get("summary") or ""),
-            params_json=json.dumps({"counts": counts}, ensure_ascii=False, sort_keys=True),
+            actor=actor,
+            params_json=json.dumps(
+                {"counts": counts, **run_import_attribution(evidence_source_id, outputs)},
+                ensure_ascii=False,
+                sort_keys=True,
+            ),
         )
         return {
             "case_id": case_id,
@@ -942,18 +997,19 @@ class CaseDatabase:
                     ),
                 )
             else:
+                # Same name again replaces the query; the original author stays and the
+                # change is an audit event naming who made it (no updated_by column).
                 citation_id = str(row["citation_id"])
                 connection.execute(
                     """
                     UPDATE saved_search
-                    SET keywords_json = ?, filters_json = ?, created_by = ?,
+                    SET keywords_json = ?, filters_json = ?,
                         updated_at = ?, last_run_at = ?
                     WHERE id = ?
                     """,
                     (
                         json.dumps(normalized_keywords, ensure_ascii=False),
                         json.dumps(filters, ensure_ascii=False, sort_keys=True),
-                        created_by,
                         timestamp,
                         timestamp,
                         row["id"],
@@ -962,6 +1018,15 @@ class CaseDatabase:
             connection.execute(
                 "UPDATE case_record SET updated_at = ? WHERE case_id = ?",
                 (timestamp, normalized_case_id),
+            )
+        if row is not None:
+            self.add_audit_event(
+                case_id=normalized_case_id,
+                action="search.saved.update",
+                target_type="saved_search",
+                target_id=citation_id,
+                actor=created_by or "local-user",
+                params_json=json.dumps({"name": normalized_name, "filters": filters}, ensure_ascii=False, sort_keys=True),
             )
         return self.get_saved_search(normalized_case_id, name=normalized_name)
 
@@ -999,6 +1064,7 @@ class CaseDatabase:
         status: str | None = None,
         verification_status: str | None = None,
         tags: Iterable[str] | None = None,
+        add_tags: Iterable[str] | None = None,
         note: str | None = None,
         include_in_report: bool | None = None,
         reviewer: str | None = None,
@@ -1006,13 +1072,94 @@ class CaseDatabase:
         priority: str | None = None,
         due_at: str | None = None,
         source_citation_package: Mapping[str, object] | None = None,
+        expected_updated_at: str | None = None,
+        expected_version: int | None = None,
+        carry_origin: CarriedReviewOrigin | None = None,
     ) -> dict[str, object]:
-        normalized_case_id = normalize_identifier(case_id, fallback="case")
-        timestamp = now_iso()
-        with self.connect() as connection:
-            apply_schema(connection)
-            if connection.execute("SELECT 1 FROM case_record WHERE case_id = ?", (normalized_case_id,)).fetchone() is None:
-                raise CaseDatabaseError(f"case not found: {normalized_case_id}")
+        """Create or update the case's one mark on a target (``tags`` replaces, ``add_tags`` merges).
+
+        The read of the current mark and the write run in one ``BEGIN IMMEDIATE``
+        transaction, so concurrent marks on the same target neither lose tags nor
+        insert a second mark. ``expected_version`` (the mark's version token the caller
+        last read; ``0`` = no mark) refuses the write with :class:`ReviewConflictError`
+        when the stored mark changed since (F14); ``expected_updated_at`` is the older
+        clock-text form of the same check. ``None`` skips the check. The returned mark
+        carries its new ``version`` and the ``previous_version`` it replaced.
+        """
+        target: dict[str, object] = {"target_type": target_type, "target_id": target_id}
+        if expected_updated_at is not None:
+            target[EXPECTED_UPDATED_AT_KEY] = expected_updated_at
+        if expected_version is not None:
+            target[EXPECTED_VERSION_KEY] = expected_version
+        with self.write_transaction() as connection:
+            return self._write_review_marks(
+                connection,
+                normalize_identifier(case_id, fallback="case"),
+                [target],
+                status=status,
+                verification_status=verification_status,
+                tags=tags,
+                add_tags=add_tags,
+                note=note,
+                include_in_report=include_in_report,
+                reviewer=reviewer,
+                assignee=assignee,
+                priority=priority,
+                due_at=due_at,
+                source_citation_package=source_citation_package,
+                carry_origin=carry_origin,
+            )[0]
+
+    def _write_review_marks(
+        self,
+        connection: sqlite3.Connection,
+        normalized_case_id: str,
+        targets: list[dict[str, object]],
+        *,
+        status: str | None,
+        verification_status: str | None,
+        tags: Iterable[str] | None,
+        add_tags: Iterable[str] | None,
+        note: str | None,
+        include_in_report: bool | None,
+        reviewer: str | None,
+        assignee: str | None,
+        priority: str | None,
+        due_at: str | None,
+        source_citation_package: Mapping[str, object] | None = None,
+        carry_origin: CarriedReviewOrigin | None = None,
+    ) -> list[dict[str, object]]:
+        """Every target's mark inside the caller's write transaction; all-or-nothing on a conflict.
+
+        Every ``expected_updated_at`` is checked before the first write, so a conflict
+        on any target writes nothing (the transaction rolls back on the raise).
+        """
+        if connection.execute("SELECT 1 FROM case_record WHERE case_id = ?", (normalized_case_id,)).fetchone() is None:
+            raise CaseDatabaseError(f"case not found: {normalized_case_id}")
+        conflicts = review_conflicts(connection, normalized_case_id, targets)
+        if conflicts:
+            raise ReviewConflictError(conflicts)
+        # Z writes undo only the mark's current version (re-review P3-D1) and put back exactly the
+        # state before it (audit 2026-11-29 #2): else 422, nothing written. ``restores`` holds the
+        # exact prior values each undo target stores.
+        restores = check_undo_versions(
+            connection,
+            normalized_case_id,
+            targets,
+            {
+                "status": status,
+                "include_in_report": include_in_report,
+                "verification_status": verification_status,
+                "note": note,
+            },
+        )
+        add_tags = list(add_tags or [])
+        tags = list(tags) if tags is not None else None
+        marks: list[dict[str, object]] = []
+        for target in targets:
+            target_type = str(target["target_type"])
+            target_id = str(target["target_id"])
+            timestamp = now_iso()
             target_missing = connection.execute(
                 f"SELECT 1 FROM {REVIEW_TARGET_TABLES[target_type]} WHERE id = ? LIMIT 1",
                 (target_id,),
@@ -1031,20 +1178,28 @@ class CaseDatabase:
                 (normalized_case_id, target_type, target_id),
             ).fetchone()
             previous_review = review_mark_to_dict(existing) if existing is not None else {}
-            effective_status = str(status if status is not None else previous_review.get("status", "unreviewed"))
+            previous_version = mark_version(connection, normalized_case_id, target_type, target_id)
+            restore = restores.get((target_type, target_id), {})
+            effective_status = str(
+                restore.get("status", status if status is not None else previous_review.get("status", "unreviewed"))
+            )
             effective_verification = str(
-                verification_status
-                if verification_status is not None
-                else previous_review.get("verification_status", "unverified")
+                restore.get(
+                    "verification_status",
+                    verification_status
+                    if verification_status is not None
+                    else previous_review.get("verification_status", "unverified"),
+                )
             )
             effective_tags = normalize_tags(
-                tags if tags is not None else previous_review.get("tags", [])
+                [*(tags if tags is not None else previous_review.get("tags", [])), *(add_tags or [])]
             )
-            effective_note = str(note if note is not None else previous_review.get("note", ""))
+            effective_note = str(restore.get("note", note if note is not None else previous_review.get("note", "")))
             effective_include = bool(
-                include_in_report
-                if include_in_report is not None
-                else previous_review.get("include_in_report", False)
+                restore.get(
+                    "include_in_report",
+                    include_in_report if include_in_report is not None else previous_review.get("include_in_report", False),
+                )
             )
             effective_reviewer = str(reviewer if reviewer is not None else previous_review.get("reviewer", ""))
             effective_assignee = str(assignee if assignee is not None else previous_review.get("assignee", ""))
@@ -1063,6 +1218,16 @@ class CaseDatabase:
                 ensure_ascii=False,
                 sort_keys=True,
             )
+            # P2-1: who set the verdict (status) and when, apart from the last writer of any field.
+            effective_actor = "rapidtriage-replay" if carry_origin else effective_reviewer or "local-user"
+            if carry_origin:
+                status_by, status_at = carry_origin.status_by, carry_origin.status_at
+            elif verdict_changed(previous_review, effective_status):
+                status_by, status_at = effective_actor, timestamp
+            elif existing is not None:
+                status_by, status_at = str(existing["status_by"] or ""), str(existing["status_at"] or "")
+            else:
+                status_by, status_at = "", ""
             if existing is None:
                 citation_id = next_citation_id_for_connection(connection, normalized_case_id, "review")
                 connection.execute(
@@ -1071,9 +1236,9 @@ class CaseDatabase:
                         citation_id, case_id, target_type, target_id, status,
                         verification_status, tags_json, note, include_in_report,
                         reviewer, assignee, priority, due_at, source_citation_package_json,
-                        created_at, updated_at
+                        created_at, updated_at, status_by, status_at
                     )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         citation_id,
@@ -1092,6 +1257,8 @@ class CaseDatabase:
                         source_citation_package_json,
                         timestamp,
                         timestamp,
+                        status_by,
+                        status_at,
                     ),
                 )
             else:
@@ -1101,7 +1268,8 @@ class CaseDatabase:
                     UPDATE review_mark
                     SET status = ?, verification_status = ?, tags_json = ?, note = ?,
                         include_in_report = ?, reviewer = ?, assignee = ?, priority = ?,
-                        due_at = ?, source_citation_package_json = ?, updated_at = ?
+                        due_at = ?, source_citation_package_json = ?, updated_at = ?,
+                        status_by = ?, status_at = ?
                     WHERE id = ?
                     """,
                     (
@@ -1116,12 +1284,14 @@ class CaseDatabase:
                         effective_due_at,
                         source_citation_package_json,
                         timestamp,
+                        status_by,
+                        status_at,
                         existing["id"],
                     ),
                 )
             # Review tags (AXIOM E3): the canonical case_tag ids; tags_json keeps the canonical names.
             mark_tag_ids = sync_review_mark_tag_ids(
-                connection, normalized_case_id, citation_id, effective_tags, actor=effective_reviewer or "local-user"
+                connection, normalized_case_id, citation_id, effective_tags, actor=effective_actor
             )
             effective_tags = tag_names_for_ids(connection, mark_tag_ids)
             current_review = {
@@ -1142,6 +1312,8 @@ class CaseDatabase:
                 "source_citation_package_hash": source_citation_package_hash(effective_source_citation_package),
                 "updated_at": timestamp,
             }
+            if carry_origin:
+                current_review["carried_from"] = asdict(carry_origin)
             insert_review_history(
                 connection,
                 case_id=normalized_case_id,
@@ -1150,8 +1322,13 @@ class CaseDatabase:
                 target_id=target_id,
                 previous_review=previous_review,
                 current_review=current_review,
-                actor=effective_reviewer or "local-user",
+                actor=effective_actor,
                 changed_at=timestamp,
+                kind="carry" if carry_origin else "",
+                # A Z write names the verdict version it undoes (re-review P2).
+                undo=undo_detail(
+                    connection, normalized_case_id, target_type, target_id, target.get(UNDO_OF_VERSION_KEY)
+                ),
             )
             connection.execute(
                 """
@@ -1164,8 +1341,8 @@ class CaseDatabase:
                 (
                     next_citation_id_for_connection(connection, normalized_case_id, "audit"),
                     normalized_case_id,
-                    effective_reviewer or "local-user",
-                    "review.marked",
+                    effective_actor,
+                    "review.carried" if carry_origin else "review.marked",
                     target_type,
                     target_id,
                     timestamp,
@@ -1190,7 +1367,20 @@ class CaseDatabase:
                     "",
                 ),
             )
-        return self.get_review_mark(normalized_case_id, target_type=target_type, target_id=target_id)
+            row = connection.execute(
+                "SELECT * FROM review_mark WHERE case_id = ? AND target_type = ? AND target_id = ? LIMIT 1",
+                (normalized_case_id, target_type, target_id),
+            ).fetchone()
+            mark = review_mark_to_dict(row)
+            # F14 / P3-1: the version token this write stored and the one it replaced (0 = none).
+            mark.update(
+                status_by=str(row["status_by"] or ""),
+                status_at=str(row["status_at"] or ""),
+                version=mark_version(connection, normalized_case_id, target_type, target_id),
+                previous_version=previous_version,
+            )
+            marks.append(mark)
+        return marks
 
     def mark_reviews_batch(
         self,
@@ -1200,6 +1390,8 @@ class CaseDatabase:
         status: str | None = None,
         verification_status: str | None = None,
         tags: Iterable[str] | None = None,
+        add_tags: Iterable[str] | None = None,
+        keep_tags: bool = False,
         note: str | None = None,
         include_in_report: bool | None = None,
         reviewer: str | None = None,
@@ -1207,33 +1399,42 @@ class CaseDatabase:
         priority: str | None = None,
         due_at: str | None = None,
     ) -> dict[str, object]:
-        marks: list[dict[str, object]] = []
+        """One mark per target in one write transaction (all targets or none).
+
+        Omitted ``tags`` clear the targets' tags unless ``keep_tags`` (the console keeps them and
+        merges ``add_tags``). A target may carry ``expected_version`` (or the older
+        ``expected_updated_at``): when any stored mark changed since,
+        :class:`ReviewConflictError` lists every conflict and nothing is written.
+        """
+        checked: list[dict[str, object]] = []
         for target in targets:
             target_type = str(target.get("target_type") or "").strip()
             target_id = str(target.get("target_id") or "").strip()
             if not target_type or not target_id:
                 raise CaseDatabaseError("every batch target requires target_type and target_id")
-            marks.append(
-                self.mark_review(
-                    case_id=case_id,
-                    target_type=target_type,
-                    target_id=target_id,
-                    status=status,
-                    verification_status=verification_status,
-                    tags=tags or [],
-                    note=note,
-                    include_in_report=include_in_report,
-                    reviewer=reviewer,
-                    assignee=assignee,
-                    priority=priority,
-                    due_at=due_at,
-                )
+            checked.append({**target, "target_type": target_type, "target_id": target_id})
+        normalized_case_id = normalize_identifier(case_id, fallback="case")
+        with self.write_transaction() as connection:
+            marks = self._write_review_marks(
+                connection,
+                normalized_case_id,
+                checked,
+                status=status,
+                verification_status=verification_status,
+                tags=tags if tags is not None or keep_tags else [],
+                add_tags=add_tags,
+                note=note,
+                include_in_report=include_in_report,
+                reviewer=reviewer,
+                assignee=assignee,
+                priority=priority,
+                due_at=due_at,
             )
         return {
             "command": "case-review-batch",
             "generated_at": now_iso(),
             "database": str(self.path),
-            "case_id": normalize_identifier(case_id, fallback="case"),
+            "case_id": normalized_case_id,
             "updated_count": len(marks),
             "marks": marks,
         }
@@ -1602,14 +1803,22 @@ class CaseDatabase:
             "items": items,
         }
 
-    def _insert_evidence_source(self, case_id: str, summary: Mapping[str, object], *, hash_source: bool = True) -> int:
+    def _insert_evidence_source(
+        self,
+        case_id: str,
+        summary: Mapping[str, object],
+        *,
+        hash_source: bool = True,
+        source_allowed: Callable[[str], bool] | None = None,
+    ) -> int:
         source = summary.get("source")
         source_payload = source if isinstance(source, Mapping) else {}
         source_path = str(source_payload.get("source_path") or summary.get("root") or "")
         analysis_root = str(source_payload.get("analysis_root") or summary.get("root") or "")
         timestamp = now_iso()
-        size = path_size(source_path)
-        hashes = hash_existing_file(source_path) if hash_source else {}
+        readable = bool(source_path) and (source_allowed is None or source_allowed(source_path))
+        size = path_size(source_path) if readable else None
+        hashes = hash_existing_file(source_path) if hash_source and readable else {}
         with self.connect() as connection:
             citation_id = next_citation_id_for_connection(connection, case_id, "evidence")
             cursor = connection.execute(
@@ -1648,6 +1857,7 @@ class CaseDatabase:
         outputs: Mapping[str, object],
         *,
         hash_files: bool = True,
+        source_allowed: Callable[[str], bool] | None = None,
     ) -> int:
         # Candidates first, then the lightweight inventory of every other
         # scanned file (parser-quality r2): events/artifacts link to both;
@@ -1665,7 +1875,8 @@ class CaseDatabase:
                 path = str(row.get("path") or "")
                 if inventory_only and normalize_path_for_db(path) in self._file_ids:
                     continue
-                hashes = hash_existing_file(path) if hash_files and not inventory_only else recorded_candidate_hashes(row)
+                rehash = hash_files and not inventory_only and (source_allowed is None or source_allowed(path))
+                hashes = hash_existing_file(path) if rehash else recorded_candidate_hashes(row)
                 recovery = recovery_record_from_payload(row)
                 candidate_kind = str(recovery.get("candidate_kind") or "")
                 times = file_record_times(row)
@@ -1738,6 +1949,7 @@ class CaseDatabase:
         outputs: Mapping[str, object],
         *,
         document_texts: Iterable[tuple[str, str, str | None]] | None = None,
+        source_allowed: Callable[[str], bool] | None = None,
     ) -> int:
         rows = iter_output_member(outputs, "docs", "candidates")
         texts = iter(document_texts) if document_texts is not None else None
@@ -1755,7 +1967,10 @@ class CaseDatabase:
                 else:
                     if supplied is not None:
                         texts = None  # out of step: extract the rest directly
-                    body, extraction_error = safe_extract_text(path, kind)
+                    if source_allowed is not None and not source_allowed(str(path)):
+                        body, extraction_error = "", "document outside the run's allowed roots was not read"
+                    else:
+                        body, extraction_error = safe_extract_text(path, kind)
                 # indexed_document is the content table of indexed_document_fts
                 # (external content): store NFC so the index, snippet() and
                 # 'rebuild' all see the same composed text (NFD Korean names).
@@ -2242,7 +2457,10 @@ def insert_review_history(
     current_review: Mapping[str, object],
     actor: str,
     changed_at: str,
+    undo: Mapping[str, object] | None = None,
+    kind: str = "",
 ) -> None:
+    """Append the mark's next history version; ``undo`` (``review_undo.undo_detail``) marks a Z write."""
     row = connection.execute(
         """
         SELECT COALESCE(MAX(version), 0) AS version
@@ -2253,26 +2471,39 @@ def insert_review_history(
     ).fetchone()
     version = int(row["version"] or 0) + 1 if row is not None else 1
     changed_fields = review_changed_fields(previous_review, current_review)
-    connection.execute(
-        """
-        INSERT INTO review_mark_history (
-            case_id, review_citation_id, target_type, target_id, version,
-            changed_at, actor, changed_fields_json, previous_json, current_json
+    values = (
+        case_id,
+        review_citation_id,
+        target_type,
+        target_id,
+        version,
+        changed_at,
+        actor,
+        json.dumps(changed_fields, ensure_ascii=False, sort_keys=True),
+        json.dumps(previous_review, ensure_ascii=False, sort_keys=True),
+        json.dumps(current_review, ensure_ascii=False, sort_keys=True),
+    )
+    columns = (
+        "case_id, review_citation_id, target_type, target_id, version, "
+        "changed_at, actor, changed_fields_json, previous_json, current_json"
+    )
+    if kind:
+        columns += ", kind"
+        values = (*values, kind)
+    elif undo:
+        columns += ", kind, undone_version, undone_reviewer, restored_version, restored_reviewer, restored_at"
+        values = (
+            *values,
+            str(undo["kind"]),
+            undo["undone_version"],
+            str(undo["undone_reviewer"]),
+            undo["restored_version"],
+            str(undo["restored_reviewer"]),
+            str(undo["restored_at"]),
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """,
-        (
-            case_id,
-            review_citation_id,
-            target_type,
-            target_id,
-            version,
-            changed_at,
-            actor,
-            json.dumps(changed_fields, ensure_ascii=False, sort_keys=True),
-            json.dumps(previous_review, ensure_ascii=False, sort_keys=True),
-            json.dumps(current_review, ensure_ascii=False, sort_keys=True),
-        ),
+    connection.execute(
+        f"INSERT INTO review_mark_history ({columns}) VALUES ({', '.join('?' * len(values))})",
+        values,
     )
 
 
@@ -2294,6 +2525,171 @@ def review_changed_fields(previous_review: Mapping[str, object], current_review:
         for field in tracked
         if previous_review.get(field) != current_review.get(field)
     ]
+
+
+REVIEW_MARK_TARGET_INDEX = "idx_review_mark_case_target"
+REVIEW_MARK_MERGE_ACTOR = "rapidtriage-migration"
+
+
+def _review_mark_target_index_is_unique(connection: sqlite3.Connection) -> bool:
+    row = connection.execute(
+        "SELECT \"unique\" FROM pragma_index_list('review_mark') WHERE name = ?", (REVIEW_MARK_TARGET_INDEX,)
+    ).fetchone()
+    return row is not None and bool(row[0])
+
+
+def ensure_unique_review_mark_targets(connection: sqlite3.Connection) -> None:
+    """One review mark per (case, target): merge legacy duplicates, then make the index UNIQUE (R4).
+
+    Schema extension, a no-op once the index is unique. Without an open caller
+    transaction it runs under its own ``BEGIN IMMEDIATE``, so two connections
+    opening an old DB at once do not merge the same duplicates twice.
+    """
+    if _review_mark_target_index_is_unique(connection):
+        return
+    own_transaction = not connection.in_transaction
+    if own_transaction:
+        connection.execute("BEGIN IMMEDIATE")
+    try:
+        if not _review_mark_target_index_is_unique(connection):
+            merge_duplicate_review_marks(connection)
+            connection.execute(f"DROP INDEX IF EXISTS {REVIEW_MARK_TARGET_INDEX}")
+            connection.execute(
+                f"CREATE UNIQUE INDEX {REVIEW_MARK_TARGET_INDEX} ON review_mark(case_id, target_type, target_id)"
+            )
+    except BaseException:
+        if own_transaction:
+            connection.rollback()
+        raise
+    if own_transaction:
+        connection.commit()
+
+
+def merge_duplicate_review_marks(connection: sqlite3.Connection) -> int:
+    """Merge every target's extra review marks into its first one; returns the removed row count.
+
+    The first mark (lowest id) keeps its citation id; status, note, reviewer,
+    tags and the other fields come from the most recently updated mark. After
+    a race every later edit went to the first mark only, so the other marks
+    hold stale state: a union of their tags would bring back tags an examiner
+    removed. Tags are taken by id (``tag_ids_json``, the canonical link) and
+    limited to live ``case_tag`` rows, so the merge never creates a tag or
+    revives a deleted one. The removed marks' history stays in the append-only
+    ``review_mark_history``; a ``review.duplicates-merged`` audit event per
+    target names the removed citation ids, the kept tags and the dropped ones.
+    """
+    groups = connection.execute(
+        "SELECT case_id, target_type, target_id FROM review_mark "
+        "GROUP BY case_id, target_type, target_id HAVING COUNT(*) > 1"
+    ).fetchall()
+    if not groups:
+        return 0
+    # Tag ids for every mark: a DB from before tag ids gets them from its string tags first.
+    apply_review_schema(connection)
+    migrate_string_tags(connection)
+    timestamp = now_iso()
+    removed_count = 0
+    for case_id, target_type, target_id in groups:
+        rows = connection.execute(
+            "SELECT * FROM review_mark WHERE case_id = ? AND target_type = ? AND target_id = ? ORDER BY id",
+            (case_id, target_type, target_id),
+        ).fetchall()
+        kept, extra = rows[0], rows[1:]
+        newest = max(rows, key=lambda row: (str(row["updated_at"]), int(row["id"])))
+        tag_ids = _live_tag_ids(connection, case_id, newest["tag_ids_json"])
+        tags = tag_names_for_ids(connection, tag_ids)
+        kept_names = {tag.casefold() for tag in tags}
+        dropped_tags = [
+            tag
+            for tag in normalize_tags(tag for row in rows for tag in mark_tag_names(row["tags_json"]))
+            if tag.casefold() not in kept_names
+        ]
+        connection.execute(
+            """
+            UPDATE review_mark
+            SET status = ?, verification_status = ?, tags_json = ?, tag_ids_json = ?, note = ?, include_in_report = ?,
+                reviewer = ?, assignee = ?, priority = ?, due_at = ?, source_citation_package_json = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (
+                newest["status"],
+                newest["verification_status"],
+                json.dumps(tags, ensure_ascii=False),
+                json.dumps(tag_ids),
+                newest["note"],
+                newest["include_in_report"],
+                newest["reviewer"],
+                newest["assignee"],
+                newest["priority"],
+                newest["due_at"],
+                newest["source_citation_package_json"],
+                newest["updated_at"],
+                int(kept["id"]),
+            ),
+        )
+        connection.executemany("DELETE FROM review_mark WHERE id = ?", [(int(row["id"]),) for row in extra])
+        citation_id = str(kept["citation_id"])
+        removed = [str(row["citation_id"]) for row in extra]
+        merged = connection.execute("SELECT * FROM review_mark WHERE id = ?", (int(kept["id"]),)).fetchone()
+        insert_review_history(
+            connection,
+            case_id=case_id,
+            review_citation_id=citation_id,
+            target_type=target_type,
+            target_id=target_id,
+            previous_review=review_mark_to_dict(kept),
+            current_review=review_mark_to_dict(merged),
+            actor=REVIEW_MARK_MERGE_ACTOR,
+            changed_at=timestamp,
+        )
+        connection.execute(
+            """
+            INSERT INTO audit_event (
+                citation_id, case_id, actor, action, target_type, target_id,
+                timestamp, tool_name, tool_version, params_json, result, error
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                next_citation_id_for_connection(connection, case_id, "audit"),
+                case_id,
+                REVIEW_MARK_MERGE_ACTOR,
+                "review.duplicates-merged",
+                target_type,
+                target_id,
+                timestamp,
+                "rapidtriage",
+                "",
+                json.dumps(
+                    {
+                        "dropped_tags": dropped_tags,
+                        "kept_citation_id": citation_id,
+                        "removed_citation_ids": removed,
+                        "tags": tags,
+                    },
+                    ensure_ascii=False,
+                    sort_keys=True,
+                ),
+                "ok",
+                "",
+            ),
+        )
+        removed_count += len(extra)
+    return removed_count
+
+
+def _live_tag_ids(connection: sqlite3.Connection, case_id: str, raw_tag_ids: object) -> list[int]:
+    """Ids in a mark's ``tag_ids_json`` that are live ``case_tag`` rows of the case, in mark order."""
+    rows = connection.execute(
+        "SELECT j.value FROM json_each(CASE WHEN json_valid(?1) THEN ?1 ELSE '[]' END) AS j "
+        "JOIN case_tag ON case_tag.id = j.value AND case_tag.case_id = ?2 AND case_tag.deleted_at = '' "
+        "WHERE j.type = 'integer' ORDER BY j.key",
+        (str(raw_tag_ids or "[]"), case_id),
+    ).fetchall()
+    return list(dict.fromkeys(int(row[0]) for row in rows))
+
+
+register_schema_extension(ensure_unique_review_mark_targets)
 
 
 _FILE_TIME_ORIGINS_WITH_EVIDENCE_TIMES = {"filesystem", "listing"}

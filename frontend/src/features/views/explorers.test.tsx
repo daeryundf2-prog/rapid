@@ -563,6 +563,7 @@ describe("미디어 탐색기 패널", () => {
   const props = {
     runId: RUN,
     activePath: "C:\\case\\a.jpg",
+    activeRefId: "/media-image/0",
     activeName: "a.jpg",
     loadedKeys: new Set([mediaPathKey("C:/case/a.jpg"), mediaPathKey("C:/case/near.jpg")]),
     onNarrow: vi.fn(),
@@ -641,9 +642,21 @@ describe("미디어 탐색기 패널", () => {
     expect(await screen.findByText(/2건 \(pHash 있는 이미지 3개 중\)/)).toBeTruthy();
     cleanup();
     vi.unstubAllGlobals();
-    installFetch({ "/media/similar": () => jsonResponse({ detail: "pHash 없음" }, 409) });
+    installFetch({
+      "/media/similar": () =>
+        jsonResponse({ detail: "기준 이미지에 pHash(지각 해시)가 없어 유사 사진을 찾을 수 없습니다" }, 409),
+    });
     renderWithClient(<MediaExplorerPanel {...props} mode="similar" />);
     expect(await screen.findByText(/pHash\(지각 해시\)가 없어/)).toBeTruthy();
+    cleanup();
+    vi.unstubAllGlobals();
+    // The other 409: the path names two images differing only in case — never called "no pHash".
+    const ambiguous =
+      "기준 이미지 경로가 대소문자·구분자만 다른 여러 이미지와 일치합니다. 정확한 경로를 지정하세요";
+    installFetch({ "/media/similar": () => jsonResponse({ detail: ambiguous }, 409) });
+    renderWithClient(<MediaExplorerPanel {...props} mode="similar" />);
+    expect(await screen.findByText(/여러 이미지와 일치합니다/)).toBeTruthy();
+    expect(screen.queryByText(/pHash\(지각 해시\)가 없어/)).toBeNull();
     cleanup();
     renderWithClient(<MediaExplorerPanel {...props} activePath={null} mode="related" />);
     expect(screen.getByText(/썸네일을 하나 고르면/)).toBeTruthy();
@@ -830,5 +843,7 @@ describe("탐색기 리뷰 수정", () => {
     expect(narrowedActiveIndex(rows, set, "C:/a.jpg")).toBe(0);
     expect(narrowedActiveIndex(rows, null, "C:/c.jpg")).toBe(2);
     expect(narrowedActiveIndex(rows, set, null)).toBe(0);
+    const casePair = ["C:/A.jpg", "C:/a.jpg"].map((sourcePath) => ({ sourcePath }) as GridRow);
+    expect(narrowedActiveIndex(casePair, null, "C:/a.jpg")).toBe(1);
   });
 });

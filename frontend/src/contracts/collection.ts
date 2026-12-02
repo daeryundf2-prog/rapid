@@ -159,7 +159,15 @@ export interface CollectionQuery {
     /** `all`: only rows every search matches (index searches). Default `any`. */
     combine?: "any" | "all";
     mode: "exact" | "fuzzy" | "regex";
+    /** Edit distance for `mode: "fuzzy"` (0-2, the server's `fuzzy_distance`). */
+    fuzzyDistance?: number;
     sources?: string[];
+    /** The search options' extensions (bare, no dot); intersected with the grid's `extension`. */
+    extensions?: string[];
+    pathContains?: string;
+    proximityWindow?: number;
+    ocr?: boolean;
+    keywordPacks?: string[];
     hideKnownGood?: boolean;
   };
 }

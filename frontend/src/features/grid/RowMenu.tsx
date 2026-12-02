@@ -1,19 +1,26 @@
-import { Fragment, useEffect, useRef } from "react";
+import { Fragment, useEffect, useId, useRef, useState } from "react";
 import { useEscape } from "../../a11y/focus";
+import { reviewScope } from "../../commands/verdict";
 import { type CommandContext, KEY_MAP } from "../../contracts/command";
-import { Icon, isIconName } from "../../icons";
+import { Icon, type IconName, isIconName } from "../../icons";
 import { keyLabel } from "../../shortcuts";
 import { getRegisteredCommand } from "./adapter";
 
-/** Row-menu entries in order; each is a registered `grid.*` Command. */
-export const ROW_MENU_COMMAND_IDS = [
-  "grid.openSource",
+/**
+ * First-level row-menu entries in order; each is a registered `grid.*` Command. 원본 보기,
+ * 인용 복사 and 같은 출처 행 stay here with the verdicts: they are what an examiner does on nearly
+ * every row, and citing the row is part of recording evidence (console complexity review — the
+ * rarer entries moved behind 피벗… / 고급…).
+ */
+export const ROW_MENU_COMMAND_IDS = ["grid.openSource", "grid.copyCitation", "grid.sameSource"] as const;
+
+/** Entries behind "고급…": the rarer per-row actions, each also a palette command. */
+export const ROW_MENU_ADVANCED_IDS = [
   "grid.openHex",
   "grid.copyPath",
-  "grid.copyCitation",
   "grid.showInTimeline",
-  "grid.sameSource",
-  "grid.ocrSelected",
+  // The menu's own OCR entry (menuRows rule), not the BatchBar/palette grid.ocrSelected.
+  "grid.row.ocr",
 ] as const;
 
 /**
@@ -23,7 +30,7 @@ export const ROW_MENU_COMMAND_IDS = [
  */
 export const ROW_MENU_CONTEXTUAL_IDS = ["grid.openOtherCase", "grid.openHomeList"] as const;
 
-/** Record pivots (viewer redesign §5), listed after a separator; disabled with a reason when absent. */
+/** Record pivots (viewer redesign §5), behind 피벗…; disabled with a reason when absent. */
 export const ROW_MENU_PIVOT_IDS = [
   "grid.pivot.same-user",
   "grid.pivot.same-logon",
@@ -36,7 +43,7 @@ export const ROW_MENU_PIVOT_IDS = [
   "grid.pivot.source-artifact",
 ] as const;
 
-/** Review items, always listed after a separator (disabled with a reason when they cannot run). */
+/** Review items, always on the first level (disabled with a reason when they cannot run). */
 export const ROW_MENU_REVIEW_IDS = [
   "grid.row.relevant",
   "grid.row.needs-review",
@@ -45,13 +52,17 @@ export const ROW_MENU_REVIEW_IDS = [
   "grid.row.bookmark",
 ] as const;
 
-/** Keys a row-menu entry mirrors (review #13): Enter opens, R / X / I / B mark the row. */
+/** Keys a row-menu entry mirrors (review #13): Enter opens, R / X / I / B / Shift+R mark the row. */
 const ROW_MENU_KEYS: Record<string, { command?: string; fallback: string }> = {
   "grid.openSource": { fallback: KEY_MAP.openViewer },
   "grid.row.relevant": { command: "review.mark.relevant", fallback: KEY_MAP.markRelevant },
   "grid.row.excluded": { command: "review.mark.excluded", fallback: KEY_MAP.markExcluded },
   "grid.row.needs-review": { command: "review.mark.needs-review", fallback: KEY_MAP.markNeedsReview },
   "grid.row.bookmark": { command: "review.mark.bookmark", fallback: KEY_MAP.bookmark },
+  "grid.row.include-in-report": {
+    command: "review.mark.include-in-report",
+    fallback: KEY_MAP.markIncludeInReport,
+  },
 };
 
 /**
@@ -63,6 +74,27 @@ export function rowMenuShortcut(id: string, ownShortcut?: string): string | unde
   const entry = ROW_MENU_KEYS[id];
   if (!entry) return undefined;
   return (entry.command ? getRegisteredCommand(entry.command)?.shortcut : undefined) ?? entry.fallback;
+}
+
+/** Levels of the menu; "피벗…" / "고급…" open one, "뒤로" returns to the first. */
+type RowMenuStage = "root" | "advanced" | "pivot";
+
+/** One rendered row of the open level: a `grid.*` command, or an entry that changes level. */
+interface RowMenuEntry {
+  /** `data-command` of the entry (tests, e2e). */
+  command: string;
+  label: string;
+  icon?: IconName;
+  shortcut?: string;
+  /** Korean reason the entry cannot run; the entry stays listed. */
+  reason?: string;
+  /** Section heading above the entry; implies a rule unless it is the first entry. */
+  section?: string;
+  /** Rule above the entry. */
+  separator?: boolean;
+  /** A verdict entry: the 판정 대상 heading describes it (F17). */
+  scoped?: boolean;
+  run: () => void;
 }
 
 export interface RowMenuProps {
@@ -78,12 +110,24 @@ export interface RowMenuProps {
 
 export function RowMenu({ id, anchor, context, onClose, onDisabled }: RowMenuProps) {
   const ref = useRef<HTMLDivElement>(null);
+  const scopeId = useId();
+  const [stage, setStage] = useState<RowMenuStage>("root");
   // Esc closes the menu wherever focus went (shared Esc stack), not only from inside it.
   useEscape(onClose, anchor !== null);
 
+  // A closed (or re-anchored) menu opens on its first level again.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reset the level when the menu re-opens
+  useEffect(() => setStage("root"), [anchor]);
+
+  // The first entry of the open level takes focus.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: refocus when the level changes
   useEffect(() => {
     if (!anchor) return;
     ref.current?.querySelector<HTMLElement>("[role=menuitem]")?.focus();
+  }, [anchor, stage]);
+
+  useEffect(() => {
+    if (!anchor) return;
     const onDown = (event: MouseEvent) => {
       const target = event.target as Element | null;
       // The trigger toggles the menu itself (its click closes it again).
@@ -96,16 +140,62 @@ export function RowMenu({ id, anchor, context, onClose, onDisabled }: RowMenuPro
 
   if (!anchor) return null;
 
-  const registered = (ids: readonly string[]) =>
-    ids
-      .map((id) => getRegisteredCommand(id))
-      .filter((command): command is NonNullable<typeof command> => !!command);
-  const items = [
-    ...registered(ROW_MENU_CONTEXTUAL_IDS).filter((command) => !command.disabledReason?.(context)),
-    ...registered(ROW_MENU_COMMAND_IDS),
-  ];
-  const pivotItems = registered(ROW_MENU_PIVOT_IDS);
-  const reviewItems = registered(ROW_MENU_REVIEW_IDS);
+  const entriesOf = (ids: readonly string[], scoped?: boolean): RowMenuEntry[] =>
+    ids.flatMap((commandId): RowMenuEntry[] => {
+      const command = getRegisteredCommand(commandId);
+      if (!command) return [];
+      return [
+        {
+          command: command.id,
+          label: command.label,
+          icon: isIconName(command.icon) ? command.icon : undefined,
+          shortcut: rowMenuShortcut(command.id, command.shortcut),
+          reason: command.disabledReason?.(context),
+          scoped,
+          run: () => {
+            onClose();
+            void command.run(context);
+          },
+        },
+      ];
+    });
+  /** Entry that opens another level; "…" marks it as a group, like a submenu. */
+  const stageEntry = (
+    to: Exclude<RowMenuStage, "root">,
+    label: string,
+    icon: IconName,
+    extra?: Partial<RowMenuEntry>,
+  ): RowMenuEntry => ({
+    command: `grid.menu.${to}`,
+    label: `${label}…`,
+    icon,
+    run: () => setStage(to),
+    ...extra,
+  });
+  const backEntry = (section: string): RowMenuEntry => ({
+    command: "grid.menu.back",
+    label: "뒤로",
+    icon: "arrow-left",
+    section,
+    run: () => setStage("root"),
+  });
+
+  // The verdict items act on the verdict scope (same as R / I / X / B): the menu names it.
+  const scopeLabel = reviewScope(context).label;
+  const entries: RowMenuEntry[] =
+    stage === "advanced"
+      ? [backEntry("고급"), ...entriesOf(ROW_MENU_ADVANCED_IDS)]
+      : stage === "pivot"
+        ? [backEntry("피벗"), ...entriesOf(ROW_MENU_PIVOT_IDS)]
+        : [
+            ...entriesOf(ROW_MENU_CONTEXTUAL_IDS).filter((entry) => !entry.reason),
+            ...entriesOf(ROW_MENU_COMMAND_IDS),
+            ...entriesOf(ROW_MENU_REVIEW_IDS, true),
+            stageEntry("pivot", "피벗", "filter", { separator: true }),
+            stageEntry("advanced", "고급", "more"),
+          ];
+  /** The first verdict entry: the 판정 대상 heading goes above it. */
+  const firstScoped = entries.findIndex((entry) => entry.scoped);
 
   const move = (delta: number, from: HTMLElement) => {
     const nodes = Array.from(ref.current?.querySelectorAll<HTMLElement>("[role=menuitem]") ?? []);
@@ -139,53 +229,59 @@ export function RowMenu({ id, anchor, context, onClose, onDisabled }: RowMenuPro
         }
       }}
     >
-      {[...items, ...pivotItems, ...reviewItems].map((command, index) => {
-        const reason = command.disabledReason?.(context);
-        const shortcut = rowMenuShortcut(command.id, command.shortcut);
-        return (
-          <Fragment key={command.id}>
-            {(index === items.length || index === items.length + pivotItems.length) && index > 0 ? (
-              <hr className="grid-menu-sep" />
-            ) : null}
-            <button
-              type="button"
-              role="menuitem"
-              className="grid-menu-item menu-item"
-              aria-disabled={reason ? true : undefined}
-              aria-keyshortcuts={shortcut}
-              title={reason}
-              data-disabled-reason={reason || undefined}
-              data-command={command.id}
-              onClick={() => {
-                if (reason) {
-                  onDisabled(reason);
-                  return;
-                }
-                onClose();
-                void command.run(context);
-              }}
-            >
-              {/* 16px lead slot (icon or empty), label + 11px reason line, right-aligned key. */}
-              <span className="menu-item-lead" aria-hidden="true">
-                {isIconName(command.icon) ? <Icon name={command.icon} /> : null}
-              </span>
-              <span className="menu-item-text">
-                <span className="menu-item-label">{command.label}</span>
-                {reason ? (
-                  <span className="menu-item-reason" aria-hidden="true">
-                    {reason}
-                  </span>
-                ) : null}
-              </span>
-              {shortcut ? (
-                <span className="menu-item-kbd" aria-hidden="true">
-                  {keyLabel(shortcut)}
+      {entries.map((entry, index) => (
+        <Fragment key={entry.command}>
+          {(entry.section || entry.separator || index === firstScoped) && index > 0 ? (
+            <hr className="grid-menu-sep" />
+          ) : null}
+          {entry.section ? (
+            <div className="menu-heading" aria-hidden="true">
+              {entry.section}
+            </div>
+          ) : null}
+          {index === firstScoped && scopeLabel ? (
+            <div className="menu-heading" id={scopeId} data-testid="row-menu-scope">
+              판정 대상: {scopeLabel}
+            </div>
+          ) : null}
+          <button
+            type="button"
+            role="menuitem"
+            className="grid-menu-item menu-item"
+            aria-disabled={entry.reason ? true : undefined}
+            aria-keyshortcuts={entry.shortcut}
+            aria-describedby={entry.scoped && scopeLabel ? scopeId : undefined}
+            title={entry.reason}
+            data-disabled-reason={entry.reason || undefined}
+            data-command={entry.command}
+            onClick={() => {
+              if (entry.reason) {
+                onDisabled(entry.reason);
+                return;
+              }
+              entry.run();
+            }}
+          >
+            {/* 16px lead slot (icon or empty), label + 11px reason line, right-aligned key. */}
+            <span className="menu-item-lead" aria-hidden="true">
+              {entry.icon ? <Icon name={entry.icon} /> : null}
+            </span>
+            <span className="menu-item-text">
+              <span className="menu-item-label">{entry.label}</span>
+              {entry.reason ? (
+                <span className="menu-item-reason" aria-hidden="true">
+                  {entry.reason}
                 </span>
               ) : null}
-            </button>
-          </Fragment>
-        );
-      })}
+            </span>
+            {entry.shortcut ? (
+              <span className="menu-item-kbd" aria-hidden="true">
+                {keyLabel(entry.shortcut)}
+              </span>
+            ) : null}
+          </button>
+        </Fragment>
+      ))}
     </div>
   );
 }

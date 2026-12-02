@@ -5,7 +5,7 @@ This guide is for running the local RapidTriage web UI from a source checkout on
 ## Requirements
 
 - Windows 11 or Windows 10.
-- Python 3.10 or newer.
+- Python 3.11 or newer (the web console's `web` extra needs Pillow 13, which needs 3.11).
 - Git, if cloning from GitHub.
 - Internet access for first-time Python package installation.
 
@@ -13,6 +13,7 @@ Optional tools:
 
 - Tesseract OCR enables image OCR.
 - `ewfmount`, `mmls`, and `tsk_recover` enable direct E01 extraction when available. On Windows, a native Sleuth Kit build compiled with libewf can read E01/Ex01 directly without `ewfmount`; WSL2 or a pre-mounted/extracted evidence folder also work.
+- A Rust toolchain ([rustup](https://rustup.rs) with the Visual Studio Build Tools C++ workload) lets the launcher build the Rust acceleration engines; a CI-built platform wheel installs them without one (see below).
 
 ## One-Command Start
 
@@ -32,9 +33,71 @@ The launcher will:
 
 1. Create `.venv` if it does not exist.
 2. Install RapidTriage with the web dependencies.
-3. Run `rapidtriage doctor`.
-4. Open `http://127.0.0.1:8765`.
-5. Start the local FastAPI web server.
+3. Install the Rust acceleration engines (`scripts/install-native-engines.py`).
+4. Run `rapidtriage doctor`.
+5. Open `http://127.0.0.1:8765`.
+6. Start the local FastAPI web server.
+
+### Rust acceleration engines
+
+The EVTX decoder, registry hive reader, $MFT/$UsnJrnl parser, E01 extraction, memory residue scan
+(hiberfil.sys/pagefile.sys/swapfile.sys) and collection scan have Rust builds
+built from this checkout's Rust sources and staged in the package's gitignored `native` folder.
+Collection uses the original Python walk by default pending Windows field parity approval.
+Providers take a lazy path snapshot, and the files and documents stages read live directory listings.
+The other engines default to
+auto selection. If a requested collection extension cannot load, the doctor and run audit record why.
+Writable runs that include their own changing output in the input use the live Python walk.
+The run audit records this choice under `tool_build.native_engines`.
+The other parsers also log a fallback warning. Step 3
+builds the engines when `cargo` is installed (also when they load: cargo rebuilds only what
+changed), else copies them from `-NativeWheel` when one does not load, else warns and continues on
+Python. The doctor check `native-engines` shows, per engine, whether a run's rows come from Rust or
+Python, the loaded file and version, or why Python runs. The run's $MFT/$UsnJrnl collector always
+uses Python (it reads fields the Rust records do not have); the Rust NTFS engine serves the web
+console's NTFS metadata analysis:
+
+```text
+- [OK] native-engines: Rust 엔진 4/6 사용 중: EVTX 0.1.0, 레지스트리 ABI 1, E01 추출 0.1.0, 메모리 잔재 스캔 0.1.0. NTFS: 런의 $MFT·$UsnJrnl 수집기는 …
+  EVTX (rapidcore_native): rust — C:\rapid\rapidtriage\native\rapidcore_native.cp312-win_amd64.pyd
+  ...
+```
+
+Without a Rust toolchain, download the `rapidtriage-wheel-windows-latest-py3XX` artifact of the
+CI run (`native-wheels` job) for your Python version and pass the wheel. The wheel must come from
+the CI run of the commit you have checked out (`git rev-parse HEAD`): a wheel built from other
+Rust sources than the checkout's (for example the latest run of another branch) is refused as stale.
+
+```powershell
+.\scripts\windows\start-rapidtriage.ps1 -NativeWheel .\rapidtriage-0.2.0-cp312-cp312-win_amd64.whl
+```
+
+To pin an engine, set `RAPIDTRIAGE_EVTX_ENGINE`, `RAPIDTRIAGE_REGISTRY_ENGINE`,
+`RAPIDTRIAGE_NTFS_ENGINE`, `RAPIDTRIAGE_E01_EXTRACT_ENGINE`, `RAPIDTRIAGE_MEMSCAN_ENGINE` or
+`RAPIDTRIAGE_COLLECT_ENGINE` to `python`, `rust` or `auto`.
+To opt into the collection index with its Rust backend for a parity run, use:
+
+```powershell
+$env:RAPIDTRIAGE_COLLECTION_INDEX = "1"
+$env:RAPIDTRIAGE_COLLECT_ENGINE = "rust"
+```
+
+With the index enabled, the default backend is `python`. The `auto` setting can use the native
+walker. Full-file digests use Python during a run. Set `RAPIDTRIAGE_COLLECTION_INDEX=0` or remove
+the variable to restore the original collection path, regardless of the selected backend.
+
+`RAPIDTRIAGE_MEMSCAN_THREADS` limits Rust residue scan workers (CPU count by default, capped at 8).
+`RAPIDTRIAGE_COLLECT_THREADS` limits collection workers (1–64, default 8).
+
+`python -m rapidtriage doctor --json` reports the build and checkout Git commits for each
+engine. A commit can differ after a documentation-only change. The loader compares Rust
+source digests to decide whether an extension is stale. EVTX reports its decoder contract
+as its ABI and NTFS reports its parser version. A wheel installed outside a checkout has
+no checkout commit to compare.
+
+지표 엔진은 별도 실행 파일입니다. `python scripts/build-native-accel.py --crate rapid-indicators`로
+빌드한 뒤 `$env:RAPIDTRIAGE_RUST_INDICATORS = "1"`로 선택합니다. Doctor는 빈 입력으로
+통신 규약을 확인합니다. 이전 빌드처럼 커밋 정보를 제공하지 않으면 `unknown`으로 표시합니다.
 
 ## Useful Options
 
@@ -83,6 +146,20 @@ http://127.0.0.1:8765
 
 ## Evidence Input Guidance
 
+When either the evidence or the output is on a Windows drive, opening many files through
+WSL paths such as `/mnt/c` can slow a scan. Check both paths before starting in WSL:
+
+```bash
+python -m rapidtriage doctor --input-path /mnt/c/evidence --output-dir /mnt/d/results
+```
+
+The warning is advisory and the run continues. For direct drive access, activate the
+Windows virtual environment in PowerShell and use the same run options with Windows paths:
+
+```powershell
+python -m rapidtriage run 'C:\evidence' --mode fraud --read-only --output-dir 'D:\results'
+```
+
 Recommended first workflow:
 
 1. Mount or extract the evidence image using your trusted forensic workflow.
@@ -90,6 +167,8 @@ Recommended first workflow:
 3. Use keyword search, source preview, review marks, submission hashes, and report draft features.
 
 Direct E01 input is supported only when the required external tools are available. On Windows, a Sleuth Kit build with EWF support can read E01/Ex01 directly; `rapidtriage evidence IMAGE.E01 --json` reports which path is available. If `rapidtriage doctor` warns that E01 tools are missing, install an EWF-capable Sleuth Kit build, use WSL2, or scan a mounted/extracted folder instead.
+
+Image thumbnails and image previews (size, perceptual hash) need Pillow, which ships in the `web` extra (Pillow 13, so the web console needs Python 3.11+). If `rapidtriage doctor` shows `web:thumbnails` as `썸네일 꺼짐(Pillow 없음)`, rerun `python -m pip install -e ".[web]"` (the start scripts do this on every start). Until then the console's thumbnail grid loads the originals and says 썸네일 꺼짐.
 
 When sharing results from Windows, prefer the Review board's reviewer bundle export. The ZIP contains static reviewer HTML, selected evidence JSON, report exports, hash manifests, and a bundle manifest, but it does not include the original image. Verify the ZIP SHA256 from `rapidtriage-bundle-manifest.json` before external handoff.
 

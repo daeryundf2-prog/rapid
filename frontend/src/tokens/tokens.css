@@ -1,16 +1,22 @@
 /* Design tokens — the only palette/scale in the v2 console ("Forensic Slate",
    visual-polish plan U-V1/U-V2/U-V8).
-   Colour budget: ≤ 40 per theme (here 38): 4 surfaces, 2 lines,
+   Colour budget: ≤ 40 per mode (here 38): 4 surfaces, 2 lines,
    3 text, 4 accent (accent / hover / active / on-accent), 2 disabled, 1 scrim,
    4 semantic status, 5 review statuses + 5 "on" foregrounds, 8 tags.
    Aliases (--bg, --bg-panel, --bg-raised, --focus, --deleted) point at those
    tokens and add no colours (--bg-selected / --bg-hover are color-mix tints);
    components written before U-V1 keep working.
-   Dark is the default regardless of the OS setting; light applies only when
-   the user chose it ([data-theme="light"], persisted by state/slices/prefs.ts).
-   Printing always uses the light palette (ink). Every theme block is complete
-   (scripts/check-contrast.mjs checks each one on its own: text ≥ 4.5:1,
-   borders / focus / status dots / tags ≥ 3:1). Do not add colour tokens elsewhere. */
+   Colour modes (state/slices/prefs.ts THEMES, picked in the top bar's 색상 모드 menu or 화면
+   설정, remembered per browser): 다크 (dark), 라이트 (light), 고대비 다크 (hc-dark), 고대비 라이트
+   (hc-light), 색약 안전 (cvd) and 저조도 (dim). Every mode has the same meanings — 관련 있음
+   magenta-ish, 재검토 cyan, 제외 grey, 북마크 green, 보고서 포함 violet/blue, red for errors only
+   — and a complete block of its own; [data-theme] always names the mode on screen (the OS
+   light/dark preference until the user picks one; :root without it is dark). Printing always
+   uses the light palette (ink on white). scripts/check-contrast.mjs checks every block on its
+   own: text ≥ 4.5:1 (high contrast ≥ 7:1), borders / focus ≥ 3:1 (high contrast ≥ 4.5:1),
+   status dots / tags ≥ 3:1, the status colours apart under normal, deutan, protan and tritan
+   vision, and 저조도 dim and warm. The palettes were searched against that gate with headroom.
+   Do not add colour tokens elsewhere. */
 
 :root {
   --font-ui:
@@ -19,13 +25,19 @@
   --font-mono:
     "JetBrains Mono Variable", "D2Coding", "Cascadia Mono", Consolas, "RapidForensic UI", monospace;
 
-  /* 6 font sizes */
-  --fs-aux: 0.6875rem; /* 11px — 보조 텍스트 */
-  --fs-table-aux: 0.75rem; /* 12px — 표 보조 */
-  --fs-body: 0.8125rem; /* 13px — 기본 */
-  --fs-panel-title: 0.875rem; /* 14px — 패널 제목 */
-  --fs-screen-title: 1rem; /* 16px — 화면 제목 */
-  --fs-case: 1.25rem; /* 20px — 케이스명 */
+  /* Type scale (F4, review X5). Nothing under 13px on screen (design-blend). Running text in
+     panels and dialogs reads at 14px; dense data (grid cells, card / thumbnail lists) and the
+     보조 roles stay at 13px so a 1440×900 grid still shows 20+ rows. The title steps are at
+     least 1.25× apart (panel 14 → screen 18 → case 24) so headings are told apart by size,
+     not weight alone; --fs-figure is for big counts (dashboard numbers). */
+  --fs-aux: 0.8125rem; /* 13px — 보조 텍스트 */
+  --fs-table: 0.8125rem; /* 13px — 표 셀 */
+  --fs-table-aux: 0.8125rem; /* 13px — 표 보조 */
+  --fs-body: 0.875rem; /* 14px — 본문, 패널, 대화상자 */
+  --fs-panel-title: 0.875rem; /* 14px — 패널 제목 (semibold) */
+  --fs-screen-title: 1.125rem; /* 18px — 화면 제목 */
+  --fs-case: 1.5rem; /* 24px — 케이스명 */
+  --fs-figure: 1.75rem; /* 28px — 큰 숫자 */
   --lh: 1.4;
   --tracking-heading: -0.01em;
 
@@ -54,7 +66,7 @@
   /* Focus + motion (U-V8). */
   --focus-width: 2px;
   --focus-offset: 1px;
-  --motion: 120ms;
+  --motion: 160ms;
   --ease: ease-out;
 }
 
@@ -66,59 +78,66 @@
   --row-h: var(--row-h-roomy);
 }
 
-/* Dark theme — the default, whatever the OS prefers. */
+/* 다크 — the default on a dark OS (and :root before any script ran). */
 :root,
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --surface-0: #0e1217; /* app background */
-  --surface-1: #141920; /* panels, bars */
-  --surface-2: #1b222b; /* raised: buttons, hover, inputs-in-bars */
-  --surface-3: #232c37; /* popovers, menus, toasts */
-  --line: #68778a; /* control borders (≥ 3:1) */
-  --line-subtle: #262f3a; /* dividers, row rules */
+  /* Surface steps ≈ 6 L* apart (F5; were 3–5): rail / tree (1), table (0), inputs and hover (2)
+     and popovers (3) separate without borders. */
+  --surface-0: #0b0e13; /* app background */
+  --surface-1: #161c24; /* panels, bars */
+  --surface-2: #202833; /* raised: buttons, hover, inputs-in-bars */
+  --surface-3: #28313d; /* popovers, menus, toasts */
+  --line: #75849a; /* control and input borders (≥ 3:1 on every surface) */
+  --line-subtle: #2c3643; /* dividers, row rules */
   --text: #e6eaef;
   --text-muted: #a6b0bc;
   --text-subtle: #939fac; /* placeholders, hints — still ≥ 4.5:1 */
   /* Disabled controls (incl. primary): never muted text on the accent fill (≈1.4:1). */
-  --disabled-bg: #1b222b;
+  --disabled-bg: #202833;
   --disabled-text: #9aa5b1;
 
-  --accent: #5aa2ff;
-  --accent-hover: #78b3ff;
-  --accent-active: #3d8ef5;
+  --accent: #61a4fa;
+  --accent-hover: #79b2fb;
+  --accent-active: #5794e1;
   --on-accent: #0b1117;
   --scrim: #000000;
 
-  --ok: #45c07a;
-  --warn: #e0aa3e;
-  --danger: #f47676;
-  --info: #5aa2ff;
+  --ok: #49c666;
+  --warn: #e1aa3f;
+  --danger: #ed7e7d;
+  --info: #61a4fa;
 
-  --tag-1: #f06b6b;
-  --tag-2: #e0aa3e;
-  --tag-3: #45c07a;
-  --tag-4: #3fb3c4;
-  --tag-5: #5aa2ff;
-  --tag-6: #9784ec;
-  --tag-7: #d276c2;
-  --tag-8: #a59a84;
+  --tag-1: #ec7970;
+  --tag-2: #e0aa41;
+  --tag-3: #d3e164;
+  --tag-4: #5aa093;
+  --tag-5: #5fa5f7;
+  --tag-6: #9e95f3;
+  --tag-7: #be7c9b;
+  --tag-8: #a19985;
 
-  /* Review-status colours (X3): one meaning, one colour on every screen. */
-  --status-relevant: #f06b6b;
+  /* Review-status colours (X3, F1): one meaning, one colour on every screen. Red stays for
+     errors / mismatches (--danger) only: 관련 있음 is magenta, 재검토 cyan, 제외 a neutral grey
+     (빠짐), 북마크 green, 보고서 포함 violet. scripts/check-contrast.mjs keeps them apart from
+     each other, from danger / warn / accent and from --ok and the tags, for normal, deutan,
+     protan and tritan vision, at least 1 ΔE00 above the floor. The verdict glyph's shape
+     carries the meaning; the colour only repeats it. */
+  --status-relevant: #e125ac;
   --status-relevant-on: #0b1117;
-  --status-bookmark: #45c07a;
+  --status-bookmark: #a3d7b2;
   --status-bookmark-on: #0b1117;
-  --status-excluded: #eb8c45;
+  --status-excluded: #b8bcc3;
   --status-excluded-on: #0b1117;
-  --status-needs-review: #5aa2ff;
+  --status-needs-review: #2be0fe;
   --status-needs-review-on: #0b1117;
-  --status-report: #a98ff2;
+  --status-report: #7d67f2;
   --status-report-on: #0b1117;
 
   --shadow-pop: 0 8px 24px rgb(0 0 0 / 0.45), 0 0 0 1px rgb(0 0 0 / 0.2);
 }
 
-/* Light theme (explicit user choice only). */
+/* 라이트 — the default on a light OS. */
 :root[data-theme="light"] {
   color-scheme: light;
   --surface-0: #f3f5f8;
@@ -136,46 +155,258 @@
      (over surface-0 the info/accent text on a selected row lands at 4.50:1, under the gate). */
   --bg-selected: color-mix(in srgb, var(--accent) 12%, var(--surface-1));
 
-  --accent: #1a63c2;
-  --accent-hover: #1757aa;
-  --accent-active: #134a91;
+  --accent: #2063d5;
+  --accent-hover: #1c57bb;
+  --accent-active: #184ba2;
   --on-accent: #ffffff;
   --scrim: #000000;
 
-  --ok: #176e3e;
-  --warn: #7c580d;
-  --danger: #b63131;
-  --info: #1a63c2;
+  --ok: #3e531f;
+  --warn: #7b5812;
+  --danger: #ba2c31;
+  --info: #2063d5;
 
-  --tag-1: #b63131;
-  --tag-2: #87600f;
-  --tag-3: #1b7a45;
-  --tag-4: #177283;
-  --tag-5: #1a63c2;
-  --tag-6: #5f4bc0;
-  --tag-7: #a03e8e;
-  --tag-8: #6e6350;
+  --tag-1: #c42626;
+  --tag-2: #7b5715;
+  --tag-3: #547711;
+  --tag-4: #118fbe;
+  --tag-5: #4072d2;
+  --tag-6: #6444e3;
+  --tag-7: #c436d7;
+  --tag-8: #4e463c;
 
-  --status-relevant: #b63131;
+  --status-relevant: #9e328e;
   --status-relevant-on: #ffffff;
-  --status-bookmark: #1b7a45;
+  --status-bookmark: #057c50;
   --status-bookmark-on: #ffffff;
-  --status-excluded: #a5520c;
+  --status-excluded: #6d6e75;
   --status-excluded-on: #ffffff;
-  --status-needs-review: #1a63c2;
+  --status-needs-review: #05525a;
   --status-needs-review-on: #ffffff;
-  --status-report: #6c4bbf;
+  --status-report: #040196;
   --status-report-on: #ffffff;
 
   --shadow-pop: 0 8px 24px rgb(16 24 32 / 0.14), 0 0 0 1px rgb(16 24 32 / 0.06);
 }
 
-/* Print always uses the light palette (white paper for surface-0). Keep the
-   other values identical to the light block above. */
+/* 고대비 다크 — black page, white text, every text pair ≥ 7:1 (WCAG AAA), control lines and the
+   focus ring ≥ 4.5:1 and the ring 3px wide; popovers get a visible outline instead of a shadow. */
+:root[data-theme="hc-dark"] {
+  color-scheme: dark;
+  --focus-width: 3px;
+  --surface-0: #000000;
+  --surface-1: #0b0d10;
+  --surface-2: #191d23;
+  --surface-3: #1f242b;
+  --line: #a3b1c2;
+  --line-subtle: #4a5563;
+  --text: #ffffff;
+  --text-muted: #d5dbe2;
+  --text-subtle: #c7cfd8;
+  --disabled-bg: #191d23;
+  --disabled-text: #bcc4ce;
+
+  --accent: #96bcf2;
+  --accent-hover: #a6c6f4;
+  --accent-active: #87a9da;
+  --on-accent: #000000;
+  --scrim: #000000;
+
+  --ok: #7ac060;
+  --warn: #e3ab3d;
+  --danger: #fc9675;
+  --info: #96bcf2;
+
+  --tag-1: #fe986d;
+  --tag-2: #f1be3a;
+  --tag-3: #b2ea64;
+  --tag-4: #55a088;
+  --tag-5: #a2b3e6;
+  --tag-6: #e0a6f9;
+  --tag-7: #ebb2c9;
+  --tag-8: #a39373;
+
+  --status-relevant: #ff50b4;
+  --status-relevant-on: #000000;
+  --status-bookmark: #58dea6;
+  --status-bookmark-on: #000000;
+  --status-excluded: #f7f1e4;
+  --status-excluded-on: #000000;
+  --status-needs-review: #b7f9ff;
+  --status-needs-review-on: #000000;
+  --status-report: #af7cff;
+  --status-report-on: #000000;
+
+  --shadow-pop: 0 0 0 1px rgb(163 177 194);
+}
+
+/* 고대비 라이트 — white work panes, black text, text ≥ 7:1, lines and focus ≥ 4.5:1, 3px ring.
+   Status colours are deep enough for white chip text at 7:1. */
+:root[data-theme="hc-light"] {
+  color-scheme: light;
+  --focus-width: 3px;
+  --surface-0: #eef0f3;
+  --surface-1: #ffffff;
+  --surface-2: #e3e7ec;
+  --surface-3: #ffffff;
+  --line: #3d4651;
+  --line-subtle: #8d97a3;
+  --text: #000000;
+  --text-muted: #262d36;
+  --text-subtle: #2e3640;
+  --disabled-bg: #e3e7ec;
+  --disabled-text: #343c46;
+  --bg-selected: color-mix(in srgb, var(--accent) 12%, var(--surface-1));
+
+  --accent: #03123c;
+  --accent-hover: #031035;
+  --accent-active: #020e2e;
+  --on-accent: #ffffff;
+  --scrim: #000000;
+
+  --ok: #364807;
+  --warn: #624202;
+  --danger: #910e15;
+  --info: #03123c;
+
+  --tag-1: #a40518;
+  --tag-2: #5e4406;
+  --tag-3: #47871e;
+  --tag-4: #3a898c;
+  --tag-5: #3573f2;
+  --tag-6: #916bd4;
+  --tag-7: #b05a9e;
+  --tag-8: #3e332e;
+
+  --status-relevant: #992784;
+  --status-relevant-on: #ffffff;
+  --status-bookmark: #04663f;
+  --status-bookmark-on: #ffffff;
+  --status-excluded: #5a575c;
+  --status-excluded-on: #ffffff;
+  --status-needs-review: #003f51;
+  --status-needs-review-on: #ffffff;
+  --status-report: #5c00fe;
+  --status-report-on: #ffffff;
+
+  --shadow-pop: 0 0 0 1px rgb(61 70 81);
+}
+
+/* 색약 안전 — the dark surfaces with status colours chosen for colour-vision deficiency: verdicts
+   (and danger / warn / accent) stay ΔE00 ≥ 20 apart under deuteranopia and protanopia — the
+   separation normal vision gets — and ≥ 11 under tritanopia. They lean on lightness and the
+   blue–yellow axis (pale lime 북마크, pale cyan 재검토, mauve 관련 있음, blue 보고서 포함),
+   which red-green deficient viewers keep; errors are an orange red. */
+:root[data-theme="cvd"] {
+  color-scheme: dark;
+  --surface-0: #0b0e13;
+  --surface-1: #161c24;
+  --surface-2: #202833;
+  --surface-3: #28313d;
+  --line: #75849a;
+  --line-subtle: #2c3643;
+  --text: #e6eaef;
+  --text-muted: #a6b0bc;
+  --text-subtle: #939fac;
+  --disabled-bg: #202833;
+  --disabled-text: #9aa5b1;
+
+  --accent: #80c5fc;
+  --accent-hover: #93cefc;
+  --accent-active: #73b1e3;
+  --on-accent: #000000;
+  --scrim: #000000;
+
+  --ok: #53c366;
+  --warn: #d9a32b;
+  --danger: #fe6841;
+  --info: #80c5fc;
+
+  --tag-1: #f06966;
+  --tag-2: #e3af42;
+  --tag-3: #46c36c;
+  --tag-4: #45acbc;
+  --tag-5: #5facfb;
+  --tag-6: #9d9ae6;
+  --tag-7: #e078c4;
+  --tag-8: #978a6d;
+
+  --status-relevant: #a3688a;
+  --status-relevant-on: #000000;
+  --status-bookmark: #e6ffbd;
+  --status-bookmark-on: #000000;
+  --status-excluded: #b6ada2;
+  --status-excluded-on: #000000;
+  --status-needs-review: #d0ffff;
+  --status-needs-review-on: #000000;
+  --status-report: #4979ff;
+  --status-report-on: #000000;
+
+  --shadow-pop: 0 8px 24px rgb(0 0 0 / 0.45), 0 0 0 1px rgb(0 0 0 / 0.2);
+}
+
+/* 저조도 (야간) — dim, warm surfaces and text for long night sessions: no colour token above
+   relative luminance 0.42 (dark mode text is ≈ 0.81), neutrals with less blue than red, a teal
+   accent instead of blue. Text still ≥ 4.5:1. */
+:root[data-theme="dim"] {
+  color-scheme: dark;
+  --surface-0: #100e0c;
+  --surface-1: #191613;
+  --surface-2: #221f1b;
+  --surface-3: #2a2621;
+  --line: #8a7f70;
+  --line-subtle: #352f29;
+  --text: #b0a796;
+  --text-muted: #9c9384;
+  --text-subtle: #9a9182;
+  --disabled-bg: #221f1b;
+  --disabled-text: #958c7d;
+
+  --accent: #009f90;
+  --accent-hover: #26ada1;
+  --accent-active: #008f82;
+  --on-accent: #100e0c;
+  --scrim: #000000;
+
+  --ok: #4aae42;
+  --warn: #d7a434;
+  --danger: #f67b5a;
+  --info: #009f90;
+
+  --tag-1: #f27f47;
+  --tag-2: #d8a53f;
+  --tag-3: #32ac4e;
+  --tag-4: #459090;
+  --tag-5: #b065ff;
+  --tag-6: #6c8afd;
+  --tag-7: #a17b94;
+  --tag-8: #806e51;
+
+  --status-relevant: #e2307f;
+  --status-relevant-on: #100e0c;
+  --status-bookmark: #9bb58b;
+  --status-bookmark-on: #100e0c;
+  --status-excluded: #aeabb7;
+  --status-excluded-on: #100e0c;
+  --status-needs-review: #27bce2;
+  --status-needs-review-on: #100e0c;
+  --status-report: #8770b1;
+  --status-report-on: #100e0c;
+  /* Dim text sits close to the surfaces, so the tints under body text are lighter (review #109
+     P2: the 35% search hit was 3.7:1 on the viewer pane; 20% gives ≥ 4.5 on every surface). */
+  --hit-bg: color-mix(in srgb, var(--warn) 20%, transparent);
+  --selection-bg: color-mix(in srgb, var(--accent) 20%, transparent);
+
+  --shadow-pop: 0 8px 24px rgb(0 0 0 / 0.5), 0 0 0 1px rgb(0 0 0 / 0.25);
+}
+
+/* Print always uses the light palette (white paper for surface-0), whatever the mode. Keep the
+   other values identical to the light block above; this block must stay last. */
 @media print {
   :root,
   :root[data-theme] {
     color-scheme: light;
+    --focus-width: 2px;
     --surface-0: #ffffff;
     --surface-1: #ffffff;
     --surface-2: #eaeef3;
@@ -188,32 +419,32 @@
     --disabled-bg: #eaeef3;
     --disabled-text: #4f5a66;
     --bg-selected: color-mix(in srgb, var(--accent) 12%, var(--surface-1));
-    --accent: #1a63c2;
-    --accent-hover: #1757aa;
-    --accent-active: #134a91;
+    --accent: #2063d5;
+    --accent-hover: #1c57bb;
+    --accent-active: #184ba2;
     --on-accent: #ffffff;
     --scrim: #000000;
-    --ok: #176e3e;
-    --warn: #7c580d;
-    --danger: #b63131;
-    --info: #1a63c2;
-    --tag-1: #b63131;
-    --tag-2: #87600f;
-    --tag-3: #1b7a45;
-    --tag-4: #177283;
-    --tag-5: #1a63c2;
-    --tag-6: #5f4bc0;
-    --tag-7: #a03e8e;
-    --tag-8: #6e6350;
-    --status-relevant: #b63131;
+    --ok: #3e531f;
+    --warn: #7b5812;
+    --danger: #ba2c31;
+    --info: #2063d5;
+    --tag-1: #c42626;
+    --tag-2: #7b5715;
+    --tag-3: #547711;
+    --tag-4: #118fbe;
+    --tag-5: #4072d2;
+    --tag-6: #6444e3;
+    --tag-7: #c436d7;
+    --tag-8: #4e463c;
+    --status-relevant: #9e328e;
     --status-relevant-on: #ffffff;
-    --status-bookmark: #1b7a45;
+    --status-bookmark: #057c50;
     --status-bookmark-on: #ffffff;
-    --status-excluded: #a5520c;
+    --status-excluded: #6d6e75;
     --status-excluded-on: #ffffff;
-    --status-needs-review: #1a63c2;
+    --status-needs-review: #05525a;
     --status-needs-review-on: #ffffff;
-    --status-report: #6c4bbf;
+    --status-report: #040196;
     --status-report-on: #ffffff;
     --shadow-pop: none;
   }
@@ -221,12 +452,29 @@
 
 /* Aliases — same values, older names (no new colours). Derived tints are colour-mix of
    theme tokens (no literal colour of their own; scripts/check-contrast.mjs resolves them):
-   selected row/tree item = accent 12% over surface-0; hover = text 4% over whatever is below. */
+   selected row/tree item = accent 12% over surface-0; hover = text 4% over whatever is below.
+   Component tints (badges, text selection, search hit and highlights) live here too, so the
+   contrast gate checks the text drawn on them in every mode (review #109). */
 :root {
   --bg-selected: color-mix(in srgb, var(--accent) 12%, var(--surface-0));
   --bg-hover: color-mix(in srgb, var(--text) 4%, transparent);
   /* Caution box in dialogs (review #4): 10% warn over the dialog surface. */
   --caution-bg: color-mix(in srgb, var(--warn) 10%, var(--surface-1));
+  /* Input / select / textarea edge (F5): the full control line, ≥ 3:1 on every surface. */
+  --field-edge: var(--line);
+  /* Search keyword in the viewer (`.viewer-hit`): 35% warn under body text (저조도: 20%). */
+  --hit-bg: color-mix(in srgb, var(--warn) 35%, transparent);
+  /* Hex byte / char highlight and the highlighted table row in the viewer. */
+  --hl-bg: color-mix(in srgb, var(--accent) 30%, transparent);
+  --hl-row-bg: color-mix(in srgb, var(--accent) 22%, transparent);
+  /* Text selection (::selection) under body text (저조도: 20%). */
+  --selection-bg: color-mix(in srgb, var(--accent) 35%, transparent);
+  /* Status badges (.badge.ok/warn/danger/info): the semantic colour as text on its own 12% tint
+     (16–18% put high-contrast and light/print badges under their text minimum, review #109). */
+  --badge-ok-bg: color-mix(in srgb, var(--ok) 12%, transparent);
+  --badge-warn-bg: color-mix(in srgb, var(--warn) 12%, transparent);
+  --badge-danger-bg: color-mix(in srgb, var(--danger) 12%, transparent);
+  --badge-info-bg: color-mix(in srgb, var(--info) 12%, transparent);
   --bg: var(--surface-0);
   --bg-panel: var(--surface-1);
   --bg-raised: var(--surface-2);

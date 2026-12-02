@@ -2121,30 +2121,77 @@ def run_ocr_batch(ctx: AnalysisContext) -> None:
 
 OCR_DETAIL_KEYS = ("source_path", "text", "text_length", "confidence", "language", "elapsed_ms", "status", "error", "error_detail")
 _OCR_INDEX_LOCK = threading.Lock()
-_OCR_INDEX_CACHE: OrderedDict[tuple[str, int, int, int], dict[str, dict[str, object]]] = OrderedDict()
+_OCR_INDEX_CACHE: OrderedDict[tuple[str, int, int, int], _OcrIndex] = OrderedDict()
 OCR_INDEX_CACHE_MAX_ENTRIES = 16
 
 
-def _ocr_index(rows_path: Path, row_count: int) -> dict[str, dict[str, object]]:
-    """``source_path`` key -> details of the first ``row_count`` records (never a line still being written)."""
+def _exact_path_keys(value: object) -> list[str]:
+    """NFC spelling of ``value`` as given and, for an absolute path, of its resolved form (case and separators kept)."""
+    text = str(value or "")
+    keys = [unicodedata.normalize("NFC", text)]
+    if text and os.path.isabs(text):
+        try:
+            resolved = unicodedata.normalize("NFC", str(Path(text).resolve()))
+        except (OSError, RuntimeError, ValueError):
+            resolved = None
+        if resolved is not None and resolved not in keys:
+            keys.append(resolved)
+    return keys
+
+
+class _OcrIndex:
+    """Rows of one ``ocr-batch`` by exact source path, plus loose aliases (case, separators) to every exact path."""
+
+    __slots__ = ("aliases", "exact")
+
+    def __init__(self) -> None:
+        self.exact: dict[str, dict[str, object]] = {}
+        self.aliases: dict[str, set[str]] = {}
+
+    def add(self, source_path: object, details: dict[str, object]) -> None:
+        exact_keys = _exact_path_keys(source_path)
+        for key in exact_keys:
+            self.exact[key] = details
+        for alias in _row_path_keys(source_path):
+            self.aliases.setdefault(alias, set()).add(exact_keys[0])
+
+    def find(self, source_path: object) -> dict[str, object] | None:
+        """The row recorded for exactly ``source_path``; an alias only when it names one recorded path.
+
+        Two distinct files (``Page.png``/``page.png``, a literal backslash
+        name and a subdirectory) share a loose alias: when the request matches
+        neither exactly, the result is ambiguous and nothing is returned.
+        """
+        for key in _exact_path_keys(source_path):
+            if key in self.exact:
+                return self.exact[key]
+        candidates: set[str] = set()
+        for alias in _row_path_keys(source_path):
+            candidates |= self.aliases.get(alias, set())
+        if len(candidates) == 1:
+            return self.exact[next(iter(candidates))]
+        return None
+
+
+def _ocr_index(rows_path: Path, row_count: int) -> _OcrIndex:
+    """Index of the first ``row_count`` records (never a line still being written)."""
+    index = _OcrIndex()
     try:
         stat = rows_path.stat()
     except OSError:
-        return {}
+        return index
     key = (str(rows_path), row_count, stat.st_size, stat.st_mtime_ns)
     with _OCR_INDEX_LOCK:
         cached = _OCR_INDEX_CACHE.get(key)
         if cached is not None:
             _OCR_INDEX_CACHE.move_to_end(key)
             return cached
-    index: dict[str, dict[str, object]] = {}
     for record_index, _offset, row, _line in iter_jsonl_records(rows_path):
         if record_index >= row_count:
             break
         details = row.get("details") if isinstance(row, Mapping) else None
         if isinstance(details, Mapping) and details.get("source_path"):
-            for path_key in _row_path_keys(details["source_path"]):
-                index[path_key] = dict(details)
+            index.add(details["source_path"], dict(details))
     with _OCR_INDEX_LOCK:
         _OCR_INDEX_CACHE[key] = index
         while len(_OCR_INDEX_CACHE) > OCR_INDEX_CACHE_MAX_ENTRIES:
@@ -2165,17 +2212,16 @@ def find_ocr_result(
     text then wins over a newer failure). ``states`` is the run's analysis
     list (newest first), taken once per batch by callers that loop. The
     image viewer calls this before reporting "no OCR sidecar", so a batch OCR
-    is never repeated for the same image.
+    is never repeated for the same image. The returned ``source_path`` is the
+    recorded row's own path, never the request's spelling.
     """
-    keys = _row_path_keys(source_path)
     if states is None:
         states = ANALYSIS_RUNNER.list_states(output_dir)
     for state in states:
         if state.get("kind") != "ocr-batch" or state.get("status") not in {"completed", "cancelled", "running"}:
             continue
         rows_path = analyses_root(output_dir) / str(state.get("analysis_id")) / ROWS_FILE_NAME
-        index = _ocr_index(rows_path, int(state.get("row_count") or 0))
-        found = next((index[key] for key in keys if key in index), None)
+        found = _ocr_index(rows_path, int(state.get("row_count") or 0)).find(source_path)
         if found is None:
             continue
         if found.get("status") == "failed" and not include_failed:

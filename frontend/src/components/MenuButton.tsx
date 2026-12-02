@@ -10,14 +10,17 @@ import { useEscape } from "../a11y/focus";
 import { Icon, type IconName } from "../icons";
 import { keyLabel } from "../shortcuts";
 import "./popover.css";
+import { isVerdictStatus, VerdictShape } from "./VerdictGlyph";
 
 export interface MenuItem {
   id: string;
   label: string;
   /** Korean reason the item cannot run; the item stays listed. */
   disabledReason?: string;
-  /** Toggle items (menuitemcheckbox): current state. */
+  /** Toggle items (menuitemcheckbox, or menuitemradio with `radio`): current state. */
   checked?: boolean;
+  /** One choice of a group (colour mode): role menuitemradio. */
+  radio?: boolean;
   /** `data-command` of the item (tests, e2e). */
   command?: string;
   /** Colour hint for review-status items (status dot). */
@@ -180,8 +183,8 @@ export function MenuButton({
             const content = (
               <>
                 <span className="menu-item-lead" aria-hidden="true">
-                  {item.status ? (
-                    <span className="status-dot" data-status={item.status} />
+                  {isVerdictStatus(item.status) ? (
+                    <VerdictShape status={item.status} />
                   ) : item.icon ? (
                     <Icon name={item.icon} />
                   ) : null}
@@ -212,6 +215,10 @@ export function MenuButton({
                 ) : null}
                 {item.checked === undefined ? (
                   <button role="menuitem" {...common}>
+                    {content}
+                  </button>
+                ) : item.radio ? (
+                  <button role="menuitemradio" aria-checked={item.checked} {...common}>
                     {content}
                   </button>
                 ) : (

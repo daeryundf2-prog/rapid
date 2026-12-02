@@ -177,7 +177,7 @@ class MacosCollectorTests(unittest.TestCase):
                 attach=True,
             )
             manifest_path = Path(str(payload["summary"]["manifest_path"]))
-            manifest = json.loads(manifest_path.read_text())
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
 
         self.assertEqual(payload["summary"]["status"], "collected")
         self.assertEqual(payload["summary"]["core_dump_saved_count"], 1)

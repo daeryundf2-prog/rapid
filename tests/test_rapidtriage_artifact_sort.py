@@ -8,12 +8,14 @@ import time
 import unittest
 from array import array
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 try:
     from fastapi.testclient import TestClient
 
-    from rapidtriage.api.app import artifact_sort, create_app
+    from rapidtriage.api.app import artifact_sort, create_app, routes_runs
+    from rapidtriage.api.app.routes_runs import unknown_artifact_kinds
 
     HAS_FASTAPI = True
 except ModuleNotFoundError:  # pragma: no cover - optional dependency
@@ -95,6 +97,18 @@ class ArtifactSortApiTests(unittest.TestCase):
         body = wait_ready(lambda: self.get(**params)["artifacts"]["eventlog"])
         self.assertEqual(body["sort"]["status"], "ready", body["sort"])
         return body
+
+    def test_unknown_kind_is_a_422_not_an_empty_page(self) -> None:
+        # A typo or a stale link must not read as "this run has no such data".
+        response = self.client.get(
+            f"/api/runs/{self.run_id}/artifacts", params={"kind": "windows.browser", "view": "list"}
+        )
+        self.assertEqual(response.status_code, 422, response.text)
+        # The answer names the value the caller sent, so the mistyped kind is visible without a guess.
+        self.assertIn("windows.browser", response.json()["detail"])
+        known = self.client.get(f"/api/runs/{self.run_id}/artifacts", params={"kind": "browser", "view": "list"})
+        self.assertEqual(known.status_code, 200, known.text)
+        self.assertIn("browser", known.json()["artifacts"])
 
     def test_building_response_then_ready_order(self) -> None:
         gate = threading.Event()
@@ -561,6 +575,84 @@ class SortIndexCacheTests(unittest.TestCase):
             self.assertEqual(list(index.ascending), [1, 0])
             rows = list(artifact_sort.read_rows_at(records, index, [1], profiles))
             self.assertEqual(rows[0][1]["details"]["name"], "alpha")
+
+
+@unittest.skipUnless(HAS_FASTAPI, "fastapi is required for the artifacts API tests")
+class UnknownArtifactKindRuleTests(unittest.TestCase):
+    """The rule behind the 422: which requested kinds this run cannot serve."""
+
+    def test_finished_run_names_only_unknown_kinds(self) -> None:
+        outputs = {"artifacts_browser": "page", "summary": "summary"}
+        self.assertEqual(unknown_artifact_kinds({"browser"}, outputs, None), [])
+        self.assertEqual(
+            unknown_artifact_kinds({"windows.browser"}, outputs, None), ["windows.browser"]
+        )
+
+    def test_live_plan_pending_kind_is_not_unknown(self) -> None:
+        # The plan names a provider whose output has not appeared yet: the same request
+        # succeeds once it finishes, so it must not answer 422 now.
+        live = {"available_kinds": [], "pending_kinds": ["eventlog"]}
+        self.assertEqual(unknown_artifact_kinds({"eventlog"}, {}, live, plan_known=True), [])
+
+    def test_live_run_without_reading_the_plan_does_not_guess(self) -> None:
+        # plan_known=False: the server holds part of the kind list only, so it must not call
+        # a provider's not-yet-written output unknown.
+        live = {"available_kinds": ["browser"], "pending_kinds": []}
+        self.assertEqual(unknown_artifact_kinds({"eventlog"}, {}, live), [])
+
+    def test_live_run_with_a_plan_still_names_a_typo(self) -> None:
+        live = {"available_kinds": ["browser"], "pending_kinds": ["eventlog"]}
+        self.assertEqual(
+            unknown_artifact_kinds({"brower"}, {}, live, plan_known=True), ["brower"]
+        )
+
+    def test_live_run_with_every_output_ready_still_names_a_typo(self) -> None:
+        # The plan was read and nothing is pending: the kind list is complete, so a typo is
+        # still a typo even before the run summary is written.
+        live = {"available_kinds": ["browser"], "pending_kinds": []}
+        self.assertEqual(
+            unknown_artifact_kinds({"brower"}, {}, live, plan_known=True), ["brower"]
+        )
+
+    def test_route_passes_the_live_block_to_the_rule(self) -> None:
+        # The live block is what keeps a pending kind from answering 422: cover the wiring,
+        # not only the rule (a route that always passed live=None would slip through).
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        store = RunJobStore()
+        store._jobs["livecase"] = SimpleNamespace(
+            summary=None, status="running", run_id="livecase", output_dir=Path(temp.name)
+        )
+        store.provisional_outputs = lambda run_id: {}
+        live_block = {
+            "available_kinds": ["browser"],
+            "pending_kinds": ["eventlog"],
+            "files_available": False,
+            # kind_states come from the plan: a non-empty map means the kind list is known.
+            "kind_states": {"eventlog": {"state": "running"}},
+        }
+        client = TestClient(create_app(store, auth_token=TOKEN), headers={"X-RapidTriage-Token": TOKEN})
+        with patch.object(routes_runs, "live_run_block", lambda *args, **kwargs: dict(live_block)):
+            pending = client.get("/api/runs/livecase/artifacts", params={"kind": "eventlog", "view": "list"})
+            self.assertEqual(pending.status_code, 200, pending.text)
+            typo = client.get("/api/runs/livecase/artifacts", params={"kind": "brower", "view": "list"})
+            self.assertEqual(typo.status_code, 422, typo.text)
+            self.assertIn("brower", typo.json()["detail"])
+        # Without the plan the kind list is only partly known (and nothing is pending yet):
+        # no false 422 while it loads.
+        unplanned = {**live_block, "kind_states": {}, "pending_kinds": []}
+        # A provider the plan gave up on is pending but will never write its output: its kind
+        # is unknown now, matching a finished run that has no such output.
+        abandoned = {**live_block, "kind_states": {"eventlog": {"state": "skipped"}}}
+        with patch.object(routes_runs, "live_run_block", lambda *args, **kwargs: dict(abandoned)):
+            gone = client.get("/api/runs/livecase/artifacts", params={"kind": "eventlog", "view": "list"})
+            self.assertEqual(gone.status_code, 422, gone.text)
+            self.assertIn("eventlog", gone.json()["detail"])
+        with patch.object(routes_runs, "live_run_block", lambda *args, **kwargs: dict(unplanned)):
+            early = client.get("/api/runs/livecase/artifacts", params={"kind": "eventlog", "view": "list"})
+            self.assertEqual(early.status_code, 200, early.text)
+            early_typo = client.get("/api/runs/livecase/artifacts", params={"kind": "brower", "view": "list"})
+            self.assertEqual(early_typo.status_code, 200, early_typo.text)
 
 
 if __name__ == "__main__":

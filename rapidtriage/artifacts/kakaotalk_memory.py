@@ -26,10 +26,11 @@ import re
 import tempfile
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
+from typing import Any
 
 from ..core.kakaotalk_residue_memory import RESIDUE_SOURCE_KINDS
 from ..core.models import ArtifactRecord
-from ._walk import iter_evidence_paths
+from ._walk import sorted_evidence_files
 from .memory import parse_minidump, safe_memory_source_hashes
 
 PARSER_VERSION = "kakaotalk-memory-auto-v1"
@@ -40,6 +41,8 @@ MAX_ANALYSED_DUMPS = 64
 MAX_IN_MEMORY_DUMP_BYTES = 1024 * 1024 * 1024
 SEGMENTED_NOT_APPLIED = ("runtime-key-store-nodes", "postpatch-ikm", "postpatch-v2-dek-derivation")
 MAX_MESSAGE_ROWS = 1000
+# max_message_residues of the SQLCipher probe in a run (the memory carve reports the messages).
+PROBE_MESSAGE_RESIDUES = 1
 KAKAO_PROCESS_IMAGE = "kakaotalk.exe"
 KAKAO_COLLECT_NAME = re.compile(r"^kakaotalk_\d+\.dmp$", re.IGNORECASE)
 RAW_DUMP_SUFFIXES = (".dmp", ".dump", ".raw", ".mem")
@@ -78,9 +81,12 @@ class KakaoTalkMemoryProvider:
         segmented = [Path(str(dump["path"])) for dump in analysed if is_segmented(dump)]
         analyses = run_kakaotalk_memory_analyses(root, whole, [*residue_sources, *segmented])
         carve = analyses["carve"]
+        engine_fields = dict(analyses.get("memscan") or {})
         for dump in analysed:
             yield build_dump_record(
-                dump, analysis_counts=count_hits_for_source(carve, str(dump["path"]))
+                dump,
+                analysis_counts=count_hits_for_source(carve, str(dump["path"])),
+                engine_fields=engine_fields if is_segmented(dump) else {},
             )
         yield from build_analysis_rows(analyses)
 
@@ -94,11 +100,7 @@ def discover_kakaotalk_memory_sources(
 ) -> tuple[list[dict[str, object]], list[Path]]:
     dumps: list[dict[str, object]] = []
     residue: list[Path] = []
-    for path in sorted(
-        iter_evidence_paths(root, "*"), key=lambda item: str(item).lower()
-    ):
-        if not path.is_file():
-            continue
+    for path in sorted_evidence_files(root):
         if path.name.lower() in RESIDUE_SOURCE_KINDS:
             residue.append(path.resolve())
             continue
@@ -217,36 +219,58 @@ def run_kakaotalk_memory_analyses(
 ) -> dict[str, dict[str, object]]:
     # core.kakaotalk -> core.docs -> artifacts would be circular at module import time.
     from ..core.kakaotalk import (
+        DEFAULT_MEMORY_SQLCIPHER_KEY_RESIDUE_LIMIT,
         DEFAULT_MEMORY_SQLITE_MAX_CARVE_BYTES,
         DEFAULT_MEMORY_SQLITE_MAX_HITS,
+        ResidueCarveAnalysis,
+        ResidueKeyStoreAnalysis,
+        ResidueProbeAnalysis,
         build_kakaotalk_memory_carve_payload,
+        find_kakaotalk_key_store_files,
         run_kakaotalk_key_store_inspect,
         run_kakaotalk_sqlcipher_probe,
     )
+    from ..core.kakaotalk_residue_memory import run_residue_pass
 
+    carve_options: dict[str, Any] = {
+        "carve_dir": None,
+        "max_hits": DEFAULT_MEMORY_SQLITE_MAX_HITS,
+        "max_carve_bytes": DEFAULT_MEMORY_SQLITE_MAX_CARVE_BYTES,
+        "include_row_preview": False,
+        "max_rows_per_table": 0,
+        "max_message_residues": MAX_MESSAGE_ROWS,
+        "include_message_preview": True,
+        "write_carves": False,
+    }
+    # One read of the residue sources serves all three analyses below; each checks that the
+    # analysis it is handed was set up exactly as it would set up its own.
+    residue_carve = ResidueCarveAnalysis(**carve_options)
+    # key_limit: the probe's max_keys (run_kakaotalk_sqlcipher_probe's default).
+    residue_probe = ResidueProbeAnalysis(
+        max_messages=PROBE_MESSAGE_RESIDUES,
+        include_message_preview=False,
+        key_limit=DEFAULT_MEMORY_SQLCIPHER_KEY_RESIDUE_LIMIT,
+    )
+    residue_key_store = ResidueKeyStoreAnalysis(find_kakaotalk_key_store_files(root.expanduser().resolve()))
+    engine = run_residue_pass(residue_sources, [residue_carve, residue_probe, residue_key_store])
     with tempfile.TemporaryDirectory(prefix="rapidtriage-kakao-memory-") as temp_dir:
         output_dir = Path(temp_dir)
         carve = build_kakaotalk_memory_carve_payload(
             root=root,
             output=output_dir / "carve.json",
-            carve_dir=None,
-            max_hits=DEFAULT_MEMORY_SQLITE_MAX_HITS,
-            max_carve_bytes=DEFAULT_MEMORY_SQLITE_MAX_CARVE_BYTES,
-            include_row_preview=False,
-            max_rows_per_table=0,
-            max_message_residues=MAX_MESSAGE_ROWS,
-            include_message_preview=True,
-            write_carves=False,
+            **carve_options,
             command="run-kakaotalk-memory",
             sources=dumps,
             residue_sources=residue_sources,
+            residue_analysis=residue_carve,
         )
         probe = run_kakaotalk_sqlcipher_probe(
             root,
             output=output_dir / "probe.json",
-            max_message_residues=1,
+            max_message_residues=PROBE_MESSAGE_RESIDUES,
             memory_sources=dumps,
             residue_sources=residue_sources,
+            residue_analysis=residue_probe,
         )
         key_store = run_kakaotalk_key_store_inspect(
             root,
@@ -254,8 +278,15 @@ def run_kakaotalk_memory_analyses(
             max_memory_sources=len(dumps) or 1,
             memory_sources=dumps,
             residue_sources=residue_sources,
+            residue_analysis=residue_key_store,
         )
-    return {"carve": carve, "probe": probe, "key_store": key_store}
+    return {
+        "carve": carve,
+        "probe": probe,
+        "key_store": key_store,
+        # native_memscan_engine* of the residue pass (empty when Python ran it as configured).
+        "memscan": engine.row_fields() if engine is not None else {},
+    }
 
 
 def count_hits_for_source(
@@ -306,6 +337,7 @@ def build_dump_record(
     *,
     analysis_counts: Mapping[str, int],
     skip_reason: str = "",
+    engine_fields: Mapping[str, object] | None = None,
 ) -> ArtifactRecord:
     path = Path(str(dump["path"]))
     size = int(dump.get("size") or 0)
@@ -338,6 +370,8 @@ def build_dump_record(
                 "overlapping segments like hiberfil/pagefile residue"
             )
             details["not_applied"] = list(SEGMENTED_NOT_APPLIED)
+            # The residue pass that scanned it (native_memscan_engine*, see rapidtriage.core.memscan).
+            details.update(engine_fields or {})
         else:
             details["analysis_mode"] = "whole-file"
     elif skip_reason:
@@ -382,16 +416,22 @@ def build_analysis_rows(
     carve = analyses["carve"]
     probe = analyses["probe"]
     key_store = analyses["key_store"]
+    # native_memscan_engine* on every row the residue pass produced (none when Python ran it as
+    # configured); never part of the artifact id.
+    engine_fields: dict[str, object] = dict(analyses.get("memscan") or {})
     residue = (
         carve.get("residue_memory")
         if isinstance(carve.get("residue_memory"), Mapping)
         else {}
     )
-    messages = [
-        *list_of(carve, "chat_message_residues"),
-        *list_of(residue, "chat_message_residues"),
-    ]
-    for item in messages[:MAX_MESSAGE_ROWS]:
+
+    def tagged(key: str, source: Mapping[str, object]) -> list[tuple[Mapping[str, object], dict[str, object]]]:
+        """Items of a whole-dump list, then of the residue list, each with its engine fields."""
+        return [(item, {}) for item in list_of(source, key)] + [
+            (item, engine_fields) for item in list_of(residue, key)
+        ]
+
+    for item, fields in tagged("chat_message_residues", carve)[:MAX_MESSAGE_ROWS]:
         yield ArtifactRecord(
             provider=KakaoTalkMemoryProvider.name,
             artifact_type="kakaotalk-memory-message-residue",
@@ -411,12 +451,10 @@ def build_analysis_rows(
                 "timestamp": item.get("send_at_utc", ""),
                 "reportability": "triage",
                 "validation_guidance": TRIAGE_NOTE,
+                **fields,
             },
         )
-    for item in [
-        *list_of(carve, "sqlcipher_key_residues"),
-        *list_of(residue, "sqlcipher_key_residues"),
-    ]:
+    for item, fields in tagged("sqlcipher_key_residues", carve):
         yield ArtifactRecord(
             provider=KakaoTalkMemoryProvider.name,
             artifact_type="kakaotalk-memory-key-residue",
@@ -432,9 +470,10 @@ def build_analysis_rows(
                 "context_terms": item.get("context_terms", []),
                 "raw_key_redacted": True,
                 "reportability": "triage",
+                **fields,
             },
         )
-    for item in [*list_of(carve, "entries"), *list_of(residue, "entries")]:
+    for item, fields in tagged("entries", carve):
         yield ArtifactRecord(
             provider=KakaoTalkMemoryProvider.name,
             artifact_type="kakaotalk-memory-sqlite-carve",
@@ -456,6 +495,7 @@ def build_analysis_rows(
                     if isinstance(table, Mapping)
                 ],
                 "reportability": "triage",
+                **fields,
             },
         )
     for source in list_of(residue, "sources"):
@@ -468,6 +508,7 @@ def build_analysis_rows(
                 "parser": COLLECTOR_KIND,
                 "parser_version": PARSER_VERSION,
                 **source,
+                **engine_fields,
             },
         )
     yield ArtifactRecord(
@@ -500,6 +541,7 @@ def build_analysis_rows(
                 for entry in list_of(key_store, "key_stores")
                 for hit in entry.get("residue_memory_hits") or []
             ],
+            **engine_fields,
         },
     )
 

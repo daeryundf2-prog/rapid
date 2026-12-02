@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import tempfile
@@ -196,6 +197,69 @@ class PersistFailureTests(unittest.TestCase):
         request = RunRequest(root="r", mode="fraud", case_db=False)
         self.assertFalse(RunRequest.from_dict(request.to_dict()).case_db)
         self.assertTrue(RunRequest.from_dict({"root": "r", "mode": "fraud"}).case_db)
+
+
+class CollectionAttributionTests(unittest.TestCase):
+    """D30 #1: a case DB holding two acquisitions answers for the requested one only."""
+
+    def import_two(self, root: Path, order: tuple[str, ...], *, legacy: bool = False) -> dict[str, dict]:
+        """Import synthetic acquisitions in ``order``; ``legacy`` omits the attribution record (older DBs)."""
+        from rapidtriage.core.case_db import open_case_database
+
+        db_path = root / CASE_DB_FILE_NAME
+        database = open_case_database(db_path)
+        summaries = {}
+        for marker in order:
+            folder = root / marker
+            folder.mkdir()
+            artifact = folder / "rows.json"
+            row = {"artifact_type": "demonstration", "path": f"{marker}.txt", "details": {"message": "sharedword"}}
+            artifact.write_text(json.dumps({"artifacts": [row]}), encoding="utf-8")
+            summary = {
+                "root": str(folder),
+                "output_dir": str(root),
+                "outputs": {"artifacts_synthetic": str(artifact), "case_db": str(db_path)},
+            }
+            with mock.patch(
+                "rapidtriage.core.case_db.database.run_import_attribution",
+                return_value={},
+            ) if legacy else contextlib.nullcontext():
+                database.import_run_output(summary, case_id="same-synthetic-case", hash_files=False)
+            summaries[marker] = summary
+        return summaries
+
+    def paths(self, summary: dict, *, use_case_db: bool) -> tuple[str, list[tuple[str, str]]]:
+        out = run_unified_search(
+            summary, ["sharedword"], sources=["artifacts"], include_analysis=False,
+            include_ocr=False, use_case_db=use_case_db,
+        )
+        return out["backend"], [(match["path"], match["pointer"]) for match in out["matches"]]
+
+    def test_each_acquisition_gets_its_own_rows_in_either_import_order(self) -> None:
+        for order in (("first", "second"), ("second", "first")):
+            with tempfile.TemporaryDirectory() as tmp_dir:
+                summaries = self.import_two(Path(tmp_dir), order)
+                for marker, summary in summaries.items():
+                    scan_backend, scanned = self.paths(summary, use_case_db=False)
+                    fts_backend, indexed = self.paths(summary, use_case_db=True)
+                    self.assertEqual(scan_backend, "scan")
+                    self.assertEqual(fts_backend, "fts")
+                    self.assertEqual(scanned, [(f"{marker}.txt", "/artifacts/0")])
+                    self.assertEqual(indexed, scanned, (order, marker))
+
+    def test_unattributable_legacy_sources_fall_back_to_the_scan(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            summaries = self.import_two(Path(tmp_dir), ("first", "second"), legacy=True)
+            backend, indexed = self.paths(summaries["first"], use_case_db=True)
+            self.assertEqual(backend, "scan")
+            self.assertEqual(indexed, [("first.txt", "/artifacts/0")])
+
+    def test_a_single_legacy_source_of_the_same_root_still_uses_the_index(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            summaries = self.import_two(Path(tmp_dir), ("first",), legacy=True)
+            self.assertEqual(self.paths(summaries["first"], use_case_db=True), ("fts", [("first.txt", "/artifacts/0")]))
+            moved = {**summaries["first"], "root": str(Path(tmp_dir) / "elsewhere")}
+            self.assertEqual(self.paths(moved, use_case_db=True)[0], "scan")
 
 
 def write_synthetic_run(root: Path, *, events: int, needle_every: int) -> dict:

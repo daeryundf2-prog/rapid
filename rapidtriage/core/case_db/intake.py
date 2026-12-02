@@ -49,7 +49,11 @@ EVIDENCE_INTAKE_COLUMNS = (
     ("evidence_source", "hash_expected", "TEXT NOT NULL DEFAULT ''"),
     ("evidence_source", "hash_status", "TEXT NOT NULL DEFAULT ''"),
     ("evidence_source", "hash_message", "TEXT NOT NULL DEFAULT ''"),
+    # The algorithm the expected value was compared with (md5 / sha1 / sha256; "" = no comparison).
+    ("evidence_source", "hash_algorithm", "TEXT NOT NULL DEFAULT ''"),
 )
+# Expected-value length → algorithm, the rule the hash worker compares by.
+EXPECTED_HASH_ALGORITHMS = {32: "md5", 40: "sha1", 64: "sha256"}
 
 # One statement per blank-line-separated block (apply_intake_schema executes them one by one).
 INTAKE_SCHEMA_SQL = """
@@ -137,6 +141,17 @@ HASH_STATUS_LABELS = {
     "failed": "해시 계산 실패",
     "interrupted": "해시 계산 중단됨 (서버 재시작)",
 }
+
+#: Evidence rows with ``hash_checked_at``: the audit time of the last finished hash (the console's
+#: integrity seal shows a match as a result of that time, not as a present-tense claim).
+_EVIDENCE_SELECT = """
+    SELECT e.*, (
+        SELECT MAX(a.timestamp) FROM audit_event a
+        WHERE a.action = 'evidence.hash' AND a.target_type = 'evidence_source' AND a.target_id = e.citation_id
+          AND json_extract(a.params_json, '$.status') IN ('matched', 'computed', 'mismatched', 'failed')
+    ) AS hash_checked_at
+    FROM evidence_source e
+"""
 
 CASE_FIELDS = ("case_number", "name", "case_type", "examiner", "requester", "organization", "description", "status")
 
@@ -423,6 +438,14 @@ class CaseIntake:
     def _evidence_payload(row: sqlite3.Row) -> dict[str, object]:
         data = _row_dict(row)
         status = str(data.get("hash_status") or "not-requested")
+        expected = str(data.get("hash_expected") or "")
+        # Only a finished comparison has one; a row hashed before the column existed was compared
+        # by the same expected-length rule.
+        compared = (
+            str(data.get("hash_algorithm") or "") or EXPECTED_HASH_ALGORITHMS.get(len(expected), "")
+            if status in ("matched", "mismatched")
+            else ""
+        )
         return {
             "citation_id": data["citation_id"],
             "case_id": data["case_id"],
@@ -432,15 +455,19 @@ class CaseIntake:
             "path": data.get("original_path") or "",
             "size_bytes": data.get("size_bytes"),
             "hash_verify": bool(data.get("hash_verify")),
-            "hash_expected": data.get("hash_expected") or "",
+            "hash_expected": expected,
             "hash_status": status,
             "hash_status_label": HASH_STATUS_LABELS.get(status, status),
             "hash_message": data.get("hash_message") or "",
+            # The algorithm the expected value was compared with ("" = no comparison was made):
+            # the seal labels a match with this one, not with SHA-256 (audit 2026-11-29 #9).
+            "hash_compared_algorithm": compared,
             "hashes": {
                 key: data.get(f"hash_{key}")
                 for key in ("md5", "sha1", "sha256")
                 if data.get(f"hash_{key}")
             },
+            "hash_checked_at": data.get("hash_checked_at"),
             "added_at": data.get("added_at"),
         }
 
@@ -503,14 +530,14 @@ class CaseIntake:
                                      "hash_verify": hash_verify},
             )
             return self._evidence_payload(
-                connection.execute("SELECT * FROM evidence_source WHERE citation_id = ?", (citation_id,)).fetchone()
+                connection.execute(f"{_EVIDENCE_SELECT} WHERE e.citation_id = ?", (citation_id,)).fetchone()
             )
 
     def list_evidence(self, case_id: str) -> list[dict[str, object]]:
         with self.connect() as connection:
             self._case_row(connection, case_id)
             rows = connection.execute(
-                "SELECT * FROM evidence_source WHERE case_id = ? ORDER BY id", (case_id,)
+                f"{_EVIDENCE_SELECT} WHERE e.case_id = ? ORDER BY e.id", (case_id,)
             ).fetchall()
             return [self._evidence_payload(row) for row in rows]
 
@@ -518,7 +545,7 @@ class CaseIntake:
         with self.connect() as connection:
             self._case_row(connection, case_id)
             row = connection.execute(
-                "SELECT * FROM evidence_source WHERE case_id = ? AND citation_id = ?", (case_id, citation_id)
+                f"{_EVIDENCE_SELECT} WHERE e.case_id = ? AND e.citation_id = ?", (case_id, citation_id)
             ).fetchone()
             if row is None:
                 raise CaseNotFoundError("증거를 찾을 수 없습니다")
@@ -526,14 +553,21 @@ class CaseIntake:
 
     def find_evidence_by_path(self, case_id: str, path: str) -> dict[str, object] | None:
         with self.connect() as connection:
-            for row in connection.execute("SELECT * FROM evidence_source WHERE case_id = ? ORDER BY id", (case_id,)):
+            for row in connection.execute(f"{_EVIDENCE_SELECT} WHERE e.case_id = ? ORDER BY e.id", (case_id,)):
                 if row["original_path"] and same_local_path(str(row["original_path"]), path):
                     return self._evidence_payload(row)
             return None
 
     def set_evidence_hash(
-        self, citation_id: str, *, status: str, message: str = "", digests: Mapping[str, str] | None = None
+        self,
+        citation_id: str,
+        *,
+        status: str,
+        message: str = "",
+        digests: Mapping[str, str] | None = None,
+        algorithm: str = "",
     ) -> None:
+        """Store a hash outcome; ``algorithm`` names the digest compared with the expected value."""
         digests = digests or {}
         with self.connect() as connection:
             row = connection.execute(
@@ -544,17 +578,28 @@ class CaseIntake:
             connection.execute(
                 """
                 UPDATE evidence_source
-                SET hash_status = ?, hash_message = ?,
+                SET hash_status = ?, hash_message = ?, hash_algorithm = ?,
                     hash_md5 = COALESCE(?, hash_md5), hash_sha1 = COALESCE(?, hash_sha1),
                     hash_sha256 = COALESCE(?, hash_sha256)
                 WHERE citation_id = ?
                 """,
-                (status, message, digests.get("md5"), digests.get("sha1"), digests.get("sha256"), citation_id),
+                (
+                    status,
+                    message,
+                    algorithm,
+                    digests.get("md5"),
+                    digests.get("sha1"),
+                    digests.get("sha256"),
+                    citation_id,
+                ),
             )
             if status not in ("hashing",):
+                params: dict[str, object] = {"status": status, "message": message, **dict(digests)}
+                if algorithm:
+                    params["compared_algorithm"] = algorithm
                 _audit(
                     connection, str(row[0]), "evidence.hash", target_type="evidence_source", target_id=citation_id,
-                    actor="rapidtriage", params={"status": status, "message": message, **dict(digests)},
+                    actor="rapidtriage", params=params,
                 )
 
     def mark_interrupted_hashes(self, started_before: str) -> list[str]:
@@ -601,7 +646,7 @@ class CaseIntake:
                 actor=actor, params={"previous_status": row["hash_status"]},
             )
             return self._evidence_payload(
-                connection.execute("SELECT * FROM evidence_source WHERE citation_id = ?", (citation_id,)).fetchone()
+                connection.execute(f"{_EVIDENCE_SELECT} WHERE e.citation_id = ?", (citation_id,)).fetchone()
             )
 
     # --- processing snapshots -----------------------------------------------

@@ -21,23 +21,30 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import os
 import shutil
 import sqlite3
 import struct
 import tempfile
 import unittest
+import unittest.mock
 import zipfile
 from contextlib import closing, redirect_stderr, redirect_stdout
 from datetime import datetime, timezone
 from pathlib import Path
 
 from rapidtriage.cli import main
+from rapidtriage.core import review_carryover
+from rapidtriage.core.artifact_store import ARTIFACT_ID_ENGINE_PROVENANCE_PREFIXES
 from rapidtriage.core.case import (
     CASE_SOURCE_SCHEMAS,
     CaseBookmarkError,
     load_source_payload,
     source_row_sha256,
 )
+from rapidtriage.core.case_db import CaseDatabase, update_case_tag
+from rapidtriage.core.files import run_files_scan
+from rapidtriage.core.run.persist import CASE_DB_FILE_NAME, run_case_id
 from rapidtriage.core.schema_validation import load_schema, validate
 from rapidtriage.core.submission import build_submission_manifest
 from tests.test_d16_ntfs_usb import HiveWriter, Key, storage, usb
@@ -377,6 +384,78 @@ class GeneratedSourceSchemaTests(unittest.TestCase):
                     self.assertEqual(timeline["plan_status"], "skipped")
 
 
+class ReplayVerdictProvenanceTests(unittest.TestCase):
+    def test_tag_rename_carries_the_original_verdict_and_a_separate_history_event(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            selection = base / "selection"
+            selection.mkdir()
+            (selection / "sample.txt").write_text("synthetic text", encoding="utf-8")
+            files_json = json.dumps(run_files_scan(selection, inventory_all_files=True))
+
+            def make_run(output: Path) -> tuple[CaseDatabase, dict[str, object]]:
+                output.mkdir()
+                files_path = output / "rapidtriage-files.json"
+                files_path.write_text(files_json, encoding="utf-8")
+                summary_path = output / "rapidtriage-run-summary.json"
+                summary = {"root": str(selection), "outputs": {"files": str(files_path), "summary": str(summary_path)}}
+                summary_path.write_text(json.dumps(summary), encoding="utf-8")
+                database = CaseDatabase(output / CASE_DB_FILE_NAME)
+                database.import_run_output(summary, case_id=run_case_id(output), hash_files=False)
+                return database, summary
+
+            original = base / "original"
+            source, _ = make_run(original)
+            case_id = run_case_id(original)
+            with source.connect() as connection:
+                target_id = str(connection.execute("SELECT id FROM file_record").fetchone()[0])
+            verdict_time = "2025-01-01T10:00:00+00:00"
+            with unittest.mock.patch("rapidtriage.core.case_db.database.now_iso", return_value=verdict_time):
+                source.mark_review(case_id=case_id, target_type="file_record", target_id=target_id,
+                                   status="relevant", tags=["first"], reviewer="reviewer-a")
+            with source.write_transaction() as connection:
+                tag_id = connection.execute("SELECT id FROM case_tag WHERE name = 'first'").fetchone()[0]
+                update_case_tag(connection, case_id, tag_id, name="renamed", actor="reviewer-b")
+
+            for legacy in (False, True):
+                with self.subTest(legacy=legacy):
+                    if legacy:
+                        # A read-only source predating the verdict columns still has the append-only history.
+                        with source.connect() as connection:
+                            connection.execute("ALTER TABLE review_mark DROP COLUMN status_by")
+                            connection.execute("ALTER TABLE review_mark DROP COLUMN status_at")
+                    replay = base / ("legacy-replay" if legacy else "replay")
+                    destination, summary = make_run(replay)
+                    record = review_carryover.carry_review_decisions(
+                        original_output=original, recorded_output_dir=str(original), recorded_root=str(selection),
+                        replay_output=replay, replay_summary=summary,
+                    )
+                    self.assertEqual(record["summary"]["case_db_marks"], {"found": 1, "carried": 1, "not_carried": 0})
+                    with destination.connect() as connection:
+                        mark = connection.execute(
+                            "SELECT reviewer, status, status_by, status_at, tags_json, target_id FROM review_mark"
+                        ).fetchone()
+                        self.assertEqual(tuple(mark[:4]), ("reviewer-b", "relevant", "reviewer-a", verdict_time))
+                        self.assertEqual(json.loads(mark[4]), ["renamed"])
+                        (history,) = connection.execute("SELECT kind, actor, changed_at FROM review_mark_history")
+                        self.assertEqual(tuple(history[:2]), ("carry", "rapidtriage-replay"))
+                        self.assertNotEqual(history[2], verdict_time)
+                        (audit,) = connection.execute("SELECT actor, timestamp FROM audit_event WHERE action = 'review.carried'")
+                        self.assertEqual(tuple(audit), tuple(history[1:]))
+                    # Undoing a later verdict must still identify the author of the verdict being restored.
+                    target = {"target_type": "file_record", "target_id": mark[5]}
+                    changed = destination.mark_review(case_id=run_case_id(replay), **target, status="excluded", reviewer="reviewer-c")
+                    destination.mark_reviews_batch(
+                        case_id=run_case_id(replay), reviewer="reviewer-c",
+                        targets=[{**target, "undo_of_version": changed["version"]}],
+                    )
+                    with destination.connect() as connection:
+                        (undo,) = connection.execute(
+                            "SELECT restored_reviewer, restored_at FROM review_mark_history WHERE kind = 'undo'"
+                        )
+                        self.assertEqual(tuple(undo), ("reviewer-a", verdict_time))
+
+
 @unittest.skipUnless(HAS_FASTAPI, "fastapi is required for RapidTriage API tests")
 class ReplayHandOffTests(unittest.TestCase):
     """Item 3: a replay from the audit carries the review decisions and the image link."""
@@ -457,6 +536,101 @@ class ReplayHandOffTests(unittest.TestCase):
                 self.assertEqual(report.status_code, 200, report.text)
                 for note in [*(note for _kind, _index, note in NOTES), "타임라인 첫 행"]:
                     self.assertEqual(report.json()["markdown"].count(note), 1, note)
+
+    def test_replay_on_another_native_engine_carries_review_decisions(self) -> None:
+        # Which engine decoded a row is provenance, not content (artifact ids leave it out too):
+        # the colleague's installation decodes EVTX and registry hives with another engine.
+        def engine_keys(output: Path, kind: str) -> dict[int, dict[str, object]]:
+            path = output / "artifacts" / f"rapidtriage-artifacts-{kind}.jsonl"
+            rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+            return {
+                index: {key: value for key, value in row["details"].items() if key.startswith(ARTIFACT_ID_ENGINE_PROVENANCE_PREFIXES)}
+                for index, row in enumerate(rows)
+            }
+
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            write_selection(base / "selected")
+            original = base / "run"
+            with unittest.mock.patch.dict(os.environ, {"RAPIDTRIAGE_EVTX_ENGINE": "rust", "RAPIDTRIAGE_REGISTRY_ENGINE": "rust"}):
+                self.assertEqual(run_cli(str(base / "selected"), "--output-dir", str(original), *RUN_ARGS), 0)
+            # The rows that name their engine: the eventlog-file row and the registry-hive row.
+            targets = [
+                {"collection": "artifacts", "kind": kind, "locator": f"/artifacts/{index}"}
+                for kind in ("eventlog", "windows-registry")
+                for index, keys in engine_keys(original, kind).items()
+                if keys
+            ]
+            self.assertEqual(len(targets), 2)
+            client = api_test_client(RunJobStore(), case_db_roots=[temp])
+            with client:
+                response = client.post("/api/runs/import", json={"output_dir": str(original)})
+                run_id = response.json().get("run_id") or response.json()["run"]["run_id"]
+                counts = client.get(f"/api/runs/{run_id}/review-counts").json()
+                response = client.post(
+                    "/api/case-db/review-batch",
+                    json={"database": counts["database"], "case_id": counts["case_id"], "run_id": run_id, "targets": targets,
+                          "note": "엔진 출처가 붙은 행", "reviewer": "ROLE-EXAMINER", "status": "relevant"},
+                )
+                self.assertEqual(response.json().get("updated_count"), 2, response.text)
+
+            replay = base / "replay"
+            with unittest.mock.patch.dict(os.environ, {"RAPIDTRIAGE_EVTX_ENGINE": "python", "RAPIDTRIAGE_REGISTRY_ENGINE": "python"}):
+                self.assertEqual(
+                    run_cli(str(base / "selected"), "--replay-audit", str(original / "rapidtriage-run-audit.json"),
+                            "--output-dir", str(replay)),
+                    0,
+                )
+            for target in targets:
+                index = int(target["locator"].rsplit("/", 1)[1])
+                # Same row, other engine keys (Rust requested, built or not, vs Python pinned: none).
+                self.assertNotEqual(engine_keys(original, target["kind"])[index], engine_keys(replay, target["kind"])[index])
+            carryover = json.loads((replay / "rapidtriage-review-carryover.json").read_text(encoding="utf-8"))
+            self.assertEqual(
+                carryover["summary"]["case_db_marks"], {"found": 2, "carried": 2, "not_carried": 0}, carryover["case_db_marks"]
+            )
+
+    def test_carry_match_leaves_out_only_the_row_engine_keys(self) -> None:
+        # Only the engine keys of the row's details (where artifact ids leave them out) are
+        # provenance; an evidence value nested deeper keeps counting whatever its name.
+        rows = review_carryover._Rows(Path("/out"), "/out", "/root")
+        row = {
+            "artifact_type": "eventlog-event",
+            "details": {"native_evtx_engine": "rust", "native_evtx_engine_requested": "auto", "data": {"native_evtx_engine_mode": "on"}},
+        }
+        other_engine = {**row, "details": {**row["details"], "native_evtx_engine": "python", "native_evtx_engine_requested": "python"}}
+        self.assertEqual(rows.identity(row), rows.identity(other_engine))
+        other_value = {**row, "details": {**row["details"], "data": {"native_evtx_engine_mode": "off"}}}
+        self.assertNotEqual(rows.identity(row), rows.identity(other_value))
+
+    def test_stale_bookmark_is_not_carried(self) -> None:
+        # The output was rewritten after the bookmark was saved: the row at its pointer is no
+        # longer the reviewed one (its saved digest differs), so the replay must not certify it.
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            write_selection(base / "selected")
+            original = base / "run"
+            self.assertEqual(run_cli(str(base / "selected"), "--output-dir", str(original), *RUN_ARGS), 0)
+            client = api_test_client(RunJobStore(), case_db_roots=[temp])
+            with client:
+                response = client.post("/api/runs/import", json={"output_dir": str(original)})
+                run_id = response.json().get("run_id") or response.json()["run"]["run_id"]
+                for pointer in ("/events/0", "/events/1"):
+                    response = client.post(f"/api/runs/{run_id}/bookmarks", json={"source": "timeline", "pointer": pointer, "note": pointer})
+                    self.assertEqual(response.status_code, 200, response.text)
+            case_path = original / "rapidtriage-case.json"
+            case_payload = json.loads(case_path.read_text(encoding="utf-8"))
+            case_payload["bookmarks"][0]["reference"]["row_sha256"] = "0" * 64
+            case_path.write_text(json.dumps(case_payload), encoding="utf-8")
+            replay = base / "replay"
+            self.assertEqual(
+                run_cli(str(base / "selected"), "--replay-audit", str(original / "rapidtriage-run-audit.json"), "--output-dir", str(replay)), 0
+            )
+            carryover = json.loads((replay / "rapidtriage-review-carryover.json").read_text(encoding="utf-8"))
+            self.assertEqual(carryover["summary"]["case_bookmarks"], {"found": 2, "carried": 1, "not_carried": 1})
+            self.assertEqual([entry.get("reason") for entry in carryover["case_bookmarks"]], ["original-row-stale", None])
+            replayed = json.loads((replay / "rapidtriage-case.json").read_text(encoding="utf-8"))
+            self.assertEqual([item["note"] for item in replayed["bookmarks"]], ["/events/1"])
 
     def test_replay_stops_when_recorded_image_is_missing(self) -> None:
         with tempfile.TemporaryDirectory() as temp:

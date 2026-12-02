@@ -33,6 +33,7 @@ from pydantic import BaseModel
 from ...core.case_db import (
     CaseDatabase,
     CaseDatabaseError,
+    ReviewConflictError,
     ReviewToolError,
     apply_schema,
     apply_tag_ids,
@@ -42,6 +43,8 @@ from ...core.case_db import (
     get_histogram_baseline,
     list_case_tags,
     list_histogram_baselines,
+    mark_version,
+    review_conflicts,
     review_mark_history_entries,
     update_case_tag,
 )
@@ -55,6 +58,7 @@ from .helpers import (
     resolve_request_reviewer,
     run_not_finished_message,
 )
+from .run_review import review_conflict_http_error
 from .tree import build_run_tree, read_output_key
 
 # Collections counted as one bar each (artifact kinds get one bar per kind).
@@ -99,6 +103,13 @@ def review_tool_http_error(exc: CaseDatabaseError) -> HTTPException:
 TAG_BATCH_EXCLUSIVE_FIELDS = ("status", "verification_status", "tags", "add_tags", "note", "include_in_report")
 
 
+def check_tag_batch_fields(present: Callable[[str], object]) -> None:
+    """A ``tag_ids`` batch carrying a status / tag-name batch field (``present(name)`` not None) is a 422."""
+    mixed = [name for name in TAG_BATCH_EXCLUSIVE_FIELDS if present(name) is not None]
+    if mixed:
+        raise HTTPException(status_code=422, detail=f"tag_ids는 다른 표시({', '.join(mixed)})와 함께 보낼 수 없습니다")
+
+
 def apply_review_tag_batch(database: CaseDatabase, request: Any, targets: list[dict[str, str]]) -> dict[str, object]:
     """``POST /api/case-db/review-batch`` with ``tag_ids`` / ``remove_tag_ids`` / ``propagate_by_hash``.
 
@@ -107,9 +118,7 @@ def apply_review_tag_batch(database: CaseDatabase, request: Any, targets: list[d
     ``run_id`` is given) whose hash equals a target's. Above 10,000 rows nothing is
     applied and the refusal says why (422).
     """
-    mixed = [name for name in TAG_BATCH_EXCLUSIVE_FIELDS if getattr(request, name, None) is not None]
-    if mixed:
-        raise HTTPException(status_code=422, detail=f"tag_ids는 다른 표시({', '.join(mixed)})와 함께 보낼 수 없습니다")
+    check_tag_batch_fields(lambda name: getattr(request, name, None))
     add_ids = [int(item) for item in request.tag_ids or []]
     remove_ids = [int(item) for item in request.remove_tag_ids or []]
     if request.propagate_by_hash and not add_ids:
@@ -118,8 +127,8 @@ def apply_review_tag_batch(database: CaseDatabase, request: Any, targets: list[d
         raise HTTPException(status_code=422, detail="적용할 태그(tag_ids 또는 remove_tag_ids)가 없습니다")
     case_id = request.case_id
     try:
-        with database.connect() as connection:
-            apply_schema(connection)
+        # Write lock before the first read: concurrent tag batches on one row keep every tag (R4).
+        with database.write_transaction() as connection:
             if connection.execute("SELECT 1 FROM case_record WHERE case_id = ?", (case_id,)).fetchone() is None:
                 raise HTTPException(status_code=404, detail=f"케이스를 찾을 수 없습니다: {case_id}")
             evidence_source_id = None
@@ -128,6 +137,11 @@ def apply_review_tag_batch(database: CaseDatabase, request: Any, targets: list[d
                     "SELECT id FROM evidence_source WHERE case_id = ? ORDER BY id DESC LIMIT 1", (case_id,)
                 ).fetchone()
                 evidence_source_id = int(row[0]) if row is not None else None
+            # F14: a target whose mark changed since the client read it refuses the whole batch.
+            conflicts = review_conflicts(connection, case_id, targets)
+            if conflicts:
+                raise ReviewConflictError(conflicts)
+            previous = [mark_version(connection, case_id, t["target_type"], t["target_id"]) for t in targets]
             result = apply_tag_ids(
                 connection,
                 case_id,
@@ -141,6 +155,18 @@ def apply_review_tag_batch(database: CaseDatabase, request: Any, targets: list[d
                 priority=getattr(request, "priority", None),
                 due_at=getattr(request, "due_at", None),
             )
+            # The requested targets' version tokens before and after (P3-2: the console records
+            # its own tag write, so its next decision on the row does not conflict with itself).
+            result["marks"] = [
+                {
+                    **{key: target[key] for key in ("target_type", "target_id", "collection", "kind", "locator") if key in target},
+                    "previous_version": before,
+                    "version": mark_version(connection, case_id, target["target_type"], target["target_id"]),
+                }
+                for target, before in zip(targets, previous, strict=True)
+            ]
+    except ReviewConflictError as exc:
+        raise review_conflict_http_error(exc) from exc
     except CaseDatabaseError as exc:
         raise review_tool_http_error(exc) from exc
     result.update(database=str(database.path), run_id=request.run_id, updated_count=result["applied_count"])
@@ -210,10 +236,12 @@ def build_review_tools_router(
         raise HTTPException(status_code=422, detail="run_id 또는 database가 필요합니다")
 
     @contextmanager
-    def _connection(database: CaseDatabase, case_id: str) -> Iterator[sqlite3.Connection]:
+    def _connection(database: CaseDatabase, case_id: str, *, write: bool = False) -> Iterator[sqlite3.Connection]:
+        """``write=True``: write lock before the first read (read-modify-write of marks, R4)."""
         try:
-            with database.connect() as connection:
-                apply_schema(connection)
+            with database.write_transaction() if write else database.connect() as connection:
+                if not write:
+                    apply_schema(connection)
                 if connection.execute("SELECT 1 FROM case_record WHERE case_id = ?", (case_id,)).fetchone() is None:
                     raise HTTPException(status_code=404, detail=f"케이스를 찾을 수 없습니다: {case_id}")
                 yield connection
@@ -302,7 +330,8 @@ def build_review_tools_router(
         """Soft delete: the tag keeps its row (``deleted_at``), leaves every mark and frees its key."""
         opened = _case_database(case_id, run_id, database)
         assert opened is not None
-        with _connection(opened, case_id) as connection:
+        # Write lock before reading the marks that carry the tag: a concurrent add_tags is not overwritten.
+        with _connection(opened, case_id, write=True) as connection:
             try:
                 tag = delete_case_tag(connection, case_id, tag_id, actor=resolve_request_reviewer(actor) or "local-user")
             except CaseDatabaseError as exc:

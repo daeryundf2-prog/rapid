@@ -28,13 +28,18 @@ body {
 }
 
 ::selection {
-  background: color-mix(in srgb, var(--accent) 35%, transparent);
+  background: var(--selection-bg);
   color: var(--text);
 }
 
 :root {
-  --field-edge: color-mix(in srgb, var(--line) 50%, transparent);
   scrollbar-color: color-mix(in srgb, var(--text-subtle) 45%, transparent) transparent;
+}
+
+/* --- form controls take the console font (the UA default is Arial at 13.33px) ---- */
+
+:where(button, input, select, textarea, optgroup) {
+  font: inherit;
 }
 
 /* --- text inputs, textarea, select ---------------------------------------- */
@@ -58,21 +63,23 @@ body {
   height: var(--control-h);
   min-width: 0;
   padding: 0 var(--space-2);
-  /* Filled fields (review #15): a surface-2 fill carries the shape; the edge is a 50% line
-     (never fully transparent, so a field on surface-2 / surface-3 still has an outline). */
+  /* Filled fields (review #15, F5): a surface-2 fill and the full control line as the edge
+     (--field-edge, ≥ 3:1 on every surface: checked by scripts/check-contrast.mjs). */
   border: 1px solid var(--field-edge);
   border-radius: var(--radius);
   background-color: var(--surface-2);
   color: var(--text);
   font: inherit;
   font-size: var(--fs-body);
+  /* A field narrower than its hint ends it with "…", not half a glyph ("전체 검ㅅ"). */
+  text-overflow: ellipsis;
   transition:
     border-color var(--motion) var(--ease),
     background-color var(--motion) var(--ease);
 }
 
 :where(input:hover:not(:disabled), select:hover:not(:disabled), textarea:hover:not(:disabled)) {
-  border-color: var(--line);
+  border-color: var(--text-muted);
 }
 
 :where(input:focus-visible, select:focus-visible, textarea:focus-visible) {
@@ -116,7 +123,7 @@ select:not([multiple]):not([size]) {
   cursor: pointer;
 }
 
-:root[data-theme="light"] select:not([multiple]):not([size]) {
+:root:is([data-theme="light"], [data-theme="hc-light"]) select:not([multiple]):not([size]) {
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%234b5663' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
 }
 
@@ -587,32 +594,22 @@ button.chip:hover {
   --dot: var(--info);
 }
 
-[data-status="relevant"] {
-  --dot: var(--status-relevant);
-}
-[data-status="bookmark"] {
-  --dot: var(--status-bookmark);
-}
-[data-status="excluded"] {
-  --dot: var(--status-excluded);
-}
-[data-status="needs-review"] {
-  --dot: var(--status-needs-review);
-}
-[data-status="include-in-report"] {
-  --dot: var(--status-report);
-}
-
-/* Existing <StatusChip> (components/status.css) renders as dot + text. */
+/* <StatusChip> (review verdict: glyph + short word) and <ToneChip> (job / run / file state: dot +
+   text) share one neutral chip; the verdict glyph or the tone dot carries the colour. */
 .status-chip {
+  display: inline-flex;
+  align-items: center;
   gap: 6px;
   height: 20px;
+  max-width: 100%;
   padding: 0 var(--space-2) 0 6px;
   border: 1px solid var(--line-subtle);
   border-radius: var(--radius-sm);
   background: var(--surface-2);
   color: var(--text);
+  font-size: var(--fs-table-aux);
   font-weight: 500;
+  white-space: nowrap;
 }
 
 /* Job / run / file states (components/ToneChip): the dot follows the state's tone. */
@@ -633,8 +630,8 @@ button.chip:hover {
   font-weight: 400;
 }
 
-.status-chip::before,
-.chip[data-status]::before {
+/* Tone dot of a <ToneChip>; a verdict chip has its glyph instead. */
+.status-chip:not([data-status])::before {
   content: "";
   flex: none;
   width: 8px;
@@ -722,11 +719,15 @@ button.chip:hover {
   }
 }
 
-/* --- path (review #9): parent folder, middle ellipsis, mono --------------------- */
+/* --- path (F28): the end kept (two folders + file name), the middle elided, mono ------------
+   No gap between the parts: the path reads as written ("alice/Documents/a.docx"). The head
+   gives way first (ellipsis at its end = the middle of the path), then the folders from their
+   start; the file name is cut last. */
 
 .mid-path {
   display: inline-flex;
-  gap: var(--space-1);
+  /* No gap: the head ends with the separator, and a gap reads as a space in the path
+     ("Default\ History"). The head's muted colour sets the file name apart. */
   min-width: 0;
   max-width: 100%;
   font-family: var(--font-mono);
@@ -736,10 +737,30 @@ button.chip:hover {
 
 .mid-path-head {
   flex: 0 1 auto;
-  min-width: 1.5em; /* room for the "…" itself */
+  min-width: 0; /* gives way first, down to nothing */
   overflow: hidden;
   text-overflow: ellipsis;
   color: var(--text-subtle);
+}
+
+/* The kept end (two folders + file name): its own width until it alone overflows the cell. */
+.mid-path-end {
+  display: inline-flex;
+  flex: 0 0 auto;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.mid-path-dirs {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  /* Overflow at the start: "…ice/Documents/" keeps the folder nearest the file
+     (the <bdo dir="ltr"> inside keeps the path's own order). */
+  direction: rtl;
+  text-align: left;
+  color: var(--text-muted);
 }
 
 .mid-path-tail {
@@ -747,7 +768,7 @@ button.chip:hover {
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
-  color: var(--text-muted);
+  color: var(--text);
 }
 
 /* --- toast (U-V7: one kind, bottom-right) ------------------------------------- */
@@ -822,7 +843,7 @@ button.chip:hover {
   margin: 0 -4px 0 0;
 }
 
-/* --- popover surface + motion (U-V8: fade + 2px, 120ms ease-out) -------------- */
+/* --- popover surface + motion (U-V8: fade + 2px, --motion ease-out) ------------ */
 
 .popover {
   border: 1px solid var(--line-subtle);
