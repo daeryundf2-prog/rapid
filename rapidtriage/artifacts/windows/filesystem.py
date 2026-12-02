@@ -12,6 +12,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
 from ...core import collection_index
+from ...core.content_signatures import ARCHIVE_MAGIC_RULES
 from ...core.extraction_failures import ADS_SOURCE_ID, iter_recovered_ads_rows
 from ...core.filetime import filetime_to_iso_7
 from ...core.forensic_accuracy import build_accuracy_gate
@@ -1059,10 +1060,7 @@ CONTENT_MAGIC_RULES: tuple[tuple[str, int, tuple[bytes, ...]], ...] = (
     ("windows-pe", 0, (b"MZ",)),
     ("ole-cfb", 0, (b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1",)),
     ("hwp-v3", 0, (b"HWP Document File",)),
-    ("zip-ooxml", 0,(b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08")),
-    ("rar", 0, (b"Rar!\x1a\x07\x00", b"Rar!\x1a\x07\x01\x00")),
-    ("7zip", 0, (b"7z\xbc\xaf\x27\x1c",)),
-    ("gzip", 0, (b"\x1f\x8b\x08",)),
+    *ARCHIVE_MAGIC_RULES,
     ("sqlite", 0, (b"SQLite format 3\x00",)),
     ("windows-registry-hive", 0, (b"regf",)),
     ("windows-evtx", 0, (b"ElfFile\x00",)),

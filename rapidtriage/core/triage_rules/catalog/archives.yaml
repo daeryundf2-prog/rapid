@@ -93,7 +93,7 @@ rules:
   rationale_ko: '확장자(.dat·.jpg 등)와 달리 압축 시그니처: 위장.'
   false_positive_ko: 이름만 틀린 파일. Windows 10 이후 Prefetch(.pf)는 MAM 압축이라 압축 시그니처로 보이므로 제외(ignored_extensions).
   sources: *id001
-  version: 2
+  version: 3
   status: verified
   params:
     ignored_extensions:
