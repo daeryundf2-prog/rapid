@@ -1004,7 +1004,7 @@ Units are in 512-byte sectors
                 root = Path(tmp_dir) / name
                 for rel in order:
                     (root / rel).parent.mkdir(parents=True, exist_ok=True)
-                    (root / rel).write_text(rel)
+                    (root / rel).write_text(rel, encoding="utf-8")
                 manifest = build_recovered_root_manifest(root, max_files=3)
                 listed.append([entry["relative_path"] for entry in manifest["files"]])
         self.assertEqual(listed[0], listed[1])
