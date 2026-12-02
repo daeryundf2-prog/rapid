@@ -1,6 +1,5 @@
 """An indexed artifact hit and its row pointer must belong to the acquisition being searched."""
 
-import importlib.util
 import json
 import tempfile
 import unittest
@@ -45,8 +44,6 @@ class SearchAttributionProperties(unittest.TestCase):
     def test_single_acquisition_returns_matching_index_and_scan_pointers(self, count):
         self.check_acquisitions([count], [0])
 
-    @unittest.skipUnless(importlib.util.find_spec("rapidtriage.core.case_db.run_attribution"),
-                         "PR #163 attributes indexed rows to the acquisition")
     @settings(max_examples=8, derandomize=True, database=None, deadline=None)
     @given(st.lists(st.integers(1, 3), min_size=2, max_size=3), st.data())
     def test_import_order_cannot_change_which_output_owns_a_hit(self, counts, data):

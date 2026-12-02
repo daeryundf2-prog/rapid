@@ -1,7 +1,6 @@
 """Collection consumers agree about the identity and version of indexed files (PR #130)."""
 
 import hashlib
-import importlib.util
 import os
 import tempfile
 import unittest
@@ -41,7 +40,6 @@ class CollectionSnapshotProperties(unittest.TestCase):
             finally:
                 files.disable_evidence_path_cache()
 
-    @unittest.skipUnless(importlib.util.find_spec("rapidtriage.core.collection_index"), "PR #130 adds the collection index")
     @settings(max_examples=18, derandomize=True, database=None)
     @given(
         data=st.binary(min_size=1, max_size=200),
@@ -78,7 +76,6 @@ class CollectionSnapshotProperties(unittest.TestCase):
             finally:
                 files.disable_evidence_path_cache(root)
 
-    @unittest.skipUnless(importlib.util.find_spec("rapidtriage.core.collection_index"), "PR #130 scopes indexes to a run")
     @settings(max_examples=12, derandomize=True, database=None)
     @given(initial=st.sets(st.integers(0, 8), min_size=1, max_size=4),
            added=st.sets(st.integers(9, 17), min_size=1, max_size=4))

@@ -1,13 +1,6 @@
 import { expect, it } from "vitest";
 import type { CaseEvidence } from "../../api/cases";
-import * as integrity from "./integrity";
-
-type EvidenceLink = {
-  evidence_citation_id: string | null;
-  snapshot?: { forced_link: { run_root: string; evidence_path: string; reason: string } };
-};
-type RunSeal = (items: CaseEvidence[], link: EvidenceLink) => integrity.Seal;
-const runSeal = "runSeal" in integrity ? (integrity.runSeal as RunSeal) : undefined;
+import { runSeal, sealSentence, sealState } from "./integrity";
 
 function* samples() {
   let seed = 126;
@@ -55,15 +48,14 @@ it("a SHA-256 match always names the digest of the first evidence number regardl
       [a, b],
       [b, a],
     ]) {
-      const seal = integrity.sealState(items);
+      const seal = sealState(items);
       expect(seal.kind).toBe("matched");
-      expect(integrity.sealSentence(seal)).toContain(`SHA-256 ${hashes.sha256.slice(0, 8)}`);
+      expect(sealSentence(seal)).toContain(`SHA-256 ${hashes.sha256.slice(0, 8)}`);
     }
   }
 });
 
-it.skipIf(!runSeal)("PR #126 ties a match to the run's own resolved evidence citation", () => {
-  if (!runSeal) throw Error("missing runSeal");
+it("PR #126 ties a match to the run's own resolved evidence citation", () => {
   for (const hashes of samples()) {
     const selected = evidence(`own-${hashes.md5}`, hashes, hashes.sha256);
     const other = evidence(`other-${hashes.sha1}`, hashes, hashes.sha256);
@@ -87,25 +79,22 @@ it.skipIf(!runSeal)("PR #126 ties a match to the run's own resolved evidence cit
         const seal = runSeal(items, link);
         expect(seal.kind).toBe("unverified");
         expect(seal.stamp).toBeUndefined();
-        expect(integrity.sealSentence(seal)).not.toContain(hashes.sha256.slice(0, 8));
+        expect(sealSentence(seal)).not.toContain(hashes.sha256.slice(0, 8));
       }
     }
   }
 });
 
-it.skipIf(!("comparedAlgorithm" in integrity))(
-  "PR #126 labels the digest actually compared for both current and legacy payloads",
-  () => {
-    const labels = { md5: "MD5", sha1: "SHA-1", sha256: "SHA-256" };
-    for (const hashes of samples()) {
-      for (const algo of ["md5", "sha1", "sha256"] as const) {
-        const item = evidence("E-01", hashes, hashes[algo]);
-        for (const row of [item, { ...item, hash_compared_algorithm: algo }]) {
-          const seal = integrity.sealState([row]);
-          expect(seal.stamp).toBe(hashes[algo].slice(0, 8));
-          expect(integrity.sealSentence(seal)).toBe(`증거 무결성: 대조 일치, ${labels[algo]} ${seal.stamp}`);
-        }
+it("PR #126 labels the digest actually compared for both current and legacy payloads", () => {
+  const labels = { md5: "MD5", sha1: "SHA-1", sha256: "SHA-256" };
+  for (const hashes of samples()) {
+    for (const algo of ["md5", "sha1", "sha256"] as const) {
+      const item = evidence("E-01", hashes, hashes[algo]);
+      for (const row of [item, { ...item, hash_compared_algorithm: algo }]) {
+        const seal = sealState([row]);
+        expect(seal.stamp).toBe(hashes[algo].slice(0, 8));
+        expect(sealSentence(seal)).toBe(`증거 무결성: 대조 일치, ${labels[algo]} ${seal.stamp}`);
       }
     }
-  },
-);
+  }
+});

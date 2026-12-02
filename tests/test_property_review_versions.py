@@ -8,7 +8,6 @@ from pathlib import Path
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from rapidtriage.api.app import run_review
 from rapidtriage.core.case_db import CaseDatabase, ReviewConflictError
 from rapidtriage.core.case_db.review_tools import update_case_tag
 from tests.test_review_mark_conflict import CASE_ID, _history_count, _make_case_db, _row
@@ -48,7 +47,6 @@ class ReviewVersionProperties(unittest.TestCase):
                 row = _row(path, "1")
                 self.assertEqual({key: row[key] for key in fields}, fields)
 
-    @unittest.skipUnless(hasattr(run_review, "hidden_mark_versions"), "PR #126 adds persisted hidden mark versions and exact undo")
     @settings(max_examples=14, derandomize=True, database=None, deadline=None)
     @given(prior=st.lists(STATES, min_size=1, max_size=4), final=STATES, clear=st.booleans())
     def test_undo_restores_previous_review_fields_even_after_clearing(self, prior, final, clear):
@@ -66,8 +64,6 @@ class ReviewVersionProperties(unittest.TestCase):
             restored = _row(path, "1")
             self.assertEqual({key: restored[key] for key in previous}, previous)
 
-
-    @unittest.skipUnless(hasattr(run_review, "hidden_mark_versions"), "PR #126 versions assignment-only writes")
     @settings(max_examples=12, derandomize=True, database=None, deadline=None)
     @given(changes=st.lists(st.sampled_from(("assignee", "priority", "due_at")), min_size=1, max_size=5))
     def test_assignment_only_edits_invalidate_the_previous_version(self, changes):
@@ -88,7 +84,6 @@ class ReviewVersionProperties(unittest.TestCase):
                 self.assertEqual(_row(path, "1")[field], value)
                 self.assertEqual(_history_count(path), index + 1)
 
-    @unittest.skipUnless(hasattr(run_review, "hidden_mark_versions"), "PR #126 versions marks affected by tag renames")
     @settings(max_examples=10, derandomize=True, database=None, deadline=None)
     @given(names=st.lists(st.text(alphabet="abcd가나", min_size=1, max_size=6), min_size=2, max_size=5, unique=True))
     def test_each_rename_invalidates_earlier_name_based_edits(self, names):

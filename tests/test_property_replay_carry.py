@@ -10,6 +10,7 @@ from pathlib import Path
 from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
+from rapidtriage.artifacts.windows.eventlog import triage_eventlog_details
 from rapidtriage.core import review_carryover as carry
 from rapidtriage.core.case import create_or_update_case_payload, save_case_payload
 from rapidtriage.core.case_db import CaseDatabase
@@ -154,7 +155,10 @@ class ReplayCarryProperties(unittest.TestCase):
             self.assertTrue(decision["carried"], decision)
             self.assertEqual(decision["replay_pointer"], f"/artifacts/{selected}")
 
-    @unittest.skipUnless(hasattr(carry, "ADDED_PROVENANCE_DETAIL_KEYS"), "PR #154 carries older EVTX rows across added provenance")
+    @unittest.skipUnless(
+        "timestamp_source" in triage_eventlog_details({"timestamp_source": "System/TimeCreated"}),
+        "requires triage EVTX rows that record timestamp provenance (#154)",
+    )
     @settings(max_examples=10, derandomize=True, database=None, deadline=None)
     @given(
         decisions=DECISIONS, data=st.data(),

@@ -16,7 +16,6 @@ from rapidtriage.core.artifacts import (
 )
 
 REASONS = st.sampled_from(["locked", "permission", "io", "corrupt", "unknown"])
-HAS_PR_163 = hasattr(collector_errors, "REASON_BUSY")
 
 
 class CollectorErrorProperties(unittest.TestCase):
@@ -34,7 +33,6 @@ class CollectorErrorProperties(unittest.TestCase):
     def test_each_listed_error_contributes_its_reason_exactly_once(self, reasons):
         self.assert_ledger(reasons)
 
-    @unittest.skipUnless(HAS_PR_163, "PR #163 counts truncated row reasons independently")
     @settings(max_examples=12, derandomize=True, database=None)
     @given(REASONS, st.lists(REASONS, min_size=1, max_size=8))
     def test_truncation_and_order_preserve_reason_counts(self, first, tail):
@@ -42,7 +40,6 @@ class CollectorErrorProperties(unittest.TestCase):
         self.assert_ledger(rows)
         self.assert_ledger(rows[::-1])
 
-    @unittest.skipUnless(HAS_PR_163, "PR #163 distinguishes Win32, POSIX and SQLite result codes")
     @settings(max_examples=24, derandomize=True, database=None)
     @given(st.sampled_from([(5, "busy"), (6, "busy"), (10, "io"), (14, "io"), (23, "permission"),
                             (26, "corrupt")]), st.integers(0, 12), st.text("abc 0가", max_size=12))

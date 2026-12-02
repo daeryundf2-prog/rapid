@@ -1,6 +1,7 @@
 """Media hashes identify the source bytes across hash profiles and poster reuse (PR #131)."""
 
 import hashlib
+import inspect
 import json
 import tempfile
 import unittest
@@ -8,14 +9,15 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
-from hypothesis import given, settings
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 from PIL import Image
 
 from rapidtriage.artifacts import media
-from rapidtriage.core import incremental
 from rapidtriage.core.artifact_profiles import iter_payload_records
 from rapidtriage.core.run import RUN_PROFILES, run_triage_mode
+
+HAS_HASH_PROFILES = "media_hash_profile" in inspect.signature(run_triage_mode).parameters
 
 
 def write_media(root, data, color, poster_name):
@@ -55,7 +57,7 @@ class MediaHashProperties(unittest.TestCase):
             self.assertEqual(link["sidecar_hashes"], digests(root / poster, ["md5", "sha1", "sha256"]))
             self.assertEqual(link["source_sha256"], rows["clip.mp4"]["hashes"]["sha256"])
 
-    @unittest.skipUnless(hasattr(media.MediaImageProvider, "with_options"), "PR #131 adds media hash profiles")
+    @unittest.skipUnless(HAS_HASH_PROFILES, "PR #131 adds media hash profiles")
     @settings(max_examples=12, derandomize=True, database=None)
     @given(data=st.binary(min_size=1, max_size=96), color=st.integers(min_value=0, max_value=0xFFFFFF),
            profiles=st.permutations(("evidence", "full")))
@@ -72,10 +74,11 @@ class MediaHashProperties(unittest.TestCase):
                 link, = rows["clip.mp4"]["preview_sidecars"]
                 self.assertEqual(link["sidecar_hashes"], digests(root / "clip.poster.png", ["md5", "sha1", "sha256"]))
 
-    @unittest.skipUnless(hasattr(incremental, "media_delta_needs_source_tree"), "PR #131 refreshes changed media dependencies")
+    @unittest.skipUnless(HAS_HASH_PROFILES, "PR #131 adds the media hash profile run option")
     @settings(max_examples=6, derandomize=True, database=None, deadline=None)
     @given(profile=st.sampled_from(["evidence", "full"]), color=st.integers(1, 0xFFFFFF),
            suffix=st.sampled_from([".png", ".mp4.png", ".poster.png", ".thumbnail.png"]))
+    @example(profile="evidence", color=1, suffix=".png")
     def test_resume_binds_unchanged_videos_to_added_edited_and_removed_posters(self, profile, color, suffix):
         with tempfile.TemporaryDirectory() as tmp:
             root, output = Path(tmp) / "evidence", Path(tmp) / "run"

@@ -27,9 +27,6 @@ class GrayscaleProperties(unittest.TestCase):
             signature = media.build_image_record(path).details["color_signature"]
         self.assertEqual(signature, "".join(f"{level:02x}" * 3 for level in values))
 
-    @unittest.skipUnless(
-        hasattr(media, "pillow_8bit_gray"), "PR #128 scales 16-bit grayscale before Pillow conversion"
-    )
     @settings(max_examples=24, derandomize=True, database=None, deadline=None)
     @given(values=st.lists(st.integers(0, 65535), min_size=4, max_size=4))
     def test_16bit_grayscale_preserves_quadrants_across_decoders_and_byte_orders(self, values):

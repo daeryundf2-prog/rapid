@@ -8,7 +8,6 @@ from pathlib import Path
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from rapidtriage.artifacts import media
 from rapidtriage.core.ocr_queue import build_ocr_queue
 
 
@@ -36,7 +35,6 @@ class OcrSidecarProperties(unittest.TestCase):
             self.assertEqual(Path(item["sidecar"]["path"]), expected.resolve())
             self.assertEqual(item["sidecar"]["sha256"], hashlib.sha256(expected.read_bytes()).hexdigest())
 
-    @unittest.skipUnless(hasattr(media, "stem_shared_with_sibling"), "PR #165 adds ambiguous-stem detection")
     @settings(max_examples=20, derandomize=True, database=None)
     @given(
         extensions=st.lists(st.sampled_from([".png", ".JPEG", ".tif", ".bmp"]), min_size=2, unique=True),

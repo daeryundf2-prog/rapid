@@ -63,7 +63,6 @@ class PathConfinementProperties(unittest.TestCase):
                 target = alias
             self.assertEqual(checked(target / file.name, [root]), file)
 
-    @unittest.skipUnless(hasattr(analyses, "same_folder_spelling"), "PR #163 adds folder identity matching")
     @settings(max_examples=12, derandomize=True, database=None)
     @given(name=st.sampled_from(["Données", "Résumé", "기록-A"]), lower=st.booleans(), nfd=st.booleans())
     def test_volume_identity_decides_whether_a_root_spelling_matches(self, name, lower, nfd):
