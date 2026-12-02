@@ -1235,7 +1235,7 @@ def case_memory_report(
     """The report appendix data: active and done entries, closed ones only counted, warnings.
 
     ``check_row(source)`` re-reads a cited row (``{status: ok|hash-mismatch|row-missing|unresolved}``);
-    without it only the verdicts are compared (the case DB alone cannot read run outputs).
+    without it the DB can still report changed verdicts and unresolved replay sources.
     """
     _with_row_factory(connection)
     entries = _entries(connection, case_id) if memory_tables_present(connection) else []
@@ -1250,11 +1250,15 @@ def case_memory_report(
                     {"citation_id": entry["citation_id"], "locator": source["locator"], "type": "verdict-changed",
                      "was": source["verdict_status"] or "unreviewed", "now": verdict["status"], "by": verdict["by"], "at": verdict["at"]}
                 )
-            if check_row is not None:
+            if source["target_type"] == UNRESOLVED_TARGET:
+                checked = {"status": "unresolved", "row_sha256_matches": False}
+            elif check_row is not None:
                 checked = dict(check_row(source))
-                source["row_check"] = checked
-                if checked.get("status") != "ok":
-                    warnings.append({"citation_id": entry["citation_id"], "locator": source["locator"], "type": str(checked.get("status"))})
+            else:
+                continue
+            source["row_check"] = checked
+            if checked.get("status") != "ok":
+                warnings.append({"citation_id": entry["citation_id"], "locator": source["locator"], "type": str(checked.get("status"))})
     return {
         "entries": shown,
         "closed_counts": {
@@ -1326,7 +1330,8 @@ def case_memory_markdown(report: Mapping[str, object]) -> str:
                     str(source.get("event_type") or ""),
                     str(source.get("row_time") or ""),
                     f"행 SHA-256 {str(source['row_sha256'])[:16]}…",
-                    f"재확인 {check.get('status')}" if check else "",
+                    f"재확인 {check.get('status')}" if check and check.get("status") != "unresolved" else "",
+                    "재처리 근거 미연결" if source["target_type"] == UNRESOLVED_TARGET else
                     f"판정 {source.get('verdict_status') or 'unreviewed'}"
                     + (f" → 지금 {verdict.get('status')}" if verdict and _verdict_changed(source, verdict) else ""),
                 ]
