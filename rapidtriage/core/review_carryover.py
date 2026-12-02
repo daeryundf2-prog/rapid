@@ -392,9 +392,8 @@ def _find_bookmark_row(
         target = candidates[wanted]
         if target is None:
             return None, "row-ambiguous"
-        # A malformed sidecar can contain non-object records skipped by iteration.
-        # Verify that the pointer resolves to the same record before transferring review.
-        if replay.payload(replay_path).get("records_path") and replay_digest(replay.row(replay_path, target)) != wanted:
+        # Use the bookmark writer's resolver to verify the candidate, including inline rows.
+        if replay_digest(replay.row(replay_path, target)) != wanted:
             return None, "row-changed"
     except (OSError, ValueError) as exc:
         return None, f"replay-output-unreadable: {exc}"

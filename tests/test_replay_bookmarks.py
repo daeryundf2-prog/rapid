@@ -5,7 +5,8 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from rapidtriage.core import case, review_carryover as carry
+from rapidtriage.core import case
+from rapidtriage.core import review_carryover as carry
 
 
 class ReplayBookmarkTests(unittest.TestCase):
@@ -69,6 +70,32 @@ class ReplayBookmarkTests(unittest.TestCase):
         decision = self.replay_bookmark([a, b], [b, a], [b, a], "/artifacts/0/details/data")
         self.assertTrue(decision["carried"], decision)
         self.assertEqual(decision["replay_pointer"], "/artifacts/1/details/data")
+
+    def test_escaped_separator_marks_the_literal_key_after_replay(self):
+        old = {"a/b": {"value": 1}, "a": {"b": {"value": 1}}}
+        new = {"a/b": {"value": 1}, "a": {"b": {"value": 2}}}
+        pointer = "/artifacts/0/details/a~1b"
+        decision = self.replay_bookmark([old], [old], [new], pointer)
+        self.assertTrue(decision["carried"], decision)
+        self.assertEqual(decision["replay_pointer"], pointer)
+        (stored,) = case.load_case_payload(self.replay / carry.CASE_JSON_FILE_NAME)["bookmarks"]
+        self.assertTrue(stored["review"]["include_in_report"])
+        self.assertEqual(stored["reference"]["row_sha256"], case.source_row_sha256({"value": 1}))
+
+    def test_escaped_tilde_cannot_substitute_a_different_reviewed_object(self):
+        # ~01 denotes the literal "~1". A second decode would select "/" instead.
+        old = {"~1": {"value": 1}, "/": {"value": 2}}
+        new = {"~1": {"value": 2}, "/": {"value": 1}}
+        decision = self.replay_bookmark([old], [old], [new], "/artifacts/0/details/~01")
+        self.assert_unmatched(decision, "row-changed")
+
+    def test_empty_pointer_tokens_remain_keys_during_lookup(self):
+        row = {"": {"": {"value": 1}, "value": 2}}
+        pointer = "/artifacts/0/details//"
+        decision = self.replay_bookmark([row], [row], [row], pointer)
+        self.assertTrue(decision["carried"], decision)
+        (stored,) = case.load_case_payload(self.replay / carry.CASE_JSON_FILE_NAME)["bookmarks"]
+        self.assertEqual(stored["reference"]["row_sha256"], case.source_row_sha256({"value": 1}))
 
     def test_old_export_bookmark_accepts_only_the_same_source_guid(self):
         from rapidtriage.artifacts.windows.eventlog import details_from_mapping

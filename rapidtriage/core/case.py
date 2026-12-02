@@ -487,8 +487,7 @@ def resolve_case_source_row(
             f"{source_command} bookmarks require a row pointer in the form '/{collection_name}/<index>'"
         )
 
-    nested_pointer = "/" + "/".join(tokens[2:])
-    nested_item = resolve_json_pointer(item, nested_pointer)
+    nested_item = _resolve_pointer_tokens(item, tokens[2:])
     if not isinstance(nested_item, dict):
         raise CaseBookmarkError("artifact bookmark pointer must resolve to a JSON object row")
     return nested_item
@@ -499,14 +498,14 @@ def split_json_pointer(pointer: str) -> list[str]:
         return []
     if not pointer.startswith("/"):
         raise CaseBookmarkError("bookmark pointer must start with '/'")
-    return [raw_token.replace("~1", "/").replace("~0", "~") for raw_token in pointer.lstrip("/").split("/")]
+    return [raw_token.replace("~1", "/").replace("~0", "~") for raw_token in pointer[1:].split("/")]
 
 
 def resolve_json_pointer(payload: Mapping[str, object], pointer: str) -> Any:
-    tokens = split_json_pointer(pointer)
-    if not tokens:
-        return payload
+    return _resolve_pointer_tokens(payload, split_json_pointer(pointer))
 
+
+def _resolve_pointer_tokens(payload: Mapping[str, object], tokens: list[str]) -> Any:
     current: Any = payload
     for token in tokens:
         if isinstance(current, list):
