@@ -363,7 +363,9 @@ def handle_carve(args: argparse.Namespace, parser: argparse.ArgumentParser, rule
             print(f"Saved carve JSON: {output}")
             print(f"Saved audit JSON: {audit_output}")
             print(f"Candidates: {payload['summary']['candidate_count']}  Extracted: {payload['summary']['extracted_count']}")
-        return 0
+            if payload["status"] == "partial":
+                print("Carve incomplete. See skipped files and retry with --resume.")
+        return 1 if payload["status"] == "partial" else 0
 
 
 def handle_ntfs_meta(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:

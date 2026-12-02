@@ -370,7 +370,7 @@ def run_bounded_carving(
     scanned_hashes: dict[str, str] = {}
     completed_sources: set[str] = set()
     entries: list[dict[str, object]] = []
-    skipped: list[dict[str, object]] = []
+    failed: dict[str, dict[str, object]] = {}
     scanned_files = 0
     scanned_bytes = 0
     resumed = False
@@ -383,7 +383,11 @@ def run_bounded_carving(
                 if resume:
                     completed_sources = set(state["completed_sources"])
                     entries = list(state["entries"])
-                    skipped = list(state["skipped"])
+                    failed = {row["path"]: row for row in state["skipped"]}
+                    # Earlier v3 runs counted skipped I/O errors as completed.
+                    completed_sources.difference_update(
+                        _source_key(Path(path), source_root) for path in failed
+                    )
                     scanned_files = int(state["scanned_files"])
                     scanned_bytes = int(state["scanned_bytes"])
                     resumed = True
@@ -402,7 +406,7 @@ def run_bounded_carving(
         _write_checkpoint(
             checkpoint_path, fingerprint, root=source_root, source_stamps=source_stamps,
             scanned_hashes=scanned_hashes, completed_sources=completed_sources, entries=entries,
-            skipped=skipped, scanned_files=scanned_files, scanned_bytes=scanned_bytes,
+            skipped=list(failed.values()), scanned_files=scanned_files, scanned_bytes=scanned_bytes,
             complete=complete,
         )
 
@@ -431,8 +435,7 @@ def run_bounded_carving(
             continue
         stamp = source_stamps[source_key]
         if source_key in source_errors:
-            skipped.append({"path": str(path), "reason": source_errors[source_key]})
-            completed_sources.add(source_key)
+            failed[str(path)] = {"path": str(path), "reason": source_errors[source_key]}
             continue
         if stamp["size"] <= 0:
             completed_sources.add(source_key)
@@ -452,15 +455,16 @@ def run_bounded_carving(
                 expected_sha256=scanned_hashes[source_key],
             )
         except (CarvingError, OSError) as exc:
-            if resumed:
+            if resumed and (isinstance(exc, CarvingError) or isinstance(exc, FileNotFoundError) and not path.exists()):
                 refusal = CarvingError(f"cannot resume: cannot verify input source {path}: {exc}")
                 _audit_resume_refusal(output_dir, source_root, refusal)
                 raise refusal from exc
             if isinstance(exc, CarvingError):
                 raise
-            skipped.append({"path": str(path), "reason": f"read-error:{exc}"})
-            completed_sources.add(source_key)
+            failed[str(path)] = {"path": str(path), "reason": f"scan-io-error:{exc}"}
+            save_progress()
             continue
+        failed.pop(str(path), None)
         scanned_files += 1
         scanned_bytes += file_scanned
         entries.extend(file_entries)
@@ -471,12 +475,13 @@ def run_bounded_carving(
     unprocessed = [
         {"path": str(path), "reason": "candidate-cap-reached"}
         for path in sources
-        if cap_reached and _source_key(path, source_root) not in completed_sources
+        if cap_reached and _source_key(path, source_root) not in completed_sources and str(path) not in failed
     ]
-    report_skipped = skipped + unprocessed
+    report_skipped = [*failed.values(), *unprocessed]
 
     payload = {
         "command": "carve",
+        "status": "partial" if failed else "complete",
         "root": str(source_root),
         "input_kind": input_root.kind,
         "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
@@ -511,7 +516,7 @@ def run_bounded_carving(
         "skipped": report_skipped,
     }
     write_result(payload, output_dir / "rapidtriage-carve.json")
-    save_progress(complete=True)
+    save_progress(complete=not failed)
     return payload
 
 
@@ -583,8 +588,8 @@ def _hash_window(handle, remaining: int, *, copy_to=None) -> str:
         if not chunk:
             raise OSError("short read in carving input window")
         digest.update(chunk)
-        if copy_to is not None:
-            copy_to.write(chunk)
+        if copy_to is not None and copy_to.write(chunk) != len(chunk):
+            raise OSError("short write in carving verification spool")
         remaining -= len(chunk)
     return digest.hexdigest()
 
