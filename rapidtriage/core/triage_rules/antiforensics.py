@@ -22,6 +22,7 @@ import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
+from ..wmi import WMI_COMMAND
 from .base import (
     PERSISTENCE_MARKERS,
     FlagContext,
@@ -548,22 +549,18 @@ def wmi_executable_values(items: Iterable[object]) -> list[str]:
 
 @register("antiforensics.wmi_persistence_runs_a_command")
 class WmiPersistenceRunsACommand(Rule):
-    """WMI 구독 영속화 후보 중 **실행할 것을 들고 있는** 것.
-
-    WMI 저장소에서 찾은 문자열 전부가 영속화는 아니다. 명령·스크립트 후보가 붙은
-    것만이 "사건이 나면 이것을 실행한다" 는 뜻이다(CommandLineEventConsumer /
-    ActiveScriptEventConsumer).
-
-    그런데 "명령 후보" 자리에는 **등록 정보**도 들어온다. 윈도우 자신이 드라이버
-    MOF 경로와 제공자 참조를 수없이 넣어 둔다. 실제 저장소에서 재 보니 명령 후보가
-    붙은 37개가 전부 그것이었다. :data:`WMI_REGISTRATION_VALUE_RE` 로 걷어낸다.
-    """
+    """Surface command or script strings near the corresponding consumer marker."""
 
     selector = select(types={"wmi-persistence-candidate"})
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
-        commands = wmi_executable_values(as_list(row.get("command_candidates")))
-        scripts = wmi_executable_values(as_list(row.get("script_candidates")))
+        marker = row.text("marker_class", "entry_name").casefold()
+        commands = []
+        scripts = []
+        if marker == "commandlineeventconsumer":
+            commands = [value for value in wmi_executable_values(as_list(row.get("command_candidates"))) if WMI_COMMAND.match(value)]
+        elif marker == "activescripteventconsumer":
+            scripts = wmi_executable_values(as_list(row.get("script_candidates")))
         if not commands and not scripts:
             return None
         reasons = suspicious_command(" ".join([*commands, *scripts]), PERSISTENCE_MARKERS)
@@ -576,7 +573,7 @@ class WmiPersistenceRunsACommand(Rule):
                 reasons=reasons,
                 source_offset=row.text("source_offset"),
             ),
-            note="WMI 구독이 실행할 명령·스크립트를 들고 있음",
+            note="WMI 소비자 표식 주변의 명령·스크립트 문자열 후보",
         )
 
 

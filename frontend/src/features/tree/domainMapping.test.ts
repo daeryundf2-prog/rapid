@@ -941,3 +941,7 @@ describe("0-row families fold into 결과 없는 계열 (F24)", () => {
     expect(domainBadgeCount(4, [{ count: 39 }])).toBe(4);
   });
 });
+
+it("labels thumbcache diagnostic and decoded rows without asserting image recovery", () => {
+  expect(artifactTypeLabel("thumbcache-entry")).toBe("썸네일 캐시 항목");
+});

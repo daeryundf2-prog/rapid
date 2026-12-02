@@ -16,6 +16,7 @@ from ...core.forensic_accuracy import build_accuracy_gate
 from ...core.models import ArtifactRecord
 from ...core.safe_xml import UnsafeXmlError, safe_xml_parse
 from ...core.sqlite_snapshot import sqlite_snapshot_reference
+from ...core.wmi import WMI_COMMAND
 from .._walk import iter_evidence_paths, sorted_evidence_files
 from .antiforensics import collect_bitlocker_recovery_key_files
 from .common import (
@@ -199,6 +200,7 @@ WMI_SCRIPT_TOKEN_RE = re.compile(
     r"(?i)\b(?:CreateObject|GetObject|ActiveXObject|WScript\.Shell|WScript\.Echo|Shell\.Application"
     r"|Scripting\.FileSystemObject|ExecQuery|ExecNotificationQuery|ExecMethod)\b"
 )
+WMI_SCRIPT_FILE_RE = re.compile(r'(?i)(?:[a-z]:)?[^:"<>|*?\r\n]+[.](?:vbs|vbe|js|jse|wsf)')
 # 클래스 표식 오프셋 기준 앞뒤로 이만큼의 문자열만 같은 레코드 후보로 본다.
 WMI_PERSISTENCE_WINDOW_BYTES = 4096
 WMI_PERSISTENCE_CANDIDATE_LIMIT = 200
@@ -1780,7 +1782,10 @@ def collect_explorer_cache_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                 "size": stat_result.st_size,
                 "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
                 "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
-                "coverage_status": "cache-entries-decoded" if entry_summary["entry_count"] else "cache-file-inventory",
+                "coverage_status": (
+                    "cache-entries-decoded" if decoded_entries else
+                    "cache-entries-undecoded" if entry_summary["entry_count"] else "cache-file-inventory"
+                ),
                 "reportability": "triage",
                 "parser_confidence": "medium",
                 "validation_required": True,
@@ -1978,9 +1983,9 @@ def explorer_cache_entry_summary(cache_profile: Mapping[str, object]) -> dict[st
         "cache_type": cache_profile.get("cache_type"),
         "cache_type_name": str(cache_profile.get("cache_type_name") or ""),
         "size_class": str(cache_profile.get("size_class") or ""),
-        "first_entry_offset": explorer_cache_candidate_int(cache_profile.get("first_entry_offset")),
-        "first_available_entry_offset": explorer_cache_candidate_int(cache_profile.get("first_available_entry_offset")),
-        "reported_entry_count": explorer_cache_candidate_int(cache_profile.get("reported_entry_count")),
+        "first_entry_offset": cache_profile.get("first_entry_offset"),
+        "first_available_entry_offset": cache_profile.get("first_available_entry_offset"),
+        "reported_entry_count": cache_profile.get("reported_entry_count"),
         "entry_count": len(entry_list),
         "entry_limit": explorer_cache_candidate_int(cache_profile.get("entry_limit")),
         "entries_truncated": bool(cache_profile.get("entries_truncated")),
@@ -2017,6 +2022,7 @@ def build_thumbcache_entry_records(
         identifier = str(entry.get("identifier_string") or "")
         thumbnail_cache_id = str(entry.get("thumbnail_cache_id") or "")
         decode_status = str(entry.get("decode_status") or "")
+        decoded = decode_status == "decoded"
         preview = entry.get("thumbnail_preview") if isinstance(entry.get("thumbnail_preview"), Mapping) else {}
         row_hash = explorer_cache_candidate_hash(
             source_sha256,
@@ -2089,7 +2095,7 @@ def build_thumbcache_entry_records(
                 "reportability": "triage-thumbcache-entry",
                 "next_validation": [
                     "match the entry hash against thumbcache_idx.db (IMMM) and Windows.edb System.ThumbnailCacheId",
-                    "correlate the recovered picture with MFT/USN, LNK, JumpList and ShellBags file evidence",
+                    *(["correlate the recovered picture with MFT/USN, LNK, JumpList and ShellBags file evidence"] if decoded else []),
                     "diff against a trusted thumbnail cache tool before report-grade conclusions",
                 ],
             },
@@ -2109,6 +2115,9 @@ def build_thumbcache_entry_records(
                 "against thumbcache_idx.db (IMMM index) or the Windows.edb System.ThumbnailCacheId property, "
                 "then corroborate with file-system and shell artifacts. The preview is an inline, bounded "
                 "re-encode held in memory; no extracted image is written to disk."
+                if decoded else
+                "The parser did not establish a thumbnail image at this offset. Inspect the decode reason "
+                "and compare the source bytes with a trusted cache parser before drawing conclusions."
             ),
             "commercial_grade_ready": False,
             "commercial_grade_blockers": [
@@ -2125,7 +2134,7 @@ def build_thumbcache_entry_records(
             provider=WindowsSystemArtifactsProvider.name,
             artifact_type="thumbcache-entry",
             path=source_path,
-            supported=True,
+            supported=decode_status not in THUMBCACHE_DAMAGED_STATUSES and decode_status != "beyond-scan-window",
             details=details,
         )
 
@@ -6838,12 +6847,17 @@ def wmi_persistence_candidates(occurrences: Sequence[Mapping[str, object]]) -> l
         window = unique_strings([str(item.get("text") or "") for item in nearby(string_offset)])
         marker_names = {name for name, _ in WMI_PERSISTENCE_CLASS_MARKERS}
         wql = [value for value in window if WMI_WQL_RE.search(value)][:10]
-        script = [value for value in window if WMI_SCRIPT_TOKEN_RE.search(value)][:10]
-        commands = [
-            value
-            for value in window
-            if WINDOWS_PATH_RE.search(value) or any(lolbin in value.lower() for lolbin in TASK_LOLBINS)
-        ][:10]
+        script = []
+        commands = []
+        if matched[0][0] == "ActiveScriptEventConsumer":
+            has_script_filename = any(value.casefold() == "scriptfilename" for value in window)
+            script = [
+                value for value in window
+                if WMI_SCRIPT_TOKEN_RE.search(value)
+                or (has_script_filename and WMI_SCRIPT_FILE_RE.fullmatch(value.strip('"')))
+            ][:10]
+        elif matched[0][0] == "CommandLineEventConsumer":
+            commands = [value for value in window if WMI_COMMAND.match(value)][:10]
         urls = regex_candidates(window, URL_RE)[:10]
         properties = [name for name in WMI_PERSISTENCE_PROPERTY_MARKERS if any(name in value for value in window)]
         # 구조를 모르는 상태에서 "이름"으로 볼 수 있는 최대치: 창 안의 짧은
@@ -6985,6 +6999,8 @@ def extract_ascii_strings(blob: bytes, *, min_chars: int = 5) -> list[str]:
     The Rust engine (``rapid-memscan``) runs this when it is built; the Python walk below is the
     fallback and stays the contract both must meet (``tests/test_rust_string_extraction.py``).
     """
+    if min_chars < 1:
+        raise ValueError("min_chars must be positive")
     native = _string_extraction_native()
     if native is not None:
         return native.extract_ascii_strings(blob, min_chars)
@@ -7012,6 +7028,8 @@ def extract_utf16_strings(blob: bytes, *, min_chars: int = 4) -> list[str]:
     The interpreter version costs ~4.7 s per 4 MiB — WMI repositories (8 MiB), spooler files and
     hiberfil/pagefile residue all go through it — so the Rust engine runs it when it is built.
     """
+    if min_chars < 1:
+        raise ValueError("min_chars must be positive")
     native = _string_extraction_native()
     if native is not None:
         return native.extract_utf16_strings(blob, min_chars)
