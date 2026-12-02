@@ -7,8 +7,8 @@ import {
   partitionFilters,
   removeChip,
 } from "../filters/filterModel";
+import { collectionQueryKey } from "../grid/collectionQueryKey";
 import { artifactsCollection } from "../grid/columns/artifacts";
-import { collectionQueryKey } from "../grid/useCollectionQuery";
 import { artifactFamilyRowsRoute, UNCLASSIFIED_FAMILY } from "./artifactFamilyRows";
 
 afterEach(() => vi.unstubAllGlobals());
