@@ -581,6 +581,33 @@ class MessengerResolveParityTest(unittest.TestCase):
         self.assertEqual(matrix["manifest_sha256"], digest)
         self.assertEqual(dumps_ordered(second), dumps_ordered(expected))
 
+    def test_source_citations_follow_retargeted_export_between_rows(self) -> None:
+        targets = []
+        for folder in ("a", "b"):
+            target = self.base / folder / "Messages.csv"
+            target.parent.mkdir()
+            target.write_text("Service,Body,MessageId\nSMS,one,1\nSMS,two,2\n", encoding="utf-8")
+            targets.append(target)
+        source = self.base / "Messages.csv"
+        try:
+            source.symlink_to(targets[0])
+        except (OSError, NotImplementedError):
+            self.skipTest("symlinks unavailable")
+
+        rows = collector.collect_mobile_export(source)
+        for index, target in enumerate(targets):
+            if index:
+                source.unlink()
+                source.symlink_to(target)
+            row = next(rows).to_dict()
+            expected = str(target.resolve())
+            self.assertEqual(row["path"], expected)
+            self.assertEqual(row["details"]["source_path"], expected)
+            matrix = row["details"]["mobile_schema_compatibility_matrix"]
+            self.assertEqual(matrix["source_path"], expected)
+            digest = stable_mobile_sha256({key: value for key, value in matrix.items() if key != "manifest_sha256"})
+            self.assertEqual(matrix["manifest_sha256"], digest)
+
     def test_provider_rows_identical_per_service(self) -> None:
         for services in (["KakaoTalk"], ["WhatsApp"], ["SMS"], ["WhatsApp", "KakaoTalk", "SMS", "Telegram"]):
             root = self.base / "-".join(services).lower()

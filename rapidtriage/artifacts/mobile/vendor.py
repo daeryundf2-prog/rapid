@@ -674,7 +674,7 @@ def build_mobile_schema_compatibility_matrix(
                     source_format,
                     source_index is None,
                     dict(source_hashes),
-                    str(source_path),
+                    str(source_path.resolve()),
                     list(gap_ids),
                     scoped,
                 ]

@@ -221,7 +221,7 @@ class MobileExportProvider:
 
 
 class _SourcePath(type(Path())):  # type: ignore[misc]
-    """One export file whose non-strict ``resolve()`` runs once.
+    """Memoize the export path's non-strict ``resolve()`` while building one record.
 
     Every row of the file carries its resolved path about a dozen times, and each ``resolve``
     costs a getcwd plus an lstat per path component.
@@ -238,7 +238,6 @@ class _SourcePath(type(Path())):  # type: ignore[misc]
 
 
 def collect_mobile_export(path: Path, *, hint: Path | None = None, source_tool: str = "") -> Iterable[ArtifactRecord]:
-    path = _SourcePath(path)
     hint_path = hint if hint is not None else Path(path.name)
     source_hashes = compute_hashes(path)
     source_tool = source_tool or detect_source_tool(hint_path)
@@ -275,7 +274,7 @@ def collect_mobile_export(path: Path, *, hint: Path | None = None, source_tool: 
             }
         )
         yield build_record(
-            path,
+            _SourcePath(path),
             artifact_type=artifact_type,
             source_index=index,
             source_hashes=source_hashes,
