@@ -22,6 +22,7 @@ import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
+from ..wmi import WMI_COMMAND
 from .base import (
     PERSISTENCE_MARKERS,
     FlagContext,
@@ -31,6 +32,7 @@ from .base import (
     as_list,
     base_name,
     evidence,
+    is_public_ip,
     parse_time,
     register,
     select,
@@ -548,22 +550,18 @@ def wmi_executable_values(items: Iterable[object]) -> list[str]:
 
 @register("antiforensics.wmi_persistence_runs_a_command")
 class WmiPersistenceRunsACommand(Rule):
-    """WMI 구독 영속화 후보 중 **실행할 것을 들고 있는** 것.
-
-    WMI 저장소에서 찾은 문자열 전부가 영속화는 아니다. 명령·스크립트 후보가 붙은
-    것만이 "사건이 나면 이것을 실행한다" 는 뜻이다(CommandLineEventConsumer /
-    ActiveScriptEventConsumer).
-
-    그런데 "명령 후보" 자리에는 **등록 정보**도 들어온다. 윈도우 자신이 드라이버
-    MOF 경로와 제공자 참조를 수없이 넣어 둔다. 실제 저장소에서 재 보니 명령 후보가
-    붙은 37개가 전부 그것이었다. :data:`WMI_REGISTRATION_VALUE_RE` 로 걷어낸다.
-    """
+    """Surface command or script strings near the corresponding consumer marker."""
 
     selector = select(types={"wmi-persistence-candidate"})
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
-        commands = wmi_executable_values(as_list(row.get("command_candidates")))
-        scripts = wmi_executable_values(as_list(row.get("script_candidates")))
+        marker = row.text("marker_class", "entry_name").casefold()
+        commands = []
+        scripts = []
+        if marker == "commandlineeventconsumer":
+            commands = [value for value in wmi_executable_values(as_list(row.get("command_candidates"))) if WMI_COMMAND.match(value)]
+        elif marker == "activescripteventconsumer":
+            scripts = wmi_executable_values(as_list(row.get("script_candidates")))
         if not commands and not scripts:
             return None
         reasons = suspicious_command(" ".join([*commands, *scripts]), PERSISTENCE_MARKERS)
@@ -576,7 +574,7 @@ class WmiPersistenceRunsACommand(Rule):
                 reasons=reasons,
                 source_offset=row.text("source_offset"),
             ),
-            note="WMI 구독이 실행할 명령·스크립트를 들고 있음",
+            note="WMI 소비자 표식 주변의 명령·스크립트 문자열 후보",
         )
 
 
@@ -670,4 +668,390 @@ class RemoteSessionMovedFiles(Rule):
                 path=row.text("source_path", "path"),
             ),
             note=f"{row.text('product')} 세션 기록에 파일 전송 흔적",
+        )
+
+
+@register("antiforensics.scriptable_client_holds_a_privacy_permission")
+class ScriptableClientHoldsAPrivacyPermission(Rule):
+    """macOS 개인정보 권한(TCC)을 **스크립트로 돌릴 수 있는 것**이 허가받은 상태.
+
+    화면 녹화·입력 감시·접근성·전체 디스크 접근은 한 번 허가되면 그 프로그램이
+    사용자를 그대로 들여다본다. 정식 앱이 받는 것은 흔하다. 문제는 받은 쪽이
+    ``osascript`` · ``python`` · ``sh`` 처럼 **내용을 바꿔 쓸 수 있는 것**이거나
+    사용자가 쓸 수 있는 경로에 있을 때다 — 권한은 그대로 두고 알맹이만 바꾼다.
+
+    수집기가 이미 네 가지로 갈라 두었다(``macos.py`` ``tcc_risk_flags``).
+    허가됨 + 고위험 서비스 + (스크립트 가능 or 사용자 경로)일 때만 본다.
+    """
+
+    selector = select(types={"macos-tcc-permission"})
+
+    def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
+        flags = {str(flag) for flag in as_list(row.get("risk_flags"))}
+        if not {"permission-allowed", "high-value-privacy-permission"} <= flags:
+            return None
+        changeable = flags & {"scriptable-client", "user-writable-client-path"}
+        if not changeable:
+            return None
+        return RuleResult(
+            evidence(
+                service=row.text("service"),
+                client=row.text("client"),
+                reasons=sorted(changeable),
+                scope=row.text("scope"),
+                owner=row.text("owner"),
+                risk_score=row.text("risk_score"),
+            ),
+            note=f"{row.text('service')} 가 바꿔 쓸 수 있는 대상에 허가됨",
+        )
+
+
+def host_is_inside(host: str) -> bool:
+    """사설 대역·루프백·링크 로컬이면 참. 이름만 적힌 호스트는 **거짓**(어디인지 모른다).
+
+    대역 판정은 :func:`is_public_ip` 하나가 한다 — 사설 대역 목록을 여기 또 적으면
+    172.16-31 이나 CGNAT 같은 자리에서 두 곳의 답이 갈린다.
+    """
+    import ipaddress
+
+    text = host.strip().strip("[]")
+    if is_public_ip(text):
+        return False
+    try:
+        ipaddress.ip_address(text)
+    except ValueError:
+        return False  # 주소가 아니라 이름이다: 어디인지 모르니 바깥으로 본다
+    return True
+
+
+@register("antiforensics.saved_password_for_an_outside_host")
+class SavedPasswordForAnOutsideHost(Rule):
+    """PuTTY·WinSCP 세션이 **바깥 호스트의 비밀번호를 저장해 둔** 것.
+
+    저장된 비밀번호는 사람이 없어도 접속이 된다는 뜻이다. 자료를 밖으로 옮기는 데
+    아무 확인이 필요 없고, 그 PC 를 쓸 수 있는 누구나 같은 곳에 들어간다.
+
+    사내 서버는 흔하다. 바깥 주소일 때만 본다 — 사설 대역(10/172.16-31/192.168/
+    169.254)과 루프백은 제외한다. 이름만 적힌 호스트는 어디인지 알 수 없으므로
+    **바깥으로 보고** 사람이 판단하게 둔다(사내 호스트 이름이면 오탐이지만,
+    바깥 호스트를 놓치는 것보다 낫다 — 행에 호스트를 그대로 적는다).
+
+    비밀번호 값 자체는 수집기가 애초에 복사하지 않는다(``registry_depth.py:32``).
+    """
+
+    selector = select(types={"ssh-client-session"})
+
+    def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
+        if "ssh-password-saved" not in {str(flag) for flag in as_list(row.get("risk_flags"))}:
+            return None
+        host = row.text("host_name")
+        if not host or host_is_inside(host):
+            return None
+        return RuleResult(
+            evidence(
+                host_name=host,
+                port=row.text("port"),
+                user_name=row.text("user_name"),
+                protocol=row.text("protocol"),
+                client=row.text("client_label"),
+                session_name=row.text("session_name"),
+            ),
+            note=f"{row.text('client_label')} 가 {host} 의 비밀번호를 저장해 둠",
+        )
+
+
+#: 리눅스에서 "알아서 도는 것" 들. 예약 작업과 서비스는 영속화의 두 기둥이다.
+LINUX_AUTORUN_TYPES = frozenset({"linux-cron-entry", "linux-systemd-unit"})
+
+
+@register("antiforensics.linux_autorun_runs_something_changeable")
+class LinuxAutorunRunsSomethingChangeable(Rule):
+    """리눅스 예약 작업·서비스가 **바꿔 쓸 수 있는 것**을 돌린다.
+
+    cron 과 systemd 는 리눅스 영속화의 두 기둥이다. 둘 다 정상 항목이 수십 개씩
+    있으므로 "있다" 만으로는 못 쓴다.
+
+    수집기가 다섯으로 갈라 둔다(``linux.py`` ``command_risk_flags`` ·
+    ``systemd_risk_flags``). 그중 둘만 본다.
+
+    * ``user-writable-exec-path`` — ``/tmp`` · ``/dev/shm`` · ``/var/tmp`` · ``/home``
+      의 파일을 돌린다. 그 자리는 누구나 쓸 수 있어 내용이 언제든 바뀐다.
+    * ``suspicious-command-token`` — ``curl`` · ``/dev/tcp/`` · ``base64 -d`` 처럼
+      내려받아 실행하거나 역방향 셸을 여는 토막.
+
+    ``runs-as-root`` 와 ``local-systemd-unit`` 만으로는 보지 않는다 — 정상 서비스
+    대부분이 그 둘이다. 다만 위 둘 중 하나와 겹치면 증거에 함께 적는다.
+    """
+
+    selector = select(types=LINUX_AUTORUN_TYPES)
+
+    def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
+        flags = {str(flag) for flag in as_list(row.get("risk_flags"))}
+        reasons = flags & {"user-writable-exec-path", "suspicious-command-token"}
+        if not reasons:
+            return None
+        return RuleResult(
+            evidence(
+                command=row.text("command", "exec_start"),
+                reasons=sorted(reasons),
+                also=sorted(flags - reasons),
+                schedule=row.text("schedule", "wanted_by"),
+                runs_as=row.text("user", "run_as"),
+                unit=row.text("unit_name", "source_path", "path"),
+                risk_score=row.text("risk_score"),
+            ),
+            note=f"{'/'.join(sorted(reasons))}: {row.text('command', 'exec_start')[:60]}",
+        )
+
+
+#: macOS 에서 누구나 쓸 수 있어 내용이 언제든 바뀌는 자리.
+#: ``/Users/`` 를 넣는 이유: LaunchAgent 는 홈에서 도는 것이 정상이지만, **그 플리스트가
+#: 시스템 폴더에 있으면서** 홈의 파일을 돌리는 것은 다른 이야기다. 그래서 아래 규칙은
+#: 플리스트가 어디 있는지와 함께 본다.
+MACOS_CHANGEABLE_DIRS = ("/tmp/", "/private/tmp/", "/var/tmp/", "/private/var/tmp/", "/Users/Shared/")
+
+
+def suspicious_shell_tokens() -> tuple[str, ...]:
+    """내려받아 실행하거나 역방향 셸을 여는 토막.
+
+    리눅스 수집기의 목록을 그대로 쓴다(``linux.py`` ``SUSPICIOUS_COMMAND_TOKENS``).
+    두 벌을 두면 한쪽만 늘어나 플랫폼마다 보는 것이 달라진다. 수집기 모듈은 늦게
+    부른다 — 규칙 모듈을 읽는 것만으로 아티팩트 패키지를 끌고 오지 않는다.
+    """
+    from ...artifacts.linux import SUSPICIOUS_COMMAND_TOKENS
+
+    return tuple(SUSPICIOUS_COMMAND_TOKENS)
+
+
+@register("antiforensics.launch_agent_runs_something_changeable")
+class LaunchAgentRunsSomethingChangeable(Rule):
+    """macOS 자동 실행(LaunchAgent/LaunchDaemon)이 **바꿔 쓸 수 있는 것**을 돌린다.
+
+    플리스트는 그대로 두고 그것이 가리키는 파일만 갈아 끼우면, 로그인할 때마다 새
+    내용이 돈다. ``/tmp`` · ``/private/tmp`` · ``/var/tmp`` · ``/Users/Shared`` 는
+    누구나 쓸 수 있는 자리다.
+
+    셸을 거쳐 내려받아 실행하는 형태(``curl … | sh``, ``base64 -d``, ``/dev/tcp/``)도
+    같이 본다 — :func:`suspicious_shell_tokens`.
+
+    수집기는 이 계열에 위험 표시를 매기지 않는다(``macos.py:513-521`` 은 사실만
+    낸다). 판정은 여기서 한다.
+    """
+
+    selector = select(types={"macos-launch-agent"})
+
+    def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
+        parts = [row.text("program"), *(str(item) for item in as_list(row.get("program_arguments")))]
+        command = " ".join(part for part in parts if part)
+        if not command:
+            return None
+        changeable = sorted({item for item in MACOS_CHANGEABLE_DIRS if item in command})
+        lowered = command.lower()
+        shell_tokens = sorted({token.strip() for token in suspicious_shell_tokens() if token in lowered})
+        if not changeable and not shell_tokens:
+            return None
+        return RuleResult(
+            evidence(
+                label=row.text("label"),
+                command=command[:300],
+                changeable_dirs=changeable,
+                shell_tokens=shell_tokens,
+                run_at_load=row.text("run_at_load"),
+                plist=row.text("source_path", "path"),
+                owner=row.text("owner"),
+            ),
+            note=f"{row.text('label')} 가 바꿔 쓸 수 있는 것을 돌림",
+        )
+
+
+@register("antiforensics.shell_history_fetched_and_ran_something")
+class ShellHistoryFetchedAndRanSomething(Rule):
+    """셸 명령 이력에 **내려받아 실행하거나 바꿔 쓸 수 있는 것을 돌린** 줄.
+
+    이력은 사람이 직접 친 것이다. 자동 실행과 달리 "누가 무엇을 했나" 가 바로 나온다.
+
+    수집기가 같은 함수로 판정한다(``linux.py`` ``command_risk_flags``) — 예약 작업·
+    서비스와 셸 이력이 한 눈으로 본다. 한쪽만 고치면 같은 명령이 cron 에서는 잡히고
+    이력에서는 안 잡힌다.
+
+    이력 한 줄은 시각이 없을 수 있다(``HISTTIMEFORMAT`` 이 꺼져 있으면). 행이 가진
+    것만 증거에 적는다.
+    """
+
+    selector = select(types={"linux-shell-history"})
+
+    def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
+        flags = {str(flag) for flag in as_list(row.get("risk_flags"))}
+        reasons = flags & {"user-writable-exec-path", "suspicious-command-token"}
+        if not reasons:
+            return None
+        return RuleResult(
+            evidence(
+                command=row.text("command")[:300],
+                reasons=sorted(reasons),
+                user_name=row.text("user"),
+                at=row.text("timestamp"),
+                history_file=row.text("shell_history", "source_path", "path"),
+            ),
+            note=f"{row.text('user')} 가 친 명령: {row.text('command')[:60]}",
+        )
+
+
+@register("antiforensics.privileged_run_of_something_changeable")
+class PrivilegedRunOfSomethingChangeable(Rule):
+    """시스템 로그에 남은 **권한 올린 실행**이 바꿔 쓸 수 있는 것을 돌렸다.
+
+    ``auth.log`` 의 ``sudo`` · ``CRON`` 줄이다. 셸 이력과 다른 점 둘:
+
+    * 사용자가 지울 수 있는 ``.bash_history`` 와 달리 **시스템이 적는 로그**다.
+    * ``sudo`` 는 권한을 올린 실행이다 — 같은 명령이라도 무게가 다르다.
+
+    판정은 수집기가 한다(``linux.py`` ``auth_log_risk_flags`` 가 ``command_risk_flags``
+    를 부른다). 예약 작업·서비스·셸 이력과 같은 눈이다.
+    """
+
+    selector = select(types={"linux-auth-log-event"})
+
+    def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
+        flags = {str(flag) for flag in as_list(row.get("risk_flags"))}
+        reasons = flags & {"user-writable-exec-path", "suspicious-command-token"}
+        if not reasons:
+            return None
+        return RuleResult(
+            evidence(
+                command=row.text("command")[:300],
+                reasons=sorted(reasons),
+                event_type=row.text("event_type"),
+                user_name=row.text("user"),
+                at=row.text("timestamp_hint"),
+                log=row.text("source_path", "path"),
+            ),
+            note=f"{row.text('event_type')}: {row.text('command')[:60]}",
+        )
+
+
+#: ``suspicious-command:<용어>`` 중 **그것만으로 설명이 안 되는** 것들.
+#: ``wmic`` · ``schtasks`` · ``rundll32`` 는 관리 업무에서도 매일 쓰이므로 여기 없다.
+#: 남긴 다섯은 "왜 그렇게 했는가" 에 평범한 답이 없다: 명령을 숨기거나, 받아서 바로 돌리거나,
+#: 복원 지점을 지운다.
+TELLING_POWERSHELL_TERMS = frozenset(
+    {"powershell -enc", "frombase64string", "invoke-expression", "downloadstring", "vssadmin delete shadows"}
+)
+
+
+@register("antiforensics.powershell_hid_or_fetched_what_it_ran")
+class PowershellHidOrFetchedWhatItRan(Rule):
+    """PowerShell 이력에 **숨긴 명령·받아서 돌린 명령·그림자 복사본 삭제**.
+
+    수집기는 열한 가지 용어에 ``suspicious-command:<용어>`` 를 붙인다
+    (``execution.py`` ``SUSPICIOUS_COMMAND_TERMS``). 그 전부를 보면 쓸모가 없다 —
+    ``wmic`` · ``schtasks`` · ``rundll32`` 는 관리 업무에서도 매일 쓰인다.
+
+    :data:`TELLING_POWERSHELL_TERMS` 다섯만 본다. 인코딩된 명령과 ``FromBase64String`` 은
+    **무엇을 돌렸는지 감추고**, ``Invoke-Expression`` 과 ``DownloadString`` 은 **받은 것을
+    그대로 돌리며**, ``vssadmin delete shadows`` 는 **되돌릴 방법을 없앤다**.
+
+    이력은 사람이 친 것이고 ``ConsoleHost_history.txt`` 는 지우기 쉽다 — 남아 있다는 것
+    자체가 증거다.
+    """
+
+    selector = select(types={"powershell-history-command"})
+
+    def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
+        terms = {
+            str(flag).split(":", 1)[1]
+            for flag in as_list(row.get("risk_flags"))
+            if str(flag).startswith("suspicious-command:")
+        }
+        telling = sorted(terms & TELLING_POWERSHELL_TERMS)
+        if not telling:
+            return None
+        return RuleResult(
+            evidence(
+                command_line=row.text("command_line")[:300],
+                terms=telling,
+                also=sorted(terms - set(telling)),
+                user_name=row.text("user"),
+                at=row.text("timestamp"),
+                history_file=row.text("source_path", "path"),
+                line_range=row.text("source_line_start"),
+            ),
+            note=f"{'/'.join(telling)}: {row.text('command_line')[:60]}",
+        )
+
+
+@register("antiforensics.admin_session_from_outside")
+class AdminSessionFromOutside(Rule):
+    """**관리자 권한으로 바깥에서 들어온** 로그온 세션.
+
+    ``eventlog.rdp_external_ip`` 와 겹치지 않는다. 그쪽은 **낱개 4624 이벤트** 의
+    LogonType 10 만 본다. 여기는 수집기가 시작·끝·권한을 하나로 묶은 **세션 행** 이고,
+    둘을 더 본다.
+
+    * **권한.** 4672(특권 할당)가 같은 세션에 있었는지. 바깥에서 들어온 것만으로는
+      원격 근무와 구별되지 않지만, 관리자 권한까지 받았다면 이야기가 다르다.
+    * **RDP 아닌 것.** LogonType 3(네트워크: SMB · WinRM)도 본다 — 낱개 이벤트 규칙은
+      여기를 아예 보지 않는다.
+
+    세션이 얼마나 열려 있었는지(``duration_seconds``)를 증거에 적는다. 수 초짜리 조회와
+    몇 시간짜리 작업은 같은 일이 아니다.
+    """
+
+    selector = select(types={"eventlog-logon-session"})
+
+    def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
+        flags = {str(flag) for flag in as_list(row.get("risk_flags"))}
+        if "privileged-logon-session" not in flags:
+            return None
+        source_ip = row.text("source_ip")
+        if not is_public_ip(source_ip):
+            return None
+        return RuleResult(
+            evidence(
+                user_name=row.text("user_name"),
+                source_ip=source_ip,
+                logon_type=row.text("logon_type"),
+                started_at=row.text("started_at"),
+                duration_seconds=row.text("duration_seconds"),
+                workstation_name=row.text("workstation_name"),
+                computer=row.text("computer"),
+                session_flags=sorted(flags),
+            ),
+            note=f"{row.text('user_name')} 가 {source_ip} 에서 관리자 권한으로 접속",
+        )
+
+
+@register("antiforensics.a_second_root_account")
+class ASecondRootAccount(Rule):
+    """``root`` 말고 **uid 0 을 가진 계정**이 또 있다.
+
+    uid 가 권한을 정한다. 이름이 무엇이든 uid 0 이면 root 와 똑같이 할 수 있고,
+    ``root`` 로그인을 막아 두어도 이 계정은 들어온다. 이름이 평범할수록(``backup``,
+    ``support``) 목록에서 눈에 띄지 않는다.
+
+    정상적으로 이런 계정을 두는 일은 사실상 없다. 권한이 필요하면 ``sudo`` 를 준다.
+
+    ``root`` 자신은 당연히 uid 0 이므로 뺀다 — 그것까지 올리면 모든 리눅스 증거에서
+    한 건씩 뜨고 아무도 보지 않게 된다.
+    """
+
+    selector = select(types={"linux-user-profile"})
+
+    def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
+        if "uid-zero-account" not in {str(flag) for flag in as_list(row.get("risk_flags"))}:
+            return None
+        name = row.text("user").strip()
+        if name.lower() == "root":
+            return None
+        return RuleResult(
+            evidence(
+                user_name=name,
+                uid=row.text("uid"),
+                gid=row.text("gid"),
+                shell=row.text("shell"),
+                home=row.text("home"),
+                gecos=row.text("gecos"),
+                source=row.text("source_path", "path"),
+            ),
+            note=f"{name} 이 uid 0 이다 (root 와 같은 권한)",
         )
