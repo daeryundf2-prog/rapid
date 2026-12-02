@@ -743,3 +743,15 @@ rules:
   version: 1
   status: verified
   params: {}
+- id: antiforensics.admin_session_from_outside
+  family: eventlog-logon-session
+  grade: A
+  label_ko: 바깥에서 들어온 관리자 세션
+  rationale_ko: '로그온 세션이 공인 주소에서 시작했고 같은 세션에 특권 할당(4672)이 있음: 바깥에서 들어온 것만으로는 원격 근무와 구별되지 않지만, 관리자 권한까지 받았다면 다르다. RDP 가 아닌 네트워크 로그온(SMB·WinRM)도 본다.'
+  false_positive_ko: VPN 을 거치지 않는 원격 관리, 사외 IP 를 쓰는 사내망, 클라우드 점프 호스트에서의 정상 운영 작업.
+  sources:
+  - https://attack.mitre.org/techniques/T1078/
+  - https://attack.mitre.org/techniques/T1021/001/
+  version: 1
+  status: verified
+  params: {}

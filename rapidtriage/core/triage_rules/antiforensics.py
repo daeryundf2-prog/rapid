@@ -31,6 +31,7 @@ from .base import (
     as_list,
     base_name,
     evidence,
+    is_public_ip,
     parse_time,
     register,
     select,
@@ -711,17 +712,19 @@ class ScriptableClientHoldsAPrivacyPermission(Rule):
 def host_is_inside(host: str) -> bool:
     """사설 대역·루프백·링크 로컬이면 참. 이름만 적힌 호스트는 **거짓**(어디인지 모른다).
 
-    ``ipaddress`` 가 대역 판정을 한다 — 직접 적으면 172.16-31 같은 자리에서 틀린다.
-    IPv6 도 같은 함수가 본다.
+    대역 판정은 :func:`is_public_ip` 하나가 한다 — 사설 대역 목록을 여기 또 적으면
+    172.16-31 이나 CGNAT 같은 자리에서 두 곳의 답이 갈린다.
     """
     import ipaddress
 
     text = host.strip().strip("[]")
-    try:
-        address = ipaddress.ip_address(text)
-    except ValueError:
+    if is_public_ip(text):
         return False
-    return bool(address.is_private or address.is_loopback or address.is_link_local or address.is_reserved)
+    try:
+        ipaddress.ip_address(text)
+    except ValueError:
+        return False  # 주소가 아니라 이름이다: 어디인지 모르니 바깥으로 본다
+    return True
 
 
 @register("antiforensics.saved_password_for_an_outside_host")
@@ -977,4 +980,45 @@ class PowershellHidOrFetchedWhatItRan(Rule):
                 line_range=row.text("source_line_start"),
             ),
             note=f"{'/'.join(telling)}: {row.text('command_line')[:60]}",
+        )
+
+
+@register("antiforensics.admin_session_from_outside")
+class AdminSessionFromOutside(Rule):
+    """**관리자 권한으로 바깥에서 들어온** 로그온 세션.
+
+    ``eventlog.rdp_external_ip`` 와 겹치지 않는다. 그쪽은 **낱개 4624 이벤트** 의
+    LogonType 10 만 본다. 여기는 수집기가 시작·끝·권한을 하나로 묶은 **세션 행** 이고,
+    둘을 더 본다.
+
+    * **권한.** 4672(특권 할당)가 같은 세션에 있었는지. 바깥에서 들어온 것만으로는
+      원격 근무와 구별되지 않지만, 관리자 권한까지 받았다면 이야기가 다르다.
+    * **RDP 아닌 것.** LogonType 3(네트워크: SMB · WinRM)도 본다 — 낱개 이벤트 규칙은
+      여기를 아예 보지 않는다.
+
+    세션이 얼마나 열려 있었는지(``duration_seconds``)를 증거에 적는다. 수 초짜리 조회와
+    몇 시간짜리 작업은 같은 일이 아니다.
+    """
+
+    selector = select(types={"eventlog-logon-session"})
+
+    def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
+        flags = {str(flag) for flag in as_list(row.get("risk_flags"))}
+        if "privileged-logon-session" not in flags:
+            return None
+        source_ip = row.text("source_ip")
+        if not is_public_ip(source_ip):
+            return None
+        return RuleResult(
+            evidence(
+                user_name=row.text("user_name"),
+                source_ip=source_ip,
+                logon_type=row.text("logon_type"),
+                started_at=row.text("started_at"),
+                duration_seconds=row.text("duration_seconds"),
+                workstation_name=row.text("workstation_name"),
+                computer=row.text("computer"),
+                session_flags=sorted(flags),
+            ),
+            note=f"{row.text('user_name')} 가 {source_ip} 에서 관리자 권한으로 접속",
         )

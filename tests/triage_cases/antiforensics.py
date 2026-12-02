@@ -338,6 +338,36 @@ def powershell_history(command_line: str, *, user: str = "alice", at: str = "") 
     }
 
 
+def logon_session(
+    source_ip: str, *, logon_type: str = "10", privileged: bool = True, user: str = "alice", seconds: int = 1800
+) -> dict[str, object]:
+    """로그온 세션 한 행(eventlog.py:9364-9492).
+
+    위험 표시는 **수집기 자신이** 매긴다 — 4672 가 있었는지로 특권 여부가 갈린다."""
+    from rapidtriage.artifacts.windows.eventlog import logon_session_risk_flags
+
+    event_ids = ["4624", "4634"] + (["4672"] if privileged else [])
+    return {
+        "kind": "windows-eventlog",
+        "row": {
+            "artifact_type": "eventlog-logon-session",
+            "path": r"C:\Windows\System32\winevt\Logs\Security.evtx",
+            "details": {
+                "user_name": user,
+                "source_ip": source_ip,
+                "logon_type": logon_type,
+                "logon_id": "0x3e7",
+                "started_at": "2026-03-02T11:04:00Z",
+                "duration_seconds": seconds,
+                "workstation_name": "WS-01",
+                "computer": "DC-01",
+                "event_ids": event_ids,
+                "risk_flags": logon_session_risk_flags(logon_type, source_ip, event_ids),
+            },
+        },
+    }
+
+
 def history(command: str, at: str) -> dict[str, object]:
     return {
         "kind": "windows-execution",
@@ -737,6 +767,28 @@ CASES = {
                 powershell_history("wmic logicaldisk get name,size"),
                 powershell_history("schtasks /query /fo LIST"),
                 powershell_history("rundll32.exe printui.dll,PrintUIEntry /?"),
+            ],
+            "flagged": [],
+        },
+    },
+    "antiforensics.admin_session_from_outside": {
+        # 공인 주소 + 같은 세션의 특권 할당. RDP 도 네트워크 로그온도 본다.
+        "positive": {
+            "rows": [
+                logon_session("93.184.216.34"),
+                logon_session("2606:2800:220:1:248:1893:25c8:1946", logon_type="3", user="svc-backup"),
+            ],
+            "flagged": [0, 1],
+        },
+        # 권한이 없거나, 사내·CGNAT·문서용 대역에서 들어온 것.
+        "negative": {
+            "rows": [
+                logon_session("93.184.216.34", privileged=False),
+                logon_session("10.1.2.3"),
+                logon_session("192.168.0.9", logon_type="3"),
+                # 100.64/10 은 통신사 CGNAT 다. is_public_ip 가 공인으로 보지 않는다.
+                logon_session("100.64.0.1"),
+                logon_session("127.0.0.1", logon_type="2"),
             ],
             "flagged": [],
         },
