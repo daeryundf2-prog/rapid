@@ -9,6 +9,7 @@ import {
   queryWrapper,
   resetGridStore,
   sortedArtifactsHandler,
+  WAIT_FOR,
 } from "./testSupport";
 import { categoryScopeText, collectionQueryKey, PAGE_SIZE, useCollectionQuery } from "./useCollectionQuery";
 
@@ -362,7 +363,7 @@ describe("useCollectionQuery server sort (artifact-columns §4.1)", () => {
     expect(artifactCalls(calls)).toHaveLength(2);
     // The 1000 ms re-request went out (asserted above); its background result reaches the hook on
     // React's own scheduler, so wait for the state (the clock no longer matters once ready).
-    await vi.waitFor(() => expect(result.current.sortState?.status).toBe("ready"));
+    await vi.waitFor(() => expect(result.current.sortState?.status).toBe("ready"), WAIT_FOR);
     expect(result.current.sortState?.status).toBe("ready");
     // run_count = (i*7) % 30 → max 29 at i = 17; the locator is the ORIGINAL JSONL index.
     expect(result.current.getRow(0)?.ref.locator).toBe("/artifacts/17");

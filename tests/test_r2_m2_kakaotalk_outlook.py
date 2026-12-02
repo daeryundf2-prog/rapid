@@ -455,7 +455,7 @@ class R2FixKakaoTests(unittest.TestCase):
             folder.mkdir()
             for index in (5, 3, 9, 1, 7):
                 (folder / f"photo{index}.jpg").write_bytes(b"\xff\xd8\xff")
-            (folder / "notes.txt").write_text("x")
+            (folder / "notes.txt").write_text("x", encoding="utf-8")
             with (
                 mock.patch.object(kakaotalk_messages, "PICTURE_ROW_LIMIT", 2),
                 mock.patch.object(kakaotalk_messages, "sorted", side_effect=AssertionError("full sort"), create=True),
@@ -599,7 +599,7 @@ class OutlookAndIcsTests(unittest.TestCase):
             records, counts = normalize_pffexport_tree(Path(tmp) / "missing", base={"source_path": "x.pst"})
             self.assertEqual((records, counts["messages"]), ([], 0))
             tree = write_pffexport_tree(Path(tmp) / "export")
-            (tree / "mailbox.export" / "Top of Personal Folders" / "Inbox" / "Message00009").write_text("a file, not a folder")
+            (tree / "mailbox.export" / "Top of Personal Folders" / "Inbox" / "Message00009").write_text("a file, not a folder", encoding="utf-8")
             records, counts = normalize_pffexport_tree(tree, base={"source_path": "x.pst"})
         self.assertEqual(counts["messages"], 4)
 

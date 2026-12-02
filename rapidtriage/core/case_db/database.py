@@ -560,6 +560,7 @@ class CaseDatabase:
         hash_files: bool = True,
         on_progress: ImportProgress | None = None,
         source_allowed: Callable[[str], bool] | None = None,
+        api_run_id: str | None = None,
         actor: str = "local-user",
     ) -> dict[str, object]:
         """Import a run's outputs (files, docs, artifacts, indicators, timeline).
@@ -622,6 +623,9 @@ class CaseDatabase:
         counts.update(getattr(self, "_indicator_disclosure", {}) or {})
         counts["artifact_table_row_count"] = int(counts["artifact_count"]) + int(counts["indicator_count"])
         counts.update(self._link_counts(case_id))
+        attribution = run_import_attribution(evidence_source_id, outputs)
+        if api_run_id is not None:
+            attribution["api_run_id"] = api_run_id
         audit_id = self.add_audit_event(
             case_id=case_id,
             action=RUN_IMPORTED_ACTION,
@@ -629,7 +633,7 @@ class CaseDatabase:
             target_id=str(summary.get("outputs", {}).get("summary") or ""),
             actor=actor,
             params_json=json.dumps(
-                {"counts": counts, **run_import_attribution(evidence_source_id, outputs)},
+                {"counts": counts, **attribution},
                 ensure_ascii=False,
                 sort_keys=True,
             ),

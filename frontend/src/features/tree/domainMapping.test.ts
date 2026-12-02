@@ -89,10 +89,14 @@ const EVIDENCE: Record<string, string[]> = {
     "activities-cache-row-candidate",
     "thumbnail-cache-file",
     "icon-cache-file",
+    "thumbcache-entry",
     "thumbnail-cache-entry-candidate",
     "icon-cache-entry-candidate",
     // r3 O1: BitLocker recovery key files (antiforensics.py).
     "bitlocker-recovery-key-file",
+    // hosts 파일: 이름 해석을 가로채는 가장 단순한 수단이고 디스크에 남는다.
+    "hosts-entry",
+    "hosts-file",
   ],
   "kakaotalk-windows": [
     "kakaotalk-windows-user-id-candidate",
@@ -122,6 +126,8 @@ const EVIDENCE: Record<string, string[]> = {
     "browser-omnibox-shortcut",
     "browser-top-site",
     "browser-session-tab",
+    // 방문 기록을 지워도 Favicons 는 따로 남는다.
+    "browser-favicon-mapping",
     "browser-extension",
     "browser-profile-account",
     "browser-acquisition-anomaly",
@@ -463,6 +469,8 @@ describe("domain mapping table (parser-quality r1)", () => {
       "이메일",
       // R5 L1: desktop mail clients and the Phone Link SMS rows.
       "이메일 클라이언트(Thunderbird·Windows 메일)",
+      // kakaotalk-memory 종류를 받는 노드가 없어 그 행들이 트리로 도달되지 않았다.
+      "카카오톡 메모리 분석",
       "카카오톡(macOS)",
       "카카오톡(Windows)",
       "휴대폰과 연결 문자(Phone Link)",
@@ -742,6 +750,9 @@ describe("domain counts over the r1 tree (routed kind nodes, zero reasons)", () 
       disabledReason: "제공자 건너뜀(NTUSER.DAT 없음)",
     });
     expect(node("domain:execution:exec-lnk")).toMatchObject({ count: 0, disabledReason: NO_DATA_REASON });
+    // LNK 와 Jump List 항목은 서로 다른 계열이라 노드도 다르다: 한 노드에 섞으면 두 계열에
+    // 걸쳐 familyForTypes 가 비고, 대상 경로·볼륨 시리얼 열이 요약 4열로 강등된다.
+    expect(node("domain:execution:exec-jumplist-entries")).toMatchObject({ count: 0 });
     expect(zeroReason(kindNode("x", "x", 0, { collection_status: "failed-isolated" }))).toBe(
       "제공자 실패(사유 미기재)",
     );

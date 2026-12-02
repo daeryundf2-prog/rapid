@@ -23,6 +23,11 @@ from rapidtriage.core.case_db.run_locator import RunLocatorIndex
 from rapidtriage.core.files import run_files_scan
 from rapidtriage.core.review_carryover import carry_review_decisions
 from rapidtriage.core.run.persist import CASE_DB_FILE_NAME, run_case_id
+from tests.test_d26_submission import HAS_FASTAPI, run_cli
+
+if HAS_FASTAPI:
+    from rapidtriage.core.jobs import RunJobStore
+    from tests.test_rapidtriage_api import api_test_client
 
 
 class CaseMemoryCarryoverTests(unittest.TestCase):
@@ -154,3 +159,134 @@ class CaseMemoryCarryoverTests(unittest.TestCase):
             (local,) = write_entries(connection, replay_case, [MemoryDraft("fact", "local", sources=[cited])], author="operator")
             self.assertEqual(memory_refs_for_target(connection, replay_case, cited.target_type, cited.target_id),
                              {local_version: [local["citation_id"]]})
+
+
+@unittest.skipUnless(HAS_FASTAPI, "fastapi is required for RapidTriage API tests")
+class CaseMemoryReplayApiTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.base = Path(temporary.name).resolve()
+        self.selection = self.base / "selection"
+        self.selection.mkdir()
+        (self.selection / "sample.txt").write_text("synthetic", encoding="utf-8")
+        self.original = self.base / "original"
+        self.replay = self.base / "replay"
+        self.client = api_test_client(RunJobStore(), case_db_roots=[str(self.base)])
+        self.addCleanup(self.client.close)
+
+    def import_cli_run(self, *options):
+        self.assertEqual(run_cli(str(self.selection), "--output-dir", str(self.original), "--mode", "fraud",
+                                 "--skip-group", "messaging", "--skip-group", "mobile", *options), 0)
+        imported = self.client.post("/api/runs/import", json={"output_dir": str(self.original)})
+        imported.raise_for_status()
+        return imported.json()["run_id"]
+
+    def write_note(self, run_id):
+        url = f"/api/runs/{run_id}/memory"
+        written = self.client.post(url, json={"entries": [{"kind": "open_item", "text": "pending check"}]})
+        written.raise_for_status()
+        self.assertEqual(written.json()["case_id"], f"run-{run_id}")
+        brief = self.client.get(url + "/brief").json()
+        self.assertEqual(brief["counts"]["active"], 1)
+        self.assertIn("pending check", brief["text"])
+        return written.json()["entries"][0]["citation_id"]
+
+    def replay_audit(self):
+        code = run_cli(str(self.selection), "--output-dir", str(self.replay),
+                       "--replay-audit", str(self.original / "rapidtriage-run-audit.json"))
+        record = json.loads((self.replay / "rapidtriage-review-carryover.json").read_text(encoding="utf-8"))
+        return code, record
+
+    def assert_carried(self, record, citation_id):
+        self.assertEqual(record["summary"]["case_memory"], {"found": 1, "carried": 1, "not_carried": 0})
+        (carried,) = record["case_memory"]
+        self.assertEqual(carried["citation_id"], citation_id)
+        with CaseDatabase(self.replay / CASE_DB_FILE_NAME).connect() as connection:
+            (note,) = list_entries(connection, run_case_id(self.replay), states=("active",))
+        self.assertEqual((note["text"], note["citation_id"]), ("pending check", carried["replay_citation_id"]))
+
+    def test_replay_carries_note_from_imported_runs_api_case(self):
+        run_id = self.import_cli_run()
+        ensured = self.client.post(f"/api/runs/{run_id}/case-db/ensure", json={"case_id": f"run-{run_id}"})
+        ensured.raise_for_status()
+        citation_id = self.write_note(run_id)
+        code, record = self.replay_audit()
+        self.assertEqual(code, 0)
+        self.assert_carried(record, citation_id)
+
+    def test_replay_accounts_for_lazy_note_when_persist_was_skipped(self):
+        run_id = self.import_cli_run("--skip-task", "persist")
+        self.assertFalse((self.original / CASE_DB_FILE_NAME).exists())
+        citation_id = self.write_note(run_id)
+        code, record = self.replay_audit()
+        self.assertEqual(record["summary"]["case_memory"], {"found": 1, "carried": 0, "not_carried": 1})
+        (withheld,) = record["case_memory"]
+        self.assertEqual((withheld["citation_id"], withheld["reason"]), (citation_id, "replay-case-db-missing"))
+        self.assertNotEqual(code, 0)
+        self.assertFalse((self.replay / CASE_DB_FILE_NAME).exists())
+
+    def test_older_import_uses_recorded_summary_after_folder_is_moved(self):
+        run_id = self.import_cli_run()
+        database = CaseDatabase(self.original / CASE_DB_FILE_NAME)
+        # The original API wrote a run.imported event without the API job id.
+        database.import_run_output(self.original, case_id=f"run-{run_id}")
+        citation_id = self.write_note(run_id)
+        separate = "run-0123456789ab"
+        ensured = self.client.post(f"/api/runs/{run_id}/case-db/ensure", json={"case_id": separate})
+        ensured.raise_for_status()
+        with database.write_transaction() as connection:
+            write_entries(connection, separate, [MemoryDraft("decision", "independent")], author="operator")
+        moved = self.base / "copy"
+        self.original.rename(moved)
+        self.original = moved
+        code, record = self.replay_audit()
+        self.assertEqual(code, 0)
+        self.assert_carried(record, citation_id)
+
+    def test_active_notes_in_competing_source_cases_are_withheld_separately(self):
+        run_id = self.import_cli_run()
+        database = CaseDatabase(self.original / CASE_DB_FILE_NAME)
+        persisted_case = run_case_id(self.original)
+        with database.write_transaction() as connection:
+            (first,) = write_entries(connection, persisted_case, [MemoryDraft("decision", "first")], author="operator")
+        api_case = f"run-{run_id}"
+        self.client.post(f"/api/runs/{run_id}/case-db/ensure", json={"case_id": api_case}).raise_for_status()
+        second_id = self.write_note(run_id)
+        code, record = self.replay_audit()
+        self.assertNotEqual(code, 0)
+        self.assertEqual(record["summary"]["case_memory"], {"found": 2, "carried": 0, "not_carried": 2})
+        self.assertEqual({(r["case_id"], r["citation_id"], r["reason"]) for r in record["case_memory"]},
+                         {(persisted_case, first["citation_id"], "source-case-ambiguous"),
+                          (api_case, second_id, "source-case-ambiguous")})
+        with CaseDatabase(self.replay / CASE_DB_FILE_NAME).connect() as connection:
+            self.assertEqual(list_entries(connection, run_case_id(self.replay)), [])
+
+    def test_unattributed_legacy_api_case_is_withheld(self):
+        self.import_cli_run()
+        database = CaseDatabase(self.original / CASE_DB_FILE_NAME)
+        case_id = "run-0123456789ab"
+        database.import_run_output(self.original, case_id=case_id)
+        with database.write_transaction() as connection:
+            (note,) = write_entries(connection, case_id, [MemoryDraft("open_item", "check")], author="operator")
+        code, record = self.replay_audit()
+        self.assertNotEqual(code, 0)
+        self.assertEqual(record["summary"]["case_memory"], {"found": 1, "carried": 0, "not_carried": 1})
+        self.assertEqual(record["case_memory"], [{"case_id": case_id, "citation_id": note["citation_id"],
+                                                 "carried": False, "reason": "source-case-ambiguous"}])
+        with CaseDatabase(self.replay / CASE_DB_FILE_NAME).connect() as connection:
+            self.assertEqual(list_entries(connection, run_case_id(self.replay)), [])
+
+    def test_lazy_note_from_api_started_run_reaches_existing_replay_database(self):
+        options = {"root": str(self.selection), "mode": "fraud", "read_only": True, "wait": True,
+                   "skip_groups": ["messaging", "mobile"]}
+        started = self.client.post("/api/runs", json={**options, "output_dir": str(self.original), "skip_tasks": ["persist"]})
+        started.raise_for_status()
+        self.assertFalse((self.original / CASE_DB_FILE_NAME).exists())
+        citation_id = self.write_note(started.json()["run_id"])
+        target = self.client.post("/api/runs", json={**options, "output_dir": str(self.replay)})
+        target.raise_for_status()
+        summary = self.client.get(f"/api/runs/{target.json()['run_id']}/summary").json()
+        record = carry_review_decisions(original_output=self.original, recorded_output_dir=str(self.original),
+                                        recorded_root=str(self.selection), replay_output=self.replay, replay_summary=summary)
+        self.assert_carried(record, citation_id)

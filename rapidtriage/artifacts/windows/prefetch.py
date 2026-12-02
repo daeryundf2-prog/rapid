@@ -16,6 +16,7 @@ from ...core.forensic_accuracy import build_accuracy_gate
 from ...core.models import ArtifactRecord
 from .common import build_forensic_review, isoformat_from_timestamp
 from .filesystem import CONTENT_KIND_LABELS_KO, sniff_content_kind
+from .superfetch import collect_superfetch_databases
 from .xpress_huffman import MAX_OUTPUT_BYTES, XpressHuffmanError
 from .xpress_huffman import decompress as xpress_huffman_decompress
 
@@ -287,6 +288,9 @@ class WindowsPrefetchProvider:
                     source_hashes,
                     source_offset=reference_offsets[index] if index < len(reference_offsets) else None,
                 )
+        # SuperFetch/SysMain Ag*.db lives in the same directory and survives a Prefetch wipe; it is
+        # collected last so the shared MAM decode budget goes to the ``.pf`` files first.
+        yield from collect_superfetch_databases(root)
 
 
 def build_prefetch_invalid_content_record(path: Path, header: Mapping[str, object], stat_result: os.stat_result) -> ArtifactRecord:

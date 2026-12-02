@@ -48,8 +48,10 @@ from .case_db.case_memory import (
 )
 from .case_db.review_conflict import ACTIVE_MARK_SQL, mark_version
 from .case_db.review_verdict import CarriedReviewOrigin, verdict_select_sql
+from .case_db.run_attribution import RUN_IMPORTED_ACTION
 from .case_db.run_locator import RunLocatorIndex, location_source
 from .run.persist import CASE_DB_FILE_NAME, legacy_run_case_ids, run_case_id
+from .run_summary_file import imported_run_id
 
 CARRYOVER_FILE_NAME = "rapidtriage-review-carryover.json"
 CASE_JSON_FILE_NAME = "rapidtriage-case.json"
@@ -406,6 +408,41 @@ def _relink_source(
     )
 
 
+def _memory_case_ids(
+    source: sqlite3.Connection, original: _Rows, outputs: Mapping[str, object]
+) -> tuple[set[str], set[str]]:
+    """Owners identified by the recorded run, and legacy imports with no provable API job id."""
+    recorded = Path(original.recorded_output_dir.replace("\\", "/") or original.output_dir)
+    owners: set[str] = set()
+    for case_id in (run_case_id(recorded), *legacy_run_case_ids(recorded)):
+        if source.execute("SELECT 1 FROM case_record WHERE case_id = ?", (case_id,)).fetchone():
+            owners.add(case_id)
+            break
+
+    summary_path = str(outputs.get("summary") or "")
+    uncertain: set[str] = set()
+    if Path(summary_path.replace("\\", "/")) == recorded / RUN_SUMMARY_FILE_NAME:
+        # Use the original path spelling, even when replay runs on another OS or from a copy.
+        owners.add(f"run-{imported_run_id(summary_path)}")
+        for case_id, params_json in source.execute(
+            "SELECT case_id, params_json FROM audit_event "
+            "WHERE action = ? AND target_type = 'run-summary' AND target_id = ?",
+            (RUN_IMPORTED_ACTION, summary_path),
+        ):
+            try:
+                params = json.loads(params_json or "{}")
+            except json.JSONDecodeError:
+                params = {}
+            job_id = params.get("api_run_id") if isinstance(params, Mapping) else None
+            if job_id and case_id == f"run-{job_id}":
+                owners.add(case_id)
+            elif not job_id and re.fullmatch(r"run-[0-9a-f]{12}", case_id):
+                # Older imports record what was imported, but an independent case can
+                # import the same summary. A generated-looking id alone cannot prove ownership.
+                uncertain.add(case_id)
+    return owners, uncertain - owners
+
+
 def _carry_case_memory(
     original: _Rows,
     replay: _Rows,
@@ -431,20 +468,22 @@ def _carry_case_memory(
     try:
         if not memory_tables_present(source):
             return []
-        # A copied audit folder can be renamed. The persisted case belongs to the recorded
-        # folder name; old databases may still use its double-prefix form.
-        recorded = Path(original.recorded_output_dir.replace("\\", "/") or original.output_dir)
-        case_ids = (run_case_id(recorded), *legacy_run_case_ids(recorded))
-        for case_id in case_ids:
-            if source.execute("SELECT 1 FROM case_record WHERE case_id = ?", (case_id,)).fetchone():
-                break
-        else:
+        owners, uncertain = _memory_case_ids(source, original, original_outputs)
+        by_case = {}
+        for case_id in sorted(owners | uncertain):
+            notes = list_entries(source, case_id, states=("active",))
+            if notes:
+                by_case[case_id] = notes
+        if not by_case:
             return []
+        if len(by_case) > 1 or uncertain.intersection(by_case):
+            return [
+                {"case_id": case_id, "citation_id": note["citation_id"], "carried": False, "reason": "source-case-ambiguous"}
+                for case_id, notes in by_case.items() for note in notes
+            ]
         # Oldest first, so the replay numbers the carried notes in their original order.
-        found = list_entries(source, case_id, states=("active",))
+        found = next(iter(by_case.values()))
         found.reverse()
-        if not found:
-            return []
         replay_db = replay_output / CASE_DB_FILE_NAME
         if not replay_db.is_file():
             return [{"citation_id": note["citation_id"], "carried": False, "reason": "replay-case-db-missing"} for note in found]

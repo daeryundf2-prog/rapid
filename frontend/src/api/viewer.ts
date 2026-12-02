@@ -119,23 +119,55 @@ export interface EmailAttachment {
   exportable?: boolean;
 }
 
+/** A cloud-storage link found in a message body (email.body_share_links). */
+export interface EmailShareLink {
+  url: string;
+  host: string;
+}
+
 export interface EmailMessage {
   index: number;
   subject?: string;
   from?: string;
   to?: string;
   cc?: string;
+  bcc?: string;
   date?: string;
   message_id?: string;
+  in_reply_to?: string;
+  references?: string;
+  share_links?: EmailShareLink[];
   attachments?: EmailAttachment[];
   attachment_count?: number;
   body_preview?: string;
   body_truncated?: boolean;
 }
 
+/** One thread of the mailbox (email.build_email_conversation_viewer). */
+export interface EmailThread {
+  thread_id?: string;
+  subject?: string;
+  message_count?: number;
+  participants?: string[];
+  first_date?: string;
+  last_date?: string;
+  attachment_count?: number;
+  message_order?: {
+    index?: number;
+    date?: string;
+    from?: string;
+    to?: string;
+    subject?: string;
+    message_id?: string;
+    reply_to?: string;
+  }[];
+}
+
 export interface EmailPreviewPayload {
   message_count?: number;
   messages?: EmailMessage[];
+  thread_count?: number;
+  conversation_view?: { threads?: EmailThread[] };
   parse_diagnostics?: {
     source_truncated?: boolean;
     message_limit_reached?: boolean;
@@ -439,6 +471,8 @@ export interface ArchiveEntryRow {
   /** `archive.zip::name`: opens the member in the viewer. */
   path: string;
   is_directory: boolean;
+  /** folder · archive · image · video · audio · document · email · executable · database · other. */
+  kind: string;
   size: number;
   compressed_size: number;
   modified_at: string;
@@ -450,24 +484,43 @@ export interface ArchiveEntryRow {
 }
 
 export interface ArchiveEntryPage {
+  /** Members the list pages through: the filter's result, or the whole archive with no filter. */
   total: number;
+  /** Members in the archive, filter or not. */
+  archive_total?: number;
+  /** How many of each kind the archive holds (always the whole archive). */
+  kind_counts?: Record<string, number>;
+  encrypted_count?: number;
   offset: number;
   returned: number;
   has_next: boolean;
   entries: ArchiveEntryRow[];
 }
 
-/** A page of a ZIP's members read from its central directory (server caps `limit` at 1000). */
+/** A page of a ZIP's members read from its central directory (server caps `limit` at 1000).
+ *
+ * `nameContains` and `kind` filter the whole directory on the server: a name in a 10,000-member
+ * archive is found without paging through it.
+ */
 export function fetchArchiveEntries(
   runId: string,
   path: string,
   offset: number,
   limit: number,
   signal?: AbortSignal,
+  nameContains = "",
+  kind = "",
 ): Promise<ArchiveEntryPage> {
-  return api<ArchiveEntryPage>(`${runBase(runId)}/source-archive-entries?${query({ path, offset, limit })}`, {
-    signal,
-  });
+  return api<ArchiveEntryPage>(
+    `${runBase(runId)}/source-archive-entries?${query({
+      path,
+      offset,
+      limit,
+      ...(nameContains ? { name_contains: nameContains } : {}),
+      ...(kind ? { kind } : {}),
+    })}`,
+    { signal },
+  );
 }
 
 /** Server caps `limit` at 500 (SQLITE_TABLE_PAGE_MAX_ROWS). */

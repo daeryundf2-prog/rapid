@@ -370,8 +370,8 @@ def replay_engine_differences(recorded: object, current: object) -> list[str]:
     return differences
 
 
-def carry_replay_review_decisions(replay_of: Mapping[str, object], output_dir: Path, summary: Mapping[str, object]) -> str:
-    """Carry the audited run's review decisions into this replay; the console line to print."""
+def carry_replay_review_decisions(replay_of: Mapping[str, object], output_dir: Path, summary: Mapping[str, object]) -> tuple[str, bool]:
+    """Carry review decisions and return the console message and case-memory completion status."""
     original_output = Path(str(replay_of["output_dir"]))
     record = carry_review_decisions(
         original_output=original_output,
@@ -397,14 +397,17 @@ def carry_replay_review_decisions(replay_of: Mapping[str, object], output_dir: P
     )
     summary_counts = record["summary"]
     marks, bookmarks = summary_counts["case_db_marks"], summary_counts["case_bookmarks"]
+    memory = summary_counts["case_memory"]
     line = (
         f"검토 결정 인계: 검토 표시 {marks['carried']}/{marks['found']}건, "
-        f"북마크 {bookmarks['carried']}/{bookmarks['found']}건 ({record_path})"
+        f"북마크 {bookmarks['carried']}/{bookmarks['found']}건, 케이스 메모 {memory['carried']}/{memory['found']}건 ({record_path})"
     )
     missing = marks["not_carried"] + bookmarks["not_carried"]
     if missing:
         line += f"\n경고: 원본 행이 달라 인계하지 못한 검토 결정 {missing}건 — 위 파일의 reason을 확인하세요."
-    return line
+    if memory["not_carried"]:
+        line += f"\n경고: 이월하지 못한 케이스 메모 {memory['not_carried']}건의 사유는 이월 기록에서 확인하세요."
+    return line, memory["not_carried"] == 0
 
 
 def handle_run(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
@@ -501,13 +504,15 @@ def handle_run(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_s
         if payload.get("audit"):
             print(f"Saved audit JSON: {payload['audit']}")
         print(format_scan_scope_line(payload))
+        memory_complete = True
         if replay_of:
             comparison = payload.get("replay_input_comparison")
             if comparison:
                 print(f"Replay input fingerprint (bounded): {comparison['status']}")
                 for reason in comparison["reasons"]:
                     print(f"  {reason}")
-            print(carry_replay_review_decisions(replay_of, output_dir, payload))
+            message, memory_complete = carry_replay_review_decisions(replay_of, output_dir, payload)
+            print(message)
         if plan.get("outcome") and plan.get("outcome") != "complete":
             print(f"Run plan outcome: {plan.get('outcome')} (see {payload['outputs'].get('plan')})")
         stuck = [item for item in plan.get("stuck_providers") or [] if isinstance(item, Mapping)]
@@ -518,7 +523,7 @@ def handle_run(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_s
             )
         if plan.get("outcome") == "cancelled":
             return EXIT_CANCELLED
-        return 0
+        return 0 if memory_complete else 1
 
 
 def handle_run_plan(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:

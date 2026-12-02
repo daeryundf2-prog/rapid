@@ -32,23 +32,89 @@ interface ArchiveViewProps {
   onOpenPath: (path: string) => void;
 }
 
+/** Korean name of an entry kind (archive_entry.ENTRY_KIND_SUFFIXES). */
+export const ENTRY_KIND_LABELS: Readonly<Record<string, string>> = {
+  image: "사진",
+  video: "영상",
+  audio: "소리",
+  document: "문서",
+  email: "메일",
+  executable: "실행 파일",
+  database: "데이터베이스",
+  archive: "압축",
+  folder: "폴더",
+  other: "기타",
+};
+
 /** A ZIP's members from its central directory; an openable member opens in the viewer like a file. */
 export function ArchiveView({ runId, preview, onOpenPath }: ArchiveViewProps) {
   const [offset, setOffset] = useState(0);
-  const page = useAsync(`${runId}|${preview.path}|${offset}`, (signal) =>
-    fetchArchiveEntries(runId, preview.path, offset, ARCHIVE_PAGE, signal),
+  // 안에 뭐가 있나: the name to look for and the kind to keep. Both filter the whole archive on
+  // the server, so a name in a 10,000-member ZIP is found without paging through it.
+  const [search, setSearch] = useState("");
+  const [kind, setKind] = useState("");
+  const page = useAsync(`${runId}|${preview.path}|${offset}|${search}|${kind}`, (signal) =>
+    fetchArchiveEntries(runId, preview.path, offset, ARCHIVE_PAGE, signal, search, kind),
   );
+  const narrow = (next: { search?: string; kind?: string }) => {
+    if (next.search !== undefined) setSearch(next.search);
+    if (next.kind !== undefined) setKind(next.kind);
+    setOffset(0);
+  };
   if (page.status === "error") {
     return <p className="viewer-error">압축 목록을 읽지 못했습니다: {page.error}</p>;
   }
   if (page.status !== "ok") return <p className="viewer-note">압축 목록 불러오는 중…</p>;
   const { entries, total, has_next: hasNext } = page.data;
-  if (total === 0) return <p className="viewer-empty">압축 파일에 항목이 없습니다.</p>;
+  const archiveTotal = page.data.archive_total ?? total;
+  const kindCounts = page.data.kind_counts ?? {};
+  const encryptedCount = page.data.encrypted_count ?? 0;
+  const filtered = Boolean(search || kind);
+  if (archiveTotal === 0) return <p className="viewer-empty">압축 파일에 항목이 없습니다.</p>;
   return (
     <div className="archive-view">
+      {/* 안에 뭐가 들어 있나: counted over the whole archive, filter or not. Each is a filter. */}
+      <div className="archive-kinds" data-testid="archive-kinds">
+        <button
+          type="button"
+          className="viewer-button"
+          aria-pressed={kind === ""}
+          onClick={() => narrow({ kind: "" })}
+        >
+          전체 {archiveTotal.toLocaleString("ko-KR")}
+        </button>
+        {Object.entries(kindCounts)
+          .sort((a, b) => b[1] - a[1])
+          .map(([id, count]) => (
+            <button
+              key={id}
+              type="button"
+              className="viewer-button"
+              aria-pressed={kind === id}
+              onClick={() => narrow({ kind: kind === id ? "" : id })}
+            >
+              {ENTRY_KIND_LABELS[id] ?? id} {count.toLocaleString("ko-KR")}
+            </button>
+          ))}
+        {encryptedCount ? (
+          <span className="archive-encrypted-count">암호화 {encryptedCount.toLocaleString("ko-KR")}개</span>
+        ) : null}
+      </div>
       <div className="archive-pager">
+        <label className="view-field">
+          이름으로 찾기
+          <input
+            type="search"
+            data-testid="archive-search"
+            value={search}
+            placeholder="파일 이름 일부"
+            onChange={(event) => narrow({ search: event.target.value })}
+          />
+        </label>
         <span>
-          항목 {total.toLocaleString("ko-KR")}개
+          {filtered
+            ? `${total.toLocaleString("ko-KR")}개 / 전체 ${archiveTotal.toLocaleString("ko-KR")}개`
+            : `항목 ${total.toLocaleString("ko-KR")}개`}
           {total > entries.length
             ? ` 중 ${(offset + 1).toLocaleString("ko-KR")}–${(offset + entries.length).toLocaleString("ko-KR")}`
             : ""}
@@ -74,6 +140,11 @@ export function ArchiveView({ runId, preview, onOpenPath }: ArchiveViewProps) {
           </>
         ) : null}
       </div>
+      {entries.length === 0 ? (
+        <p className="viewer-empty" data-testid="archive-no-match">
+          조건에 맞는 항목이 없습니다. 이름을 지우거나 "전체"를 누르세요.
+        </p>
+      ) : null}
       <div className="viewer-table-wrap">
         <table className="viewer-table archive-table">
           <thead>

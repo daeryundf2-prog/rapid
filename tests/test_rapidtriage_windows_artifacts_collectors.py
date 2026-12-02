@@ -10,7 +10,9 @@ import unittest
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
+from unittest import mock
 
+from rapidtriage.artifacts.windows import system
 from rapidtriage.artifacts.windows.browser import (
     WindowsBrowserArtifactsProvider,
     ai_transcript_commercial_uplift_evidence,
@@ -111,7 +113,11 @@ from rapidtriage.artifacts.windows.shellbags import (
 )
 from rapidtriage.artifacts.windows.srum_ese import build_srum_row_candidates
 from rapidtriage.artifacts.windows.system import (
+    ZONE_IDENTIFIER_PATTERN,
     build_system_trusted_diff,
+    collect_hosts_file,
+    collect_wmi_repository,
+    collect_zone_identifier_ads,
     system_core_accuracy_gates,
 )
 from rapidtriage.cli import main
@@ -5618,6 +5624,266 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
             zone = next(artifact for artifact in system_provider["artifacts"] if artifact["artifact_type"] == "zone-identifier")
             self.assertEqual(zone["details"]["zone_id"], "3")
             self.assertEqual(zone["details"]["host_url"], "https://download.example.com/report.zip")
+
+    def test_hosts_file_entries_become_rows_with_redirect_kind(self) -> None:
+        """hosts 는 이름 해석을 가로채는 가장 단순한 수단인데 어느 수집기도 읽지 않았다."""
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            etc = root / "Windows" / "System32" / "drivers" / "etc"
+            etc.mkdir(parents=True)
+            (etc / "hosts").write_text(
+                "# Copyright (c) 1993-2009 Microsoft Corp.\n"
+                "#\n"
+                "127.0.0.1       localhost\n"
+                "0.0.0.0 update.av-vendor.test\n"
+                "203.0.113.50   mail.company.test  webmail.company.test  # 사내\n"
+                "garbage-line\n",
+                encoding="utf-8",
+            )
+            records = list(collect_hosts_file(root))
+            entries = [record for record in records if record.artifact_type == "hosts-entry"]
+            summaries = [record for record in records if record.artifact_type == "hosts-file"]
+            self.assertEqual(len(entries), 3)
+            self.assertEqual(len(summaries), 1)
+            by_name = {str(entry.details["host_name"]): entry.details for entry in entries}
+            # 보안 제품 도메인을 0.0.0.0 으로 묶는 것은 차단이다.
+            blocked = by_name["update.av-vendor.test"]
+            self.assertEqual(blocked["redirect_kind"], "loopback-or-null")
+            self.assertIn("hosts-blocks-name", blocked["risk_flags"])
+            # 바깥 주소로 돌리는 항목은 가로채기 후보다.
+            redirected = by_name["mail.company.test"]
+            self.assertEqual(redirected["redirect_kind"], "routable-address")
+            self.assertIn("hosts-redirects-to-routable-address", redirected["risk_flags"])
+            self.assertEqual(
+                redirected["host_names"],
+                ["mail.company.test", "webmail.company.test"],
+            )
+            self.assertEqual(redirected["line_number"], 5)
+            summary = summaries[0].details
+            self.assertEqual(summary["entry_count"], 3)
+            self.assertEqual(summary["comment_line_count"], 2)
+            self.assertEqual(summary["unparsed_line_count"], 1)
+            self.assertTrue(summary["has_entries"])
+            self.assertEqual(len(summary["source_hashes"]["sha256"]), 64)
+
+    def test_hosts_file_with_only_comments_reports_no_entries(self) -> None:
+        """기본 윈도우 hosts 는 주석뿐이다: 항목이 없으면 위험 표시도 없어야 한다."""
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            etc = root / "Windows" / "System32" / "drivers" / "etc"
+            etc.mkdir(parents=True)
+            (etc / "hosts").write_text("# 주석만 있는 기본 파일\n#\n", encoding="utf-8")
+            records = list(collect_hosts_file(root))
+            self.assertEqual([record.artifact_type for record in records], ["hosts-file"])
+            summary = records[0].details
+            self.assertEqual(summary["entry_count"], 0)
+            self.assertFalse(summary["has_entries"])
+            self.assertEqual(summary["risk_flags"], [])
+    # --- WMI 구독 영속화 후보 (system.py collect_wmi_repository / wmi_persistence_candidates).
+    def _write_wmi_objects_data(self, root: Path, body: bytes) -> Path:
+        path = root / "Windows/System32/wbem/Repository/OBJECTS.DATA"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(body)
+        return path
+
+    def test_wmi_objects_data_surfaces_utf16_subscription_markers_with_offsets(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            filler = b"\x00" * 64
+            body = (
+                filler
+                + "__EventFilter".encode("utf-16le")
+                + b"\x00\x00"
+                + "SELECT * FROM __InstanceModificationEvent WITHIN 60 WHERE TargetInstance ISA 'Win32_PerfFormattedData'".encode("utf-16le")
+                + b"\x00\x00"
+                + "QueryLanguage".encode("utf-16le")
+                + b"\x00\x00"
+                + "CommandLineEventConsumer".encode("utf-16le")
+                + b"\x00\x00"
+                + "CommandLineTemplate".encode("utf-16le")
+                + b"\x00\x00"
+                + r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe -enc SQBFAFgA".encode("utf-16le")
+                + b"\x00\x00"
+                + "__FilterToConsumerBinding".encode("utf-16le")
+                + b"\x00\x00"
+            )
+            path = self._write_wmi_objects_data(root, body)
+
+            rows = [
+                record
+                for record in collect_wmi_repository(root)
+                if record.artifact_type == "wmi-persistence-candidate"
+            ]
+
+            by_class = {str(record.details["marker_class"]): record.details for record in rows}
+            self.assertEqual(
+                sorted(by_class),
+                ["CommandLineEventConsumer", "__EventFilter", "__FilterToConsumerBinding"],
+            )
+            blob = path.read_bytes()
+            for marker, details in by_class.items():
+                offset = int(details["source_offset"])
+                self.assertEqual(blob[offset : offset + len(marker) * 2].decode("utf-16le"), marker)
+                self.assertEqual(details["source_encoding"], "utf-16le")
+                self.assertEqual(details["recovery_method"], "carved")
+                self.assertEqual(details["coverage_status"], "bounded-string-pivot")
+                self.assertFalse(details["binding_reconstructed"])
+                self.assertFalse(details["validation_checks"]["consumer_filter_binding_reconstructed"])
+                self.assertFalse(details["validation_checks"]["native_wmi_repository_decoded"])
+
+            event_filter = by_class["__EventFilter"]
+            self.assertEqual(event_filter["marker_kind"], "event-filter")
+            self.assertTrue(
+                any("__InstanceModificationEvent" in value for value in event_filter["wql_candidates"]),
+                event_filter["wql_candidates"],
+            )
+            consumer = by_class["CommandLineEventConsumer"]
+            self.assertEqual(consumer["marker_kind"], "command-line-consumer")
+            self.assertTrue(
+                any("powershell.exe" in value.lower() for value in consumer["command_candidates"]),
+                consumer["command_candidates"],
+            )
+            self.assertIn("CommandLineTemplate", consumer["property_marker_hits"])
+            self.assertEqual(consumer["parser_confidence"], "high")
+            self.assertIn("wmi-persistence:command-line-consumer", consumer["risk_flags"])
+            self.assertEqual(
+                by_class["__FilterToConsumerBinding"]["marker_kind"],
+                "filter-to-consumer-binding",
+            )
+
+            inventory = next(
+                record
+                for record in collect_wmi_repository(root)
+                if record.artifact_type == "wmi-repository-file"
+            )
+            self.assertEqual(inventory.details["persistence_candidate_total"], 3)
+            self.assertFalse(inventory.details["persistence_candidate_truncated"])
+            self.assertFalse(inventory.details["scan_truncated"])
+            self.assertTrue(inventory.details["validation_checks"]["persistence_class_markers_present"])
+            self.assertIn("command-line-consumer", inventory.details["persistence_marker_kinds"])
+            self.assertTrue(
+                inventory.details["system_native_capabilities"]["wmi_persistence_class_marker_scan"]
+            )
+            # 레코드 구조는 디코드하지 않았으므로 두 플래그는 False 로 남는다.
+            self.assertFalse(inventory.details["system_native_capabilities"]["native_wmi_repository_decode"])
+            self.assertFalse(
+                inventory.details["system_native_capabilities"]["wmi_filter_consumer_binding_reconstruction"]
+            )
+
+    def test_wmi_objects_data_finds_ascii_subscription_markers(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            body = (
+                b"\x00" * 16
+                + b"ActiveScriptEventConsumer\x00"
+                + b"ScriptingEngine\x00VBScript\x00"
+                + b"CreateObject(\"WScript.Shell\").Run \"calc.exe\"\x00"
+            )
+            path = self._write_wmi_objects_data(root, body)
+
+            row = next(
+                record
+                for record in collect_wmi_repository(root)
+                if record.artifact_type == "wmi-persistence-candidate"
+            )
+
+            details = row.details
+            self.assertEqual(details["marker_class"], "ActiveScriptEventConsumer")
+            self.assertEqual(details["marker_kind"], "active-script-consumer")
+            self.assertEqual(details["source_encoding"], "ascii")
+            offset = int(details["source_offset"])
+            self.assertEqual(path.read_bytes()[offset : offset + 25], b"ActiveScriptEventConsumer")
+            self.assertTrue(
+                any("WScript.Shell" in value for value in details["script_candidates"]),
+                details["script_candidates"],
+            )
+            self.assertIn("ScriptingEngine", details["property_marker_hits"])
+
+    def test_wmi_objects_data_without_subscription_markers_emits_no_candidate_rows(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            self._write_wmi_objects_data(
+                root,
+                b"\x00" * 32
+                + "Win32_OperatingSystem".encode("utf-16le")
+                + b"\x00\x00"
+                + "root\\cimv2".encode("utf-16le")
+                + b"\x00\x00"
+                + b"SELECT * FROM Win32_Process\x00",
+            )
+
+            records = list(collect_wmi_repository(root))
+
+            self.assertEqual([record.artifact_type for record in records], ["wmi-repository-file"])
+            self.assertEqual(records[0].details["persistence_candidate_total"], 0)
+            self.assertEqual(records[0].details["persistence_marker_kinds"], [])
+            self.assertFalse(records[0].details["validation_checks"]["persistence_class_markers_present"])
+
+    def test_wmi_objects_data_discloses_scan_and_row_limits(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            unit = "CommandLineEventConsumer".encode("utf-16le") + b"\x00\x00"
+            self._write_wmi_objects_data(root, unit * 400)
+
+            with mock.patch.object(system, "WMI_SCAN_LIMIT", len(unit) * 300), mock.patch.object(
+                system, "WMI_PERSISTENCE_CANDIDATE_LIMIT", 5
+            ):
+                records = list(collect_wmi_repository(root))
+
+            inventory = records[0]
+            candidates = [record for record in records if record.artifact_type == "wmi-persistence-candidate"]
+            self.assertTrue(inventory.details["scan_truncated"])
+            self.assertEqual(inventory.details["unscanned_bytes"], len(unit) * 100)
+            self.assertEqual(inventory.details["persistence_candidate_total"], 300)
+            self.assertEqual(inventory.details["persistence_candidate_limit"], 5)
+            self.assertTrue(inventory.details["persistence_candidate_truncated"])
+            self.assertEqual(len(candidates), 5)
+            self.assertTrue(candidates[0].details["scan_truncated"])
+            self.assertTrue(candidates[0].details["string_candidate_truncated"])
+            self.assertEqual(candidates[0].details["string_candidate_total"], 300)
+    def test_zone_identifier_strips_null_bytes_and_names_the_zone(self) -> None:
+        """실제 사건 수집에서 zone_id 63건이 전부 "2\\x00" 이었고 영역 이름 열은 비어 있었다.
+
+        파일 이름은 ``setup.exe.Zone.Identifier`` (점)을 쓴다. ``setup.exe:Zone.Identifier``
+        (콜론)는 윈도우에서 **파일 이름이 아니라 ADS 문법**이라, 그 경로에 쓰면 setup.exe 의
+        대체 스트림이 생기고 디렉터리에는 그 이름이 보이지 않는다. 리눅스에서만 통과하는
+        픽스처였다. 콜론 형태의 이름 해석은 아래에서 패턴으로 따로 본다.
+        """
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            stream = root / "setup.exe.Zone.Identifier"
+            # ADS 는 널로 끝나는 경우가 흔하다. str.strip() 은 널을 떼지 않는다.
+            stream.write_bytes(
+                b"[ZoneTransfer]\r\nZoneId=3\x00\r\n"
+                b"HostUrl=https://dl.example/setup.exe\x00\r\n"
+                b"ReferrerUrl=https://example/page\r\n"
+            )
+            records = list(collect_zone_identifier_ads(root))
+            self.assertEqual(len(records), 1)
+            details = records[0].details
+        self.assertEqual(details["zone_id"], "3")
+        self.assertEqual(details["host_url"], "https://dl.example/setup.exe")
+        # 숫자만 보여주면 3 이 인터넷이라는 걸 외우게 된다.
+        self.assertEqual(details["zone_name"], "인터넷")
+        self.assertEqual(details["stream_name"], "Zone.Identifier")
+        self.assertEqual(details["target_name"], "setup.exe")
+        # 계열이 기본 열로 두는 host_file_path 가 원본 파일을 가리켜야 한다.
+        self.assertTrue(str(details["host_file_path"]).endswith("setup.exe"))
+        self.assertNotIn("Zone.Identifier", str(details["host_file_path"]))
+
+    def test_both_spellings_of_the_stream_name_resolve_the_target(self) -> None:
+        """마운트 이미지는 콜론 이름을 그대로 내놓고, 추출 도구는 점으로 바꿔 놓기도 한다.
+
+        콜론 쪽은 윈도우에서 그 이름의 파일을 만들 수 없어 파일 없이 이름만 본다."""
+        for name, target in (
+            ("setup.exe:Zone.Identifier", "setup.exe"),
+            ("setup.exe.Zone.Identifier", "setup.exe"),
+            ("보고서 최종.hwp:Zone.Identifier", "보고서 최종.hwp"),
+        ):
+            with self.subTest(name):
+                match = ZONE_IDENTIFIER_PATTERN.match(name)
+                self.assertIsNotNone(match)
+                self.assertEqual(match.group("target"), target)
 
 
 if __name__ == "__main__":
