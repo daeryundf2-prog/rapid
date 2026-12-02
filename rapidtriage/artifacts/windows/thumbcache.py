@@ -164,13 +164,18 @@ def parse_thumbcache_file(
             "entries_truncated": False,
             "decoded_image_count": 0,
         }
+    start = int(header["entry_scan_offset"])  # type: ignore[arg-type]
+    available = int(header["first_available_entry_offset"])  # type: ignore[arg-type]
+    # Bound the entire parser, including payload decoding, to the allocated bytes.
+    allocated = blob[:available]
+    entries_in_unread_tail = start < available and available > len(blob)
     entries = list(
         iter_thumbcache_entries(
-            blob,
+            allocated,
             format_version=int(header["format_version"]),  # type: ignore[arg-type]
-            start_offset=int(header["entry_scan_offset"]),  # type: ignore[arg-type]
+            start_offset=start,
             entry_limit=entry_limit,
-            scan_truncated=bool(header["scan_truncated"]),
+            scan_truncated=entries_in_unread_tail and bool(header["scan_truncated"]),
         )
     )
     truncated = len(entries) > entry_limit
@@ -180,7 +185,7 @@ def parse_thumbcache_file(
         "entry_limit": entry_limit,
         "entries": entries,
         "entry_count": len(entries),
-        "entries_truncated": truncated or bool(header["scan_truncated"]),
+        "entries_truncated": truncated or entries_in_unread_tail,
         "decoded_image_count": sum(1 for entry in entries if entry.get("decode_status") == "decoded"),
     }
 
@@ -219,7 +224,8 @@ def parse_thumbcache_header(blob: bytes) -> dict[str, object]:
     else:
         first_entry = first_available = entry_count = None
     status = "parsed" if version in ENTRY_HEADER_SIZES else "unsupported-format-version"
-    scan_offset = first_entry if first_entry is not None and FILE_HEADER_SIZE <= first_entry < len(blob) else FILE_HEADER_SIZE
+    if first_entry is not None and not FILE_HEADER_SIZE <= first_entry <= first_available:
+        status = "invalid-entry-range"
     type_names = CACHE_TYPE_NAMES.get(version, ())
     return {
         "header_status": status,
@@ -230,7 +236,7 @@ def parse_thumbcache_header(blob: bytes) -> dict[str, object]:
         "first_entry_offset": first_entry,
         "first_available_entry_offset": first_available,
         "reported_entry_count": entry_count,
-        "entry_scan_offset": int(scan_offset),
+        "entry_scan_offset": first_entry,
     }
 
 
@@ -319,7 +325,7 @@ def parse_thumbcache_entry(
             entry["decode_reason"] = f"항목이 읽기 상한({len(blob)}바이트) 뒤까지 이어집니다. 더 큰 상한으로 다시 읽어야 합니다."
         else:
             entry["decode_status"] = "entry-size-out-of-range"
-            entry["decode_reason"] = f"항목 크기 {entry_size}바이트가 파일에 남은 데이터를 넘습니다(절단된 캐시 또는 손상)."
+            entry["decode_reason"] = f"항목 크기 {entry_size}바이트가 파일에 남은 할당 범위를 넘습니다(절단된 캐시 또는 손상)."
         return entry
     identifier_offset = offset + header_size
     if identifier_size > THUMBCACHE_MAX_IDENTIFIER_BYTES or identifier_offset + identifier_size > offset + entry_size:

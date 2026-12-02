@@ -62,14 +62,12 @@ def build_cache_entry(
 
 def build_cache_file(entries: list[bytes], *, format_version: int = 32, cache_type: int = CACHE_TYPE_256_V32) -> bytes:
     body = b"".join(entries)
-    header = b"CMMM" + struct.pack(
-        "<5I",
-        format_version,
-        cache_type,
-        FILE_HEADER_SIZE,
-        FILE_HEADER_SIZE + len(body),
-        len(entries),
-    )
+    first_available = FILE_HEADER_SIZE + len(body)
+    if format_version >= 30:
+        fields = (0, FILE_HEADER_SIZE, first_available)
+    else:
+        fields = (FILE_HEADER_SIZE, first_available, len(entries))
+    header = b"CMMM" + struct.pack("<5I", format_version, cache_type, *fields)
     return header + body
 
 
@@ -101,6 +99,64 @@ def sample_cache_bytes(format_version: int = 32) -> bytes:
 
 
 class ThumbcacheParserTests(unittest.TestCase):
+    def test_counts_only_entries_before_first_available_offset(self) -> None:
+        png = png_bytes((1, 2, 3), (2, 2))
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "thumbcache_256.db"
+            for version in (20, 21, 30, 31, 32):
+                live = build_cache_entry(entry_hash=1, identifier="live", data=png, format_version=version)
+                stale = build_cache_entry(entry_hash=2, identifier="free", data=png, format_version=version)
+                for entries in ([], [live]):
+                    with self.subTest(version=version, live=len(entries)):
+                        allocated = build_cache_file(entries, format_version=version)
+                        path.write_bytes(allocated + stale)
+                        profile = parse_thumbcache_file(path)
+                        self.assertEqual(profile["entry_count"], len(entries))
+                        self.assertEqual(profile["decoded_image_count"], len(entries))
+                        self.assertEqual([row["identifier_string"] for row in profile["entries"]], ["live"] if entries else [])
+                        capped = parse_thumbcache_file(path, scan_limit=len(allocated))
+                        self.assertTrue(capped["scan_truncated"])
+                        self.assertFalse(capped["entries_truncated"])
+
+    def test_start_beyond_read_window_does_not_restart_at_file_header(self) -> None:
+        png = png_bytes((1, 2, 3), (2, 2))
+        stale = build_cache_entry(entry_hash=1, identifier="stale", data=png)
+        live = build_cache_entry(entry_hash=2, identifier="live", data=png)
+        start = FILE_HEADER_SIZE + len(stale) + 32
+        header = b"CMMM" + struct.pack("<5I", 32, 4, 0, start, start + len(live))
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "thumbcache_256.db"
+            path.write_bytes(header + stale + bytes(32) + live)
+            for cap in (start - 1, start):
+                with self.subTest(cap=cap):
+                    profile = parse_thumbcache_file(path, scan_limit=cap)
+                    self.assertEqual(profile["entries"], [])
+                    self.assertTrue(profile["entries_truncated"])
+            self.assertEqual([row["identifier_string"] for row in parse_thumbcache_file(path)["entries"]], ["live"])
+
+    def test_entry_straddling_free_space_is_diagnosed_without_decoding(self) -> None:
+        entry = build_cache_entry(entry_hash=1, identifier="demo", data=png_bytes((1, 2, 3), (2, 2)))
+        available = FILE_HEADER_SIZE + len(entry) - 1
+        header = b"CMMM" + struct.pack("<5I", 32, 4, 0, FILE_HEADER_SIZE, available)
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "thumbcache_256.db"
+            path.write_bytes(header + entry + bytes(16))
+            profile = parse_thumbcache_file(path, scan_limit=available + 1)
+            self.assertEqual(profile["decoded_image_count"], 0)
+            self.assertEqual(profile["entries"][0]["decode_status"], "entry-size-out-of-range")
+            self.assertNotIn("data_sha256", profile["entries"][0])
+
+    def test_invalid_range_does_not_fall_back_to_a_sequential_scan(self) -> None:
+        entry = build_cache_entry(entry_hash=1, identifier="demo", data=png_bytes((1, 2, 3), (2, 2)))
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "thumbcache_256.db"
+            for start, end in ((0, FILE_HEADER_SIZE + len(entry)), (FILE_HEADER_SIZE, 0)):
+                with self.subTest(start=start, end=end):
+                    path.write_bytes(b"CMMM" + struct.pack("<5I", 32, 4, 0, start, end) + entry)
+                    profile = parse_thumbcache_file(path)
+                    self.assertEqual(profile["header_status"], "invalid-entry-range")
+                    self.assertEqual(profile["entries"], [])
+
     def test_unsupported_header_leaves_version_specific_fields_unknown(self) -> None:
         for version in (26, 28, 99):
             with self.subTest(version=version):
