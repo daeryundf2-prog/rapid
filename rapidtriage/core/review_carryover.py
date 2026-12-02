@@ -18,11 +18,22 @@ import datetime as dt
 import json
 import re
 import sqlite3
+import zlib
 from collections.abc import Iterator, Mapping
 from pathlib import Path
 
-from .artifact_profiles import iter_payload_records
-from .artifact_store import ARTIFACT_ID_ENGINE_PROVENANCE_PREFIXES
+from .artifact_profiles import (
+    PROFILE_REF_KEY,
+    PROFILES_PAYLOAD_KEY,
+    expand_profile,
+    iter_payload_records,
+)
+from .artifact_store import (
+    ARTIFACT_ID_ENGINE_PROVENANCE_PREFIXES,
+    ARTIFACT_ID_SCHEME,
+    ARTIFACT_ID_SCHEME_V2,
+    artifact_content_digest,
+)
 from .case import (
     CASE_SOURCE_EXTRA_ROWS,
     CASE_SOURCE_ROWS,
@@ -37,7 +48,8 @@ from .case import (
 from .case_db import CaseDatabase, CaseDatabaseError
 from .case_db.review_conflict import ACTIVE_MARK_SQL
 from .case_db.review_verdict import CarriedReviewOrigin, verdict_select_sql
-from .case_db.run_locator import RunLocatorIndex, location_source
+from .case_db.run_locator import ARTIFACT_LOCATOR_KEY, RunLocatorIndex, location_source
+from .case_db.schema import artifact_data_select_sql, artifact_row_data_json
 from .run.persist import CASE_DB_FILE_NAME, run_case_id
 
 CARRYOVER_FILE_NAME = "rapidtriage-review-carryover.json"
@@ -205,6 +217,49 @@ def _find_row(
     return None, "row-ambiguous" if matches else "row-changed"
 
 
+def _matches_indexed_artifact(
+    connection: sqlite3.Connection, target_id: str, rows: _Rows, path: Path, pointer: str,
+) -> bool:
+    """Check the DB's imported artifact against the output at its recorded ordinal."""
+    record = connection.execute(
+        f"SELECT {artifact_data_select_sql(connection)} FROM artifact WHERE id = ?", (target_id,),
+    ).fetchone()
+    if record is None:
+        return False
+    try:
+        stored = json.loads(artifact_row_data_json(record))
+        if not isinstance(stored, dict):
+            return False
+        stored.pop(ARTIFACT_LOCATOR_KEY, None)
+        payload = rows.payload(path)
+        index = int(pointer.rsplit("/", 1)[1])
+        raw = next(iter_payload_records(payload, expand=False, offset=index, limit=1), None)
+        if raw is None:
+            return False
+        profiles = payload.get(PROFILES_PAYLOAD_KEY)
+        if raw.get(PROFILE_REF_KEY) and isinstance(profiles, Mapping):
+            # The import keeps the varying fields and the content ID, while
+            # the output supplies the per-type template. Verify both.
+            varying = expand_profile(raw, profiles, include_type_templates=False)
+            full = expand_profile(raw, profiles)
+            envelope = full.get("artifact_record")
+            stored_envelope = stored.get("artifact_record")
+            if not isinstance(envelope, Mapping) or not isinstance(stored_envelope, Mapping):
+                return False
+            saved_id = str(stored_envelope.get("artifact_id") or "")
+            match = re.fullmatch(r"artifact-([0-9a-f]{24})(?:-[0-9]+)?", saved_id)
+            if not match or not any(
+                artifact_content_digest(envelope, full.get("details"), scheme=scheme)[:24] == match[1]
+                for scheme in (ARTIFACT_ID_SCHEME, ARTIFACT_ID_SCHEME_V2)
+            ):
+                return False
+        else:
+            varying = raw
+        return source_row_sha256(stored) == source_row_sha256(varying)
+    except (OSError, ValueError, IndexError, TypeError, CaseBookmarkError, CaseDatabaseError, zlib.error):
+        return False
+
+
 def _carry_case_db_marks(
     original: _Rows,
     replay: _Rows,
@@ -237,6 +292,8 @@ def _carry_case_db_marks(
         replay_case = run_case_id(replay_output)
         target_db = CaseDatabase(replay_db) if replay_db.is_file() else None
         replay_connection = sqlite3.connect(f"{replay_db.resolve().as_uri()}?mode=ro", uri=True) if target_db else None
+        if replay_connection is not None:
+            replay_connection.row_factory = sqlite3.Row
         indexes: dict[str, RunLocatorIndex] = {}
         try:
             replay_index = (
@@ -271,6 +328,11 @@ def _carry_case_db_marks(
                 if output_name not in translated or output_name not in replay_outputs:
                     entry["reason"] = f"output-missing: {output_name}"
                     continue
+                if location["collection"] == "artifacts" and not _matches_indexed_artifact(
+                    source, target_id, original, Path(translated[output_name]), pointer,
+                ):
+                    entry["reason"] = "original-case-db-row-stale"
+                    continue
                 new_pointer, how = _find_row(
                     original, replay, Path(translated[output_name]), Path(str(replay_outputs[output_name])), pointer
                 )
@@ -280,6 +342,11 @@ def _carry_case_db_marks(
                 resolved = replay_index.resolve(str(location["collection"]), new_pointer, str(location.get("kind") or ""))
                 if resolved is None:
                     entry["reason"] = "replay-row-not-in-case-db"
+                    continue
+                if location["collection"] == "artifacts" and not _matches_indexed_artifact(
+                    replay_connection, resolved[1], replay, Path(str(replay_outputs[output_name])), new_pointer,
+                ):
+                    entry["reason"] = "replay-case-db-row-stale"
                     continue
                 try:
                     tags = json.loads(str(row[6] or "[]"))
