@@ -1,7 +1,10 @@
 """The run audit tracks engine choice and per-input execution (#119, #128)."""
 
+import json
 import os
+import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -9,7 +12,8 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from rapidtriage.artifacts.windows import evtx_engine
-from rapidtriage.core import native_engines, run
+from rapidtriage.core import e01_extract_engine, native_engines, run
+from rapidtriage.core.e01 import E01ExtractionResult
 
 CHOICES = st.sampled_from(("auto", "python", "rust"))
 
@@ -32,9 +36,6 @@ class EngineAuditProperties(unittest.TestCase):
         self.assertEqual(decoder.requested, option or env)
         self.assertEqual(decoder.active, "rust" if installed and (option or env) != "python" else "python")
 
-    @unittest.skipUnless(
-        hasattr(run, "native_engine_executions"), "PR #128 records actual per-input execution in the audit"
-    )
     @settings(max_examples=22, derandomize=True, database=None, deadline=None)
     @given(
         installed=st.booleans(),
@@ -64,3 +65,33 @@ class EngineAuditProperties(unittest.TestCase):
         self.assertEqual((audit["selected"], audit["executed"]), (selected, actual))
         self.assertEqual(audit["executed_fallback_reason"], reason if used_fallback else "")
         self.assertTrue(all(entry["executed"] is None for entry in by_engine.values()))
+
+    def test_run_audit_persists_the_extractor_fallback(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            source = base / "sample.E01"
+            source.write_bytes(b"synthetic")
+            recovered = base / "recovered"
+            recovered.mkdir()
+            output = base / "run"
+            reason = "synthetic read error"
+            result = E01ExtractionResult(
+                source_path=source, stage_dir=base, mount_dir=base / "mount",
+                raw_image_path=base / "raw", extract_dir=recovered, partition_start_sector=0,
+                recovered_root_manifest={
+                    "native_e01_extract_engine": "python",
+                    "native_e01_extract_engine_requested": "rust",
+                    "native_e01_extract_engine_fallback_reason": reason,
+                },
+            )
+            with (
+                patch.dict(os.environ, {"RAPIDTRIAGE_E01_EXTRACT_ENGINE": "rust"}),
+                patch.object(e01_extract_engine, "load_extract_extension", return_value=(SimpleNamespace(), "")),
+                patch.object(run, "extract_e01_to_directory", return_value=result),
+            ):
+                run.run_triage_mode(source, mode="fraud", output_dir=output, case_db=False)
+            receipt = json.loads((output / "rapidtriage-run-audit.json").read_text(encoding="utf-8"))
+            engines = receipt["provenance"]["options"]["tool_build"]["native_engines"]
+            extract, = (entry for entry in engines if entry["engine"] == "e01-extract")
+            self.assertEqual((extract["selected"], extract["executed"], extract["executed_fallback_reason"]),
+                             ("rust", "python", reason))
