@@ -27,6 +27,24 @@ ARCHIVE_ENTRY_MAX_RATIO = 100
 ARCHIVE_ENTRY_RATIO_FLOOR_BYTES = 1024 * 1024
 ARCHIVE_LIST_MAX_ENTRIES = 1000
 NESTED_ARCHIVE_SUFFIXES = frozenset({".zip", ".7z", ".rar", ".tar", ".gz", ".tgz", ".egg", ".alz", ".jar"})
+# What the examiner scans a member list for. Name-based, never a content sniff: the archive is
+# not extracted. "archive" comes from NESTED_ARCHIVE_SUFFIXES above, "folder" from the entry.
+ENTRY_KIND_SUFFIXES: dict[str, frozenset[str]] = {
+    "image": frozenset(
+        {".jpg", ".jpeg", ".jpe", ".png", ".gif", ".bmp", ".webp", ".tif", ".tiff", ".heic", ".heif"}
+    ),
+    "video": frozenset({".mp4", ".m4v", ".mov", ".avi", ".mkv", ".webm", ".wmv", ".mpg", ".mpeg", ".3gp"}),
+    "audio": frozenset({".mp3", ".wav", ".m4a", ".aac", ".flac", ".ogg", ".wma"}),
+    "document": frozenset(
+        {
+            ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx",
+            ".hwp", ".hwpx", ".odt", ".ods", ".odp", ".rtf", ".txt", ".csv", ".md",
+        }
+    ),
+    "email": frozenset({".eml", ".msg", ".pst", ".ost", ".mbox", ".emlx"}),
+    "executable": frozenset({".exe", ".dll", ".sys", ".msi", ".bat", ".cmd", ".ps1", ".vbs", ".js", ".scr"}),
+    "database": frozenset({".db", ".sqlite", ".sqlite3", ".edb", ".mdb", ".accdb", ".realm"}),
+}
 
 MISSING_ENTRY_MESSAGE = "압축 파일 안에 해당 항목이 없습니다"
 DIRECTORY_ENTRY_MESSAGE = "압축 파일 안의 폴더입니다. 폴더 안의 파일을 선택하세요"
@@ -177,25 +195,68 @@ def entry_image_size(entry: ArchiveEntry) -> dict[str, int]:
             return {}
 
 
-def list_archive_entries(archive_path: Path, *, offset: int, limit: int) -> dict[str, object]:
-    """A page of the archive's members as the console lists them (central directory only)."""
+def entry_kind(name: str, *, is_directory: bool) -> str:
+    """Rough kind of a member by its name: what the examiner scans the list for.
+
+    The archive is never extracted, so this reads the name only — it says what to look at first,
+    not what the bytes are.
+    """
+    if is_directory:
+        return "folder"
+    suffix = PurePosixPath(name).suffix.lower()
+    if suffix in NESTED_ARCHIVE_SUFFIXES:
+        return "archive"
+    for kind, suffixes in ENTRY_KIND_SUFFIXES.items():
+        if suffix in suffixes:
+            return kind
+    return "other"
+
+
+def list_archive_entries(
+    archive_path: Path,
+    *,
+    offset: int,
+    limit: int,
+    name_contains: str = "",
+    kind: str = "",
+) -> dict[str, object]:
+    """A page of the archive's members as the console lists them (central directory only).
+
+    ``name_contains`` (case-insensitive) and ``kind`` filter the **whole** central directory before
+    the page is cut, so a name in a 10,000-member archive is found without paging through it.
+    ``kind_counts`` always counts the whole archive, filter or not: that is the "안에 뭐가 있나".
+    """
     limit = max(1, min(limit, ARCHIVE_LIST_MAX_ENTRIES))
     with _open_zip(archive_path) as archive:
         infos = archive.infolist()
-    page = infos[offset : offset + limit]
+    kind_counts: dict[str, int] = {}
+    kinds: list[str] = []
+    for info in infos:
+        own = entry_kind(info.filename, is_directory=info.is_dir())
+        kinds.append(own)
+        kind_counts[own] = kind_counts.get(own, 0) + 1
+    needle = name_contains.strip().lower()
+    wanted = kind.strip().lower()
+    selected = [
+        (info, own)
+        for info, own in zip(infos, kinds, strict=True)
+        if (not needle or needle in info.filename.lower()) and (not wanted or own == wanted)
+    ]
+    page = selected[offset : offset + limit]
     entries = []
-    for info in page:
+    for info, own in page:
         reason = refusal_reason(info)
         entries.append(
             {
                 "name": info.filename,
                 "path": f"{archive_path}{ARCHIVED_SOURCE_SEPARATOR}{info.filename}",
                 "is_directory": info.is_dir(),
+                "kind": own,
                 "size": info.file_size,
                 "compressed_size": info.compress_size,
                 "modified_at": zip_info_modified_at(info),
                 "encrypted": bool(info.flag_bits & 0x1),
-                "nested_archive": PurePosixPath(info.filename).suffix.lower() in NESTED_ARCHIVE_SUFFIXES,
+                "nested_archive": own == "archive",
                 "openable": reason is None,
                 "refusal_reason": reason or "",
             }
@@ -203,11 +264,18 @@ def list_archive_entries(archive_path: Path, *, offset: int, limit: int) -> dict
     return {
         "path": str(archive_path),
         "container_type": "zip",
-        "total": len(infos),
+        # `total` is what the list pages through (the filter's result); `archive_total` is the
+        # archive itself, so "3개 / 전체 12,044개" can be said.
+        "total": len(selected),
+        "archive_total": len(infos),
+        "kind_counts": kind_counts,
+        "encrypted_count": sum(1 for info in infos if info.flag_bits & 0x1),
+        "name_contains": name_contains,
+        "kind": kind,
         "offset": offset,
         "limit": limit,
         "returned": len(entries),
-        "has_next": offset + len(entries) < len(infos),
+        "has_next": offset + len(entries) < len(selected),
         "entries": entries,
         "limits": {
             "max_entry_bytes": ARCHIVE_ENTRY_MAX_BYTES,

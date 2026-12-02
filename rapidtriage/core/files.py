@@ -3144,11 +3144,18 @@ class _RatioWorkLimitReached(Exception):
 class _WorkLimitedMatcher(difflib.SequenceMatcher):
     """Charge a conservative bound before each difflib matching-block search."""
 
-    def __init__(self, left: str, right: str, left_counts: Counter[str], limit: int):
-        super().__init__(None, left, right)
+    def compare(self, left: str, left_counts: Counter[str], limit: int) -> float | None:
+        self.set_seq1(left)
         self.left_counts = left_counts
         self.limit = limit
         self.work = 0
+        try:
+            return self.ratio()
+        except _RatioWorkLimitReached:
+            return None
+        finally:
+            # Drop per-pair matching blocks, even when two inputs share a string.
+            self.set_seq1("")
 
     def find_longest_match(self, alo=0, ahi=None, blo=0, bhi=None):
         ahi = len(self.a) if ahi is None else ahi
@@ -3185,6 +3192,8 @@ def python_near_duplicate_pairs(
     ratio_pairs = ratio_chars = char_skips = 0
     work = pair_skips = run_skips = 0
     counts = [Counter(text) for text in texts]
+    # Index each right input on first use without changing the order that spends the budgets.
+    matchers: dict[int, _WorkLimitedMatcher] = {}
     for left_index, left in enumerate(texts):
         left_counts = counts[left_index]
         for right_index in range(left_index + 1, len(texts)):
@@ -3203,11 +3212,10 @@ def python_near_duplicate_pairs(
                 allowance = min(ratio_pair_work_limit, ratio_work_budget - work)
                 ratio = None
                 if len(left) <= allowance:
-                    matcher = _WorkLimitedMatcher(left, right, left_counts, allowance)
-                    try:
-                        ratio = matcher.ratio()
-                    except _RatioWorkLimitReached:
-                        pass
+                    matcher = matchers.get(right_index)
+                    if matcher is None:
+                        matcher = matchers[right_index] = _WorkLimitedMatcher(None, "", right)
+                    ratio = matcher.compare(left, left_counts, allowance)
                     work += matcher.work
                 if ratio is None:
                     if allowance == ratio_pair_work_limit:

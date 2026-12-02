@@ -1022,13 +1022,16 @@
   white-space: nowrap;
 }
 
-/* U-F8 mixed-family grid: label above value inside one cell (fits the 28px row). */
+/* 선별 상태로 행에 색을 깔지 않는다(F2: 판정은 글자, 색이 아니다 — tokens.test.ts 가 지킨다).
+   행 배경은 선택·hover 만 쓴다. */
+/* U-F8 mixed-family grid: label above value inside one cell; the column is `stacked`, so the
+   rows are STACKED_ROW_HEIGHT (40px) and the two 13px lines keep apart. */
 .sum-cell {
   display: flex;
   flex-direction: column;
   justify-content: center;
   min-width: 0;
-  line-height: 1.1;
+  line-height: 1.3;
 }
 
 .sum-label {

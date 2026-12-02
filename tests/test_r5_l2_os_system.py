@@ -479,5 +479,78 @@ class R5L2DocumentTextTests(unittest.TestCase):
         self.assertNotIn(fx.EXODUS_SEED_SECRET, data)
 
 
+class HostsRuleTests(unittest.TestCase):
+    """hosts 항목 계열에는 규칙이 없어 위험 화면에 한 건도 올라오지 않았다.
+
+    hosts 로 백신 도메인을 눌러 막는 것은 방어 무력화의 가장 단순한 형태다
+    (MITRE ATT&CK T1562.001). 광고 차단 목록도 같은 문법을 쓰기 때문에
+    "0.0.0.0 이면 위험" 으로는 쓸 수 없다 — 대상 도메인으로 갈라야 한다.
+    """
+
+    HOSTS = (
+        "# Copyright (c) 1993-2009 Microsoft Corp.\n"
+        "127.0.0.1 localhost\n"
+        "0.0.0.0 ads.doubleclick.net\n"
+        "0.0.0.0 update.eset.com\n"
+        "127.0.0.1 definitionupdates.microsoft.com\n"
+        "203.0.113.77 bank.example.co.kr\n"
+        "192.168.10.5 intranet.corp\n"
+    )
+
+    def flags(self) -> list[dict[str, object]]:
+        from rapidtriage.artifacts.windows.system import WindowsSystemArtifactsProvider
+        from rapidtriage.core.triage_rules.engine import TriageInputs, run_triage_flags
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir) / "evidence"
+            etc = root / "Windows" / "System32" / "drivers" / "etc"
+            etc.mkdir(parents=True)
+            (etc / "hosts").write_text(self.HOSTS, encoding="utf-8")
+            base = Path(tmp_dir) / "work"
+            base.mkdir()
+            payload = base / "windows-system.json"
+            records = [
+                {
+                    "artifact_type": record.artifact_type,
+                    "path": str(record.path),
+                    "provider": "windows-system-artifacts",
+                    "supported": True,
+                    "details": record.details,
+                }
+                for record in WindowsSystemArtifactsProvider().collect(root)
+            ]
+            payload.write_text(json.dumps({"command": "artifacts", "artifacts": records}), encoding="utf-8")
+            out = base / "out"
+            run_triage_flags(
+                TriageInputs(output_dir=base, artifact_payloads={"windows-system": payload}),
+                out,
+                source_label="test",
+            )
+            lines = (out / "flags.jsonl").read_text(encoding="utf-8").splitlines()
+        return [flag for line in lines for flag in json.loads(line)["flags"]]
+
+    def test_blocking_a_security_vendor_is_flagged_and_an_ad_blocker_line_is_not(self) -> None:
+        by_host = {str(flag["evidence"].get("host_name")): flag for flag in self.flags()}
+        blocked = by_host["update.eset.com"]
+        self.assertEqual(blocked["id"], "antiforensics.hosts_security_block")
+        self.assertEqual(blocked["grade"], "B")
+        self.assertEqual(blocked["evidence"]["matched_token"], "eset")
+        self.assertEqual(blocked["evidence"]["category"], "security-vendor")
+        # 윈도우 자신의 갱신 경로도 같은 규칙이 잡는다.
+        self.assertEqual(by_host["definitionupdates.microsoft.com"]["evidence"]["category"], "windows-update")
+        # 광고 차단과 localhost 는 같은 0.0.0.0/127.0.0.1 인데도 걸리지 않는다.
+        self.assertNotIn("ads.doubleclick.net", by_host)
+        self.assertNotIn("localhost", by_host)
+
+    def test_sending_a_domain_somewhere_else_is_flagged_private_address_included(self) -> None:
+        by_host = {str(flag["evidence"].get("host_name")): flag for flag in self.flags()}
+        outside = by_host["bank.example.co.kr"]
+        self.assertEqual(outside["id"], "antiforensics.hosts_redirect")
+        self.assertEqual(outside["evidence"]["redirect_kind"], "routable-address")
+        # 같은 망 안의 가짜 서버로 보내는 것이 바깥으로 보내는 것보다 덜 위험하지 않다.
+        self.assertEqual(by_host["intranet.corp"]["evidence"]["redirect_kind"], "private-address")
+
+
+
 if __name__ == "__main__":
     unittest.main()

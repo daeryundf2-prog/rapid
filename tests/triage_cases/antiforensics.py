@@ -42,6 +42,156 @@ def listed(path: str) -> dict[str, object]:
     return {"files": "candidates", "row": {"path": path, "name": path.rsplit("\\", 1)[-1]}}
 
 
+def hosts(address: str, names: list[str]) -> dict[str, object]:
+    """hosts 한 줄. ``redirect_kind`` 는 수집기와 같은 함수로 계산한다 —
+    픽스처가 수집기와 다른 값을 쓰면 규칙은 통과해도 제품은 안 잡힌다."""
+    from rapidtriage.artifacts.windows.system import hosts_redirect_kind
+
+    return {
+        "kind": "windows-system",
+        "row": {
+            "artifact_type": "hosts-entry",
+            "path": r"C:\Windows\System32\drivers\etc\hosts",
+            "details": {
+                "address": address,
+                "host_name": names[0],
+                "host_names": names,
+                "redirect_kind": hosts_redirect_kind(address),
+                "raw_line": f"{address} {' '.join(names)}",
+            },
+        },
+    }
+
+
+def mismatch(path: str, extension: str, detected_kind: str) -> dict[str, object]:
+    """확장자-내용 불일치 한 행. ``mismatch_class`` 는 수집기와 같은 함수로 계산한다."""
+    from rapidtriage.artifacts.windows.filesystem import (
+        SIGNATURE_EXPECTED_KINDS_BY_EXTENSION,
+        signature_mismatch_class,
+    )
+
+    expected = SIGNATURE_EXPECTED_KINDS_BY_EXTENSION.get(extension)
+    return {
+        "kind": "windows-filesystem",
+        "row": {
+            "artifact_type": "file-signature-mismatch",
+            "path": path,
+            "details": {
+                "source_path": path,
+                "actual_extension": extension,
+                "detected_signature_kind": detected_kind,
+                "mismatch_class": signature_mismatch_class(detected_kind, expected),
+                "signature_hex": "4d5a90000300",
+            },
+        },
+    }
+
+
+def wmi(marker_class: str, *, commands: list[str] | None = None, scripts: list[str] | None = None) -> dict[str, object]:
+    """WMI 영속화 후보 한 행(artifacts/windows/system.py:6877-6882)."""
+    return {
+        "kind": "windows-system",
+        "row": {
+            "artifact_type": "wmi-persistence-candidate",
+            "path": r"C:\Windows\System32\wbem\Repository\OBJECTS.DATA",
+            "details": {
+                "marker_class": marker_class,
+                "marker_kind": "consumer" if "Consumer" in marker_class else "filter",
+                "command_candidates": commands or [],
+                "script_candidates": scripts or [],
+                "source_offset": 4096,
+            },
+        },
+    }
+
+
+def web_source(name: str, body: str) -> dict[str, object]:
+    """웹 소스 한 행. 의미 프로필은 **수집기 자신이** 본문에서 뽑는다 —
+    픽스처가 프로필을 손으로 적으면 규칙은 통과해도 제품은 안 잡는다."""
+    from pathlib import Path
+
+    from rapidtriage.artifacts.windows.system import webshell_semantic_profile
+
+    return {
+        "kind": "windows-system",
+        "row": {
+            "artifact_type": "webshell-source-candidate",
+            "path": rf"C:\inetpub\wwwroot\{name}",
+            "details": {
+                "source_path": rf"C:\inetpub\wwwroot\{name}",
+                "extension": Path(name).suffix.lower(),
+                "webshell_semantic_profile": webshell_semantic_profile(Path(name), body),
+                "webshell_rule_validation_status": "not-attached",
+                "risk_score": 0,
+            },
+        },
+    }
+
+
+def privilege(name: str, principals: list[str]) -> dict[str, object]:
+    """LSA 권한 부여 한 행. ``risk_flags`` 는 수집기와 같은 함수가 매긴다."""
+    from rapidtriage.artifacts.windows.os_account import privilege_risk_flags
+
+    item = {"privilege": name, "assigned_principal_hints": principals}
+    return {
+        "kind": "windows-os-account",
+        "row": {
+            "artifact_type": "windows-privilege-assignment",
+            "path": r"C:\Windows\System32\config\SECURITY",
+            "details": {
+                **item,
+                "assigned_sids": ["S-1-5-21-1-1-1-1001"],
+                "risk_flags": privilege_risk_flags(item),
+                "key": r"\SECURITY\Policy\Accounts",
+            },
+        },
+    }
+
+
+def remote_control(product: str, lines: list[str]) -> dict[str, object]:
+    """원격 제어 도구 행. 세션 프로필과 위험 표시는 **수집기 자신이** 로그 줄에서 뽑는다."""
+    from rapidtriage.artifacts.windows.system import (
+        remote_control_risk_flags,
+        remote_control_session_profile,
+    )
+
+    profile = remote_control_session_profile(product, lines, [], [])
+    return {
+        "kind": "windows-remote-access",
+        "row": {
+            "artifact_type": "third-party-remote-control-artifact",
+            "path": rf"C:\ProgramData\{product}\connection_trace.txt",
+            "details": {
+                "product": product,
+                "artifact_role": "session-log",
+                "file_transfer_indicators": profile["file_transfer_indicators"],
+                "remote_id_candidates": profile["remote_id_candidates"],
+                "risk_flags": remote_control_risk_flags(product, profile),
+            },
+        },
+    }
+
+
+def tcc(service: str, client: str, *, allowed: bool = True) -> dict[str, object]:
+    """macOS TCC 권한 한 행. 위험 표시는 **수집기 자신이** 매긴다(macos.py tcc_risk_flags)."""
+    from rapidtriage.artifacts.macos import tcc_risk_flags
+
+    row = {"service": service, "client": client, "allowed": allowed}
+    return {
+        "kind": "macos-system",
+        "row": {
+            "artifact_type": "macos-tcc-permission",
+            "path": "/Library/Application Support/com.apple.TCC/TCC.db",
+            "details": {
+                **row,
+                "scope": "system",
+                "owner": "root",
+                "risk_flags": tcc_risk_flags(row),
+            },
+        },
+    }
+
+
 def history(command: str, at: str) -> dict[str, object]:
     return {
         "kind": "windows-execution",
@@ -140,6 +290,173 @@ CASES = {
             ],
             "flagged": [],
             "incident": INCIDENT,
+        },
+    },
+    "antiforensics.hosts_security_block": {
+        # 백신 벤더 도메인과 윈도우 정의 갱신 경로를 눌러 막은 줄.
+        "positive": {
+            "rows": [
+                hosts("0.0.0.0", ["update.eset.com"]),
+                hosts("127.0.0.1", ["definitionupdates.microsoft.com"]),
+                hosts("0.0.0.0", ["ads.example.com", "cdn.kaspersky-labs.com"]),
+            ],
+            "flagged": [0, 1, 2],
+        },
+        # 광고 차단 목록은 같은 0.0.0.0 문법을 쓴다. localhost 는 모든 hosts 에 있다.
+        # 보안 벤더 도메인이라도 눌러 막지 않고 사내 미러로 돌린 것은 이 규칙이 아니다.
+        "negative": {
+            "rows": [
+                hosts("127.0.0.1", ["localhost"]),
+                hosts("0.0.0.0", ["ads.doubleclick.net"]),
+                hosts("0.0.0.0", ["telemetry.example.com", "tracker.example.net"]),
+                hosts("10.0.0.9", ["update.eset.com"]),
+            ],
+            "flagged": [],
+        },
+    },
+    "antiforensics.hosts_redirect": {
+        # 루프백이 아닌 주소로 보내는 줄 — 바깥이든 같은 망 안이든 가로채기다.
+        "positive": {
+            "rows": [
+                hosts("203.0.113.77", ["bank.example.co.kr"]),
+                hosts("192.168.10.5", ["intranet.corp"]),
+            ],
+            "flagged": [0, 1],
+        },
+        # 널 라우팅은 막는 것이지 돌리는 것이 아니다(위 규칙이 본다).
+        "negative": {
+            "rows": [
+                hosts("127.0.0.1", ["localhost"]),
+                hosts("0.0.0.0", ["ads.doubleclick.net"]),
+                hosts("::1", ["ip6-localhost"]),
+            ],
+            "flagged": [],
+        },
+    },
+    "antiforensics.executable_wearing_a_document_extension": {
+        # 내용은 PE 인데 이름은 사람이 두 번 누를 만한 것들.
+        "positive": {
+            "rows": [
+                mismatch(r"C:\Users\alice\Downloads\견적서.pdf", ".pdf", "windows-pe"),
+                mismatch(r"C:\Users\alice\Desktop\사진.jpg", ".jpg", "windows-pe"),
+                mismatch(r"C:\Users\alice\Downloads\첨부.hwp", ".hwp", "windows-pe"),
+            ],
+            "flagged": [0, 1, 2],
+        },
+        # 앱이 JPEG 를 .png 로 저장하는 흔한 불일치, 내용을 알아내지 못한 것,
+        # 그리고 실행 파일이 실행 파일 확장자를 쓴 것(불일치이긴 해도 위장이 아니다).
+        "negative": {
+            "rows": [
+                mismatch(r"C:\Users\alice\Pictures\shot.png", ".png", "jpeg"),
+                mismatch(r"C:\Users\alice\Downloads\blob.pdf", ".pdf", "binary-unknown"),
+                mismatch(r"C:\Program Files\app\setup.dat", ".dat", "windows-pe"),
+                mismatch(r"C:\Users\alice\Documents\report.pdf", ".pdf", "ole-cfb"),
+            ],
+            "flagged": [],
+        },
+    },
+    "antiforensics.wmi_persistence_runs_a_command": {
+        # 명령·스크립트를 들고 있는 후보: 사건이 나면 그것을 실행한다는 뜻이다.
+        "positive": {
+            "rows": [
+                wmi("CommandLineEventConsumer", commands=[r"powershell.exe -enc SQBFAFgA"]),
+                wmi("ActiveScriptEventConsumer", scripts=["CreateObject(\"WScript.Shell\").Run"]),
+            ],
+            "flagged": [0, 1],
+        },
+        # 저장소에서 클래스 이름만 본 것은 영속화가 아니다. WMI 저장소에는
+        # 이 클래스 이름들이 스키마로 늘 들어 있다.
+        #
+        # 아래 셋은 **실제 윈도우 PC 의 OBJECTS.DATA(44MB)에서 그대로 꺼낸 값**이다.
+        # "명령 후보" 자리에 들어오지만 실행할 명령이 아니라 등록 정보다. 걸러내지
+        # 않으면 명령 후보가 붙은 37개가 전부 올라왔다.
+        "negative": {
+            "rows": [
+                wmi("CommandLineEventConsumer"),
+                wmi("__EventFilter"),
+                wmi("__EventConsumer", commands=[r"C:\WINDOWS\System32\Drivers\portcls.SYS[PortclsMof]"]),
+                wmi("__EventConsumer", commands=['\\\\.\\root\\default:__Win32Provider.Name="LogFileEventConsumer"']),
+                wmi("__EventFilter", commands=[r"C:\WINDOWS\system32\ko-KR\kernelbase.dll.mui[MofResourceName]"]),
+            ],
+            "flagged": [],
+        },
+    },
+    "antiforensics.webshell_takes_a_request_and_runs_it": {
+        # 요청 값이 실행에 닿는다 — PHP 와 ASP.NET 두 형태.
+        "positive": {
+            "rows": [
+                web_source("shell.php", "<?php system($_GET['cmd']); ?>"),
+                web_source("eval.aspx", '<% Response.Write(eval(Request["c"])) %>'),
+            ],
+            "flagged": [0, 1],
+        },
+        # 둘 중 하나만 있는 소스는 흔하다: 요청 값을 읽기만 하는 폼, 내부 값으로만
+        # 명령을 부르는 배포 스크립트, 그냥 정적 페이지.
+        "negative": {
+            "rows": [
+                web_source("form.php", "<?php echo htmlspecialchars($_GET['q']); ?>"),
+                web_source("deploy.php", "<?php system('git pull'); ?>"),
+                web_source("index.html", "<html><body>hi</body></html>"),
+            ],
+            "flagged": [],
+        },
+    },
+    "antiforensics.high_risk_privilege_assigned": {
+        # 다른 프로세스를 장악하거나 커널 코드를 올릴 수 있는 권한.
+        "positive": {
+            "rows": [
+                privilege("SeDebugPrivilege", ["WORKGROUP\\alice"]),
+                privilege("SeLoadDriverPrivilege", ["S-1-5-21-1-1-1-1001"]),
+                privilege("SeImpersonatePrivilege", ["IIS APPPOOL\\DefaultAppPool"]),
+            ],
+            "flagged": [0, 1, 2],
+        },
+        # 모든 계정이 가지고 있거나 위험하지 않은 권한들.
+        "negative": {
+            "rows": [
+                privilege("SeChangeNotifyPrivilege", ["Everyone"]),
+                privilege("SeShutdownPrivilege", ["BUILTIN\\Users"]),
+                privilege("SeTimeZonePrivilege", ["BUILTIN\\Users"]),
+            ],
+            "flagged": [],
+        },
+    },
+    "antiforensics.remote_session_moved_files": {
+        # 세션 기록에 전송 표시가 함께 있다.
+        "positive": {
+            "rows": [
+                remote_control("anydesk", ["2026-01-02 10:00:00 Incoming session 123456789 file transfer started"]),
+                remote_control("teamviewer", ["2026-01-03 11:00:00 session 987654321 upload report.xlsx"]),
+            ],
+            "flagged": [0, 1],
+        },
+        # 도구가 깔려 있고 접속한 것만으로는 유출이 아니다. 원격 지원은 흔하다.
+        "negative": {
+            "rows": [
+                remote_control("anydesk", ["2026-01-02 10:00:00 Incoming session 123456789 connected"]),
+                remote_control("teamviewer", ["2026-01-03 11:00:00 session 987654321 disconnected"]),
+            ],
+            "flagged": [],
+        },
+    },
+    "antiforensics.scriptable_client_holds_a_privacy_permission": {
+        # 허가됨 + 고위험 서비스 + 바꿔 쓸 수 있는 대상.
+        "positive": {
+            "rows": [
+                tcc("kTCCServiceScreenCapture", "/usr/bin/osascript"),
+                tcc("kTCCServiceAccessibility", "/Users/alice/bin/helper.sh"),
+                tcc("kTCCServiceSystemPolicyAllFiles", "/Users/alice/.local/bin/python3"),
+            ],
+            "flagged": [0, 1, 2],
+        },
+        # 정식 앱이 받은 것, 아직 허가되지 않은 것, 고위험이 아닌 서비스.
+        "negative": {
+            "rows": [
+                tcc("kTCCServiceScreenCapture", "/Applications/Zoom.app/Contents/MacOS/zoom.us"),
+                tcc("kTCCServiceScreenCapture", "/usr/bin/osascript", allowed=False),
+                tcc("kTCCServiceSpeechRecognition", "/usr/bin/python3"),
+            ],
+            "flagged": [],
         },
     },
 }

@@ -10,7 +10,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, unquote_plus, urlparse
+from urllib.parse import parse_qs, unquote, unquote_plus, urlparse
 
 from ...core.ai_service_domains import AI_CHAT_SERVICE_DOMAINS
 from ...core.collector_errors import classify_collector_error
@@ -18,6 +18,7 @@ from ...core.forensic_accuracy import build_accuracy_gate
 from ...core.models import ArtifactRecord
 from ...core.sqlite_snapshot import sqlite_snapshot_reference
 from .._walk import iter_evidence_paths, sorted_evidence_files
+from ..ai_agent_records import clean as redact_secret_text
 from .browser_analytics import (
     ANALYTICS_COOKIE_NAMES,
     ANALYTICS_PARSER,
@@ -35,6 +36,16 @@ from .browser_cache import (
     decode_cache_directory,
 )
 from .browser_webcache import WEBCACHE_PARSER, decode_webcache
+from .browser_webstorage import (
+    MAX_WEB_STORAGE_ENTRIES,
+    MAX_WEB_STORAGE_VALUE_CHARS,
+    WEB_STORAGE_PARSER,
+    WEB_STORAGE_PARSER_VERSION,
+    WebStorageBudget,
+    WebStorageResult,
+    decode_web_storage_directory,
+    web_storage_directories,
+)
 from .common import (
     build_forensic_review,
     isoformat_from_timestamp,
@@ -366,6 +377,7 @@ class WindowsBrowserArtifactsProvider:
 
     def _collect_rows(self, root: Path) -> Iterable[ArtifactRecord]:
         cache_budget = CacheBudget(MAX_CACHE_ENTRIES)
+        storage_budget = WebStorageBudget(MAX_WEB_STORAGE_ENTRIES)
         for user_root in iter_windows_user_homes(root):
             user_name = user_root.name
             for browser_name, relative_parts in CHROMIUM_BROWSER_ROOTS:
@@ -378,7 +390,9 @@ class WindowsBrowserArtifactsProvider:
                 for profile_dir in sorted(user_data_root.iterdir(), key=lambda item: item.name.lower()):
                     if not profile_dir.is_dir():
                         continue
-                    yield from self._collect_chromium_profile(user_name, browser_name, profile_dir, cache_budget)
+                    yield from self._collect_chromium_profile(
+                        user_name, browser_name, profile_dir, cache_budget, storage_budget
+                    )
             for browser_name, roaming_parts, local_parts in CHROMIUM_SINGLE_PROFILE_ROOTS:
                 profile_dir = user_root.joinpath(*roaming_parts)
                 if not profile_dir.is_dir():
@@ -392,6 +406,7 @@ class WindowsBrowserArtifactsProvider:
                     browser_name,
                     profile_dir,
                     cache_budget,
+                    storage_budget,
                     extra_cache_roots=(local_root,) if local_root.is_dir() else (),
                 )
 
@@ -431,6 +446,7 @@ class WindowsBrowserArtifactsProvider:
         browser_name: str,
         profile_dir: Path,
         cache_budget: CacheBudget,
+        storage_budget: WebStorageBudget,
         *,
         extra_cache_roots: tuple[Path, ...] = (),
     ) -> Iterable[ArtifactRecord]:
@@ -471,6 +487,7 @@ class WindowsBrowserArtifactsProvider:
         )
         context = BrowserRowContext(provider=self.name, user=user_name, browser=browser_name, profile=profile_dir.name)
         yield from collect_chromium_cache_rows(context, profile_dir, cache_budget, extra_roots=extra_cache_roots)
+        yield from collect_chromium_web_storage_rows(context, profile_dir, storage_budget)
 
 
 def collect_chromium_cache_rows(
@@ -541,6 +558,166 @@ def cache_entry_record(context: BrowserRowContext, entry: Mapping[str, object], 
         fields=fields,
         source_table=str(entry.get("cache_format") or ""),
         source_row_id=entry.get("cache_address") or entry.get("entry_hash"),
+    )
+
+
+def collect_chromium_web_storage_rows(
+    context: BrowserRowContext, profile_dir: Path, budget: WebStorageBudget
+) -> Iterable[ArtifactRecord]:
+    """``browser-web-storage-entry`` / ``browser-web-storage-origin`` rows of a profile.
+
+    Local Storage, Session Storage and IndexedDB hold what a web application
+    kept on the machine (login tokens, user ids, cached web mail / messenger
+    bodies, drafts). Values stay candidates: the row carries the origin, the
+    key, the value length/SHA-256 and a bounded preview, plus the file offset
+    the viewer needs for the full value. A store that cannot be read is
+    isolated as one ``browser-parse-error`` row and the profile keeps going.
+    """
+
+    for store_kind, directory in web_storage_directories(profile_dir):
+        try:
+            result = decode_web_storage_directory(directory, store_kind, budget)
+        except Exception as exc:  # one store must never stop the provider
+            yield browser_parse_error_record(context, directory, reason=f"{store_kind}-store-failed", error=exc)
+            continue
+        modified_at = web_storage_modified_at(directory)
+        for entry in result.entries:
+            yield web_storage_entry_record(context, entry, directory, modified_at)
+        for summary in result.origins:
+            yield web_storage_origin_record(context, summary, result, directory, modified_at)
+        if result.error_count or result.files_truncated or "entry-cap-reached" in result.notes:
+            record = browser_parse_error_record(
+                context,
+                directory,
+                reason="web-storage-entry-cap-reached"
+                if "entry-cap-reached" in result.notes
+                else ("web-storage-files-truncated" if result.files_truncated and not result.error_count else "web-storage-files-unreadable"),
+            )
+            record.details.update(
+                {
+                    "parser": WEB_STORAGE_PARSER,
+                    "parser_version": WEB_STORAGE_PARSER_VERSION,
+                    "store_kind": store_kind,
+                    "store_path": str(directory),
+                    "corrupt_file_count": result.error_count,
+                    "decoded_entry_count": len(result.entries),
+                    "error_samples": result.error_samples,
+                    "notes": result.notes,
+                    "entry_cap": budget.cap,
+                    "files_read": result.files_read,
+                    "files_truncated": result.files_truncated,
+                }
+            )
+            yield record
+
+
+def web_storage_modified_at(directory: Path) -> str:
+    """Newest mtime of the store's files — the only time web storage itself carries."""
+
+    newest = 0.0
+    try:
+        for item in directory.iterdir():
+            if not item.is_file():
+                continue
+            try:
+                newest = max(newest, item.stat().st_mtime)
+            except OSError:
+                continue
+    except OSError:
+        return ""
+    return isoformat_from_timestamp(newest) if newest else ""
+
+
+def web_storage_value_fields(entry: Mapping[str, object]) -> dict[str, object]:
+    """Preview policy of one web-storage value.
+
+    Two existing mechanisms, in this order: ``browser_pii_value`` masks the
+    whole value when the *key* names a secret or personal field (or the value
+    itself looks like a phone/card/account number) and keeps only the SHA-256
+    and the length; otherwise the preview goes through the AI-transcript
+    redaction (``ai_agent_records.clean``), which replaces bearer tokens, JWTs,
+    API keys, private keys and ``Authorization``/``Cookie`` headers found inside
+    the kept text. Length and SHA-256 always describe the *whole* value.
+    """
+
+    text = str(entry.get("value_text") or "")
+    key_name = str(entry.get("storage_key") or "")
+    fields = browser_pii_value(key_name, text, preview_chars=MAX_WEB_STORAGE_VALUE_CHARS)
+    fields["value_length"] = int(entry.get("value_length") or 0)
+    fields["value_sha256"] = str(entry.get("value_sha256") or "")
+    fields["value_truncated"] = bool(fields["value_truncated"] or entry.get("value_text_truncated"))
+    fields["value_redacted"] = False
+    if not fields["value_masked"] and text:
+        redacted = redact_secret_text(text)
+        if redacted != text:
+            fields["value_preview"] = redacted
+            fields["value_redacted"] = True
+            fields["mask_reason"] = "secret-pattern-redacted"
+    return fields
+
+
+def web_storage_entry_record(
+    context: BrowserRowContext, entry: Mapping[str, object], directory: Path, modified_at: str
+) -> ArtifactRecord:
+    fields = {key: value for key, value in entry.items() if key != "value_text"}
+    origin = str(entry.get("origin") or "")
+    fields.update(
+        {
+            "parser": WEB_STORAGE_PARSER,
+            "parser_version": WEB_STORAGE_PARSER_VERSION,
+            "store_path": str(directory),
+            "host": normalize_host(safe_parse_url(origin).netloc) if origin else "",
+            "source_file_modified_at": modified_at,
+            "validation_status": "key-value-candidate",
+            "values_are_candidates": True,
+            **web_storage_value_fields(entry),
+        }
+    )
+    return browser_row_record(
+        context,
+        "browser-web-storage-entry",
+        Path(str(entry.get("source_file") or directory)),
+        timestamp=modified_at or None,
+        timestamp_kind="source-file-modified",
+        fields=fields,
+        source_table=str(entry.get("store_kind") or ""),
+        source_row_id=entry.get("leveldb_sequence"),
+    )
+
+
+def web_storage_origin_record(
+    context: BrowserRowContext,
+    summary: Mapping[str, object],
+    result: WebStorageResult,
+    directory: Path,
+    modified_at: str,
+) -> ArtifactRecord:
+    origin = str(summary.get("origin") or "")
+    fields = dict(summary)
+    fields.update(
+        {
+            "parser": WEB_STORAGE_PARSER,
+            "parser_version": WEB_STORAGE_PARSER_VERSION,
+            "host": normalize_host(safe_parse_url(origin).netloc) if origin else "",
+            "source_file_modified_at": modified_at,
+            "files_read": result.files_read,
+            "files_truncated": result.files_truncated,
+            "entries_truncated": "entry-cap-reached" in result.notes,
+            "notes": list(result.notes),
+            "validation_status": "origin-summary-candidate",
+            "values_are_candidates": True,
+            "privacy_legal_warning": BROWSER_PRIVACY_WARNING,
+        }
+    )
+    return browser_row_record(
+        context,
+        "browser-web-storage-origin",
+        directory,
+        timestamp=modified_at or None,
+        timestamp_kind="source-file-modified",
+        fields=fields,
+        source_table=str(summary.get("store_kind") or ""),
+        source_row_id=origin,
     )
 
 
@@ -7200,6 +7377,39 @@ FIREFOX_VISIT_TYPES = {
     8: "FRAMED_LINK",
     9: "RELOAD",
 }
+# nsIDownloadManager / DownloadHistory.sys.mjs download states; the
+# ``downloads/metaData`` annotation reuses the same numbering
+# (METADATA_STATE_FINISHED = 1 ... METADATA_STATE_BLOCKED_CONTENT_ANALYSIS = 9).
+FIREFOX_DOWNLOAD_STATES = {
+    0: "DOWNLOADING",
+    1: "FINISHED",
+    2: "FAILED",
+    3: "CANCELED",
+    4: "PAUSED",
+    5: "QUEUED",
+    6: "BLOCKED_PARENTAL",
+    7: "SCANNING",
+    8: "DIRTY",
+    9: "BLOCKED_CONTENT_ANALYSIS",
+}
+FIREFOX_DOWNLOAD_DESTINATION_ANNO = "downloads/destinationFileURI"
+FIREFOX_DOWNLOAD_METADATA_ANNO = "downloads/metaData"
+# moz_cookies.sameSite: 0 = none, 1 = lax, 2 = strict (Chromium numbers the same
+# way, so the rendered name matches the Chromium ``samesite`` column).
+FIREFOX_COOKIE_SAMESITE = {0: "NO_RESTRICTION", 1: "LAX", 2: "STRICT"}
+# Bookmarks.sys.mjs: the roots carry a fixed GUID and an empty title in the
+# database; the UI localises the label, so name them from the GUID.
+FIREFOX_BOOKMARK_ROOT_NAMES = {
+    "root________": "",
+    "menu________": "bookmarks-menu",
+    "toolbar_____": "bookmarks-toolbar",
+    "unfiled_____": "other-bookmarks",
+    "mobile______": "mobile-bookmarks",
+    "tags________": "tags",
+}
+FIREFOX_BOOKMARK_TYPES = {1: "bookmark", 2: "folder", 3: "separator"}
+FIREFOX_BOOKMARK_MAX_DEPTH = 64
+BROWSER_COOKIE_VALUE_POLICY = "쿠키 값은 수집하지 않음(존재 여부만 기록)"
 BROWSER_PII_PREVIEW_CHARS = 80
 BROWSER_SENSITIVE_FIELD_RE = re.compile(
     r"pass|pwd|passwd|pin(?:code|_?no)?$|cvc|cvv|card|ccnum|cc-?number|ssn|social|주민|계좌|비밀|암호|otp|token|secret|security",
@@ -7319,6 +7529,19 @@ def unix_seconds_to_iso(value: object) -> str | None:
         return None
 
 
+def unix_millis_to_iso(value: object) -> str | None:
+    """Milliseconds since 1970-01-01 UTC (JavaScript ``Date.now()``), as used by
+    the Firefox ``downloads/metaData`` annotation ``endTime``."""
+
+    number = browser_int(value)
+    if number is None or number <= 0:
+        return None
+    try:
+        return (UNIX_EPOCH + dt.timedelta(milliseconds=number)).isoformat()
+    except OverflowError:
+        return None
+
+
 def chromium_transition_profile(value: object) -> dict[str, object]:
     number = browser_int(value)
     if number is None:
@@ -7380,9 +7603,12 @@ def personal_value_reason(text: str) -> str:
     return ""
 
 
-def browser_pii_value(field_name: str, value: object, *, default_mask: bool = False) -> dict[str, object]:
+def browser_pii_value(
+    field_name: str, value: object, *, default_mask: bool = False, preview_chars: int = BROWSER_PII_PREVIEW_CHARS
+) -> dict[str, object]:
     """Preview policy for user-entered form data (same 80-char preview + sha256
-    as other redacted SQLite values).
+    as other redacted SQLite values; ``preview_chars`` widens the preview for
+    stores whose value *is* the evidence, such as web storage bodies).
 
     Masked (``value_preview`` replaced; ``value_sha256``/``value_length`` kept
     so equal values still match): secret- or personal-looking field names
@@ -7409,14 +7635,14 @@ def browser_pii_value(field_name: str, value: object, *, default_mask: bool = Fa
             mask_reason = "form-input-default"
     sensitive = bool(mask_reason)
     if not sensitive:
-        preview = text[:BROWSER_PII_PREVIEW_CHARS]
+        preview = text[:preview_chars]
     else:
         preview = BROWSER_PLACEHOLDER_PREVIEW if placeholder else BROWSER_MASKED_PREVIEW
     result: dict[str, object] = {
         "value_preview": preview,
         "value_masked": sensitive,
         "mask_reason": mask_reason,
-        "value_truncated": (not sensitive) and len(text) > BROWSER_PII_PREVIEW_CHARS,
+        "value_truncated": (not sensitive) and len(text) > preview_chars,
         "value_length": len(text),
         "value_sha256": hashlib.sha256(text.encode("utf-8", errors="replace")).hexdigest() if text else "",
     }
@@ -7750,7 +7976,7 @@ def chromium_cookie_reader(context: BrowserRowContext):
                         "source_port": browser_int(row["source_port"]),
                         "value_present": bool((row["value_length"] or 0) or (row["encrypted_value_length"] or 0)),
                         "value_encrypted": bool(row["encrypted_value_length"] or 0),
-                        "value_policy": "쿠키 값은 수집하지 않음(존재 여부만 기록)",
+                        "value_policy": BROWSER_COOKIE_VALUE_POLICY,
                     },
                 )
             )
@@ -7833,35 +8059,99 @@ def chromium_analytics_cookie_rows(
     return records
 
 
-def firefox_analytics_cookie_reader(context: BrowserRowContext):
+def firefox_analytics_cookie_rows(
+    context: BrowserRowContext, connection: sqlite3.Connection, source: Path, columns: set[str] | Sequence[str]
+) -> list[ArtifactRecord]:
+    """GA cookies (``__utma`` / ``__utmz`` / ``_ga``) of a Firefox ``moz_cookies`` table."""
+    if not {"name", "host", "value"} <= set(columns):
+        return []
+    created = "creationTime" if "creationTime" in columns else "NULL AS creationTime"
+    marks = ", ".join("?" for _ in ANALYTICS_COOKIE_NAMES)
+    records = []
+    query = (
+        f"SELECT rowid AS source_rowid, host, name, value, {created} FROM moz_cookies "
+        f"WHERE name IN ({marks}) ORDER BY rowid LIMIT {MAX_ANALYTICS_COOKIE_ROWS}"
+    )
+    for row in connection.execute(query, ANALYTICS_COOKIE_NAMES):
+        raw = row["value"]
+        records.append(
+            analytics_cookie_record(
+                context,
+                source,
+                host=str(row["host"] or ""),
+                name=str(row["name"] or ""),
+                value=raw if isinstance(raw, str) else "",
+                encrypted=False,
+                created_at=unix_micros_to_iso(row["creationTime"]),
+                source_table="moz_cookies",
+                source_row_id=browser_int(row["source_rowid"]),
+            )
+        )
+    return records
+
+
+def firefox_cookie_reader(context: BrowserRowContext):
+    """Every ``moz_cookies`` row as ``browser-cookie`` (same detail keys as the
+    Chromium cookie rows) plus the allow-listed analytics cookies.
+
+    The three Firefox cookie times do not share one unit: ``creationTime`` and
+    ``lastAccessed`` are PRTime (microseconds since 1970), ``expiry`` is plain
+    Unix seconds. The cookie value itself is never collected, only its presence
+    (same ``value_policy`` as the Chromium reader)."""
+
     def reader(connection: sqlite3.Connection, source: Path) -> list[ArtifactRecord]:
         if not sqlite_table_exists(connection, "moz_cookies"):
             return []
         columns = sqlite_table_columns(connection, "moz_cookies")
-        if not {"name", "host", "value"} <= set(columns):
+        if "host" not in columns or "name" not in columns:
             return []
-        created = "creationTime" if "creationTime" in columns else "NULL AS creationTime"
-        marks = ", ".join("?" for _ in ANALYTICS_COOKIE_NAMES)
-        records = []
-        query = (
-            f"SELECT rowid AS source_rowid, host, name, value, {created} FROM moz_cookies "
-            f"WHERE name IN ({marks}) ORDER BY rowid LIMIT {MAX_ANALYTICS_COOKIE_ROWS}"
+        wanted = (
+            "host", "name", "path", "expiry", "lastAccessed", "creationTime", "isSecure", "isHttpOnly",
+            "sameSite", "originAttributes",
         )
-        for row in connection.execute(query, ANALYTICS_COOKIE_NAMES):
-            raw = row["value"]
+        select = ", ".join(name if name in columns else f"NULL AS {name}" for name in wanted)
+        value_length = "length(value) AS value_length" if "value" in columns else "0 AS value_length"
+        order = "creationTime, rowid" if "creationTime" in columns else "rowid"
+        records: list[ArtifactRecord] = []
+        for row in connection.execute(f"SELECT rowid AS source_rowid, {select}, {value_length} FROM moz_cookies ORDER BY {order}"):
+            created_at = unix_micros_to_iso(row["creationTime"])
+            expiry = browser_int(row["expiry"])
+            samesite = browser_int(row["sameSite"])
             records.append(
-                analytics_cookie_record(
+                browser_row_record(
                     context,
+                    "browser-cookie",
                     source,
-                    host=str(row["host"] or ""),
-                    name=str(row["name"] or ""),
-                    value=raw if isinstance(raw, str) else "",
-                    encrypted=False,
-                    created_at=unix_micros_to_iso(row["creationTime"]),
+                    timestamp=created_at,
+                    timestamp_kind="created",
                     source_table="moz_cookies",
                     source_row_id=browser_int(row["source_rowid"]),
+                    fields={
+                        "host": str(row["host"] or ""),
+                        "name": str(row["name"] or ""),
+                        "path": str(row["path"] or ""),
+                        "top_frame_site_key": "",
+                        "created_at": created_at,
+                        "last_accessed_at": unix_micros_to_iso(row["lastAccessed"]),
+                        "last_updated_at": None,
+                        "expires_at": unix_seconds_to_iso(expiry),
+                        "session_cookie": not bool(expiry),
+                        "is_secure": bool(row["isSecure"]),
+                        "is_httponly": bool(row["isHttpOnly"]),
+                        "is_persistent": bool(expiry),
+                        "samesite": FIREFOX_COOKIE_SAMESITE.get(samesite, str(samesite)) if samesite is not None else "",
+                        "priority": None,
+                        "source_scheme": None,
+                        "source_port": None,
+                        "value_present": bool(row["value_length"] or 0),
+                        "value_encrypted": False,
+                        "value_policy": BROWSER_COOKIE_VALUE_POLICY,
+                        "origin_attributes": str(row["originAttributes"] or ""),
+                        "expiry_raw": expiry,
+                    },
                 )
             )
+        records.extend(firefox_analytics_cookie_rows(context, connection, source, columns))
         return records
 
     return reader
@@ -8153,6 +8443,92 @@ def chromium_top_sites_reader(context: BrowserRowContext):
             )
             for row in connection.execute(f"SELECT rowid AS source_rowid, {select} FROM top_sites ORDER BY url_rank, rowid")
         ]
+
+    return reader
+
+
+def chromium_favicon_reader(context: BrowserRowContext):
+    """Favicons DB 의 ``icon_mapping`` — 방문 기록을 지워도 남는 "어느 사이트에 갔나".
+
+    기록 삭제는 ``History`` 를 비우지만 Favicons 는 따로 관리되는 DB 라 같이 지워지지
+    않는 경우가 많다. ``icon_mapping.page_url`` 이 그 사이트의 주소를 그대로 들고 있고,
+    ``favicon_bitmaps.last_updated`` 와 ``last_requested`` 가 언제 쓰였는지를 말한다.
+
+    아이콘 이미지 자체(``image_data``)는 꺼내지 않는다 — 여기서 묻는 것은 그림이 아니라
+    주소다. 크기만 적는다.
+    """
+
+    def reader(connection: sqlite3.Connection, source: Path) -> list[ArtifactRecord]:
+        if not sqlite_table_exists(connection, "icon_mapping"):
+            return []
+        icon_url: dict[int, str] = {}
+        icon_type: dict[int, int | None] = {}
+        if sqlite_table_exists(connection, "favicons"):
+            favicon_select = select_columns(connection, "favicons", ("url", "icon_type"))
+            for row in connection.execute(f"SELECT id, {favicon_select} FROM favicons"):
+                icon_id = browser_int(row["id"])
+                if icon_id is None:
+                    continue
+                icon_url[icon_id] = str(row["url"] or "")
+                icon_type[icon_id] = browser_int(row["icon_type"])
+        # 한 아이콘에 크기별 비트맵이 여럿 달린다: 가장 최근 것과 개수만 남긴다.
+        bitmap_latest: dict[int, dict[str, object]] = {}
+        bitmap_count: dict[int, int] = {}
+        if sqlite_table_exists(connection, "favicon_bitmaps"):
+            bitmap_select = select_columns(
+                connection,
+                "favicon_bitmaps",
+                ("icon_id", "last_updated", "last_requested", "width", "height"),
+            )
+            for row in connection.execute(f"SELECT {bitmap_select} FROM favicon_bitmaps"):
+                icon_id = browser_int(row["icon_id"])
+                if icon_id is None:
+                    continue
+                bitmap_count[icon_id] = bitmap_count.get(icon_id, 0) + 1
+                updated = webkit_micros_to_iso(row["last_updated"])
+                current = bitmap_latest.get(icon_id)
+                if current is None or (updated or "") > str(current.get("last_updated") or ""):
+                    bitmap_latest[icon_id] = {
+                        "last_updated": updated,
+                        "last_requested": webkit_micros_to_iso(row["last_requested"]),
+                        "width": browser_int(row["width"]),
+                        "height": browser_int(row["height"]),
+                    }
+        records: list[ArtifactRecord] = []
+        mapping_select = select_columns(connection, "icon_mapping", ("page_url", "icon_id"))
+        for row in connection.execute(
+            f"SELECT rowid AS source_rowid, {mapping_select} FROM icon_mapping ORDER BY rowid"
+        ):
+            icon_id = browser_int(row["icon_id"])
+            bitmap = bitmap_latest.get(icon_id if icon_id is not None else -1, {})
+            last_updated = bitmap.get("last_updated")
+            records.append(
+                browser_row_record(
+                    context,
+                    "browser-favicon-mapping",
+                    source,
+                    timestamp=last_updated,
+                    timestamp_kind="favicon-updated" if last_updated else "",
+                    source_table="icon_mapping",
+                    source_row_id=browser_int(row["source_rowid"]),
+                    fields={
+                        "page_url": str(row["page_url"] or ""),
+                        "icon_url": icon_url.get(icon_id if icon_id is not None else -1, ""),
+                        "icon_id": icon_id,
+                        "icon_type": icon_type.get(icon_id if icon_id is not None else -1),
+                        "favicon_last_updated": last_updated,
+                        "favicon_last_requested": bitmap.get("last_requested"),
+                        "icon_width": bitmap.get("width"),
+                        "icon_height": bitmap.get("height"),
+                        "icon_bitmap_count": bitmap_count.get(icon_id if icon_id is not None else -1, 0),
+                        "parse_note": (
+                            "방문 기록을 지워도 Favicons 는 남는 경우가 많다. 시각은 아이콘을 "
+                            "받아온 때이지 페이지를 본 때가 아니다."
+                        ),
+                    },
+                )
+            )
+        return records
 
     return reader
 
@@ -8615,6 +8991,9 @@ def collect_chromium_profile_rows(
         records.extend(browser_sqlite_rows(context, profile_dir / "Shortcuts", errors, chromium_shortcut_reader(context)))
     if (profile_dir / "Top Sites").is_file():
         records.extend(browser_sqlite_rows(context, profile_dir / "Top Sites", errors, chromium_top_sites_reader(context)))
+    # 방문 기록을 지워도 Favicons 는 따로 남는다: "어느 사이트에 갔나" 의 마지막 흔적이다.
+    if (profile_dir / "Favicons").is_file():
+        records.extend(browser_sqlite_rows(context, profile_dir / "Favicons", errors, chromium_favicon_reader(context)))
     if (profile_dir / "Bookmarks").is_file():
         records.extend(chromium_bookmark_rows(context, profile_dir / "Bookmarks", errors))
     records.extend(chromium_session_rows(context, profile_dir, errors))
@@ -8690,7 +9069,340 @@ def firefox_places_reader(context: BrowserRowContext):
                         },
                     )
                 )
+        records.extend(firefox_download_rows(context, connection, source, places))
+        records.extend(firefox_legacy_download_rows(context, connection, source))
+        records.extend(firefox_bookmark_rows(context, connection, source, places))
         return records
+
+    return reader
+
+
+def firefox_file_uri_to_path(uri: str) -> str:
+    """``downloads/destinationFileURI`` (``file:///C:/Users/...``) to a plain path."""
+    text = str(uri or "")
+    if not text.lower().startswith("file:"):
+        return text
+    parsed = safe_parse_url(text)
+    path = unquote(parsed.path or "")
+    host = parsed.netloc or ""
+    if host and host.lower() != "localhost":
+        return "\\\\" + host + path.replace("/", "\\")
+    if re.match(r"^/[A-Za-z]:", path):
+        path = path[1:]
+    return path.replace("/", "\\") if re.match(r"^[A-Za-z]:", path) else path
+
+
+def firefox_download_record(
+    context: BrowserRowContext,
+    source: Path,
+    *,
+    source_table: str,
+    source_row_id: object,
+    started_at: str | None,
+    fields: Mapping[str, object],
+) -> ArtifactRecord:
+    """A ``browser-download`` row with the Chromium download detail keys, so the
+    existing columns/sheets render Firefox downloads unchanged."""
+    base: dict[str, object] = {
+        "source_url": "",
+        "target_path": "",
+        "tab_url": "",
+        "total_bytes": 0,
+        "state": 0,
+        "started_at": started_at,
+        "ended_at": None,
+        "current_path": "",
+        "received_bytes": 0,
+        "state_name": "",
+        "danger_type": None,
+        "danger_type_name": "",
+        "interrupt_reason": None,
+        "referrer": "",
+        "tab_referrer_url": "",
+        "site_url": "",
+        "url_chain": [],
+        "mime_type": "",
+        "original_mime_type": "",
+        "opened": None,
+        "last_accessed_at": None,
+        "guid": "",
+        "by_extension_id": "",
+        "by_extension_name": "",
+        "http_method": "",
+        "server_last_modified": "",
+    }
+    base.update(fields)
+    return browser_row_record(
+        context,
+        "browser-download",
+        source,
+        timestamp=started_at,
+        timestamp_kind="download-started",
+        source_table=source_table,
+        source_row_id=source_row_id,
+        fields=base,
+    )
+
+
+def firefox_download_rows(
+    context: BrowserRowContext,
+    connection: sqlite3.Connection,
+    source: Path,
+    places: Mapping[int, tuple[str, str, str]],
+) -> list[ArtifactRecord]:
+    """Modern Firefox downloads: ``moz_annos`` carries ``downloads/destinationFileURI``
+    (the target file URI) and ``downloads/metaData`` (JSON ``state``/``endTime``/
+    ``fileSize``) against the ``moz_places`` row of the source URL.
+
+    Units differ per field: ``moz_annos.dateAdded`` is PRTime (microseconds),
+    while the ``endTime`` inside the metaData JSON is ``Date.now()``
+    milliseconds."""
+    if not sqlite_table_exists(connection, "moz_annos") or not sqlite_table_exists(connection, "moz_anno_attributes"):
+        return []
+    attributes = {str(row["name"] or ""): int(row["id"]) for row in connection.execute("SELECT id, name FROM moz_anno_attributes")}
+    destination_id = attributes.get(FIREFOX_DOWNLOAD_DESTINATION_ANNO)
+    metadata_id = attributes.get(FIREFOX_DOWNLOAD_METADATA_ANNO)
+    wanted = tuple(value for value in (destination_id, metadata_id) if value is not None)
+    if not wanted:
+        return []
+    select = select_columns(connection, "moz_annos", ("id", "place_id", "anno_attribute_id", "content", "dateAdded", "lastModified"))
+    marks = ", ".join("?" for _ in wanted)
+    destinations: dict[int, sqlite3.Row] = {}
+    metadata: dict[int, sqlite3.Row] = {}
+    for row in connection.execute(f"SELECT {select} FROM moz_annos WHERE anno_attribute_id IN ({marks}) ORDER BY id", wanted):
+        place_id = browser_int(row["place_id"])
+        if place_id is None:
+            continue
+        bucket = destinations if destination_id is not None and browser_int(row["anno_attribute_id"]) == destination_id else metadata
+        bucket.setdefault(place_id, row)
+    visited: dict[int, object] = {}
+    if sqlite_table_exists(connection, "moz_places") and "last_visit_date" in sqlite_table_columns(connection, "moz_places"):
+        visited = {int(row["id"]): row["last_visit_date"] for row in connection.execute("SELECT id, last_visit_date FROM moz_places")}
+    records: list[ArtifactRecord] = []
+    for place_id in sorted(set(destinations) | set(metadata)):
+        destination = destinations.get(place_id)
+        meta_row = metadata.get(place_id)
+        payload: Mapping[str, object] = {}
+        if meta_row is not None and meta_row["content"]:
+            try:
+                parsed = json.loads(str(meta_row["content"]))
+            except ValueError as exc:
+                records.append(
+                    browser_parse_error_record(context, source, reason="다운로드 metaData JSON 파싱 실패", error=exc)
+                )
+                parsed = None
+            if isinstance(parsed, Mapping):
+                payload = parsed
+        anchor = destination if destination is not None else meta_row
+        if anchor is None:
+            continue
+        url, title, _domain = places.get(place_id, ("", "", ""))
+        target_path = firefox_file_uri_to_path(str(destination["content"] or "")) if destination is not None else ""
+        state = browser_int(payload.get("state"))
+        file_size = browser_int(payload.get("fileSize")) or 0
+        annotated_at = unix_micros_to_iso(anchor["dateAdded"])
+        # The TRANSITION_DOWNLOAD visit on the source URL is the download start
+        # (same field plaso reads); the annotation date is the fallback.
+        started_at = unix_micros_to_iso(visited.get(place_id)) or annotated_at
+        records.append(
+            firefox_download_record(
+                context,
+                source,
+                source_table="moz_annos",
+                source_row_id=browser_int(anchor["id"]),
+                started_at=started_at,
+                fields={
+                    "source_url": url,
+                    "target_path": target_path,
+                    "current_path": target_path,
+                    "total_bytes": file_size,
+                    "received_bytes": file_size,
+                    "state": state if state is not None else 0,
+                    "state_name": FIREFOX_DOWNLOAD_STATES.get(state, "") if state is not None else "",
+                    "ended_at": unix_millis_to_iso(payload.get("endTime")),
+                    "url_chain": [url] if url else [],
+                    "file_name": title or target_path.replace("/", "\\").rsplit("\\", 1)[-1],
+                    "destination_file_uri": str(destination["content"] or "") if destination is not None else "",
+                    "deleted": bool(payload.get("deleted")) if "deleted" in payload else None,
+                    "place_id": place_id,
+                    "url_resolved": place_id in places,
+                    "metadata_present": meta_row is not None,
+                    "annotation_added_at": annotated_at,
+                },
+            )
+        )
+    return records
+
+
+def firefox_legacy_download_rows(
+    context: BrowserRowContext, connection: sqlite3.Connection, source: Path
+) -> list[ArtifactRecord]:
+    """Pre-Firefox-20 ``moz_downloads`` (downloads.sqlite); ``startTime``/``endTime``
+    are PRTime microseconds."""
+    if not sqlite_table_exists(connection, "moz_downloads"):
+        return []
+    select = select_columns(
+        connection,
+        "moz_downloads",
+        ("id", "name", "source", "target", "tempPath", "startTime", "endTime", "state", "referrer", "currBytes", "maxBytes", "mimeType", "guid"),
+    )
+    records: list[ArtifactRecord] = []
+    for row in connection.execute(f"SELECT rowid AS source_rowid, {select} FROM moz_downloads ORDER BY startTime, source_rowid"):
+        target_path = firefox_file_uri_to_path(str(row["target"] or ""))
+        state = browser_int(row["state"])
+        total_bytes = browser_int(row["maxBytes"])
+        records.append(
+            firefox_download_record(
+                context,
+                source,
+                source_table="moz_downloads",
+                source_row_id=browser_int(row["id"]) if row["id"] is not None else browser_int(row["source_rowid"]),
+                started_at=unix_micros_to_iso(row["startTime"]),
+                fields={
+                    "source_url": str(row["source"] or ""),
+                    "target_path": target_path,
+                    "current_path": firefox_file_uri_to_path(str(row["tempPath"] or "")) or target_path,
+                    "total_bytes": total_bytes if total_bytes and total_bytes > 0 else 0,
+                    "received_bytes": browser_int(row["currBytes"]) or 0,
+                    "state": state if state is not None else 0,
+                    "state_name": FIREFOX_DOWNLOAD_STATES.get(state, "") if state is not None else "",
+                    "ended_at": unix_micros_to_iso(row["endTime"]),
+                    "referrer": str(row["referrer"] or ""),
+                    "mime_type": str(row["mimeType"] or ""),
+                    "guid": str(row["guid"] or ""),
+                    "url_chain": [str(row["source"])] if row["source"] else [],
+                    "file_name": str(row["name"] or ""),
+                },
+            )
+        )
+    return records
+
+
+def firefox_bookmark_rows(
+    context: BrowserRowContext,
+    connection: sqlite3.Connection,
+    source: Path,
+    places: Mapping[int, tuple[str, str, str]],
+) -> list[ArtifactRecord]:
+    """``moz_bookmarks`` rows of type 1 joined to ``moz_places``; the folder path is
+    rebuilt by walking ``parent`` upwards, bounded by a visited set and
+    ``FIREFOX_BOOKMARK_MAX_DEPTH`` so a corrupt cycle cannot loop."""
+    if not sqlite_table_exists(connection, "moz_bookmarks"):
+        return []
+    select = select_columns(
+        connection,
+        "moz_bookmarks",
+        ("id", "type", "fk", "parent", "position", "title", "dateAdded", "lastModified", "guid"),
+    )
+    rows = list(connection.execute(f"SELECT rowid AS source_rowid, {select} FROM moz_bookmarks ORDER BY rowid"))
+    nodes: dict[int, sqlite3.Row] = {}
+    for row in rows:
+        node_id = browser_int(row["id"]) if row["id"] is not None else browser_int(row["source_rowid"])
+        if node_id is not None:
+            nodes[node_id] = row
+
+    def folder_path(parent_id: int | None) -> tuple[str, bool]:
+        names: list[str] = []
+        seen: set[int] = set()
+        current = parent_id or 0
+        truncated = False
+        while current:
+            if current in seen or len(seen) >= FIREFOX_BOOKMARK_MAX_DEPTH:
+                truncated = True
+                break
+            seen.add(current)
+            node = nodes.get(current)
+            if node is None:
+                truncated = True
+                break
+            name = str(node["title"] or "") or FIREFOX_BOOKMARK_ROOT_NAMES.get(str(node["guid"] or ""), "")
+            if name:
+                names.append(name)
+            current = browser_int(node["parent"]) or 0
+        names.reverse()
+        return "/".join(names), truncated
+
+    records: list[ArtifactRecord] = []
+    for row in rows:
+        kind = browser_int(row["type"])
+        if kind != 1 and not (kind is None and row["fk"] is not None):
+            continue
+        place_id = browser_int(row["fk"])
+        url, title, domain = places.get(place_id if place_id is not None else -1, ("", "", ""))
+        added = unix_micros_to_iso(row["dateAdded"])
+        parent_id = browser_int(row["parent"])
+        path, truncated = folder_path(parent_id)
+        records.append(
+            browser_row_record(
+                context,
+                "browser-bookmark",
+                source,
+                timestamp=added,
+                timestamp_kind="added",
+                source_table="moz_bookmarks",
+                source_row_id=browser_int(row["id"]) if row["id"] is not None else browser_int(row["source_rowid"]),
+                fields={
+                    "name": str(row["title"] or "") or title,
+                    "url": url,
+                    "folder": path,
+                    "date_added": added,
+                    "date_last_used": None,
+                    "guid": str(row["guid"] or ""),
+                    "date_modified": unix_micros_to_iso(row["lastModified"]),
+                    "domain": domain,
+                    "position": browser_int(row["position"]),
+                    "parent_id": parent_id,
+                    "bookmark_type": FIREFOX_BOOKMARK_TYPES.get(kind or 1, ""),
+                    "folder_path_truncated": truncated,
+                    "url_resolved": place_id in places if place_id is not None else False,
+                },
+            )
+        )
+    return records
+
+
+def firefox_formhistory_reader(context: BrowserRowContext):
+    """``moz_formhistory`` as ``browser-autofill`` with the Chromium autofill detail
+    keys; ``firstUsed``/``lastUsed`` are PRTime microseconds and the value only ever
+    leaves as the bounded ``browser_pii_value`` preview."""
+
+    def reader(connection: sqlite3.Connection, source: Path) -> list[ArtifactRecord]:
+        if not sqlite_table_exists(connection, "moz_formhistory"):
+            return []
+        select = select_columns(
+            connection, "moz_formhistory", ("id", "fieldname", "value", "timesUsed", "firstUsed", "lastUsed", "guid")
+        )
+        records: list[ArtifactRecord] = []
+        for row in connection.execute(f"SELECT rowid AS source_rowid, {select} FROM moz_formhistory ORDER BY firstUsed, source_rowid"):
+            field_name = str(row["fieldname"] or "")
+            created_at = unix_micros_to_iso(row["firstUsed"])
+            records.append(
+                browser_row_record(
+                    context,
+                    "browser-autofill",
+                    source,
+                    timestamp=created_at,
+                    timestamp_kind="created",
+                    source_table="moz_formhistory",
+                    source_row_id=browser_int(row["id"]) if row["id"] is not None else browser_int(row["source_rowid"]),
+                    fields={
+                        "field_name": field_name,
+                        **browser_pii_value(field_name, row["value"], default_mask=True),
+                        "use_count": browser_int(row["timesUsed"]) or 0,
+                        "date_created": created_at,
+                        "date_last_used": unix_micros_to_iso(row["lastUsed"]),
+                        "guid": str(row["guid"] or ""),
+                    },
+                )
+            )
+        return records
+
+    return reader
+
+
+def firefox_legacy_download_reader(context: BrowserRowContext):
+    def reader(connection: sqlite3.Connection, source: Path) -> list[ArtifactRecord]:
+        return firefox_legacy_download_rows(context, connection, source)
 
     return reader
 
@@ -8701,5 +9413,11 @@ def collect_firefox_profile_rows(*, provider: str, user: str, profile: str, plac
     records = browser_sqlite_rows(context, places_path, errors, firefox_places_reader(context))
     cookies = places_path.with_name("cookies.sqlite")
     if cookies.is_file():
-        records.extend(browser_sqlite_rows(context, cookies, errors, firefox_analytics_cookie_reader(context)))
+        records.extend(browser_sqlite_rows(context, cookies, errors, firefox_cookie_reader(context)))
+    form_history = places_path.with_name("formhistory.sqlite")
+    if form_history.is_file():
+        records.extend(browser_sqlite_rows(context, form_history, errors, firefox_formhistory_reader(context)))
+    legacy_downloads = places_path.with_name("downloads.sqlite")
+    if legacy_downloads.is_file():
+        records.extend(browser_sqlite_rows(context, legacy_downloads, errors, firefox_legacy_download_reader(context)))
     return [*records, *errors]
