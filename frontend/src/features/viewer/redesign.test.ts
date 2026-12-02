@@ -221,7 +221,8 @@ describe("grid presets per family (§7)", () => {
     expect(visible("windows-shellbags")).toEqual(["경로", "MRU", "키 기록 시각"]);
     expect(visible("windows-prefetch")).toEqual(["실행 파일", "실행 횟수", "최근 실행", "볼륨"]);
     expect(visible("recent-files")).toEqual(["대상", "대상 수정", "볼륨 시리얼", "머신 ID"]);
-    expect(visible("windows-os-account")).toEqual(["계정", "RID", "마지막 로그온", "로그온 수"]);
+    // 섞인 kind: 서비스·장치·권한 행도 읽는 열이 기본, SAM 전용 열은 SAM 유형 필터에서 (아래).
+    expect(visible("windows-os-account")).toEqual(["계정·대상", "키", "위험"]);
   });
   it("type-family presets follow the 유형 filter", () => {
     expect(artifactTypeFamily(["browser-download"])).toBe("browser-download");

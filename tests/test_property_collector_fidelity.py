@@ -100,7 +100,10 @@ class CollectorFidelityProperties(unittest.TestCase):
             root = Path(tmp) / "evidence"
             journal = root / HOME / "migrate" / "sample.json"
             journal.parent.mkdir(parents=True)
-            journal.write_text(json.dumps({"name": "sample", "kind": "lane", "phase": phase, "at": seconds * 1000}))
+            journal.write_text(
+                json.dumps({"name": "sample", "kind": "lane", "phase": phase, "at": seconds * 1000}),
+                encoding="utf-8",
+            )
             payload = run_artifact_collection(root, kind="dori-state")
             events = extract_artifact_events(payload, root.parent / "artifacts-dori-state.json")
             event, = [event for event in events if event["details"]["artifact_type"] == "agent-migration"]

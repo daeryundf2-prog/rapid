@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 
 from .artifact_profiles import iter_payload_records
@@ -186,18 +186,14 @@ def load_reference_document(raw_file: str, cache: dict[str, object]) -> Mapping[
     return document if isinstance(document, Mapping) else None
 
 
-def matching_row_pointers(
-    payload: Mapping[str, object], *, command: str, pointer: str, expected: str,
-    row_identity: Callable[[object], str] | None = None,
-) -> list[str]:
+def matching_row_pointers(payload: Mapping[str, object], *, command: str, pointer: str, expected: str) -> list[str]:
     """Every pointer of the same shape (collection index, same nested path)
-    whose row identity matches ``expected`` (the saved digest by default). The collection is the pointer's own:
+    whose row hashes to ``expected``. The collection is the pointer's own:
     the source's primary rows or one of its extra row arrays
     (``case.CASE_SOURCE_EXTRA_ROWS``: files inventory, the docs listing, IOC
     scanner hits)."""
     from . import case as case_rows
 
-    identify = row_identity or case_rows.source_row_sha256
     primary = case_rows.CASE_SOURCE_ROWS.get(command)
     allowed = (primary, *case_rows.CASE_SOURCE_EXTRA_ROWS.get(command, ())) if primary else ()
     parts = pointer.split("/")
@@ -220,7 +216,7 @@ def matching_row_pointers(
                 candidate = case_rows.resolve_json_pointer(row, "/" + nested)
             except case_rows.CaseBookmarkError:
                 continue
-        if isinstance(candidate, Mapping) and identify(candidate) == expected:
+        if isinstance(candidate, Mapping) and case_rows.source_row_sha256(candidate) == expected:
             matches.append("/".join([*parts[:2], str(index), *parts[3:]]))
     return matches
 

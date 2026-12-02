@@ -2121,7 +2121,7 @@ def run_ocr_batch(ctx: AnalysisContext) -> None:
 
 OCR_DETAIL_KEYS = ("source_path", "text", "text_length", "confidence", "language", "elapsed_ms", "status", "error", "error_detail")
 _OCR_INDEX_LOCK = threading.Lock()
-_OCR_INDEX_CACHE: OrderedDict[tuple[str, int, int, int], "_OcrIndex"] = OrderedDict()
+_OCR_INDEX_CACHE: OrderedDict[tuple[str, int, int, int], _OcrIndex] = OrderedDict()
 OCR_INDEX_CACHE_MAX_ENTRIES = 16
 
 
@@ -2142,7 +2142,7 @@ def _exact_path_keys(value: object) -> list[str]:
 class _OcrIndex:
     """Rows of one ``ocr-batch`` by exact source path, plus loose aliases (case, separators) to every exact path."""
 
-    __slots__ = ("exact", "aliases")
+    __slots__ = ("aliases", "exact")
 
     def __init__(self) -> None:
         self.exact: dict[str, dict[str, object]] = {}

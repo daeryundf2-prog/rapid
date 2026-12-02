@@ -3,7 +3,7 @@ import type { CaseEvidence } from "../../api/cases";
 import { runSeal, sealSentence, sealState } from "./integrity";
 
 function* samples() {
-  let seed = 126;
+  let seed = Number(process.env.RAPIDTRIAGE_PROPERTY_SEED ?? 126);
   const next = () => {
     seed = (Math.imul(1664525, seed) + 1013904223) >>> 0;
     return seed;

@@ -6,6 +6,7 @@ import datetime as dt
 import functools
 import hashlib
 import html
+import itertools
 import json
 import mmap
 import re
@@ -20,7 +21,6 @@ from pathlib import Path
 from typing import NamedTuple
 
 from ...core.artifact_profiles import cap_list_field
-from ...core.eventlog_channels import SCM_PROVIDERS
 from ...core.filetime import event_timestamp_utc_ticks
 from ...core.forensic_accuracy import build_accuracy_gate
 from ...core.json_safe import escape_lone_surrogates, json_default
@@ -88,6 +88,42 @@ ETL_IP_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
 # ``.xml`` match on it alone is not enough to read the file as a log.
 EVENT_EXPORT_STRONG_HINTS = ("evtx", "hayabusa", "chainsaw", "winevt", "winlog")
 EVENT_EXPORT_HINTS = ("event", *EVENT_EXPORT_STRONG_HINTS)
+#: 이벤트 내보내기인지 확인하려고 앞에서 읽어 보는 줄 수. 신원이 하나도 없으면 파일을 버린다.
+EVENT_EXPORT_IDENTITY_PROBE_ROWS = 20
+#: 이벤트 한 건이라면 적어도 하나는 있어야 하는 키(소문자·구분자 제거 기준).
+EVENT_IDENTITY_KEYS = frozenset(
+    {
+        "eventid",
+        "eid",
+        "recordid",
+        "eventrecordid",
+        "channel",
+        "logname",
+        "evtxchannel",
+        "providername",
+        "provider_guid",
+        "providerguid",
+        "timecreated",
+        "systemtime",
+        "eventdata",
+        "userdata",
+    }
+)
+
+
+def mapping_has_event_identity(row: object) -> bool:
+    """이 줄이 이벤트 한 건처럼 보이는가.
+
+    ``package.json`` 의 ``name``/``version``/``license`` 같은 키만 있는 줄은 이벤트가
+    아니다. ``id`` 와 ``source`` 는 너무 흔해서(npm 패키지에도 있다) 신원으로 치지 않는다 —
+    ``details_from_mapping`` 이 값을 읽을 때는 쓰지만, 파일을 이벤트 로그로 인정할 근거로는
+    쓰지 않는다.
+    """
+    if not isinstance(row, Mapping):
+        return False
+    return any(normalize_key(str(key)) in EVENT_IDENTITY_KEYS for key in row)
+
+
 # Root elements of an exported Windows event log: ``Events`` (wevtutil
 # ``/f:xml`` and Event Viewer "Save As XML") or a single ``Event``.
 EVENT_EXPORT_XML_ROOT_TAGS = {"Events", "Event"}
@@ -365,7 +401,6 @@ NATIVE_EVTX_TRIAGE_VALUE_TYPES = {
 PROVIDER_SECURITY_AUDITING = "Microsoft-Windows-Security-Auditing"
 PROVIDER_EVENTLOG = "Microsoft-Windows-Eventlog"
 PROVIDER_SERVICE_CONTROL_MANAGER = "Service Control Manager"
-SCM_PROVIDER_GUID = "555908d1-a6d7-4695-8e1e-26931d2012f4"
 PROVIDER_TERMINAL_LSM = "Microsoft-Windows-TerminalServices-LocalSessionManager"
 PROVIDER_TERMINAL_RCM = "Microsoft-Windows-TerminalServices-RemoteConnectionManager"
 PROVIDER_SYSMON = "Microsoft-Windows-Sysmon"
@@ -433,7 +468,7 @@ EVENT_CATEGORY_TABLE: tuple[tuple[tuple[str, ...], tuple[str, ...], dict[str, tu
     ),
     ((PROVIDER_EVENTLOG,), ("System",), {"104": ("system-log-cleared", "Event log cleared")}),
     (
-        tuple(sorted(SCM_PROVIDERS)),
+        (PROVIDER_SERVICE_CONTROL_MANAGER,),
         ("System",),
         {
             "7045": ("service-installed", "Service installed"),
@@ -528,7 +563,7 @@ def _event_category_index(position: int) -> dict[tuple[str, str], tuple[str, str
     index: dict[tuple[str, str], tuple[str, str]] = {}
     for entry in EVENT_CATEGORY_TABLE:
         for key in entry[position]:
-            normalized = key.casefold() if position == 0 else re.sub(r"[^a-z0-9]", "", key.lower())
+            normalized = re.sub(r"[^a-z0-9]", "", key.lower())
             for event_id, value in entry[2].items():
                 index.setdefault((normalized, event_id), value)
     return index
@@ -1202,6 +1237,20 @@ PROVIDER_EVENT_MESSAGE_TEMPLATES = {
     "kernelpnp": {
         "410": "Kernel-PnP recorded device activity. Device={DeviceInstanceId|DeviceInstanceID|DeviceId|DeviceID}; status={Status|ProblemCode}.",
         "400": "Kernel-PnP recorded device configuration. Device={DeviceInstanceId|DeviceInstanceID|DeviceId|DeviceID}; driver={DriverName|ServiceName}.",
+    },
+    # The events that say a device was plugged in and pulled out. DriverFrameworks-UserMode
+    # 2003/2100/2102 carry the device instance id (USBSTOR\…\<serial>), which is what ties the
+    # row to the registry's USB device and to SetupAPI's install.
+    "driverframeworksusermode": {
+        "2003": "UMDF host started for a device (연결). Device={InstanceId|instance|DeviceInstanceId}; lifetime={lifetime}.",
+        "2004": "UMDF host stopped for a device. Device={InstanceId|instance|DeviceInstanceId}; lifetime={lifetime}.",
+        "2100": "UMDF device started (연결). Device={InstanceId|instance|DeviceInstanceId}; lifetime={lifetime}.",
+        "2101": "UMDF device stopped. Device={InstanceId|instance|DeviceInstanceId}; lifetime={lifetime}.",
+        "2102": "UMDF device was removed (분리). Device={InstanceId|instance|DeviceInstanceId}; lifetime={lifetime}.",
+        "2105": "UMDF device removal completed (분리). Device={InstanceId|instance|DeviceInstanceId}; lifetime={lifetime}.",
+    },
+    "partition": {
+        "1006": "A storage device was attached or detached. Device={DeviceGuid|Guid}; serial={SerialNumber|Serial}; capacity={Capacity|DiskSize}; vendor={VendorId|Vendor}; product={ProductId|Product}.",
     },
     "wlanautoconfig": {
         "8001": "WLAN AutoConfig recorded wireless activity. SSID={SSID|Ssid|ProfileName}; interface={InterfaceGuid|InterfaceGUID}; reason={Reason|FailureReason|ReasonCode}.",
@@ -2173,7 +2222,6 @@ def collect_xml_events(
             source_index=index,
             source_hashes=source_hashes,
             provider_name=attr_from_child(system, "Provider", "Name"),
-            provider_guid=attr_from_child(system, "Provider", "Guid"),
             event_id=text_from_child(system, "EventID"),
             record_id=text_from_child(system, "EventRecordID"),
             channel=text_from_child(system, "Channel"),
@@ -2214,7 +2262,22 @@ def collect_json_like_events(
     """
     stats = stats if stats is not None else {}
     source_hashes = file_hashes(path)
-    for index, (line_number, parsed) in enumerate(iter_json_rows(path, stats)):
+    rows = iter_json_rows(path, stats)
+    # 경로 힌트만으로는 node_modules/@aws-sdk/eventstream-handler-node/package.json 같은
+    # 파일이 이벤트 내보내기로 잡힌다(EVENT_EXPORT_HINTS 의 "event" 가 경로 전체에서
+    # 걸린다). 실제 사건 수집에서 eventlog-event 195건이 전부 npm package.json 이었다.
+    # 앞쪽 몇 줄에 이벤트 신원이 하나도 없으면 이 파일은 이벤트 로그가 아니다.
+    head: list[tuple[int | None, object]] = []
+    for item in rows:
+        head.append(item)
+        if len(head) >= EVENT_EXPORT_IDENTITY_PROBE_ROWS:
+            break
+    if head and not any(mapping_has_event_identity(parsed) for _, parsed in head):
+        stats["skipped_without_event_identity"] = True
+        stats["skipped_reason"] = "no-event-identity-in-first-rows"
+        stats["identity_probe_rows"] = len(head)
+        return
+    for index, (line_number, parsed) in enumerate(itertools.chain(head, rows)):
         # "\ud800"-style escapes decode to surrogates UTF-8 output cannot hold: keep the escape text.
         row, escaped = escape_lone_surrogates(parsed)
         details = details_from_mapping(
@@ -2248,6 +2311,11 @@ def collect_csv_events(
     try:
         with path.open("r", encoding="utf-8-sig", newline="") as handle:
             reader = csv.DictReader(handle)
+            # JSON 쪽과 같은 이유: 머리글에 이벤트 신원이 하나도 없으면 이벤트 내보내기가 아니다.
+            if reader.fieldnames and not mapping_has_event_identity(dict.fromkeys(reader.fieldnames)):
+                stats["skipped_without_event_identity"] = True
+                stats["skipped_reason"] = "no-event-identity-in-header"
+                return
             for index, row in enumerate(reader):
                 details = details_from_mapping(
                     row,
@@ -2909,7 +2977,6 @@ def build_native_evtx_event_record(
         source_index=source_index,
         source_hashes=context.source_hashes,
         provider_name=provider_name,
-        provider_guid=str(system_fields.get("ProviderGuid") or ""),
         event_id=str(system_fields.get("EventID") or ""),
         record_id=str(system_fields.get("EventRecordID") or record_id or ""),
         channel=channel,
@@ -7691,7 +7758,6 @@ def details_from_mapping(
         source_index=source_index,
         source_hashes=source_hashes,
         provider_name=str(first_value(lowered, "provider", "providername", "provider_name", "source") or ""),
-        provider_guid=str(first_value(lowered, "providerguid") or ""),
         event_id=str(event_id or ""),
         record_id=str(first_value(lowered, "recordid", "record_id", "eventrecordid") or ""),
         channel=str(first_value(lowered, "channel", "logname", "evtxchannel") or ""),
@@ -8259,7 +8325,6 @@ def normalize_event_details(
     event_created_at: str,
     data: Mapping[str, object],
     raw_preview: str,
-    provider_guid: str = "",
     user_sid: str = "",
     user_name: str = "",
     process_id: str = "",
@@ -8325,7 +8390,7 @@ def normalize_event_details(
         process_name = new_process_name
     if not command_line:
         command_line = pick_data_text("CommandLine", "ProcessCommandLine") or script_block_text
-    category, description = event_category_for(normalized_event_id, channel, provider_name, data, provider_guid=provider_guid)
+    category, description = event_category_for(normalized_event_id, channel, provider_name, data)
     channel_family_value = channel_family(channel)
     logon_id = identity["logon_id"]
     event_family = inferred_event_family(category, channel_family_value)
@@ -8442,7 +8507,6 @@ def normalize_event_details(
         "source_index": source_index,
         "source_hashes": dict(source_hashes),
         "provider_name": provider_name,
-        **({"provider_guid": provider_guid} if provider_guid else {}),
         "event_id": normalized_event_id,
         "event_category": category,
         "event_family": event_family,
@@ -10312,16 +10376,11 @@ def event_category_for(
     channel: str,
     provider_name: str = "",
     data: Mapping[str, object] | None = None,
-    *,
-    provider_guid: str = "",
 ) -> tuple[str, str]:
     """(category, description) keyed by (provider, EventID); (channel, EventID) only without a provider."""
-    provider_key = provider_name.strip().casefold()
-    guid = provider_guid.strip().casefold()
-    if not provider_key and guid in (SCM_PROVIDER_GUID, "{" + SCM_PROVIDER_GUID + "}"):
-        provider_key = PROVIDER_SERVICE_CONTROL_MANAGER.casefold()
+    provider_key = normalize_key(provider_name)
     channel_key = normalize_key(channel)
-    if provider_key or guid:
+    if provider_key:
         found = EVENT_CATEGORY_BY_PROVIDER.get((provider_key, event_id))
     else:
         found = EVENT_CATEGORY_BY_CHANNEL.get((channel_key, event_id))
@@ -10339,8 +10398,13 @@ def event_category_for(
                 category = "terminal-" + category.removeprefix("rdp-")
                 description = description.replace("Terminal Services", "Terminal session (origin not recorded)")
         return category, description
-    provider_or_channel = f"{normalize_key(provider_name)} {channel_key}"
-    if "kernelpnp" in provider_or_channel or "usbstor" in provider_or_channel:
+    provider_or_channel = f"{provider_key} {channel_key}"
+    # DriverFrameworks-UserMode and Partition/Diagnostic are the connect/disconnect record of a
+    # USB device; without them the event log side of a USB question was missing entirely.
+    if any(
+        marker in provider_or_channel
+        for marker in ("kernelpnp", "usbstor", "driverframeworks", "partitiondiagnostic")
+    ):
         return "usb-device-event", "USB or Plug-and-Play device event"
     if "wlanautoconfig" in provider_or_channel:
         return "wlan-autoconfig-event", "WLAN AutoConfig wireless event"

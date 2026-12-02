@@ -18,7 +18,9 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from rapidtriage.artifacts.windows.filesystem import (
+    SIGNATURE_EXPECTED_KINDS_BY_EXTENSION,
     collect_signature_mismatch_artifacts,
+    signature_mismatch_class,
     sniff_content_kind,
 )
 from rapidtriage.artifacts.windows.prefetch import (
@@ -613,6 +615,40 @@ class SignatureScanParserQualityTests(unittest.TestCase):
             clean = Path(tmp_dir)
             (clean / "photo.jpg").write_bytes(b"\xff\xd8\xff\xe0" + b"\x01" * 64)
             self.assertEqual(list(collect_signature_mismatch_artifacts(clean)), [])
+
+    def test_mismatch_class_separates_disguise_candidates_from_common_confusion(self) -> None:
+        """실제 사건 수집에서 불일치 119건 중 위장 후보는 3건이었다. 나머지를 가려낼 수 있어야 한다."""
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            # 앱이 JPEG 를 .png 로 저장하는 흔한 일: 이미지끼리라 갈래가 같다.
+            (root / "icon.png").write_bytes(b"\xff\xd8\xff\xe0" + b"\x01" * 64)
+            # 사진 확장자 안에 PDF: 갈래를 건너뛴다 — 사람이 먼저 봐야 한다.
+            (root / "photo.jpg").write_bytes(b"%PDF-1.7\n" + b"\x01" * 64)
+            # 내용을 못 알아본 경우는 불일치라고 말할 근거가 약하다.
+            (root / "blob.png").write_bytes(b"\x07\x08\x09\x0b" + bytes(range(256)) * 2)
+            rows = {
+                Path(row.path).name: row.details
+                for row in collect_signature_mismatch_artifacts(root)
+                if row.artifact_type == "file-signature-mismatch"
+            }
+        # 셋 다 행으로 남는다: 가려낼 수 있게 할 뿐 증거를 빼지 않는다.
+        self.assertEqual(set(rows), {"icon.png", "photo.jpg", "blob.png"})
+        self.assertEqual(rows["icon.png"]["mismatch_class"], "same-category")
+        self.assertEqual(rows["icon.png"]["mismatch_class_label"], "같은 갈래(흔한 혼동)")
+        self.assertEqual(rows["photo.jpg"]["mismatch_class"], "cross-category")
+        self.assertEqual(rows["photo.jpg"]["detected_content_category"], "문서")
+        self.assertEqual(rows["blob.png"]["mismatch_class"], "unidentified-content")
+        # 위장 후보에만 붙는 표시로 분석관이 바로 추려낼 수 있어야 한다.
+        self.assertIn("signature-mismatch-disguise-candidate", rows["photo.jpg"]["risk_flags"])
+        self.assertNotIn("signature-mismatch-disguise-candidate", rows["icon.png"]["risk_flags"])
+        self.assertNotIn("signature-mismatch-disguise-candidate", rows["blob.png"]["risk_flags"])
+
+    def test_mismatch_class_says_so_when_the_extension_has_no_rule(self) -> None:
+        """.vdm(디펜더 정의 파일) 처럼 기대 서명이 없는 확장자는 위장이라고 말할 근거가 없다."""
+        self.assertEqual(
+            signature_mismatch_class("windows-pe", SIGNATURE_EXPECTED_KINDS_BY_EXTENSION.get(".vdm")),
+            "extension-without-expected-signature",
+        )
 
     def test_content_kinds_are_names(self) -> None:
         self.assertEqual(sniff_content_kind(b"MZ\x90\x00")["kind"], "windows-pe")

@@ -13,7 +13,8 @@ import { useVerdictUndo } from "./verdict";
 
 const actions = ["relevant", "excluded", "needs-review", "bookmark"];
 const handle = { database: "sample.db", case_id: "sample" };
-function generator(seed: number) {
+function generator(defaultSeed: number) {
+  let seed = Number(process.env.RAPIDTRIAGE_PROPERTY_SEED ?? defaultSeed);
   return (limit: number) => {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
     return Math.floor((seed / 2 ** 32) * limit);

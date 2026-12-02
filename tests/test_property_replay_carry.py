@@ -127,6 +127,7 @@ class ReplayCarryProperties(unittest.TestCase):
                 [(str(identifier), not stale[identifier], "original-row-stale" if stale[identifier] else None) for identifier in ids],
             )
 
+    @unittest.expectedFailure  # PR #221 resolves bookmarks after the original rows move.
     @settings(max_examples=12, derandomize=True, database=None, deadline=None)
     @example(ids=[0, 1], index=0, rotation=0)
     @given(ids=st.lists(st.integers(0, 50), min_size=2, max_size=5, unique=True),

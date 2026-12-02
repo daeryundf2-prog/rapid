@@ -95,7 +95,9 @@ def parse_upload_patterns(data: bytes) -> tuple[UploadPattern, ...]:
     import yaml
 
     try:
-        document = yaml.safe_load(data.decode("utf-8")) or {}
+        from ...core.yaml_fast import safe_load
+
+        document = safe_load(data.decode("utf-8")) or {}
     except (yaml.YAMLError, UnicodeDecodeError) as exc:
         raise UploadPatternError(f"업로드 패턴 YAML을 읽을 수 없습니다: {exc}") from exc
     entries = document.get("patterns") if isinstance(document, Mapping) else None

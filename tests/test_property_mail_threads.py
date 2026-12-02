@@ -38,6 +38,8 @@ class MailThreadProperties(unittest.TestCase):
     @unittest.skipUnless(hasattr(email, "body_share_links"), "requires the PR #153 mail viewer")
     @settings(max_examples=32, derandomize=True, database=None)
     @example(case=([0, 0], 1, [1, 0]))
+    @example(case=([840, 0], 1, [1, 0]))
+    @example(case=([-720, 0], 1, [1, 0]))
     @given(case=st.randoms(use_true_random=True).map(mailbox))
     def test_reordered_mailbox_keeps_root_and_instant_order(self, case):
         # All instants are distinct. Equal or missing Date headers legitimately retain storage order.

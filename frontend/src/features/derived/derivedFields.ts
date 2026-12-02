@@ -56,37 +56,18 @@ type Get = (...names: string[]) => string;
 
 interface EventTemplate {
   id: string;
-  scope: { providers: readonly string[]; channels?: readonly string[]; guid?: string };
+  /** Lower-case substrings of the channel or provider the template belongs to. */
+  scope: readonly string[];
   text: (get: Get) => string;
 }
 
-const SECURITY = { providers: ["microsoft-windows-security-auditing"], channels: ["security"] };
-const SYSTEM_SCM = {
-  providers: ["service control manager", "microsoft-windows-service control manager"],
-  guid: "555908d1-a6d7-4695-8e1e-26931d2012f4",
-};
-const LSM = {
-  providers: ["microsoft-windows-terminalservices-localsessionmanager"],
-  channels: ["microsoft-windows-terminalservices-localsessionmanager/operational"],
-};
-const RCM = {
-  providers: ["microsoft-windows-terminalservices-remoteconnectionmanager"],
-  channels: ["microsoft-windows-terminalservices-remoteconnectionmanager/operational"],
-};
-const PS_OPERATIONAL = {
-  providers: ["microsoft-windows-powershell", "powershellcore"],
-  channels: ["microsoft-windows-powershell/operational", "powershellcore/operational"],
-};
-const PS_CLASSIC = { providers: ["powershell"], channels: ["windows powershell"] };
-const DEFENDER = {
-  providers: ["microsoft-windows-windows defender"],
-  channels: ["microsoft-windows-windows defender/operational"],
-};
-const USER_PNP = {
-  providers: ["microsoft-windows-userpnp"],
-  channels: ["microsoft-windows-userpnp/deviceinstall"],
-};
-const SYSTEM_EVENTLOG = { providers: ["eventlog", "microsoft-windows-eventlog"], channels: ["system"] };
+const SECURITY = ["security"];
+const SYSTEM_SCM = ["service control manager"];
+const LSM = ["terminalservices-localsessionmanager"];
+const RCM = ["terminalservices-remoteconnectionmanager"];
+const PS_OPERATIONAL = ["powershell/operational", "microsoft-windows-powershell"];
+const PS_CLASSIC = ["windows powershell", "powershell"];
+const DEFENDER = ["windows defender"];
 
 const or = (value: string, fallback: string) => value || fallback;
 const part = (prefix: string, value: string, suffix = "") => (value ? `${prefix}${value}${suffix}` : "");
@@ -275,7 +256,7 @@ export const EVENT_TEMPLATES: readonly EventTemplate[] = [
   },
   // Security — log, services, shares, objects
   // 1102 is written by the event log service itself (Microsoft-Windows-Eventlog), on Security.
-  { id: "1102", scope: { providers: ["microsoft-windows-eventlog"] }, text: (g) => `보안 로그 지움${by(g)}` },
+  { id: "1102", scope: ["microsoft-windows-eventlog"], text: (g) => `보안 로그 지움${by(g)}` },
   {
     id: "4697",
     scope: SECURITY,
@@ -306,7 +287,7 @@ export const EVENT_TEMPLATES: readonly EventTemplate[] = [
   // System
   {
     id: "104",
-    scope: { providers: ["microsoft-windows-eventlog"], channels: ["system"] },
+    scope: ["microsoft-windows-eventlog", "system"],
     text: (g) => `이벤트 로그 지움${part(": ", g("Channel", "BackupPath"))}${by(g)}`,
   },
   {
@@ -326,25 +307,25 @@ export const EVENT_TEMPLATES: readonly EventTemplate[] = [
     text: (g) =>
       `서비스 ${or(g("service_name", "param1", "Param1"), "(서비스 미상)")} 상태 변경${part(": ", g("param2", "Param2"))}`,
   },
-  { id: "6005", scope: SYSTEM_EVENTLOG, text: () => "이벤트 로그 서비스 시작(부팅)" },
-  { id: "6006", scope: SYSTEM_EVENTLOG, text: () => "이벤트 로그 서비스 중지(정상 종료)" },
-  { id: "6008", scope: SYSTEM_EVENTLOG, text: () => "이전 시스템 종료가 예기치 않게 일어남" },
+  { id: "6005", scope: ["eventlog", "system"], text: () => "이벤트 로그 서비스 시작(부팅)" },
+  { id: "6006", scope: ["eventlog", "system"], text: () => "이벤트 로그 서비스 중지(정상 종료)" },
+  { id: "6008", scope: ["eventlog", "system"], text: () => "이전 시스템 종료가 예기치 않게 일어남" },
   {
     id: "41",
-    scope: { providers: ["microsoft-windows-kernel-power"] },
+    scope: ["kernel-power"],
     text: () => "시스템이 정상 종료 없이 다시 시작됨(전원 손실·강제 종료 가능)",
   },
-  { id: "12", scope: { providers: ["microsoft-windows-kernel-general"] }, text: () => "운영 체제 시작" },
-  { id: "13", scope: { providers: ["microsoft-windows-kernel-general"] }, text: () => "운영 체제 종료" },
+  { id: "12", scope: ["kernel-general"], text: () => "운영 체제 시작" },
+  { id: "13", scope: ["kernel-general"], text: () => "운영 체제 종료" },
   {
     id: "20001",
-    scope: USER_PNP,
+    scope: ["userpnp"],
     text: (g) =>
       `장치 드라이버 설치${part(": ", g("device_instance_id", "DeviceInstanceID", "DeviceInstanceId"))}`,
   },
   {
     id: "20003",
-    scope: USER_PNP,
+    scope: ["userpnp"],
     text: (g) => `장치 서비스 추가${part(": ", g("service_name", "ServiceName", "DriverName"))}`,
   },
   // Remote Desktop
@@ -402,13 +383,13 @@ export const EVENT_TEMPLATES: readonly EventTemplate[] = [
   // Application
   {
     id: "1000",
-    scope: { providers: ["application error"], channels: ["application"] },
+    scope: ["application error", "application"],
     text: (g) =>
       `응용 프로그램 오류: ${or(g("AppName", "param1", "Param1"), "(앱 미상)")}${part(" — 오류 모듈 ", g("ModuleName", "param4"))}`,
   },
   {
     id: "1001",
-    scope: { providers: ["windows error reporting"], channels: ["application"] },
+    scope: ["windows error reporting", "application"],
     text: (g) => `오류 보고(WER)${part(": ", g("EventName", "param1"))}`,
   },
 ];
@@ -449,20 +430,9 @@ export function eventSummaryKo(fields: Record<string, unknown>): string {
   // The provider decides which template applies (as the backend's event_category_for does): another
   // provider writing the same ID to the same channel is not that event (D30-8). Only a row without
   // a provider falls back to its channel.
-  const provider = (
-    scalar(fields.provider_name) ||
-    scalar(fields.ProviderName) ||
-    scalar(fields.provider)
-  ).toLowerCase();
-  const guid = (scalar(fields.provider_guid) || scalar(fields.ProviderGuid))
-    .toLowerCase()
-    .replace(/^\{(.+)\}$/, "$1");
-  const channel = (scalar(fields.channel) || scalar(fields.Channel)).toLowerCase();
-  const template = BY_ID.get(id)?.find(({ scope }) => {
-    if (provider) return scope.providers.includes(provider);
-    if (guid) return guid === scope.guid;
-    return scope.channels?.includes(channel);
-  });
+  const provider = fieldOf(fields, "provider_name", "ProviderName", "provider");
+  const where = (provider || fieldOf(fields, "channel", "Channel")).toLowerCase();
+  const template = BY_ID.get(id)?.find((candidate) => candidate.scope.some((scope) => where.includes(scope)));
   if (!template) return eventLabelSummary(fields, id);
   const get: Get = (...names) => fieldOf(fields, ...names);
   return template.text(get);

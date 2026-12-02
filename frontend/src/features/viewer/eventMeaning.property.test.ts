@@ -11,7 +11,7 @@ const catalogue = modules["./eventMeaning.ts"];
 
 it.skipIf(!catalogue)("PR #154 scopes the meaning of a decoded EVTX ID to its provider and channel", () => {
   if (!catalogue) throw new Error("eventMeaning module missing");
-  let seed = 154;
+  let seed = Number(process.env.RAPIDTRIAGE_PROPERTY_SEED ?? 154);
   function next() {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
     return seed;

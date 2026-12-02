@@ -166,6 +166,42 @@ class EventlogExportCompletenessTests(unittest.TestCase):
         )
         self.assertEqual(files, ["events.xml"])
 
+    def test_npm_package_json_is_not_read_as_an_event_log(self) -> None:
+        """XML 쪽과 같은 원칙을 JSON 에도 적용한다.
+
+        실제 사건 수집에서 eventlog-event 195건이 전부 node_modules 안의 package.json
+        이었다. EVENT_EXPORT_HINTS 의 "event" 가 경로 전체에서 걸려(@aws-sdk/
+        eventstream-handler-node) npm 메타데이터가 이벤트 행이 됐다. 채널·계정·로그온
+        유형이 전부 빈 열로 나와 분석관이 이벤트 로그를 열면 npm 패키지 목록을 본다.
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            logs = root / LOGS
+            logs.mkdir(parents=True)
+            (logs / "events.xml").write_text(f"<Events>{xml_event(1)}</Events>", encoding="utf-8")
+            modules = root / "app" / "node_modules" / "@aws-sdk" / "eventstream-handler-node"
+            modules.mkdir(parents=True)
+            (modules / "package.json").write_text(
+                '{"name": "@aws-sdk/eventstream-handler-node", "version": "3.1.0", "license": "Apache-2.0"}',
+                encoding="utf-8",
+            )
+            # 진짜 내보내기는 같은 경로 규칙으로 발견되고 그대로 읽혀야 한다.
+            export = root / "triage" / "hayabusa-events.jsonl"
+            export.parent.mkdir(parents=True)
+            export.write_text(
+                '{"EventID": 4624, "Channel": "Security", "Computer": "PC1", "TimeCreated": "2026-01-01T00:00:00Z"}\n'
+                '{"EventID": 4688, "Channel": "Security", "Computer": "PC1", "TimeCreated": "2026-01-01T00:01:00Z"}\n',
+                encoding="utf-8",
+            )
+            payload = run_artifact_collection(root, kind="eventlog", use_cache=False)
+
+        self.assertEqual(payload["parser_errors"], [])
+        events = [row for row in payload["artifacts"] if row["artifact_type"] == "eventlog-event"]
+        # package.json 은 한 행도 남기지 않고, 진짜 이벤트 셋만 남는다.
+        self.assertEqual(sorted(row["details"]["event_id"] for row in events), ["1", "4624", "4688"])
+        sources = {Path(row["details"]["source_path"]).name for row in events}
+        self.assertNotIn("package.json", sources)
+
     def test_damaged_export_and_non_event_xml_in_the_log_dir_report_distinct_reasons(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
