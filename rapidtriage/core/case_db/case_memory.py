@@ -1176,18 +1176,33 @@ def _build_brief_snapshot(
         f"완료 {counts['done']}",
         "보고서에 쓸 사실은 memory-get?verify=true로 근거 행(해시·현재 판정)을 다시 확인한다.",
     ]
+    # Reserve both omission notices before spending space on optional warning details.
+    reserve = estimate_tokens(f"\n생략 {len(active)}건: memory-search(q·kind)로 찾는다.") if active else 0
     if stale:
         header.append(f"⚠ 근거 행 판정 변경 {len(stale)}건:")
-        for item in stale[:BRIEF_STALE_LINES]:
-            header.append(
-                f"- {item['citation_id']} {item['collection']} {item['locator']}: 작성 당시 {item['was']} → 지금 {item['now']}"
-                f" ({item['by']}, {str(item['at'])[:19]}Z)"
-            )
-        if len(stale) > BRIEF_STALE_LINES:
-            header.append(f"- 외 {len(stale) - BRIEF_STALE_LINES}건(memory-get으로 확인)")
-    # Every entry gets its own line(s); the footer about what was left out is kept room for.
-    reserve = estimate_tokens("\n생략 0000건: memory-search(q·kind)로 찾는다.")
-    lines = list(header)
+    warning_reserve = estimate_tokens(f"\n- 외 {len(stale)}건(memory-get으로 확인)") if stale else 0
+    header_chars = len("\n".join(header))
+    over = header_chars - int((budget - reserve - warning_reserve) / TOKENS_PER_CHAR)
+    if over > 0:
+        # Imported case identifiers may be longer than the entire brief.
+        short_id = case_id[:max(0, len(case_id) - over - 1)] + "…"
+        header[1] = f"케이스 {short_id}" + header[1].removeprefix(f"케이스 {case_id}")
+
+    shown = 0
+    for item in stale[:BRIEF_STALE_LINES]:
+        detail = (
+            f"- {item['citation_id']} {item['collection']} {item['locator']}: 작성 당시 {item['was']} → 지금 {item['now']}"
+            f" ({item['by']}, {str(item['at'])[:19]}Z)"
+        )
+        remaining_reserve = warning_reserve if shown + 1 < len(stale) else 0
+        if estimate_tokens("\n".join([*header, detail])) + reserve + remaining_reserve > budget:
+            break
+        header.append(detail)
+        shown += 1
+    if shown < len(stale):
+        header.append(f"- 외 {len(stale) - shown}건(memory-get으로 확인)")
+
+    lines = header
     used = estimate_tokens("\n".join(lines))
     included: list[str] = []
     one_line: list[str] = []
