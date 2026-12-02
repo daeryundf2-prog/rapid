@@ -1130,6 +1130,17 @@ def build_brief(
     prompt cache holds. With ``since`` (an earlier ``brief_id``) only what changed after it is
     returned (``changes_since``; empty when nothing did).
     """
+    # A savepoint also works in a caller's write transaction without committing it.
+    connection.execute("SAVEPOINT case_memory_brief")
+    try:
+        return _build_brief_snapshot(connection, case_id, budget, since)
+    finally:
+        connection.execute("RELEASE SAVEPOINT case_memory_brief")
+
+
+def _build_brief_snapshot(
+    connection: sqlite3.Connection, case_id: str, budget: int, since: str
+) -> dict[str, object]:
     _with_row_factory(connection)
     budget = max(BRIEF_MIN_TOKENS, min(int(budget), BRIEF_MAX_TOKENS))
     present = memory_tables_present(connection)
