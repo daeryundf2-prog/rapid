@@ -40,6 +40,34 @@ class WmiConsumerCandidateTests(unittest.TestCase):
         self.assertEqual(candidate["script_candidates"], [script])
         self.assertIsNotNone(flag(candidate))
 
+    def test_executable_substring_in_a_document_name_stays_a_nearby_string(self):
+        document = r"C:\Demo files\viewer.exe notes.txt"
+        for properties in (["ExecutablePath"], [], ["CommandLineTemplate", "ExecutablePath"]):
+            with self.subTest(properties=properties):
+                fields = ["CommandLineEventConsumer", *properties, document]
+                blob = "\0".join(fields).encode()
+                candidate, = wmi_persistence_candidates(wmi_repository_string_occurrences(blob))
+                self.assertIn(document, candidate["nearby_strings"])
+                self.assertEqual(candidate["command_candidates"], [])
+                self.assertNotIn("wmi-command-candidate", candidate["risk_flags"])
+                self.assertNotEqual(candidate["parser_confidence"], "high")
+                self.assertIsNone(flag(candidate))
+
+    def test_legacy_rule_rechecks_document_with_executable_substring(self):
+        self.assertIsNone(flag({
+            "marker_class": "CommandLineEventConsumer",
+            "property_marker_hits": ["ExecutablePath"],
+            "command_candidates": [r"C:\Demo files\viewer.exe notes.txt"],
+        }))
+
+    def test_command_template_preserves_a_positional_document_argument(self):
+        command = r"C:\Demo files\preview.cmd notes.txt"
+        fields = ["CommandLineEventConsumer", "CommandLineTemplate", command]
+        blob = "\0".join(fields).encode()
+        candidate, = wmi_persistence_candidates(wmi_repository_string_occurrences(blob))
+        self.assertEqual(candidate["command_candidates"], [command])
+        self.assertIsNotNone(flag(candidate))
+
     def test_unquoted_command_template_keeps_arguments_after_spaced_path(self):
         command = r"C:\Program Files\Demo\viewer.exe /?"
         blob = ("CommandLineEventConsumer\0CommandLineTemplate\0" + command + "\0").encode("utf-16le")

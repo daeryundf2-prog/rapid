@@ -16,7 +16,7 @@ from ...core.forensic_accuracy import build_accuracy_gate
 from ...core.models import ArtifactRecord
 from ...core.safe_xml import UnsafeXmlError, safe_xml_parse
 from ...core.sqlite_snapshot import sqlite_snapshot_reference
-from ...core.wmi import WMI_COMMAND
+from ...core.wmi import wmi_command_candidates
 from .._walk import iter_evidence_paths, sorted_evidence_files
 from .antiforensics import collect_bitlocker_recovery_key_files
 from .common import (
@@ -6852,6 +6852,12 @@ def wmi_persistence_candidates(occurrences: Sequence[Mapping[str, object]]) -> l
         wql = [value for value in window if WMI_WQL_RE.search(value)][:10]
         script = []
         commands = []
+        fields = {value.casefold() for value in window}
+        properties = [
+            name for name in WMI_PERSISTENCE_PROPERTY_MARKERS
+            if name.casefold() in fields
+            or (name not in ("ExecutablePath", "CommandLineTemplate") and any(name in value for value in window))
+        ]
         if matched[0][0] == "ActiveScriptEventConsumer":
             has_script_filename = any(value.casefold() == "scriptfilename" for value in window)
             script = [
@@ -6860,9 +6866,8 @@ def wmi_persistence_candidates(occurrences: Sequence[Mapping[str, object]]) -> l
                 or (has_script_filename and WMI_SCRIPT_FILE_RE.fullmatch(value.strip('"')))
             ][:10]
         elif matched[0][0] == "CommandLineEventConsumer":
-            commands = [value for value in window if WMI_COMMAND.match(value)][:10]
+            commands = wmi_command_candidates(window, properties)[:10]
         urls = regex_candidates(window, URL_RE)[:10]
-        properties = [name for name in WMI_PERSISTENCE_PROPERTY_MARKERS if any(name in value for value in window)]
         # 구조를 모르는 상태에서 "이름"으로 볼 수 있는 최대치: 창 안의 짧은
         # 식별자 문자열. 클래스/속성 이름, 경로, URL, 질의문은 뺀다.
         names = [
