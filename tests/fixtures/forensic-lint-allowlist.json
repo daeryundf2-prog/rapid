@@ -1,0 +1,334 @@
+{
+  "DTZ001|rapidtriage/artifacts/cloud.py|zip_datetime_iso|7a432f0e8e32151fadcc": [
+    1,
+    "Archive DOS timestamps have no zone field."
+  ],
+  "DTZ001|rapidtriage/artifacts/generic.py|zip_datetime_to_iso|1e7515f35ccb954de896": [
+    1,
+    "Archive DOS timestamps have no zone field."
+  ],
+  "DTZ001|rapidtriage/artifacts/media.py|exif_datetime_iso|4299c15cc3ba9eefffef": [
+    1,
+    "EXIF DateTime represents camera wall time; assigning the workstation zone invents evidence."
+  ],
+  "DTZ001|rapidtriage/artifacts/windows/ese_native.py|parse_column_value|1972488823f817526ea1": [
+    1,
+    "The ESE OLE Automation date uses a floating calendar epoch."
+  ],
+  "DTZ001|rapidtriage/artifacts/windows/eventlog.py|_evtx_systemtime_text|1e7515f35ccb954de896": [
+    1,
+    "Validates SYSTEMTIME calendar components before formatting the recorded values."
+  ],
+  "DTZ001|rapidtriage/artifacts/windows/filesystem.py|<module>|30cd5687923a7b1a0204": [
+    1,
+    "The FILETIME limit is a fixed calendar difference; no host conversion occurs."
+  ],
+  "DTZ001|rapidtriage/artifacts/windows/filesystem.py|<module>|df87ecc1fdec22b876c8": [
+    1,
+    "The FILETIME limit is a fixed calendar difference; no host conversion occurs."
+  ],
+  "DTZ001|rapidtriage/artifacts/windows/registry_depth.py|systemtime_text|06b64592692ecaca0818": [
+    1,
+    "Checks SYSTEMTIME calendar validity before emitting the original components."
+  ],
+  "DTZ007|rapidtriage/artifacts/email_pst.py|parse_ics_time|07bcf19a8c55d3694069": [
+    1,
+    "RFC 5545 permits date-only and floating values; explicit TZID is applied after parsing."
+  ],
+  "DTZ007|rapidtriage/artifacts/email_pst.py|parse_ics_time|75f6fcef3a796279f5ae": [
+    1,
+    "RFC 5545 permits date-only and floating values; explicit TZID is applied after parsing."
+  ],
+  "DTZ007|rapidtriage/artifacts/email_pst.py|parse_tool_time|201f4271d687182dca37": [
+    1,
+    "The imported tool text carries its UTC marker outside the parsed calendar fields."
+  ],
+  "DTZ007|rapidtriage/artifacts/kakaotalk_messages.py|saved_name_time|4ec012bb4b6cffeb6592": [
+    1,
+    "A source filename encodes a wall clock without an offset."
+  ],
+  "DTZ007|rapidtriage/artifacts/mobile/helpers.py|csv_message_timestamp|b0ad842ac8e4436d1165": [
+    1,
+    "Compact export timestamps deliberately emit local-unknown for a missing source zone."
+  ],
+  "DTZ007|rapidtriage/artifacts/windows/execution.py|amcache_us_datetime_iso|90948717be8beb5eb7f3": [
+    1,
+    "Compatibility inventory text is decoded in its recorded wall time."
+  ],
+  "DTZ007|rapidtriage/artifacts/windows/os_account.py|parse_timestamp_value|3198ccd8af205f69723e": [
+    1,
+    "WMI parsing assigns the supplied format interpretation after decoding calendar components."
+  ],
+  "engine-source|rapidtriage/artifacts/windows/registry_engine.py|registry_engine_row_fields|6d1eeb0416e29717d8c1": [
+    1,
+    "The caller passes the hive instance status after decoding, including fallback."
+  ],
+  "engine-source|rapidtriage/core/e01.py|_extract_e01_native_fallback|84dd84a1497efffdac2f": [
+    2,
+    "The native extraction result supplies the active label after the extractor returns."
+  ],
+  "split-open|rapidtriage/artifacts/cloud.py|collect_cloud_csv|0f5b4bcdab751815f079": [
+    1,
+    "Legacy incremental reader needs a shared descriptor while retaining row caps and per-file errors."
+  ],
+  "split-open|rapidtriage/artifacts/cloud.py|collect_cloud_json|0b464f30e84c5e460f0d": [
+    1,
+    "Path-based parser and digest helper have separate reader contracts; migrate this caller with a format-specific parity case."
+  ],
+  "split-open|rapidtriage/artifacts/email.py|collect_emlx|ccd482404571351e9a75": [
+    1,
+    "Legacy binary reader has distinct hash and parse failure paths; migration requires preserving its error evidence."
+  ],
+  "split-open|rapidtriage/artifacts/email.py|collect_eml|ccd482404571351e9a75": [
+    1,
+    "Legacy binary reader has distinct hash and parse failure paths; migration requires preserving its error evidence."
+  ],
+  "split-open|rapidtriage/artifacts/email.py|collect_mail_container|d58ddaef21baa937eff8": [
+    1,
+    "Bounded header inventory records a whole-file digest; a streaming snapshot must retain the prefix limit."
+  ],
+  "split-open|rapidtriage/artifacts/email.py|collect_maildir_message|ccd482404571351e9a75": [
+    1,
+    "Legacy binary reader has distinct hash and parse failure paths; migration requires preserving its error evidence."
+  ],
+  "split-open|rapidtriage/artifacts/email.py|collect_mbox|ccd482404571351e9a75": [
+    1,
+    "Legacy binary reader has distinct hash and parse failure paths; migration requires preserving its error evidence."
+  ],
+  "split-open|rapidtriage/artifacts/generic.py|document_lock_owner_record|1bb188319361c623432f": [
+    1,
+    "Bounded header inventory records a whole-file digest; a streaming snapshot must retain the prefix limit."
+  ],
+  "split-open|rapidtriage/artifacts/linux.py|collect_container_artifacts|bad31cee5bbded2cf4fe": [
+    1,
+    "Path-based parser and digest helper have separate reader contracts; migrate this caller with a format-specific parity case."
+  ],
+  "split-open|rapidtriage/artifacts/linux.py|collect_package_artifacts|bfc328dbba3f1fafb883": [
+    1,
+    "Path-based parser and digest helper have separate reader contracts; migrate this caller with a format-specific parity case."
+  ],
+  "split-open|rapidtriage/artifacts/linux.py|collect_package_artifacts|ec250dd9f12b73adcf35": [
+    1,
+    "Path-based parser and digest helper have separate reader contracts; migrate this caller with a format-specific parity case."
+  ],
+  "split-open|rapidtriage/artifacts/linux.py|collect_systemd_units|a5309f45f34e31d84b07": [
+    1,
+    "Path-based parser and digest helper have separate reader contracts; migrate this caller with a format-specific parity case."
+  ],
+  "split-open|rapidtriage/artifacts/macos.py|build_macos_native_record|ba221e87593bf62b098f": [
+    1,
+    "Bounded header inventory records a whole-file digest; a streaming snapshot must retain the prefix limit."
+  ],
+  "split-open|rapidtriage/artifacts/macos.py|collect_launch_agent_dir|9c4f456c8f55f92a67b7": [
+    1,
+    "Path-based parser and digest helper have separate reader contracts; migrate this caller with a format-specific parity case."
+  ],
+  "split-open|rapidtriage/artifacts/media.py|find_transcript_sidecars|6adfd71c4fa4923fddb3": [
+    1,
+    "Legacy text sidecar decoding has its own error and newline semantics; migrate with parity cases."
+  ],
+  "split-open|rapidtriage/artifacts/media.py|load_ocr_sidecar|6adfd71c4fa4923fddb3": [
+    1,
+    "Legacy text sidecar decoding has its own error and newline semantics; migrate with parity cases."
+  ],
+  "split-open|rapidtriage/artifacts/media.py|load_translation_sidecar|6adfd71c4fa4923fddb3": [
+    1,
+    "Legacy text sidecar decoding has its own error and newline semantics; migrate with parity cases."
+  ],
+  "split-open|rapidtriage/artifacts/memory.py|collect_memory_dump_indicators|bc68a28754cf9d352881": [
+    1,
+    "Path-based parser and digest helper have separate reader contracts; migrate this caller with a format-specific parity case."
+  ],
+  "split-open|rapidtriage/artifacts/memory.py|collect_volatility_output|6dd5856609c9bc9df640": [
+    1,
+    "Path-based parser and digest helper have separate reader contracts; migrate this caller with a format-specific parity case."
+  ],
+  "split-open|rapidtriage/artifacts/mobile/collector.py|collect_ios_plist_metadata|ccd482404571351e9a75": [
+    1,
+    "Legacy binary reader has distinct hash and parse failure paths; migration requires preserving its error evidence."
+  ],
+  "split-open|rapidtriage/artifacts/mobile/collector.py|collect_mobile_export|6dd5856609c9bc9df640": [
+    1,
+    "Known export-reader debt (#212); streaming CSV/JSON and all row citations must share one admitted source generation."
+  ],
+  "split-open|rapidtriage/artifacts/windows/eventlog.py|WindowsEventLogProvider.collect|0e14237f1aef4f09d049": [
+    1,
+    "Provider dispatch checks headers or import rows on format-specific branches; the syntactic rule conservatively pairs branches."
+  ],
+  "split-open|rapidtriage/artifacts/windows/eventlog.py|WindowsEventLogProvider.collect|6d6e76b4203317437abc": [
+    1,
+    "Provider dispatch checks headers or import rows on format-specific branches; the syntactic rule conservatively pairs branches."
+  ],
+  "split-open|rapidtriage/artifacts/windows/eventlog.py|WindowsEventLogProvider.collect|75be7d3fca0f98cada06": [
+    1,
+    "Provider dispatch checks headers or import rows on format-specific branches; the syntactic rule conservatively pairs branches."
+  ],
+  "split-open|rapidtriage/artifacts/windows/eventlog.py|WindowsEventLogProvider.collect|90e35e59c5dafa71de10": [
+    1,
+    "Provider dispatch checks headers or import rows on format-specific branches; the syntactic rule conservatively pairs branches."
+  ],
+  "split-open|rapidtriage/artifacts/windows/eventlog.py|WindowsEventLogProvider.collect|ad0b2563f682479fa56e": [
+    1,
+    "Provider dispatch checks headers or import rows on format-specific branches; the syntactic rule conservatively pairs branches."
+  ],
+  "split-open|rapidtriage/artifacts/windows/eventlog.py|build_etl_trace_inventory_record|3b049e688b2b048251f5": [
+    1,
+    "Bounded header inventory records a whole-file digest; a streaming snapshot must retain the prefix limit."
+  ],
+  "split-open|rapidtriage/artifacts/windows/eventlog.py|collect_csv_events|d8a9c678fbc862603862": [
+    1,
+    "Legacy incremental reader needs a shared descriptor while retaining row caps and per-file errors."
+  ],
+  "split-open|rapidtriage/artifacts/windows/eventlog.py|collect_json_like_events|185f7f2f61988a49867e": [
+    1,
+    "Legacy incremental reader needs a shared descriptor while retaining row caps and per-file errors."
+  ],
+  "split-open|rapidtriage/artifacts/windows/execution.py|build_native_amcache_records|cbbeece60de47abc8502": [
+    1,
+    "Legacy incremental reader needs a shared descriptor while retaining row caps and per-file errors."
+  ],
+  "split-open|rapidtriage/artifacts/windows/execution.py|build_native_bam_dam_records|cbbeece60de47abc8502": [
+    1,
+    "Legacy incremental reader needs a shared descriptor while retaining row caps and per-file errors."
+  ],
+  "split-open|rapidtriage/artifacts/windows/execution.py|build_native_shimcache_records|cbbeece60de47abc8502": [
+    1,
+    "Legacy incremental reader needs a shared descriptor while retaining row caps and per-file errors."
+  ],
+  "split-open|rapidtriage/artifacts/windows/execution.py|collect_powershell_history|396ddce95447d54699c1": [
+    1,
+    "Legacy text sidecar decoding has its own error and newline semantics; migrate with parity cases."
+  ],
+  "split-open|rapidtriage/artifacts/windows/execution.py|collect_srum_imports|c9ecaae0162a9f9f1614": [
+    1,
+    "Legacy incremental reader needs a shared descriptor while retaining row caps and per-file errors."
+  ],
+  "split-open|rapidtriage/artifacts/windows/execution.py|collect_srum_imports|cada5dae1022c400f64e": [
+    1,
+    "Legacy incremental reader needs a shared descriptor while retaining row caps and per-file errors."
+  ],
+  "split-open|rapidtriage/artifacts/windows/filesystem.py|WindowsFilesystemProvider.collect|39dadca7409ae73002e2": [
+    1,
+    "Known import debt (#212); streamed rows and their per-record hashes need a descriptor shared through iteration."
+  ],
+  "split-open|rapidtriage/artifacts/windows/filesystem.py|WindowsFilesystemProvider.collect|9259993e6b17e5427f65": [
+    1,
+    "Known import debt (#212); streamed rows and their per-record hashes need a descriptor shared through iteration."
+  ],
+  "split-open|rapidtriage/artifacts/windows/filesystem.py|build_mft_inventory_record|ba221e87593bf62b098f": [
+    1,
+    "Bounded header inventory records a whole-file digest; a streaming snapshot must retain the prefix limit."
+  ],
+  "split-open|rapidtriage/artifacts/windows/filesystem.py|build_ntfs_logfile_inventory_record|f773b0d6997b67cf5141": [
+    1,
+    "Bounded header inventory records a whole-file digest; a streaming snapshot must retain the prefix limit."
+  ],
+  "split-open|rapidtriage/artifacts/windows/filesystem.py|build_usn_journal_inventory_record|ba221e87593bf62b098f": [
+    1,
+    "Bounded header inventory records a whole-file digest; a streaming snapshot must retain the prefix limit."
+  ],
+  "split-open|rapidtriage/artifacts/windows/filesystem.py|collect_ads_stream_artifacts|3997ea2201b96659ff2c": [
+    1,
+    "Bounded header inventory records a whole-file digest; a streaming snapshot must retain the prefix limit."
+  ],
+  "split-open|rapidtriage/artifacts/windows/filesystem.py|collect_native_ntfs_artifacts|ba221e87593bf62b098f": [
+    6,
+    "Bounded header inventory records a whole-file digest; a streaming snapshot must retain the prefix limit."
+  ],
+  "split-open|rapidtriage/artifacts/windows/filesystem.py|collect_ntfs_indx_artifacts|90ffd3eba3bceb238e3e": [
+    1,
+    "Bounded header inventory records a whole-file digest; a streaming snapshot must retain the prefix limit."
+  ],
+  "split-open|rapidtriage/artifacts/windows/filesystem.py|collect_recycle_bin_artifacts|35b867aa9a315de50731": [
+    1,
+    "Path-based parser and digest helper have separate reader contracts; migrate this caller with a format-specific parity case."
+  ],
+  "split-open|rapidtriage/artifacts/windows/filesystem.py|collect_signature_mismatch_artifacts|b50ec1b0f5eee0d73fc5": [
+    1,
+    "Bounded header inventory records a whole-file digest; a streaming snapshot must retain the prefix limit."
+  ],
+  "split-open|rapidtriage/artifacts/windows/os_account.py|collect_registry_export_hints|205b03151fd66d4f239a": [
+    1,
+    "Legacy binary reader has distinct hash and parse failure paths; migration requires preserving its error evidence."
+  ],
+  "split-open|rapidtriage/artifacts/windows/os_account.py|collect_sam_hive_candidates|cbbeece60de47abc8502": [
+    1,
+    "Legacy incremental reader needs a shared descriptor while retaining row caps and per-file errors."
+  ],
+  "split-open|rapidtriage/artifacts/windows/os_account.py|collect_sam_hive_candidates|fd30ff8aa82f924c97f6": [
+    1,
+    "Legacy incremental reader needs a shared descriptor while retaining row caps and per-file errors."
+  ],
+  "split-open|rapidtriage/artifacts/windows/recent_files.py|jump_list_metadata|205b03151fd66d4f239a": [
+    3,
+    "Legacy binary reader has distinct hash and parse failure paths; migration requires preserving its error evidence."
+  ],
+  "split-open|rapidtriage/artifacts/windows/recent_files.py|parse_lnk_metadata|205b03151fd66d4f239a": [
+    1,
+    "Legacy binary reader has distinct hash and parse failure paths; migration requires preserving its error evidence."
+  ],
+  "split-open|rapidtriage/artifacts/windows/registry.py|collect_registry_hive|cbbeece60de47abc8502": [
+    1,
+    "Legacy incremental reader needs a shared descriptor while retaining row caps and per-file errors."
+  ],
+  "split-open|rapidtriage/artifacts/windows/registry.py|registry_transaction_log_evidence|cda62d2a3c0f6d5f4426": [
+    1,
+    "Path-based parser and digest helper have separate reader contracts; migrate this caller with a format-specific parity case."
+  ],
+  "split-open|rapidtriage/artifacts/windows/search_index.py|WindowsSearchIndexProvider.collect|39ee0839fe5e8f2866ac": [
+    1,
+    "Provider dispatch checks headers or import rows on format-specific branches; the syntactic rule conservatively pairs branches."
+  ],
+  "split-open|rapidtriage/artifacts/windows/search_index.py|WindowsSearchIndexProvider.collect|46016345e95d26547ec9": [
+    1,
+    "Provider dispatch checks headers or import rows on format-specific branches; the syntactic rule conservatively pairs branches."
+  ],
+  "split-open|rapidtriage/artifacts/windows/search_index.py|WindowsSearchIndexProvider.collect|5978008628c0720b62ca": [
+    1,
+    "Provider dispatch checks headers or import rows on format-specific branches; the syntactic rule conservatively pairs branches."
+  ],
+  "split-open|rapidtriage/artifacts/windows/search_index.py|WindowsSearchIndexProvider.collect|6bda5e26563fd9399697": [
+    1,
+    "Provider dispatch checks headers or import rows on format-specific branches; the syntactic rule conservatively pairs branches."
+  ],
+  "split-open|rapidtriage/artifacts/windows/search_index.py|WindowsSearchIndexProvider.collect|8686f76cff01dbfd86c8": [
+    1,
+    "Provider dispatch checks headers or import rows on format-specific branches; the syntactic rule conservatively pairs branches."
+  ],
+  "split-open|rapidtriage/artifacts/windows/search_index.py|WindowsSearchIndexProvider.collect|94068d6b398a347a3e80": [
+    1,
+    "Provider dispatch checks headers or import rows on format-specific branches; the syntactic rule conservatively pairs branches."
+  ],
+  "split-open|rapidtriage/artifacts/windows/search_index.py|WindowsSearchIndexProvider.collect|963d67f4f8506f1fa173": [
+    1,
+    "Provider dispatch checks headers or import rows on format-specific branches; the syntactic rule conservatively pairs branches."
+  ],
+  "split-open|rapidtriage/artifacts/windows/search_index.py|WindowsSearchIndexProvider.collect|97e9a6127200a3bba58d": [
+    1,
+    "Provider dispatch checks headers or import rows on format-specific branches; the syntactic rule conservatively pairs branches."
+  ],
+  "split-open|rapidtriage/artifacts/windows/search_index.py|WindowsSearchIndexProvider.collect|b9f705b7aadf8f8783e8": [
+    1,
+    "Provider dispatch checks headers or import rows on format-specific branches; the syntactic rule conservatively pairs branches."
+  ],
+  "split-open|rapidtriage/artifacts/windows/search_index.py|WindowsSearchIndexProvider.collect|bbb7c053c2dc6c69b7cc": [
+    1,
+    "Provider dispatch checks headers or import rows on format-specific branches; the syntactic rule conservatively pairs branches."
+  ],
+  "split-open|rapidtriage/artifacts/windows/search_index.py|WindowsSearchIndexProvider.collect|da3e151d01601c1e31b7": [
+    1,
+    "Provider dispatch checks headers or import rows on format-specific branches; the syntactic rule conservatively pairs branches."
+  ],
+  "split-open|rapidtriage/artifacts/windows/search_index.py|WindowsSearchIndexProvider.collect|dd309ee019de8a932730": [
+    1,
+    "Provider dispatch checks headers or import rows on format-specific branches; the syntactic rule conservatively pairs branches."
+  ],
+  "split-open|rapidtriage/artifacts/windows/search_index.py|WindowsSearchIndexProvider.collect|fe4bb7ddc66ffe0ef344": [
+    1,
+    "Provider dispatch checks headers or import rows on format-specific branches; the syntactic rule conservatively pairs branches."
+  ],
+  "split-open|rapidtriage/artifacts/windows/search_index.py|WindowsSearchIndexProvider.collect|fe9dcd4b1ea509fc2ca4": [
+    1,
+    "Provider dispatch checks headers or import rows on format-specific branches; the syntactic rule conservatively pairs branches."
+  ]
+}
