@@ -66,6 +66,22 @@ class AutoSelectionTests(unittest.TestCase):
         self.assertIn(reason, messages[0])
         self.assertIn("rapidtriage doctor", messages[0])
 
+    def test_memscan_rejects_legacy_abi_without_checkout_sources(self) -> None:
+        module = types.ModuleType(memscan.MEMSCAN_NATIVE_MODULE)
+        module.ABI_VERSION = 3
+        module.engine_version = lambda: memscan.MEMSCAN_NATIVE_VERSION
+        spec = next(spec for spec in native_engines.ENGINES if spec.key == "memscan")
+        with (
+            unittest.mock.patch.dict(sys.modules, {spec.module: module}),
+            unittest.mock.patch.object(memscan, "_extension", None),
+            unittest.mock.patch.object(native_engines, "checkout_source_digest", return_value=None),
+            unittest.mock.patch.object(native_engines, "ENGINES", (spec,)),
+        ):
+            self.assertEqual(memscan.resolve_memscan_engine().active, "python")
+            status, = native_engines.engine_statuses()
+        self.assertFalse(status["loaded"])
+        self.assertEqual(status["fallback_reason"], "abi-mismatch: built 3, expected 4")
+
     def test_collect_receipt_keeps_the_first_loaded_build_digest(self) -> None:
         name = "fixture_collect_build"
         collect_engine.load_collect_extension.cache_clear()
@@ -527,6 +543,56 @@ class InstalledEnginesTests(unittest.TestCase):
             self.assertEqual(info.__reduce__()[1], path.lstat().__reduce__()[1])
             hashes = tuple(hashlib.new(algo, payload).hexdigest() for algo in ("md5", "sha1", "sha256"))
             self.assertEqual(module.scan_files([(path, True)], 2), [(payload[:4096], hashes, None, None)])
+
+
+class FileIdentityTests(unittest.TestCase):
+    """The identity a path and an open handle agree on.
+
+    ``_file_sha256`` hashes through a handle and refuses the digest when the handle is not the
+    file the caller stat'ed. Any field the two stat calls disagree on therefore throws every
+    digest away — on Windows that is ``st_ctime_ns`` (``os.stat`` gives the creation time,
+    ``os.fstat`` the NTFS change time), and the engine audit loses the bytes it attests.
+    """
+
+    @staticmethod
+    def _rebuilt_engine(directory: str) -> Path:
+        """A built engine file, written the way the builder leaves one.
+
+        **The second write matters.** On Windows a file written once has its creation time and
+        its change time equal, so ``os.stat`` and ``os.fstat`` agree by accident and the bug
+        hides. Writing again (or changing attributes) moves the change time alone — that is the
+        state an installed or rebuilt engine is in.
+        """
+        path = Path(directory) / "engine.bin"
+        path.write_bytes(b"first build")
+        path.write_bytes(b"native")
+        return path
+
+    def test_a_path_and_a_handle_to_one_file_have_one_identity(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._rebuilt_engine(tmp)
+            from_path = native_engines._file_identity(os.stat(path))
+            with open(path, "rb") as handle:
+                from_handle = native_engines._file_identity(os.fstat(handle.fileno()))
+        self.assertEqual(from_path, from_handle)
+
+    def test_the_digest_survives_the_handle_check(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._rebuilt_engine(tmp)
+            identity = native_engines._file_identity(os.stat(path))
+            digest = native_engines._file_sha256(str(path), expected_identity=identity)
+        self.assertEqual(digest, hashlib.sha256(b"native").hexdigest())
+
+    def test_replaced_bytes_are_a_different_file(self) -> None:
+        # Why the check exists: the builder stages by atomic replacement.
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "engine.bin"
+            path.write_bytes(b"native")
+            identity = native_engines._file_identity(os.stat(path))
+            replacement = Path(tmp) / "engine.new"
+            replacement.write_bytes(b"rebuilt")
+            os.replace(replacement, path)
+            self.assertIsNone(native_engines._file_sha256(str(path), expected_identity=identity))
 
 
 if __name__ == "__main__":

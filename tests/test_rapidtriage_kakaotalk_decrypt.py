@@ -11,6 +11,7 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest import mock
 
 from rapidtriage.cli import build_parser, main
 from rapidtriage.core.kakaotalk import (
@@ -1002,6 +1003,35 @@ def cbor_value(value: object) -> bytes:
     if isinstance(value, list):
         return cbor_len(4, len(value)) + b"".join(cbor_value(item) for item in value)
     raise AssertionError(f"unsupported cbor fixture value: {type(value)!r}")
+
+
+class KakaoTalkMissingCryptoTests(unittest.TestCase):
+    def test_a_missing_crypto_library_is_reported_not_silent(self) -> None:
+        """pycryptodome 이 없으면 복호화는 못 한다. 그래도 왜 못 했는지는 남아야 한다.
+
+        조용히 빈 결과를 내면 분석관은 "카카오톡 키가 없다" 로 읽는다. 실제로는
+        appstate.dat 이 증거 안에 있는데 풀지 못한 것이고, 둘은 전혀 다른 결론이다.
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            user = root / "Users" / "alice" / "AppData" / "Local" / "KakaoTalk"
+            user.mkdir(parents=True)
+            (user / "appstate.dat").write_bytes(b"\xa0")
+            memory_source = root / "KakaoTalk.DMP"
+            memory_source.write_bytes(b"\x00" * 1024)
+            diagnostics: list[dict[str, object]] = []
+            with mock.patch.dict(sys.modules, {"Crypto.Cipher": None}):
+                rows = derive_kakaotalk_postpatch_v2_dek_candidates(
+                    root=root,
+                    memory_sources=[memory_source],
+                    diagnostics=diagnostics,
+                )
+        self.assertEqual(rows, [])
+        self.assertEqual(len(diagnostics), 1)
+        self.assertEqual(diagnostics[0]["skipped_reason_code"], "pycryptodome-missing")
+        self.assertTrue(str(diagnostics[0]["key_store_path"]).endswith("appstate.dat"))
+        # 분석관이 다음에 무엇을 해야 하는지까지 적는다.
+        self.assertIn("rapidtriage[kakaotalk]", str(diagnostics[0]["remediation"]))
 
 
 def cbor_map(values: dict[str, object]) -> bytes:

@@ -75,7 +75,7 @@ def epoch(text):
 
 def rapid_rows(run):
     groups = {family: Counter() for family in FAMILIES}
-    files = json.loads((run / "rapidtriage-files.json").read_text())
+    files = json.loads((run / "rapidtriage-files.json").read_text(encoding="utf-8"))
     root = Path(files["root"])
     for row in files["candidates"] + files["inventory"]:
         path = nfc(row["relative_path"])
@@ -86,7 +86,7 @@ def rapid_rows(run):
     db_paths = set()
     for kind in ("windows-registry", "eventlog", "browser"):
         head = run / "artifacts" / f"rapidtriage-artifacts-{kind}.json"
-        payload = json.loads(head.read_text())
+        payload = json.loads(head.read_text(encoding="utf-8"))
         count = 0
         for row in iter_payload_records(payload, payload_path=head):
             count += 1

@@ -157,8 +157,10 @@ def read_json(path: Path) -> Any:
     except UnicodeDecodeError:
         try:
             return json.loads(path.read_text(encoding="utf-16"))
-        except Exception:
-            return json.loads(path.read_text())
+        except UnicodeDecodeError:
+            # 마지막 수단. encoding 을 빼면 플랫폼 기본(윈도우 cp949)으로 읽어, 한글이
+            # 든 스모크 결과가 조용히 깨진 채 요약에 들어간다. 못 읽는 바이트는 버린다.
+            return json.loads(path.read_text(encoding="utf-8", errors="replace"))
 
 
 def render_markdown(summary: dict[str, Any]) -> str:
