@@ -117,3 +117,48 @@ class ReplayBookmarkTests(unittest.TestCase):
             with self.subTest(candidate_guid=candidate["provider_guid"], expected=expected):
                 decision = self.replay_bookmark([legacy], [legacy], [candidate])
                 self.assertEqual(decision.get("match") or decision.get("reason"), expected)
+
+    def check_projected_export_guid(self, pointer):
+        from rapidtriage.artifacts.windows.eventlog import (
+            details_from_mapping,
+            triage_eventlog_details,
+        )
+
+        guid = "{00000000-0000-0000-0000-000000000001}"
+        fields = {"EventID": 9000, "ProviderName": "Fixture", "ProviderGuid": guid}
+        full = details_from_mapping(
+            fields, parser="windows-eventlog-export-import", source_format="json",
+            source_path=Path("sample.json"), source_index=0, source_hashes={},
+        )
+        triage = triage_eventlog_details(full)
+        originals, replays = self.original, self.replay
+        for label, current, expected in (
+            ("full", full, "same-pointer"),
+            ("triage", triage, "same-pointer"),
+            ("missing", {**triage, "event_data": {}}, "row-changed"),
+            ("mismatch", {**triage, "event_data": {"ProviderGuid": "other"}}, "row-changed"),
+            ("ambiguous", {**triage, "event_data": {**fields, "Provider-Guid": guid}}, "row-changed"),
+            ("truncated", {**triage, "event_data_truncated": True}, "row-changed"),
+            ("promoted value truncated", {**triage, "provider_guid_truncated": True}, "row-changed"),
+        ):
+            with self.subTest(projection=label):
+                self.original, self.replay = originals / label, replays / label
+                self.original.mkdir()
+                self.replay.mkdir()
+                legacy = dict(current)
+                del legacy["provider_guid"]
+                decision = self.replay_bookmark([legacy], [legacy], [current], pointer)
+                self.assertEqual(decision.get("match") or decision.get("reason"), expected)
+                if expected == "same-pointer":
+                    (stored,) = case.load_case_payload(self.replay / carry.CASE_JSON_FILE_NAME)["bookmarks"]
+                    self.assertEqual(stored["note"], "selected")
+                    self.assertTrue(stored["review"]["include_in_report"])
+                    self.assertEqual(stored["reference"]["pointer"], pointer)
+                else:
+                    self.assertFalse((self.replay / carry.CASE_JSON_FILE_NAME).exists())
+
+    def test_replay_old_export_row_requires_verifiable_promoted_guid(self):
+        self.check_projected_export_guid("/artifacts/0")
+
+    def test_replay_old_export_details_require_verifiable_promoted_guid(self):
+        self.check_projected_export_guid("/artifacts/0/details")

@@ -79,11 +79,20 @@ class _Rows:
     def replay_digest(self, row: object) -> str:
         return hashlib.sha256(self.identity(row).encode("utf-8", "surrogatepass")).hexdigest()
 
+    def replay_details_digest(self, details: object) -> str:
+        # A /details bookmark has no enclosing artifact_type. The collector's
+        # parser field identifies event details without interpreting raw payloads.
+        if isinstance(details, Mapping) and str(details.get("parser", "")).startswith("windows-eventlog-"):
+            details = _without_redundant_export_guid(details)
+        return self.replay_digest(details)
+
     def bookmark_digest(self, pointer: str) -> Callable[[object], str]:
         # A bookmark inside the raw event payload has no generated row metadata.
         parts = pointer.split("/")
         if len(parts) >= 5 and parts[3] == "details" and parts[4] in RAW_EVENT_DATA_KEYS:
             return source_row_sha256
+        if len(parts) == 4 and parts[1] == "artifacts" and parts[3] == "details":
+            return self.replay_details_digest
         return self.replay_digest
 
     def local(self, raw: str) -> Path:
@@ -158,17 +167,28 @@ def _replay_row_content(row: object) -> object:
     if not isinstance(details, Mapping):
         return row
     kept = {key: value for key, value in details.items() if not str(key).startswith(ARTIFACT_ID_ENGINE_PROVENANCE_PREFIXES)}
-    # JSON and CSV exports retain the verbatim source columns in data. Older
-    # parsers did not promote ProviderGuid into details. Ignore the extra copy
-    # only when the source proves the exact value and column is unambiguous.
-    if (row.get("artifact_type") in ("eventlog-event", "eventlog-detection")
-            and details.get("source_format") in ("json", "jsonl", "ndjson", "csv")
-            and isinstance(data := details.get("data"), Mapping)
-            and isinstance(guid := details.get("provider_guid"), str) and guid):
-        raw_guids = [value for key, value in data.items() if re.sub(r"[^a-z0-9]", "", str(key).lower()) == "providerguid"]
-        if raw_guids == [guid]:
-            kept.pop("provider_guid")
+    if row.get("artifact_type") in ("eventlog-event", "eventlog-detection"):
+        kept = _without_redundant_export_guid(kept)
     return {**row, "details": kept}
+
+
+def _without_redundant_export_guid(details: Mapping[str, object]) -> Mapping[str, object]:
+    """An older export lacks the promoted GUID. Require a complete, exact source column."""
+    guid = details.get("provider_guid")
+    if not isinstance(guid, str) or not guid or details.get("source_format") not in ("json", "jsonl", "ndjson", "csv"):
+        return details
+    if any(details.get(flag) for flag in ("provider_guid_truncated", "event_data_truncated", "event_data_truncated_fields")):
+        return details
+    payloads = [details[key] for key in RAW_EVENT_DATA_KEYS if key in details]
+    if len(payloads) != 1 or not isinstance(payloads[0], Mapping):
+        return details
+    raw_guids = [
+        value for key, value in payloads[0].items()
+        if re.sub(r"[^a-z0-9]", "", str(key).lower()) == "providerguid"
+    ]
+    if raw_guids == [guid]:
+        return {key: value for key, value in details.items() if key != "provider_guid"}
+    return details
 
 
 def carry_review_decisions(
