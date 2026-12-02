@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 from collections import Counter
 from collections.abc import Mapping
+from dataclasses import dataclass
 from types import ModuleType
 
 from . import collect_engine
 from .collection_scope import current_scope
+from .models import ArtifactRecord
 from .native_engines import (
     AUTO,
     PYTHON,
@@ -78,20 +82,41 @@ def execution_outcome() -> dict[str, dict[str, str]]:
     return {"mediascan": outcome} if outcome else {}
 
 
-class MediaScanBuildCounts:
-    """Count the distinct producer records on image rows retained by a checkpoint."""
+@dataclass
+class ScannedImageRecord(ArtifactRecord):
+    """The collector carries the producer separately from the serialized evidence fields."""
 
-    def __init__(self) -> None:
-        self.counts = Counter()
+    scan_build: dict[str, object]
 
-    def observe(self, row: Mapping[str, object]) -> None:
-        details = row.get("details")
-        build = details.get("media_scan_provenance") if isinstance(details, Mapping) else None
-        if isinstance(build, dict):
-            self.counts[tuple(sorted(build.items()))] += 1
 
-    def builds(self) -> list[dict[str, object]]:
-        return [dict(key, row_count=count) for key, count in self.counts.items()]
+def build_ref(build: Mapping[str, object]) -> str:
+    return hashlib.sha256(json.dumps(build, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def register_build(item: ScannedImageRecord) -> str | None:
+    scope = current_scope()
+    if scope is None:
+        return None
+    reference = build_ref(item.scan_build)
+    with scope.lock:
+        scope.media_scan_builds[reference] = item.scan_build
+    return reference
+
+
+def image_row_id(row: Mapping[str, object]) -> str | None:
+    if row.get("artifact_type") in ("media-image", "media-image-unreadable"):
+        record = row.get("artifact_record")
+        if isinstance(record, Mapping) and isinstance(record.get("artifact_id"), str):
+            return record["artifact_id"]
+    return None
+
+
+def receipt_builds(references: Mapping[str, str]) -> list[dict[str, object]]:
+    scope = current_scope()
+    if scope is None:
+        return []
+    with scope.lock:
+        return [dict(scope.media_scan_builds[ref], row_count=count) for ref, count in Counter(references.values()).items()]
 
 
 def summarize_builds(builds: list[dict[str, object]]) -> dict[str, str] | None:

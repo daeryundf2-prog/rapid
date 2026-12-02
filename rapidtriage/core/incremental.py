@@ -34,6 +34,7 @@ from .files import (
     duplicate_detection_assessment,
 )
 from .hash_cache import invalidate_hash_cache_paths
+from .mediascan_engine import image_row_id
 
 __all__ = [
     "EVIDENCE_DELTA_MANIFEST_NAME",
@@ -440,6 +441,13 @@ def merge_delta_artifact_payload(
         reused_scope_independent += 1
 
     merged = dict(delta_payload) if isinstance(delta_payload, Mapping) else dict(previous)
+    if merged.get("kind") == "media-image":
+        # Artifact IDs survive delta-scope path translation. Retain only producers of emitted rows.
+        references = {**previous.get("media_scan_builds", {}), **(delta_payload or {}).get("media_scan_builds", {})}
+        merged["media_scan_builds"] = {
+            row_id: references[row_id] for row in kept
+            if isinstance(row, Mapping) and (row_id := image_row_id(row)) in references
+        }
     merged["artifacts"] = kept
     merged["root"] = str(source_root)
     merged["generated_at"] = dt.datetime.now(dt.timezone.utc).isoformat()
