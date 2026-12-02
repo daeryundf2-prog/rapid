@@ -333,7 +333,7 @@ def run_bounded_carving(
     if max_scan_bytes < 1 or max_carve_bytes < 1 or max_candidates < 1:
         raise CarvingError("carving caps must be positive integers")
 
-    output_dir = output_dir.expanduser().resolve()
+    output_dir = _nested_output_path(source_root, output_dir.expanduser().resolve())
     carved_dir = output_dir / "carved"
 
     allowed_extensions = normalize_extensions(extensions)
@@ -1220,6 +1220,20 @@ def _directory_entry_path(path: Path) -> Path:
     # Resolve an alias only after ruling out an exact name (case-sensitive hard links).
     identity = path.lstat()
     return next((p for p in candidates if os.path.samestat(p.lstat(), identity)), path)
+
+
+def _nested_output_path(root: Path, output: Path) -> Path:
+    """Use the spelling source enumeration will see for a nested destination."""
+    if root.is_dir():
+        for parent in (output, *output.parents):
+            if parent == root or (parent.is_dir() and parent.samefile(root)):
+                nested = root
+                for name in output.relative_to(parent).parts:
+                    nested = nested / name
+                    if nested.exists():
+                        nested = _directory_entry_path(nested)
+                return nested
+    return output
 
 
 class _LinkStamp(TypedDict, total=False):
