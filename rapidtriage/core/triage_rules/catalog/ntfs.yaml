@@ -836,7 +836,7 @@ rules:
   rationale_ko: 'Zone.Identifier가 아닌 대체 데이터 스트림의 내용이 PE(MZ): 은닉 페이로드.'
   false_positive_ko: 일부 보안 제품의 태그 스트림.
   sources: *id001
-  version: 2
+  version: 3
   status: verified
   params: {}
 - id: ntfs.zone_identifier

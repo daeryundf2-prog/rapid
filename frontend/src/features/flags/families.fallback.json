@@ -1,5 +1,5 @@
 {
- "version": "4ec17dea92f34c3b",
+ "version": "31e91586fa109ae6",
  "families": [
   {
    "id": "sam-account",
@@ -20868,7 +20868,7 @@
     "https://www.sans.org/blog/ntfs-i30-index-attributes-evidence-of-deleted-and-overwritten-files/",
     "https://andreafortuna.org/2019/09/26/windows-forensics-analysis-of-recycle-bin-artifacts/"
    ],
-   "version": 2,
+   "version": 3,
    "status": "verified",
    "params": {}
   },

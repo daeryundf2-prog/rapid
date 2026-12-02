@@ -2158,7 +2158,7 @@ def known_good_feed_sha256(path: Path) -> str | None:
 
 # A provider revision invalidates its previous rows, including same-input and
 # delta resumes. The triage rule stage already evaluates every run afresh.
-COLLECTOR_REUSE_VERSIONS = {"generic-documents": 2, "windows-filesystem": 2}
+COLLECTOR_REUSE_VERSIONS = {"generic-documents": 2, "windows-filesystem": 3}
 
 
 def run_stage_reuse_bindings(

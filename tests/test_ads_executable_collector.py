@@ -12,6 +12,7 @@ from rapidtriage.core.extraction_failures import (
     E01_EXTRACT_DIR_NAME,
     E01_STAGE_STATUS_NAME,
 )
+from tests.carving_r3_fixtures import pe
 from tests.triage_cases import collector_rule_hits, run_case
 from tests.triage_cases.ntfs import fs_row
 
@@ -24,8 +25,11 @@ class AdsExecutableCollectorTests(unittest.TestCase):
             root.mkdir()
             (stage / E01_STAGE_STATUS_NAME).write_text("{}", encoding="utf-8")
             streams = {
-                "data": b"MZsynthetic",
-                "Zone.Identifier.backup": b"MZsynthetic",
+                "data": pe(),
+                "Zone.Identifier.backup": pe(),
+                # FIX-235 review: an MZ label alone was a false positive in both names.
+                "data-label": b"MZsynthetic",
+                "Zone.Identifier.backup-label": b"MZsynthetic",
                 "stub.exe": b"plain text",
                 "config": b"%PDF-1.0",
             }
@@ -53,10 +57,11 @@ class AdsExecutableCollectorTests(unittest.TestCase):
 
     def test_sparse_ads_records_require_pe_evidence(self):
         rows = [
+            # FIX-235 review: neither a family label nor an MZ prefix proves a PE.
             fs_row("ads-stream-candidate", "note.txt:data", stream_family="embedded-windows-pe"),
             fs_row("ads-stream-candidate", "note.txt:data", signature_hex="4d5a"),
             fs_row("ads-stream-candidate", "note.txt:data", stream_family="executable-or-script-stream"),
         ]
-        hits, expected, summary = run_case({"rows": rows, "flagged": [0, 1]}, "ntfs.ads_executable")
+        hits, expected, summary = run_case({"rows": rows, "flagged": []}, "ntfs.ads_executable")
         self.assertFalse(summary["rule_errors"])
         self.assertEqual(hits, expected)

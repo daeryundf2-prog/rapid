@@ -12,6 +12,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
 from ...core import collection_index
+from ...core.carving_formats import pe_image_file_end
 from ...core.content_signatures import ARCHIVE_MAGIC_RULES, WINDOWS_PE_KIND
 from ...core.extraction_failures import ADS_SOURCE_ID, iter_recovered_ads_rows
 from ...core.filetime import FILETIME_TICKS_PER_SECOND, filetime_to_iso_7
@@ -313,6 +314,7 @@ def collect_ads_stream_artifacts(root: Path) -> Iterable[ArtifactRecord]:
             "stream_type": parsed["stream_type"],
             "stream_family": ads_stream_family(stream_name, detected, zone_fields),
             "stream_suffix": Path(stream_name).suffix.lower(),
+            **ads_pe_evidence(path, blob),
             "detected_signature_kind": detected.get("kind", "") if detected else "",
             "signature_hex": detected.get("signature_hex", "") if detected else "",
             "zone_identifier_fields": zone_fields,
@@ -457,6 +459,7 @@ def collect_recovered_ads_artifacts(root: Path) -> Iterable[ArtifactRecord]:
             "coverage_status": "icat-recovered-ads-stream",
             "stream_type": "$DATA",
             "stream_family": ads_stream_family(stream_name, detected, {}),
+            **ads_pe_evidence(content_path, blob),
             "detected_signature_kind": detected.get("kind", "") if detected else "",
             "bounded_preview": ads_text_preview(blob),
             "risk_flags": ads_risk_flags(stream_name, blob, detected, {}, True),
@@ -552,6 +555,7 @@ def collect_native_ads_stream_artifacts(root: Path) -> Iterable[ArtifactRecord]:
             "stream_type": "$DATA",
             "stream_family": ads_stream_family(stream_name, detected, zone_fields),
             "stream_suffix": Path(stream_name).suffix.lower(),
+            **ads_pe_evidence(stream_path, blob),
             "detected_signature_kind": detected.get("kind", "") if detected else "",
             "signature_hex": detected.get("signature_hex", "") if detected else "",
             "zone_identifier_fields": zone_fields,
@@ -641,6 +645,26 @@ def ads_text_preview(blob: bytes) -> str:
     text = decode_ads_text(blob)
     printable = "".join(character if character.isprintable() or character in "\r\n\t" else " " for character in text)
     return " ".join(printable.split())[:ADS_TEXT_PREVIEW_LIMIT]
+
+
+def ads_pe_evidence(path: Path, prefix: bytes) -> dict[str, int]:
+    """Record a PE signature offset only after validating the image headers and file extent."""
+    if len(prefix) < 64 or not prefix.startswith(b"MZ"):
+        return {}
+    offset = int.from_bytes(prefix[0x3C:0x40], "little")
+    if not 64 <= offset <= 0x10000:
+        return {}
+    try:
+        with collection_index.open_content(path) as source:
+            # COFF permits up to 96 section headers of 40 bytes. Bound the
+            # additional read even for a large DOS stub or optional header.
+            probe = source.read(offset + 24 + 65535 + 96 * 40)
+            image_end = pe_image_file_end(probe)
+            if image_end and image_end <= source.seek(0, 2):
+                return {"pe_signature_offset": offset}
+    except OSError:
+        pass
+    return {}
 
 
 def ads_stream_family(

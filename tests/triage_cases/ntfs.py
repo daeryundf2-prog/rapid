@@ -193,7 +193,7 @@ CASES = {
     "ntfs.ads_executable": {
         "positive": {
             "rows": [
-                # ADS export file (name:stream) carrying an MZ header.
+                # ADS export file with the collector's validated PE offset.
                 fs_row(
                     "ads-stream-candidate",
                     r"C:\Users\analyst\Documents\notes.txt:svc.bin",
@@ -203,8 +203,9 @@ CASES = {
                     stream_family="embedded-windows-pe",
                     detected_signature_kind="windows-pe",
                     signature_hex="4d5a",
+                    pe_signature_offset=0x80,
                 ),
-                # icat-recovered stream: only the sniffed kind, no signature bytes.
+                # icat-recovered stream with the same evidence and no signature_hex.
                 fs_row(
                     "ads-stream-candidate",
                     r"C:\Users\Public\readme.txt:cfg",
@@ -214,6 +215,7 @@ CASES = {
                     stream_type="$DATA",
                     stream_family="embedded-windows-pe",
                     detected_signature_kind="windows-pe",
+                    pe_signature_offset=0x80,
                 ),
             ],
             "flagged": [0, 1],

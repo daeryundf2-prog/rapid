@@ -197,12 +197,13 @@ class AdsExecutable(Rule):
         if stream.lower().strip(":").removesuffix(":$data") == "zone.identifier":
             return None
         kind = row.text("detected_signature_kind").lower()
-        if not kind and row.text("stream_family").lower() == f"embedded-{WINDOWS_PE_KIND}":
-            kind = WINDOWS_PE_KIND
-        header = row.text("header_hex", "signature_hex").lower()
-        if kind != WINDOWS_PE_KIND and not header.startswith("4d5a"):
+        offset = row.get("pe_signature_offset")
+        if kind != WINDOWS_PE_KIND or not isinstance(offset, int) or offset < 64:
             return None
-        return RuleResult(evidence(host=row.text("host_file_path", "host_file_name", "target_name"), stream_name=stream, signature=kind or header[:8]))
+        return RuleResult(evidence(
+            host=row.text("host_file_path", "host_file_name", "target_name"),
+            stream_name=stream, signature=kind, pe_signature_offset=offset,
+        ))
 
 
 @register("ntfs.zone_identifier")
