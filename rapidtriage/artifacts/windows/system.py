@@ -1781,7 +1781,10 @@ def collect_explorer_cache_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                 "size": stat_result.st_size,
                 "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
                 "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
-                "coverage_status": "cache-entries-decoded" if entry_summary["entry_count"] else "cache-file-inventory",
+                "coverage_status": (
+                    "cache-entries-decoded" if decoded_entries else
+                    "cache-entries-undecoded" if entry_summary["entry_count"] else "cache-file-inventory"
+                ),
                 "reportability": "triage",
                 "parser_confidence": "medium",
                 "validation_required": True,
@@ -2018,6 +2021,7 @@ def build_thumbcache_entry_records(
         identifier = str(entry.get("identifier_string") or "")
         thumbnail_cache_id = str(entry.get("thumbnail_cache_id") or "")
         decode_status = str(entry.get("decode_status") or "")
+        decoded = decode_status == "decoded"
         preview = entry.get("thumbnail_preview") if isinstance(entry.get("thumbnail_preview"), Mapping) else {}
         row_hash = explorer_cache_candidate_hash(
             source_sha256,
@@ -2090,7 +2094,7 @@ def build_thumbcache_entry_records(
                 "reportability": "triage-thumbcache-entry",
                 "next_validation": [
                     "match the entry hash against thumbcache_idx.db (IMMM) and Windows.edb System.ThumbnailCacheId",
-                    "correlate the recovered picture with MFT/USN, LNK, JumpList and ShellBags file evidence",
+                    *(["correlate the recovered picture with MFT/USN, LNK, JumpList and ShellBags file evidence"] if decoded else []),
                     "diff against a trusted thumbnail cache tool before report-grade conclusions",
                 ],
             },
@@ -2110,6 +2114,9 @@ def build_thumbcache_entry_records(
                 "against thumbcache_idx.db (IMMM index) or the Windows.edb System.ThumbnailCacheId property, "
                 "then corroborate with file-system and shell artifacts. The preview is an inline, bounded "
                 "re-encode held in memory; no extracted image is written to disk."
+                if decoded else
+                "The parser did not establish a thumbnail image at this offset. Inspect the decode reason "
+                "and compare the source bytes with a trusted cache parser before drawing conclusions."
             ),
             "commercial_grade_ready": False,
             "commercial_grade_blockers": [
@@ -2126,7 +2133,7 @@ def build_thumbcache_entry_records(
             provider=WindowsSystemArtifactsProvider.name,
             artifact_type="thumbcache-entry",
             path=source_path,
-            supported=True,
+            supported=decode_status not in THUMBCACHE_DAMAGED_STATUSES and decode_status != "beyond-scan-window",
             details=details,
         )
 

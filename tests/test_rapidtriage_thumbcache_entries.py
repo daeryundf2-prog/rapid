@@ -338,6 +338,19 @@ class ThumbcacheEntryRecordTests(unittest.TestCase):
                 cache_file.details["commercial_grade_blockers"],
             )
 
+    def test_invalid_entry_reports_diagnostic_without_image_claim(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "thumbcache_256.db").write_bytes(build_cache_file([b"XXXX" + bytes(60)]))
+            inventory, *rows = self.collect(root)
+        entry = next(row for row in rows if row.artifact_type == "thumbcache-entry")
+        self.assertFalse(entry.supported)
+        self.assertEqual(entry.details["decode_status"], "signature-mismatch")
+        self.assertFalse(entry.details["decoded"])
+        self.assertNotIn("proves a thumbnail existed", entry.details["validation_guidance"])
+        self.assertNotIn("recovered picture", str(entry.details["thumbcache_entry_review_profile"]))
+        self.assertNotEqual(inventory.details["coverage_status"], "cache-entries-decoded")
+
     def test_icon_cache_entries_are_labelled_as_icon_family(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
