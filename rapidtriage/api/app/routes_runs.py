@@ -58,6 +58,7 @@ from .analyses import (
     same_folder_spelling,
 )
 from .analysis_kinds import cross_case_eligibility
+from .artifact_family_chart import FamilySelection, count_artifact_families
 from .artifact_filter import (
     FILES_COLLECTIONS,
     annotate_page_counts,
@@ -1150,6 +1151,33 @@ def build_runs_router(
             raise HTTPException(status_code=400, detail=str(exc))
 
 
+    @router.get("/api/runs/{run_id}/artifact-family-counts", dependencies=[Depends(strict_query_filters)])
+    def get_artifact_family_counts(
+        run_id: str,
+        time_from: str | None = Query(default=None, alias="from"),
+        time_to: str | None = Query(default=None, alias="to"),
+        weekday: list[str] = Query(default=[]),
+        hours: str | None = Query(default=None),
+        offhours: str | None = Query(default=None),
+        tz: str | None = Query(default=None),
+        partial: str | None = Query(default=None),
+        content: list[str] = Query(default=[]),
+        geo: str | None = Query(default=None),
+    ) -> dict[str, object]:
+        """Count grid rows by parser catalog family in a completed run, before pagination."""
+        job = get_job(store, run_id)
+        if job.summary is None:
+            raise HTTPException(status_code=409, detail=run_not_finished_message(job))
+        outputs = job.summary.get("outputs")
+        if not isinstance(outputs, dict):
+            raise HTTPException(status_code=409, detail="런의 출력 목록을 찾을 수 없습니다")
+        conditions = row_conditions_or_422(
+            time_from=time_from, time_to=time_to, weekday=weekday, hours=hours,
+            offhours=offhours, tz=tz, partial=partial, content=content, geo=geo,
+        )
+        return count_artifact_families(store, run_id, outputs, conditions.predicate("artifacts") if conditions else None)
+
+
     @router.get("/api/runs/{run_id}/artifacts")
     def get_run_artifacts(
         run_id: str,
@@ -1162,6 +1190,7 @@ def build_runs_router(
         order: str | None = Query(default=None),
         locate: int | None = Query(default=None, ge=0),
         artifact_type: list[str] = Query(default=[]),
+        catalog_family: list[str] = Query(default=[]),
         after: str | None = Query(default=None),
         flag: list[str] = Query(default=[]),
         flag_grade: str | None = Query(default=None),
@@ -1244,6 +1273,9 @@ def build_runs_router(
         ``office-alerts``, ``rdp``, ``other``, ``none`` = no channel,
         ``services`` = System rows of the Service Control Manager); it is
         OR-ed with ``channel`` (unknown ids are a Korean 422).
+
+        ``catalog_family`` (repeatable, OR) selects the same parser-type families as
+        ``/artifact-family-counts``, including ``__unclassified__`` for missing or unmapped types.
 
         Different filter kinds (``artifact_type``, ``path_contains``,
         ``channel``/``channel_group``, ``browser``, ``service``, ``flag``) AND
@@ -1364,6 +1396,8 @@ def build_runs_router(
             content=content,
             geo=geo,
         )
+        if catalog_family:
+            conditions = replace(conditions or RowConditions(), family=FamilySelection.parse(catalog_family))
         row_filter = conditions.predicate("artifacts") if conditions is not None else None
         sort_key = sort.strip() if sort and sort.strip() else None
         flag_sort = is_flags_sort(sort_key)
