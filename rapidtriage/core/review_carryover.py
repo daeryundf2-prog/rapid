@@ -22,6 +22,7 @@ import sqlite3
 import zlib
 from collections import Counter
 from collections.abc import Iterator, Mapping
+from dataclasses import replace
 from pathlib import Path
 
 from .artifact_profiles import (
@@ -57,7 +58,7 @@ from .case_db.case_memory import (
     relink_event,
     write_entries,
 )
-from .case_db.review_conflict import ACTIVE_MARK_SQL
+from .case_db.review_conflict import ACTIVE_MARK_SQL, mark_version
 from .case_db.review_verdict import CarriedReviewOrigin, verdict_select_sql
 from .case_db.run_locator import ARTIFACT_LOCATOR_KEY, RunLocatorIndex, location_source
 from .case_db.schema import artifact_data_select_sql, artifact_row_data_json
@@ -464,7 +465,7 @@ def carry_review_decisions(
     original.forget()
     replay.forget()
     bookmarks = _carry_case_bookmarks(original, replay, original_output, replay_output)
-    # After the marks: a carried note records the replay rows' verdicts as they stand then.
+    # Carry marks first so the memory events can also identify the replay's starting versions.
     memory = _carry_case_memory(original, replay, original_outputs, replay_outputs, replay_output)
     record = {
         "command": "review-carryover",
@@ -909,13 +910,17 @@ def _carry_case_memory(
                         relinked.append({"ordinal": cited["ordinal"], "from": cited["locator"], "status": "unresolved", "reason": how})
                     elif carried.locator != cited["locator"]:
                         relinked.append({"ordinal": cited["ordinal"], "from": cited["locator"], "to": carried.locator, "status": "relinked"})
-                    sources.append(carried)
+                    sources.append(replace(carried, original_verdict=(str(cited["verdict_status"]), int(cited["verdict_version"]))))
                 draft = MemoryDraft(
                     kind=str(note["kind"]), text=str(note["text"]), claim_level=str(note["claim_level"]), sources=sources,
                     valid_from=str(note["valid_from"]), valid_to=str(note["valid_to"]),
                 )
-                origin = {"carried_from": {"citation_id": note["citation_id"], "created_at": note["created_at"],
-                                           "database": str(database_path)}}
+                origin = {
+                    "carried_from": {
+                        "citation_id": note["citation_id"], "created_at": note["created_at"], "database": str(database_path),
+                        "replay_verdict_versions": [mark_version(connection, replay_case, s.target_type, s.target_id) for s in sources],
+                    },
+                }
                 connection.execute("SAVEPOINT carry_case_memory")
                 try:
                     written = write_entries(

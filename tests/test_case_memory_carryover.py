@@ -9,7 +9,16 @@ from pathlib import Path
 
 from rapidtriage.core.case import source_row_sha256
 from rapidtriage.core.case_db import CaseDatabase
-from rapidtriage.core.case_db.case_memory import UNRESOLVED_TARGET, MemoryDraft, MemorySource, list_entries, write_entries
+from rapidtriage.core.case_db.case_memory import (
+    UNRESOLVED_TARGET,
+    MemoryDraft,
+    MemorySource,
+    build_brief,
+    get_entry,
+    list_entries,
+    memory_refs_for_target,
+    write_entries,
+)
 from rapidtriage.core.case_db.run_locator import RunLocatorIndex
 from rapidtriage.core.files import run_files_scan
 from rapidtriage.core.review_carryover import carry_review_decisions
@@ -103,3 +112,45 @@ class CaseMemoryCarryoverTests(unittest.TestCase):
         self.assertEqual([s["row_sha256"] for s in entry["sources"]], [s.row_sha256 for s in sources])
         (record,) = result["case_memory"]
         self.assertEqual([r["reason"] for r in record["relinked"]], ["row-ambiguous", "row-ambiguous"])
+
+    def test_carry_preserves_the_verdict_when_the_note_was_written(self):
+        original = self.base / "original"
+        source, summary = self.make_run(original, [self.row])
+        with source.connect() as connection:
+            (cited,) = self.sources(connection, original, summary, [self.row])
+        mark = {"case_id": run_case_id(original), "target_type": cited.target_type,
+                "target_id": cited.target_id, "reviewer": "operator"}
+        source.mark_review(**mark, status="unreviewed", note="inspect")
+        original_review = source.mark_review(**mark, status="relevant")
+        with source.write_transaction() as connection:
+            write_entries(connection, run_case_id(original), [MemoryDraft("fact", "prior", sources=[cited])],
+                          author="operator")
+        changed_review = source.mark_review(**mark, status="excluded")
+        with source.write_transaction() as connection:
+            write_entries(connection, run_case_id(original), [MemoryDraft("fact", "current", sources=[cited])],
+                          author="operator")
+
+        _, (current, prior) = self.replay(original, original, [self.row])
+        prior_source = prior["sources"][0]
+        self.assertEqual((prior_source["verdict_status"], prior_source["verdict_version"]),
+                         ("relevant", original_review["version"]))
+        self.assertEqual(current["sources"][0]["verdict_version"], changed_review["version"])
+        replay = self.base / "replay"
+        replay_case = run_case_id(replay)
+        with CaseDatabase(replay / CASE_DB_FILE_NAME).connect() as connection:
+            entry = get_entry(connection, replay_case, prior["citation_id"])
+            (stale,) = build_brief(connection, replay_case)["stale"]
+            refs = memory_refs_for_target(connection, replay_case, prior_source["target_type"], prior_source["target_id"])
+        self.assertEqual((stale["citation_id"], stale["was"], stale["now"]), (prior["citation_id"], "relevant", "excluded"))
+        local_version = entry["sources"][0]["verdict_now"]["version"]
+        self.assertNotEqual(local_version, original_review["version"])
+        self.assertEqual(entry["events"][0]["payload"]["carried_from"]["replay_verdict_versions"], [local_version])
+        # Both notes cite original history versions. A new note in the replay cites local history.
+        self.assertEqual(refs, {})
+        destination = CaseDatabase(replay / CASE_DB_FILE_NAME)
+        with destination.write_transaction() as connection:
+            cited = MemorySource("files", "", prior_source["locator"], prior_source["target_type"],
+                                 prior_source["target_id"], prior_source["row_sha256"])
+            (local,) = write_entries(connection, replay_case, [MemoryDraft("fact", "local", sources=[cited])], author="operator")
+            self.assertEqual(memory_refs_for_target(connection, replay_case, cited.target_type, cited.target_id),
+                             {local_version: [local["citation_id"]]})
