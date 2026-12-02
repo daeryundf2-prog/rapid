@@ -83,3 +83,44 @@ class RowWriterParityTests(unittest.TestCase):
                         profiles = json.dumps(payload[artifacts.PROFILES_PAYLOAD_KEY], ensure_ascii=False)
                         outputs.append((records.read_bytes(), profiles.encode("utf-8")))
                     self.assertEqual(outputs[0], outputs[1])
+
+    def test_runtime_failures_preserve_rows_and_profiles(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "synthetic"
+            recent = (root / "Users/test").joinpath(*RECENT_ROOT)
+            recent.mkdir(parents=True)
+            for name in ("one", "two", "three"):
+                stamp = datetime(2024, 1, 1, tzinfo=timezone.utc)
+                (recent / f"{name}.lnk").write_bytes(build_minimal_lnk(rf"C:\data\{name}.txt", stamp))
+
+            def collect(module):
+                records = Path(tmp) / "rows.jsonl"
+                with patch.object(native_accel, "selected_row_kernels", return_value=module):
+                    result = artifacts.run_artifact_collection(root, kind="recent-files", records_path=records)
+                self.assertEqual(result["summary"]["collection_status"], "completed")
+                self.assertGreaterEqual(result["record_count"], 3)
+                return records.read_bytes(), result[artifacts.PROFILES_PAYLOAD_KEY], result["summary"]
+
+            rows, profiles, _ = collect(None)
+            for kernel in native_accel.ROW_KERNEL_FUNCTIONS:
+                with self.subTest(kernel=kernel):
+                    # Other kernels decline and use their Python reference.
+                    module = SimpleNamespace(**dict.fromkeys(native_accel.ROW_KERNEL_FUNCTIONS, lambda *_: None))
+                    calls = 0
+
+                    def fail(*args, kernel=kernel):
+                        nonlocal calls
+                        calls += 1
+                        if calls == 1 and kernel == "dump_json_row":
+                            return  # An earlier row is already on disk.
+                        if kernel == "profile_observe_details":
+                            args[0].clear()
+                        elif kernel == "profile_strip_level":
+                            args[0]["details"].clear()
+                            args[0].pop("artifact_record", None)
+                        raise RuntimeError("synthetic kernel failure")
+
+                    setattr(module, kernel, fail)
+                    actual, actual_profiles, summary = collect(module)
+                    self.assertEqual((actual, actual_profiles), (rows, profiles))
+                    self.assertEqual(summary["row_kernel_fallback_reason"], f"{kernel}: RuntimeError")
