@@ -44,6 +44,46 @@ def original_entropy(blob: bytes) -> float:
 
 
 class PythonMediaReferenceTests(unittest.TestCase):
+    def check_python_tail_reads(self, failures, expected_opens, authenticity_status):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {ENGINE: "python"}):
+            path = Path(tmp) / "sample.jpg"
+            path.write_bytes(b"gimp" + bytes(TAIL))
+            original_open = Path.open
+            opens = []
+
+            def open_image(image, *args, **kwargs):
+                stream = original_open(image, *args, **kwargs)
+                opens.append(image)
+                if len(opens) <= failures:
+                    read = stream.read
+
+                    def fail_on_tail(size):
+                        if stream.tell():
+                            raise OSError(5, "synthetic tail read")
+                        return read(size)
+
+                    stream.read = fail_on_tail
+                return stream
+
+            with patch.object(Path, "open", open_image):
+                stego, authenticity = media.image_byte_profiles(
+                    path, width=1, height=1, structure={}, classification={},
+                )
+        self.assertEqual(stego["status"], "scan-failed-or-empty" if failures else "completed")
+        self.assertEqual(authenticity["status"], authenticity_status)
+        hits = authenticity["editing_tool_metadata_candidates"]
+        self.assertEqual([hit["absolute_offset"] for hit in hits], [0] if authenticity_status == "completed" else [])
+        self.assertEqual(opens, [path] * expected_opens)
+
+    def test_transient_tail_error_preserves_authenticity_clues(self):
+        self.check_python_tail_reads(1, 2, "completed")
+
+    def test_persistent_tail_error_fails_both_profiles(self):
+        self.check_python_tail_reads(2, 2, "scan-failed-or-empty")
+
+    def test_successful_profiles_share_one_read(self):
+        self.check_python_tail_reads(0, 1, "completed")
+
     def test_profile_bytes_match_original_public_functions(self) -> None:
         # Digest of the two original public functions at 720a1ce, including key order.
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {ENGINE: "python"}):
