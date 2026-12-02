@@ -31,7 +31,7 @@ from .native_engines import (
 ENGINE_ENV = "RAPIDTRIAGE_TEXTDUP_ENGINE"
 NATIVE_MODULE = "rapidtriage.native.rapid_textdup_native"
 # Must equal ABI_VERSION in engines/rust/crates/rapid-textdup/src/lib.rs.
-ABI_VERSION = 1
+ABI_VERSION = 2
 # engines/rust/crates/rapid-textdup version this package was checked against; bump both together.
 ENGINE_VERSION = "0.1.0"
 LABEL = "근사 중복 텍스트"

@@ -27,33 +27,50 @@ fn panic_text(payload: &(dyn Any + Send)) -> String {
         .unwrap_or_default()
 }
 
-/// `(pairs, ratio_pairs, ratio_chars, skipped_pairs)` of [`near_duplicate_pairs`].
-type PairsOutcome = (Vec<(u32, u32)>, u64, u64, u64);
-
-/// The `(left_index, right_index)` pairs `build_fuzzy_text_duplicate_groups` links, sorted, and
-/// the character-budget accounting of the comparison.
-///
-/// `texts` are the stage's normalised texts in `text_items` order. The GIL is released for the
-/// whole comparison; `threads=0` uses one worker per core.
+/// The four-argument API returns the original four fields. Supplying work limits
+/// additionally returns work units and the two work-limit skip counts.
 #[pyfunction]
-#[pyo3(signature = (texts, min_similarity, char_budget, threads=0))]
+#[pyo3(signature = (texts, min_similarity, char_budget, threads=0, pair_work_limit=None, work_budget=None))]
 fn near_duplicate_pairs(
     py: Python<'_>,
     texts: Vec<String>,
     min_similarity: f64,
     char_budget: u64,
     threads: usize,
-) -> PyResult<PairsOutcome> {
+    pair_work_limit: Option<u64>,
+    work_budget: Option<u64>,
+) -> PyResult<PyObject> {
     let outcome = without_gil(py, || {
         let corpus = Corpus::new(&texts);
-        crate::near_duplicate_pairs(&corpus, min_similarity, char_budget, threads)
+        crate::bounded_pairs(
+            &corpus,
+            min_similarity,
+            char_budget,
+            threads,
+            pair_work_limit.unwrap_or(crate::DEFAULT_PAIR_WORK_LIMIT),
+            work_budget.unwrap_or(crate::DEFAULT_WORK_BUDGET),
+        )
     })?;
-    Ok((
-        outcome.pairs,
-        outcome.ratio_pairs,
-        outcome.ratio_chars,
-        outcome.skipped_pairs,
-    ))
+    if pair_work_limit.is_none() && work_budget.is_none() {
+        Ok((
+            outcome.pairs,
+            outcome.ratio_pairs,
+            outcome.ratio_chars,
+            outcome.skipped_pairs,
+        )
+            .into_py(py))
+    } else {
+        Ok((
+            outcome.pairs,
+            outcome.ratio_pairs,
+            outcome.ratio_chars,
+            outcome.skipped_pairs,
+            outcome.work,
+            outcome.pair_work_skips,
+            outcome.run_work_skips,
+        )
+            .into_py(py))
+    }
 }
 
 /// `(real_quick_ratio(), quick_ratio(), ratio())` of `difflib.SequenceMatcher(None, a, b)`.

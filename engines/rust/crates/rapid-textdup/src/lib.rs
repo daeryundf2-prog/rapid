@@ -10,8 +10,12 @@
 //!     if matcher.quick_ratio() < min_similarity: continue
 //!     cost = len(left) + len(right)
 //!     if exhausted or used + cost > char_budget: exhausted = True; skipped += 1; continue
+//!     # Charge each matching-block search against the pair and remaining run work.
+//!     # An incomplete ratio cannot link a pair.
+//!     ratio = bounded_ratio(matcher)
+//!     if ratio is None: skipped_work += 1; continue
 //!     used += cost
-//!     if matcher.ratio() < min_similarity: continue
+//!     if ratio < min_similarity: continue
 //! link(left, right)
 //! ```
 //!
@@ -37,7 +41,9 @@ use rayon::prelude::*;
 mod py;
 
 /// Contract of the Python binding; `rapidtriage.core.textdup_engine.ABI_VERSION` must match.
-pub const ABI_VERSION: u32 = 1;
+pub const ABI_VERSION: u32 = 2;
+pub const DEFAULT_PAIR_WORK_LIMIT: u64 = 1 << 19;
+pub const DEFAULT_WORK_BUDGET: u64 = 1 << 26;
 
 const ABSENT: u32 = u32::MAX;
 
@@ -272,8 +278,20 @@ fn find_longest_match(
 }
 
 /// `sum(size for *_, size in matcher.get_matching_blocks())`.
-fn matching_characters(a: &[u32], b: &[u32], index: &BIndex, scratch: &mut Scratch) -> usize {
+fn matching_characters(
+    left: &Text,
+    b: &[u32],
+    index: &BIndex,
+    scratch: &mut Scratch,
+    mut meter: Option<&mut WorkMeter>,
+) -> Option<usize> {
+    let a = &left.chars;
     let mut matches = 0;
+    if let Some(meter) = meter.as_deref_mut() {
+        if !meter.admit(left, index, 0, a.len()) {
+            return None;
+        }
+    }
     scratch.indexed.clear();
     scratch
         .indexed
@@ -281,6 +299,11 @@ fn matching_characters(a: &[u32], b: &[u32], index: &BIndex, scratch: &mut Scrat
     scratch.queue.clear();
     scratch.queue.push((0, a.len(), 0, b.len()));
     while let Some((alo, ahi, blo, bhi)) = scratch.queue.pop() {
+        if let Some(meter) = meter.as_deref_mut() {
+            if (alo != 0 || ahi != a.len()) && !meter.admit(left, index, alo, ahi) {
+                return None;
+            }
+        }
         let (i, j, k) = find_longest_match(a, b, index, scratch, (alo, ahi, blo, bhi));
         if k != 0 {
             matches += k;
@@ -292,7 +315,41 @@ fn matching_characters(a: &[u32], b: &[u32], index: &BIndex, scratch: &mut Scrat
             }
         }
     }
-    matches
+    Some(matches)
+}
+
+/// One unit per left position plus one per candidate right position surviving autojunk.
+/// Charge every matching-block subsearch before it runs, using the full right index
+/// as a conservative bound even for a smaller right range.
+struct WorkMeter {
+    limit: u64,
+    used: u64,
+}
+
+impl WorkMeter {
+    fn admit(&mut self, left: &Text, index: &BIndex, alo: usize, ahi: usize) -> bool {
+        let rows = (ahi - alo) as u64;
+        if rows > self.limit - self.used {
+            return false;
+        }
+        let visits: u64 = if alo == 0 && ahi == left.chars.len() {
+            left.counts
+                .iter()
+                .map(|&(id, count)| u64::from(count) * index.occurrences(id).len() as u64)
+                .sum()
+        } else {
+            left.chars[alo..ahi]
+                .iter()
+                .map(|&id| index.occurrences(id).len() as u64)
+                .sum()
+        };
+        let cost = visits + rows;
+        if cost > self.limit - self.used {
+            return false;
+        }
+        self.used += cost;
+        true
+    }
 }
 
 /// Size of the multiset intersection (`quick_ratio`'s `matches`).
@@ -343,7 +400,8 @@ pub fn sequence_ratios(a: &str, b: &str) -> (f64, f64, f64) {
         calculate_ratio(a.chars.len().min(b.chars.len()), length),
         calculate_ratio(common_characters(&a.counts, &b.counts), length),
         calculate_ratio(
-            matching_characters(&a.chars, &b.chars, &index, &mut scratch),
+            matching_characters(a, &b.chars, &index, &mut scratch, None)
+                .expect("unmetered matcher"),
             length,
         ),
     )
@@ -384,6 +442,20 @@ pub struct Outcome {
     pub ratio_chars: u64,
     /// Pairs that needed `ratio()` after the budget ran out (not linked).
     pub skipped_pairs: u64,
+    pub work: u64,
+    pub pair_work_skips: u64,
+    pub run_work_skips: u64,
+}
+
+impl Outcome {
+    fn skip_work(&mut self, pair_limit: bool) {
+        self.skipped_pairs += 1;
+        if pair_limit {
+            self.pair_work_skips += 1;
+        } else {
+            self.run_work_skips += 1;
+        }
+    }
 }
 
 fn in_pool<T: Send>(threads: usize, work: impl FnOnce() -> T + Send) -> T {
@@ -402,6 +474,24 @@ pub fn near_duplicate_pairs(
     min_similarity: f64,
     char_budget: u64,
     threads: usize,
+) -> Outcome {
+    bounded_pairs(
+        corpus,
+        min_similarity,
+        char_budget,
+        threads,
+        DEFAULT_PAIR_WORK_LIMIT,
+        DEFAULT_WORK_BUDGET,
+    )
+}
+
+pub fn bounded_pairs(
+    corpus: &Corpus,
+    min_similarity: f64,
+    char_budget: u64,
+    threads: usize,
+    pair_work_limit: u64,
+    work_budget: u64,
 ) -> Outcome {
     in_pool(threads, || {
         let texts = &corpus.texts;
@@ -429,46 +519,85 @@ pub fn near_duplicate_pairs(
         // 2. The budget, in the Python order.
         pending.sort_unstable();
         let mut outcome = Outcome::default();
-        let mut within = pending.len();
-        for (at, &(left, right)) in pending.iter().enumerate() {
-            let cost =
-                (texts[left as usize].chars.len() + texts[right as usize].chars.len()) as u64;
-            if outcome.ratio_chars + cost > char_budget {
-                within = at;
+        let char_cost = |(left, right): (u32, u32)| {
+            (texts[left as usize].chars.len() + texts[right as usize].chars.len()) as u64
+        };
+        let mut rest = pending.as_slice();
+        while !rest.is_empty() {
+            let remaining_work = work_budget - outcome.work;
+            let allowance = remaining_work.min(pair_work_limit);
+            // When little run budget remains, many successive pairs cannot even
+            // scan their first range. Account for those without rebuilding b2j.
+            if char_cost(rest[0]) <= char_budget - outcome.ratio_chars
+                && texts[rest[0].0 as usize].chars.len() as u64 > allowance
+            {
+                outcome.skip_work(allowance == pair_work_limit);
+                rest = &rest[1..];
+                continue;
+            }
+            // Only dispatch jobs together if ALL could spend their full allowance.
+            // Near the run limit the next pair receives the exact remaining amount.
+            let slots = remaining_work.checked_div(allowance).unwrap_or(u64::MAX);
+            let slots = usize::try_from(slots).unwrap_or(usize::MAX);
+            let mut remaining_chars = char_budget - outcome.ratio_chars;
+            let count = rest
+                .iter()
+                .take(slots)
+                .take_while(|&&pair| {
+                    let cost = char_cost(pair);
+                    if cost > remaining_chars {
+                        return false;
+                    }
+                    remaining_chars -= cost;
+                    true
+                })
+                .count();
+            if count == 0 {
+                outcome.skipped_pairs += rest.len() as u64;
                 break;
             }
-            outcome.ratio_chars += cost;
-        }
-        outcome.ratio_pairs = within as u64;
-        outcome.skipped_pairs = (pending.len() - within) as u64;
-        // 3. ratio() for the pairs within it, one `b` index per right text.
-        let mut allowed = pending;
-        allowed.truncate(within);
-        allowed.sort_unstable_by_key(|&(left, right)| (right, left));
-        let by_right: Vec<&[(u32, u32)]> = allowed
-            .chunk_by(|first, second| first.1 == second.1)
-            .collect();
-        let linked: Vec<(u32, u32)> = by_right
-            .into_par_iter()
-            .flat_map_iter(|group| {
-                let right = &texts[group[0].1 as usize];
-                let index = BIndex::new(right, corpus.char_ids);
-                let mut scratch = Scratch::new(right.chars.len());
-                let length_of = |left: &Text| left.chars.len() + right.chars.len();
-                group
-                    .iter()
-                    .filter(|&&(left, _)| {
-                        let left = &texts[left as usize];
-                        calculate_ratio(
-                            matching_characters(&left.chars, &right.chars, &index, &mut scratch),
-                            length_of(left),
-                        ) >= min_similarity
+            let (batch, tail) = rest.split_at(count);
+            rest = tail;
+            let mut batch = batch.to_vec();
+            batch.sort_unstable_by_key(|&(left, right)| (right, left));
+            let by_right: Vec<_> = batch.chunk_by(|a, b| a.1 == b.1).collect();
+            let trials: Vec<_> = by_right
+                .into_par_iter()
+                .flat_map_iter(|group| {
+                    let right = &texts[group[0].1 as usize];
+                    let index = BIndex::new(right, corpus.char_ids);
+                    let mut scratch = Scratch::new(right.chars.len());
+                    group.iter().map(move |&pair| {
+                        let mut meter = WorkMeter {
+                            limit: allowance,
+                            used: 0,
+                        };
+                        let left = &texts[pair.0 as usize];
+                        let matches = matching_characters(
+                            left,
+                            &right.chars,
+                            &index,
+                            &mut scratch,
+                            Some(&mut meter),
+                        );
+                        (pair, matches, meter.used)
                     })
-                    .copied()
-                    .collect::<Vec<_>>()
-            })
-            .collect();
-        pairs.extend(linked);
+                })
+                .collect();
+            for (pair, matches, work) in trials {
+                outcome.work += work;
+                if let Some(matches) = matches {
+                    let cost = char_cost(pair);
+                    outcome.ratio_chars += cost;
+                    outcome.ratio_pairs += 1;
+                    if calculate_ratio(matches, cost as usize) >= min_similarity {
+                        pairs.push(pair);
+                    }
+                } else {
+                    outcome.skip_work(allowance == pair_work_limit);
+                }
+            }
+        }
         pairs.sort_unstable();
         outcome.pairs = pairs;
         outcome

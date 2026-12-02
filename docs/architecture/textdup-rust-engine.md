@@ -1,4 +1,4 @@
-# Near-duplicate text grouping: Rust engine and character budget (rapid-textdup)
+# Near-duplicate text grouping: Rust engine and comparison limits (rapid-textdup)
 
 The files stage groups near-duplicate text files (`files.build_fuzzy_text_duplicate_groups`,
 `fuzzy_text_duplicate_groups` in `files.json`). It normalises the first 200 eligible text files
@@ -30,43 +30,48 @@ Python keeps everything around the comparison: eligibility, normalisation, `norm
 groups, `group_id`, `group_fingerprint`, the rows and the duplicate manifest. The group rows are
 byte-identical between the engines.
 
-## Character budget
+## Comparison limits
 
-`ratio()` costs grow with text length and, for texts made of rare characters, much faster: one
-pair of 155,000-character logs took 772 s in Python and 25 s in Rust, and 200 such texts make
-19,900 pairs. The stage therefore gives `ratio()` at most `FUZZY_TEXT_RATIO_CHAR_BUDGET` characters
-per run (`2**30` = 1,073,741,824; `ratio_char_budget=` of the function):
+Both engines admit comparisons in the same file-pair order. Token Jaccard links and pairs
+rejected by the quick upper bounds require no matching-block searches.
 
-- Each pair that passes `real_quick_ratio()` and `quick_ratio()` costs `len(left) + len(right)`
-  code points of the normalised texts, charged in `(left, right)` order on both engines.
-- The first pair that does not fit, and every later pair that needs `ratio()`, are not linked.
-  Pairs linked by token similarity cost nothing and are always linked.
-- The same evidence always gives the same groups: the budget counts characters, never time, and
-  does not depend on the engine, the thread count or the machine.
+- The character budget defaults to `2**30` code points. Each completed ratio costs
+  `len(left) + len(right)`. Once a pair that needs a ratio does not fit, the remaining ratio
+  candidates are skipped.
+- Matching-block searches allow at most `2**19` work units per pair and `2**26` units per run.
+  For every position in the current left range, a search costs one unit plus the number of
+  occurrences of its character in the right text's index after autojunk. The same rule charges
+  later matching-block searches. Using the entire indexed occurrence list gives a conservative
+  upper bound when a search visits only part of the right text.
+- Before each search, the engine checks whether the entire charge fits. If it cannot fit, the
+  pair contributes no ratio, similarity judgment or link. Earlier searches on this pair remain
+  charged. Later pairs can use the remaining work. The Rust engine dispatches a batch together
+  only when its combined allowances fit both budgets, so thread scheduling cannot affect
+  coverage.
 
-`summary.fuzzy_text_duplicate_profile` discloses it:
+The stage records these fields in `summary.fuzzy_text_duplicate_profile`.
 
 | Field | Meaning |
 |---|---|
-| `ratio_char_budget` | the budget of the run |
-| `ratio_char_count`, `ratio_pair_count` | characters and pairs given to `ratio()` |
-| `budget_skipped_pair_count` | pairs not compared because the budget ran out |
-| `budget_exhausted` | `true` when that count is not 0 |
-| `truncated`, `truncation_reasons` | `max_files` (more than 200 eligible files) and/or `ratio_char_budget`; `summary.fuzzy_text_duplicates_truncated` mirrors `truncated` |
-| `engine`, `engine_requested` | `rust` or `python` and the requested value; `null` when there was no pair to compare |
-| `engine_fallback_reason` | why Python reran the comparison after a Rust failure (`""` otherwise) |
+| `ratio_char_budget`, `ratio_char_count`, `ratio_pair_count` | Character limit, characters in completed ratios, number of completed ratios |
+| `ratio_pair_work_limit`, `ratio_work_budget`, `ratio_work_count` | Per-pair and per-run limits, units charged across all admitted searches |
+| `char_budget_skipped_pair_count`, `pair_work_skipped_pair_count`, `run_work_skipped_pair_count` | Number of incomplete comparisons attributed to each limit |
+| `budget_skipped_pair_count`, `budget_exhausted` | Total incomplete comparisons due to any budget, and whether this total is positive |
+| `truncated`, `truncation_reasons` | File cap or comparison limits that excluded files or pairs |
+| `engine`, `engine_requested` | Actual and requested engine, or `null` without a pair to compare |
+| `engine_fallback_reason` | Failure that prompted a Python rerun, if any |
 
-The default budget covers every measured shape below: 200 mixed 32 KiB texts use 163 million
-characters, and 200 logs of one application at 32 KiB, where nearly every pair needs `ratio()`,
-use 1,016 million (95 % of it). 200 texts of 256 KiB could ask for about 10.4 billion. The budget
-bounds characters, not time: texts of rare characters cost far more per character (the 772 s pair
-above), so a worst-case run spends at most the budget on them and then discloses the rest.
+To repeat comparison with wider coverage, call `files.build_fuzzy_text_duplicate_groups` on
+the same candidates with explicit higher `ratio_pair_work_limit`, `ratio_work_budget` and,
+if needed, `ratio_char_budget`. Pass a fresh `stats={}` dictionary and inspect
+`budget_skipped_pair_count` after the rerun.
 
 ## Measurements
 
 `scripts/textdup-benchmark.py` on the study corpora (`tests/textdup_synthetic.py`, seeded), whole
 `build_fuzzy_text_duplicate_groups` (reading and normalising included), process CPU and wall
-seconds on a shared Apple Silicon machine (load 6-8). Rows byte-identical in every case.
+seconds on a shared Apple Silicon machine (load 6-8). These historical measurements used the
+character budget alone. The current default work limits can skip additional pairs on these corpora.
 
 | Corpus (files × bytes, shapes) | `ratio()` pairs / characters | Python CPU | Rust CPU, 1 thread | Rust wall, 8 threads |
 |---|---:|---:|---:|---:|

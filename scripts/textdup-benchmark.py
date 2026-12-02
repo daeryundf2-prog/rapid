@@ -30,7 +30,11 @@ if str(REPO_ROOT) not in sys.path:
 from rapidtriage.core import files, textdup_engine
 from tests.textdup_synthetic import corpus_candidates, write_corpus
 
-ACCOUNTING_KEYS = ("compared_text_file_count", "ratio_pair_count", "ratio_char_count", "budget_skipped_pair_count", "budget_exhausted", "truncated")
+ACCOUNTING_KEYS = (
+    "compared_text_file_count", "ratio_pair_count", "ratio_char_count", "ratio_work_count",
+    "char_budget_skipped_pair_count", "pair_work_skipped_pair_count", "run_work_skipped_pair_count",
+    "budget_skipped_pair_count", "budget_exhausted", "truncated",
+)
 
 
 def parse_shape(text: str) -> tuple[int, int, int]:

@@ -757,13 +757,12 @@ FUZZY_TEXT_EXTENSIONS = {
     ".log",
 }
 
-# Total characters (len(left) + len(right) per pair, code points) the near-duplicate text
-# comparison hands difflib's ratio() in one run, charged in (left, right) pair order whatever the
-# engine or thread count. A run that reaches it compares no further pair by ratio() and discloses
-# that (fuzzy_text_duplicate_profile: budget_exhausted, budget_skipped_pair_count, truncated,
-# truncation_reasons). At 32,768 code points per file this fits 16,384 of 19,900 possible
-# ratio comparisons for 200 texts; pairs decided by cheaper filters do not consume it.
+# Independent budgets for input size and repeated SequenceMatcher searches.
+# The character budget covered the measured 200-log corpus, but all 19,900
+# pairs of full 32 KiB ASCII texts would require 1,304,166,400 code points.
 FUZZY_TEXT_RATIO_CHAR_BUDGET = 2**30
+FUZZY_TEXT_RATIO_PAIR_WORK_LIMIT = 2**19
+FUZZY_TEXT_RATIO_WORK_BUDGET = 2**26
 
 # Category tables (parser-quality r1, finding Major 4). Membership is decided
 # by extension tables, a few exact file names, and content magic for
@@ -2945,6 +2944,8 @@ def build_fuzzy_text_duplicate_groups(
     max_text_bytes: int = 256 * 1024,
     min_similarity: float = 0.82,
     ratio_char_budget: int = FUZZY_TEXT_RATIO_CHAR_BUDGET,
+    ratio_pair_work_limit: int = FUZZY_TEXT_RATIO_PAIR_WORK_LIMIT,
+    ratio_work_budget: int = FUZZY_TEXT_RATIO_WORK_BUDGET,
     stats: dict[str, object] | None = None,
 ) -> list[dict[str, object]]:
     # Pairwise comparison is O(n^2): the first ``max_files`` eligible text
@@ -2984,6 +2985,8 @@ def build_fuzzy_text_duplicate_groups(
         [item["tokens"] for item in text_items],
         min_similarity=min_similarity,
         ratio_char_budget=ratio_char_budget,
+        ratio_pair_work_limit=ratio_pair_work_limit,
+        ratio_work_budget=ratio_work_budget,
     )
     adjacency: dict[int, set[int]] = {index: set() for index in range(len(text_items))}
     for left_index, right_index in comparison.pairs:
@@ -3040,8 +3043,12 @@ def build_fuzzy_text_duplicate_groups(
         truncation_reasons = []
         if skipped_cap:
             truncation_reasons.append("max_files")
-        if comparison.budget_skipped_pairs:
+        if comparison.char_skipped_pairs:
             truncation_reasons.append("ratio_char_budget")
+        if comparison.pair_work_skipped_pairs:
+            truncation_reasons.append("ratio_pair_work_limit")
+        if comparison.run_work_skipped_pairs:
+            truncation_reasons.append("ratio_work_budget")
         stats.update(
             {
                 "comparison_order": "relative-path-codepoint-ascending",
@@ -3051,6 +3058,12 @@ def build_fuzzy_text_duplicate_groups(
                 "max_files": max_files,
                 "ratio_char_budget": ratio_char_budget,
                 "ratio_char_count": comparison.ratio_chars,
+                "ratio_pair_work_limit": ratio_pair_work_limit,
+                "ratio_work_budget": ratio_work_budget,
+                "ratio_work_count": comparison.ratio_work,
+                "char_budget_skipped_pair_count": comparison.char_skipped_pairs,
+                "pair_work_skipped_pair_count": comparison.pair_work_skipped_pairs,
+                "run_work_skipped_pair_count": comparison.run_work_skipped_pairs,
                 "ratio_pair_count": comparison.ratio_pairs,
                 "budget_skipped_pair_count": comparison.budget_skipped_pairs,
                 "budget_exhausted": bool(comparison.budget_skipped_pairs),
@@ -3075,6 +3088,13 @@ class NearDuplicatePairs(NamedTuple):
     engine: str | None = None
     engine_requested: str | None = None
     engine_fallback_reason: str = ""
+    ratio_work: int = 0
+    pair_work_skipped_pairs: int = 0
+    run_work_skipped_pairs: int = 0
+
+    @property
+    def char_skipped_pairs(self) -> int:
+        return self.budget_skipped_pairs - self.pair_work_skipped_pairs - self.run_work_skipped_pairs
 
 
 def near_duplicate_text_pairs(
@@ -3083,6 +3103,8 @@ def near_duplicate_text_pairs(
     *,
     min_similarity: float,
     ratio_char_budget: int,
+    ratio_pair_work_limit: int = FUZZY_TEXT_RATIO_PAIR_WORK_LIMIT,
+    ratio_work_budget: int = FUZZY_TEXT_RATIO_WORK_BUDGET,
 ) -> NearDuplicatePairs:
     """The linked pairs of ``build_fuzzy_text_duplicate_groups`` on the engine
     ``RAPIDTRIAGE_TEXTDUP_ENGINE`` selects (``rapid_textdup_native`` or
@@ -3094,20 +3116,55 @@ def near_duplicate_text_pairs(
     fallback_reason = ""
     if engine.module is not None:
         try:
-            pairs, ratio_pairs, ratio_chars, skipped = engine.module.near_duplicate_pairs(
-                list(texts), float(min_similarity), int(ratio_char_budget), textdup_engine.textdup_threads()
+            pairs, ratio_pairs, ratio_chars, skipped, work, pair_skips, run_skips = engine.module.near_duplicate_pairs(
+                list(texts), float(min_similarity), int(ratio_char_budget), textdup_engine.textdup_threads(),
+                ratio_pair_work_limit, ratio_work_budget,
             )
             return NearDuplicatePairs(
                 [(int(left), int(right)) for left, right in pairs],
                 int(ratio_pairs), int(ratio_chars), int(skipped), RUST_ENGINE, engine.requested,
+                ratio_work=work, pair_work_skipped_pairs=pair_skips, run_work_skipped_pairs=run_skips,
             )
         except BaseException as exc:
             if not (isinstance(exc, Exception) or type(exc).__name__ == "PanicException"):
                 raise
             fallback_reason = f"rust-failed: {type(exc).__name__}: {exc}"
             textdup_engine.LOGGER.warning("Rust 근사 중복 텍스트 엔진이 실패해 Python 엔진으로 다시 비교합니다(%s).", fallback_reason)
-    result = python_near_duplicate_pairs(texts, token_sets, min_similarity=min_similarity, ratio_char_budget=ratio_char_budget)
+    result = python_near_duplicate_pairs(
+        texts, token_sets, min_similarity=min_similarity, ratio_char_budget=ratio_char_budget,
+        ratio_pair_work_limit=ratio_pair_work_limit, ratio_work_budget=ratio_work_budget,
+    )
     return result._replace(engine=PYTHON_ENGINE, engine_requested=engine.requested, engine_fallback_reason=fallback_reason)
+
+
+class _RatioWorkLimitReached(Exception):
+    """The next matching-block search would exceed its deterministic work allowance."""
+
+
+class _WorkLimitedMatcher(difflib.SequenceMatcher):
+    """Charge a conservative bound before each difflib matching-block search."""
+
+    def __init__(self, left: str, right: str, left_counts: Counter[str], limit: int):
+        super().__init__(None, left, right)
+        self.left_counts = left_counts
+        self.limit = limit
+        self.work = 0
+
+    def find_longest_match(self, alo=0, ahi=None, blo=0, bhi=None):
+        ahi = len(self.a) if ahi is None else ahi
+        # difflib scans the left range and can visit the whole indexed list for each
+        # character, even when the matching-block search covers a small right range.
+        cost = ahi - alo
+        if cost > self.limit - self.work:
+            raise _RatioWorkLimitReached
+        if alo == 0 and ahi == len(self.a):
+            cost += sum(count * len(self.b2j.get(c, ())) for c, count in self.left_counts.items())
+        else:
+            cost += sum(len(self.b2j.get(c, ())) for c in self.a[alo:ahi])
+        if cost > self.limit - self.work:
+            raise _RatioWorkLimitReached
+        self.work += cost
+        return super().find_longest_match(alo, ahi, blo, bhi)
 
 
 def python_near_duplicate_pairs(
@@ -3116,6 +3173,8 @@ def python_near_duplicate_pairs(
     *,
     min_similarity: float,
     ratio_char_budget: int,
+    ratio_pair_work_limit: int = FUZZY_TEXT_RATIO_PAIR_WORK_LIMIT,
+    ratio_work_budget: int = FUZZY_TEXT_RATIO_WORK_BUDGET,
 ) -> NearDuplicatePairs:
     """Reference comparison. A pair links when its token Jaccard similarity, else its
     ``difflib.SequenceMatcher(None, left, right)`` ratio, reaches ``min_similarity``. ``ratio()``
@@ -3123,26 +3182,48 @@ def python_near_duplicate_pairs(
     ``(left, right)`` order: the first pair that does not fit and every later pair that needs
     ``ratio()`` are not linked and are counted in ``budget_skipped_pairs``."""
     pairs: list[tuple[int, int]] = []
-    ratio_pairs = ratio_chars = skipped = 0
+    ratio_pairs = ratio_chars = char_skips = 0
+    work = pair_skips = run_skips = 0
+    counts = [Counter(text) for text in texts]
     for left_index, left in enumerate(texts):
+        left_counts = counts[left_index]
         for right_index in range(left_index + 1, len(texts)):
             right = texts[right_index]
             if jaccard_similarity(token_sets[left_index], token_sets[right_index]) < min_similarity:
-                matcher = difflib.SequenceMatcher(None, left, right)
-                if matcher.real_quick_ratio() < min_similarity:
-                    continue
-                if matcher.quick_ratio() < min_similarity:
-                    continue
+                # difflib's two quick upper bounds, using per-file character
+                # counts so screening remains cheap even after a limit is reached.
                 cost = len(left) + len(right)
-                if skipped or ratio_chars + cost > ratio_char_budget:
-                    skipped += 1
+                if (2.0 * min(len(left), len(right)) / cost if cost else 1.0) < min_similarity:
+                    continue
+                if (2.0 * (left_counts & counts[right_index]).total() / cost if cost else 1.0) < min_similarity:
+                    continue
+                if char_skips or ratio_chars + cost > ratio_char_budget:
+                    char_skips += 1
+                    continue
+                allowance = min(ratio_pair_work_limit, ratio_work_budget - work)
+                ratio = None
+                if len(left) <= allowance:
+                    matcher = _WorkLimitedMatcher(left, right, left_counts, allowance)
+                    try:
+                        ratio = matcher.ratio()
+                    except _RatioWorkLimitReached:
+                        pass
+                    work += matcher.work
+                if ratio is None:
+                    if allowance == ratio_pair_work_limit:
+                        pair_skips += 1
+                    else:
+                        run_skips += 1
                     continue
                 ratio_chars += cost
                 ratio_pairs += 1
-                if matcher.ratio() < min_similarity:
+                if ratio < min_similarity:
                     continue
             pairs.append((left_index, right_index))
-    return NearDuplicatePairs(pairs, ratio_pairs, ratio_chars, skipped)
+    return NearDuplicatePairs(
+        pairs, ratio_pairs, ratio_chars, char_skips + pair_skips + run_skips,
+        ratio_work=work, pair_work_skipped_pairs=pair_skips, run_work_skipped_pairs=run_skips,
+    )
 
 
 def normalized_text_for_duplicate_candidate(path: Path, *, max_text_bytes: int) -> str:
