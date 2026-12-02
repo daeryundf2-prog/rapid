@@ -5,6 +5,7 @@ to the per-row ``resolve()`` code, including symlink-escape and missing-file cas
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import json
 import os
 import tempfile
@@ -502,6 +503,29 @@ class WebcacheBaseResolveOnceParityTests(unittest.TestCase):
         legacy.mkdir(parents=True)
         (legacy / "old[1].htm").write_text("<html/>")
         return webcache
+
+    def test_content_row_hash_follows_retargeted_base(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            database = root / "WebCache" / "WebCacheV01.dat"
+            link = root / "INetCache" / "IE"
+            link.parent.mkdir()
+            row = {"SecureDirectory": 0, "Filename": "sample.bin"}
+            for version in ("first", "second"):
+                folder = root / version / "ABCD1234"
+                folder.mkdir(parents=True)
+                (folder / "sample.bin").write_bytes(version.encode())
+            link.symlink_to(root / "first", target_is_directory=True)
+            bases = content_base_dirs(database)
+            for version in ("first", "second"):
+                if version == "second":
+                    link.unlink()
+                    link.symlink_to(root / version, target_is_directory=True)
+                *_, fields = map_container_row(
+                    database, "browser-cache-entry", "Content", row, secure_dirs="ABCD1234", base_dirs=bases
+                )
+                self.assertEqual(fields["body_status"], "hashed", version)
+                self.assertEqual(fields["body_sha256"], hashlib.sha256(version.encode()).hexdigest(), version)
 
     def test_resolve_content_file_matches_old(self) -> None:
         for ie in ("dir", "symlink", "loop", "missing"):
