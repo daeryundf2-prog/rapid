@@ -38,17 +38,18 @@ class AccountIdentityProperties(unittest.TestCase):
         matches = account["account_security_context"]["service_account_matches"]
         self.assertEqual([row["service_name"] for row in matches], ["selected"])
 
-    @unittest.skipUnless(hasattr(os_account, "exported_sam_domain_sid"), "PR #146 checks the exported SAM domain")
     @settings(max_examples=18, derandomize=True, database=None)
-    @given(domain=st.tuples(*(st.integers(1, 0xFFFF) for _ in range(3))), rid=st.integers(1000, 50000),
-           has_domain=st.booleans())
-    def test_group_name_and_rid_are_corroborated_by_the_whole_machine_sid(self, domain, rid, has_domain):
-        a, b, c = domain
+    @given(encoded=st.binary(min_size=8, max_size=8), has_domain=st.booleans())
+    def test_group_name_and_rid_are_corroborated_by_the_whole_machine_sid(self, encoded, has_domain):
+        # Draw four independent words in one go, preserving the original SID and RID ranges.
+        words = struct.unpack("<4H", encoded)
+        a, b, c = (1 + word % 0xFFFF for word in words[:3])
+        rid = 1000 + words[3] % (50000 - 1000 + 1)
         sid = f"S-1-5-21-{a}-{b}-{c}"
         export = f'[{SAM}\\Users\\Names\\sample]\n@=hex({rid:x}):\n'
         if has_domain:
             # SID revision 1, four subauthorities, NT authority 5.
-            binary_sid = bytes([1, 4, 0, 0, 0, 0, 0, 5]) + struct.pack("<4I", 21, *domain)
+            binary_sid = bytes([1, 4, 0, 0, 0, 0, 0, 5]) + struct.pack("<4I", 21, a, b, c)
             export += f'[{SAM}]\n"V"=hex:{binary_sid.hex(",")}\n'
         for group, member in (
             ("Users", f"{sid}-{rid}"),
@@ -61,7 +62,6 @@ class AccountIdentityProperties(unittest.TestCase):
         reason = "account-domain-mismatch" if has_domain else "account-domain-unconfirmed"
         self.assertIn(reason, account["group_membership_unresolved_reasons"])
 
-    @unittest.skipUnless(hasattr(os_account, "service_principal"), "PR #146 checks service key and account boundaries")
     @settings(max_examples=18, derandomize=True, database=None)
     @given(name=st.text(alphabet="abcde", min_size=1, max_size=8), suffix=st.text(alphabet="fgh", min_size=1, max_size=5))
     def test_services_match_the_whole_principal_under_a_service_key(self, name, suffix):
@@ -77,7 +77,6 @@ class AccountIdentityProperties(unittest.TestCase):
         matches = account["account_security_context"]["service_account_matches"]
         self.assertEqual([row["service_name"] for row in matches], ["correct"])
 
-    @unittest.skipUnless(hasattr(os_account, "profile_sid_from_key"), "PR #146 separates profile paths and SIDs")
     @settings(max_examples=16, derandomize=True, database=None)
     @given(rid=st.integers(1000, 50000), name=st.text(alphabet="abcdefgh", min_size=1, max_size=9),
            mount=st.sampled_from(["SOFTWARE", "OfflineHive"]))
