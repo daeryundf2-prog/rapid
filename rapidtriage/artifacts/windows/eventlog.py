@@ -211,6 +211,7 @@ EVENTLOG_TRIAGE_IDENTITY_KEYS = (
     "timestamp_status",
     # Where the displayed time came from (System/TimeCreated vs the record header).
     "timestamp_source",
+    "evtx_legacy_display_timestamp",
     "timestamp_filetime",
     "timestamp_100ns",
     "timestamp_utc_ticks",
@@ -3043,6 +3044,10 @@ def build_native_evtx_event_record(
             "parameter_candidates": parameter_candidates,
         }
     )
+    if decoded is None and event_created_at and system_fields.get("TimeCreated"):
+        legacy_timestamp = normalize_timestamp(system_fields["TimeCreated"])
+        if legacy_timestamp != details["timestamp"]:
+            details["evtx_legacy_display_timestamp"] = legacy_timestamp
     if timestamp_status != "ok":
         details["timestamp_raw_iso"] = timestamp_iso
         details["caution_labels"] = [*details["caution_labels"], f"timestamp-{timestamp_status}"]
@@ -9679,6 +9684,8 @@ def build_builtin_detection_record(source_record: ArtifactRecord, rule: Mapping[
             details.get("evtx_channel_hint_source") or indicators.get("channel_hint_source") or "unknown"
         )
         detection_details["timestamp_source"] = str(details.get("timestamp_source") or "")
+        if legacy_timestamp := details.get("evtx_legacy_display_timestamp"):
+            detection_details["evtx_legacy_display_timestamp"] = legacy_timestamp
     return event_record(Path(source_record.path), "eventlog-detection", detection_details)
 
 

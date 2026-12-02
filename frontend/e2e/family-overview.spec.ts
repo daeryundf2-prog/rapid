@@ -1,4 +1,4 @@
-import { mkdtempSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
@@ -10,12 +10,13 @@ const TOKEN = "e2e-token";
 const HEADERS = { "X-RapidTriage-Token": TOKEN };
 
 let runId = "";
+let sampleDir = "";
 
 test.beforeAll(async ({ request }) => {
-  const outputDir = mkdtempSync(join(tmpdir(), "rt-v2-e2e-family-overview-"));
+  sampleDir = mkdtempSync(join(tmpdir(), "rt-v2-e2e-family-overview-"));
   const response = await request.post("/api/sample-case/run", {
     headers: HEADERS,
-    data: { output_dir: outputDir, overwrite: true, read_only: true },
+    data: { output_dir: sampleDir, overwrite: true, read_only: true },
   });
   expect(response.status()).toBe(201);
   runId = ((await response.json()) as { run?: { run_id?: string } }).run?.run_id ?? "";
@@ -61,7 +62,11 @@ function wideHistogram() {
   };
 }
 
-async function openIntake(page: Page, tz: string, { mode, wide }: { mode?: string; wide?: boolean } = {}) {
+async function openIntake(
+  page: Page,
+  tz: string,
+  { mode, wide, run = runId }: { mode?: string; wide?: boolean; run?: string } = {},
+) {
   if (wide)
     await page.route(/\/timeline-histogram\?group=kind&instants=1$/, (route) =>
       route.fulfill({ json: wideHistogram() }),
@@ -77,7 +82,7 @@ async function openIntake(page: Page, tz: string, { mode, wide }: { mode?: strin
     (next) => {
       window.location.hash = next;
     },
-    `#/case/${runId}/intake?tz=${encodeURIComponent(tz)}`,
+    `#/case/${run}/intake?tz=${encodeURIComponent(tz)}`,
   );
   const section = page.getByTestId("dash-families");
   await expect(section.getByTestId("dash-family").first()).toBeVisible();
@@ -207,3 +212,65 @@ test("S1 타임라인에서 보기 opens that family's events of its busiest spa
   await expect(page).toHaveURL(/family=/);
   await expect(page.getByTestId("grid-footer-total")).toHaveText(`총 ${expected}건`);
 });
+
+test("S2 quick ranges disclose case-wide counts while retaining the chosen family", async ({
+  page,
+  request,
+}) => {
+  const base = mkdtempSync(join(tmpdir(), "rt-v2-e2e-filtered-case-ranges-"));
+  try {
+    const root = join(base, "evidence");
+    // The stock sample contains only browser timeline events. Add a separate family.
+    cpSync(join(sampleDir, "evidence"), root, { recursive: true });
+    const logs = join(root, "Windows", "System32", "winevt", "Logs");
+    mkdirSync(logs, { recursive: true });
+    writeFileSync(
+      join(logs, "events.xml"),
+      `<Events><Event><System><Provider Name="Microsoft-Windows-Security-Auditing"/>
+      <EventID>4624</EventID><TimeCreated SystemTime="2026-04-24T09:31:00Z"/>
+      <EventRecordID>1</EventRecordID><Channel>Security</Channel></System></Event></Events>`,
+    );
+    const response = await request.post("/api/runs", {
+      headers: HEADERS,
+      data: { root, mode: "fraud", output_dir: join(base, "run"), read_only: true, wait: true },
+    });
+    expect(response.status(), await response.text()).toBe(202);
+    const { run_id: run } = (await response.json()) as { run_id: string };
+    await checkFilteredQuickRanges(page, run);
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+async function checkFilteredQuickRanges(page: Page, run: string) {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const section = await openIntake(page, "Asia/Seoul", { run });
+  const family = section
+    .getByTestId("dash-family")
+    .filter({ has: page.getByText("브라우저", { exact: true }) });
+  await family.getByRole("button", { name: /타임라인에서 보기/ }).click();
+  await expect(page).toHaveURL(/family=/);
+  const initial = new URLSearchParams(new URL(page.url()).hash.split("?")[1]);
+  const familyFilter = initial.get("family");
+  expect(familyFilter).toBeTruthy();
+  await page.getByTestId("filter-popover-button").first().click();
+  const group = page.getByRole("dialog", { name: "조건" }).getByRole("group", { name: "시간 범위" });
+  const whole = group.getByRole("button", { name: /^사건 전체/ });
+  const caseCount = /([\d,]+)건$/.exec((await whole.getAttribute("aria-label")) ?? "")?.[1];
+  expect(caseCount).toBeDefined();
+  const rangeResponse = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return url.pathname.endsWith("/timeline") && url.searchParams.get("family") === familyFilter;
+  });
+  await whole.click();
+  expect((await rangeResponse).ok()).toBe(true);
+  await expect
+    .poll(() => new URLSearchParams(new URL(page.url()).hash.split("?")[1]).get("family"))
+    .toBe(familyFilter);
+  const total = page.getByTestId("grid-footer-total");
+  await expect(total).toHaveText(/^총 [\d,]+건$/);
+  await expect(total).not.toHaveText(`총 ${caseCount}건`);
+  await expect(
+    group.getByText("빠른 범위의 건수는 모든 계열 기준입니다. 목록에는 계열 조건이 유지됩니다."),
+  ).toBeVisible();
+}

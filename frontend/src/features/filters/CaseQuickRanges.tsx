@@ -49,14 +49,15 @@ export function CaseQuickRanges() {
   const { timezone } = useTimezone();
   const from = useFilterStore((s) => s.filters.from);
   const to = useFilterStore((s) => s.filters.to);
+  const familyFiltered = useFilterStore((s) => Boolean(s.filters.family?.length));
   const patch = useFilterStore((s) => s.patchFilters);
   // The grid's cursor row: only while the grid still names it (an empty list clears the key but
   // keeps the last row object, which may belong to another case).
   const focusedRow = useGridLocalStore((s) =>
     s.focusedRowKey !== null && s.focusedRow?.rowKey === s.focusedRowKey ? s.focusedRow : null,
   );
-  // The events a time condition can select (`instants=1`: zone-undetermined wall clocks counted
-  // apart), so a range's count is the timeline list it opens.
+  // Count instants across the case, excluding zone-undetermined wall clocks.
+  // A range changes only the time bounds; it does not clear the other list conditions.
   const histogram = useQuery({
     queryKey: ["timeline-histogram", runId, "instants"] as const,
     queryFn: ({ signal }) =>
@@ -123,6 +124,11 @@ export function CaseQuickRanges() {
 
   return (
     <div className="filter-quick">
+      {onTimeline && familyFiltered && ranges.length > 0 ? (
+        <span className="filter-empty">
+          빠른 범위의 건수는 모든 계열 기준입니다. 목록에는 계열 조건이 유지됩니다.
+        </span>
+      ) : null}
       {rangeBody}
       {onTimeline && undetermined > 0 ? (
         <span className="filter-empty" data-testid="quick-undetermined">

@@ -1146,14 +1146,16 @@ def _extract_office_open_xml_text(
             root = safe_xml_fromstring(archive.read(name))
             if kind == "xlsx":
                 heading = name if label == name else f"{label} ({name})"
-                rows, values = _xlsx_rows(root, shared, used_shared, max_chars=remaining - len(heading) - 2)
+                rows, values, sheet_budget = _xlsx_rows(
+                    root, shared, used_shared, max_chars=remaining - len(heading) - 2,
+                    search_formulas=not include_layout,
+                )
                 phonetics.extend(_xlsx_phonetics(root))
                 if rows:
-                    section = "\n".join([heading, *rows])
-                    remaining -= len(section) + 2
+                    remaining = sheet_budget
                     sections.append(" ".join(values))
                     if include_layout:
-                        layouts.append(section)
+                        layouts.append("\n".join([heading, *rows]))
             else:
                 paragraphs = [
                     _office_text(paragraph)
@@ -1225,8 +1227,8 @@ def _xlsx_phonetics(node: ET.Element) -> list[str]:
 
 
 def _xlsx_rows(
-    sheet: ET.Element, shared: list[str], used_shared: set[int], *, max_chars: int
-) -> tuple[list[str], list[str]]:
+    sheet: ET.Element, shared: list[str], used_shared: set[int], *, max_chars: int, search_formulas: bool,
+) -> tuple[list[str], list[str], int]:
     rows: list[str] = []
     values: list[str] = []
     for row in sheet.iterfind("./{*}sheetData/{*}row"):
@@ -1245,20 +1247,26 @@ def _xlsx_rows(
                     value = shared[index]
                 case "inlineStr":
                     value = _xlsx_text(cell.find("{*}is"))
-            if not value and (formula := cell.findtext("{*}f")):
+            formula = cell.findtext("{*}f") or ""
+            cached_formula = formula.strip() if value and search_formulas else ""
+            if not value and formula:
                 value = f"={formula}"
             if value:
                 address = cell.get("r")
                 # A long shared string can be repeated in many cells; the ZIP limit alone
                 # does not bound the resulting text.
                 max_chars -= len(value) + (len(address) + 2 if address else 0) + 1
+                if cached_formula:
+                    max_chars -= len(cached_formula) + 1
                 if max_chars < 0:
                     raise TextExtractionTooLarge("spreadsheet text exceeds extraction size limit")
                 cells.append(f"{address}: {value}" if address else value)
+                if cached_formula:
+                    values.append(cached_formula)
                 values.append(value.strip())
         if cells:
             rows.append("\t".join(cells))
-    return rows, values
+    return rows, values, max_chars
 
 
 XLSX_SHARED_STRINGS = "xl/sharedStrings.xml"

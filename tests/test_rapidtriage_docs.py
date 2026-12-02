@@ -151,15 +151,17 @@ class RapidTriageDocsTests(unittest.TestCase):
                 archive.writestr(
                     "xl/worksheets/sheet.xml",
                     '<worksheet><sheetData><row r="5"><c r="B5" t="s"><v>0</v></c>'
-                    '<c r="C5"><f>6*7</f><v>42</v></c>'
+                    '<c r="C5"><f>SUM(InvoiceTotal)</f><v>42</v></c>'
                     '<c r="D5" t="inlineStr"><is><t>Memo</t></is></c></row></sheetData></worksheet>',
                 )
 
             text = extract_text(path, "xlsx")
+            result = run_docs_search(path.parent, ["InvoiceTotal"])
             preview, _ = extract_redacted_text(path, "xlsx", include_layout=True)
 
         # Text no cell references (left over from earlier edits) is still evidence for keyword search.
-        self.assertEqual(text.split(), ["Quarter", "42", "Memo", "Unused"])
+        self.assertEqual(text.split(), ["Quarter", "SUM(InvoiceTotal)", "42", "Memo", "Unused"])
+        self.assertEqual([Path(hit["path"]).name for hit in result["results"]], ["ledger.xlsx"])
         self.assertEqual(
             preview.splitlines(),
             [

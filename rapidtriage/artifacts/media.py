@@ -507,7 +507,7 @@ class MediaImageProvider:
                 if suffix in AV_EXTENSIONS:
                     kind = "video" if suffix in VIDEO_EXTENSIONS else "audio"
                     yield build_media_av_record(
-                        path, media_kind=kind, source_hashes=queue.hashes,
+                        path, media_kind=kind, hashes=queue.hashes(path),
                         preview_hashes=lambda poster: queue.hashes(poster, sidecar=True),
                         media_hash_profile=self.media_hash_profile,
                     )

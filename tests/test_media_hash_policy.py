@@ -10,6 +10,7 @@ import sqlite3
 import tempfile
 import threading
 import unittest
+import wave
 from collections import Counter
 from contextlib import closing, redirect_stdout
 from pathlib import Path
@@ -116,6 +117,32 @@ class MediaHashPolicyTests(unittest.TestCase):
                 self.assertEqual(row["algorithms"], expected)
                 artifact, = json.loads(output.read_bytes())["artifacts"]
                 self.assertEqual(sorted(artifact["details"]["hashes"]), expected)
+
+    def test_default_cli_hashes_audio_alias_even_when_the_target_has_no_extension(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            source = base / "source"
+            source.mkdir()
+            target = source / "recording"
+            with wave.open(str(target), "wb") as wav:
+                wav.setparams((1, 2, 8000, 0, "NONE", "not compressed"))
+                wav.writeframes(b"\x00\x00" * 32)
+            try:
+                (source / "recording.wav").symlink_to(target.name)
+            except OSError as exc:
+                if os.name != "nt":
+                    raise
+                self.skipTest(f"File symlinks unavailable: {exc}")
+            output = base / "audio.json"
+            with redirect_stdout(io.StringIO()):
+                status = main(["artifacts", str(source), "--kind", "media-image", "--output", str(output)])
+            self.assertEqual(status, 0)
+            artifact, = json.loads(output.read_bytes())["artifacts"]
+            data = target.read_bytes()
+            expected = {name: hashlib.new(name, data, usedforsecurity=False).hexdigest() for name in ("md5", "sha1", "sha256")}
+            self.assertEqual(artifact["details"]["hashes"], expected)
+            audit_row, = json.loads(audit_path_for(output).read_bytes())["provenance"]["media_hash_files"]
+            self.assertEqual(audit_row["algorithms"], sorted(expected))
 
     def test_full_legacy_serialized_rows(self) -> None:
         # Golden SHA-256 values cover all serialized fields, including derived manifests.

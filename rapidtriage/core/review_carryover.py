@@ -119,7 +119,11 @@ COPY_TIME_KEYS = frozenset({"source_file_atime", "source_file_ctime", "source_fi
 # the row already holds came from (System/TimeCreated vs record header; decoded System section).
 # A row of an earlier audit without them is still the same row; when both rows carry one, it
 # keeps counting.
-ADDED_PROVENANCE_DETAIL_KEYS = frozenset({"timestamp_source", "evtx_binxml_status", "evtx_channel_hint_source"})
+_LEGACY_EVTX_TIME = "evtx_legacy_display_timestamp"
+ADDED_PROVENANCE_DETAIL_KEYS = frozenset(
+    {"timestamp_source", "evtx_binxml_status", "evtx_channel_hint_source", _LEGACY_EVTX_TIME}
+)
+_SHA256 = re.compile(r"[0-9a-f]{64}")
 
 
 def _location_bound(key: str, copy_times: bool) -> bool:
@@ -143,6 +147,43 @@ def _without_keys_added_since(row: object, original: object) -> object:
     if row.get("artifact_type") in ("media-video", "media-audio"):
         details = _without_added_poster_reasons(details, before)
     return row if details is row.get("details") else {**row, "details": details}
+
+
+def _legacy_evtx_display_row(row: object, original: Mapping[str, object]) -> Mapping[str, object] | None:
+    """Reconstruct the prior display fields only for evidence at the same byte locator."""
+    if not isinstance(row, Mapping) or row.get("artifact_type") != original.get("artifact_type"):
+        return None
+    details, before = row.get("details"), original.get("details")
+    if not isinstance(details, Mapping) or not isinstance(before, Mapping):
+        return None
+    legacy_time = details.get(_LEGACY_EVTX_TIME)
+    if (
+        not isinstance(legacy_time, str) or not legacy_time
+        or _LEGACY_EVTX_TIME in before or before.get("timestamp") != legacy_time
+        or details.get("timestamp_source") != "record-header"
+        or type(details.get("evtx_record_offset")) is not int
+    ):
+        return None
+    if row["artifact_type"] == "eventlog-event":
+        digest = details.get("evtx_record_sha256")
+        if type(details.get("evtx_record_size")) is not int:
+            return None
+    elif row["artifact_type"] == "eventlog-detection":
+        # Older detections didn't keep a record digest. The complete EVTX
+        # digest plus the unchanged record offset also pins the record bytes.
+        hashes = details.get("source_hashes")
+        digest = hashes.get("sha256") if isinstance(hashes, Mapping) else None
+    else:
+        return None
+    if not isinstance(digest, str) or not _SHA256.fullmatch(digest):
+        return None
+    legacy_details = {key: value for key, value in details.items() if key != _LEGACY_EVTX_TIME}
+    legacy_details["timestamp"] = legacy_time
+    if "event_created_at" in details:
+        legacy_details["event_created_at"] = legacy_time
+    # Whole-row comparison still requires the digest and byte locator to
+    # agree, along with every other value not covered by existing rules.
+    return {**row, "details": legacy_details}
 
 
 def _without_added_poster_reasons(details: Mapping, before: Mapping) -> Mapping:
@@ -231,9 +272,18 @@ def _find_row(
         wanted = original.identity(original_row)
     except (OSError, CaseBookmarkError) as exc:
         return None, f"original-row-unreadable: {exc}"
+
+    def match(row: object, same_pointer: bool) -> str:
+        if replay.identity(row, like=original_row) == wanted:
+            return "same-pointer" if same_pointer else "pointer-corrected"
+        legacy = _legacy_evtx_display_row(row, original_row)
+        if legacy is not None and replay.identity(legacy, like=original_row) == wanted:
+            return "same-evtx-record-display-time-corrected"
+        return ""
+
     try:
-        if replay.identity(replay.row(replay_path, pointer), like=original_row) == wanted:
-            return pointer, "same-pointer"
+        if how := match(replay.row(replay_path, pointer), same_pointer=True):
+            return pointer, how
     except (OSError, CaseBookmarkError):
         pass
     parts = pointer.split("/")
@@ -245,12 +295,13 @@ def _find_row(
     if len(parts) != 3 or parts[1] not in (CASE_SOURCE_ROWS.get(command), *CASE_SOURCE_EXTRA_ROWS.get(command, ())):
         return None, "row-changed"
     matches = [
-        index
+        (index, how)
         for index, row in replay.iter_rows(replay_path, parts[1])
-        if replay.identity(row, like=original_row) == wanted
+        if (how := match(row, same_pointer=False))
     ]
     if len(matches) == 1:
-        return f"/{parts[1]}/{matches[0]}", "pointer-corrected"
+        index, how = matches[0]
+        return f"/{parts[1]}/{index}", how
     return None, "row-ambiguous" if matches else "row-changed"
 
 
