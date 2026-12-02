@@ -279,7 +279,8 @@ def _describe_build(
 ) -> None:
     # A loader can reject an imported module (stale sources or ABI). Keep its metadata
     # visible in doctor while preserving the loader's verdict and the audit schema.
-    candidate = module or sys.modules.get(spec.module)
+    import_name = f"rapidtriage.native.{spec.module}" if spec.key in ("textdup", "collect") else spec.module
+    candidate = module or sys.modules.get(import_name)
     path = getattr(candidate, "__file__", None)
     if not path:
         # Failed imports, including a binary tagged for a different Python interpreter.
