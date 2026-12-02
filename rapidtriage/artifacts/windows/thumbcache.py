@@ -34,6 +34,9 @@ from pathlib import Path
 from ..media import (
     DECODABLE_IMAGE_FORMATS,
     decode_image_bytes,
+    header_pixel_size,
+    pillow_image,
+    pixel_limit_reason,
     safe_thumbnail_preview,
     sniff_image_format,
 )
@@ -355,6 +358,21 @@ def parse_thumbcache_entry(
     if data_format not in DECODABLE_IMAGE_FORMATS:
         entry["decode_status"] = "decoder-unsupported-format"
         entry["decode_reason"] = f"{data_format} 데이터는 번들 디코더가 픽셀로 복원하지 못하는 형식입니다."
+        return entry
+    size = header_pixel_size(data)
+    if size is None:
+        if pillow_image() is None:
+            entry["decode_status"] = "decoder-unavailable"
+            entry["decode_reason"] = "이미지 헤더 크기를 확인하는 Pillow 모듈을 사용할 수 없습니다."
+            return entry
+        entry["decode_status"] = "image-decode-failed"
+        entry["decode_reason"] = "디코더가 이미지 헤더에서 크기를 확인하지 못했습니다."
+        return entry
+    limit_reason = pixel_limit_reason(size)
+    if limit_reason:
+        entry["decode_status"] = "decoder-pixel-limit"
+        entry["decode_reason"] = limit_reason
+        entry["width"], entry["height"] = size
         return entry
     image, decoder, decode_error = decode_image_bytes(data, data_format)
     if image is None:

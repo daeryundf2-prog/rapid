@@ -17,6 +17,7 @@ from unittest import mock
 
 from PIL import Image
 
+from rapidtriage.artifacts import media
 from rapidtriage.artifacts.windows.system import collect_explorer_cache_artifacts
 from rapidtriage.artifacts.windows.thumbcache import (
     ENTRY_HEADER_SIZES,
@@ -122,6 +123,19 @@ class ThumbcacheParserTests(unittest.TestCase):
                     (root / "thumbcache_256.db").write_bytes(blob)
                     inventory = next(collect_explorer_cache_artifacts(root))
                     self.assertIsNone(inventory.details["thumbcache_entry_profile"]["reported_entry_count"])
+
+    def test_pixel_limit_preserves_metadata_without_decoding_embedded_image(self) -> None:
+        data = png_bytes((1, 2, 3), (3, 3))
+        with tempfile.TemporaryDirectory() as temp, mock.patch.object(media, "IMAGE_DECODE_MAX_PIXELS", 4):
+            path = Path(temp) / "thumbcache_256.db"
+            path.write_bytes(build_cache_file([build_cache_entry(entry_hash=1, identifier="demo", data=data)]))
+            with mock.patch("rapidtriage.artifacts.windows.thumbcache.decode_image_bytes", wraps=media.decode_image_bytes) as decoder:
+                entry = parse_thumbcache_file(path)["entries"][0]
+                decoder.assert_not_called()
+            self.assertEqual(entry["decode_status"], "decoder-pixel-limit")
+            self.assertEqual((entry["width"], entry["height"]), (3, 3))
+            self.assertEqual(entry["data_size"], len(data))
+            self.assertNotIn("thumbnail_preview", entry)
 
     def test_parses_header_and_entries(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
