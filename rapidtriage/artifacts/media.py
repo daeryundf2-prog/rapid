@@ -36,7 +36,12 @@ except ImportError:
 from ..core import mediascan_engine
 from ..core.collection_index import native_file_handle, read_current_head
 from ..core.forensic_accuracy import build_accuracy_gate
-from ..core.image_io import PILLOW_OPEN_FORMATS, imread_unicode_safe, webp_header_size
+from ..core.image_io import (
+    PILLOW_HEADER_ONLY_FORMATS,
+    PILLOW_OPEN_FORMATS,
+    imread_unicode_safe,
+    webp_size_from_prefix,
+)
 from ..core.models import ArtifactRecord
 from ..core.native_engines import warn_auto_fallback
 from ..core.submission import compute_hashes
@@ -73,25 +78,22 @@ def decode_pixel_limit(image_module) -> int:
     return limit
 
 
-def header_pixel_size(path: Path) -> tuple[int, int] | None:
-    """(width, height) from the header alone: no pixels decoded, and taken before Pillow's
-    decompression-bomb check, so an image over every limit still reports its size. WebP is parsed
-    natively (Pillow's WebP opener allocates the canvas); other formats by their plugin's header
-    parse, which allocates nothing (audited per format at 9000×9000)."""
+def header_pixel_size(source: Path | bytes) -> tuple[int, int] | None:
+    """Dimensions from the file or embedded image header without decoding pixels.
+
+    WebP needs a native header read because Pillow's WebP opener allocates the canvas.
+    The other supported formats use their header-only plugin factories.
+    """
     try:
-        with open(path, "rb") as handle:
-            prefix = handle.read(16)
-    except OSError:
-        return None
-    if prefix[:4] == b"RIFF" and prefix[8:12] == b"WEBP":
-        return webp_header_size(path)
-    image_module = pillow_image()
-    # A stand-in Image module without the plugin registry (tests) has no header parser to offer.
-    if image_module is None or not hasattr(image_module, "OPEN"):
-        return None
-    try:
-        with open(path, "rb") as handle:
-            for format_id in PILLOW_OPEN_FORMATS:
+        with io.BytesIO(source) if isinstance(source, bytes) else open(source, "rb") as handle:
+            prefix = handle.read(30)
+            if prefix[:4] == b"RIFF" and prefix[8:12] == b"WEBP":
+                return webp_size_from_prefix(prefix)
+            image_module = pillow_image()
+            if image_module is None or not hasattr(image_module, "OPEN"):
+                return None
+            filename = str(source) if isinstance(source, Path) else ""
+            for format_id in PILLOW_HEADER_ONLY_FORMATS:
                 if format_id not in image_module.OPEN:
                     image_module.init()
                 factory, accept = image_module.OPEN.get(format_id, (None, None))
@@ -100,7 +102,7 @@ def header_pixel_size(path: Path) -> tuple[int, int] | None:
                     continue
                 handle.seek(0)
                 try:
-                    image = factory(handle, str(path))
+                    image = factory(handle, filename)
                 except Exception:  # not this format after all
                     continue
                 return int(image.width), int(image.height)
@@ -118,10 +120,10 @@ def pixels_over_ceiling(path: Path, image_module) -> bool:
 def pixel_limit_reason(size: tuple[int, int] | None) -> str:
     """Why the pixels are not decoded (over decode_pixel_limit); "" within it or when the size is unknown."""
     image_module = pillow_image()
-    if size is None or image_module is None:
+    if size is None:
         return ""
     width, height = size
-    limit = decode_pixel_limit(image_module)
+    limit = decode_pixel_limit(image_module) if image_module is not None else IMAGE_DECODE_MAX_PIXELS
     if width * height <= limit:
         return ""
     return (
@@ -355,10 +357,21 @@ class PillowCv2Compat:
         image_module = pillow_image()
         if image_module is None:
             return None
+        # 머리말이 한도를 넘으면 Pillow 에 열게 하지 않는다(경로가 있을 때만 잴 수 있다).
         if pixels_over_ceiling(Path(path), image_module):
             return None
+        return self.open_matrix(path)
+
+    def imdecode_bytes(self, blob: bytes):
+        """Pixels from in-memory bytes (``cv2.imdecode`` equivalent for the Pillow fallback)."""
+        return self.open_matrix(io.BytesIO(blob))
+
+    def open_matrix(self, source):
+        image_module = pillow_image()
+        if image_module is None:
+            return None
         try:
-            with open_evidence_image(image_module, path) as handle:
+            with open_evidence_image(image_module, source) as handle:
                 image = pillow_8bit_gray(handle)
                 if image.mode not in {"L", "RGB", "RGBA"}:
                     image = image.convert("RGBA" if "A" in image.getbands() else "RGB")
@@ -2664,13 +2677,44 @@ def decode_image(path: Path, content_format: str) -> tuple[object | None, str, s
     return None, "", error or "decoder returned no image"
 
 
-def pillow_decode_as_bgr(path: Path) -> tuple[object | None, str]:
+def decode_image_bytes(blob: bytes, content_format: str) -> tuple[object | None, str, str]:
+    """Decode pixels from bytes already in memory; nothing is written to disk.
+
+    Mirrors :func:`decode_image` for payloads carved out of a container (e.g. a
+    thumbcache cache entry), where no standalone image file exists on disk.
+    """
+    if content_format not in DECODABLE_IMAGE_FORMATS:
+        return None, "", ""
+    if isinstance(cv2, PillowCv2Compat):
+        image = cv2.imdecode_bytes(blob)
+        if image is not None:
+            return image, "pillow", ""
+        return None, "", "pillow decoder returned no image"
+    error = ""
+    try:
+        import numpy as np
+
+        image = cv2.imdecode(np.frombuffer(blob, dtype=np.uint8), cv2.IMREAD_UNCHANGED)
+    except Exception as exc:  # decoder errors are recorded, never fatal
+        image = None
+        error = f"{type(exc).__name__}: {exc}"[:200]
+    if image is not None:
+        return image, "opencv", ""
+    if Image is not None:
+        pillow_image, pillow_error = pillow_decode_as_bgr(io.BytesIO(blob))
+        if pillow_image is not None:
+            return pillow_image, "pillow", ""
+        error = error or pillow_error
+    return None, "", error or "decoder returned no image"
+
+
+def pillow_decode_as_bgr(source: Path | io.BytesIO) -> tuple[object | None, str]:
     try:
         import numpy as np
     except ImportError:
         return None, "numpy unavailable for Pillow fallback"
     try:
-        with open_evidence_image(pillow_image(), path) as handle:
+        with open_evidence_image(pillow_image(), source) as handle:
             handle.load()
             image = pillow_8bit_gray(handle)
             bands = image.getbands()

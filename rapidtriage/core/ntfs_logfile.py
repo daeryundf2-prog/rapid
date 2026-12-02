@@ -106,8 +106,10 @@ MFT_TARGET_OPS = frozenset({0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x09, 0x0B, 0x0C
 # their LSNs are remembered so the same record found again later is not emitted twice.
 TAIL_COPY_PAGES = 34
 
-_FILETIME_MIN = 119_600_064_000_000_000  # 1980-01-01
-_FILETIME_MAX = 159_017_436_000_000_000  # 2104-12-31
+# Window a carved $FILE_NAME FILETIME must fall in to be a name record rather than
+# uninitialised bytes; shared with the $I30 slack carver (core.ntfs_indx).
+FILETIME_MIN_PLAUSIBLE = 119_600_064_000_000_000  # 1980-01-01
+FILETIME_MAX_PLAUSIBLE = 159_017_436_000_000_000  # 2104-12-31
 
 
 def operation_label(code: int) -> str:
@@ -145,7 +147,7 @@ def apply_fixups(page: bytes, *, sector_size: int = SECTOR_SIZE) -> bytes:
 
 
 def _filetime_iso(value: int) -> str | None:
-    if not _FILETIME_MIN <= value <= _FILETIME_MAX:
+    if not FILETIME_MIN_PLAUSIBLE <= value <= FILETIME_MAX_PLAUSIBLE:
         return None
     seconds, ticks = divmod(value, 10_000_000)
     moment = dt.datetime(1601, 1, 1, tzinfo=dt.timezone.utc) + dt.timedelta(seconds=seconds, microseconds=ticks // 10)
@@ -168,7 +170,7 @@ def file_name_candidates(data: bytes, *, limit: int = MAX_NAME_CANDIDATES) -> li
         namespace = data[position + 65]
         if 0 < name_length and namespace <= 3 and position + 66 + 2 * name_length <= len(data):
             times = struct.unpack_from("<QQQQ", data, position + 8)
-            if all(_FILETIME_MIN <= value <= _FILETIME_MAX for value in times):
+            if all(FILETIME_MIN_PLAUSIBLE <= value <= FILETIME_MAX_PLAUSIBLE for value in times):
                 raw = data[position + 66 : position + 66 + 2 * name_length]
                 try:
                     name = raw.decode("utf-16le")
