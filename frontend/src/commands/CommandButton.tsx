@@ -1,6 +1,8 @@
+import { useEffect, useRef, useState } from "react";
 import { DisabledReason } from "../a11y";
 import { Icon, isIconName } from "../icons";
 import { keyLabel } from "../shortcuts";
+import { BUTTON_CONFIRMATION_MS } from "../tokens/motion";
 import { useCommandState } from "./registry";
 
 /**
@@ -23,7 +25,7 @@ export interface CommandButtonProps {
   /** Visible text; defaults to the command label. Icon-only when `iconOnly`. */
   label?: string;
   iconOnly?: boolean;
-  variant?: "default" | "primary" | "ghost";
+  variant?: "default" | "primary" | "ghost" | "danger";
   className?: string;
   /** Extra attributes for tests / e2e. */
   testId?: string;
@@ -40,7 +42,26 @@ export interface CommandButtonProps {
  * or, when `disabledReason` is set, stays focusable with aria-disabled and a
  * reason tooltip (a11y DisabledReason).
  */
-export function CommandButton({
+export function CommandButton(props: CommandButtonProps) {
+  return <CommandButtonView key={props.command} {...props} />;
+}
+
+// These handlers catch their own errors and announce the outcome. A resolved
+// command only means their handler finished, so keep their own confirmation.
+const SELF_REPORTED_COMMANDS = new Set([
+  "case.sample",
+  "derived.copy-citation",
+  "derived.rebuild",
+  "export.case-report",
+  "export.reviewer-bundle",
+  "export.submission-manifest",
+  "export.validation-package",
+]);
+
+const FEEDBACK_ICONS = { pending: "clock", success: "check", failure: "error", idle: undefined } as const;
+type Feedback = keyof typeof FEEDBACK_ICONS;
+
+function CommandButtonView({
   command,
   label,
   iconOnly,
@@ -50,7 +71,40 @@ export function CommandButton({
   showReason,
 }: CommandButtonProps) {
   const { command: cmd, disabledReason, run } = useCommandState(command);
+  const [feedback, setFeedback] = useState<Feedback>("idle");
+  const running = useRef(false);
+  useEffect(() => {
+    if (feedback !== "success" && feedback !== "failure") return;
+    const timer = window.setTimeout(() => setFeedback("idle"), BUTTON_CONFIRMATION_MS);
+    return () => window.clearTimeout(timer);
+  }, [feedback]);
+
+  async function activate() {
+    if (running.current) return;
+    running.current = true;
+    setFeedback("pending");
+    // Opening a dialog, navigation and a cancelled prompt all settle in the
+    // same turn. Only confirm success when the user actually waited for work.
+    let waited = false;
+    const turn = window.setTimeout(() => {
+      waited = true;
+    }, 0);
+    try {
+      const result = await run();
+      if (!result.ok) {
+        setFeedback("failure");
+      } else {
+        setFeedback(waited && !SELF_REPORTED_COMMANDS.has(command) ? "success" : "idle");
+      }
+    } finally {
+      window.clearTimeout(turn);
+      running.current = false;
+    }
+  }
+
   const text = label ?? cmd?.label ?? command;
+  const icon = cmd?.icon && isIconName(cmd.icon) ? cmd.icon : undefined;
+  const feedbackIcon = FEEDBACK_ICONS[feedback];
   const hint = cmd?.shortcut ? `${text} (${keyLabel(cmd.shortcut)})` : text;
   const classes = [
     "button",
@@ -68,17 +122,23 @@ export function CommandButton({
         type="button"
         className={classes}
         data-command={command}
+        data-feedback={feedback === "idle" ? undefined : feedback}
+        aria-busy={feedback === "pending" || undefined}
+        aria-disabled={feedback === "pending" || undefined}
         data-testid={testId}
         aria-label={iconOnly ? text : undefined}
         aria-keyshortcuts={cmd?.shortcut}
         title={disabledReason ? undefined : hint}
-        onClick={() => {
-          void run();
-        }}
+        onClick={activate}
       >
-        {cmd?.icon && isIconName(cmd.icon) ? <Icon name={cmd.icon} /> : null}
+        {icon ? <Icon name={feedbackIcon ?? icon} /> : null}
         {iconOnly ? null : <span>{text}</span>}
         {iconOnly ? null : <KeyCap shortcut={cmd?.shortcut} />}
+        {!icon && feedbackIcon && (
+          <span className="button-feedback" aria-hidden="true">
+            <Icon name={feedbackIcon} />
+          </span>
+        )}
       </button>
     </DisabledReason>
   );

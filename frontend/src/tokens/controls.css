@@ -321,7 +321,7 @@ input[type="radio"]:disabled:checked {
   gap: 6px;
   height: var(--control-h);
   padding: 0 var(--space-3);
-  border: 1px solid var(--line-subtle);
+  border: 1px solid var(--button-edge);
   border-radius: var(--radius);
   background: var(--surface-2);
   color: var(--text);
@@ -334,9 +334,9 @@ input[type="radio"]:disabled:checked {
   cursor: pointer;
   user-select: none;
   transition:
-    background-color var(--motion) var(--ease),
-    border-color var(--motion) var(--ease),
-    color var(--motion) var(--ease);
+    background-color var(--button-press) var(--ease),
+    border-color var(--button-press) var(--ease),
+    color var(--button-press) var(--ease);
 }
 
 .button svg,
@@ -354,6 +354,7 @@ input[type="radio"]:disabled:checked {
 
 .button:active:where(:not(:disabled, [aria-disabled="true"])) {
   background: var(--surface-1);
+  box-shadow: inset 0 0 0 1px currentColor;
 }
 
 .button.roomy {
@@ -393,17 +394,25 @@ input[type="radio"]:disabled:checked {
 .button.ghost:active:where(:not(:disabled, [aria-disabled="true"])),
 .icon-btn:active:where(:not(:disabled, [aria-disabled="true"])) {
   background: var(--surface-3);
+  box-shadow: inset 0 0 0 1px currentColor;
 }
 
-.button.danger {
-  border-color: var(--danger);
-  background: var(--danger);
-  color: var(--on-accent);
-  font-weight: 600;
+/* A quiet outline for destructive commands. Exclusion retains its grey verdict
+   colour (and the existing selected chip fill). */
+.button:is(.danger, [data-command="case.delete"]):where(:not(:disabled, [aria-disabled="true"])) {
+  border-color: var(--button-delete-edge);
+  background: var(--surface-1);
+  color: var(--button-delete-edge);
 }
 
-.button.danger:hover:where(:not(:disabled, [aria-disabled="true"])) {
-  background: color-mix(in srgb, var(--danger) 88%, var(--text));
+.button:is(.danger, [data-command="case.delete"]):hover:where(:not(:disabled, [aria-disabled="true"])) {
+  background: var(--surface-2);
+}
+
+.button:is([data-command="review.undo"], [data-command$=".excluded"], [data-status-button="excluded"]):where(
+  :not(:disabled, [aria-disabled="true"], [aria-pressed="true"])
+) {
+  border-color: var(--button-review-edge);
 }
 
 /* Toggle buttons (aria-pressed) — status toggles keep status.css's fill. */
@@ -439,23 +448,65 @@ input[type="radio"]:disabled:checked {
 /* Disabled (review #4): an outline, never a fill — an enabled button is filled (surface-2 /
    accent), a disabled one is a dashed outline on the bare surface with --disabled-text, so the
    two never read alike (on dark, --disabled-bg equals the enabled surface-2 fill). */
-.button:is(:disabled, [aria-disabled="true"]),
-.button:is(.primary, .danger, .ghost):is(:disabled, [aria-disabled="true"]),
+.button:is(:disabled, [aria-disabled="true"]):where(:not([aria-busy="true"])),
+.button:is(.primary, .danger, .ghost):is(:disabled, [aria-disabled="true"]):where(:not([aria-busy="true"])),
 .icon-btn:is(:disabled, [aria-disabled="true"]) {
   border-color: var(--line);
   border-style: dashed;
   background: transparent;
   color: var(--disabled-text);
-  font-weight: 500;
   cursor: not-allowed;
 }
 
-.button.ghost:disabled,
-.button.ghost[aria-disabled="true"],
-.icon-btn:disabled,
-.icon-btn[aria-disabled="true"] {
-  border-color: transparent;
-  background: transparent;
+.button[data-command] {
+  position: relative;
+}
+
+/* Overlay feedback without changing the intrinsic width or accessible name.
+   Buttons that already have an icon keep their label throughout. */
+.button:has(> .button-feedback) > :not(.button-feedback) {
+  opacity: 0;
+}
+
+.button-feedback {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+
+.button[aria-busy="true"] {
+  cursor: progress;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* During a wait the clock remains readable, with a small progress line.
+     Delete, exclude and undo always use the stationary clock. */
+  .button[data-feedback="pending"]:not(
+    .danger,
+    [data-command="case.delete"],
+    [data-command="review.undo"],
+    [data-command$=".excluded"]
+  )::after {
+    content: "";
+    position: absolute;
+    inset: auto 18% 2px;
+    height: 2px;
+    border-radius: var(--radius);
+    background: currentColor;
+    pointer-events: none;
+    animation: button-progress var(--button-progress) ease-in-out infinite alternate;
+  }
+}
+
+@keyframes button-progress {
+  from {
+    clip-path: inset(0 65% 0 0);
+  }
+  to {
+    clip-path: inset(0 0 0 65%);
+  }
 }
 
 /* --- segmented control (columns / thumbnails / chat / histogram; viewer modes) --- */
