@@ -1,1 +1,0 @@
-import{er as e,sc as t}from"./index-DbIdpRl0.js";async function n(){let e=await t(`/api/question-packs`);return{packs:Array.isArray(e.packs)?e.packs:[],categories:Array.isArray(e.categories)?e.categories:[],limits:Array.isArray(e.limits)?e.limits:[]}}export{n as listQuestionPacks,e as searchFromQuestion};
