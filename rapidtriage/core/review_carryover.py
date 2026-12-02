@@ -102,18 +102,24 @@ class _Rows:
         normalized = self._normalize(_without_engine_provenance(row))
         return json.dumps(normalized, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str)
 
-    def _normalize(self, value: object) -> object:
+    def _normalize(self, value: object, *, event_details: bool = False) -> object:
         if isinstance(value, str):
             for prefix, token in self.replacements:
                 value = value.replace(prefix, token)
             return value
         if isinstance(value, Mapping):
             copy_times = value.get("time_origin") == "acquisition-copy"
-            return {
-                self._normalize(key): self._normalize(item)
-                for key, item in value.items()
-                if not _location_bound(str(key), copy_times)
-            }
+            event_row = str(value.get("artifact_type") or "").startswith("eventlog-")
+            result = {}
+            for key, item in value.items():
+                # EventData field names and values come from the evidence. A field named
+                # artifact_id, or a path written in an event, survives relocation literally.
+                if event_details and (key in ("data", "event_data", "evtx_binxml", "binxml_system_fields")
+                                      or str(key).startswith(("event_data_", "binxml_event_data_", "binxml_user_data_"))):
+                    result[key] = item
+                elif not _location_bound(str(key), copy_times):
+                    result[self._normalize(key)] = self._normalize(item, event_details=event_row and key == "details")
+            return result
         if isinstance(value, list):
             return [self._normalize(item) for item in value]
         return value
