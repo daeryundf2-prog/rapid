@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime as dt
 from collections.abc import Iterator, Mapping
 
+from ..content_signatures import ARCHIVE_CONTENT_KINDS
 from .base import (
     FlagContext,
     RowRef,
@@ -23,7 +24,6 @@ from .base import (
 
 ARCHIVES = select(types={"archive-file-inventory", "archive-entry", "archive-inventory"})
 SIGNATURE_ROWS = select(types={"file-signature-mismatch"})
-ARCHIVE_SIGNATURES = frozenset({"zip", "zip-ooxml", "7z", "7zip", "rar", "rar5", "gzip", "gz", "cab", "xz", "bzip2", "bz2", "tar", "alz", "egg", "lzh"})
 ZIP_FAMILY_EXTENSIONS = frozenset(
     {
         "zip", "docx", "docm", "dotx", "xlsx", "xlsm", "pptx", "pptm", "hwpx", "odt", "ods", "odp", "epub", "jar", "apk", "aab", "xpi",
@@ -40,6 +40,32 @@ def profile(row: RowView) -> Mapping[str, object]:
 
 def archive_encrypted(row: RowView) -> bool:
     return bool(row.number("encrypted_entry_count")) or as_bool(row.get("encrypted")) is True
+
+
+def mismatch_archive_kind(row: RowView) -> str | None:
+    kind = row.text("detected_signature_kind").lower()
+    if kind in ARCHIVE_CONTENT_KINDS:
+        return kind
+    if row.text("detected_content_basis") != "heuristic":
+        return None
+
+    # The collector preserves the first 16 bytes even for an unrecognized kind.
+    try:
+        header = bytes.fromhex(row.text("header_hex")[:32])
+    except ValueError:
+        return None
+    from ..files import detect_category_magic
+
+    header_kind = detect_category_magic(header, "")
+    if header_kind in {"xz", "cab", "alz"}:
+        return header_kind
+    # Printable category markers alone also occur in plain text.
+    if header_kind == "egg" and header[4:6] == b"\x00\x01" and header[10:14] == bytes(4):
+        return header_kind
+    if header_kind == "bzip2" and b"1" <= header[3:4] <= b"9":
+        if header[4:10] in (b"1AY&SY", bytes.fromhex("177245385090")):  # block or end marker
+            return header_kind
+    return None
 
 
 @register("archives.enc_archive_with_exfil")
@@ -115,8 +141,8 @@ class ExtensionMismatchContainer(Rule):
     selector = SIGNATURE_ROWS
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
-        kind = row.text("detected_signature_kind").lower()
-        if kind not in ARCHIVE_SIGNATURES:
+        kind = mismatch_archive_kind(row)
+        if kind is None:
             return None
         ext = row.text("actual_extension").lower().lstrip(".") or extension(row.path())
         if ext in ZIP_FAMILY_EXTENSIONS:
@@ -168,8 +194,10 @@ class SfxExecutable(Rule):
             return RuleResult(evidence(file=base_name(row.path())))
         if row.type == "file-signature-mismatch":
             ext = row.text("actual_extension").lower().lstrip(".") or extension(row.path())
-            if ext == "exe" and row.text("detected_signature_kind").lower() in ARCHIVE_SIGNATURES:
-                return RuleResult(evidence(file=base_name(row.path()), signature=row.text("detected_signature_kind")))
+            if ext == "exe":
+                kind = mismatch_archive_kind(row)
+                if kind is not None:
+                    return RuleResult(evidence(file=base_name(row.path()), signature=kind))
         return None
 
 
