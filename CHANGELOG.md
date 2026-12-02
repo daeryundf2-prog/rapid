@@ -606,6 +606,67 @@
   System time against the stored field, and XLSX phonetic annotations remain searchable
   without being presented as cell values.
 
+- Integration review compatibility: preserve all three digests for in-root audio
+  aliases, carry review decisions on the same partial EVTX record after the time
+  display correction, and retain cached XLSX formulas in search. Quick ranges
+  now disclose case-wide counts without clearing the selected timeline family.
+
+- ESE (`ese_native.py`): a column with a catalog DefaultValue that a record
+  did not store raised `TypeError` (the parsed default was parsed again), so
+  one such record ended the whole `windows-execution` kind (`failed-isolated`,
+  0 rows, amcache/BAM rows included). The catalog keeps the raw default bytes
+  and the record decode parses them once, as stored data. A Bit or UnsignedByte
+  default of `0x00` now gives `False`/`0`; it used to come out as `None` (the
+  value was dropped).
+  One structurally corrupt record (odd first multi-value offset →
+  `struct.error`; tagged region before the record start → `IndexError`, also
+  for small-page tags without an extended flag byte, which used to read the
+  record's leading bytes as a tagged value) no longer ends the table walk: it
+  is yielded at its page/tag/offset with no values and the marker
+  `record-structure-invalid:<error>`, and counted in
+  `EseDatabase.record_failures`. SRUDB `native_ese_catalog` reports
+  `undecodable_record_count`/`undecodable_records` (also per table, walk
+  `partial`), `decode_status: partial` and validation/coverage
+  `ese-partial-decode-records-undecodable`; the record's `srum-schema-row` has
+  `row_level_decoding_available: false`, `supported: false`, `coverage_status:
+  native-ese-record-undecodable`. WebCache counts the record in the
+  container's `row_count`/`error_count`/`undecodable_record_count` and keeps
+  the other rows; Windows Mail `ese_tables[].records_undecodable`.
+  A corrupt catalog record no longer fails the database and never shifts
+  columns. Columns and long-value trees attach to their table by ObjidTable
+  (not catalog order). A catalog record is not applied when it cannot be
+  decoded (`catalog-record-undecodable:`), has a type outside 1..7
+  (`catalog-record-unknown-type:`), is off the MSysObjects primary-key order
+  `+ObjidTable +Type +Id` — not on every longest increasing run of keys, so
+  one flipped ObjidTable/Type/Id byte, and both records where two could be the
+  wrong one (`catalog-record-out-of-key-order:`) — or names no table
+  (`catalog-columns-without-table:`); the tables around it and the table it
+  names become `catalog_incomplete`, as does a table with a duplicate column
+  id. Fixed columns are read at the
+  catalog `RecordOffset` ESE stores for each of them (a deleted fixed column
+  may be gone from the catalog, so summing the remaining sizes was wrong
+  there). Stored offsets are checked: fixed identifier 1 sits at 4 and each
+  next identifier right after the previous column, so only an identifier gap
+  may leave a hole; from the first break of that chain to the end of its run
+  of consecutive identifiers (`fixed-record-offset-mismatch:<id>`) and for
+  both columns of an overlap (`fixed-record-offset-overlap:<id>:<id>`) values
+  are withheld, and a column reaching past a record's fixed data gets no value
+  and `<column>:fixed-value-beyond-fixed-data`. Without stored offsets the
+  summed offset is used only while fixed identifiers run 1..n, and a gap
+  (`fixed-column-identifier-gap:<n>`) withholds every fixed column after it.
+  Rows of a `catalog_incomplete` table carry
+  `table-catalog-incomplete`; withheld values are marked
+  `<column>:fixed-offset-untrusted` (`unreadable_values` status
+  `catalog-incomplete-fixed-offset-untrusted`) instead of reading a
+  neighbour's bytes. SRUM: `catalog_anomaly_count`/`catalog_anomalies`,
+  `decode_status: partial`, table `walk_status: catalog-incomplete`,
+  validation/coverage `ese-partial-decode-catalog-incomplete`, rows
+  `row_level_decoding_available: false`, `coverage_status:
+  native-ese-row-decode-catalog-incomplete`. Windows.edb catalog probe:
+  `catalog_status: incomplete`, `catalog_decoded: false`,
+  `catalog_record_failure_count`, `catalog_anomaly_count`,
+  `catalog_incomplete_tables`, per-table `catalog_incomplete`
+  (`tests/test_ese_default_and_record_containment.py`).
 - A rule file or known-good feed approved for a run was re-opened by path
   when the run used it, so the file read could differ from the one approved
   (D30 #16). Run requests now carry the approved identity (device, inode,
@@ -724,7 +785,6 @@
   unresolved. Stem-only sidecars apply to a unique image, including in the OCR queue.
   Non-image siblings no longer mask a sidecar. Directory lookups avoid repeated scans
   where timestamp precision supports reuse (#146, #165).
-
 - `--replay-audit` warned about another native engine build (`빌드 SHA-256
   기록 …, 현재 …`) for an engine whose build made no row on either side: an
   engine pinned to `python` (the audit still records the loaded build) and
