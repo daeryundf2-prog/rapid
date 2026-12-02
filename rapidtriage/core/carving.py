@@ -6,10 +6,12 @@ import io
 import json
 import os
 import tempfile
+import unicodedata
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TypedDict
 
 from . import carving_formats as formats
 from .docs import write_result
@@ -326,6 +328,8 @@ def run_bounded_carving(
 ) -> dict[str, object]:
     input_root = resolve_input_root(root)
     source_root = input_root.root_path.resolve()
+    if source_root.is_file():
+        source_root = _directory_entry_path(source_root)
     if max_scan_bytes < 1 or max_carve_bytes < 1 or max_candidates < 1:
         raise CarvingError("carving caps must be positive integers")
 
@@ -363,7 +367,7 @@ def run_bounded_carving(
             continue
         key = _source_key(path, source_root)
         try:
-            source_stamps[key] = _source_stamp(path.stat())
+            source_stamps[key] = _source_stamp(path.stat(), path)
         except OSError as exc:
             source_stamps[key] = None
             source_errors[key] = f"stat-error:{exc}"
@@ -588,13 +592,13 @@ class _Claims:
 
 
 @contextmanager
-def _open_source(path: Path, stamp: dict[str, int] | None):
+def _open_source(path: Path, stamp: _SourceStamp | None):
     with path.open("rb") as handle:
-        if stamp is not None and _source_stamp(os.fstat(handle.fileno())) != stamp:
+        if stamp is not None and _source_stamp(os.fstat(handle.fileno()), path) != stamp:
             raise CarvingError(f"input source changed before scan: {path}")
         yield handle
         if stamp is not None and (
-            _source_stamp(os.fstat(handle.fileno())) != stamp or _source_stamp(path.stat()) != stamp
+            _source_stamp(os.fstat(handle.fileno()), path) != stamp or _source_stamp(path.stat(), path) != stamp
         ):
             raise CarvingError(f"input source changed during scan: {path}")
 
@@ -692,7 +696,7 @@ def _scan_source(
     max_carve_bytes: int,
     remaining: int,
     signatures: Sequence[CarvingSignature],
-    expected_stamp: dict[str, int] | None = None,
+    expected_stamp: _SourceStamp | None = None,
     expected_sha256: str | None = None,
     check_cancel: Callable[[], None] | None = None,
     on_entry: Callable[[dict[str, object]], None] | None = None,
@@ -1203,8 +1207,39 @@ def _config_fingerprint(
     return hashlib.sha256(material.encode("utf-8")).hexdigest()
 
 
-def _source_stamp(info: os.stat_result) -> dict[str, int]:
-    return {"size": info.st_size, "mtime_ns": info.st_mtime_ns, "device": info.st_dev, "inode": info.st_ino}
+def _directory_entry_path(path: Path) -> Path:
+    """Recover the stored spelling when the filesystem accepts a case alias."""
+    folded = unicodedata.normalize("NFC", path.name).casefold()
+    candidates = []
+    with os.scandir(path.parent) as siblings:
+        for sibling in siblings:
+            if sibling.name == path.name:
+                return path
+            if unicodedata.normalize("NFC", sibling.name).casefold() == folded:
+                candidates.append(Path(sibling.path))
+    # Resolve an alias only after ruling out an exact name (case-sensitive hard links).
+    identity = path.lstat()
+    return next((p for p in candidates if os.path.samestat(p.lstat(), identity)), path)
+
+
+class _LinkStamp(TypedDict, total=False):
+    link_target: str
+
+
+class _SourceStamp(_LinkStamp):
+    size: int
+    mtime_ns: int
+    device: int
+    inode: int
+
+
+def _source_stamp(info: os.stat_result, path: Path) -> _SourceStamp:
+    stamp: _SourceStamp = {
+        "size": info.st_size, "mtime_ns": info.st_mtime_ns, "device": info.st_dev, "inode": info.st_ino,
+    }
+    if path.is_symlink():
+        stamp["link_target"] = os.readlink(path)
+    return stamp
 
 
 def _audit_resume_refusal(output_dir: Path, root: Path, error: CarvingError) -> None:
@@ -1220,7 +1255,7 @@ def _audit_resume_refusal(output_dir: Path, root: Path, error: CarvingError) -> 
 
 def _load_checkpoint(
     checkpoint_path: Path, fingerprint: str, root: Path,
-    source_stamps: dict[str, dict[str, int] | None], max_scan_bytes: int, source_errors: dict[str, str],
+    source_stamps: dict[str, _SourceStamp | None], max_scan_bytes: int, source_errors: dict[str, str],
 ) -> dict[str, object]:
     try:
         state = json.loads(checkpoint_path.read_text(encoding="utf-8"))
@@ -1304,7 +1339,7 @@ def _write_checkpoint(
     fingerprint: str,
     *,
     root: Path,
-    source_stamps: dict[str, dict[str, int] | None],
+    source_stamps: dict[str, _SourceStamp | None],
     scanned_hashes: dict[str, str],
     completed_sources: set[str],
     entries: Sequence[dict[str, object]],
