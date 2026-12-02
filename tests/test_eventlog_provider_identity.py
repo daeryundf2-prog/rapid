@@ -1,5 +1,5 @@
-from pathlib import Path
 import unittest
+from pathlib import Path
 
 from rapidtriage.artifacts.windows import eventlog
 
@@ -45,3 +45,28 @@ class ProviderIdentityTests(unittest.TestCase):
         other = self.export(ProviderName="Fixture-defender-x", catalog=catalog, **fields)
         self.assertEqual(known["message_rendering"]["status"], "rendered-provider-catalog-template")
         self.assertEqual(other["message_rendering"]["status"], "no-template-available")
+
+    def test_service_install_account_and_rule_follow_the_classified_provider(self):
+        scm = "{555908D1-A6D7-4695-8E1E-26931D2012F4}"
+        other_guid = "{00000000-0000-0000-0000-000000000001}"
+        for name, guid, is_scm in (
+            (eventlog.PROVIDER_SERVICE_CONTROL_MANAGER, other_guid, True),
+            ("MICROSOFT-WINDOWS-SERVICE CONTROL MANAGER", "", True),
+            ("", scm, True),
+            ("", "", True),
+            ("Fixture", scm, False),
+            ("", other_guid, False),
+        ):
+            with self.subTest(name=name, guid=guid):
+                details = self.export(
+                    EventID=7045, Channel="System", ProviderName=name, ProviderGuid=guid,
+                    ServiceName="sample", AccountName="run-as",
+                )
+                row = eventlog.event_record(Path("sample.json"), "eventlog-event", details)
+                detections = eventlog.build_builtin_detection_records([row])
+                self.assertEqual(
+                    (details["event_category"], details["user_name"], details["service_account_name"],
+                     [record.details["rule"]["id"] for record in detections]),
+                    ("service-installed", "", "run-as", ["RT-EVTX-SERVICE-INSTALLED"])
+                    if is_scm else ("event", "run-as", "", []),
+                )
