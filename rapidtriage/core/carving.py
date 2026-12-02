@@ -7,6 +7,7 @@ import json
 import os
 import tempfile
 import unicodedata
+import uuid
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
@@ -350,7 +351,7 @@ def run_bounded_carving(
     checkpoint_path = output_dir / CARVE_CHECKPOINT_NAME
     # Do not feed a nested destination's own reports or extracts back into its scan.
     generated = {
-        checkpoint_path, checkpoint_path.with_suffix(".json.tmp"),
+        checkpoint_path, checkpoint_path.with_suffix(".json.tmp"), checkpoint_path.with_suffix(".jsonl"),
         output_dir / "rapidtriage-carve.json", output_dir / "rapidtriage-carve.json.tmp",
         output_dir / "rapidtriage-carve.audit.json",
         output_dir / CARVE_RESUME_AUDIT,
@@ -410,13 +411,29 @@ def run_bounded_carving(
         raise CarvingError(f"carving root does not exist: {source_root}")
     output_dir.mkdir(parents=True, exist_ok=True)
 
+    journal = checkpoint_path.with_suffix(".jsonl")
+    generation = uuid.uuid4().hex
+    first_file = True
+    start_journal = True
+
     def save_progress(*, complete: bool = False) -> None:
         _write_checkpoint(
             checkpoint_path, fingerprint, root=source_root, source_stamps=source_stamps,
             scanned_hashes=scanned_hashes, completed_sources=completed_sources, entries=entries,
             skipped=list(failed.values()), scanned_files=scanned_files, scanned_bytes=scanned_bytes,
-            complete=complete,
+            complete=complete, generation=generation,
         )
+
+    def save_file(key: str, rows: list, scanned: int, failure=None) -> None:
+        nonlocal first_file, start_journal
+        if first_file:
+            # Preserve a standalone first-file checkpoint, including legacy resume
+            # state. Later records contain only the file that just finished.
+            save_progress()
+            first_file = False
+        else:
+            _append_progress(journal, generation, start_journal, key, rows, scanned, failure)
+            start_journal = False
 
     # Pin every newly readable window before processing any of its candidates.
     # An unreadable source has an explicit failure record until it can be pinned.
@@ -477,7 +494,7 @@ def run_bounded_carving(
             if isinstance(exc, CarvingError):
                 raise
             failed[str(path)] = {"path": str(path), "reason": f"scan-io-error:{exc}"}
-            save_progress()
+            save_file(source_key, [], 0, failed[str(path)])
             continue
         failed.pop(str(path), None)
         scanned_files += 1
@@ -485,7 +502,7 @@ def run_bounded_carving(
         entries.extend(file_entries)
         completed_sources.add(source_key)
         cap_reached = len(entries) >= max_candidates
-        save_progress()
+        save_file(source_key, file_entries, file_scanned)
 
     unprocessed = [
         {"path": str(path), "reason": "candidate-cap-reached"}
@@ -539,7 +556,10 @@ def run_bounded_carving(
     }
     with _atomic_output(output_dir / "rapidtriage-carve.json") as tmp:
         write_result(payload, tmp)
+    # A distinct generation makes any prior journal stale even if cleanup is interrupted.
+    generation = uuid.uuid4().hex
     save_progress(complete=not failed)
+    journal.unlink(missing_ok=True)
     return payload
 
 
@@ -1307,6 +1327,8 @@ def _load_checkpoint(
         if recorded[key] != source_stamps[key] and not (key in missing and recorded[key] is None):
             raise CarvingError(f"cannot resume: input source changed: {root / key}")
     _validate_progress(state, root, sources, source_stamps, max_scan_bytes, max_candidates, extract)
+    if _replay_progress(checkpoint_path.with_suffix(".jsonl"), state, root):
+        _validate_progress(state, root, sources, source_stamps, max_scan_bytes, max_candidates, extract)
     if missing:
         unreadable = {
             row["path"] for row in state.get("skipped", [])
@@ -1409,6 +1431,61 @@ def _validate_progress(
         raise error
 
 
+def _append_progress(
+    journal: Path, generation: str, first: bool, key: str, entries: list,
+    scanned: int, failure: dict | None,
+) -> None:
+    record = {"source": key, "entries": entries, "scanned": scanned, "failure": failure}
+    data = (json.dumps(record, ensure_ascii=False) + "\n").encode("utf-8")
+    with journal.open("wb" if first else "ab") as handle:
+        if first:
+            data = (generation + "\n").encode("ascii") + data
+        if handle.write(data) != len(data):
+            raise OSError("short write in carving progress journal")
+        handle.flush()
+        os.fsync(handle.fileno())
+    if first:
+        _sync_directory(journal.parent)
+
+
+def _replay_progress(journal: Path, state: dict, root: Path) -> bool:
+    generation = state.get("generation")
+    if generation is None or not journal.exists():
+        return False
+    try:
+        with journal.open("rb") as handle:
+            if handle.readline() != (generation + "\n").encode("ascii"):
+                return False  # A standalone checkpoint superseded this journal.
+            failures = {row["path"]: row for row in state["skipped"]}
+            completed = set(state["completed_sources"])
+            for line in handle:
+                if not line.endswith(b"\n"):
+                    break  # Uncommitted tail. Its source will be retried.
+                record = json.loads(line)
+                key = record["source"]
+                path = str(root / key)
+                if key not in state["source_stamps"] or key in completed:
+                    raise ValueError("unexpected source in progress journal")
+                failure = record["failure"]
+                if failure is not None:
+                    if failure["path"] != path or record["entries"] or record["scanned"] != 0:
+                        raise ValueError("invalid failed source in progress journal")
+                    failures[path] = failure
+                    continue
+                if any(row["source_path"] != path for row in record["entries"]):
+                    raise ValueError("invalid entries in progress journal")
+                completed.add(key)
+                state["completed_sources"].append(key)
+                state["entries"].extend(record["entries"])
+                state["scanned_files"] += 1
+                state["scanned_bytes"] += record["scanned"]
+                failures.pop(path, None)
+            state["skipped"] = list(failures.values())
+            return True
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        raise CarvingError(f"cannot resume: invalid carve progress journal: {exc}") from exc
+
+
 def _write_checkpoint(
     checkpoint_path: Path,
     fingerprint: str,
@@ -1422,9 +1499,11 @@ def _write_checkpoint(
     scanned_files: int,
     scanned_bytes: int,
     complete: bool = False,
+    generation: str,
 ) -> None:
     state = {
         "schema": CARVE_CHECKPOINT_SCHEMA,
+        "generation": generation,
         "config_fingerprint": fingerprint,
         "root": str(root),
         "source_stamps": source_stamps,
