@@ -46,6 +46,7 @@
   gives the reason). The case report and the case-DB report export add an opt-in
   "분석 메모(참고)" appendix that keeps facts apart from analyst interpretation. Local only:
   no LLM summaries or embeddings. See `docs/ai-action-api.md` (#211).
+- Prefetch uses the staged rapid-memscan XPRESS Huffman decoder for bounded MAM streams. The Python decoder remains available through `RAPIDTRIAGE_MEMSCAN_ENGINE=python`.
 - The streaming Prefetch, registry, recent-files and shellbags collectors can use rapidcore for JSONL encoding and profile folding. Select the Python writer with `RAPIDTRIAGE_ROW_ENGINE=python`.
 - The `herdr-sessions` collector reads terminal layouts, named sessions and recovery
   copies. Each pane identifies its workspace, tab, working directory, worktree and
