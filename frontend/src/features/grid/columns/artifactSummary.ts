@@ -72,18 +72,18 @@ const PREVIEW_LABELS = [
   ["user", "user_name"],
 ] as const;
 
-// Older rows may have only a flattened preview. Recognize the ordered provider/channel header.
+// Compact summaries historically abbreviate this flattened header. The message column needs provenance.
 const LEGACY_PREVIEW_HEADER =
   /^provider=[^|]* \| channel=[^|]* \| (?:computer=[^|]* \| )?(?:command=[^|]* \| )?(?:process=[^|]* \| )?(?:source_ip=[^|]* \| )?(?:user=[^|]* \| )?/;
 
-function eventMessage(details: Details): string {
+export function eventMessage(details: Details, view: "message" | "summary"): string {
   const rendered = firstStr(details, ["message", "rendered_message"]);
-  if (rendered) return clip(rendered);
+  if (rendered) return rendered;
 
   const raw = str(details.event_message);
   const source = isRecord(details.message_rendering) ? details.message_rendering.message_source : null;
   if (details.evtx_binxml_status === "decoded" || (source && source !== "binxml-rendered-preview")) {
-    return clip(raw);
+    return raw;
   }
   if (source === "binxml-rendered-preview" || details.parser === "windows-eventlog-evtx-native") {
     const indicators = isRecord(details.native_indicators) ? details.native_indicators : details;
@@ -93,12 +93,12 @@ function eventMessage(details: Details): string {
       const prefix = `${label}=${value} | `;
       if (value && body.startsWith(prefix)) body = body.slice(prefix.length);
     }
-    return clip(body);
+    return body;
   }
-  if (!details.parser && !details.source_format) {
-    return clip(raw.replace(LEGACY_PREVIEW_HEADER, ""));
+  if (view === "summary" && !details.parser && !details.source_format) {
+    return raw.replace(LEGACY_PREVIEW_HEADER, "");
   }
-  return clip(raw);
+  return raw;
 }
 
 /**
@@ -160,7 +160,7 @@ export function summarizeArtifact(
     const channel = eventChannel(details);
     const provider = str(details.provider_name);
     const title = [eventId, channel, provider].filter(Boolean).join(" ") || name;
-    return { title, detail: eventMessage(details), eventId, channel };
+    return { title, detail: clip(eventMessage(details, "summary")), eventId, channel };
   }
   if (type.startsWith("agent-")) return agentSummary(details, name);
   if (type === "prefetch-file") {
