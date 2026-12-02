@@ -9,6 +9,7 @@ import time
 from collections import Counter, deque
 from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
+from typing import Any
 
 from ..artifacts import (
     PARTIAL_ROWS_ATTR,
@@ -481,6 +482,61 @@ def _native_row_kernels(collector: object, collector_kind: str) -> object:
     return native_row_kernels(getattr(collector, "evtx_engine", None))
 
 
+class _CollectionRowKernels:
+    """Use the reference path for the rest of this collection after a kernel fails."""
+
+    def __init__(self, module: Any) -> None:
+        self.module = module
+        self.fallback_reason = ""
+
+    def _call(self, name: str, *args: object) -> Any:
+        if self.module is None:
+            return None
+        try:
+            return getattr(self.module, name)(*args)
+        except BaseException as exc:
+            # PyO3 panics bypass Exception. Leave process-control exceptions alone.
+            if not isinstance(exc, Exception) and type(exc).__name__ != "PanicException":
+                raise
+            self.fallback_reason = f"{name}: {type(exc).__name__}"
+            self.module = None
+            return None
+
+    def dump_json_row(self, row, default):
+        return self._call("dump_json_row", row, default)
+
+    def profile_common(self, left, right):
+        return self._call("profile_common", left, right)
+
+    def profile_observe_details(self, templates, details, missing):
+        if self.module is None:
+            return False
+        # Rust replaces/deletes template entries. Keep the pre-fold state for a retry.
+        previous = templates.copy()
+        if self._call("profile_observe_details", templates, details, missing):
+            return True
+        templates.clear()
+        templates.update(previous)
+        return False
+
+    def profile_strip_level(self, row, level):
+        if self.module is None:
+            return False
+        # The kernel edits the details mapping in place and replaces the envelope.
+        # Keep the details object itself: the context encoder retains a reference.
+        previous = row.copy()
+        details = row.get("details")
+        previous_details = details.copy() if type(details) is dict else None
+        if self._call("profile_strip_level", row, level):
+            return True
+        if previous_details is not None:
+            details.clear()
+            details.update(previous_details)
+        row.clear()
+        row.update(previous)
+        return False
+
+
 def _dump_row(row: object) -> str:
     return json.dumps(row, ensure_ascii=False, separators=(",", ":"), default=json_default)
 
@@ -549,7 +605,8 @@ def stream_artifact_collection(
     records_path.parent.mkdir(parents=True, exist_ok=True)
     raw_path = records_path.with_name(records_path.name + ".raw.tmp")
     final_tmp = records_path.with_name(records_path.name + ".tmp")
-    native = _native_row_kernels(collector, collector_kind)
+    module = _native_row_kernels(collector, collector_kind)
+    native = _CollectionRowKernels(module) if module is not None else None
     builder = StreamingProfileBuilder(native=native)
     dump_row = _row_dumper(native)
     annotator = StreamingArtifactAnnotator(rule_set) if rule_set is not None else None
@@ -719,6 +776,7 @@ def stream_artifact_collection(
             ),
             **({"rows_before_cancel": record_count} if cancelled else {}),
             **provider_stop,
+            **({"row_kernel_fallback_reason": native.fallback_reason} if native and native.fallback_reason else {}),
             **collector_disclosure(collector),
             **skipped_row_summary(skip_reasons),
             "artifact_record_contract_valid_count": valid_count,
