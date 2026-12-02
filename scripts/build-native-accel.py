@@ -16,7 +16,8 @@ the index and RAPIDTRIAGE_COLLECT_ENGINE=rust to select its Rust backend. The ot
 - `rapid-ntfs` -> `rapid_ntfs_native`: $MFT / $UsnJrnl:$J parsers (`RAPIDTRIAGE_NTFS_ENGINE`);
 - `rapid-extract` -> `rapid_extract_native`: E01 -> NTFS extraction (`RAPIDTRIAGE_E01_EXTRACT_ENGINE`);
 - `rapid-memscan` -> `rapid_memscan_native`: hiberfil/pagefile residue scan (`RAPIDTRIAGE_MEMSCAN_ENGINE`);
-- `rapid-collect` -> `rapid_collect_native`: shared collection index (`RAPIDTRIAGE_COLLECT_ENGINE`).
+- `rapid-collect` -> `rapid_collect_native`: shared collection index (`RAPIDTRIAGE_COLLECT_ENGINE`);
+- `rapid-carve` -> `rapid_carve_native`: file carving header search (`RAPIDTRIAGE_CARVE_ENGINE`).
 
 The staged files are gitignored (rebuild after checkout); a wheel built afterwards carries them
 (hatch_build.py). Without `--crate`, every engine is built.
@@ -59,6 +60,7 @@ EXTENSION_CRATES = {
     "rapid-extract": ("rapid_extract", "rapid_extract_native"),
     "rapid-memscan": ("rapid_memscan", "rapid_memscan_native"),
     "rapid-collect": ("rapid_collect", "rapid_collect_native"),
+    "rapid-carve": ("rapid_carve", "rapid_carve_native"),
 }
 
 

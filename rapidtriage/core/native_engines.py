@@ -41,7 +41,7 @@ from functools import cache
 from pathlib import Path
 from sys import modules
 from threading import RLock
-from types import ModuleType
+from types import ModuleType, TracebackType
 
 AUTO = "auto"
 PYTHON = "python"
@@ -87,6 +87,7 @@ ENGINES = (
     EngineSpec("e01-extract", "E01 추출", "rapid-extract", "rapid_extract_native", "RAPIDTRIAGE_E01_EXTRACT_ENGINE"),
     EngineSpec("memscan", "메모리 잔재 스캔", "rapid-memscan", "rapid_memscan_native", "RAPIDTRIAGE_MEMSCAN_ENGINE"),
     EngineSpec("collect", "파일 수집", "rapid-collect", "rapid_collect_native", "RAPIDTRIAGE_COLLECT_ENGINE"),
+    EngineSpec("carve", "파일 복구 헤더 검색", "rapid-carve", "rapid_carve_native", "RAPIDTRIAGE_CARVE_ENGINE"),
 )
 
 
@@ -247,14 +248,37 @@ def load_engine(key: str) -> tuple[ModuleType | None, str]:
         from .collect_engine import load_collect_extension
 
         return load_collect_extension()
+    if key == "carve":
+        from .carving_engine import load_carve_extension
+
+        return load_carve_extension()
     raise ValueError(f"unknown native engine: {key}")
 
 
+class NativeEngineCall:
+    """Record a recoverable native exception, without hiding interrupts or exits."""
+
+    def __init__(self) -> None:
+        self.exception_name: str | None = None
+
+    def __enter__(self) -> NativeEngineCall:
+        return self
+
+    def __exit__(
+        self, exc_type: type[BaseException] | None, exc: BaseException | None, traceback: TracebackType | None,
+    ) -> bool:
+        # PyO3's panic class derives from BaseException and cannot be imported.
+        is_panic = exc_type is not None and (exc_type.__module__, exc_type.__name__) == ("pyo3_runtime", "PanicException")
+        if exc is None or not (isinstance(exc, Exception) or is_panic):
+            return False
+        self.exception_name = type(exc).__name__
+        return True
+
+
 def _module_version(module: ModuleType, method: str = "engine_version") -> str | None:
-    try:
+    with NativeEngineCall():
         return str(getattr(module, method)())
-    except Exception:  # an older build without the version getter
-        return None
+    return None
 
 
 def _file_sha256(path: str | None, *, expected_identity: tuple[int, ...] | None = None) -> str | None:
@@ -274,7 +298,7 @@ def _describe_build(
 ) -> None:
     # A loader can reject an imported module (stale sources or ABI). Keep its metadata
     # visible in doctor while preserving the loader's verdict and the audit schema.
-    candidate = module or sys.modules.get(spec.module)
+    candidate = module or sys.modules.get(f"rapidtriage.native.{spec.module}") or sys.modules.get(spec.module)
     path = getattr(candidate, "__file__", None)
     if not path:
         # Failed imports, including a binary tagged for a different Python interpreter.
@@ -291,7 +315,8 @@ def _describe_build(
         entry["abi_version"] = abi
         entry["source_digest"] = getattr(candidate, "SOURCE_DIGEST", None) or None
     if path != entry["path"]:
-        entry.update(path=path, sha256=_file_sha256(path))
+        digest = _loaded_sha256.get(candidate) if isinstance(candidate, ModuleType) else _file_sha256(path)
+        entry.update(path=path, sha256=digest)
     build_commit = getattr(candidate, "BUILD_COMMIT", None) or None
     entry.update(
         built=candidate is not None or path is not None, load_problem=problem,
@@ -299,7 +324,9 @@ def _describe_build(
     )
 
 
-def engine_statuses(evtx_option: str | None = None, *, diagnostics: bool = False) -> list[dict[str, object]]:
+def engine_statuses(
+    evtx_option: str | None = None, *, diagnostics: bool = False, only_engine: str | None = None,
+) -> list[dict[str, object]]:
     """One entry per engine: requested engine, the engine selected from it and the build (``active``;
     a run's audit calls it ``selected`` and adds the engine that ran, see ``run_tool_build_identity``),
     the loaded build (file, sha256, version, source digest), why Python runs and, for NTFS, where Rust runs.
@@ -309,6 +336,8 @@ def engine_statuses(evtx_option: str | None = None, *, diagnostics: bool = False
     statuses: list[dict[str, object]] = []
     checkout = checkout_commit(RUST_WORKSPACE.parent.parent) if diagnostics else None
     for spec in ENGINES:
+        if only_engine is not None and spec.key != only_engine:
+            continue
         try:
             module, problem = load_engine(spec.key)
         except Exception as exc:
@@ -355,16 +384,21 @@ def engine_statuses(evtx_option: str | None = None, *, diagnostics: bool = False
         )
         if diagnostics:
             _describe_build(statuses[-1], spec, module, problem)
-    if diagnostics:
+    if diagnostics and only_engine in (None, "indicators"):
         from .indicator_kernel import worker_diagnostics
 
         worker = worker_diagnostics()
         worker["sha256"] = _file_sha256(worker["path"])
         statuses.append(worker)
+    if diagnostics:
         for entry in statuses:
             commit = entry["build_commit"]
+            try:
+                checkout_digest = checkout_source_digest(str(entry["crate"]))
+            except OSError:
+                checkout_digest = None
             entry.update(
-                checkout_source_digest=checkout_source_digest(str(entry["crate"])),
+                checkout_source_digest=checkout_digest,
                 checkout_commit=checkout, commit_matches=(commit == checkout) if commit and checkout else None,
             )
     return statuses

@@ -123,6 +123,12 @@ class EngineAuditTests(unittest.TestCase):
                 expected = ["E01 추출: 빌드 SHA-256 기록 111111111111, 현재 222222222222"] if engine == "rust" else []
                 self.assertEqual(replay_engine_differences([recorded], [current]), expected)
 
+    def test_replay_does_not_attribute_untracked_carving_to_a_selected_engine(self) -> None:
+        entry = self.build({})["carve"]
+        recorded = dict(entry, selected="rust", active="rust", sha256="1" * 64)
+        current = dict(entry, selected="python", active="python", sha256=None)
+        self.assertEqual(replay_engine_differences([recorded], [current]), [])
+
 
 @unittest.skipIf(Image is None, "Pillow is required")
 class SixteenBitColourTests(unittest.TestCase):

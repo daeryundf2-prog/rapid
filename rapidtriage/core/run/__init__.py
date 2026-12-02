@@ -52,6 +52,7 @@ from ..audit import (
     write_audit_record,
 )
 from ..carving import CarvingError, run_bounded_carving
+from ..carving_engine import HeaderScanAudit, HeaderScanUsage
 from ..collection_scope import scopes as collection_scopes
 from ..columnar_store import (
     ColumnarStoreUnavailable,
@@ -1259,11 +1260,13 @@ def _run_triage_stages(
     finish_stage("files")
 
     carve_payload: dict[str, object] | None = None
+    carve_usage: HeaderScanUsage | None = None
     carve_output_path = output_dir / "carving" / "rapidtriage-carve.json"
     carve_planned = stage_planned_out("carve") if carve else None
     if carve and carve_planned is not None:
         planned_out_steps.append(planned_out_step("carve", status=carve_planned[0], reason=carve_planned[1]))
     if carve and carve_planned is None:
+        carve_usage = HeaderScanUsage()
         progress.begin_stage("carve")
         # Opt-in bounded carving over the same scan root. The carve stage
         # keeps its own checkpoint so --resume continues mid-scan rather
@@ -1273,6 +1276,7 @@ def _run_triage_stages(
                 scan_input_root,
                 carve_output_path.parent,
                 resume=effective_resume,
+                header_usage=carve_usage,
             )
         except CarvingError as exc:
             raise RunModeError(f"carve stage failed: {exc}") from exc
@@ -1816,6 +1820,7 @@ def _run_triage_stages(
             "tool_build": run_tool_build_identity(
                 ((collector_options or {}).get("eventlog") or {}).get("evtx_engine"),
                 executed=native_engine_executions(getattr(image_result, "recovered_root_manifest", None)),
+                carve_scan=carve_usage.audit() if carve_usage is not None else None,
                 live_output=live_output,
             ),
         },
@@ -1905,7 +1910,12 @@ def native_engine_executions(image_manifest: Mapping[str, object] | None) -> dic
 
 
 def run_tool_build_identity(
-    evtx_engine: object = None, *, live_output: bool = False, executed: Mapping[str, Mapping[str, str]] | None = None
+    evtx_engine: object = None,
+    *,
+    live_output: bool = False,
+    executed: Mapping[str, Mapping[str, str]] | None = None,
+    carve_scan: HeaderScanAudit | None = None,
+    only_engine: str | None = None,
 ) -> dict[str, object]:
     """Version and source digest of the rapidtriage package that ran, and its native engines.
 
@@ -1916,12 +1926,14 @@ def run_tool_build_identity(
     processed the run's input and why it is not the selected one (``executed_fallback_reason``):
     a Rust engine that fails on an input hands it to Python while its build still loads. ``None``
     when the engine had no run-level input; its rows name the engine that decoded them.
+    For carving, the header scan distinguishes mixed execution and zero new windows
+    (for example when all sources were already in the checkpoint).
     The legacy active selection is unambiguous when there was no runtime fallback.
     ``evtx_engine`` is the eventlog collector option (``collector_options``), which overrides the
     environment for EVTX, so the EVTX entry is the selection the rows got."""
     outcomes = executed or {}
     engines = []
-    for status in engine_statuses(str(evtx_engine) if evtx_engine else None):
+    for status in engine_statuses(str(evtx_engine) if evtx_engine else None, only_engine=only_engine):
         entry = dict(status)
         if live_output and status["engine"] == "collect":
             entry["active"] = PYTHON
@@ -1930,7 +1942,17 @@ def run_tool_build_identity(
         entry["selected"] = entry["active"]
         entry["executed"] = outcome["engine"] if outcome else None
         entry["executed_fallback_reason"] = outcome["fallback_reason"] if outcome else ""
-        if outcome and outcome["engine"] != entry["selected"]:
+        if status["engine"] == "carve" and carve_scan is not None:
+            entry["header_scan"] = carve_scan
+            counts = carve_scan["window_counts"]
+            if counts["rust"]:
+                entry["executed"] = "mixed" if counts[PYTHON] else "rust"
+            elif counts[PYTHON]:
+                entry["executed"] = PYTHON
+            entry["executed_fallback_reason"] = "; ".join(
+                reason for reason in carve_scan["python_reasons"] if reason != "python-selected"
+            )
+        if entry["executed"] is not None and entry["executed"] != entry["selected"]:
             del entry["active"]
         engines.append(entry)
     return {**package_source_identity(), "native_engines": engines}

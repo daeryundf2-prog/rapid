@@ -8,11 +8,13 @@ from pathlib import Path
 
 from ..core.audit import audit_path_for, write_audit_record
 from ..core.carving import CarvingError, run_bounded_carving
+from ..core.carving_engine import HeaderScanUsage
 from ..core.cloud_api import CloudApiCollectionError, run_cloud_api_collection
 from ..core.collect_plan import CollectPlanError, build_collect_plan, run_collect_export
 from ..core.docs import write_result
 from ..core.input_root import resolve_input_root
 from ..core.ntfs_metadata import NTFSMetadataError, extract_ntfs_metadata
+from ..core.run import run_tool_build_identity
 from ..core.vsc import (
         VscCompareError,
         compare_vsc_snapshots,
@@ -320,6 +322,7 @@ def handle_vsc_extract(args: argparse.Namespace, parser: argparse.ArgumentParser
 def handle_carve(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
         input_root = resolve_input_root(Path(args.root), kind=args.input_kind)
         output_dir = Path(args.output_dir).expanduser().resolve()
+        header_usage = HeaderScanUsage()
         try:
             payload = run_bounded_carving(
                 input_root,
@@ -331,6 +334,7 @@ def handle_carve(args: argparse.Namespace, parser: argparse.ArgumentParser, rule
                 extensions=args.ext,
                 kinds=args.kind,
                 resume=args.resume,
+                header_usage=header_usage,
             )
         except (CarvingError, OSError, ValueError) as exc:
             parser.error(str(exc))
@@ -348,6 +352,7 @@ def handle_carve(args: argparse.Namespace, parser: argparse.ArgumentParser, rule
                 "extensions": args.ext or [],
                 "kinds": args.kind or [],
                 "resume": bool(args.resume),
+                "tool_build": run_tool_build_identity(carve_scan=header_usage.audit(), only_engine="carve"),
             },
             input_root=input_root,
             output_files=[("carve-json", output)]
