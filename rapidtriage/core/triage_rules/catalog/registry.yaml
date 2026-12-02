@@ -1,5 +1,54 @@
 # Triage catalogue: registry (plan viewer-families-2026-10-15; research docs/research/forensic-field-catalog-*.md)
 families:
+# 레지스트리 키 트리 노드. registry- 접두사 하나로 모든 레지스트리 행이 "레지스트리" 계열을
+# 쓰는데 그 기본 열은 값 행 기준(값 종류·데이터·활동·MRU 순서)이다. 트리 노드는 구조를
+# 내므로 10칸 중 6칸이 빈다(값 종류·데이터·활동·활동 분류·MRU 순서·사용자 SID). 트리 노드가
+# 내는 하위 키 수·값 수·깊이·셀 오프셋은 어느 기본 열도 보지 않는다. 실제 사건 수집에서
+# 이 행이 297건 나왔다. 접두사보다 정확히 일치가 먼저 잡히므로 분리한다.
+- id: registry-key-tree-node
+  label: 레지스트리 키 구조
+  types:
+  - registry-key-tree-node
+  core_columns:
+  - key: last_written_at
+    label: 키 마지막 기록
+    format: time
+    ts_kind: modified
+  - key: key_path
+    label: 키 경로
+    format: path
+  - key: name
+    label: 키 이름
+  - key: hive_name
+    label: 하이브
+  - key: subkey_count
+    label: 하위 키 수
+    format: number
+  - key: value_count
+    label: 값 수
+    format: number
+  - key: key_depth
+    label: 깊이
+    format: number
+  - key: is_root_key
+    label: 루트 키
+  - key: cell_offset
+    label: 셀 오프셋
+    format: mono
+  - key: source_path
+    semantic: path
+    label: 하이브 경로
+    format: path
+  aux_columns:
+  - key: parent_cell_offset
+    label: 부모 셀 오프셋
+    format: mono
+  - key: last_written_filetime
+    label: 마지막 기록(FILETIME)
+    format: mono
+  - key: coverage_status
+    label: 수집 상태
+  rules: []
 - id: registry
   label: 레지스트리
   types: []

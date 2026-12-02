@@ -32,7 +32,7 @@
 
 ## 2. Medium (요약)
 
-- **MFT**: 첫 16 MiB·5000 레코드만, `record_number = offset//1024`(4K 레코드 볼륨 오류), ATTRIBUTE_LIST 확장 미해석, `$I30` 파서 없음 → 삭제 파일명 복구 불가 (`filesystem.py:744,5230,5678`)
+- **MFT**: 첫 16 MiB·5000 레코드만, `record_number = offset//1024`(4K 레코드 볼륨 오류), ATTRIBUTE_LIST 확장 미해석 (`filesystem.py:744,5230,5678`). `$I30` 파서 없음 → 삭제 파일명 복구 불가 항목은 해소: `core/ntfs_indx.py`가 내보낸 $I30 스트림의 인덱스 노드 슬랙에서 삭제 이름과 $FILE_NAME 시각 4개를 복구한다(`indx-slack-entry`). 볼륨 전체 인덱스 순회는 여전히 없음
 - **SRUM**: 자체 ESE 파서(`ese_native.py`)는 인상적이나 `SruDbIdMapTable` 조인 없음 → AppId/UserId 미해석, 페이지 체크섬 미검증
 - **naive `datetime.now()` 33곳** (`audit.py:124`, `run/summary.py:155`, `timeline.py:82`…) + `timeline.py:483`의 naive→UTC 가정 → KST 환경에서 9시간 어긋남
 - **timeline**: dedup·precision·confidence 없음, 비ISO 타임스탬프는 `-inf` 정렬 또는 삭제(`timeline.py:462-471`, `analysis.py:4172`)
@@ -54,7 +54,7 @@
 
 | 영역 | a | b | c / d |
 |---|---|---|---|
-| Windows | REGF(500셀 상한), LNK, Jump List CFB, ShellBags, Recycle Bin $I, MFT(16 MiB), USN v2-v4, Prefetch 헤더, ShimCache Win8/10, Amcache, UserAssist, BAM, SRUM ESE(raw), Chrome/Firefox History, EML/MBOX | Prefetch MAM(ntdll), EXIF(Pillow) | EVTX 레코드 BinXML(불일치), Rust EVTX, $LogFile, Windows Search EDB/Windows.db, Login Data/Cookies, SAM F/V native, PST/OST, **$I30 없음** |
+| Windows | REGF(500셀 상한), LNK, Jump List CFB, ShellBags, Recycle Bin $I, MFT(16 MiB), USN v2-v4, $I30 인덱스 노드·슬랙, Prefetch 헤더, ShimCache Win8/10, Amcache, UserAssist, BAM, SRUM ESE(raw), Chrome/Firefox History, EML/MBOX | Prefetch MAM(ntdll), EXIF(Pillow) | EVTX 레코드 BinXML(불일치), Rust EVTX, $LogFile, Windows Search EDB/Windows.db, Login Data/Cookies, SAM F/V native, PST/OST |
 | E01 | — | pyewf+dissect.ntfs / ewfmount+tsk_recover | acquisition hash 검증 없음 |
 | 메신저 | KakaoTalk PC legacy EDB(OpenSSL) | KakaoTalk macOS(sqlcipher CLI) | WhatsApp/Telegram/Signal/LINE/WeChat/iMessage/Android KakaoTalk 전부 (c): 테이블명 인벤토리 또는 벤더 CSV/JSON 재정규화 |
 | 모바일 | APK 인벤토리 | — | iOS Manifest.db(c, fileID→디스크 매핑 없음), Manifest.plist 암호화(d), ADB .ab(d), mmssms/contacts2/calllog(d) |

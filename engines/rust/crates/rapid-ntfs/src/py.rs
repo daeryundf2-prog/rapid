@@ -115,6 +115,18 @@ fn parse_usn_record_scan(
     Converter::new(py).convert(scan)
 }
 
+/// 256 byte counts of a file prefix; `filesystem.byte_entropy` turns them into bits.
+#[pyfunction]
+fn byte_histogram(py: Python<'_>, sample: &[u8]) -> PyResult<Vec<u32>> {
+    without_gil(py, || crate::blobstats::byte_histogram(sample).to_vec())
+}
+
+/// Same decision as `filesystem.looks_like_text`; the empty sample stays with Python (it raises).
+#[pyfunction]
+fn looks_like_text(py: Python<'_>, sample: &[u8]) -> PyResult<bool> {
+    without_gil(py, || crate::blobstats::looks_like_text(sample))
+}
+
 /// Crate version; rapidtriage.core.ntfs_native refuses a build whose version
 /// differs from `RAPID_NTFS_VERSION` (stale extension).
 #[pyfunction]
@@ -132,6 +144,8 @@ fn rapid_ntfs_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     )?;
     module.add_function(wrap_pyfunction!(parse_mft_record_headers, module)?)?;
     module.add_function(wrap_pyfunction!(parse_usn_record_scan, module)?)?;
+    module.add_function(wrap_pyfunction!(byte_histogram, module)?)?;
+    module.add_function(wrap_pyfunction!(looks_like_text, module)?)?;
     module.add_function(wrap_pyfunction!(engine_version, module)?)?;
     Ok(())
 }

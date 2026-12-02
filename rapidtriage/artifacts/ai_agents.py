@@ -410,7 +410,9 @@ def parse_document(suffix, text):
         import yaml
 
         try:
-            return yaml.safe_load(text)
+            from ..core.yaml_fast import safe_load
+
+            return safe_load(text)
         except yaml.YAMLError as error:
             raise ValueError(str(error)) from error
     return json.loads(text)
