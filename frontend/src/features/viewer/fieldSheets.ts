@@ -857,6 +857,50 @@ const BROWSER_AUTOFILL_CORE: FieldDef[] = [
   { key: ["profile"], label: "프로필" },
 ];
 
+// Local Storage / Session Storage / IndexedDB: the value is the evidence, so the
+// preview comes right after the key; 원본 파일 + 원본 오프셋 locate the whole value.
+const BROWSER_WEB_STORAGE_CORE: FieldDef[] = [
+  { key: ["origin"], label: "출처 (Origin)" },
+  { key: ["store_kind"], label: "저장소 종류" },
+  { key: ["storage_key", "storage_key_hex"], label: "키" },
+  { key: ["value_preview"], label: "값 미리보기" },
+  { key: ["value_length"], label: "값 길이", format: "number" },
+  { key: ["value_truncated"], label: "값 잘림" },
+  { key: ["value_masked"], label: "값 마스킹됨" },
+  { key: ["value_redacted"], label: "값 일부 가림" },
+  { key: ["mask_reason"], label: "마스킹·가림 사유" },
+  { key: ["value_sha256"], label: "값 SHA-256", format: "mono" },
+  { key: ["value_encoding"], label: "값 인코딩" },
+  { key: ["value_status"], label: "값 상태" },
+  { key: ["origin_source"], label: "출처 판별 근거" },
+  { key: ["recovery_method"], label: "복구 방식" },
+  { key: ["deleted"], label: "삭제 표식" },
+  { key: ["source_file"], label: "원본 파일", format: "path" },
+  { key: ["source_offset"], label: "원본 오프셋", format: "number" },
+  { key: ["entry_offset"], label: "블록 내 오프셋", format: "number" },
+  t(["source_file_modified_at", "timestamp"], "원본 파일 수정", "source-file-modified"),
+  { key: ["browser"], label: "브라우저" },
+  { key: ["profile"], label: "프로필" },
+];
+
+const BROWSER_WEB_STORAGE_ORIGIN_CORE: FieldDef[] = [
+  { key: ["origin"], label: "출처 (Origin)" },
+  { key: ["store_kind"], label: "저장소 종류" },
+  { key: ["entry_count"], label: "항목 수", format: "number" },
+  { key: ["value_bytes_total"], label: "값 총 바이트", format: "bytes" },
+  { key: ["key_samples"], label: "키 표본" },
+  { key: ["deleted_count"], label: "삭제 표식 수", format: "number" },
+  { key: ["string_scan_entry_count"], label: "문자열 스캔 항목 수", format: "number" },
+  { key: ["entries_truncated"], label: "항목 상한 도달" },
+  { key: ["files_truncated"], label: "파일 상한 도달" },
+  { key: ["files_read"], label: "읽은 파일 수", format: "number" },
+  { key: ["notes"], label: "처리 메모" },
+  { key: ["store_path"], label: "저장소 경로", format: "path" },
+  t(["source_file_modified_at", "timestamp"], "원본 파일 수정", "source-file-modified"),
+  { key: ["browser"], label: "브라우저" },
+  { key: ["profile"], label: "프로필" },
+];
+
 const DOCUMENT_CORE: FieldDef[] = [
   { key: ["locked_document_name_hint", "file_name", "entry_name"], label: "문서" },
   { key: ["document_family", "container_format", "lock_format"], label: "문서 형식" },
@@ -923,6 +967,36 @@ const MFT_CORE: FieldDef[] = [
   t(["timestamp"], "시각", "event"),
 ];
 
+// $I30 디렉터리 인덱스: 시각 네 개가 모두 $FILE_NAME 사본이고, "사용 중"은 레코드 할당이 아니라
+// 인덱스 노드의 사용 영역/슬랙 구분이다(core/ntfs_indx.py).
+const INDX_CORE: FieldDef[] = [
+  { key: ["file_path", "file_name"], label: "경로", format: "path" },
+  { key: ["entry_region"], label: "인덱스 영역" },
+  { key: ["deleted_hint"], label: "삭제 추정" },
+  { key: ["also_in_allocated"], label: "사용 영역에도 있는 이름" },
+  { key: ["record_number"], label: "MFT 레코드 번호", format: "number" },
+  { key: ["sequence_number"], label: "시퀀스", format: "number" },
+  { key: ["parent_reference_decoded", "parent_reference"], label: "부모 디렉터리 참조", format: "mono" },
+  { key: ["index_directory"], label: "인덱스 디렉터리" },
+  { key: ["namespace"], label: "이름 공간" },
+  { key: ["directory"], label: "디렉터리" },
+  { key: ["file_size"], label: "크기", format: "bytes" },
+  { key: ["allocated_size"], label: "할당 크기", format: "bytes" },
+  { key: ["file_attribute_names", "file_attributes"], label: "파일 속성" },
+  { key: ["index_buffer_vcn"], label: "인덱스 버퍼 VCN", format: "number" },
+  { key: ["index_buffer_offset"], label: "인덱스 버퍼 오프셋", format: "mono" },
+  { key: ["entry_offset"], label: "엔트리 오프셋", format: "mono" },
+  { key: ["usa_fixup_applied"], label: "업데이트 시퀀스 복원" },
+  { key: ["slack_entry_count"], label: "슬랙 항목 수", format: "number" },
+  { key: ["rejected_candidate_reasons"], label: "제외된 후보 사유" },
+  { key: ["validation_warnings"], label: "검증 경고" },
+  t(["fn_created_at"], "$FN 생성", "fn-created"),
+  t(["fn_modified_at"], "$FN 수정", "fn-modified"),
+  t(["fn_accessed_at"], "$FN 접근", "fn-accessed"),
+  t(["fn_mft_modified_at"], "$FN MFT 수정", "fn-mft-modified"),
+  t(["timestamp"], "시각", "fn-modified"),
+];
+
 const TIMELINE_CORE: FieldDef[] = [
   t(["timestamp"], "시각", "event"),
   { key: ["timeKinds", "tsLabels", "tsKind"], label: "시각 종류" },
@@ -961,6 +1035,122 @@ const TASK_CORE: FieldDef[] = [
   { key: ["normalized_action"], label: "동작 분류" },
   t(["registration_date"], "등록", "registered", fromNested("task_temporal_profile.registration_date")),
   t(["modified_at"], "작업 파일 수정", "modified"),
+];
+
+// hosts 항목 (artifacts/windows/system.py collect_hosts_file). 기본 hosts 는 주석뿐이라
+// 항목이 있다는 것 자체가 볼 거리다.
+const HOSTS_CORE: FieldDef[] = [
+  { key: ["host_name"], label: "호스트 이름" },
+  { key: ["address"], label: "가리키는 주소", format: "mono" },
+  { key: ["redirect_kind"], label: "주소 성격" },
+  { key: ["host_names"], label: "같은 줄의 이름들" },
+  { key: ["raw_line"], label: "원문", format: "mono" },
+  { key: ["line_number"], label: "줄 번호" },
+  { key: ["entry_count"], label: "항목 수" },
+  { key: ["comment_line_count"], label: "주석 줄 수" },
+  { key: ["unparsed_line_count"], label: "해석 못 한 줄" },
+  { key: ["has_entries"], label: "항목 있음" },
+  { key: ["modified_at"], label: "파일 수정", format: "time" },
+];
+
+// 사이트 아이콘 (browser.py chromium_favicon_reader). 방문 기록을 지워도 남는다.
+// 시각은 아이콘을 받아온 때이지 페이지를 본 때가 아니다.
+const FAVICON_CORE: FieldDef[] = [
+  { key: ["page_url"], label: "사이트 주소" },
+  { key: ["icon_url"], label: "아이콘 주소" },
+  { key: ["favicon_last_updated"], label: "아이콘 받은 시각", format: "time" },
+  { key: ["favicon_last_requested"], label: "마지막 요청", format: "time" },
+  { key: ["icon_width"], label: "가로" },
+  { key: ["icon_height"], label: "세로" },
+  { key: ["icon_bitmap_count"], label: "크기 종류 수" },
+  { key: ["icon_type"], label: "아이콘 종류" },
+  { key: ["parse_note"], label: "해석 비고" },
+];
+
+// 썸네일·아이콘 캐시 항목 (thumbcache). 원본 파일 경로가 캐시에 없다는 사실을 먼저 말한다.
+const THUMBCACHE_CORE: FieldDef[] = [
+  { key: ["thumbnail_preview"], label: "미리보기" },
+  { key: ["identifier_string"], label: "식별 문자열", format: "mono" },
+  { key: ["entry_hash"], label: "항목 해시", format: "mono" },
+  { key: ["thumbnail_cache_id"], label: "캐시 ID", format: "mono" },
+  { key: ["source_file_path_status"], label: "원본 경로 상태" },
+  { key: ["correlation_keys"], label: "대조할 곳" },
+  { key: ["data_format"], label: "이미지 형식" },
+  { key: ["width"], label: "가로" },
+  { key: ["height"], label: "세로" },
+  { key: ["cache_family"], label: "캐시 종류" },
+  { key: ["decode_status"], label: "디코딩 상태" },
+  { key: ["decode_reason"], label: "디코딩 사유" },
+  { key: ["timestamp_absent_reason"], label: "시각 없음 사유" },
+];
+
+// 확장자-내용 불일치 (filesystem.py). 갈래가 위장 후보와 흔한 혼동을 가른다.
+const SIGNATURE_MISMATCH_CORE: FieldDef[] = [
+  { key: ["actual_extension"], label: "파일 확장자", format: "mono" },
+  { key: ["detected_content_label"], label: "실제 내용 종류" },
+  { key: ["mismatch_class_label", "mismatch_class"], label: "불일치 갈래" },
+  { key: ["detected_content_category"], label: "실제 내용 갈래" },
+  { key: ["mismatch_direction"], label: "불일치 유형" },
+  { key: ["detected_content_basis"], label: "판정 근거" },
+  { key: ["detected_signature_kind"], label: "서명 종류", format: "mono" },
+  { key: ["signature_hex"], label: "서명 값(16진)", format: "mono" },
+  { key: ["header_hex"], label: "머리 16바이트", format: "mono" },
+  { key: ["expected_signature_kinds"], label: "확장자가 기대한 서명" },
+  { key: ["expected_extensions"], label: "이 서명의 정상 확장자" },
+  { key: ["content_entropy"], label: "내용 엔트로피" },
+];
+
+// 브라우저 프로필·세션 (browser.py). 계정과 탭 복원은 서로 다른 행이지만 같은 시트로 충분하다.
+const BROWSER_PROFILE_CORE: FieldDef[] = [
+  { key: ["url"], label: "주소 (URL)" },
+  { key: ["title"], label: "제목" },
+  { key: ["typed_text"], label: "입력한 글자" },
+  { key: ["fill_into_edit"], label: "채워진 값" },
+  { key: ["number_of_hits"], label: "선택 횟수" },
+  { key: ["url_rank"], label: "순위" },
+  { key: ["tab_id"], label: "탭 번호", format: "mono" },
+  { key: ["navigation_index"], label: "탐색 순번" },
+  { key: ["session_kind"], label: "세션 종류" },
+  { key: ["session_file"], label: "세션 파일" },
+  { key: ["transition_core"], label: "전이 유형" },
+  { key: ["account_emails"], label: "계정 메일" },
+  { key: ["gaia_name"], label: "계정 이름" },
+  { key: ["gaia_id"], label: "계정 ID", format: "mono" },
+  { key: ["edge_account_type"], label: "계정 종류(Edge)" },
+  { key: ["sync_has_setup_completed"], label: "동기화 설정 완료" },
+  { key: ["sync_requested"], label: "동기화 요청" },
+  { key: ["sync_keep_everything_synced"], label: "전체 동기화" },
+  { key: ["profile_exit_type"], label: "종료 상태" },
+  { key: ["parse_note"], label: "해석 비고" },
+];
+
+// WMI 구독 영속화 후보 (artifacts/windows/system.py wmi_persistence_candidate_details).
+// 오프셋이 먼저다: 분석관은 OBJECTS.DATA 원본을 직접 확인해야 한다.
+const WMI_PERSISTENCE_CORE: FieldDef[] = [
+  { key: ["marker_class", "entry_name"], label: "클래스 표식", format: "mono" },
+  { key: ["marker_kind"], label: "표식 종류" },
+  { key: ["source_offset"], label: "원본 오프셋", format: "mono" },
+  { key: ["string_offset"], label: "문자열 시작 오프셋", format: "mono" },
+  { key: ["source_encoding"], label: "인코딩" },
+  { key: ["marker_text"], label: "표식 문자열", format: "mono" },
+  { key: ["wql_candidates"], label: "WQL 질의 후보", format: "mono" },
+  { key: ["command_candidates"], label: "명령/경로 후보", format: "mono" },
+  { key: ["script_candidates"], label: "스크립트 조각 후보", format: "mono" },
+  { key: ["name_candidates"], label: "이름 후보(근접 문자열)" },
+  { key: ["url_candidates"], label: "URL 후보", format: "mono" },
+  { key: ["property_marker_hits"], label: "구독 속성 이름" },
+  { key: ["parser_confidence"], label: "신뢰도" },
+  { key: ["marker_classes"], label: "같은 문자열의 클래스 표식" },
+  { key: ["nearby_strings"], label: "주변 문자열", format: "mono" },
+  { key: ["nearby_string_count"], label: "주변 문자열 수" },
+  { key: ["persistence_candidate_total", "string_candidate_total"], label: "영속화 후보 수" },
+  { key: ["relative_repository_path"], label: "저장소 내 경로", format: "path" },
+  { key: ["coverage_status"], label: "해석 범위" },
+  { key: ["scan_bytes"], label: "스캔 바이트" },
+  { key: ["scan_truncated"], label: "스캔 잘림" },
+  { key: ["binding_reconstructed"], label: "필터–소비자 연결 복원" },
+  { key: ["validation_guidance"], label: "검증 안내" },
+  t(["modified_at", "timestamp"], "저장소 파일 수정", "modified"),
 ];
 
 const WER_CORE: FieldDef[] = [
@@ -1076,6 +1266,78 @@ const STRING_CANDIDATE_CORE: FieldDef[] = [
   { key: ["string_candidate_total"], label: "후보 수", format: "number" },
 ];
 
+/**
+ * 사진·영상 (media-image · media-video · media-audio): the fields an examiner reads off a picture.
+ * The collector fills all of these (artifacts/media.py: build_image_record, image_exif_top_level_fields,
+ * media_review_risk_flags); without a sheet they fell into 기타 필드 under their English keys.
+ */
+const MEDIA_CORE: FieldDef[] = [
+  { key: ["entry_name", "file_name"], label: "파일" },
+  { key: ["exif_datetime_original"], label: "촬영 시각(EXIF)", format: "time" },
+  // META_LABELS 의 긴 이름을 그대로 쓴다: "사본이면 복사 시각일 수 있음" 은 줄이면 안 되는 경고다.
+  {
+    key: ["source_file_mtime"],
+    label: "파일 수정 시각(파일 시스템 mtime, 분석한 파일 기준 — 사본이면 복사 시각일 수 있음)",
+    format: "time",
+  },
+  { key: ["width"], label: "가로", format: "number" },
+  { key: ["height"], label: "세로", format: "number" },
+  { key: ["source_size", "file_size"], label: "용량", format: "bytes" },
+  { key: ["content_format", "source_format"], label: "형식" },
+  { key: ["risk_flags"], label: "위험 표시" },
+  { key: ["exif_make"], label: "카메라 제조사" },
+  { key: ["exif_model"], label: "카메라 모델" },
+  { key: ["exif_lens_model"], label: "렌즈" },
+  { key: ["exif_software"], label: "편집 소프트웨어" },
+  { key: ["gps_latitude"], label: "위도", format: "number" },
+  { key: ["gps_longitude"], label: "경도", format: "number" },
+  { key: ["gps_timestamp"], label: "GPS 시각(UTC)", format: "time" },
+  { key: ["timestamp_timezone"], label: "시간대 근거" },
+  { key: ["decode_status"], label: "디코드 상태" },
+  { key: ["visual_classification"], label: "이미지 분류" },
+  { key: ["duration_seconds"], label: "재생 시간(초)", format: "number" },
+  { key: ["perceptual_hash"], label: "지각 해시 (pHash)", format: "mono" },
+  { key: ["similarity_bucket"], label: "유사 묶음", format: "mono" },
+];
+
+/**
+ * 메신저 대화 (messenger · kakaotalk · phone-link · mobile-message): who said what to whom, when,
+ * and whether it was deleted. The catalogue already lists these as the family's own columns; the
+ * viewer had no sheet, so a message record opened as a list of English keys.
+ */
+const MESSENGER_CORE: FieldDef[] = [
+  { key: ["timestamp", "sent_at"], label: "시각", format: "time" },
+  { key: ["service", "app_name", "client_label"], label: "서비스" },
+  { key: ["conversation_title", "chat_title", "room_name"], label: "대화방" },
+  { key: ["sender", "sender_name", "counterpart"], label: "보낸 사람" },
+  { key: ["recipient", "recipient_name"], label: "받는 사람" },
+  { key: ["direction"], label: "방향" },
+  { key: ["message_text_preview", "message_text", "message"], label: "본문" },
+  { key: ["attachments", "attachment_name", "file_name"], label: "첨부" },
+  { key: ["deleted_state", "deleted"], label: "삭제 상태" },
+  { key: ["read_state"], label: "읽음 상태" },
+  { key: ["message_kind"], label: "메시지 종류" },
+  { key: ["account", "user", "profile_path"], label: "계정·프로필" },
+  { key: ["device_id", "device_name"], label: "장치" },
+];
+
+/**
+ * 통화·연락처·단말 기록 (mobile-*): a call row's own facts. `duration_seconds` and `call_type`
+ * are what separates a missed call from a ten-minute one.
+ */
+const MOBILE_CORE: FieldDef[] = [
+  { key: ["timestamp"], label: "시각", format: "time" },
+  { key: ["event_type"], label: "기록 종류" },
+  { key: ["contact_name", "display_name"], label: "상대" },
+  { key: ["phone_number", "number", "address"], label: "번호·주소" },
+  { key: ["call_type"], label: "통화 구분" },
+  { key: ["duration_seconds"], label: "통화 시간(초)", format: "number" },
+  { key: ["app_name", "package"], label: "앱" },
+  { key: ["latitude"], label: "위도", format: "number" },
+  { key: ["longitude"], label: "경도", format: "number" },
+  { key: ["deleted_state", "deleted"], label: "삭제 상태" },
+];
+
 const SYNTHETIC_MEDIA_CORE: FieldDef[] = [
   { key: ["entry_name", "file_name"], label: "파일" },
   { key: ["score"], label: "선별 점수", format: "number" },
@@ -1117,6 +1379,51 @@ const RECYCLE_CORE: FieldDef[] = [
   { key: ["recycle_id"], label: "휴지통 ID", format: "mono" },
   { key: ["paired_payload_path"], label: "$R 파일", format: "path" },
   { key: ["format_version"], label: "형식 버전" },
+];
+
+/**
+ * 볼륨 쉐도 복사본(VSS) 발견: \System Volume Information의 카탈로그가 알려주는 과거 시점 목록.
+ * 블록 재매핑(diff area)은 구현하지 않아 과거 파일 내용은 복원되지 않으며, 그 사실이
+ * `block_remap_status` / `shadow_copy_contents_status`로 레코드에 남는다.
+ */
+const VSS_SHADOW_COPY_CORE: FieldDef[] = [
+  t(["shadow_copy_created_at"], "쉐도 복사본 생성", "created"),
+  { key: ["store_identifier"], label: "쉐도 복사본 식별자(스토어 GUID)", format: "mono" },
+  { key: ["shadow_copy_identifier"], label: "쉐도 복사본 ID(스토어 정보)", format: "mono" },
+  { key: ["shadow_copy_set_identifier"], label: "쉐도 복사본 세트 ID", format: "mono" },
+  { key: ["volume_size_bytes"], label: "원본 볼륨 크기", format: "bytes" },
+  { key: ["volume_root_path"], label: "볼륨 경로", format: "path" },
+  { key: ["store_file_path"], label: "스토어 메타데이터 파일", format: "path" },
+  { key: ["store_file_size_bytes"], label: "스토어 파일 크기", format: "bytes" },
+  { key: ["store_allocated_size_bytes"], label: "스토어 할당 크기", format: "bytes" },
+  { key: ["operating_machine"], label: "생성 시스템" },
+  { key: ["service_machine"], label: "서비스 시스템" },
+  { key: ["snapshot_context_name", "snapshot_context"], label: "쉐도 복사본 용도" },
+  { key: ["store_attribute_flag_names"], label: "속성 플래그" },
+  { key: ["creation_time_status"], label: "생성 시각 해석 상태" },
+  { key: ["store_information_status"], label: "스토어 정보 해석 상태" },
+  { key: ["shadow_copy_contents_status"], label: "내용 읽기" },
+  { key: ["block_remap_status"], label: "블록 재매핑" },
+  { key: ["block_remap_note"], label: "블록 재매핑 설명" },
+  { key: ["catalog_path"], label: "카탈로그 파일", format: "path" },
+];
+
+const VSS_CATALOG_CORE: FieldDef[] = [
+  { key: ["shadow_copy_count"], label: "쉐도 복사본 수", format: "number" },
+  { key: ["catalog_parse_status"], label: "카탈로그 해석 상태" },
+  { key: ["volume_root_path"], label: "볼륨 경로", format: "path" },
+  { key: ["catalog_path"], label: "카탈로그 파일", format: "path" },
+  { key: ["catalog_size_bytes"], label: "카탈로그 파일 크기", format: "bytes" },
+  { key: ["store_file_count"], label: "스토어 파일 수", format: "number" },
+  { key: ["missing_store_file_count"], label: "스토어 파일이 없는 복사본 수", format: "number" },
+  { key: ["orphan_store_file_count"], label: "카탈로그에 없는 스토어 파일 수", format: "number" },
+  { key: ["scan_truncated"], label: "부분 결과" },
+  { key: ["scan_truncated_reason"], label: "부분 결과 사유" },
+  { key: ["vss_volume_header_status"], label: "VSS 볼륨 헤더" },
+  { key: ["vss_catalog_offset"], label: "카탈로그 오프셋(볼륨 기준)", format: "number" },
+  { key: ["vss_maximum_store_size_bytes"], label: "쉐도 저장소 최대 크기", format: "bytes" },
+  { key: ["vss_volume_identifier"], label: "VSS 볼륨 식별자", format: "mono" },
+  { key: ["in_system_volume_information"], label: "System Volume Information 안" },
 ];
 
 const SRUM_CORE: FieldDef[] = [
@@ -1389,14 +1696,69 @@ export const FIELD_SHEETS: readonly FieldSheet[] = [
     core: BROWSER_AUTOFILL_CORE,
   },
   {
+    id: "browser-web-storage",
+    label: "웹 저장소 항목",
+    types: ["browser-web-storage-entry"],
+    core: BROWSER_WEB_STORAGE_CORE,
+    recordId: ["source_offset", "leveldb_sequence"],
+  },
+  {
+    id: "browser-web-storage-origin",
+    label: "웹 저장소 출처 요약",
+    types: ["browser-web-storage-origin"],
+    core: BROWSER_WEB_STORAGE_ORIGIN_CORE,
+    recordId: ["origin"],
+  },
+  {
     id: "document",
     label: "문서 메타데이터",
     types: ["document-metadata-risk", "document-lock-owner"],
     core: DOCUMENT_CORE,
   },
   { id: "task", label: "예약 작업", types: ["task-scheduler-task"], core: TASK_CORE, recordId: ["task_uri"] },
+  {
+    id: "wmi-persistence",
+    label: "WMI 구독 영속화",
+    types: ["wmi-persistence-candidate", "wmi-repository-file"],
+    core: WMI_PERSISTENCE_CORE,
+    recordId: ["marker_class", "entry_name"],
+  },
   { id: "wer", label: "오류 보고(WER)", types: ["wer-report"], core: WER_CORE, recordId: ["report_id"] },
   { id: "defender", label: "Defender", prefixes: ["defender-"], core: DEFENDER_CORE },
+  {
+    id: "hosts",
+    label: "hosts 항목",
+    types: ["hosts-entry", "hosts-file"],
+    core: HOSTS_CORE,
+    recordId: ["host_name"],
+  },
+  {
+    id: "favicon",
+    label: "사이트 아이콘",
+    types: ["browser-favicon-mapping"],
+    core: FAVICON_CORE,
+    recordId: ["page_url"],
+  },
+  {
+    id: "thumbcache",
+    label: "썸네일·아이콘 캐시 항목",
+    types: ["thumbcache-entry"],
+    core: THUMBCACHE_CORE,
+    recordId: ["entry_hash"],
+  },
+  {
+    id: "file-signature-mismatch",
+    label: "확장자-내용 불일치",
+    types: ["file-signature-mismatch"],
+    core: SIGNATURE_MISMATCH_CORE,
+  },
+  {
+    // 세 유형 모두 브라우저 프로필에서 나오고 보는 키가 겹친다: 한 시트로 충분하다.
+    id: "browser-profile",
+    label: "브라우저 프로필·세션",
+    types: ["browser-profile-account", "browser-session-tab", "browser-omnibox-shortcut", "browser-top-site"],
+    core: BROWSER_PROFILE_CORE,
+  },
   {
     id: "zone",
     label: "Zone.Identifier",
@@ -1431,6 +1793,38 @@ export const FIELD_SHEETS: readonly FieldSheet[] = [
     kinds: ["synthetic-media"],
     core: SYNTHETIC_MEDIA_CORE,
   },
+  // 사진·영상: the kind the examiner opens most, and it had no sheet at all.
+  {
+    id: "media",
+    label: "사진·영상",
+    types: [
+      "media-image",
+      "media-video",
+      "media-audio",
+      "media-image-unreadable",
+      "mobile-media",
+      "cloud-photo",
+    ],
+    kinds: ["media-image", "media-player"],
+    core: MEDIA_CORE,
+  },
+  // 메신저 대화: 카카오톡·Teams·Slack·Discord·전화 연결, and the mobile export's messages.
+  {
+    id: "messenger",
+    label: "메신저 대화",
+    types: ["chat-message", "messenger-attachment", "mobile-message", "kakaotalk-shared-picture"],
+    prefixes: ["phone-link-message", "messenger-", "cloud-message"],
+    kinds: ["windows-messenger", "windows-phone-link", "cloud-export"],
+    core: MESSENGER_CORE,
+  },
+  // 통화·연락처: a call row says who, how long and which way.
+  {
+    id: "mobile",
+    label: "통화·단말 기록",
+    types: ["mobile-call", "mobile-contact", "mobile-app-usage", "phone-link-call", "phone-link-contact"],
+    kinds: ["mobile-export", "android-apk"],
+    core: MOBILE_CORE,
+  },
   {
     id: "powershell",
     label: "PowerShell 기록",
@@ -1452,6 +1846,26 @@ export const FIELD_SHEETS: readonly FieldSheet[] = [
     types: ["mft-record", "mft-file", "usn-record"],
     core: MFT_CORE,
     recordId: ["record_number", "usn"],
+  },
+  {
+    id: "indx",
+    label: "디렉터리 인덱스 ($I30)",
+    types: ["indx-slack-entry", "indx-allocated-entry", "indx-file"],
+    core: INDX_CORE,
+    recordId: ["record_number"],
+  },
+  {
+    id: "vss-shadow-copy",
+    label: "볼륨 쉐도 복사본",
+    types: ["vss-shadow-copy"],
+    core: VSS_SHADOW_COPY_CORE,
+    recordId: ["store_identifier"],
+  },
+  {
+    id: "vss-store-catalog",
+    label: "볼륨 쉐도 카탈로그",
+    types: ["vss-store-catalog"],
+    core: VSS_CATALOG_CORE,
   },
   {
     id: "ai-agent",

@@ -364,6 +364,9 @@ def precheck_links(lexical: Path, roots: list[Path], *, label: str, scope: str) 
 def same_folder_spelling(lexical: Path, roots: list[Path]) -> Path:
     """``lexical`` respelled under the root it is really in, else ``lexical`` unchanged.
 
+    A path already under a root keeps its own tail but takes **the root's spelling**: the run
+    records the folder the way it was allowed, whatever the caller typed.
+
     The root check compares path components, so another spelling of an allowed folder
     (``evidence`` for ``Evidence`` on a case-insensitive volume, a Unicode-normalization or 8.3
     variant) failed it. When ``lexical`` is outside every root by components, the components
@@ -378,8 +381,13 @@ def same_folder_spelling(lexical: Path, roots: list[Path]) -> Path:
     """
     from ...core.link_safe_walk import info_is_link
 
-    if _under_any(lexical, roots):
-        return lexical
+    inside = [root for root in roots if _under_any(lexical, [root])]
+    if inside:
+        # Under a root already. On Windows ``Path`` compares case-folded, so "evidence" counts as
+        # under "Evidence" and the probe below never runs — the caller's spelling would be the
+        # one recorded. Respell the root part so the run names the folder the way it was allowed.
+        root = max(inside, key=lambda candidate: len(candidate.parts))
+        return root.joinpath(*lexical.relative_to(root).parts)
     parts = lexical.parts
     for root in roots:
         shared = 0
