@@ -3,9 +3,9 @@
 Field layout follows the libyal ``libwtcdb`` specification "Windows Explorer
 Thumbnail Cache database file format" (revision 0.0.7, May 2024):
 
-* file header, 24 bytes: ``CMMM`` signature, format version, cache type, offset
-  to first cache entry, offset to first available cache entry, number of cache
-  entries.
+* file header, 24 bytes: ``CMMM`` signature, format version and cache type.
+  Versions 20/21 then store first-entry offset, available offset and entry
+  count. Versions 30/31/32 store a reserved word and the two offsets.
 * cache entry, variable size: ``CMMM`` signature, cache entry size, entry hash
   (8 bytes), [format version 20 only] file extension (8 bytes UTF-16),
   identifier string size, padding size, data size, unknown, data checksum
@@ -207,9 +207,16 @@ def parse_thumbcache_header(blob: bytes) -> dict[str, object]:
             "reported_entry_count": 0,
             "entry_scan_offset": 0,
         }
-    version, cache_type, first_entry, first_available, entry_count = struct.unpack_from("<5I", blob, 4)
+    version, cache_type = struct.unpack_from("<2I", blob, 4)
+    if version in (30, 31, 32):
+        first_entry, first_available = struct.unpack_from("<2I", blob, 16)
+        entry_count = None
+    elif version in (20, 21):
+        first_entry, first_available, entry_count = struct.unpack_from("<3I", blob, 12)
+    else:
+        first_entry = first_available = entry_count = None
     status = "parsed" if version in ENTRY_HEADER_SIZES else "unsupported-format-version"
-    scan_offset = first_entry if FILE_HEADER_SIZE <= first_entry < len(blob) else FILE_HEADER_SIZE
+    scan_offset = first_entry if first_entry is not None and FILE_HEADER_SIZE <= first_entry < len(blob) else FILE_HEADER_SIZE
     type_names = CACHE_TYPE_NAMES.get(version, ())
     return {
         "header_status": status,
@@ -217,9 +224,9 @@ def parse_thumbcache_header(blob: bytes) -> dict[str, object]:
         "format_version_label": FORMAT_VERSION_LABELS.get(version, ""),
         "cache_type": int(cache_type),
         "cache_type_name": type_names[cache_type] if cache_type < len(type_names) else "",
-        "first_entry_offset": int(first_entry),
-        "first_available_entry_offset": int(first_available),
-        "reported_entry_count": int(entry_count),
+        "first_entry_offset": first_entry,
+        "first_available_entry_offset": first_available,
+        "reported_entry_count": entry_count,
         "entry_scan_offset": int(scan_offset),
     }
 

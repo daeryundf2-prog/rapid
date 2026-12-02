@@ -22,6 +22,7 @@ from rapidtriage.artifacts.windows.thumbcache import (
     ENTRY_HEADER_SIZES,
     FILE_HEADER_SIZE,
     parse_thumbcache_file,
+    parse_thumbcache_header,
 )
 
 CACHE_TYPE_256_V32 = 4
@@ -99,6 +100,29 @@ def sample_cache_bytes(format_version: int = 32) -> bytes:
 
 
 class ThumbcacheParserTests(unittest.TestCase):
+    def test_unsupported_header_leaves_version_specific_fields_unknown(self) -> None:
+        for version in (26, 28, 99):
+            with self.subTest(version=version):
+                header = parse_thumbcache_header(b"CMMM" + struct.pack("<6I", version, 4, 0, 28, 128, 2))
+                self.assertEqual(header["header_status"], "unsupported-format-version")
+                self.assertIsNone(header["first_entry_offset"])
+                self.assertIsNone(header["first_available_entry_offset"])
+                self.assertIsNone(header["reported_entry_count"])
+
+    def test_modern_header_has_offsets_and_no_entry_count(self) -> None:
+        for version in (30, 31, 32):
+            with self.subTest(version=version):
+                blob = b"CMMM" + struct.pack("<5I", version, 4, 0, 24, 256) + bytes(232)
+                header = parse_thumbcache_header(blob)
+                self.assertEqual(header["first_entry_offset"], 24)
+                self.assertEqual(header["first_available_entry_offset"], 256)
+                self.assertIsNone(header["reported_entry_count"])
+                with tempfile.TemporaryDirectory() as temp:
+                    root = Path(temp)
+                    (root / "thumbcache_256.db").write_bytes(blob)
+                    inventory = next(collect_explorer_cache_artifacts(root))
+                    self.assertIsNone(inventory.details["thumbcache_entry_profile"]["reported_entry_count"])
+
     def test_parses_header_and_entries(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "thumbcache_256.db"
