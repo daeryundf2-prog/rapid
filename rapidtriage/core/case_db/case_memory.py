@@ -1096,20 +1096,31 @@ def _changes_since(
     return changes
 
 
-def _change_text(changes: Sequence[Mapping[str, object]]) -> str:
+def _change_text(changes: Sequence[Mapping[str, object]], budget: int) -> tuple[str, int]:
     if not changes:
-        return ""
-    lines = [f"# 케이스 메모 변경 알림({len(changes)}건)"]
-    for change in changes:
+        return "", 0
+    total = len(changes)
+    lines = [f"# 케이스 메모 변경 알림({total}건)"]
+    used_chars = len(lines[0])
+    for index, change in enumerate(changes):
         if change["type"] == "memory":
             reason = f" 사유: {change['reason']}" if change.get("reason") else ""
-            lines.append(f"{change['line']} → {change['action']} ({change['by']}, {str(change['at'])[:19]}Z){reason}")
+            detail = f"{change['line']} → {change['action']} ({change['by']}, {str(change['at'])[:19]}Z){reason}"
         else:
-            lines.append(
+            detail = (
                 f"- {change['citation_id']} 근거 {change['collection']} {change['locator']} 판정 변경: "
                 f"작성 당시 {change['was']} → 지금 {change['now']} ({change['by']}, {str(change['at'])[:19]}Z)"
             )
-    return "\n".join(lines)
+        remaining = total - index - 1
+        footer = f"\n생략 {remaining}건: memory-brief로 새 브리프를 확인한다." if remaining else ""
+        next_chars = used_chars + 1 + len(detail)
+        if math.ceil((next_chars + len(footer)) * TOKENS_PER_CHAR) > budget:
+            omitted = total - index
+            lines.append(f"생략 {omitted}건: memory-brief로 새 브리프를 확인한다.")
+            return "\n".join(lines), omitted
+        lines.append(detail)
+        used_chars = next_chars
+    return "\n".join(lines), 0
 
 
 def build_brief(
@@ -1160,9 +1171,9 @@ def _build_brief_snapshot(
             raise CaseMemoryError("since에는 이전 브리프의 brief_id를 보내세요.")
         unchanged = since.strip() == brief_id
         changes = [] if unchanged or not present else _changes_since(connection, case_id, parsed[0], parsed[1])
-        text = _change_text(changes)
+        text, omitted = _change_text(changes, budget)
         return {**base, "since": since.strip(), "unchanged": unchanged, "changes_since": changes, "text": text,
-                "estimated_tokens": estimate_tokens(text)}
+                "estimated_tokens": estimate_tokens(text), "omitted_count": omitted}
     stale = stale_sources(connection, case_id, active) if present else []
     header = [
         "# 케이스 메모 브리프(분석 메모·작업 기록이며 증거가 아님. 행의 판정은 검토 표시가 정본)",

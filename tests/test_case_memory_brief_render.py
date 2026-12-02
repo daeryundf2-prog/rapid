@@ -51,3 +51,18 @@ class CaseMemoryBriefRenderTests(unittest.TestCase):
         displayed = brief["text"].count("작성 당시")
         self.assertIn(f"외 {5 - displayed}건", brief["text"])
         self.assertEqual(len(brief["entries"]) + brief["omitted_count"], 5)
+
+    def test_since_summarizes_changes_that_exceed_the_budget(self):
+        before = self.brief(budget=2000)["brief_id"]
+        for batch in range(20):
+            self.write([MemoryDraft("open_item", f"sample {batch}-{n} " + "메모" * 30) for n in range(50)])
+
+        delta = self.brief(since=before, budget=2000)
+        self.assertEqual(estimate_tokens(delta["text"]), delta["estimated_tokens"])
+        self.assertLessEqual(delta["estimated_tokens"], 2000)
+        self.assertEqual(len(delta["changes_since"]), 1000)
+        shown = delta["text"].count(" → created ")
+        self.assertGreater(shown, 0)
+        self.assertEqual(delta["omitted_count"], 1000 - shown)
+        self.assertIn(f"생략 {1000 - shown}건", delta["text"])
+        self.assertIn("memory-brief", delta["text"])
