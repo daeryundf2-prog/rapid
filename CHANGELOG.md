@@ -269,13 +269,13 @@
 - Several Python parsers avoid repeated work; output is byte-identical (old-vs-new
   parity tests `tests/test_perf_parity_*.py`). ESE string scans stop at their cap
   instead of decoding the whole 8 MiB window (1.19 s → 0.002 s per scan). MFTECmd
-  CSV/JSON imports hash the source once per file instead of once per row (8,000 rows:
-  12.9 s → 1.8 s). OneDrive ODL keyword filtering lowercases the log once
-  (52 MiB: 5.5 s → 0.7 s). Mail headers are parsed once per name and raw value
-  (5,000 messages: 12.0 s → 4.3 s). Takeout, ShellBags, WebCache and mobile messenger
-  rows resolve their source path once instead of up to 15 times per row, and mobile
-  rows reuse the source-level schema compatibility matrix. APK string pivots lowercase
-  each entry once.
+  CSV/JSON imports reuse successful source hashes while the file version matches.
+  ODL keyword filtering lowercases the log once (52 MiB: 5.5 s → 0.7 s).
+  Mail headers reuse their parsed values for the lifetime of each message.
+  Takeout and ShellBags reuse resolved source paths. WebCache checks the current
+  cache directory for each content file. Mobile rows reuse path lookups within
+  each row and own editable copies of the cached schema matrix. APK string pivots
+  lowercase each entry once.
 
 - The gallery supports adjustable tile sizes, keyboard navigation and verdicts,
   including clearing a judged selection before advancing. It pages automatically up to

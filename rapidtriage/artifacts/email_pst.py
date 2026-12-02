@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import datetime as dt
 import email
-import functools
 import hashlib
 import mimetypes
 import os
@@ -36,23 +35,28 @@ from ..core.submission import compute_hashes
 from ..core.triage_rules.email import folder_is_deleted
 
 
-@functools.lru_cache(maxsize=4096)
-def _parsed_header(factory: Callable[[str, str], object], name: str, value: str) -> object:
-    return factory(name, "".join(policy.linesep_splitter.split(value)))  # same as EmailPolicy.header_fetch_parse
+class _RawHeader(str):
+    """A message-owned raw value with room for its most recent parse."""
+
+    cached: tuple[policy.EmailPolicy, str, object] | None = None
 
 
 class _MemoHeaderPolicy(policy.EmailPolicy):
-    """``policy.default`` whose header objects are parsed once per (name, raw value) and then reused.
+    """Reuse parsed headers during repeated MIME lookups on the same message."""
 
-    The stdlib re-parses a header on every ``get``; Content-Type alone is parsed ~20 times per message by
-    ``get_body``/``iter_attachments``. Header objects are immutable and a pure function of (name, value),
-    so reuse yields identical values, defects and address parsing.
-    """
+    def header_source_parse(self, sourcelines):  # type: ignore[no-untyped-def]
+        name, value = super().header_source_parse(sourcelines)
+        return name, _RawHeader(value)
 
     def header_fetch_parse(self, name, value):  # type: ignore[no-untyped-def]
-        if hasattr(value, "name"):
-            return value
-        return _parsed_header(self.header_factory, name, value)
+        if not isinstance(value, _RawHeader):
+            return super().header_fetch_parse(name, value)
+        cached = value.cached
+        if cached is not None and cached[0] is self and cached[1] == name:
+            return cached[2]
+        parsed = super().header_fetch_parse(name, value)
+        value.cached = (self, name, parsed)
+        return parsed
 
 
 HEADER_POLICY = _MemoHeaderPolicy(header_factory=policy.default.header_factory)

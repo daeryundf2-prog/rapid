@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import email
+import gc
 import json
 import tempfile
 import unittest
+import weakref
 from email import policy
+from email.headerregistry import HeaderRegistry, UniqueUnstructuredHeader
 from pathlib import Path
 from unittest import mock
 
@@ -61,6 +64,31 @@ def _snapshot(raw: bytes, pol: policy.Policy) -> str:
 
 
 class EmailHeaderPolicyParityTest(unittest.TestCase):
+    def test_collected_messages_release_long_subjects(self) -> None:
+        parsed_subjects = []
+
+        for index in range(32):
+            raw = f"Subject: {index} ".encode() + b"a b " * 512 + b"\n\nbody"
+            message = email.message_from_bytes(raw, policy=HEADER_POLICY)
+            mbox_message(message, folder="test", deleted="")
+            parsed_subjects.append(weakref.ref(message["Subject"]))
+        del message
+        gc.collect()
+        self.assertEqual(sum(ref() is not None for ref in parsed_subjects), 0)
+
+    def test_new_message_uses_current_header_registry(self) -> None:
+        class UpdatedSubject(UniqueUnstructuredHeader):
+            @classmethod
+            def parse(cls, value, kwds):
+                super().parse("revised " + value, kwds)
+
+        registry = HeaderRegistry()
+        pol = HEADER_POLICY.clone(header_factory=registry)
+        raw = b"Subject: sample\n\n"
+        self.assertEqual(email.message_from_bytes(raw, policy=pol)["Subject"], "sample")
+        registry.map_to_type("Subject", UpdatedSubject)
+        self.assertEqual(email.message_from_bytes(raw, policy=pol)["Subject"], "revised sample")
+
     def test_mbox_messages_identical(self) -> None:
         for _ in range(2):  # second pass hits the cache
             for raw in MESSAGES:
