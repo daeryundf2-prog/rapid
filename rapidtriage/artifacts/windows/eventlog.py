@@ -8288,7 +8288,9 @@ def normalize_event_details(
 ) -> dict[str, object]:
     normalized_event_id = normalize_event_id(event_id)
     pick_data_text = data_text_picker(data)
-    identity = resolve_event_identity(provider_name, channel, normalized_event_id, pick_data_text)
+    identity = resolve_event_identity(
+        provider_name, channel, normalized_event_id, pick_data_text, provider_guid=provider_guid
+    )
     target_user_name = identity["target_user_name"]
     subject_user_name = identity["subject_user_name"]
     target_domain_name = pick_data_text("TargetDomainName", "AccountDomain")
@@ -8553,9 +8555,12 @@ def _identity_value(value: str) -> str:
     return "" if text.lower() in _IDENTITY_PLACEHOLDERS else text
 
 
-def resolve_event_identity(provider_name: str, channel: str, event_id: str, pick) -> dict[str, str]:
+def resolve_event_identity(
+    provider_name: str, channel: str, event_id: str, pick, *, provider_guid: str = ""
+) -> dict[str, str]:
     """user_name / target / subject / logon_id by event semantics (no string guessing)."""
-    provider = normalize_key(provider_name)
+    provider = resolved_event_provider(provider_name, provider_guid)
+    channel_only = not provider and not provider_guid.strip()
     channel_key = normalize_key(channel)
     target = _identity_value(pick("TargetUserName", "TargetUser"))
     subject = _identity_value(pick("SubjectUserName", "SubjectUser"))
@@ -8568,8 +8573,8 @@ def resolve_event_identity(provider_name: str, channel: str, event_id: str, pick
         "source_ip": "",
         "service_account_name": "",
     }
-    security = provider == normalize_key(PROVIDER_SECURITY_AUDITING) or (not provider and channel_key == "security")
-    eventlog = provider == normalize_key(PROVIDER_EVENTLOG)
+    security = provider == PROVIDER_SECURITY_AUDITING.casefold() or (channel_only and channel_key == "security")
+    eventlog = provider == PROVIDER_EVENTLOG.casefold()
     if security or eventlog:
         if event_id in {"4778", "4779"}:
             account = _identity_value(pick("AccountName"))
@@ -8585,24 +8590,26 @@ def resolve_event_identity(provider_name: str, channel: str, event_id: str, pick
             result.update(user_name=subject, user_name_source="SubjectUserName" if subject else "")
             result["logon_id"] = _identity_value(pick("SubjectLogonId"))
             return result
-    if provider == normalize_key(PROVIDER_SERVICE_CONTROL_MANAGER):
+    if provider == PROVIDER_SERVICE_CONTROL_MANAGER.casefold() or (
+        channel_only and channel_key == "system" and event_id == "7045"
+    ):
         # 7045 AccountName is the service run-as account, not the actor.
         result["service_account_name"] = _identity_value(pick("AccountName"))
         result["target_user_name"] = target
         return result
-    if provider == normalize_key(PROVIDER_TERMINAL_LSM):
+    if provider == PROVIDER_TERMINAL_LSM.casefold():
         user = _identity_value(pick("User", "UserData.User"))
         result.update(user_name=user, user_name_source="User" if user else "")
         address = _identity_value(pick("Address", "UserData.Address"))
         result["source_ip"] = "" if address.upper() == "LOCAL" else address
         return result
-    if provider == normalize_key(PROVIDER_TERMINAL_RCM):
+    if provider == PROVIDER_TERMINAL_RCM.casefold():
         user = _identity_value(pick("Param1", "UserData.Param1"))
         domain = _identity_value(pick("Param2", "UserData.Param2"))
         result.update(user_name=f"{domain}\\{user}" if user and domain else user, user_name_source="Param1" if user else "")
         result["source_ip"] = _identity_value(pick("Param3", "UserData.Param3"))
         return result
-    if provider == normalize_key(PROVIDER_SYSMON):
+    if provider == PROVIDER_SYSMON.casefold():
         user = _identity_value(pick("User"))
         result.update(user_name=user, user_name_source="User" if user else "")
         return result
@@ -9479,11 +9486,11 @@ def build_builtin_detection_records(records: Sequence[ArtifactRecord]) -> list[A
 def builtin_rule_matches(rule: Mapping[str, object], details: Mapping[str, object]) -> bool:
     event_id = str(details.get("event_id") or "")
     category = str(details.get("event_category") or "")
-    providers = {normalize_key(item) for item in rule.get("providers", set())}
-    provider = normalize_key(details.get("provider_name") or "")
-    # Provider-keyed: a known provider must be one of the rule's providers;
-    # exports without a provider rely on the (channel, EventID) category.
-    if providers and provider and provider not in providers:
+    providers = {str(item).casefold() for item in rule.get("providers", set())}
+    guid = str(details.get("provider_guid") or "").strip()
+    provider = resolved_event_provider(str(details.get("provider_name") or ""), guid)
+    # Only exports without either identifier rely on their (channel, EventID) category.
+    if providers and (provider or guid) and provider not in providers:
         return False
     event_ids = {str(item) for item in rule.get("event_ids", set())}
     categories = {str(item) for item in rule.get("categories", set())}
