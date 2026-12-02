@@ -35,7 +35,7 @@ class DoctorEngineBuildTests(unittest.TestCase):
             ):
                 entries = {e["engine"]: e for e in doctor.check_native_engines().details["engines"]}
                 audit = native_engines.engine_statuses()
-        self.assertEqual(set(entries), {"evtx", "indicators", "ntfs", "registry", "e01-extract", "memscan", "collect", "textdup"})
+        self.assertEqual(set(entries), {"evtx", "indicators", "ntfs", "registry", "e01-extract", "memscan", "collect", "textdup", "mediascan"})
         entry = entries["registry"]
         self.assertEqual((entry["env_value"], entry["requested"], entry["active"]), ("rust", "rust", "python"))
         self.assertEqual((entry["built"], entry["loaded"], entry["abi_version"]), (True, False, 8))

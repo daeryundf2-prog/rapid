@@ -137,6 +137,7 @@ from ..input_root import (
     derive_child_input_root,
     resolve_input_root,
 )
+from ..mediascan_engine import execution_outcome as mediascan_execution_outcome
 from ..native_engines import PYTHON, RUST, collection_index_enabled, engine_statuses
 from ..reporting import (
     build_run_report_context,
@@ -1929,11 +1930,14 @@ def _run_triage_stages(
             },
             "tool_build": run_tool_build_identity(
                 ((collector_options or {}).get("eventlog") or {}).get("evtx_engine"),
-                executed=native_engine_executions(
-                    getattr(image_result, "recovered_root_manifest", None),
-                    files_payload=files_payload,
-                    files_profile_reused=files_profile_reused,
-                ),
+                executed={
+                    **native_engine_executions(
+                        getattr(image_result, "recovered_root_manifest", None),
+                        files_payload=files_payload,
+                        files_profile_reused=files_profile_reused,
+                    ),
+                    **mediascan_execution_outcome(),
+                },
                 live_output=live_output,
             ),
         },
@@ -2009,7 +2013,9 @@ def native_engine_executions(
     image_manifest: Mapping[str, object] | None, *,
     files_payload: Mapping[str, object] | None = None, files_profile_reused: bool = False,
 ) -> dict[str, dict[str, str | None]]:
-    """Which engines produced the extraction and files outputs, including runtime fallbacks."""
+    """Which engines produced the extraction and files outputs, including runtime fallbacks.
+    Media scan outcomes are accumulated separately in the collection scope to keep engine
+    provenance out of the image rows."""
     outcomes: dict[str, dict[str, str | None]] = {}
     manifest = image_manifest or {}
     prefix = E01_EXTRACT_METADATA_PREFIX
@@ -2043,6 +2049,7 @@ def run_tool_build_identity(
     processed the run's input and why it is not the selected one (``executed_fallback_reason``):
     a Rust engine that fails on an input hands it to Python while its build still loads. ``None``
     when the engine had no run-level input; its rows name the engine that decoded them.
+    Media scans that used both backends report ``mixed``.
     For Rust text comparisons, ``executed_sha256`` identifies the producer even on resume,
     while ``sha256`` still describes the installation at the time of this receipt.
     The legacy active selection is unambiguous when there was no runtime fallback.
