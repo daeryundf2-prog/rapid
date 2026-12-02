@@ -1,0 +1,16 @@
+{
+  "steps": [
+    { "action": "open", "feature": "screen.files" },
+    { "action": "selectRows", "feature": "grid.rows", "rows": [1, 2] },
+    { "action": "checkpoint", "name": "selected-files", "feature": "screen.files" },
+    { "action": "filter", "feature": "filter.query", "value": "invoice-wire-transfer" },
+    {
+      "action": "checkpoint",
+      "name": "filtered-files",
+      "feature": "grid.rows",
+      "contains": "invoice-wire-transfer"
+    },
+    { "action": "shortcut", "feature": "palette-button" },
+    { "action": "checkpoint", "name": "command-palette", "feature": "command-palette" }
+  ]
+}

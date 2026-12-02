@@ -175,7 +175,12 @@ jobs:
 
       - name: E2E tests
         working-directory: frontend
-        run: npm run e2e
+        env:
+          RAPIDTRIAGE_NO_BROWSER: "1"
+          RAPIDTRIAGE_PYTHON: python
+        run: |
+          npm run e2e
+          node --test e2e/drive-actions.test.mjs e2e/console-drive.e2e.mjs
 
   contract-drift:
     name: Vendored contract drift check

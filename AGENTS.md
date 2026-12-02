@@ -295,7 +295,29 @@ Model flag normalization contract:
 ---
 
 <verification>
-Verify before claiming completion. The goal is evidence-backed confidence, not ceremony.
+For a v2 console change, choose a JSON scenario that exercises the changed interaction.
+Use `frontend/feature-map.json` for feature IDs and `frontend/e2e/scenarios/files.json`
+as an example. After changing selectors or routes, run `npm run build` in
+`frontend/`, then run `npm run gen:feature-map` there.
+Normal `npm test` checks the committed map and bundle for drift.
+
+From a checkout with the development Python environment, frontend
+dependencies and Playwright Chromium installed, run:
+
+```sh
+scripts/console-drive --script frontend/e2e/scenarios/files.json --output output/files
+.venv/bin/python scripts/console-compare.py --base origin/main --head HEAD \
+  --script frontend/e2e/scenarios/files.json --output output/files-pr
+```
+
+The first command drives the local console. The comparison pins both local commits
+and serves each one's committed API and v2 bundle with the same synthetic scenario
+and driver. Rebuild and commit a changed bundle before comparing. Use a fresh output
+directory for each run. Review the named screenshots, accessibility snapshots,
+console errors and network log. A failed side returns a nonzero status and its
+completed checkpoints remain in the report. For the PR, share the artifact directory
+with its layout intact and paste `summary.md`. Supply `--artifact-url` with its
+HTTPS directory URL to generate links that resolve from the PR.
 
 Sizing guidance:
 - Small changes (<5 files, <100 lines): lightweight verifier

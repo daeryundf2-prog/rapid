@@ -1,0 +1,147 @@
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+const fields = {
+  open: [],
+  click: [],
+  filter: ["value"],
+  selectRows: ["rows"],
+  shortcut: [],
+  checkpoint: ["name", "contains"],
+};
+
+function expand(template, params, encode = false) {
+  return template.replace(/\{([^}]+)\}/g, (_, key) => {
+    if (!Object.hasOwn(params, key)) throw new Error(`Missing feature parameter: ${key}`);
+    return encode ? encodeURIComponent(params[key]) : params[key];
+  });
+}
+
+export function compileScenario(scenario, features, runId) {
+  const checkpoints = new Set();
+  if (!Array.isArray(scenario?.steps) || !scenario.steps.length) throw new Error("Expected a steps array");
+  const session = scenario.session ?? "authenticated";
+  if (!["authenticated", "guest"].includes(session))
+    throw new Error("Expected an authenticated or guest session");
+  const steps = scenario.steps.map((step, index) => {
+    const { action, feature, name } = step;
+    const fail = (reason) => {
+      throw new Error(`Step ${index + 1}: ${reason}`);
+    };
+    if (!Object.hasOwn(fields, action)) fail(`unknown action ${action}`);
+    const allowed = ["action", "feature", "params", "within", "occurrence", ...fields[action]];
+    for (const key of Object.keys(step)) if (!allowed.includes(key)) fail(`unknown field ${key}`);
+    if (!Object.hasOwn(features, feature)) fail(`unknown feature ${feature}`);
+    if (
+      step.params !== undefined &&
+      (!step.params ||
+        Array.isArray(step.params) ||
+        typeof step.params !== "object" ||
+        !Object.values(step.params).every((value) => typeof value === "string"))
+    )
+      fail("params must be a string dictionary");
+    const entry = features[feature];
+    const params = { ...step.params, runId };
+    const resolveSelector = (selector) =>
+      Object.fromEntries(Object.entries(selector).map(([key, value]) => [key, expand(value, params)]));
+    const selector = resolveSelector(entry.selector);
+    if (step.within !== undefined && !Object.hasOwn(features, step.within)) fail("unknown scope feature");
+    const scope = step.within === undefined ? undefined : resolveSelector(features[step.within].selector);
+    if (step.occurrence !== undefined && !(Number.isSafeInteger(step.occurrence) && step.occurrence >= 1)) {
+      fail("occurrence must be a one-based index");
+    }
+    if (action === "checkpoint") {
+      if (
+        typeof name !== "string" ||
+        !/^[a-z0-9][a-z0-9_-]{0,63}$/i.test(name) ||
+        name === "failure" ||
+        checkpoints.has(name)
+      ) {
+        fail("checkpoint names must be unique filename-safe identifiers");
+      }
+      if (step.contains !== undefined && typeof step.contains !== "string") fail("contains must be text");
+      checkpoints.add(name);
+    }
+    if (action === "filter" && typeof step.value !== "string") fail("filter requires a string value");
+    if (
+      action === "selectRows" &&
+      (!Array.isArray(step.rows) ||
+        !step.rows.length ||
+        !step.rows.every((row) => Number.isSafeInteger(row) && row >= 1))
+    )
+      fail("rows must be one-based indices");
+    if (action === "shortcut" && !entry.shortcut) fail(`no shortcut declared for ${feature}`);
+    if (action === "open" && entry.kind !== "screen") fail("open requires a screen feature");
+    if (action === "open" && feature === "screen.token" && session !== "guest") {
+      fail('screen.token requires "session": "guest" in the scenario');
+    }
+    const route = action === "open" ? expand(entry.route, params, true) : undefined;
+    if (action === "open" && !/^\/v2\/(?:[?#]|$)/.test(route))
+      fail(`feature has no navigable console route: ${route}`);
+    return { ...step, selector, scope, route, keys: entry.shortcut };
+  });
+  if (!checkpoints.size) throw new Error("At least one checkpoint is required");
+  return steps;
+}
+
+export function locate(page, selector) {
+  if (selector.testId) return page.getByTestId(selector.testId);
+  if (selector.role) return page.getByRole(selector.role, { name: selector.name, exact: true });
+  throw new Error("Expected a testId or role selector");
+}
+
+export async function checkpoint(page, output, result, name, redact) {
+  const prefix = `${String(result.checkpoints.length + 1).padStart(2, "0")}-${name}`;
+  const screenshot = `${prefix}.png`;
+  const snapshot = `${prefix}.aria.yml`;
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  await page.screenshot({ path: join(output, screenshot), animations: "disabled", caret: "hide" });
+  writeFileSync(join(output, snapshot), redact(await page.locator("body").ariaSnapshot()));
+  result.checkpoints.push({ name, screenshot, snapshot });
+}
+
+export async function performStep(page, step, options) {
+  const scope = step.scope ? locate(page, step.scope) : page;
+  const matches = locate(scope, step.selector);
+  const target = step.occurrence === undefined ? matches : matches.nth(step.occurrence - 1);
+  switch (step.action) {
+    case "open":
+      await page.goto(new URL(step.route, options.base).href);
+      await target.waitFor({ state: "visible" });
+      break;
+    case "click":
+      await target.click();
+      break;
+    case "filter":
+      await target.fill(step.value);
+      await target.press("Enter");
+      break;
+    case "selectRows": {
+      const grid = page.getByTestId("grid-region").getByRole("grid");
+      // Virtual rows are fixed-height. Scroll the same grid a user would, then wait for the
+      // requested absolute index and its real checkbox (skeletons never have one).
+      const loaded = grid.locator("[data-row-key][data-index]");
+      await loaded.first().waitFor({ state: "visible" });
+      for (const number of step.rows) {
+        const row = target.and(grid.locator(`[data-row-key][data-index="${number - 1}"]`));
+        if (!(await row.count())) {
+          const height = await loaded.first().evaluate((el) => el.getBoundingClientRect().height);
+          await grid.evaluate((el, top) => el.scrollTo({ top }), (number - 1) * height);
+        }
+        await row.getByRole("checkbox").check();
+        await row.focus();
+      }
+      break;
+    }
+    case "shortcut":
+      await page.keyboard.press(step.keys.replace(/^Ctrl\+/, "Control+"));
+      break;
+    case "checkpoint": {
+      const expected =
+        step.contains === undefined ? target : target.filter({ hasText: step.contains }).first();
+      await expected.waitFor({ state: "visible" });
+      await checkpoint(page, options.output, options.result, step.name, options.redact);
+      break;
+    }
+  }
+}
