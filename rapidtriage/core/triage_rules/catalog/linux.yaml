@@ -37,7 +37,8 @@ families:
   - key: risk_score
     label: 위험 점수
     format: number
-  rules: []
+  rules:
+  - antiforensics.shell_history_fetched_and_ran_something
 # artifacts/linux.py:322-350 (collect_auth_logs) + parse_auth_log_line (linux.py:573-586):
 # event_type, timestamp_hint, process_hint, message, risk_flags, risk_score; user / src_ip /
 # src_port / command / pid come from the AUTH_PATTERNS groups (linux.py:47-53) that matched.

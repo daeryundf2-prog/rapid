@@ -862,3 +862,36 @@ class LaunchAgentRunsSomethingChangeable(Rule):
             ),
             note=f"{row.text('label')} 가 바꿔 쓸 수 있는 것을 돌림",
         )
+
+
+@register("antiforensics.shell_history_fetched_and_ran_something")
+class ShellHistoryFetchedAndRanSomething(Rule):
+    """셸 명령 이력에 **내려받아 실행하거나 바꿔 쓸 수 있는 것을 돌린** 줄.
+
+    이력은 사람이 직접 친 것이다. 자동 실행과 달리 "누가 무엇을 했나" 가 바로 나온다.
+
+    수집기가 같은 함수로 판정한다(``linux.py`` ``command_risk_flags``) — 예약 작업·
+    서비스와 셸 이력이 한 눈으로 본다. 한쪽만 고치면 같은 명령이 cron 에서는 잡히고
+    이력에서는 안 잡힌다.
+
+    이력 한 줄은 시각이 없을 수 있다(``HISTTIMEFORMAT`` 이 꺼져 있으면). 행이 가진
+    것만 증거에 적는다.
+    """
+
+    selector = select(types={"linux-shell-history"})
+
+    def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
+        flags = {str(flag) for flag in as_list(row.get("risk_flags"))}
+        reasons = flags & {"user-writable-exec-path", "suspicious-command-token"}
+        if not reasons:
+            return None
+        return RuleResult(
+            evidence(
+                command=row.text("command")[:300],
+                reasons=sorted(reasons),
+                user_name=row.text("user"),
+                at=row.text("timestamp"),
+                history_file=row.text("shell_history", "source_path", "path"),
+            ),
+            note=f"{row.text('user')} 가 친 명령: {row.text('command')[:60]}",
+        )

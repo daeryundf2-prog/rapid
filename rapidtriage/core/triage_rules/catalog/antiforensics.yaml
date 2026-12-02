@@ -706,3 +706,15 @@ rules:
   version: 1
   status: verified
   params: {}
+- id: antiforensics.shell_history_fetched_and_ran_something
+  family: linux-shell-history
+  grade: B
+  label_ko: 내려받아 실행한 셸 명령
+  rationale_ko: '셸 이력에 curl·wget·/dev/tcp/·base64 -d 같은 토막이나 /tmp·/dev/shm·/var/tmp·/home 의 파일을 돌린 줄이 있음: 사람이 직접 친 것이라 누가 무엇을 했는지 바로 드러난다.'
+  false_positive_ko: 설치 안내문을 그대로 따라 친 설치 명령, 개발 중 임시 스크립트 실행, 평범한 다운로드.
+  sources:
+  - https://attack.mitre.org/techniques/T1059/004/
+  - https://attack.mitre.org/techniques/T1105/
+  version: 1
+  status: verified
+  params: {}
