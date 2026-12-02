@@ -1537,8 +1537,7 @@ def build_indx_entry_record(
     directory_name: str,
 ) -> ArtifactRecord:
     slack = str(row.get("entry_region")) == "slack"
-    # A slack copy of a name that is still in the node's used area is a compaction
-    # remnant, not a deletion (core.ntfs_indx marks it ``also_in_allocated``).
+    # Only a matching name and file reference in the used area corroborate a slack copy.
     deleted = slack and not bool(row.get("also_in_allocated"))
     file_name = str(row.get("file_name") or "")
     file_path = f"{directory_name}\\{file_name}" if directory_name else file_name
@@ -1581,7 +1580,7 @@ def build_indx_entry_record(
         "file_attributes": file_attributes,
         "file_attribute_names": flag_names(file_attributes, NTFS_FILE_ATTRIBUTE_NAMES),
         "directory": bool(row.get("directory")),
-        "in_use": not slack,
+        "in_use": None if slack else True,
         "deleted_hint": deleted,
         "entry_region": str(row.get("entry_region") or ""),
         "also_in_allocated": bool(row.get("also_in_allocated")),
