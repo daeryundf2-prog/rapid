@@ -554,6 +554,9 @@ jobs:
           # The installed package, not the checkout, must be the one imported.
           "$venv_python" -c "import os, sys, rapidtriage; package = os.path.realpath(rapidtriage.__file__); print(package); sys.exit(package.startswith(os.path.realpath(os.environ['GITHUB_WORKSPACE'])))"
           RAPIDTRIAGE_REQUIRE_NATIVE_ENGINES=1 "$venv_python" "$GITHUB_WORKSPACE/tests/test_native_engines.py" -v
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            RAPIDTRIAGE_REQUIRE_NATIVE_ENGINES=1 "$venv_python" -m unittest discover -s "$GITHUB_WORKSPACE/tests" -p test_viewer_sort_scan.py
+          fi
           "$venv_python" -m rapidtriage doctor --no-write-probe
 
       - name: Upload the wheel
