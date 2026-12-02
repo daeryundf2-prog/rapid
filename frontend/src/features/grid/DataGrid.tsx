@@ -958,10 +958,11 @@ export function DataGrid(props: DataGridProps = {}) {
         setSelectionKeys(keys);
         pendingRange.current = { anchor, target, applied: useGridLocalStore.getState().selectedKeys };
         ensureRange(Math.min(anchor, target), Math.max(anchor, target));
+        // Keep the range explanation audible before BatchBar reports the loaded selection.
         if (loadable < span) {
-          announce(`범위가 커서 ${loadable.toLocaleString("ko-KR")}행까지 불러와 선택합니다`);
+          announce(`범위가 커서 ${loadable.toLocaleString("ko-KR")}행까지 불러와 선택합니다`, { hold: true });
         } else if (keys.length < loadable) {
-          announce(`범위 ${loadable.toLocaleString("ko-KR")}행의 목록을 불러오는 중입니다`);
+          announce(`범위 ${loadable.toLocaleString("ko-KR")}행의 목록을 불러오는 중입니다`, { hold: true });
         }
       }
       setFocusIdx(clamped);
