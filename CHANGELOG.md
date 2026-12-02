@@ -527,6 +527,9 @@
 
 ### Fixed
 
+- The filesystem tree's `후보 외 파일(인벤토리)` badge now matches its list of
+  scanned non-candidates. An empty inventory is shown with a reason when empty
+  nodes are revealed. The default `전체 파일` candidate list and scan totals are unchanged.
 - A rule file or known-good feed approved for a run was re-opened by path
   when the run used it, so the file read could differ from the one approved
   (D30 #16). Run requests now carry the approved identity (device, inode,

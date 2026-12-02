@@ -16,7 +16,6 @@ import {
   domainBadgeCount,
   domainNodeCount,
   domainTotal,
-  inventoryTotal,
   mergedKindNode,
   NO_DATA_REASON,
   NO_INVENTORY_REASON,
@@ -340,12 +339,12 @@ describe("domain mapping table (parser-quality r1)", () => {
     expect(devices.some((n) => n.target.types?.includes("windows-network-interface"))).toBe(false);
   });
 
-  it("파일시스템 lists the inventory (전체 파일(인벤토리), 기타 (스캔 제외)) as scope=inventory routes", () => {
+  it("파일시스템 lists the inventory (후보 외 파일(인벤토리), 기타 (스캔 제외)) as scope=inventory routes", () => {
     const fs = DOMAINS.find((d) => d.id === "filesystem")?.nodes ?? [];
     const inv = fs.find((n) => n.id === "fs-inventory");
     const other = fs.find((n) => n.id === "fs-other");
     expect(inv).toMatchObject({
-      label: "전체 파일(인벤토리)",
+      label: "후보 외 파일(인벤토리)",
       target: { collection: "files", fileScope: "inventory" },
     });
     expect(other).toMatchObject({
@@ -641,7 +640,7 @@ describe("r2 tree: inventory, Amcache sub-nodes, stale records", () => {
     return visit(model);
   };
 
-  it("기타 (스캔 제외) counts the inventory node and opens scope=inventory", () => {
+  it("counts only inventory rows on inventory routes without changing the filesystem badge", () => {
     expect(find("domain:filesystem:fs-other")).toMatchObject({
       label: "기타 (스캔 제외)",
       count: 70,
@@ -649,9 +648,10 @@ describe("r2 tree: inventory, Amcache sub-nodes, stale records", () => {
       selectKey: "files|inventory:other|||",
     });
     expect(find("domain:filesystem:fs-inventory")).toMatchObject({
-      count: 100,
+      count: 90,
       route: { collection: "files", category: "inventory" },
     });
+    expect(find("domain:filesystem")?.count).toBe(100);
     // A selected-category node whose server node is inventory-only opens the inventory too.
     expect(find("domain:filesystem:fs-images")?.route).toEqual({
       collection: "files",
@@ -661,8 +661,22 @@ describe("r2 tree: inventory, Amcache sub-nodes, stale records", () => {
       collection: "files",
       category: "documents",
     });
-    // Old outputs (no inventory): dimmed with a reason.
-    expect(inventoryTotal({ tree: routedTree })).toEqual({ count: 0, disabledReason: NO_INVENTORY_REASON });
+  });
+
+  it.each([
+    { name: "recorded empty inventory", count: 0, reason: "이 런에 기록된 후보 외 파일이 없습니다" },
+    { name: "no recorded inventory", count: undefined, reason: NO_INVENTORY_REASON },
+  ])("explains $name even when the run has candidates", ({ count, reason }) => {
+    const files: TreeNode = { id: "files", label: "파일", count: 1, collection: "files" };
+    if (count !== undefined) files.inventory_count = count;
+    const tree: RunTree = { run_id: "empty-inventory", root: {}, nodes: [files] };
+    const filesystem = buildTreeModel({ tree }).find((node) => node.id === "domain:filesystem");
+    const inventory = filesystem?.children?.find((node) => node.id === "domain:filesystem:fs-inventory");
+    expect(inventory).toMatchObject({
+      count: 0,
+      disabledReason: reason,
+      hiddenReason: reason,
+    });
   });
 
   it("Amcache group counts its evidence leaves; sub-nodes count their types", () => {
