@@ -384,7 +384,8 @@ def run_bounded_carving(
         try:
             if checkpoint_path.is_file():
                 state = _load_checkpoint(
-                    checkpoint_path, fingerprint, source_root, source_stamps, max_scan_bytes, source_errors
+                    checkpoint_path, fingerprint, source_root, source_stamps, max_scan_bytes, source_errors,
+                    sources, max_candidates, extract,
                 )
                 scanned_hashes = state["scanned_sha256"]
                 if resume:
@@ -1270,6 +1271,7 @@ def _audit_resume_refusal(output_dir: Path, root: Path, error: CarvingError) -> 
 def _load_checkpoint(
     checkpoint_path: Path, fingerprint: str, root: Path,
     source_stamps: dict[str, _SourceStamp | None], max_scan_bytes: int, source_errors: dict[str, str],
+    sources: Sequence[Path], max_candidates: int, extract: bool,
 ) -> dict[str, object]:
     try:
         state = json.loads(checkpoint_path.read_text(encoding="utf-8"))
@@ -1299,6 +1301,12 @@ def _load_checkpoint(
     # A missing digest is valid only when preflight explicitly recorded why
     # that file could not be read and no results from it were ever published.
     missing = recorded.keys() - hashes.keys()
+    for key in recorded.keys() | source_stamps.keys():
+        if key not in recorded or key not in source_stamps:
+            raise CarvingError(f"cannot resume: input source changed: {root / key}")
+        if recorded[key] != source_stamps[key] and not (key in missing and recorded[key] is None):
+            raise CarvingError(f"cannot resume: input source changed: {root / key}")
+    _validate_progress(state, root, sources, source_stamps, max_scan_bytes, max_candidates, extract)
     if missing:
         unreadable = {
             row["path"] for row in state.get("skipped", [])
@@ -1310,11 +1318,6 @@ def _load_checkpoint(
         }
         if any(str(root / key) not in unreadable or str(root / key) in published for key in missing):
             raise CarvingError("cannot resume: missing checkpoint source hashes")
-    for key in recorded.keys() | source_stamps.keys():
-        if key not in recorded or key not in source_stamps:
-            raise CarvingError(f"cannot resume: input source changed: {root / key}")
-        if recorded[key] != source_stamps[key] and not (key in missing and recorded[key] is None):
-            raise CarvingError(f"cannot resume: input source changed: {root / key}")
     completed = set(state["completed_sources"])
     for key, expected in hashes.items():
         stamp = source_stamps[key]
@@ -1346,6 +1349,64 @@ def _load_checkpoint(
                 raise CarvingError(f"cannot resume: cannot verify carved extract {target}: {exc}") from exc
             entry["extracted_path"] = str(target)
     return state
+
+
+def _validate_progress(
+    state: dict, root: Path, sources: Sequence[Path], stamps: dict[str, _SourceStamp | None],
+    max_scan_bytes: int, max_candidates: int, extract: bool,
+) -> None:
+    """Cross-check counters and rows before reusing or publishing checkpoint data."""
+    error = CarvingError("cannot resume: invalid carve checkpoint progress")
+    done = state.get("completed_sources")
+    entries = state.get("entries")
+    skipped = state.get("skipped")
+    if (not isinstance(done, list) or not all(isinstance(key, str) for key in done)
+            or not isinstance(entries, list) or len(entries) > max_candidates
+            or not isinstance(skipped, list) or type(state.get("complete")) is not bool):
+        raise error
+    paths = {str(path): _source_key(path, root) for path in sources}
+    completed = set(done)
+    if len(completed) != len(done) or not completed.issubset(paths.values()):
+        raise error
+    failed = set()
+    for row in skipped:
+        if (not isinstance(row, dict) or not isinstance(row.get("path"), str)
+                or row["path"] not in paths or not isinstance(row.get("reason"), str)
+                or not row["reason"]):
+            raise error
+        failed.add(paths[row["path"]])
+    scanned = {key for key in completed - failed if stamps.get(key) and stamps[key]["size"] > 0}
+    for field, expected in (
+        ("scanned_files", len(scanned)),
+        ("scanned_bytes", sum(min(stamps[key]["size"], max_scan_bytes) for key in scanned)),
+    ):
+        if type(state.get(field)) is not int or state[field] != expected:
+            raise error
+    for row in entries:
+        if (not isinstance(row, dict) or not isinstance(row.get("source_path"), str)
+                or paths.get(row["source_path"]) not in scanned
+                or not isinstance(row.get("kind"), str) or row["kind"] not in SIGNATURE_KINDS
+                or type(row.get("offset")) is not int or row["offset"] < 0
+                or not isinstance(row.get("status"), str)):
+            raise error
+        size = row.get("size")
+        if (type(size) is not int or size < 0 or row.get("end_offset") != row["offset"] + size
+                or not isinstance(row.get("recovery"), dict)):
+            raise error
+        if row["status"] != STATUS_REJECTED:
+            digest = row.get("sha256")
+            if (not isinstance(digest, str) or len(digest) != 64
+                    or any(c not in "0123456789abcdef" for c in digest)):
+                raise error
+        path = row.get("extracted_path")
+        if extract and row["status"] != STATUS_REJECTED:
+            if not isinstance(path, str) or not path:
+                raise error
+        elif path is not None:
+            raise error
+    if (state["complete"] and len(entries) < max_candidates
+            and not set(stamps).issubset(completed | failed)):
+        raise error
 
 
 def _write_checkpoint(
