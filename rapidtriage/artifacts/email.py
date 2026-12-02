@@ -33,6 +33,19 @@ PARSER_VERSION = "email-artifacts-v2"
 FUNCTIONAL_SOURCE_BATCH_ID = "commercial-uplift-046-050"
 EMAIL_SUFFIXES = {".eml", ".emlx", ".mbox", ".msg", ".pst", ".ost"}
 MAX_MBOX_MESSAGES = 200
+# Maildir 판정: 부모 폴더 이름(cur/new)만 보면 소스 트리의 new/ 디렉터리가 걸린다.
+# 앞부분만 읽어 RFC 5322 머리글을 확인한다.
+MAILDIR_HEADER_PROBE_BYTES = 8 * 1024
+MAILDIR_REQUIRED_HEADERS = (
+    b"From",
+    b"To",
+    b"Subject",
+    b"Date",
+    b"Message-ID",
+    b"Received",
+    b"Return-Path",
+    b"MIME-Version",
+)
 # R5 L1: an extensionless mbox (Thunderbird folder copied outside a profile) is parsed up to this size;
 # a larger one gets the bounded container string inventory instead of a whole-file read.
 MAX_EXTENSIONLESS_MBOX_BYTES = 256 * 1024 * 1024
@@ -1855,9 +1868,39 @@ def json_safe_plist(value: object) -> object:
 
 
 def is_maildir_message(path: Path) -> bool:
+    """Maildir 메시지 파일인가.
+
+    부모 폴더 이름이 ``cur``/``new`` 라는 것만으로는 부족하다. 실제 사건 수집에서
+    ``.cargo/registry/.../libc-0.2.191/src/new/mod.rs`` 가 메일 한 통으로 잡혔다 —
+    제목·발신·수신·시각이 전부 빈 행이 나온다. 소스 트리에 ``new`` 나 ``cur`` 라는
+    디렉터리는 흔하다.
+
+    Maildir 메시지는 RFC 5322 이다: 머리글이 먼저 오고 빈 줄로 본문과 나뉜다. 앞부분을
+    읽어 메일 머리글이 있는지 본다. 이벤트 로그 내보내기에 쓰는 것과 같은 방식이다.
+    """
     if path.parent.name not in {"cur", "new"}:
         return False
-    return bool(path.parent.parent.name)
+    if not path.parent.parent.name:
+        return False
+    return has_rfc5322_headers(read_prefix(path, MAILDIR_HEADER_PROBE_BYTES))
+
+
+def has_rfc5322_headers(blob: bytes) -> bool:
+    """앞부분에 메일 머리글이 있는가.
+
+    ``Received`` 는 전달 경로라 한 통에 여러 개 붙고, 나머지는 거의 모든 메일에 있다.
+    ``From`` 하나만으로는 소스 코드의 ``from`` 과 섞이므로 **줄 처음에 오는 머리글**
+    형태(``이름: 값``)로만 세고, 두 개 이상일 때 메일로 본다.
+    """
+    if not blob:
+        return False
+    head = blob.split(b"\r\n\r\n", 1)[0].split(b"\n\n", 1)[0]
+    found = {
+        name
+        for name in MAILDIR_REQUIRED_HEADERS
+        if re.search(rb"(?im)^" + re.escape(name) + rb"[ \t]*:", head)
+    }
+    return len(found) >= 2
 
 
 def read_prefix(path: Path, limit: int) -> bytes:

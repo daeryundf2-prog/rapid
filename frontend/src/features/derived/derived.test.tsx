@@ -235,17 +235,84 @@ describe("RDP direction · EXIF state · auto logon", () => {
       expect(documentCore).toContain("page_count");
       expect(documentCore).toContain("word_count");
       expect(familyById("document")?.aux_columns.map((c) => c.key)).not.toContain("page_count");
+      // 사진을 사건 성격으로 걸러내려면 숫자와 판정 후보가 기본 열에 있어야 한다: 가로·세로·용량은
+      // 따로 서야 cf=width>1000 같은 숫자 필터가 되고, 위험 표시는 AI 생성·편집·GPS·스테가노
+      // 후보를 한 칸에 모은다(artifacts/media.py media_review_risk_flags).
+      const mediaCore = familyById("media-image")?.core_columns ?? [];
+      const byKey = new Map(mediaCore.map((column) => [column.key, column]));
+      for (const key of ["width", "height", "source_size", "risk_flags"]) {
+        expect(byKey.has(key)).toBe(true);
+      }
+      expect(byKey.get("width")?.format).toBe("number");
+      expect(byKey.get("height")?.format).toBe("number");
+      expect(byKey.get("source_size")?.format).toBe("bytes");
+      // 가로·세로가 한 칸에 합쳐져 있으면 숫자 필터를 걸 수 없다.
+      expect(byKey.get("width")?.aliases ?? []).not.toContain("height");
+      // 좌표 두 칸과 긴 해시는 보조로 내렸고, 의미 태그는 거기서도 살아 있다.
+      const mediaAux = familyById("media-image")?.aux_columns ?? [];
+      expect(mediaAux.find((c) => c.key === "gps_latitude")?.semantic).toBe("geo");
+      expect(mediaAux.some((c) => c.key === "perceptual_hash")).toBe(true);
+      expect(mediaCore.length).toBe(11);
       // Every family of the backend catalogue was reviewed for semantic tags: 54 + r2 M1 (3) + M4 (1) + M2 (6) + M3 (2)
       // + console fix (cloud-sync split 2, messenger-error 1) + r3 O1 (10)
       // + r3 O3 (3: ntfs-timestamp-mismatch, ntfs-logfile-transaction, carved-file)
       // + R5 L1 (11: phone-link 5, media-player 2, email-client 4)
       // + R5 L3 (11: location-url-candidate, browser-analytics-cookie, carved-url-candidate, 6 p2p, 2 android-backup).
       // + R5 L2 (15: startup, banner, Office x2, SSH x5, VM, wallet, AV, wallpaper, credential stores, NTFS volume)
+      // + R6 S2 lane A (1: av-product-presence)
+      // + 메모리 분석 행·페이지파일을 크래시 덤프에서 떼어낸 것 (3: memory-row, disk-memory-file, kakaotalk-memory).
+      expect(FALLBACK_CATALOG.families).toHaveLength(174);
+      // 메모리 행은 프로세스·PID·명령줄·연결 주소를 열로 갖고, 덤프 전용 예외 키는 갖지 않는다.
+      const memoryCore = familyById("memory-row")?.core_columns.map((c) => c.key) ?? [];
+      expect(memoryCore).toContain("process_name");
+      expect(memoryCore).toContain("command_line");
+      expect(memoryCore).toContain("foreign_address");
+      expect(memoryCore).not.toContain("exception_code");
+      // 페이지파일·하이버네이션: 어떤 파일인지와 안에서 찾은 후보 수가 열이어야 한다.
+      const diskCore = familyById("disk-memory-file")?.core_columns.map((c) => c.key) ?? [];
+      expect(diskCore).toContain("memory_file_kind");
+      expect(diskCore).toContain("private_browsing_candidate_count");
+      // 메모리에서 복원한 카카오톡 메시지: 본문과 대화방이 열이어야 한다.
+      const kakaoCore = familyById("kakaotalk-memory")?.core_columns.map((c) => c.key) ?? [];
+      expect(kakaoCore).toContain("message");
+      expect(kakaoCore).toContain("chat_id");
+      // + 백엔드는 파싱하는데 계열이 없던 브라우저 유형 (4: profile-account, session-tab,
+      //   omnibox-shortcut, top-site).
+      // 동기화 계정과 탭 복원은 수집기가 읽어 두고도 열이 없어 공백이었다.
+      const accountCore = familyById("browser-profile-account")?.core_columns.map((c) => c.key) ?? [];
+      expect(accountCore).toContain("account_emails");
+      expect(accountCore).toContain("sync_has_setup_completed");
+      const tabCore = familyById("browser-session-tab")?.core_columns.map((c) => c.key) ?? [];
+      expect(tabCore).toContain("tab_id");
+      expect(tabCore).toContain("navigation_index");
+      expect(familyById("browser-omnibox-shortcut")?.core_columns[0]?.key).toBe("typed_text");
+      // + hosts 파일 항목 (1: hosts-entry).
       // + R6 S2 lane A (1: av-product-presence).
-      expect(FALLBACK_CATALOG.families).toHaveLength(120);
+      // + execution gaps (3: recent-apps, recent-apps-item, superfetch).
+      // + R6 S2 lane A (1: av-product-presence) + $I30 index (1: indx).
+      // + R6 S2 lane A (1: av-product-presence) + thumbcache entry decoding (1: thumbcache-entry).
+      // + Favicons 매핑 (1: browser-favicon-mapping).
+      // + 레지스트리 키 구조 (1: registry-key-tree-node).
+      // + WMI 구독 영속화 (1: wmi-persistence).
+      // + Linux (10: shell history, auth log, auditd, cron, systemd, SSH, package, container, user, journald).
+      // + macOS (5: quarantine, TCC, LaunchAgent, user-profile, APFS snapshot)
+      // + browser AI/storage (3: ai-usage, ai-conversation, storage-inventory).
+      // + windows_depth.yaml (15: file-signature-mismatch, wifi-profile, sticky-note, remote-control,
+      //   windows-privilege-assignment, windows-account-lifecycle, uwp-package, print-spooler-job,
+      //   windows-recall, windows-search-index-entry, ntfs-journal-file, webcachev01-ese,
+      //   desktop-cloud-sync, webshell-source, browser-error).
+      // + R6 S2 lane A (1: av-product-presence) + VSS 발견 (2: vss-shadow-copy, vss-store-catalog).
       expect(familyById("sam-account")?.core_columns.find((c) => c.key === "user_name")?.semantic).toBe(
         "account",
       );
+      // 클라우드 계열의 기본 열은 백엔드가 실제로 내보내는 키여야 한다. shared_with 와
+      // photo_taken_time 은 어느 수집기도 내지 않아, 하나는 사람 이름 칸에 링크 개수가
+      // 찍히고 하나는 영구 빈 열이었다.
+      const cloudCore = familyById("cloud")?.core_columns.map((c) => c.key) ?? [];
+      expect(cloudCore).toContain("sharing_link_count");
+      expect(cloudCore).toContain("permission_count");
+      expect(cloudCore).not.toContain("shared_with");
+      expect(cloudCore).not.toContain("photo_taken_time");
     } finally {
       setCatalog(null);
     }

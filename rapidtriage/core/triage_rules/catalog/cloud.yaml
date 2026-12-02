@@ -46,11 +46,11 @@ families:
     aliases:
     - size_bytes
     format: bytes
-  - key: shared_with
-    semantic: person_recipient
-    label: 공유 대상
-    aliases:
-    - sharing_link_count
+  # shared_with 는 백엔드 어디에서도 나오지 않는 키였다. 별칭 sharing_link_count 로만
+  # 값이 들어오니 "공유 대상" 이라는 사람 이름 칸에 숫자가 찍혔다. 실제 키를 그대로 쓴다.
+  - key: sharing_link_count
+    label: 공유 링크 수
+    format: number
   - key: ip_address
     semantic: device
     label: IP·기기
@@ -58,10 +58,12 @@ families:
     - client_ip
     - user_agent
     format: mono
-  - key: photo_taken_time
-    label: 촬영 시각
-    format: time
-    ts_kind: taken
+  # photo_taken_time 은 영구 빈 열이었다. 사진 촬영 시각은 사이드카·EXIF 병합이 있어야
+  # 나오는데 그건 아직 블로커다(cloud.py:94 "drive-photos-sidecar-exif-merge-validation-required").
+  # 그 자리에 실제로 채워지는 공유 권한 수를 둔다 — 유출 조사에서 먼저 보는 값이다.
+  - key: permission_count
+    label: 공유 권한 수
+    format: number
   - key: latitude
     semantic: geo
     label: 위치

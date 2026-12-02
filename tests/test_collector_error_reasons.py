@@ -42,8 +42,8 @@ if HAS_FASTAPI:
 
 from rapidtriage.core import collect_engine, files
 from rapidtriage.core.artifacts import (
-    UNREADABLE_PARTIAL_STATUS,
     MAX_ROW_PARSER_ERRORS_LISTED,
+    UNREADABLE_PARTIAL_STATUS,
     count_parser_errors,
     observe_parser_error_row,
     run_artifact_collection,
@@ -148,7 +148,7 @@ class SourceSpecificCodeTests(unittest.TestCase):
     def raised(self, action) -> BaseException:
         try:
             action()
-        except Exception as exc:  # noqa: BLE001 - the real exception is the fixture
+        except Exception as exc:
             return exc
         self.fail("expected an exception")
 
@@ -164,7 +164,9 @@ class SourceSpecificCodeTests(unittest.TestCase):
             broken_pipe = self.raised(lambda: os.write(write_end, b"x"))
         finally:
             os.close(write_end)
-        self.assertEqual(broken_pipe.errno, errno.EPIPE)
+        # The OS picks the number: POSIX raises EPIPE, Windows EINVAL for the same dead pipe.
+        # What must hold on both is the reason the examiner reads.
+        self.assertIn(broken_pipe.errno, {errno.EPIPE, errno.EINVAL})
         self.assertEqual(self.entry(broken_pipe)["reason"], "io")
         self.assertNotIn("next_action", self.entry(broken_pipe))
 
@@ -201,7 +203,10 @@ class RowReasonTests(unittest.TestCase):
     """D30 #13/#14: row reasons come from the exception that made the row, and survive the 200-row cap."""
 
     def browser_row_reason(self, prepare, *, open_error: OSError | None = None) -> tuple[str, dict[str, object]]:
-        from rapidtriage.artifacts.windows.browser import BrowserRowContext, browser_sqlite_rows
+        from rapidtriage.artifacts.windows.browser import (
+            BrowserRowContext,
+            browser_sqlite_rows,
+        )
 
         with tempfile.TemporaryDirectory() as tmp_dir:
             path = Path(tmp_dir) / "History"
@@ -228,7 +233,9 @@ class RowReasonTests(unittest.TestCase):
             "io": lambda path: None,
             "corrupt": lambda path: path.write_bytes(b"not sqlite at all"),
         }
-        if os.geteuid() != 0:
+        # root reads anything, and Windows ignores ``chmod(0)`` — measured: the file stays
+        # readable there, so the case would assert a permission error that never happens.
+        if hasattr(os, "geteuid") and os.geteuid() != 0:
             cases["permission"] = unreadable
         for reason, prepare in cases.items():
             with self.subTest(reason=reason):
