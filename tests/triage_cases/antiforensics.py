@@ -172,6 +172,26 @@ def remote_control(product: str, lines: list[str]) -> dict[str, object]:
     }
 
 
+def tcc(service: str, client: str, *, allowed: bool = True) -> dict[str, object]:
+    """macOS TCC 권한 한 행. 위험 표시는 **수집기 자신이** 매긴다(macos.py tcc_risk_flags)."""
+    from rapidtriage.artifacts.macos import tcc_risk_flags
+
+    row = {"service": service, "client": client, "allowed": allowed}
+    return {
+        "kind": "macos-system",
+        "row": {
+            "artifact_type": "macos-tcc-permission",
+            "path": "/Library/Application Support/com.apple.TCC/TCC.db",
+            "details": {
+                **row,
+                "scope": "system",
+                "owner": "root",
+                "risk_flags": tcc_risk_flags(row),
+            },
+        },
+    }
+
+
 def history(command: str, at: str) -> dict[str, object]:
     return {
         "kind": "windows-execution",
@@ -415,6 +435,26 @@ CASES = {
             "rows": [
                 remote_control("anydesk", ["2026-01-02 10:00:00 Incoming session 123456789 connected"]),
                 remote_control("teamviewer", ["2026-01-03 11:00:00 session 987654321 disconnected"]),
+            ],
+            "flagged": [],
+        },
+    },
+    "antiforensics.scriptable_client_holds_a_privacy_permission": {
+        # 허가됨 + 고위험 서비스 + 바꿔 쓸 수 있는 대상.
+        "positive": {
+            "rows": [
+                tcc("kTCCServiceScreenCapture", "/usr/bin/osascript"),
+                tcc("kTCCServiceAccessibility", "/Users/alice/bin/helper.sh"),
+                tcc("kTCCServiceSystemPolicyAllFiles", "/Users/alice/.local/bin/python3"),
+            ],
+            "flagged": [0, 1, 2],
+        },
+        # 정식 앱이 받은 것, 아직 허가되지 않은 것, 고위험이 아닌 서비스.
+        "negative": {
+            "rows": [
+                tcc("kTCCServiceScreenCapture", "/Applications/Zoom.app/Contents/MacOS/zoom.us"),
+                tcc("kTCCServiceScreenCapture", "/usr/bin/osascript", allowed=False),
+                tcc("kTCCServiceSpeechRecognition", "/usr/bin/python3"),
             ],
             "flagged": [],
         },
