@@ -309,6 +309,8 @@ class MemorySource:
     row_sha256: str
     event_type: str = ""
     row_time: str = ""
+    # Only set when copying an immutable source from an earlier run.
+    original_verdict: tuple[str, int] | None = None
 
 
 @dataclass
@@ -558,7 +560,11 @@ def write_entries(
         entry_id = int(cursor.lastrowid or 0)
         sources: list[dict[str, object]] = []
         for ordinal, source in enumerate(draft.sources):
-            verdict = current_verdict(connection, case_id, source.target_type, source.target_id)
+            if source.original_verdict is None:
+                verdict = current_verdict(connection, case_id, source.target_type, source.target_id)
+            else:
+                status, version = source.original_verdict
+                verdict = {"status": status, "version": version}
             payload = _source_payload(source, verdict)
             connection.execute(
                 """
@@ -942,8 +948,12 @@ def memory_refs_for_target(connection: sqlite3.Connection, case_id: str, target_
     refs: dict[int, list[str]] = {}
     for row in connection.execute(
         "SELECT s.verdict_version, e.citation_id FROM case_memory_source s JOIN case_memory_entry e ON e.id = s.entry_id "
-        "WHERE e.case_id = ? AND s.target_type = ? AND s.target_id = ? ORDER BY e.id",
-        (case_id, target_type, target_id),
+        # A carried note cites a version of the original database's history. A matching
+        # version number in this database refers to a different write.
+        "WHERE e.case_id = ? AND s.target_type = ? AND s.target_id = ? AND e.id NOT IN ("
+        "SELECT ev.entry_id FROM case_memory_event ev WHERE ev.case_id = ? AND ev.action = 'created' "
+        "AND json_type(ev.payload_json, '$.carried_from.replay_verdict_versions') = 'array') ORDER BY e.id",
+        (case_id, target_type, target_id, case_id),
     ):
         citations = refs.setdefault(int(row[0] or 0), [])
         if str(row[1]) not in citations:
