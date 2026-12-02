@@ -18,14 +18,11 @@ import datetime as dt
 import json
 import re
 import sqlite3
-from collections.abc import Iterator, Mapping
+from collections.abc import Mapping
 from pathlib import Path
 
-from .artifact_profiles import iter_payload_records
 from .artifact_store import ARTIFACT_ID_ENGINE_PROVENANCE_PREFIXES
 from .case import (
-    CASE_SOURCE_EXTRA_ROWS,
-    CASE_SOURCE_ROWS,
     CaseBookmarkError,
     create_or_update_case_payload,
     load_case_payload,
@@ -39,6 +36,7 @@ from .case_db.review_conflict import ACTIVE_MARK_SQL
 from .case_db.review_verdict import CarriedReviewOrigin, verdict_select_sql
 from .case_db.run_locator import RunLocatorIndex, location_source
 from .run.persist import CASE_DB_FILE_NAME, run_case_id
+from .submission import matching_row_pointers
 
 CARRYOVER_FILE_NAME = "rapidtriage-review-carryover.json"
 CASE_JSON_FILE_NAME = "rapidtriage-case.json"
@@ -77,14 +75,6 @@ class _Rows:
     def row(self, path: Path, pointer: str) -> dict[str, object]:
         payload = self.payload(path)
         return resolve_case_source_row(payload, source_command=str(payload.get("command") or ""), source_pointer=pointer)
-
-    def iter_rows(self, path: Path, collection: str) -> Iterator[tuple[int, object]]:
-        payload = self.payload(path)
-        if payload.get("command") == "artifacts" and payload.get("records_path"):
-            yield from enumerate(iter_payload_records(payload))
-            return
-        rows = payload.get(collection)
-        yield from enumerate(rows if isinstance(rows, list) else [])
 
     def identity(self, row: object) -> str:
         normalized = self._normalize(_without_engine_provenance(row))
@@ -179,29 +169,48 @@ def _original_outputs(original_output: Path) -> Mapping[str, object]:
 
 
 def _find_row(
-    original: _Rows, replay: _Rows, original_path: Path, replay_path: Path, pointer: str
+    original: _Rows, replay: _Rows, original_path: Path, replay_path: Path, pointer: str, *, saved_digest: str = ""
 ) -> tuple[str | None, str]:
-    """The replay pointer of the original row (same pointer first), or ``None`` and the reason."""
+    """Find the reviewed row in the original output, then match its content in the replay."""
     try:
-        wanted = original.identity(original.row(original_path, pointer))
-    except (OSError, CaseBookmarkError) as exc:
+        row = original.row(original_path, pointer)
+    except CaseBookmarkError as exc:
+        if not saved_digest:
+            return None, f"original-row-unreadable: {exc}"
+        row = None  # The saved index or nested field may no longer exist.
+    except OSError as exc:
         return None, f"original-row-unreadable: {exc}"
-    try:
-        if replay.identity(replay.row(replay_path, pointer)) == wanted:
-            return pointer, "same-pointer"
-    except (OSError, CaseBookmarkError):
-        pass
-    parts = pointer.split("/")
+
+    moved = bool(saved_digest and (row is None or source_row_sha256(row) != saved_digest))
+    if moved:
+        try:
+            payload = original.payload(original_path)
+            matches = matching_row_pointers(
+                payload, command=str(payload["command"]), pointer=pointer, expected=saved_digest
+            )
+            if len(matches) != 1:
+                return None, "original-row-ambiguous" if matches else "original-row-stale"
+            row = original.row(original_path, matches[0])
+        except (OSError, CaseBookmarkError) as exc:
+            return None, f"original-row-unreadable: {exc}"
+
+    wanted = original.identity(row)
+    # Once the original index has drifted, a position cannot disambiguate replay duplicates.
+    if not moved:
+        try:
+            if replay.identity(replay.row(replay_path, pointer)) == wanted:
+                return pointer, "same-pointer"
+        except (OSError, CaseBookmarkError):
+            pass
     try:
         payload = replay.payload(replay_path)
+        matches = matching_row_pointers(
+            payload, command=str(payload["command"]), pointer=pointer, expected=wanted, row_identity=replay.identity
+        )
     except (OSError, CaseBookmarkError) as exc:
         return None, f"replay-output-unreadable: {exc}"
-    command = str(payload.get("command") or "")
-    if len(parts) != 3 or parts[1] not in (CASE_SOURCE_ROWS.get(command), *CASE_SOURCE_EXTRA_ROWS.get(command, ())):
-        return None, "row-changed"
-    matches = [index for index, row in replay.iter_rows(replay_path, parts[1]) if replay.identity(row) == wanted]
     if len(matches) == 1:
-        return f"/{parts[1]}/{matches[0]}", "pointer-corrected"
+        return matches[0], "pointer-corrected"
     return None, "row-ambiguous" if matches else "row-changed"
 
 
@@ -349,17 +358,9 @@ def _carry_case_bookmarks(original: _Rows, replay: _Rows, original_output: Path,
             entry["reason"] = "original-source-outside-output"
             continue
         replay_path = replay_output / relative
-        # A bookmark whose saved row digest no longer matches the row at its pointer (the output was
-        # rewritten after it was saved) names a row nobody reviewed: it is not carried.
-        expected = str(reference.get("row_sha256") or "")
-        try:
-            stale = bool(expected) and source_row_sha256(original.row(original_path, pointer)) != expected
-        except (OSError, CaseBookmarkError):
-            stale = False  # _find_row reports the unreadable row
-        if stale:
-            entry["reason"] = "original-row-stale"
-            continue
-        new_pointer, how = _find_row(original, replay, original_path, replay_path, pointer)
+        new_pointer, how = _find_row(
+            original, replay, original_path, replay_path, pointer, saved_digest=str(reference.get("row_sha256") or "")
+        )
         if new_pointer is None:
             entry["reason"] = how
             continue
