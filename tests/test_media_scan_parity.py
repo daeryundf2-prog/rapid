@@ -20,7 +20,7 @@ from unittest.mock import patch
 
 from rapidtriage.artifacts import media
 from rapidtriage.cli.runops import replay_engine_differences
-from rapidtriage.core import files, mediascan_engine, native_engines, run
+from rapidtriage.core import files, mediascan_engine, run
 from rapidtriage.core.collection_index import native_file_handle
 
 PREFIX = media.MEDIA_SUSPICION_PREFIX_BYTES
@@ -248,9 +248,9 @@ class MediaScanParityTests(unittest.TestCase):
         path = source / "first.jpg"
         path.write_bytes(b"\xff\xd8\xff\xd9")
         # Use the real scanner with synthetic import receipts for two binary revisions.
-        with patch.dict(native_engines._loaded_sha256, {self.module: "a" * 64}):
+        with patch.object(mediascan_engine, "loaded_binary_sha256", return_value="a" * 64):
             self.run_image_stage("rust")
-        with patch.dict(native_engines._loaded_sha256, {self.module: "b" * 64}):
+        with patch.object(mediascan_engine, "loaded_binary_sha256", return_value="b" * 64):
             (source / "second.jpg").write_bytes(b"\xff\xd8\xff\xd9")
             both = self.run_image_stage("rust")
             self.assertEqual(both["executed"], "rust")
