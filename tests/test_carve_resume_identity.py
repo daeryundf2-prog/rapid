@@ -55,7 +55,7 @@ class CarveResumeIdentityTests(unittest.TestCase):
         with self.assertRaises(carving.CarvingError):
             self._extract(root, resume=True)
         self.assertEqual(snapshot(), before)
-        refusal = json.loads(audit.read_text())  # exactly one audit record
+        refusal = json.loads(audit.read_text(encoding="utf-8"))  # exactly one audit record
         self.assertEqual(refusal["event"], "resume-refused")
         self.assertEqual(refusal["root"], str(root))
         return refusal["reason"]
@@ -88,7 +88,7 @@ class CarveResumeIdentityTests(unittest.TestCase):
         with patch.object(carving, "_scan_source", side_effect=interrupt):
             with self.assertRaises(KeyboardInterrupt):
                 self._extract(self.root)
-        checkpoint = json.loads((self.output / carving.CARVE_CHECKPOINT_NAME).read_text())
+        checkpoint = json.loads((self.output / carving.CARVE_CHECKPOINT_NAME).read_text(encoding="utf-8"))
         self.assertEqual(checkpoint["completed_sources"], [self.source.name])
         stamp = pending.stat()
         pending.write_bytes(self.replacement)
@@ -173,7 +173,7 @@ class CarveResumeIdentityTests(unittest.TestCase):
         for path, content in originals.items():
             self.assertEqual(path.read_bytes(), content)
         audit = self.output / "rapidtriage-carve.resume-audit.jsonl"
-        record = json.loads(audit.read_text())
+        record = json.loads(audit.read_text(encoding="utf-8"))
         self.assertEqual(record["event"], "resume-refused")
         self.assertEqual(record["root"], str(second))
         self.assertIn("input root", record["reason"])
@@ -239,7 +239,7 @@ class CarveResumeIdentityTests(unittest.TestCase):
         self.source.write_bytes(self.original + b"unscanned tail")
         options = {"max_scan_bytes": len(self.original)}
         first = carving.run_bounded_carving(self.source, self.output, **options)
-        state = json.loads((self.output / carving.CARVE_CHECKPOINT_NAME).read_text())
+        state = json.loads((self.output / carving.CARVE_CHECKPOINT_NAME).read_text(encoding="utf-8"))
         self.assertEqual(state["scanned_sha256"]["."], hashlib.sha256(self.original).hexdigest())
         second = carving.run_bounded_carving(self.source, self.output, resume=True, **options)
         self.assertEqual(first["entries"], second["entries"])
@@ -247,12 +247,12 @@ class CarveResumeIdentityTests(unittest.TestCase):
     def test_unverifiable_checkpoints_refused_and_audit_appended(self):
         carving.run_bounded_carving(self.source, self.output)
         checkpoint = self.output / carving.CARVE_CHECKPOINT_NAME
-        state = json.loads(checkpoint.read_text())
+        state = json.loads(checkpoint.read_text(encoding="utf-8"))
         for changes, reason in [({"schema": "carve-checkpoint-v1"}, "schema"),
                                 ({"scanned_sha256": {}}, "hashes")]:
             with self.subTest(reason=reason):
-                checkpoint.write_text(json.dumps({**state, **changes}))
+                checkpoint.write_text(json.dumps({**state, **changes}), encoding="utf-8")
                 with self.assertRaisesRegex(carving.CarvingError, reason):
                     carving.run_bounded_carving(self.source, self.output, resume=True)
-        lines = (self.output / "rapidtriage-carve.resume-audit.jsonl").read_text().splitlines()
+        lines = (self.output / "rapidtriage-carve.resume-audit.jsonl").read_text(encoding="utf-8").splitlines()
         self.assertEqual([json.loads(line)["event"] for line in lines], ["resume-refused"] * 2)

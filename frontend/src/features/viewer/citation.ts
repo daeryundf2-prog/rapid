@@ -147,7 +147,7 @@ export async function applyMark(
 ): Promise<ApplyResult> {
   const reason = markDisabledReason(target, action);
   if (reason) throw new Error(reason);
-  return applyReviewAction(target.runId, [row ?? targetAsGridRow(target)], action);
+  return applyReviewAction(target.runId, [row ?? targetAsGridRow(target)], action, { surface: "viewer" });
 }
 
 /** Tests: forget the per-run case-db handles cached by the shared review implementation. */
