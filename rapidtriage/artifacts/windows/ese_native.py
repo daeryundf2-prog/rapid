@@ -30,6 +30,8 @@ import uuid
 from collections.abc import Iterable
 from typing import Any
 
+from .ese_engine import load_ese_decoder, warn_decoder_failure
+
 ESE_MAGIC = 0x89ABCDEF
 ESE_CATALOG_PAGE = 4  # pgnoFDPMSO
 ESE_PAGE_SIZES = (2048, 4096, 8192, 16384, 32768)
@@ -781,6 +783,7 @@ class EseDatabase:
 
     def __init__(self, blob: bytes):
         self.blob = blob
+        self._native = load_ese_decoder() if isinstance(blob, bytes) else None
         self.page_size = 0
         self.format_major = 0
         self.format_minor = 0
@@ -1195,18 +1198,43 @@ class EseDatabase:
         root = self.page(table.root_page)
         lv_getter = (lambda key, t=table: self.get_long_value(t, key)) if table.lv_root_page else None
         table_markers = [TABLE_CATALOG_INCOMPLETE] if table.catalog_incomplete else []
+        decoder = None
+        if self._native is not None:
+            try:
+                decoder = self._native.RecordDecoder([(column.name, column) for column in table.columns])
+            except BaseException as exc:
+                warn_decoder_failure(exc)
+                self._native = None
         for node in self.iter_leaf_nodes(root):
             row = EseRow()
             markers: list[str] = list(table_markers)
+            new_format = bool(node.page_flags & PAGE_FLAG_NEW_RECORD_FORMAT)
+            columns = table.columns
+            if decoder is not None:
+                # Rust consumes only columns that need no loss markers or LV reads.
+                # Resume in catalog order so duplicate names and failure positions
+                # stay identical even when the remainder is a corrupt field.
+                try:
+                    consumed = decoder.decode_into(row, node.data, new_format, self.is_small_page)
+                except BaseException as exc:
+                    warn_decoder_failure(exc)
+                    self._native = decoder = None
+                    row = EseRow()  # Discard any fields written before the kernel failed.
+                    consumed = None
+                if consumed == len(columns):
+                    yield node, row, markers
+                    continue
+                if consumed:
+                    columns = columns[consumed:]
             try:
                 record = EseRecordData(
                     node.data,
-                    new_record_format=bool(node.page_flags & PAGE_FLAG_NEW_RECORD_FORMAT),
+                    new_record_format=new_format,
                     is_small_page=self.is_small_page,
                     lv_getter=lv_getter,
                     check_fixed_bounds=True,
                 )
-                for column in table.columns:
+                for column in columns:
                     if column.is_fixed and not column.offset_trusted:
                         # The fixed offset is unknown (a fixed column before
                         # this one may be missing from the catalog): the value

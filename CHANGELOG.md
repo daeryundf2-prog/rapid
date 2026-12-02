@@ -4,6 +4,10 @@
 
 ### Added
 
+- SRUM, WebCache and Windows Mail can decode ESE records with the optional
+  `rapid-ese` engine. Select the reference with `RAPIDTRIAGE_ESE_ENGINE=python`.
+  The run audit records the selected build. See `docs/architecture/ese-rust-engine.md`.
+
 - The `herdr-sessions` collector reads terminal layouts, named sessions and recovery
   copies. Each pane identifies its workspace, tab, working directory, worktree and
   detected agent from `session.json`, its `session-snapshots/` and `session-backups/`

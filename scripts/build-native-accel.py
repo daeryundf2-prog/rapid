@@ -15,6 +15,7 @@ the index and RAPIDTRIAGE_COLLECT_ENGINE=rust to select its Rust backend. The ot
 - `rapid-registry` -> `rapid_registry_native`: registry hive reader (`RAPIDTRIAGE_REGISTRY_ENGINE`);
 - `rapid-ntfs` -> `rapid_ntfs_native`: $MFT / $UsnJrnl:$J parsers (`RAPIDTRIAGE_NTFS_ENGINE`);
 - `rapid-extract` -> `rapid_extract_native`: E01 -> NTFS extraction (`RAPIDTRIAGE_E01_EXTRACT_ENGINE`);
+- `rapid-ese` -> `rapid_ese_native`: ESE record decoding (`RAPIDTRIAGE_ESE_ENGINE`).
 - `rapid-memscan` -> `rapid_memscan_native`: hiberfil/pagefile residue scan (`RAPIDTRIAGE_MEMSCAN_ENGINE`);
 - `rapid-collect` -> `rapid_collect_native`: shared collection index (`RAPIDTRIAGE_COLLECT_ENGINE`).
 
@@ -57,6 +58,7 @@ EXTENSION_CRATES = {
     "rapid-registry": ("rapid_registry", "rapid_registry_native"),
     "rapid-ntfs": ("rapid_ntfs", "rapid_ntfs_native"),
     "rapid-extract": ("rapid_extract", "rapid_extract_native"),
+    "rapid-ese": ("rapid_ese", "rapid_ese_native"),
     "rapid-memscan": ("rapid_memscan", "rapid_memscan_native"),
     "rapid-collect": ("rapid_collect", "rapid_collect_native"),
 }
