@@ -9,6 +9,8 @@ from unittest.mock import patch
 
 from rapidtriage.core.artifact_profiles import iter_payload_records
 from rapidtriage.core.artifacts import run_artifact_collection
+from rapidtriage.core.case import create_or_update_case_payload, save_case_payload
+from rapidtriage.core.review_carryover import carry_review_decisions
 from rapidtriage.core.rules import Rule, RuleSet, StreamingArtifactAnnotator
 
 
@@ -51,3 +53,44 @@ class MediaEvidenceTests(unittest.TestCase):
         row["details"]["metadata"] = {"media_scan_provenance": "python"}
         annotator.annotate(row)
         self.assertEqual(row["matched_rules"], ["language"])
+
+    def test_image_bookmark_survives_engine_change_but_detects_changed_evidence(self):
+        original = self.root / "original"
+        self.collect("python", original)
+        case = original / "rapidtriage-case.json"
+        save_case_payload(case, create_or_update_case_payload(
+            case, source_path=original / "media.json", source_pointer="/artifacts/0",
+            review_status="relevant", include_in_report=True,
+        ))
+        for changed in (False, True):
+            with self.subTest(changed=changed):
+                if changed:
+                    self.frame.write_bytes(self.frame.read_bytes() + b"gimp")
+                replay = self.root / ("changed" if changed else "replay")
+                self.collect("rust", replay)
+                record = carry_review_decisions(
+                    original_output=original, recorded_output_dir=str(original), recorded_root=str(self.source),
+                    replay_output=replay, replay_summary={"root": str(self.source)},
+                )
+                bookmark, = record["case_bookmarks"]
+                self.assertEqual(bookmark["carried"], not changed)
+                self.assertEqual(bookmark.get("match") or bookmark["reason"], "row-changed" if changed else "same-pointer")
+
+
+    def test_bookmark_from_a_legacy_row_with_producer_details(self):
+        original = self.root / "original"
+        payload = self.collect("python", original, stream=False)
+        payload["artifacts"][0]["details"]["media_scan_provenance"] = {"engine": "python"}
+        source = original / "media.json"
+        source.write_text(json.dumps(payload), encoding="utf-8")
+        case = original / "rapidtriage-case.json"
+        save_case_payload(case, create_or_update_case_payload(
+            case, source_path=source, source_pointer="/artifacts/0", review_status="relevant", include_in_report=True,
+        ))
+        replay = self.root / "replay"
+        self.collect("rust", replay)
+        record = carry_review_decisions(
+            original_output=original, recorded_output_dir=str(original), recorded_root=str(self.source),
+            replay_output=replay, replay_summary={"root": str(self.source)},
+        )
+        self.assertTrue(record["case_bookmarks"][0]["carried"])
