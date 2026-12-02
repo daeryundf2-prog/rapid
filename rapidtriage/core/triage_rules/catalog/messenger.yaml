@@ -128,6 +128,100 @@ families:
   - messenger.late_night_burst
   - messenger.attachment_missing
   - messenger.app_reinstall_gap
+# 메모리에서 복원한 카카오톡 잔흔. 수집기 kind `kakaotalk-memory`(artifacts/kakaotalk_memory.py)가
+# 메시지 본문·대화방·보낸이·삭제 여부까지 복원하는데 카탈로그에 계열이 없어 generic 6열로
+# 떨어졌다. 위의 `kakaotalk` 계열은 레지스트리 후보값용이라 이 행에 맞지 않는다.
+- id: kakaotalk-memory
+  label: 카카오톡 메모리 잔흔
+  types: []
+  prefixes:
+  - kakaotalk-memory-
+  kinds:
+  - kakaotalk-memory
+  core_columns:
+  - key: timestamp
+    label: 시각
+    aliases:
+    - send_at_utc
+    format: time
+    ts_kind: event
+  - key: message
+    label: 메시지
+  - key: author_id
+    semantic: account
+    label: 보낸이 ID
+    format: mono
+  - key: chat_id
+    label: 대화방 ID
+    format: mono
+  - key: deleted
+    label: 삭제 표시
+  - key: message_type
+    label: 메시지 종류
+  - key: log_id
+    label: 로그 ID
+    format: mono
+  - key: sqlite_status
+    label: SQLite 상태
+  - key: carved_size
+    label: 카빙 크기
+    format: bytes
+  - key: reportability
+    label: 보고 등급
+  aux_columns:
+  - key: tables
+    label: 테이블
+  - key: truncated
+    label: 잘림
+  - key: validation_guidance
+    label: 검증 안내
+  - key: source_path
+    semantic: path
+    label: 원본 경로
+    format: path
+  - key: parser_version
+    label: 파서 버전
+# 카카오톡 앱 DB 행. 아래 kakaotalk 계열은 접두사 kakaotalk-windows- 로 이 유형까지 받는데,
+# 그 기본 열은 레지스트리 후보 행 기준이다(키 마지막 기록·후보 값·레지스트리 키 …).
+# DB 행은 전혀 다른 값을 낸다 — 실제 사건 수집에서 200건의 기본 열 10칸 중 8칸이 비었다.
+# 접두사보다 정확히 일치가 먼저 잡히므로 이 유형만 분리한다.
+- id: kakaotalk-database
+  label: 카카오톡 앱 DB
+  types:
+  - kakaotalk-windows-app-database
+  core_columns:
+  - key: database_role
+    label: DB 역할
+  - key: source_subtype
+    label: DB 종류
+  - key: sqlite_access
+    label: 열기 결과
+  - key: kakaotalk_decryption_readiness
+    label: 복호 준비 상태
+  - key: has_wal
+    label: WAL 있음
+  - key: has_shm
+    label: SHM 있음
+  - key: risk_flags
+    label: 위험 표시
+  - key: parser_confidence
+    label: 파서 신뢰도
+  - key: source_size
+    label: 크기
+    format: bytes
+  - key: source_path
+    semantic: path
+    label: 파일 경로
+    format: path
+  aux_columns:
+  - key: risk_score
+    label: 위험 점수
+    format: number
+  - key: kakaotalk_windows_analysis
+    label: 분석 요약
+  - key: forensic_review
+    label: 검토 안내
+  rules: []
 - id: kakaotalk
   label: 카카오톡 후보
   types: []

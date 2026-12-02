@@ -1,5 +1,5 @@
 {
- "version": "67eabcdef9a25728",
+ "version": "0813dac6b2cc15eb",
  "families": [
   {
    "id": "sam-account",
@@ -2120,6 +2120,315 @@
    "rules": []
   },
   {
+   "id": "browser-web-storage-entry",
+   "label": "웹 저장소 항목",
+   "types": [
+    "browser-web-storage-entry"
+   ],
+   "core_columns": [
+    {
+     "key": "timestamp",
+     "label": "시각",
+     "format": "time",
+     "ts_kind": "source-file-modified"
+    },
+    {
+     "key": "origin",
+     "label": "출처 (Origin)"
+    },
+    {
+     "key": "store_kind",
+     "label": "저장소 종류",
+     "value_labels": {
+      "local-storage": "Local Storage",
+      "session-storage": "Session Storage",
+      "indexeddb": "IndexedDB"
+     }
+    },
+    {
+     "key": "storage_key",
+     "label": "키",
+     "aliases": [
+      "storage_key_hex"
+     ]
+    },
+    {
+     "key": "value_preview",
+     "semantic": "credential",
+     "semantic_when": {
+      "mask_reason": [
+       "secret-field-name"
+      ]
+     },
+     "label": "값 미리보기"
+    },
+    {
+     "key": "value_length",
+     "label": "값 길이",
+     "format": "number"
+    },
+    {
+     "key": "value_sha256",
+     "semantic": "hash",
+     "label": "값 SHA-256",
+     "format": "mono"
+    },
+    {
+     "key": "host",
+     "label": "호스트"
+    },
+    {
+     "key": "browser",
+     "label": "브라우저"
+    },
+    {
+     "key": "profile",
+     "label": "프로필"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "mask_reason",
+     "label": "마스킹·가림 사유",
+     "value_labels": {
+      "secret-field-name": "비밀 키 이름",
+      "personal-field-name": "개인정보 키 이름",
+      "secret-pattern-redacted": "값 안의 토큰 가림"
+     }
+    },
+    {
+     "key": "value_masked",
+     "label": "값 마스킹됨"
+    },
+    {
+     "key": "value_redacted",
+     "label": "값 일부 가림"
+    },
+    {
+     "key": "value_truncated",
+     "label": "값 잘림"
+    },
+    {
+     "key": "value_encoding",
+     "label": "값 인코딩",
+     "value_labels": {
+      "utf-16le": "UTF-16LE(0x00 표시자)",
+      "latin-1": "Latin-1(0x01 표시자)",
+      "unmarked-latin-1": "표시자 없음(Latin-1로 읽음)",
+      "v8-string-scan": "V8 직렬화 문자열 스캔",
+      "utf-8": "UTF-8",
+      "binary": "이진(문자열 없음)"
+     }
+    },
+    {
+     "key": "value_bytes",
+     "label": "값 바이트 수",
+     "format": "bytes"
+    },
+    {
+     "key": "value_status",
+     "label": "값 상태"
+    },
+    {
+     "key": "origin_source",
+     "label": "출처 판별 근거",
+     "value_labels": {
+      "directory-name": "디렉터리 이름",
+      "leveldb-key-prefix": "LevelDB 키 접두사",
+      "session-storage-namespace": "세션 네임스페이스 색인",
+      "string-scan-key-prefix": "문자열 스캔 키 접두사",
+      "unparsed": "판별 못 함",
+      "unresolved-namespace": "네임스페이스 미해결"
+     }
+    },
+    {
+     "key": "recovery_method",
+     "label": "복구 방식",
+     "value_labels": {
+      "leveldb-record": "LevelDB 레코드",
+      "string-scan": "문자열 스캔(프레이밍 복구 실패)"
+     }
+    },
+    {
+     "key": "storage_key_encoding",
+     "label": "키 인코딩"
+    },
+    {
+     "key": "storage_key_hex",
+     "label": "키(16진)",
+     "format": "mono"
+    },
+    {
+     "key": "storage_key_bytes",
+     "label": "키 바이트 수",
+     "format": "bytes"
+    },
+    {
+     "key": "deleted",
+     "label": "삭제 표식"
+    },
+    {
+     "key": "source_file",
+     "label": "원본 파일",
+     "format": "path"
+    },
+    {
+     "key": "source_offset",
+     "label": "원본 오프셋",
+     "format": "number"
+    },
+    {
+     "key": "entry_offset",
+     "label": "블록 내 오프셋",
+     "format": "number"
+    },
+    {
+     "key": "source_format",
+     "label": "원본 형식",
+     "value_labels": {
+      "leveldb-log": "LevelDB 로그(.log)",
+      "leveldb-table": "LevelDB 테이블(.ldb)"
+     }
+    },
+    {
+     "key": "leveldb_sequence",
+     "label": "LevelDB 시퀀스",
+     "format": "number"
+    },
+    {
+     "key": "leveldb_checksum_ok",
+     "label": "체크섬 일치"
+    },
+    {
+     "key": "session_storage_map_id",
+     "label": "세션 맵 ID"
+    },
+    {
+     "key": "store_path",
+     "label": "저장소 경로",
+     "format": "path"
+    },
+    {
+     "key": "source_file_modified_at",
+     "label": "원본 파일 수정 시각",
+     "format": "time",
+     "ts_kind": "source-file-modified"
+    },
+    {
+     "key": "user",
+     "semantic": "account",
+     "label": "사용자"
+    }
+   ],
+   "rules": []
+  },
+  {
+   "id": "browser-web-storage-origin",
+   "label": "웹 저장소 출처 요약",
+   "types": [
+    "browser-web-storage-origin"
+   ],
+   "core_columns": [
+    {
+     "key": "timestamp",
+     "label": "시각",
+     "format": "time",
+     "ts_kind": "source-file-modified"
+    },
+    {
+     "key": "origin",
+     "label": "출처 (Origin)"
+    },
+    {
+     "key": "store_kind",
+     "label": "저장소 종류",
+     "value_labels": {
+      "local-storage": "Local Storage",
+      "session-storage": "Session Storage",
+      "indexeddb": "IndexedDB"
+     }
+    },
+    {
+     "key": "entry_count",
+     "label": "항목 수",
+     "format": "number"
+    },
+    {
+     "key": "value_bytes_total",
+     "label": "값 총 바이트",
+     "format": "bytes"
+    },
+    {
+     "key": "key_samples",
+     "label": "키 표본"
+    },
+    {
+     "key": "host",
+     "label": "호스트"
+    },
+    {
+     "key": "browser",
+     "label": "브라우저"
+    },
+    {
+     "key": "profile",
+     "label": "프로필"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "deleted_count",
+     "label": "삭제 표식 수",
+     "format": "number"
+    },
+    {
+     "key": "string_scan_entry_count",
+     "label": "문자열 스캔 항목 수",
+     "format": "number"
+    },
+    {
+     "key": "entries_truncated",
+     "label": "항목 상한 도달"
+    },
+    {
+     "key": "files_truncated",
+     "label": "파일 상한 도달"
+    },
+    {
+     "key": "files_read",
+     "label": "읽은 파일 수",
+     "format": "number"
+    },
+    {
+     "key": "key_samples_truncated",
+     "label": "키 표본 잘림"
+    },
+    {
+     "key": "origin_cap_reached",
+     "label": "출처 상한 도달"
+    },
+    {
+     "key": "origin_source",
+     "label": "출처 판별 근거"
+    },
+    {
+     "key": "notes",
+     "label": "처리 메모"
+    },
+    {
+     "key": "store_path",
+     "label": "저장소 경로",
+     "format": "path"
+    },
+    {
+     "key": "user",
+     "semantic": "account",
+     "label": "사용자"
+    }
+   ],
+   "rules": []
+  },
+  {
    "id": "web-upload-candidate",
    "label": "웹메일·웹하드 업로드 후보",
    "types": [
@@ -2462,6 +2771,365 @@
    "rules": []
   },
   {
+   "id": "browser-profile-account",
+   "label": "브라우저 프로필·계정",
+   "types": [
+    "browser-profile-account"
+   ],
+   "core_columns": [
+    {
+     "key": "profile_name",
+     "label": "프로필"
+    },
+    {
+     "key": "account_emails",
+     "semantic": "person",
+     "label": "계정 메일"
+    },
+    {
+     "key": "gaia_name",
+     "semantic": "person",
+     "label": "계정 이름"
+    },
+    {
+     "key": "gaia_id",
+     "semantic": "account",
+     "label": "계정 ID",
+     "format": "mono"
+    },
+    {
+     "key": "edge_account_type",
+     "label": "계정 종류(Edge)"
+    },
+    {
+     "key": "sync_has_setup_completed",
+     "label": "동기화 설정 완료"
+    },
+    {
+     "key": "sync_requested",
+     "label": "동기화 요청"
+    },
+    {
+     "key": "sync_keep_everything_synced",
+     "label": "전체 동기화"
+    },
+    {
+     "key": "profile_exit_type",
+     "label": "종료 상태"
+    },
+    {
+     "key": "browser",
+     "label": "브라우저"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "accounts",
+     "label": "계정 목록"
+    },
+    {
+     "key": "is_using_default_name",
+     "label": "기본 이름 사용"
+    },
+    {
+     "key": "profile",
+     "label": "프로필 경로",
+     "format": "path"
+    },
+    {
+     "key": "user",
+     "semantic": "account",
+     "label": "사용자"
+    },
+    {
+     "key": "source_path",
+     "semantic": "path",
+     "label": "원본 경로",
+     "format": "path"
+    }
+   ],
+   "rules": []
+  },
+  {
+   "id": "browser-session-tab",
+   "label": "세션·탭 복원",
+   "types": [
+    "browser-session-tab"
+   ],
+   "core_columns": [
+    {
+     "key": "timestamp",
+     "label": "이동 시각",
+     "format": "time",
+     "ts_kind": "navigated"
+    },
+    {
+     "key": "url",
+     "semantic": "url",
+     "label": "주소 (URL)",
+     "format": "url"
+    },
+    {
+     "key": "title",
+     "label": "제목"
+    },
+    {
+     "key": "tab_id",
+     "label": "탭 번호",
+     "format": "mono"
+    },
+    {
+     "key": "navigation_index",
+     "label": "탐색 순번",
+     "format": "number"
+    },
+    {
+     "key": "session_kind",
+     "label": "세션 종류"
+    },
+    {
+     "key": "session_file",
+     "label": "세션 파일"
+    },
+    {
+     "key": "transition_core",
+     "label": "전이 유형"
+    },
+    {
+     "key": "browser",
+     "label": "브라우저"
+    },
+    {
+     "key": "profile",
+     "label": "프로필"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "session_file_created_at",
+     "label": "세션 파일 생성",
+     "format": "time",
+     "ts_kind": "created"
+    },
+    {
+     "key": "command_id",
+     "label": "명령 ID",
+     "format": "mono"
+    },
+    {
+     "key": "snss_command_count",
+     "label": "SNSS 명령 수",
+     "format": "number"
+    },
+    {
+     "key": "parse_note",
+     "label": "파싱 비고"
+    },
+    {
+     "key": "user",
+     "semantic": "account",
+     "label": "사용자"
+    },
+    {
+     "key": "source_path",
+     "semantic": "path",
+     "label": "원본 경로",
+     "format": "path"
+    }
+   ],
+   "rules": []
+  },
+  {
+   "id": "browser-omnibox-shortcut",
+   "label": "주소창 직접 입력",
+   "types": [
+    "browser-omnibox-shortcut"
+   ],
+   "core_columns": [
+    {
+     "key": "typed_text",
+     "label": "입력한 글자"
+    },
+    {
+     "key": "fill_into_edit",
+     "label": "채워진 값"
+    },
+    {
+     "key": "url",
+     "semantic": "url",
+     "label": "주소 (URL)",
+     "format": "url"
+    },
+    {
+     "key": "contents",
+     "label": "표시 내용"
+    },
+    {
+     "key": "description",
+     "label": "설명"
+    },
+    {
+     "key": "number_of_hits",
+     "label": "선택 횟수",
+     "format": "number"
+    },
+    {
+     "key": "keyword",
+     "label": "검색 키워드"
+    },
+    {
+     "key": "browser",
+     "label": "브라우저"
+    },
+    {
+     "key": "profile",
+     "label": "프로필"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "user",
+     "semantic": "account",
+     "label": "사용자"
+    },
+    {
+     "key": "source_path",
+     "semantic": "path",
+     "label": "원본 경로",
+     "format": "path"
+    }
+   ],
+   "rules": []
+  },
+  {
+   "id": "browser-top-site",
+   "label": "자주 가는 사이트",
+   "types": [
+    "browser-top-site"
+   ],
+   "core_columns": [
+    {
+     "key": "url",
+     "semantic": "url",
+     "label": "주소 (URL)",
+     "format": "url"
+    },
+    {
+     "key": "title",
+     "label": "제목"
+    },
+    {
+     "key": "url_rank",
+     "label": "순위",
+     "format": "number"
+    },
+    {
+     "key": "browser",
+     "label": "브라우저"
+    },
+    {
+     "key": "profile",
+     "label": "프로필"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "timestamp_note",
+     "label": "시각 비고"
+    },
+    {
+     "key": "user",
+     "semantic": "account",
+     "label": "사용자"
+    }
+   ],
+   "rules": []
+  },
+  {
+   "id": "browser-favicon-mapping",
+   "label": "사이트 아이콘(기록 삭제 후 잔존)",
+   "types": [
+    "browser-favicon-mapping"
+   ],
+   "core_columns": [
+    {
+     "key": "favicon_last_updated",
+     "label": "아이콘 받은 시각",
+     "format": "time",
+     "ts_kind": "favicon-updated"
+    },
+    {
+     "key": "page_url",
+     "semantic": "url",
+     "label": "사이트 주소",
+     "format": "url"
+    },
+    {
+     "key": "icon_url",
+     "semantic": "url",
+     "label": "아이콘 주소",
+     "format": "url"
+    },
+    {
+     "key": "favicon_last_requested",
+     "label": "마지막 요청",
+     "format": "time",
+     "ts_kind": "favicon-requested"
+    },
+    {
+     "key": "icon_width",
+     "label": "가로",
+     "format": "number"
+    },
+    {
+     "key": "icon_height",
+     "label": "세로",
+     "format": "number"
+    },
+    {
+     "key": "icon_bitmap_count",
+     "label": "크기 종류 수",
+     "format": "number"
+    },
+    {
+     "key": "browser",
+     "label": "브라우저"
+    },
+    {
+     "key": "profile",
+     "label": "프로필"
+    },
+    {
+     "key": "user",
+     "semantic": "account",
+     "label": "사용자"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "icon_id",
+     "label": "아이콘 ID",
+     "format": "mono"
+    },
+    {
+     "key": "icon_type",
+     "label": "아이콘 종류",
+     "format": "number"
+    },
+    {
+     "key": "parse_note",
+     "label": "해석 비고"
+    },
+    {
+     "key": "source_path",
+     "semantic": "path",
+     "label": "원본 경로",
+     "format": "path"
+    }
+   ],
+   "rules": []
+  },
+  {
    "id": "carved-url-candidate",
    "label": "URL 카빙 후보",
    "types": [
@@ -2573,6 +3241,255 @@
    "rules": []
   },
   {
+   "id": "browser-ai-usage",
+   "label": "AI 서비스 사용 기록",
+   "types": [
+    "browser-ai-usage",
+    "macos-browser-ai-usage"
+   ],
+   "core_columns": [
+    {
+     "key": "last_seen_at",
+     "label": "마지막 방문",
+     "format": "time",
+     "ts_kind": "ai-usage-visited"
+    },
+    {
+     "key": "first_seen_at",
+     "label": "처음 방문",
+     "format": "time",
+     "ts_kind": "ai-usage-visited"
+    },
+    {
+     "key": "ai_service_counts",
+     "label": "서비스별 방문 수"
+    },
+    {
+     "key": "ai_usage_count",
+     "label": "방문 수",
+     "format": "number"
+    },
+    {
+     "key": "ai_conversation_candidate_count",
+     "label": "대화 후보 수",
+     "format": "number"
+    },
+    {
+     "key": "browser",
+     "label": "브라우저"
+    },
+    {
+     "key": "profile",
+     "label": "프로필"
+    },
+    {
+     "key": "user",
+     "semantic": "account",
+     "label": "사용자"
+    },
+    {
+     "key": "source_path",
+     "semantic": "path",
+     "label": "원본 경로",
+     "format": "path"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "ai_usage",
+     "label": "방문 기록"
+    },
+    {
+     "key": "ai_conversation_candidates",
+     "label": "대화 후보"
+    },
+    {
+     "key": "ai_transcript_validation_status",
+     "label": "대화 복원 검증 상태"
+    },
+    {
+     "key": "browser_storage_inventory_count",
+     "label": "저장소 항목 수",
+     "format": "number"
+    },
+    {
+     "key": "risk_flags",
+     "label": "위험 신호"
+    },
+    {
+     "key": "triage_recommendation",
+     "label": "분류 권고"
+    }
+   ],
+   "rules": []
+  },
+  {
+   "id": "browser-ai-conversation",
+   "label": "AI 질문·답변 후보",
+   "types": [
+    "browser-ai-conversation",
+    "macos-browser-ai-conversation"
+   ],
+   "core_columns": [
+    {
+     "key": "ai_conversation_candidate_count",
+     "label": "대화 후보 수",
+     "format": "number"
+    },
+    {
+     "key": "question_count",
+     "label": "질문 수",
+     "format": "number"
+    },
+    {
+     "key": "answer_count",
+     "label": "답변 수",
+     "format": "number"
+    },
+    {
+     "key": "ai_service_counts",
+     "label": "서비스별 건수"
+    },
+    {
+     "key": "complete_pair_count",
+     "label": "완성된 문답 쌍",
+     "format": "number"
+    },
+    {
+     "key": "transcript_completeness_score",
+     "label": "복원 완성도",
+     "format": "number"
+    },
+    {
+     "key": "transcript_validation_status",
+     "label": "검증 상태"
+    },
+    {
+     "key": "browser",
+     "label": "브라우저"
+    },
+    {
+     "key": "profile",
+     "label": "프로필"
+    },
+    {
+     "key": "user",
+     "semantic": "account",
+     "label": "사용자"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "source_path",
+     "semantic": "path",
+     "label": "프로필 경로",
+     "format": "path"
+    },
+    {
+     "key": "transcript_pair_count",
+     "label": "문답 쌍 수",
+     "format": "number"
+    },
+    {
+     "key": "orphan_question_count",
+     "label": "짝 없는 질문 수",
+     "format": "number"
+    },
+    {
+     "key": "orphan_answer_count",
+     "label": "짝 없는 답변 수",
+     "format": "number"
+    },
+    {
+     "key": "pairing_confidence_summary",
+     "label": "쌍 신뢰도 요약"
+    },
+    {
+     "key": "source_storage_summary",
+     "label": "출처 저장소 요약"
+    },
+    {
+     "key": "conversation_candidates",
+     "label": "대화 후보 행"
+    },
+    {
+     "key": "transcript_pairs",
+     "label": "문답 쌍"
+    },
+    {
+     "key": "commercial_grade_blockers",
+     "label": "보고 등급 제약"
+    }
+   ],
+   "rules": []
+  },
+  {
+   "id": "browser-storage-inventory",
+   "label": "브라우저 저장소 목록",
+   "types": [
+    "browser-storage-inventory",
+    "macos-browser-storage-inventory"
+   ],
+   "core_columns": [
+    {
+     "key": "inventory_count",
+     "label": "저장소 항목 수",
+     "format": "number"
+    },
+    {
+     "key": "sensitive_inventory_count",
+     "label": "민감 항목 수",
+     "format": "number"
+    },
+    {
+     "key": "storage_type_counts",
+     "label": "저장소 종류별 수"
+    },
+    {
+     "key": "browser",
+     "label": "브라우저"
+    },
+    {
+     "key": "profile",
+     "label": "프로필"
+    },
+    {
+     "key": "user",
+     "semantic": "account",
+     "label": "사용자"
+    },
+    {
+     "key": "source_path",
+     "semantic": "path",
+     "label": "프로필 경로",
+     "format": "path"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "storage_inventory",
+     "label": "저장소 항목"
+    },
+    {
+     "key": "browser_storage_review_profile",
+     "label": "검토 프로필"
+    },
+    {
+     "key": "validation_checks",
+     "label": "검증 점검"
+    },
+    {
+     "key": "privacy_legal_warning",
+     "label": "개인정보 주의"
+    },
+    {
+     "key": "browser_secret_legal_warning",
+     "label": "비밀값 취급 주의"
+    }
+   ],
+   "rules": []
+  },
+  {
    "id": "cloud",
    "label": "클라우드",
    "types": [
@@ -2639,12 +3556,9 @@
      "format": "bytes"
     },
     {
-     "key": "shared_with",
-     "semantic": "person_recipient",
-     "label": "공유 대상",
-     "aliases": [
-      "sharing_link_count"
-     ]
+     "key": "sharing_link_count",
+     "label": "공유 링크 수",
+     "format": "number"
     },
     {
      "key": "ip_address",
@@ -2657,10 +3571,9 @@
      "format": "mono"
     },
     {
-     "key": "photo_taken_time",
-     "label": "촬영 시각",
-     "format": "time",
-     "ts_kind": "taken"
+     "key": "permission_count",
+     "label": "공유 권한 수",
+     "format": "number"
     },
     {
      "key": "latitude",
@@ -5634,6 +6547,264 @@
    ]
   },
   {
+   "id": "recent-apps",
+   "label": "RecentApps 실행 프로그램",
+   "types": [
+    "recent-apps-entry"
+   ],
+   "core_columns": [
+    {
+     "key": "last_run_at",
+     "label": "마지막 실행",
+     "aliases": [
+      "timestamp"
+     ],
+     "format": "time",
+     "ts_kind": "run"
+    },
+    {
+     "key": "executable_path",
+     "semantic": "path",
+     "label": "실행 파일 경로",
+     "aliases": [
+      "app_path"
+     ],
+     "format": "path"
+    },
+    {
+     "key": "executable_name",
+     "label": "실행 파일"
+    },
+    {
+     "key": "launch_count",
+     "label": "실행 횟수",
+     "format": "number"
+    },
+    {
+     "key": "app_id",
+     "label": "앱 ID",
+     "format": "mono"
+    },
+    {
+     "key": "recent_item_count",
+     "label": "최근 항목 수",
+     "format": "number"
+    },
+    {
+     "key": "user",
+     "semantic": "account",
+     "label": "사용자 프로필"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "key_last_written_at",
+     "label": "키 마지막 기록",
+     "format": "time",
+     "ts_kind": "last-written"
+    },
+    {
+     "key": "app_guid",
+     "label": "앱 GUID",
+     "format": "mono"
+    },
+    {
+     "key": "user_sid",
+     "semantic": "account",
+     "label": "사용자 SID",
+     "format": "sid"
+    },
+    {
+     "key": "key_path",
+     "label": "키 경로",
+     "aliases": [
+      "key"
+     ],
+     "format": "path"
+    },
+    {
+     "key": "evidence_note",
+     "label": "참고"
+    }
+   ],
+   "rules": [
+    "execution.suspicious_path",
+    "antiforensics.tool_present"
+   ]
+  },
+  {
+   "id": "recent-apps-item",
+   "label": "RecentApps 최근 항목",
+   "types": [
+    "recent-apps-item"
+   ],
+   "core_columns": [
+    {
+     "key": "last_accessed_at",
+     "label": "마지막 접근",
+     "aliases": [
+      "timestamp"
+     ],
+     "format": "time",
+     "ts_kind": "last-accessed"
+    },
+    {
+     "key": "item_path",
+     "semantic": "path",
+     "label": "파일 경로",
+     "format": "path"
+    },
+    {
+     "key": "file_name",
+     "label": "파일 이름",
+     "aliases": [
+      "display_name"
+     ]
+    },
+    {
+     "key": "application",
+     "label": "연 프로그램",
+     "aliases": [
+      "app_id"
+     ]
+    },
+    {
+     "key": "user",
+     "semantic": "account",
+     "label": "사용자 프로필"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "key_last_written_at",
+     "label": "키 마지막 기록",
+     "format": "time",
+     "ts_kind": "last-written"
+    },
+    {
+     "key": "app_guid",
+     "label": "앱 GUID",
+     "format": "mono"
+    },
+    {
+     "key": "item_guid",
+     "label": "항목 GUID",
+     "format": "mono"
+    },
+    {
+     "key": "key_path",
+     "label": "키 경로",
+     "aliases": [
+      "key"
+     ],
+     "format": "path"
+    },
+    {
+     "key": "evidence_note",
+     "label": "참고"
+    }
+   ],
+   "rules": []
+  },
+  {
+   "id": "superfetch",
+   "label": "SuperFetch 실행 흔적(Ag*.db)",
+   "types": [
+    "superfetch-db",
+    "superfetch-path-candidate"
+   ],
+   "core_columns": [
+    {
+     "key": "path_candidate",
+     "semantic": "path",
+     "label": "실행 파일 경로 후보",
+     "format": "path"
+    },
+    {
+     "key": "executable_name",
+     "label": "실행 파일"
+    },
+    {
+     "key": "entry_name",
+     "label": "파일 이름"
+    },
+    {
+     "key": "container_format",
+     "label": "컨테이너"
+    },
+    {
+     "key": "modified_at",
+     "label": "파일 수정 시각",
+     "aliases": [
+      "timestamp"
+     ],
+     "format": "time",
+     "ts_kind": "last-written"
+    },
+    {
+     "key": "size",
+     "label": "파일 크기",
+     "format": "bytes"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "volume_device",
+     "semantic": "device",
+     "label": "볼륨 장치 경로",
+     "format": "mono"
+    },
+    {
+     "key": "decompression_status",
+     "label": "압축 해제 상태"
+    },
+    {
+     "key": "scanned_bytes",
+     "label": "스캔 바이트",
+     "format": "number"
+    },
+    {
+     "key": "scan_truncated",
+     "label": "스캔 잘림",
+     "value_labels": {
+      "true": "예",
+      "false": "아니요"
+     }
+    },
+    {
+     "key": "path_candidate_count",
+     "label": "경로 후보 수",
+     "format": "number"
+    },
+    {
+     "key": "executable_name_candidate_count",
+     "label": "실행 파일명 후보 수",
+     "format": "number"
+    },
+    {
+     "key": "candidate_only",
+     "label": "후보 전용",
+     "value_labels": {
+      "true": "예",
+      "false": "아니요"
+     }
+    },
+    {
+     "key": "validation_guidance",
+     "label": "검증 안내"
+    },
+    {
+     "key": "source_path",
+     "label": "원본 경로",
+     "format": "path"
+    }
+   ],
+   "rules": [
+    "execution.suspicious_path",
+    "antiforensics.tool_present"
+   ]
+  },
+  {
    "id": "startup-item",
    "label": "시작 프로그램",
    "types": [
@@ -5763,6 +6934,739 @@
    "rules": [
     "execution.startup_user_path"
    ]
+  },
+  {
+   "id": "linux-shell-history",
+   "label": "Linux 셸 명령 이력",
+   "types": [
+    "linux-shell-history"
+   ],
+   "core_columns": [
+    {
+     "key": "command",
+     "label": "실행 명령어",
+     "format": "mono",
+     "width": 420
+    },
+    {
+     "key": "user",
+     "semantic": "account",
+     "label": "계정"
+    },
+    {
+     "key": "timestamp",
+     "label": "실행 시각",
+     "format": "time",
+     "ts_kind": "run"
+    },
+    {
+     "key": "shell_history",
+     "label": "이력 파일",
+     "format": "mono"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "source_path",
+     "semantic": "path",
+     "label": "원본 경로",
+     "format": "path"
+    },
+    {
+     "key": "source_index",
+     "label": "이력 줄 번호",
+     "format": "number"
+    },
+    {
+     "key": "risk_flags",
+     "label": "위험 표시"
+    },
+    {
+     "key": "risk_score",
+     "label": "위험 점수",
+     "format": "number"
+    }
+   ],
+   "rules": []
+  },
+  {
+   "id": "linux-auth-log",
+   "label": "Linux 인증 로그",
+   "types": [
+    "linux-auth-log-event"
+   ],
+   "core_columns": [
+    {
+     "key": "timestamp_hint",
+     "label": "로그 시각(연도 없음)",
+     "format": "mono",
+     "width": 140
+    },
+    {
+     "key": "event_type",
+     "label": "사건 유형",
+     "value_labels": {
+      "ssh-accepted": "SSH 로그인 성공",
+      "ssh-failed": "SSH 로그인 실패",
+      "sudo-command": "sudo 명령",
+      "user-added": "사용자 추가",
+      "cron-command": "cron 명령"
+     }
+    },
+    {
+     "key": "user",
+     "semantic": "account",
+     "label": "계정"
+    },
+    {
+     "key": "src_ip",
+     "semantic": "device",
+     "label": "접속 IP",
+     "format": "mono"
+    },
+    {
+     "key": "src_port",
+     "label": "접속 포트",
+     "format": "number"
+    },
+    {
+     "key": "command",
+     "label": "명령어",
+     "format": "mono",
+     "width": 320
+    },
+    {
+     "key": "process_hint",
+     "label": "기록 프로세스",
+     "format": "mono"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "message",
+     "label": "로그 원문"
+    },
+    {
+     "key": "pid",
+     "label": "프로세스 ID (PID)",
+     "format": "number"
+    },
+    {
+     "key": "source_path",
+     "semantic": "path",
+     "label": "로그 파일",
+     "format": "path"
+    },
+    {
+     "key": "source_index",
+     "label": "로그 줄 번호",
+     "format": "number"
+    },
+    {
+     "key": "risk_flags",
+     "label": "위험 표시"
+    },
+    {
+     "key": "risk_score",
+     "label": "위험 점수",
+     "format": "number"
+    }
+   ],
+   "rules": []
+  },
+  {
+   "id": "linux-auditd",
+   "label": "Linux 감사 기록 (auditd)",
+   "types": [
+    "linux-auditd-event"
+   ],
+   "core_columns": [
+    {
+     "key": "timestamp",
+     "label": "감사 시각",
+     "format": "time",
+     "ts_kind": "event"
+    },
+    {
+     "key": "event_type",
+     "label": "감사 유형",
+     "format": "mono"
+    },
+    {
+     "key": "comm",
+     "label": "실행 명령",
+     "format": "mono"
+    },
+    {
+     "key": "exe",
+     "semantic": "path",
+     "label": "실행 파일",
+     "format": "path"
+    },
+    {
+     "key": "name",
+     "label": "대상 경로",
+     "format": "path"
+    },
+    {
+     "key": "auid",
+     "label": "로그인 계정 ID (auid)",
+     "format": "mono"
+    },
+    {
+     "key": "uid",
+     "label": "실행 계정 ID (uid)",
+     "format": "mono"
+    },
+    {
+     "key": "success",
+     "label": "성공 여부",
+     "value_labels": {
+      "yes": "성공",
+      "no": "실패"
+     }
+    },
+    {
+     "key": "key",
+     "label": "감사 규칙 키",
+     "format": "mono"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "cwd",
+     "label": "작업 디렉터리",
+     "format": "path"
+    },
+    {
+     "key": "ses",
+     "label": "세션 ID",
+     "format": "mono"
+    },
+    {
+     "key": "audit_serial",
+     "label": "감사 일련번호",
+     "format": "mono"
+    },
+    {
+     "key": "raw_preview",
+     "label": "로그 원문"
+    },
+    {
+     "key": "source_path",
+     "label": "로그 파일",
+     "format": "path"
+    },
+    {
+     "key": "source_index",
+     "label": "로그 줄 번호",
+     "format": "number"
+    },
+    {
+     "key": "risk_flags",
+     "label": "위험 표시"
+    },
+    {
+     "key": "risk_score",
+     "label": "위험 점수",
+     "format": "number"
+    }
+   ],
+   "rules": []
+  },
+  {
+   "id": "linux-cron",
+   "label": "Linux 예약 작업 (cron)",
+   "types": [
+    "linux-cron-entry"
+   ],
+   "core_columns": [
+    {
+     "key": "command",
+     "label": "실행 명령어",
+     "format": "mono",
+     "width": 420
+    },
+    {
+     "key": "schedule",
+     "label": "실행 주기",
+     "format": "mono"
+    },
+    {
+     "key": "user",
+     "semantic": "account",
+     "label": "실행 계정"
+    },
+    {
+     "key": "owner",
+     "label": "cron 파일",
+     "format": "mono"
+    },
+    {
+     "key": "source_path",
+     "semantic": "path",
+     "label": "원본 경로",
+     "format": "path"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "source_index",
+     "label": "파일 줄 번호",
+     "format": "number"
+    },
+    {
+     "key": "risk_flags",
+     "label": "위험 표시"
+    },
+    {
+     "key": "risk_score",
+     "label": "위험 점수",
+     "format": "number"
+    }
+   ],
+   "rules": []
+  },
+  {
+   "id": "linux-systemd-unit",
+   "label": "Linux systemd 서비스",
+   "types": [
+    "linux-systemd-service"
+   ],
+   "core_columns": [
+    {
+     "key": "unit_name",
+     "label": "유닛 이름",
+     "format": "mono"
+    },
+    {
+     "key": "exec_start",
+     "label": "실행 명령 (ExecStart)",
+     "format": "mono",
+     "width": 420
+    },
+    {
+     "key": "user",
+     "semantic": "account",
+     "label": "실행 계정"
+    },
+    {
+     "key": "description",
+     "label": "설명"
+    },
+    {
+     "key": "wanted_by",
+     "label": "연결 대상 (WantedBy)",
+     "format": "mono"
+    },
+    {
+     "key": "exec_start_pre",
+     "label": "사전 실행 명령 (ExecStartPre)",
+     "format": "mono"
+    },
+    {
+     "key": "source_path",
+     "semantic": "path",
+     "label": "유닛 파일 경로",
+     "format": "path"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "risk_flags",
+     "label": "위험 표시"
+    },
+    {
+     "key": "risk_score",
+     "label": "위험 점수",
+     "format": "number"
+    }
+   ],
+   "rules": []
+  },
+  {
+   "id": "linux-ssh",
+   "label": "Linux SSH 키·접속 이력",
+   "types": [
+    "linux-ssh-authorized-key",
+    "linux-ssh-known-host"
+   ],
+   "core_columns": [
+    {
+     "key": "user",
+     "semantic": "account",
+     "label": "계정"
+    },
+    {
+     "key": "key_type",
+     "label": "키 종류",
+     "format": "mono"
+    },
+    {
+     "key": "host_pattern",
+     "label": "신뢰 호스트 (known_hosts)",
+     "format": "mono"
+    },
+    {
+     "key": "key_comment",
+     "label": "키 설명"
+    },
+    {
+     "key": "options",
+     "label": "키 옵션",
+     "format": "mono"
+    },
+    {
+     "key": "raw_preview",
+     "label": "원문(키 값 가림)",
+     "width": 360
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "key_sha256",
+     "semantic": "hash",
+     "label": "공개키 SHA-256",
+     "format": "mono"
+    },
+    {
+     "key": "source_path",
+     "label": "원본 경로",
+     "format": "path"
+    },
+    {
+     "key": "source_index",
+     "label": "파일 줄 번호",
+     "format": "number"
+    },
+    {
+     "key": "risk_flags",
+     "label": "위험 표시"
+    }
+   ],
+   "rules": []
+  },
+  {
+   "id": "linux-package",
+   "label": "Linux 패키지·설치 이력",
+   "types": [
+    "linux-package",
+    "linux-package-event"
+   ],
+   "core_columns": [
+    {
+     "key": "package",
+     "label": "패키지",
+     "format": "mono"
+    },
+    {
+     "key": "action",
+     "label": "변경 작업",
+     "value_labels": {
+      "install": "설치",
+      "upgrade": "업그레이드",
+      "remove": "제거",
+      "purge": "완전 제거",
+      "status": "상태 변경"
+     }
+    },
+    {
+     "key": "timestamp",
+     "label": "변경 시각(로컬 시각, 시간대 미기록)",
+     "format": "time",
+     "ts_kind": "event",
+     "width": 200
+    },
+    {
+     "key": "version",
+     "label": "버전",
+     "format": "mono"
+    },
+    {
+     "key": "status",
+     "label": "dpkg 상태"
+    },
+    {
+     "key": "architecture",
+     "label": "아키텍처",
+     "format": "mono"
+    },
+    {
+     "key": "description",
+     "label": "설명"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "maintainer",
+     "label": "관리자"
+    },
+    {
+     "key": "raw_preview",
+     "label": "로그 원문"
+    },
+    {
+     "key": "source_path",
+     "semantic": "path",
+     "label": "원본 경로",
+     "format": "path"
+    },
+    {
+     "key": "source_index",
+     "label": "원본 줄 번호",
+     "format": "number"
+    }
+   ],
+   "rules": []
+  },
+  {
+   "id": "linux-container",
+   "label": "Linux 컨테이너 (Docker)",
+   "types": [
+    "linux-container-config"
+   ],
+   "core_columns": [
+    {
+     "key": "name",
+     "label": "컨테이너 이름"
+    },
+    {
+     "key": "image",
+     "label": "이미지",
+     "format": "mono"
+    },
+    {
+     "key": "command",
+     "label": "실행 명령 (Cmd)",
+     "format": "mono",
+     "width": 360
+    },
+    {
+     "key": "entrypoint",
+     "label": "진입점 (Entrypoint)",
+     "format": "mono"
+    },
+    {
+     "key": "created",
+     "label": "생성 시각",
+     "format": "time",
+     "ts_kind": "created"
+    },
+    {
+     "key": "container_id",
+     "label": "컨테이너 ID",
+     "format": "mono"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "log_path",
+     "semantic": "path",
+     "label": "컨테이너 로그 경로",
+     "format": "path"
+    },
+    {
+     "key": "source_path",
+     "label": "설정 파일 경로",
+     "format": "path"
+    },
+    {
+     "key": "risk_flags",
+     "label": "위험 표시"
+    },
+    {
+     "key": "risk_score",
+     "label": "위험 점수",
+     "format": "number"
+    }
+   ],
+   "rules": []
+  },
+  {
+   "id": "linux-user",
+   "label": "Linux 사용자 계정",
+   "types": [
+    "linux-user-profile"
+   ],
+   "core_columns": [
+    {
+     "key": "user",
+     "semantic": "account",
+     "label": "계정"
+    },
+    {
+     "key": "uid",
+     "label": "사용자 ID (UID)",
+     "format": "mono"
+    },
+    {
+     "key": "gid",
+     "label": "그룹 ID (GID)",
+     "format": "mono"
+    },
+    {
+     "key": "shell",
+     "label": "로그인 셸",
+     "format": "mono"
+    },
+    {
+     "key": "home",
+     "semantic": "path",
+     "label": "홈 디렉터리",
+     "format": "path"
+    },
+    {
+     "key": "gecos",
+     "semantic": "person",
+     "label": "계정 설명 (GECOS)"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "coverage_status",
+     "label": "수집 상태",
+     "value_labels": {
+      "parsed": "passwd 파싱",
+      "inventory": "홈 디렉터리만 확인"
+     }
+    },
+    {
+     "key": "source_path",
+     "label": "원본 경로",
+     "format": "path"
+    },
+    {
+     "key": "source_index",
+     "label": "passwd 줄 번호",
+     "format": "number"
+    },
+    {
+     "key": "risk_flags",
+     "label": "위험 표시"
+    }
+   ],
+   "rules": []
+  },
+  {
+   "id": "linux-journald",
+   "label": "Linux 시스템 저널 (journald)",
+   "prefixes": [
+    "linux-journald-"
+   ],
+   "core_columns": [
+    {
+     "key": "timestamp",
+     "label": "기록 시각",
+     "format": "time",
+     "ts_kind": "logged"
+    },
+    {
+     "key": "fields.MESSAGE",
+     "label": "메시지",
+     "width": 420
+    },
+    {
+     "key": "fields.SYSLOG_IDENTIFIER",
+     "label": "기록 주체",
+     "aliases": [
+      "fields._COMM"
+     ],
+     "format": "mono"
+    },
+    {
+     "key": "fields._SYSTEMD_UNIT",
+     "label": "systemd 유닛",
+     "format": "mono"
+    },
+    {
+     "key": "fields.PRIORITY",
+     "label": "중요도",
+     "value_labels": {
+      "0": "긴급(emerg)",
+      "1": "경보(alert)",
+      "2": "치명(crit)",
+      "3": "오류(err)",
+      "4": "경고(warning)",
+      "5": "주의(notice)",
+      "6": "정보(info)",
+      "7": "디버그(debug)"
+     }
+    },
+    {
+     "key": "fields._PID",
+     "label": "프로세스 ID (PID)",
+     "format": "number"
+    },
+    {
+     "key": "fields._UID",
+     "label": "사용자 ID (UID)",
+     "format": "mono"
+    },
+    {
+     "key": "fields._HOSTNAME",
+     "label": "호스트 이름",
+     "format": "mono"
+    },
+    {
+     "key": "reason",
+     "label": "수집 진단 사유"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "fields._EXE",
+     "semantic": "path",
+     "label": "실행 파일",
+     "format": "path"
+    },
+    {
+     "key": "fields._CMDLINE",
+     "label": "명령줄",
+     "format": "mono"
+    },
+    {
+     "key": "boot_id",
+     "label": "부팅 ID",
+     "format": "mono"
+    },
+    {
+     "key": "sequence_number",
+     "label": "일련번호",
+     "format": "number"
+    },
+    {
+     "key": "journal_state",
+     "label": "저널 상태",
+     "value_labels": {
+      "offline": "정상 종료(offline)",
+      "online": "열린 상태(online)",
+      "archived": "보관(archived)"
+     }
+    },
+    {
+     "key": "coverage_status",
+     "label": "수집 상태",
+     "value_labels": {
+      "parsed": "전부 파싱",
+      "partial": "일부만 파싱"
+     }
+    },
+    {
+     "key": "limitations",
+     "label": "파싱 제한"
+    },
+    {
+     "key": "source_offset",
+     "label": "원본 오프셋",
+     "format": "hex"
+    },
+    {
+     "key": "source_path",
+     "label": "저널 파일",
+     "format": "path"
+    }
+   ],
+   "rules": []
   },
   {
    "id": "shortcut",
@@ -6058,6 +7962,27 @@
    ],
    "aux_columns": [
     {
+     "key": "application_path",
+     "semantic": "path",
+     "label": "앱 실행 파일 경로",
+     "format": "path"
+    },
+    {
+     "key": "application_name_status",
+     "label": "앱 이름 확인 상태",
+     "value_labels": {
+      "matched": "증거 속 실행 파일과 일치",
+      "appid-not-matched-in-evidence": "증거에서 해당 실행 파일을 찾지 못함"
+     }
+    },
+    {
+     "key": "application_name_basis",
+     "label": "앱 이름 근거",
+     "value_labels": {
+      "crc64-appid-of-shortcut-target": "바로가기 대상 경로의 CRC-64 일치"
+     }
+    },
+    {
      "key": "destlist_file_droid",
      "label": "Droid 파일 ID",
      "format": "mono"
@@ -6155,6 +8080,311 @@
    ]
   },
   {
+   "id": "macos-quarantine",
+   "label": "macOS 격리 기록 (Quarantine)",
+   "types": [
+    "macos-quarantine-event"
+   ],
+   "core_columns": [
+    {
+     "key": "timestamp",
+     "label": "내려받은 시각",
+     "format": "time",
+     "ts_kind": "quarantine-added"
+    },
+    {
+     "key": "agent_name",
+     "label": "받은 프로그램"
+    },
+    {
+     "key": "data_url",
+     "semantic": "url",
+     "label": "파일 주소 (URL)",
+     "format": "url"
+    },
+    {
+     "key": "origin_url",
+     "semantic": "url",
+     "label": "출처 페이지 (URL)",
+     "format": "url"
+    },
+    {
+     "key": "sender_name",
+     "semantic": "person",
+     "label": "보낸 사람"
+    },
+    {
+     "key": "user",
+     "semantic": "account",
+     "label": "사용자"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "source_path",
+     "semantic": "path",
+     "label": "격리 DB 경로",
+     "format": "path"
+    },
+    {
+     "key": "source_row_id",
+     "label": "DB 행 번호",
+     "format": "mono"
+    },
+    {
+     "key": "source_index",
+     "label": "수집 순번",
+     "format": "number"
+    }
+   ],
+   "rules": []
+  },
+  {
+   "id": "macos-tcc-permission",
+   "label": "macOS 개인정보 권한 (TCC)",
+   "types": [
+    "macos-tcc-permission"
+   ],
+   "core_columns": [
+    {
+     "key": "service",
+     "label": "권한 종류",
+     "value_labels": {
+      "kTCCServiceScreenCapture": "화면 녹화",
+      "kTCCServiceMicrophone": "마이크",
+      "kTCCServiceCamera": "카메라",
+      "kTCCServiceAccessibility": "손쉬운 사용(입력 제어)",
+      "kTCCServiceAppleEvents": "다른 앱 제어 (AppleEvents)",
+      "kTCCServiceListenEvent": "입력 가로채기 (ListenEvent)",
+      "kTCCServicePostEvent": "입력 주입 (PostEvent)",
+      "kTCCServiceSystemPolicyAllFiles": "전체 디스크 접근",
+      "kTCCServiceSystemPolicyDesktopFolder": "데스크탑 폴더",
+      "kTCCServiceSystemPolicyDocumentsFolder": "서류 폴더",
+      "kTCCServiceSystemPolicyDownloadsFolder": "다운로드 폴더",
+      "kTCCServiceSystemPolicyNetworkVolumes": "네트워크 볼륨",
+      "kTCCServiceSystemPolicyRemovableVolumes": "이동식 볼륨",
+      "kTCCServiceAddressBook": "연락처",
+      "kTCCServicePhotos": "사진"
+     }
+    },
+    {
+     "key": "client",
+     "label": "권한 받은 앱"
+    },
+    {
+     "key": "allowed",
+     "label": "허용 여부"
+    },
+    {
+     "key": "last_modified_at",
+     "label": "권한 변경 시각",
+     "format": "time",
+     "ts_kind": "last-modified"
+    },
+    {
+     "key": "owner",
+     "semantic": "account",
+     "label": "사용자"
+    },
+    {
+     "key": "scope",
+     "label": "적용 범위",
+     "value_labels": {
+      "user": "사용자",
+      "system": "시스템"
+     }
+    },
+    {
+     "key": "risk_flags",
+     "label": "위험 신호"
+    },
+    {
+     "key": "risk_score",
+     "label": "위험 점수",
+     "format": "number"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "client_type",
+     "label": "앱 식별 방식",
+     "format": "number"
+    },
+    {
+     "key": "auth_value",
+     "label": "권한 값(원문)",
+     "format": "mono"
+    },
+    {
+     "key": "auth_reason",
+     "label": "허용 근거",
+     "format": "mono"
+    },
+    {
+     "key": "auth_version",
+     "label": "권한 스키마 버전",
+     "format": "mono"
+    },
+    {
+     "key": "prompt_count",
+     "label": "동의 요청 횟수",
+     "format": "number"
+    },
+    {
+     "key": "indirect_object_identifier",
+     "label": "대상 식별자",
+     "format": "mono"
+    },
+    {
+     "key": "flags",
+     "label": "플래그",
+     "format": "mono"
+    },
+    {
+     "key": "source_path",
+     "semantic": "path",
+     "label": "TCC DB 경로",
+     "format": "path"
+    },
+    {
+     "key": "source_index",
+     "label": "수집 순번",
+     "format": "number"
+    }
+   ],
+   "rules": [
+    "antiforensics.scriptable_client_holds_a_privacy_permission"
+   ]
+  },
+  {
+   "id": "macos-launch-agent",
+   "label": "macOS 자동 실행 (LaunchAgent)",
+   "types": [
+    "macos-launch-agent"
+   ],
+   "core_columns": [
+    {
+     "key": "label",
+     "label": "등록 이름 (Label)"
+    },
+    {
+     "key": "program",
+     "semantic": "path",
+     "label": "실행 파일",
+     "format": "path"
+    },
+    {
+     "key": "program_arguments",
+     "label": "실행 인자"
+    },
+    {
+     "key": "run_at_load",
+     "label": "로그인 시 자동 실행"
+    },
+    {
+     "key": "owner",
+     "semantic": "account",
+     "label": "소유자"
+    },
+    {
+     "key": "modified_at",
+     "label": "plist 파일 수정 시각",
+     "format": "time",
+     "ts_kind": "file-modified"
+    },
+    {
+     "key": "source_path",
+     "semantic": "path",
+     "label": "plist 경로",
+     "format": "path"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "coverage_status",
+     "label": "해석 상태",
+     "value_labels": {
+      "parsed": "해석됨",
+      "inventory": "목록만"
+     }
+    }
+   ],
+   "rules": []
+  },
+  {
+   "id": "macos-user-profile",
+   "label": "macOS 사용자 계정",
+   "types": [
+    "macos-user-profile"
+   ],
+   "core_columns": [
+    {
+     "key": "user_name",
+     "semantic": "account",
+     "label": "사용자 이름"
+    },
+    {
+     "key": "home_path",
+     "semantic": "path",
+     "label": "홈 디렉터리",
+     "format": "path"
+    },
+    {
+     "key": "modified_at",
+     "label": "홈 디렉터리 수정 시각",
+     "format": "time",
+     "ts_kind": "file-modified"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "source_path",
+     "semantic": "path",
+     "label": "원본 경로",
+     "format": "path"
+    }
+   ],
+   "rules": []
+  },
+  {
+   "id": "macos-apfs-snapshot",
+   "label": "macOS APFS 스냅샷 흔적",
+   "types": [
+    "macos-apfs-snapshot-hint"
+   ],
+   "core_columns": [
+    {
+     "key": "source_relative_path",
+     "semantic": "path",
+     "label": "증거 내 경로",
+     "format": "path"
+    },
+    {
+     "key": "is_directory",
+     "label": "디렉터리 여부"
+    },
+    {
+     "key": "modified_at",
+     "label": "파일 수정 시각",
+     "format": "time",
+     "ts_kind": "file-modified"
+    },
+    {
+     "key": "source_path",
+     "semantic": "path",
+     "label": "전체 경로",
+     "format": "path"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "validation_guidance",
+     "label": "검증 안내"
+    }
+   ],
+   "rules": []
+  },
+  {
    "id": "media-image",
    "label": "이미지·동영상",
    "types": [
@@ -6201,6 +8431,42 @@
      "label": "모델"
     },
     {
+     "key": "exif_software",
+     "label": "편집 SW"
+    },
+    {
+     "key": "width",
+     "label": "가로",
+     "format": "number"
+    },
+    {
+     "key": "height",
+     "label": "세로",
+     "format": "number"
+    },
+    {
+     "key": "source_size",
+     "label": "용량",
+     "aliases": [
+      "file_size",
+      "size"
+     ],
+     "format": "bytes"
+    },
+    {
+     "key": "risk_flags",
+     "label": "위험 표시"
+    },
+    {
+     "key": "content_format",
+     "label": "형식",
+     "aliases": [
+      "source_format"
+     ]
+    }
+   ],
+   "aux_columns": [
+    {
      "key": "gps_latitude",
      "semantic": "geo",
      "label": "위도",
@@ -6212,32 +8478,11 @@
      "format": "number"
     },
     {
-     "key": "exif_software",
-     "label": "편집 SW"
-    },
-    {
-     "key": "width",
-     "label": "해상도",
-     "aliases": [
-      "height"
-     ],
-     "format": "number"
-    },
-    {
-     "key": "content_format",
-     "label": "형식",
-     "aliases": [
-      "source_format"
-     ]
-    },
-    {
      "key": "perceptual_hash",
      "semantic": "hash",
      "label": "지각 해시 (pHash)",
      "format": "mono"
-    }
-   ],
-   "aux_columns": [
+    },
     {
      "key": "exif_datetime_digitized",
      "label": "디지털화 시각",
@@ -6650,6 +8895,154 @@
    "rules": []
   },
   {
+   "id": "thumbcache-entry",
+   "label": "썸네일 캐시 항목",
+   "types": [
+    "thumbcache-entry"
+   ],
+   "core_columns": [
+    {
+     "key": "entry_hash",
+     "label": "항목 해시(캐시 ID)",
+     "format": "mono",
+     "width": 150
+    },
+    {
+     "key": "identifier_string",
+     "label": "식별자 문자열",
+     "width": 180
+    },
+    {
+     "key": "data_format",
+     "label": "이미지 형식"
+    },
+    {
+     "key": "data_size",
+     "label": "이미지 크기",
+     "format": "bytes"
+    },
+    {
+     "key": "width",
+     "label": "해상도",
+     "aliases": [
+      "height"
+     ],
+     "format": "number"
+    },
+    {
+     "key": "decode_status",
+     "label": "복원 상태",
+     "value_labels": {
+      "decoded": "이미지 복원됨",
+      "no-data": "데이터 없음",
+      "data-truncated": "데이터 잘림",
+      "data-format-unrecognized": "형식 불명",
+      "decoder-unsupported-format": "디코더 미지원 형식",
+      "data-exceeds-preview-limit": "미리보기 상한 초과",
+      "image-decode-failed": "디코딩 실패",
+      "beyond-scan-window": "읽기 상한 밖(재스캔 필요)",
+      "identifier-out-of-range": "식별자 범위 벗어남",
+      "entry-size-out-of-range": "항목 크기 이상",
+      "signature-mismatch": "시그니처 불일치"
+     }
+    },
+    {
+     "key": "cache_name",
+     "label": "캐시 파일"
+    },
+    {
+     "key": "cache_size_class",
+     "label": "캐시 크기 등급"
+    },
+    {
+     "key": "source_file_mtime",
+     "label": "캐시 파일 수정",
+     "format": "time",
+     "ts_kind": "modified"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "decode_reason",
+     "label": "복원 실패 사유",
+     "width": 300
+    },
+    {
+     "key": "source_file_path_status",
+     "label": "원본 경로",
+     "value_labels": {
+      "not-stored-in-thumbcache": "캐시에 저장되지 않음(해시로 대조 필요)"
+     }
+    },
+    {
+     "key": "thumbnail_cache_id",
+     "label": "캐시 ID(ThumbnailCacheId)",
+     "format": "mono"
+    },
+    {
+     "key": "format_version_label",
+     "label": "캐시 형식 버전"
+    },
+    {
+     "key": "cache_type_name",
+     "label": "캐시 종류"
+    },
+    {
+     "key": "entry_index",
+     "label": "항목 번호",
+     "format": "number"
+    },
+    {
+     "key": "entry_offset",
+     "label": "항목 오프셋",
+     "format": "hex"
+    },
+    {
+     "key": "entry_size",
+     "label": "항목 크기",
+     "format": "bytes"
+    },
+    {
+     "key": "data_offset",
+     "label": "데이터 오프셋",
+     "format": "hex"
+    },
+    {
+     "key": "identifier_string_size",
+     "label": "식별자 길이",
+     "format": "number"
+    },
+    {
+     "key": "padding_size",
+     "label": "패딩 크기",
+     "format": "number"
+    },
+    {
+     "key": "data_sha256",
+     "semantic": "hash",
+     "label": "이미지 해시(SHA-256)",
+     "format": "mono"
+    },
+    {
+     "key": "data_checksum",
+     "label": "데이터 체크섬(CRC-64)",
+     "format": "mono"
+    },
+    {
+     "key": "header_checksum",
+     "label": "헤더 체크섬(CRC-64)",
+     "format": "mono"
+    },
+    {
+     "key": "source_path",
+     "semantic": "path",
+     "label": "캐시 파일 경로",
+     "format": "path"
+    }
+   ],
+   "rules": []
+  },
+  {
    "id": "messenger",
    "label": "메신저",
    "types": [
@@ -6838,6 +9231,162 @@
     "messenger.attachment_missing",
     "messenger.app_reinstall_gap"
    ]
+  },
+  {
+   "id": "kakaotalk-memory",
+   "label": "카카오톡 메모리 잔흔",
+   "types": [],
+   "prefixes": [
+    "kakaotalk-memory-"
+   ],
+   "kinds": [
+    "kakaotalk-memory"
+   ],
+   "core_columns": [
+    {
+     "key": "timestamp",
+     "label": "시각",
+     "aliases": [
+      "send_at_utc"
+     ],
+     "format": "time",
+     "ts_kind": "event"
+    },
+    {
+     "key": "message",
+     "label": "메시지"
+    },
+    {
+     "key": "author_id",
+     "semantic": "account",
+     "label": "보낸이 ID",
+     "format": "mono"
+    },
+    {
+     "key": "chat_id",
+     "label": "대화방 ID",
+     "format": "mono"
+    },
+    {
+     "key": "deleted",
+     "label": "삭제 표시"
+    },
+    {
+     "key": "message_type",
+     "label": "메시지 종류"
+    },
+    {
+     "key": "log_id",
+     "label": "로그 ID",
+     "format": "mono"
+    },
+    {
+     "key": "sqlite_status",
+     "label": "SQLite 상태"
+    },
+    {
+     "key": "carved_size",
+     "label": "카빙 크기",
+     "format": "bytes"
+    },
+    {
+     "key": "reportability",
+     "label": "보고 등급"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "tables",
+     "label": "테이블"
+    },
+    {
+     "key": "truncated",
+     "label": "잘림"
+    },
+    {
+     "key": "validation_guidance",
+     "label": "검증 안내"
+    },
+    {
+     "key": "source_path",
+     "semantic": "path",
+     "label": "원본 경로",
+     "format": "path"
+    },
+    {
+     "key": "parser_version",
+     "label": "파서 버전"
+    }
+   ],
+   "rules": []
+  },
+  {
+   "id": "kakaotalk-database",
+   "label": "카카오톡 앱 DB",
+   "types": [
+    "kakaotalk-windows-app-database"
+   ],
+   "core_columns": [
+    {
+     "key": "database_role",
+     "label": "DB 역할"
+    },
+    {
+     "key": "source_subtype",
+     "label": "DB 종류"
+    },
+    {
+     "key": "sqlite_access",
+     "label": "열기 결과"
+    },
+    {
+     "key": "kakaotalk_decryption_readiness",
+     "label": "복호 준비 상태"
+    },
+    {
+     "key": "has_wal",
+     "label": "WAL 있음"
+    },
+    {
+     "key": "has_shm",
+     "label": "SHM 있음"
+    },
+    {
+     "key": "risk_flags",
+     "label": "위험 표시"
+    },
+    {
+     "key": "parser_confidence",
+     "label": "파서 신뢰도"
+    },
+    {
+     "key": "source_size",
+     "label": "크기",
+     "format": "bytes"
+    },
+    {
+     "key": "source_path",
+     "semantic": "path",
+     "label": "파일 경로",
+     "format": "path"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "risk_score",
+     "label": "위험 점수",
+     "format": "number"
+    },
+    {
+     "key": "kakaotalk_windows_analysis",
+     "label": "분석 요약"
+    },
+    {
+     "key": "forensic_review",
+     "label": "검토 안내"
+    }
+   ],
+   "rules": []
   },
   {
    "id": "kakaotalk",
@@ -7838,6 +10387,154 @@
    ]
   },
   {
+   "id": "indx",
+   "label": "디렉터리 인덱스 ($I30)",
+   "types": [
+    "indx-slack-entry",
+    "indx-allocated-entry",
+    "indx-file"
+   ],
+   "core_columns": [
+    {
+     "key": "timestamp",
+     "label": "시각",
+     "format": "time",
+     "ts_kind": "fn-modified"
+    },
+    {
+     "key": "file_path",
+     "semantic": "path",
+     "label": "경로",
+     "aliases": [
+      "file_name"
+     ],
+     "format": "path"
+    },
+    {
+     "key": "entry_region",
+     "label": "인덱스 영역",
+     "value_labels": {
+      "slack": "슬랙(삭제 후보)",
+      "allocated": "사용 중"
+     }
+    },
+    {
+     "key": "deleted_hint",
+     "label": "삭제 추정"
+    },
+    {
+     "key": "record_number",
+     "label": "MFT 레코드 번호",
+     "format": "number"
+    },
+    {
+     "key": "parent_reference_decoded",
+     "label": "부모 디렉터리 참조",
+     "aliases": [
+      "parent_reference"
+     ],
+     "format": "mono"
+    },
+    {
+     "key": "fn_created_at",
+     "label": "$FN 생성",
+     "format": "time",
+     "ts_kind": "fn-created"
+    },
+    {
+     "key": "fn_modified_at",
+     "label": "$FN 수정",
+     "format": "time",
+     "ts_kind": "fn-modified"
+    },
+    {
+     "key": "fn_accessed_at",
+     "label": "$FN 접근",
+     "format": "time",
+     "ts_kind": "fn-accessed"
+    },
+    {
+     "key": "fn_mft_modified_at",
+     "label": "$FN MFT 수정",
+     "format": "time",
+     "ts_kind": "fn-mft-modified"
+    },
+    {
+     "key": "file_size",
+     "label": "크기",
+     "format": "bytes"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "index_directory",
+     "label": "인덱스 디렉터리"
+    },
+    {
+     "key": "namespace",
+     "label": "이름 공간"
+    },
+    {
+     "key": "directory",
+     "label": "디렉터리"
+    },
+    {
+     "key": "also_in_allocated",
+     "label": "사용 영역에도 있는 이름"
+    },
+    {
+     "key": "allocated_size",
+     "label": "할당 크기",
+     "format": "bytes"
+    },
+    {
+     "key": "file_attribute_names",
+     "label": "파일 속성",
+     "aliases": [
+      "file_attributes"
+     ]
+    },
+    {
+     "key": "sequence_number",
+     "label": "시퀀스",
+     "format": "number"
+    },
+    {
+     "key": "index_buffer_vcn",
+     "label": "인덱스 버퍼 VCN",
+     "format": "number"
+    },
+    {
+     "key": "index_buffer_offset",
+     "label": "인덱스 버퍼 오프셋",
+     "format": "mono"
+    },
+    {
+     "key": "entry_offset",
+     "label": "엔트리 오프셋",
+     "format": "mono"
+    },
+    {
+     "key": "usa_fixup_applied",
+     "label": "업데이트 시퀀스 복원"
+    },
+    {
+     "key": "slack_entry_count",
+     "label": "슬랙 항목 수",
+     "format": "number"
+    },
+    {
+     "key": "rejected_candidate_reasons",
+     "label": "제외된 후보 사유"
+    },
+    {
+     "key": "validation_warnings",
+     "label": "검증 경고"
+    }
+   ],
+   "rules": []
+  },
+  {
    "id": "ntfs-timestamp-mismatch",
    "label": "NTFS 타임스탬프 불일치",
    "types": [
@@ -8427,6 +11124,407 @@
    "rules": []
   },
   {
+   "id": "vss-shadow-copy",
+   "label": "볼륨 쉐도 복사본",
+   "types": [
+    "vss-shadow-copy"
+   ],
+   "core_columns": [
+    {
+     "key": "shadow_copy_created_at",
+     "label": "쉐도 복사본 생성 시각",
+     "format": "time",
+     "ts_kind": "created"
+    },
+    {
+     "key": "store_identifier",
+     "label": "쉐도 복사본 식별자(스토어 GUID)",
+     "format": "mono"
+    },
+    {
+     "key": "volume_size_bytes",
+     "label": "원본 볼륨 크기",
+     "format": "bytes"
+    },
+    {
+     "key": "store_file_size_bytes",
+     "label": "스토어 파일 크기",
+     "format": "bytes"
+    },
+    {
+     "key": "store_file_present",
+     "label": "스토어 파일",
+     "value_labels": {
+      "true": "있음",
+      "false": "없음(카탈로그에만 존재)"
+     }
+    },
+    {
+     "key": "shadow_copy_contents_status",
+     "label": "내용 읽기",
+     "value_labels": {
+      "discovery-only": "발견만(과거 시점 파일 내용은 복원하지 않음)"
+     }
+    },
+    {
+     "key": "operating_machine",
+     "label": "생성 시스템"
+    },
+    {
+     "key": "snapshot_context_name",
+     "label": "쉐도 복사본 용도"
+    },
+    {
+     "key": "volume_root_path",
+     "semantic": "path",
+     "label": "볼륨 경로",
+     "format": "path"
+    },
+    {
+     "key": "creation_time_status",
+     "label": "생성 시각 해석 상태",
+     "value_labels": {
+      "parsed": "해석됨",
+      "empty-filetime": "비어 있음(FILETIME 0)",
+      "implausible-filetime": "범위를 벗어난 값",
+      "undecodable-filetime": "해석 불가"
+     }
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "shadow_copy_index",
+     "label": "카탈로그 순번",
+     "format": "number"
+    },
+    {
+     "key": "shadow_copy_total",
+     "label": "카탈로그 전체 개수",
+     "format": "number"
+    },
+    {
+     "key": "creation_filetime",
+     "label": "생성 시각(FILETIME 원값)",
+     "format": "number"
+    },
+    {
+     "key": "catalog_flags",
+     "label": "카탈로그 플래그",
+     "format": "mono"
+    },
+    {
+     "key": "catalog_sequence_number",
+     "label": "카탈로그 일련번호",
+     "format": "number"
+    },
+    {
+     "key": "catalog_entry_offset",
+     "label": "카탈로그 항목 오프셋",
+     "format": "number"
+    },
+    {
+     "key": "store_entry_present",
+     "label": "스토어 위치 항목(0x03)",
+     "value_labels": {
+      "true": "있음",
+      "false": "없음"
+     }
+    },
+    {
+     "key": "store_location_status",
+     "label": "스토어 위치 상태",
+     "value_labels": {
+      "no-catalog-entry-type-3": "카탈로그에 0x03 항목이 없어 스토어 위치를 알 수 없음"
+     }
+    },
+    {
+     "key": "store_header_offset",
+     "label": "스토어 헤더 오프셋(볼륨 기준)",
+     "format": "number"
+    },
+    {
+     "key": "store_block_list_offset",
+     "label": "스토어 블록 목록 오프셋(볼륨 기준)",
+     "format": "number"
+    },
+    {
+     "key": "store_block_range_list_offset",
+     "label": "스토어 블록 범위 목록 오프셋",
+     "format": "number"
+    },
+    {
+     "key": "store_bitmap_offset",
+     "label": "스토어 비트맵 오프셋",
+     "format": "number"
+    },
+    {
+     "key": "store_previous_bitmap_offset",
+     "label": "이전 스토어 비트맵 오프셋",
+     "format": "number"
+    },
+    {
+     "key": "store_allocated_size_bytes",
+     "label": "스토어 할당 크기",
+     "format": "bytes"
+    },
+    {
+     "key": "ntfs_file_reference",
+     "label": "NTFS 파일 참조",
+     "format": "number"
+    },
+    {
+     "key": "store_file_path",
+     "semantic": "path",
+     "label": "스토어 메타데이터 파일",
+     "format": "path"
+    },
+    {
+     "key": "store_information_status",
+     "label": "스토어 정보 해석 상태",
+     "value_labels": {
+      "parsed": "해석됨",
+      "store-file-not-found": "스토어 파일을 찾지 못함",
+      "store-header-not-found": "스토어 헤더(0x04)를 찾지 못함",
+      "store-header-not-found-within-scan-limit": "검사 상한 안에서 스토어 헤더를 찾지 못함"
+     }
+    },
+    {
+     "key": "store_information_size_bytes",
+     "label": "스토어 정보 크기",
+     "format": "bytes"
+    },
+    {
+     "key": "shadow_copy_identifier",
+     "label": "쉐도 복사본 ID(스토어 정보)",
+     "format": "mono"
+    },
+    {
+     "key": "shadow_copy_set_identifier",
+     "label": "쉐도 복사본 세트 ID",
+     "format": "mono"
+    },
+    {
+     "key": "snapshot_context",
+     "label": "쉐도 복사본 용도(원값)",
+     "format": "mono"
+    },
+    {
+     "key": "store_attribute_flags",
+     "label": "속성 플래그",
+     "format": "mono"
+    },
+    {
+     "key": "store_attribute_flag_names",
+     "label": "속성 플래그 이름"
+    },
+    {
+     "key": "service_machine",
+     "label": "서비스 시스템"
+    },
+    {
+     "key": "store_header_block_index",
+     "label": "스토어 헤더 블록 번호",
+     "format": "number"
+    },
+    {
+     "key": "catalog_path",
+     "semantic": "path",
+     "label": "카탈로그 파일",
+     "format": "path"
+    },
+    {
+     "key": "vss_directory",
+     "semantic": "path",
+     "label": "VSS 메타데이터 폴더",
+     "format": "path"
+    },
+    {
+     "key": "block_remap_status",
+     "label": "블록 재매핑",
+     "value_labels": {
+      "block-remap-not-implemented": "구현하지 않음(발견·생성 시각까지만)"
+     }
+    },
+    {
+     "key": "block_remap_note",
+     "label": "블록 재매핑 설명"
+    },
+    {
+     "key": "evidence_note",
+     "label": "참고"
+    }
+   ],
+   "rules": []
+  },
+  {
+   "id": "vss-store-catalog",
+   "label": "볼륨 쉐도 카탈로그",
+   "types": [
+    "vss-store-catalog"
+   ],
+   "core_columns": [
+    {
+     "key": "shadow_copy_count",
+     "label": "쉐도 복사본 수",
+     "format": "number"
+    },
+    {
+     "key": "catalog_parse_status",
+     "label": "카탈로그 해석 상태",
+     "value_labels": {
+      "parsed": "해석됨",
+      "no-shadow-copies": "카탈로그는 있으나 쉐도 복사본 없음",
+      "catalog-file-not-found": "카탈로그 파일 없음(스토어 파일만 발견)",
+      "empty-file": "빈 파일",
+      "not-a-vss-catalog": "VSS 카탈로그가 아님",
+      "corrupt-block-header": "카탈로그 블록 머리말 손상",
+      "unexpected-block-record-type": "예상과 다른 블록 레코드 종류",
+      "truncated-last-block": "마지막 블록이 잘림",
+      "empty-store-identifier": "스토어 식별자가 비어 있어 중단",
+      "catalog-not-read-from-image": "$Boot는 VSS 사용을 확인했으나 카탈로그 파일을 수집하지 않아 목록 미확인",
+      "vss-enabled-no-catalog": "VSS는 켜져 있으나 저장된 쉐도 복사본 없음(카탈로그 없음)"
+     }
+    },
+    {
+     "key": "volume_root_path",
+     "semantic": "path",
+     "label": "볼륨 경로",
+     "format": "path"
+    },
+    {
+     "key": "store_file_count",
+     "label": "스토어 파일 수",
+     "format": "number"
+    },
+    {
+     "key": "missing_store_file_count",
+     "label": "스토어 파일이 없는 복사본 수",
+     "format": "number"
+    },
+    {
+     "key": "orphan_store_file_count",
+     "label": "카탈로그에 없는 스토어 파일 수",
+     "format": "number"
+    },
+    {
+     "key": "scan_truncated",
+     "label": "부분 결과",
+     "value_labels": {
+      "true": "상한에 걸려 일부만 읽음",
+      "false": "전체를 읽음"
+     }
+    },
+    {
+     "key": "vss_volume_header_status",
+     "label": "VSS 볼륨 헤더",
+     "value_labels": {
+      "parsed": "해석됨",
+      "boot-file-not-found": "$Boot가 증거에 없어 읽지 못함",
+      "no-vss-identifier": "$Boot 0x1E00에 VSS 식별자가 없음",
+      "truncated": "$Boot가 0x1E00까지 미치지 않음",
+      "unexpected-record-type": "예상과 다른 레코드 종류"
+     }
+    },
+    {
+     "key": "vss_maximum_store_size_bytes",
+     "label": "쉐도 저장소 최대 크기",
+     "format": "bytes"
+    },
+    {
+     "key": "catalog_size_bytes",
+     "label": "카탈로그 파일 크기",
+     "format": "bytes"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "scan_truncated_reason",
+     "label": "부분 결과 사유"
+    },
+    {
+     "key": "catalog_block_count",
+     "label": "카탈로그 블록 수",
+     "format": "number"
+    },
+    {
+     "key": "unused_catalog_entry_count",
+     "label": "미사용 카탈로그 항목 수",
+     "format": "number"
+    },
+    {
+     "key": "catalog_bytes_read",
+     "label": "읽은 카탈로그 바이트",
+     "format": "bytes"
+    },
+    {
+     "key": "catalog_path",
+     "semantic": "path",
+     "label": "카탈로그 파일",
+     "format": "path"
+    },
+    {
+     "key": "vss_directory",
+     "semantic": "path",
+     "label": "VSS 메타데이터 폴더",
+     "format": "path"
+    },
+    {
+     "key": "in_system_volume_information",
+     "label": "System Volume Information 안",
+     "value_labels": {
+      "true": "예",
+      "false": "아니오(다른 폴더에서 발견)"
+     }
+    },
+    {
+     "key": "orphan_store_identifiers",
+     "label": "카탈로그에 없는 스토어 GUID"
+    },
+    {
+     "key": "missing_store_identifiers",
+     "label": "스토어 파일이 없는 복사본 GUID"
+    },
+    {
+     "key": "vss_version",
+     "label": "VSS 버전",
+     "format": "number"
+    },
+    {
+     "key": "vss_catalog_offset",
+     "label": "카탈로그 오프셋(볼륨 기준)",
+     "format": "number"
+    },
+    {
+     "key": "vss_volume_identifier",
+     "label": "VSS 볼륨 식별자",
+     "format": "mono"
+    },
+    {
+     "key": "vss_storage_volume_identifier",
+     "label": "쉐도 저장 볼륨 식별자",
+     "format": "mono"
+    },
+    {
+     "key": "vss_volume_header_source_path",
+     "semantic": "path",
+     "label": "VSS 볼륨 헤더 원본($Boot)",
+     "format": "path"
+    },
+    {
+     "key": "block_remap_status",
+     "label": "블록 재매핑",
+     "value_labels": {
+      "block-remap-not-implemented": "구현하지 않음(발견·생성 시각까지만)"
+     }
+    },
+    {
+     "key": "evidence_note",
+     "label": "참고"
+    }
+   ],
+   "rules": []
+  },
+  {
    "id": "defender",
    "label": "Defender 로그",
    "types": [],
@@ -8479,6 +11577,228 @@
    ],
    "aux_columns": [],
    "rules": []
+  },
+  {
+   "id": "hosts-entry",
+   "label": "hosts 항목",
+   "types": [
+    "hosts-entry",
+    "hosts-file"
+   ],
+   "core_columns": [
+    {
+     "key": "modified_at",
+     "label": "파일 수정",
+     "format": "time",
+     "ts_kind": "modified"
+    },
+    {
+     "key": "host_name",
+     "label": "호스트 이름"
+    },
+    {
+     "key": "address",
+     "label": "가리키는 주소",
+     "format": "mono"
+    },
+    {
+     "key": "redirect_kind",
+     "label": "주소 성격"
+    },
+    {
+     "key": "risk_flags",
+     "label": "위험 표시"
+    },
+    {
+     "key": "host_names",
+     "label": "같은 줄의 이름들"
+    },
+    {
+     "key": "line_number",
+     "label": "줄 번호",
+     "format": "number"
+    },
+    {
+     "key": "entry_count",
+     "label": "항목 수",
+     "format": "number"
+    },
+    {
+     "key": "raw_line",
+     "label": "원문",
+     "format": "mono"
+    },
+    {
+     "key": "source_path",
+     "semantic": "path",
+     "label": "파일 경로",
+     "format": "path"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "comment_line_count",
+     "label": "주석 줄 수",
+     "format": "number"
+    },
+    {
+     "key": "unparsed_line_count",
+     "label": "해석 못 한 줄",
+     "format": "number"
+    },
+    {
+     "key": "has_entries",
+     "label": "항목 있음"
+    },
+    {
+     "key": "scan_truncated",
+     "label": "스캔 잘림"
+    },
+    {
+     "key": "source_size",
+     "label": "파일 크기",
+     "format": "bytes"
+    },
+    {
+     "key": "validation_guidance",
+     "label": "검증 안내"
+    }
+   ],
+   "rules": [
+    "antiforensics.hosts_security_block",
+    "antiforensics.hosts_redirect"
+   ]
+  },
+  {
+   "id": "wmi-persistence",
+   "label": "WMI 구독 영속화",
+   "types": [
+    "wmi-repository-file",
+    "wmi-persistence-candidate"
+   ],
+   "core_columns": [
+    {
+     "key": "marker_class",
+     "label": "클래스 표식",
+     "aliases": [
+      "entry_name"
+     ],
+     "format": "mono"
+    },
+    {
+     "key": "marker_kind",
+     "label": "표식 종류",
+     "value_labels": {
+      "event-filter": "이벤트 필터(__EventFilter)",
+      "event-consumer-base": "이벤트 소비자(__EventConsumer)",
+      "command-line-consumer": "명령줄 소비자(CommandLineEventConsumer)",
+      "active-script-consumer": "스크립트 소비자(ActiveScriptEventConsumer)",
+      "filter-to-consumer-binding": "필터-소비자 연결(__FilterToConsumerBinding)",
+      "interval-timer-instruction": "주기 타이머(__IntervalTimerInstruction)",
+      "absolute-timer-instruction": "절대 시각 타이머(__AbsoluteTimerInstruction)"
+     }
+    },
+    {
+     "key": "source_offset",
+     "label": "원본 오프셋",
+     "aliases": [
+      "string_offset",
+      "offset"
+     ],
+     "format": "hex"
+    },
+    {
+     "key": "wql_candidates",
+     "label": "WQL 질의 후보",
+     "format": "mono"
+    },
+    {
+     "key": "command_candidates",
+     "semantic": "path",
+     "label": "명령/경로 후보",
+     "aliases": [
+      "path_candidates"
+     ],
+     "format": "mono"
+    },
+    {
+     "key": "script_candidates",
+     "label": "스크립트 조각 후보",
+     "format": "mono"
+    },
+    {
+     "key": "name_candidates",
+     "label": "이름 후보(근접 문자열)"
+    },
+    {
+     "key": "url_candidates",
+     "semantic": "url",
+     "label": "URL 후보",
+     "format": "mono"
+    },
+    {
+     "key": "parser_confidence",
+     "label": "신뢰도",
+     "aliases": [
+      "confidence"
+     ],
+     "value_labels": {
+      "high": "높음(질의·명령·스크립트 동반)",
+      "medium": "보통(구독 속성 이름 동반)",
+      "low": "낮음(클래스 이름만)"
+     }
+    },
+    {
+     "key": "marker_text",
+     "label": "표식 문자열",
+     "format": "mono"
+    },
+    {
+     "key": "source_encoding",
+     "label": "인코딩",
+     "aliases": [
+      "encoding"
+     ]
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "property_marker_hits",
+     "label": "구독 속성 이름"
+    },
+    {
+     "key": "nearby_strings",
+     "label": "주변 문자열",
+     "format": "mono"
+    },
+    {
+     "key": "nearby_string_count",
+     "label": "주변 문자열 수",
+     "format": "number"
+    },
+    {
+     "key": "persistence_candidate_total",
+     "label": "영속화 후보 수",
+     "format": "number"
+    },
+    {
+     "key": "coverage_status",
+     "label": "해석 범위"
+    },
+    {
+     "key": "scan_truncated",
+     "label": "스캔 잘림"
+    },
+    {
+     "key": "modified_at",
+     "label": "저장소 파일 수정",
+     "format": "time",
+     "ts_kind": "modified"
+    }
+   ],
+   "rules": [
+    "antiforensics.wmi_persistence_runs_a_command"
+   ]
   },
   {
    "id": "system-log",
@@ -8534,13 +11854,222 @@
    "rules": []
   },
   {
+   "id": "memory-row",
+   "label": "메모리 분석 행",
+   "types": [
+    "memory-process",
+    "memory-cmdline",
+    "memory-network",
+    "memory-malfind",
+    "memory-artifact"
+   ],
+   "core_columns": [
+    {
+     "key": "timestamp",
+     "label": "시각",
+     "format": "time",
+     "ts_kind": "event"
+    },
+    {
+     "key": "process_name",
+     "semantic": "path",
+     "label": "프로세스",
+     "format": "path"
+    },
+    {
+     "key": "pid",
+     "label": "프로세스 ID (PID)",
+     "format": "mono"
+    },
+    {
+     "key": "ppid",
+     "label": "부모 PID",
+     "format": "mono"
+    },
+    {
+     "key": "command_line",
+     "label": "명령줄",
+     "format": "mono"
+    },
+    {
+     "key": "local_address",
+     "label": "로컬 주소",
+     "format": "mono"
+    },
+    {
+     "key": "foreign_address",
+     "label": "상대 주소",
+     "format": "mono"
+    },
+    {
+     "key": "state",
+     "label": "상태·프로토콜"
+    },
+    {
+     "key": "risk_flags",
+     "label": "위험 표시"
+    },
+    {
+     "key": "plugin",
+     "label": "플러그인"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "process_key",
+     "label": "프로세스 키",
+     "format": "mono"
+    },
+    {
+     "key": "parent_process_key",
+     "label": "부모 프로세스 키",
+     "format": "mono"
+    },
+    {
+     "key": "command_line_indicators",
+     "label": "명령줄 단서"
+    },
+    {
+     "key": "offset",
+     "label": "오프셋",
+     "format": "mono"
+    },
+    {
+     "key": "risk_score",
+     "label": "위험 점수",
+     "format": "number"
+    },
+    {
+     "key": "reconstruction_status",
+     "label": "재구성 상태"
+    },
+    {
+     "key": "validation_status",
+     "label": "검증 상태"
+    },
+    {
+     "key": "memory_file_kind",
+     "label": "메모리 파일 종류"
+    },
+    {
+     "key": "source_path",
+     "label": "원본 경로",
+     "format": "path"
+    }
+   ],
+   "rules": []
+  },
+  {
+   "id": "disk-memory-file",
+   "label": "페이지파일·하이버네이션",
+   "types": [
+    "disk-memory-file-indicators"
+   ],
+   "core_columns": [
+    {
+     "key": "timestamp",
+     "label": "시각",
+     "format": "time",
+     "ts_kind": "event"
+    },
+    {
+     "key": "memory_file_kind",
+     "label": "파일 종류"
+    },
+    {
+     "key": "source_path",
+     "semantic": "path",
+     "label": "경로",
+     "format": "path"
+    },
+    {
+     "key": "source_size",
+     "label": "크기",
+     "format": "bytes"
+    },
+    {
+     "key": "risk_flags",
+     "label": "위험 표시"
+    },
+    {
+     "key": "url_candidate_count",
+     "label": "URL 후보",
+     "format": "number"
+    },
+    {
+     "key": "private_browsing_candidate_count",
+     "label": "시크릿 모드 후보",
+     "format": "number"
+    },
+    {
+     "key": "search_query_candidate_count",
+     "label": "검색어 후보",
+     "format": "number"
+    },
+    {
+     "key": "ai_service_candidate_count",
+     "label": "AI 서비스 후보",
+     "format": "number"
+    },
+    {
+     "key": "scan_truncated",
+     "label": "스캔 잘림"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "indicator_pivots",
+     "label": "지표 후보"
+    },
+    {
+     "key": "ai_services",
+     "label": "AI 서비스"
+    },
+    {
+     "key": "query_term_samples",
+     "label": "검색어 표본"
+    },
+    {
+     "key": "environment_block_paths",
+     "semantic": "path",
+     "label": "환경 블록 경로",
+     "format": "path"
+    },
+    {
+     "key": "scan_limit_bytes",
+     "label": "스캔 상한",
+     "format": "bytes"
+    },
+    {
+     "key": "hash_status",
+     "label": "해시 상태"
+    },
+    {
+     "key": "risk_score",
+     "label": "위험 점수",
+     "format": "number"
+    },
+    {
+     "key": "triage_recommendation",
+     "label": "다음 확인"
+    },
+    {
+     "key": "coverage_status",
+     "label": "처리 상태"
+    }
+   ],
+   "rules": []
+  },
+  {
    "id": "crash-dump",
    "label": "크래시 덤프",
    "types": [
-    "crash-dump-indicators"
-   ],
-   "prefixes": [
-    "memory-"
+    "crash-dump-indicators",
+    "memory-dump",
+    "memory-dump-bounded-scan",
+    "memory-dump-indicators",
+    "memory-volatility",
+    "memory-volatility-artifacts"
    ],
    "core_columns": [
     {
@@ -8818,7 +12347,9 @@
   {
    "id": "indicator",
    "label": "지표",
-   "types": [],
+   "types": [
+    "indicator-ioc-scanner-hit"
+   ],
    "core_columns": [
     {
      "key": "first_seen",
@@ -8833,7 +12364,8 @@
      "key": "value",
      "label": "지표 값",
      "aliases": [
-      "indicator"
+      "indicator",
+      "ioc_value"
      ],
      "format": "mono"
     },
@@ -8841,7 +12373,8 @@
      "key": "type",
      "label": "지표 유형",
      "aliases": [
-      "indicator_type"
+      "indicator_type",
+      "ioc_type"
      ]
     },
     {
@@ -8854,7 +12387,8 @@
      "label": "규칙",
      "aliases": [
       "rule_name",
-      "matched_rule"
+      "matched_rule",
+      "rule_id"
      ]
     },
     {
@@ -8873,7 +12407,37 @@
      ]
     }
    ],
-   "aux_columns": [],
+   "aux_columns": [
+    {
+     "key": "classification",
+     "label": "분류"
+    },
+    {
+     "key": "risk_flags",
+     "label": "위험 표시"
+    },
+    {
+     "key": "report_use_boundary",
+     "label": "보고 사용 한계"
+    },
+    {
+     "key": "evidence_strength",
+     "label": "증거 성격",
+     "value_labels": {
+      "local-rule-ioc-hit": "로컬 규칙 적중"
+     }
+    },
+    {
+     "key": "source_path",
+     "label": "원본 파일",
+     "format": "path"
+    },
+    {
+     "key": "output_path",
+     "label": "스캐너 출력 파일",
+     "format": "path"
+    }
+   ],
    "rules": []
   },
   {
@@ -10619,6 +14183,81 @@
    "rules": []
   },
   {
+   "id": "registry-key-tree-node",
+   "label": "레지스트리 키 구조",
+   "types": [
+    "registry-key-tree-node"
+   ],
+   "core_columns": [
+    {
+     "key": "last_written_at",
+     "label": "키 마지막 기록",
+     "format": "time",
+     "ts_kind": "modified"
+    },
+    {
+     "key": "key_path",
+     "label": "키 경로",
+     "format": "path"
+    },
+    {
+     "key": "name",
+     "label": "키 이름"
+    },
+    {
+     "key": "hive_name",
+     "label": "하이브"
+    },
+    {
+     "key": "subkey_count",
+     "label": "하위 키 수",
+     "format": "number"
+    },
+    {
+     "key": "value_count",
+     "label": "값 수",
+     "format": "number"
+    },
+    {
+     "key": "key_depth",
+     "label": "깊이",
+     "format": "number"
+    },
+    {
+     "key": "is_root_key",
+     "label": "루트 키"
+    },
+    {
+     "key": "cell_offset",
+     "label": "셀 오프셋",
+     "format": "mono"
+    },
+    {
+     "key": "source_path",
+     "semantic": "path",
+     "label": "하이브 경로",
+     "format": "path"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "parent_cell_offset",
+     "label": "부모 셀 오프셋",
+     "format": "mono"
+    },
+    {
+     "key": "last_written_filetime",
+     "label": "마지막 기록(FILETIME)",
+     "format": "mono"
+    },
+    {
+     "key": "coverage_status",
+     "label": "수집 상태"
+    }
+   ],
+   "rules": []
+  },
+  {
    "id": "registry",
    "label": "레지스트리",
    "types": [],
@@ -12207,7 +15846,8 @@
    "types": [
     "windows-usb-device",
     "registry-usb",
-    "usb-setupapi-device-install-candidate"
+    "usb-setupapi-device-install-candidate",
+    "usb-setupapi-device"
    ],
    "core_columns": [
     {
@@ -12266,16 +15906,28 @@
      "aliases": [
       "device_class_id"
      ]
-    }
-   ],
-   "aux_columns": [
+    },
+    {
+     "key": "last_arrival_at",
+     "label": "마지막 연결",
+     "format": "time",
+     "ts_kind": "last-connected"
+    },
+    {
+     "key": "last_removal_at",
+     "label": "마지막 분리",
+     "format": "time",
+     "ts_kind": "last-removal"
+    },
     {
      "key": "drive_letters",
      "label": "드라이브 문자",
      "aliases": [
       "drive_letter"
      ]
-    },
+    }
+   ],
+   "aux_columns": [
     {
      "key": "volume_guids",
      "semantic": "device",
@@ -12321,18 +15973,6 @@
      "ts_kind": "installed"
     },
     {
-     "key": "last_arrival_at",
-     "label": "마지막 연결",
-     "format": "time",
-     "ts_kind": "last-connected"
-    },
-    {
-     "key": "last_removal_at",
-     "label": "마지막 분리",
-     "format": "time",
-     "ts_kind": "last-removal"
-    },
-    {
      "key": "usb_key_last_written_at",
      "label": "키 마지막 기록",
      "aliases": [
@@ -12352,6 +15992,1491 @@
     "usb.cross_match",
     "usb.logging_disabled"
    ]
+  },
+  {
+   "id": "file-signature-mismatch",
+   "label": "확장자-내용 불일치(숨긴 파일)",
+   "types": [
+    "file-signature-mismatch"
+   ],
+   "core_columns": [
+    {
+     "key": "source_path",
+     "semantic": "path",
+     "label": "파일 경로",
+     "format": "path"
+    },
+    {
+     "key": "actual_extension",
+     "label": "파일 확장자",
+     "format": "mono"
+    },
+    {
+     "key": "detected_content_label",
+     "label": "실제 내용 종류",
+     "aliases": [
+      "detected_signature_kind"
+     ]
+    },
+    {
+     "key": "mismatch_class_label",
+     "label": "불일치 갈래",
+     "aliases": [
+      "mismatch_class"
+     ]
+    },
+    {
+     "key": "detected_content_category",
+     "label": "실제 내용 갈래"
+    },
+    {
+     "key": "mismatch_direction",
+     "label": "불일치 유형",
+     "value_labels": {
+      "magic-not-expected-for-extension": "확장자와 다른 서명이 나옴",
+      "extension-expected-signature-missing": "확장자가 기대한 서명이 없음"
+     }
+    },
+    {
+     "key": "detected_content_basis",
+     "label": "판정 근거",
+     "value_labels": {
+      "magic": "매직 서명 일치",
+      "heuristic": "내용 추정(서명 없음)"
+     }
+    },
+    {
+     "key": "signature_hex",
+     "label": "서명 값(16진)",
+     "format": "hex"
+    },
+    {
+     "key": "source_size",
+     "label": "크기",
+     "format": "bytes"
+    },
+    {
+     "key": "source_file_mtime",
+     "label": "파일 수정(사본 기준)",
+     "format": "time",
+     "ts_kind": "modified"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "expected_signature_kinds",
+     "label": "확장자가 기대한 서명"
+    },
+    {
+     "key": "expected_extensions",
+     "label": "이 서명의 정상 확장자"
+    },
+    {
+     "key": "detected_signature_kind",
+     "label": "서명 종류(코드)",
+     "format": "mono"
+    },
+    {
+     "key": "header_hex",
+     "label": "머리 16바이트(16진)",
+     "format": "hex"
+    },
+    {
+     "key": "content_entropy",
+     "label": "내용 엔트로피",
+     "format": "number"
+    },
+    {
+     "key": "content_zero_ratio",
+     "label": "0바이트 비율",
+     "format": "number"
+    },
+    {
+     "key": "risk_flags",
+     "label": "위험 표시"
+    },
+    {
+     "key": "coverage_status",
+     "label": "검사 범위",
+     "value_labels": {
+      "full-scan-magic-header-check": "전체 파일 머리 서명 검사"
+     }
+    },
+    {
+     "key": "validation_guidance",
+     "label": "검증 안내"
+    }
+   ],
+   "rules": [
+    "antiforensics.executable_wearing_a_document_extension"
+   ]
+  },
+  {
+   "id": "wifi-profile",
+   "label": "무선망 프로필 (WLAN XML)",
+   "types": [
+    "wifi-profile"
+   ],
+   "core_columns": [
+    {
+     "key": "ssid",
+     "label": "무선 이름 (SSID)"
+    },
+    {
+     "key": "profile_name",
+     "label": "프로필 이름"
+    },
+    {
+     "key": "authentication",
+     "label": "인증 방식"
+    },
+    {
+     "key": "encryption",
+     "label": "암호화 방식"
+    },
+    {
+     "key": "hidden_network",
+     "label": "숨김 망(비공개 SSID)",
+     "value_labels": {
+      "true": "숨김 망",
+      "false": "공개 망"
+     }
+    },
+    {
+     "key": "key_material_present",
+     "label": "암호 키 저장됨",
+     "value_labels": {
+      "true": "예(값은 가림)",
+      "false": "아니요"
+     }
+    },
+    {
+     "key": "connection_mode",
+     "label": "연결 방식",
+     "value_labels": {
+      "auto": "자동 연결",
+      "manual": "수동 연결"
+     }
+    },
+    {
+     "key": "source_path",
+     "semantic": "path",
+     "label": "프로필 파일",
+     "format": "path"
+    },
+    {
+     "key": "modified_at",
+     "label": "프로필 파일 수정(접속 시각 아님)",
+     "aliases": [
+      "timestamp"
+     ],
+     "format": "time",
+     "ts_kind": "modified"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "connection_type",
+     "label": "망 종류",
+     "value_labels": {
+      "ESS": "기반 구조(AP 경유)",
+      "IBSS": "단말 간 직접(ad hoc)"
+     }
+    },
+    {
+     "key": "use_one_x",
+     "label": "802.1X 사용"
+    },
+    {
+     "key": "protected",
+     "label": "키 보호 저장"
+    },
+    {
+     "key": "key_material_length",
+     "label": "암호 키 길이",
+     "format": "number"
+    },
+    {
+     "key": "ssid_hex",
+     "label": "SSID(16진)",
+     "format": "hex"
+    },
+    {
+     "key": "size",
+     "label": "파일 크기",
+     "format": "bytes"
+    },
+    {
+     "key": "risk_flags",
+     "label": "위험 표시"
+    },
+    {
+     "key": "coverage_status",
+     "label": "처리 상태",
+     "value_labels": {
+      "wlan-profile-xml-normalized": "WLAN 프로필 XML 정규화"
+     }
+    }
+   ],
+   "rules": []
+  },
+  {
+   "id": "sticky-note",
+   "label": "스티커 메모 (Sticky Notes)",
+   "types": [
+    "sticky-note",
+    "sticky-note-recovery-candidate",
+    "sticky-note-db-unreadable"
+   ],
+   "core_columns": [
+    {
+     "key": "updated_at",
+     "label": "메모 수정",
+     "format": "time",
+     "ts_kind": "note-updated"
+    },
+    {
+     "key": "created_at",
+     "label": "메모 생성",
+     "format": "time",
+     "ts_kind": "note-created"
+    },
+    {
+     "key": "text_preview",
+     "label": "메모 내용(가림)"
+    },
+    {
+     "key": "is_deleted",
+     "label": "삭제 표시",
+     "value_labels": {
+      "true": "삭제됨",
+      "false": "남아 있음"
+     }
+    },
+    {
+     "key": "recovery_method",
+     "label": "복구 방식"
+    },
+    {
+     "key": "account_hint",
+     "semantic": "account",
+     "label": "계정 단서"
+    },
+    {
+     "key": "text_length",
+     "label": "글자 수",
+     "format": "number"
+    },
+    {
+     "key": "source_table",
+     "label": "원본 표(DB)"
+    },
+    {
+     "key": "source_path",
+     "semantic": "path",
+     "label": "plum.sqlite 경로",
+     "format": "path"
+    },
+    {
+     "key": "error",
+     "label": "읽기 오류"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "coverage_status",
+     "label": "처리 상태",
+     "value_labels": {
+      "plum-sqlite-row-normalized": "DB 행 정규화",
+      "plum-sqlite-bounded-string-recovery-candidate": "문자열 복구 후보",
+      "sqlite-open-failed": "DB 열기 실패"
+     }
+    },
+    {
+     "key": "recovery_reason",
+     "label": "복구 근거"
+    },
+    {
+     "key": "color_hint",
+     "label": "메모 색"
+    },
+    {
+     "key": "encoding",
+     "label": "인코딩"
+    },
+    {
+     "key": "source_offset",
+     "label": "원본 오프셋",
+     "format": "number"
+    },
+    {
+     "key": "rowid",
+     "label": "행 번호(rowid)",
+     "format": "number"
+    },
+    {
+     "key": "source_index",
+     "label": "행 순번",
+     "format": "number"
+    },
+    {
+     "key": "text_sha256",
+     "semantic": "hash",
+     "label": "내용 SHA-256",
+     "format": "mono"
+    },
+    {
+     "key": "risk_flags",
+     "label": "위험 표시"
+    }
+   ],
+   "rules": []
+  },
+  {
+   "id": "remote-control",
+   "label": "원격 제어 도구(AnyDesk·TeamViewer 등)",
+   "types": [
+    "third-party-remote-control-artifact"
+   ],
+   "core_columns": [
+    {
+     "key": "timestamp",
+     "label": "시각(실행·바로 가기·로그)",
+     "format": "time",
+     "ts_kind": "event"
+    },
+    {
+     "key": "timestamp_source",
+     "label": "시각 출처",
+     "value_labels": {
+      "prefetch_last_run_time": "프리페치 마지막 실행",
+      "remote_control_log_text": "로그 본문에 적힌 시각",
+      "target_accessed_at": "바로 가기 대상 접근",
+      "target_modified_at": "바로 가기 대상 수정",
+      "target_created_at": "바로 가기 대상 생성",
+      "missing_prefetch_run_time": "없음(프리페치 실행 시각 없음)",
+      "missing_lnk_target_times": "없음(바로 가기 시각 없음)",
+      "none-no-artifact-time": "없음(아티팩트 시각 없음)",
+      "none-prefetch-invalid-content": "없음(프리페치 내용 오류)"
+     }
+    },
+    {
+     "key": "product",
+     "label": "제품",
+     "value_labels": {
+      "anydesk": "AnyDesk",
+      "teamviewer": "TeamViewer",
+      "rustdesk": "RustDesk",
+      "chrome-remote-desktop": "Chrome 원격 데스크톱",
+      "logmein": "LogMeIn"
+     }
+    },
+    {
+     "key": "artifact_role",
+     "label": "흔적 종류",
+     "value_labels": {
+      "execution-prefetch": "실행(프리페치)",
+      "shortcut": "바로 가기(설치)",
+      "shortcut-template": "바로 가기(기본 프로필 템플릿)",
+      "log": "로그 파일",
+      "binary-file": "이진 파일",
+      "prefetch-invalid-content": "프리페치(내용 오류)"
+     }
+    },
+    {
+     "key": "remote_id_candidates",
+     "label": "상대 ID 후보"
+    },
+    {
+     "key": "session_candidates",
+     "label": "세션 후보"
+    },
+    {
+     "key": "file_transfer_indicators",
+     "label": "파일 전송 정황"
+    },
+    {
+     "key": "source_path",
+     "semantic": "path",
+     "label": "파일 경로",
+     "format": "path"
+    },
+    {
+     "key": "source_file_mtime",
+     "label": "파일 수정(사본 기준)",
+     "format": "time",
+     "ts_kind": "modified"
+    },
+    {
+     "key": "size",
+     "label": "크기",
+     "format": "bytes"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "executable_name",
+     "label": "실행 파일 이름(프리페치)"
+    },
+    {
+     "key": "run_count",
+     "label": "실행 횟수",
+     "format": "number"
+    },
+    {
+     "key": "last_run_times",
+     "label": "프리페치 실행 시각 전체"
+    },
+    {
+     "key": "target_path",
+     "semantic": "path",
+     "label": "바로 가기 대상",
+     "format": "path"
+    },
+    {
+     "key": "lnk_parse_status",
+     "label": "바로 가기 해석 상태"
+    },
+    {
+     "key": "url_candidates",
+     "semantic": "url",
+     "label": "주소 후보 (URL)",
+     "format": "url"
+    },
+    {
+     "key": "ip_candidates",
+     "label": "IP 후보",
+     "format": "mono"
+    },
+    {
+     "key": "string_samples",
+     "label": "문자열 표본"
+    },
+    {
+     "key": "profile_template",
+     "label": "기본 프로필 템플릿",
+     "value_labels": {
+      "true": "예(실사용 아님)",
+      "false": "아니요"
+     }
+    },
+    {
+     "key": "parser_confidence",
+     "label": "파서 신뢰도"
+    },
+    {
+     "key": "risk_flags",
+     "label": "위험 표시"
+    },
+    {
+     "key": "coverage_status",
+     "label": "처리 상태"
+    }
+   ],
+   "rules": [
+    "antiforensics.remote_session_moved_files"
+   ]
+  },
+  {
+   "id": "windows-privilege-assignment",
+   "label": "권한 부여(LSA 정책)",
+   "types": [
+    "windows-privilege-assignment"
+   ],
+   "core_columns": [
+    {
+     "key": "privilege",
+     "label": "권한 이름"
+    },
+    {
+     "key": "assigned_principal_hints",
+     "semantic": "account",
+     "label": "부여 대상(이름 추정)"
+    },
+    {
+     "key": "assigned_sids",
+     "semantic": "account",
+     "label": "부여 대상 SID",
+     "format": "sid"
+    },
+    {
+     "key": "risk_score",
+     "label": "위험 점수",
+     "format": "number"
+    },
+    {
+     "key": "risk_flags",
+     "label": "위험 표시"
+    },
+    {
+     "key": "key",
+     "label": "레지스트리 키",
+     "format": "path"
+    },
+    {
+     "key": "source_path",
+     "semantic": "path",
+     "label": "원본 내보내기 파일",
+     "format": "path"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "evidence_strength",
+     "label": "증거 성격",
+     "value_labels": {
+      "security-privilege-assignment": "SECURITY 권한 부여 기록"
+     }
+    },
+    {
+     "key": "parser_confidence",
+     "label": "파서 신뢰도",
+     "format": "number"
+    },
+    {
+     "key": "source_index",
+     "label": "행 순번",
+     "format": "number"
+    },
+    {
+     "key": "coverage_status",
+     "label": "처리 상태",
+     "value_labels": {
+      "mapped-reg-export": "reg 내보내기 정규화"
+     }
+    },
+    {
+     "key": "validation_guidance",
+     "label": "검증 안내"
+    }
+   ],
+   "rules": [
+    "antiforensics.high_risk_privilege_assigned"
+   ]
+  },
+  {
+   "id": "windows-account-lifecycle",
+   "label": "계정 생명주기(SAM·ProfileList)",
+   "types": [
+    "windows-account-lifecycle"
+   ],
+   "core_columns": [
+    {
+     "key": "user_name",
+     "semantic": "account",
+     "label": "계정"
+    },
+    {
+     "key": "created_at",
+     "label": "계정 생성",
+     "format": "time",
+     "ts_kind": "account-created"
+    },
+    {
+     "key": "last_logon_at",
+     "label": "마지막 로그온",
+     "format": "time",
+     "ts_kind": "last-logon"
+    },
+    {
+     "key": "password_last_set_at",
+     "label": "암호 마지막 변경",
+     "format": "time",
+     "ts_kind": "password-last-set"
+    },
+    {
+     "key": "rid_decimal",
+     "label": "상대 ID (RID)",
+     "format": "number"
+    },
+    {
+     "key": "rid",
+     "label": "RID(16진)",
+     "format": "mono"
+    },
+    {
+     "key": "admin_hint",
+     "label": "관리자 추정",
+     "value_labels": {
+      "true": "관리자 정황 있음",
+      "false": "정황 없음"
+     }
+    },
+    {
+     "key": "account_disabled_hint",
+     "label": "사용 안 함 추정",
+     "value_labels": {
+      "true": "사용 안 함 정황 있음",
+      "false": "정황 없음"
+     }
+    },
+    {
+     "key": "uac_flags",
+     "label": "계정 플래그(UAC)"
+    },
+    {
+     "key": "profile_path",
+     "semantic": "path",
+     "label": "프로필 경로",
+     "format": "path"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "group_membership_hints",
+     "label": "그룹 소속(추정)"
+    },
+    {
+     "key": "normalized_security_context_row_count",
+     "label": "보안 컨텍스트 행 수",
+     "format": "number"
+    },
+    {
+     "key": "risk_score",
+     "label": "위험 점수",
+     "format": "number"
+    },
+    {
+     "key": "risk_flags",
+     "label": "위험 표시"
+    },
+    {
+     "key": "key",
+     "label": "레지스트리 키",
+     "format": "path"
+    },
+    {
+     "key": "source_path",
+     "semantic": "path",
+     "label": "원본 내보내기 파일",
+     "format": "path"
+    },
+    {
+     "key": "source_index",
+     "label": "행 순번",
+     "format": "number"
+    },
+    {
+     "key": "validation_guidance",
+     "label": "검증 안내"
+    }
+   ],
+   "rules": []
+  },
+  {
+   "id": "uwp-package",
+   "label": "스토어 앱 패키지 (UWP)",
+   "types": [
+    "uwp-package"
+   ],
+   "core_columns": [
+    {
+     "key": "package_name",
+     "label": "패키지 이름"
+    },
+    {
+     "key": "source_path",
+     "semantic": "path",
+     "label": "패키지 폴더",
+     "format": "path"
+    },
+    {
+     "key": "child_names",
+     "label": "하위 폴더"
+    },
+    {
+     "key": "modified_at",
+     "label": "폴더 수정(사본 기준)",
+     "aliases": [
+      "timestamp"
+     ],
+     "format": "time",
+     "ts_kind": "modified"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "package_identity",
+     "label": "패키지 식별(이름·게시자)"
+    },
+    {
+     "key": "profile_attribution",
+     "semantic": "account",
+     "label": "사용자 프로필 귀속"
+    },
+    {
+     "key": "parser_confidence",
+     "label": "파서 신뢰도"
+    },
+    {
+     "key": "coverage_status",
+     "label": "처리 상태",
+     "value_labels": {
+      "package-directory-inventory": "패키지 폴더 목록"
+     }
+    },
+    {
+     "key": "validation_guidance",
+     "label": "검증 안내"
+    }
+   ],
+   "rules": []
+  },
+  {
+   "id": "print-spooler-job",
+   "label": "인쇄 작업(스풀 파일)",
+   "types": [
+    "print-spooler-job"
+   ],
+   "core_columns": [
+    {
+     "key": "document_name_candidates",
+     "label": "문서 이름 후보"
+    },
+    {
+     "key": "printer_name_candidates",
+     "label": "프린터 이름 후보"
+    },
+    {
+     "key": "user_name_candidates",
+     "semantic": "account",
+     "label": "사용자 이름 후보"
+    },
+    {
+     "key": "spooler_file_kind",
+     "label": "파일 종류",
+     "value_labels": {
+      "spl": "인쇄 데이터(.spl)",
+      "shd": "작업 정보(.shd)"
+     }
+    },
+    {
+     "key": "job_name_hint",
+     "label": "작업 번호(파일 이름)",
+     "format": "mono"
+    },
+    {
+     "key": "modified_at",
+     "label": "스풀 파일 수정(인쇄 시각 추정)",
+     "aliases": [
+      "timestamp"
+     ],
+     "format": "time",
+     "ts_kind": "modified"
+    },
+    {
+     "key": "size",
+     "label": "크기",
+     "format": "bytes"
+    },
+    {
+     "key": "source_path",
+     "semantic": "path",
+     "label": "스풀 파일",
+     "format": "path"
+    },
+    {
+     "key": "path_candidates",
+     "semantic": "path",
+     "label": "경로 후보"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "string_samples",
+     "label": "문자열 표본"
+    },
+    {
+     "key": "extracted_string_count",
+     "label": "추출 문자열 수",
+     "format": "number"
+    },
+    {
+     "key": "scan_bytes",
+     "label": "검사한 바이트",
+     "format": "bytes"
+    },
+    {
+     "key": "parser_confidence",
+     "label": "파서 신뢰도"
+    },
+    {
+     "key": "risk_flags",
+     "label": "위험 표시"
+    },
+    {
+     "key": "coverage_status",
+     "label": "처리 상태",
+     "value_labels": {
+      "spooler-metadata-pivot-inventory": "스풀 메타데이터 피봇",
+      "spooler-file-string-inventory": "스풀 파일 문자열 목록"
+     }
+    }
+   ],
+   "rules": []
+  },
+  {
+   "id": "windows-recall",
+   "label": "화면 기록(Windows Recall)",
+   "types": [
+    "windows-recall-database",
+    "windows-recall-snapshot-file"
+   ],
+   "core_columns": [
+    {
+     "key": "source_format",
+     "label": "항목 종류",
+     "value_labels": {
+      "windows-recall-database-candidate": "Recall DB 후보",
+      "windows-recall-snapshot-candidate": "화면 캡처 후보"
+     }
+    },
+    {
+     "key": "source_path",
+     "semantic": "path",
+     "label": "파일 경로",
+     "format": "path"
+    },
+    {
+     "key": "size",
+     "label": "크기",
+     "format": "bytes"
+    },
+    {
+     "key": "modified_at",
+     "label": "파일 수정(사본 기준)",
+     "aliases": [
+      "timestamp"
+     ],
+     "format": "time",
+     "ts_kind": "modified"
+    },
+    {
+     "key": "parser_confidence",
+     "label": "파서 신뢰도"
+    },
+    {
+     "key": "risk_flags",
+     "label": "위험 표시"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "image_signature",
+     "label": "이미지 서명(캡처)"
+    },
+    {
+     "key": "sqlite_schema_inventory",
+     "label": "DB 표·열 목록"
+    },
+    {
+     "key": "profile_attribution",
+     "semantic": "account",
+     "label": "사용자 프로필 귀속"
+    },
+    {
+     "key": "string_samples",
+     "label": "문자열 표본"
+    },
+    {
+     "key": "scan_bytes",
+     "label": "검사한 바이트",
+     "format": "bytes"
+    },
+    {
+     "key": "recall_evidence_profile",
+     "label": "취급 주의 안내"
+    },
+    {
+     "key": "coverage_status",
+     "label": "처리 상태",
+     "value_labels": {
+      "windows-recall-sqlite-schema-inventory": "DB 표·열 목록만 읽음",
+      "windows-recall-database-file-inventory": "파일 목록만",
+      "windows-recall-snapshot-file-inventory": "캡처 파일 목록만"
+     }
+    },
+    {
+     "key": "validation_guidance",
+     "label": "검증 안내"
+    }
+   ],
+   "rules": []
+  },
+  {
+   "id": "windows-search-index-entry",
+   "label": "검색 색인 항목(Windows Search)",
+   "types": [
+    "windows-search-index-entry"
+   ],
+   "core_columns": [
+    {
+     "key": "item_path",
+     "semantic": "path",
+     "label": "색인된 항목 경로",
+     "format": "path"
+    },
+    {
+     "key": "file_name",
+     "label": "파일 이름"
+    },
+    {
+     "key": "title",
+     "label": "제목"
+    },
+    {
+     "key": "content_snippet",
+     "label": "본문 일부(색인)"
+    },
+    {
+     "key": "author",
+     "semantic": "person",
+     "label": "작성자"
+    },
+    {
+     "key": "url",
+     "semantic": "url",
+     "label": "주소 (URL)",
+     "format": "url"
+    },
+    {
+     "key": "modified_at",
+     "label": "항목 수정(색인 기록)",
+     "format": "time",
+     "ts_kind": "indexed-modified"
+    },
+    {
+     "key": "created_at",
+     "label": "항목 생성(색인 기록)",
+     "format": "time",
+     "ts_kind": "indexed-created"
+    },
+    {
+     "key": "accessed_at",
+     "label": "항목 접근(색인 기록)",
+     "format": "time",
+     "ts_kind": "indexed-accessed"
+    },
+    {
+     "key": "extension",
+     "label": "확장자",
+     "format": "mono"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "size",
+     "label": "크기(색인 기록)"
+    },
+    {
+     "key": "store",
+     "label": "색인 저장소"
+    },
+    {
+     "key": "entry_id",
+     "label": "색인 항목 ID",
+     "format": "mono"
+    },
+    {
+     "key": "source_path",
+     "semantic": "path",
+     "label": "원본 내보내기 파일",
+     "format": "path"
+    },
+    {
+     "key": "source_format",
+     "label": "내보내기 형식"
+    },
+    {
+     "key": "source_index",
+     "label": "행 순번",
+     "format": "number"
+    },
+    {
+     "key": "raw_preview",
+     "label": "원본 행",
+     "format": "mono"
+    }
+   ],
+   "rules": []
+  },
+  {
+   "id": "ntfs-journal-file",
+   "label": "NTFS 저널 파일($UsnJrnl·$LogFile)",
+   "types": [
+    "usn-journal-file",
+    "ntfs-logfile-transaction-candidate"
+   ],
+   "core_columns": [
+    {
+     "key": "source_format",
+     "label": "저널 종류",
+     "value_labels": {
+      "ntfs-usn-journal": "USN 저널($UsnJrnl)",
+      "ntfs-logfile": "트랜잭션 로그($LogFile)"
+     }
+    },
+    {
+     "key": "source_path",
+     "semantic": "path",
+     "label": "파일 경로",
+     "format": "path"
+    },
+    {
+     "key": "size",
+     "label": "크기",
+     "format": "bytes"
+    },
+    {
+     "key": "modified_at",
+     "label": "파일 수정(사본 기준)",
+     "aliases": [
+      "timestamp"
+     ],
+     "format": "time",
+     "ts_kind": "modified"
+    },
+    {
+     "key": "native_record_count",
+     "label": "읽은 USN 레코드 수",
+     "format": "number"
+    },
+    {
+     "key": "record_limit_reached",
+     "label": "레코드 상한 도달",
+     "value_labels": {
+      "true": "예(일부만 읽음)",
+      "false": "아니요"
+     }
+    },
+    {
+     "key": "path_candidates",
+     "semantic": "path",
+     "label": "경로 후보($LogFile)"
+    },
+    {
+     "key": "scan_bytes",
+     "label": "검사한 바이트",
+     "format": "bytes"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "record_limit",
+     "label": "레코드 상한",
+     "format": "number"
+    },
+    {
+     "key": "next_cursor_available",
+     "label": "이어 읽기 가능"
+    },
+    {
+     "key": "transaction_operation_hints",
+     "label": "트랜잭션 작업 단서"
+    },
+    {
+     "key": "signature_counts",
+     "label": "서명 개수"
+    },
+    {
+     "key": "string_samples",
+     "label": "문자열 표본"
+    },
+    {
+     "key": "recommended_parsers",
+     "label": "권장 전용 파서"
+    },
+    {
+     "key": "risk_flags",
+     "label": "위험 표시"
+    },
+    {
+     "key": "coverage_status",
+     "label": "처리 상태",
+     "value_labels": {
+      "native-record-scan": "USN 레코드 직접 읽기",
+      "ntfs-logfile-signature-and-string-pivot": "서명·문자열 피봇"
+     }
+    },
+    {
+     "key": "reportability",
+     "label": "보고 가능 범위",
+     "value_labels": {
+      "inventory-only": "목록만(사건 사실 근거 아님)",
+      "triage": "선별용"
+     }
+    }
+   ],
+   "rules": []
+  },
+  {
+   "id": "webcachev01-ese",
+   "label": "웹 캐시 DB (WebCacheV01.dat)",
+   "types": [
+    "webcachev01-ese-file"
+   ],
+   "core_columns": [
+    {
+     "key": "source_path",
+     "semantic": "path",
+     "label": "파일 경로",
+     "format": "path"
+    },
+    {
+     "key": "domain_candidates",
+     "label": "도메인 후보"
+    },
+    {
+     "key": "url_candidates",
+     "semantic": "url",
+     "label": "주소 후보 (URL)",
+     "format": "url"
+    },
+    {
+     "key": "path_candidates",
+     "semantic": "path",
+     "label": "경로 후보"
+    },
+    {
+     "key": "size",
+     "label": "크기",
+     "format": "bytes"
+    },
+    {
+     "key": "modified_at",
+     "label": "파일 수정(사본 기준)",
+     "aliases": [
+      "timestamp"
+     ],
+     "format": "time",
+     "ts_kind": "modified"
+    },
+    {
+     "key": "parser_confidence",
+     "label": "파서 신뢰도"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "webcache_family_candidates",
+     "label": "표 계열 후보"
+    },
+    {
+     "key": "ese_header",
+     "label": "ESE 머리말"
+    },
+    {
+     "key": "ese_page_map",
+     "label": "페이지 지도"
+    },
+    {
+     "key": "source_profile",
+     "semantic": "account",
+     "label": "사용자 프로필"
+    },
+    {
+     "key": "risk_flags",
+     "label": "위험 표시"
+    },
+    {
+     "key": "coverage_status",
+     "label": "처리 상태",
+     "value_labels": {
+      "ese-header-string-and-page-map-inventory": "머리말·문자열·페이지 지도",
+      "ese-header-and-string-pivot-inventory": "머리말·문자열 피봇"
+     }
+    },
+    {
+     "key": "validation_guidance",
+     "label": "검증 안내"
+    }
+   ],
+   "rules": []
+  },
+  {
+   "id": "desktop-cloud-sync",
+   "label": "데스크톱 클라우드 동기화(OneDrive·Google 드라이브)",
+   "types": [
+    "desktop-cloud-sync-db",
+    "desktop-cloud-sync-row-candidate"
+   ],
+   "core_columns": [
+    {
+     "key": "local_path_candidate",
+     "semantic": "path",
+     "label": "로컬 파일 경로 후보",
+     "format": "path"
+    },
+    {
+     "key": "sync_status_candidate",
+     "label": "동기화 상태 후보"
+    },
+    {
+     "key": "deleted_state_candidate",
+     "label": "삭제 상태 후보"
+    },
+    {
+     "key": "owner_or_account_candidate",
+     "semantic": "account",
+     "label": "계정·소유자 후보"
+    },
+    {
+     "key": "sync_provider",
+     "label": "서비스",
+     "value_labels": {
+      "onedrive": "OneDrive",
+      "google-drive": "Google 드라이브",
+      "cloud-sync": "미상 동기화 클라이언트"
+     }
+    },
+    {
+     "key": "sync_db_name",
+     "label": "동기화 DB 파일"
+    },
+    {
+     "key": "source_table",
+     "label": "원본 표(DB)"
+    },
+    {
+     "key": "remote_id_candidate",
+     "label": "원격 식별자 후보",
+     "format": "mono"
+    },
+    {
+     "key": "modified_at",
+     "label": "DB 파일 수정(사본 기준)",
+     "aliases": [
+      "timestamp"
+     ],
+     "format": "time",
+     "ts_kind": "modified"
+    },
+    {
+     "key": "source_path",
+     "semantic": "path",
+     "label": "DB 경로",
+     "format": "path"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "timestamp_candidates",
+     "label": "시각 후보(행)"
+    },
+    {
+     "key": "semantic_hints",
+     "label": "열 의미 추정"
+    },
+    {
+     "key": "raw_value_preview",
+     "label": "원본 값 미리보기"
+    },
+    {
+     "key": "rowid",
+     "label": "행 번호(rowid)",
+     "format": "number"
+    },
+    {
+     "key": "table_count",
+     "label": "표 수",
+     "format": "number"
+    },
+    {
+     "key": "total_row_count",
+     "label": "전체 행 수",
+     "format": "number"
+    },
+    {
+     "key": "size",
+     "label": "DB 크기",
+     "format": "bytes"
+    },
+    {
+     "key": "source_profile",
+     "semantic": "account",
+     "label": "사용자 프로필"
+    },
+    {
+     "key": "risk_flags",
+     "label": "위험 표시"
+    },
+    {
+     "key": "coverage_status",
+     "label": "처리 상태",
+     "value_labels": {
+      "desktop-cloud-sync-db-schema-inventory": "DB 표·열 목록",
+      "desktop-cloud-sync-row-candidate": "DB 행 후보"
+     }
+    }
+   ],
+   "rules": []
+  },
+  {
+   "id": "webshell-source",
+   "label": "웹셸 의심 소스 파일",
+   "types": [
+    "webshell-source-candidate"
+   ],
+   "core_columns": [
+    {
+     "key": "source_path",
+     "semantic": "path",
+     "label": "파일 경로",
+     "format": "path"
+    },
+    {
+     "key": "risk_score",
+     "label": "위험 점수",
+     "format": "number"
+    },
+    {
+     "key": "suspicious_terms",
+     "label": "의심 표현"
+    },
+    {
+     "key": "extension",
+     "label": "확장자",
+     "format": "mono"
+    },
+    {
+     "key": "webshell_evidence_span_count",
+     "label": "근거 구간 수",
+     "format": "number"
+    },
+    {
+     "key": "webshell_rule_validation_status",
+     "label": "규칙 사이드카",
+     "value_labels": {
+      "sidecar-linked": "연결됨",
+      "not-attached": "없음"
+     }
+    },
+    {
+     "key": "preview",
+     "label": "내용 미리보기",
+     "format": "mono"
+    },
+    {
+     "key": "modified_at",
+     "label": "파일 수정(사본 기준)",
+     "aliases": [
+      "timestamp"
+     ],
+     "format": "time",
+     "ts_kind": "modified"
+    },
+    {
+     "key": "source_size",
+     "label": "크기",
+     "format": "bytes"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "webshell_rule_sidecar_count",
+     "label": "규칙 사이드카 수",
+     "format": "number"
+    },
+    {
+     "key": "iis_site_correlation",
+     "label": "IIS 사이트 대조"
+    },
+    {
+     "key": "webshell_log_correlation",
+     "label": "웹 로그 대조"
+    },
+    {
+     "key": "webshell_timeline_correlation",
+     "label": "타임라인 대조"
+    },
+    {
+     "key": "webshell_semantic_profile",
+     "label": "구문 의미 분석"
+    },
+    {
+     "key": "webshell_evidence_spans",
+     "label": "근거 구간"
+    },
+    {
+     "key": "parser_confidence",
+     "label": "파서 신뢰도"
+    },
+    {
+     "key": "coverage_status",
+     "label": "처리 상태",
+     "value_labels": {
+      "source-rule-triage": "규칙 기반 선별"
+     }
+    },
+    {
+     "key": "validation_guidance",
+     "label": "검증 안내"
+    }
+   ],
+   "rules": [
+    "antiforensics.webshell_takes_a_request_and_runs_it"
+   ]
+  },
+  {
+   "id": "browser-error",
+   "label": "브라우저 처리 오류",
+   "types": [
+    "browser-parse-error"
+   ],
+   "core_columns": [
+    {
+     "key": "browser",
+     "label": "브라우저"
+    },
+    {
+     "key": "profile",
+     "label": "프로필"
+    },
+    {
+     "key": "user",
+     "label": "사용자"
+    },
+    {
+     "key": "reason",
+     "label": "오류 사유"
+    },
+    {
+     "key": "error_type",
+     "label": "오류 종류",
+     "format": "mono"
+    },
+    {
+     "key": "error_message",
+     "label": "오류 메시지"
+    },
+    {
+     "key": "source_path",
+     "label": "원본 파일",
+     "format": "path"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "parser_error",
+     "label": "파서 오류",
+     "value_labels": {
+      "true": "예",
+      "false": "아니요"
+     }
+    },
+    {
+     "key": "coverage_status",
+     "label": "처리 상태",
+     "value_labels": {
+      "parser-error": "파서 오류"
+     }
+    },
+    {
+     "key": "parser",
+     "label": "파서"
+    }
+   ],
+   "rules": []
   }
  ],
  "rules": [
@@ -12961,6 +18086,126 @@
      "windows sandbox"
     ]
    }
+  },
+  {
+   "id": "antiforensics.hosts_security_block",
+   "family": "hosts-entry",
+   "grade": "B",
+   "label_ko": "보안 제품·윈도우 갱신 차단",
+   "rationale_ko": "hosts 가 백신 벤더나 윈도우 갱신 도메인을 0.0.0.0·127.0.0.1 로 눌러 막음: 방어 무력화(정의 갱신·패치·신고가 끊긴다).",
+   "false_positive_ko": "보안 제품 평가판을 쓰려고 갱신만 막아 둔 경우, 사내 망에서 갱신을 내부 서버로만 받게 한 구성.",
+   "sources": [
+    "https://attack.mitre.org/techniques/T1562/001/",
+    "https://learn.microsoft.com/en-us/troubleshoot/windows-server/networking/manage-hosts-file"
+   ],
+   "version": 1,
+   "status": "verified",
+   "params": {}
+  },
+  {
+   "id": "antiforensics.hosts_redirect",
+   "family": "hosts-entry",
+   "grade": "C",
+   "label_ko": "hosts 도메인 가로채기",
+   "rationale_ko": "hosts 가 도메인을 루프백이 아닌 다른 주소로 돌려보냄: 가로채기(기본 윈도우 hosts 에는 이런 줄이 없다).",
+   "false_positive_ko": "개발용 도메인 고정, 사내 서버 지정, 라이선스 서버 우회 설정.",
+   "sources": [
+    "https://attack.mitre.org/techniques/T1565/001/",
+    "https://learn.microsoft.com/en-us/troubleshoot/windows-server/networking/manage-hosts-file"
+   ],
+   "version": 1,
+   "status": "verified",
+   "params": {}
+  },
+  {
+   "id": "antiforensics.executable_wearing_a_document_extension",
+   "family": "file-signature-mismatch",
+   "grade": "B",
+   "label_ko": "문서·그림 확장자를 쓴 실행 파일",
+   "rationale_ko": "내용은 윈도우 실행 파일(MZ/PE)인데 확장자는 문서·그림·압축: 위장(사람이 두 번 누르게 만드는 미끼 이름).",
+   "false_positive_ko": "설치 관리자가 .zip 안에 넣어 둔 실행 본체, 확장자를 일부러 바꿔 보관한 도구.",
+   "sources": [
+    "https://attack.mitre.org/techniques/T1036/008/",
+    "https://learn.microsoft.com/en-us/windows/win32/debug/pe-format"
+   ],
+   "version": 1,
+   "status": "verified",
+   "params": {}
+  },
+  {
+   "id": "antiforensics.wmi_persistence_runs_a_command",
+   "family": "wmi-persistence",
+   "grade": "B",
+   "label_ko": "WMI 구독이 명령을 실행함",
+   "rationale_ko": "WMI 저장소의 영속화 후보에 명령·스크립트 후보가 붙어 있음: 사건이 나면 그것을 실행한다는 뜻(CommandLineEventConsumer·ActiveScriptEventConsumer).",
+   "false_positive_ko": "관리 도구(SCCM·백신)가 만든 정상 구독, 저장소 조각에서 우연히 붙은 문자열.",
+   "sources": [
+    "https://attack.mitre.org/techniques/T1546/003/",
+    "https://learn.microsoft.com/en-us/windows/win32/wmisdk/receiving-a-wmi-event"
+   ],
+   "version": 1,
+   "status": "provisional",
+   "params": {}
+  },
+  {
+   "id": "antiforensics.webshell_takes_a_request_and_runs_it",
+   "family": "webshell-source",
+   "grade": "A",
+   "label_ko": "요청 값을 실행에 넘기는 웹 소스",
+   "rationale_ko": "웹 소스 파일에 요청 파라미터와 실행 원시연산이 함께 있음: 웹셸(바깥에서 들어온 값이 명령 실행에 닿는다).",
+   "false_positive_ko": "관리 도구·설치 마법사처럼 의도적으로 명령을 실행하는 페이지, 템플릿 엔진 프레임워크 코드.",
+   "sources": [
+    "https://attack.mitre.org/techniques/T1505/003/",
+    "https://owasp.org/www-community/attacks/Command_Injection"
+   ],
+   "version": 1,
+   "status": "provisional",
+   "params": {}
+  },
+  {
+   "id": "antiforensics.high_risk_privilege_assigned",
+   "family": "windows-privilege-assignment",
+   "grade": "B",
+   "label_ko": "프로세스 장악 권한 부여",
+   "rationale_ko": "LSA 정책이 SeDebug·SeImpersonate·SeLoadDriver·SeTcb 를 부여함: 다른 프로세스를 장악하거나 커널 코드를 올릴 수 있는 권한(권한 상승의 마지막 한 칸).",
+   "false_positive_ko": "백업·가상화·보안 제품 서비스 계정, 관리자 그룹에 기본으로 붙는 항목.",
+   "sources": [
+    "https://attack.mitre.org/techniques/T1134/",
+    "https://learn.microsoft.com/en-us/windows/security/threat-protection/security-policy-settings/debug-programs"
+   ],
+   "version": 1,
+   "status": "verified",
+   "params": {}
+  },
+  {
+   "id": "antiforensics.remote_session_moved_files",
+   "family": "remote-control",
+   "grade": "B",
+   "label_ko": "원격 세션 중 파일 전송",
+   "rationale_ko": "원격 제어 도구 기록에 파일 전송 흔적이 있음: 원격 접속으로 자료를 옮긴 후보(도구가 깔려 있는 것 자체는 흔하다).",
+   "false_positive_ko": "원격 지원 중 정상적인 파일 주고받기, 로그 문자열의 우연한 일치.",
+   "sources": [
+    "https://attack.mitre.org/techniques/T1219/",
+    "https://attack.mitre.org/techniques/T1041/"
+   ],
+   "version": 1,
+   "status": "provisional",
+   "params": {}
+  },
+  {
+   "id": "antiforensics.scriptable_client_holds_a_privacy_permission",
+   "family": "macos-tcc-permission",
+   "grade": "B",
+   "label_ko": "바꿔 쓸 수 있는 대상에 준 개인정보 권한",
+   "rationale_ko": "화면 녹화·입력 감시·접근성·전체 디스크 접근이 osascript·python·sh 나 사용자 경로의 프로그램에 허가돼 있음: 권한은 그대로 두고 알맹이만 바꾸면 사용자를 계속 들여다볼 수 있다.",
+   "false_positive_ko": "자동화 도구(Alfred·Hammerspoon·Keyboard Maestro), 사용자가 직접 설치한 정식 앱, 개발용 스크립트.",
+   "sources": [
+    "https://attack.mitre.org/techniques/T1548/006/",
+    "https://developer.apple.com/documentation/security/protecting-user-privacy"
+   ],
+   "version": 1,
+   "status": "provisional",
+   "params": {}
   },
   {
    "id": "archives.enc_archive_with_exfil",

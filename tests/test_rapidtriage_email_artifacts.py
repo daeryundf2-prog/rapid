@@ -10,6 +10,7 @@ from pathlib import Path
 from rapidtriage.artifacts.email import (
     build_email_trusted_diff,
     email_core_accuracy_gates,
+    is_maildir_message,
 )
 from rapidtriage.cli import build_parser, main
 
@@ -480,6 +481,55 @@ def write_email_fixture(root: Path) -> None:
             + b"IPM.Note\x00invoice.pdf\x00Inbox\x00Deleted Items\x00"
             + "secret mailbox keyword".encode("utf-16le")
         )
+
+
+class MaildirDetectionTests(unittest.TestCase):
+    """``cur``/``new`` 라는 폴더 이름만으로 메일이라고 보면 소스 트리가 통째로 걸린다.
+
+    실제 사건 수집에서 ``.cargo/registry/.../libc-0.2.191/src/new/mod.rs`` 가 메일
+    한 통으로 잡혔다. 제목·발신·수신·시각이 전부 빈 행이라 분석관에게는 "읽지 못한
+    메일" 로 보인다.
+    """
+
+    def test_a_source_file_under_new_is_not_a_mail(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "libc-0.2.191" / "src" / "new"
+            source.mkdir(parents=True)
+            mod = source / "mod.rs"
+            mod.write_text("use crate::prelude::*;\n\npub fn new() -> i32 {\n    0\n}\n", encoding="utf-8")
+            self.assertFalse(is_maildir_message(mod))
+
+    def test_one_header_like_line_is_not_enough(self) -> None:
+        """소스 주석의 ``From:`` 한 줄로 메일이 되면 안 된다."""
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "pkg" / "cur"
+            source.mkdir(parents=True)
+            note = source / "notes.rs"
+            note.write_text("// From: upstream patch\nfn main() {}\n", encoding="utf-8")
+            self.assertFalse(is_maildir_message(note))
+
+    def test_a_real_maildir_message_is_still_read(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "Maildir" / "cur"
+            folder.mkdir(parents=True)
+            message = EmailMessage()
+            message["Return-Path"] = "<alice@example.test>"
+            message["From"] = "alice@example.test"
+            message["To"] = "bob@example.test"
+            message["Subject"] = "회의 자료"
+            message.set_content("본문")
+            name = "1714093200.M1P1Q1.host" + (":2,S" if os.name != "nt" else "_2,S")
+            path = folder / name
+            path.write_bytes(message.as_bytes())
+            self.assertTrue(is_maildir_message(path))
+
+    def test_an_empty_file_under_cur_is_not_a_mail(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "Maildir" / "cur"
+            folder.mkdir(parents=True)
+            empty = folder / "1714093200.M2P2Q2.host"
+            empty.write_bytes(b"")
+            self.assertFalse(is_maildir_message(empty))
 
 
 if __name__ == "__main__":

@@ -162,7 +162,9 @@ class D26ReadingRunTests(unittest.TestCase):
     def test_reports_count_artifact_rows_left_off_the_timeline(self) -> None:
         self.assertIn("- 타임라인 미반영 아티팩트 행: 매핑 없음 2건 (windows-control-set 1, windows-user-profile 1)", self.run_report)
         self.assertIn("- 타임라인 미반영 아티팩트 행: 매핑 없음 2건", self.timeline_report)
-        self.assertIn("- 시간대 미확정 이벤트: 1건", self.timeline_report)
+        # SetupAPI 설치 시각은 오프셋 없는 현지 벽시계라 시간대 미확정으로 센다. 장치별로 묶은
+        # usb-setupapi-device 행이 타임라인에 오르면서 하나 늘었다(timeline.py 의 같은 이름 항목).
+        self.assertIn("- 시간대 미확정 이벤트: 2건", self.timeline_report)
 
     # --- Recycle Bin ----------------------------------------------------------
 

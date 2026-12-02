@@ -272,6 +272,8 @@ describe("tree model (탐색 domain tree, console-ia §4)", () => {
     expect(open.filter((f) => f.level === 2).map((f) => f.node.label)).toEqual([
       "전체 이벤트 로그(EVTX·ETL)",
       "Linux 시스템 저널",
+      "Linux 인증 로그(auth.log·secure)",
+      "Linux 감사 기록(auditd)",
       "macOS 통합 로그",
       "EVTX 이벤트",
       "탐지 규칙 일치",
