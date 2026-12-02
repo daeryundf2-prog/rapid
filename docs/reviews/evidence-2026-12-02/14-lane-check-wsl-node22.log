@@ -1,0 +1,13 @@
+$ cd /home/dori/wt-winreview/frontend && npm run typecheck && npm test && npm run lint
+WSL Node v22.22.2; CI=1; VITEST_MAX_WORKERS=4
+
+> rapidtriage-frontend@0.1.0 typecheck
+> tsc --noEmit
+
+
+> rapidtriage-frontend@0.1.0 test
+> vitest run
+
+
+ RUN  v5.0.1 /home/dori/wt-winreview/frontend
+

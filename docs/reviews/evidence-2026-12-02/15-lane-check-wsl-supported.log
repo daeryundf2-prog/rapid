@@ -1,0 +1,383 @@
+$ cd /home/dori/wt-winreview/frontend && npm run typecheck && npm test && npm run lint
+CI=1; VITEST_MAX_WORKERS=4
+v22.22.2
+
+> rapidtriage-frontend@0.1.0 typecheck
+> tsc --noEmit
+
+
+> rapidtriage-frontend@0.1.0 test
+> vitest run
+
+
+ RUN  v5.0.1 /home/dori/wt-winreview/frontend
+
+stderr | src/features/grid/DataGrid.test.tsx > DataGrid ARIA > exposes grid/row/gridcell with total rowcount, rowindex, selected state and one tab stop
+The tag <search> is unrecognized in this browser. If you meant to render a React component, start its name with an uppercase letter.
+
+ ❯ src/features/grid/artifactGrid.test.tsx (19 tests | 1 failed) 49713ms
+   ❯ artifacts header sort (server, whole kind) (6)
+     × sortable header: building → progress status, 1 s poll → ready, rows in server order, locators kept 7249ms
+Not implemented: Window's focus() method
+ ❯ src/features/case/caseIntake.test.tsx (10 tests | 1 failed) 7931ms
+   ❯ CaseWizard (Q-X1) (3)
+     × validates 사건 번호, adds 2 evidence, deletes 1, and posts case → evidence → run 5603ms
+Not implemented: navigation to another Document
+ ❯ src/features/grid/DataGrid.test.tsx (34 tests | 13 failed) 147881ms
+   ❯ DataGrid ARIA (3)
+     × exposes grid/row/gridcell with total rowcount, rowindex, selected state and one tab stop 5522ms
+     × header buttons set aria-sort and the footer says sorting uses the loaded rows 6045ms
+   ❯ DataGrid keyboard (15)
+     × ArrowDown/ArrowUp and J/K move the focused row and the tab stop 5092ms
+     × Home/End/PageDown jump; End loads the last server page 5223ms
+     × Space toggles selection of the focused row; Shift+Arrow extends a range 10294ms
+     × a click moves the cursor without ticking the box; Ctrl-click and Shift-click select (F3) 11124ms
+     × the row menu's OCR targets the right-clicked row unless the ticked rows hold it (review #99 P2) 7552ms
+     × the ⋯ row-menu button is a real, always-rendered button that opens the menu on click 5295ms
+   ❯ DataGrid filter (2)
+     × filters the loaded rows client-side and says so in the footer 5128ms
+   ❯ DataGrid batch commands (6)
+     × with a selection the bar appears; 관련 posts one case-DB review-batch and updates optimistically 7309ms
+     × rolls the optimistic mark back and shows a Korean error toast when the API fails 8333ms
+     × 태그 opens a prompt and applies the typed tag to the selection 5743ms
+   ❯ DataGrid notes and AXIOM preset (2)
+     × 메모 appears for a multi-selection and saves one note on every selected row 5278ms
+stderr | src/features/grid/responsiveColumns.test.tsx > responsive default columns (files, 분석 기본) > hides the lowest-priority columns on a narrow grid and lists them in the 열 menu
+The tag <search> is unrecognized in this browser. If you meant to render a React component, start its name with an uppercase letter.
+
+ ❯ src/features/grid/responsiveColumns.test.tsx (5 tests | 1 failed) 14993ms
+   ❯ responsive default columns (files, 분석 기본) (5)
+     × hides the lowest-priority columns on a narrow grid and lists them in the 열 menu 5965ms
+stderr | src/features/grid/rangeSelectionAnnounce.test.tsx > grid range selection across unloaded pages > loads the pages a range spans and selects the whole range
+The tag <search> is unrecognized in this browser. If you meant to render a React component, start its name with an uppercase letter.
+
+stderr | src/features/grid/rangeSelectionAnnounce.test.tsx > grid range selection across unloaded pages > stops filling the range once a page of it failed
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+The current testing environment is not configured to support act(...)
+
+ ❯ src/features/grid/rangeSelectionAnnounce.test.tsx (4 tests | 4 failed) 24735ms
+   ❯ grid range selection across unloaded pages (4)
+     × loads the pages a range spans and selects the whole range 7946ms
+     × does not re-select the range when Escape cleared it before the pages arrived 5762ms
+     × drops the pending range when the grid enters another listing 5708ms
+     × stops filling the range once a page of it failed 5292ms
+stderr | src/features/grid/selectionScope.test.tsx > grid selection scope (review B2-1) > a selection made in one collection does not follow the grid into another
+The tag <search> is unrecognized in this browser. If you meant to render a React component, start its name with an uppercase letter.
+
+ ❯ src/features/grid/selectionScope.test.tsx (3 tests | 2 failed) 11117ms
+   ❯ grid selection scope (review B2-1) (2)
+     × a selection made in one collection does not follow the grid into another 5371ms
+   ❯ batch bar reserve (review B2-7) (1)
+     × reserves the bar's measured height under the rows, not a fixed 64px 5735ms
+
+⎯⎯⎯⎯⎯⎯ Failed Tests 22 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/features/case/caseIntake.test.tsx > CaseWizard (Q-X1) > validates 사건 번호, adds 2 evidence, deletes 1, and posts case → evidence → run
+Error: Test timed out in 5000ms.
+If this is a long-running test, pass a timeout value as the last argument or configure it globally with "testTimeout".
+ ❯ src/features/case/caseIntake.test.tsx:128:3
+    126|
+    127| describe("CaseWizard (Q-X1)", () => {
+    128|   it("validates 사건 번호, adds 2 evidence, deletes 1, and posts case → ev…
+       |   ^
+    129|     let evidenceSeq = 0;
+    130|     const { calls } = mockFetch({
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/22]⎯
+
+ FAIL  src/features/grid/DataGrid.test.tsx > DataGrid ARIA > exposes grid/row/gridcell with total rowcount, rowindex, selected state and one tab stop
+Error: Test timed out in 5000ms.
+If this is a long-running test, pass a timeout value as the last argument or configure it globally with "testTimeout".
+ ❯ src/features/grid/DataGrid.test.tsx:69:3
+     67|
+     68| describe("DataGrid ARIA", () => {
+     69|   it("exposes grid/row/gridcell with total rowcount, rowindex, selecte…
+       |   ^
+     70|     await renderFiles(600);
+     71|     const grid = screen.getByRole("grid");
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/22]⎯
+
+ FAIL  src/features/grid/DataGrid.test.tsx > DataGrid ARIA > header buttons set aria-sort and the footer says sorting uses the loaded rows
+Error: Test timed out in 5000ms.
+If this is a long-running test, pass a timeout value as the last argument or configure it globally with "testTimeout".
+ ❯ src/features/grid/DataGrid.test.tsx:94:3
+     92|   });
+     93|
+     94|   it("header buttons set aria-sort and the footer says sorting uses th…
+       |   ^
+     95|     await renderFiles(600);
+     96|     const header = screen
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/22]⎯
+
+ FAIL  src/features/grid/DataGrid.test.tsx > DataGrid keyboard > ArrowDown/ArrowUp and J/K move the focused row and the tab stop
+Error: Test timed out in 5000ms.
+If this is a long-running test, pass a timeout value as the last argument or configure it globally with "testTimeout".
+ ❯ src/features/grid/DataGrid.test.tsx:124:3
+    122|   });
+    123|
+    124|   it("ArrowDown/ArrowUp and J/K move the focused row and the tab stop"…
+       |   ^
+    125|     await renderFiles();
+    126|     rowAt(0).focus();
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/22]⎯
+
+ FAIL  src/features/grid/DataGrid.test.tsx > DataGrid keyboard > Home/End/PageDown jump; End loads the last server page
+Error: Test timed out in 5000ms.
+If this is a long-running test, pass a timeout value as the last argument or configure it globally with "testTimeout".
+ ❯ src/features/grid/DataGrid.test.tsx:141:3
+    139|   });
+    140|
+    141|   it("Home/End/PageDown jump; End loads the last server page", async (…
+       |   ^
+    142|     const { calls } = await renderFiles(600);
+    143|     rowAt(0).focus();
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[5/22]⎯
+
+ FAIL  src/features/grid/DataGrid.test.tsx > DataGrid keyboard > Space toggles selection of the focused row; Shift+Arrow extends a range
+Error: Test timed out in 5000ms.
+If this is a long-running test, pass a timeout value as the last argument or configure it globally with "testTimeout".
+ ❯ src/features/grid/DataGrid.test.tsx:156:3
+    154|   });
+    155|
+    156|   it("Space toggles selection of the focused row; Shift+Arrow extends …
+       |   ^
+    157|     await renderFiles();
+    158|     rowAt(0).focus();
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[6/22]⎯
+
+ FAIL  src/features/grid/DataGrid.test.tsx > DataGrid keyboard > a click moves the cursor without ticking the box; Ctrl-click and Shift-click select (F3)
+Error: Test timed out in 5000ms.
+If this is a long-running test, pass a timeout value as the last argument or configure it globally with "testTimeout".
+ ❯ src/features/grid/DataGrid.test.tsx:177:3
+    175|   });
+    176|
+    177|   it("a click moves the cursor without ticking the box; Ctrl-click and…
+       |   ^
+    178|     await renderFiles();
+    179|     fireEvent.mouseDown(rowAt(2));
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[7/22]⎯
+
+ FAIL  src/features/grid/DataGrid.test.tsx > DataGrid keyboard > the row menu's OCR targets the right-clicked row unless the ticked rows hold it (review #99 P2)
+Error: Test timed out in 5000ms.
+If this is a long-running test, pass a timeout value as the last argument or configure it globally with "testTimeout".
+ ❯ src/features/grid/DataGrid.test.tsx:213:3
+    211|   });
+    212|
+    213|   it("the row menu's OCR targets the right-clicked row unless the tick…
+       |   ^
+    214|     installFetch({
+    215|       "/files": (url) => {
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[8/22]⎯
+
+ FAIL  src/features/grid/DataGrid.test.tsx > DataGrid keyboard > the ⋯ row-menu button is a real, always-rendered button that opens the menu on click
+Error: Test timed out in 5000ms.
+If this is a long-running test, pass a timeout value as the last argument or configure it globally with "testTimeout".
+ ❯ src/features/grid/DataGrid.test.tsx:398:3
+    396|   });
+    397|
+    398|   it("the ⋯ row-menu button is a real, always-rendered button that ope…
+       |   ^
+    399|     await renderFiles();
+    400|     const buttons = screen.getAllByRole("button", { name: "행 메뉴" });
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[9/22]⎯
+
+ FAIL  src/features/grid/DataGrid.test.tsx > DataGrid filter > filters the loaded rows client-side and says so in the footer
+Error: Test timed out in 5000ms.
+If this is a long-running test, pass a timeout value as the last argument or configure it globally with "testTimeout".
+ ❯ src/features/grid/DataGrid.test.tsx:436:3
+    434|
+    435| describe("DataGrid filter", () => {
+    436|   it("filters the loaded rows client-side and says so in the footer", …
+       |   ^
+    437|     await renderFiles(600);
+    438|     const input = screen.getByPlaceholderText(/이 목록에서 찾기/);
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[10/22]⎯
+
+ FAIL  src/features/grid/DataGrid.test.tsx > DataGrid batch commands > with a selection the bar appears; 관련 posts one case-DB review-batch and updates optimistically
+Error: Test timed out in 5000ms.
+If this is a long-running test, pass a timeout value as the last argument or configure it globally with "testTimeout".
+ ❯ src/features/grid/DataGrid.test.tsx:533:3
+    531|   });
+    532|
+    533|   it("with a selection the bar appears; 관련 posts one case-DB review-ba…
+       |   ^
+    534|     const { calls } = await renderFiles();
+    535|     rowAt(0).focus();
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[11/22]⎯
+
+ FAIL  src/features/grid/DataGrid.test.tsx > DataGrid batch commands > rolls the optimistic mark back and shows a Korean error toast when the API fails
+Error: Test timed out in 5000ms.
+If this is a long-running test, pass a timeout value as the last argument or configure it globally with "testTimeout".
+ ❯ src/features/grid/DataGrid.test.tsx:564:3
+    562|   });
+    563|
+    564|   it("rolls the optimistic mark back and shows a Korean error toast wh…
+       |   ^
+    565|     installFetch({
+    566|       "/files": filesHandler(50),
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[12/22]⎯
+
+ FAIL  src/features/grid/DataGrid.test.tsx > DataGrid batch commands > 태그 opens a prompt and applies the typed tag to the selection
+Error: Test timed out in 5000ms.
+If this is a long-running test, pass a timeout value as the last argument or configure it globally with "testTimeout".
+ ❯ src/features/grid/DataGrid.test.tsx:627:3
+    625|   });
+    626|
+    627|   it("태그 opens a prompt and applies the typed tag to the selection", a…
+       |   ^
+    628|     const { calls } = await renderFiles();
+    629|     rowAt(0).focus();
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[13/22]⎯
+
+ FAIL  src/features/grid/DataGrid.test.tsx > DataGrid notes and AXIOM preset > 메모 appears for a multi-selection and saves one note on every selected row
+Error: Test timed out in 5000ms.
+If this is a long-running test, pass a timeout value as the last argument or configure it globally with "testTimeout".
+ ❯ src/features/grid/DataGrid.test.tsx:646:3
+    644|   afterEach(() => window.localStorage.removeItem("rapidtriage.grid.pre…
+    645|
+    646|   it("메모 appears for a multi-selection and saves one note on every sel…
+       |   ^
+    647|     const { calls } = await renderFiles();
+    648|     rowAt(0).focus();
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[14/22]⎯
+
+ FAIL  src/features/grid/artifactGrid.test.tsx > artifacts header sort (server, whole kind) > sortable header: building → progress status, 1 s poll → ready, rows in server order, locators kept
+Error: Test timed out in 5000ms.
+If this is a long-running test, pass a timeout value as the last argument or configure it globally with "testTimeout".
+ ❯ src/features/grid/artifactGrid.test.tsx:118:3
+    116|   });
+    117|
+    118|   it("sortable header: building → progress status, 1 s poll → ready, r…
+       |   ^
+    119|     const { calls } = await renderArtifacts({ buildPolls: 1 });
+    120|     expect(titleOf(0)).toBe("APP0.EXE");
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[15/22]⎯
+
+ FAIL  src/features/grid/rangeSelectionAnnounce.test.tsx > grid range selection across unloaded pages > loads the pages a range spans and selects the whole range
+Error: Test timed out in 5000ms.
+If this is a long-running test, pass a timeout value as the last argument or configure it globally with "testTimeout".
+ ❯ src/features/grid/rangeSelectionAnnounce.test.tsx:71:3
+     69|
+     70| describe("grid range selection across unloaded pages", () => {
+     71|   it("loads the pages a range spans and selects the whole range", asyn…
+       |   ^
+     72|     // 1,000 rows, 250 per page: Shift+End from the first row reaches …
+     73|     installFetch({ "/files": filesHandler(1000) });
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[16/22]⎯
+
+ FAIL  src/features/grid/rangeSelectionAnnounce.test.tsx > grid range selection across unloaded pages > does not re-select the range when Escape cleared it before the pages arrived
+Error: Test timed out in 5000ms.
+If this is a long-running test, pass a timeout value as the last argument or configure it globally with "testTimeout".
+ ❯ src/features/grid/rangeSelectionAnnounce.test.tsx:85:3
+     83|   });
+     84|
+     85|   it("does not re-select the range when Escape cleared it before the p…
+       |   ^
+     86|     const release = heldPages();
+     87|     await shiftEnd();
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[17/22]⎯
+
+ FAIL  src/features/grid/rangeSelectionAnnounce.test.tsx > grid range selection across unloaded pages > drops the pending range when the grid enters another listing
+Error: Test timed out in 5000ms.
+If this is a long-running test, pass a timeout value as the last argument or configure it globally with "testTimeout".
+ ❯ src/features/grid/rangeSelectionAnnounce.test.tsx:97:3
+     95|   });
+     96|
+     97|   it("drops the pending range when the grid enters another listing", a…
+       |   ^
+     98|     const release = heldPages();
+     99|     await shiftEnd();
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[18/22]⎯
+
+ FAIL  src/features/grid/rangeSelectionAnnounce.test.tsx > grid range selection across unloaded pages > stops filling the range once a page of it failed
+Error: Test timed out in 5000ms.
+If this is a long-running test, pass a timeout value as the last argument or configure it globally with "testTimeout".
+ ❯ src/features/grid/rangeSelectionAnnounce.test.tsx:110:3
+    108|   });
+    109|
+    110|   it("stops filling the range once a page of it failed", async () => {
+       |   ^
+    111|     const release = heldPages(250);
+    112|     await shiftEnd();
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[19/22]⎯
+
+ FAIL  src/features/grid/responsiveColumns.test.tsx > responsive default columns (files, 분석 기본) > hides the lowest-priority columns on a narrow grid and lists them in the 열 menu
+Error: Test timed out in 5000ms.
+If this is a long-running test, pass a timeout value as the last argument or configure it globally with "testTimeout".
+ ❯ src/features/grid/responsiveColumns.test.tsx:73:3
+     71|
+     72| describe("responsive default columns (files, 분석 기본)", () => {
+     73|   it("hides the lowest-priority columns on a narrow grid and lists the…
+       |   ^
+     74|     // A 600px grid minus the select and tool columns: NTFS 생성, 경로 and…
+     75|     restoreWidth = mockGridWidth(600);
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[20/22]⎯
+
+ FAIL  src/features/grid/selectionScope.test.tsx > grid selection scope (review B2-1) > a selection made in one collection does not follow the grid into another
+Error: Test timed out in 5000ms.
+If this is a long-running test, pass a timeout value as the last argument or configure it globally with "testTimeout".
+ ❯ src/features/grid/selectionScope.test.tsx:26:3
+
+     24|
+     25| describe("grid selection scope (review B2-1)", () => {
+     26|   it("a selection made in one collection does not follow the grid into…
+       |   ^
+     27|     installFetch({ "/files": filesHandler(40) });
+     28|     renderWithClient(<DataGrid />);
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[21/22]⎯
+
+ FAIL  src/features/grid/selectionScope.test.tsx > batch bar reserve (review B2-7) > reserves the bar's measured height under the rows, not a fixed 64px
+Error: Test timed out in 5000ms.
+If this is a long-running test, pass a timeout value as the last argument or configure it globally with "testTimeout".
+ ❯ src/features/grid/selectionScope.test.tsx:51:3
+     49|
+     50| describe("batch bar reserve (review B2-7)", () => {
+     51|   it("reserves the bar's measured height under the rows, not a fixed 6…
+       |   ^
+     52|     installFetch({ "/files": filesHandler(40) });
+     53|     renderWithClient(<DataGrid />);
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[22/22]⎯
+
+ Test Files  6 failed | 156 passed | 1 skipped (163)
+      Tests  22 failed | 1741 passed | 3 skipped (1766)
+   Start at  14:55:43
+   Duration  411.11s (tests 41%, environment 39%, setup 10%, import 6%, transform 4%)
+
+Environment  jsdom was created 163 times · 604.03s total, 39% of tracked time
+             create it once per worker with pool: 'vmThreads' (keeps per-file isolation) or isolate: false (shares it across files)
+             learn more: https://vitest.dev/guide/improving-performance#test-environments
+
+
+real	8m4.018s
+user	18m2.006s
+sys	2m33.853s
+[exit=1]

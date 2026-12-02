@@ -1,0 +1,4 @@
+$ npm install --prefix "$WSL_DEPS/runtime" --no-audit --no-fund node@22.22.2
+
+added 2 packages in 9s
+v22.22.2
