@@ -2156,6 +2156,11 @@ def known_good_feed_sha256(path: Path) -> str | None:
     return digest.hexdigest()
 
 
+# A provider revision invalidates its previous rows, including same-input and
+# delta resumes. The triage rule stage already evaluates every run afresh.
+COLLECTOR_REUSE_VERSIONS = {"generic-documents": 2, "windows-filesystem": 2}
+
+
 def run_stage_reuse_bindings(
     *,
     evidence_identity: Mapping[str, object],
@@ -2196,6 +2201,15 @@ def run_stage_reuse_bindings(
         for kind in artifact_kinds
     }
     manifest = {**common, "artifact_kinds": list(artifact_kinds), "collector_options": options_by_kind}
+    for kind, version in COLLECTOR_REUSE_VERSIONS.items():
+        stage = f"artifacts-{kind}"
+        if stage in stage_options:
+            stage_options[stage] = {**stage_options[stage], "collector_version": version}
+    # The manifest can also collect providers outside the run profile. Docs
+    # embeds its provider summary, while timeline and indicators consume it.
+    if COLLECTOR_REUSE_VERSIONS:
+        manifest["collector_versions"] = COLLECTOR_REUSE_VERSIONS
+        docs["collector_versions"] = COLLECTOR_REUSE_VERSIONS
     downstream = {**files, "manifest": manifest}
     stage_options.update(
         {
