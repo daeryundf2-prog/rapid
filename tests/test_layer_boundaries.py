@@ -7,12 +7,8 @@
     api/         HTTP 로 내놓는다
     cli/         명령줄 진입점
 
-의존은 한 방향이다. ``api → core → artifacts`` 는 정상이고, 그 반대는 설계가
-뒤집힌 것이다. 수집기가 HTTP 계층을, 코어가 라우트를 알아야 한다면 그 지식은
-잘못된 자리에 있다.
-
-디렉터리 이름만으로는 아무도 못 막는다. 이름은 설명이고, 이 검사가 강제다.
-새 역방향 import 는 여기서 거부된다.
+이 검사는 artifacts·core에서 api로, artifacts·core·api에서 cli로 향하는
+새 import를 거부한다. 수집기가 사용하는 공용 core 모델은 허용한다.
 """
 
 from __future__ import annotations
@@ -52,19 +48,21 @@ def layer_of(path: Path) -> str:
 def imported_modules(path: Path, tree: ast.AST) -> list[tuple[str, int]]:
     """이 파일이 import 하는 ``rapidtriage.*`` 모듈 (상대 import 도 절대 경로로)."""
     found: list[tuple[str, int]] = []
-    package_parts = list(path.relative_to(PACKAGE).parent.parts)
+    package_parts = path.relative_to(REPO_ROOT).parent.parts
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             found.extend((alias.name, node.lineno) for alias in node.names)
         elif isinstance(node, ast.ImportFrom):
+            module = node.module or ""
             if node.level:
-                base = list(package_parts)
-                for _ in range(node.level - 1):
-                    if base:
-                        base.pop()
-                found.append((".".join(["rapidtriage", *base, node.module or ""]).rstrip("."), node.lineno))
-            elif node.module:
-                found.append((node.module, node.lineno))
+                if node.level > len(package_parts):
+                    continue
+                base = package_parts[: len(package_parts) - node.level + 1]
+                module = ".".join((*base, module)).rstrip(".")
+            if module == "rapidtriage":
+                found.extend((f"{module}.{alias.name}", node.lineno) for alias in node.names)
+            else:
+                found.append((module, node.lineno))
     return [(module, line) for module, line in found if module.startswith("rapidtriage.")]
 
 
@@ -88,9 +86,19 @@ def backward_imports() -> list[str]:
 
 
 class LayerBoundaryTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.violations = backward_imports()
+
+    def test_imports_from_package_root_identify_the_target_layer(self) -> None:
+        path = PACKAGE / "core" / "probe.py"
+        for statement in ("import rapidtriage.api", "from rapidtriage import api", "from .. import api as http"):
+            with self.subTest(statement=statement):
+                self.assertEqual(imported_modules(path, ast.parse(statement)), [("rapidtriage.api", 1)])
+
     def test_no_new_backward_import(self) -> None:
         self.assertEqual(
-            [item for item in backward_imports() if item not in KNOWN_BACKWARD_IMPORTS],
+            [item for item in self.violations if item not in KNOWN_BACKWARD_IMPORTS],
             [],
             "수집기·코어가 HTTP 계층이나 명령줄을 알면 설계가 뒤집힌 것이다",
         )
@@ -98,7 +106,7 @@ class LayerBoundaryTests(unittest.TestCase):
     def test_the_known_list_does_not_rot(self) -> None:
         """고쳐 놓고 목록에 남겨 두면 다음 사람이 그것을 선례로 본다."""
         self.assertEqual(
-            sorted(KNOWN_BACKWARD_IMPORTS - set(backward_imports())),
+            sorted(KNOWN_BACKWARD_IMPORTS - set(self.violations)),
             [],
             "목록에 있는데 실제로는 없다 — 고쳐졌으면 목록에서도 지운다",
         )
