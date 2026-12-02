@@ -1071,6 +1071,7 @@ def run_files_scan(
     duplicate_content_manifest = build_duplicate_content_manifest(
         duplicate_groups,
         fuzzy_text_groups=fuzzy_text_groups,
+        fuzzy_profile=fuzzy_stats,
     )
     hash_cache_manifest = build_hash_cache_manifest()
     hash_cache_profile = hash_cache_assessment(cache_manifest=hash_cache_manifest)
@@ -3158,6 +3159,7 @@ def build_duplicate_content_manifest(
     groups: Sequence[Mapping[str, object]],
     *,
     fuzzy_text_groups: Sequence[Mapping[str, object]] | None = None,
+    fuzzy_profile: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
     fuzzy_text_groups = fuzzy_text_groups or []
     compact_groups = []
@@ -3225,6 +3227,17 @@ def build_duplicate_content_manifest(
         "commercial_gap_ids": [DEDUPLICATE_CONTENT_GAP_ID],
         "commercial_claim_allowed": False,
     }
+    if fuzzy_profile is not None:
+        # Equivalent coverage has the same digest across engines. Engine provenance
+        # (including native exception text) stays in the stage profile and run audit.
+        coverage = {key: value for key, value in fuzzy_profile.items() if not key.startswith("engine")}
+        selected = int(coverage["compared_text_file_count"])
+        coverage["candidate_pair_count"] = selected * (selected - 1) // 2
+        coverage["evaluated_pair_count"] = coverage["candidate_pair_count"] - int(coverage["budget_skipped_pair_count"])
+        manifest_core["fuzzy_text_comparison_coverage"] = coverage
+        manifest_core["fuzzy_text_comparison_coverage_hash"] = hashlib.sha256(
+            json.dumps(coverage, sort_keys=True).encode("utf-8")
+        ).hexdigest()
     manifest_hash = hashlib.sha256(json.dumps(manifest_core, sort_keys=True).encode("utf-8")).hexdigest()
     return {**manifest_core, "manifest_hash": manifest_hash}
 
@@ -3357,6 +3370,24 @@ def duplicate_content_report_grade_validation_plan(
         "fuzzy_text_file_count": int(duplicate_manifest.get("fuzzy_text_file_count") or 0),
     }
     duplicate_counts_hash = hashlib.sha256(json.dumps(duplicate_counts, sort_keys=True).encode("utf-8")).hexdigest()
+    coverage = duplicate_manifest.get("fuzzy_text_comparison_coverage")
+    coverage_hash = duplicate_manifest.get("fuzzy_text_comparison_coverage_hash")
+    partial_coverage = isinstance(coverage, Mapping) and bool(coverage.get("truncated"))
+    fuzzy_slot = {
+        "slot_id": "fuzzy-text-candidate-grouping",
+        "status": "ready",
+        "evidence_ref": "fuzzy_text_group_head_hash",
+        "evidence_hash": str(duplicate_manifest.get("fuzzy_text_group_head_hash") or ""),
+        "description": "Normalized text near-duplicate candidates are grouped without automatic suppression.",
+    }
+    if coverage_hash:
+        fuzzy_slot.update(evidence_ref="fuzzy_text_comparison_coverage_hash", evidence_hash=coverage_hash)
+    if partial_coverage:
+        fuzzy_slot.update(
+            status="blocked",
+            blocker="fuzzy-text-comparison-truncated",
+            required_evidence="Complete the omitted text comparisons before reporting full candidate coverage.",
+        )
     ready_slots: list[dict[str, object]] = [
         {
             "slot_id": "duplicate-content-manifest",
@@ -3372,13 +3403,7 @@ def duplicate_content_report_grade_validation_plan(
             "evidence_hash": str(duplicate_manifest.get("group_head_hash") or ""),
             "description": "Same-size candidate files are confirmed by bounded SHA-256 exact grouping.",
         },
-        {
-            "slot_id": "fuzzy-text-candidate-grouping",
-            "status": "ready",
-            "evidence_ref": "fuzzy_text_group_head_hash",
-            "evidence_hash": str(duplicate_manifest.get("fuzzy_text_group_head_hash") or ""),
-            "description": "Normalized text near-duplicate candidates are grouped without automatic suppression.",
-        },
+        *([] if partial_coverage else [fuzzy_slot]),
         {
             "slot_id": "duplicate-suppression-review-matrix",
             "status": "ready",
@@ -3402,6 +3427,7 @@ def duplicate_content_report_grade_validation_plan(
         },
     ]
     blocking_slots: list[dict[str, object]] = [
+        *([fuzzy_slot] if partial_coverage else []),
         {
             "slot_id": "trusted-duplicate-manifest",
             "status": "blocked",
@@ -3464,11 +3490,17 @@ def duplicate_content_report_grade_validation_plan(
         "blocking_slots": blocking_slots,
         "ready_slot_count": len(ready_slots),
         "blocking_slot_count": len(blocking_slots),
-        "blockers": list(DUPLICATE_CONTENT_REPORT_GRADE_BLOCKERS),
+        "blockers": [
+            *DUPLICATE_CONTENT_REPORT_GRADE_BLOCKERS,
+            *([fuzzy_slot["blocker"]] if partial_coverage else []),
+        ],
         "commercial_claim_allowed": False,
         "ready_for_court_report": False,
         "report_use_warning": "Use as exact-hash and fuzzy-text duplicate review evidence only; do not auto-suppress or claim perceptual media coverage until blocker slots are satisfied.",
     }
+    if coverage is not None:
+        plan_core["fuzzy_text_comparison_coverage"] = coverage
+        plan_core["fuzzy_text_comparison_coverage_hash"] = coverage_hash
     validation_plan_hash = hashlib.sha256(json.dumps(plan_core, sort_keys=True).encode("utf-8")).hexdigest()
     return {
         **plan_core,
