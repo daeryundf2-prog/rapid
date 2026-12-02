@@ -128,7 +128,7 @@ rules:
   rationale_ko: '실행 파일에 압축 데이터가 붙어 있음(SFX): 은닉 실행.'
   false_positive_ko: 정상 설치기.
   sources: *id001
-  version: 1
+  version: 2
   status: verified
   params: {}
 - id: archives.entry_time_later_than_container
