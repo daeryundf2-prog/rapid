@@ -10,6 +10,7 @@ from pathlib import Path
 
 from rapidtriage.core.case_db import CaseDatabase
 from rapidtriage.core.case_db.case_memory import MemoryDraft, build_brief, write_entries
+from rapidtriage.core.run.persist import run_case_id
 
 
 class CaseMemoryBriefTests(unittest.TestCase):
@@ -40,3 +41,25 @@ class CaseMemoryBriefTests(unittest.TestCase):
             self.assertEqual((first["counts"]["active"], fresh["counts"]["active"]), (1, 2))
             self.assertEqual(len(added), 1)
             self.assertEqual([change["citation_id"] for change in delta["changes_since"]], added)
+
+    def test_same_named_run_briefs_distinguish_content_and_attribution(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            previous = None
+            # Each independent DB uses the same case ID, citation ID, timestamp and watermarks.
+            for index, (text, author) in enumerate((
+                ("first note", "operator"), ("second note", "operator"), ("second note", "reviewer"),
+            )):
+                path = Path(folder) / str(index) / "output" / "case.db"
+                case_id = run_case_id(path.parent)
+                database = CaseDatabase(path)
+                database.create_case(case_id=case_id, name="sample")
+                with database.write_transaction() as writer:
+                    write_entries(writer, case_id, [MemoryDraft("open_item", text)], author=author,
+                                  created_at="2026-01-01T00:00:00Z")
+                    current = build_brief(writer, case_id)
+                    if previous is not None:
+                        self.assertNotEqual(previous["text"], current["text"])
+                        self.assertNotEqual(previous["brief_id"], current["brief_id"])
+                        delta = build_brief(writer, case_id, since=previous["brief_id"])
+                        self.assertFalse(delta["unchanged"])
+                previous = current

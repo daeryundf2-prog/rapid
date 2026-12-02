@@ -86,7 +86,7 @@ curl -s -H "X-RapidTriage-Token: $TOKEN" -H "Content-Type: application/json" \
 
 남은 일 → 결정 → 메모상 사실 → 가설 순으로, 묶음 안에서는 최신순으로 싣는다. 사실에는 근거 행의 로케이터·이벤트 유형·시각을 함께 보여 준다(예: `recent-shortcut-target-created`는 대상 파일 생성 시각이지 열람 시각이 아니다). 예산(기본 2,000, 500–4,000 추정 토큰, 글자당 0.85토큰)을 넘는 항목은 한 줄(`<ID> · 종류 · 앞 60자`)로 줄이고, 그래도 넘으면 `omitted_count`로만 센다. 대체·철회·완료 항목은 수만 센다. 근거 행의 판정이 메모를 쓴 뒤 바뀌었으면 `stale: [{citation_id, locator, was, now, by, at}]`와 텍스트 머리의 경고로 알린다.
 
-응답: `{brief_id, text, estimated_tokens, entries, full_entries, one_line_entries, omitted_count, stale, counts}`. `brief_id`는 항목의 상태와 근거 행 판정 버전에서 나온다. 같으면 텍스트가 바이트 단위로 같다. 세션 첫 턴에 `text`를 넣고 세션 동안 바꾸지 않으면 프롬프트 캐시가 유지된다. 세션 중간에 바뀐 것만 보려면 `?since=<brief_id>`를 보낸다: `{unchanged, changes_since: [...], text: 변경 알림}`(메모 생성·대체·철회·완료와 근거 행 판정 변경).
+응답: `{brief_id, text, estimated_tokens, entries, full_entries, one_line_entries, omitted_count, stale, counts}`. `brief_id`는 항목의 본문·작성 정보·상태와 근거 행의 현재 판정·버전에서 나온다. 같으면 텍스트가 바이트 단위로 같다. 세션 첫 턴에 `text`를 넣고 세션 동안 바꾸지 않으면 프롬프트 캐시가 유지된다. 세션 중간에 바뀐 것만 보려면 `?since=<brief_id>`를 보낸다: `{unchanged, changes_since: [...], text: 변경 알림}`(메모 생성·대체·철회·완료와 근거 행 판정 변경).
 
 ### 보고서 전 재확인: `GET /api/runs/{run_id}/memory/{citation_id}?verify=true`
 
