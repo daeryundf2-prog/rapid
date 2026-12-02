@@ -28,7 +28,12 @@ records the selection and `executed` records what actually processed the
 images. It can be `rust`, `python`, `mixed` (both ran), or `null` (no scan
 recorded). A failed native scan is retried on Python. The entry records
 `executed_fallback_reason` for a runtime fallback and `sha256` for the
-loaded build. The two profiles retain their existing JSON format.
+loaded build. Each image row stores its producer in `details.media_scan_provenance`.
+The receipt's `row_builds` groups the surviving rows by engine, fallback reason,
+native binary SHA-256 when attempted, Python version and package source digest.
+On resume, `executed` includes reused rows and `executed_this_run` covers scans
+during this invocation. A checkpoint written before row provenance was recorded
+requires one fresh media collection. The two profiles retain their existing JSON format.
 
 ## How results stay comparable
 

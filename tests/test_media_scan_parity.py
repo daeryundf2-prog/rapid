@@ -19,7 +19,8 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from rapidtriage.artifacts import media
-from rapidtriage.core import files, mediascan_engine, run
+from rapidtriage.cli.runops import replay_engine_differences
+from rapidtriage.core import files, mediascan_engine, native_engines, run
 from rapidtriage.core.collection_index import native_file_handle
 
 PREFIX = media.MEDIA_SUSPICION_PREFIX_BYTES
@@ -185,6 +186,96 @@ class MediaScanParityTests(unittest.TestCase):
         self.assertEqual(entry["executed_fallback_reason"], "")
         self.assertEqual(entry["source_digest"], self.module.SOURCE_DIGEST)
         self.assertEqual(entry["sha256"], hashlib.sha256(Path(self.module.__file__).read_bytes()).hexdigest())
+
+    def run_image_stage(self, engine):
+        source = self.root / "source"
+        output = self.root / "output"
+        profile = replace(run.RUN_PROFILES["fraud"], artifacts_kinds=("media-image",))
+        with patch.dict(run.RUN_PROFILES, {"fraud": profile}), patch.dict(os.environ, {ENGINE: engine}):
+            run.run_triage_mode(
+                source, mode="fraud", output_dir=output, read_only=True, case_db=False, resume=output.exists(),
+            )
+        audit = json.loads((output / "rapidtriage-run-audit.json").read_bytes())
+        engines = audit["provenance"]["options"]["tool_build"]["native_engines"]
+        return next(entry for entry in engines if entry["engine"] == "mediascan")
+
+    def test_resume_keeps_fallback_and_counts_only_surviving_image_builds(self):
+        source = self.root / "source"
+        source.mkdir()
+        original = source / "first.jpg"
+        original.write_bytes(b"\xff\xd8\xff\xd9")
+        with patch.object(media, "_media_scanner") as scanner:
+            scanner.return_value.scan.side_effect = OSError("synthetic read error")
+            first = self.run_image_stage("rust")
+        self.assertEqual(first["executed"], "python")
+        with patch.object(media, "image_byte_profiles", wraps=media.image_byte_profiles) as scan:
+            reused = self.run_image_stage("rust")
+            scan.assert_not_called()
+        self.assertEqual((reused["selected"], reused["executed"]), ("rust", "python"))
+        self.assertEqual(reused["executed_fallback_reason"], "engine-error: OSError")
+        self.assertEqual(reused["row_builds"], first["row_builds"])
+        self.assertIsNone(reused["executed_this_run"])
+
+        (source / "second.jpg").write_bytes(b"\xff\xd8\xff\xd9gimp")
+        mixed = self.run_image_stage("rust")
+        self.assertEqual((mixed["executed"], mixed["executed_this_run"]), ("mixed", "rust"))
+        self.assertEqual(mixed["executed_fallback_reason"], "engine-error: OSError")
+        self.assertCountEqual([(b["engine"], b["row_count"]) for b in mixed["row_builds"]], [("python", 1), ("rust", 1)])
+        rust_build = next(b for b in mixed["row_builds"] if b["engine"] == "rust")
+        self.assertEqual(rust_build["sha256"], hashlib.sha256(Path(self.module.__file__).read_bytes()).hexdigest())
+
+        original.unlink()
+        surviving = self.run_image_stage("python")
+        self.assertEqual((surviving["selected"], surviving["executed"], surviving["executed_fallback_reason"]),
+                         ("python", "rust", ""))
+        self.assertEqual(surviving["row_builds"], [rust_build])
+        # Replay compares the producing binary even if the resume host loaded a different build.
+        resumed = dict(surviving, sha256="a" * 64)
+        current = {"engine": "mediascan", "selected": "rust", "sha256": rust_build["sha256"]}
+        self.assertEqual(replay_engine_differences([resumed], [current]), [])
+        self.assertIn("SHA-256", replay_engine_differences([resumed], [dict(current, sha256="a" * 64)])[0])
+
+        (source / "second.jpg").unlink()
+        (source / "audio.wav").write_bytes(b"RIFF" + bytes(40))
+        empty = self.run_image_stage("python")
+        self.assertIsNone(empty["executed"])
+        self.assertEqual(empty["row_builds"], [])
+        self.assertEqual(replay_engine_differences([empty], [current]), [])
+
+    def test_delta_preserves_distinct_native_builds_across_replacement(self):
+        source = self.root / "source"
+        source.mkdir()
+        path = source / "first.jpg"
+        path.write_bytes(b"\xff\xd8\xff\xd9")
+        # Use the real scanner with synthetic import receipts for two binary revisions.
+        with patch.dict(native_engines._loaded_sha256, {self.module: "a" * 64}):
+            self.run_image_stage("rust")
+        with patch.dict(native_engines._loaded_sha256, {self.module: "b" * 64}):
+            (source / "second.jpg").write_bytes(b"\xff\xd8\xff\xd9")
+            both = self.run_image_stage("rust")
+            self.assertEqual(both["executed"], "rust")
+            self.assertCountEqual([b["sha256"] for b in both["row_builds"]], ["a" * 64, "b" * 64])
+            path.write_bytes(b"\xff\xd8\xff\xd9changed")
+            replaced = self.run_image_stage("rust")
+            self.assertEqual([(b["sha256"], b["row_count"]) for b in replaced["row_builds"]], [("b" * 64, 2)])
+
+    def test_legacy_media_checkpoint_is_recollected_before_attributing_its_rows(self):
+        source = self.root / "source"
+        source.mkdir()
+        (source / "sample.jpg").write_bytes(b"\xff\xd8\xff\xd9")
+        self.run_image_stage("python")
+        checkpoint = self.root / "output/artifacts/rapidtriage-artifacts-media-image.json"
+        payload = json.loads(checkpoint.read_bytes())
+        original_id = payload["artifacts"][0]["artifact_record"]["artifact_id"]
+        payload.pop("media_scan_builds", None)
+        checkpoint.write_text(json.dumps(payload), encoding="utf-8")
+        with patch.object(media, "image_byte_profiles", wraps=media.image_byte_profiles) as scan:
+            receipt = self.run_image_stage("rust")
+            scan.assert_called_once()
+        self.assertEqual(receipt["executed"], "rust")
+        self.assertEqual(receipt["row_builds"][0]["row_count"], 1)
+        refreshed = json.loads(checkpoint.read_bytes())
+        self.assertEqual(refreshed["artifacts"][0]["artifact_record"]["artifact_id"], original_id)
 
     def test_native_read_error_retries_python_and_records_fallback(self) -> None:
         path = self.root / "fallback"

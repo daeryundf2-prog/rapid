@@ -39,6 +39,7 @@ from .collector_errors import (
 from .eventlog_channels import EVENTLOG_KIND, ChannelCounter
 from .input_root import InputRoot, resolve_input_root
 from .json_safe import json_default
+from .mediascan_engine import MediaScanBuildCounts
 from .models import ArtifactRecord
 from .provider_progress import ProviderMessageSink, provider_progress_sink
 from .rules import RuleSet, StreamingArtifactAnnotator, annotate_artifacts_payload
@@ -696,6 +697,7 @@ def stream_artifact_collection(
         _remove_temp_files(raw_path, final_tmp)
         raise
     preview: list[object] = []
+    media_builds = MediaScanBuildCounts() if collector_kind == "media-image" else None
     try:
         builder.finish_types()
         # Pass 2 is read-only (contexts/codes); pass 3 re-applies the type level
@@ -704,6 +706,8 @@ def stream_artifact_collection(
             for line in raw:
                 row = json.loads(line)
                 if isinstance(row, dict):
+                    if media_builds is not None:
+                        media_builds.observe(row)
                     builder.strip_type(row)
                     builder.observe_context(row)
         builder.finish_contexts()
@@ -762,6 +766,8 @@ def stream_artifact_collection(
         "parser_errors": parser_errors,
         "artifacts": preview,
     }
+    if media_builds is not None:
+        payload["media_scan_builds"] = media_builds.builds()
     if options:
         payload["collector_options"] = {key: options[key] for key in sorted(options)}
     payload["artifact_record_contract"] = artifact_record_contract_summary(
@@ -811,6 +817,12 @@ def finalize_artifact_payload(
     """
     rows = payload.get("artifacts")
     rows = rows if isinstance(rows, list) else []
+    if payload.get("kind") == "media-image":
+        media_builds = MediaScanBuildCounts()
+        for row in rows:
+            if isinstance(row, Mapping):
+                media_builds.observe(row)
+        payload["media_scan_builds"] = media_builds.builds()
     profiles = hoist_constant_blocks(rows)[1] if records_path is not None else {}
     payload["artifacts"] = rows
     payload[PROFILES_PAYLOAD_KEY] = profiles

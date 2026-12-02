@@ -2390,9 +2390,9 @@ def _native_media_scan(path: Path, module: ModuleType, image_end_offset: int | N
 
 def _scan_media_windows(
     path: Path, image_end_offset: int | None, *, stego: bool = True, authenticity: bool = True,
+    provenance: dict[str, object] | None = None,
 ) -> _MediaScan:
-    module = mediascan_engine.selected_module()
-    reason = ""
+    module, reason = mediascan_engine.select_module()
     if module is not None:
         try:
             result = _native_media_scan(path, module, image_end_offset, stego)
@@ -2403,11 +2403,11 @@ def _scan_media_windows(
             reason = f"engine-error: {type(exc).__name__}"
             warn_auto_fallback(mediascan_engine.LABEL, reason)
         else:
-            mediascan_engine.record_execution("rust")
+            mediascan_engine.record_execution("rust", provenance=provenance, module=module)
             return result
 
     result = _python_media_scan(path, image_end_offset, stego=stego, authenticity=authenticity)
-    mediascan_engine.record_execution("python", reason)
+    mediascan_engine.record_execution("python", reason, provenance=provenance, module=module)
     return result
 
 
@@ -2446,10 +2446,10 @@ def _image_end_offset(structure: Mapping[str, object]) -> int | None:
 
 def image_byte_profiles(
     path: Path, *, width: int | None, height: int | None, structure: Mapping[str, object],
-    classification: Mapping[str, object],
+    classification: Mapping[str, object], provenance: dict[str, object] | None = None,
 ) -> tuple[dict[str, object], dict[str, object]]:
     """Build both review profiles from the same bounded read."""
-    scan = _scan_media_windows(path, _image_end_offset(structure))
+    scan = _scan_media_windows(path, _image_end_offset(structure), provenance=provenance)
     # On a failed shared read the authenticity profile still gets its original independent attempt.
     authenticity_scan = _python_media_scan(path, None, stego=False, authenticity=True) if scan.read_failed else scan
     return _steganography_profile(path, width, height, structure, scan), _authenticity_profile(classification, authenticity_scan)
@@ -2794,13 +2794,16 @@ def build_image_record(
         )
         artifact_type = "media-image"
     classification = details.get("visual_classification") if isinstance(details.get("visual_classification"), Mapping) else {}
+    scan_provenance: dict[str, object] = {}
     steganography_profile, authenticity_profile = image_byte_profiles(
         resolved,
         width=parse_int(details.get("width")),
         height=parse_int(details.get("height")),
         structure=structure,
         classification=classification,
+        provenance=scan_provenance,
     )
+    details["media_scan_provenance"] = scan_provenance
     exif_gps_profile = extract_exif_gps_profile(resolved, structure, pillow_fallback=header_status in (None, "header-read"))
     details.update(image_exif_top_level_fields(exif_gps_profile))
     details["steganography_suspicion_profile"] = steganography_profile

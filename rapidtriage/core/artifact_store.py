@@ -48,6 +48,7 @@ ARTIFACT_ID_VOLATILE_DETAIL_KEYS = frozenset(
         "collected_at",
         "scan_started_at",
         "scan_completed_at",
+        "media_scan_provenance",  # producer metadata was absent from legacy image IDs
         "duration_ms",
         "elapsed_ms",
     }
