@@ -17,6 +17,7 @@ from .._walk import iter_evidence_paths, sorted_evidence_files
 from .antiforensics import redact_recovery_passwords
 from .common import build_forensic_review, iter_windows_user_homes
 from .ese import ESE_SCAN_READ_SIZE, build_ese_string_pivots, probe_ese_database
+from .ese_native import RECORD_STRUCTURE_INVALID, TABLE_CATALOG_INCOMPLETE
 from .os_account import decode_reg_export, decode_sid
 from .pca import collect_pca_text_files
 from .registry import (
@@ -2495,7 +2496,7 @@ def build_srum_database_inventory_record(path: Path) -> ArtifactRecord:
             "coverage_status": (
                 "ese-catalog-and-rows-decoded"
                 if dict(native_validation).get("ese_decode_complete")
-                else "ese-partial-decode-pages-unreadable"
+                else str(dict(native_validation).get("validation_status") or "ese-partial-decode-pages-unreadable")
                 if dict(native_validation).get("row_level_decoding_available")
                 else "ese-header-string-scan"
                 if ese_header.get("header_readable")
@@ -2784,11 +2785,24 @@ def build_srum_schema_row_record(
     app_identity = srum_schema_row_identity(row)
     user_sid = srum_schema_row_user_sid(row)
     timestamp = str(row.get("TimeStamp") or row.get("EndTime") or row.get("Timestamp") or "")
+    # A record whose structure could not be decoded is still emitted at its
+    # offset (counted, never dropped) but carries no decoded values; a row of
+    # a table whose catalog is incomplete may lack columns (fixed values past
+    # an identifier gap are withheld).
+    record_decoded = not any(marker.startswith(RECORD_STRUCTURE_INVALID) for marker in markers)
+    catalog_complete = TABLE_CATALOG_INCOMPLETE not in markers
+    coverage_status = (
+        "native-ese-row-decode"
+        if record_decoded and catalog_complete
+        else "native-ese-row-decode-catalog-incomplete"
+        if record_decoded
+        else "native-ese-record-undecodable"
+    )
     validation_checks = {
         "has_table_name": bool(table_name),
         "has_source_offset": bool(record_offset),
-        "row_level_decoding_available": True,
-        "native_table_catalog_decoding_available": True,
+        "row_level_decoding_available": record_decoded and catalog_complete,
+        "native_table_catalog_decoding_available": catalog_complete,
         "has_app_identity": bool(app_identity),
         "has_user_sid": bool(user_sid),
         "has_timestamp_candidate": bool(timestamp),
@@ -2814,11 +2828,11 @@ def build_srum_schema_row_record(
         provider=WindowsExecutionProvider.name,
         artifact_type="srum-schema-row",
         path=str(path.resolve()),
-        supported=True,
+        supported=record_decoded,
         details={
             "parser": "windows-srum-ese-schema-row",
             "parser_version": PARSER_VERSION,
-            "coverage_status": "native-ese-row-decode",
+            "coverage_status": coverage_status,
             "reportability": "review",
             "source_path": str(path.resolve()),
             "source_format": "ese-srum-native-decode",
@@ -2847,8 +2861,8 @@ def build_srum_schema_row_record(
             # pages missing): the value is unknown and absent from
             # row_fields; the reference key and failure location live here.
             "unreadable_fields": dict(entry.get("unreadable_values") or {}),
-            "row_level_decoding_available": True,
-            "evidence_strength": "srum-row-indicator-candidate",
+            "row_level_decoding_available": record_decoded and catalog_complete,
+            "evidence_strength": "srum-row-indicator-candidate" if record_decoded else "none-record-undecodable",
             "validation_required": True,
             "validation_checks": validation_checks,
             "execution_validation_matrix": execution_validation_matrix(validation_checks),
