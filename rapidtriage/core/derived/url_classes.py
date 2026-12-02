@@ -67,7 +67,9 @@ def parse_url_classes(data: bytes) -> UrlClasses:
     except ModuleNotFoundError as exc:  # pragma: no cover - environment dependent
         raise UrlClassError("URL 분류 규칙을 읽으려면 PyYAML이 필요합니다 (pip install pyyaml)") from exc
     try:
-        document = yaml.safe_load(data.decode("utf-8")) or {}
+        from ..yaml_fast import safe_load
+
+        document = safe_load(data.decode("utf-8")) or {}
     except (yaml.YAMLError, UnicodeDecodeError) as exc:
         raise UrlClassError(f"URL 분류 규칙 YAML을 읽을 수 없습니다: {exc}") from exc
     classes = document.get("classes") if isinstance(document, Mapping) else None
