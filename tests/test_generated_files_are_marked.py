@@ -19,6 +19,7 @@
 from __future__ import annotations
 
 import re
+import sys
 import unittest
 from pathlib import Path
 
@@ -112,6 +113,34 @@ class GeneratedFilesAreMarkedTests(unittest.TestCase):
         named = re.search(r"scripts/[a-z0-9-]+\.py", text)
         self.assertIsNotNone(named, ".gitattributes 가 푸는 방법을 가리키지 않는다")
         self.assertTrue((REPO_ROOT / named.group(0)).is_file(), f"{named.group(0)} 이 없다")
+
+    def test_the_resolver_finishes_when_its_output_is_cut_off(self) -> None:
+        """``| head -1`` 로 받아도 끝까지 돌아야 한다.
+
+        진행 표시를 그냥 ``print`` 로 두면 두 번째 줄에서 SIGPIPE 가 떨어진다. 하필
+        그 자리가 **충돌을 스테이징한 직후, 다시 빌드하기 전**이다. 충돌은 사라졌는데
+        산출물은 옛 것이라 풀린 것처럼 보이지만 안 풀린 상태가 된다. 실제로 PR 네 개를
+        그렇게 망가뜨린 뒤 이 검사를 붙였다.
+        """
+        resolver = REPO_ROOT / "scripts" / "resolve-generated-conflicts.py"
+        namespace: dict[str, object] = {"__name__": "resolver_under_test", "__file__": str(resolver)}
+        exec(compile(resolver.read_text(encoding="utf-8"), str(resolver), "exec"), namespace)  # noqa: S102
+        say = namespace["say"]
+
+        class ClosedPipe:
+            def write(self, _text: str) -> int:
+                raise BrokenPipeError(32, "Broken pipe")
+
+            def flush(self) -> None:
+                raise BrokenPipeError(32, "Broken pipe")
+
+        original = sys.stdout
+        sys.stdout = ClosedPipe()  # type: ignore[assignment]
+        try:
+            say("첫 줄")
+            say("둘째 줄 — 여기서 죽으면 안 된다")
+        finally:
+            sys.stdout = original
 
 
 if __name__ == "__main__":

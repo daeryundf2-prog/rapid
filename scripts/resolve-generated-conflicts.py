@@ -56,8 +56,21 @@ def is_generated(path: str) -> bool:
     return any(path.startswith(prefix) for prefix in GENERATED_PREFIXES)
 
 
+def say(text: str) -> None:
+    """진행 표시. **파이프가 닫혀도 일은 계속한다.**
+
+    ``| head -1`` 로 받으면 두 번째 줄에서 SIGPIPE 가 떨어진다. 그대로 두면 충돌을
+    스테이징한 직후, 다시 빌드하기 전에 죽는다 — 충돌은 사라졌는데 산출물은 옛
+    것이라 **풀린 것처럼 보이지만 안 풀린 상태**가 된다. 실제로 그렇게 네 번 당했다.
+    """
+    try:
+        print(text, flush=True)
+    except BrokenPipeError:
+        pass
+
+
 def run(label: str, args: list[str], cwd: Path) -> None:
-    print(f"  {label} …", flush=True)
+    say(f"  {label} …")
     done = subprocess.run(args, cwd=cwd, capture_output=True, text=True, check=False)
     if done.returncode != 0:
         tail = (done.stderr or done.stdout).strip().splitlines()[-6:]
@@ -73,15 +86,15 @@ def main() -> int:
     generated = [path for path in conflicts if is_generated(path)]
     source = [path for path in conflicts if not is_generated(path)]
 
-    print(f"충돌 {len(conflicts)}개 — 생성물 {len(generated)}, 소스 {len(source)}")
+    say(f"충돌 {len(conflicts)}개 — 생성물 {len(generated)}, 소스 {len(source)}")
     for path in source:
-        print(f"  소스: {path}")
+        say(f"  소스: {path}")
 
     if options.check:
         return 1 if source else 0
 
     if not conflicts:
-        print("풀 충돌이 없다. 생성물은 그래도 다시 만든다.")
+        say("풀 충돌이 없다. 생성물은 그래도 다시 만든다.")
 
     for path in generated:
         git("checkout", "--theirs", "--", path, check=False)
@@ -95,12 +108,12 @@ def main() -> int:
 
     left = conflicted_paths()
     if left:
-        print("\n남은 충돌은 사람이 읽어야 한다:")
+        say("\n남은 충돌은 사람이 읽어야 한다:")
         for path in left:
-            print(f"  {path}")
+            say(f"  {path}")
         return 1
-    print("\n생성물 충돌을 전부 풀었다. 커밋 전에 테스트를 한 번 돌린다:")
-    print("  python -m pytest tests/test_d16_time.py -q")
+    say("\n생성물 충돌을 전부 풀었다. 커밋 전에 테스트를 한 번 돌린다:")
+    say("  python -m pytest tests/test_d16_time.py -q")
     return 0
 
 
