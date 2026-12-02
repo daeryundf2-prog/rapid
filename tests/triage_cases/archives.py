@@ -142,16 +142,20 @@ CASES = {
     "archives.sfx_exe": {
         "positive": {
             "rows": [
-                archive("tools.zip", sfx=True),
-                mismatch(rf"{DESKTOP}\setup_data.exe", ".exe", "rar"),
+                archive("setup.exe", sfx=True, pe_image_end=2048, archive_offset=2048),
+                archive("setup-gap.exe", sfx=True, pe_image_end=2048, archive_offset=18432),
             ],
             "flagged": [0, 1],
         },
-        # Partially recovered (zero-filled) executable and an ordinary zip.
         "negative": {
             "rows": [
                 mismatch(rf"{DESKTOP}\installer.exe", ".exe", "zero-filled", basis="heuristic", entropy=0.0),
                 archive("tools.zip", sfx=False),
+                # FIX-235 review: an SFX label or renamed RAR alone lacks PE/overlay evidence.
+                archive("tools.zip", sfx=True),
+                mismatch(rf"{DESKTOP}\setup_data.exe", ".exe", "rar"),
+                archive("embedded.exe", sfx=True, pe_image_end=2048, archive_offset=2047),
+                archive("invalid-offsets.exe", sfx=True, pe_image_end=True, archive_offset=True),
             ],
             "flagged": [],
         },

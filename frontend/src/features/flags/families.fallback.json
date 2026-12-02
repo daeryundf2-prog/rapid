@@ -1,5 +1,5 @@
 {
- "version": "31e91586fa109ae6",
+ "version": "fac388105ea59702",
  "families": [
   {
    "id": "sam-account",
@@ -18468,7 +18468,7 @@
     "https://pds-ppi.igpp.ucla.edu/volume/PV01_0001/SOFTWARE/SOURCE/ZIP_WARE/APPNOTE.TXT",
     "https://host-aws.elcomsoft.com/presentations/20190504_forensic_anlysis_cryptocontainers_en.pdf"
    ],
-   "version": 2,
+   "version": 3,
    "status": "verified",
    "params": {}
   },

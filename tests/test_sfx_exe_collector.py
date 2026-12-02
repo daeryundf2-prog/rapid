@@ -1,4 +1,4 @@
-"""Exercise the archive signature branch with rows produced by the filesystem collector."""
+"""Archive data at offset zero must not produce an SFX verdict."""
 
 import bz2
 import lzma
@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from rapidtriage.artifacts.generic import collect_archive_inventory
 from rapidtriage.artifacts.windows.filesystem import (
     collect_signature_mismatch_artifacts,
 )
@@ -14,7 +15,7 @@ from tests.triage_cases import collector_rule_hits
 
 
 class SfxExeCollectorTests(unittest.TestCase):
-    def test_only_exe_mismatches_with_archive_magic_are_flagged(self) -> None:
+    def test_archive_magic_in_an_exe_without_a_pe_is_not_sfx(self) -> None:
         archive_headers = {
             "zip.exe": (b"PK\x05\x06" + bytes(18), "zip-ooxml"),
             "rar.exe": (b"Rar!\x1a\x07\x01\x00", "rar"),
@@ -35,10 +36,12 @@ class SfxExeCollectorTests(unittest.TestCase):
                 {Path(row.path).name: row.details["detected_signature_kind"] for row in records},
                 {name: kind for name, (_, kind) in (archive_headers | controls).items()},
             )
-            hits = collector_rule_hits(records, "archives.sfx_exe")
-            self.assertEqual({Path(records[index].path).name for index in hits}, set(archive_headers))
+            # FIX-235 review: archive magic at offset zero is a mismatch, even in an .exe.
+            mismatch_hits = collector_rule_hits(records, "archives.ext_mismatch_container")
+            self.assertEqual({Path(records[i].path).name for i in mismatch_hits}, {*archive_headers, "renamed.jpg"})
+            self.assertEqual(collector_rule_hits([*records, *collect_archive_inventory(root)], "archives.sfx_exe"), set())
 
-    def test_archive_headers_in_exe_mismatch_rows(self) -> None:
+    def test_renamed_compressed_files_are_mismatches_without_an_sfx_verdict(self) -> None:
         archives = {
             # One uncompressed member (note.txt, one byte).
             "cabinet.exe": bytes.fromhex(
@@ -67,5 +70,7 @@ class SfxExeCollectorTests(unittest.TestCase):
                 {Path(row.path).name: row.details["header_hex"] for row in records},
                 {name: data[:16].hex() for name, data in (archives | controls).items()},
             )
-            hits = collector_rule_hits(records, "archives.sfx_exe")
-            self.assertEqual({Path(records[index].path).name for index in hits}, set(archives))
+            # FIX-235 review: all six original positives lack a preceding executable image.
+            mismatch_hits = collector_rule_hits(records, "archives.ext_mismatch_container")
+            self.assertEqual({Path(records[i].path).name for i in mismatch_hits}, {*archives, "other.jpg"})
+            self.assertEqual(collector_rule_hits([*records, *collect_archive_inventory(root)], "archives.sfx_exe"), set())
