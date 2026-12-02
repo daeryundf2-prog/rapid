@@ -610,6 +610,8 @@
   aliases, carry review decisions on the same partial EVTX record after the time
   display correction, and retain cached XLSX formulas in search. Quick ranges
   now disclose case-wide counts without clearing the selected timeline family.
+  Full-profile AV collection retains the serial source and sidecar hash-cache
+  audit while resolving audio digests using the listed alias.
 
 - ESE (`ese_native.py`): a column with a catalog DefaultValue that a record
   did not store raised `TypeError` (the parsed default was parsed again), so
