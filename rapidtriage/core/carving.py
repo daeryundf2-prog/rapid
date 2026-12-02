@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import carving_formats as formats
+from .carving_engine import HeaderScanUsage, header_matches
 from .docs import write_result
 from .input_root import InputRoot, resolve_input_root
 from .recovery import (
@@ -321,6 +322,7 @@ def run_bounded_carving(
     extensions: Sequence[str] | None = None,
     kinds: Sequence[str] | None = None,
     resume: bool = False,
+    header_usage: HeaderScanUsage | None = None,
 ) -> dict[str, object]:
     input_root = resolve_input_root(root)
     source_root = input_root.root_path.resolve()
@@ -392,6 +394,8 @@ def run_bounded_carving(
         scanned_files = int(state["scanned_files"])
         scanned_bytes = int(state["scanned_bytes"])
         resumed = True
+    if header_usage is not None:
+        header_usage.resumed_from_checkpoint = resumed
 
     if not source_root.exists():
         raise CarvingError(f"carving root does not exist: {source_root}")
@@ -430,6 +434,7 @@ def run_bounded_carving(
                 signatures=signatures,
                 expected_stamp=stamp,
                 hash_chunk=digest.update,
+                header_usage=header_usage,
             )
         except OSError as exc:
             skipped.append({"path": str(path), "reason": f"read-error:{exc}"})
@@ -513,26 +518,16 @@ def run_bounded_carving(
     return payload
 
 
-def _buffer_matches(buffer: bytes, base: int, signatures: Sequence[CarvingSignature]) -> list[tuple[int, int, int]]:
+def _buffer_matches(
+    buffer: bytes, base: int, signatures: Sequence[CarvingSignature], *, usage: HeaderScanUsage | None = None,
+) -> list[tuple[int, int, int]]:
     """Every header match in ``buffer`` as ``(file offset, tie order, signature index)``, sorted.
 
     Candidates are processed in offset order (not signature by signature) so a
     range claimed by an accepted container suppresses the matches inside it;
     at one offset specific signatures go before ``fallback`` ones.
     """
-    matches: list[tuple[int, int, int]] = []
-    for index, signature in enumerate(signatures):
-        start_at = 0
-        while True:
-            pos = buffer.find(signature.start, start_at)
-            if pos < 0:
-                break
-            start_at = pos + 1
-            offset = base + pos - signature.anchor
-            if offset >= 0:
-                matches.append((offset, 1 if signature.fallback else 0, index))
-    matches.sort()
-    return matches
+    return header_matches(buffer, base, tuple((item.start, item.anchor, item.fallback) for item in signatures), usage=usage)
 
 
 class _Claims:
@@ -578,6 +573,7 @@ def _scan_source(
     on_entry: Callable[[dict[str, object]], None] | None = None,
     count_rejected: bool = True,
     stats: dict[str, object] | None = None,
+    header_usage: HeaderScanUsage | None = None,
 ) -> tuple[list[dict[str, object]], int]:
     """Scan one source in overlapping chunks; returns (entries, bytes_scanned).
 
@@ -627,7 +623,7 @@ def _scan_source(
             # previous emit limit, which equals this window's base.
             emit_limit = base + len(buffer) - (0 if eof else SCAN_OVERLAP_BYTES)
             probes: dict[tuple[int, int], bytes] = {}
-            for offset, _tie, index in _buffer_matches(buffer, base, signatures):
+            for offset, _tie, index in _buffer_matches(buffer, base, signatures, usage=header_usage):
                 signature = signatures[index]
                 # An anchored pattern (``ftyp`` at +4) whose file start lies before
                 # this window was handled by the previous one.

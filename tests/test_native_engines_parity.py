@@ -30,6 +30,7 @@ from pathlib import Path
 
 from rapidtriage.artifacts.windows import registry_engine
 from rapidtriage.core import (
+    carving_engine,
     collect_engine,
     e01_extract_engine,
     memscan,
@@ -93,6 +94,8 @@ def stale_builds() -> Iterator[None]:
         stack.callback(ntfs_native.load_native_ntfs_parser.cache_clear)
         collect_engine.load_collect_extension.cache_clear()
         stack.callback(collect_engine.load_collect_extension.cache_clear)
+        carving_engine.load_carve_extension.cache_clear()
+        stack.callback(carving_engine.load_carve_extension.cache_clear)
         stack.enter_context(unittest.mock.patch.object(native_engines, "checkout_source_digest", return_value="a" * 64))
         yield
 

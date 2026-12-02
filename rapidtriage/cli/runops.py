@@ -322,7 +322,9 @@ def apply_replay_audit(args: argparse.Namespace, parser: argparse.ArgumentParser
             f"현재 {current_build['version']} {str(current_build['package_source_sha256'])[:12]}).",
             file=sys.stderr,
         )
-    for difference in replay_engine_differences(recorded_build.get("native_engines"), current_build["native_engines"]):
+    recorded_engines = recorded_build.get("native_engines")
+    args.replay_carve_engines = _carve_engine_entries(recorded_engines)
+    for difference in replay_engine_differences(recorded_engines, current_build["native_engines"]):
         print(f"경고: 감사 기록과 다른 네이티브 엔진으로 재생합니다 ({difference}).", file=sys.stderr)
     return rule_set
 
@@ -342,13 +344,30 @@ def _short_sha256(value: object) -> str:
 def _engine_of_rows(entry: Mapping[str, object]) -> object:
     """The engine an audit entry says processed the run: ``executed`` when the run had an input
     for it, else ``selected`` (``active`` in audits written before the two were split)."""
+    if entry.get("engine") == "carve":
+        return entry.get("executed") or "헤더 검색 없음"
     return entry.get("executed") or entry.get("selected") or entry.get("active")
+
+
+def _has_carve_execution(entry: Mapping[str, object]) -> bool:
+    """Legacy entries expose only selection; an explicit scan can legitimately have zero windows."""
+    return bool(entry.get("executed")) or isinstance(entry.get("header_scan"), Mapping)
+
+
+def _carve_engine_entries(entries: object) -> list[Mapping[str, object]]:
+    if not isinstance(entries, list):
+        return []
+    return [
+        item for item in entries
+        if isinstance(item, Mapping) and item.get("engine") == "carve" and _has_carve_execution(item)
+    ]
 
 
 def replay_engine_differences(recorded: object, current: object) -> list[str]:
     """Per engine recorded in the audit (``tool_build.native_engines``), how the current engine
     differs: the engine that processed the recorded run (``executed``, else ``selected``) against
-    the current selection. Compare build hashes only when Rust is the engine on either side.
+    the current selection. Carving is compared after the replay actually scans. Compare
+    build hashes when Rust is an engine on either side.
     An audit that predates the record, or an engine it does not name, is not compared."""
     if not isinstance(recorded, list) or not isinstance(current, list):
         return []
@@ -358,12 +377,17 @@ def replay_engine_differences(recorded: object, current: object) -> list[str]:
         if not isinstance(entry, Mapping) or str(entry.get("engine")) not in now:
             continue
         present = now[str(entry.get("engine"))]
+        carve = entry.get("engine") == "carve"
+        if carve and not (_has_carve_execution(entry) and _has_carve_execution(present)):
+            continue
         parts = []
         recorded_engine = _engine_of_rows(entry)
         current_engine = _engine_of_rows(present)
         if recorded_engine != current_engine:
             parts.append(f"사용 엔진 기록 {recorded_engine}, 현재 {current_engine}")
-        if entry.get("sha256") != present.get("sha256") and "rust" in (recorded_engine, current_engine):
+        rust_ran_or_selected = any(engine in ("rust", "mixed") for engine in (recorded_engine, current_engine))
+        comparable_build = not carve or (entry.get("executed") and present.get("executed"))
+        if comparable_build and rust_ran_or_selected and entry.get("sha256") != present.get("sha256"):
             parts.append(f"빌드 SHA-256 기록 {_short_sha256(entry.get('sha256'))}, 현재 {_short_sha256(present.get('sha256'))}")
         if parts:
             differences.append(f"{entry.get('label') or entry.get('engine')}: {'; '.join(parts)}")
@@ -502,6 +526,15 @@ def handle_run(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_s
             print(f"Saved audit JSON: {payload['audit']}")
         print(format_scan_scope_line(payload))
         if replay_of:
+            if args.replay_carve_engines:
+                try:
+                    options = json.loads(Path(payload["audit"]).read_text(encoding="utf-8"))["provenance"]["options"]
+                    current_carve = _carve_engine_entries(options["tool_build"]["native_engines"])
+                except (OSError, ValueError, KeyError, TypeError):
+                    print("경고: 재생의 파일 복구 헤더 검색 엔진 기록을 읽을 수 없습니다.", file=sys.stderr)
+                else:
+                    for difference in replay_engine_differences(args.replay_carve_engines, current_carve):
+                        print(f"경고: 감사 기록과 다른 네이티브 엔진으로 재생합니다 ({difference}).", file=sys.stderr)
             comparison = payload.get("replay_input_comparison")
             if comparison:
                 print(f"Replay input fingerprint (bounded): {comparison['status']}")
