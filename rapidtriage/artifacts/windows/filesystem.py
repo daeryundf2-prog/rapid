@@ -46,6 +46,7 @@ from ...core.recovery import (
     build_recovery_record,
 )
 from .._walk import iter_evidence_paths, sorted_evidence_files
+from .archive_structure import archive_structure
 from .common import build_forensic_review
 from .system_extras import collect_ntfs_volume_information
 from .vss import collect_vss_shadow_copies
@@ -1045,6 +1046,7 @@ def collect_signature_mismatch_artifacts(root: Path) -> Iterable[ArtifactRecord]
                 "detected_content_label": CONTENT_KIND_LABELS_KO.get(detected_kind, detected_kind),
                 "signature_hex": content["signature_hex"],
                 "header_hex": blob[:16].hex(),
+                **archive_structure(path, blob, stat_result.st_size),
                 "content_entropy": content["entropy"],
                 "content_zero_ratio": content["zero_ratio"],
                 "expected_extensions": sorted(SIGNATURE_EXTENSIONS_BY_KIND.get(detected_kind, ())),

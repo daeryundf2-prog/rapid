@@ -57,7 +57,12 @@ def mismatch_archive_kind(row: RowView) -> str | None:
     from ..files import detect_category_magic
 
     header_kind = detect_category_magic(header, "")
-    if header_kind in {"xz", "cab", "alz"}:
+    if header_kind in {"cab", "alz"}:
+        structure = row.get("archive_structure")
+        if isinstance(structure, Mapping) and structure.get("format") == header_kind and structure.get("status") == "confirmed":
+            return header_kind
+        return None
+    if header_kind == "xz":
         return header_kind
     # Printable category markers alone also occur in plain text.
     if header_kind == "egg" and header[4:6] == b"\x00\x01" and header[10:14] == bytes(4):
