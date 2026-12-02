@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from hypothesis import given, settings
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 from rapidtriage.core.jobs import RunJobStore
@@ -30,10 +30,12 @@ class ImportRevisionProperties(unittest.TestCase):
                 self.assertEqual(job.summary["file_count"], count)
             self.assertEqual(len(run_ids), 1)
 
-    @unittest.skipUnless(hasattr(RunJobStore, "import_revisions"), "PR #127 adds the import revision log")
     @settings(max_examples=18, derandomize=True, database=None, deadline=None)
-    @given(notes=st.lists(st.sampled_from(["one", "two", "기록\u2028끝"]), min_size=2, max_size=7))
-    def test_persisted_revision_chain_contains_exactly_the_byte_changes(self, notes):
+    @example(imports=[("one", False), ("one", True), ("one", True)])
+    @given(imports=st.lists(
+        st.tuples(st.sampled_from(["one", "two", "기록\u2028끝"]), st.booleans()), min_size=2, max_size=7,
+    ))
+    def test_persisted_revision_chain_contains_exactly_the_byte_changes(self, imports):
         with tempfile.TemporaryDirectory() as temp:
             base = Path(temp)
             folder = base / "run"
@@ -41,13 +43,14 @@ class ImportRevisionProperties(unittest.TestCase):
             state = base / "state" / "runs.json"
             store = RunJobStore(state_path=state)
             digests = []
-            for index, note in enumerate(notes):
-                data = json.dumps({"mode": "seizure", "outputs": {}, "note": note}, ensure_ascii=False).encode()
+            for index, (note, compact) in enumerate(imports):
+                summary = {"mode": "seizure", "outputs": {}, "note": note}
+                data = json.dumps(summary, ensure_ascii=False, separators=(",", ":") if compact else None).encode()
                 digests.append(hashlib.sha256(data).hexdigest())
                 (folder / "rapidtriage-run-summary.json").write_bytes(data)
                 job = store.import_completed_run(folder, owner=f"operator-{index}")
             history = RunJobStore(state_path=state).import_revisions(job.run_id)
-            changes = [(digests[i-1], digest, f"operator-{i}", notes[i-1]) for i, digest in enumerate(digests)
+            changes = [(digests[i-1], digest, f"operator-{i}", imports[i-1][0]) for i, digest in enumerate(digests)
                        if i and digest != digests[i-1]]
             self.assertEqual(
                 [(row["summary_sha256"], row["reimport_summary_sha256"], row["reimport_actor"],
