@@ -74,6 +74,42 @@ def _input_coverage(payload: Mapping[str, object]) -> dict[str, object]:
     }
 
 
+def _plot_bounds(
+    conditions: RowConditions | None, start: dt.datetime, end: dt.datetime
+) -> tuple[dt.datetime, dt.datetime | None]:
+    return (
+        conditions.time_from if conditions and conditions.time_from else start,
+        conditions.time_until if conditions and conditions.time_to else end,
+    )
+
+
+def _time_exclusion(
+    event: Mapping[str, object], timestamp: dt.datetime | None, start: dt.datetime, end: dt.datetime | None
+) -> str | None:
+    if timestamp is None:
+        return "unparsed"
+    if str(event.get("timezone") or "") in LOCAL_TIMEZONE_LABELS:
+        return "unconfirmed"
+    if timestamp < start or (end is not None and timestamp >= end):
+        return "out_of_range"
+    return None
+
+
+def histogram_page_rows(events: list[object], conditions: RowConditions | None) -> list[dict[str, object]]:
+    """Aligned with the grid page. Client predicates can count rows using the server's UTC bins."""
+    start, end = _plot_bounds(conditions, DEFAULT_WINDOW_START, DEFAULT_WINDOW_END)
+    facts = []
+    for event in events:
+        if not isinstance(event, Mapping):
+            facts.append({"time": "unparsed", "partial": False})
+            continue
+        timestamp = parse_event_timestamp(event.get("timestamp"))
+        exclusion = _time_exclusion(event, timestamp, start, end)
+        time = (timestamp - EPOCH) // SECOND if timestamp is not None and exclusion is None else exclusion
+        facts.append({"time": time, "partial": row_is_partial(event)})
+    return facts
+
+
 def build_timeline_histogram(
     payload: Mapping[str, object],
     *,
@@ -89,8 +125,7 @@ def build_timeline_histogram(
 
     # A supplied bound replaces that side of the default plausibility window. The grid's
     # parsed upper bound is exclusive; None for a specified to means it covers the last year.
-    plot_start = conditions.time_from if conditions and conditions.time_from else window_start
-    plot_end = conditions.time_until if conditions and conditions.time_to else window_end
+    plot_start, plot_end = _plot_bounds(conditions, window_start, window_end)
     parsed_events: list[tuple[dt.datetime, str]] = []
     matched = 0
     unparsed = 0
@@ -111,13 +146,14 @@ def build_timeline_histogram(
         if row_is_partial(event):
             partial += 1
         timestamp = parse_event_timestamp(event.get("timestamp"))
+        exclusion = _time_exclusion(event, timestamp, plot_start, plot_end)
         if timestamp is None:
             unparsed += 1
             continue
-        if str(event.get("timezone") or "") in LOCAL_TIMEZONE_LABELS:
+        if exclusion == "unconfirmed":
             unconfirmed += 1
             continue
-        if timestamp < plot_start or (plot_end is not None and timestamp >= plot_end):
+        if exclusion == "out_of_range":
             out_of_range += 1
             oor_min = timestamp if oor_min is None else min(oor_min, timestamp)
             oor_max = timestamp if oor_max is None else max(oor_max, timestamp)
@@ -128,6 +164,7 @@ def build_timeline_histogram(
     # Buckets are epoch-aligned and can straddle the guard or a requested window.
     # Clients intersect their display bars with these bounds before opening the grid.
     totals: dict[str, object] = {
+        "supports_histogram_rows": True,
         "total_events": len(events),
         "matched_events": matched,
         "unconfirmed_events": unconfirmed,

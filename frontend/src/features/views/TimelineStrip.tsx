@@ -25,12 +25,18 @@ import { clipToPlot, extentOf, rangeFromBounds, stripBars } from "./timelineRang
 const AXIS_LABEL_PX = 64;
 
 export function TimelineStrip({ runId }: { runId: string }) {
-  const { conditions, basis, ignored, timezone: tz, zone, openRows } = useTimelineHistogramScope();
+  const { conditions, basis, clientFilters, timezone: tz, zone, openRows } = useTimelineHistogramScope();
   const { from, to, ...other } = conditions ?? {};
-  const histogram = useQuery(histogramQuery(runId, Object.keys(other).length ? other : undefined));
   const hasRange = Boolean(from || to);
+  const histogram = useQuery(
+    histogramQuery(
+      runId,
+      Object.keys(other).length ? other : undefined,
+      hasRange ? undefined : clientFilters,
+    ),
+  );
   const zoom = useQuery({
-    ...histogramQuery(runId, conditions),
+    ...histogramQuery(runId, conditions, clientFilters),
     enabled: hasRange,
     placeholderData: keepPreviousData,
   });
@@ -124,14 +130,14 @@ export function TimelineStrip({ runId }: { runId: string }) {
     const picked = rangeOf(buckets, a, b);
     if (!picked) return;
     const count = buckets.slice(Math.min(a, b), Math.max(a, b) + 1).reduce((sum, x) => sum + x.count, 0);
-    openRows(picked.from, picked.to);
+    openRows(picked.from, picked.to, source.legacyScope);
     announce(`시간 범위를 좁혔습니다: ${count.toLocaleString("ko-KR")}건`);
   };
 
   const closeKeyRange = (anchor: TimeBucket, end: TimeBucket) => {
     const fromMs = Math.min(anchor.startMs, end.startMs);
     const toMs = Math.max(anchor.endMs, end.endMs);
-    openRows(new Date(fromMs).toISOString(), new Date(toMs - 1).toISOString());
+    openRows(new Date(fromMs).toISOString(), new Date(toMs - 1).toISOString(), source.legacyScope);
     announce("선택한 시간 구간의 행을 엽니다");
   };
 
@@ -230,7 +236,7 @@ export function TimelineStrip({ runId }: { runId: string }) {
           <TimelineJump tz={tz} />
         </span>
       </div>
-      {ignored.length ? (
+      {source.legacyScope ? (
         <p className="view-help">막대를 선택하면 기존 필터를 해제하고 해당 구간 전체를 엽니다.</p>
       ) : null}
       {!displayed.isPlaceholderData && changeNote ? <p className="view-help">{changeNote}</p> : null}

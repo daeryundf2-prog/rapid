@@ -149,7 +149,7 @@ from .runops import (
     build_run_viewer_workflow_validation,
 )
 from .search_index_service import search_index_available
-from .timeline_hist import build_timeline_histogram
+from .timeline_hist import build_timeline_histogram, histogram_page_rows
 from .tree import build_run_issues, build_run_tree, live_run_block
 from .triage_flags import (
     FlagQuery,
@@ -904,6 +904,7 @@ def build_runs_router(
         partial: str | None = Query(default=None),
         content: list[str] = Query(default=[]),
         geo: str | None = Query(default=None),
+        histogram_rows: bool = Query(default=False),
         applied_filters: dict[str, list[str]] = Depends(strict_query_filters),
         view: str | None = Query(default=None),
         sort: str | None = Query(default=None),
@@ -932,6 +933,9 @@ def build_runs_router(
         (events carry no coordinates). The matching positions are cached per (timeline revision,
         conditions) so later pages do not rescan the events (``row_conditions.MATCH_CACHE``).
 
+        With ``histogram_rows=1`` (paged requests), a parallel list gives each row's UTC epoch
+        second or exclusion reason and partial flag for charting grid-only predicates.
+
         An undeclared query parameter is a Korean 422 listing the supported ones (never
         ignored); every page echoes the filters it applied as ``applied_filters``.
         """
@@ -948,12 +952,22 @@ def build_runs_router(
             content=content,
         )
         sort_order = _timeline_sort_order(sort, order)
+
+        def timeline_page(page: dict[str, object]) -> dict[str, object]:
+            response = with_applied_filters(project_page(page, "events") if list_view else page, applied_filters)
+            if histogram_rows:
+                events = page.get("events")
+                response["histogram_rows"] = histogram_page_rows(events if isinstance(events, list) else [], conditions)
+            return response
+
+        if histogram_rows and limit <= 0:
+            raise HTTPException(status_code=400, detail=FILTER_LIMIT_MESSAGE)
         if conditions is None and sort_order is None:
             indexed = _indexed_page(run_id, "timeline", "events", offset=offset, limit=limit, cursor=cursor)
             page = indexed[0] if indexed is not None else None
             if page is None:
                 page = paginate_payload(get_named_output(store, run_id, "timeline"), "events", offset=offset, limit=limit, cursor=cursor)
-            return with_applied_filters(project_page(page, "events") if list_view else page, applied_filters)
+            return timeline_page(page)
         if limit <= 0:
             raise HTTPException(status_code=400, detail=FILTER_LIMIT_MESSAGE)
         timeline_path = get_output_path(store, run_id, "timeline")
@@ -981,7 +995,7 @@ def build_runs_router(
             scope = ("timeline", run_id, stamp) if output_stamp(timeline_path) == stamp else None
             events = head.get("events") if isinstance(head.get("events"), list) else []
             page = _timeline_rows_page(head, events, scope, conditions, sort_order, offset=offset, limit=limit, locate=locate)
-        return with_applied_filters(project_page(page, "events") if list_view else page, applied_filters)
+        return timeline_page(page)
 
 
     def _timeline_rows_page(
@@ -1095,7 +1109,7 @@ def build_runs_router(
         return page, index
 
 
-    @router.get("/api/runs/{run_id}/timeline-histogram")
+    @router.get("/api/runs/{run_id}/timeline-histogram", dependencies=[Depends(strict_query_filters)])
     def get_run_timeline_histogram(
         run_id: str,
         time_from: str | None = Query(default=None, alias="from"),
@@ -1107,8 +1121,10 @@ def build_runs_router(
         partial: str | None = Query(default=None),
         content: list[str] = Query(default=[]),
         geo: str | None = Query(default=None),
+        view: str | None = Query(default=None),
     ) -> dict[str, object]:
         """Time × source counts over the same row conditions as the timeline listing."""
+        parse_view(view)  # The histogram is already compact for view=list callers.
         reject_geo(geo)
         conditions = row_conditions_or_422(
             time_from=time_from,

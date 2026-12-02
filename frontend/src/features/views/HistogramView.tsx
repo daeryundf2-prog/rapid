@@ -13,7 +13,7 @@
  * docs, search). Clicking a bar opens the kind node or sets the type/ext filter.
  */
 
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
 import { announce, useRovingTabindex } from "../../a11y";
 import { getRunTree } from "../../api/runs";
@@ -60,13 +60,16 @@ function ShowInColumns() {
 
 function TimelineHistogram({ runId }: { runId: string }) {
   const queryClient = useQueryClient();
-  const { conditions, filters, basis, ignored, timezone, zone, openRows } = useTimelineHistogramScope();
-  // A date-only brush keeps the full-run overview available for choosing another period.
-  const dateOnly = conditions && Object.keys(conditions).every((key) => key === "from" || key === "to");
-  const chartBasis = dateOnly ? "전체 런 기준 (기간 필터 미적용)" : basis;
-  const query = histogramQuery(runId, dateOnly ? undefined : conditions);
+  const { conditions, filters, basis, clientFilters, timezone, zone, openRows } = useTimelineHistogramScope();
+  const query = histogramQuery(runId, conditions, clientFilters);
   const [cancelled, setCancelled] = useState(false);
-  const histogram = useQuery({ ...query, enabled: !cancelled });
+  const { route } = useAppRoute();
+  const histogram = useQuery({
+    ...query,
+    enabled: !cancelled,
+    // Keep the outgoing keyboard/drag target mounted until navigation swaps in the grid.
+    placeholderData: route.view === "histogram" ? undefined : keepPreviousData,
+  });
   const [choice, setChoice] = useState<GranularityChoice>("auto");
   const { granularity, buckets } = useMemo(() => {
     if (!histogram.data) return { granularity: "day" as const, buckets: [] };
@@ -92,7 +95,7 @@ function TimelineHistogram({ runId }: { runId: string }) {
   const apply = (a: number, b: number) => {
     const range = rangeOf(buckets, a, b);
     if (!range) return;
-    openRows(range.from, range.to);
+    openRows(range.from, range.to, histogram.data?.legacyScope);
     const lo = Math.min(a, b);
     const hi = Math.max(a, b);
     const count = buckets.slice(lo, hi + 1).reduce((sum, x) => sum + x.count, 0);
@@ -175,7 +178,7 @@ function TimelineHistogram({ runId }: { runId: string }) {
     return (
       <EmptyState
         title="플롯할 타임라인 데이터가 없습니다."
-        hint={data ? histogramCounts(data, chartBasis) : "기간 또는 필터를 조정하세요."}
+        hint={data ? histogramCounts(data, basis) : "기간 또는 필터를 조정하세요."}
       />
     );
   }
@@ -189,7 +192,7 @@ function TimelineHistogram({ runId }: { runId: string }) {
     <div className="view-pane hist-view">
       <div className="view-toolbar">
         <span className="view-count">
-          {histogramCounts(data, chartBasis)} · {zone}
+          {histogramCounts(data, basis)} · {zone}
         </span>
         <label className="view-field">
           단위
@@ -206,7 +209,7 @@ function TimelineHistogram({ runId }: { runId: string }) {
       <p className="view-help">
         막대를 누르거나 여러 막대를 끌어 해당 구간의 행을 엽니다. 구간은 시작 시각을 포함하고 끝 시각을
         제외합니다. Shift+화살표로 범위를 넓힙니다.
-        {ignored.length ? " 막대를 선택하면 기존 필터를 해제하고 해당 구간 전체를 엽니다." : ""}
+        {data.legacyScope ? " 막대를 선택하면 기존 필터를 해제하고 해당 구간 전체를 엽니다." : ""}
         {changeNote && ` ${changeNote}`}
       </p>
       <div

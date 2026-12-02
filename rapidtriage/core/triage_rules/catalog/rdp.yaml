@@ -212,7 +212,8 @@ families:
     format: path
   - key: evidence_note
     label: 참고
-  rules: []
+  rules:
+  - antiforensics.saved_password_for_an_outside_host
 - id: ssh-key-file
   label: SSH 키 파일
   types:

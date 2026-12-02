@@ -556,7 +556,9 @@ class UnicodeImagePathTests(unittest.TestCase):
 
                 def imdecode(self, buffer, flags):
                     self.calls.append("imdecode")
-                    return buffer.size
+                    # numpy 가 있으면 ndarray(.size), 없으면 bytearray(len) 가 온다.
+                    # 어느 쪽이든 파일 전체 바이트 수여야 한다 — 그게 이 함수의 계약이다.
+                    return getattr(buffer, "size", None) or len(buffer)
 
             fake = FakeCv2()
             ascii_path = root / "plain.png"

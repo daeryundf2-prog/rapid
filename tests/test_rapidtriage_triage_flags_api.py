@@ -386,6 +386,16 @@ class TriageFlagsApiTests(unittest.TestCase):
         self.assertEqual(rule["grade"], "A")
         self.assertTrue(all(url.startswith("https://") for url in rule["sources"]))
 
+    def test_console_fallback_matches_served_rule_ids_and_families(self) -> None:
+        response = self.client.get("/api/meta/families")
+        self.assertEqual(response.status_code, 200)
+        served = response.json()
+        source = Path(__file__).resolve().parents[1] / "frontend/src/features/flags/families.fallback.json"
+        fallback = json.loads(source.read_text(encoding="utf-8"))
+        self.assertCountEqual([rule["id"] for rule in served["rules"]], [rule["id"] for rule in fallback["rules"]])
+        self.assertEqual(served["families"], fallback["families"])
+        self.assertEqual(served["version"], fallback["version"])
+
     def test_row_citations_and_no_path_escape(self) -> None:
         self.standard_flags()
         payload = self.get("/flags/row", kind="eventlog", record_index=1)

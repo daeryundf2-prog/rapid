@@ -8,7 +8,7 @@
  * zone (`tz`), like the grid's 시각 column.
  */
 
-import { startOfDayMs, type TimezoneChoice, wallClockToMs } from "../../utils/time";
+import { fractionDigits, startOfDayMs, type TimezoneChoice, wallClockToMs } from "../../utils/time";
 import { boundUnitMs } from "../filters/rowConditions";
 import {
   type Granularity,
@@ -71,7 +71,10 @@ export function clipBuckets(buckets: TimeBucket[], range: MsRange | null): TimeB
 export function clipToPlot(buckets: TimeBucket[], data: TimelineHistogramPayload): TimeBucket[] {
   const start = parseMs(data.plot_start);
   const end = parseMs(data.plot_end);
-  return start !== null && end !== null ? clipBuckets(buckets, { fromMs: start, toMs: end - 1 }) : buckets;
+  if (start === null || end === null) return buckets;
+  // A fractional last millisecond can still contain a row. The route retains its exact bounds.
+  const toMs = fractionDigits(data.plot_end).length > 3 ? end : end - 1;
+  return clipBuckets(buckets, { fromMs: start, toMs });
 }
 
 /** Most bars a zoomed range is padded to (an absurdly fine server unit keeps its own buckets). */

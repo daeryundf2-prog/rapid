@@ -248,6 +248,7 @@ CAPABILITY_GROUPS: tuple[dict[str, Any], ...] = (
                 "status": "partial",
                 "artifact_types": (
                     "thumbnail-cache-file",
+                    "thumbcache-entry",
                     "thumbnail-cache-entry-candidate",
                     "thumbnail-cache-media-candidate",
                     "icon-cache-file",
@@ -257,6 +258,7 @@ CAPABILITY_GROUPS: tuple[dict[str, Any], ...] = (
                 "terms": (
                     "thumbcache",
                     "iconcache",
+                    "thumbcache-entry",
                     "thumbnail-cache-entry-candidate",
                     "thumbnail-cache-media-candidate",
                     "icon-cache-entry-candidate",
@@ -594,6 +596,22 @@ CAPABILITY_GROUPS: tuple[dict[str, Any], ...] = (
                     "timeline_join_hints",
                 ),
             },
+            {
+                "id": "indx-slack-deleted-names",
+                "label": "$I30 인덱스 슬랙 삭제 파일명 복구",
+                "status": "partial",
+                "artifact_types": ("indx-slack-entry", "indx-allocated-entry", "indx-file"),
+                "terms": (
+                    "$i30",
+                    "indx",
+                    "index allocation",
+                    "directory index",
+                    "index slack",
+                    "deleted file name",
+                    "indx-slack-entry",
+                    "indx-allocated-entry",
+                ),
+            },
             {"id": "recycle-bin-ir-map", "label": "Recycle Bin $I/$R 매핑", "status": "partial", "terms": ("recycle bin", "recycle-bin-entry", "$i", "$r", "deleted time", "original path")},
             {
                 "id": "ads-stream-inventory",
@@ -610,7 +628,7 @@ CAPABILITY_GROUPS: tuple[dict[str, Any], ...] = (
                     "ads-executable-payload-candidate",
                 ),
             },
-            {"id": "timestamp-stomping-detection", "label": "Time stomping 탐지", "status": "partial", "terms": ("timestamp", "stomping", "$sia", "$fna", "time mismatch", "timestamp_stomping_analysis", "mft-sia-fna-timestamp-mismatch")},
+            {"id": "timestamp-stomping-detection", "label": "Time stomping 탐지", "status": "partial", "terms": ("timestamp", "stomping", "$sia", "$fna", "time mismatch", "timestamp_stomping_analysis", "mft-sia-fna-timestamp-anomaly", "anomaly_indicators")},
             {"id": "signature-mismatch-detection", "label": "확장자 변조 탐지", "status": "partial", "terms": ("signature mismatch", "file-signature-mismatch", "magic", "extension mismatch", "file header", "file_signature_profile")},
         ),
     },

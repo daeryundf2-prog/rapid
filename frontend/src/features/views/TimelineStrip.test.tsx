@@ -102,6 +102,40 @@ describe("TimelineStrip", () => {
     expect(useFilterStore.getState().filters.to).toBe("2026-10-01T12:59:59.999Z");
   });
 
+  it("applies the grid's type filter to strip counts and keeps it through a click", async ({
+    onTestFinished,
+  }) => {
+    const previous = useFilterStore.getState().filters;
+    onTestFinished(() => useFilterStore.getState().patchFilters(previous));
+    useFilterStore.getState().patchFilters({ types: ["alpha"] });
+    const calls = installFetch({
+      "/timeline-histogram": () => jsonResponse({ ...THREE_HOURS, supports_histogram_rows: true }),
+      "/timeline": () =>
+        jsonResponse({
+          events: [{ event_type: "alpha" }, { event_type: "beta" }, { event_type: "alpha" }],
+          pagination: { total: 3 },
+          histogram_rows: [
+            { time: Date.parse("2026-10-01T10:13:22Z") / 1000, partial: false },
+            { time: Date.parse("2026-10-01T11:32:08Z") / 1000, partial: false },
+            { time: "unconfirmed", partial: true },
+          ],
+        }),
+    });
+    renderStrip();
+    expect(
+      await screen.findByText(/현재 필터 기준 · 이벤트 2건 중 막대 1건 · 시간대 미확정 현지 시각 1건 제외/),
+    ).toBeTruthy();
+    const [bar] = await bars();
+    expect(bar?.getAttribute("aria-label")).toMatch(/1건/);
+    fireEvent.mouseUp(bar as HTMLElement);
+    expect(useFilterStore.getState().filters).toMatchObject({
+      types: ["alpha"],
+      from: "2026-10-01T10:00:00.000Z",
+      to: "2026-10-01T10:59:59.999Z",
+    });
+    expect(calls.some((call) => call.url.includes("histogram_rows=1"))).toBe(true);
+  });
+
   it("discloses an unconfirmed-only timeline and the partially collected source", async () => {
     installFetch({
       "/timeline-histogram": () =>

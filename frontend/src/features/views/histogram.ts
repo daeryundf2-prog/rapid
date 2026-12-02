@@ -17,6 +17,9 @@ import {
 /** `GET /api/runs/{id}/timeline-histogram` (api/app/timeline_hist.py). */
 export interface TimelineHistogramPayload {
   profile_version?: string;
+  supports_histogram_rows?: boolean;
+  /** Scope returned by servers predating per-row histogram membership. */
+  legacyScope?: "whole" | "range";
   total_events: number;
   matched_events?: number;
   unconfirmed_events?: number;
@@ -125,29 +128,34 @@ export function rebucket(
   }
   const slotOf = (ms: number) => (size === DAY ? startOfDayMs(ms, tz) : Math.floor(ms / size) * size);
   const nextOf = (at: number) => (size === DAY ? nextDayStartMs(at, tz) : at + size);
-  const counts = new Map<number, number>();
+  const groups = new Map<number, TimeBucket>();
   for (const bucket of payload.buckets) {
     if (!bucket.count) continue;
     const s = parseMs(bucket.start);
     const e = parseMs(bucket.end);
-    if (s === null) continue;
+    if (s === null || e === null) continue;
     const key = slotOf(s);
-    // A server bucket that crosses a bar edge of the display zone (a UTC day bucket vs a KST
-    // midnight) cannot be split: keep the server's own buckets, whose span and click filter are
-    // exact, rather than count its events into the wrong day (review P2-3).
-    if (e !== null && e > s && slotOf(e - 1) !== key) return rebucket(payload, "native", tz);
-    counts.set(key, (counts.get(key) ?? 0) + bucket.count);
+    const group = groups.get(key) ?? { startMs: key, endMs: nextOf(key), count: 0 };
+    // A clock can fall back across midnight into yesterday. Both ends can then have
+    // yesterday's label while lying outside yesterday's UTC interval. Only merge whole
+    // source intervals contained in the exact bar that a click will open.
+    if (s < group.startMs || e > group.endMs || slotOf(e - 1) !== key) return rebucket(payload, "native", tz);
+    group.count += bucket.count;
+    groups.set(key, group);
   }
-  if (counts.size === 0) return { granularity, buckets: [] };
-  const keys = [...counts.keys()];
+  if (groups.size === 0) return { granularity, buckets: [] };
+  const keys = [...groups.keys()];
   const first = Math.min(...keys);
   const last = Math.max(...keys);
   const buckets: TimeBucket[] = [];
   for (let at = first; at <= last; ) {
-    const endMs = nextOf(at);
-    buckets.push({ startMs: at, endMs, count: counts.get(at) ?? 0 });
-    at = endMs;
+    const group = groups.get(at) ?? { startMs: at, endMs: nextOf(at), count: 0 };
+    buckets.push(group);
+    groups.delete(at);
+    at = group.endMs;
   }
+  // Every occupied interval must be reachable on this single, increasing UTC axis.
+  if (groups.size) return rebucket(payload, "native", tz);
   return { granularity, buckets };
 }
 
