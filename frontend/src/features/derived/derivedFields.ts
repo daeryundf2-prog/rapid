@@ -56,14 +56,30 @@ type Get = (...names: string[]) => string;
 
 interface EventTemplate {
   id: string;
-  scope: { providers: readonly string[]; channels?: readonly string[]; guid?: string };
+  scope: { providers: readonly string[]; channels?: readonly string[] };
   text: (get: Get) => string;
 }
+
+// Published manifest identifiers for providers with a console template.
+const PROVIDER_BY_GUID = new Map<string, string>([
+  ["54849625-5478-4994-a5ba-3e3b0328c30d", "microsoft-windows-security-auditing"],
+  ["fc65ddd8-d6ef-4962-83d5-6e5cfe9ce148", "microsoft-windows-eventlog"],
+  ["555908d1-a6d7-4695-8e1e-26931d2012f4", "service control manager"],
+  ["5d896912-022d-40aa-a3a8-4fa5515c76d7", "microsoft-windows-terminalservices-localsessionmanager"],
+  ["c76baa63-ae81-421c-b425-340b4b24157f", "microsoft-windows-terminalservices-remoteconnectionmanager"],
+  ["11cd958a-c507-4ef3-b3f2-5fd9dfbd2c78", "microsoft-windows-windows defender"],
+  ["a0c1853b-5c40-4b15-8766-3cf1c58f985a", "microsoft-windows-powershell"],
+  ["f90714a8-5509-434a-bf6d-b1624c8a19a2", "powershellcore"],
+  ["331c3b3a-2005-44c2-ac5e-77220c37d6b4", "microsoft-windows-kernel-power"],
+  ["a68ca8b7-004f-d7b6-a698-07e2de0f1f5d", "microsoft-windows-kernel-general"],
+  ["96f4a050-7e31-453c-88be-9634f4e02139", "microsoft-windows-userpnp"],
+  ["a0e9b465-b939-57d7-b27d-95d8e925ff57", "application error"],
+  ["0ead09bd-2157-539a-8d6d-c87f95b64d70", "windows error reporting"],
+]);
 
 const SECURITY = { providers: ["microsoft-windows-security-auditing"], channels: ["security"] };
 const SYSTEM_SCM = {
   providers: ["service control manager", "microsoft-windows-service control manager"],
-  guid: "555908d1-a6d7-4695-8e1e-26931d2012f4",
 };
 const LSM = {
   providers: ["microsoft-windows-terminalservices-localsessionmanager"],
@@ -458,9 +474,9 @@ export function eventSummaryKo(fields: Record<string, unknown>): string {
     .toLowerCase()
     .replace(/^\{(.+)\}$/, "$1");
   const channel = (scalar(fields.channel) || scalar(fields.Channel)).toLowerCase();
+  const providerKey = provider || PROVIDER_BY_GUID.get(guid) || "";
   const template = BY_ID.get(id)?.find(({ scope }) => {
-    if (provider) return scope.providers.includes(provider);
-    if (guid) return guid === scope.guid;
+    if (provider || guid) return scope.providers.includes(providerKey);
     return scope.channels?.includes(channel);
   });
   if (!template) return eventLabelSummary(fields, id);
