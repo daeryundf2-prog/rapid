@@ -1,5 +1,5 @@
 {
- "version": "f836267dd35af73f",
+ "version": "0813dac6b2cc15eb",
  "families": [
   {
    "id": "sam-account",
@@ -8252,7 +8252,9 @@
      "format": "number"
     }
    ],
-   "rules": []
+   "rules": [
+    "antiforensics.scriptable_client_holds_a_privacy_permission"
+   ]
   },
   {
    "id": "macos-launch-agent",
@@ -11662,7 +11664,10 @@
      "label": "검증 안내"
     }
    ],
-   "rules": []
+   "rules": [
+    "antiforensics.hosts_security_block",
+    "antiforensics.hosts_redirect"
+   ]
   },
   {
    "id": "wmi-persistence",
@@ -11791,7 +11796,9 @@
      "ts_kind": "modified"
     }
    ],
-   "rules": []
+   "rules": [
+    "antiforensics.wmi_persistence_runs_a_command"
+   ]
   },
   {
    "id": "system-log",
@@ -16100,7 +16107,9 @@
      "label": "검증 안내"
     }
    ],
-   "rules": []
+   "rules": [
+    "antiforensics.executable_wearing_a_document_extension"
+   ]
   },
   {
    "id": "wifi-profile",
@@ -16464,7 +16473,9 @@
      "label": "처리 상태"
     }
    ],
-   "rules": []
+   "rules": [
+    "antiforensics.remote_session_moved_files"
+   ]
   },
   {
    "id": "windows-privilege-assignment",
@@ -16539,7 +16550,9 @@
      "label": "검증 안내"
     }
    ],
-   "rules": []
+   "rules": [
+    "antiforensics.high_risk_privilege_assigned"
+   ]
   },
   {
    "id": "windows-account-lifecycle",
@@ -17400,7 +17413,9 @@
      "label": "검증 안내"
     }
    ],
-   "rules": []
+   "rules": [
+    "antiforensics.webshell_takes_a_request_and_runs_it"
+   ]
   },
   {
    "id": "browser-error",
@@ -18071,6 +18086,126 @@
      "windows sandbox"
     ]
    }
+  },
+  {
+   "id": "antiforensics.hosts_security_block",
+   "family": "hosts-entry",
+   "grade": "B",
+   "label_ko": "보안 제품·윈도우 갱신 차단",
+   "rationale_ko": "hosts 가 백신 벤더나 윈도우 갱신 도메인을 0.0.0.0·127.0.0.1 로 눌러 막음: 방어 무력화(정의 갱신·패치·신고가 끊긴다).",
+   "false_positive_ko": "보안 제품 평가판을 쓰려고 갱신만 막아 둔 경우, 사내 망에서 갱신을 내부 서버로만 받게 한 구성.",
+   "sources": [
+    "https://attack.mitre.org/techniques/T1562/001/",
+    "https://learn.microsoft.com/en-us/troubleshoot/windows-server/networking/manage-hosts-file"
+   ],
+   "version": 1,
+   "status": "verified",
+   "params": {}
+  },
+  {
+   "id": "antiforensics.hosts_redirect",
+   "family": "hosts-entry",
+   "grade": "C",
+   "label_ko": "hosts 도메인 가로채기",
+   "rationale_ko": "hosts 가 도메인을 루프백이 아닌 다른 주소로 돌려보냄: 가로채기(기본 윈도우 hosts 에는 이런 줄이 없다).",
+   "false_positive_ko": "개발용 도메인 고정, 사내 서버 지정, 라이선스 서버 우회 설정.",
+   "sources": [
+    "https://attack.mitre.org/techniques/T1565/001/",
+    "https://learn.microsoft.com/en-us/troubleshoot/windows-server/networking/manage-hosts-file"
+   ],
+   "version": 1,
+   "status": "verified",
+   "params": {}
+  },
+  {
+   "id": "antiforensics.executable_wearing_a_document_extension",
+   "family": "file-signature-mismatch",
+   "grade": "B",
+   "label_ko": "문서·그림 확장자를 쓴 실행 파일",
+   "rationale_ko": "내용은 윈도우 실행 파일(MZ/PE)인데 확장자는 문서·그림·압축: 위장(사람이 두 번 누르게 만드는 미끼 이름).",
+   "false_positive_ko": "설치 관리자가 .zip 안에 넣어 둔 실행 본체, 확장자를 일부러 바꿔 보관한 도구.",
+   "sources": [
+    "https://attack.mitre.org/techniques/T1036/008/",
+    "https://learn.microsoft.com/en-us/windows/win32/debug/pe-format"
+   ],
+   "version": 1,
+   "status": "verified",
+   "params": {}
+  },
+  {
+   "id": "antiforensics.wmi_persistence_runs_a_command",
+   "family": "wmi-persistence",
+   "grade": "B",
+   "label_ko": "WMI 구독이 명령을 실행함",
+   "rationale_ko": "WMI 저장소의 영속화 후보에 명령·스크립트 후보가 붙어 있음: 사건이 나면 그것을 실행한다는 뜻(CommandLineEventConsumer·ActiveScriptEventConsumer).",
+   "false_positive_ko": "관리 도구(SCCM·백신)가 만든 정상 구독, 저장소 조각에서 우연히 붙은 문자열.",
+   "sources": [
+    "https://attack.mitre.org/techniques/T1546/003/",
+    "https://learn.microsoft.com/en-us/windows/win32/wmisdk/receiving-a-wmi-event"
+   ],
+   "version": 1,
+   "status": "provisional",
+   "params": {}
+  },
+  {
+   "id": "antiforensics.webshell_takes_a_request_and_runs_it",
+   "family": "webshell-source",
+   "grade": "A",
+   "label_ko": "요청 값을 실행에 넘기는 웹 소스",
+   "rationale_ko": "웹 소스 파일에 요청 파라미터와 실행 원시연산이 함께 있음: 웹셸(바깥에서 들어온 값이 명령 실행에 닿는다).",
+   "false_positive_ko": "관리 도구·설치 마법사처럼 의도적으로 명령을 실행하는 페이지, 템플릿 엔진 프레임워크 코드.",
+   "sources": [
+    "https://attack.mitre.org/techniques/T1505/003/",
+    "https://owasp.org/www-community/attacks/Command_Injection"
+   ],
+   "version": 1,
+   "status": "provisional",
+   "params": {}
+  },
+  {
+   "id": "antiforensics.high_risk_privilege_assigned",
+   "family": "windows-privilege-assignment",
+   "grade": "B",
+   "label_ko": "프로세스 장악 권한 부여",
+   "rationale_ko": "LSA 정책이 SeDebug·SeImpersonate·SeLoadDriver·SeTcb 를 부여함: 다른 프로세스를 장악하거나 커널 코드를 올릴 수 있는 권한(권한 상승의 마지막 한 칸).",
+   "false_positive_ko": "백업·가상화·보안 제품 서비스 계정, 관리자 그룹에 기본으로 붙는 항목.",
+   "sources": [
+    "https://attack.mitre.org/techniques/T1134/",
+    "https://learn.microsoft.com/en-us/windows/security/threat-protection/security-policy-settings/debug-programs"
+   ],
+   "version": 1,
+   "status": "verified",
+   "params": {}
+  },
+  {
+   "id": "antiforensics.remote_session_moved_files",
+   "family": "remote-control",
+   "grade": "B",
+   "label_ko": "원격 세션 중 파일 전송",
+   "rationale_ko": "원격 제어 도구 기록에 파일 전송 흔적이 있음: 원격 접속으로 자료를 옮긴 후보(도구가 깔려 있는 것 자체는 흔하다).",
+   "false_positive_ko": "원격 지원 중 정상적인 파일 주고받기, 로그 문자열의 우연한 일치.",
+   "sources": [
+    "https://attack.mitre.org/techniques/T1219/",
+    "https://attack.mitre.org/techniques/T1041/"
+   ],
+   "version": 1,
+   "status": "provisional",
+   "params": {}
+  },
+  {
+   "id": "antiforensics.scriptable_client_holds_a_privacy_permission",
+   "family": "macos-tcc-permission",
+   "grade": "B",
+   "label_ko": "바꿔 쓸 수 있는 대상에 준 개인정보 권한",
+   "rationale_ko": "화면 녹화·입력 감시·접근성·전체 디스크 접근이 osascript·python·sh 나 사용자 경로의 프로그램에 허가돼 있음: 권한은 그대로 두고 알맹이만 바꾸면 사용자를 계속 들여다볼 수 있다.",
+   "false_positive_ko": "자동화 도구(Alfred·Hammerspoon·Keyboard Maestro), 사용자가 직접 설치한 정식 앱, 개발용 스크립트.",
+   "sources": [
+    "https://attack.mitre.org/techniques/T1548/006/",
+    "https://developer.apple.com/documentation/security/protecting-user-privacy"
+   ],
+   "version": 1,
+   "status": "provisional",
+   "params": {}
   },
   {
    "id": "archives.enc_archive_with_exfil",
