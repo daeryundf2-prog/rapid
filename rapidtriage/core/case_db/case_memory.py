@@ -1071,15 +1071,36 @@ def _changes_since(
                 "line": _one_line({"citation_id": row["citation_id"], "kind": row["kind"], "text": row["text"]}),
             }
         )
+    # The first write after both the reader's watermark and the note's creation
+    # records the status at that boundary. Later writes may edit just a tag or note.
     for row in connection.execute(
-        "SELECT DISTINCT h.target_type, h.target_id, e.citation_id, s.collection, s.kind, s.locator, s.verdict_status "
-        "FROM review_mark_history h "
-        "JOIN case_memory_source s ON s.target_type = h.target_type AND s.target_id = h.target_id "
-        "JOIN case_memory_entry e ON e.id = s.entry_id AND e.case_id = h.case_id "
-        "WHERE h.case_id = ? AND h.id > ? AND e.state = 'active' ORDER BY e.id, s.ordinal",
+        f"""
+        WITH first_edit AS (
+            SELECT e.id AS entry_id, s.ordinal, MIN(h.id) AS history_id
+            FROM review_mark_history h
+            JOIN case_memory_source s ON s.target_type = h.target_type AND s.target_id = h.target_id
+            JOIN case_memory_entry e ON e.id = s.entry_id AND e.case_id = h.case_id
+            JOIN case_memory_event ev ON ev.entry_id = e.id AND ev.action = 'created'
+            WHERE h.case_id = ? AND h.id > ? AND e.state = 'active'
+              AND h.version > COALESCE(
+                  json_extract(ev.payload_json, '$.carried_from.replay_verdict_versions[' || s.ordinal || ']'),
+                  s.verdict_version)
+            GROUP BY e.id, s.ordinal
+        )
+        SELECT e.citation_id, s.collection, s.kind, s.locator,
+               COALESCE(json_extract(h.previous_json, '$.status'), 'unreviewed') AS was,
+               COALESCE(m.status, 'unreviewed') AS now, {verdict_select_sql(connection, "m")}
+        FROM first_edit f
+        JOIN review_mark_history h ON h.id = f.history_id
+        JOIN case_memory_entry e ON e.id = f.entry_id
+        JOIN case_memory_source s ON s.entry_id = f.entry_id AND s.ordinal = f.ordinal
+        LEFT JOIN review_mark m ON m.case_id = e.case_id AND m.target_type = s.target_type AND m.target_id = s.target_id
+        ORDER BY e.id, s.ordinal
+        """,
         (case_id, history_mark),
     ):
-        verdict = current_verdict(connection, case_id, str(row["target_type"]), str(row["target_id"]))
+        if row["was"] == row["now"]:
+            continue
         changes.append(
             {
                 "type": "verdict",
@@ -1087,10 +1108,10 @@ def _changes_since(
                 "collection": str(row["collection"]),
                 "kind": str(row["kind"] or ""),
                 "locator": str(row["locator"]),
-                "was": str(row["verdict_status"] or "unreviewed"),
-                "now": verdict["status"],
-                "by": verdict["by"],
-                "at": verdict["at"],
+                "was": str(row["was"]),
+                "now": str(row["now"]),
+                "by": str(row["status_by"] or ""),
+                "at": str(row["status_at"] or ""),
             }
         )
     return changes
@@ -1109,7 +1130,7 @@ def _change_text(changes: Sequence[Mapping[str, object]], budget: int) -> tuple[
         else:
             detail = (
                 f"- {change['citation_id']} 근거 {change['collection']} {change['locator']} 판정 변경: "
-                f"작성 당시 {change['was']} → 지금 {change['now']} ({change['by']}, {str(change['at'])[:19]}Z)"
+                f"이전 {change['was']} → 지금 {change['now']} ({change['by']}, {str(change['at'])[:19]}Z)"
             )
         remaining = total - index - 1
         footer = f"\n생략 {remaining}건: memory-brief로 새 브리프를 확인한다." if remaining else ""

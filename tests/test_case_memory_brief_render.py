@@ -66,3 +66,24 @@ class CaseMemoryBriefRenderTests(unittest.TestCase):
         self.assertEqual(delta["omitted_count"], 1000 - shown)
         self.assertIn(f"생략 {1000 - shown}건", delta["text"])
         self.assertIn("memory-brief", delta["text"])
+
+    def test_since_reports_only_verdict_changes_after_the_note_and_watermark(self):
+        before = self.brief()["brief_id"]
+        source = MemorySource("analysis", "sample", "/rows/5", "analysis_row", "sample/5", "a" * 64)
+        mark = dict(case_id=self.case_id, target_type=source.target_type, target_id=source.target_id)
+        self.db.mark_review(**mark, status="relevant", reviewer="operator")
+        self.write([MemoryDraft("fact", "sample", sources=[source])])
+
+        created = self.brief(since=before)
+        self.assertEqual([change["type"] for change in created["changes_since"]], ["memory"])
+        self.db.mark_review(**mark, status="excluded", reviewer="operator")
+        stale = self.brief(since=created["brief_id"])
+        self.assertEqual([(c["was"], c["now"]) for c in stale["changes_since"]], [("relevant", "excluded")])
+
+        self.db.mark_review(**mark, note="additional tag check", reviewer="operator")
+        edited = self.brief(since=stale["brief_id"])
+        self.assertEqual(edited["changes_since"], [])
+        self.db.mark_review(**mark, status="relevant", reviewer="second-operator")
+        restored = self.brief(since=edited["brief_id"])
+        self.assertEqual([(c["was"], c["now"], c["by"]) for c in restored["changes_since"]],
+                         [("excluded", "relevant", "second-operator")])
