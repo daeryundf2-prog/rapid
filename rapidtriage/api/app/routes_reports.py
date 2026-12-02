@@ -4,15 +4,17 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 import weakref
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import (
     FileResponse,
     Response,
 )
 
+from ...core import telemetry
 from ...core.audit import audit_path_for, keep_previous_version, write_audit_record
 from ...core.bundle import BundleError, build_submission_bundle
 from ...core.case import (
@@ -161,25 +163,37 @@ def build_reports_router(
 
 
     @router.post("/api/runs/{run_id}/case-report")
-    def create_case_report(run_id: str, request: CaseReportCreateRequest) -> dict[str, object]:
-        report_path = default_case_report_path(store, run_id)
-        generated_by = recorded_actor()
-        with run_deliverable_lock(run_id):
-            markdown = build_run_case_report(store, run_id, request)
-            # The report it replaces (with its audit record naming its author) stays as a version.
-            previous = keep_previous_version(
-                [*case_report_export_paths(report_path).values(), audit_path_for(report_path)],
-                report_path.with_name(CASE_REPORT_HISTORY_DIR),
-            )
-            exports = write_case_report_exports(markdown, report_path, generated_by=generated_by)
-            write_case_report_audit(store, run_id, report_path, request, generated_by=generated_by)
+    def create_case_report(run_id: str, request: CaseReportCreateRequest, http_request: Request) -> dict[str, object]:
+        started = time.perf_counter()
+        snapshot = (
+            http_request.app.state.case_workspace.intake.get_snapshot(run_id) if telemetry.is_recording() else None
+        )
+        case_id = str(snapshot["case_id"]) if snapshot is not None else None
+        # One generation writes md, html, docx and pdf together: recorded once as ``md``.
+        props: dict[str, object] = {"format": "md", "status": "error"}
+        try:
+            report_path = default_case_report_path(store, run_id)
+            generated_by = recorded_actor()
+            with run_deliverable_lock(run_id):
+                draft = build_run_case_report(store, run_id, request)
+                # The report it replaces (with its audit record naming its author) stays as a version.
+                previous = keep_previous_version(
+                    [*case_report_export_paths(report_path).values(), audit_path_for(report_path)],
+                    report_path.with_name(CASE_REPORT_HISTORY_DIR),
+                )
+                exports = write_case_report_exports(draft.markdown, report_path, generated_by=generated_by)
+                write_case_report_audit(store, run_id, report_path, request, generated_by=generated_by)
+                props.update(status="ok", tagged_row_count=draft.tagged_rows)
+        finally:
+            props["duration_ms"] = int((time.perf_counter() - started) * 1000)
+            telemetry.record("case_report_created", props, run_id=run_id, case_id=case_id)
         return {
             "report_path": str(report_path),
             "exports": exports,
             "audit": str(audit_path_for(report_path)),
             "generated_by": generated_by,
             "previous_version": str(previous) if previous else None,
-            "markdown": markdown,
+            "markdown": draft.markdown,
         }
 
 
@@ -188,8 +202,8 @@ def build_reports_router(
         (the caller holds :func:`run_deliverable_lock`)."""
         if not report_path.is_file():
             request = CaseReportCreateRequest()
-            markdown = build_run_case_report(store, run_id, request)
-            write_case_report_exports(markdown, report_path, generated_by=recorded_actor())
+            draft = build_run_case_report(store, run_id, request)
+            write_case_report_exports(draft.markdown, report_path, generated_by=recorded_actor())
             write_case_report_audit(store, run_id, report_path, request, generated_by=recorded_actor())
 
 

@@ -573,7 +573,7 @@ class R2FixRegressionTests(unittest.TestCase):
             (base / "ABCD1234").mkdir(parents=True)
             (base / "ABCD1234" / "ok[1].gif").write_bytes(b"GIF89a")
             outside = root / "examiner-secret.txt"
-            outside.write_text("not evidence")
+            outside.write_text("not evidence", encoding="utf-8")
             self.assertIsNotNone(resolve_content_file(webcache, "ABCD1234", 0, "ok[1].gif"))
             for secure_dirs, file_name in (
                 ("ABCD1234", "..\\..\\..\\..\\..\\..\\..\\..\\examiner-secret.txt"),

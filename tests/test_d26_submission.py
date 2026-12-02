@@ -326,7 +326,7 @@ class ExtraRowReMatchTests(unittest.TestCase):
             evidence.write_text("synthetic", encoding="utf-8")
             row = {"path": str(evidence), "name": "evidence.txt", "size": 9}
             files_json = base / "files.json"
-            files_json.write_text(json.dumps({"command": "files", "candidates": [], "inventory": [{"path": "a"}, row]}))
+            files_json.write_text(json.dumps({"command": "files", "candidates": [], "inventory": [{"path": "a"}, row]}), encoding="utf-8")
             bookmark = {
                 "bookmark_id": "INV-1",
                 "summary": "evidence.txt",
@@ -344,7 +344,7 @@ class ExtraRowReMatchTests(unittest.TestCase):
             # The output is regenerated with one more inventory row before it.
             files_json.write_text(
                 json.dumps({"command": "files", "candidates": [], "inventory": [{"path": "a"}, {"path": "b"}, row]})
-            )
+            , encoding="utf-8")
             manifest = build_submission_manifest({"bookmarks": [bookmark]}, allowed_roots=[base])
         self.assertEqual(manifest["summary"]["missing_count"], 0)
         reference = manifest["items"][0]["reference"]

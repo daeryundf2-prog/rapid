@@ -43,9 +43,10 @@ from ..core.hash_cache import (
 from ..core.image_io import (
     IMAGE_MAX_PIXELS,
     IMAGE_MAX_SOURCE_BYTES,
+    PILLOW_HEADER_ONLY_FORMATS,
     PILLOW_OPEN_FORMATS,
     imread_unicode_safe,
-    webp_header_size,
+    webp_size_from_prefix,
 )
 from ..core.models import ArtifactRecord
 from ..core.submission import compute_hashes
@@ -84,25 +85,22 @@ def decode_pixel_limit(image_module) -> int:
     return limit
 
 
-def header_pixel_size(path: Path) -> tuple[int, int] | None:
-    """(width, height) from the header alone: no pixels decoded, and taken before Pillow's
-    decompression-bomb check, so an image over every limit still reports its size. WebP is parsed
-    natively (Pillow's WebP opener allocates the canvas); other formats by their plugin's header
-    parse, which allocates nothing (audited per format at 9000×9000)."""
+def header_pixel_size(source: Path | bytes) -> tuple[int, int] | None:
+    """Dimensions from the file or embedded image header without decoding pixels.
+
+    WebP needs a native header read because Pillow's WebP opener allocates the canvas.
+    The other supported formats use their header-only plugin factories.
+    """
     try:
-        with open(path, "rb") as handle:
-            prefix = handle.read(16)
-    except OSError:
-        return None
-    if prefix[:4] == b"RIFF" and prefix[8:12] == b"WEBP":
-        return webp_header_size(path)
-    image_module = pillow_image()
-    # A stand-in Image module without the plugin registry (tests) has no header parser to offer.
-    if image_module is None or not hasattr(image_module, "OPEN"):
-        return None
-    try:
-        with open(path, "rb") as handle:
-            for format_id in PILLOW_OPEN_FORMATS:
+        with io.BytesIO(source) if isinstance(source, bytes) else open(source, "rb") as handle:
+            prefix = handle.read(30)
+            if prefix[:4] == b"RIFF" and prefix[8:12] == b"WEBP":
+                return webp_size_from_prefix(prefix)
+            image_module = pillow_image()
+            if image_module is None or not hasattr(image_module, "OPEN"):
+                return None
+            filename = str(source) if isinstance(source, Path) else ""
+            for format_id in PILLOW_HEADER_ONLY_FORMATS:
                 if format_id not in image_module.OPEN:
                     image_module.init()
                 factory, accept = image_module.OPEN.get(format_id, (None, None))
@@ -111,7 +109,7 @@ def header_pixel_size(path: Path) -> tuple[int, int] | None:
                     continue
                 handle.seek(0)
                 try:
-                    image = factory(handle, str(path))
+                    image = factory(handle, filename)
                 except Exception:  # not this format after all
                     continue
                 return int(image.width), int(image.height)
@@ -129,10 +127,10 @@ def pixels_over_ceiling(path: Path, image_module) -> bool:
 def pixel_limit_reason(size: tuple[int, int] | None) -> str:
     """Why the pixels are not decoded (over decode_pixel_limit); "" within it or when the size is unknown."""
     image_module = pillow_image()
-    if size is None or image_module is None:
+    if size is None:
         return ""
     width, height = size
-    limit = decode_pixel_limit(image_module)
+    limit = decode_pixel_limit(image_module) if image_module is not None else IMAGE_MAX_PIXELS
     if width * height <= limit:
         return ""
     return (

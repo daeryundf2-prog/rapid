@@ -75,6 +75,10 @@ jobs:
           # 포렌식 결과가 틀리는데 예외도 경고도 없다. preview 규칙이라 따로 부른다
           # (preview 를 통째로 켜면 관련 없는 수백 건이 따라온다).
           python -m ruff check rapidtriage tests scripts --select PLW1514 --preview
+          # ruff 는 받는 쪽이 Path 임을 알아볼 때만 잡는다. (a / b).read_text() 처럼
+          # 괄호 식 위에서 부르면 놓친다 — 윈도우 CI 를 떨어뜨린 바로 그 모양이라
+          # 받는 쪽을 보지 않는 검사를 함께 둔다.
+          python -m unittest tests.test_text_encoding_is_explicit
           python -m vulture rapidtriage tests scripts --min-confidence 80
 
       - name: Audit Python dependencies

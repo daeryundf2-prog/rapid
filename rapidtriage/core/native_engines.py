@@ -96,7 +96,15 @@ _loaded_sha256: dict[ModuleType, str] = {}
 
 
 def _file_identity(stat: os.stat_result) -> tuple[int, ...]:
-    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+    """What says "the same file with the same bytes": volume, file, size, write time.
+
+    **``st_ctime_ns`` is not in it.** On Windows ``os.stat`` reports the creation time there
+    while ``os.fstat`` reports NTFS change time, so a path and an open handle to *one* file
+    never agree — :func:`_file_sha256` then refuses every digest and the engine audit loses
+    the bytes it attests. The builder replaces atomically, which moves ``st_ino`` and
+    ``st_mtime_ns`` anyway.
+    """
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns
 
 
 @contextlib.contextmanager

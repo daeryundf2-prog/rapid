@@ -2465,6 +2465,7 @@ def execute_run_request(
             memory_residue=request.memory_residue,
             actor=actor,
             control_since=control_since,
+            run_id=run_id,
         )
     except (FileNotFoundError, OSError, RuleConfigError, RunModeError, ValueError):
         raise

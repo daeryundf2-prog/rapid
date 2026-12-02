@@ -138,7 +138,7 @@ class RustEngineParityTests(EngineParityBase):
     def test_extension_version_matches_the_package(self) -> None:
         module, _ = e01_extract_engine.load_extract_extension()
         self.assertEqual(module.engine_version(), e01_extract_engine.E01_EXTRACT_NATIVE_VERSION)
-        cargo = (Path(__file__).resolve().parents[1] / "engines/rust/crates/rapid-extract/Cargo.toml").read_text()
+        cargo = (Path(__file__).resolve().parents[1] / "engines/rust/crates/rapid-extract/Cargo.toml").read_text(encoding="utf-8")
         self.assertIn(f'\nversion = "{e01_extract_engine.E01_EXTRACT_NATIVE_VERSION}"\n', cargo)
 
     def test_rust_run_records_engine_metadata(self) -> None:
