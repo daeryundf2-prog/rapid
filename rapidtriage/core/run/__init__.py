@@ -1193,6 +1193,7 @@ def _run_triage_stages(
         and known_good_max_hash_bytes == DEFAULT_KNOWN_GOOD_MAX_HASH_BYTES
     )
     files_payload: dict[str, object] | None = None
+    files_profile_reused = False
     if files_planned is not None:
         files_payload = planned_out_files_payload(scan_input_root, status=files_planned[0], reason=files_planned[1])
     elif evidence_delta_context is not None and evidence_delta_context.files_delta_enabled:
@@ -1221,6 +1222,7 @@ def _run_triage_stages(
                 delta=evidence_delta_context,
             )
             files_payload["stage_reuse"] = dict(stage_bindings["files"])
+            files_profile_reused = delta_files_payload is None
             delta_applied_outputs.add("files")
     if files_payload is None:
         files_payload, reused = load_or_build_json(
@@ -1246,6 +1248,7 @@ def _run_triage_stages(
         reused = False
     if reused:
         reused_outputs.add("files")
+        files_profile_reused = True
     record_run_checkpoint(
         checkpoint_records,
         "files",
@@ -1815,7 +1818,11 @@ def _run_triage_stages(
             },
             "tool_build": run_tool_build_identity(
                 ((collector_options or {}).get("eventlog") or {}).get("evtx_engine"),
-                executed=native_engine_executions(getattr(image_result, "recovered_root_manifest", None)),
+                executed=native_engine_executions(
+                    getattr(image_result, "recovered_root_manifest", None),
+                    files_payload=files_payload,
+                    files_profile_reused=files_profile_reused,
+                ),
                 live_output=live_output,
             ),
         },
@@ -1887,25 +1894,32 @@ KNOWN_GOOD_FEED_ARCHIVE_DIR_NAME = "rapidtriage-known-good-feeds"
 COLUMNAR_ARTIFACTS_SIDECAR_NAME = "rapidtriage-columnar-artifacts-sidecar.json"
 
 
-def native_engine_executions(image_manifest: Mapping[str, object] | None) -> dict[str, dict[str, str]]:
-    """Per native engine that processed a run-level input, the engine that ran and why not Rust.
-
-    The E01 extraction is the run's one such input (``recovered_root_manifest`` of the image):
-    ``native_e01_extract_engine*`` when the Rust engine ran or a requested/attempted one fell back
-    (also at run time, on this image), else Python when the in-process extractor ran. Other
-    extraction tools and directory inputs give no entry. Every other engine decodes per file and
-    names itself in the rows (``native_*_engine``)."""
+def native_engine_executions(
+    image_manifest: Mapping[str, object] | None, *,
+    files_payload: Mapping[str, object] | None = None, files_profile_reused: bool = False,
+) -> dict[str, dict[str, str | None]]:
+    """Which engines produced the extraction and files outputs, including runtime fallbacks."""
+    outcomes: dict[str, dict[str, str | None]] = {}
     manifest = image_manifest or {}
     prefix = E01_EXTRACT_METADATA_PREFIX
     if manifest.get(prefix):
-        return {"e01-extract": {"engine": str(manifest[prefix]), "fallback_reason": str(manifest.get(f"{prefix}_fallback_reason") or "")}}
-    if manifest.get("engine") == E01_PYTHON_EXTRACT_ENGINE_LABEL:
-        return {"e01-extract": {"engine": PYTHON, "fallback_reason": ""}}
-    return {}
+        outcomes["e01-extract"] = {"engine": str(manifest[prefix]), "fallback_reason": str(manifest.get(f"{prefix}_fallback_reason") or "")}
+    elif manifest.get("engine") == E01_PYTHON_EXTRACT_ENGINE_LABEL:
+        outcomes["e01-extract"] = {"engine": PYTHON, "fallback_reason": ""}
+
+    summary = (files_payload or {}).get("summary")
+    profile = summary.get("fuzzy_text_duplicate_profile") if isinstance(summary, Mapping) else None
+    if isinstance(profile, Mapping) and "engine" in profile:
+        outcomes["textdup"] = {
+            "engine": str(profile["engine"]) if profile["engine"] else None,
+            "fallback_reason": str(profile.get("engine_fallback_reason") or ""),
+            "execution_source": "reused-files-profile" if files_profile_reused else "files-profile",
+        }
+    return outcomes
 
 
 def run_tool_build_identity(
-    evtx_engine: object = None, *, live_output: bool = False, executed: Mapping[str, Mapping[str, str]] | None = None
+    evtx_engine: object = None, *, live_output: bool = False, executed: Mapping[str, Mapping[str, str | None]] | None = None
 ) -> dict[str, object]:
     """Version and source digest of the rapidtriage package that ran, and its native engines.
 
@@ -1930,7 +1944,9 @@ def run_tool_build_identity(
         entry["selected"] = entry["active"]
         entry["executed"] = outcome["engine"] if outcome else None
         entry["executed_fallback_reason"] = outcome["fallback_reason"] if outcome else ""
-        if outcome and outcome["engine"] != entry["selected"]:
+        if outcome and "execution_source" in outcome:
+            entry["execution_source"] = outcome["execution_source"]
+        if outcome and outcome["engine"] and outcome["engine"] != entry["selected"]:
             del entry["active"]
         engines.append(entry)
     return {**package_source_identity(), "native_engines": engines}

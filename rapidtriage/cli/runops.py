@@ -357,13 +357,18 @@ def replay_engine_differences(recorded: object, current: object) -> list[str]:
     for entry in recorded:
         if not isinstance(entry, Mapping) or str(entry.get("engine")) not in now:
             continue
+        source = entry.get("execution_source")
+        if source in ("files-profile", "reused-files-profile") and entry.get("executed") is None:
+            # The files profile explicitly records that no text pair needed an engine.
+            continue
         present = now[str(entry.get("engine"))]
         parts = []
         recorded_engine = _engine_of_rows(entry)
         current_engine = _engine_of_rows(present)
         if recorded_engine != current_engine:
             parts.append(f"사용 엔진 기록 {recorded_engine}, 현재 {current_engine}")
-        if entry.get("sha256") != present.get("sha256") and "rust" in (recorded_engine, current_engine):
+        # On resume the build hash identifies the installation at resume time.
+        if source != "reused-files-profile" and entry.get("sha256") != present.get("sha256") and "rust" in (recorded_engine, current_engine):
             parts.append(f"빌드 SHA-256 기록 {_short_sha256(entry.get('sha256'))}, 현재 {_short_sha256(present.get('sha256'))}")
         if parts:
             differences.append(f"{entry.get('label') or entry.get('engine')}: {'; '.join(parts)}")
