@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import random
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -88,6 +89,15 @@ def dumps(value: object) -> str:
 
 
 class EseStringPivotParityTest(unittest.TestCase):
+    def test_string_limit_above_platform_maximum(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "sample.edb"
+            path.write_bytes(b"first string\x00second string")
+            limit = sys.maxsize + 1
+            expected = old_build_ese_string_pivots(path, max_strings=limit)
+            self.assertGreater(expected["extracted_string_count"], 0)
+            self.assertEqual(ese.build_ese_string_pivots(path, max_strings=limit), expected)
+
     def test_build_ese_string_pivots_matches_full_list_slice(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             for seed, unique_count in ((1, 30), (2, 260), (3, 900)):

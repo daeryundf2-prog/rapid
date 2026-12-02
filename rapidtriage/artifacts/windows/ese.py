@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import sys
 from collections.abc import Iterable, Mapping, Sequence
 from itertools import islice
 from pathlib import Path
@@ -298,7 +299,7 @@ def take_first(values: Iterable[str], limit: int) -> list[str]:
     """Return ``list(values)[:limit]`` without draining the rest of a lazy scan."""
     if limit < 0:
         return list(values)[:limit]
-    return list(islice(values, limit))
+    return list(islice(values, min(limit, sys.maxsize)))
 
 
 def unique_preserve_order(values: Iterable[str]) -> Iterable[str]:
