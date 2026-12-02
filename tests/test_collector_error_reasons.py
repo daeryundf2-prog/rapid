@@ -42,8 +42,8 @@ if HAS_FASTAPI:
 
 from rapidtriage.core import collect_engine, files
 from rapidtriage.core.artifacts import (
-    UNREADABLE_PARTIAL_STATUS,
     MAX_ROW_PARSER_ERRORS_LISTED,
+    UNREADABLE_PARTIAL_STATUS,
     count_parser_errors,
     observe_parser_error_row,
     run_artifact_collection,
@@ -148,7 +148,7 @@ class SourceSpecificCodeTests(unittest.TestCase):
     def raised(self, action) -> BaseException:
         try:
             action()
-        except Exception as exc:  # noqa: BLE001 - the real exception is the fixture
+        except Exception as exc:
             return exc
         self.fail("expected an exception")
 
@@ -201,7 +201,10 @@ class RowReasonTests(unittest.TestCase):
     """D30 #13/#14: row reasons come from the exception that made the row, and survive the 200-row cap."""
 
     def browser_row_reason(self, prepare, *, open_error: OSError | None = None) -> tuple[str, dict[str, object]]:
-        from rapidtriage.artifacts.windows.browser import BrowserRowContext, browser_sqlite_rows
+        from rapidtriage.artifacts.windows.browser import (
+            BrowserRowContext,
+            browser_sqlite_rows,
+        )
 
         with tempfile.TemporaryDirectory() as tmp_dir:
             path = Path(tmp_dir) / "History"

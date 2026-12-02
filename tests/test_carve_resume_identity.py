@@ -26,6 +26,136 @@ class CarveResumeIdentityTests(unittest.TestCase):
         self.source.write_bytes(self.original)
         self.output = self.root.parent / "output"
 
+    def _extract(self, root, *, resume=False):
+        return carving.run_bounded_carving(root, self.output, kinds=["pdf"], extract=True, resume=resume)
+
+    def _extracts(self):
+        return {p.name: p.read_bytes() for p in (self.output / "carved").iterdir()}
+
+    def _interrupt_after_first_extract(self):
+        write = carving._write_checkpoint
+
+        def interrupt(*args, **kwargs):
+            if list((self.output / "carved").glob("*.pdf")):
+                raise InterruptedError("before publishing progress")
+            return write(*args, **kwargs)
+
+        with patch.object(carving, "_write_checkpoint", side_effect=interrupt):
+            with self.assertRaisesRegex(InterruptedError, "publishing progress"):
+                self._extract(self.root)
+        self.assertEqual(list(self._extracts().values()), [self.original])
+
+    def _assert_refused_without_writes(self, root):
+        audit = self.output / carving.CARVE_RESUME_AUDIT
+
+        def snapshot():
+            return {p: p.read_bytes() for p in self.output.rglob("*") if p.is_file() and p != audit}
+
+        before = snapshot()
+        with self.assertRaises(carving.CarvingError):
+            self._extract(root, resume=True)
+        self.assertEqual(snapshot(), before)
+        refusal = json.loads(audit.read_text())  # exactly one audit record
+        self.assertEqual(refusal["event"], "resume-refused")
+        self.assertEqual(refusal["root"], str(root))
+        return refusal["reason"]
+
+    def test_first_extract_before_progress_cannot_mix_other_root(self):
+        self._interrupt_after_first_extract()
+        other = self.root.parent / "second"
+        other.mkdir()
+        (other / self.source.name).write_bytes(self.replacement)
+        self.assertIn("root", self._assert_refused_without_writes(other))
+
+    def test_orphan_extract_without_checkpoint_is_preserved_and_refused(self):
+        carved = self.output / "carved"
+        carved.mkdir(parents=True)
+        (carved / "old.pdf").write_bytes(self.replacement)
+        self._assert_refused_without_writes(self.root)
+
+    def test_pending_source_with_restored_mtime_refused_before_any_more_extracts(self):
+        middle = self.root / "middle.bin"
+        pending = self.root / "pending.bin"
+        middle.write_bytes(self.original)
+        pending.write_bytes(self.original)
+        scan = carving._scan_source
+
+        def interrupt(path, **kwargs):
+            if path == middle:
+                raise KeyboardInterrupt
+            return scan(path, **kwargs)
+
+        with patch.object(carving, "_scan_source", side_effect=interrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self._extract(self.root)
+        checkpoint = json.loads((self.output / carving.CARVE_CHECKPOINT_NAME).read_text())
+        self.assertEqual(checkpoint["completed_sources"], [self.source.name])
+        stamp = pending.stat()
+        pending.write_bytes(self.replacement)
+        os.utime(pending, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+        self.assertIn(pending.name, self._assert_refused_without_writes(self.root))
+
+    def test_first_extract_replays_byte_identically_for_unchanged_input(self):
+        (self.root / "last.bin").write_bytes(self.replacement)
+        self._interrupt_after_first_extract()
+        resumed = self._extract(self.root, resume=True)
+        extracts = self._extracts()
+        self.assertCountEqual(extracts.values(), [self.original, self.replacement])
+        self.output.rename(self.output.with_name("resumed"))
+        fresh = self._extract(self.root)
+        self.assertEqual(extracts, self._extracts())
+        for key in ("entries", "summary", "skipped"):
+            self.assertEqual(resumed[key], fresh[key])
+
+    def test_initial_checkpoint_publish_failure_leaves_no_extracted_files(self):
+        with patch.object(os, "replace", side_effect=InterruptedError("checkpoint publication")):
+            with self.assertRaisesRegex(InterruptedError, "checkpoint publication"):
+                self._extract(self.root)
+        self.assertFalse(any((self.output / "carved").glob("*")))
+        self.assertFalse((self.output / carving.CARVE_CHECKPOINT_NAME).exists())
+        self._extract(self.root, resume=True)
+        self.assertEqual(list(self._extracts().values()), [self.original])
+
+    def test_pending_source_rewritten_after_resume_check_cannot_publish_new_bytes(self):
+        pending = self.root / "pending.bin"
+        pending.write_bytes(self.original)
+        scan = carving._scan_source
+
+        def stop_before_pending(path, **kwargs):
+            if path == pending:
+                raise KeyboardInterrupt
+            return scan(path, **kwargs)
+
+        with patch.object(carving, "_scan_source", side_effect=stop_before_pending):
+            with self.assertRaises(KeyboardInterrupt):
+                self._extract(self.root)
+
+        def rewrite_before_scan(path, **kwargs):
+            self.assertEqual(path, pending)
+            stamp = path.stat()
+            path.write_bytes(self.replacement)
+            os.utime(path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+            return scan(path, **kwargs)
+
+        with patch.object(carving, "_scan_source", side_effect=rewrite_before_scan):
+            self.assertIn(pending.name, self._assert_refused_without_writes(self.root))
+
+    def test_report_only_candidate_reads_the_verified_bytes_after_seek(self):
+        with patch.object(carving, "_scan_source", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                carving.run_bounded_carving(self.source, self.output, kinds=["pdf"])
+        build = carving._build_candidate_entry
+
+        def rewrite_before_candidate_read(handle, **kwargs):
+            stamp = self.source.stat()
+            self.source.write_bytes(self.replacement)
+            os.utime(self.source, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+            return build(handle, **kwargs)
+
+        with patch.object(carving, "_build_candidate_entry", side_effect=rewrite_before_candidate_read):
+            report = carving.run_bounded_carving(self.source, self.output, kinds=["pdf"], resume=True)
+        self.assertEqual([row["sha256"] for row in report["entries"]], [hashlib.sha256(self.original).hexdigest()])
+
     def test_cli_refuses_other_root_and_preserves_original_evidence(self):
         second = self.root.parent / "second"
         second.mkdir()

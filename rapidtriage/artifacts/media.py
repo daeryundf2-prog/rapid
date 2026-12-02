@@ -350,10 +350,21 @@ class PillowCv2Compat:
         image_module = pillow_image()
         if image_module is None:
             return None
+        # 머리말이 한도를 넘으면 Pillow 에 열게 하지 않는다(경로가 있을 때만 잴 수 있다).
         if pixels_over_ceiling(Path(path), image_module):
             return None
+        return self.open_matrix(path)
+
+    def imdecode_bytes(self, blob: bytes):
+        """Pixels from in-memory bytes (``cv2.imdecode`` equivalent for the Pillow fallback)."""
+        return self.open_matrix(io.BytesIO(blob))
+
+    def open_matrix(self, source):
+        image_module = pillow_image()
+        if image_module is None:
+            return None
         try:
-            with open_evidence_image(image_module, path) as handle:
+            with open_evidence_image(image_module, source) as handle:
                 image = pillow_8bit_gray(handle)
                 if image.mode not in {"L", "RGB", "RGBA"}:
                     image = image.convert("RGBA" if "A" in image.getbands() else "RGB")
@@ -2565,13 +2576,44 @@ def decode_image(path: Path, content_format: str) -> tuple[object | None, str, s
     return None, "", error or "decoder returned no image"
 
 
-def pillow_decode_as_bgr(path: Path) -> tuple[object | None, str]:
+def decode_image_bytes(blob: bytes, content_format: str) -> tuple[object | None, str, str]:
+    """Decode pixels from bytes already in memory; nothing is written to disk.
+
+    Mirrors :func:`decode_image` for payloads carved out of a container (e.g. a
+    thumbcache cache entry), where no standalone image file exists on disk.
+    """
+    if content_format not in DECODABLE_IMAGE_FORMATS:
+        return None, "", ""
+    if isinstance(cv2, PillowCv2Compat):
+        image = cv2.imdecode_bytes(blob)
+        if image is not None:
+            return image, "pillow", ""
+        return None, "", "pillow decoder returned no image"
+    error = ""
+    try:
+        import numpy as np
+
+        image = cv2.imdecode(np.frombuffer(blob, dtype=np.uint8), cv2.IMREAD_UNCHANGED)
+    except Exception as exc:  # decoder errors are recorded, never fatal
+        image = None
+        error = f"{type(exc).__name__}: {exc}"[:200]
+    if image is not None:
+        return image, "opencv", ""
+    if Image is not None:
+        pillow_image, pillow_error = pillow_decode_as_bgr(io.BytesIO(blob))
+        if pillow_image is not None:
+            return pillow_image, "pillow", ""
+        error = error or pillow_error
+    return None, "", error or "decoder returned no image"
+
+
+def pillow_decode_as_bgr(source: Path | io.BytesIO) -> tuple[object | None, str]:
     try:
         import numpy as np
     except ImportError:
         return None, "numpy unavailable for Pillow fallback"
     try:
-        with open_evidence_image(pillow_image(), path) as handle:
+        with open_evidence_image(pillow_image(), source) as handle:
             handle.load()
             image = pillow_8bit_gray(handle)
             bands = image.getbands()

@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 from tests.test_parser_quality_registry import (
     REG_BINARY,
     REG_DWORD,
+    REG_QWORD,
     REG_SZ,
     HiveWriter,
     Key,
@@ -114,6 +115,35 @@ def ntuser_hive() -> bytes:
     usage = explorer.path("FeatureUsage")
     usage.path("AppSwitched").value(r"{6D809377-6AF0-444B-8957-A3773F02200E}\VeraCrypt\VeraCrypt.exe", REG_DWORD, (14).to_bytes(4, "little"))
     usage.path("AppLaunch").value("Microsoft.Windows.Explorer", REG_DWORD, (52).to_bytes(4, "little"))
+    return HiveWriter().build(root)
+
+
+RECENT_APP_GUID = "{A1B2C3D4-1111-2222-3333-444455556666}"
+RECENT_APP_SECOND_GUID = "{B2C3D4E5-2222-3333-4444-555566667777}"
+RECENT_ITEM_GUID = "{C3D4E5F6-3333-4444-5555-666677778888}"
+RECENT_APP_RUN = datetime(2024, 6, 7, 8, 9, 10, tzinfo=timezone.utc)
+RECENT_ITEM_ACCESS = datetime(2024, 6, 7, 8, 30, 0, tzinfo=timezone.utc)
+RECENT_APP_PATH = r"C:\Program Files\VeraCrypt\VeraCrypt.exe"
+RECENT_ITEM_PATH = r"C:\Users\alice\Documents\급여대장.xlsx"
+
+
+def recent_apps_ntuser_hive() -> bytes:
+    """NTUSER.DAT with ``Search\\RecentApps`` (two programs, one with a RecentItems file)."""
+    root = Key("ROOT")
+    recent = root.path(r"Software\Microsoft\Windows\CurrentVersion\Search\RecentApps")
+    app = recent.path(RECENT_APP_GUID)
+    app.value("AppId", REG_SZ, sz(r"{7C5A40EF-A0FB-4BFC-874A-C0F2E0B9FA8E}\VeraCrypt\VeraCrypt.exe"))
+    app.value("AppPath", REG_SZ, sz(RECENT_APP_PATH))
+    app.value("LaunchCount", REG_DWORD, (7).to_bytes(4, "little"))
+    app.value("LastAccessedTime", REG_QWORD, filetime(RECENT_APP_RUN).to_bytes(8, "little"))
+    item = app.path(f"RecentItems\\{RECENT_ITEM_GUID}")
+    item.value("Path", REG_SZ, sz(RECENT_ITEM_PATH))
+    item.value("DisplayName", REG_SZ, sz("급여대장.xlsx"))
+    item.value("LastAccessedTime", REG_QWORD, filetime(RECENT_ITEM_ACCESS).to_bytes(8, "little"))
+    # Second program: no AppPath, no LastAccessedTime, no RecentItems (the common minimal shape).
+    second = recent.path(RECENT_APP_SECOND_GUID)
+    second.value("AppId", REG_SZ, sz("Microsoft.Windows.Explorer"))
+    second.value("LaunchCount", REG_DWORD, (31).to_bytes(4, "little"))
     return HiveWriter().build(root)
 
 

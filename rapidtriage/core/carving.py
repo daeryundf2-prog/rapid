@@ -5,7 +5,9 @@ import hashlib
 import io
 import json
 import os
+import tempfile
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -51,7 +53,7 @@ RANGE_CLAIMING_REJECTIONS = frozenset({"eml-header-unterminated"})
 # Internal entry key: end of the range an entry claims (stripped before the entry is emitted).
 _CLAIM_END = "_claim_end"
 
-CARVE_CHECKPOINT_SCHEMA = "carve-checkpoint-v2"
+CARVE_CHECKPOINT_SCHEMA = "carve-checkpoint-v3"
 CARVE_CHECKPOINT_NAME = "rapidtriage-carve.checkpoint.json"
 CARVE_RESUME_AUDIT = "rapidtriage-carve.resume-audit.jsonl"
 
@@ -350,7 +352,7 @@ def run_bounded_carving(
     }
     sources = []
     source_stamps = {}
-    stat_errors = {}
+    source_errors = {}
     nested_output = output_dir.is_relative_to(source_root)
     for path in iter_carving_sources(source_root):
         if nested_output and (path in generated or (extract and path.is_relative_to(carved_dir))):
@@ -363,7 +365,7 @@ def run_bounded_carving(
             source_stamps[key] = _source_stamp(path.stat())
         except OSError as exc:
             source_stamps[key] = None
-            stat_errors[key] = str(exc)
+            source_errors[key] = f"stat-error:{exc}"
     sources.sort(key=lambda p: str(p).lower())
     scanned_hashes: dict[str, str] = {}
     completed_sources: set[str] = set()
@@ -372,30 +374,49 @@ def run_bounded_carving(
     scanned_files = 0
     scanned_bytes = 0
     resumed = False
-    if resume and checkpoint_path.is_file():
+    existing_extracts = carved_dir.is_dir() and any(carved_dir.iterdir())
+    if resume or existing_extracts:
         try:
-            state = _load_checkpoint(checkpoint_path, fingerprint, source_root, source_stamps, max_scan_bytes)
+            if checkpoint_path.is_file():
+                state = _load_checkpoint(checkpoint_path, fingerprint, source_root, source_stamps, max_scan_bytes)
+                scanned_hashes = state["scanned_sha256"]
+                if resume:
+                    completed_sources = set(state["completed_sources"])
+                    entries = list(state["entries"])
+                    skipped = list(state["skipped"])
+                    scanned_files = int(state["scanned_files"])
+                    scanned_bytes = int(state["scanned_bytes"])
+                    resumed = True
+            elif existing_extracts or (output_dir / "rapidtriage-carve.json").exists():
+                raise CarvingError("cannot resume: existing carving output has no input checkpoint")
         except CarvingError as exc:
-            event = {
-                "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
-                "event": "resume-refused",
-                "root": str(source_root),
-                "reason": str(exc),
-            }
-            with (output_dir / CARVE_RESUME_AUDIT).open("a", encoding="utf-8") as audit:
-                audit.write(json.dumps(event) + "\n")
+            if resume:
+                _audit_resume_refusal(output_dir, source_root, exc)
             raise
-        scanned_hashes = dict(state["scanned_sha256"])
-        completed_sources = set(state["completed_sources"])
-        entries = list(state["entries"])
-        skipped = list(state["skipped"])
-        scanned_files = int(state["scanned_files"])
-        scanned_bytes = int(state["scanned_bytes"])
-        resumed = True
 
     if not source_root.exists():
         raise CarvingError(f"carving root does not exist: {source_root}")
     output_dir.mkdir(parents=True, exist_ok=True)
+
+    def save_progress(*, complete: bool = False) -> None:
+        _write_checkpoint(
+            checkpoint_path, fingerprint, root=source_root, source_stamps=source_stamps,
+            scanned_hashes=scanned_hashes, completed_sources=completed_sources, entries=entries,
+            skipped=skipped, scanned_files=scanned_files, scanned_bytes=scanned_bytes,
+            complete=complete,
+        )
+
+    if not resumed:
+        for key, stamp in source_stamps.items():
+            if stamp is None or key in scanned_hashes:
+                continue
+            try:
+                with _open_source(source_root / key, stamp) as handle:
+                    scanned_hashes[key] = _hash_window(handle, min(stamp["size"], max_scan_bytes))
+            except OSError as exc:
+                source_errors[key] = f"read-error:{exc}"
+        # Bind even the very first extract to the entire input before publishing it.
+        save_progress()
     if extract:
         carved_dir.mkdir(parents=True, exist_ok=True)
     cap_reached = len(entries) >= max_candidates
@@ -409,15 +430,14 @@ def run_bounded_carving(
             completed_sources.add(source_key)
             continue
         stamp = source_stamps[source_key]
-        if stamp is None:
-            skipped.append({"path": str(path), "reason": f"stat-error:{stat_errors[source_key]}"})
+        if source_key in source_errors:
+            skipped.append({"path": str(path), "reason": source_errors[source_key]})
             completed_sources.add(source_key)
             continue
         if stamp["size"] <= 0:
             completed_sources.add(source_key)
             continue
         read_limit = min(stamp["size"], max_scan_bytes)
-        digest = hashlib.sha256()
         try:
             file_entries, file_scanned = _scan_source(
                 path,
@@ -429,30 +449,24 @@ def run_bounded_carving(
                 remaining=max_candidates - len(entries),
                 signatures=signatures,
                 expected_stamp=stamp,
-                hash_chunk=digest.update,
+                expected_sha256=scanned_hashes[source_key],
             )
-        except OSError as exc:
+        except (CarvingError, OSError) as exc:
+            if resumed:
+                refusal = CarvingError(f"cannot resume: cannot verify input source {path}: {exc}")
+                _audit_resume_refusal(output_dir, source_root, refusal)
+                raise refusal from exc
+            if isinstance(exc, CarvingError):
+                raise
             skipped.append({"path": str(path), "reason": f"read-error:{exc}"})
             completed_sources.add(source_key)
             continue
-        scanned_hashes[source_key] = digest.hexdigest()
         scanned_files += 1
         scanned_bytes += file_scanned
         entries.extend(file_entries)
         completed_sources.add(source_key)
         cap_reached = len(entries) >= max_candidates
-        _write_checkpoint(
-            checkpoint_path,
-            fingerprint,
-            root=source_root,
-            source_stamps=source_stamps,
-            scanned_hashes=scanned_hashes,
-            completed_sources=completed_sources,
-            entries=entries,
-            skipped=skipped,
-            scanned_files=scanned_files,
-            scanned_bytes=scanned_bytes,
-        )
+        save_progress()
 
     unprocessed = [
         {"path": str(path), "reason": "candidate-cap-reached"}
@@ -497,19 +511,7 @@ def run_bounded_carving(
         "skipped": report_skipped,
     }
     write_result(payload, output_dir / "rapidtriage-carve.json")
-    _write_checkpoint(
-        checkpoint_path,
-        fingerprint,
-        root=source_root,
-        source_stamps=source_stamps,
-        scanned_hashes=scanned_hashes,
-        completed_sources=completed_sources,
-        entries=entries,
-        skipped=skipped,
-        scanned_files=scanned_files,
-        scanned_bytes=scanned_bytes,
-        complete=True,
-    )
+    save_progress(complete=True)
     return payload
 
 
@@ -562,6 +564,31 @@ class _Claims:
             self.ranges[group] = [item for item in ranges if item[1] > below]
 
 
+@contextmanager
+def _open_source(path: Path, stamp: dict[str, int] | None):
+    with path.open("rb") as handle:
+        if stamp is not None and _source_stamp(os.fstat(handle.fileno())) != stamp:
+            raise CarvingError(f"input source changed before scan: {path}")
+        yield handle
+        if stamp is not None and (
+            _source_stamp(os.fstat(handle.fileno())) != stamp or _source_stamp(path.stat()) != stamp
+        ):
+            raise CarvingError(f"input source changed during scan: {path}")
+
+
+def _hash_window(handle, remaining: int, *, copy_to=None) -> str:
+    digest = hashlib.sha256()
+    while remaining:
+        chunk = handle.read(min(SCAN_CHUNK_BYTES, remaining))
+        if not chunk:
+            raise OSError("short read in carving input window")
+        digest.update(chunk)
+        if copy_to is not None:
+            copy_to.write(chunk)
+        remaining -= len(chunk)
+    return digest.hexdigest()
+
+
 def _scan_source(
     path: Path,
     *,
@@ -573,7 +600,7 @@ def _scan_source(
     remaining: int,
     signatures: Sequence[CarvingSignature],
     expected_stamp: dict[str, int] | None = None,
-    hash_chunk: Callable[[bytes], None] | None = None,
+    expected_sha256: str | None = None,
     check_cancel: Callable[[], None] | None = None,
     on_entry: Callable[[dict[str, object]], None] | None = None,
     count_rejected: bool = True,
@@ -607,17 +634,23 @@ def _scan_source(
     tail = b""
     base = 0  # file offset of buffer[0]
     claims = _Claims()
-    with path.open("rb") as handle:
-        if expected_stamp is not None and _source_stamp(os.fstat(handle.fileno())) != expected_stamp:
-            raise CarvingError(f"carving input changed before scan: {path}")
+    with _open_source(path, expected_stamp) as source, ExitStack() as stack:
+        handle = source
+        if expected_sha256 is not None:
+            # Candidate probes seek independently of the scanner. Serve every read from the
+            # same verified bytes, even if the original changes after the resume preflight.
+            handle = stack.enter_context(
+                tempfile.SpooledTemporaryFile(max_size=SCAN_CHUNK_BYTES, dir=output_dir.parent)
+            )
+            if _hash_window(source, read_limit, copy_to=handle) != expected_sha256:
+                raise CarvingError(f"input source changed before scan: {path}")
+            handle.seek(0)
         while True:
             if check_cancel is not None:
                 check_cancel()
             chunk = handle.read(min(SCAN_CHUNK_BYTES, read_limit - scanned))
             if not chunk:
                 break
-            if hash_chunk is not None:
-                hash_chunk(chunk)
             scanned += len(chunk)
             eof = scanned >= read_limit
             buffer = tail + chunk
@@ -692,10 +725,7 @@ def _scan_source(
             claims.prune(base - SCAN_OVERLAP_BYTES)
             if eof:
                 break
-        if expected_stamp is not None and (
-            scanned != read_limit or _source_stamp(os.fstat(handle.fileno())) != expected_stamp
-            or _source_stamp(path.stat()) != expected_stamp
-        ):
+        if expected_stamp is not None and scanned != read_limit:
             raise CarvingError(f"carving input changed during scan: {path}")
     if stats is not None and capped_kinds:
         stats.setdefault("rejection_capped_kinds", {})
@@ -1072,6 +1102,17 @@ def _source_stamp(info: os.stat_result) -> dict[str, int]:
     return {"size": info.st_size, "mtime_ns": info.st_mtime_ns, "device": info.st_dev, "inode": info.st_ino}
 
 
+def _audit_resume_refusal(output_dir: Path, root: Path, error: CarvingError) -> None:
+    event = {
+        "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+        "event": "resume-refused",
+        "root": str(root),
+        "reason": str(error),
+    }
+    with (output_dir / CARVE_RESUME_AUDIT).open("a", encoding="utf-8") as audit:
+        audit.write(json.dumps(event) + "\n")
+
+
 def _load_checkpoint(
     checkpoint_path: Path, fingerprint: str, root: Path,
     source_stamps: dict[str, dict[str, int] | None], max_scan_bytes: int,
@@ -1081,17 +1122,17 @@ def _load_checkpoint(
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
         raise CarvingError(
             f"cannot resume: carve checkpoint is unreadable ({exc}); "
-            "delete it or rerun without --resume"
+            "start a fresh carve in a new output directory"
         ) from exc
     if not isinstance(state, dict) or state.get("schema") != CARVE_CHECKPOINT_SCHEMA:
         raise CarvingError(
             "cannot resume: carve checkpoint schema mismatch; "
-            "delete it or rerun without --resume"
+            "start a fresh carve in a new output directory"
         )
     if state.get("config_fingerprint") != fingerprint:
         raise CarvingError(
             "cannot resume: carving options changed since the checkpoint was "
-            "written; delete it or rerun without --resume"
+            "written; start a fresh carve in a new output directory"
         )
     if state.get("root") != str(root) or not root.exists():
         raise CarvingError(f"cannot resume: input root does not match the checkpoint: {root}")
@@ -1102,31 +1143,20 @@ def _load_checkpoint(
         if key not in recorded or key not in source_stamps or recorded[key] != source_stamps[key]:
             raise CarvingError(f"cannot resume: input source changed: {root / key}")
     hashes = state.get("scanned_sha256")
-    if not isinstance(hashes, dict) or len(hashes) != state.get("scanned_files"):
+    if not isinstance(hashes, dict) or hashes.keys() != source_stamps.keys():
         raise CarvingError("cannot resume: missing checkpoint source hashes")
     for key, expected in hashes.items():
-        stamp = source_stamps.get(key)
-        if stamp is None:
-            raise CarvingError(f"cannot resume: missing input source identity: {key}")
+        stamp = source_stamps[key]
         path = root / key
-        remaining = min(stamp["size"], max_scan_bytes)
-        digest = hashlib.sha256()
+        if stamp is None:
+            raise CarvingError(f"cannot resume: missing input source identity: {path}")
         try:
-            with path.open("rb") as handle:
-                while remaining:
-                    chunk = handle.read(min(SCAN_CHUNK_BYTES, remaining))
-                    if not chunk:
-                        break
-                    remaining -= len(chunk)
-                    digest.update(chunk)
-                if (
-                    remaining or digest.hexdigest() != expected
-                    or _source_stamp(os.fstat(handle.fileno())) != stamp
-                    or _source_stamp(path.stat()) != stamp
-                ):
-                    raise CarvingError(f"cannot resume: input source changed: {path}")
-        except OSError as exc:
+            with _open_source(path, stamp) as handle:
+                actual = _hash_window(handle, min(stamp["size"], max_scan_bytes))
+        except (CarvingError, OSError) as exc:
             raise CarvingError(f"cannot resume: cannot verify input source {path}: {exc}") from exc
+        if actual != expected:
+            raise CarvingError(f"cannot resume: input source changed: {path}")
     return state
 
 

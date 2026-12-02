@@ -203,6 +203,42 @@ class ArchiveEntryApiTests(unittest.TestCase):
         self.assertEqual([entry["name"] for entry in page.json()["entries"]], [e["name"] for e in payload["entries"][2:5]])
         self.assertTrue(page.json()["has_next"])
 
+    def test_entry_list_counts_kinds_and_filters_by_name_and_kind(self) -> None:
+        """압축 안에 뭐가 들어 있는지: 종류별 개수는 전체 기준, 이름·종류 필터는 서버가 건다."""
+        whole = self.get("source-archive-entries", "case/bundle.zip").json()
+        counts = whole["kind_counts"]
+        self.assertEqual(whole["total"], whole["archive_total"])
+        self.assertEqual(sum(counts.values()), whole["archive_total"], "모든 항목이 한 종류에 든다")
+        self.assertGreaterEqual(counts.get("document", 0), 1)  # docs/notes.txt
+        self.assertEqual(counts.get("archive", 0), 1)  # inner.zip
+        self.assertGreaterEqual(counts.get("folder", 0), 1)  # folder/
+        self.assertEqual(whole["encrypted_count"], 1)  # secret/locked.txt
+
+        # 종류로 좁히기: 페이지를 넘기지 않고 서버가 전체 디렉터리에서 고른다.
+        documents = self.get("source-archive-entries", "case/bundle.zip", kind="document").json()
+        self.assertEqual(documents["total"], counts["document"])
+        self.assertTrue(all(entry["kind"] == "document" for entry in documents["entries"]))
+        # 종류별 개수는 필터와 무관하게 전체를 센다 — "무엇이 있나" 는 걸러도 그대로여야 한다.
+        self.assertEqual(documents["kind_counts"], counts)
+        self.assertEqual(documents["archive_total"], whole["archive_total"])
+
+        # 이름으로 찾기: 대소문자를 가리지 않는다.
+        found = self.get("source-archive-entries", "case/bundle.zip", name_contains="NOTES").json()
+        self.assertEqual([entry["name"] for entry in found["entries"]], ["docs/notes.txt"])
+        self.assertEqual(found["total"], 1)
+
+        # 두 조건은 함께 걸린다.
+        both = self.get(
+            "source-archive-entries", "case/bundle.zip", name_contains="notes", kind="image"
+        ).json()
+        self.assertEqual(both["entries"], [])
+        self.assertEqual(both["total"], 0)
+
+        # 없는 이름은 빈 목록이지 오류가 아니다.
+        none = self.get("source-archive-entries", "case/bundle.zip", name_contains="없는이름").json()
+        self.assertEqual(none["total"], 0)
+        self.assertFalse(none["has_next"])
+
     def test_guards_refuse_unsafe_requests(self) -> None:
         cases = {
             "traversal": (self.entry("../escape.txt"), 400, "parent traversal"),

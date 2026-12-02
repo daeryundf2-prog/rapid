@@ -1,0 +1,195 @@
+# Triage catalogue: macOS (artifacts/macos.py MacOsSystemArtifactsProvider; keys are the
+# details keys that provider actually emits — quarantine rows: extract_quarantine_rows,
+# TCC rows: extract_tcc_rows, LaunchAgent: collect_launch_agent_dir, user profile:
+# user_profile_record, APFS snapshot hint: build_apfs_snapshot_hint).
+families:
+- id: macos-quarantine
+  label: macOS 격리 기록 (Quarantine)
+  types:
+  - macos-quarantine-event
+  core_columns:
+  - key: timestamp
+    label: 내려받은 시각
+    format: time
+    ts_kind: quarantine-added
+  - key: agent_name
+    label: 받은 프로그램
+  - key: data_url
+    semantic: url
+    label: 파일 주소 (URL)
+    format: url
+  - key: origin_url
+    semantic: url
+    label: 출처 페이지 (URL)
+    format: url
+  - key: sender_name
+    semantic: person
+    label: 보낸 사람
+  - key: user
+    semantic: account
+    label: 사용자
+  aux_columns:
+  - key: source_path
+    semantic: path
+    label: 격리 DB 경로
+    format: path
+  - key: source_row_id
+    label: DB 행 번호
+    format: mono
+  - key: source_index
+    label: 수집 순번
+    format: number
+  rules: []
+- id: macos-tcc-permission
+  label: macOS 개인정보 권한 (TCC)
+  types:
+  - macos-tcc-permission
+  core_columns:
+  - key: service
+    label: 권한 종류
+    value_labels:
+      kTCCServiceScreenCapture: 화면 녹화
+      kTCCServiceMicrophone: 마이크
+      kTCCServiceCamera: 카메라
+      kTCCServiceAccessibility: 손쉬운 사용(입력 제어)
+      kTCCServiceAppleEvents: 다른 앱 제어 (AppleEvents)
+      kTCCServiceListenEvent: 입력 가로채기 (ListenEvent)
+      kTCCServicePostEvent: 입력 주입 (PostEvent)
+      kTCCServiceSystemPolicyAllFiles: 전체 디스크 접근
+      kTCCServiceSystemPolicyDesktopFolder: 데스크탑 폴더
+      kTCCServiceSystemPolicyDocumentsFolder: 서류 폴더
+      kTCCServiceSystemPolicyDownloadsFolder: 다운로드 폴더
+      kTCCServiceSystemPolicyNetworkVolumes: 네트워크 볼륨
+      kTCCServiceSystemPolicyRemovableVolumes: 이동식 볼륨
+      kTCCServiceAddressBook: 연락처
+      kTCCServicePhotos: 사진
+  - key: client
+    label: 권한 받은 앱
+  - key: allowed
+    label: 허용 여부
+  - key: last_modified_at
+    label: 권한 변경 시각
+    format: time
+    ts_kind: last-modified
+  - key: owner
+    semantic: account
+    label: 사용자
+  - key: scope
+    label: 적용 범위
+    value_labels:
+      user: 사용자
+      system: 시스템
+  - key: risk_flags
+    label: 위험 신호
+  - key: risk_score
+    label: 위험 점수
+    format: number
+  aux_columns:
+  - key: client_type
+    label: 앱 식별 방식
+    format: number
+  - key: auth_value
+    label: 권한 값(원문)
+    format: mono
+  - key: auth_reason
+    label: 허용 근거
+    format: mono
+  - key: auth_version
+    label: 권한 스키마 버전
+    format: mono
+  - key: prompt_count
+    label: 동의 요청 횟수
+    format: number
+  - key: indirect_object_identifier
+    label: 대상 식별자
+    format: mono
+  - key: flags
+    label: 플래그
+    format: mono
+  - key: source_path
+    semantic: path
+    label: TCC DB 경로
+    format: path
+  - key: source_index
+    label: 수집 순번
+    format: number
+  rules:
+  - antiforensics.scriptable_client_holds_a_privacy_permission
+- id: macos-launch-agent
+  label: macOS 자동 실행 (LaunchAgent)
+  types:
+  - macos-launch-agent
+  core_columns:
+  - key: label
+    label: 등록 이름 (Label)
+  - key: program
+    semantic: path
+    label: 실행 파일
+    format: path
+  - key: program_arguments
+    label: 실행 인자
+  - key: run_at_load
+    label: 로그인 시 자동 실행
+  - key: owner
+    semantic: account
+    label: 소유자
+  - key: modified_at
+    label: plist 파일 수정 시각
+    format: time
+    ts_kind: file-modified
+  - key: source_path
+    semantic: path
+    label: plist 경로
+    format: path
+  aux_columns:
+  - key: coverage_status
+    label: 해석 상태
+    value_labels:
+      parsed: 해석됨
+      inventory: 목록만
+  rules: []
+- id: macos-user-profile
+  label: macOS 사용자 계정
+  types:
+  - macos-user-profile
+  core_columns:
+  - key: user_name
+    semantic: account
+    label: 사용자 이름
+  - key: home_path
+    semantic: path
+    label: 홈 디렉터리
+    format: path
+  - key: modified_at
+    label: 홈 디렉터리 수정 시각
+    format: time
+    ts_kind: file-modified
+  aux_columns:
+  - key: source_path
+    semantic: path
+    label: 원본 경로
+    format: path
+  rules: []
+- id: macos-apfs-snapshot
+  label: macOS APFS 스냅샷 흔적
+  types:
+  - macos-apfs-snapshot-hint
+  core_columns:
+  - key: source_relative_path
+    semantic: path
+    label: 증거 내 경로
+    format: path
+  - key: is_directory
+    label: 디렉터리 여부
+  - key: modified_at
+    label: 파일 수정 시각
+    format: time
+    ts_kind: file-modified
+  - key: source_path
+    semantic: path
+    label: 전체 경로
+    format: path
+  aux_columns:
+  - key: validation_guidance
+    label: 검증 안내
+  rules: []

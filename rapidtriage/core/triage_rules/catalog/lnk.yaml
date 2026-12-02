@@ -184,6 +184,21 @@ families:
     label: Droid 볼륨 ID
     format: mono
   aux_columns:
+  # 앱 이름은 AppID(실행 파일 경로의 CRC-64)를 증거 속 바로가기 대상과 맞춰 얻는다.
+  # 못 맞추면 이름이 비므로, 왜 비었는지와 무엇을 근거로 채웠는지를 같이 둔다.
+  - key: application_path
+    semantic: path
+    label: 앱 실행 파일 경로
+    format: path
+  - key: application_name_status
+    label: 앱 이름 확인 상태
+    value_labels:
+      matched: 증거 속 실행 파일과 일치
+      appid-not-matched-in-evidence: 증거에서 해당 실행 파일을 찾지 못함
+  - key: application_name_basis
+    label: 앱 이름 근거
+    value_labels:
+      crc64-appid-of-shortcut-target: 바로가기 대상 경로의 CRC-64 일치
   - key: destlist_file_droid
     label: Droid 파일 ID
     format: mono

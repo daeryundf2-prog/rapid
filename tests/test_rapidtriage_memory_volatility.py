@@ -132,6 +132,52 @@ class RapidTriageMemoryVolatilityTests(unittest.TestCase):
             self.assertEqual(crash["details"]["memory_file_kind"], "crash-dump")
             self.assertIn("process-string-candidate", crash["details"]["risk_flags"])
 
+    def test_memory_rows_get_their_own_columns_not_the_crash_dump_ones(self) -> None:
+        """메모리 이미지에서 뽑은 행은 크래시 덤프가 아니다: 프로세스·PID·명령줄·연결 주소가 열이어야 한다."""
+        from rapidtriage.core.triage_rules.engine import load_catalog
+
+        families = {family["id"]: family for family in load_catalog().families}
+        memory = families["memory-row"]
+        self.assertEqual(
+            memory["types"],
+            ["memory-process", "memory-cmdline", "memory-network", "memory-malfind", "memory-artifact"],
+        )
+        core = [column["key"] for column in memory["core_columns"]]
+        # normalize_row(artifacts/memory.py) 가 채우는 값들이 기본 열이어야 한다.
+        for key in ("process_name", "pid", "ppid", "command_line", "local_address", "foreign_address", "risk_flags"):
+            self.assertIn(key, core, key)
+        # 덤프 전용 키는 여기 없다 — 메모리 행에서는 언제나 빈칸이었다.
+        for key in ("exception_code", "exception_address", "exception_thread_id", "module_count"):
+            self.assertNotIn(key, core, key)
+
+        crash = families["crash-dump"]
+        # 크래시 덤프 계열은 prefix 로 memory-* 를 쓸어 담지 않고 자기 유형만 가진다.
+        self.assertIsNone(crash.get("prefixes"))
+        self.assertIn("crash-dump-indicators", crash["types"])
+        self.assertIn("memory-dump-indicators", crash["types"])
+        self.assertNotIn("memory-process", crash["types"])
+
+        # 페이지파일·하이버네이션도 자기 계열을 갖는다: 어떤 파일인지와 안에서 찾은 후보 수가 열이다.
+        disk = families["disk-memory-file"]
+        self.assertEqual(disk["types"], ["disk-memory-file-indicators"])
+        disk_core = [column["key"] for column in disk["core_columns"]]
+        for key in (
+            "memory_file_kind",
+            "url_candidate_count",
+            "private_browsing_candidate_count",
+            "search_query_candidate_count",
+            "risk_flags",
+        ):
+            self.assertIn(key, disk_core, key)
+
+        # 메모리에서 복원한 카카오톡 메시지도 계열을 갖는다: 본문·대화방·보낸이·삭제 표시.
+        kakao = families["kakaotalk-memory"]
+        self.assertEqual(kakao["prefixes"], ["kakaotalk-memory-"])
+        self.assertIn("kakaotalk-memory", kakao["kinds"])
+        kakao_core = [column["key"] for column in kakao["core_columns"]]
+        for key in ("message", "chat_id", "author_id", "deleted"):
+            self.assertIn(key, kakao_core, key)
+
 
 def write_volatility_fixtures(root: Path) -> None:
     (root / "windows.pslist.json").write_text(

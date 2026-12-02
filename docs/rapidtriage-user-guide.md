@@ -418,7 +418,8 @@ When you use `rapidtriage run`, the Windows collectors are wired into the case w
 - Structural header validation emits `false-positive-rejected` rows (with `rejected_reason`) instead of silently dropping or blindly trusting raw signature hits.
 - Source files are scanned in overlapping 8 MiB chunks so headers straddling chunk boundaries are still found and memory stays bounded.
 - `--extract` writes carved bytes under `<dir>/carved/`.
-- `--resume` checks the resolved input root, carving options, and matching source files against `rapidtriage-carve.checkpoint.json`. It verifies file identity, size, and modification time, then rehashes the bounded scan window of every previously scanned file before reusing results. Refusals are appended to `rapidtriage-carve.resume-audit.jsonl`. For a different input or a v1 checkpoint, start a fresh carve in a new output directory.
+- Before the first extract, `carve` saves the resolved input root, carving options, and source identities in `rapidtriage-carve.checkpoint.json`. The SHA-256 digest for each readable, matching source covers the first `--max-scan-bytes` bytes or the entire file if shorter. The scan reads from a verified copy of that window and can use temporary space in the output directory for one window at a time.
+- `--resume` verifies those identities, including files still waiting to be scanned, before reusing results. An input mismatch or existing extracts without a checkpoint cause a refusal recorded in `rapidtriage-carve.resume-audit.jsonl`. For a different input or a v1 or v2 checkpoint, start a fresh carve in a new output directory.
 - `rapidtriage run --carve` attaches the same bounded stage to a triage run and records it in run checkpoints and the summary JSON.
 
 Carving here is a bounded triage aid: it does not know whether bytes came from unallocated space, and `validated` means signature/length consistency — not file-content verification.

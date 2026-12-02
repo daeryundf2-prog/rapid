@@ -300,6 +300,89 @@ class SetupApiTests(unittest.TestCase):
         self.assertEqual(len({entry["line_number"] for entry in first}), 2)
         self.assertFalse(details["scan_truncated"])
 
+    def test_each_device_gets_its_own_row_in_the_usb_family_keys(self) -> None:
+        """SetupAPI 의 장치가 레지스트리 USB 행 옆에 설 수 있어야 한다 (한 묶음)."""
+        storage = (
+            ">>>  [Device Install - USBSTOR\\Disk&Ven_SanDisk&Prod_Cruzer&Rev_1.00\\AA11BB22&0]\r\n"
+            ">>>  2024/03/05 08:00:00.000: Section start\r\n"
+            "<<<  [2024/03/05 08:00:10.000: Section end]\r\n"
+            "<<<  [Exit Status(0x00000000)]\r\n\r\n"
+        )
+        self.log.write_bytes((storage + setupapi_section(7)).encode("ascii"))
+
+        records = list(system.collect_setupapi_usb_artifacts(self.log.parent))
+        kinds = [record.artifact_type for record in records]
+        self.assertEqual(kinds[0], "usb-setupapi-device-install-candidate", "로그 단위 요약은 그대로")
+        devices = [record for record in records if record.artifact_type == "usb-setupapi-device"]
+        self.assertEqual(len(devices), 2, "장치마다 한 행")
+
+        by_serial = {str(record.details["serial_number"]): record.details for record in devices}
+        flash = by_serial["AA11BB22&0"]
+        # The USB family reads exactly these keys, so this row and the registry's line up.
+        self.assertEqual(flash["vendor"], "SanDisk")
+        self.assertEqual(flash["product"], "Cruzer")
+        self.assertEqual(flash["revision"], "1.00")
+        self.assertEqual(flash["device_type"], "usb-storage")
+        self.assertEqual(flash["first_install_at"], "2024-03-05T08:00:00.000")
+        self.assertEqual(flash["timestamp"], flash["first_install_at"])
+        self.assertIn("usb-storage-device-candidate", flash["risk_flags"])
+        self.assertEqual(flash["evidence_source"], "setupapi.dev.log")
+
+        # A non-storage device still gets a row, with its VID/PID.
+        other = by_serial["UNIT7"]
+        self.assertEqual((other["vid"], other["pid"]), ("1234", "0007"))
+        self.assertEqual(other["device_type"], "usb-device")
+        self.assertNotIn("usb-storage-device-candidate", other["risk_flags"])
+
+    def test_the_usb_family_claims_the_new_type_and_shows_연결_시각(self) -> None:
+        from rapidtriage.core.triage_rules.engine import load_catalog
+
+        family = next(item for item in load_catalog().families if item["id"] == "usb")
+        self.assertIn("usb-setupapi-device", family["types"])
+        core = [column["key"] for column in family["core_columns"]]
+        # "언제 꽂았나" was behind the column menu.
+        for key in ("last_arrival_at", "last_removal_at", "drive_letters"):
+            self.assertIn(key, core)
+        aux = [column["key"] for column in family["aux_columns"]]
+        self.assertNotIn("drive_letters", aux)
+        # The serial still carries the device semantic that ties the three sources in 통합 보기.
+        serial = next(column for column in family["core_columns"] if column["key"] == "serial_number")
+        self.assertEqual(serial["semantic"], "device")
+        self.assertIn("usb_serial_number", serial["aliases"])
+
+
+class UsbEventLogTests(unittest.TestCase):
+    """이벤트 로그의 연결·분리 기록도 USB 묶음에 들어온다."""
+
+    def test_connect_and_disconnect_providers_are_usb_device_events(self) -> None:
+        from rapidtriage.artifacts.windows.eventlog import (
+            event_category_for,
+            event_message_template,
+        )
+
+        cases = [
+            ("Microsoft-Windows-DriverFrameworks-UserMode", "Microsoft-Windows-DriverFrameworks-UserMode/Operational", "2003"),
+            ("Microsoft-Windows-DriverFrameworks-UserMode", "Microsoft-Windows-DriverFrameworks-UserMode/Operational", "2100"),
+            ("Microsoft-Windows-DriverFrameworks-UserMode", "Microsoft-Windows-DriverFrameworks-UserMode/Operational", "2102"),
+            ("Microsoft-Windows-Partition", "Microsoft-Windows-Partition/Diagnostic", "1006"),
+        ]
+        for provider, channel, event_id in cases:
+            with self.subTest(provider=provider, event_id=event_id):
+                category, _description = event_category_for(event_id, channel, provider)
+                self.assertEqual(category, "usb-device-event")
+                template = event_message_template(provider, event_id, category)
+                self.assertTrue(template, "연결·분리 이벤트에 읽을 수 있는 문장이 있어야 한다")
+                # The device identifier is what ties the event to the registry row and SetupAPI.
+                self.assertRegex(template, r"\{(InstanceId|DeviceGuid)")
+
+        # Kernel-PnP was already recognised and stays so.
+        self.assertEqual(event_category_for("410", "System", "Microsoft-Windows-Kernel-PnP")[0], "usb-device-event")
+        # An unrelated provider is not swept in.
+        self.assertNotEqual(
+            event_category_for("8001", "Microsoft-Windows-WLAN-AutoConfig/Operational", "Microsoft-Windows-WLAN-AutoConfig")[0],
+            "usb-device-event",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
