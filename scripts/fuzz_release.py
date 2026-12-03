@@ -15,6 +15,7 @@ and timeouts are recorded in the worker log and incomplete.md.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -82,11 +83,32 @@ def reduce_value(check, value: int, line: int, deadline: float) -> int:
     return value
 
 
-def save_case(
-    folder: Path, name: str, check, value: int, line: int, deadline: float
-) -> None:
+def package_sha256(package: Path) -> str:
+    """Hash package-relative names and contents, including runtime data and native modules."""
+    digest = hashlib.sha256()
+    for path in sorted(package.rglob("*")):
+        relative = path.relative_to(package)
+        if "__pycache__" in relative.parts or not path.is_file():
+            continue
+        file_hash = hashlib.sha256()
+        with path.open("rb") as source:
+            for block in iter(lambda: source.read(1024 * 1024), b""):
+                file_hash.update(block)
+        digest.update(relative.as_posix().encode("utf-8") + b"\0" + file_hash.digest())
+    return digest.hexdigest()
+
+
+def package_receipt() -> dict[str, str]:
     import rapidtriage
 
+    path = Path(rapidtriage.__file__).resolve()
+    return {"package_file": str(path), "package_sha256": package_sha256(path.parent)}
+
+
+def save_case(
+    folder: Path, name: str, check, value: int, line: int, deadline: float,
+    *, receipt: dict[str, str] | None = None,
+) -> None:
     reduced = reduce_value(check, value, line, deadline)
     failure = mismatch(check, reduced)
     if failure is None or failure[0] != line:
@@ -101,7 +123,7 @@ def save_case(
     )
     # WHY: The local receipt identifies the campaign installation even after the unittest is copied.
     (folder / "release-package.json").write_text(
-        json.dumps({"package_file": str(Path(rapidtriage.__file__).resolve())}) + "\n", encoding="utf-8"
+        json.dumps(receipt if receipt is not None else package_receipt()) + "\n", encoding="utf-8"
     )
     test_path = folder / test
     replay_path = test_path.relative_to(ROOT) if test_path.is_relative_to(ROOT) else test_path
@@ -118,6 +140,10 @@ def save_case(
 def replay_case(test: Path) -> int:
     receipt = json.loads(test.with_name("release-package.json").read_text(encoding="utf-8"))
     expected = Path(receipt["package_file"]).resolve(strict=True)
+    if not receipt.get("package_sha256"):
+        raise ValueError("The campaign receipt has no package content digest")
+    if package_sha256(expected.parent) != receipt["package_sha256"]:
+        raise ValueError("The campaign package contents changed")
     sys.path.insert(0, str(expected.parent.parent))
     import rapidtriage
 
@@ -211,6 +237,7 @@ def check_console(folder: Path, deadline: float) -> tuple[list[str], int]:
 def campaign(minutes: float, seed: int, folder: Path) -> int:
     import rapidtriage
 
+    receipt = package_receipt()
     # WHY: The checkout supplies the known-answer bytes even when the installed package ships its own tests.
     sys.path.insert(0, str(ROOT))
     from tests.release_properties import TARGETS
@@ -231,7 +258,7 @@ def campaign(minutes: float, seed: int, folder: Path) -> int:
             failure = mismatch(check, value)
             counts[name] += 1
             if failure and (name, failure[0]) not in seen:
-                save_case(folder, name, check, value, failure[0], deadline)
+                save_case(folder, name, check, value, failure[0], deadline, receipt=receipt)
                 seen.add((name, failure[0]))
         rounds += 1
     if set(counts) != set(TARGETS):

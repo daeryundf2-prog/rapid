@@ -96,10 +96,26 @@ class ReleasePropertyTests(unittest.TestCase):
                 self.assertEqual(replay.returncode, 1, replay.stdout + replay.stderr)
                 self.assertIn("FAILED (failures=1)", replay.stderr)
                 self.assertIn("target_path", replay.stderr)
+            decoder = Path("artifacts/windows/recent_files.py")
+            shutil.copyfile(root / "rapidtriage" / decoder, package / decoder)
+            replaced = run(*args, pythonpath=release)
+            self.assertEqual(replaced.returncode, 2, replaced.stdout + replaced.stderr)
+            self.assertIn("package contents changed", replaced.stderr)
             package.rename(release / "moved-package")
             unavailable = run(*args, pythonpath=root)
             self.assertEqual(unavailable.returncode, 2, unavailable.stderr)
             self.assertIn("Cannot replay campaign finding", unavailable.stderr)
+
+    def test_replay_requires_a_content_digest_in_the_receipt(self):
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)
+            package_file = folder / "__init__.py"
+            package_file.touch()
+            (folder / "release-package.json").write_text(
+                json.dumps({"package_file": str(package_file)}), encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "no package content digest"):
+                fuzz_release.replay_case(folder / "test_release.py")
 
     def test_missing_console_suite_and_missing_dependencies_are_distinct(self):
         with (
