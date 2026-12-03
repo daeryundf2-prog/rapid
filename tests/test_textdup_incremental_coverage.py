@@ -59,6 +59,26 @@ class IncrementalTextCoverageTests(unittest.TestCase):
         self.assertEqual(self.check_report(fresh, "ready")["evaluated_pair_count"], 3)
         self.assertEqual(fresh["duplicate_content_manifest"]["fuzzy_text_group_count"], 1)
 
+    def test_delta_duplicate_paths_and_fingerprints_match_fresh_scan(self):
+        self.scan(resume=False)
+        for name in ("a.txt", "b.txt"):
+            (self.root / name).write_text("matching synthetic delta text", encoding="ascii")
+        delta = self.scan()
+        representative = self.root.resolve() / "a.txt"
+        expected_paths = [str(representative), str(self.root.resolve() / "b.txt")]
+        for key in ("duplicate_content_groups", "fuzzy_text_duplicate_groups"):
+            with self.subTest(group=key):
+                self.assertEqual(delta[key][0]["paths"], expected_paths)
+                self.assertEqual(delta[key][0]["representative_path"], str(representative))
+        (self.root / "extra.pdf").write_bytes(b"%PDF-1.4")
+        self.scan()
+        self.assertTrue(Path(delta["fuzzy_text_duplicate_groups"][0]["representative_path"]).is_file())
+        fresh = self.scan(resume=False)
+        for key in ("duplicate_content_groups", "fuzzy_text_duplicate_groups"):
+            self.assertEqual(delta[key], fresh[key])
+        for key in ("groups", "fuzzy_text_groups", "group_head_hash", "fuzzy_text_group_head_hash"):
+            self.assertEqual(delta["duplicate_content_manifest"][key], fresh["duplicate_content_manifest"][key])
+
     def test_successive_deletions_keep_the_original_comparison_snapshot(self):
         (self.root / "b.txt").write_bytes((self.root / "a.txt").read_bytes())
         original = self.scan(resume=False)

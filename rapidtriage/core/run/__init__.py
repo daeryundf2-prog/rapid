@@ -1239,6 +1239,7 @@ def _run_triage_stages(
             delta_files_payload = (
                 run_files_scan(
                     derive_child_input_root(input_root, evidence_delta_context.scope_root),
+                    duplicate_report_root=evidence_delta_context.source_root,
                     categories=profile.file_scan_categories,
                     path_contains=profile.file_scan_path_contains or None,
                     limit=run_scan_limit,

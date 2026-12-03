@@ -1013,6 +1013,7 @@ def run_files_scan(
     hide_known_good: bool = False,
     known_good_max_hash_bytes: int = DEFAULT_KNOWN_GOOD_MAX_HASH_BYTES,
     inventory_all_files: bool = False,
+    duplicate_report_root: Path | None = None,
 ) -> dict[str, object]:
     """Scan files; ``inventory_all_files`` also records every non-candidate
     file in ``inventory`` (lightweight rows for the case DB file_record)."""
@@ -1066,7 +1067,9 @@ def run_files_scan(
     duplicate_stats: dict[str, object] = {}
     fuzzy_stats: dict[str, object] = {}
     hashes_by_path: dict[str, dict[str, str]] = {}
-    duplicate_groups = build_duplicate_content_groups(visible_candidates, stats=duplicate_stats, hashes_by_path=hashes_by_path)
+    duplicate_groups = build_duplicate_content_groups(
+        visible_candidates, stats=duplicate_stats, hashes_by_path=hashes_by_path, report_root=duplicate_report_root,
+    )
     # Hashes computed for duplicate detection are recorded on the candidate
     # (case DB file_record/hash_record use them; nothing is hashed twice).
     for candidate, candidate_payload in zip(visible_candidates, candidate_payloads):
@@ -1077,7 +1080,9 @@ def run_files_scan(
     # Remember which unchanged rows can participate in a later delta comparison.
     # A cap or read error leaves eligibility unknown.
     text_status: dict[str, str] = {}
-    fuzzy_text_groups = build_fuzzy_text_duplicate_groups(visible_candidates, stats=fuzzy_stats, text_status=text_status)
+    fuzzy_text_groups = build_fuzzy_text_duplicate_groups(
+        visible_candidates, stats=fuzzy_stats, text_status=text_status, report_root=duplicate_report_root,
+    )
     for row in candidate_payloads:
         row["fuzzy_text_eligibility"] = text_status.get(row["path"], "ineligible")
     fuzzy_stats["collection_limit_excluded_file_count"] = exclusions["reasons"].get("limit", 0)
@@ -2883,6 +2888,13 @@ def first_contains(text: str, values: Iterable[str]) -> str | None:
     return None
 
 
+def _duplicate_report_path(candidate: FileCandidate, report_root: Path | None) -> str:
+    """Identify a delta-scope file by its path in the evidence for reporting and hashing group membership."""
+    if report_root is None:
+        return candidate.path
+    return str(report_root / candidate.relative_path)
+
+
 def build_duplicate_content_groups(
     candidates: Sequence[FileCandidate],
     *,
@@ -2891,6 +2903,7 @@ def build_duplicate_content_groups(
     max_groups: int = 0,
     stats: dict[str, object] | None = None,
     hashes_by_path: dict[str, dict[str, str]] | None = None,
+    report_root: Path | None = None,
 ) -> list[dict[str, object]]:
     """Hash-identical groups among same-size candidates.
 
@@ -2940,7 +2953,7 @@ def build_duplicate_content_groups(
         if len(bucket) < 2:
             continue
         sorted_bucket = sorted(bucket, key=lambda candidate: (candidate.path.lower(), candidate.modified_epoch))
-        paths = [candidate.path for candidate in sorted_bucket[:20]]
+        paths = [_duplicate_report_path(candidate, report_root) for candidate in sorted_bucket[:20]]
         group_core = {
             "sha256": sha256,
             "size": sorted_bucket[0].size,
@@ -2954,7 +2967,7 @@ def build_duplicate_content_groups(
                 "group_fingerprint": group_fingerprint,
                 "file_count": len(sorted_bucket),
                 "size": sorted_bucket[0].size,
-                "representative_path": sorted_bucket[0].path,
+                "representative_path": paths[0],
                 "representative_name": sorted_bucket[0].name,
                 "paths": paths,
                 "truncated_paths": len(sorted_bucket) > 20,
@@ -3000,6 +3013,7 @@ def build_fuzzy_text_duplicate_groups(
     ratio_char_budget: int = FUZZY_TEXT_RATIO_CHAR_BUDGET,
     ratio_pair_work_limit: int = FUZZY_TEXT_RATIO_PAIR_WORK_LIMIT,
     ratio_work_budget: int = FUZZY_TEXT_RATIO_WORK_BUDGET,
+    report_root: Path | None = None,
     stats: dict[str, object] | None = None,
     text_status: dict[str, str] | None = None,
 ) -> list[dict[str, object]]:
@@ -3070,7 +3084,7 @@ def build_fuzzy_text_duplicate_groups(
         if len(component) < 2:
             continue
         members = sorted((text_items[index] for index in component), key=lambda item: item["candidate"].path.lower())
-        paths = [item["candidate"].path for item in members[:20]]
+        paths = [_duplicate_report_path(item["candidate"], report_root) for item in members[:20]]
         group_core = {
             "paths": paths,
             "normalized_sha256_values": [item["normalized_sha256"] for item in members],
@@ -3083,7 +3097,7 @@ def build_fuzzy_text_duplicate_groups(
                 "group_id": f"textdup-{group_fingerprint[:16]}",
                 "group_fingerprint": group_fingerprint,
                 "file_count": len(members),
-                "representative_path": representative.path,
+                "representative_path": paths[0],
                 "representative_name": representative.name,
                 "paths": paths,
                 "truncated_paths": len(members) > 20,
