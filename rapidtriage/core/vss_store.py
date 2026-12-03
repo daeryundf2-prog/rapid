@@ -271,30 +271,44 @@ class CatalogResult:
 
 
 def parse_vss_catalog(data: bytes, *, max_shadow_copies: int = MAX_SHADOW_COPIES) -> CatalogResult:
-    """Catalog blocks stored back to back (the layout of the catalog metadata file).
+    """Follow the catalog's volume-offset links from the first metadata block.
 
-    Parsing stops at the first block that is not a VSS catalog block; whatever was
-    decoded before it is kept and ``status`` says what stopped it. Never invents an
-    entry: a store identifier of all zeroes or an unknown entry type ends the block.
+    A zero link ends the chain. Each nonzero link must uniquely identify a
+    complete catalog block in the bounded file prefix. Entries decoded before
+    a missing, ambiguous, cyclic or truncated link remain in the result, with
+    a status explaining why the walk stopped. A short first block can still
+    supply complete entries and is explicitly reported as truncated.
     """
     result = CatalogResult()
     if not data:
         return CatalogResult(status="empty-file")
     if not _is_vss_identifier(data):
         return CatalogResult(status="not-a-vss-catalog")
+    if len(data) < RECORD_BYTES:
+        return CatalogResult(status="truncated-last-block")
+    scan_length = min(len(data), MAX_CATALOG_BLOCKS * BLOCK_BYTES)
+    if scan_length < len(data):
+        result.truncated = True
+        result.truncated_reason = f"catalog-block-limit-{MAX_CATALOG_BLOCKS}"
     by_identifier: dict[str, CatalogEntry] = {}
+    # Header links are volume offsets, whereas catalog_entry_offset is a byte
+    # offset in the extracted file. Index headers so a link can skip slack or
+    # cross non-contiguous volume extents without confusing the two spaces.
+    file_offsets: dict[int, int | None] = {}
+    for pos in range(0, scan_length - RECORD_BYTES + 1, BLOCK_BYTES):
+        if _is_vss_identifier(data, pos) and _u32(data, pos + 20) == RECORD_TYPE_CATALOG_BLOCK:
+            volume_offset = _u64(data, pos + 32)
+            file_offsets[volume_offset] = None if volume_offset in file_offsets else pos
+    visited: set[int] = set()
     offset = 0
-    while offset + RECORD_BYTES <= len(data):
+    while offset + RECORD_BYTES <= scan_length:
+        visited.add(offset)
         block = data[offset : offset + BLOCK_BYTES]
         if not _is_vss_identifier(block):
             result.status = "corrupt-block-header"
             break
         if _u32(block, 20) != RECORD_TYPE_CATALOG_BLOCK:
             result.status = "unexpected-block-record-type"
-            break
-        if result.block_count >= MAX_CATALOG_BLOCKS:
-            result.truncated = True
-            result.truncated_reason = f"catalog-block-limit-{MAX_CATALOG_BLOCKS}"
             break
         if len(block) < BLOCK_BYTES:
             result.block_count += 1
@@ -304,7 +318,22 @@ def parse_vss_catalog(data: bytes, *, max_shadow_copies: int = MAX_SHADOW_COPIES
         result.block_count += 1
         if _parse_catalog_block(block, offset, result, by_identifier, max_shadow_copies):
             break
-        offset += BLOCK_BYTES
+        next_volume_offset = _u64(block, 40)
+        if next_volume_offset == 0:
+            # Retain the malformed trailing-header diagnostic, without decoding
+            # any trailing entries after the end of the active chain.
+            trailer = offset + BLOCK_BYTES
+            if trailer + RECORD_BYTES <= scan_length and not _is_vss_identifier(data, trailer):
+                result.status = "corrupt-block-header"
+            break
+        next_offset = file_offsets.get(next_volume_offset)
+        if next_offset is None or next_offset in visited:
+            result.status = "unresolved-catalog-link" if next_offset is None else "catalog-link-cycle"
+            break
+        if next_offset + BLOCK_BYTES > scan_length:
+            result.status = "truncated-linked-block"
+            break
+        offset = next_offset
     if result.status == "parsed" and not result.shadow_copies:
         result.status = "no-shadow-copies"
     return result
@@ -433,6 +462,7 @@ def read_store_information(path: Path, *, scan_blocks: int = STORE_HEADER_SCAN_B
                     continue
                 fields = parse_vss_store_information(block)
                 fields["store_header_block_index"] = index
+                fields["store_header_file_offset"] = index * BLOCK_BYTES
                 return fields
     except OSError as exc:
         return {"store_information_status": f"unreadable: {type(exc).__name__}"}

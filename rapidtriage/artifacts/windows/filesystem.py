@@ -17,8 +17,9 @@ from pathlib import Path
 from typing import BinaryIO
 
 from ...core import collection_index
+from ...core.content_signatures import ARCHIVE_MAGIC_RULES, WINDOWS_PE_KIND
 from ...core.extraction_failures import ADS_SOURCE_ID, iter_recovered_ads_rows
-from ...core.filetime import filetime_to_iso_7
+from ...core.filetime import FILETIME_TICKS_PER_SECOND, filetime_to_iso_7
 from ...core.forensic_accuracy import build_accuracy_gate
 from ...core.models import ArtifactRecord
 from ...core.native_engines import PYTHON as PYTHON_ENGINE
@@ -117,7 +118,7 @@ MFT_RUNLIST_PREVIEW_BYTE_LIMIT = 256
 MFT_RUNLIST_PREVIEW_RUN_LIMIT = 64
 WINDOWS_PATH_RE = re.compile(r"(?i)(?:[a-z]:\\|\\\\|\\device\\)[^\x00\r\n\t\"'<>|]{4,260}")
 FILE_SIGNATURES: tuple[dict[str, object], ...] = (
-    {"kind": "windows-pe", "signature": b"MZ", "expected_extensions": {".exe", ".dll", ".sys", ".scr", ".cpl", ".ocx"}},
+    {"kind": WINDOWS_PE_KIND, "signature": b"MZ", "expected_extensions": {".exe", ".dll", ".sys", ".scr", ".cpl", ".ocx"}},
     {"kind": "pdf", "signature": b"%PDF", "expected_extensions": {".pdf"}},
     {"kind": "png", "signature": b"\x89PNG\r\n\x1a\n", "expected_extensions": {".png"}},
     {"kind": "jpeg", "signature": b"\xff\xd8\xff", "expected_extensions": {".jpg", ".jpeg", ".jpe"}},
@@ -682,7 +683,7 @@ def ads_risk_flags(
         flags.append("ads-suspicious-stream-name")
     if detected:
         flags.append("ads-embedded-file-signature")
-        if detected.get("kind") == "windows-pe":
+        if detected.get("kind") == WINDOWS_PE_KIND:
             flags.append("ads-executable-payload-candidate")
     if any(term in lowered_preview for term in ("powershell", "encodedcommand", "cmd.exe", "wscript", "mshta")):
         flags.append("ads-script-payload-candidate")
@@ -732,7 +733,7 @@ def ads_review_priority(
     zone_fields: Mapping[str, str],
     host_present: bool,
 ) -> str:
-    if detected and detected.get("kind") == "windows-pe":
+    if detected and detected.get("kind") == WINDOWS_PE_KIND:
         return "high-review-embedded-executable-stream"
     if Path(stream_name).suffix.lower() in ADS_SUSPICIOUS_STREAM_SUFFIXES:
         return "high-review-script-or-executable-stream"
@@ -1100,13 +1101,10 @@ CONTENT_MAGIC_RULES: tuple[tuple[str, int, tuple[bytes, ...]], ...] = (
     ("png", 0, (b"\x89PNG\r\n\x1a\n",)),
     ("gif", 0, (b"GIF87a", b"GIF89a")),
     ("pdf", 0, (b"%PDF",)),
-    ("windows-pe", 0, (b"MZ",)),
+    (WINDOWS_PE_KIND, 0, (b"MZ",)),
     ("ole-cfb", 0, (b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1",)),
     ("hwp-v3", 0, (b"HWP Document File",)),
-    ("zip-ooxml", 0,(b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08")),
-    ("rar", 0, (b"Rar!\x1a\x07\x00", b"Rar!\x1a\x07\x01\x00")),
-    ("7zip", 0, (b"7z\xbc\xaf\x27\x1c",)),
-    ("gzip", 0, (b"\x1f\x8b\x08",)),
+    *ARCHIVE_MAGIC_RULES,
     ("sqlite", 0, (b"SQLite format 3\x00",)),
     ("windows-registry-hive", 0, (b"regf",)),
     ("windows-evtx", 0, (b"ElfFile\x00",)),
@@ -1539,8 +1537,7 @@ def build_indx_entry_record(
     directory_name: str,
 ) -> ArtifactRecord:
     slack = str(row.get("entry_region")) == "slack"
-    # A slack copy of a name that is still in the node's used area is a compaction
-    # remnant, not a deletion (core.ntfs_indx marks it ``also_in_allocated``).
+    # Only a matching name and file reference in the used area corroborate a slack copy.
     deleted = slack and not bool(row.get("also_in_allocated"))
     file_name = str(row.get("file_name") or "")
     file_path = f"{directory_name}\\{file_name}" if directory_name else file_name
@@ -1583,7 +1580,7 @@ def build_indx_entry_record(
         "file_attributes": file_attributes,
         "file_attribute_names": flag_names(file_attributes, NTFS_FILE_ATTRIBUTE_NAMES),
         "directory": bool(row.get("directory")),
-        "in_use": not slack,
+        "in_use": None if slack else True,
         "deleted_hint": deleted,
         "entry_region": str(row.get("entry_region") or ""),
         "also_in_allocated": bool(row.get("also_in_allocated")),
@@ -7064,17 +7061,21 @@ def decode_mft_runlist(
     }
 
 
+MFT_TIMESTAMP_STOMPING_FIELDS = ("created_at", "modified_at", "mft_modified_at", "accessed_at")
+
+
+def mft_attribute_ticks(value: bytes, offset: int) -> dict[str, int]:
+    return {field: int_from(value, offset + index * 8, 8) for index, field in enumerate(MFT_TIMESTAMP_STOMPING_FIELDS)}
+
+
 def parse_standard_information(value: bytes) -> dict[str, object]:
-    timestamps = {
-        "created_at": filetime_to_iso(int_from(value, 0, 8)),
-        "modified_at": filetime_to_iso(int_from(value, 8, 8)),
-        "mft_modified_at": filetime_to_iso(int_from(value, 16, 8)),
-        "accessed_at": filetime_to_iso(int_from(value, 24, 8)),
-    }
+    ticks = mft_attribute_ticks(value, 0)
+    timestamps = {field: filetime_to_iso(tick) for field, tick in ticks.items()}
     file_attributes = int_from(value, 32, 4) if len(value) >= 36 else 0
     out_of_range = [name for name, text in timestamps.items() if text == FILETIME_OUT_OF_RANGE_ISO]
     return {
         "timestamps": timestamps,
+        "timestamps_filetime": ticks,
         **({"timestamps_out_of_range": out_of_range} if out_of_range else {}),
         "file_attributes": file_attributes,
         "file_attribute_names": flag_names(file_attributes, NTFS_FILE_ATTRIBUTE_NAMES),
@@ -7087,15 +7088,12 @@ def parse_file_name_attribute(value: bytes) -> dict[str, object]:
     namespace = int_from(value, 65, 1)
     name_bytes = value[66 : 66 + name_length * 2] if 66 + name_length * 2 <= len(value) else b""
     file_attributes = int_from(value, 56, 4)
+    ticks = mft_attribute_ticks(value, 8)
     return {
         "parent_reference": split_mft_reference(parent_reference_raw),
         "parent_reference_raw": parent_reference_raw,
-        "timestamps": {
-            "created_at": filetime_to_iso(int_from(value, 8, 8)),
-            "modified_at": filetime_to_iso(int_from(value, 16, 8)),
-            "mft_modified_at": filetime_to_iso(int_from(value, 24, 8)),
-            "accessed_at": filetime_to_iso(int_from(value, 32, 8)),
-        },
+        "timestamps": {field: filetime_to_iso(tick) for field, tick in ticks.items()},
+        "timestamps_filetime": ticks,
         "allocated_size": int_from(value, 40, 8),
         "real_size": int_from(value, 48, 8),
         "file_attributes": file_attributes,
@@ -7134,36 +7132,6 @@ def mft_timestamp_validation(attributes: Mapping[str, object]) -> dict[str, obje
     }
 
 
-MFT_TIMESTAMP_STOMPING_FIELDS = ("created_at", "modified_at", "mft_modified_at", "accessed_at")
-
-
-
-def sia_fna_direction(si_value: str, fn_value: str) -> str:
-    """SI 시각이 FN 보다 이른지 나중인지.
-
-    문자열 비교로 충분하다 — 두 값 모두 같은 ISO 8601 UTC 형식이다(``filetime_to_iso_7``).
-    파싱 실패 가능성을 만들지 않으려고 일부러 문자열로 비교한다.
-    """
-    if si_value < fn_value:
-        return "sia-earlier-than-fna"
-    if si_value > fn_value:
-        return "sia-later-than-fna"
-    return "equal"
-
-
-def whole_second_only(timestamps: Mapping[str, object]) -> bool:
-    """네 시각이 모두 소수부 0 인가(초 단위로만 적혔는가).
-
-    NTFS 는 100 나노초 단위로 시각을 적으므로 실제 파일 활동은 소수부가 거의 항상 0 이
-    아니다. timestomp 류 도구는 초 단위 값을 쓰기 때문에 네 시각이 모두 ``.0000000`` 이
-    된다. 값이 하나라도 비면 판단하지 않는다(False).
-    """
-    values = [str(timestamps.get(field) or "") for field in MFT_TIMESTAMP_STOMPING_FIELDS]
-    if not all(values):
-        return False
-    return all(".0000000" in value or "." not in value.split("+")[0].split("T")[-1] for value in values)
-
-
 def unique_preserve_order_list(values: list[str]) -> list[str]:
     seen: set[str] = set()
     unique: list[str] = []
@@ -7183,6 +7151,8 @@ def mft_timestamp_stomping_analysis(
     si_timestamps = (
         standard_information.get("timestamps") if isinstance(standard_information.get("timestamps"), Mapping) else {}
     )
+    si_ticks = standard_information.get("timestamps_filetime") or {}
+    compared_pairs = 0
     file_name_samples: list[dict[str, object]] = []
     mismatches: list[dict[str, object]] = []
     indicators: list[str] = []
@@ -7197,15 +7167,21 @@ def mft_timestamp_stomping_analysis(
             "timestamps": dict(fn_timestamps),
         }
         file_name_samples.append(sample)
+        fn_ticks = entry.get("timestamps_filetime") or {}
+        paired_ticks: list[tuple[int, int]] = []
         for field in MFT_TIMESTAMP_STOMPING_FIELDS:
-            si_value = str(si_timestamps.get(field) or "")
-            fn_value = str(fn_timestamps.get(field) or "")
-            if si_value and fn_value and si_value != fn_value:
-                direction = sia_fna_direction(si_value, fn_value)
+            si_tick = si_ticks.get(field)
+            fn_tick = fn_ticks.get(field)
+            if not (isinstance(si_tick, int) and 0 < si_tick <= _FILETIME_TICKS_MAX
+                    and isinstance(fn_tick, int) and 0 < fn_tick <= _FILETIME_TICKS_MAX):
+                continue
+            paired_ticks.append((si_tick, fn_tick))
+            if si_tick != fn_tick:
+                direction = "sia-earlier-than-fna" if si_tick < fn_tick else "sia-later-than-fna"
                 mismatch = {
                     "field": field,
-                    "standard_information": si_value,
-                    "file_name": fn_value,
+                    "standard_information": filetime_to_iso_7(si_tick),
+                    "file_name": filetime_to_iso_7(fn_tick),
                     "file_name_index": index,
                     "file_name_value": sample["file_name"],
                     "file_name_namespace": sample["namespace"],
@@ -7220,7 +7196,10 @@ def mft_timestamp_stomping_analysis(
                     indicators.append(f"{field}:sia-earlier-than-fna")
         # timestomp 류 도구는 초 단위로만 시각을 쓴다: 7자리 소수점이 전부 0 이 된다.
         # 네 시각이 모두 그러면서 FN 쪽에는 소수부가 있으면 사람이 손댄 자국이다.
-        if whole_second_only(si_timestamps) and not whole_second_only(fn_timestamps):
+        compared_pairs += len(paired_ticks)
+        if (len(paired_ticks) == len(MFT_TIMESTAMP_STOMPING_FIELDS)
+                and all(si % FILETIME_TICKS_PER_SECOND == 0 for si, _ in paired_ticks)
+                and any(fn % FILETIME_TICKS_PER_SECOND for _, fn in paired_ticks)):
             indicators.append("sia-whole-second-precision")
     indicators = unique_preserve_order_list(indicators)
     suspected = bool(indicators)
@@ -7228,7 +7207,7 @@ def mft_timestamp_stomping_analysis(
         "sia-fna-anomaly-detected"
         if suspected
         else "sia-fna-compared"
-        if si_timestamps and file_name_samples
+        if compared_pairs
         else "insufficient-sia-fna-timestamps"
     )
     risk_flags = ["mft-sia-fna-timestamp-anomaly", "time-stomping-suspected"] if suspected else []

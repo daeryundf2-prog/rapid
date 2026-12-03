@@ -42,8 +42,9 @@ import {
   type TimezoneChoice,
 } from "../../utils/time";
 import { CARVE_KINDS } from "../analysis/analysisForm";
-import { type Grade, isGrade } from "../flags/catalog";
+import { familyById, type Grade, isGrade } from "../flags/catalog";
 import { rowMatchesFlagFilter, ruleLabel } from "../flags/flags";
+import { FAMILY_FILTER_COLUMN, UNCLASSIFIED_FAMILY } from "../views/artifactFamilyRows";
 import { contentTypeLabel } from "./contentTypes";
 import {
   clockLabel,
@@ -316,7 +317,11 @@ export function partitionFilters(
   if (filters.content?.length) conditionLabels.push("콘텐츠 유형");
   const geoOnServer = ref.id === "artifacts";
   if (CONDITION_SERVER_COLLECTIONS.has(ref.id)) {
-    const params = serverConditionParams(filters, tz, { time: true, geo: geoOnServer });
+    const params = serverConditionParams(filters, tz, {
+      time: true,
+      geo: geoOnServer,
+      timeline: ref.id === "timeline",
+    });
     if (Object.keys(params).length) server.conditions = params;
     serverLabels.push(...conditionLabels);
     if (parseGeo(filters.geo)) (geoOnServer ? serverLabels : clientLabels).push("위치");
@@ -382,6 +387,16 @@ export function partitionFilters(
         serverColumns.push(filter);
         typeColumn = kept.length === 1 && kept[0] === filter.value.trim() ? "exact" : "contains";
       }
+    } else if (contains && filter.col === FAMILY_FILTER_COLUMN && ref.id === "artifacts") {
+      const ids = parseChannelFilterValue(filter.value);
+      if (ids.length) {
+        const existing = server.conditions?.catalog_family ?? [];
+        server.conditions = {
+          ...server.conditions,
+          catalog_family: [...new Set([...existing, ...ids])],
+        };
+        serverColumns.push(filter);
+      } else clientColumns.push(filter);
     } else if (contains && filter.col === CHANNEL_FILTER_COLUMN && ref.id === "artifacts") {
       // 이벤트 로그 채널 노드: exact channel names, sent as repeated `channel=`.
       const channels = parseChannelFilterValue(filter.value);
@@ -415,9 +430,13 @@ export function partitionFilters(
   if (typeColumn === "exact") serverLabels.push("유형(정확히)");
   else if (typeColumn === "contains")
     serverLabels.push(`유형(포함: ${(server.artifactTypes ?? []).length}개 유형)`);
+  if (server.conditions?.catalog_family) serverLabels.push("계열");
   if (server.channels?.length || server.channelGroups?.length) serverLabels.push("채널");
   if (
-    serverColumns.some((f) => !["type", CHANNEL_FILTER_COLUMN, CHANNEL_GROUP_FILTER_COLUMN].includes(f.col))
+    serverColumns.some(
+      (f) =>
+        !["type", FAMILY_FILTER_COLUMN, CHANNEL_FILTER_COLUMN, CHANNEL_GROUP_FILTER_COLUMN].includes(f.col),
+    )
   )
     serverLabels.push("열 필터");
   if (clientColumns.length) clientLabels.push("열 필터");
@@ -597,6 +616,7 @@ export const RECOVERY_METHOD_LABELS: Readonly<Record<string, string>> = {
  * 복구됨(카빙)): shown as removable chips, else they would narrow the rows invisibly.
  */
 export const HIDDEN_FILTER_COLUMNS: readonly string[] = [
+  FAMILY_FILTER_COLUMN,
   CHANNEL_GROUP_FILTER_COLUMN,
   CHANNEL_FILTER_COLUMN,
   "f:source",
@@ -643,6 +663,12 @@ export function hiddenFilterLabel(filter: ColumnFilter, options: ChipLabelOption
     .map((value) => value.trim())
     .filter(Boolean);
   switch (filter.col) {
+    case FAMILY_FILTER_COLUMN: {
+      const names = parseChannelFilterValue(filter.value).map((id) =>
+        id === UNCLASSIFIED_FAMILY ? "미분류" : (familyById(id)?.label ?? id),
+      );
+      return `계열 ${listText(names, "계열")}`;
+    }
     case CHANNEL_GROUP_FILTER_COLUMN: {
       const names = parseChannelFilterValue(filter.value).map(
         (id) => options.channelGroupLabels?.[id] ?? CHANNEL_GROUP_LABELS[id] ?? id,

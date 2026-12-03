@@ -55,6 +55,21 @@ describe("colour modes", () => {
     expect(contrastMinimum("dark", "text")).toBe(4.5);
   });
 
+  it("ships the contrast-checked border on the segmented control", () => {
+    const staticRoot = "../../../rapidtriage/web/static";
+    const page = new DOMParser().parseFromString(read(`${staticRoot}/v2/index.html`), "text/html");
+    const borders = Array.from(page.querySelectorAll<HTMLLinkElement>('link[rel~="stylesheet"]')).flatMap(
+      (link) => {
+        const sheet = new CSSStyleSheet();
+        sheet.replaceSync(read(`${staticRoot}${link.getAttribute("href")}`));
+        return Array.from(sheet.cssRules).flatMap((rule) =>
+          rule instanceof CSSStyleRule && rule.selectorText === ".segmented" ? [rule.style.border] : [],
+        );
+      },
+    );
+    expect(borders).toEqual(["1px solid var(--line)"]);
+  });
+
   it("저조도 stays dim and warm; the dark palette would not", () => {
     expect(dimViolations(themes.dim)).toEqual([]);
     expect(dimViolations(themes.dark).length).toBeGreaterThan(0);
