@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import tempfile
+import unittest
 from pathlib import Path
 from unittest.mock import patch
 
@@ -295,3 +296,14 @@ class RunLifecycleModel(RuleBasedStateMachine):
 
 TestRunLifecycle = RunLifecycleModel.TestCase
 TestRunLifecycle.settings = settings(max_examples=24, stateful_step_count=9, deadline=None)
+
+class PartialCheckpointReviewTests(unittest.TestCase):
+    def test_review_and_replay_leave_partial_stage_incomplete(self):
+        model = RunLifecycleModel()
+        self.addCleanup(model.teardown)
+        model.start(False, False, False)
+        model.partial_checkpoint()
+        model.bookmark(False)
+        model.replay("same")
+        self.assertFalse(model.complete)
+        model.resume_checkpoint()  # Checks that the partial stage was collected again.

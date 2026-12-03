@@ -77,7 +77,7 @@ Resume(i, e, proven) ==
    analyst's observation even when the saved file lacks the original digest;
    only the invariant may consult that ghost field. *)
 Review(p, hasReference) ==
-    /\ phase = "complete"
+    /\ phase \in {"partial", "complete"}
     /\ mark' = [pointer |-> p,
                 reference |-> IF hasReference THEN output.rows[p] ELSE Missing,
                 reviewed |-> output.rows[p].id]
@@ -97,7 +97,7 @@ Destination(rows, p, id) ==
    A SQLite artifact locator may resolve to either identity, or no target.
    Sampling only that ordinal avoids enumerating irrelevant index entries. *)
 Replay(rows, lookup) ==
-    /\ phase = "complete" /\ mark # Missing
+    /\ phase \in {"partial", "complete"} /\ mark # Missing
     /\ LET original == output.rows[mark.pointer]
            p == Destination(rows, mark.pointer, original.id)
            target == IF p = 0 THEN Missing
@@ -106,13 +106,22 @@ Replay(rows, lookup) ==
                          /\ target # Missing /\ target = original.id
                       THEN [pointer |-> p, target |-> target]
                       ELSE NoAttachment
-    /\ phase' = "replayed" /\ replayRows' = rows
+    /\ phase' = IF phase = "partial" THEN "replayed-partial" ELSE "replayed-complete"
+    /\ replayRows' = rows
     /\ UNCHANGED <<input, request, output, origin, mark, reuseProof>>
 
 CloseReplay ==
-    /\ phase = "replayed" /\ phase' = "complete"
+    /\ phase \in {"replayed-partial", "replayed-complete"}
+    /\ phase' = IF phase = "replayed-partial" THEN "partial" ELSE "complete"
     /\ attached' = NoAttachment /\ replayRows' = <<>>
     /\ UNCHANGED <<input, request, output, origin, mark, reuseProof>>
+
+(* The persisted rows of a partial checkpoint remain available for review. *)
+PartialReviewEnabled ==
+    IF phase = "partial" THEN
+        /\ ENABLED Review(1, TRUE)
+        /\ (mark # Missing => ENABLED Replay(<<>>, "direct"))
+    ELSE TRUE
 
 Next ==
     \/ \E i \in Inputs, e \in Engines : Start(i, e)
