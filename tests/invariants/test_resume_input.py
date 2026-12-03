@@ -42,7 +42,6 @@ class ResumeInputContract(unittest.TestCase):
         self.assertTrue(resumed["resume"]["resumed_from_checkpoint"])
         self.assertEqual([entry["sha256"] for entry in resumed["entries"]], self.digests(self.original))
 
-        # Run the challenged operation outside expectedFailure. A parser crash is an error.
         try:
             self.other_result = self.scan(self.other, resume=True)
         except carving.CarvingError as error:
@@ -56,7 +55,6 @@ class ResumeInputContract(unittest.TestCase):
     def digests(root):
         return [hashlib.sha256(path.read_bytes()).hexdigest() for path in sorted(root.glob("*.bin"))]
 
-    @unittest.expectedFailure
     def test_partial_checkpoint_rejects_foreign_input_pr227(self):
         self.assertIsNone(self.other_result, "a run on B accepted a partial checkpoint from A")
 
