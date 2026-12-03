@@ -88,8 +88,7 @@ class ReleasePropertyTests(unittest.TestCase):
             finding, = (root / ".venv/fuzz-findings").glob("run-*/test_release_lnk_*.py")
             issue = next(finding.parent.glob("lnk_*.md")).read_text(encoding="utf-8")
             command, = re.findall(r"`(\.venv/bin/python [^`]+)`", issue)
-            # Also make the generated test discoverable from the healthy checkout,
-            # as it would be after promoting the regression into its test suite.
+            # WHY: A promoted regression can be importable in the checkout while its receipt cites another installation.
             shutil.copy(finding, root / "tests")
             args = shlex.split(command)[1:]
             for pythonpath in (release, root):

@@ -176,7 +176,8 @@ def metadata_matches(metadata: object, filters: Mapping[str, str]) -> bool:
 
 def indexed_artifact_data(row: dict[str, object], varying: dict[str, object], locator: Mapping[str, object]) -> dict[str, object]:
     stored = dict(varying)
-    if row is not varying:  # The per-type template is omitted from this stored row.
+    # WHY: Replay needs the digest of the expanded artifact because compact rows omit shared fields.
+    if row is not varying:
         stored["indexed_row_sha256"] = stable_payload_sha256(row)
     stored["source_locator"] = locator
     return stored

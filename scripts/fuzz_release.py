@@ -61,7 +61,7 @@ def mismatch(check: Callable[[int], None], value: int) -> tuple[int, str] | None
 
 
 def reduce_value(check, value: int, line: int, deadline: float) -> int:
-    # Clear high bits first; keep a reduction only for the same failed assertion.
+    # WHY: A different assertion can fail on smaller input bytes and describe a different parser defect.
     for candidate in range(min(value, 16)):
         if time.monotonic() >= deadline:
             return value
@@ -99,8 +99,7 @@ def save_case(
         f"    def test_{stem}(self):\n        {name}({reduced})\n",
         encoding="utf-8",
     )
-    # This local receipt stays beside the finding; the generated unittest
-    # itself can later be promoted into the checkout's normal suite.
+    # WHY: The local receipt identifies the campaign installation even after the unittest is copied.
     (folder / "release-package.json").write_text(
         json.dumps({"package_file": str(Path(rapidtriage.__file__).resolve())}) + "\n", encoding="utf-8"
     )
@@ -148,7 +147,6 @@ def check_console(folder: Path, deadline: float) -> tuple[list[str], int]:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise TimeoutError("Budget expired before all console targets ran")
-        # With isolated files and parallel workers disabled, the runner owns this invocation.
         cmd = [
             "node",
             str(runner),
@@ -213,8 +211,7 @@ def check_console(folder: Path, deadline: float) -> tuple[list[str], int]:
 def campaign(minutes: float, seed: int, folder: Path) -> int:
     import rapidtriage
 
-    # The release package is now selected. Resolve the fixture builders from
-    # this checkout even if another installed dependency also ships "tests".
+    # WHY: The checkout supplies the known-answer bytes even when the installed package ships its own tests.
     sys.path.insert(0, str(ROOT))
     from tests.release_properties import TARGETS
 
@@ -301,8 +298,7 @@ def main() -> int:
             try:
                 status = proc.wait(timeout=args.minutes * 60 + 5)
             finally:
-                # Terminate the owned worker tree on timeout or interruption, including
-                # any outstanding Vitest helpers if their immediate parent already exited.
+                # WHY: A surviving helper could keep writing campaign artifacts after the supervisor exits.
                 if os.name == "posix":
                     try:
                         os.killpg(proc.pid, signal.SIGKILL)
@@ -330,6 +326,5 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    # A termination request also needs to pass through the worker cleanup.
     signal.signal(signal.SIGTERM, signal.default_int_handler)
     raise SystemExit(main())

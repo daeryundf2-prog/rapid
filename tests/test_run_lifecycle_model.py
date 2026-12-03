@@ -64,8 +64,7 @@ class RunLifecycleModel(RuleBasedStateMachine):
     def collect(self, root, revision, native_requested, *, resume):
         source = self.base / f"source-{int(root)}"
         source_file = source / "Windows/System32/winevt/Logs/sample.evtx"
-        # Each root carries the same bytes for a given revision. A path change alone
-        # tests evidence binding. A revision changes bytes at fixed size and mtime.
+        # WHY: Fixed size and timestamps let a revision change only the EVTX bytes, independently of relocation.
         ids = [10 + 2 * revision, 11 + 2 * revision]
         labels = [wstr("first"), ansi("자료".encode("cp949") if revision else b"last")]
         writer = EvtxWriter()
@@ -104,8 +103,7 @@ class RunLifecycleModel(RuleBasedStateMachine):
             known_good={},
             extract={},
         )
-        # Observe real decode calls by record offset. The file header precedes the one
-        # chunk, whose decoder receives chunk-relative offsets.
+        # WHY: EVTX provenance uses file offsets, but the decoder sees offsets relative to the first chunk.
         calls = []
 
         def observe(cls, engine):
@@ -117,8 +115,7 @@ class RunLifecycleModel(RuleBasedStateMachine):
                 result = decode_record(decoder, offset, size)
                 producer = engine
                 if engine == "rust":
-                    # Switching replays prior records into Python to warm its caches.
-                    # Only a nested Python result for this offset produced this event.
+                    # WHY: Fallback decodes earlier EVTX records to warm the cache. Attribute only the current offset.
                     if (file_offset, "python") in calls[before:]:
                         producer = "python"
                     del calls[before:]
@@ -162,8 +159,7 @@ class RunLifecycleModel(RuleBasedStateMachine):
         assert all(Path(row["path"]).is_relative_to(source) for row in rows)
         self.event_slots = [i for i, row in enumerate(rows) if row["artifact_type"] == "eventlog-event"]
         assert [int(rows[i]["details"]["record_id"]) for i in self.event_slots] == ids
-        # On a single chunk the file's first fallback offset identifies the
-        # producer of every event. Native decoding restarts at each new chunk.
+        # WHY: The fallback offset divides the two decoders' records within this single synthetic EVTX chunk.
         file_engine = file_details.get("native_evtx_engine", "python")
         boundary = file_details.get("native_evtx_engine_python_fallback_first_record_offset")
         if file_engine == "rust" and revision:
@@ -190,8 +186,7 @@ class RunLifecycleModel(RuleBasedStateMachine):
 
     @rule(lose_fingerprint=st.booleans())
     def resume_published_run(self, lose_fingerprint):
-        # Exercise the public resume gate with the model's current evidence and
-        # engine request. The lower-level collector accepts precomputed bindings.
+        # WHY: The public resume path reads the saved evidence fingerprint before calculating collector bindings.
         output = self.base / "public-run"
         options = {"eventlog": {"evtx_engine": self.key[2]}}
         skip = [kind for kind in RUN_PROFILES["seizure"].artifacts_kinds if kind != "eventlog"]
@@ -250,7 +245,6 @@ class RunLifecycleModel(RuleBasedStateMachine):
 
     @rule(layout=st.sampled_from(("same", "moved", "absent", "ambiguous")))
     def replay(self, layout):
-        # Keep complete artifact rows, varying only the order of records in the replay.
         rows = self.payload["artifacts"]
         current = rows[self.slot]
         others = [row for i, row in enumerate(rows) if i != self.slot]
@@ -306,4 +300,4 @@ class PartialCheckpointReviewTests(unittest.TestCase):
         model.bookmark(False)
         model.replay("same")
         self.assertFalse(model.complete)
-        model.resume_checkpoint()  # Checks that the partial stage was collected again.
+        model.resume_checkpoint()

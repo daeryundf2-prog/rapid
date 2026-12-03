@@ -127,8 +127,7 @@ class _Rows:
             event_row = str(value.get("artifact_type") or "").startswith("eventlog-")
             result = {}
             for key, item in value.items():
-                # EventData field names and values come from the evidence. A field named
-                # artifact_id, or a path written in an event, survives relocation literally.
+                # WHY: EventData is literal evidence, even when a field looks like a derived ID or scan path.
                 if event_details and _event_payload_field(str(key)):
                     result[key] = item
                 elif not _location_bound(str(key), copy_times):
@@ -245,7 +244,7 @@ def _find_row(
             if replay.identity(row, suffix) == wanted:
                 matches.append(index)
         except CaseBookmarkError:
-            continue  # This row has no object at the bookmarked subpath.
+            continue
     if len(matches) == 1:
         return "/".join(["", parts[1], str(matches[0]), *parts[3:]]), "pointer-corrected"
     return None, "row-ambiguous" if matches else "row-changed"
@@ -275,7 +274,7 @@ def _matches_indexed_artifact(
             ref = str(raw.get(PROFILE_REF_KEY) or "")
             if not isinstance(profiles, Mapping) or not isinstance(profiles.get(ref), Mapping):
                 return False
-            # Older compact indexes cannot prove which per-type template they imported.
+            # WHY: The stored digest binds the omitted profile fields to the artifact at import time.
             varying = expand_profile(raw, profiles, include_type_templates=False)
             full = expand_profile(raw, profiles)
             if stored.pop("indexed_row_sha256", None) != source_row_sha256(full):

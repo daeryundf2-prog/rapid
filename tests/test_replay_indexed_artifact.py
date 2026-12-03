@@ -40,7 +40,7 @@ class IndexedArtifactReplayTests(unittest.TestCase):
             stream = path.with_suffix(".jsonl") if streamed else None
             payload = finalize_artifact_payload(copy.deepcopy(old if profile_only else rows), records_path=stream)
             if profile_only:
-                # Keep both JSONL streams identical. Only the hoisted source hash changes.
+                # WHY: Identical record bytes isolate the source hash stored in the shared artifact profile.
                 profile = payload["artifact_type_profiles"]["eventlog-event"]
                 char = "a" if rows is old else "b"
                 profile["artifact_record"]["source"]["hashes"] = {"sha256": char * 64}
