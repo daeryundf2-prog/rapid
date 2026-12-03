@@ -120,6 +120,7 @@ from ..incremental import (
     materialize_delta_scope,
     merge_delta_artifact_payload,
     merge_delta_files_payload,
+    qualify_legacy_delta_report,
 )
 from ..indicators import build_indicator_summary
 from ..input_root import (
@@ -127,7 +128,7 @@ from ..input_root import (
     derive_child_input_root,
     resolve_input_root,
 )
-from ..native_engines import PYTHON, collection_index_enabled, engine_statuses
+from ..native_engines import PYTHON, RUST, collection_index_enabled, engine_statuses
 from ..reporting import (
     build_run_report_context,
     render_run_markdown_report,
@@ -989,6 +990,14 @@ def _run_triage_stages(
                 blockers.append(
                     "known-good feeds change candidate classification; files stage delta disabled"
                 )
+            # WHY: The file cap applies to the whole evidence tree. A change can displace an unchanged
+            # row or admit a previously omitted file that has no saved row to reuse.
+            if run_scan_limit and any(
+                len(fingerprint["files"]) > run_scan_limit
+                for fingerprint in (previous_fingerprint, current_fingerprint)
+            ):
+                files_delta_enabled = False
+                blockers.append("file collection cap may affect candidate selection; files stage delta disabled")
             if scan_root != fingerprint_root:
                 files_delta_enabled = False
                 blockers.append(
@@ -1215,6 +1224,7 @@ def _run_triage_stages(
         and known_good_max_hash_bytes == DEFAULT_KNOWN_GOOD_MAX_HASH_BYTES
     )
     files_payload: dict[str, object] | None = None
+    files_profile_reused = False
     if files_planned is not None:
         files_payload = planned_out_files_payload(scan_input_root, status=files_planned[0], reason=files_planned[1])
     elif evidence_delta_context is not None and evidence_delta_context.files_delta_enabled:
@@ -1229,6 +1239,7 @@ def _run_triage_stages(
             delta_files_payload = (
                 run_files_scan(
                     derive_child_input_root(input_root, evidence_delta_context.scope_root),
+                    duplicate_report_root=evidence_delta_context.source_root,
                     categories=profile.file_scan_categories,
                     path_contains=profile.file_scan_path_contains or None,
                     limit=run_scan_limit,
@@ -1241,8 +1252,10 @@ def _run_triage_stages(
                 previous_files_payload,
                 delta_files_payload,
                 delta=evidence_delta_context,
+                current_fingerprint=stage_bindings["files"]["input_fingerprint"],
             )
             files_payload["stage_reuse"] = dict(stage_bindings["files"])
+            files_profile_reused = delta_files_payload is None
             delta_applied_outputs.add("files")
     if files_payload is None:
         files_payload, reused = load_or_build_json(
@@ -1267,7 +1280,9 @@ def _run_triage_stages(
     else:
         reused = False
     if reused:
+        qualify_legacy_delta_report(files_payload, stage_bindings["files"]["input_fingerprint"])
         reused_outputs.add("files")
+        files_profile_reused = True
     record_run_checkpoint(
         checkpoint_records,
         "files",
@@ -1837,7 +1852,11 @@ def _run_triage_stages(
             },
             "tool_build": run_tool_build_identity(
                 ((collector_options or {}).get("eventlog") or {}).get("evtx_engine"),
-                executed=native_engine_executions(getattr(image_result, "recovered_root_manifest", None)),
+                executed=native_engine_executions(
+                    getattr(image_result, "recovered_root_manifest", None),
+                    files_payload=files_payload,
+                    files_profile_reused=files_profile_reused,
+                ),
                 live_output=live_output,
             ),
         },
@@ -1909,25 +1928,34 @@ KNOWN_GOOD_FEED_ARCHIVE_DIR_NAME = "rapidtriage-known-good-feeds"
 COLUMNAR_ARTIFACTS_SIDECAR_NAME = "rapidtriage-columnar-artifacts-sidecar.json"
 
 
-def native_engine_executions(image_manifest: Mapping[str, object] | None) -> dict[str, dict[str, str]]:
-    """Per native engine that processed a run-level input, the engine that ran and why not Rust.
-
-    The E01 extraction is the run's one such input (``recovered_root_manifest`` of the image):
-    ``native_e01_extract_engine*`` when the Rust engine ran or a requested/attempted one fell back
-    (also at run time, on this image), else Python when the in-process extractor ran. Other
-    extraction tools and directory inputs give no entry. Every other engine decodes per file and
-    names itself in the rows (``native_*_engine``)."""
+def native_engine_executions(
+    image_manifest: Mapping[str, object] | None, *,
+    files_payload: Mapping[str, object] | None = None, files_profile_reused: bool = False,
+) -> dict[str, dict[str, str | None]]:
+    """Which engines produced the extraction and files outputs, including runtime fallbacks."""
+    outcomes: dict[str, dict[str, str | None]] = {}
     manifest = image_manifest or {}
     prefix = E01_EXTRACT_METADATA_PREFIX
     if manifest.get(prefix):
-        return {"e01-extract": {"engine": str(manifest[prefix]), "fallback_reason": str(manifest.get(f"{prefix}_fallback_reason") or "")}}
-    if manifest.get("engine") == E01_PYTHON_EXTRACT_ENGINE_LABEL:
-        return {"e01-extract": {"engine": PYTHON, "fallback_reason": ""}}
-    return {}
+        outcomes["e01-extract"] = {"engine": str(manifest[prefix]), "fallback_reason": str(manifest.get(f"{prefix}_fallback_reason") or "")}
+    elif manifest.get("engine") == E01_PYTHON_EXTRACT_ENGINE_LABEL:
+        outcomes["e01-extract"] = {"engine": PYTHON, "fallback_reason": ""}
+
+    summary = (files_payload or {}).get("summary")
+    profile = summary.get("fuzzy_text_duplicate_profile") if isinstance(summary, Mapping) else None
+    if isinstance(profile, Mapping) and "engine" in profile:
+        outcomes["textdup"] = {
+            "engine": str(profile["engine"]) if profile["engine"] else None,
+            "fallback_reason": str(profile.get("engine_fallback_reason") or ""),
+            "execution_source": "reused-files-profile" if files_profile_reused else "files-profile",
+        }
+        if profile["engine"] == RUST:
+            outcomes["textdup"]["executed_sha256"] = str(profile.get("engine_sha256") or "") or None
+    return outcomes
 
 
 def run_tool_build_identity(
-    evtx_engine: object = None, *, live_output: bool = False, executed: Mapping[str, Mapping[str, str]] | None = None
+    evtx_engine: object = None, *, live_output: bool = False, executed: Mapping[str, Mapping[str, str | None]] | None = None
 ) -> dict[str, object]:
     """Version and source digest of the rapidtriage package that ran, and its native engines.
 
@@ -1938,6 +1966,8 @@ def run_tool_build_identity(
     processed the run's input and why it is not the selected one (``executed_fallback_reason``):
     a Rust engine that fails on an input hands it to Python while its build still loads. ``None``
     when the engine had no run-level input; its rows name the engine that decoded them.
+    For Rust text comparisons, ``executed_sha256`` identifies the producer even on resume,
+    while ``sha256`` still describes the installation at the time of this receipt.
     The legacy active selection is unambiguous when there was no runtime fallback.
     ``evtx_engine`` is the eventlog collector option (``collector_options``), which overrides the
     environment for EVTX, so the EVTX entry is the selection the rows got."""
@@ -1952,7 +1982,11 @@ def run_tool_build_identity(
         entry["selected"] = entry["active"]
         entry["executed"] = outcome["engine"] if outcome else None
         entry["executed_fallback_reason"] = outcome["fallback_reason"] if outcome else ""
-        if outcome and outcome["engine"] != entry["selected"]:
+        if outcome and "execution_source" in outcome:
+            entry["execution_source"] = outcome["execution_source"]
+        if outcome and "executed_sha256" in outcome:
+            entry["executed_sha256"] = outcome["executed_sha256"]
+        if outcome and outcome["engine"] and outcome["engine"] != entry["selected"]:
             del entry["active"]
         engines.append(entry)
     return {**package_source_identity(), "native_engines": engines}
@@ -2186,7 +2220,7 @@ def run_stage_reuse_bindings(
     options_by_kind = {str(kind): dict(value) for kind, value in (collector_options or {}).items()}
     common = {"mode": mode, "input_kind": input_kind, "rule_set": rules}
     docs = {**common, "max_file_count": max_file_count}
-    files = {**docs, "known_good": dict(known_good)}
+    files = {**docs, "known_good": dict(known_good), "fuzzy_comparison_version": 2}
     stage_options: dict[str, Mapping[str, object]] = {
         f"artifacts-{kind}": {
             "kind": kind,

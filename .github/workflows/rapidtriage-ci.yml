@@ -59,6 +59,7 @@ jobs:
           RAPIDTRIAGE_REQUIRE_RUST_REGISTRY: ${{ matrix.os == 'windows-latest' && matrix.python-version == '3.12' && '1' || '' }}
           RAPIDTRIAGE_REQUIRE_RAPID_NTFS: ${{ matrix.os == 'windows-latest' && matrix.python-version == '3.12' && '1' || '' }}
           RAPIDTRIAGE_REQUIRE_RUST_MEMSCAN: ${{ matrix.os == 'windows-latest' && matrix.python-version == '3.12' && '1' || '' }}
+          RAPIDTRIAGE_REQUIRE_RUST_TEXTDUP: ${{ matrix.os == 'windows-latest' && matrix.python-version == '3.12' && '1' || '' }}
         run: python -m unittest discover -s tests
 
       - name: Show the engines doctor reports
@@ -517,6 +518,67 @@ jobs:
 
       - name: Benchmark smoke
         run: python scripts/memscan-benchmark.py --sizes 16 --threads 1,4 --json
+
+  rust-textdup:
+    # Rust near-duplicate text comparison of the files stage (engines/rust/crates/rapid-textdup;
+    # default `auto`): crate checks, the PyO3 extension build, the differential suite against
+    # difflib and the Python reference (20,000 fuzzed pairs, pairs and budget accounting, whole-stage
+    # rows byte-identical), the files suite on the Rust engine, and a benchmark smoke.
+    name: Rust near-duplicate text (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["ubuntu-latest","windows-latest","macos-latest"]' || '["ubuntu-latest","windows-latest"]') }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Check crate formatting
+        working-directory: engines/rust
+        run: cargo fmt -p rapid-textdup -- --check
+
+      - name: Clippy
+        working-directory: engines/rust
+        run: |
+          cargo clippy -p rapid-textdup --all-targets --locked -- -D warnings
+          cargo clippy -p rapid-textdup --lib --features python --locked -- -D warnings
+
+      - name: Test crate
+        working-directory: engines/rust
+        run: cargo test -p rapid-textdup --locked --release
+
+      - name: Install package
+        run: |
+          python -m pip install -U pip
+          python -m pip install -e ".[web,test]"
+
+      - name: Build and stage rapid_textdup_native
+        run: python scripts/build-native-accel.py --crate rapid-textdup --json
+
+      - name: Differential and fuzz tests (difflib and Python vs Rust engine)
+        env:
+          RAPIDTRIAGE_REQUIRE_RUST_TEXTDUP: "1"
+        run: python -m unittest -v tests.test_textdup_rust_parity
+
+      - name: Files suite on the Rust engine
+        env:
+          RAPIDTRIAGE_TEXTDUP_ENGINE: rust
+        run: python -m unittest tests.test_rapidtriage_files
+
+      - name: Benchmark smoke
+        run: python scripts/textdup-benchmark.py --shapes 20x2048:5,10x2048:1 --threads 1,4 --json
 
   native-wheels:
     # Platform wheels carrying the Rust engines (hatch_build.py). Each wheel is installed into a
