@@ -228,6 +228,7 @@ UX Audit:
 - Keep recovery engine, parser implementation, core forensic logic, API behavior, Web UI, and DB schema untouched during validation-plumbing work unless the user explicitly authorizes that scope.
 - Do not add real E01, Ex01, dd, raw, img, VHD/VHDX, AFF, split-image, recovered evidence, customer data, PII, malware, secrets, or tokens to Git.
 - Treat Tier 0 fixtures as engineering checks only. They are not release evidence and do not prove recovery accuracy.
+- **Lane completion checks must finish inside 120 s.** The completion gate kills a check that does not answer within 120 s ("check failed: command bash (no answer within 120 s)"), so a gate must not run the full suite. Use `npm run typecheck && npm run lint` (≈ 35 s) or a named subset; run `npm test` (≈ 245 s, 1,763 tests) as a separate verification and report its result in the lane's notes instead of gating on it.
 - Use these commands for local validation after touching validation tooling:
 
 ```bash

@@ -13,7 +13,7 @@ import type { PaletteItem } from "./paletteGroups";
 export function timeJumpItems(query: string, runId: string | null, tz: TimezoneChoice): PaletteItem[] {
   const jump = parseJumpTime(query, tz);
   if (!jump) return [];
-  const range = jumpRange(jump);
+  const range = jumpRange(jump, tz);
   const { from, to } = toIsoBounds(range);
   const when =
     jump.precision === "day"
