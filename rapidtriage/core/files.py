@@ -16,7 +16,7 @@ import threading
 import zipfile
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from functools import cache, partial
+from functools import cache, lru_cache, partial
 from itertools import chain
 from pathlib import Path, PurePosixPath
 from typing import BinaryIO, NamedTuple
@@ -3264,8 +3264,11 @@ def python_near_duplicate_pairs(
     work = pair_skips = run_skips = 0
     # Character histograms are only needed for pairs that survive both cheap filters.
     character_counts = cache(Counter)
-    # Index each right input on first use without changing the order that spends the budgets.
-    matchers: dict[int, _WorkLimitedMatcher] = {}
+    # Bound the number of right-hand position indexes retained across comparisons.
+    @lru_cache(maxsize=2)
+    def matcher_for(right: str) -> _WorkLimitedMatcher:
+        return _WorkLimitedMatcher(None, "", right)
+
     for left_index, left in enumerate(texts):
         for right_index in range(left_index + 1, len(texts)):
             right = texts[right_index]
@@ -3284,9 +3287,7 @@ def python_near_duplicate_pairs(
                 allowance = min(ratio_pair_work_limit, ratio_work_budget - work)
                 ratio = None
                 if len(left) <= allowance:
-                    matcher = matchers.get(right_index)
-                    if matcher is None:
-                        matcher = matchers[right_index] = _WorkLimitedMatcher(None, "", right)
+                    matcher = matcher_for(right)
                     ratio = matcher.compare(left, left_counts, allowance)
                     work += matcher.work
                 if ratio is None:

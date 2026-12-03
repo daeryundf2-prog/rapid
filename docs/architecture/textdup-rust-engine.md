@@ -17,7 +17,7 @@ default, see `rapidtriage/core/native_engines.py`). `files.near_duplicate_text_p
 |---|---|---|
 | Code | `files.python_near_duplicate_pairs` | `engines/rust/crates/rapid-textdup` |
 | Matcher | `difflib.SequenceMatcher` of the running interpreter | line-for-line port of CPython 3.12 `SequenceMatcher` (`isjunk=None`, `autojunk=True`) over code points |
-| Work | one matcher per pair, in `(left, right)` order | cheap filters for every pair, then `ratio()` with one `b` index per right text, on up to 8 threads |
+| Work | pairs in `(left, right)` order, with a cache of the two most recently used right-text matcher indexes | cheap filters for every pair, then `ratio()` with one `b` index per right text, on up to 8 threads |
 | GIL | held | released for the whole comparison |
 
 The port keeps difflib's popular-element purge (`len(b) >= 200`, more than `len(b) // 100 + 1`
