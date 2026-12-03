@@ -22,6 +22,30 @@ from tests.test_console_api_review import (
 from tests.test_viewer_sort_scan import _PROFILES, fuzz_lines
 
 
+class FilterRetryTests(unittest.TestCase):
+    def test_cached_engine_reflects_rows_delivered_before_read_error(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "rows.jsonl"
+            path.write_bytes(b'{"path":"x"}\n{"path":"y"}\n{"path":"x"}\n')
+            matcher = artifact_filter.row_matcher("x", None)
+            for first_batches, engine in [
+                ([], "python"),
+                ([(False, [])], "python"),
+                ([(False, [(0, 1, True)])], "mixed"),
+            ]:
+                with self.subTest(first_batches=first_batches), patch.dict(artifact_filter._KIND_MATCHES, clear=True):
+                    with patch("rapidtriage.api.app.viewer_scan.native_scanner") as load:
+                        scan = load.return_value.FilterScan.return_value
+                        scan.next_batch.side_effect = [*first_batches, OSError("read interrupted")]
+                        result = artifact_filter.kind_matches(("retry",), path, None, matcher, 3)
+                    self.assertIs(result, artifact_filter.kind_matches(("retry",), path, None, matcher, 3))
+                    self.assertEqual(list(result.records), [0, 2])
+                    self.assertEqual(list(result.ordinals), [1, 3])
+                    self.assertEqual(list(result.offsets), [0, 26])
+                    self.assertEqual(result.scanned, 3)
+                    self.assertEqual(result.engine, engine)
+
+
 class NativeFilterParityTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

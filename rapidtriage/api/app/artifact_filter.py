@@ -294,11 +294,11 @@ class _PathRowMatcher:
         return self.row_filter is None or self.row_filter(row)
 
 
-def _native_filter_rows(
+def _open_native_filter_scan(
     records_path: Path,
     profiles: Mapping[str, Mapping[str, object]] | None,
     matches: Callable[[Mapping[str, object]], bool],
-) -> Iterator[tuple[int, int, bool | dict[str, object] | None, int]] | None:
+):
     from .row_conditions import TIME_KEYS, _ArtifactTimePredicate
     from .viewer_scan import native_scanner
 
@@ -330,31 +330,9 @@ def _native_filter_rows(
         )
         specs[name] = (lengths, supplies_time)
     try:
-        scan = scan_type(records_path, needle, time_keys, specs)
+        return scan_type(records_path, needle, time_keys, specs)
     except (OSError, TypeError, UnicodeEncodeError):
         return None
-
-    def rows() -> Iterator[tuple[int, int, bool | dict[str, object] | None, int]]:
-        index = 0
-        while True:
-            try:
-                done, batch = scan.next_batch()
-            except OSError:
-                # PyO3's I/O exception can lose the platform errno and filename.
-                # Retry from the first record the scanner hasn't yielded.
-                yield from iter_jsonl_records(records_path, start=index)
-                return
-            for offset, line_number, value in batch:
-                if isinstance(value, bytes):
-                    value = parse_record_line(value, path=records_path, line_number=line_number)
-                elif type(value) is int:
-                    value = row_filter.matches_micros(value)
-                yield index, offset, value, line_number
-                index += 1
-            if done:
-                return
-
-    return rows()
 
 
 def kind_matches(
@@ -378,11 +356,35 @@ def kind_matches(
     records, offsets, ordinals = array("q"), array("q"), array("q")
     scanned = 0
     found: KindMatches | None = None
-    source = _native_filter_rows(records_path, profiles, matches)
-    engine = "rust" if source is not None else "python"
-    if source is None:
-        source = iter_jsonl_records(records_path)
-    for index, offset, row, _line in source:
+    scan = _open_native_filter_scan(records_path, profiles, matches)
+    engine = "python" if scan is None else "rust"
+
+    def rows() -> Iterator[tuple[int, int, bool | dict[str, object] | None, int]]:
+        nonlocal engine
+        if scan is None:
+            yield from iter_jsonl_records(records_path)
+            return
+        index = 0
+        while True:
+            try:
+                done, batch = scan.next_batch()
+            except OSError:
+                # PyO3's I/O exception can lose the platform errno and filename.
+                # Retry from the first record the scanner hasn't yielded.
+                engine = "mixed" if index else "python"
+                yield from iter_jsonl_records(records_path, start=index)
+                return
+            for offset, line_number, value in batch:
+                if isinstance(value, bytes):
+                    value = parse_record_line(value, path=records_path, line_number=line_number)
+                elif type(value) is int:
+                    value = matches.row_filter.matches_micros(value)
+                yield index, offset, value, line_number
+                index += 1
+            if done:
+                return
+
+    for index, offset, row, _line in rows():
         if row is None:
             continue
         if scanned >= scan_cap:

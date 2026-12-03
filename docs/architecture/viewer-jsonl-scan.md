@@ -28,6 +28,9 @@ reference matcher. Each cached match index records its build engine. Pages
 use the stored record numbers, byte offsets and scan ordinals. If the native
 reader encounters an I/O error, the Python reader retries from the first
 record the scanner has yet to return and reports any persistent read error.
+A successful retry records `python` if the native reader returned no records,
+or `mixed` if Python resumed after native records. The benchmark rejects both
+as Rust samples.
 
 ## Measuring a build
 
