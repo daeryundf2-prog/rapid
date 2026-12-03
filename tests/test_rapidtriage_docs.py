@@ -16,6 +16,7 @@ from rapidtriage.core.docs import (
     extract_redacted_text,
     extract_text,
     json_default,
+    query_docs_index,
     run_docs_search,
     scan_document_candidates,
     write_result,
@@ -162,6 +163,31 @@ class RapidTriageDocsTests(unittest.TestCase):
             self.assertEqual([Path(hit["path"]).name for hit in result["results"]], ["review.docx"])
             preview, _ = extract_redacted_text(path, "docx", include_layout=True)
             self.assertEqual(preview, "Before [추적 삭제: InvoiceObsolete] New")
+
+    def test_docx_search_separates_live_text_and_deleted_spans(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            path = root / "review.docx"
+            index = root / "docs-index.json"
+            with zipfile.ZipFile(path, "w") as archive:
+                archive.writestr(
+                    "word/document.xml",
+                    '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+                    '<w:body><w:p><w:r><w:t>Inv</w:t></w:r>'
+                    '<w:del w:id="1" w:author="Synthetic"><w:r><w:delText>Obso</w:delText></w:r>'
+                    '<w:r><w:delText>lete</w:delText></w:r></w:del>'
+                    '<w:del w:id="2" w:author="Synthetic"><w:r><w:delText>Archived</w:delText></w:r></w:del>'
+                    '<w:r><w:t>oice</w:t></w:r></w:p></w:body></w:document>',
+                )
+            expected = ["invoice", "obsolete", "archived"]
+            fused = ["invobsolete", "obsoletearchived", "archivedoice"]
+            keywords = expected + fused
+            result = run_docs_search(root, keywords, index_output=index)
+            indexed = query_docs_index(index, keywords)
+
+        self.assertEqual([hit["matched_keywords"] for hit in result["results"]], [expected])
+        self.assertEqual([hit["path"] for hit in indexed["results"]], [str(path)])
+        self.assertEqual(indexed["summary"]["missing_terms"], fused)
 
     def test_xlsx_extraction_resolves_cell_references_and_keeps_unused_strings_searchable(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

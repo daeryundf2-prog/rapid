@@ -615,7 +615,8 @@
 
 - NTFS image inspection caps reads at the declared data area, even in a padded
   capture. Viewer row controls only navigate the active run's grid. DOCX search
-  retains tracked deletions and the document preview labels them. Timeline
+  indexes current text and tracked deletions separately, still labels deletions
+  in previews, and refreshes older indexes on resume. Timeline
   zooms include the final minute or second covered by a coarse grid bound.
 
 - ESE (`ese_native.py`): a column with a catalog DefaultValue that a record

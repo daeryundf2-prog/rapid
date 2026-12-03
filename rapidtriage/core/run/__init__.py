@@ -2256,6 +2256,10 @@ def run_stage_reuse_bindings(
     if MEMORY_RESIDUE_TASK not in artifact_kinds:
         docs["memory_residue"] = False  # doc search includes manifest provider counts
     files = {**docs, "known_good": dict(known_good)}
+    # The docs stage also produces the index. Invalidate old search text and its
+    # consumers without disturbing file extraction or artifact checkpoints.
+    docx_search_semantics = {"docx_search_semantics": "separate-revisions-v1"}
+    doc_search = {**docs, **docx_search_semantics}
     # Derived media fields changed meaning without a collector option (DERIVED_SEMANTICS_VERSION):
     # the media stage and every stage built from it never reuse a checkpoint from before.
     media_semantics = {"media_semantics": DERIVED_SEMANTICS_VERSION} if "media-image" in artifact_kinds else {}
@@ -2272,13 +2276,13 @@ def run_stage_reuse_bindings(
     manifest = {
         **common, "artifact_kinds": list(artifact_kinds), "collector_options": options_by_kind, **media_semantics,
     }
-    downstream = {**files, "manifest": manifest}
+    downstream = {**files, "manifest": manifest, **docx_search_semantics}
     stage_options.update(
         {
             "manifest": manifest,
-            "docs": docs,
+            "docs": doc_search,
             "files": files,
-            "docs-extract": {**docs, "extract": dict(extract)},
+            "docs-extract": {**doc_search, "extract": dict(extract)},
             "files-extract": {**files, "extract": dict(extract)},
             "timeline": downstream,
             "indicators": downstream,

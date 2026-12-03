@@ -19,6 +19,36 @@ IDENTITY = {"profile_version": "run-evidence-identity-v1", "source_path": "/case
 
 
 class RapidTriageIncrementalIngestTests(unittest.TestCase):
+    def test_docx_search_revision_invalidates_only_docs_and_its_dependents(self) -> None:
+        evidence = {"evidence_identity": IDENTITY, "input_fingerprint": "same-docx-content"}
+        kind = "windows-eventlog"
+        current = run_module.run_stage_reuse_bindings(
+            **evidence, mode="fraud", input_kind="windows", artifact_kinds=[kind],
+            max_file_count=1, rule_set=None, collector_options=None, known_good={}, extract={},
+        )
+        common = {"mode": "fraud", "input_kind": "windows", "rule_set": None}
+        # Actual pre-revision checkpoint option shapes; the evidence and user options stay fixed.
+        docs = {**common, "max_file_count": 1, "memory_residue": False}
+        files = {**docs, "known_good": {}}
+        manifest = {**common, "artifact_kinds": [kind], "collector_options": {}}
+        derived = {**files, "manifest": manifest}
+        prior_options = {
+            f"artifacts-{kind}": {"kind": kind, "input_kind": "windows", "rule_set": None, "collector_options": {}},
+            "manifest": manifest,
+            "docs": docs,
+            "files": files,
+            "docs-extract": {**docs, "extract": {}},
+            "files-extract": {**files, "extract": {}},
+            "timeline": derived,
+            "indicators": derived,
+        }
+        prior = {
+            stage: run_module.build_stage_reuse_binding(**evidence, options=options)
+            for stage, options in prior_options.items()
+        }
+        incompatible = {stage for stage, binding in prior.items() if current[stage] != binding}
+        self.assertEqual(incompatible, {"docs", "docs-extract", "timeline", "indicators"})
+
     def test_build_evidence_delta_sets(self) -> None:
         previous = {
             "fingerprint": "prev",

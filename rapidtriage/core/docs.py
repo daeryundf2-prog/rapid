@@ -1157,8 +1157,9 @@ def _extract_office_open_xml_text(
                     if include_layout:
                         layouts.append("\n".join([heading, *rows]))
             else:
+                deletions: list[str] | None = [] if kind == "docx" else None
                 paragraphs = [
-                    _office_text(paragraph)
+                    _office_text(paragraph, deletions=deletions)
                     for paragraph in root.iterfind(".//{*}p")
                 ]
                 body = "\n".join(text for text in paragraphs if text.strip())
@@ -1166,7 +1167,19 @@ def _extract_office_open_xml_text(
                     sections.append(body)
                     if include_layout and kind == "pptx":
                         layouts.append(f"{name.rsplit('/', 1)[-1]}\n{body}")
-                    elif include_layout and kind == "docx" and root.find(".//{*}delText") is not None:
+                if deletions:
+                    # Preserve masking of the original run order before separating revisions.
+                    flat = "\n".join(
+                        text for paragraph in root.iterfind(".//{*}p")
+                        if (text := _office_text(paragraph)).strip()
+                    )
+                    canonical_flat = " ".join(flat.split())
+                    if canonical_flat != flat and redact_document_text(path, canonical_flat) != canonical_flat:
+                        return canonical_flat
+                    if redact_document_text(path, flat) != flat:
+                        return flat
+                    sections.extend(deletions)
+                    if include_layout:
                         layouts.append("\n".join(
                             text for paragraph in root.iterfind(".//{*}p")
                             if (text := _office_text(paragraph, label_deletions=True)).strip()
@@ -1194,7 +1207,9 @@ def _extract_office_open_xml_text(
         return plain
 
 
-def _office_text(node: ET.Element, *, label_deletions: bool = False) -> str:
+def _office_text(
+    node: ET.Element, *, label_deletions: bool = False, deletions: list[str] | None = None,
+) -> str:
     """Join the text runs without inventing spaces between formatting changes."""
     pieces: list[str] = []
     stack = list(reversed(node))
@@ -1204,6 +1219,12 @@ def _office_text(node: ET.Element, *, label_deletions: bool = False) -> str:
         tag = child.tag.rsplit("}", 1)[-1]
         if tag == "p":
             continue  # Nested paragraphs belong to themselves, not their anchor paragraph.
+        if deletions is not None and tag in {"del", "delText"}:
+            # A revision is a separate search span; formatting runs inside it still join.
+            deleted_text = _office_text(child) if tag == "del" else child.text or ""
+            if deleted_text.strip():
+                deletions.append(deleted_text)
+            continue
         stack.extend(reversed(child))
         match tag:
             case "t" | "delText":
