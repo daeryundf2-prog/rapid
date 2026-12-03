@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../../api/client";
-import { useRoute } from "../../state/hooks";
+import { useArtifactRunRevision, useRoute } from "../../state/hooks";
 import { artifactFamilyRowsRoute } from "../views/artifactFamilyRows";
 import { CardError, CardLoading } from "./Card";
 import "./artifactFamilyChart.css";
@@ -23,8 +23,9 @@ const n = (value: number) => value.toLocaleString("ko-KR");
 
 export function ArtifactFamilyChart({ runId }: { runId: string }) {
   const { navigate } = useRoute();
+  const revision = useArtifactRunRevision(runId);
   const query = useQuery({
-    queryKey: ["artifact-family-counts", runId],
+    queryKey: ["artifact-family-counts", runId, revision],
     queryFn: ({ signal }) =>
       api<FamilyCounts>(`/api/runs/${encodeURIComponent(runId)}/artifact-family-counts`, { signal }),
     staleTime: 60_000,

@@ -4,7 +4,7 @@ import { ApiError } from "../../api/client";
 import type { RawPage } from "../../api/collections";
 import type { TreeNode } from "../../api/runs";
 import type { CollectionQuery, GridRow, ReviewStatus, ServerSortState } from "../../contracts/collection";
-import { useTimezone } from "../../state/hooks";
+import { useArtifactRunRevision, useTimezone } from "../../state/hooks";
 import { emit, gridLoaded, surfaceOf } from "../../telemetry/telemetry";
 import { applyColumnFilters } from "../filters/columnFilters";
 import {
@@ -220,7 +220,8 @@ export function useCollectionQuery(
   const queryClient = useQueryClient();
   const def = collectionDef(query.ref.id);
   const pageSize = query.limit > 0 ? query.limit : PAGE_SIZE;
-  const baseKey = collectionQueryKey(runId, query, pageSize);
+  const revision = useArtifactRunRevision(query.ref.id === "artifacts" ? runId : null);
+  const baseKey = collectionQueryKey(runId, query, pageSize, revision);
   const countedTotal = useSearchTotal(runId, query);
   const keyString = JSON.stringify(baseKey);
 
