@@ -8,7 +8,7 @@ from types import ModuleType
 from ...core.native_engines import (
     requested_engine,
     stale_build_problem,
-    warn_auto_fallback,
+    warn_fallback_notice,
 )
 
 
@@ -28,5 +28,9 @@ def native_scanner() -> ModuleType | None:
         reason = stale_build_problem("rapidcore", module)
         if not reason:
             return module
-    warn_auto_fallback("viewer scan", reason)
+    warn_fallback_notice(
+        f"뷰어 스캔은 Python 엔진으로 처리합니다({reason}). "
+        "RAPIDTRIAGE_VIEWER_SCAN_ENGINE 설정값은 auto, python, rust입니다. "
+        "완료된 정렬 페이지의 sort.engine에서 인덱스를 만든 엔진을 확인할 수 있습니다."
+    )
     return None

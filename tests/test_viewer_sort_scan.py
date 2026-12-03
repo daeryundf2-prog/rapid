@@ -168,6 +168,16 @@ class ViewerSortScanTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.records = Path(temp.name) / "rows.jsonl"
 
+    def test_unknown_setting_points_to_the_engine_on_a_ready_sort_page(self):
+        self.records.write_bytes(b'{"details":{"level":1}}')
+        with self.assertLogs("rapidtriage.core.native_engines", level="WARNING") as logs:
+            index = build(self.records, "details.level", None, "typo")
+        self.assertEqual(index.engine, "python")
+        notice = "\n".join(logs.output)
+        self.assertIn("RAPIDTRIAGE_VIEWER_SCAN_ENGINE='typo'", notice)
+        self.assertIn("sort.engine", notice)
+        self.assertNotIn("rapidtriage doctor", notice)
+
     def test_missing_native_extension_records_python_fallback(self):
         self.records.write_bytes(b'{"details":{"level":2}}\n{"details":{"level":1}}')
         with patch("rapidtriage.core.native_accel._EXTENSION", None):
