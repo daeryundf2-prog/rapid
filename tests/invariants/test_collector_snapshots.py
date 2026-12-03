@@ -284,9 +284,10 @@ class SnapshotRun:
             details = row["details"]
             kind = row["artifact_type"]
             source = self.root / row["path"]
-            if kind == "collection-error":
+            if kind == "collection-error" or (kind == "agent-parse-note" and details.get("reason") == "source-unreadable"):
                 case.assertEqual(source, self.path)
                 case.assertEqual(self.root / details.get("source_path", row["path"]), self.path)
+            if kind == "collection-error":
                 case.assertEqual(details["reason"], "changed during collection")
                 case.assertFalse(source_digest(details))
                 case.assertFalse(row_markers(self.kind, details))
@@ -357,6 +358,20 @@ class PhoneLinkCitationTests(unittest.TestCase):
         ):
             with self.subTest(field=next(iter(wrong))), self.assertRaises(AssertionError):
                 self.observe(source_hashes={"sha256": self.file_hash}, **wrong)
+
+
+class IndexedRefusalTests(unittest.TestCase):
+    def test_parse_note_must_cite_the_replaced_file_in_its_details(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            run = SnapshotRun(Path(tmp).resolve(), "omp-pi")
+            payload = run.collect("indexed", MARKERS[0])
+            note = next(row for row in payload["artifacts"] if row["artifact_type"] == "agent-parse-note")
+            self.assertEqual(note["details"]["reason"], "source-unreadable")
+            self.assertEqual(run.root / payload["parser_errors"][0]["path"], run.path)
+            run.observations(self, payload, {"agent-message"})
+            with patch.dict(note["details"], source_path="another.db"):
+                with self.assertRaisesRegex(AssertionError, "another[.]db"):
+                    run.observations(self, payload, {"agent-message"})
 
 
 class SnapshotInventoryTests(unittest.TestCase):
