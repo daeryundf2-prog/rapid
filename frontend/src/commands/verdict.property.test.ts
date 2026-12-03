@@ -177,3 +177,17 @@ it("keeps grid selection, verdict targets, restored rows and spoken counts in ag
     vi.useRealTimers();
   }
 });
+
+it("undoes the newest twenty batches and evicts the oldest", async () => {
+  vi.useFakeTimers();
+  try {
+    const steps: TraceStep[] = [];
+    for (let i = 0; i < 21; i++) {
+      steps.push({ kind: "mark", verdict: i % 2 === 0 ? "relevant" : "needs-review" });
+    }
+    for (let i = 0; i < 21; i++) steps.push({ kind: "undo" });
+    await checkTrace(steps);
+  } finally {
+    vi.useRealTimers();
+  }
+});
