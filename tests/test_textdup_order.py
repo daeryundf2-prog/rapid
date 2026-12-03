@@ -19,7 +19,6 @@ class TextdupOrderTests(unittest.TestCase):
                 path = root / f"{i}.txt"
                 path.write_text(letters[0] * 20 + letters[1] * 20 + f"{i} xx y", encoding="ascii")
                 paths.append(path)
-            # Scale the review's 200-file corpus to one affordable ratio comparison.
             bounded = partial(files.build_fuzzy_text_duplicate_groups, ratio_char_budget=2 * paths[0].stat().st_size)
             results = []
             for direction in (1, -1):

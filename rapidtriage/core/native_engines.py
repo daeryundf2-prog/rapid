@@ -306,7 +306,7 @@ def _describe_build(
             abi = entry["version"]
         entry["abi_version"] = abi
         entry["source_digest"] = getattr(candidate, "SOURCE_DIGEST", None) or None
-        # A rejected module still describes its imported bytes, even after a rebuild.
+        # WHY: A rebuild can replace the file after import. The captured digest identifies the bytes the loader inspected.
         entry["sha256"] = loaded_build_sha256(candidate)
     else:
         # Failed imports, including a binary tagged for a different Python interpreter.

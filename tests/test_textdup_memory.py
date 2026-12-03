@@ -28,7 +28,6 @@ class TextComparisonMemoryTests(unittest.TestCase):
                 live.add(self)
                 peak = max(peak, len(live))
 
-        # Distinct right texts share nearly all characters, but no full token.
         texts = [f"abcdefghijklmnop{digit:02}" for digit in range(16)]
         tokens = [set(text.split()) for text in texts]
         pair_count = len(texts) * (len(texts) - 1) // 2

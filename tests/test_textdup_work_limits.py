@@ -23,7 +23,6 @@ class WorkLimitTests(unittest.TestCase):
         self.assertEqual(stats["ratio_pair_count"], 0)
 
     def test_repeated_subranges_are_charged_on_each_engine(self):
-        # These rotations split the longest match and require more than one search.
         texts = ["abcdefgh ijklmnop x qrstuvwx", "abcdxfgh ijklmnop y qrstuvwx", "abcdwfgh ijklmnop z qrstuvwx"]
         tokens = [set(text.split()) for text in texts]
         native, problem = textdup_engine.load_textdup_extension()
@@ -34,8 +33,6 @@ class WorkLimitTests(unittest.TestCase):
                 result = files.near_duplicate_text_pairs(texts, tokens, min_similarity=0.82, ratio_char_budget=1000, **limits)
             self.assertEqual(result.engine, engine)
             return result._replace(engine=None, engine_requested=None)
-        # Count every left position and each indexed right position it could visit in
-        # the full range. Later matching blocks must consume additional work.
         initial = len(texts[0]) + sum(texts[1].count(c) for c in texts[0])
         cases = [
             {"ratio_pair_work_limit": initial, "ratio_work_budget": 10000},

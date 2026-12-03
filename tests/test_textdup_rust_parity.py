@@ -49,18 +49,19 @@ def accounting(result: files.NearDuplicatePairs) -> tuple[object, ...]:
 def random_pair(rng: random.Random) -> tuple[str, str]:
     alphabets = ("ab", "abc ", "abcdefgh ", "가나다라마바사 ", "0123456789abcdef ,.", "".join(chr(0xAC00 + i) for i in range(600)) + " ")
     alphabet = rng.choice(alphabets)
-    # Lengths straddle the autojunk threshold (len(b) >= 200) and the popularity bound.
+    # WHY: At 200 characters difflib starts dropping frequent elements from its index
+    # (docs/architecture/textdup-rust-engine.md). The native ratio must agree on both sides.
     a = "".join(rng.choices(alphabet, k=rng.choice((0, 1, 5, 50, 199, 200, 201, 450, 1200))))
     mode = rng.randrange(4)
     if mode == 0:
         b = "".join(rng.choices(alphabet, k=rng.choice((0, 3, 199, 200, 201, 800))))
-    elif mode == 1:  # point mutations
+    elif mode == 1:
         chars = list(a)
         for _ in range(max(1, len(chars) // 12)):
             if chars:
                 chars[rng.randrange(len(chars))] = rng.choice(alphabet)
         b = "".join(chars)
-    elif mode == 2:  # inserted / deleted block
+    elif mode == 2:
         cut = rng.randrange(len(a) + 1)
         b = a[:cut] + "".join(rng.choices(alphabet, k=rng.randrange(40))) + a[cut + rng.randrange(30) :]
     else:
@@ -80,7 +81,6 @@ class PythonReferenceTests(unittest.TestCase):
     def test_the_budget_stops_ratio_in_left_right_order(self) -> None:
         self.assertEqual(self.pairs(2**30), ([(0, 1), (0, 2), (1, 2)], 3, 66, 0))
         self.assertEqual(self.pairs(44), ([(0, 1), (0, 2)], 2, 44, 1))
-        # (0, 2) does not fit in 43: no later pair runs ratio() either, even one that would fit.
         self.assertEqual(self.pairs(43), ([(0, 1)], 1, 22, 2))
         self.assertEqual(self.pairs(0), ([], 0, 0, 3))
 

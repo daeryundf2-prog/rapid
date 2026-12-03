@@ -359,7 +359,7 @@ def replay_engine_differences(recorded: object, current: object) -> list[str]:
             continue
         source = entry.get("execution_source")
         if source in ("files-profile", "reused-files-profile") and entry.get("executed") is None:
-            # The files profile explicitly records that no text pair needed an engine.
+            # WHY: A null executed engine in the files receipt means no text pair needed comparison.
             continue
         present = now[str(entry.get("engine"))]
         parts = []
@@ -367,8 +367,8 @@ def replay_engine_differences(recorded: object, current: object) -> list[str]:
         current_engine = _engine_of_rows(present)
         if recorded_engine != current_engine:
             parts.append(f"사용 엔진 기록 {recorded_engine}, 현재 {current_engine}")
-        # Legacy fresh receipts describe the producer in sha256. On reuse that
-        # field describes the installation at resume time, even for older receipts.
+        # WHY: In legacy fresh receipts, sha256 identifies the producer. On resume it identifies the
+        # currently installed build, so only executed_sha256 can identify the producer.
         reused = source == "reused-files-profile"
         recorded_sha = entry.get("executed_sha256", None if reused else entry.get("sha256"))
         if recorded_engine == "rust" and source in ("files-profile", "reused-files-profile") and not recorded_sha:

@@ -99,8 +99,6 @@ class TextdupManifestCoverageTests(unittest.TestCase):
                 if path.name != kept:
                     path.unlink()
             complete = files.run_files_scan(root, limit=1)
-            # Any entry after this single candidate is excluded by the cap but
-            # only text-sized files with a supported suffix can affect this slot.
             nested = root / "nontext"
             nested.mkdir()
             for name in ("d.pdf", "e.pdf", "f.pdf"):

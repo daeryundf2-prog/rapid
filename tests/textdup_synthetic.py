@@ -21,15 +21,15 @@ SUFFIXES = (".txt", ".log", ".json", ".csv", ".xml")
 
 def make_line(rng: random.Random, family: int) -> str:
     number = rng.randrange(10**6)
-    if family == 0:  # Korean prose
+    if family == 0:
         return " ".join(rng.choices(WORDS_KO, k=12)) + "."
-    if family == 1:  # application log (Korean and English words, timestamps)
+    if family == 1:
         words = rng.choices(WORDS_KO, k=4) + rng.choices(WORDS_EN, k=4)
         rng.shuffle(words)
         return f"2024-{rng.randrange(1, 13):02d}-{rng.randrange(1, 29):02d} {rng.randrange(24):02d}:{rng.randrange(60):02d} " + " ".join(words) + f" {number}"
-    if family == 2:  # JSON settings
+    if family == 2:
         return f'  "{rng.choice(WORDS_EN)}_{rng.randrange(50)}": {{"enabled": {str(rng.random() < 0.5).lower()}, "value": {number}, "name": "{rng.choice(WORDS_EN)}"}},'
-    if family == 3:  # CSV export
+    if family == 3:
         return f"{number},{rng.randrange(10**4)},{rng.random() * 1000:.2f},2024-{rng.randrange(1, 13):02d}-{rng.randrange(1, 29):02d},{rng.choice(WORDS_KO)}"
     return f'<item id="{number}"><name>{rng.choice(WORDS_EN)}</name><value>{rng.randrange(10**4)}</value></item>'
 

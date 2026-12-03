@@ -989,9 +989,8 @@ def _run_triage_stages(
                 blockers.append(
                     "known-good feeds change candidate classification; files stage delta disabled"
                 )
-            # A capped collection selects candidates across the whole input. A file
-            # omitted in the previous scan has no row to reuse, and a new file
-            # can displace an unchanged row. Reapply the cap at the source root.
+            # WHY: The file cap applies to the whole evidence tree. A change can displace an unchanged
+            # row or admit a previously omitted file that has no saved row to reuse.
             if run_scan_limit and any(
                 len(fingerprint["files"]) > run_scan_limit
                 for fingerprint in (previous_fingerprint, current_fingerprint)

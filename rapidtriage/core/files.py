@@ -760,9 +760,8 @@ FUZZY_TEXT_EXTENSIONS = {
     ".log",
 }
 
-# Independent budgets for input size and repeated SequenceMatcher searches.
-# The character budget covered the measured 200-log corpus, but all 19,900
-# pairs of full 32 KiB ASCII texts would require 1,304,166,400 code points.
+# WHY: The 200-log benchmark in docs/architecture/textdup-rust-engine.md used 1,016.1M
+# characters at 32 KiB per file. Repeated matching-block searches also need a separate work limit.
 FUZZY_TEXT_RATIO_CHAR_BUDGET = 2**30
 FUZZY_TEXT_RATIO_PAIR_WORK_LIMIT = 2**19
 FUZZY_TEXT_RATIO_WORK_BUDGET = 2**26
@@ -1077,8 +1076,7 @@ def run_files_scan(
         if hashes and not candidate_payload.get("hashes"):
             candidate_payload["hashes"] = dict(hashes)
             candidate_payload["hash_scope"] = "file-content"
-    # Remember which unchanged rows can participate in a later delta comparison.
-    # A cap or read error leaves eligibility unknown.
+    # WHY: On resume, a reused row whose bytes were unread or skipped at the cap could still match new text.
     text_status: dict[str, str] = {}
     fuzzy_text_groups = build_fuzzy_text_duplicate_groups(
         visible_candidates, stats=fuzzy_stats, text_status=text_status, report_root=duplicate_report_root,
@@ -1344,8 +1342,6 @@ def scan_file_candidates(
         nonlocal limit_text_file_count
         reason_counts["limit"] += 1
         if fuzzy_text_size_and_extension_match(path.suffix.lower(), size):
-            # Apply the same category and scan filters before counting an unexamined
-            # text. Its content eligibility is unknown because the cap stopped collection.
             candidate = build()
             if candidate is not None and filter_reason(candidate) is None:
                 limit_text_file_count += 1
@@ -3017,15 +3013,12 @@ def build_fuzzy_text_duplicate_groups(
     stats: dict[str, object] | None = None,
     text_status: dict[str, str] | None = None,
 ) -> list[dict[str, object]]:
-    # Pairwise comparison is O(n^2): the first ``max_files`` eligible text
-    # files are compared and the remainder is disclosed via ``stats``, as are
-    # the pairs left out by ``ratio_char_budget`` (near_duplicate_text_pairs).
     text_items = []
     eligible = 0
     read_errors = 0
     skipped_cap = 0
-    # Collection order reflects host mtimes. Select files and orient asymmetric ratio()
-    # comparisons by their evidence-relative paths before applying either budget.
+    # WHY: Copy timestamps can change between scans. Evidence-relative paths keep the same files
+    # under the cap and the same left operand for difflib's asymmetric ratio.
     for candidate in sorted(candidates, key=lambda item: (item.relative_path or item.path, item.path)):
         if not fuzzy_text_size_and_extension_match(candidate.extension, int(candidate.size), max_text_bytes):
             continue
@@ -3239,13 +3232,14 @@ class _WorkLimitedMatcher(difflib.SequenceMatcher):
         except _RatioWorkLimitReached:
             return None
         finally:
-            # Drop per-pair matching blocks, even when two inputs share a string.
+            # WHY: SequenceMatcher caches matching blocks by input identity. A repeated evidence text
+            # must incur its own search cost even when Python reuses the same string object.
             self.set_seq1("")
 
     def find_longest_match(self, alo=0, ahi=None, blo=0, bhi=None):
         ahi = len(self.a) if ahi is None else ahi
-        # difflib scans the left range and can visit the whole indexed list for each
-        # character, even when the matching-block search covers a small right range.
+        # WHY: Both engines charge the full right-hand index list because difflib can visit it even
+        # for a narrow subrange (docs/architecture/textdup-rust-engine.md, Comparison limits).
         cost = ahi - alo
         if cost > self.limit - self.work:
             raise _RatioWorkLimitReached
@@ -3276,9 +3270,8 @@ def python_near_duplicate_pairs(
     pairs: list[tuple[int, int]] = []
     ratio_pairs = ratio_chars = char_skips = 0
     work = pair_skips = run_skips = 0
-    # Character histograms are only needed for pairs that survive both cheap filters.
     character_counts = cache(Counter)
-    # Bound the number of right-hand position indexes retained across comparisons.
+
     @lru_cache(maxsize=2)
     def matcher_for(right: str) -> _WorkLimitedMatcher:
         return _WorkLimitedMatcher(None, "", right)
@@ -3287,8 +3280,8 @@ def python_near_duplicate_pairs(
         for right_index in range(left_index + 1, len(texts)):
             right = texts[right_index]
             if jaccard_similarity(token_sets[left_index], token_sets[right_index]) < min_similarity:
-                # difflib's two quick upper bounds, using per-file character
-                # counts so screening remains cheap even after a limit is reached.
+                # WHY: Rejecting impossible matches before charging the budget keeps them out of the
+                # duplicate manifest's count of unevaluated evidence pairs.
                 cost = len(left) + len(right)
                 if (2.0 * min(len(left), len(right)) / cost if cost else 1.0) < min_similarity:
                     continue
@@ -3407,8 +3400,8 @@ def build_duplicate_content_manifest(
         "commercial_claim_allowed": False,
     }
     if fuzzy_profile is not None:
-        # Equivalent coverage has the same digest across engines. Engine provenance
-        # (including native exception text) stays in the stage profile and run audit.
+        # WHY: Equal comparison coverage must give the same manifest digest across engines.
+        # The stage profile and run audit retain the engine provenance.
         coverage = {key: value for key, value in fuzzy_profile.items() if not key.startswith("engine")}
         selected = int(coverage["compared_text_file_count"])
         coverage["candidate_pair_count"] = selected * (selected - 1) // 2

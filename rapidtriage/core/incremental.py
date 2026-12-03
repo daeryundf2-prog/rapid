@@ -467,7 +467,7 @@ def _scope_duplicate_report(
     if delta_paths is not None:
         source = {"kind": "delta-scan", "input_fingerprint": current_fingerprint, "relative_paths": delta_paths}
     elif previous_scope:
-        # A deletion-only resume of a prior delta must retain the *original* comparison basis.
+        # WHY: A deletion-only resume reuses the prior comparisons, so their provenance still points to the original scan.
         source = previous_scope["source"]
     elif "incremental_delta" in payload:
         source = {"kind": "unknown", "input_fingerprint": None}

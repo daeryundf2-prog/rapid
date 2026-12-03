@@ -101,7 +101,7 @@ class IncrementalTextCoverageTests(unittest.TestCase):
 
     def test_legacy_delta_reuse_with_unknown_source_is_blocked(self):
         result = self.scan(resume=False)
-        # Older delta outputs expose the limitation only in the outer stage.
+        # WHY: The legacy files format marked a delta at the top level and omitted its comparison scope.
         result["incremental_delta"] = {"mode": "delta-merged", "scope_file_count": 0}
         (self.out / "rapidtriage-files.json").write_text(json.dumps(result), encoding="utf-8")
         coverage = self.check_report(self.scan(), "blocked")

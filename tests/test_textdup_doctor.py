@@ -35,7 +35,7 @@ class TextdupDoctorTests(unittest.TestCase):
         self.assertEqual(entry["build_commit"], module.BUILD_COMMIT)
         self.assertEqual(entry["version"], module.engine_version())
         self.assertEqual(entry["abi_version"], module.ABI_VERSION)
-        self.assertIsNone(entry["sha256"])  # Its import was never observed.
+        self.assertIsNone(entry["sha256"])
 
     def test_rejected_build_digest_survives_atomic_replacement(self):
         spec = next(spec for spec in native_engines.ENGINES if spec.key == "textdup")
