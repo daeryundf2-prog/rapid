@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { serverConditionParams } from "../filters/rowConditions";
 import type { TimelineHistogramPayload } from "./histogram";
 import {
+  clipToPlot,
   extentOf,
   jumpRange,
   panRange,
@@ -120,11 +122,45 @@ describe("typed jump times", () => {
     expect(parseJumpTime("2026-04-18 09:00", "Asia/Seoul")?.ms).toBe(Date.UTC(2026, 3, 18, 0));
   });
 
+  it.each([
+    ["2025-03-09", "America/New_York", "2025-03-09T05:00Z", "2025-03-10T04:00Z"],
+    ["2025-11-02", "America/New_York", "2025-11-02T04:00Z", "2025-11-03T05:00Z"],
+    ["2025-09-07", "America/Santiago", "2025-09-07T04:00Z", "2025-09-08T03:00Z"],
+  ])("opens the actual extent of %s in %s", (date, tz, start, end) => {
+    const jump = parseJumpTime(date, tz);
+    expect(jump && jumpRange(jump, tz)).toEqual({ fromMs: Date.parse(start), toMs: Date.parse(end) - 1 });
+  });
+
   it("refuse anything that is not a real calendar time", () => {
     for (const text of ["", "invoice", "2026-02-30", "2026-04-18 25:00", "2026-04-18 10:61", "18-04-2026"]) {
       expect(parseJumpTime(text, "utc")).toBeNull();
     }
     // 02:30 does not exist on the spring-forward day in New York.
     expect(parseJumpTime("2026-03-08 02:30", "America/New_York")).toBeNull();
+  });
+});
+
+describe("drilldown window", () => {
+  it("transports the last included millisecond at full timeline API precision", () => {
+    const params = serverConditionParams(
+      {
+        from: "2025-11-02T05:00:00.000Z",
+        to: "2025-11-02T05:59:59.999Z",
+      },
+      "America/New_York",
+      { time: true, geo: false, timeline: true },
+    );
+    expect(params).toEqual({ from: "2025-11-02T05:00:00.000Z", to: "2025-11-02T05:59:59.999999Z" });
+  });
+  it("includes the last millisecond of the named minute and clips display padding at both ends", () => {
+    const from = "2025-11-02T05:30Z";
+    const to = "2025-11-02T06:30Z";
+    const start = Date.parse(from);
+    const end = Date.parse(to) + 60_000;
+    expect(rangeFromBounds(from, to, null)).toEqual({ fromMs: start, toMs: end - 1 });
+    const data = { ...payload(), plot_start: from, plot_end: new Date(end).toISOString() };
+    expect(clipToPlot([{ startMs: start - HOUR, endMs: end + HOUR, count: 1 }], data)).toEqual([
+      { startMs: start, endMs: end, count: 1 },
+    ]);
   });
 });

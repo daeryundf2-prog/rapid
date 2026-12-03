@@ -106,6 +106,7 @@ FILE_CATEGORY_LABELS: dict[str, str] = {
     "memory-dumps": "메모리 덤프",
     "disk-images": "디스크 이미지",
     "vehicle-images": "차량 이미지",
+    "videos": "영상",
     "other": "기타",
 }
 

@@ -839,13 +839,22 @@ class EmailClientsProvider:
                 counted = 0
                 for table in database.tables[:200]:
                     rows = 0
+                    failure_start = len(database.record_failures)
                     for _ in database.iter_table_rows(table):
                         rows += 1
                         counted += 1
                         if counted >= MAX_ESE_ROWS_COUNTED:
                             run.cap("ese-row-count-cap")
                             break
-                    tables.append({"name": table.name, "columns": len(table.columns), "rows_counted": rows})
+                    tables.append(
+                        {
+                            "name": table.name,
+                            "columns": len(table.columns),
+                            "rows_counted": rows,
+                            # Structurally corrupt records, also included in rows_counted.
+                            "records_undecodable": len(database.record_failures) - failure_start,
+                        }
+                    )
                     if counted >= MAX_ESE_ROWS_COUNTED:
                         break
                 decode_status = "catalog-decoded" if database.tables else "no-tables"

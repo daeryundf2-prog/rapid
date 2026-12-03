@@ -26,10 +26,11 @@ from __future__ import annotations
 import json
 import tempfile
 from collections import defaultdict
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, TypedDict
 
+from rapidtriage.core.models import ArtifactRecord
 from rapidtriage.core.triage_rules.engine import (
     FLAGS_FILE_NAME,
     TriageInputs,
@@ -108,6 +109,15 @@ def run_case(case: Mapping[str, Any], rule_id: str, *, base: Path | None = None)
                     flagged.add((entry["kind"], entry["record_index"]))
     expected = {refs[position] for position in case.get("flagged") or []}
     return flagged, expected, summary
+
+
+def collector_rule_hits(records: Sequence[ArtifactRecord], rule_id: str) -> set[int]:
+    """Indices of collector records flagged by the production engine."""
+    rows = [{"kind": record.provider, "row": record.to_dict()} for record in records]
+    flagged, _, summary = run_case({"rows": rows}, rule_id)
+    if summary["rule_errors"]:
+        raise AssertionError(summary["rule_errors"])
+    return {index for index, ref in enumerate(row_refs(rows)) if ref in flagged}
 
 
 def all_cases() -> dict[str, dict[str, Case]]:

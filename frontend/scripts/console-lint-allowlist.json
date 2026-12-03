@@ -23,10 +23,10 @@
   "shared-live-region|src/features/viewer/views/MetaView.tsx|RecordBanners|54b0cc6eaffc18e6": "Danger-level evidence banners currently take the alert role conditionally.",
   "shared-live-region|src/features/viewer/views/MetaView.tsx|RecordSection|c910b44ba2e8c543": "Partial records currently identify the omitted fields while the full record is retrieved.",
   "shared-live-region|src/features/viewer/views/MetaView.tsx|MetaView|f2a73093e5dae94d": "The missing-source alert identifies the original evidence path in the viewer.",
-  "shared-live-region|src/features/views/HistogramView.tsx|TimelineHistogram|4dcc337ec6f33148": "Live selection boundaries and unapplied conditions are currently read from the histogram status region.",
+  "shared-live-region|src/features/views/HistogramView.tsx|TimelineHistogram|62f64fe4d14c2366": "Live selection boundaries and the active time filter are currently read from the histogram status region.",
   "shared-live-region|src/features/views/ThumbnailView.tsx|ThumbnailView|82b98e389f6b65ee": "The pane currently announces when thumbnail support is unavailable.",
   "shared-live-region|src/features/views/TimelineJump.tsx|TimelineJump|2be09a8703bdac99": "The existing alert describes a rejected timeline date next to its input.",
-  "shared-live-region|src/features/views/TimelineStrip.tsx|TimelineStrip|a09206d769e9f81c": "The failed timeline summary currently exposes its retry control in this status region.",
+  "shared-live-region|src/features/views/TimelineStrip.tsx|TimelineStrip|311f330c8971ad59": "The failed timeline summary currently exposes its retry control in this status region.",
   "shared-live-region|src/features/views/ViewState.tsx|EmptyState|5aa93929251699e6": "Existing empty-state messages are spoken by the shared view placeholder.",
   "shared-live-region|src/features/views/ViewState.tsx|ErrorState|99d360bbafd57f2a": "Existing view failures and retry controls are spoken by the shared error placeholder."
 }
