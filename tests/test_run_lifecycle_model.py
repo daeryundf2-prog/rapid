@@ -27,11 +27,13 @@ from rapidtriage.core.review_carryover import (
     carry_review_decisions,
 )
 from rapidtriage.core.run import (
+    RUN_PROFILES,
     build_run_evidence_identity,
     build_run_input_fingerprint,
     collect_artifact_stages,
     record_run_checkpoint,
     run_stage_reuse_bindings,
+    run_triage_mode,
 )
 from tests.evtx_engine_corpus import ansi, wstr
 from tests.test_parser_quality_eventlog import Event, EvtxWriter
@@ -184,6 +186,25 @@ class RunLifecycleModel(RuleBasedStateMachine):
     def resume_checkpoint(self):
         root, revision, request = self.key
         self.collect(root, revision, request == "rust", resume=True)
+
+    @rule(lose_fingerprint=st.booleans())
+    def resume_published_run(self, lose_fingerprint):
+        # Exercise the public resume gate with the model's current evidence and
+        # engine request. The lower-level collector accepts precomputed bindings.
+        output = self.base / "public-run"
+        options = {"eventlog": {"evtx_engine": self.key[2]}}
+        skip = [kind for kind in RUN_PROFILES["seizure"].artifacts_kinds if kind != "eventlog"]
+        args = dict(mode="seizure", output_dir=output, case_db=False, skip_tasks=skip, collector_options=options)
+        run_triage_mode(self.root, **args)
+        if lose_fingerprint:
+            (output / "rapidtriage-run-fingerprint.json").unlink()
+        resumed = run_triage_mode(self.root, resume=True, **args)
+        assert ("artifacts-eventlog" in resumed["safety"]["reused_outputs"]) == (not lose_fingerprint)
+        path = Path(resumed["outputs"]["artifacts_eventlog"])
+        rows = materialize_artifact_payload(json.loads(path.read_text(encoding="utf-8")), payload_path=path)["artifacts"]
+        assert [row["details"]["record_id"] for row in rows if row["artifact_type"] == "eventlog-event"] == [
+            self.payload["artifacts"][i]["details"]["record_id"] for i in self.event_slots
+        ]
 
     @rule()
     def partial_checkpoint(self):

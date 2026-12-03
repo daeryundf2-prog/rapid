@@ -25,14 +25,14 @@ Engines == {"python", "rust"}
 Slots   == 1..2
 NoAttachment == [pointer |-> 0, target |-> Missing]
 
-VARIABLES phase, input, request, output, origin, mark, replayRows, attached
-vars == <<phase, input, request, output, origin, mark, replayRows, attached>>
+VARIABLES phase, input, request, output, origin, mark, replayRows, attached, reuseProof
+vars == <<phase, input, request, output, origin, mark, replayRows, attached, reuseProof>>
 
 (* origin records the actual decoder calls and evidence at build time. Resume
    never edits it to match a new request. mark.reviewed is the independent
    record of what the analyst saw when saving this verdict or note. *)
 Init ==
-    /\ phase = "new"
+    /\ phase = "new" /\ reuseProof = Missing
     /\ input = Missing /\ request = Missing
     /\ output = Missing /\ origin = Missing /\ mark = Missing
     /\ replayRows = <<>> /\ attached = NoAttachment
@@ -40,7 +40,7 @@ Init ==
 Start(i, e) ==
     /\ phase = "new"
     /\ phase' = "building" /\ input' = i /\ request' = e
-    /\ UNCHANGED <<output, origin, mark, replayRows, attached>>
+    /\ UNCHANGED <<output, origin, mark, replayRows, attached, reuseProof>>
 
 (* A requested Rust build may execute Python for any given row. The producer
    returns its execution provenance with the row; the run request alone
@@ -48,17 +48,17 @@ Start(i, e) ==
 Build(ids, executed) ==
     /\ phase = "building"
     /\ \A p \in Slots : executed[p] \in {"python", request}
-    /\ origin' = [input |-> input, engines |-> executed]
+    /\ origin' = [input |-> input, option |-> request, engines |-> executed]
     /\ output' = [binding |-> input, option |-> request,
                    rows |-> [p \in Slots |->
                                 [id |-> ids[p], engine |-> executed[p]]]]
     /\ phase' = "published"
-    /\ UNCHANGED <<input, request, mark, replayRows, attached>>
+    /\ UNCHANGED <<input, request, mark, replayRows, attached, reuseProof>>
 
 Checkpoint(status) ==
     /\ phase = "published"
     /\ phase' = status
-    /\ UNCHANGED <<input, request, output, origin, mark, replayRows, attached>>
+    /\ UNCHANGED <<input, request, output, origin, mark, replayRows, attached, reuseProof>>
 
 (* stage_payload_incomplete, stage_reuse_binding_matches and the fingerprint
    gates in core/run. An unproven fingerprint forces a rebuild even if the
@@ -67,9 +67,9 @@ Resume(i, e, proven) ==
     /\ phase \in {"complete", "partial"}
     /\ input' = i /\ request' = e
     /\ IF phase = "complete" /\ proven /\ output.binding = i /\ output.option = e
-          THEN /\ phase' = "published"
+          THEN /\ phase' = "published" /\ reuseProof' = proven
                /\ UNCHANGED <<output, origin>>
-          ELSE /\ phase' = "building"
+          ELSE /\ phase' = "building" /\ reuseProof' = Missing
                /\ output' = Missing /\ origin' = Missing
     /\ UNCHANGED <<mark, replayRows, attached>>
 
@@ -81,7 +81,7 @@ Review(p, hasReference) ==
     /\ mark' = [pointer |-> p,
                 reference |-> IF hasReference THEN output.rows[p] ELSE Missing,
                 reviewed |-> output.rows[p].id]
-    /\ UNCHANGED <<phase, input, request, output, origin, replayRows, attached>>
+    /\ UNCHANGED <<phase, input, request, output, origin, replayRows, attached, reuseProof>>
 
 Layouts == UNION {[1..n -> Identities] : n \in 0..3}
 
@@ -107,12 +107,12 @@ Replay(rows, lookup) ==
                       THEN [pointer |-> p, target |-> target]
                       ELSE NoAttachment
     /\ phase' = "replayed" /\ replayRows' = rows
-    /\ UNCHANGED <<input, request, output, origin, mark>>
+    /\ UNCHANGED <<input, request, output, origin, mark, reuseProof>>
 
 CloseReplay ==
     /\ phase = "replayed" /\ phase' = "complete"
     /\ attached' = NoAttachment /\ replayRows' = <<>>
-    /\ UNCHANGED <<input, request, output, origin, mark>>
+    /\ UNCHANGED <<input, request, output, origin, mark, reuseProof>>
 
 Next ==
     \/ \E i \in Inputs, e \in Engines : Start(i, e)
@@ -129,6 +129,8 @@ Spec == Init /\ [][Next]_vars
 OutputBoundToOneInput ==
     IF output = Missing THEN phase \in {"new", "building"}
     ELSE /\ output.binding = input /\ origin.input = output.binding
+         /\ origin.option = request /\ output.option = request
+         /\ reuseProof \in {Missing, TRUE}
 
 RowProvenance ==
     IF output = Missing THEN TRUE
