@@ -46,6 +46,17 @@ def reset_hash_cache() -> None:
     ).hexdigest()
 
 
+def read_hashed_bytes(path: Path, *, max_bytes: int | None = None) -> tuple[bytes, str]:
+    """Read one immutable byte snapshot for both content hashes and an in-memory evidence parser."""
+    if max_bytes is not None and max_bytes < 0:
+        raise ValueError("negative evidence snapshot byte limit")
+    with collection_index.open_content(path) as stream:
+        data = stream.read() if max_bytes is None else stream.read(max_bytes + 1)
+    if max_bytes is not None and len(data) > max_bytes:
+        raise ValueError("evidence snapshot exceeds parser byte limit")
+    return data, hashlib.sha256(data).hexdigest()
+
+
 def compute_hashes_fresh(path: Path, *, chunk_size: int = 8 * 1024 * 1024) -> dict[str, str]:
     """Hash file bytes directly, bypassing the metadata-keyed cache.
 
