@@ -64,6 +64,9 @@ class EvtxBuildContract(unittest.TestCase):
         output = destination / "artifacts" / "rapidtriage-artifacts-eventlog.json"
         events = [row for row in iter_artifact_output_rows(output) if row["artifact_type"] == "eventlog-event"]
         self.assertEqual([int(row["details"]["record_id"]) for row in events], observed_ids)
+        event = events[0]["details"]
+        self.assertEqual(event["event_id"], "4104")
+        self.assertEqual(event.get("event_data", {}).get("CommandLine"), "fixture")
         rows = producer_rows(destination, "evtx")
         self.assertEqual(len(rows), 1)
         details = rows[0]["details"]
