@@ -299,7 +299,7 @@ function InlineTreeAndGrid({ id, treeSize }: { id: string; treeSize: string }) {
       style={{ height: "100%" }}
     >
       <TreeColumn fold={fold} size={treeSize} />
-      <Separator aria-label="트리 너비 조절" className="resize-handle" />
+      <Separator id="inline-tree-resize" aria-label="트리 너비 조절" className="resize-handle" />
       <Panel id={PANEL.grid} minSize="320px">
         <GridPane />
       </Panel>
@@ -464,7 +464,7 @@ function WidePanes() {
       style={{ height: "100%" }}
     >
       <TreeColumn fold={fold} size={TREE_DEFAULT} />
-      <Separator aria-label="트리 너비 조절" className="resize-handle" />
+      <Separator id="wide-tree-resize" aria-label="트리 너비 조절" className="resize-handle" />
       <Panel id={PANEL.grid} minSize="320px">
         <GridPane />
       </Panel>
@@ -619,7 +619,7 @@ function ClassicPanes() {
       style={{ height: "100%" }}
     >
       <TreeColumn fold={fold} size={TREE_DEFAULT} />
-      <Separator aria-label="트리 너비 조절" className="resize-handle" />
+      <Separator id="classic-tree-resize" aria-label="트리 너비 조절" className="resize-handle" />
       <Panel id="pane-classic" minSize="420px">
         <Group
           id="rapidtriage-console-classic-rows"

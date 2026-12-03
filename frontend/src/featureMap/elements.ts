@@ -1,6 +1,6 @@
 import ts from "typescript";
 
-type Selector = { testId: string } | { role: string; name?: string };
+type Selector = { testId: string } | { role: string; name?: string; id?: string };
 export interface ElementFeature {
   selector: Selector;
   label: string;
@@ -175,8 +175,9 @@ export function elements(file: string, code: string) {
 
     if (!meaningful || (tag === "a" && !prop(node, "href")) || type === "hidden") return;
     if (testId || (role && name) || (dialog && explicit)) {
+      const id = tag === "Separator" ? attribute("id") : undefined;
       features.push({
-        selector: testId ? { testId } : { role: role as string, name: name ?? explicit },
+        selector: testId ? { testId } : { role: role as string, name: name ?? explicit, ...(id && { id }) },
         label: name ?? explicit ?? testId ?? component,
         kind: dialog ? "dialog" : action ? "action" : "panel",
         shortcut: attribute("aria-keyshortcuts") ?? null,

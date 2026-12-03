@@ -98,7 +98,10 @@ export function compileScenario(scenario, features, runId) {
 
 export function locate(page, selector) {
   if (selector.testId) return page.getByTestId(selector.testId);
-  if (selector.role) return page.getByRole(selector.role, { name: selector.name, exact: true });
+  if (selector.role) {
+    const matches = page.getByRole(selector.role, { name: selector.name, exact: true });
+    return selector.id ? matches.and(page.locator(`[id=${JSON.stringify(selector.id)}]`)) : matches;
+  }
   throw new Error("Expected a testId or role selector");
 }
 

@@ -581,7 +581,8 @@
       "kind": "action",
       "selector": {
         "role": "separator",
-        "name": "트리 너비 조절"
+        "name": "트리 너비 조절",
+        "id": "classic-tree-resize"
       },
       "route": "/v2/#/case/{runId}/explore/artifacts",
       "shortcut": null,
@@ -1615,7 +1616,8 @@
       "kind": "action",
       "selector": {
         "role": "separator",
-        "name": "트리 너비 조절"
+        "name": "트리 너비 조절",
+        "id": "inline-tree-resize"
       },
       "route": "/v2/#/case/{runId}/explore/artifacts",
       "shortcut": null,
@@ -3037,7 +3039,8 @@
       "kind": "action",
       "selector": {
         "role": "separator",
-        "name": "트리 너비 조절"
+        "name": "트리 너비 조절",
+        "id": "wide-tree-resize"
       },
       "route": "/v2/#/case/{runId}/explore/artifacts",
       "shortcut": null,
