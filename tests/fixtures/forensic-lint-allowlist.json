@@ -63,7 +63,7 @@
     1,
     "The caller passes the hive instance status after decoding, including fallback."
   ],
-  "engine-source|rapidtriage/core/e01.py|_extract_e01_native_fallback|84dd84a1497efffdac2f": [
+  "engine-source|rapidtriage/core/e01.py|_extract_e01_native_fallback|86cba17dd8dc84afe5cb": [
     2,
     "The native extraction result supplies the active label after the extractor returns."
   ],

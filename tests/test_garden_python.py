@@ -87,6 +87,27 @@ class ForensicLintTests(unittest.TestCase):
                     ["engine-source"] if bad else [], [f.rule for f in findings]
                 )
 
+    def test_e01_request_cannot_reuse_the_active_engine_exceptions(self):
+        path = "rapidtriage/core/e01.py"
+        original = (ROOT / path).read_text(encoding="utf-8")
+        selector = 'if extract_engine.get("active") == "rust"'
+        self.assertEqual(original.count(selector), 1)
+        mutant = original.replace(selector, selector.replace("active", "requested"))
+        allowed = allowed_counts(json.loads((ROOT / ALLOWLIST).read_text(encoding="utf-8")))
+        self.assertFalse(Counter(f.site for f in analyze(path, original, False)) - allowed)
+        violations = Counter(f.site for f in analyze(path, mutant, False)) - allowed
+        self.assertEqual(violations.total(), 2)
+
+    def test_engine_fingerprint_follows_aliases_to_their_assignment(self):
+        source = 'origin = outcome.engine_status\nlabel = origin["active"]\nalias = label\nreceipt.engine = alias'
+
+        def site(text):
+            finding, = analyze("audit.py", text, False)
+            return finding.site
+
+        self.assertNotEqual(site(source), site(source.replace("outcome", "request")))
+        self.assertEqual(site(source), site(source.replace(" = ", "=")))
+
     def test_same_path_across_reads_and_helpers(self):
         examples = [
             ("digest = file_hashes(p)\nparse_evidence(p)", True),

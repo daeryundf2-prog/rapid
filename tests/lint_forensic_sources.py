@@ -58,6 +58,10 @@ SELECTION_FIELDS = {
 SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
 
 
+def expression_digest(expression):
+    return hashlib.sha256(expression.encode("utf-8")).hexdigest()[:20]
+
+
 @dataclass(frozen=True)
 class Finding:
     rule: str
@@ -68,8 +72,7 @@ class Finding:
 
     @property
     def site(self) -> str:
-        digest = hashlib.sha256(self.expression.encode("utf-8")).hexdigest()[:20]
-        return "|".join((self.rule, self.path, self.scope, digest))
+        return "|".join((self.rule, self.path, self.scope, expression_digest(self.expression)))
 
 
 def name(node):
@@ -98,6 +101,14 @@ def configured(node, variables):
             if literal(part.args[0]) in SELECTION_FIELDS:
                 return True
     return False
+
+
+def engine_expression(value, definitions):
+    expression = ast.unparse(value)
+    names = {part.id for part in ast.walk(value) if isinstance(part, ast.Name)}
+    for symbol in sorted(names & definitions.keys()):
+        expression += f" | {symbol}@{definitions[symbol]}"
+    return expression
 
 
 def writes(node):
@@ -146,13 +157,17 @@ def scope_findings(path, nodes, scope_name, collector, hash_wrappers, engine):
     aliases = {}
     input_values = {}
     variables = set()
+    definitions = {}
     for node in nodes:
         if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
             targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            if engine and any(isinstance(target, ast.Name) for target in targets):
+                tainted = configured(node.value, variables)
+                origin = expression_digest(engine_expression(node.value, definitions))
             for target in targets:
                 if isinstance(target, ast.Name):
                     if engine:
-                        tainted = configured(node.value, variables)
+                        definitions[target.id] = origin
                         variables.discard(target.id)
                         if tainted:
                             variables.add(target.id)
@@ -177,7 +192,7 @@ def scope_findings(path, nodes, scope_name, collector, hash_wrappers, engine):
                             "engine-source",
                             path,
                             scope_name,
-                            f"{key}={ast.unparse(value)}",
+                            f"{key}={engine_expression(value, definitions)}",
                             node.lineno,
                         )
         if not collector:
