@@ -32,6 +32,7 @@ def drive(repo, tree, scenario, output, scratch):
         # directory for each sequential side so the UI gets the same ID and fresh state.
         "--scratch-dir",
         scratch,
+        "--fixed-sample-times",
         "--script",
         scenario,
         "--output",

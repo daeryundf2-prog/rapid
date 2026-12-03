@@ -26,20 +26,23 @@ const { values } = parseArgs({
     output: { type: "string" },
     "repo-root": { type: "string" },
     "scratch-dir": { type: "string" },
+    "fixed-sample-times": { type: "boolean", default: false },
     help: { type: "boolean", short: "h" },
   },
 });
 const readJson = (file) => JSON.parse(readFileSync(file, "utf8"));
 
-function startServer(python, repo, scratch, token) {
+function startServer(python, repo, scratch, token, fixedTimes) {
   // Port zero lets the OS allocate the listener atomically. Never reuse a developer's server.
   // cwd + PYTHONPATH select the requested ref even when the harness venv is an editable install.
   const ownProcessGroup = process.platform !== "win32";
+  const launcher = fixedTimes
+    ? [join(harness, "frontend/e2e/console-server.py"), join(scratch, "sample")]
+    : ["-m", "uvicorn"];
   const child = spawn(
     python,
     [
-      "-m",
-      "uvicorn",
+      ...launcher,
       "rapidtriage.api.app:app",
       "--host",
       "127.0.0.1",
@@ -74,7 +77,11 @@ function startServer(python, repo, scratch, token) {
   const ended = new Promise((done) => child.once("close", done));
   const ready = new Promise((ok, fail) => {
     let lastLines = [];
-    const timer = setTimeout(() => fail(new Error("Timed out starting the synthetic case server")), 60_000);
+    // Comparison readiness includes the read-only triage run and ASGI startup.
+    const timer = setTimeout(
+      () => fail(new Error("Timed out starting the synthetic case server")),
+      fixedTimes ? 240_000 : 60_000,
+    );
     child.once("error", (error) => {
       clearTimeout(timer);
       fail(error);
@@ -185,18 +192,24 @@ async function drive() {
     } else {
       scratch = mkdtempSync(join(tmpdir(), "rapid-console-"));
     }
-    server = startServer(python, repo, scratch, token);
+    const fixedTimes = values["fixed-sample-times"];
+    server = startServer(python, repo, scratch, token, fixedTimes);
     const base = await server.ready;
-    // The same read-only synthetic fixture used by e2e/workbench.spec.ts.
-    const seeded = await fetch(`${base}/api/sample-case/run`, {
+    const sample = join(scratch, "sample");
+    const endpoint = fixedTimes ? "/api/runs/import" : "/api/sample-case/run";
+    const request = fixedTimes
+      ? { output_dir: join(sample, "run-output") }
+      : { output_dir: sample, read_only: true };
+    const seeded = await fetch(new URL(endpoint, base), {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-RapidTriage-Token": token },
-      body: JSON.stringify({ output_dir: join(scratch, "sample"), read_only: true }),
+      body: JSON.stringify(request),
       signal: AbortSignal.any([abort.signal, AbortSignal.timeout(180_000)]),
     });
     if (seeded.status !== 201)
-      throw new Error(`Sample case creation returned ${seeded.status}: ${await seeded.text()}`);
-    const runId = (await seeded.json()).run?.run_id;
+      throw new Error(`Synthetic case request returned ${seeded.status}: ${await seeded.text()}`);
+    const payload = await seeded.json();
+    const runId = (fixedTimes ? payload : payload.run)?.run_id;
     if (typeof runId !== "string" || !runId) throw new Error("Synthetic case has no run_id");
     browser = await chromium.launch({ headless: true, handleSIGINT: false, handleSIGTERM: false });
     abort.signal.throwIfAborted();
