@@ -19,6 +19,7 @@ HASHERS = {
     "compute_hashes_cached",
     "compute_hashes_fresh",
     "compute_file_sha256",
+    "compute_sha256",
     "file_hashes",
     "file_sha256",
     "sha256_file",
@@ -132,7 +133,7 @@ def writes(node):
                 yield target.attr, node.value
 
 
-def source_arg(call):
+def source_arg(call, parameter=None):
     if name(call.func) in {"read_bytes", "read_text", "open"} and isinstance(
         call.func, ast.Attribute
     ):
@@ -140,9 +141,8 @@ def source_arg(call):
             return call.func.value
     if call.args:
         return call.args[0]
-    return next(
-        (kw.value for kw in call.keywords if kw.arg in {"path", "source", "file"}), None
-    )
+    names = {parameter} if parameter else {"path", "source", "file"}
+    return next((kw.value for kw in call.keywords if kw.arg in names), None)
 
 
 def is_reader(symbol):
@@ -151,7 +151,9 @@ def is_reader(symbol):
     )
 
 
-def scope_findings(path, nodes, scope_name, collector, hash_wrappers, engine):
+def scope_findings(
+    path, nodes, scope_name, collector, hash_wrappers, prefix_readers, engine
+):
     hashes = defaultdict(dict)
     reads = defaultdict(dict)
     aliases = {}
@@ -233,6 +235,9 @@ def scope_findings(path, nodes, scope_name, collector, hash_wrappers, engine):
                 if path_arg is not None:
                     key = ast.unparse(path_arg)
                     hashes[aliases.get(key, key)][read] = node
+        prefix_parameter = (
+            prefix_readers.get(symbol) if isinstance(node.func, ast.Name) else None
+        )
         if symbol in HASHERS or symbol in hash_wrappers:
             if (
                 any(kw.arg == "source_hashes" for kw in node.keywords)
@@ -240,11 +245,11 @@ def scope_findings(path, nodes, scope_name, collector, hash_wrappers, engine):
             ):
                 continue
             sites = hashes
-        elif is_reader(symbol):
+        elif is_reader(symbol) or prefix_parameter:
             sites = reads
         else:
             continue
-        arg = source_arg(node)
+        arg = source_arg(node, prefix_parameter)
         if arg is not None:
             key = ast.unparse(arg)
             sites[aliases.get(key, key)][node] = node
@@ -281,6 +286,7 @@ def analyze(path, source, collector):
     scopes = [(ast.parse(source), "<module>")]
     nodes_by_scope = []
     wrappers = set()
+    prefix_readers = {}
     for scope, symbol in scopes:
         nodes = []
         stack = list(reversed(scope.body))
@@ -314,16 +320,22 @@ def analyze(path, source, collector):
             and scope.args.args
         ):
             first = scope.args.args[0].arg
-            if any(
-                isinstance(n, ast.Call)
-                and name(n.func) in HASHERS
-                and name(source_arg(n)) == first
-                for n in nodes
-            ):
-                wrappers.add(scope.name)
+            for n in nodes:
+                if not isinstance(n, ast.Call):
+                    continue
+                if name(n.func) in HASHERS and name(source_arg(n)) == first:
+                    wrappers.add(scope.name)
+                if (
+                    symbol == scope.name
+                    and isinstance(n.func, ast.Name)
+                    and n.func.id == "read_prefix"
+                    and isinstance(arg := source_arg(n), ast.Name)
+                    and arg.id == first
+                ):
+                    prefix_readers[scope.name] = first
     for symbol, nodes, check_engine in nodes_by_scope:
         yield from scope_findings(
-            path, nodes, symbol, collector, wrappers, check_engine
+            path, nodes, symbol, collector, wrappers, prefix_readers, check_engine
         )
 
 

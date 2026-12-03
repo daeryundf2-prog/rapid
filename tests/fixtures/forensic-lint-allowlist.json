@@ -75,6 +75,14 @@
     1,
     "Path-based parser and digest helper have separate reader contracts; migrate this caller with a format-specific parity case."
   ],
+  "split-open|rapidtriage/artifacts/email.py|EmailArtifactsProvider.collect|80b266c497520a32cc97": [
+    1,
+    "The mailbox-container digest and Maildir header probe run on separate format branches. The rule pairs their path arguments across branches."
+  ],
+  "split-open|rapidtriage/artifacts/email.py|EmailArtifactsProvider.collect|b4631f56f9c8ff513993": [
+    1,
+    "The Maildir header probe reads the prefix before the selected message collector reopens the path to hash it."
+  ],
   "split-open|rapidtriage/artifacts/email.py|collect_emlx|ccd482404571351e9a75": [
     1,
     "Legacy binary reader has distinct hash and parse failure paths; migration requires preserving its error evidence."
@@ -94,6 +102,22 @@
   "split-open|rapidtriage/artifacts/email.py|collect_mbox|ccd482404571351e9a75": [
     1,
     "Legacy binary reader has distinct hash and parse failure paths; migration requires preserving its error evidence."
+  ],
+  "split-open|rapidtriage/artifacts/generic.py|collect_document_metadata_risk|18001c59c433ba37c3fe": [
+    1,
+    "The owner-lock prefix probe may decline a file before the general document inventory hashes it."
+  ],
+  "split-open|rapidtriage/artifacts/generic.py|collect_document_metadata_risk|61c4e3fbddc7bd3993d4": [
+    1,
+    "Document container dispatch reads the signature before the inventory hashes the source separately."
+  ],
+  "split-open|rapidtriage/artifacts/generic.py|collect_local_llm_inventory|a8781011af2b25ca7573": [
+    1,
+    "Model format detection reads the magic bytes separately from the size-limited whole-file digest."
+  ],
+  "split-open|rapidtriage/artifacts/generic.py|collect_sticky_notes_sqlite|7b7e53d95b0a10245c73": [
+    1,
+    "The recovery scan reads a capped prefix separately from the database digest recorded for its candidates."
   ],
   "split-open|rapidtriage/artifacts/generic.py|document_lock_owner_record|1bb188319361c623432f": [
     1,
@@ -122,6 +146,38 @@
   "split-open|rapidtriage/artifacts/macos.py|collect_launch_agent_dir|9c4f456c8f55f92a67b7": [
     1,
     "Path-based parser and digest helper have separate reader contracts; migrate this caller with a format-specific parity case."
+  ],
+  "split-open|rapidtriage/artifacts/media.py|build_media_av_record|21cc307f1958edfe2441": [
+    1,
+    "The bounded waveform scan opens the media separately from the source digest used for the sidecar citation."
+  ],
+  "split-open|rapidtriage/artifacts/media.py|build_media_av_record|31662fcbda30b8ea6ad3": [
+    1,
+    "The container header scan opens the media separately from the source digest used for the sidecar citation."
+  ],
+  "split-open|rapidtriage/artifacts/media.py|build_media_av_record|345e031a614c6a82b317": [
+    1,
+    "The container header scan opens the media separately from the source digest used for the media record."
+  ],
+  "split-open|rapidtriage/artifacts/media.py|build_media_av_record|ab51e7e0c074d96e5bbd": [
+    1,
+    "The container header scan opens the media separately from the source digest used for the sidecar citation."
+  ],
+  "split-open|rapidtriage/artifacts/media.py|build_media_av_record|d06ec268254260ab3cfd": [
+    1,
+    "The container header scan opens the media separately from the source digest used for the sidecar citation."
+  ],
+  "split-open|rapidtriage/artifacts/media.py|build_media_av_record|df1d544ce1f09e34c57a": [
+    1,
+    "The bounded waveform scan opens the media separately from the source digest used for the sidecar citation."
+  ],
+  "split-open|rapidtriage/artifacts/media.py|build_media_av_record|f1c5520cdaa36ffa3952": [
+    1,
+    "The bounded waveform scan opens the media separately from the source digest used for the media record."
+  ],
+  "split-open|rapidtriage/artifacts/media.py|build_media_av_record|fdd6591064ba96204507": [
+    1,
+    "The bounded waveform scan opens the media separately from the source digest used for the sidecar citation."
   ],
   "split-open|rapidtriage/artifacts/media.py|find_transcript_sidecars|6adfd71c4fa4923fddb3": [
     1,
@@ -259,6 +315,10 @@
     1,
     "Legacy incremental reader needs a shared descriptor while retaining row caps and per-file errors."
   ],
+  "split-open|rapidtriage/artifacts/windows/prefetch.py|build_prefetch_invalid_content_record|5caaf86d5b85e15e7301": [
+    1,
+    "An invalid file is classified from a 4096-byte prefix and hashed through a separate open for its inventory record."
+  ],
   "split-open|rapidtriage/artifacts/windows/recent_files.py|jump_list_metadata|205b03151fd66d4f239a": [
     3,
     "Legacy binary reader has distinct hash and parse failure paths; migration requires preserving its error evidence."
@@ -274,6 +334,18 @@
   "split-open|rapidtriage/artifacts/windows/registry.py|registry_transaction_log_evidence|cda62d2a3c0f6d5f4426": [
     1,
     "Path-based parser and digest helper have separate reader contracts; migrate this caller with a format-specific parity case."
+  ],
+  "split-open|rapidtriage/artifacts/windows/remote_access.py|collect_rdp_config_files|e53080a8de651797b42b": [
+    1,
+    "The configuration parser reads the settings before source_details hashes the path again."
+  ],
+  "split-open|rapidtriage/artifacts/windows/remote_access.py|collect_rdp_registry_exports|51512b2e87bc39a69a83": [
+    1,
+    "The registry export text and its destination row digest use separate opens."
+  ],
+  "split-open|rapidtriage/artifacts/windows/remote_access.py|collect_third_party_remote_control_artifacts|b1ddb80226b382641f5c": [
+    2,
+    "The source_details digest and bounded content scans open the same remote-control artifact independently."
   ],
   "split-open|rapidtriage/artifacts/windows/search_index.py|WindowsSearchIndexProvider.collect|39ee0839fe5e8f2866ac": [
     1,
@@ -330,5 +402,81 @@
   "split-open|rapidtriage/artifacts/windows/search_index.py|WindowsSearchIndexProvider.collect|fe9dcd4b1ea509fc2ca4": [
     1,
     "Provider dispatch checks headers or import rows on format-specific branches; the syntactic rule conservatively pairs branches."
+  ],
+  "split-open|rapidtriage/artifacts/windows/superfetch.py|superfetch_records|dd09167339e324cfd5cd": [
+    1,
+    "The signature and candidate scan use a bounded prefix while the whole-file SHA-256 reopens the path. A replacement can invalidate their association."
+  ],
+  "split-open|rapidtriage/artifacts/windows/system.py|build_activity_style_record|37f8c8cb672e6f7d776e": [
+    1,
+    "The schema inventory probes the SQLite header separately from the whole-file digest."
+  ],
+  "split-open|rapidtriage/artifacts/windows/system.py|build_windows_recall_database_record|a6494587f9f1f76648d1": [
+    1,
+    "The SQLite header probe and schema snapshot precede a separate whole-file digest."
+  ],
+  "split-open|rapidtriage/artifacts/windows/system.py|build_windows_recall_snapshot_record|c2c3b320792c92c43759": [
+    1,
+    "Snapshot string candidates are scanned from a bounded prefix before hashing the file separately."
+  ],
+  "split-open|rapidtriage/artifacts/windows/system.py|collect_bits_qmgr_artifacts|14aef8f7bebfee179ea4": [
+    2,
+    "Transfer and SQLite row inventories hash the database separately from the header and bounded candidate scans."
+  ],
+  "split-open|rapidtriage/artifacts/windows/system.py|collect_bits_qmgr_artifacts|834079455953b87115f3": [
+    2,
+    "Transfer and SQLite row inventories hash the database separately from the header and bounded candidate scans."
+  ],
+  "split-open|rapidtriage/artifacts/windows/system.py|collect_explorer_cache_artifacts|b7bda9f0d85bbf0e241c": [
+    1,
+    "Cache signature and entry scans use the path separately from the digest attached to their rows."
+  ],
+  "split-open|rapidtriage/artifacts/windows/system.py|collect_explorer_cache_artifacts|dd0cb78f3d7a8b35fb34": [
+    1,
+    "Cache signature and entry scans use the path separately from the digest attached to their rows."
+  ],
+  "split-open|rapidtriage/artifacts/windows/system.py|collect_firewall_logs|d10c56279dac3c7bd9bc": [
+    3,
+    "Log rows are parsed before separate whole-file hash calls in the inventory and validation fields."
+  ],
+  "split-open|rapidtriage/artifacts/windows/system.py|collect_print_spooler_artifacts|aac0fe9336bd350351c4": [
+    1,
+    "Spooler classification uses a bounded prefix and records a separately opened whole-file digest."
+  ],
+  "split-open|rapidtriage/artifacts/windows/system.py|collect_setupapi_usb_artifacts|b865d10ad5ea56178766": [
+    1,
+    "The device sections are streamed from the log before its inventory hash reopens the path."
+  ],
+  "split-open|rapidtriage/artifacts/windows/system.py|collect_wer_reports|247f22974b3b399e5a22": [
+    1,
+    "Report fields are parsed before the source is hashed for the inventory and normalized records."
+  ],
+  "split-open|rapidtriage/artifacts/windows/system.py|collect_wer_reports|bd411f7d3c7fe99e550c": [
+    1,
+    "Report fields are parsed before the source is hashed for the inventory and normalized records."
+  ],
+  "split-open|rapidtriage/artifacts/windows/system.py|collect_wifi_profile_artifacts|581251f608030274b062": [
+    1,
+    "Profile XML fields and their source digest are obtained by separate path opens."
+  ],
+  "split-open|rapidtriage/artifacts/windows/system.py|collect_wmi_repository|4368e0c76e807c10ecca": [
+    1,
+    "Candidate strings and pivots use a bounded prefix while the inventory and pivot records hash the full source separately."
+  ],
+  "split-open|rapidtriage/artifacts/windows/system.py|collect_wmi_repository|c039e00a7e93b107824d": [
+    1,
+    "Candidate strings and pivots use a bounded prefix while the inventory and pivot records hash the full source separately."
+  ],
+  "split-open|rapidtriage/artifacts/windows/system.py|find_webshell_rule_sidecars|2ff52bcd84042bd76f97": [
+    1,
+    "The bounded rule sidecar JSON is decoded independently of the digest attached to the result."
+  ],
+  "split-open|rapidtriage/artifacts/windows/system.py|profile_sid_candidates_from_native_blob|505b6eeed4fc9320183e": [
+    1,
+    "Native profile candidates are found in bytes read before reopening the source for their digest."
+  ],
+  "split-open|rapidtriage/artifacts/windows/system.py|profile_sid_candidates|6f2272458299a86be4d3": [
+    1,
+    "Native hive and text export readers run on mutually exclusive filename branches. The rule pairs their path arguments across branches."
   ]
 }
