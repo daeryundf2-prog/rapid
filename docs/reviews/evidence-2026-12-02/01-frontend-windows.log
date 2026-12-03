@@ -1,0 +1,117 @@
+> npm ci --no-audit --no-fund
+npm warn EBADENGINE Unsupported engine {
+npm warn EBADENGINE   package: '@asamuzakjp/css-color@7.0.1',
+npm warn EBADENGINE   required: { node: '^22.22.2 || ^24.15.0 || >=26.0.0' },
+npm warn EBADENGINE   current: { node: 'v24.13.1', npm: '11.8.0' }
+npm warn EBADENGINE }
+npm warn EBADENGINE Unsupported engine {
+npm warn EBADENGINE   package: '@asamuzakjp/dom-selector@9.2.1',
+npm warn EBADENGINE   required: { node: '^22.22.2 || ^24.15.0 || >=26.0.0' },
+npm warn EBADENGINE   current: { node: 'v24.13.1', npm: '11.8.0' }
+npm warn EBADENGINE }
+npm warn EBADENGINE Unsupported engine {
+npm warn EBADENGINE   package: 'jsdom@30.1.1',
+npm warn EBADENGINE   required: { node: '^22.22.2 || ^24.15.0 || >=26.0.0' },
+npm warn EBADENGINE   current: { node: 'v24.13.1', npm: '11.8.0' }
+npm warn EBADENGINE }
+npm warn EBADENGINE Unsupported engine {
+npm warn EBADENGINE   package: 'w3c-xmlserializer@6.0.0',
+npm warn EBADENGINE   required: { node: '^22.22.2 || ^24.15.0 || >=26.0.0' },
+npm warn EBADENGINE   current: { node: 'v24.13.1', npm: '11.8.0' }
+npm warn EBADENGINE }
+
+added 127 packages in 38s
+[exit=0 elapsed=38.747s task=install]
+> npm run typecheck
+
+> rapidtriage-frontend@0.1.0 typecheck
+> tsc --noEmit
+
+[exit=0 elapsed=53.568s task=typecheck]
+> npm test
+
+> rapidtriage-frontend@0.1.0 test
+> vitest run
+
+
+[1m[30m[46m RUN [49m[39m[22m [36mv5.0.1 [39m[90m$QC/native-repo/frontend[39m
+
+ [32m✓[39m src/features/tree/domainMapping.test.ts [2m([22m[2m172 tests[22m[2m)[22m[33m 571[2mms[22m[39m
+ [32m✓[39m src/features/grid/columns/artifactColumns.test.ts [2m([22m[2m45 tests[22m[2m)[22m[32m 210[2mms[22m[39m
+[90mstderr[2m | src/features/grid/DataGrid.test.tsx[2m > [22m[2mDataGrid ARIA[2m > [22m[2mexposes grid/row/gridcell with total rowcount, rowindex, selected state and one tab stop
+[22m[39mThe tag <search> is unrecognized in this browser. If you meant to render a React component, start its name with an uppercase letter.
+
+ [32m✓[39m src/features/derived/derived.test.tsx [2m([22m[2m22 tests[22m[2m)[22m[33m 5224[2mms[22m[39m
+   [32m✓[39m DerivedPane (Q-X5 / Q-X12) [2m(7)[22m
+     [33m[2m✓[22m[39m lists values; keyboard moves, Enter opens the original rows, a row opens the family grid selected[33m 1784[2mms[22m[39m
+     [33m[2m✓[22m[39m kind chips and the search box filter on the server; load more follows the cursor[33m 1021[2mms[22m[39m
+     [33m[2m✓[22m[39m switching tables starts with an empty search and never writes the old q into the new table's URL[33m 1148[2mms[22m[39m
+     [33m[2m✓[22m[39m the 원본 행 error stays with the 원본 행 mode, not the 연결 그래프 (r4 V3 review F10)[33m 667[2mms[22m[39m
+ [32m✓[39m src/features/views/explorers.test.tsx [2m([22m[2m18 tests[22m[2m)[22m[33m 5749[2mms[22m[39m
+   [32m✓[39m 파일 시스템 탐색기 [2m(4)[22m
+     [33m[2m✓[22m[39m lazy-loads folders with ←/→, opens with Enter and shows breadcrumb counts[33m 1800[2mms[22m[39m
+   [32m✓[39m 레지스트리 탐색기 [2m(2)[22m
+     [33m[2m✓[22m[39m walks hive → keys, shows decoded values, copies the path and jumps to linked rows[33m 567[2mms[22m[39m
+     [33m[2m✓[22m[39m says why there is nothing to explore, and shows names-only values with the reason[33m 314[2mms[22m[39m
+   [32m✓[39m 탐색기 리뷰 수정 [2m(6)[22m
+     [33m[2m✓[22m[39m 더 보기 keeps its row (busy) while loading, then focuses the first new child[33m 476[2mms[22m[39m
+     [33m[2m✓[22m[39m stops paging after MAX_AUTO_PAGES for a deep link that is not there and says so[33m 514[2mms[22m[39m
+[90mstderr[2m | src/features/review/review.test.tsx[2m > [22m[2mclassic split layout[2m > [22m[2mrenders the grid above and the viewer below while on, and the side viewer when off
+[22m[39mThe tag <search> is unrecognized in this browser. If you meant to render a React component, start its name with an uppercase letter.
+
+ [32m✓[39m src/features/review/review.test.tsx [2m([22m[2m24 tests[22m[2m)[22m[33m 4117[2mms[22m[39m
+   [32m✓[39m tag manager dialog [2m(3)[22m
+     [33m[2m✓[22m[39m lists tags in Korean order, creates one with colour + key, refuses taken keys, keeps system tags[33m 2343[2mms[22m[39m
+   [32m✓[39m media blur covers the viewer gallery strip [2m(1)[22m
+     [33m[2m✓[22m[39m every strip tile is blurrable while 흐리게 is on, and hover / keyboard focus reveals one tile[33m 467[2mms[22m[39m
+   [32m✓[39m classic split layout [2m(1)[22m
+     [33m[2m✓[22m[39m renders the grid above and the viewer below while on, and the side viewer when off[33m 629[2mms[22m[39m
+ [32m✓[39m src/features/views/views.test.tsx [2m([22m[2m39 tests[22m[2m)[22m[33m 8608[2mms[22m[39m
+   [32m✓[39m ViewSwitch [2m(3)[22m
+     [33m[2m✓[22m[39m disables unavailable views with a reason and writes view= on switch[33m 1013[2mms[22m[39m
+   [32m✓[39m ThumbnailView [2m(12)[22m
+     [33m[2m✓[22m[39m renders a keyboard-navigable grid and opens the viewer in image mode[33m 754[2mms[22m[39m
+     [33m[2m✓[22m[39m also draws media-image artifacts and loads tiles from source-thumbnail[33m 367[2mms[22m[39m
+     [33m[2m✓[22m[39m 사진 크기: a bigger tile asks the server for a bigger thumbnail and fits fewer per row[33m 577[2mms[22m[39m
+     [33m[2m✓[22m[39m J / K from the viewer walk the gallery: the next key is the next picture[33m 358[2mms[22m[39m
+     [33m[2m✓[22m[39m a verdict on a selection clears it, so the next key judges the picture on screen[33m 646[2mms[22m[39m
+     [33m[2m✓[22m[39m at the loaded end with rows still unscanned, a step says 'unloaded', not 'none left'[33m 314[2mms[22m[39m
+     [33m[2m✓[22m[39m 더 불러오기 fetches at once, without waiting for a scroll to the end[33m 2075[2mms[22m[39m
+     [33m[2m✓[22m[39m a film the server cannot poster stays a placeholder that says why, never the whole original[33m 318[2mms[22m[39m
+     [33m[2m✓[22m[39m 미디어 탐색기: 유사 사진 찾기 narrows the grid, selects the set, and keeps the blur[33m 626[2mms[22m[39m
+[90mstderr[2m | src/features/analysis/analysis.test.tsx[2m > [22m[2mAnalysisPane: history selection loads that job's rows[2m > [22m[2mopens on the newest completed job, lists history, and '보기' switches the grid to another job
+[22m[39mThe tag <search> is unrecognized in this browser. If you meant to render a React component, start its name with an uppercase letter.
+
+ [32m✓[39m src/features/analysis/analysis.test.tsx [2m([22m[2m15 tests[22m[2m)[22m[33m 4368[2mms[22m[39m
+   [32m✓[39m AnalysisDialog [2m(3)[22m
+     [33m[2m✓[22m[39m opens with focus on the first form field, not the 닫기 button[33m 856[2mms[22m[39m
+     [33m[2m✓[22m[39m labels every field with help text, reveals messages on a blocked submit, and posts a valid run[33m 497[2mms[22m[39m
+     [33m[2m✓[22m[39m shows the server's reason when the run is refused (409) and blocks while the run is not finished[33m 417[2mms[22m[39m
+   [32m✓[39m progress chip polling (1 s while running) [2m(1)[22m
+     [33m[2m✓[22m[39m polls every 1000 ms only while a job runs, then stops; unmount stops it too[33m 318[2mms[22m[39m
+   [32m✓[39m AnalysisPane: history selection loads that job's rows [2m(2)[22m
+     [33m[2m✓[22m[39m opens on the newest completed job, lists history, and '보기' switches the grid to another job[33m 1902[2mms[22m[39m
+ [32m✓[39m src/features/viewer/views/MetaView.test.tsx [2m([22m[2m23 tests[22m[2m)[22m[33m 5772[2mms[22m[39m
+   [32m✓[39m MetaView record values [2m(2)[22m
+     [33m[2m✓[22m[39m renders hash bundles as rows with copy, nested objects as key/value rows, scalar arrays as lists[33m 1476[2mms[22m[39m
+   [32m✓[39m MetaView long values and 열로 표시 (artifact-columns U-C1/U-C3) [2m(6)[22m
+     [33m[2m✓[22m[39m folds a 5,000-char value: 전체 보기 (5,000자) ↔ 접기, copy takes the full value[33m 472[2mms[22m[39m
+     [33m[2m✓[22m[39m 열로 표시 toggles the field as a grid column (aria-pressed, route cols, kind storage)[33m 499[2mms[22m[39m
+     [33m[2m✓[22m[39m long strings inside nested objects and object lists fold with 전체 보기 / 복사 too[33m 483[2mms[22m[39m
+   [32m✓[39m MetaView evidence-first record (viewer redesign) [2m(3)[22m
+     [33m[2m✓[22m[39m 4624: 핵심 holds 로그온 유형 · 출발지 IP · 로그온 ID and the EventData table; no 상용 above evidence[33m 1058[2mms[22m[39m
+[90mstderr[2m | src/features/grid/artifactGrid.test.tsx[2m > [22m[2martifacts header sort (server, whole kind)[2m > [22m[2ma column without a server sort key is aria-disabled with a reason and clicking does nothing
+[22m[39mThe tag <search> is unrecognized in this browser. If you meant to render a React component, start its name with an uppercase letter.
+
+ [32m✓[39m src/features/stages/runPlan.test.tsx [2m([22m[2m13 tests[22m[2m)[22m[33m 9438[2mms[22m[39m
+   [32m✓[39m 처리 계획표 (RunPlanTable) [2m(9)[22m
+     [33m[2m✓[22m[39m summarizes the plan and shows states, progress, counts and reasons in Korean[33m 2024[2mms[22m[39m
+     [33m[2m✓[22m[39m moves with ↑/↓, expands with → / Enter and collapses with ←[33m 759[2mms[22m[39m
+     [33m[2m✓[22m[39m row × buttons are out of the tab order and reached with → (← / Esc back to the row)[33m 895[2mms[22m[39m
+     [33m[2m✓[22m[39m stops in-flight plan polls before the POST and before writing the reply[33m 692[2mms[22m[39m
+     [33m[2m✓[22m[39m row × buttons cancel a running group, skip a queued one and explain the rest[33m 1536[2mms[22m[39m
+     [33m[2m✓[22m[39m a rejected target is shown and announced assertively[33m 309[2mms[22m[39m
+     [33m[2m✓[22m[39m 모두 취소 / 지금까지로 마치기 post cancel_all / finish and explain when they cannot[33m 1366[2mms[22m[39m
+   [32m✓[39m 처리 page with a plan [2m(4)[22m
+     [33m[2m✓[22m[39m replaces the step list with the plan table and shows 모두 취소 / 마치기 while running[33m 608[2mms[22m[39m
+     [33m[2m✓[22m[39m an interrupted run reads 중단됨 · 서버 재시작 and resumes with {resume: true}[33m 421[2mms[22m[39m

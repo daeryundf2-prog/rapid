@@ -1,0 +1,57 @@
+> python -m pytest -p no:cacheprovider -v --durations=8 tests/test_search_api.py tests/test_run_stage_progress.py tests/test_rapidtriage_source_paths.py tests/test_rapidtriage_korean_report.py tests/test_rapidtriage_api.py::RapidTriageApiTests::test_create_run_waits_and_exposes_outputs tests/test_rapidtriage_api.py::RapidTriageApiTests::test_create_run_rejects_a_missing_root_before_queueing tests/test_rapidtriage_api.py::RapidTriageApiTests::test_run_extract_copies_rows_builds_zip_and_rejects_outside_paths tests/test_rapidtriage_api.py::RapidTriageApiTests::test_bookmark_api_writes_run_case_file tests/test_rapidtriage_api.py::RapidTriageApiTests::test_source_search_sqlite_result_limit_discloses_resume_state
+selection: explicit files/node IDs; no marker expression
+[1m============================= test session starts =============================[0m
+platform win32 -- Python 3.12.8, pytest-7.4.4, pluggy-1.6.0 -- C:\Program Files\Python312\python.exe
+rootdir: $QC\native-repo
+plugins: anyio-4.12.0, asyncio-0.23.3, env-1.5.0
+asyncio: mode=Mode.STRICT
+[1mcollecting ... [0mcollected 30 items
+
+tests/test_search_api.py::SearchApiTests::test_auto_builds [32mPASSED[0m[33m        [  3%][0m
+tests/test_search_api.py::SearchApiTests::test_build_validation_and_conflicts [32mPASSED[0m[33m [  6%][0m
+tests/test_search_api.py::SearchApiTests::test_concurrency_limit_is_429 [32mPASSED[0m[33m [ 10%][0m
+tests/test_search_api.py::SearchApiTests::test_hashes_endpoint_and_hash_sets [32mPASSED[0m[33m [ 13%][0m
+tests/test_search_api.py::SearchApiTests::test_legacy_search_is_deprecated [32mPASSED[0m[33m [ 16%][0m
+tests/test_search_api.py::SearchApiTests::test_no_index_and_build_lifecycle [32mPASSED[0m[33m [ 20%][0m
+tests/test_search_api.py::SearchApiTests::test_query_count_and_errors [32mPASSED[0m[33m [ 23%][0m
+tests/test_search_api.py::SearchApiTests::test_requires_auth_token [32mPASSED[0m[33m [ 26%][0m
+tests/test_search_api.py::SearchApiTests::test_review_filter_without_case_db_warns [32mPASSED[0m[33m [ 30%][0m
+tests/test_search_api.py::SearchApiTests::test_saved_search_records_the_server_actor [32mPASSED[0m[33m [ 33%][0m
+tests/test_search_api.py::SearchApiTests::test_saved_searches_history_and_tree [32mPASSED[0m[33m [ 36%][0m
+tests/test_run_stage_progress.py::RunProgressTaskProgressTests::test_rows_and_message_reach_the_running_task_and_the_message_ends_with_it [32mPASSED[0m[33m [ 40%][0m
+tests/test_run_stage_progress.py::WindowsFilesystemProgressTests::test_signature_scan_reports_files_checked_while_its_rows_are_buffered [32mPASSED[0m[33m [ 43%][0m
+tests/test_run_stage_progress.py::DocsProgressTests::test_docs_search_reports_walk_extraction_and_index_phases [32mPASSED[0m[33m [ 46%][0m
+tests/test_run_stage_progress.py::PersistProgressTests::test_case_db_import_reports_each_phase_and_the_running_row_total [32mPASSED[0m[33m [ 50%][0m
+tests/test_rapidtriage_source_paths.py::RapidTriageSourcePathTests::test_relative_source_path_resolves_inside_allowed_root [32mPASSED[0m[33m [ 53%][0m
+tests/test_rapidtriage_source_paths.py::RapidTriageSourcePathTests::test_resolution_diagnostics_lists_tried_allowed_root_candidates [32mPASSED[0m[33m [ 56%][0m
+tests/test_rapidtriage_source_paths.py::RapidTriageSourcePathTests::test_windows_absolute_path_can_map_to_extracted_e01_tree [32mPASSED[0m[33m [ 60%][0m
+tests/test_rapidtriage_korean_report.py::KoreanExpertReportTests::test_draft_notice_and_validation_flags [32mPASSED[0m[33m [ 63%][0m
+tests/test_rapidtriage_korean_report.py::KoreanExpertReportTests::test_manifest_hash_rows_in_appendix [32mPASSED[0m[33m [ 66%][0m
+tests/test_rapidtriage_korean_report.py::KoreanExpertReportTests::test_metadata_fields_rendered [32mPASSED[0m[33m [ 70%][0m
+tests/test_rapidtriage_korean_report.py::KoreanExpertReportTests::test_noise_policy_describes_template [32mPASSED[0m[33m [ 73%][0m
+tests/test_rapidtriage_korean_report.py::KoreanExpertReportTests::test_only_report_included_bookmarks_listed [32mPASSED[0m[33m [ 76%][0m
+tests/test_rapidtriage_korean_report.py::KoreanExpertReportTests::test_other_templates_unchanged [32mPASSED[0m[33m [ 80%][0m
+tests/test_rapidtriage_korean_report.py::KoreanExpertReportTests::test_template_dispatch_produces_expert_report [32mPASSED[0m[33m [ 83%][0m
+tests/test_rapidtriage_api.py::RapidTriageApiTests::test_create_run_waits_and_exposes_outputs [32mPASSED[0m[33m [ 86%][0m
+tests/test_rapidtriage_api.py::RapidTriageApiTests::test_create_run_rejects_a_missing_root_before_queueing [32mPASSED[0m[33m [ 90%][0m
+tests/test_rapidtriage_api.py::RapidTriageApiTests::test_run_extract_copies_rows_builds_zip_and_rejects_outside_paths [32mPASSED[0m[33m [ 93%][0m
+tests/test_rapidtriage_api.py::RapidTriageApiTests::test_bookmark_api_writes_run_case_file [32mPASSED[0m[33m [ 96%][0m
+tests/test_rapidtriage_api.py::RapidTriageApiTests::test_source_search_sqlite_result_limit_discloses_resume_state [32mPASSED[0m[33m [100%][0m
+
+[33m============================== warnings summary ===============================[0m
+..\..\..\..\Roaming\Python\Python312\site-packages\fastapi\testclient.py:1
+  C:\Users\[USER]\AppData\Roaming\Python\Python312\site-packages\fastapi\testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient as TestClient  # noqa
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+============================= slowest 8 durations =============================
+24.66s call     tests/test_rapidtriage_api.py::RapidTriageApiTests::test_create_run_waits_and_exposes_outputs
+19.55s call     tests/test_rapidtriage_api.py::RapidTriageApiTests::test_bookmark_api_writes_run_case_file
+3.79s call     tests/test_search_api.py::SearchApiTests::test_hashes_endpoint_and_hash_sets
+3.11s call     tests/test_search_api.py::SearchApiTests::test_auto_builds
+2.79s call     tests/test_search_api.py::SearchApiTests::test_saved_searches_history_and_tree
+2.70s call     tests/test_search_api.py::SearchApiTests::test_query_count_and_errors
+2.47s call     tests/test_search_api.py::SearchApiTests::test_review_filter_without_case_db_warns
+2.34s call     tests/test_search_api.py::SearchApiTests::test_no_index_and_build_lifecycle
+[33m================== [32m30 passed[0m, [33m[1m1 warning[0m[33m in 106.23s (0:01:46)[0m[33m ==================[0m
+[exit=0 elapsed=109.454s]

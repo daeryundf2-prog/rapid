@@ -1,0 +1,17 @@
+> node node_modules/@playwright/test/cli.js test --config "$QC/tmp/e2e-edge.config.cjs" case-intake.spec.ts --grep Q-X1: --workers=1 --retries=0 --reporter=line
+
+[WebServer] INFO:     Started server process [23144]
+
+[WebServer] INFO:     Waiting for application startup.
+
+[WebServer] INFO:     Application startup complete.
+
+[WebServer] INFO:     Uvicorn running on http://127.0.0.1:8791 (Press CTRL+C to quit)
+
+Running 1 test using 1 worker
+
+[1/1] e2e\case-intake.spec.ts:59:1 › Q-X1: 케이스 만들기 3단계 → 실행 → 접수 5 cards, kept after reload
+
+[WebServer] Rust EVTX 엔진을 쓸 수 없어 Python 엔진으로 처리합니다(rapidcore_native 확장 모듈이 빌드되지 않았습니다(scripts/build-native-accel.py)). `rapidtriage doctor`로 엔진 상태를 확인하고 `python scripts/build-native-accel.py`로 빌드하거나 Rust 엔진이 든 wheel을 설치하십시오.
+  1 passed (38.2s)
+[exit=0 elapsed=40.096s]

@@ -1,0 +1,29 @@
+> Windows Node: node "$QC\tmp\edge-flow.mjs"
+SERVER {"base":"http://127.0.0.1:58464","initialRuns":0,"sourceSha256":"6445b394d85beda3907d1a6a80e023aa8c340b60fcc05483c6afe86ca4a139f7"}
+EDGE {"version":"158.0.4370.45","mode":"headed","ua":"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0","lang":"ko","viewport":[1440,900],"dpr":1.0000000149011612}
+SCREENSHOT "edge-01-landing"
+EVIDENCE {"pick":"찾아보기 > inputs > 사건 증거 > 이 폴더 선택","files":["한글 파일.txt","hello.txt"]}
+SCREENSHOT "edge-02-selection"
+RUN {"id":"beede2fa7f72","post":202,"status":"completed","outputs":["fingerprint","checkpoints","parser_scheduler","parser_crash_isolation","memory_cap_enforcement","preview_sandbox_policy","sqlite_fts_optimization","manifest","docs","docs_index","files","docs_extract_manifest","files_extract_manifest","timeline","timeline_report","indicators","artifacts_browser","artifacts_p2p","artifacts_claude-code","artifacts_codex-cli","artifacts_gemini-cli","artifacts_omp-pi","artifacts_editor-chat","artifacts_agent-mcp","artifacts_cataly-hub","artifacts_dori-state","artifacts_herdr-sessions","artifacts_orca-bots","artifacts_recent-files","artifacts_email","artifacts_cloud-export","artifacts_cloud-sync","artifacts_mobile-export","artifacts_kakaotalk-macos","artifacts_kakaotalk-windows","artifacts_android-apk","artifacts_media-image","artifacts_generic-documents","artifacts_memory-volatility","artifacts_kakaotalk-memory","artifacts_synthetic-media","artifacts_windows-os-account","artifacts_eventlog","artifacts_windows-search-index","artifacts_windows-remote-access","artifacts_windows-messenger","artifacts_email-clients","artifacts_media-player","artifacts_windows-phone-link","artifacts_windows-execution","artifacts_windows-registry","artifacts_windows-shellbags","artifacts_windows-prefetch","artifacts_windows-filesystem","artifacts_windows-system","artifacts_linux-system","artifacts_linux-journald","artifacts_macos-system","artifacts_macos-knowledgec","artifacts_macos-unified-log","summary","report","plan","case_db"],"readOnly":false}
+SCREENSHOT "edge-03-process"
+SCREENSHOT "edge-04-explore"
+ORIGINAL_DOWNLOAD {"name":"한글 파일.txt","sha256":"6445b394d85beda3907d1a6a80e023aa8c340b60fcc05483c6afe86ca4a139f7"}
+SEARCH {"q":"invoice","status":200,"route":"/api/runs/beede2fa7f72/search","displayed":"한글 파일.txt"}
+SEARCH {"q":"한글검색","status":200,"route":"/api/runs/beede2fa7f72/search","displayed":"한글 파일.txt"}
+SCREENSHOT "edge-05-search"
+EXTENSION_INPUT {"typed":"pdf,docx","observed":"pdfdocx"}
+SCREENSHOT "edge-06-search-options"
+ZIP_CHECK "ZIP Unicode member SHA-256: match"
+EXTRACT {"post":200,"input_count":2,"selected_count":2,"extracted_count":2,"skipped_count":0,"filename":"한글 파일.txt","sha256":"6445b394d85beda3907d1a6a80e023aa8c340b60fcc05483c6afe86ca4a139f7","zip":"20261202T054759832483.zip"}
+SCREENSHOT "edge-07-extract"
+SCREENSHOT "edge-08-report-preview"
+REPORT_LABEL {"sameIdCount":1,"associatedLabels":0,"accessibleLocatorCount":0}
+SCREENSHOT "edge-09-report-dialog"
+REPORT {"post":200,"download":"rapidtriage-case-report.html","bytes":16454,"containsCjkTitleAndFilename":true,"sourceSha256Unchanged":true}
+SCREENSHOT "edge-10-report-done"
+NARROW {"viewport":[390,844],"documentScrollWidth":390,"dpr":1.0000000149011612,"focus":null}
+SCREENSHOT "edge-11-narrow"
+PAGEERROR []
+EDGE_FLOW "complete"
+CLEANUP "isolated Edge and server exited"
+[exit=0]

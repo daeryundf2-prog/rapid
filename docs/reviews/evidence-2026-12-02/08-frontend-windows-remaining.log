@@ -1,0 +1,484 @@
+> npm test
+
+> rapidtriage-frontend@0.1.0 test
+> vitest run
+
+
+[1m[30m[46m RUN [49m[39m[22m [36mv5.0.1 [39m[90m$QC/native-repo/frontend[39m
+
+ [32m✓[39m src/features/grid/columns/artifactColumns.test.ts [2m([22m[2m45 tests[22m[2m)[22m[32m 209[2mms[22m[39m
+ [32m✓[39m src/features/views/views.test.tsx [2m([22m[2m39 tests[22m[2m)[22m[33m 6592[2mms[22m[39m
+   [32m✓[39m ViewSwitch [2m(3)[22m
+     [33m[2m✓[22m[39m disables unavailable views with a reason and writes view= on switch[33m 1170[2mms[22m[39m
+   [32m✓[39m ThumbnailView [2m(12)[22m
+     [33m[2m✓[22m[39m renders a keyboard-navigable grid and opens the viewer in image mode[33m 518[2mms[22m[39m
+     [33m[2m✓[22m[39m selects long, case-distinct references by their original row IDs[33m 323[2mms[22m[39m
+     [33m[2m✓[22m[39m 사진 크기: a bigger tile asks the server for a bigger thumbnail and fits fewer per row[33m 593[2mms[22m[39m
+     [33m[2m✓[22m[39m 더 불러오기 fetches at once, without waiting for a scroll to the end[33m 1448[2mms[22m[39m
+     [33m[2m✓[22m[39m 미디어 탐색기: 유사 사진 찾기 narrows the grid, selects the set, and keeps the blur[33m 398[2mms[22m[39m
+ [32m✓[39m src/features/tree/domainMapping.test.ts [2m([22m[2m172 tests[22m[2m)[22m[33m 322[2mms[22m[39m
+[90mstderr[2m | src/features/grid/DataGrid.test.tsx[2m > [22m[2mDataGrid ARIA[2m > [22m[2mexposes grid/row/gridcell with total rowcount, rowindex, selected state and one tab stop
+[22m[39mThe tag <search> is unrecognized in this browser. If you meant to render a React component, start its name with an uppercase letter.
+
+ [32m✓[39m src/features/derived/derived.test.tsx [2m([22m[2m22 tests[22m[2m)[22m[33m 3837[2mms[22m[39m
+   [32m✓[39m DerivedPane (Q-X5 / Q-X12) [2m(7)[22m
+     [33m[2m✓[22m[39m lists values; keyboard moves, Enter opens the original rows, a row opens the family grid selected[33m 1368[2mms[22m[39m
+     [33m[2m✓[22m[39m kind chips and the search box filter on the server; load more follows the cursor[33m 737[2mms[22m[39m
+     [33m[2m✓[22m[39m switching tables starts with an empty search and never writes the old q into the new table's URL[33m 935[2mms[22m[39m
+     [33m[2m✓[22m[39m the 원본 행 error stays with the 원본 행 mode, not the 연결 그래프 (r4 V3 review F10)[33m 407[2mms[22m[39m
+ [32m✓[39m src/features/views/explorers.test.tsx [2m([22m[2m18 tests[22m[2m)[22m[33m 3431[2mms[22m[39m
+   [32m✓[39m 파일 시스템 탐색기 [2m(4)[22m
+     [33m[2m✓[22m[39m lazy-loads folders with ←/→, opens with Enter and shows breadcrumb counts[33m 1133[2mms[22m[39m
+   [32m✓[39m 레지스트리 탐색기 [2m(2)[22m
+     [33m[2m✓[22m[39m walks hive → keys, shows decoded values, copies the path and jumps to linked rows[33m 385[2mms[22m[39m
+[90mstderr[2m | src/features/review/review.test.tsx[2m > [22m[2mclassic split layout[2m > [22m[2mrenders the grid above and the viewer below while on, and the side viewer when off
+[22m[39mThe tag <search> is unrecognized in this browser. If you meant to render a React component, start its name with an uppercase letter.
+
+ [32m✓[39m src/features/review/review.test.tsx [2m([22m[2m24 tests[22m[2m)[22m[33m 2577[2mms[22m[39m
+   [32m✓[39m tag manager dialog [2m(3)[22m
+     [33m[2m✓[22m[39m lists tags in Korean order, creates one with colour + key, refuses taken keys, keeps system tags[33m 1287[2mms[22m[39m
+   [32m✓[39m media blur covers the viewer gallery strip [2m(1)[22m
+     [33m[2m✓[22m[39m every strip tile is blurrable while 흐리게 is on, and hover / keyboard focus reveals one tile[33m 430[2mms[22m[39m
+   [32m✓[39m classic split layout [2m(1)[22m
+     [33m[2m✓[22m[39m renders the grid above and the viewer below while on, and the side viewer when off[33m 438[2mms[22m[39m
+ [32m✓[39m src/features/viewer/Viewer.test.tsx [2m([22m[2m40 tests[22m[2m)[22m[33m 23593[2mms[22m[39m
+   [32m✓[39m Viewer — empty state and toolbar [2m(3)[22m
+     [33m[2m✓[22m[39m shows one sentence with the Enter hint and disables every toolbar command with a reason[33m 937[2mms[22m[39m
+   [32m✓[39m Viewer — loading, modes, focus [2m(22)[22m
+     [33m[2m✓[22m[39m sets aria-busy while loading and announces one sentence when done[33m 546[2mms[22m[39m
+     [33m[2m✓[22m[39m walking past rows sends no request for the ones passed through, and hashes only on 메타[33m 359[2mms[22m[39m
+     [33m[2m✓[22m[39m auto-selects the mode for { preview_type: 'text', …(2) }[33m 498[2mms[22m[39m
+     [33m[2m✓[22m[39m auto-selects the mode for { preview_type: 'text', …(2) }[33m 496[2mms[22m[39m
+     [33m[2m✓[22m[39m auto-selects the mode for { preview_type: 'json', …(3) }[33m 488[2mms[22m[39m
+     [33m[2m✓[22m[39m auto-selects the mode for { preview_type: 'xml', …(3) }[33m 483[2mms[22m[39m
+     [33m[2m✓[22m[39m auto-selects the mode for { preview_type: 'image', …(2) }[33m 475[2mms[22m[39m
+     [33m[2m✓[22m[39m auto-selects the mode for { preview_type: 'sqlite', …(2) }[33m 492[2mms[22m[39m
+     [33m[2m✓[22m[39m auto-selects the mode for { preview_type: 'email', …(2) }[33m 500[2mms[22m[39m
+     [33m[2m✓[22m[39m auto-selects the mode for { preview_type: 'media', …(3) }[33m 504[2mms[22m[39m
+     [33m[2m✓[22m[39m auto-selects the mode for { preview_type: 'hex', …(1) }[33m 571[2mms[22m[39m
+     [33m[2m✓[22m[39m auto-selects the mode for { preview_type: 'binary', …(1) }[33m 525[2mms[22m[39m
+     [33m[2m✓[22m[39m wires every tab to its own tabpanel (labelled by that tab); only the active panel is shown[33m 483[2mms[22m[39m
+     [33m[2m✓[22m[39m folds the modes this row cannot show into one 쓸 수 없는 보기 n list with text reasons (F25)[33m 483[2mms[22m[39m
+     [33m[2m✓[22m[39m uses no banner landmark and no local live region (S5 announcer only)[33m 538[2mms[22m[39m
+     [33m[2m✓[22m[39m moves between the usable tabs with arrow keys, activating each[33m 802[2mms[22m[39m
+     [33m[2m✓[22m[39m moves focus to the selected mode tab when opened with Enter (requestViewerFocus)[33m 388[2mms[22m[39m
+     [33m[2m✓[22m[39m honours an Enter request made before the viewer mounts only once[33m 579[2mms[22m[39m
+     [33m[2m✓[22m[39m restores the URL mode= tab, mirrors tab choices back, and marks the selected tab for S1's focusViewer[33m 654[2mms[22m[39m
+     [33m[2m✓[22m[39m does not steal focus on a plain selection change[33m 436[2mms[22m[39m
+     [33m[2m✓[22m[39m highlights route keywords in document text[33m 461[2mms[22m[39m
+   [32m✓[39m Viewer — toolbar actions [2m(7)[22m
+     [33m[2m✓[22m[39m copies the path and the hash[33m 913[2mms[22m[39m
+     [33m[2m✓[22m[39m downloads the original as bytes only, never as a type the browser would render[33m 530[2mms[22m[39m
+     [33m[2m✓[22m[39m copies a one-line citation with path, sha256, locator and run id[33m 623[2mms[22m[39m
+     [33m[2m✓[22m[39m marks through the case DB with the run locator when the row has no case-db id[33m 881[2mms[22m[39m
+     [33m[2m✓[22m[39m falls back to the case.json bookmark only when no case DB can be created, and says so[33m 624[2mms[22m[39m
+     [33m[2m✓[22m[39m marks persisted rows through the shared review implementation (POST /api/case-db/review-batch)[33m 662[2mms[22m[39m
+     [33m[2m✓[22m[39m reports API failures in the live region[33m 634[2mms[22m[39m
+   [32m✓[39m Viewer — history and navigation [2m(3)[22m
+     [33m[2m✓[22m[39m Alt+← / Alt+→ walk previously shown targets[33m 608[2mms[22m[39m
+     [33m[2m✓[22m[39m keeps Alt+←/→ history and the chosen tab across a remount (stage switch, review B2-3)[33m 661[2mms[22m[39m
+     [33m[2m✓[22m[39m '같은 출처의 다른 행' emits navigate.rows-for-source when a handler is registered[33m 772[2mms[22m[39m
+   [32m✓[39m Viewer — decoded artifact rows (F2) [2m(4)[22m
+     [33m[2m✓[22m[39m prefers 메타 and renders the decoded record first, grouped[33m 997[2mms[22m[39m
+     [33m[2m✓[22m[39m opens hex at the record offset with the record range highlighted[33m 1560[2mms[22m[39m
+     [33m[2m✓[22m[39m cites the record byte range[33m 1281[2mms[22m[39m
+     [33m[2m✓[22m[39m keeps the row context when a bridge re-publishes the same target without a row[33m 317[2mms[22m[39m
+[90mstderr[2m | src/features/analysis/analysis.test.tsx[2m > [22m[2mAnalysisPane: history selection loads that job's rows[2m > [22m[2mopens on the newest completed job, lists history, and '보기' switches the grid to another job
+[22m[39mThe tag <search> is unrecognized in this browser. If you meant to render a React component, start its name with an uppercase letter.
+
+ [32m✓[39m src/features/analysis/analysis.test.tsx [2m([22m[2m15 tests[22m[2m)[22m[33m 2390[2mms[22m[39m
+   [32m✓[39m AnalysisDialog [2m(3)[22m
+     [33m[2m✓[22m[39m opens with focus on the first form field, not the 닫기 button[33m 698[2mms[22m[39m
+   [32m✓[39m AnalysisPane: history selection loads that job's rows [2m(2)[22m
+     [33m[2m✓[22m[39m opens on the newest completed job, lists history, and '보기' switches the grid to another job[33m 878[2mms[22m[39m
+ [32m✓[39m src/features/viewer/views/MetaView.test.tsx [2m([22m[2m23 tests[22m[2m)[22m[33m 3239[2mms[22m[39m
+   [32m✓[39m MetaView record values [2m(2)[22m
+     [33m[2m✓[22m[39m renders hash bundles as rows with copy, nested objects as key/value rows, scalar arrays as lists[33m 671[2mms[22m[39m
+   [32m✓[39m MetaView evidence-first record (viewer redesign) [2m(3)[22m
+     [33m[2m✓[22m[39m 4624: 핵심 holds 로그온 유형 · 출발지 IP · 로그온 ID and the EventData table; no 상용 above evidence[33m 485[2mms[22m[39m
+ [32m✓[39m src/features/stages/runPlan.test.tsx [2m([22m[2m13 tests[22m[2m)[22m[33m 5772[2mms[22m[39m
+   [32m✓[39m 처리 계획표 (RunPlanTable) [2m(9)[22m
+     [33m[2m✓[22m[39m summarizes the plan and shows states, progress, counts and reasons in Korean[33m 976[2mms[22m[39m
+     [33m[2m✓[22m[39m moves with ↑/↓, expands with → / Enter and collapses with ←[33m 342[2mms[22m[39m
+     [33m[2m✓[22m[39m row × buttons are out of the tab order and reached with → (← / Esc back to the row)[33m 402[2mms[22m[39m
+     [33m[2m✓[22m[39m stops in-flight plan polls before the POST and before writing the reply[33m 335[2mms[22m[39m
+     [33m[2m✓[22m[39m row × buttons cancel a running group, skip a queued one and explain the rest[33m 958[2mms[22m[39m
+     [33m[2m✓[22m[39m 모두 취소 / 지금까지로 마치기 post cancel_all / finish and explain when they cannot[33m 986[2mms[22m[39m
+   [32m✓[39m 처리 page with a plan [2m(4)[22m
+     [33m[2m✓[22m[39m replaces the step list with the plan table and shows 모두 취소 / 마치기 while running[33m 324[2mms[22m[39m
+     [33m[2m✓[22m[39m an interrupted run reads 중단됨 · 서버 재시작 and resumes with {resume: true}[33m 352[2mms[22m[39m
+     [33m[2m✓[22m[39m says when the plan cannot be loaded (not a 404) instead of falling back silently[33m 321[2mms[22m[39m
+     [33m[2m✓[22m[39m keeps the summary step list for an older run without a plan[33m 349[2mms[22m[39m
+[90mstderr[2m | src/features/grid/artifactGrid.test.tsx[2m > [22m[2martifacts header sort (server, whole kind)[2m > [22m[2ma column without a server sort key is aria-disabled with a reason and clicking does nothing
+[22m[39mThe tag <search> is unrecognized in this browser. If you meant to render a React component, start its name with an uppercase letter.
+
+ [31m❯[39m src/features/grid/DataGrid.test.tsx [2m([22m[2m34 tests[22m[2m | [22m[31m10 failed[39m[2m)[22m[33m 110381[2mms[22m[39m
+   [32m✓[39m DataGrid ARIA [2m(3)[22m
+     [33m[2m✓[22m[39m exposes grid/row/gridcell with total rowcount, rowindex, selected state and one tab stop[33m 3030[2mms[22m[39m
+     [33m[2m✓[22m[39m announces one polite sentence through announce() and renders no live region of its own[33m 1931[2mms[22m[39m
+     [33m[2m✓[22m[39m header buttons set aria-sort and the footer says sorting uses the loaded rows[33m 4844[2mms[22m[39m
+   [31m❯[39m DataGrid keyboard [2m(15)[22m
+     [33m[2m✓[22m[39m J on the grid container (no row focused yet) moves the roving row and focuses it[33m 2930[2mms[22m[39m
+[31m     [31m×[31m ArrowDown/ArrowUp and J/K move the focused row and the tab stop[39m[33m 5031[2mms[22m[39m
+[31m     [31m×[31m Home/End/PageDown jump; End loads the last server page[39m[33m 5050[2mms[22m[39m
+[31m     [31m×[31m Space toggles selection of the focused row; Shift+Arrow extends a range[39m[33m 5074[2mms[22m[39m
+[31m     [31m×[31m a click moves the cursor without ticking the box; Ctrl-click and Shift-click select (F3)[39m[33m 5199[2mms[22m[39m
+     [33m[2m✓[22m[39m opening the row's context menu does not tick its checkbox (F3)[33m 3047[2mms[22m[39m
+[31m     [31m×[31m the row menu's OCR targets the right-clicked row unless the ticked rows hold it (review #99 P2)[39m[33m 5279[2mms[22m[39m
+     [33m[2m✓[22m[39m Enter publishes the ViewerTarget and requests viewer focus[33m 3044[2mms[22m[39m
+     [33m[2m✓[22m[39m keeps the viewer on the focused row after navigation[33m 2558[2mms[22m[39m
+     [33m[2m✓[22m[39m J then an immediate mark applies to the NEW row (identity is published synchronously)[33m 2743[2mms[22m[39m
+     [33m[2m✓[22m[39m / focuses the filter input (not while typing elsewhere)[33m 2184[2mms[22m[39m
+     [33m[2m✓[22m[39m Shift+F10 opens the row menu on 원본 보기 · 인용 복사 · 같은 출처 행 · the verdicts; Esc closes it[33m 3457[2mms[22m[39m
+     [32m✓[39m grid.css never hides the ⋯ row-menu button from hit-testing (transparent until hover/focus)[32m 16[2mms[22m[39m
+     [33m[2m✓[22m[39m a row-menu review item marks the menu's row (case-DB review-batch)[33m 4009[2mms[22m[39m
+[31m     [31m×[31m the ⋯ row-menu button is a real, always-rendered button that opens the menu on click[39m[33m 5157[2mms[22m[39m
+   [32m✓[39m DataGrid filter [2m(2)[22m
+     [33m[2m✓[22m[39m filters the loaded rows client-side and says so in the footer[33m 4240[2mms[22m[39m
+     [33m[2m✓[22m[39m shows an empty message when nothing matches[33m 1736[2mms[22m[39m
+   [32m✓[39m grid chrome (visual-polish S3 / §0) [2m(3)[22m
+     [33m[2m✓[22m[39m column controls are one 열 설정 overflow at the end of the 조건 줄, outside the ARIA grid[33m 2837[2mms[22m[39m
+     [33m[2m✓[22m[39m the batch bar floats over the grid: selecting does not insert a row above the grid[33m 1617[2mms[22m[39m
+     [33m[2m✓[22m[39m the row menu trigger is an icon button (no text glyph)[33m 365[2mms[22m[39m
+   [31m❯[39m DataGrid batch commands [2m(6)[22m
+     [33m[2m✓[22m[39m hides the batch bar with 0 selection and every grid.batch.* command is disabled with a reason[33m 2066[2mms[22m[39m
+[31m     [31m×[31m with a selection the bar appears; 관련 posts one case-DB review-batch and updates optimistically[39m[33m 5094[2mms[22m[39m
+[31m     [31m×[31m rolls the optimistic mark back and shows a Korean error toast when the API fails[39m[33m 5674[2mms[22m[39m
+     [33m[2m✓[22m[39m 추출 is disabled (aria-disabled + reason) when the rows have no source path and clicking explains why[33m 547[2mms[22m[39m
+     [33m[2m✓[22m[39m 추출 shows the manifest summary with a ZIP download button[33m 973[2mms[22m[39m
+[31m     [31m×[31m 태그 opens a prompt and applies the typed tag to the selection[39m[33m 6105[2mms[22m[39m
+   [31m❯[39m DataGrid notes and AXIOM preset [2m(2)[22m
+[31m     [31m×[31m 메모 appears for a multi-selection and saves one note on every selected row[39m[33m 5146[2mms[22m[39m
+     [33m[2m✓[22m[39m the persisted AXIOM preset pins the chip column after the select cell and renders status chips[33m 3612[2mms[22m[39m
+   [32m✓[39m DataGrid row commands [2m(2)[22m
+     [32m✓[39m grid.* row commands report a reason when no row is focused[32m 112[2mms[22m[39m
+     [33m[2m✓[22m[39m 같은 출처 행 sets the filter to the row path; 헥스로 보기 publishes preferredMode hex[33m 3171[2mms[22m[39m
+   [32m✓[39m DataGrid scale [2m(1)[22m
+     [33m[2m✓[22m[39m renders a 281,595-row collection from the first page only and virtualizes the rows[33m 2496[2mms[22m[39m
+ [32m✓[39m src/features/tree/EvidenceTree.test.tsx [2m([22m[2m19 tests[22m[2m)[22m[33m 11048[2mms[22m[39m
+   [32m✓[39m EvidenceTree (탐색 domain tree) [2m(11)[22m
+     [33m[2m✓[22m[39m renders 증거 소스, 전체 보기 and collapsed domains with levels and counts[33m 1577[2mms[22m[39m
+     [33m[2m✓[22m[39m dims zero-count nodes (is-empty, no strong badge) — visual-polish B2 #6[33m 482[2mms[22m[39m
+     [33m[2m✓[22m[39m uses a roving tabindex: exactly one tab stop[33m 508[2mms[22m[39m
+     [33m[2m✓[22m[39m moves with arrows, Home and End[33m 848[2mms[22m[39m
+     [33m[2m✓[22m[39m expands with ArrowRight, steps to the child, and back to the parent with ArrowLeft[33m 971[2mms[22m[39m
+     [33m[2m✓[22m[39m jumps by type-ahead[33m 504[2mms[22m[39m
+     [33m[2m✓[22m[39m Enter opens a domain node in 탐색 and marks it selected[33m 833[2mms[22m[39m
+     [33m[2m✓[22m[39m a typed node sends its artifact types (침해사고 › 웹셸 → artifact_type=)[33m 595[2mms[22m[39m
+     [33m[2m✓[22m[39m clicking a view navigates; empty nodes stay put and explain why[33m 1088[2mms[22m[39m
+     [33m[2m✓[22m[39m lists the evidence source with partitions; only the recovered partition opens files[33m 826[2mms[22m[39m
+     [33m[2m✓[22m[39m opens a saved search into the 검색 결과 view[33m 505[2mms[22m[39m
+   [32m✓[39m 결과 없는 계열 숨김 (viewer-families U-F7) [2m(4)[22m
+     [33m[2m✓[22m[39m hides empty families by default; the toggle's n is the number of rows it reveals; state persists[33m 549[2mms[22m[39m
+     [33m[2m✓[22m[39m tree search finds hidden nodes and shows them[33m 335[2mms[22m[39m
+     [33m[2m✓[22m[39m a deep link to a hidden node reveals it (and its domain)[33m 359[2mms[22m[39m
+   [32m✓[39m hidden-family count is final (review #7) [2m(1)[22m
+     [33m[2m✓[22m[39m the toggle waits for the summary too, so n never jumps after it appears[33m 368[2mms[22m[39m
+   [32m✓[39m tree wait panel [2m(1)[22m
+     [33m[2m✓[22m[39m says the tree is loading for as long as /tree has not answered[33m 442[2mms[22m[39m
+ [32m✓[39m src/features/grid/artifactGrid.test.tsx [2m([22m[2m19 tests[22m[2m)[22m[33m 38779[2mms[22m[39m
+   [32m✓[39m artifacts header sort (server, whole kind) [2m(6)[22m
+     [33m[2m✓[22m[39m a column without a server sort key is aria-disabled with a reason and clicking does nothing[33m 2015[2mms[22m[39m
+     [33m[2m✓[22m[39m the disabled reason is a description, not part of the column header's accessible name[33m 1428[2mms[22m[39m
+     [33m[2m✓[22m[39m multi-key columns sort on their first key and the button says which[33m 1401[2mms[22m[39m
+     [33m[2m✓[22m[39m sortable header: building → progress status, 1 s poll → ready, rows in server order, locators kept[33m 4599[2mms[22m[39m
+     [33m[2m✓[22m[39m unsupported: the reason shows in the status line and the sort is cleared[33m 2404[2mms[22m[39m
+     [33m[2m✓[22m[39m artifacts without one kind: every header explains that a kind must be chosen[33m 1129[2mms[22m[39m
+   [32m✓[39m focus follows the RowRef under a server sort (locate=) [2m(3)[22m
+     [33m[2m✓[22m[39m a sorted deep link asks the server for the row's position and focuses that record[33m 2553[2mms[22m[39m
+     [33m[2m✓[22m[39m applying a sort after picking row 3 re-finds record 3; row= never changes to another record[33m 4555[2mms[22m[39m
+     [33m[2m✓[22m[39m a row the sorted kind cannot locate falls back to position 0 without rewriting row=[33m 1295[2mms[22m[39m
+   [32m✓[39m record-field columns (열 설정 › 레코드 필드 추가) [2m(4)[22m
+     [33m[2m✓[22m[39m search + check promotes a field: column appears, URL cols and the kind's storage are set; Esc returns focus[33m 2975[2mms[22m[39m
+     [33m[2m✓[22m[39m lists keys of every artifact type on the loaded page; the second type's keys are searchable[33m 559[2mms[22m[39m
+     [33m[2m✓[22m[39m restores the kind's stored columns into the route; promoted columns survive preset changes[33m 2891[2mms[22m[39m
+     [33m[2m✓[22m[39m the URL's cols win over the stored set[33m 1249[2mms[22m[39m
+   [32m✓[39m artifact-columns review fixes [2m(6)[22m
+     [33m[2m✓[22m[39m a sorted deep link retries locate while the index builds, then focuses the record[33m 3499[2mms[22m[39m
+     [33m[2m✓[22m[39m no locate under a server path filter: focus falls back to row 0, row= kept[33m 1275[2mms[22m[39m
+     [33m[2m✓[22m[39m re-promoting a field the checkbox list had hidden shows it again[33m 3430[2mms[22m[39m
+     [33m[2m✓[22m[39m list keys: promoted column is not sortable (reason); unshareable keys are greyed with a reason; counts are descriptions[33m 518[2mms[22m[39m
+     [33m[2m✓[22m[39m eventlog 메시지 sorts on the key the cells show: message when present, else raw event_message[33m 328[2mms[22m[39m
+     [33m[2m✓[22m[39m a 409 (stale index) twice in a row shows the server detail in the status line[33m 669[2mms[22m[39m
+ [32m✓[39m src/features/stages/stages.test.tsx [2m([22m[2m10 tests[22m[2m)[22m[33m 2868[2mms[22m[39m
+   [32m✓[39m stage rail (Q-IA-1) [2m(2)[22m
+     [33m[2m✓[22m[39m Alt+1..5 switch stages, the rail marks the current one, and each stage returns to its last view[33m 866[2mms[22m[39m
+   [32m✓[39m 처리 stage (Q-IA-3) [2m(2)[22m
+     [33m[2m✓[22m[39m lists runs and 추가 분석 in the panel; cards run, show progress and link 결과 보기 → to 탐색[33m 835[2mms[22m[39m
+     [33m[2m✓[22m[39m panel cards show state, last run and a run button; the plan table reads counts and notes (S8)[33m 411[2mms[22m[39m
+   [32m✓[39m 검토 / 보고 stages (Q-IA-5) [2m(2)[22m
+     [33m[2m✓[22m[39m the review panel lists statuses with counts, bookmarks and tags as board filters[33m 333[2mms[22m[39m
+     [33m[2m✓[22m[39m the report page: checklist, the included items, one primary export, files folded (F16)[33m 316[2mms[22m[39m
+ [32m✓[39m src/features/grid/useCollectionQuery.test.tsx [2m([22m[2m17 tests[22m[2m)[22m[33m 2184[2mms[22m[39m
+   [32m✓[39m useCollectionQuery paging [2m(12)[22m
+     [33m[2m✓[22m[39m reports an error and retries via refetch[33m 481[2mms[22m[39m
+ [32m✓[39m src/features/dashboard/CaseDashboard.test.tsx [2m([22m[2m15 tests[22m[2m)[22m[33m 12012[2mms[22m[39m
+   [32m✓[39m CaseDashboard (접수) [2m(7)[22m
+     [33m[2m✓[22m[39m renders every card from the run, summary, tree and dashboard payloads[33m 2360[2mms[22m[39m
+     [33m[2m✓[22m[39m adds no banner landmark or live region of its own (the shell owns both)[33m 612[2mms[22m[39m
+     [33m[2m✓[22m[39m routes chart bars, review rows, shortcuts and 스캔 요약 보기 to tree nodes[33m 2645[2mms[22m[39m
+     [33m[2m✓[22m[39m counts keyword hits one at a time and opens the search node[33m 725[2mms[22m[39m
+     [33m[2m✓[22m[39m saves the case notes through PUT /case-notes[33m 515[2mms[22m[39m
+     [33m[2m✓[22m[39m collapses cards (persisted) and hides / restores them from the ⋯ menu[33m 1564[2mms[22m[39m
+     [33m[2m✓[22m[39m explains empty cards while the run is still processing[33m 432[2mms[22m[39m
+   [32m✓[39m CaseDashboard 사건 개요 (F6/F7/F9) [2m(8)[22m
+     [33m[2m✓[22m[39m opens the case intake cards and 시작할 곳 on a first visit[33m 561[2mms[22m[39m
+     [33m[2m✓[22m[39m lists 먼저 할 일 that apply and routes each to its screen[33m 510[2mms[22m[39m
+     [33m[2m✓[22m[39m shows key numbers with their populations and opens each collection[33m 479[2mms[22m[39m
+     [33m[2m✓[22m[39m draws activity by date with counts and opens the busiest day in the timeline[33m 551[2mms[22m[39m
+ [32m✓[39m src/features/review/reviewConflict.test.ts [2m([22m[2m22 tests[22m[2m)[22m[32m 119[2mms[22m[39m
+ [32m✓[39m src/features/analysis/qaRealData2.test.tsx [2m([22m[2m19 tests[22m[2m)[22m[33m 2325[2mms[22m[39m
+   [32m✓[39m BLOCKER: 실행 of kinds without a snapshot field after a completed discover [2m(5)[22m
+     [33m[2m✓[22m[39m carve: the button is not stuck on "스냅샷 목록을 불러오는 중입니다"[33m 308[2mms[22m[39m
+   [32m✓[39m 2. processing plan steps in Korean [2m(1)[22m
+     [33m[2m✓[22m[39m maps step ids and warning levels; unknown ones still read as Korean[33m 579[2mms[22m[39m
+ [32m✓[39m src/features/filters/rowConditions.test.tsx [2m([22m[2m13 tests[22m[2m)[22m[33m 1368[2mms[22m[39m
+   [32m✓[39m condition panel sections [2m(2)[22m
+     [33m[2m✓[22m[39m writes weekday, 업무 외 시간, hours, content and 부분 결과 to the URL[33m 1084[2mms[22m[39m
+[90mstderr[2m | src/features/grid/qaRealData.test.tsx[2m > [22m[2mjsonPaged reads pagination.total (Q: 총 250건, never paged past 250)[2m > [22m[2mthe files grid footer says 총 4,770건 and the next page loads on scroll
+[22m[39mThe tag <search> is unrecognized in this browser. If you meant to render a React component, start its name with an uppercase letter.
+
+ [32m✓[39m src/features/views/v3Review.test.tsx [2m([22m[2m15 tests[22m[2m)[22m[33m 2439[2mms[22m[39m
+   [32m✓[39m F2 hour pickers [2m(2)[22m
+     [33m[2m✓[22m[39m reaches 18–09 from the default window through the dropdowns[33m 734[2mms[22m[39m
+   [32m✓[39m F3 / F4 card list [2m(2)[22m
+     [33m[2m✓[22m[39m ignores Ctrl/Alt+J; the list forwards focus to an active card scrolled out of view[33m 1095[2mms[22m[39m
+   [32m✓[39m F9 / F7 map states [2m(2)[22m
+     [33m[2m✓[22m[39m a failed next page ends the scan with a Korean error instead of an endless spinner[33m 409[2mms[22m[39m
+ [32m✓[39m src/features/grid/qaRealData.test.tsx [2m([22m[2m14 tests[22m[2m)[22m[33m 8011[2mms[22m[39m
+   [32m✓[39m jsonPaged reads pagination.total (Q: 총 250건, never paged past 250) [2m(2)[22m
+     [33m[2m✓[22m[39m the files grid footer says 총 4,770건 and the next page loads on scroll[33m 6410[2mms[22m[39m
+   [32m✓[39m loading state while a server filter scans (16) [2m(1)[22m
+     [33m[2m✓[22m[39m shows a loading line in the grid and the footer instead of a blank grid[33m 491[2mms[22m[39m
+   [32m✓[39m cross-case navigation (Q-P1-11) [2m(3)[22m
+     [33m[2m✓[22m[39m the viewer titles the row by its indicator (not /rows/0) and lists the other case[33m 387[2mms[22m[39m
+Not implemented: Window's focus() method
+ [32m✓[39m src/features/viewer/popout/popout.test.tsx [2m([22m[2m12 tests[22m[2m)[22m[33m 1003[2mms[22m[39m
+   [32m✓[39m viewer window (PopoutApp) [2m(4)[22m
+     [33m[2m✓[22m[39m waits for the opener's token, then shows the main window's row; title names the row[33m 448[2mms[22m[39m
+ [32m✓[39m src/features/case/caseIntake.test.tsx [2m([22m[2m10 tests[22m[2m)[22m[33m 1787[2mms[22m[39m
+   [32m✓[39m CaseWizard (Q-X1) [2m(3)[22m
+     [33m[2m✓[22m[39m validates 사건 번호, adds 2 evidence, deletes 1, and posts case → evidence → run[33m 1190[2mms[22m[39m
+ [32m✓[39m src/features/analysis/qaRealData.test.tsx [2m([22m[2m13 tests[22m[2m)[22m[33m 2961[2mms[22m[39m
+   [32m✓[39m cross-case dialog: failed runs and runs without a case DB (Q-P1-11) [2m(1)[22m
+     [33m[2m✓[22m[39m lists them disabled with the reason, after the eligible run[33m 830[2mms[22m[39m
+   [32m✓[39m ntfs-meta image picker selects files; $MFT input (Q-P1-6) [2m(3)[22m
+     [33m[2m✓[22m[39m the browser lists files and picking one fills image_path[33m 327[2mms[22m[39m
+   [32m✓[39m 처리 left panel (8, 9) [2m(3)[22m
+     [33m[2m✓[22m[39m lists 추가 분석 first, then the recent runs with 더 보기, names disambiguated[33m 598[2mms[22m[39m
+ [32m✓[39m src/features/grid/columns/mapping.test.ts [2m([22m[2m25 tests[22m[2m)[22m[32m 107[2mms[22m[39m
+[90mstderr[2m | src/features/grid/uf8.test.tsx[2m > [22m[2mcondition line (U-F8)[2m > [22m[2man applied condition becomes the bold button label; 조건 저장 keeps it for the panel
+[22m[39mThe tag <search> is unrecognized in this browser. If you meant to render a React component, start its name with an uppercase letter.
+
+ [32m✓[39m src/features/case/caseIntakeReview.test.tsx [2m([22m[2m14 tests[22m[2m)[22m[33m 2681[2mms[22m[39m
+   [32m✓[39m review 1: one output folder never serves several runs [2m(1)[22m
+     [33m[2m✓[22m[39m blocks 실행 with a Korean reason when an output folder is set for 2 runs[33m 1186[2mms[22m[39m
+   [32m✓[39m review 2: register-only evidence [2m(3)[22m
+     [33m[2m✓[22m[39m pre-checks paths, marks register-only evidence and starts runs only for runnable ones[33m 336[2mms[22m[39m
+ [32m✓[39m src/features/grid/uf8.test.tsx [2m([22m[2m17 tests[22m[2m)[22m[33m 2597[2mms[22m[39m
+   [32m✓[39m evidence tail (Q-F15) [2m(2)[22m
+     [33m[2m✓[22m[39m 값 있는 줄만 펴 두고, 없는 줄은 접힘 안에서 왜 없는지 말한다[33m 463[2mms[22m[39m
+   [32m✓[39m condition line (U-F8) [2m(2)[22m
+     [33m[2m✓[22m[39m an applied condition becomes the bold button label; 조건 저장 keeps it for the panel[33m 1131[2mms[22m[39m
+ [32m✓[39m src/features/viewer/fieldSheets.test.ts [2m([22m[2m13 tests[22m[2m)[22m[32m 133[2mms[22m[39m
+[90mstderr[2m | src/features/grid/columnFilterGrid.test.tsx[2m > [22m[2mfiles NTFS columns (plan analysis-workbench-p1 U-P1-3)[2m > [22m[2mbefore an NTFS-meta analysis the 출처 headers say so; the column note runs it (F27); names stay clean
+[22m[39mThe tag <search> is unrecognized in this browser. If you meant to render a React component, start its name with an uppercase letter.
+
+ [32m✓[39m src/features/grid/columnFilterGrid.test.tsx [2m([22m[2m8 tests[22m[2m)[22m[33m 8787[2mms[22m[39m
+   [32m✓[39m files NTFS columns (plan analysis-workbench-p1 U-P1-3) [2m(2)[22m
+     [33m[2m✓[22m[39m before an NTFS-meta analysis the 출처 headers say so; the column note runs it (F27); names stay clean[33m 3321[2mms[22m[39m
+     [33m[2m✓[22m[39m after the join: cells filled, no links, and the match count in the status line[33m 816[2mms[22m[39m
+   [32m✓[39m column header filters (plan analysis-workbench-p1 U-P1-4) [2m(5)[22m
+     [33m[2m✓[22m[39m toggle opens a filter row; a 크기 minimum filters loaded rows client-side and rides in cf=[33m 2541[2mms[22m[39m
+     [33m[2m✓[22m[39m a cf= deep link opens the row and restores each input[33m 528[2mms[22m[39m
+     [33m[2m✓[22m[39m artifacts: 경로 → path_contains and 유형 → artifact_type on the request; server count in the status line[33m 538[2mms[22m[39m
+     [33m[2m✓[22m[39m the web log node's types= go to the server as repeated artifact_type and show as a 유형 chip[33m 386[2mms[22m[39m
+   [32m✓[39m result announcements (review item 8) [2m(1)[22m
+     [33m[2m✓[22m[39m a background refetch that only changes the count (job polling) stays silent[33m 376[2mms[22m[39m
+Not implemented: navigation to another Document
+ [32m✓[39m src/features/case/case.test.tsx [2m([22m[2m17 tests[22m[2m)[22m[33m 2295[2mms[22m[39m
+   [32m✓[39m RunDialog [2m(4)[22m
+     [33m[2m✓[22m[39m keeps 실행 inert with a reason until valid, then POSTs and navigates[33m 865[2mms[22m[39m
+     [33m[2m✓[22m[39m browses the server filesystem and picks a path[33m 369[2mms[22m[39m
+ [32m✓[39m src/features/dashboard/overviewModel.test.ts [2m([22m[2m15 tests[22m[2m)[22m[33m 565[2mms[22m[39m
+ [32m✓[39m src/features/analysis/adversarialFixes.test.tsx [2m([22m[2m10 tests[22m[2m)[22m[33m 1962[2mms[22m[39m
+   [32m✓[39m cross-case mirrors CrossCaseOptions / prepare_cross_case (11) [2m(2)[22m
+     [33m[2m✓[22m[39m the dialog offers only the other runs and posts with one of them checked[33m 1043[2mms[22m[39m
+   [32m✓[39m 처리 card 분석 취소 cancels that card's job (2) [2m(1)[22m
+     [33m[2m✓[22m[39m cancels the OCR card's job while the route points at the carve card[33m 607[2mms[22m[39m
+ [32m✓[39m src/features/viewer/redesign.test.ts [2m([22m[2m21 tests[22m[2m)[22m[32m 266[2mms[22m[39m
+[90mstderr[2m | src/features/filters/filters.test.tsx[2m > [22m[2mchips[2m > [22m[2mFilterBar adds a status chip, removes it, and resets
+[22m[39mThe tag <search> is unrecognized in this browser. If you meant to render a React component, start its name with an uppercase letter.
+
+ [32m✓[39m src/features/filters/filters.test.tsx [2m([22m[2m15 tests[22m[2m)[22m[33m 3091[2mms[22m[39m
+   [32m✓[39m chips [2m(2)[22m
+     [33m[2m✓[22m[39m FilterBar adds a status chip, removes it, and resets[33m 1602[2mms[22m[39m
+   [32m✓[39m 조건 줄 (visual-polish S1/S2, viewer-families U-F1) [2m(6)[22m
+     [33m[2m✓[22m[39m keeps every condition in the 필터 popover; applied ones show as chips on the one line[33m 684[2mms[22m[39m
+     [33m[2m✓[22m[39m popover keyboard: opening focuses the heading (not 오늘), Tab cycles inside, Esc closes and returns focus[33m 360[2mms[22m[39m
+ [32m✓[39m src/commands/verdict.test.ts [2m([22m[2m17 tests[22m[2m)[22m[32m 167[2mms[22m[39m
+ [32m✓[39m src/features/viewer/views/fallbacks.test.tsx [2m([22m[2m15 tests[22m[2m)[22m[33m 3444[2mms[22m[39m
+   [32m✓[39m ImageView — a format the browser cannot decode [2m(1)[22m
+     [33m[2m✓[22m[39m shows the server's JPEG instead, then 원본 열기 when that cannot be shown either[33m 978[2mms[22m[39m
+   [32m✓[39m SourceView — a text file the server previewed as bytes (over its size limit) [2m(2)[22m
+     [33m[2m✓[22m[39m reads the start of the original as text and says where it stops[33m 1377[2mms[22m[39m
+ [32m✓[39m src/a11y/a11y.test.tsx [2m([22m[2m28 tests[22m[2m)[22m[33m 2067[2mms[22m[39m
+   [32m✓[39m useRovingTabindex [2m(13)[22m
+     [33m[2m✓[22m[39m gives exactly one tab stop[33m 561[2mms[22m[39m
+ [32m✓[39m src/features/tree/model.test.ts [2m([22m[2m14 tests[22m[2m)[22m[32m 180[2mms[22m[39m
+ [32m✓[39m src/features/grid/columns/mixedKindColumns.test.ts [2m([22m[2m10 tests[22m[2m)[22m[32m 134[2mms[22m[39m
+ [32m✓[39m src/features/flags/flags.test.tsx [2m([22m[2m17 tests[22m[2m)[22m[33m 754[2mms[22m[39m
+   [32m✓[39m 특이사항 (U-F4) [2m(7)[22m
+     [33m[2m✓[22m[39m the column cell names grades and labels; the popover shows evidence, 오탐 주의, 출처, 검증 필요[33m 431[2mms[22m[39m
+ [32m✓[39m src/features/tree/r3Nodes.test.ts [2m([22m[2m14 tests[22m[2m)[22m[32m 48[2mms[22m[39m
+ [32m✓[39m src/features/case/runPlanGroups.test.tsx [2m([22m[2m5 tests[22m[2m)[22m[33m 2616[2mms[22m[39m
+   [32m✓[39m RunDialog 처리 그룹 [2m(3)[22m
+     [33m[2m✓[22m[39m checks the mode defaults, keeps required groups on, re-applies defaults on a mode change and posts skip_groups[33m 1443[2mms[22m[39m
+     [33m[2m✓[22m[39m 추출(선택) follows the 파일 추출 option: disabled with the reason while off, its default re-applied when on[33m 651[2mms[22m[39m
+   [32m✓[39m CaseWizard step 3 처리 그룹 [2m(1)[22m
+     [33m[2m✓[22m[39m lists the groups for the run options and posts skip_groups with the case run[33m 387[2mms[22m[39m
+ [32m✓[39m src/features/stages/review.test.tsx [2m([22m[2m10 tests[22m[2m)[22m[33m 1228[2mms[22m[39m
+   [32m✓[39m domain tree review fixes [2m(4)[22m
+     [33m[2m✓[22m[39m domain headers only toggle; the tree search finds nodes inside collapsed domains (4, 10)[33m 1041[2mms[22m[39m
+[90mstderr[2m | src/features/grid/parserQualityR2.test.tsx[2m > [22m[2mfiles inventory scope (전체 파일(인벤토리), 기타 (스캔 제외))[2m > [22m[2mthe 기타 node's grid lists inventory rows as 기타 with inventory locators
+[22m[39mThe tag <search> is unrecognized in this browser. If you meant to render a React component, start its name with an uppercase letter.
+
+ [32m✓[39m src/features/grid/parserQualityR2.test.tsx [2m([22m[2m10 tests[22m[2m)[22m[33m 995[2mms[22m[39m
+   [32m✓[39m files inventory scope (전체 파일(인벤토리), 기타 (스캔 제외)) [2m(3)[22m
+     [33m[2m✓[22m[39m the 기타 node's grid lists inventory rows as 기타 with inventory locators[33m 798[2mms[22m[39m
+ [32m✓[39m src/features/viewer/modes.test.ts [2m([22m[2m54 tests[22m[2m)[22m[32m 39[2mms[22m[39m
+ [32m✓[39m src/features/views/cardMap.test.tsx [2m([22m[2m9 tests[22m[2m)[22m[33m 3280[2mms[22m[39m
+   [32m✓[39m CardView [2m(1)[22m
+     [33m[2m✓[22m[39m is a virtualised a11y list with J/K, End, Enter, Space and inline actions[33m 3022[2mms[22m[39m
+ [32m✓[39m src/features/grid/reviewActions.test.ts [2m([22m[2m15 tests[22m[2m)[22m[32m 159[2mms[22m[39m
+ [32m✓[39m src/features/dashboard/caseCards.test.tsx [2m([22m[2m4 tests[22m[2m)[22m[33m 3750[2mms[22m[39m
+   [32m✓[39m 접수 case cards (Q-X1/Q-X3/Q-X4) [2m(4)[22m
+     [33m[2m✓[22m[39m fills 사건 정보 · 증거 목록 · 스냅샷 · 처리 문제 · 케이스 메모 for a case run[33m 2428[2mms[22m[39m
+     [33m[2m✓[22m[39m puts a broken seal first in 먼저 할 일, re-checks the mismatched evidence, and says 사건 with its status[33m 470[2mms[22m[39m
+     [33m[2m✓[22m[39m a run without a case keeps working and offers 케이스에 연결 (Q-X2)[33m 631[2mms[22m[39m
+[90mstderr[2m | src/shell/treeDrawer.test.tsx[2m > [22m[2mLayout below 900px[2m > [22m[2mgives the page the whole width and opens the panel from the stage rail
+[22m[39mThe tag <search> is unrecognized in this browser. If you meant to render a React component, start its name with an uppercase letter.
+
+ [32m✓[39m src/features/grid/columns/timelineTarget.test.ts [2m([22m[2m20 tests[22m[2m)[22m[32m 33[2mms[22m[39m
+ [32m✓[39m src/shell/treeDrawer.test.tsx [2m([22m[2m10 tests[22m[2m)[22m[33m 1827[2mms[22m[39m
+   [32m✓[39m Layout from 900px: the foldable panel (F24) [2m(2)[22m
+     [33m[2m✓[22m[39m keeps the panel beside a browsing view; Alt+0's command folds it to the strip and back[33m 622[2mms[22m[39m
+     [33m[2m✓[22m[39m starts folded on timeline and search, open on the review board; each kind keeps its own pin[33m 420[2mms[22m[39m
+ [32m✓[39m src/features/grid/r3ConsoleFix.test.tsx [2m([22m[2m16 tests[22m[2m)[22m[32m 122[2mms[22m[39m
+[90mstderr[2m | src/features/grid/parserQuality.test.tsx[2m > [22m[2mdocs collection (every document, 일치만 toggle)[2m > [22m[2mlists candidates by default, shows 본문 / 일치, and the toggle drops all=1 (plain results)
+[22m[39mThe tag <search> is unrecognized in this browser. If you meant to render a React component, start its name with an uppercase letter.
+
+ [32m✓[39m src/features/grid/parserQuality.test.tsx [2m([22m[2m8 tests[22m[2m)[22m[33m 1258[2mms[22m[39m
+   [32m✓[39m docs collection (every document, 일치만 toggle) [2m(4)[22m
+     [33m[2m✓[22m[39m lists candidates by default, shows 본문 / 일치, and the toggle drops all=1 (plain results)[33m 874[2mms[22m[39m
+ [32m✓[39m src/tokens/tokens.test.ts [2m([22m[2m17 tests[22m[2m)[22m[33m 368[2mms[22m[39m
+ [32m✓[39m src/features/tree/channelNodes.test.ts [2m([22m[2m8 tests[22m[2m)[22m[32m 59[2mms[22m[39m
+ [32m✓[39m src/features/case/integrity.test.ts [2m([22m[2m14 tests[22m[2m)[22m[32m 103[2mms[22m[39m
+ [32m✓[39m src/features/analysis/r6S2ConsoleReview.test.ts [2m([22m[2m11 tests[22m[2m)[22m[32m 65[2mms[22m[39m
+[90mstderr[2m | src/app/App.test.tsx[2m > [22m[2mApp shell[2m > [22m[2mrenders the landmarks, skip link and live status bar
+[22m[39mThe tag <search> is unrecognized in this browser. If you meant to render a React component, start its name with an uppercase letter.
+
+ [32m✓[39m src/app/App.test.tsx [2m([22m[2m7 tests[22m[2m)[22m[33m 6152[2mms[22m[39m
+   [32m✓[39m App shell [2m(7)[22m
+     [33m[2m✓[22m[39m renders the landmarks, skip link and live status bar[33m 1183[2mms[22m[39m
+     [33m[2m✓[22m[39m without a case the body is the landing card: start actions and recent cases (S10)[33m 489[2mms[22m[39m
+     [33m[2m✓[22m[39m 접수 · 처리 · 보고 are two columns; the viewer appears on 탐색 · 검토 only (S9)[33m 431[2mms[22m[39m
+     [33m[2m✓[22m[39m routes from the case picker and shows run progress with cancel/retry state[33m 1934[2mms[22m[39m
+     [33m[2m✓[22m[39m Ctrl K opens the palette and ? opens help through the single key map[33m 1353[2mms[22m[39m
+     [33m[2m✓[22m[39m global search routes to the search collection[33m 520[2mms[22m[39m
+ [32m✓[39m src/features/viewer/recordSource.test.tsx [2m([22m[2m9 tests[22m[2m)[22m[33m 6311[2mms[22m[39m
+   [33m[2m✓[22m[39m a record in an SQLite database opens on the record, not on the database's other rows (D30-3)[33m 951[2mms[22m[39m
+   [33m[2m✓[22m[39m the SQLite tab opens the record's own table and row, per record (D30-2)[33m 1142[2mms[22m[39m
+   [33m[2m✓[22m[39m a record without a locatable row says so on the SQLite tab[33m 801[2mms[22m[39m
+   [33m[2m✓[22m[39m a mailbox record beyond the preview never shows other messages' bodies (D30-22)[33m 457[2mms[22m[39m
+   [33m[2m✓[22m[39m a mailbox record inside the preview opens on its own message only[33m 577[2mms[22m[39m
+   [33m[2m✓[22m[39m a whole-mailbox record (no message position) opens on every parsed message[33m 387[2mms[22m[39m
+   [33m[2m✓[22m[39m no automatic hash while a document preview is still resolving: a file row (D30-20)[33m 911[2mms[22m[39m
+   [33m[2m✓[22m[39m no automatic hash while a document preview is still resolving: a record row (D30-20)[33m 1034[2mms[22m[39m
+ [32m✓[39m src/features/viewer/views/DocumentView.test.tsx [2m([22m[2m14 tests[22m[2m)[22m[33m 2588[2mms[22m[39m
+   [32m✓[39m DocumentView — PDF [2m(13)[22m
+     [33m[2m✓[22m[39m frames the original's bytes as application/pdf, whatever type the server declared[33m 613[2mms[22m[39m
+     [33m[2m✓[22m[39m keeps the PDF's bytes across PDF ↔ text toggles and frees them when the view closes[33m 316[2mms[22m[39m
+ [32m✓[39m src/features/case/IntegritySeal.test.tsx [2m([22m[2m6 tests[22m[2m)[22m[33m 1119[2mms[22m[39m
+   [32m✓[39m IntegritySeal (F8) [2m(6)[22m
+     [33m[2m✓[22m[39m shows 대조 일치 with the SHA-256 prefix, its check time and 다시 검증 (review #101 P2-1)[33m 694[2mms[22m[39m
+ [32m✓[39m src/features/tree/r2Console.test.ts [2m([22m[2m10 tests[22m[2m)[22m[32m 50[2mms[22m[39m
+ [32m✓[39m src/features/case/Landing.test.tsx [2m([22m[2m10 tests[22m[2m)[22m[33m 1266[2mms[22m[39m
+   [32m✓[39m landing card (visual-polish S10) [2m(10)[22m
+     [33m[2m✓[22m[39m without a token the card asks for it (the token field lives inside the card)[33m 501[2mms[22m[39m
+ [32m✓[39m src/commands/runPlanCommands.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 114[2mms[22m[39m
+ [32m✓[39m src/features/viewer/viewerMenu.test.tsx [2m([22m[2m5 tests[22m[2m)[22m[33m 3699[2mms[22m[39m
+   [32m✓[39m viewer header (review #6) [2m(4)[22m
+     [33m[2m✓[22m[39m one ⋯ menu: the judging flow on the first level, the rest one level in[33m 1090[2mms[22m[39m
+     [33m[2m✓[22m[39m keeps every copy, pivot and review tool one level in, each with a 뒤로 entry[33m 987[2mms[22m[39m
+     [33m[2m✓[22m[39m reaches the copies behind 복사… from the palette too (no dead end)[33m 462[2mms[22m[39m
+     [33m[2m✓[22m[39m shows one set of verdict buttons with key caps (no duplicate status chip) and the path line[33m 447[2mms[22m[39m
+   [32m✓[39m viewer 메모 form (review P1-1) [2m(1)[22m
+     [33m[2m✓[22m[39m opens on the row's note and expects the version it showed, even after a review-map reload[33m 708[2mms[22m[39m
+[90mstderr[2m | src/features/grid/eventlogColumns.test.tsx[2m > [22m[2meventlog grid rows[2m > [22m[2mshows the rendered message and a real 요약 문장 for an ID without a template
+[22m[39mThe tag <search> is unrecognized in this browser. If you meant to render a React component, start its name with an uppercase letter.
+
+ [32m✓[39m src/features/grid/eventlogColumns.test.tsx [2m([22m[2m5 tests[22m[2m)[22m[33m 1449[2mms[22m[39m
+   [32m✓[39m eventlog grid rows [2m(2)[22m
+     [33m[2m✓[22m[39m shows the rendered message and a real 요약 문장 for an ID without a template[33m 1061[2mms[22m[39m
+     [33m[2m✓[22m[39m keeps 계정·명령줄 on a narrow grid while 레코드 ID goes[33m 366[2mms[22m[39m
+[90mstderr[2m | src/features/grid/adversarialGrid.test.tsx[2m > [22m[2mntfs_join status other than joined (4)[2m > [22m[2mthe grid status line says why instead of '0/3행 일치'
+[22m[39mThe tag <search> is unrecognized in this browser. If you meant to render a React component, start its name with an uppercase letter.
+
+ [32m✓[39m src/features/grid/adversarialGrid.test.tsx [2m([22m[2m7 tests[22m[2m)[22m[33m 1370[2mms[22m[39m
+   [32m✓[39m ntfs_join status other than joined (4) [2m(3)[22m
+     [33m[2m✓[22m[39m the grid status line says why instead of '0/3행 일치'[33m 784[2mms[22m[39m
+   [32m✓[39m 유형 menu options come from /tree, not only the loaded rows (8) [2m(2)[22m
+     [33m[2m✓[22m[39m after picking one type (rows narrowed server-side) the menu still offers the others[33m 452[2mms[22m[39m
+ [32m✓[39m src/features/dashboard/disclosures.test.tsx [2m([22m[2m8 tests[22m[2m)[22m[32m 226[2mms[22m[39m
+ [32m✓[39m src/state/store.test.ts [2m([22m[2m16 tests[22m[2m)[22m[32m 94[2mms[22m[39m
+ [32m✓[39m src/features/grid/columns/searchMatch.test.tsx [2m([22m[2m14 tests[22m[2m)[22m[32m 96[2mms[22m[39m
+ [32m✓[39m src/api/crossKind.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 54[2mms[22m[39m
+ [32m✓[39m src/features/viewer/chrome.test.tsx [2m([22m[2m7 tests[22m[2m)[22m[33m 615[2mms[22m[39m
+ [32m✓[39m src/commands/verdictUndoConflict.test.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 210[2mms[22m[39m
+ [32m✓[39m src/features/viewer/views/ArchiveView.test.tsx [2m([22m[2m6 tests[22m[2m)[22m[33m 2903[2mms[22m[39m
+   [32m✓[39m ArchiveView [2m(6)[22m
+     [33m[2m✓[22m[39m lists name, sizes, the recorded time and why a member does not open[33m 733[2mms[22m[39m
+     [33m[2m✓[22m[39m pages through a large archive[33m 481[2mms[22m[39m
+     [33m[2m✓[22m[39m 안에 뭐가 있나: kind counts over the whole archive, each one a filter[33m 501[2mms[22m[39m
+     [33m[2m✓[22m[39m 이름으로 찾기: the search goes to the server and says how many of the whole it matched[33m 717[2mms[22m[39m
+ [32m✓[39m src/features/viewer/helpers.test.ts [2m([22m[2m14 tests[22m[2m)[22m[32m 50[2mms[22m[39m
+[90mstderr[2m | src/features/grid/timeColumnsInView.test.tsx[2m > [22m[2mdate/time columns in view by default (P1)[2m > [22m[2mevery artifact (mixed layout) at 1440 + viewer: 날짜 및 시각 leads
+[22m[39mThe tag <search> is unrecognized in this browser. If you meant to render a React component, start its name with an uppercase letter.
+
+ [32m✓[39m src/features/review/d16Time.test.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 119[2mms[22m[39m
+ [32m✓[39m src/features/grid/timeColumnsInView.test.tsx [2m([22m[2m8 tests[22m[2m)[22m[33m 8022[2mms[22m[39m
+   [32m✓[39m date/time columns in view by default (P1) [2m(7)[22m
+     [33m[2m✓[22m[39m every artifact (mixed layout) at 1440 + viewer: 날짜 및 시각 leads[33m 1321[2mms[22m[39m
+     [33m[2m✓[22m[39m every artifact (mixed layout) at 1440 rail: 날짜 및 시각 leads[33m 661[2mms[22m[39m
+     [33m[2m✓[22m[39m every artifact (mixed layout) at 1024 drawer: 날짜 및 시각 leads[33m 906[2mms[22m[39m
+     [33m[2m✓[22m[39m files with 특이사항 at 1440 + viewer: 수정 and NTFS 생성 follow 이름[33m 930[2mms[22m[39m
+     [33m[2m✓[22m[39m files with 특이사항 at 1440 rail: 수정 and NTFS 생성 follow 이름[33m 769[2mms[22m[39m
+     [33m[2m✓[22m[39m files with 특이사항 at 1024 drawer: 수정 and NTFS 생성 follow 이름[33m 726[2mms[22m[39m
+     [33m[2m✓[22m[39m a column the examiner hid stays hidden (the default order never overrides the 열 menu)[33m 1244[2mms[22m[39m
+   [32m✓[39m time columns name the display zone in the header, once (#79 follow-up) [2m(1)[22m
+     [33m[2m✓[22m[39m the header carries the zone and follows a zone change; cells show the time without it[33m 1461[2mms[22m[39m
+ [32m✓[39m src/features/grid/columns/valueLabels.test.ts [2m([22m[2m9 tests[22m[2m)[22m[32m 47[2mms[22m[39m
+ [32m✓[39m src/features/filters/columnFilters.test.ts [2m([22m[2m9 tests[22m[2m)[22m[32m 44[2mms[22m[39m
+ [32m✓[39m src/features/grid/columnNote.test.tsx [2m([22m[2m12 tests[22m[2m)[22m[33m 459[2mms[22m[39m
+   [32m✓[39m ColumnNote [2m(3)[22m
+     [33m[2m✓[22m[39m one line: the shared values, the empty columns, the hint and the basis; a click re-shows[33m 399[2mms[22m[39m
+ [32m✓[39m src/commands/review.test.ts [2m([22m[2m8 tests[22m[2m)[22m[32m 264[2mms[22m[39m
+ [32m✓[39m src/features/derived/graph.test.tsx [2m([22m[2m4 tests[22m[2m)[22m[33m 752[2mms[22m[39m
+   [32m✓[39m DerivedGraph [2m(2)[22m
+     [33m[2m✓[22m[39m renders focusable SVG nodes, moves with arrows and opens rows / values[33m 636[2mms[22m[39m
+ [32m✓[39m src/commands/registry.test.ts [2m([22m[2m9 tests[22m[2m)[22m[32m 116[2mms[22m[39m
+[90mstderr[2m | src/features/grid/responsiveColumns.test.tsx[2m > [22m[2mresponsive default columns (files, 분석 기본)[2m > [22m[2mhides the lowest-priority columns on a narrow grid and lists them in the 열 menu
+[22m[39mThe tag <search> is unrecognized in this browser. If you meant to render a React component, start its name with an uppercase letter.
+
+ [32m✓[39m src/features/analysis/ocrTargeting.test.tsx [2m([22m[2m5 tests[22m[2m)[22m[33m 373[2mms[22m[39m
+   [32m✓[39m viewer reuses stored OCR (image.ocr_sidecar.source === "analysis") [2m(1)[22m
+     [33m[2m✓[22m[39m shows the stored text in the image mode without any OCR request[33m 325[2mms[22m[39m
+ [32m✓[39m src/features/grid/responsiveColumns.test.tsx [2m([22m[2m5 tests[22m[2m)[22m[33m 5174[2mms[22m[39m
+   [32m✓[39m responsive default columns (files, 분석 기본) [2m(5)[22m
+     [33m[2m✓[22m[39m hides the lowest-priority columns on a narrow grid and lists them in the 열 menu[33m 1739[2mms[22m[39m
+     [33m[2m✓[22m[39m the verdict slot costs only its own width: select + 이름 · 수정 · 크기 widths keeps all three (review #99 P3)[33m 643[2mms[22m[39m
+     [33m[2m✓[22m[39m shows every default column with values when the grid is wide enough[33m 1312[2mms[22m[39m
+     [33m[2m✓[22m[39m hides 수정 when no loaded row has a time, with the same 열 menu hint[33m 633[2mms[22m[39m
+     [33m[2m✓[22m[39m leaves non-default presets alone[33m 844[2mms[22m[39m
+ [32m✓[39m src/features/grid/reviewRound.test.ts [2m([22m[2m11 tests[22m[2m)[22m[32m 24[2mms[22m[39m

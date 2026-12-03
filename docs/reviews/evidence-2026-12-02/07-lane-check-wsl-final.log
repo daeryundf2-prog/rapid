@@ -1,0 +1,15 @@
+$ cd /home/dori/wt-winreview/frontend && npm run typecheck && npm test && npm run lint
+WSL Node v22.21.1; isolated lockfile install; VITEST_MAX_WORKERS=2
+
+> rapidtriage-frontend@0.1.0 typecheck
+> tsc --noEmit
+
+
+> rapidtriage-frontend@0.1.0 test
+> vitest run
+
+
+ RUN  v5.0.1 /home/dori/wt-winreview/frontend
+
+Not implemented: Window's focus() method
+Not implemented: navigation to another Document
