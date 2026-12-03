@@ -1072,7 +1072,12 @@ def run_files_scan(
         if hashes and not candidate_payload.get("hashes"):
             candidate_payload["hashes"] = dict(hashes)
             candidate_payload["hash_scope"] = "file-content"
-    fuzzy_text_groups = build_fuzzy_text_duplicate_groups(visible_candidates, stats=fuzzy_stats)
+    # Remember which unchanged rows can participate in a later delta comparison.
+    # A cap or read error leaves eligibility unknown.
+    text_status: dict[str, str] = {}
+    fuzzy_text_groups = build_fuzzy_text_duplicate_groups(visible_candidates, stats=fuzzy_stats, text_status=text_status)
+    for row in candidate_payloads:
+        row["fuzzy_text_eligibility"] = text_status.get(row["path"], "ineligible")
     if collection_index.index_for(input_root.root_path) is not None:
         for row in chain(candidate_payloads, inventory or ()):
             path = Path(row["path"])
@@ -2963,6 +2968,7 @@ def build_fuzzy_text_duplicate_groups(
     ratio_pair_work_limit: int = FUZZY_TEXT_RATIO_PAIR_WORK_LIMIT,
     ratio_work_budget: int = FUZZY_TEXT_RATIO_WORK_BUDGET,
     stats: dict[str, object] | None = None,
+    text_status: dict[str, str] | None = None,
 ) -> list[dict[str, object]]:
     # Pairwise comparison is O(n^2): the first ``max_files`` eligible text
     # files are compared and the remainder is disclosed via ``stats``, as are
@@ -2976,6 +2982,8 @@ def build_fuzzy_text_duplicate_groups(
         if candidate.extension not in FUZZY_TEXT_EXTENSIONS or int(candidate.size) <= 0 or int(candidate.size) > max_text_bytes:
             continue
         eligible += 1
+        if text_status is not None:
+            text_status[candidate.path] = "unknown"
         if len(text_items) >= max_files:
             skipped_cap += 1
             continue
@@ -2983,10 +2991,11 @@ def build_fuzzy_text_duplicate_groups(
             normalized = normalized_text_for_duplicate_candidate(Path(candidate.path), max_text_bytes=max_text_bytes)
         except OSError:
             continue
-        if len(normalized) < 16:
-            continue
         tokens = set(normalized.split())
-        if len(tokens) < 3:
+        qualifies = len(normalized) >= 16 and len(tokens) >= 3
+        if text_status is not None:
+            text_status[candidate.path] = "eligible" if qualifies else "ineligible"
+        if not qualifies:
             continue
         text_items.append(
             {

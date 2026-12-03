@@ -20,6 +20,7 @@
       "fs_changed_at": null,
       "fs_created_at": null,
       "fs_modified_at": null,
+      "fuzzy_text_eligibility": "ineligible",
       "hash_scope": "file-content",
       "hashes": {
         "md5": "10893fd7cff66dca193f658ca9438d15",
@@ -82,6 +83,7 @@
       "fs_changed_at": null,
       "fs_created_at": null,
       "fs_modified_at": null,
+      "fuzzy_text_eligibility": "ineligible",
       "is_deleted": null,
       "known_good_status": "not-configured",
       "modified_at": "2024-02-03T04:05:06+00:00",
@@ -144,6 +146,7 @@
       "fs_changed_at": null,
       "fs_created_at": null,
       "fs_modified_at": null,
+      "fuzzy_text_eligibility": "ineligible",
       "is_deleted": null,
       "known_good_status": "not-configured",
       "modified_at": "2024-02-03T04:05:08+00:00",
@@ -202,6 +205,7 @@
       "fs_changed_at": null,
       "fs_created_at": null,
       "fs_modified_at": null,
+      "fuzzy_text_eligibility": "ineligible",
       "hash_scope": "file-content",
       "hashes": {
         "md5": "20879c987e2f9a916e578386d499f629",

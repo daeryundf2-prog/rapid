@@ -516,6 +516,7 @@ def merge_delta_files_payload(
     scope_root = delta.scope_root
     kept: list[object] = []
     reused_count = 0
+    reused_text_candidate = False
     dropped_count = 0
     previous_rows = previous.get("candidates") if isinstance(previous.get("candidates"), list) else []
     for row in previous_rows:
@@ -525,6 +526,8 @@ def merge_delta_files_payload(
             merged_row["incremental_reuse"] = {"decision": "reused-unchanged-evidence"}
             kept.append(merged_row)
             reused_count += 1
+            if row.get("fuzzy_text_eligibility") != "ineligible":
+                reused_text_candidate = True
         else:
             dropped_count += 1
 
@@ -582,10 +585,10 @@ def merge_delta_files_payload(
         merged, current_fingerprint=current_fingerprint,
         delta_paths=sorted(entry["relative_path"] for entry in entries) if delta_payload is not None else None,
         covers_current_candidates=(
-            delta_payload is not None and reused_count == 0
+            delta_payload is not None and not reused_text_candidate
             and not delta.scope_manifest.get("skipped")
             and not delta.scope_manifest.get("truncated")
-            and not summary.get("limit_reached")
+            and not (summary.get("exclusion_reason_counts") or {}).get("limit")
         ),
     )
     merged["incremental_delta"] = {

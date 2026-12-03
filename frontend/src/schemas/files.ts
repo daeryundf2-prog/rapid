@@ -136,6 +136,7 @@ reportability: string
 commercial_claim_allowed: boolean
 [k: string]: unknown | undefined
 }
+fuzzy_text_eligibility?: ("eligible" | "ineligible" | "unknown")
 relative_path?: (string | null)
 time_origin?: (string | null)
 modified_at_origin?: (string | null)

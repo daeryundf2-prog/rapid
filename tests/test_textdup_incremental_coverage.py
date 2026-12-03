@@ -127,3 +127,25 @@ class IncrementalTextCoverageTests(unittest.TestCase):
         stale["fuzzy_text_duplicate_groups"] = []
         (self.out / "rapidtriage-files.json").write_text(json.dumps(stale), encoding="utf-8")
         self.assertEqual(self.scan()["fuzzy_text_duplicate_groups"][0]["file_count"], 2)
+
+    def test_delta_at_exact_collection_limit_matches_fresh_scan(self):
+        (self.root / "c.txt").unlink()
+        self.scan(resume=False, max_file_count=2)
+        self._change_text_pair_and_check_resume(max_file_count=2)
+
+    def test_delta_reusing_only_ineligible_rows_matches_fresh_scan(self):
+        (self.root / "c.txt").write_text("single_token", encoding="ascii")
+        (self.root / "stable.pdf").write_bytes(b"%PDF-1.4 sample")
+        self.scan(resume=False)
+        self._change_text_pair_and_check_resume()
+
+    def _change_text_pair_and_check_resume(self, *, max_file_count=0):
+        for name in ("a.txt", "b.txt"):
+            (self.root / name).write_text("modified synthetic text pair", encoding="ascii")
+        resumed = self.scan(max_file_count=max_file_count)
+        fresh = self.scan(resume=False, max_file_count=max_file_count)
+        for scan in (resumed, fresh):
+            self.assertEqual(self.check_report(scan, "ready")["evaluated_pair_count"], 1)
+            self.assertEqual(scan["fuzzy_text_duplicate_groups"][0]["file_count"], 2)
+        self.assertTrue(resumed["duplicate_content_manifest"]["fuzzy_text_comparison_coverage"]
+                        ["comparison_scope"]["covers_current_candidates"])
