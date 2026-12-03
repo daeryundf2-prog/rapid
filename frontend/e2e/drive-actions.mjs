@@ -6,6 +6,7 @@ import { decodeRowRef } from "../src/contracts/rowRef.ts";
 const fields = {
   open: [],
   click: [],
+  fill: ["value"],
   filter: ["value"],
   selectRows: ["rows"],
   shortcut: [],
@@ -72,7 +73,8 @@ export function compileScenario(scenario, features, runId) {
         fail("rowCount requires grid.rows and a positive count");
       checkpoints.add(name);
     }
-    if (action === "filter" && typeof step.value !== "string") fail("filter requires a string value");
+    if ((action === "filter" || action === "fill") && typeof step.value !== "string")
+      fail(`${action} requires a string value`);
     if (
       action === "selectRows" &&
       (!Array.isArray(step.rows) ||
@@ -162,9 +164,10 @@ export async function performStep(page, step, options) {
       await target.click();
       return opener ?? page;
     }
+    case "fill":
     case "filter":
       await target.fill(step.value);
-      await target.press("Enter");
+      if (step.action === "filter") await target.press("Enter");
       break;
     case "selectRows": {
       const grid = page.getByTestId("grid-region").getByRole("grid");

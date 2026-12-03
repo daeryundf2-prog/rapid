@@ -291,6 +291,7 @@ Set "session": "guest" to capture the unauthenticated screen.token form.
 Each step names an action and feature from frontend/feature-map.json:
   open       visit a screen route; screen.viewer-window opens the selected row in its popup
   click      click the mapped control
+  fill       fill the field with value, leaving the selection open
   filter     fill the field with value and press Enter
   selectRows check rows by one-based data indices, e.g. "rows": [1, 2]
   shortcut   press the mapped shortcut

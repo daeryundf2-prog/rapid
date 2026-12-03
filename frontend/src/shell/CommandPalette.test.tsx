@@ -1,5 +1,10 @@
+import type { ByRoleMatcher, ByRoleOptions } from "@testing-library/react";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+// @ts-expect-error The Node scenario driver is plain JavaScript.
+import { compileScenario, performStep } from "../../e2e/drive-actions.mjs";
+import scenario from "../../e2e/scenarios/palette-search.json";
+import map from "../../feature-map.json";
 import { registerCommand, resetCommandRegistry } from "../commands/registry";
 import { KEY_MAP } from "../contracts/command";
 import { resetAppStore, useAppStore } from "../state/store";
@@ -163,4 +168,21 @@ it("resolves both data-dependent command selectors in a palette with a typed dat
     if (!feature) throw new Error(`Missing palette command feature: ${key}`);
     expect(screen.getByTestId(feature.selector.testId).getAttribute("role")).toBe("option");
   }
+});
+
+it("drives a typed date to search by clicking the non-default palette command", async () => {
+  useAppStore.getState().navigate({ runId: "r1", collection: "files" });
+  setup();
+  const page = {
+    getByRole: (role: ByRoleMatcher, options: ByRoleOptions) => ({
+      fill: (value: string) => fireEvent.change(screen.getByRole(role, options), { target: { value } }),
+      press: (key: string) => fireEvent.keyDown(screen.getByRole(role, options), { key }),
+    }),
+    getByTestId: (id: string) => ({ click: () => fireEvent.click(screen.getByTestId(id)) }),
+  };
+  const [, , fill, click] = compileScenario(scenario, map.features, "r1");
+  await performStep(page, fill, {});
+  expect(activeOption()).toBe(screen.getByTestId("palette-timeline.jump"));
+  await performStep(page, click, {});
+  expect(window.location.hash).toBe("#/case/r1/explore/search?q=2026-04-18");
 });
