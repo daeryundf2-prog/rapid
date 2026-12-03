@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def path_template(path):
-    # Console route parameters use runId while OpenAPI spells it run_id.
+    # WHY: The console and OpenAPI schema use different names for the same path slot (runId and run_id).
     return re.sub(r"\{[^}]+\}", "{}", path.partition("?")[0])
 
 

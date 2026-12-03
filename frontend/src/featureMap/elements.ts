@@ -108,7 +108,6 @@ function idPart(value: string): string {
     .replace(/^-|-$/g, "");
 }
 
-/** Inspect JSX attributes, never comments, tests or similarly named CSS rules. */
 export function elements(file: string, code: string) {
   const source = ts.createSourceFile(file, code, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   const features: ElementFeature[] = [];
@@ -130,7 +129,7 @@ export function elements(file: string, code: string) {
     const testId = attribute("data-testid") ?? attribute("testId");
     const type = attribute("type");
     const command = tag === "CommandButton" ? attribute("command") : undefined;
-    // Password and date/time inputs have no implicit ARIA role.
+    // WHY: The HTML-ARIA specification gives these inputs no implicit role, so the driver needs a test ID.
     const needsInputHook =
       tag === "input" && ["password", "datetime-local", "date", "time"].includes(type ?? "");
     const role =
@@ -186,7 +185,7 @@ export function elements(file: string, code: string) {
       });
       return;
     }
-    // A forwarded id belongs to the call site. The same control can represent many data rows.
+    // WHY: The caller can supply a different test ID for each artifact row. One generated ID would hide that distinction.
     if (prop(node, "data-testid") || prop(node, "testId")) return;
     if (node.attributes.properties.some(ts.isJsxSpreadAttribute)) return;
     if (
@@ -220,8 +219,7 @@ export function elements(file: string, code: string) {
           })
           .find(Boolean) ?? tag;
       const base = [component, role ?? tag, hint].map(idPart).join(".");
-      // Published hooks pinned at their call sites keep their meaning across insertions.
-      // Two inferred controls cannot safely share a hint: require an explicit hook.
+      // WHY: Numbering two inferred IDs by source order could send a saved scenario to the wrong control after an insertion (e.g. SQLite paging).
       let id = base;
       let suffix = 1;
       while (explicitIds.has(id)) id = `${base}-${++suffix}`;
@@ -259,7 +257,6 @@ export function elements(file: string, code: string) {
   return { features, missing };
 }
 
-/** Shared by the build and the map. Only ambiguous controls need an extra DOM attribute. */
 export function withFeatureSelectors(file: string, code: string) {
   const { missing } = elements(file, code);
   if (!missing.length) return null;

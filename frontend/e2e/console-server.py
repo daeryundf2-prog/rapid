@@ -12,8 +12,8 @@ from rapidtriage.core.sample_case import DEFAULT_SAMPLE_MODE, create_sample_case
 def prepare_sample(root: Path) -> Path:
     sample = create_sample_case(root)
     evidence = Path(sample["evidence_root"])
-    # The grid shows acquisition-copy mtimes. Set them on the inputs before
-    # the selected revision collects them, including when comparing old refs.
+    # WHY: The file grid displays the acquisition copy's modification timestamp.
+    # Fix it before collection so both revisions see the same synthetic input.
     timestamp = datetime(2026, 4, 24, 9, 30, tzinfo=timezone.utc).timestamp()
     for path in evidence.rglob("*"):
         if path.is_file():

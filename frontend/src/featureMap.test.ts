@@ -1,4 +1,3 @@
-// @vitest-environment jsdom
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -34,8 +33,7 @@ it("gives a password input a DOM hook usable on the guest screen", () => {
   expect(withFeatureSelectors("TokenForm.tsx", source)).toContain('data-testid="token-form.input.api-토큰"');
 });
 
-// Parse the entrypoint and its lazy chunks. A string in a stylesheet, comment,
-// documentation or another property must never rescue a removed DOM test hook.
+// WHY: Only a test ID assigned in the shipped JavaScript is evidence of a hook. The same text can survive in unrelated strings.
 it("resolves mapped test hooks and accessible-name text against the shipped chunks", () => {
   const assets = join(frontend, "../rapidtriage/web/static/v2/assets");
   const ids = new Set<string>();
@@ -110,7 +108,6 @@ it("resolves mapped test hooks and accessible-name text against the shipped chun
         return true;
       if (!selector.name || /^\{\w+\}$/.test(selector.name) || text.has(selector.name)) return false;
       const name = selector.name;
-      // Dynamic labels are retained as template literals by the build (e.g. collection label + " 목록").
       return !nameTemplates.some((parts) => {
         if (!parts.some((p) => p.trim())) return false;
         const escaped = parts.map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));

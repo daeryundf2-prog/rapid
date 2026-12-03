@@ -1,5 +1,3 @@
-// Read the same command factories and palette deduplication used by the workbench.
-// Generation inspects descriptors only. It never runs a command against case data.
 import { QueryClient } from "@tanstack/react-query";
 import { renderHook } from "@testing-library/react";
 import { caseOpenCommands, registerBuiltinCommands } from "../src/commands/builtin";
@@ -85,7 +83,6 @@ export function commandFeatures() {
         throw new Error("Command discovery must not access a live grid");
       },
     };
-    // Viewer actions close over the controller. Discovery doesn't invoke those closures.
     const viewer = new Proxy({} as ViewerController, {
       get() {
         throw new Error("Command discovery must not access a live viewer");
@@ -112,7 +109,7 @@ export function commandFeatures() {
       homeListCommand(),
     ];
     const items = buildPaletteGroups(commands, "", () => undefined).flatMap((group) => group.items);
-    // These entries are synthesized by the palette for typed queries, outside the command registry.
+    // WHY: A typed query or timestamp adds palette actions that an empty registry search cannot discover.
     const typedItems = [
       { key: "search.query", label: "‘{query}’ 전체 검색", shortcut: undefined },
       { key: "timeline.jump", label: "입력한 날짜나 시각으로 타임라인 이동", shortcut: undefined },

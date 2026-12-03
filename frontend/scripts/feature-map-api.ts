@@ -1,5 +1,3 @@
-// Requests made by controls, including reads on opening a picker and writes on form submission.
-// These are distinct even when several dialogs use the same button label.
 const run = "/api/runs/{runId}";
 const caseUrl = "/api/cases/{caseId}";
 const get = (...paths: string[]) => paths.map((path) => `GET ${run}/${path}`);
@@ -15,7 +13,7 @@ const archive = get("source-archive-entries");
 const sqlite = get("source-sqlite-table");
 const picker = ["GET /api/cases", "GET /api/runs"];
 const quickRun = ["GET /api/collect/profiles", "GET /api/run-plan/preview"];
-// The same grid buttons are mounted for multiple collections. The route chooses one query.
+// WHY: Files and artifacts share grid controls. The active collection determines which request appears in the network log.
 const rowPages = [
   ...get("files", "docs", "artifacts", "timeline", "indicators", "analyses/{analysisId}/rows"),
   ...indexSearch,
@@ -26,7 +24,6 @@ export const actionApis: Record<string, string[]> = {
   "AddEvidenceDialog.button.추가": [`POST ${caseUrl}/evidence`],
   "AddRunDialog.button.실행": [`POST ${caseUrl}/runs`],
   "CaseEditDialog.button.저장": [`PATCH ${caseUrl}`],
-  // The case picker removes the selected run through deleteRun.
   "DeleteCaseDialog.button.삭제": [`DELETE ${run}`],
   "LinkCaseDialog.button.연결": [`POST ${caseUrl}/runs/link`],
   "LinkCaseDialog.dialog.케이스에 연결": ["GET /api/cases", ...get("processing-snapshot")],

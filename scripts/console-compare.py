@@ -28,8 +28,8 @@ def drive(repo, tree, scenario, output, scratch):
         repo / "frontend/e2e/console-drive.mjs",
         "--repo-root",
         tree,
-        # Imported run IDs depend on the absolute summary path. Recreate this private
-        # directory for each sequential side so the UI gets the same ID and fresh state.
+        # WHY: The imported run ID includes a digest of the absolute summary path.
+        # Reusing the scratch path gives both revisions the same ID in the UI.
         "--scratch-dir",
         scratch,
         "--fixed-sample-times",
@@ -41,13 +41,12 @@ def drive(repo, tree, scenario, output, scratch):
     env = {**os.environ, "RAPIDTRIAGE_NO_BROWSER": "1"}
     interpreter = env.get("RAPIDTRIAGE_PYTHON")
     if interpreter and os.path.dirname(interpreter):
-        # Preserve the venv symlink and PATH lookup for bare command names.
+        # WHY: Resolving the venv symlink could change which interpreter collects the sample evidence.
         env["RAPIDTRIAGE_PYTHON"] = os.path.abspath(interpreter)
     with subprocess.Popen(command, cwd=repo, env=env) as proc:
         try:
             return proc.wait()
         except (KeyboardInterrupt, SystemExit):
-            # Let the driver close its Chromium and server before removing its tree.
             proc.terminate()
             proc.wait()
             raise
@@ -57,7 +56,8 @@ def run_side(repo, revision, scenario, output, scratch):
     with tempfile.TemporaryDirectory(prefix=".revision-", dir=output.parent) as temp:
         tree = Path(temp) / "tree"
         tree.mkdir()
-        # A private index keeps both the caller's staged files and its worktree intact.
+        # WHY: Screenshot provenance depends on the pinned commit. A private index
+        # lets us extract that tree without replacing the caller's staged changes.
         subprocess.run(
             [
                 "git",
@@ -161,7 +161,7 @@ def summary(output, revisions, results, scenario, prefix):
                     if images[0].read_bytes() == images[1].read_bytes()
                     else "differ"
                 )
-            # The driver's checkpoint names are identifiers. Escape table syntax for display.
+            # WHY: A pipe in a checkpoint name would shift its artifact links into the wrong columns.
             label = re.sub(r"([^\w -])", r"\\\1", name.replace("\n", " "))
             lines.append(f"| {label} | {cells[0]} | {cells[1]} | {change} |")
     return "\n".join(lines) + "\n"
@@ -198,7 +198,8 @@ def main(argv=None, repo=None):
     scenario = output / "scenario.json"
     scenario.write_bytes(contents)
     results = {}
-    # The evidence root is visible in screenshots. Keep the caller's report path out of it.
+    # WHY: Screenshots show the evidence root, so nesting it under the output
+    # directory would publish the caller's local report path.
     with tempfile.TemporaryDirectory(prefix="rapid-console-") as workspace:
         scratch = Path(workspace) / "case"
         for side, revision in revisions.items():

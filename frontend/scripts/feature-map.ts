@@ -109,7 +109,6 @@ function locationFor(file: string, component: string): string {
   return route("artifacts");
 }
 
-// Conditional requests for a control or panel. Navigation targets carry their reads on the screen entry.
 const apiById: Record<string, string[]> = {
   "wizard-submit": ["POST /api/cases", `POST ${caseApi}/evidence`, `POST ${caseApi}/runs`],
   "analysis-submit": [post("analyses")],
