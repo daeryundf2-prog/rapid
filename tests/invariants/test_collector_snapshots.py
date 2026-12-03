@@ -266,6 +266,8 @@ class SnapshotRun:
             kind = row["artifact_type"]
             source = self.root / row["path"]
             if kind == "collection-error":
+                case.assertEqual(source, self.path)
+                case.assertEqual(self.root / details.get("source_path", row["path"]), self.path)
                 case.assertEqual(details["reason"], "changed during collection")
                 case.assertFalse(source_digest(details))
                 case.assertFalse(row_markers(self.kind, details))
@@ -319,6 +321,14 @@ KNOWN_UNINDEXED_MIXES = {
     "windows-system",
 }
 
+# These indexed collectors omit the replaced input without a file-specific refusal.
+# Cloud sync still emits its directory inventory. The other nine emit no rows.
+KNOWN_INDEXED_OMISSIONS = {
+    "browser", "cloud-export", "cloud-sync", "memory-volatility", "windows-execution",
+    "windows-filesystem", "windows-os-account", "windows-registry", "windows-search-index",
+    "windows-shellbags",
+}
+
 
 def provider_case(kind, phase):
     class ProviderSnapshot(unittest.TestCase):
@@ -341,24 +351,48 @@ def provider_case(kind, phase):
                 payload = run.collect(phase, MARKERS[0])
                 self.assertTrue(run.swapped, f"input never reached the {phase} hook")
                 observed = run.observations(self, payload, types)
+                self.mixed = [(t, m, d) for t, m, d in observed if run.sha256[m] != d]
                 refused = phase == "indexed" or run.rejected_fingerprint
+                diagnosed = False
                 for error in payload["parser_errors"]:
                     message = error["message"]
                     agent_refusal = refused and (error["error_type"], message) == ("agent-parse-note", "source-unreadable")
                     self.assertTrue("changed during collection" in message or agent_refusal, error)
+                    if phase == "indexed":
+                        if "path" in error:
+                            self.assertEqual(run.root / error["path"], run.path, error)
+                        else:
+                            # Raised I/O errors publish the filename inside the exception text.
+                            self.assertIn(repr(str(run.path)), message, error)
+                        diagnosed = True
+                if phase == "indexed":
+                    refusal_row = any(
+                        run.root / row["path"] == run.path
+                        and (row["artifact_type"], row["details"].get("reason")) in {
+                            ("collection-error", "changed during collection"),
+                            ("agent-parse-note", "source-unreadable"),
+                        }
+                        for row in payload["artifacts"]
+                    )
+                    self.reported_file = bool(observed and not self.mixed) or diagnosed or refusal_row
                 if phase == "first_open" and types - {t for t, _, _ in observed}:
                     refusals = [r["details"].get("reason", "") for r in payload["artifacts"]]
                     self.assertTrue(
                         run.rejected_fingerprint or any("changed while fingerprinting" in reason for reason in refusals),
                         f"{kind} suppressed expected rows without a source-change diagnosis",
                     )
-                self.mixed = [(t, m, d) for t, m, d in observed if run.sha256[m] != d]
 
         def test_consistent_rows(self):
             self.assertEqual(self.mixed, [])
 
+        if phase == "indexed":
+            def test_reports_the_replaced_file(self):
+                self.assertTrue(self.reported_file, f"{kind} emitted neither a file-bound row nor a refusal for its input")
+
     if phase == "first_open" and kind in KNOWN_UNINDEXED_MIXES:
         ProviderSnapshot.test_consistent_rows = unittest.expectedFailure(ProviderSnapshot.test_consistent_rows)
+    if phase == "indexed" and kind in KNOWN_INDEXED_OMISSIONS:
+        ProviderSnapshot.test_reports_the_replaced_file = unittest.expectedFailure(ProviderSnapshot.test_reports_the_replaced_file)
     name = "Test_" + kind.replace("-", "_") + "_" + phase
     ProviderSnapshot.__name__ = ProviderSnapshot.__qualname__ = name
     return ProviderSnapshot
