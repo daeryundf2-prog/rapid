@@ -20,11 +20,11 @@ class IncrementalTextCoverageTests(unittest.TestCase):
         for name, body in zip("abc", ("alpha beta gamma delta", "north south east west", "red green blue yellow")):
             (self.root / f"{name}.txt").write_text(body, encoding="ascii")
 
-    def scan(self, *, resume=True):
+    def scan(self, *, resume=True, max_file_count=0):
         skip = tuple(g for g, _, _ in GROUP_CATALOG if g != "files" and g not in UNSKIPPABLE_GROUPS)
         with patch.dict(os.environ, RAPIDTRIAGE_TEXTDUP_ENGINE="python"):
             run_triage_mode(self.root, mode="fraud", output_dir=self.out, skip_groups=skip,
-                            case_db=False, read_only=True, resume=resume)
+                            case_db=False, read_only=True, resume=resume, max_file_count=max_file_count)
         return json.loads((self.out / "rapidtriage-files.json").read_bytes())
 
     def check_report(self, result, status):
@@ -96,3 +96,34 @@ class IncrementalTextCoverageTests(unittest.TestCase):
         coverage = self.check_report(result, "ready")
         self.assertEqual(coverage["evaluated_pair_count"], 3)
         self.assertEqual(coverage["comparison_scope"]["source"]["relative_paths"], ["a.txt", "b.txt", "c.txt"])
+
+    def test_previous_collection_limit_rescans_newly_visible_candidate(self):
+        initial = self.scan(resume=False, max_file_count=2)
+        collected = [Path(row["path"]) for row in initial["candidates"]]
+        skipped, = {path.resolve() for path in self.root.glob("*.txt")} - set(collected)
+        collected[0].unlink()
+        collected[1].write_bytes(skipped.read_bytes())
+
+        resumed = self.scan(max_file_count=2)
+        fresh = self.scan(resume=False, max_file_count=2)
+        self.assertEqual({row["path"] for row in resumed["candidates"]}, {row["path"] for row in fresh["candidates"]})
+        self.assertEqual(resumed["fuzzy_text_duplicate_groups"], fresh["fuzzy_text_duplicate_groups"])
+        self.assertEqual(resumed["fuzzy_text_duplicate_groups"][0]["file_count"], 2)
+        for scan in (resumed, fresh):
+            self.assertEqual(self.check_report(scan, "ready")["evaluated_pair_count"], 1)
+
+    def test_unchanged_input_rebuilds_files_with_old_coverage_binding(self):
+        from rapidtriage.core import run
+
+        bind = run.build_stage_reuse_binding
+
+        def old_binding(*, options, **kwargs):
+            options = {key: value for key, value in options.items() if key != "fuzzy_comparison_version"}
+            return bind(options=options, **kwargs)
+
+        (self.root / "b.txt").write_bytes((self.root / "a.txt").read_bytes())
+        with patch.object(run, "build_stage_reuse_binding", old_binding):
+            stale = self.scan(resume=False)
+        stale["fuzzy_text_duplicate_groups"] = []
+        (self.out / "rapidtriage-files.json").write_text(json.dumps(stale), encoding="utf-8")
+        self.assertEqual(self.scan()["fuzzy_text_duplicate_groups"][0]["file_count"], 2)

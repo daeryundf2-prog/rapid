@@ -989,6 +989,15 @@ def _run_triage_stages(
                 blockers.append(
                     "known-good feeds change candidate classification; files stage delta disabled"
                 )
+            # A capped collection selects candidates across the whole input. A file
+            # omitted in the previous scan has no row to reuse, and a new file
+            # can displace an unchanged row. Reapply the cap at the source root.
+            if run_scan_limit and any(
+                len(fingerprint["files"]) > run_scan_limit
+                for fingerprint in (previous_fingerprint, current_fingerprint)
+            ):
+                files_delta_enabled = False
+                blockers.append("file collection cap may affect candidate selection; files stage delta disabled")
             if scan_root != fingerprint_root:
                 files_delta_enabled = False
                 blockers.append(
@@ -2210,7 +2219,7 @@ def run_stage_reuse_bindings(
     options_by_kind = {str(kind): dict(value) for kind, value in (collector_options or {}).items()}
     common = {"mode": mode, "input_kind": input_kind, "rule_set": rules}
     docs = {**common, "max_file_count": max_file_count}
-    files = {**docs, "known_good": dict(known_good)}
+    files = {**docs, "known_good": dict(known_good), "fuzzy_comparison_version": 2}
     stage_options: dict[str, Mapping[str, object]] = {
         f"artifacts-{kind}": {
             "kind": kind,
