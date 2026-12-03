@@ -30,9 +30,6 @@ from .artifact_profiles import (
 )
 from .artifact_store import (
     ARTIFACT_ID_ENGINE_PROVENANCE_PREFIXES,
-    ARTIFACT_ID_SCHEME,
-    ARTIFACT_ID_SCHEME_V2,
-    artifact_content_digest,
 )
 from .case import (
     CASE_SOURCE_EXTRA_ROWS,
@@ -274,21 +271,14 @@ def _matches_indexed_artifact(
         if raw is None:
             return False
         profiles = payload.get(PROFILES_PAYLOAD_KEY)
-        if raw.get(PROFILE_REF_KEY) and isinstance(profiles, Mapping):
-            # The import keeps the varying fields and the content ID, while
-            # the output supplies the per-type template. Verify both.
+        if stored.get(PROFILE_REF_KEY) or raw.get(PROFILE_REF_KEY):
+            ref = str(raw.get(PROFILE_REF_KEY) or "")
+            if not isinstance(profiles, Mapping) or not isinstance(profiles.get(ref), Mapping):
+                return False
+            # Older compact indexes cannot prove which per-type template they imported.
             varying = expand_profile(raw, profiles, include_type_templates=False)
             full = expand_profile(raw, profiles)
-            envelope = full.get("artifact_record")
-            stored_envelope = stored.get("artifact_record")
-            if not isinstance(envelope, Mapping) or not isinstance(stored_envelope, Mapping):
-                return False
-            saved_id = str(stored_envelope.get("artifact_id") or "")
-            match = re.fullmatch(r"artifact-([0-9a-f]{24})(?:-[0-9]+)?", saved_id)
-            if not match or not any(
-                artifact_content_digest(envelope, full.get("details"), scheme=scheme)[:24] == match[1]
-                for scheme in (ARTIFACT_ID_SCHEME, ARTIFACT_ID_SCHEME_V2)
-            ):
+            if stored.pop("indexed_row_sha256", None) != source_row_sha256(full):
                 return False
         else:
             varying = raw

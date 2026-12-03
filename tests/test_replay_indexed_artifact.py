@@ -17,7 +17,7 @@ from rapidtriage.core.run.persist import CASE_DB_FILE_NAME, run_case_id
 
 
 class IndexedArtifactReplayTests(unittest.TestCase):
-    def check_replay(self, base, stale_side, streamed):
+    def check_replay(self, base, stale_side, streamed, *, profile_only=False, bulk_load=None):
         evidence = base / "input"
         logs = evidence / "Windows/System32/winevt/Logs"
         logs.mkdir(parents=True)
@@ -38,7 +38,12 @@ class IndexedArtifactReplayTests(unittest.TestCase):
         def write_stage(folder, rows):
             path = folder / "eventlog.json"
             stream = path.with_suffix(".jsonl") if streamed else None
-            payload = finalize_artifact_payload(copy.deepcopy(rows), records_path=stream)
+            payload = finalize_artifact_payload(copy.deepcopy(old if profile_only else rows), records_path=stream)
+            if profile_only:
+                # Keep both JSONL streams identical. Only the hoisted source hash changes.
+                profile = payload["artifact_type_profiles"]["eventlog-event"]
+                char = "a" if rows is old else "b"
+                profile["artifact_record"]["source"]["hashes"] = {"sha256": char * 64}
             path.write_text(json.dumps(payload), encoding="utf-8")
             return {"root": str(evidence), "outputs": {"artifacts_eventlog": str(path)}}
 
@@ -46,7 +51,7 @@ class IndexedArtifactReplayTests(unittest.TestCase):
             folder.mkdir()
             summary = write_stage(folder, rows)
             (folder / "rapidtriage-run-summary.json").write_text(json.dumps(summary), encoding="utf-8")
-            database = CaseDatabase(folder / CASE_DB_FILE_NAME, bulk_load=streamed)
+            database = CaseDatabase(folder / CASE_DB_FILE_NAME, bulk_load=streamed if bulk_load is None else bulk_load)
             database.initialize()
             database.import_run_output(summary, case_id=run_case_id(folder), hash_files=False)
             return database, summary
@@ -94,3 +99,9 @@ class IndexedArtifactReplayTests(unittest.TestCase):
                     tempfile.TemporaryDirectory() as tmp,
                 ):
                     self.check_replay(Path(tmp).resolve(), stale, streamed)
+
+    def test_changed_profile_source_hash_invalidates_both_import_layouts(self):
+        for bulk in (False, True):
+            for side in (None, "original", "replay"):
+                with self.subTest(bulk=bulk, side=side), tempfile.TemporaryDirectory() as tmp:
+                    self.check_replay(Path(tmp).resolve(), side, True, profile_only=True, bulk_load=bulk)
