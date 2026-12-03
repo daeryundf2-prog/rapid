@@ -20,11 +20,13 @@ import math
 import os
 import random
 import re
+import runpy
 import signal
 import subprocess
 import sys
 import time
 import traceback
+import unittest
 from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
@@ -83,6 +85,8 @@ def reduce_value(check, value: int, line: int, deadline: float) -> int:
 def save_case(
     folder: Path, name: str, check, value: int, line: int, deadline: float
 ) -> None:
+    import rapidtriage
+
     reduced = reduce_value(check, value, line, deadline)
     failure = mismatch(check, reduced)
     if failure is None or failure[0] != line:
@@ -95,14 +99,37 @@ def save_case(
         f"    def test_{stem}(self):\n        {name}({reduced})\n",
         encoding="utf-8",
     )
+    # This local receipt stays beside the finding; the generated unittest
+    # itself can later be promoted into the checkout's normal suite.
+    (folder / "release-package.json").write_text(
+        json.dumps({"package_file": str(Path(rapidtriage.__file__).resolve())}) + "\n", encoding="utf-8"
+    )
+    test_path = folder / test
+    replay_path = test_path.relative_to(ROOT) if test_path.is_relative_to(ROOT) else test_path
     (folder / f"{stem}.md").write_text(
         f"# {name} decoded-value mismatch\n\n"
         f"The synthetic input with field value {value} failed the known-answer check "
         f"at `tests/release_properties.py` line {line}. The reduced value is {reduced}.\n\n"
-        f"```text\n{failure[1]}\n```\n\nCopy `{test}` into `tests/` and run "
-        f"`.venv/bin/python -m unittest tests.{test[:-3]}`.\n",
+        f"```text\n{failure[1]}\n```\n\nFrom the checkout root, replay the recorded package with "
+        f'`.venv/bin/python scripts/fuzz_release.py --replay "{replay_path.as_posix()}"`.\n',
         encoding="utf-8",
     )
+
+
+def replay_case(test: Path) -> int:
+    receipt = json.loads(test.with_name("release-package.json").read_text(encoding="utf-8"))
+    expected = Path(receipt["package_file"]).resolve(strict=True)
+    sys.path.insert(0, str(expected.parent.parent))
+    import rapidtriage
+
+    actual = Path(rapidtriage.__file__).resolve()
+    if actual != expected:
+        raise RuntimeError(f"Replay loaded {actual}, expected the campaign package {expected}")
+    sys.path.insert(0, str(ROOT))
+    regression = runpy.run_path(str(test))["ReleaseRegression"]
+    suite = unittest.defaultTestLoader.loadTestsFromTestCase(regression)
+    result = unittest.TextTestRunner().run(suite)
+    return int(not result.wasSuccessful())
 
 
 def check_console(folder: Path, deadline: float) -> tuple[list[str], int]:
@@ -231,7 +258,13 @@ def main() -> int:
     parser.add_argument("--minutes", type=float, default=30.0)
     parser.add_argument("--seed", type=int, default=3301)
     parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--replay", type=Path, metavar="TEST", help="Replay a generated regression against its recorded package")
     args = parser.parse_args()
+    if args.replay:
+        try:
+            return replay_case(args.replay)
+        except (OSError, ValueError, ImportError, KeyError, RuntimeError) as exc:
+            parser.exit(2, f"Cannot replay campaign finding: {exc}\n")
     if not math.isfinite(args.minutes * 60) or args.minutes <= 0:
         parser.error("--minutes must be finite and positive")
     output = ROOT / ".venv" / "fuzz-findings"

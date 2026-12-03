@@ -1,6 +1,11 @@
 import json
+import os
+import re
 import runpy
+import shlex
+import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -55,6 +60,47 @@ class ReleasePropertyTests(unittest.TestCase):
                 unittest.defaultTestLoader.loadTestsFromTestCase(case).run(result)
                 self.assertTrue(result.wasSuccessful())
                 fixed.assert_called_once_with(32)
+
+    def test_generated_replay_command_loads_the_campaign_release(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            (root / "scripts").mkdir()
+            shutil.copy(fuzz_release.__file__, root / "scripts")
+            ignore = shutil.ignore_patterns("__pycache__", "static")
+            shutil.copytree(fuzz_release.ROOT / "rapidtriage", root / "rapidtriage", ignore=ignore)
+            (root / "tests").mkdir()
+            for fixture in (fuzz_release.ROOT / "tests").glob("*.py"):
+                shutil.copy(fixture, root / "tests")
+            release = root / "release"
+            package = release / "rapidtriage"
+            shutil.copytree(root / "rapidtriage", package, ignore=ignore)
+            with (package / "artifacts/windows/recent_files.py").open("a", encoding="utf-8") as source:
+                source.write("\ndef parse_lnk_metadata_from_bytes(data):\n    return {}\n")
+
+            def run(*args, pythonpath):
+                return subprocess.run(
+                    [sys.executable, *args], cwd=root, env={**os.environ, "PYTHONPATH": str(pythonpath)},
+                    text=True, capture_output=True, timeout=45,
+                )
+
+            campaign = run("scripts/fuzz_release.py", "--minutes", ".05", pythonpath=release)
+            self.assertEqual(campaign.returncode, 1, campaign.stdout + campaign.stderr)
+            finding, = (root / ".venv/fuzz-findings").glob("run-*/test_release_lnk_*.py")
+            issue = next(finding.parent.glob("lnk_*.md")).read_text(encoding="utf-8")
+            command, = re.findall(r"`(\.venv/bin/python [^`]+)`", issue)
+            # Also make the generated test discoverable from the healthy checkout,
+            # as it would be after promoting the regression into its test suite.
+            shutil.copy(finding, root / "tests")
+            args = shlex.split(command)[1:]
+            for pythonpath in (release, root):
+                replay = run(*args, pythonpath=pythonpath)
+                self.assertEqual(replay.returncode, 1, replay.stdout + replay.stderr)
+                self.assertIn("FAILED (failures=1)", replay.stderr)
+                self.assertIn("target_path", replay.stderr)
+            package.rename(release / "moved-package")
+            unavailable = run(*args, pythonpath=root)
+            self.assertEqual(unavailable.returncode, 2, unavailable.stderr)
+            self.assertIn("Cannot replay campaign finding", unavailable.stderr)
 
     def test_missing_console_suite_and_missing_dependencies_are_distinct(self):
         with (
