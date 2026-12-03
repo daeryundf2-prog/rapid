@@ -168,6 +168,7 @@ export function MenuButton({
               "aria-describedby": item.disabledReason ? reasonId : undefined,
               "data-disabled-reason": item.disabledReason || undefined,
               "data-command": item.command,
+              "data-testid": `menu-item-${item.id}`,
               "data-status": item.status,
               tabIndex: -1,
               className: "menu-item",

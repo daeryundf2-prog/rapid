@@ -1728,6 +1728,7 @@ export function DataGrid(props: DataGridProps = {}) {
                       <div
                         aria-hidden="true"
                         className="grid-resizer"
+                        data-testid={`grid-resize-${column.id}`}
                         onMouseDown={
                           column.getCanResize()
                             ? (e) => {

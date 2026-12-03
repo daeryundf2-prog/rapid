@@ -8,6 +8,7 @@ members = [
   "crates/rapid-extract",
   "crates/rapid-memscan",
   "crates/rapid-collect",
+  "crates/rapid-textdup",
 ]
 resolver = "2"
 
