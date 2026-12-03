@@ -6,11 +6,12 @@ use std::collections::HashMap;
 use std::io;
 use std::path::PathBuf;
 
+use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
 use serde_json::{Map, Value};
 
-use super::{event_ticks, needs_python_json, ProjectedRow, RecordReader};
+use super::{event_ticks, needs_python_json, ProjectedRow, RecordReader, BATCH_RECORDS};
 
 /// Coded columns and their lengths, and whether a profile can supply any time field.
 type ProfileSpecs = HashMap<String, (HashMap<String, usize>, bool)>;
@@ -153,16 +154,26 @@ impl FilterScan {
 
     /// Each value is a decided boolean, UTC microseconds from 1601, or the original
     /// bytes for Python. One bounded batch keeps early exits and memory local.
-    fn next_batch(&mut self, py: Python<'_>) -> PyResult<(bool, Vec<ProjectedRow>)> {
+    #[pyo3(signature = (max_records=BATCH_RECORDS))]
+    fn next_batch(
+        &mut self,
+        py: Python<'_>,
+        max_records: usize,
+    ) -> PyResult<(bool, Vec<ProjectedRow>)> {
+        if max_records == 0 {
+            return Err(PyValueError::new_err("max_records must be positive"));
+        }
         let (done, batch) = py.allow_threads(|| -> io::Result<_> {
             let mut batch = Vec::new();
             let done = self.reader.batch(|line, offset, line_number| {
                 let value = decide(line, &self.needle, &self.time_keys, &self.profiles)
                     .unwrap_or_else(|| Decision::Defer(line.to_owned()));
                 batch.push((offset, line_number, value));
-                true
+                batch.len() < max_records
             })?;
-            Ok((done, batch))
+            // A visitor stop only fills this batch. Python may need more input
+            // if a deferred record turns out to be malformed.
+            Ok((done && batch.len() < max_records, batch))
         })?;
         let values = batch
             .into_iter()

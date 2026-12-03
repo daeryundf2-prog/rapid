@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sys
 import threading
 import unicodedata
 from array import array
@@ -367,7 +368,9 @@ def kind_matches(
         index = 0
         while True:
             try:
-                done, batch = scan.next_batch()
+                # One valid lookahead distinguishes an exact fit from a truncated index.
+                budget = max(1, min(scan_cap - scanned + 1, sys.maxsize))
+                done, batch = scan.next_batch(budget)
             except OSError:
                 # PyO3's I/O exception can lose the platform errno and filename.
                 # Retry from the first record the scanner hasn't yielded.

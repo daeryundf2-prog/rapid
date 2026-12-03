@@ -113,6 +113,28 @@ class NativeFilterParityTests(unittest.TestCase):
                 actual = artifact_filter.filter_artifact_page(payload, match_cache_key=(self.path, cap), **args)
                 self.assertEqual(actual, expected)
 
+    def test_native_scan_stops_at_first_valid_row_over_cap(self):
+        native = extension().FilterScan
+        projected = []
+
+        class TracedScan:
+            def __init__(self, *args):
+                self.scan = native(*args)
+
+            def next_batch(self, *args):
+                done, batch = self.scan.next_batch(*args)
+                projected.extend(number for _, number, _ in batch)
+                return done, batch
+
+        self.path.write_bytes(
+            b'\n{"path":"x"}\n{broken\n[]\n{"path":"x"}\n'
+            + b'{"path":"x","payload":"' + b'a' * (1024 * 1024) + b'"}\n'
+        )
+        with patch("rapidtriage.api.app.viewer_scan.native_scanner") as load:
+            load.return_value.FilterScan = TracedScan
+            self.assertIsNone(self.index("rust", needle="x", cap=1))
+        self.assertEqual(projected, [2, 3, 5])
+
     def test_unrelated_bad_code_is_expanded_before_path_miss(self):
         self.path.write_bytes(b'{"profile_ref":"kind","details":{"code":9},"path":"never"}')
         for engine in ("python", "rust"):
