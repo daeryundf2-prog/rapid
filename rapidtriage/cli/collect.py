@@ -363,7 +363,11 @@ def handle_carve(args: argparse.Namespace, parser: argparse.ArgumentParser, rule
             print(f"Saved carve JSON: {output}")
             print(f"Saved audit JSON: {audit_output}")
             print(f"Candidates: {payload['summary']['candidate_count']}  Extracted: {payload['summary']['extracted_count']}")
-        return 0
+            if any(row.get("retry_blocked") == "candidate-cap-reached" for row in payload["skipped"]):
+                print("Candidate cap prevents retry. Use a higher --max-candidates in a new output directory.")
+            elif payload["status"] == "partial":
+                print("Carve incomplete. See skipped files and retry with --resume.")
+        return 1 if payload["status"] == "partial" else 0
 
 
 def handle_ntfs_meta(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
