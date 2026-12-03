@@ -93,6 +93,32 @@ class EngineAuditTests(unittest.TestCase):
         # No run-level input for the other engines: their rows name the engine that decoded them.
         self.assertEqual((entries["evtx"]["selected"], entries["evtx"]["executed"]), ("rust", None))
 
+    def test_memscan_thread_override_receipt_distinguishes_default_explicit_and_invalid(self) -> None:
+        cases = (
+            ({}, {"requested": None, "applied": 8, "reason": "unset"}),
+            ({"RAPIDTRIAGE_MEMSCAN_THREADS": " ٢ "}, {"requested": "٢", "applied": 2, "reason": ""}),
+            ({"RAPIDTRIAGE_MEMSCAN_THREADS": " "}, {"requested": "", "applied": 8, "reason": "blank"}),
+            ({"RAPIDTRIAGE_MEMSCAN_THREADS": "private text"}, {
+                "requested": "<non-decimal>", "applied": 8, "reason": "not-decimal",
+            }),
+            ({"RAPIDTRIAGE_MEMSCAN_THREADS": "9" * 5000}, {
+                "requested": "9" * 24 + "…", "applied": 8, "reason": "decimal-conversion-limit",
+            }),
+            ({"RAPIDTRIAGE_MEMSCAN_THREADS": str(2**128)}, {
+                "requested": str(2**128)[:24] + "…", "applied": 8, "reason": "outside-native-range",
+            }),
+            ({"RAPIDTRIAGE_MEMSCAN_THREADS": "2", "RAPIDTRIAGE_MEMSCAN_ENGINE": "python"}, {
+                "requested": "2", "applied": None, "reason": "rust-not-selected",
+            }),
+        )
+        for env, expected in cases:
+            with self.subTest(reason=expected["reason"]), patch.dict("os.environ", env, clear=True), patch(
+                "rapidtriage.core.memscan.os.cpu_count", return_value=12
+            ):
+                receipt = self.build({})["memscan"]
+                self.assertEqual(receipt.get("threads"), expected)
+                self.assertIsNone(receipt["executed"])
+
     def test_executions_come_from_the_extraction_manifest(self) -> None:
         self.assertEqual(native_engine_executions(None), {})
         self.assertEqual(native_engine_executions({"engine": "tsk_recover"}), {})
