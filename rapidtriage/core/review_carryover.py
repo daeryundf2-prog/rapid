@@ -42,8 +42,10 @@ from .case import (
     load_case_payload,
     load_source_payload,
     resolve_case_source_row,
+    resolve_pointer_tokens,
     save_case_payload,
     source_row_sha256,
+    split_json_pointer,
 )
 from .case_db import CaseDatabase, CaseDatabaseError
 from .case_db.review_conflict import ACTIVE_MARK_SQL
@@ -98,8 +100,24 @@ class _Rows:
         rows = payload.get(collection)
         yield from enumerate(rows if isinstance(rows, list) else [])
 
-    def identity(self, row: object) -> str:
-        normalized = self._normalize(_without_engine_provenance(row))
+    def identity(self, row: object, suffix: list[str] | None = None) -> str:
+        if suffix:
+            value = resolve_pointer_tokens(row, suffix)
+            if not isinstance(value, dict):
+                raise CaseBookmarkError("artifact bookmark pointer must resolve to a JSON object row")
+            event_details = (
+                isinstance(row, Mapping)
+                and str(row.get("artifact_type") or "").startswith("eventlog-")
+                and suffix[0] == "details"
+            )
+            if event_details and len(suffix) > 1 and _event_payload_field(suffix[1]):
+                normalized = value
+            else:
+                if suffix == ["details"]:
+                    value = _without_engine_provenance({"details": value})["details"]
+                normalized = self._normalize(value, event_details=event_details and len(suffix) == 1)
+        else:
+            normalized = self._normalize(_without_engine_provenance(row))
         return json.dumps(normalized, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str)
 
     def _normalize(self, value: object, *, event_details: bool = False) -> object:
@@ -114,8 +132,7 @@ class _Rows:
             for key, item in value.items():
                 # EventData field names and values come from the evidence. A field named
                 # artifact_id, or a path written in an event, survives relocation literally.
-                if event_details and (key in ("data", "event_data", "evtx_binxml", "binxml_system_fields")
-                                      or str(key).startswith(("event_data_", "binxml_event_data_", "binxml_user_data_"))):
+                if event_details and _event_payload_field(str(key)):
                     result[key] = item
                 elif not _location_bound(str(key), copy_times):
                     result[self._normalize(key)] = self._normalize(item, event_details=event_row and key == "details")
@@ -130,6 +147,12 @@ class _Rows:
 # file times of the acquisition copy (icat/copy writes new ones).
 DERIVED_DIGEST_KEY_RE = re.compile(r"^(artifact_id|source_row_hashes|source_rows_head_hash)$|manifest_(hash|sha256)$")
 COPY_TIME_KEYS = frozenset({"source_file_atime", "source_file_ctime", "source_file_mtime"})
+
+
+def _event_payload_field(key: str) -> bool:
+    return key in ("data", "event_data", "evtx_binxml", "binxml_system_fields") or key.startswith(
+        ("event_data_", "binxml_event_data_", "binxml_user_data_")
+    )
 
 
 def _location_bound(key: str, copy_times: bool) -> bool:
@@ -201,11 +224,13 @@ def _find_row(
 ) -> tuple[str | None, str]:
     """The replay pointer of the original row (same pointer first), or ``None`` and the reason."""
     try:
-        wanted = original.identity(original.row(original_path, pointer))
+        suffix = split_json_pointer(pointer)[2:]
+        row_pointer = "/".join(pointer.split("/")[:3])
+        wanted = original.identity(original.row(original_path, row_pointer), suffix)
     except (OSError, CaseBookmarkError) as exc:
         return None, f"original-row-unreadable: {exc}"
     try:
-        if replay.identity(replay.row(replay_path, pointer)) == wanted:
+        if replay.identity(replay.row(replay_path, row_pointer), suffix) == wanted:
             return pointer, "same-pointer"
     except (OSError, CaseBookmarkError):
         pass
@@ -215,11 +240,17 @@ def _find_row(
     except (OSError, CaseBookmarkError) as exc:
         return None, f"replay-output-unreadable: {exc}"
     command = str(payload.get("command") or "")
-    if len(parts) != 3 or parts[1] not in (CASE_SOURCE_ROWS.get(command), *CASE_SOURCE_EXTRA_ROWS.get(command, ())):
+    if len(parts) < 3 or parts[1] not in (CASE_SOURCE_ROWS.get(command), *CASE_SOURCE_EXTRA_ROWS.get(command, ())):
         return None, "row-changed"
-    matches = [index for index, row in replay.iter_rows(replay_path, parts[1]) if replay.identity(row) == wanted]
+    matches = []
+    for index, row in replay.iter_rows(replay_path, parts[1]):
+        try:
+            if replay.identity(row, suffix) == wanted:
+                matches.append(index)
+        except CaseBookmarkError:
+            continue  # This row has no object at the bookmarked subpath.
     if len(matches) == 1:
-        return f"/{parts[1]}/{matches[0]}", "pointer-corrected"
+        return "/".join(["", parts[1], str(matches[0]), *parts[3:]]), "pointer-corrected"
     return None, "row-ambiguous" if matches else "row-changed"
 
 

@@ -102,3 +102,28 @@ class EventPayloadReplayTests(unittest.TestCase):
                     (bookmark["note"], bookmark["review"]["status"]),
                     ("reviewed A", "relevant"),
                 )
+
+    def test_nested_event_bookmarks_keep_literal_evidence(self):
+        for suffix in ("details", "details/data", "details/data/a~1b/~01"):
+            with self.subTest(suffix=suffix), tempfile.TemporaryDirectory() as temp:
+                base = Path(temp).resolve()
+                root, old, new = base / "root", base / "old", base / "new"
+
+                def data(value):
+                    return {"a/b": {"~1": {"artifact_id": value}}}
+
+                path = write_events(old, root, "data", [data("A")])
+                write_events(new, root, "data", [data("B")])
+                case = old / CASE_JSON_FILE_NAME
+                save_case_payload(case, create_or_update_case_payload(
+                    case, source_path=path, source_pointer=f"/artifacts/0/{suffix}",
+                    note="reviewed A", review_status="relevant",
+                ))
+                report = carry_review_decisions(
+                    original_output=old, recorded_output_dir=str(old),
+                    recorded_root=str(root), replay_output=new, replay_summary={"root": str(root)},
+                )
+                decision, = report["case_bookmarks"]
+                self.assertFalse(decision["carried"], decision)
+                self.assertEqual(decision["reason"], "row-changed")
+                self.assertFalse((new / CASE_JSON_FILE_NAME).exists())
