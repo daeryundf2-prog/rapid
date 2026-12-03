@@ -350,6 +350,11 @@ def apply_replay_audit(args: argparse.Namespace, parser: argparse.ArgumentParser
         recorded_build.get("native_engines"), current_build["native_engines"], current_package=current_build,
     ):
         print(f"경고: 감사 기록과 다른 네이티브 엔진으로 재생합니다 ({difference}).", file=sys.stderr)
+    reused = options.get("reused_decoder_history")
+    if isinstance(reused, Mapping):
+        for output, history in sorted(reused.items()):
+            for difference in replay_engine_differences(history, current_build["native_engines"]):
+                print(f"경고: 재사용 산출물 {output}의 네이티브 엔진과 다르게 재생합니다 ({difference}).", file=sys.stderr)
     return rule_set
 
 

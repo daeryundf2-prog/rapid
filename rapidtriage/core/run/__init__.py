@@ -56,7 +56,11 @@ from ..audit import (
     write_audit_record,
 )
 from ..carving import CarvingError, run_bounded_carving
-from ..collection_scope import current_scope, decoder_audit_fields
+from ..collection_scope import (
+    capture_provider_decoders,
+    current_scope,
+    decoder_audit_fields,
+)
 from ..collection_scope import scopes as collection_scopes
 from ..columnar_store import (
     ColumnarStoreUnavailable,
@@ -1076,6 +1080,7 @@ def _run_triage_stages(
                 evidence_delta["blockers"] = blockers
 
     reused_outputs: set[str] = set()
+    reused_decoder_history: dict[str, object] = {}
     delta_applied_outputs: set[str] = set()
     checkpoint_records: list[dict[str, object]] = []
     # Per-stage cache keys: a stage output is reused only with the same
@@ -1154,8 +1159,11 @@ def _run_triage_stages(
         artifact_payload, artifact_path, reused, delta_merged = artifact_results[kind]
         if reused:
             reused_outputs.add(f"artifacts-{kind}")
+            reused_decoder_history[f"artifacts-{kind}"] = output_decoder_history(artifact_payload)
         if delta_merged:
             delta_applied_outputs.add(f"artifacts-{kind}")
+            if artifact_payload.get("reused_decoder_history"):
+                reused_decoder_history[f"artifacts-{kind}"] = artifact_payload["reused_decoder_history"]
         partial = artifact_payload_cancelled(artifact_payload)
         record_run_checkpoint(
             checkpoint_records,
@@ -1916,6 +1924,7 @@ def _run_triage_stages(
             "case_db": case_db,
             "carve": carve,
             "collector_options": {str(kind): dict(value) for kind, value in (collector_options or {}).items()},
+            "reused_decoder_history": reused_decoder_history,
             "reused_outputs": sorted(reused_outputs),
             "skip_groups": list(skip_groups),
             "skip_tasks": list(skip_tasks),
@@ -2344,6 +2353,16 @@ def run_stage_reuse_bindings(
     }
 
 
+def output_decoder_history(payload: Mapping[str, object]) -> list[object]:
+    """Collection-level observations for the output, including any contributing delta inputs."""
+    # Older outputs have no per-provider record. Never infer an engine from today's selection.
+    current = payload.get("decoder_history")
+    if not isinstance(current, list):
+        current = [{"executed": "unknown"}]
+    inherited = payload.get("reused_decoder_history")
+    return [*(inherited if isinstance(inherited, list) else []), *current]
+
+
 def load_reusable_artifact_payload(
     artifact_path: Path,
     *,
@@ -2521,6 +2540,12 @@ def collect_artifact_stages(
             materialize_artifact_payload(delta_payload) if delta_payload is not None else None,
             delta=delta,
         )
+        delta_counts = merged["incremental_delta"]
+        merged["reused_decoder_history"] = (
+            output_decoder_history(previous)
+            if delta_counts["reused_record_count"] or delta_counts["reused_scope_independent_count"] else []
+        )
+        merged["decoder_history"] = delta_payload.get("decoder_history", []) if delta_payload else []
         merged = finalize_artifact_payload(merged, records_path=artifact_records_path(artifact_path))
         results[kind] = (merged, artifact_path, False, True)
         stamp(kind, merged)
@@ -2794,17 +2819,34 @@ def timed_artifact_collection(
     started_at = dt.datetime.now(dt.timezone.utc).isoformat()
     # use_cache=False: the manifest stage reuses this payload's summary, so
     # nothing needs the provider's full row list after it is streamed out.
-    payload = run_artifact_collection(
-        input_root,
-        kind=kind,
-        rule_set=rule_set,
-        records_path=records_path,
-        collector_options=dict(collector_options) if collector_options else None,
-        use_cache=False,
-        check_cancel=check_cancel,
-        on_rows=on_rows,
-        on_message=on_message,
-    )
+    with capture_provider_decoders() as counts:
+        payload = run_artifact_collection(
+            input_root,
+            kind=kind,
+            rule_set=rule_set,
+            records_path=records_path,
+            collector_options=dict(collector_options) if collector_options else None,
+            use_cache=False,
+            check_cancel=check_cancel,
+            on_rows=on_rows,
+            on_message=on_message,
+        )
+    fields = decoder_audit_fields(counts)
+    # Store the observations with the provider output before its checkpoint can be reused.
+    history = []
+    if fields:
+        for status in engine_statuses():
+            role = str(status["engine"])
+            if role in fields:
+                history.append({
+                    "engine": role,
+                    "collected_at": started_at,
+                    "package_source_sha256": package_source_identity()["package_source_sha256"],
+                    "selected": status["active"],
+                    "sha256": status["sha256"],
+                    **fields[role],
+                })
+    payload["decoder_history"] = history
     completed_at = dt.datetime.now(dt.timezone.utc).isoformat()
     duration_ms = max(0, int((time.perf_counter() - start) * 1000))
     return payload, started_at, completed_at, duration_ms
