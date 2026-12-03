@@ -94,6 +94,11 @@ function liveProps(expr, declaration, seen = new Set()) {
     return liveProps(expr.whenTrue, declaration, seen) || liveProps(expr.whenFalse, declaration, seen);
   if (ts.isBinaryExpression(expr) && expr.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken)
     return liveProps(expr.right, declaration, seen);
+  if (
+    ts.isBinaryExpression(expr) &&
+    [ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.BarBarToken].includes(expr.operatorToken.kind)
+  )
+    return liveProps(expr.left, declaration, seen) || liveProps(expr.right, declaration, seen);
   return (
     ts.isObjectLiteralExpression(expr) &&
     expr.properties.some((p) =>
@@ -246,8 +251,8 @@ export function lintConsole(path, text) {
       const method = name(node.expression);
       const [first, second] = node.arguments;
       if (
-        method === "createElement" &&
-        (ts.isIdentifier(node.expression) || node.expression.getText() === "React.createElement") &&
+        ["cloneElement", "createElement"].includes(method) &&
+        (ts.isIdentifier(node.expression) || node.expression.getText() === `React.${method}`) &&
         !sharedAnnouncer(node) &&
         liveProps(second, declaration)
       )

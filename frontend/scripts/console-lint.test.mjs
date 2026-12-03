@@ -126,3 +126,16 @@ test("live-region props must reach a rendered element", () => {
   ]);
   assert.deepEqual(rules(`${job} function View() { const job = {role:"note"}; return <p {...job}/>; }`), []);
 });
+
+test("cloned elements and JSX spread fallbacks receive live-region props", () => {
+  const props = 'const live = {role: "status"};';
+  for (const view of [
+    "React.cloneElement(<p/>, live)",
+    "cloneElement(children, live)",
+    "<p {...(props ?? live)}/>",
+    "<p {...(live || props)}/>",
+  ])
+    assert.deepEqual(rules(`${props} ${view}`), ["shared-live-region"], view);
+  assert.deepEqual(rules(`${props} model.cloneElement(row, live);`), []);
+  assert.deepEqual(rules(`${props} cloneElement(child, {metadata: live});`), []);
+});
