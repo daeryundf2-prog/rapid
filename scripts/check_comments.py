@@ -57,15 +57,38 @@ def classify(raw):
     return "missing-evidence-rationale"
 
 
+def python_comments(source):
+    entries = []
+    continuation_at = None
+    for token in tokenize.generate_tokens(io.StringIO(source).readline):
+        if token.type != tokenize.COMMENT:
+            continue
+        line, column = token.start
+        body = token.string[1:].strip()
+        standalone = not token.line[:column].strip()
+        rationale = body.startswith("WHY:")
+        if (
+            standalone
+            and token.start == continuation_at
+            and body
+            and not rationale
+            and not (DIRECTIVE.search(body) or NOTICE.search(body) or TODO.match(body))
+        ):
+            start, raw = entries[-1]
+            entries[-1] = (start, f"{raw}\n{body}")
+            continuation_at = (line + 1, column)
+        else:
+            entries.append((line, token.string))
+            continuation_at = (line + 1, column) if standalone and rationale else None
+    return entries
+
+
 def comments(documents):
     parsed = {}
     typescript = []
     for key, (path, source) in documents.items():
         if path.endswith(PYTHON_SUFFIXES):
-            tokens = tokenize.generate_tokens(io.StringIO(source).readline)
-            parsed[key] = [
-                (t.start[0], t.string) for t in tokens if t.type == tokenize.COMMENT
-            ]
+            parsed[key] = python_comments(source)
         else:
             typescript.append(key)
     if typescript:

@@ -28,3 +28,40 @@ class CommentPolicyTests(unittest.TestCase):
             [(3, "missing-evidence-rationale")],
         )
         self.assertEqual(list(new_comments(after, after)), [])
+
+    def test_wrapped_sidecar_rationale_is_one_comment(self):
+        old = (
+            "            # WHY: Keep the digest of the original sidecar bytes "
+            "when decoding a non-UTF-8 export for display.\n"
+        )
+        wrapped = old.replace("bytes when", "bytes\n            # when")
+        parsed = comments({"old": ("vendor.py", old), "new": ("vendor.py", wrapped)})
+        self.assertEqual(list(new_comments(parsed["old"], parsed["new"])), [(1, "why")])
+
+    def test_rationale_stops_at_independent_comments(self):
+        source = (
+            "# WHY: Preserve the\n"
+            "# evidence offset.\n"
+            "# TODO: repair offset\n"
+            "# WHY: Preserve the digest.\n"
+            "# WHY: simplify bookkeeping\n"
+            "    # independent comment\n"
+            "\n"
+            "# another comment\n"
+            "x = 1  # WHY: identifies the source record.\n"
+            "       # standalone comment\n"
+        )
+        parsed = comments({"new": ("collector.py", source)})["new"]
+        self.assertEqual(
+            list(new_comments([], parsed)),
+            [
+                (1, "why"),
+                (3, "todo-without-issue"),
+                (4, "why"),
+                (5, "missing-evidence-rationale"),
+                (6, "missing-evidence-rationale"),
+                (8, "missing-evidence-rationale"),
+                (9, "why"),
+                (10, "missing-evidence-rationale"),
+            ],
+        )
