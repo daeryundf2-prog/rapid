@@ -98,6 +98,7 @@ class _Rows:
         yield from enumerate(rows if isinstance(rows, list) else [])
 
     def identity(self, row: object, suffix: list[str] | None = None) -> str:
+        normalized = self._normalize(_without_engine_provenance(row))
         if suffix:
             value = resolve_pointer_tokens(row, suffix)
             if not isinstance(value, dict):
@@ -108,13 +109,13 @@ class _Rows:
                 and suffix[0] == "details"
             )
             if event_details and len(suffix) > 1 and _event_payload_field(suffix[1]):
-                normalized = value
+                nested = value
             else:
                 if suffix == ["details"]:
                     value = _without_engine_provenance({"details": value})["details"]
-                normalized = self._normalize(value, event_details=event_details and len(suffix) == 1)
-        else:
-            normalized = self._normalize(_without_engine_provenance(row))
+                nested = self._normalize(value, event_details=event_details and len(suffix) == 1)
+            # WHY: Different events can contain identical EventData. A nested verdict belongs to its parent row.
+            normalized = [normalized, nested]
         return json.dumps(normalized, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str)
 
     def _normalize(self, value: object, *, event_details: bool = False) -> object:
@@ -222,7 +223,8 @@ def _find_row(
     try:
         suffix = split_json_pointer(pointer)[2:]
         row_pointer = "/".join(pointer.split("/")[:3])
-        wanted = original.identity(original.row(original_path, row_pointer), suffix)
+        original_row = original.row(original_path, row_pointer)
+        wanted = original.identity(original_row, suffix)
     except (OSError, CaseBookmarkError) as exc:
         return None, f"original-row-unreadable: {exc}"
     try:
@@ -245,9 +247,14 @@ def _find_row(
                 matches.append(index)
         except CaseBookmarkError:
             continue
-    if len(matches) == 1:
-        return "/".join(["", parts[1], str(matches[0]), *parts[3:]]), "pointer-corrected"
-    return None, "row-ambiguous" if matches else "row-changed"
+    if len(matches) != 1:
+        return None, "row-ambiguous" if matches else "row-changed"
+    if suffix:
+        parent = original.identity(original_row)
+        copies = sum(original.identity(row) == parent for _, row in original.iter_rows(original_path, parts[1]))
+        if copies != 1:
+            return None, "row-ambiguous"
+    return "/".join(["", parts[1], str(matches[0]), *parts[3:]]), "pointer-corrected"
 
 
 def _matches_indexed_artifact(
