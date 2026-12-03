@@ -70,6 +70,12 @@ class TimelineHistogramTests(unittest.TestCase):
         self.assertEqual(sum(b["count"] for b in result["buckets"]), 2)
         self.assertLessEqual(result["bucket_count"], 2000)
 
+    def test_planned_out_timeline_preserves_why_it_is_empty(self) -> None:
+        chart = build_timeline_histogram({"plan_status": "cancelled", "events": []})
+        self.assertEqual(chart["plan_status"], "cancelled")
+        self.assertEqual(chart["parsed_events"], 0)
+        self.assertEqual(chart["buckets"], [])
+
     def test_only_out_of_range_returns_empty_with_count(self) -> None:
         result = build_timeline_histogram({"events": [{"timestamp": "1628-03-01T00:00:00Z"}]})
         self.assertEqual(result["out_of_range_count"], 1)

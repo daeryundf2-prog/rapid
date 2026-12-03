@@ -18,7 +18,13 @@ import { type ArtifactsQuery, artifactsQueryString } from "./runs";
 
 export type RawRow = Record<string, unknown>;
 
+export interface TimelineHistogramRow {
+  time: number | "out_of_range" | "unconfirmed" | "unparsed";
+  partial: boolean;
+}
+
 export interface RawPage {
+  histogramRows?: TimelineHistogramRow[];
   rows: RawRow[];
   /** null when the backend cannot tell (never for the paged JSON outputs). */
   total: number | null;
@@ -156,6 +162,9 @@ async function jsonPaged(
     if (key in payload) meta[key] = payload[key];
   }
   const base = {
+    ...(Array.isArray(payload.histogram_rows)
+      ? { histogramRows: payload.histogram_rows as TimelineHistogramRow[] }
+      : {}),
     rows,
     offset,
     backend: "file",
@@ -359,6 +368,7 @@ export const fetchTimelinePage = (
   signal?: AbortSignal,
   conditions?: Record<string, string | string[]>,
   sort?: ServerSort,
+  histogramRows = false,
 ) =>
   jsonPaged(
     runId,
@@ -369,7 +379,7 @@ export const fetchTimelinePage = (
     signal,
     undefined,
     undefined,
-    flagQueryString({ conditions }),
+    flagQueryString({ conditions }) + (histogramRows ? "&histogram_rows=1" : ""),
     Object.keys(conditions ?? {}).length > 0,
     sort,
   );
