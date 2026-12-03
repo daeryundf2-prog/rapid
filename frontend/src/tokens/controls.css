@@ -466,7 +466,8 @@ input[type="radio"]:disabled:checked {
   gap: 2px;
   height: var(--control-h);
   padding: 2px;
-  border: 1px solid var(--line-subtle);
+  /* --line is the 3:1 control border (1.4.11); --line-subtle is 1.6:1 in dark themes. */
+  border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--surface-0);
 }
@@ -726,6 +727,8 @@ button.chip:hover {
 
 .mid-path {
   display: inline-flex;
+  /* No gap: the head ends with the separator, and a gap reads as a space in the path
+     ("Default\ History"). The head's muted colour sets the file name apart. */
   min-width: 0;
   max-width: 100%;
   font-family: var(--font-mono);

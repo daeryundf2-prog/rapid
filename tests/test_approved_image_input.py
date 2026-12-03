@@ -102,7 +102,10 @@ class EwfSegmentSetTests(unittest.TestCase):
         return folder / "disk.E01"
 
     def test_segments_past_e99_are_listed_approved_and_checked(self):
-        from rapidtriage.core.run.approved_image import approved_image, image_input_paths
+        from rapidtriage.core.run.approved_image import (
+            approved_image,
+            image_input_paths,
+        )
 
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp).resolve()

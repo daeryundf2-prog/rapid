@@ -205,6 +205,13 @@ kbd {
   background: var(--surface-0);
 }
 
+/* The left panel has no inner scroller: a tree taller than the window scrolls the panel itself
+   (docked and in the narrow drawer alike). */
+.pane-frame[data-testid="tree-region"] {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
 /* Viewer pane (탐색·검토, wide): the viewer, or the 36px rail while collapsed. */
 .viewer-slot {
   flex: 1;
@@ -1239,9 +1246,17 @@ kbd {
   flex: none;
   display: flex;
   justify-content: flex-end;
+  align-items: center;
+  gap: var(--space-2);
   padding: var(--space-1) var(--space-3);
   border-top: 1px solid var(--line-subtle);
   background: var(--bg-panel);
+}
+
+/* Why 뷰어 열기 is disabled: the row the viewer follows has not been chosen yet. */
+.drawer-handle-hint {
+  color: var(--text-muted);
+  font-size: var(--fs-table-aux);
 }
 
 .viewer-drawer {
@@ -1521,6 +1536,12 @@ kbd {
 
 .break-all {
   word-break: break-all;
+}
+
+/* A long value in a table cell (an output folder) wraps inside the cell instead of pushing the
+   table past its card: the cell's nowrap + ellipsis would otherwise beat .break-all. */
+.data-table td.break-all {
+  white-space: normal;
 }
 
 .vtable {
