@@ -259,6 +259,26 @@ class FilesystemCsvHashParityTest(unittest.TestCase):
             self.assertEqual([row.details["file_path"] for row in rows], ["b"])
             self.assertEqual(rows[0].details["source_hashes"], {"sha256": hashlib.sha256(rewritten).hexdigest()})
 
+    def test_stable_imports_from_memory_and_disk(self) -> None:
+        for suffix in ("csv", "json", "jsonl"):
+            for on_disk in (False, True):
+                with self.subTest(suffix=suffix, on_disk=on_disk), tempfile.TemporaryDirectory() as tmp:
+                    root = Path(tmp)
+                    path = root / f"MFT.{suffix}"
+                    if suffix == "csv":
+                        content = b"EntryNumber,FullPath\n1,sample\n"
+                    elif suffix == "json":
+                        content = b'[{"EntryNumber":1,"FullPath":"sample"}]'
+                    else:
+                        content = b'{"EntryNumber":1,"FullPath":"sample"}\n'
+                    if on_disk:
+                        # Blank CSV records and trailing JSON whitespace keep the same answer.
+                        content += (b"\n" if suffix == "csv" else b" ") * fs.IMPORT_MEMORY_LIMIT
+                    path.write_bytes(content)
+                    records = _new_import_records(root)
+                    self.assertEqual([r.details["file_path"] for r in records], ["sample"])
+                    self.assertEqual(records[0].details["source_hashes"], {"sha256": hashlib.sha256(content).hexdigest()})
+
     def test_spill_requires_scratch_outside_the_evidence(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

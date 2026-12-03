@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import csv
+import dataclasses
 import datetime as dt
 import errno
 import hashlib
@@ -12,7 +13,7 @@ import re
 import subprocess
 import tempfile
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from contextlib import closing
 from pathlib import Path
 from typing import BinaryIO
 
@@ -5557,19 +5558,26 @@ def _json_rows(path: Path, text: str) -> Iterable[Mapping[str, object]]:
             yield row
 
 
-@dataclass
+@dataclasses.dataclass
 class _ImportSnapshot:
     path: Path
-    content: BinaryIO
     version: tuple[int, ...]
+    scratch: Path | None
+    content: BinaryIO = dataclasses.field(default_factory=io.BytesIO, init=False)
     sha256: str = ""
+
+    def close(self) -> None:
+        self.content.close()
 
     def capture(self, raw: BinaryIO) -> None:
         if _import_source_version(os.fstat(raw.fileno())) != self.version:
             raise collection_index.ChangedDuringCollectionError(self.path)
         size = self.version[2]
         if isinstance(self.content, io.BytesIO) and size > IMPORT_MEMORY_LIMIT:
-            raise OSError(errno.ENOSPC, "No temporary directory outside the evidence root for this import")
+            if self.scratch is None:
+                raise OSError(errno.ENOSPC, "No temporary directory outside the evidence root for this import")
+            self.content.close()
+            self.content = tempfile.TemporaryFile(dir=self.scratch)
         self.content.seek(0)
         self.content.truncate()
         digest = hashlib.sha256()
@@ -5619,9 +5627,7 @@ def _collect_import_records(path: Path, family: str, root: Path) -> Iterable[Art
             source_path = Path(path).resolve()
             version = _import_source_version(source_path.stat())
             observed_source = True
-            with (io.BytesIO() if scratch is None else
-                  tempfile.SpooledTemporaryFile(max_size=IMPORT_MEMORY_LIMIT, dir=scratch)) as content:
-                snapshot = _ImportSnapshot(path, content, version)
+            with closing(_ImportSnapshot(path, version, scratch)) as snapshot:
                 hashes = file_hashes(snapshot)
                 if not snapshot.sha256:
                     # A transient hash read can still yield unverified rows. Capture
@@ -5629,7 +5635,7 @@ def _collect_import_records(path: Path, family: str, root: Path) -> Iterable[Art
                     with path.open("rb") as raw:
                         snapshot.capture(raw)
                 start = next_index
-                for index, row in enumerate(_import_rows(path, content)):
+                for index, row in enumerate(_import_rows(path, snapshot.content)):
                     if index < next_index:
                         continue
                     if not hashes and index > start:
@@ -5648,7 +5654,7 @@ def _collect_import_records(path: Path, family: str, root: Path) -> Iterable[Art
                 if collection_index.index_for(path) is not None:
                     collection_index.note_changed(path)
                     snapshot.refresh_indexed_growth(source_path)
-                    for index, row in enumerate(_import_rows(path, content)):
+                    for index, row in enumerate(_import_rows(path, snapshot.content)):
                         if index >= next_index:
                             record = build_filesystem_record(
                                 path, family, row, index, source_hashes={}, source_path=source_path,
