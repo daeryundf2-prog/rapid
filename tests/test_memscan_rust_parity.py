@@ -81,6 +81,19 @@ def segments(source: Path, engine: memscan.MemscanEngine, segment_bytes: int) ->
     return found, [status.to_dict() for status in statuses]
 
 
+class MemscanThreadSettingsTests(unittest.TestCase):
+    def test_invalid_thread_counts_use_the_cpu_default(self) -> None:
+        for setting in ("", "0", "²", str(2**128), "9" * 5000):
+            with self.subTest(setting_length=len(setting)), unittest.mock.patch.dict(
+                os.environ, {memscan.MEMSCAN_THREADS_ENV: setting}
+            ), unittest.mock.patch.object(memscan.os, "cpu_count", return_value=12):
+                self.assertEqual(memscan.memscan_threads(), 8)
+
+    def test_positive_decimal_override_is_not_capped_by_the_default(self) -> None:
+        with unittest.mock.patch.dict(os.environ, {memscan.MEMSCAN_THREADS_ENV: " ١٦ "}):
+            self.assertEqual(memscan.memscan_threads(), 16)
+
+
 @unittest.skipUnless(REQUIRE or MODULE is not None, f"rapid_memscan_native not usable: {PROBLEM}")
 class DecompressorParityTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -234,6 +247,17 @@ class AnalysisParityTests(unittest.TestCase):
             self.assertEqual(provenance, {"native_memscan_engine": "rust", "native_memscan_engine_requested": "rust"})
             stripped.append({**row, "details": details})
         self.assertEqual(stripped, python)
+
+    def test_invalid_thread_settings_do_not_disable_native_scan(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "evidence"
+            synthetic.write_case(root, 21, pagefile_bytes=1024 * 1024, hiberfil_pages=20, hits_per_mib=40)
+            for setting in ("²", str(2**128), "9" * 5000):
+                with self.subTest(setting_length=len(setting)), unittest.mock.patch.dict(
+                    os.environ, {memscan.MEMSCAN_ENGINE_ENV: "rust", memscan.MEMSCAN_THREADS_ENV: setting}
+                ):
+                    rows = kakaotalk_memory.KakaoTalkMemoryProvider().collect(root)
+                    self.assertEqual({row.details.get("native_memscan_engine") for row in rows}, {"rust"})
 
     def test_a_native_failure_redoes_the_pass_on_python_and_records_why(self) -> None:
         from rapidtriage.core.kakaotalk import ResidueCarveAnalysis

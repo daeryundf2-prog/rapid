@@ -303,6 +303,114 @@ class RowConditionApiTests(unittest.TestCase):
         # Without a condition the listing is unchanged (no record_index added).
         self.assertNotIn("record_index", self.call("timeline", "limit=2")["events"][0])
 
+    def test_histogram_and_grid_share_precise_window_and_reject_unknown_filters(self) -> None:
+        self.write_timeline([
+            {"timestamp": "2025-03-09T06:59:59.123399Z"},
+            {"timestamp": "2025-03-09T06:59:59.123456Z"},
+            {"timestamp": "2025-03-09T06:59:59.123900Z"},
+        ])
+        window = "from=2025-03-09T06:59:59.123400Z&to=2025-03-09T06:59:59.123456Z"
+        grid = self.call("timeline", f"limit=50&{window}")
+        chart = self.call("timeline-histogram", window)
+        self.assertEqual([row["record_index"] for row in grid["events"]], [1])
+        self.assertEqual(sum(bucket["count"] for bucket in chart["buckets"]), grid["matched"])
+        for endpoint, query in (("timeline", f"limit=50&{window}"), ("timeline-histogram", window)):
+            with self.subTest(endpoint=endpoint):
+                error = self.call(endpoint, f"{query}&partail=1", expect=422)
+                self.assertEqual(error["detail"]["unsupported_filters"], ["partail"])
+
+    def test_histogram_dst_buckets_open_the_counted_timeline_rows(self) -> None:
+        # Two 01:00 hours, a 100 ns tick before a bucket edge, and the skipped spring hour.
+        self.write_timeline([
+            {"timestamp": "2025-11-02T01:00:00-04:00", "coverage": "partial"},
+            {"timestamp": "2025-11-02T01:04:59.9999999-04:00", "coverage": "partial"},
+            {"timestamp": "2025-11-02T01:05:00-04:00", "coverage": "partial"},
+            {"timestamp": "2025-11-02T01:00:00-05:00", "coverage": "partial"},
+            {"timestamp": "2025-11-02T01:00:00-04:00"},
+            {"timestamp": "2025-11-02T01:00:00", "timezone": "local-unknown", "coverage": "partial"},
+            {"timestamp": "2025-03-09T01:59:59-05:00"},
+            {"timestamp": "2025-03-09T03:00:00-04:00"},
+            {"timestamp": "bad"},
+            {"timestamp": "1601-01-01"},
+        ])
+        whole = self.call("timeline-histogram", "")
+        self.assertEqual((whole["matched_events"], whole["parsed_events"], whole["unconfirmed_events"],
+                          whole["unparsed_events"], whole["out_of_range_count"], whole["partial_events"]),
+                         (10, 7, 1, 1, 1, 5))
+        filters = "partial=1&hours=01-02&weekday=sun&tz=America/New_York"
+        chart = self.call("timeline-histogram", filters)
+        grid = self.call("timeline", f"limit=50&{filters}")
+        self.assertEqual(chart["matched_events"], grid["matched"])
+        self.assertEqual(chart["parsed_events"], 4)
+        expected = {"05:00": [0, 1], "05:05": [2], "06:00": [3]}
+        for bucket in chart["buckets"]:
+            start = dt.datetime.fromisoformat(bucket["start"])
+            end = dt.datetime.fromisoformat(bucket["end"]) - dt.timedelta(microseconds=1)
+            query = f'from={start.strftime("%Y-%m-%dT%H:%M:%SZ")}&to={end.strftime("%Y-%m-%dT%H:%M:%S.%fZ")}'
+            rows = self.call("timeline", f"limit=50&{filters}&{query}")
+            self.assertEqual(rows["matched"], bucket["count"])
+            self.assertEqual([row["record_index"] for row in rows["events"]], expected.get(start.strftime("%H:%M"), []))
+        spring = "from=2025-03-09&to=2025-03-09&hours=02-03&tz=America/New_York"
+        self.assertEqual(self.call("timeline", f"limit=50&{spring}")["matched"], 0)
+        self.assertEqual(self.call("timeline-histogram", spring)["buckets"], [])
+
+    def test_grid_page_supplies_the_histogram_membership_of_its_rows(self) -> None:
+        self.write_timeline([
+            {"summary": "other", "timestamp": "2025-01-01T00:00:00Z"},
+            {"summary": "needle", "timestamp": "2025-01-01T00:04:59.9999999Z", "coverage": "partial"},
+            {"summary": "other", "timestamp": "2025-01-01T00:05:00Z", "coverage": "partial"},
+            {"timestamp": "2025-01-01", "timezone": "local-unknown", "coverage": "partial"},
+            {"timestamp": "invalid", "coverage": "partial"},
+            {"timestamp": "1601-01-01", "coverage": "partial"},
+        ])
+        grid = self.call("timeline", "limit=50&partial=1&histogram_rows=1")
+        self.assertEqual([row["record_index"] for row in grid["events"]], [1, 2, 3, 4, 5])
+        facts = grid["histogram_rows"]
+        self.assertEqual([fact["time"] for fact in facts], [
+            1735689899, 1735689900, "unconfirmed", "unparsed", "out_of_range",
+        ])
+        self.assertTrue(all(fact["partial"] for fact in facts))
+        chart = self.call("timeline-histogram", "partial=1")
+        self.assertEqual([b["count"] for b in chart["buckets"] if b["count"]], [1, 1])
+        matched = [fact["time"] for row, fact in zip(grid["events"], facts, strict=True)
+                   if row.get("summary") == "needle"]
+        self.assertEqual(matched, [1735689899])
+        self.assertNotIn("histogram_rows", self.call("timeline", "limit=1"))
+
+    def test_explicit_histogram_bounds_include_legacy_years_and_the_last_tick(self) -> None:
+        self.write_timeline([
+            {"timestamp": "0001-01-01T00:00:00Z"},
+            {"timestamp": "1969-12-31T23:59:59.9999999Z"},
+            {"timestamp": "1970-01-01T00:00:00Z"},
+            {"timestamp": "9999-12-31T23:59:59.9999999Z"},
+        ])
+        self.assertEqual(self.call("timeline-histogram", "")["out_of_range_count"], 4)
+        expected = [
+            ("from=0001-01-01&to=0001-01-01", ["0001-01-01T00:00:00"]),
+            ("from=1969-12-31&to=1970-01-01", ["1969-12-31T23:55:00", "1970-01-01T00:00:00"]),
+            ("from=9999-12-31&to=9999-12-31", ["9999-12-31T23:55:00"]),
+        ]
+        for query, starts in expected:
+            chart = self.call("timeline-histogram", query)
+            self.assertEqual(chart["parsed_events"], self.call("timeline", f"limit=50&{query}")["matched"])
+            self.assertEqual([b["start"][:19] for b in chart["buckets"] if b["count"]], starts)
+        self.assertEqual(chart["range_end"], "+010000-01-01T00:00:00+00:00")
+
+    def test_histogram_discloses_input_cuts_separately_from_event_counts(self) -> None:
+        path = self.run_dir / "timeline.json"
+        path.write_text(json.dumps({
+            **TIMELINE, "inputs_partial": True, "partial_kinds": ["interrupted"], "summary": {"input_row_truncation": {
+                "scanned": {"scan_coverage": {"unscanned": 3}},
+                "limited": {"rows_with_truncation": 2},
+                "preview": {"preview_only_rows": 5},
+            }},
+        }), encoding="utf-8")
+        chart = self.call("timeline-histogram", "partial=1")
+        self.assertTrue(chart["inputs_partial"])
+        self.assertEqual(chart["partial_input_kinds"], ["interrupted", "limited", "scanned"])
+        self.assertEqual((chart["total_events"], chart["matched_events"], chart["partial_events"]), (4, 1, 1))
+        self.assertEqual(chart["parsed_events"], self.call("timeline", "limit=50&partial=1")["matched"])
+
     # --- review fixes (r4 V3 adversarial review) -------------------------------------------
 
     def append_records(self, kind: str, rows: list[dict[str, object]]) -> None:

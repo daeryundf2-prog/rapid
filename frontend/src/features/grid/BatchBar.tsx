@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import { announce } from "../../a11y";
+import { withdrawPolite } from "../../a11y/announcer";
 import { KeyCap } from "../../commands/CommandButton";
 import { verdictShortcut } from "../../commands/verdict";
 import { isChipStatus } from "../../components/StatusChip";
@@ -90,6 +92,16 @@ export function BatchBar({
   onNote,
   onHeight,
 }: BatchBarProps) {
+  const [announcementOwner] = useState(() => Symbol("selection count"));
+  useEffect(() => () => withdrawPolite(announcementOwner), [announcementOwner]);
+  useEffect(() => {
+    if (visible && selectedCount > 0) {
+      announce(`선택 ${selectedCount.toLocaleString("ko-KR")}건`, { politeOwner: announcementOwner });
+    } else {
+      withdrawPolite(announcementOwner);
+    }
+  }, [visible, selectedCount, announcementOwner]);
+
   const [tag, setTag] = useState("");
   const [noteOpen, setNoteOpen] = useState(false);
   const [note, setNote] = useState("");

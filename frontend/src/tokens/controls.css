@@ -517,7 +517,8 @@ input[type="radio"]:disabled:checked {
   gap: 2px;
   height: var(--control-h);
   padding: 2px;
-  border: 1px solid var(--line-subtle);
+  /* --line is the 3:1 control border (1.4.11); --line-subtle is 1.6:1 in dark themes. */
+  border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--surface-0);
 }
