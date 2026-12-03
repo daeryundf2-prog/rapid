@@ -576,6 +576,16 @@
       "type": "object",
       "additionalProperties": true
     },
+    "decoder_history": {
+      "type": "array",
+      "description": "Decoder observations made while collecting this output.",
+      "items": { "type": "object", "$ref": "#/$defs/decoderObservation" }
+    },
+    "reused_decoder_history": {
+      "type": "array",
+      "description": "Observations from collections that contributed retained rows to a delta merge.",
+      "items": { "type": "object", "$ref": "#/$defs/decoderObservation" }
+    },
     "stage_reuse": {
       "type": "object",
       "description": "Run stage reuse binding a --resume run must match: evidence identity digest, input fingerprint, stage options digest",
@@ -585,6 +595,23 @@
     }
   },
   "$defs": {
+    "decoderObservation": {
+      "type": "object",
+      "required": ["executed"],
+      "additionalProperties": false,
+      "properties": {
+        "engine": { "type": "string" },
+        "collected_at": { "type": "string", "format": "date-time" },
+        "package_source_sha256": { "type": "string" },
+        "selected": { "enum": ["python", "rust"] },
+        "sha256": { "type": ["string", "null"] },
+        "executed": { "enum": ["python", "rust", "mixed", "unknown"] },
+        "executed_fallback_count": { "type": "integer", "minimum": 0 },
+        "executed_fallback_reason": { "type": "string" },
+        "executed_fallback_reasons": { "type": "object", "additionalProperties": { "type": "integer", "minimum": 1 } },
+        "operations": { "type": "object", "additionalProperties": { "type": "object" } }
+      }
+    },
     "agentDetails": {
       "description": "Expanded AI coding-agent details. Streamed rows may hoist shared fields into profiles.",
       "type": "object",

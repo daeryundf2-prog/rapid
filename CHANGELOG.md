@@ -4,6 +4,12 @@
 
 ### Added
 
+- Prefetch uses the staged rapid-memscan XPRESS Huffman decoder for bounded MAM streams. The Python decoder remains available through `RAPIDTRIAGE_MEMSCAN_ENGINE=python`.
+- The streaming Prefetch, registry, recent-files and shellbags collectors can use rapidcore for JSONL encoding and profile folding. Select the Python writer with `RAPIDTRIAGE_ROW_ENGINE=python`.
+- SRUM, WebCache and Windows Mail can decode ESE records with the optional
+  `rapid-ese` engine. Select the reference with `RAPIDTRIAGE_ESE_ENGINE=python`.
+  The run audit records the selected build. See `docs/architecture/ese-rust-engine.md`.
+
 - The `herdr-sessions` collector reads terminal layouts, named sessions and recovery
   copies. Each pane identifies its workspace, tab, working directory, worktree and
   detected agent from `session.json`, its `session-snapshots/` and `session-backups/`

@@ -83,9 +83,11 @@ class EngineSpec:
 
 ENGINES = (
     EngineSpec("evtx", "EVTX", "rapidcore", "rapidcore_native", "RAPIDTRIAGE_EVTX_ENGINE"),
+    EngineSpec("row-pipeline", "행 인코딩·프로필", "rapidcore", "rapidcore_native", "RAPIDTRIAGE_ROW_ENGINE"),
     EngineSpec("registry", "레지스트리", "rapid-registry", "rapid_registry_native", "RAPIDTRIAGE_REGISTRY_ENGINE"),
     EngineSpec("ntfs", "NTFS", "rapid-ntfs", "rapid_ntfs_native", "RAPIDTRIAGE_NTFS_ENGINE", run_note=NTFS_RUN_NOTE),
     EngineSpec("e01-extract", "E01 추출", "rapid-extract", "rapid_extract_native", "RAPIDTRIAGE_E01_EXTRACT_ENGINE"),
+    EngineSpec("ese", "ESE", "rapid-ese", "rapid_ese_native", "RAPIDTRIAGE_ESE_ENGINE"),
     EngineSpec("memscan", "메모리 잔재 스캔", "rapid-memscan", "rapid_memscan_native", "RAPIDTRIAGE_MEMSCAN_ENGINE"),
     EngineSpec("collect", "파일 수집", "rapid-collect", "rapid_collect_native", "RAPIDTRIAGE_COLLECT_ENGINE"),
 )
@@ -236,6 +238,10 @@ def load_engine(key: str) -> tuple[ModuleType | None, str]:
         from ..artifacts.windows.evtx_engine import load_native_evtx_decoder
 
         return load_native_evtx_decoder()
+    if key == "row-pipeline":
+        from .native_accel import load_row_kernels
+
+        return load_row_kernels()
     if key == "registry":
         from ..artifacts.windows.registry_engine import load_registry_extension
 
@@ -248,6 +254,10 @@ def load_engine(key: str) -> tuple[ModuleType | None, str]:
         from .e01_extract_engine import load_extract_extension
 
         return load_extract_extension()
+    if key == "ese":
+        from ..artifacts.windows.ese_engine import load_ese_extension
+
+        return load_ese_extension()
     if key == "memscan":
         from .memscan import load_memscan_extension
 
@@ -283,7 +293,7 @@ def _describe_build(
 ) -> None:
     # A loader can reject an imported module (stale sources or ABI). Keep its metadata
     # visible in doctor while preserving the loader's verdict and the audit schema.
-    candidate = module or sys.modules.get(spec.module)
+    candidate = module or sys.modules.get(f"rapidtriage.native.{spec.module}") or sys.modules.get(spec.module)
     path = getattr(candidate, "__file__", None)
     if not path:
         # Failed imports, including a binary tagged for a different Python interpreter.

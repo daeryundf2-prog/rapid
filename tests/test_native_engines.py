@@ -23,7 +23,7 @@ import unittest.mock
 from pathlib import Path
 
 import rapidtriage
-from rapidtriage.artifacts.windows import evtx_engine, registry_engine
+from rapidtriage.artifacts.windows import ese_engine, evtx_engine, registry_engine
 from rapidtriage.artifacts.windows.eventlog import EVTX_NATIVE_DECODER_VERSION
 from rapidtriage.core import (
     collect_engine,
@@ -245,9 +245,11 @@ class AutoSelectionTests(unittest.TestCase):
             {key: (s["requested"], s["active"], s["fallback_reason"]) for key, s in statuses.items()},
             {
                 "evtx": ("auto", "python", "evtx-missing"),
+                "row-pipeline": ("auto", "python", "row-pipeline-missing"),
                 "registry": ("auto", "rust", ""),
                 "ntfs": ("python", "python", "RAPIDTRIAGE_NTFS_ENGINE=python"),
                 "e01-extract": ("fortran", "python", "알 수 없는 값 RAPIDTRIAGE_E01_EXTRACT_ENGINE='fortran'"),
+                "ese": ("auto", "python", "ese-missing"),
                 "memscan": ("auto", "python", "memscan-missing"),
                 "collect": ("auto", "python", "collect-missing"),
             },
@@ -285,10 +287,10 @@ class AutoSelectionTests(unittest.TestCase):
         self.assertEqual((ntfs["loaded"], ntfs["active"], ntfs["fallback_reason"], ntfs["note"]), (True, "python", "", native_engines.NTFS_RUN_NOTE))
         self.assertEqual(
             {key: s["active"] for key, s in statuses.items() if key != "ntfs"},
-            {"evtx": "rust", "registry": "rust", "e01-extract": "rust", "memscan": "rust", "collect": "rust"},
+            {"evtx": "rust", "row-pipeline": "rust", "registry": "rust", "e01-extract": "rust", "memscan": "rust", "collect": "rust", "ese": "rust"},
         )
         self.assertEqual(check.status, doctor.OK)
-        self.assertIn("Rust 엔진 5/6 사용 중", check.summary)
+        self.assertIn("Rust 엔진 7/8 사용 중", check.summary)
         self.assertIn(f"NTFS: {native_engines.NTFS_RUN_NOTE}", check.summary)
         text = doctor.format_doctor_text(
             {
@@ -313,6 +315,8 @@ class StaleBuildTests(unittest.TestCase):
         patcher = auto_engine_env()
         patcher.start()
         self.addCleanup(patcher.stop)
+        ese_engine.load_ese_extension.cache_clear()
+        self.addCleanup(ese_engine.load_ese_extension.cache_clear)
         # engine_statuses() under a patched checkout digest loads the real NTFS and E01 builds as
         # stale; their loaders cache that result, so keep it from leaking into later tests.
         ntfs_native.load_native_ntfs_parser.cache_clear()
@@ -365,6 +369,10 @@ class StaleBuildTests(unittest.TestCase):
                 setattr(module, name, object())
             module.evtx_decoder_version = lambda: EVTX_NATIVE_DECODER_VERSION
             patchers = [unittest.mock.patch.object(native_accel, "_EXTENSION", module)]
+        elif key == "row-pipeline":
+            for name in native_accel.ROW_KERNEL_FUNCTIONS:
+                setattr(module, name, unittest.mock.Mock())
+            patchers = [unittest.mock.patch.object(native_accel, "_EXTENSION", module)]
         elif key == "registry":
             module.ABI_VERSION = registry_engine.REGISTRY_NATIVE_ABI_VERSION
             patchers = [
@@ -376,6 +384,12 @@ class StaleBuildTests(unittest.TestCase):
             ntfs_native.load_native_ntfs_parser.cache_clear()
             self.addCleanup(ntfs_native.load_native_ntfs_parser.cache_clear)
             patchers = [unittest.mock.patch.dict(sys.modules, {"rapid_ntfs_native": module})]
+        elif key == "ese":
+            module.ABI_VERSION = ese_engine.ABI_VERSION
+            module.RecordDecoder = unittest.mock.Mock()
+            ese_engine.load_ese_extension.cache_clear()
+            self.addCleanup(ese_engine.load_ese_extension.cache_clear)
+            patchers = [unittest.mock.patch.dict(sys.modules, {ese_engine.NATIVE_MODULE: module})]
         elif key == "memscan":
             module.ABI_VERSION = memscan.MEMSCAN_NATIVE_ABI_VERSION
             module.engine_version = lambda: memscan.MEMSCAN_NATIVE_VERSION
@@ -509,6 +523,7 @@ class InstalledEnginesTests(unittest.TestCase):
                 self.assertIn(checkout, (None, status["source_digest"]))
 
     def test_auto_selection_hands_each_parser_its_rust_engine(self) -> None:
+        self.assertIsNotNone(ese_engine.load_ese_decoder())
         self.assertIsNotNone(collect_engine.selected_module())
         self.assertIsNotNone(evtx_engine.resolve_evtx_engine(None).native_module)
         self.assertEqual(registry_engine.registry_engine_status()["active"], "rust")

@@ -324,6 +324,11 @@ def apply_replay_audit(args: argparse.Namespace, parser: argparse.ArgumentParser
         )
     for difference in replay_engine_differences(recorded_build.get("native_engines"), current_build["native_engines"]):
         print(f"경고: 감사 기록과 다른 네이티브 엔진으로 재생합니다 ({difference}).", file=sys.stderr)
+    reused = options.get("reused_decoder_history")
+    if isinstance(reused, Mapping):
+        for output, history in sorted(reused.items()):
+            for difference in replay_engine_differences(history, current_build["native_engines"]):
+                print(f"경고: 재사용 산출물 {output}의 네이티브 엔진과 다르게 재생합니다 ({difference}).", file=sys.stderr)
     return rule_set
 
 
@@ -363,7 +368,9 @@ def replay_engine_differences(recorded: object, current: object) -> list[str]:
         current_engine = _engine_of_rows(present)
         if recorded_engine != current_engine:
             parts.append(f"사용 엔진 기록 {recorded_engine}, 현재 {current_engine}")
-        if entry.get("sha256") != present.get("sha256") and "rust" in (recorded_engine, current_engine):
+        if entry.get("sha256") != present.get("sha256") and (
+            recorded_engine in ("rust", "mixed") or current_engine in ("rust", "mixed")
+        ):
             parts.append(f"빌드 SHA-256 기록 {_short_sha256(entry.get('sha256'))}, 현재 {_short_sha256(present.get('sha256'))}")
         if parts:
             differences.append(f"{entry.get('label') or entry.get('engine')}: {'; '.join(parts)}")

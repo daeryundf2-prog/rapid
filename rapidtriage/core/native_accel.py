@@ -18,6 +18,7 @@ BinXML payloads — full record decoding stays in the existing Python provider
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import struct
 import subprocess
@@ -25,7 +26,16 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from .native_engines import capture_native_import
+from .native_engines import (
+    AUTO,
+    PYTHON,
+    RUST,
+    capture_native_import,
+    requested_engine,
+    stale_build_problem,
+    warn_auto_fallback,
+    warn_fallback_notice,
+)
 
 EVTX_FILE_SIGNATURE = b"ElfFile\x00"
 EVTX_CHUNK_SIGNATURE = b"ElfChnk\x00"
@@ -59,6 +69,35 @@ _EXTENSION = _load_extension()
 def extension():
     """The loaded ``rapidcore_native`` module, or None when it is not built."""
     return _EXTENSION
+
+
+ROW_ENGINE_ENV = "RAPIDTRIAGE_ROW_ENGINE"
+ROW_KERNEL_FUNCTIONS = ("dump_json_row", "profile_observe_details", "profile_common", "profile_strip_level")
+
+
+def load_row_kernels():
+    """Check the rapidcore functions used by the streaming JSONL writer and profile builder."""
+    module = extension()
+    if module is None:
+        return None, "rapidcore_native 확장 모듈이 빌드되지 않았습니다"
+    for name in ROW_KERNEL_FUNCTIONS:
+        if not callable(getattr(module, name, None)):
+            return None, f"missing-function: {name}"
+    reason = stale_build_problem("rapidcore", module)
+    return (None, reason) if reason else (module, "")
+
+
+def selected_row_kernels():
+    requested = requested_engine(os.environ.get(ROW_ENGINE_ENV))
+    if requested == PYTHON:
+        return None
+    if requested not in (AUTO, RUST):
+        warn_fallback_notice(f"알 수 없는 {ROW_ENGINE_ENV} 값({requested})이라 Python으로 행을 처리합니다.")
+        return None
+    module, reason = load_row_kernels()
+    if module is None:
+        warn_auto_fallback("행 인코딩·프로필", reason)
+    return module
 
 
 def engine() -> str:
