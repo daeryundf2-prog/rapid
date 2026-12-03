@@ -28,7 +28,7 @@ class CollectionScope:
     # WHY: The run receipt collects outcomes from scheduler and provider threads, including non-indexed runs.
     media_scan_builds: dict[str, dict[str, object]] = field(default_factory=dict)
     media_scan_outcomes: set[tuple[str, str]] = field(default_factory=set)
-    decoder_executions: Counter[tuple[str, str, str]] = field(default_factory=Counter)
+    decoder_executions: Counter[tuple[str, str, str, str]] = field(default_factory=Counter)
 
 
 # Some library callers nest enable/disable. A rootless scope masks an outer
@@ -41,12 +41,12 @@ def current_scope() -> CollectionScope | None:
     return stack[-1] if stack and stack[-1].active else None
 
 
-def record_decoder_execution(role: str, engine: str, fallback_reason: str = "") -> None:
+def record_decoder_execution(role: str, engine: str, fallback_reason: str = "", *, operation: str = "") -> None:
     """Track the decoder used by a provider in this run, including runtime retries."""
     scope = current_scope()
     if scope is not None:
         with scope.lock:
-            scope.decoder_executions[role, engine, fallback_reason] += 1
+            scope.decoder_executions[role, operation, engine, fallback_reason] += 1
 
 
 def decoder_audit_fields() -> dict[str, dict[str, object]]:
@@ -55,19 +55,28 @@ def decoder_audit_fields() -> dict[str, dict[str, object]]:
         return {}
     with scope.lock:
         counts = scope.decoder_executions.copy()
-    engines: dict[str, set[str]] = {}
-    reasons: dict[str, Counter[str]] = {}
-    for (role, engine, reason), count in counts.items():
-        engines.setdefault(role, set()).add(engine)
-        if reason:
-            reasons.setdefault(role, Counter())[reason] += count
-    fields = {}
-    for role, used in engines.items():
-        fallbacks = reasons.get(role, Counter())
-        fields[role] = {
-            "executed": next(iter(used)) if len(used) == 1 else "mixed",
-            "executed_fallback_count": sum(fallbacks.values()),
-            "executed_fallback_reason": ", ".join(sorted(fallbacks)),
-            "executed_fallback_reasons": dict(sorted(fallbacks.items())),
-        }
+    totals: dict[str, Counter[tuple[str, str]]] = {}
+    operations: dict[str, dict[str, Counter[tuple[str, str]]]] = {}
+    for (role, operation, engine, reason), count in counts.items():
+        totals.setdefault(role, Counter())[engine, reason] += count
+        if operation:
+            operations.setdefault(role, {}).setdefault(operation, Counter())[engine, reason] += count
+
+    fields = {role: _execution_fields(total) for role, total in totals.items()}
+    for role, details in operations.items():
+        fields[role]["operations"] = {name: _execution_fields(detail) for name, detail in sorted(details.items())}
     return fields
+
+
+def _execution_fields(counts: Counter[tuple[str, str]]) -> dict[str, object]:
+    engines = {engine for engine, _ in counts}
+    fallbacks: Counter[str] = Counter()
+    for (_, reason), count in counts.items():
+        if reason:
+            fallbacks[reason] += count
+    return {
+        "executed": next(iter(engines)) if len(engines) == 1 else "mixed",
+        "executed_fallback_count": sum(fallbacks.values()),
+        "executed_fallback_reason": ", ".join(sorted(fallbacks)),
+        "executed_fallback_reasons": dict(sorted(fallbacks.items())),
+    }

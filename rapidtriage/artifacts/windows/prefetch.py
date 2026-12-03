@@ -943,7 +943,7 @@ def xpress_huffman_decompress(compressed: bytes, declared_size: int) -> bytes:
             decoded = engine.module.xpress_huffman_decompress(compressed, declared_size)
         except ValueError as exc:
             # The Rust kernel uses ValueError for the reference decoder's input errors.
-            record_decoder_execution("memscan", RUST)
+            record_decoder_execution("memscan", RUST, operation="prefetch_xpress")
             raise XpressHuffmanError(str(exc)) from exc
         except BaseException as exc:
             if not is_engine_failure(exc):
@@ -951,9 +951,9 @@ def xpress_huffman_decompress(compressed: bytes, declared_size: int) -> bytes:
             reason = f"xpress_huffman_decompress: {type(exc).__name__}"
             warn_fallback_notice(f"Prefetch XPRESS Rust 엔진 오류로 Python 엔진을 사용합니다({exc}).")
         else:
-            record_decoder_execution("memscan", RUST)
+            record_decoder_execution("memscan", RUST, operation="prefetch_xpress")
             return decoded
-    record_decoder_execution("memscan", "python", reason)
+    record_decoder_execution("memscan", "python", reason, operation="prefetch_xpress")
     return python_xpress_huffman_decompress(compressed, declared_size)
 
 
