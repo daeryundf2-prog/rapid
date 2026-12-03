@@ -513,6 +513,24 @@
         }
       }
     },
+    "media_scan_builds": {
+      "type": ["object", "array"],
+      "description": "Map of image artifact IDs to producer digests resolved from the run audit. Legacy checkpoints stored aggregate arrays.",
+      "additionalProperties": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["engine", "fallback_reason", "sha256", "package_source_sha256", "python_version", "row_count"],
+        "properties": {
+          "engine": { "enum": ["python", "rust"] },
+          "fallback_reason": { "type": "string" },
+          "sha256": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+          "package_source_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "python_version": { "type": "string" },
+          "row_count": { "type": "integer", "minimum": 1 }
+        }
+      }
+    },
     "artifact_type_profiles": {
       "type": "object",
       "description": "Per artifact_type templates of constant (parts of) details blocks and the ArtifactRecordV1 envelope; rows with profile_ref deep-merge their residue over them",

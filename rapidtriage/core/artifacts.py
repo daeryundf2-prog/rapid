@@ -29,6 +29,7 @@ from .artifact_store import (
     artifact_record_contract_summary,
     attach_artifact_record_contracts,
 )
+from .collection_scope import current_scope
 from .collection_scope import scopes as collection_scopes
 from .collector_errors import (
     NEXT_ACTIONS_KO,
@@ -39,6 +40,7 @@ from .collector_errors import (
 from .eventlog_channels import EVENTLOG_KIND, ChannelCounter
 from .input_root import InputRoot, resolve_input_root
 from .json_safe import json_default
+from .mediascan_engine import ScannedImageRecord, image_row_id, register_build
 from .models import ArtifactRecord
 from .provider_progress import ProviderMessageSink, provider_progress_sink
 from .rules import RuleSet, StreamingArtifactAnnotator, annotate_artifacts_payload
@@ -130,23 +132,27 @@ def run_artifact_collection(
     parser_errors: list[dict[str, str]] = []
     collection_status = "completed"
     artifacts = []
+    media_refs: dict[int, str] = {}
+
+    def append_item(item):
+        artifacts.append(item.to_dict())
+        if isinstance(item, ScannedImageRecord) and (reference := register_build(item)):
+            media_refs[len(artifacts) - 1] = reference
+
     try:
-        if use_cache:
-            items = collect_cached(collector, input_root.root_path)
-            artifacts = [item.to_dict() for item in items]
-            del items
-        else:
-            # Row by row: one unreadable path (another user's profile, a locked hive) must not
-            # throw away everything the collector already found on a live system.
-            for item in collector.collect(input_root.root_path):
-                artifacts.append(item.to_dict())
+        items = collect_cached(collector, input_root.root_path) if use_cache else collector.collect(input_root.root_path)
+        for item in items:
+            append_item(item)
+        del items
     except Exception as exc:
         if not artifacts:
             kept = getattr(exc, PARTIAL_ROWS_ATTR, None)
-            artifacts = [item.to_dict() for item in kept] if kept else []
+            for item in kept or ():
+                append_item(item)
         collection_status = UNREADABLE_PARTIAL_STATUS if isinstance(exc, OSError) and artifacts else "failed-isolated"
         if collection_status == "failed-isolated":
             artifacts = []
+            media_refs.clear()
         parser_errors.append(
             collector_error_entry(exc, kind=kind, collector_name=str(getattr(collector, "name", kind)))
         )
@@ -200,6 +206,11 @@ def run_artifact_collection(
         root=input_root.root_path,
         include_fields=False,
     )
+    if collector_kind == "media-image" and current_scope() is not None:
+        payload["media_scan_builds"] = {
+            row_id: ref for index, ref in media_refs.items()
+            if (row_id := image_row_id(payload["artifacts"][index]))
+        }
     if rule_set is not None:
         annotate_artifacts_payload(payload, rule_set)
     return finalize_artifact_payload(payload, records_path=records_path, preview_limit=preview_limit)
@@ -562,6 +573,7 @@ def stream_artifact_collection(
     parser_errors: list[dict[str, str]] = []
     collection_status = "completed"
     id_allocator = ArtifactIdAllocator()
+    media_refs: dict[str, str] = {}
     indexed = collection_index.index_for(input_root.root_path) is not None
     cancelled = False
     next_check = time.monotonic() + CANCEL_CHECK_SECONDS
@@ -604,6 +616,10 @@ def stream_artifact_collection(
                     if len(contract_errors) < 100:
                         contract_errors.append(error)
                 if isinstance(adapted, dict):
+                    if isinstance(item, ScannedImageRecord) and (row_id := image_row_id(adapted)):
+                        ref = register_build(item)
+                        if ref is not None:
+                            media_refs[row_id] = ref
                     if annotator is not None:
                         annotator.annotate(adapted)
                     artifact_type = adapted.get("artifact_type")
@@ -647,6 +663,7 @@ def stream_artifact_collection(
             # Same as the in-memory path: an isolated failure keeps no rows.
             record_count = valid_count = invalid_count = 0
             contract_errors = []
+            media_refs.clear()
             type_counts = Counter()
             skip_reasons = Counter()
             channels = ChannelCounter() if collector_kind == EVENTLOG_KIND else None
@@ -727,6 +744,8 @@ def stream_artifact_collection(
         "parser_errors": parser_errors,
         "artifacts": preview,
     }
+    if collector_kind == "media-image" and current_scope() is not None:
+        payload["media_scan_builds"] = media_refs
     if options:
         payload["collector_options"] = {key: options[key] for key in sorted(options)}
     payload["artifact_record_contract"] = artifact_record_contract_summary(

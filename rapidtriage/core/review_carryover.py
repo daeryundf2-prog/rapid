@@ -22,7 +22,7 @@ from collections.abc import Iterator, Mapping
 from pathlib import Path
 
 from .artifact_profiles import iter_payload_records
-from .artifact_store import ARTIFACT_ID_ENGINE_PROVENANCE_PREFIXES
+from .artifact_store import ARTIFACT_ID_ENGINE_PROVENANCE_PREFIXES, evidence_details
 from .case import (
     CASE_SOURCE_EXTRA_ROWS,
     CASE_SOURCE_ROWS,
@@ -124,7 +124,7 @@ def _without_engine_provenance(row: object) -> object:
     """``row`` without the keys of its ``details`` naming the engine that decoded it (another
     installation may run the other engine): provenance, not content, left out where artifact ids
     leave it out. Evidence values nested deeper (EventData names) keep counting."""
-    details = row.get("details") if isinstance(row, Mapping) else None
+    details = evidence_details(row) if isinstance(row, Mapping) and "details" in row else None
     if not isinstance(details, Mapping):
         return row
     kept = {key: value for key, value in details.items() if not str(key).startswith(ARTIFACT_ID_ENGINE_PROVENANCE_PREFIXES)}

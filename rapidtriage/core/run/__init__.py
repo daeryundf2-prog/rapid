@@ -3,12 +3,10 @@
 from __future__ import annotations
 
 import datetime as dt
-import functools
 import hashlib
 import json
 import mimetypes
 import os
-import platform
 import stat
 import sys
 import time
@@ -29,7 +27,6 @@ from concurrent.futures import (
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
-from ... import __version__
 from ...artifacts import all_providers, clear_collect_cache
 from .. import collection_index, telemetry
 from ..approved_inputs import FileIdentity
@@ -53,6 +50,7 @@ from ..audit import (
     write_audit_record,
 )
 from ..carving import CarvingError, run_bounded_carving
+from ..collection_scope import current_scope
 from ..collection_scope import scopes as collection_scopes
 from ..columnar_store import (
     ColumnarStoreUnavailable,
@@ -127,7 +125,14 @@ from ..input_root import (
     derive_child_input_root,
     resolve_input_root,
 )
-from ..native_engines import PYTHON, collection_index_enabled, engine_statuses
+from ..mediascan_engine import build_ref, receipt_builds, summarize_builds
+from ..mediascan_engine import execution_outcome as mediascan_execution_outcome
+from ..native_engines import (
+    PYTHON,
+    collection_index_enabled,
+    engine_statuses,
+    package_source_identity,
+)
 from ..reporting import (
     build_run_report_context,
     render_run_markdown_report,
@@ -1836,7 +1841,11 @@ def _run_triage_stages(
             },
             "tool_build": run_tool_build_identity(
                 ((collector_options or {}).get("eventlog") or {}).get("evtx_engine"),
-                executed=native_engine_executions(getattr(image_result, "recovered_root_manifest", None)),
+                executed={
+                    **native_engine_executions(getattr(image_result, "recovered_root_manifest", None)),
+                    **mediascan_execution_outcome(),
+                },
+                media_scan_builds=receipt_builds(artifact_payloads.get("media-image", {}).get("media_scan_builds", {})),
                 live_output=live_output,
             ),
         },
@@ -1914,8 +1923,8 @@ def native_engine_executions(image_manifest: Mapping[str, object] | None) -> dic
     The E01 extraction is the run's one such input (``recovered_root_manifest`` of the image):
     ``native_e01_extract_engine*`` when the Rust engine ran or a requested/attempted one fell back
     (also at run time, on this image), else Python when the in-process extractor ran. Other
-    extraction tools and directory inputs give no entry. Every other engine decodes per file and
-    names itself in the rows (``native_*_engine``)."""
+    extraction tools and directory inputs give no entry. Media scan outcomes are accumulated
+    from the image rows in the final media checkpoint."""
     manifest = image_manifest or {}
     prefix = E01_EXTRACT_METADATA_PREFIX
     if manifest.get(prefix):
@@ -1926,7 +1935,8 @@ def native_engine_executions(image_manifest: Mapping[str, object] | None) -> dic
 
 
 def run_tool_build_identity(
-    evtx_engine: object = None, *, live_output: bool = False, executed: Mapping[str, Mapping[str, str]] | None = None
+    evtx_engine: object = None, *, live_output: bool = False, executed: Mapping[str, Mapping[str, str]] | None = None,
+    media_scan_builds: list[dict[str, object]] | None = None,
 ) -> dict[str, object]:
     """Version and source digest of the rapidtriage package that ran, and its native engines.
 
@@ -1936,7 +1946,7 @@ def run_tool_build_identity(
     ``fallback_reason``). ``executed`` (:func:`native_engine_executions`) is the engine that
     processed the run's input and why it is not the selected one (``executed_fallback_reason``):
     a Rust engine that fails on an input hands it to Python while its build still loads. ``None``
-    when the engine had no run-level input; its rows name the engine that decoded them.
+    when there is no recorded execution. Media scans that used both backends report ``mixed``.
     The legacy active selection is unambiguous when there was no runtime fallback.
     ``evtx_engine`` is the eventlog collector option (``collector_options``), which overrides the
     environment for EVTX, so the EVTX entry is the selection the rows got."""
@@ -1948,6 +1958,10 @@ def run_tool_build_identity(
             entry["active"] = PYTHON
             entry["fallback_reason"] = "live-output-in-evidence: Python reads the changing run output"
         outcome = outcomes.get(str(status["engine"]))
+        if status["engine"] == "mediascan" and media_scan_builds is not None:
+            entry["executed_this_run"] = outcome["engine"] if outcome else None
+            entry["row_builds"] = media_scan_builds
+            outcome = summarize_builds(media_scan_builds)
         entry["selected"] = entry["active"]
         entry["executed"] = outcome["engine"] if outcome else None
         entry["executed_fallback_reason"] = outcome["fallback_reason"] if outcome else ""
@@ -1955,34 +1969,6 @@ def run_tool_build_identity(
             del entry["active"]
         engines.append(entry)
     return {**package_source_identity(), "native_engines": engines}
-
-
-@functools.cache
-def package_source_identity() -> dict[str, object]:
-    """Version and source digest of the rapidtriage package.
-
-    The digest covers every ``.py``/``.yaml``/``.yml`` file of the package
-    (relative path and bytes), so two runs with the same version string but
-    different code are told apart."""
-    package_root = Path(__file__).resolve().parents[2]
-    digest = hashlib.sha256()
-    count = 0
-    for path in sorted(package_root.rglob("*")):
-        if path.suffix not in {".py", ".yaml", ".yml"} or not path.is_file():
-            continue
-        digest.update(path.relative_to(package_root).as_posix().encode("utf-8"))
-        digest.update(b"\0")
-        digest.update(path.read_bytes())
-        digest.update(b"\0")
-        count += 1
-    return {
-        "name": "rapidtriage",
-        "version": __version__,
-        "python_version": platform.python_version(),
-        "package_source_sha256": digest.hexdigest(),
-        "package_source_file_count": count,
-        "hash_scope": "relative path + bytes of every .py/.yaml/.yml file in the rapidtriage package",
-    }
 
 
 def plan_control_requests(plan: Mapping[str, object] | None) -> list[dict[str, object]]:
@@ -2246,7 +2232,46 @@ def load_reusable_artifact_payload(
         records_path = resolve_records_path(payload, artifact_path)
         if records_path is None or not records_path.is_file():
             return None
+    if payload.get("kind") == "media-image" and not restore_media_scan_builds(payload, artifact_path):
+        return None
     return payload
+
+
+def restore_media_scan_builds(payload: Mapping[str, object], artifact_path: Path) -> bool:
+    """Resolve the checkpoint's per-image references against the producing run's audit."""
+    references = payload.get("media_scan_builds")
+    scope = current_scope()
+    if scope is None or not isinstance(references, dict):
+        return False
+    audit_path = artifact_path.parent.parent / "rapidtriage-run-audit.json"
+    try:
+        audit = json.loads(audit_path.read_bytes())
+        hashes = {row["label"]: row["sha256"] for row in audit["integrity"]["generated_outputs"]}
+        records = resolve_records_path(payload, artifact_path)
+        if records is None or hashes.get("artifacts-media-image-jsonl") != compute_sha256(records):
+            return False
+        if hashes.get("artifacts-media-image") != compute_sha256(artifact_path):
+            return False
+        engines = audit["provenance"]["options"]["tool_build"]["native_engines"]
+        entry = next(engine for engine in engines if engine["engine"] == "mediascan")
+        producers = {}
+        counts = Counter(references.values())
+        for group in entry["row_builds"]:
+            build = dict(group)
+            if build.get("engine") not in ("python", "rust") or not isinstance(build.get("fallback_reason"), str):
+                return False
+            count = build.pop("row_count")
+            ref = build_ref(build)
+            if type(count) is not int or count <= 0 or counts.get(ref) != count or ref in producers:
+                return False
+            producers[ref] = build
+        if not all(isinstance(ref, str) and ref in producers for ref in references.values()):
+            return False
+    except (OSError, ValueError, TypeError, KeyError, StopIteration):
+        return False
+    with scope.lock:
+        scope.media_scan_builds.update(producers)
+    return True
 
 
 def collect_artifact_stages(

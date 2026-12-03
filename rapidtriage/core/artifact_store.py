@@ -48,6 +48,7 @@ ARTIFACT_ID_VOLATILE_DETAIL_KEYS = frozenset(
         "collected_at",
         "scan_started_at",
         "scan_completed_at",
+        "media_scan_provenance",  # producer metadata was absent from legacy image IDs
         "duration_ms",
         "elapsed_ms",
     }
@@ -63,6 +64,15 @@ ARTIFACT_ID_ENGINE_PROVENANCE_PREFIXES = (
     "native_e01_extract_engine",
     "native_memscan_engine",
 )
+
+
+def evidence_details(row: Mapping[str, object]) -> object:
+    """Archived image rows may contain a producer dictionary alongside their evidence."""
+    details = row.get("details", {})
+    if (row.get("artifact_type") in ("media-image", "media-image-unreadable")
+            and isinstance(details, Mapping) and "media_scan_provenance" in details):
+        return {key: value for key, value in details.items() if key != "media_scan_provenance"}
+    return details
 
 
 class ArtifactIdAllocator:

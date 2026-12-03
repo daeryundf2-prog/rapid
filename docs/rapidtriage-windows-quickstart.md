@@ -41,7 +41,7 @@ The launcher will:
 ### Rust acceleration engines
 
 The EVTX decoder, registry hive reader, $MFT/$UsnJrnl parser, E01 extraction, memory residue scan
-(hiberfil.sys/pagefile.sys/swapfile.sys) and collection scan have Rust builds
+(hiberfil.sys/pagefile.sys/swapfile.sys), media image scan and collection scan have Rust builds
 built from this checkout's Rust sources and staged in the package's gitignored `native` folder.
 Collection uses the original Python walk by default pending Windows field parity approval.
 Providers take a lazy path snapshot, and the files and documents stages read live directory listings.
@@ -58,7 +58,7 @@ uses Python (it reads fields the Rust records do not have); the Rust NTFS engine
 console's NTFS metadata analysis:
 
 ```text
-- [OK] native-engines: Rust 엔진 4/6 사용 중: EVTX 0.1.0, 레지스트리 ABI 1, E01 추출 0.1.0, 메모리 잔재 스캔 0.1.0. NTFS: 런의 $MFT·$UsnJrnl 수집기는 …
+- [OK] native-engines: Rust 엔진 5/7 사용 중: EVTX 0.1.0, 레지스트리 ABI 1, E01 추출 0.1.0, 메모리 잔재 스캔 0.1.0, 미디어 바이트 스캔 0.1.0. NTFS: 런의 $MFT·$UsnJrnl 수집기는 …
   EVTX (rapidcore_native): rust — C:\rapid\rapidtriage\native\rapidcore_native.cp312-win_amd64.pyd
   ...
 ```
@@ -73,8 +73,13 @@ Rust sources than the checkout's (for example the latest run of another branch) 
 ```
 
 To pin an engine, set `RAPIDTRIAGE_EVTX_ENGINE`, `RAPIDTRIAGE_REGISTRY_ENGINE`,
-`RAPIDTRIAGE_NTFS_ENGINE`, `RAPIDTRIAGE_E01_EXTRACT_ENGINE`, `RAPIDTRIAGE_MEMSCAN_ENGINE` or
+`RAPIDTRIAGE_NTFS_ENGINE`, `RAPIDTRIAGE_E01_EXTRACT_ENGINE`, `RAPIDTRIAGE_MEMSCAN_ENGINE`,
+`RAPIDTRIAGE_MEDIASCAN_ENGINE` or
 `RAPIDTRIAGE_COLLECT_ENGINE` to `python`, `rust` or `auto`.
+The media scanner uses the same extension as collection and can run with the index disabled.
+The `mediascan` entry in the run audit records its execution and fallback reason.
+See the [media scan engine notes](architecture/media-scan-rust-engine.md).
+
 To opt into the collection index with its Rust backend for a parity run, use:
 
 ```powershell
