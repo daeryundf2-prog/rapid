@@ -1,3 +1,4 @@
+import hashlib
 import sys
 import tempfile
 import unittest
@@ -34,3 +35,31 @@ class TextdupDoctorTests(unittest.TestCase):
         self.assertEqual(entry["build_commit"], module.BUILD_COMMIT)
         self.assertEqual(entry["version"], module.engine_version())
         self.assertEqual(entry["abi_version"], module.ABI_VERSION)
+        self.assertIsNone(entry["sha256"])  # Its import was never observed.
+
+    def test_rejected_build_digest_survives_atomic_replacement(self):
+        spec = next(spec for spec in native_engines.ENGINES if spec.key == "textdup")
+        textdup_engine.load_textdup_extension.cache_clear()
+        self.addCleanup(textdup_engine.load_textdup_extension.cache_clear)
+        package = ModuleType("rapidtriage.native")
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.dict(sys.modules, {package.__name__: package}),
+            patch.object(native_engines, "ENGINES", (spec,)),
+        ):
+            package.__path__ = [tmp]
+            sys.modules.pop(textdup_engine.NATIVE_MODULE, None)
+            path = Path(tmp) / f"{spec.module}.py"
+            build = b"ABI_VERSION = -1\nBUILD_COMMIT = 'synthetic-a'\n"
+            path.write_bytes(build)
+            module, problem = textdup_engine.load_textdup_extension()
+            self.assertIsNone(module)
+            self.assertIn("abi-mismatch", problem)
+            replacement = path.with_suffix(".new")
+            replacement.write_bytes(b"ABI_VERSION = -2\nBUILD_COMMIT = 'synthetic-b'\n")
+            replacement.replace(path)
+            entry = next(e for e in doctor.check_native_engines().details["engines"] if e["engine"] == spec.key)
+        self.assertFalse(entry["loaded"])
+        self.assertEqual(entry["build_commit"], "synthetic-a")
+        self.assertEqual(entry["abi_version"], -1)
+        self.assertEqual(entry["sha256"], hashlib.sha256(build).hexdigest())

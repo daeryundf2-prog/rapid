@@ -296,10 +296,6 @@ def _describe_build(
     import_name = f"rapidtriage.native.{spec.module}" if spec.key in ("textdup", "collect") else spec.module
     candidate = module or sys.modules.get(import_name)
     path = getattr(candidate, "__file__", None)
-    if not path:
-        # Failed imports, including a binary tagged for a different Python interpreter.
-        staged = sorted(p for p in NATIVE_DIR.glob(f"{spec.module}.*") if p.suffix in (".so", ".pyd"))
-        path = str(staged[0]) if staged else None
     if candidate is not None:
         entry["version"] = _module_version(candidate)
         # EVTX uses its decoder version as its contract and NTFS uses its crate version.
@@ -310,11 +306,17 @@ def _describe_build(
             abi = entry["version"]
         entry["abi_version"] = abi
         entry["source_digest"] = getattr(candidate, "SOURCE_DIGEST", None) or None
-    if path != entry["path"]:
-        entry.update(path=path, sha256=_file_sha256(path))
+        # A rejected module still describes its imported bytes, even after a rebuild.
+        entry["sha256"] = loaded_build_sha256(candidate)
+    else:
+        # Failed imports, including a binary tagged for a different Python interpreter.
+        staged = sorted(p for p in NATIVE_DIR.glob(f"{spec.module}.*") if p.suffix in (".so", ".pyd"))
+        if staged:
+            path = str(staged[0])
+            entry["sha256"] = _file_sha256(path)
     build_commit = getattr(candidate, "BUILD_COMMIT", None) or None
     entry.update(
-        built=candidate is not None or path is not None, load_problem=problem,
+        path=path, built=candidate is not None or path is not None, load_problem=problem,
         env_value=os.environ.get(spec.env_var), build_commit=build_commit,
     )
 
