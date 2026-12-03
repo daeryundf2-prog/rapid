@@ -49,6 +49,7 @@ test("headless CLI selects synthetic files, applies a filter and opens the comma
   }
   assert.equal(read(selected.snapshot).match(/checkbox .*\[checked\]/g)?.length >= 2, true);
   assert.match(read(filtered.snapshot), /row .*invoice-wire-transfer/);
+  assert.equal(read(filtered.snapshot).match(/button "행 메뉴"/g)?.length, 1);
   assert.match(read(palette.snapshot), /dialog "명령 팔레트"/);
   const network = JSON.parse(read("network.json"));
   assert.ok(network.some(({ path, status }) => /\/api\/runs\/[^/]+\/files$/.test(path) && status === 200));

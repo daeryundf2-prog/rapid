@@ -1,5 +1,6 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { expect } from "@playwright/test";
 
 const fields = {
   open: [],
@@ -7,7 +8,7 @@ const fields = {
   filter: ["value"],
   selectRows: ["rows"],
   shortcut: [],
-  checkpoint: ["name", "contains"],
+  checkpoint: ["name", "contains", "rowCount"],
 };
 
 function expand(template, params, encode = false) {
@@ -60,6 +61,14 @@ export function compileScenario(scenario, features, runId) {
         fail("checkpoint names must be unique filename-safe identifiers");
       }
       if (step.contains !== undefined && typeof step.contains !== "string") fail("contains must be text");
+      if (
+        step.rowCount !== undefined &&
+        (feature !== "grid.rows" ||
+          step.occurrence !== undefined ||
+          !Number.isSafeInteger(step.rowCount) ||
+          step.rowCount < 1)
+      )
+        fail("rowCount requires grid.rows and a positive count");
       checkpoints.add(name);
     }
     if (action === "filter" && typeof step.value !== "string") fail("filter requires a string value");
@@ -137,9 +146,25 @@ export async function performStep(page, step, options) {
       await page.keyboard.press(step.keys.replace(/^Ctrl\+/, "Control+"));
       break;
     case "checkpoint": {
-      const expected =
-        step.contains === undefined ? target : target.filter({ hasText: step.contains }).first();
-      await expected.waitFor({ state: "visible" });
+      if (step.rowCount !== undefined) {
+        const rows = target.and(page.locator("[data-row-key][data-index]"));
+        const normalize = (value) => value.replace(/\s+/g, " ").trim().toLowerCase();
+        const needle = normalize(step.contains ?? "");
+        await expect
+          .poll(
+            async () => {
+              // Observe count and text in one DOM read while the filter response replaces the grid.
+              const texts = await rows.allInnerTexts();
+              return { count: texts.length, matched: texts.some((text) => normalize(text).includes(needle)) };
+            },
+            { timeout: 12_000, message: "unexpected visible rows at the filtered checkpoint" },
+          )
+          .toEqual({ count: step.rowCount, matched: true });
+      } else {
+        const expected =
+          step.contains === undefined ? target : target.filter({ hasText: step.contains }).first();
+        await expected.waitFor({ state: "visible" });
+      }
       await checkpoint(page, options.output, options.result, step.name, options.redact);
       break;
     }

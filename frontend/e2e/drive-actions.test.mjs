@@ -102,3 +102,72 @@ test("a rejected script leaves machine-readable failure artifacts and a rerun pr
   assert.match(run().stderr, /Output directory must be empty/);
   assert.deepEqual(read("result.json"), failure);
 });
+
+test("the shipped file checkpoint rejects an ignored filter with a matching and an unrelated row", async (t) => {
+  const scenario = JSON.parse(readFileSync(new URL("./scenarios/files.json", import.meta.url)));
+  const map = JSON.parse(readFileSync(new URL("../feature-map.json", import.meta.url)));
+  const step = compileScenario(scenario, map.features, "synthetic").find((s) => s.name === "filtered-files");
+  function locator(rows) {
+    return {
+      getByRole: () => locator(rows),
+      and: () => locator(rows),
+      allInnerTexts: () => rows.slice(),
+      filter: ({ hasText }) => locator(rows.filter((row) => row.includes(hasText))),
+      first: () => locator(rows.slice(0, 1)),
+      nth: (index) => locator(rows.slice(index, index + 1)),
+      waitFor: ({ state }) => assert.equal(rows.length > 0, state === "visible", "unexpected visible rows"),
+    };
+  }
+  const matches = ["invoice-wire-transfer.txt", "unrelated.txt"];
+  const page = {
+    getByRole: () => locator(matches),
+    locator: (selector) =>
+      selector === "body" ? { ariaSnapshot: () => matches.join("\n") } : locator(matches),
+    evaluate: () => {},
+    screenshot: () => {},
+  };
+  const output = mkdtempSync(join(tmpdir(), "filter-checkpoint-"));
+  t.after(() => rmSync(output, { recursive: true, force: true }));
+  const options = { output, result: { checkpoints: [] }, redact: (text) => text };
+  await assert.rejects(performStep(page, step, options), /unexpected visible rows/);
+  assert.equal(options.result.checkpoints.length, 0);
+  matches.pop();
+  await performStep(page, step, options);
+  assert.equal(options.result.checkpoints.length, 1);
+});
+
+test("a transient empty grid cannot satisfy the count while later unfiltered rows satisfy the text", async (t) => {
+  const scenario = JSON.parse(readFileSync(new URL("./scenarios/files.json", import.meta.url)));
+  const map = JSON.parse(readFileSync(new URL("../feature-map.json", import.meta.url)));
+  const step = compileScenario(scenario, map.features, "synthetic").find((s) => s.name === "filtered-files");
+  const invoice = "invoice-wire-transfer.txt";
+  const unfiltered = [invoice, "unrelated.txt"];
+  const frames = [unfiltered, [], unfiltered, [invoice]];
+  let rendered = [];
+  function observe() {
+    rendered = frames.shift() ?? rendered;
+    return rendered;
+  }
+  function locator(select = (rows) => rows) {
+    return {
+      getByRole: () => locator(select),
+      and: () => locator(select),
+      nth: (i) => locator((rows) => select(rows).slice(i, i + 1)),
+      first: () => locator((rows) => select(rows).slice(0, 1)),
+      filter: ({ hasText }) => locator((rows) => select(rows).filter((row) => row.includes(hasText))),
+      waitFor: ({ state }) => assert.equal(select(observe()).length > 0, state === "visible"),
+      allInnerTexts: () => select(observe()),
+    };
+  }
+  const output = mkdtempSync(join(tmpdir(), "transient-grid-"));
+  t.after(() => rmSync(output, { recursive: true, force: true }));
+  const page = {
+    getByRole: () => locator(),
+    locator: (selector) => (selector === "body" ? { ariaSnapshot: () => rendered.join("\n") } : locator()),
+    evaluate: () => {},
+    screenshot: () => {},
+  };
+  const result = { checkpoints: [] };
+  await performStep(page, step, { output, result, redact: (text) => text });
+  assert.equal(readFileSync(join(output, result.checkpoints[0].snapshot), "utf8"), invoice);
+});
