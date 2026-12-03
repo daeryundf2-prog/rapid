@@ -8,7 +8,8 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
-const python = join(root, ".venv/bin/python");
+const venvPython = join(root, ".venv/bin/python");
+const python = existsSync(venvPython) ? venvPython : "python"; // CI provisions Python on PATH.
 
 test("both revisions seed a fresh sample at the same absolute path", {
   skip: process.platform === "win32",
@@ -35,7 +36,11 @@ test("both revisions seed a fresh sample at the same absolute path", {
       "--output",
       join(temp, "report"),
     ],
-    { cwd: root, env: { ...process.env, RAPIDTRIAGE_PYTHON: probe, PROBE_LOG: log }, encoding: "utf8" },
+    {
+      cwd: root,
+      env: { ...process.env, PWDEBUG: "0", RAPIDTRIAGE_PYTHON: probe, PROBE_LOG: log },
+      encoding: "utf8",
+    },
   );
   assert.equal(result.status, 1, result.stderr); // the probe exits before readiness
   const paths = readFileSync(log, "utf8").trim().split("\n");
@@ -64,7 +69,11 @@ test("both revision servers use the caller's relative interpreter path", {
       "--output",
       join(temp, "report"),
     ],
-    { cwd: temp, env: { ...process.env, RAPIDTRIAGE_PYTHON: "./server", PROBE_LOG: log }, encoding: "utf8" },
+    {
+      cwd: temp,
+      env: { ...process.env, PWDEBUG: "0", RAPIDTRIAGE_PYTHON: "./server", PROBE_LOG: log },
+      encoding: "utf8",
+    },
   );
   assert.equal(result.status, 1, result.stderr);
   assert.equal(existsSync(log), true, result.stderr);
