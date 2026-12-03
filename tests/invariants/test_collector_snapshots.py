@@ -254,6 +254,26 @@ class SnapshotRun:
                 assert collection_index.collection_error_for(self.path) == "changed during collection"
             return payload
 
+    def phone_message_digest(self, case, details):
+        reference = sqlite_snapshot.sqlite_snapshot_reference(self.phone_snapshot)
+        db_hash = reference["files"][0]["sha256"]
+        for key in ("source_hashes", "hashes"):
+            if key in details and "sha256" in details[key]:
+                case.assertEqual(details[key]["sha256"], db_hash, key)
+        for key in ("source_sha256", "sha256", "text_sha256"):
+            if key in details:
+                case.assertEqual(details[key], db_hash, key)
+        for key in ("snapshot_id", "source_snapshot_id"):
+            if key in details:
+                case.assertEqual(details[key], reference["snapshot_id"], key)
+        if "source_snapshot_files" in details:
+            case.assertEqual(details["source_snapshot_files"], reference["files"], "source_snapshot_files")
+        snapshot = details.get("source_snapshot", {})
+        for key in ("snapshot_id", "files"):
+            if key in snapshot:
+                case.assertEqual(snapshot[key], reference[key], f"source_snapshot.{key}")
+        return db_hash
+
     def observations(self, case, payload, types=None):
         rows = payload["artifacts"]
         # EVTX export event rows reference the file receipt by path.
@@ -274,13 +294,10 @@ class SnapshotRun:
             if types is not None and kind not in types:
                 continue
             markers = row_markers(self.kind, details)
-            digest = receipt if kind == "eventlog-event" else source_digest(details)
             if kind == "phone-link-message":
-                snapshot_digest = self.phone_snapshot["files"][0]["sha256"]
-                if digest is not None:
-                    case.assertEqual(digest, snapshot_digest, kind)
-                digest = details.get("source_sha256", snapshot_digest)
-                case.assertEqual(digest, snapshot_digest, kind)
+                digest = self.phone_message_digest(case, details)
+            else:
+                digest = receipt if kind == "eventlog-event" else source_digest(details)
             if types is None and (not markers or not digest):
                 continue  # stable controls identify which row types carry both facts
             case.assertEqual(source, self.path, kind)
@@ -299,6 +316,47 @@ NO_FILE_DIGEST = {
     "claude-code", "codex-cli", "gemini-cli", "agent-mcp",
     "dori-state", "herdr-sessions",
 }
+
+
+class PhoneLinkCitationTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.run_fixture = SnapshotRun(Path(tmp.name).resolve(), "windows-phone-link")
+        self.payload = self.run_fixture.collect("stable", MARKERS[0])
+        self.message = next(row for row in self.payload["artifacts"] if row["artifact_type"] == "phone-link-message")
+        self.reference = sqlite_snapshot.sqlite_snapshot_reference(self.run_fixture.phone_snapshot)
+        self.file_hash = self.run_fixture.sha256[MARKERS[0]]
+        self.assertNotEqual(self.reference["snapshot_id"], self.file_hash)
+
+    def observe(self, **citations):
+        with patch.dict(self.message["details"], citations):
+            return self.run_fixture.observations(self, self.payload)
+
+    def test_standalone_snapshot_id(self):
+        observed = self.observe(snapshot_id=self.reference["snapshot_id"])
+        self.assertIn(("phone-link-message", MARKERS[0], self.file_hash), observed)
+        with self.assertRaises(AssertionError):
+            self.observe(snapshot_id=self.file_hash)
+
+    def test_nested_snapshot_id(self):
+        self.observe(source_snapshot=self.reference)
+        with self.assertRaises(AssertionError):
+            self.observe(source_snapshot=dict(self.reference, snapshot_id=self.file_hash))
+
+    def test_file_hash_cannot_mask_another_citation(self):
+        bad_member = dict(self.reference["files"][0], sha256="0" * 64)
+        for wrong in (
+            {"source_snapshot": dict(self.reference, files=[bad_member])},
+            {"hashes": {"sha256": "0" * 64}},
+            {"sha256": "0" * 64},
+            {"text_sha256": "0" * 64},
+            {"snapshot_id": self.file_hash},
+            {"source_snapshot_id": self.file_hash},
+            {"source_snapshot_files": [bad_member]},
+        ):
+            with self.subTest(field=next(iter(wrong))), self.assertRaises(AssertionError):
+                self.observe(source_hashes={"sha256": self.file_hash}, **wrong)
 
 
 class SnapshotInventoryTests(unittest.TestCase):
