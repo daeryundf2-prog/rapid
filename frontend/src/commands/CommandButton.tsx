@@ -3,7 +3,7 @@ import { DisabledReason } from "../a11y";
 import { Icon, isIconName } from "../icons";
 import { keyLabel } from "../shortcuts";
 import { BUTTON_CONFIRMATION_MS } from "../tokens/motion";
-import { useCommandState } from "./registry";
+import { type CommandState, useCommandState } from "./registry";
 
 /**
  * The visible key cap of a button whose command has a key (F15): the one place the batch bar,
@@ -43,7 +43,8 @@ export interface CommandButtonProps {
  * reason tooltip (a11y DisabledReason).
  */
 export function CommandButton(props: CommandButtonProps) {
-  return <CommandButtonView key={props.command} {...props} />;
+  const state = useCommandState(props.command);
+  return <CommandButtonView key={state.pendingKey ?? props.command} {...props} state={state} />;
 }
 
 // These handlers catch their own errors and announce the outcome. A resolved
@@ -69,9 +70,12 @@ function CommandButtonView({
   className,
   testId,
   showReason,
-}: CommandButtonProps) {
-  const { command: cmd, disabledReason, run } = useCommandState(command);
-  const [feedback, setFeedback] = useState<Feedback>("idle");
+  state,
+}: CommandButtonProps & { state: CommandState }) {
+  const { command: cmd, pending, run } = state;
+  const disabledReason = pending ? undefined : state.disabledReason;
+  const [localFeedback, setFeedback] = useState<Feedback>("idle");
+  const feedback = pending ? "pending" : localFeedback;
   const running = useRef(false);
   useEffect(() => {
     if (feedback !== "success" && feedback !== "failure") return;
@@ -80,7 +84,7 @@ function CommandButtonView({
   }, [feedback]);
 
   async function activate() {
-    if (running.current) return;
+    if (pending || running.current) return;
     running.current = true;
     setFeedback("pending");
     // Opening a dialog, navigation and a cancelled prompt all settle in the
