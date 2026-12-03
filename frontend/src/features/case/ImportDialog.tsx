@@ -24,7 +24,7 @@ export function ImportDialog({
   const mutation = useMutation({
     mutationFn: () => importRun(outputDir.trim()),
     onSuccess: (job) => {
-      // The summary can be identical even when a referenced JSONL file was replaced.
+      // WHY: the summary can be identical even when a referenced JSONL artifact was replaced.
       resetArtifactCountsCache(job.run_id);
       void queryClient.resetQueries({ queryKey: ["collection", job.run_id, "artifacts"] });
       void queryClient.resetQueries({ queryKey: ["artifact-family-counts", job.run_id] });

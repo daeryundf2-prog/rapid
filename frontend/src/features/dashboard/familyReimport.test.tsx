@@ -42,7 +42,7 @@ it.each(["import", "poll"] as const)(
   async (change) => {
     let count = 1;
     const { calls } = mockFetch({
-      "POST /api/runs/import": () => job(1), // Identical summary, changed JSONL.
+      "POST /api/runs/import": () => job(1), // WHY: identical summary, changed JSONL artifact.
       "GET /api/runs/sample/review-map": { marks: [] },
       "GET /api/runs/sample/artifact-family-counts": () => ({
         total_rows: count,
@@ -53,7 +53,7 @@ it.each(["import", "poll"] as const)(
         const params = new URL(url, window.location.origin).searchParams;
         expect(params.getAll("catalog_family")).toEqual(["browser-visit"]);
         const after = params.get("after");
-        // Revision one has a scan-capped window before its first matching row.
+        // WHY: revision one has a scan-capped artifact window before its first matching row.
         if (count === 1 && !after) {
           return { cross_kind: { order: [], next_after: "kind:6:0", truncated: true } };
         }

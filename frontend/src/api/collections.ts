@@ -420,7 +420,7 @@ interface CrossKindBlock {
 interface ArtifactPagingCache {
   revision: string | null;
   counts?: { at: number; counts: [string, number][] };
-  /** For each filtered listing, the cursor that resumes at a given offset. */
+  /** WHY: each filtered listing resumes from its own cursor, so a page at a given offset keeps its source record order. */
   cursors: Map<string, Map<number, string>>;
 }
 
