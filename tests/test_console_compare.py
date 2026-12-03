@@ -50,7 +50,8 @@ class ConsoleComparisonTest(unittest.TestCase):
             output = repo / "report"
             observed = []
 
-            def record_checkpoint(tool_root, revision_root, scenario, side):
+            def record_checkpoint(tool_root, revision_root, scenario, side, scratch):
+                self.assertFalse(scratch.is_relative_to(output))
                 self.assertEqual(tool_root, repo)
                 state = (revision_root / "screen").read_text(encoding="utf-8")
                 observed.append(state)

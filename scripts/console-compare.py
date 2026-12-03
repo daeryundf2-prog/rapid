@@ -22,7 +22,7 @@ def commit(repo, ref):
     ).strip()
 
 
-def drive(repo, tree, scenario, output):
+def drive(repo, tree, scenario, output, scratch):
     command = [
         "node",
         repo / "frontend/e2e/console-drive.mjs",
@@ -31,7 +31,7 @@ def drive(repo, tree, scenario, output):
         # Imported run IDs depend on the absolute summary path. Recreate this private
         # directory for each sequential side so the UI gets the same ID and fresh state.
         "--scratch-dir",
-        output.parent / ".console-sample",
+        scratch,
         "--script",
         scenario,
         "--output",
@@ -52,7 +52,7 @@ def drive(repo, tree, scenario, output):
             raise
 
 
-def run_side(repo, revision, scenario, output):
+def run_side(repo, revision, scenario, output, scratch):
     with tempfile.TemporaryDirectory(prefix=".revision-", dir=output.parent) as temp:
         tree = Path(temp) / "tree"
         tree.mkdir()
@@ -72,7 +72,7 @@ def run_side(repo, revision, scenario, output):
             env={**os.environ, "GIT_INDEX_FILE": str(Path(temp) / "index")},
             check=True,
         )
-        status = drive(repo, tree, scenario, output)
+        status = drive(repo, tree, scenario, output, scratch)
     manifest = output / "result.json"
     if not manifest.is_file():
         return {
@@ -197,22 +197,25 @@ def main(argv=None, repo=None):
     scenario = output / "scenario.json"
     scenario.write_bytes(contents)
     results = {}
-    for side, revision in revisions.items():
-        try:
-            results[side] = run_side(repo, revision, scenario, output / side)
-        except (
-            OSError,
-            ValueError,
-            KeyError,
-            TypeError,
-            subprocess.CalledProcessError,
-        ) as exc:
-            print(f"{side}: {exc}", file=sys.stderr)
-            results[side] = {
-                "ok": False,
-                "diagnostics": "See command output",
-                "images": {},
-            }
+    # The evidence root is visible in screenshots. Keep the caller's report path out of it.
+    with tempfile.TemporaryDirectory(prefix="rapid-console-") as workspace:
+        scratch = Path(workspace) / "case"
+        for side, revision in revisions.items():
+            try:
+                results[side] = run_side(repo, revision, scenario, output / side, scratch)
+            except (
+                OSError,
+                ValueError,
+                KeyError,
+                TypeError,
+                subprocess.CalledProcessError,
+            ) as exc:
+                print(f"{side}: {exc}", file=sys.stderr)
+                results[side] = {
+                    "ok": False,
+                    "diagnostics": "See command output",
+                    "images": {},
+                }
     report = output / "summary.md"
     report.write_text(
         summary(output, revisions, results, scenario, args.artifact_url or ""),

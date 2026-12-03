@@ -34,7 +34,7 @@ test("both revisions seed a fresh sample at the same absolute path", {
       "--script",
       "frontend/e2e/scenarios/files.json",
       "--output",
-      join(temp, "report"),
+      join(temp, "synthetic-report-marker"),
     ],
     {
       cwd: root,
@@ -46,6 +46,7 @@ test("both revisions seed a fresh sample at the same absolute path", {
   const paths = readFileSync(log, "utf8").trim().split("\n");
   assert.equal(paths.length, 2);
   assert.equal(paths[0], paths[1]);
+  assert.ok(!paths[0].includes("synthetic-report-marker"), "visible evidence path contains the report name");
   assert.equal(existsSync(paths[0]), false);
 });
 
