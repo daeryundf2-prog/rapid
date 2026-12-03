@@ -420,7 +420,7 @@ class SnapshotInventoryTests(unittest.TestCase):
 KNOWN_UNINDEXED_MIXES = {
     "android-apk", "browser", "cloud-sync", "email", "generic-documents", "linux-system",
     "macos-system", "media-image", "memory-volatility", "mobile-export", "synthetic-media",
-    "windows-execution", "windows-messenger", "windows-os-account", "windows-prefetch",
+    "windows-messenger", "windows-os-account", "windows-prefetch",
     "windows-registry", "windows-remote-access", "windows-search-index", "windows-shellbags",
     "windows-system",
 }
