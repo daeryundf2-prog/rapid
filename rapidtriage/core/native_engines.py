@@ -373,6 +373,10 @@ def engine_statuses(evtx_option: str | None = None, *, diagnostics: bool = False
                 "note": spec.run_note if usable else "",
             }
         )
+        if spec.key == "memscan":
+            from .memscan import memscan_thread_settings
+
+            statuses[-1]["threads"] = memscan_thread_settings(rust_selected=active == RUST)
         if diagnostics:
             _describe_build(statuses[-1], spec, module, problem)
     if diagnostics:

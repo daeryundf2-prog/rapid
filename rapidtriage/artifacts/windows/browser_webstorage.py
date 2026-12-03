@@ -28,9 +28,10 @@ reported as a candidate (``browser.py`` wraps these rows as
   A directory name or key that does not match is kept as a candidate with
   ``origin_source = "unparsed"``; no origin is guessed.
 
-* **Keys / values** — Local and Session Storage strings carry a one-byte format
+* **Keys / values** — Local Storage strings carry a one-byte format
   marker (``0x00`` + UTF-16LE, ``0x01`` + Latin-1), decoded by
-  ``messenger.localstorage_text``. IndexedDB keys are binary (database /
+  ``messenger.localstorage_text``. Session Storage uses UTF-8 map keys and raw
+  UTF-16LE values. IndexedDB keys are binary (database /
   object-store / index ids and encoded index keys) and are **not** decoded: the
   row keeps a bounded hex preview. IndexedDB values are V8-serialized, so the
   value text is the bounded run of V8 strings found by
@@ -60,6 +61,7 @@ import re
 from collections.abc import Iterator
 from pathlib import Path
 
+from ...core.link_safe_walk import RootLinkGuard
 from .leveldb import (
     MAX_TABLE_DECOMPRESSED,
     LevelDBError,
@@ -71,7 +73,7 @@ from .leveldb import (
 from .messenger import decode_v8_value, localstorage_text
 
 WEB_STORAGE_PARSER = "chromium-web-storage"
-WEB_STORAGE_PARSER_VERSION = "chromium-web-storage-v1"
+WEB_STORAGE_PARSER_VERSION = "chromium-web-storage-v2"
 
 LOCAL_STORAGE = "local-storage"
 SESSION_STORAGE = "session-storage"
@@ -106,6 +108,7 @@ ORIGIN_IDENTIFIER_RE = re.compile(r"^(?P<scheme>[a-z][a-z0-9+.\-]{0,31})_(?P<hos
 ORIGIN_RE = re.compile(r"^[a-z][a-z0-9+.\-]{0,31}://[^\s\x00-\x1f\x7f]{0,2048}$")
 SESSION_NAMESPACE_RE = re.compile(rb"^namespace-(?P<namespace>[0-9A-Fa-f\-]{36})-(?P<origin>.+)$", re.DOTALL)
 SESSION_MAP_RE = re.compile(rb"^map-(?P<map_id>\d{1,19})-(?P<key>.*)$", re.DOTALL)
+MARKED_ASCII = re.compile(rb"\x01[\x20-\x7e]+")
 LOCAL_STORAGE_META_PREFIX = b"META:"
 LOCAL_STORAGE_VERSION_KEY = b"VERSION"
 # String-scan signature: ``_`` + a scheme + ``://``. Only an ASCII scheme is
@@ -141,6 +144,7 @@ class WebStorageResult:
         "entries",
         "error_count",
         "error_samples",
+        "file_mtimes",
         "files_read",
         "files_truncated",
         "notes",
@@ -156,6 +160,7 @@ class WebStorageResult:
         self.error_count = 0
         self.error_samples: list[dict[str, object]] = []
         self.notes: list[str] = []
+        self.file_mtimes: dict[str, float] = {}
         self.files_read = 0
         self.files_truncated = False
 
@@ -169,25 +174,26 @@ class WebStorageResult:
             self.notes.append(note)
 
 
-def web_storage_directories(profile_dir: Path) -> list[tuple[str, Path]]:
+def web_storage_directories(profile_dir: Path, *, guard: RootLinkGuard | None = None) -> list[tuple[str, Path]]:
     """``(store_kind, directory)`` of one Chromium profile, in a stable order."""
 
+    guard = guard or RootLinkGuard(profile_dir)
     found: list[tuple[str, Path]] = []
     local_storage = profile_dir / "Local Storage" / "leveldb"
-    if local_storage.is_dir():
+    if guard.allows(local_storage) and local_storage.is_dir():
         found.append((LOCAL_STORAGE, local_storage))
     session_storage = profile_dir / "Session Storage"
-    if session_storage.is_dir():
+    if guard.allows(session_storage) and session_storage.is_dir():
         found.append((SESSION_STORAGE, session_storage))
     indexeddb_root = profile_dir / "IndexedDB"
-    if indexeddb_root.is_dir():
+    if guard.allows(indexeddb_root) and indexeddb_root.is_dir():
         stores = 0
         try:
             children = sorted(indexeddb_root.iterdir(), key=lambda item: item.name.lower())
         except OSError:
             children = []
         for child in children:
-            if not child.is_dir() or not child.name.lower().endswith(INDEXEDDB_DIR_SUFFIX):
+            if not child.name.lower().endswith(INDEXEDDB_DIR_SUFFIX) or not guard.allows(child) or not child.is_dir():
                 continue
             if stores >= MAX_WEB_STORAGE_INDEXEDDB_STORES:
                 break
@@ -233,11 +239,17 @@ def parse_local_storage_key(user_key: bytes) -> tuple[str, bytes] | None:
     return origin, key_bytes
 
 
-def _text_of(store_kind: str, raw: bytes) -> tuple[str, str]:
+def _text_of(store_kind: str, raw: bytes, *, key: bool = False) -> tuple[str, str]:
     """``(text, encoding)`` of one stored key/value blob."""
 
     if not raw:
         return "", "empty"
+    if store_kind == SESSION_STORAGE:
+        encoding = "utf-8" if key else "utf-16le"
+        try:
+            return raw.decode(encoding), encoding
+        except UnicodeDecodeError:
+            return "", f"invalid-{encoding}"
     if store_kind == INDEXEDDB:
         if raw[:1] == b"\xff":
             return " ".join(v8_strings(raw)), "v8-string-scan"
@@ -296,15 +308,15 @@ def _value_fields(store_kind: str, raw: bytes | None) -> dict[str, object]:
 
 
 def _key_fields(store_kind: str, key_bytes: bytes, *, binary: bool) -> dict[str, object]:
-    if binary:
+    text, encoding = ("", "binary") if binary else _text_of(store_kind, key_bytes, key=True)
+    if binary or encoding.startswith("invalid-"):
         return {
             "storage_key": "",
-            "storage_key_encoding": "binary",
+            "storage_key_encoding": encoding,
             "storage_key_hex": key_bytes[: MAX_WEB_STORAGE_HEX_CHARS // 2].hex(),
             "storage_key_bytes": len(key_bytes),
             "storage_key_truncated": len(key_bytes) > MAX_WEB_STORAGE_HEX_CHARS // 2,
         }
-    text, encoding = _text_of(store_kind, key_bytes)
     return {
         "storage_key": text[:MAX_WEB_STORAGE_KEY_CHARS],
         "storage_key_encoding": encoding,
@@ -343,14 +355,37 @@ def _entry(
         "deleted": bool(record.deleted) if record is not None else False,
     }
     entry.update(_key_fields(store_kind, key_bytes, binary=binary_key))
-    entry.update(_value_fields(store_kind, value))
+    # Only a pair of printable, marked ASCII strings with an invalid UTF-16
+    # length gets this alternate reading. Keep the independent UTF-8 key too.
+    marked_pair = (
+        store_kind == SESSION_STORAGE
+        and value is not None
+        and len(value) % 2 == 1
+        and MARKED_ASCII.fullmatch(key_bytes)
+        and MARKED_ASCII.fullmatch(value)
+    )
+    entry.update(_value_fields(LOCAL_STORAGE if marked_pair else store_kind, value))
+    if marked_pair:
+        preview_bytes = MAX_WEB_STORAGE_HEX_CHARS // 2
+        entry["storage_key_utf8"] = entry["storage_key"]
+        entry["storage_key"] = key_bytes[1 : 1 + MAX_WEB_STORAGE_KEY_CHARS].decode("ascii")
+        entry["storage_key_hex"] = key_bytes[:preview_bytes].hex()
+        entry["storage_key_hex_truncated"] = len(key_bytes) > preview_bytes
+        entry["source_value_hex"] = value[:preview_bytes].hex()
+        entry["source_value_hex_truncated"] = len(value) > preview_bytes
+        entry["storage_key_encoding"] = entry["value_encoding"] = "marked-latin-1-candidate"
     return entry
 
 
-def _store_files(directory: Path, result: WebStorageResult) -> list[Path]:
+def _store_files(directory: Path, result: WebStorageResult, guard: RootLinkGuard) -> list[Path]:
+    if not guard.allows(directory):
+        return []
     try:
         files = sorted(
-            (item for item in directory.iterdir() if item.is_file() and item.suffix.lower() in LEVELDB_SUFFIXES),
+            (
+                item for item in directory.iterdir()
+                if item.suffix.lower() in LEVELDB_SUFFIXES and guard.allows(item) and item.is_file()
+            ),
             key=lambda item: item.name.lower(),
         )
     except OSError as exc:
@@ -363,9 +398,13 @@ def _store_files(directory: Path, result: WebStorageResult) -> list[Path]:
     return files
 
 
-def _read_file(path: Path, result: WebStorageResult) -> bytes | None:
+def _read_file(path: Path, result: WebStorageResult, guard: RootLinkGuard) -> bytes | None:
+    if not guard.allows(path):
+        return None
     try:
-        size = path.stat().st_size
+        info = path.stat()
+        size = info.st_size
+        result.file_mtimes[str(path)] = info.st_mtime
     except OSError as exc:
         result.error(source_path=path, reason="file-stat-failed", detail=str(exc))
         return None
@@ -388,9 +427,12 @@ def _iter_records(data: bytes, path: Path, stats: ReadStats) -> Iterator[LevelDB
     )
 
 
-def decode_web_storage_directory(directory: Path, store_kind: str, budget: WebStorageBudget) -> WebStorageResult:
+def decode_web_storage_directory(
+    directory: Path, store_kind: str, budget: WebStorageBudget, *, guard: RootLinkGuard | None = None
+) -> WebStorageResult:
     """Entry candidates and per-origin summaries of one Local Storage / Session Storage / IndexedDB store."""
 
+    guard = guard or RootLinkGuard(directory)
     result = WebStorageResult(directory, store_kind)
     directory_origin = origin_from_indexeddb_directory(directory.name) if store_kind == INDEXEDDB else ""
     if store_kind == INDEXEDDB and not directory_origin:
@@ -399,10 +441,10 @@ def decode_web_storage_directory(directory: Path, store_kind: str, budget: WebSt
     # which may be written after the map rows: origins are attached after the pass.
     map_origins: dict[str, str] = {}
     pending: list[tuple[str, dict[str, object]]] = []
-    for path in _store_files(directory, result):
+    for path in _store_files(directory, result, guard):
         if budget.capped:
             break  # the run's entry budget is spent: no point reading the rest of the store
-        data = _read_file(path, result)
+        data = _read_file(path, result, guard)
         if data is None:
             continue
         result.files_read += 1

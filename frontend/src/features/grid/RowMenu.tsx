@@ -21,13 +21,17 @@ export const ROW_MENU_ADVANCED_IDS = [
   "grid.showInTimeline",
   // The menu's own OCR entry (menuRows rule), not the BatchBar/palette grid.ocrSelected.
   "grid.row.ocr",
+  // Single-row extract: the floating bar only appears for two or more rows, so one file is
+  // otherwise reachable only through the command palette.
+  "grid.row.extract",
 ] as const;
 
 /**
  * Row-specific entries listed only when they apply to the focused row (no permanently
- * disabled noise on every other row): cross-case rows → "다른 케이스에서 열기".
+ * disabled noise on every other row): cross-case rows → "다른 케이스에서 열기", search index hits →
+ * "원본 목록에서 보기".
  */
-export const ROW_MENU_CONTEXTUAL_IDS = ["grid.openOtherCase"] as const;
+export const ROW_MENU_CONTEXTUAL_IDS = ["grid.openOtherCase", "grid.openHomeList"] as const;
 
 /** Record pivots (viewer redesign §5), behind 피벗…; disabled with a reason when absent. */
 export const ROW_MENU_PIVOT_IDS = [
@@ -49,6 +53,9 @@ export const ROW_MENU_REVIEW_IDS = [
   "grid.row.excluded",
   "grid.row.include-in-report",
   "grid.row.bookmark",
+  // Tagging a single row: the batch bar's 태그 button needs two rows, and the digit keys only
+  // work once a tag is bound, so the menu carries the entry point.
+  "grid.row.tag",
 ] as const;
 
 /** Keys a row-menu entry mirrors (review #13): Enter opens, R / X / I / B / Shift+R mark the row. */

@@ -67,6 +67,22 @@ class AutoSelectionTests(unittest.TestCase):
         self.assertIn(reason, messages[0])
         self.assertIn("rapidtriage doctor", messages[0])
 
+    def test_memscan_rejects_legacy_abi_without_checkout_sources(self) -> None:
+        module = types.ModuleType(memscan.MEMSCAN_NATIVE_MODULE)
+        module.ABI_VERSION = 3
+        module.engine_version = lambda: memscan.MEMSCAN_NATIVE_VERSION
+        spec = next(spec for spec in native_engines.ENGINES if spec.key == "memscan")
+        with (
+            unittest.mock.patch.dict(sys.modules, {spec.module: module}),
+            unittest.mock.patch.object(memscan, "_extension", None),
+            unittest.mock.patch.object(native_engines, "checkout_source_digest", return_value=None),
+            unittest.mock.patch.object(native_engines, "ENGINES", (spec,)),
+        ):
+            self.assertEqual(memscan.resolve_memscan_engine().active, "python")
+            status, = native_engines.engine_statuses()
+        self.assertFalse(status["loaded"])
+        self.assertEqual(status["fallback_reason"], "abi-mismatch: built 3, expected 4")
+
     def test_collect_receipt_keeps_the_first_loaded_build_digest(self) -> None:
         name = "fixture_collect_build"
         collect_engine.load_collect_extension.cache_clear()

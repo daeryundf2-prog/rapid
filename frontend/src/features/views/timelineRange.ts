@@ -8,10 +8,11 @@
  * zone (`tz`), like the grid's 시각 column.
  */
 
-import { startOfDayMs, type TimezoneChoice, wallClockToMs } from "../../utils/time";
+import { fractionDigits, startOfDayMs, type TimezoneChoice, wallClockToMs } from "../../utils/time";
+import { boundUnitMs } from "../filters/rowConditions";
 import {
-  DAY_SPAN_LIMIT,
   type Granularity,
+  nextDayStartMs,
   rebucket,
   type TimeBucket,
   type TimelineHistogramPayload,
@@ -23,10 +24,6 @@ export interface MsRange {
 }
 
 const MINUTE = 60_000;
-const HOUR = 3_600_000;
-const DAY = 86_400_000;
-/** A zoomed range up to this width is drawn in hour bars, wider in day bars. */
-const HOUR_BARS_UP_TO = 3 * DAY;
 /** Default window of "이 시각 전후" (palette, row command). */
 export const AROUND_HALF_MS = 30 * MINUTE;
 /** Zoom-out factor of one `-` step. */
@@ -53,8 +50,31 @@ export function rangeFromBounds(
   extent: MsRange | null,
 ): MsRange | null {
   const fromMs = parseMs(from) ?? (to ? extent?.fromMs : undefined);
-  const toMs = parseMs(to) ?? (from ? extent?.toMs : undefined);
+  const end = parseMs(to);
+  const toMs = end !== null && to ? end + boundUnitMs(to) - 1 : from ? extent?.toMs : undefined;
   return fromMs === undefined || toMs === undefined || toMs < fromMs ? null : { fromMs, toMs };
+}
+
+/** Counts were computed inside this window. Pad/rebucket for display, then clip its edge bars
+ * so a click cannot widen the query and pick up additional rows. */
+export function clipBuckets(buckets: TimeBucket[], range: MsRange | null): TimeBucket[] {
+  if (!range) return buckets;
+  return buckets
+    .filter((b) => b.endMs > range.fromMs && b.startMs <= range.toMs)
+    .map((b) => ({
+      ...b,
+      startMs: Math.max(b.startMs, range.fromMs),
+      endMs: Math.min(b.endMs, range.toMs + 1),
+    }));
+}
+
+export function clipToPlot(buckets: TimeBucket[], data: TimelineHistogramPayload): TimeBucket[] {
+  const start = parseMs(data.plot_start);
+  const end = parseMs(data.plot_end);
+  if (start === null || end === null) return buckets;
+  // A fractional last millisecond can still contain a row. The route retains its exact bounds.
+  const toMs = fractionDigits(data.plot_end).length > 3 ? end : end - 1;
+  return clipBuckets(buckets, { fromMs: start, toMs });
 }
 
 /** Most bars a zoomed range is padded to (an absurdly fine server unit keeps its own buckets). */
@@ -74,22 +94,9 @@ export function stripBars(
   extent: MsRange | null,
   tz: TimezoneChoice,
 ): { granularity: Granularity; buckets: TimeBucket[] } {
-  if (range) return { granularity: "native", buckets: rangeBars(payload, range) };
+  if (range) return { granularity: "native", buckets: clipBuckets(rangeBars(payload, range), range) };
   if (!extent) return { granularity: "day", buckets: [] };
-  if (extent.toMs - extent.fromMs > DAY_SPAN_LIMIT) return rebucket(payload, "native");
-  const serverMs = (payload.bucket_seconds ?? 0) * 1000;
-  const size = extent.toMs - extent.fromMs < HOUR_BARS_UP_TO && serverMs <= HOUR ? HOUR : DAY;
-  const first = size === DAY ? startOfDayMs(extent.fromMs, tz) : Math.floor(extent.fromMs / HOUR) * HOUR;
-  const buckets: TimeBucket[] = [];
-  for (let at = first; at <= extent.toMs; at += size)
-    buckets.push({ startMs: at, endMs: at + size, count: 0 });
-  for (const bucket of payload.buckets) {
-    const at = parseMs(bucket.start);
-    if (at === null || !bucket.count || at < first) continue;
-    const slot = buckets[Math.floor((at - first) / size)];
-    if (slot) slot.count += bucket.count;
-  }
-  return { granularity: size === HOUR ? "hour" : "day", buckets };
+  return rebucket(payload, "auto", tz);
 }
 
 /** The window histogram's buckets, with empty bars of the same unit from `fromMs` through `toMs`. */
@@ -152,11 +159,17 @@ export function parseJumpTime(text: string, tz: TimezoneChoice): JumpTime | null
   if (!match) return null;
   const [, y, mo, d, h, mi, s] = match.map((part) => (part === undefined ? undefined : Number(part)));
   if (y === undefined || mo === undefined || d === undefined) return null;
-  const ms = wallClockToMs(tz, y, mo, d, h ?? 0, mi ?? 0, s ?? 0);
-  return ms === null ? null : { ms, precision: h === undefined ? "day" : "minute" };
+  if (h === undefined) {
+    const day = wallClockToMs(tz, y, mo, d) ?? wallClockToMs(tz, y, mo, d, 12);
+    return day === null ? null : { ms: startOfDayMs(day, tz), precision: "day" };
+  }
+  const ms = wallClockToMs(tz, y, mo, d, h, mi ?? 0, s ?? 0);
+  return ms === null ? null : { ms, precision: "minute" };
 }
 
 /** The range a typed time opens: its day, or ±30 min around the instant. */
-export function jumpRange(jump: JumpTime): MsRange {
-  return jump.precision === "day" ? { fromMs: jump.ms, toMs: jump.ms + DAY - 1 } : windowAround(jump.ms);
+export function jumpRange(jump: JumpTime, tz: TimezoneChoice = "local"): MsRange {
+  return jump.precision === "day"
+    ? { fromMs: jump.ms, toMs: nextDayStartMs(jump.ms, tz) - 1 }
+    : windowAround(jump.ms);
 }

@@ -642,6 +642,7 @@
       "memory-dumps",
       "vehicle-images",
       "images",
+      "videos",
       "other"
     ],
     "total": 0
@@ -728,6 +729,7 @@
       "memory-dumps",
       "vehicle-images",
       "images",
+      "videos",
       "other"
     ],
     "extensions": [],
@@ -1340,7 +1342,8 @@
       "memory-dumps": 0,
       "mobile-images": 0,
       "other": 0,
-      "vehicle-images": 0
+      "vehicle-images": 0,
+      "videos": 0
     },
     "commercial_gap_ids": [
       "#76",

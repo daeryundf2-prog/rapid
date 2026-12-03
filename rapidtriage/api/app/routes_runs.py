@@ -8,6 +8,7 @@ import json
 import logging
 import re
 import stat
+import time
 import zipfile
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -21,6 +22,7 @@ from fastapi.responses import (
 )
 from starlette.concurrency import run_in_threadpool
 
+from ...core import telemetry
 from ...core.approved_inputs import FileIdentity, approve_path, same_directory
 from ...core.artifact_profiles import payload_record_count
 from ...core.browse import foreign_path_message
@@ -58,6 +60,7 @@ from .analyses import (
     same_folder_spelling,
 )
 from .analysis_kinds import cross_case_eligibility
+from .artifact_family_chart import FamilySelection, count_artifact_families
 from .artifact_filter import (
     FILES_COLLECTIONS,
     annotate_page_counts,
@@ -149,7 +152,7 @@ from .runops import (
     build_run_viewer_workflow_validation,
 )
 from .search_index_service import search_index_available
-from .timeline_hist import build_timeline_histogram, parse_event_timestamp
+from .timeline_hist import build_timeline_histogram, histogram_page_rows
 from .tree import build_run_issues, build_run_tree, live_run_block
 from .triage_flags import (
     FlagQuery,
@@ -195,6 +198,7 @@ def row_conditions_or_422(
     partial: str | None,
     content: list[str],
     geo: str | None = None,
+    error_prefix: str = "",
 ) -> RowConditions | None:
     """``from``/``to``/``weekday``/``hours``/``offhours``/``tz``/``partial``/``content``/``geo`` -> conditions (Korean 422)."""
     try:
@@ -210,7 +214,7 @@ def row_conditions_or_422(
             geo=geo,
         )
     except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc))
+        raise HTTPException(status_code=422, detail=f"{error_prefix}{exc}")
 
 
 GEO_ARTIFACTS_ONLY = (
@@ -331,6 +335,16 @@ EVENT_RECORD_FIELDS = frozenset({"event_id", "record_id", "evtx_record_state", "
 EVENT_RECORD_TYPES = frozenset({"eventlog-event"})
 
 
+def record_timeline_entered(run_id: str, page: Mapping[str, object], latency_ms: int) -> None:
+    """``timeline_entered`` of a first timeline page: event count bucket and server time only."""
+    pagination = page.get("pagination") if isinstance(page.get("pagination"), Mapping) else {}
+    count = pagination.get("matched", pagination.get("total"))
+    if not isinstance(count, int):
+        events = page.get("events")
+        count = len(events) if isinstance(events, list) else None
+    telemetry.record(
+        "timeline_entered", {"event_count_bucket": telemetry.count_bucket(count), "latency_ms": latency_ms}, run_id=run_id
+    )
 def checked_run_output_dir(output_dir: str | None, *, root: str, mode: str, read_only: bool) -> str | None:
     """A run output folder inside ``RAPIDTRIAGE_ANALYSIS_OUTPUT_ROOTS`` and outside the evidence roots (422 otherwise; R1·R10).
 
@@ -903,6 +917,7 @@ def build_runs_router(
         partial: str | None = Query(default=None),
         content: list[str] = Query(default=[]),
         geo: str | None = Query(default=None),
+        histogram_rows: bool = Query(default=False),
         applied_filters: dict[str, list[str]] = Depends(strict_query_filters),
         view: str | None = Query(default=None),
         sort: str | None = Query(default=None),
@@ -931,9 +946,14 @@ def build_runs_router(
         (events carry no coordinates). The matching positions are cached per (timeline revision,
         conditions) so later pages do not rescan the events (``row_conditions.MATCH_CACHE``).
 
+        With ``histogram_rows=1`` (paged requests), a parallel list gives each row's UTC epoch
+        second or exclusion reason and partial flag for charting grid-only predicates.
+
         An undeclared query parameter is a Korean 422 listing the supported ones (never
         ignored); every page echoes the filters it applied as ``applied_filters``.
         """
+        started = time.perf_counter()
+
         list_view = parse_view(view)
         reject_geo(geo)
         conditions = row_conditions_or_422(
@@ -947,12 +967,25 @@ def build_runs_router(
             content=content,
         )
         sort_order = _timeline_sort_order(sort, order)
+
+        def timeline_page(page: dict[str, object]) -> dict[str, object]:
+            # The first page of a timeline view = the analyst entered the timeline.
+            if offset == 0 and not cursor:
+                record_timeline_entered(run_id, page, int((time.perf_counter() - started) * 1000))
+            response = with_applied_filters(project_page(page, "events") if list_view else page, applied_filters)
+            if histogram_rows:
+                events = page.get("events")
+                response["histogram_rows"] = histogram_page_rows(events if isinstance(events, list) else [], conditions)
+            return response
+
+        if histogram_rows and limit <= 0:
+            raise HTTPException(status_code=400, detail=FILTER_LIMIT_MESSAGE)
         if conditions is None and sort_order is None:
             indexed = _indexed_page(run_id, "timeline", "events", offset=offset, limit=limit, cursor=cursor)
             page = indexed[0] if indexed is not None else None
             if page is None:
                 page = paginate_payload(get_named_output(store, run_id, "timeline"), "events", offset=offset, limit=limit, cursor=cursor)
-            return with_applied_filters(project_page(page, "events") if list_view else page, applied_filters)
+            return timeline_page(page)
         if limit <= 0:
             raise HTTPException(status_code=400, detail=FILTER_LIMIT_MESSAGE)
         timeline_path = get_output_path(store, run_id, "timeline")
@@ -980,7 +1013,7 @@ def build_runs_router(
             scope = ("timeline", run_id, stamp) if output_stamp(timeline_path) == stamp else None
             events = head.get("events") if isinstance(head.get("events"), list) else []
             page = _timeline_rows_page(head, events, scope, conditions, sort_order, offset=offset, limit=limit, locate=locate)
-        return with_applied_filters(project_page(page, "events") if list_view else page, applied_filters)
+        return timeline_page(page)
 
 
     def _timeline_rows_page(
@@ -1094,23 +1127,36 @@ def build_runs_router(
         return page, index
 
 
-    @router.get("/api/runs/{run_id}/timeline-histogram")
+    @router.get("/api/runs/{run_id}/timeline-histogram", dependencies=[Depends(strict_query_filters)])
     def get_run_timeline_histogram(
         run_id: str,
         time_from: str | None = Query(default=None, alias="from"),
         time_to: str | None = Query(default=None, alias="to"),
+        weekday: list[str] = Query(default=[]),
+        hours: str | None = Query(default=None),
+        offhours: str | None = Query(default=None),
+        tz: str | None = Query(default=None),
+        partial: str | None = Query(default=None),
+        content: list[str] = Query(default=[]),
+        geo: str | None = Query(default=None),
+        view: str | None = Query(default=None),
     ) -> dict[str, object]:
-        """Time x source buckets of the whole timeline; ``from``/``to`` (inclusive ISO instants)
-        bucket only that window, so a zoomed range gets its own finer buckets (console 시간 개요)."""
+        """Time × source counts over the same row conditions as the timeline listing."""
+        parse_view(view)  # The histogram is already compact for view=list callers.
+        reject_geo(geo)
+        conditions = row_conditions_or_422(
+            time_from=time_from,
+            time_to=time_to,
+            weekday=weekday,
+            hours=hours,
+            offhours=offhours,
+            tz=tz,
+            partial=partial,
+            content=content,
+            error_prefix="히스토그램 범위 시각 또는 행 조건 오류: ",
+        )
         payload = get_named_output(store, run_id, "timeline")
-        window: dict[str, dt.datetime] = {}
-        for key, raw, shift in (("window_start", time_from, dt.timedelta(0)), ("window_end", time_to, dt.timedelta(microseconds=1))):
-            if raw:
-                parsed = parse_event_timestamp(raw)
-                if parsed is None:
-                    raise HTTPException(status_code=422, detail=f"히스토그램 범위 시각을 읽을 수 없습니다: {raw}")
-                window[key] = parsed + shift
-        return build_timeline_histogram(payload, **window)
+        return build_timeline_histogram(payload, conditions=conditions)
 
 
     @router.get("/api/runs/{run_id}/indicators")
@@ -1150,6 +1196,33 @@ def build_runs_router(
             raise HTTPException(status_code=400, detail=str(exc))
 
 
+    @router.get("/api/runs/{run_id}/artifact-family-counts", dependencies=[Depends(strict_query_filters)])
+    def get_artifact_family_counts(
+        run_id: str,
+        time_from: str | None = Query(default=None, alias="from"),
+        time_to: str | None = Query(default=None, alias="to"),
+        weekday: list[str] = Query(default=[]),
+        hours: str | None = Query(default=None),
+        offhours: str | None = Query(default=None),
+        tz: str | None = Query(default=None),
+        partial: str | None = Query(default=None),
+        content: list[str] = Query(default=[]),
+        geo: str | None = Query(default=None),
+    ) -> dict[str, object]:
+        """Count grid rows by parser catalog family in a completed run, before pagination."""
+        job = get_job(store, run_id)
+        if job.summary is None:
+            raise HTTPException(status_code=409, detail=run_not_finished_message(job))
+        outputs = job.summary.get("outputs")
+        if not isinstance(outputs, dict):
+            raise HTTPException(status_code=409, detail="런의 출력 목록을 찾을 수 없습니다")
+        conditions = row_conditions_or_422(
+            time_from=time_from, time_to=time_to, weekday=weekday, hours=hours,
+            offhours=offhours, tz=tz, partial=partial, content=content, geo=geo,
+        )
+        return count_artifact_families(store, run_id, outputs, conditions.predicate("artifacts") if conditions else None)
+
+
     @router.get("/api/runs/{run_id}/artifacts")
     def get_run_artifacts(
         run_id: str,
@@ -1162,6 +1235,7 @@ def build_runs_router(
         order: str | None = Query(default=None),
         locate: int | None = Query(default=None, ge=0),
         artifact_type: list[str] = Query(default=[]),
+        catalog_family: list[str] = Query(default=[]),
         after: str | None = Query(default=None),
         flag: list[str] = Query(default=[]),
         flag_grade: str | None = Query(default=None),
@@ -1244,6 +1318,9 @@ def build_runs_router(
         ``office-alerts``, ``rdp``, ``other``, ``none`` = no channel,
         ``services`` = System rows of the Service Control Manager); it is
         OR-ed with ``channel`` (unknown ids are a Korean 422).
+
+        ``catalog_family`` (repeatable, OR) selects the same parser-type families as
+        ``/artifact-family-counts``, including ``__unclassified__`` for missing or unmapped types.
 
         Different filter kinds (``artifact_type``, ``path_contains``,
         ``channel``/``channel_group``, ``browser``, ``service``, ``flag``) AND
@@ -1364,6 +1441,8 @@ def build_runs_router(
             content=content,
             geo=geo,
         )
+        if catalog_family:
+            conditions = replace(conditions or RowConditions(), family=FamilySelection.parse(catalog_family))
         row_filter = conditions.predicate("artifacts") if conditions is not None else None
         sort_key = sort.strip() if sort and sort.strip() else None
         flag_sort = is_flags_sort(sort_key)

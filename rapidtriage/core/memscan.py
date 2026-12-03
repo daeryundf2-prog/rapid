@@ -37,7 +37,7 @@ from dataclasses import dataclass, field
 from functools import cache
 from pathlib import Path
 from types import ModuleType
-from typing import Any
+from typing import Any, TypedDict
 
 from .native_engines import (
     AUTO,
@@ -54,7 +54,7 @@ MEMSCAN_ENGINE_ENV = "RAPIDTRIAGE_MEMSCAN_ENGINE"
 MEMSCAN_THREADS_ENV = "RAPIDTRIAGE_MEMSCAN_THREADS"
 MEMSCAN_NATIVE_MODULE = "rapid_memscan_native"
 # Must equal ABI_VERSION in engines/rust/crates/rapid-memscan/src/lib.rs.
-MEMSCAN_NATIVE_ABI_VERSION = 3
+MEMSCAN_NATIVE_ABI_VERSION = 4
 # engines/rust/crates/rapid-memscan version this package was checked against
 # (tests/test_memscan_rust_parity.py); bump both together.
 MEMSCAN_NATIVE_VERSION = "0.1.0"
@@ -108,12 +108,51 @@ def _engine_version(module: ModuleType) -> str | None:
         return None
 
 
+class MemscanThreadReceipt(TypedDict):
+    requested: str | None
+    applied: int | None
+    reason: str
+
+
+def memscan_thread_settings(*, rust_selected: bool) -> MemscanThreadReceipt:
+    """Resolve the configured Rust thread limit; summarize requests safely for the audit."""
+    raw = os.environ.get(MEMSCAN_THREADS_ENV)
+    value = raw.strip() if raw is not None else ""
+    decimal = value.isdecimal()
+    requested = None
+    if raw is not None:
+        if not value or decimal:
+            requested = value if len(value) <= 24 else f"{value[:24]}…"
+        else:
+            requested = "<non-decimal>"
+    if not rust_selected:
+        return {"requested": requested, "applied": None, "reason": "rust-not-selected"}
+
+    if raw is None:
+        reason = "unset"
+    elif not value:
+        reason = "blank"
+    elif not decimal:
+        reason = "not-decimal"
+    else:
+        try:
+            count = int(value)
+        except ValueError:
+            reason = "decimal-conversion-limit"
+        else:
+            # Both native entry points take a Rust usize.
+            if 0 < count <= 2 * sys.maxsize + 1:
+                return {"requested": requested, "applied": count, "reason": ""}
+            reason = "outside-native-range"
+    default = max(1, min(MAX_DEFAULT_THREADS, os.cpu_count() or 1))
+    return {"requested": requested, "applied": default, "reason": reason}
+
+
 def memscan_threads() -> int:
-    """Threads of the Rust engine: ``RAPIDTRIAGE_MEMSCAN_THREADS``, else the CPU count (at most 8)."""
-    value = os.environ.get(MEMSCAN_THREADS_ENV, "").strip()
-    if value.isdigit() and int(value) > 0:
-        return int(value)
-    return max(1, min(MAX_DEFAULT_THREADS, os.cpu_count() or 1))
+    """Thread limit passed to Rust, not the number of workers a particular input needed."""
+    count = memscan_thread_settings(rust_selected=True)["applied"]
+    assert count is not None
+    return count
 
 
 @cache
