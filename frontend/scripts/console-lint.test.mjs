@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { checkAllowlist, lintConsole } from "./console-lint.mjs";
 
@@ -33,6 +34,36 @@ test("controlled edits keep their DOM key, including keyed ancestors", () => {
   ]);
   assert.deepEqual(rules(`<section key={row.id}>${field}</section>`), []);
   assert.deepEqual(rules('<label key={id}><input type="radio" value={id} onChange={pick}/></label>'), []);
+});
+
+test("the archive loading branch keeps the search field returned by its toolbar", () => {
+  const path = "src/features/viewer/views/ArchiveView.tsx";
+  const source = readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
+  assert.deepEqual(rules(source, path), []);
+  assert.deepEqual(rules(source.replace("{toolbar()}", "{null}"), path), ["query-unmounts-control"]);
+});
+
+test("query guards follow returned local helpers and respect shadowed declarations", () => {
+  const toolbar = `function toolbar() { return ${field}; }`;
+  assert.deepEqual(rules(render(`${toolbar} if (result.isPending) return null; return toolbar();`)), [
+    "query-unmounts-control",
+  ]);
+  assert.deepEqual(
+    rules(
+      render(
+        `${toolbar} if (result.isPending) { const toolbar = () => null; return toolbar(); } return toolbar();`,
+      ),
+    ),
+    ["query-unmounts-control"],
+  );
+  assert.deepEqual(
+    rules(
+      render(
+        `const toolbar = () => { const unused = ${field}; return null; }; if (result.isPending) return null; return toolbar();`,
+      ),
+    ),
+    [],
+  );
 });
 
 test("time-based UI handoffs require an event or a commit hook", () => {

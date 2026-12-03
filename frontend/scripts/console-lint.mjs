@@ -68,7 +68,45 @@ function liveProperty(key, expression) {
   return key === "role" && any(expression, (x) => ts.isStringLiteralLike(x) && liveRoles.has(x.text));
 }
 
-function losesControl(guard, display, alternate) {
+function localDeclarations(source) {
+  let checker;
+  return (identifier) => {
+    if (!checker) {
+      const options = { noLib: true, noResolve: true, types: [] };
+      const host = ts.createCompilerHost(options);
+      host.getSourceFile = (path) => (path === source.fileName ? source : undefined);
+      checker = ts.createProgram([source.fileName], options, host).getTypeChecker();
+    }
+    return checker.getSymbolAtLocation(identifier)?.valueDeclaration;
+  };
+}
+
+function renderedControls(display, declaration) {
+  const inputs = new Set();
+  const followed = new Set();
+  function visit(node, followCalls = true) {
+    const field = controlled(node);
+    if (field) inputs.add(field.getText());
+    if (followCalls && ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
+      const decl = declaration(node.expression);
+      const fn = decl && ts.isVariableDeclaration(decl) ? decl.initializer : decl;
+      if (fn && ts.isFunctionLike(fn) && fn.body && !followed.has(fn)) {
+        followed.add(fn);
+        if (ts.isBlock(fn.body)) visitReturns(fn.body);
+        else visit(fn.body);
+      }
+    }
+    ts.forEachChild(node, (child) => visit(child, followCalls && !ts.isJsxAttribute(node)));
+  }
+  function visitReturns(node) {
+    if (ts.isReturnStatement(node) && node.expression) visit(node.expression);
+    else if (!ts.isFunctionLike(node)) ts.forEachChild(node, visitReturns);
+  }
+  if (display) visit(display);
+  return inputs;
+}
+
+function losesControl(guard, display, alternate, declaration) {
   if (!display) return false;
   const pending = any(
     guard,
@@ -77,12 +115,8 @@ function losesControl(guard, display, alternate) {
       (ts.isStringLiteralLike(x) && ["loading", "pending", "ok", "success"].includes(x.text)),
   );
   if (!pending) return false;
-  const inputs = new Set();
-  walk(display, (tag) => {
-    const field = controlled(tag);
-    if (field) inputs.add(field.getText());
-  });
-  if (alternate) walk(alternate, (tag) => inputs.delete(controlled(tag)?.getText()));
+  const inputs = renderedControls(display, declaration);
+  for (const field of renderedControls(alternate, declaration)) inputs.delete(field);
   if (!inputs.size) return false;
   let scope = guard.parent;
   while (scope && !ts.isFunctionLike(scope)) scope = scope.parent;
@@ -124,6 +158,7 @@ export function lintConsole(path, text) {
     path.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
   );
   const findings = [];
+  const declaration = localDeclarations(source);
   function report(rule, node) {
     const location = owner(node);
     const printed = printer.printNode(ts.EmitHint.Unspecified, node, source);
@@ -215,21 +250,22 @@ export function lintConsole(path, text) {
       );
       if (
         branch &&
-        (losesControl(node.expression, branch, other) || losesControl(node.expression, other, branch))
+        (losesControl(node.expression, branch, other, declaration) ||
+          losesControl(node.expression, other, branch, declaration))
       )
         report("query-unmounts-control", node);
     }
     if (
       ts.isBinaryExpression(node) &&
       [ts.SyntaxKind.AmpersandAmpersandToken, ts.SyntaxKind.BarBarToken].includes(node.operatorToken.kind) &&
-      losesControl(node.left, node.right)
+      losesControl(node.left, node.right, undefined, declaration)
     ) {
       report("query-unmounts-control", node);
     }
     if (
       ts.isConditionalExpression(node) &&
-      (losesControl(node.condition, node.whenTrue, node.whenFalse) ||
-        losesControl(node.condition, node.whenFalse, node.whenTrue))
+      (losesControl(node.condition, node.whenTrue, node.whenFalse, declaration) ||
+        losesControl(node.condition, node.whenFalse, node.whenTrue, declaration))
     )
       report("query-unmounts-control", node);
   });
