@@ -12,6 +12,8 @@ mod py_json;
 mod py_rows;
 #[cfg(feature = "python")]
 mod py_triage;
+#[cfg(feature = "python")]
+mod rowscan;
 
 pub const ARTIFACT_SCHEMA_VERSION: &str = "ArtifactRecordV1";
 

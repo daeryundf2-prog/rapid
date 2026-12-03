@@ -345,6 +345,7 @@ dependencies = [
 name = "rapidcore"
 version = "0.1.0"
 dependencies = [
+ "memchr",
  "pyo3",
  "pyo3-build-config",
  "serde",
