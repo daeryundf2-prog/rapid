@@ -12,7 +12,7 @@ import struct
 import zipfile
 import zlib
 from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from email import policy
@@ -1158,6 +1158,7 @@ def _extract_office_open_xml_text(
                         layouts.append("\n".join([heading, *rows]))
             else:
                 deletions: list[str] | None = [] if kind == "docx" else None
+                instructions = list(_docx_field_instructions(root)) if kind == "docx" and not include_layout else []
                 paragraphs = [
                     _office_text(paragraph, deletions=deletions)
                     for paragraph in root.iterfind(".//{*}p")
@@ -1175,15 +1176,16 @@ def _extract_office_open_xml_text(
                     )
                     canonical_flat = " ".join(flat.split())
                     if canonical_flat != flat and redact_document_text(path, canonical_flat) != canonical_flat:
-                        return canonical_flat
+                        return "\n\n".join([canonical_flat, *instructions])
                     if redact_document_text(path, flat) != flat:
-                        return flat
+                        return "\n\n".join([flat, *instructions])
                     sections.extend(deletions)
                     if include_layout:
                         layouts.append("\n".join(
                             text for paragraph in root.iterfind(".//{*}p")
                             if (text := _office_text(paragraph, label_deletions=True)).strip()
                         ))
+                sections.extend(instructions)
         # Shared strings no cell references (text left from earlier edits, or a workbook whose
         # sheets cannot be read) are still keyword-search evidence; they follow the sheets.
         unused = [text.strip() for index, text in enumerate(shared) if index not in used_shared and text.strip()]
@@ -1245,6 +1247,21 @@ def _office_text(
     if in_deletion:
         pieces.append("]")
     return "".join(pieces)
+
+
+def _docx_field_instructions(root: ET.Element) -> Iterator[str]:
+    """Read field codes for search only; join formatting runs within one instruction."""
+    parts: list[str] = []
+    for node in root.iter():
+        tag = node.tag.rsplit("}", 1)[-1]
+        if tag == "instrText":
+            if node.text:
+                parts.append(node.text)
+        elif parts and tag in {"fldChar", "p", "t", "delText", "tab", "br", "cr"}:
+            yield "".join(parts)
+            parts.clear()
+    if parts:
+        yield "".join(parts)
 
 
 def _xlsx_text(node: ET.Element | None) -> str:

@@ -2258,7 +2258,7 @@ def run_stage_reuse_bindings(
     files = {**docs, "known_good": dict(known_good)}
     # The docs stage also produces the index. Invalidate old search text and its
     # consumers without disturbing file extraction or artifact checkpoints.
-    docx_search_semantics = {"docx_search_semantics": "separate-revisions-v1"}
+    docx_search_semantics = {"docx_search_semantics": "separate-revisions-and-fields-v2"}
     doc_search = {**docs, **docx_search_semantics}
     # Derived media fields changed meaning without a collector option (DERIVED_SEMANTICS_VERSION):
     # the media stage and every stage built from it never reuse a checkpoint from before.
