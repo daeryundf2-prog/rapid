@@ -4,6 +4,11 @@
 
 ### Added
 
+- The artifact viewer uses `rapidcore_native` to build JSONL sort indexes and
+  scan eligible whole-kind path and time filters. Set
+  `RAPIDTRIAGE_VIEWER_SCAN_ENGINE=python` to use the reference scanner. Ready
+  sort responses identify the engine that built the index.
+  [Viewer scan behavior and benchmarks](docs/architecture/viewer-jsonl-scan.md)
 - The `herdr-sessions` collector reads terminal layouts, named sessions and recovery
   copies. Each pane identifies its workspace, tab, working directory, worktree and
   detected agent from `session.json`, its `session-snapshots/` and `session-backups/`
