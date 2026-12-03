@@ -181,6 +181,24 @@ def _legacy_evtx_display_row(row: object, original: Mapping[str, object]) -> Map
     legacy_details["timestamp"] = legacy_time
     if "event_created_at" in details:
         legacy_details["event_created_at"] = legacy_time
+        profile_key = "event_semantics_profile"
+        profile = details.get(profile_key)
+        fields = profile.get("source_field_values") if isinstance(profile, Mapping) else None
+        if (
+            isinstance(fields, Mapping) and "event_created_at" in fields
+            and fields["event_created_at"] == details["event_created_at"]
+        ):
+            # The analyst pivot also copies the normalized display field for some event types.
+            legacy_details[profile_key] = {
+                **profile, "source_field_values": {**fields, "event_created_at": legacy_time},
+            }
+    manifest_key = "evtx_report_citation_manifest"
+    manifest = details.get(manifest_key)
+    identity = manifest.get("row_identity") if isinstance(manifest, Mapping) else None
+    display_time = details.get("timestamp")
+    if isinstance(display_time, str) and isinstance(identity, Mapping) and identity.get("timestamp") == display_time:
+        # Full-detail citations repeat the display time. Compare a copy; never rewrite a citation.
+        legacy_details[manifest_key] = {**manifest, "row_identity": {**identity, "timestamp": legacy_time}}
     # Whole-row comparison still requires the digest and byte locator to
     # agree, along with every other value not covered by existing rules.
     return {**row, "details": legacy_details}

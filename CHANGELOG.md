@@ -607,8 +607,9 @@
   without being presented as cell values.
 
 - Integration review compatibility: preserve all three digests for in-root audio
-  aliases, carry review decisions on the same partial EVTX record after the time
-  display correction, and retain cached XLSX formulas in search. Quick ranges
+  aliases, carry review decisions on the same partial EVTX record after the display
+  time correction (including full-detail citation and analyst pivot fields), and
+  retain cached XLSX formulas in search. Quick ranges
   now disclose case-wide counts without clearing the selected timeline family.
   Full-profile AV collection retains the serial source and sidecar hash-cache
   audit while resolving audio digests using the listed alias.

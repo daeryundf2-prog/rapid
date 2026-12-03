@@ -660,6 +660,12 @@ class ReplayHandOffTests(unittest.TestCase):
             )
 
     def test_replay_carries_same_partial_evtx_after_display_time_correction(self) -> None:
+        self._assert_replay_carries_same_partial_evtx_after_display_time_correction("triage")
+
+    def test_replay_carries_full_detail_partial_evtx_after_display_time_correction(self) -> None:
+        self._assert_replay_carries_same_partial_evtx_after_display_time_correction("full")
+
+    def _assert_replay_carries_same_partial_evtx_after_display_time_correction(self, detail: str) -> None:
         from rapidtriage.artifacts.windows import eventlog
 
         normalize = eventlog.normalize_event_details
@@ -720,7 +726,9 @@ class ReplayHandOffTests(unittest.TestCase):
                     ),
                 ),
             ):
-                self.assertEqual(run_cli(str(selected), "--output-dir", str(original), *RUN_ARGS), 0)
+                self.assertEqual(run_cli(
+                    str(selected), "--output-dir", str(original), *RUN_ARGS, "--eventlog-record-detail", detail,
+                ), 0)
             old_rows = event_rows(original)
             self.assertEqual(set(old_rows), {"eventlog-event", "eventlog-detection"})
             with api_test_client(RunJobStore(), case_db_roots=[temp]) as client:
@@ -730,6 +738,11 @@ class ReplayHandOffTests(unittest.TestCase):
                 counts = client.get(f"/api/runs/{run_id}/review-counts").json()
                 for kind, (index, row) in old_rows.items():
                     self.assertEqual(row["details"]["timestamp"], legacy_time)
+                    if detail == "full" and kind == "eventlog-event":
+                        manifest = row["details"]["evtx_report_citation_manifest"]
+                        self.assertEqual(manifest["row_identity"]["timestamp"], legacy_time)
+                        fields = row["details"]["event_semantics_profile"]["source_field_values"]
+                        self.assertEqual(fields["event_created_at"], legacy_time)
                     pointer = f"/artifacts/{index}"
                     mark = client.post("/api/case-db/review-batch", json={
                         "database": counts["database"], "case_id": counts["case_id"], "run_id": run_id,
@@ -756,6 +769,11 @@ class ReplayHandOffTests(unittest.TestCase):
                     for kind, (_, new_row) in new_rows.items():
                         self.assertEqual(new_row["details"]["timestamp"], replay_time)
                         self.assertEqual(new_row["details"]["timestamp_source"], "record-header")
+                        if detail == "full" and kind == "eventlog-event":
+                            manifest = new_row["details"]["evtx_report_citation_manifest"]
+                            self.assertEqual(manifest["row_identity"]["timestamp"], replay_time)
+                            fields = new_row["details"]["event_semantics_profile"]["source_field_values"]
+                            self.assertEqual(fields["event_created_at"], replay_time)
                         before = old_rows[kind][1]["details"]
                         after = new_row["details"]
                         digest = "evtx_record_sha256" if kind == "eventlog-event" else "source_hashes"
