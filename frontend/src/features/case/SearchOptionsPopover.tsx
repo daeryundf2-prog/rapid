@@ -188,6 +188,7 @@ export function SearchOptionsPopover({
         {SEARCH_SOURCES.map((source) => (
           <label key={source.id}>
             <input
+              data-testid="search-options-popover.checkbox.patch"
               type="checkbox"
               checked={options.sources.includes(source.id)}
               onChange={(e) => patch({ sources: toggle(options.sources, source.id, e.target.checked) })}
@@ -254,6 +255,7 @@ export function SearchOptionsPopover({
         {packs.data?.map((pack) => (
           <label key={pack.name}>
             <input
+              data-testid="search-options-popover.checkbox.patch-2"
               type="checkbox"
               checked={options.keywordPacks.includes(pack.name)}
               onChange={(e) =>

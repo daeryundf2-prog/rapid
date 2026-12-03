@@ -324,7 +324,7 @@ function StepList({ runId, planned = false }: { runId: string; planned?: boolean
   if (planned) {
     return disclosures.length || warnings.length ? (
       <details className="process-plan-disclosures" data-testid="process-disclosures">
-        <summary>{disclosureDigest(summary.data)}</summary>
+        <summary data-testid="step-list.button.summary">{disclosureDigest(summary.data)}</summary>
         <DisclosuresCard items={disclosures} warnings={warnings} />
       </details>
     ) : null;
@@ -348,7 +348,7 @@ function StepList({ runId, planned = false }: { runId: string; planned?: boolean
       </div>
       {disclosures.length || warnings.length ? (
         <details className="process-plan-disclosures" data-testid="process-disclosures">
-          <summary>{disclosureDigest(summary.data)}</summary>
+          <summary data-testid="step-list.button.summary-2">{disclosureDigest(summary.data)}</summary>
           <DisclosuresCard items={disclosures} warnings={warnings} />
         </details>
       ) : null}

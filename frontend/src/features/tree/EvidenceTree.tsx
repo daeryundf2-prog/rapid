@@ -303,6 +303,7 @@ export function EvidenceTree({ runId }: { runId: string }) {
               key={node.id}
               role="treeitem"
               data-node-id={node.id}
+              data-testid={`tree-node-${node.id}`}
               ref={(el) => {
                 if (el) refs.current.set(node.id, el);
                 else refs.current.delete(node.id);
