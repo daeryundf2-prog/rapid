@@ -16,7 +16,7 @@ import threading
 import zipfile
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from functools import partial
+from functools import cache, partial
 from itertools import chain
 from pathlib import Path, PurePosixPath
 from typing import BinaryIO, NamedTuple
@@ -3262,11 +3262,11 @@ def python_near_duplicate_pairs(
     pairs: list[tuple[int, int]] = []
     ratio_pairs = ratio_chars = char_skips = 0
     work = pair_skips = run_skips = 0
-    counts = [Counter(text) for text in texts]
+    # Character histograms are only needed for pairs that survive both cheap filters.
+    character_counts = cache(Counter)
     # Index each right input on first use without changing the order that spends the budgets.
     matchers: dict[int, _WorkLimitedMatcher] = {}
     for left_index, left in enumerate(texts):
-        left_counts = counts[left_index]
         for right_index in range(left_index + 1, len(texts)):
             right = texts[right_index]
             if jaccard_similarity(token_sets[left_index], token_sets[right_index]) < min_similarity:
@@ -3275,7 +3275,8 @@ def python_near_duplicate_pairs(
                 cost = len(left) + len(right)
                 if (2.0 * min(len(left), len(right)) / cost if cost else 1.0) < min_similarity:
                     continue
-                if (2.0 * (left_counts & counts[right_index]).total() / cost if cost else 1.0) < min_similarity:
+                left_counts = character_counts(left)
+                if (2.0 * (left_counts & character_counts(right)).total() / cost if cost else 1.0) < min_similarity:
                     continue
                 if char_skips or ratio_chars + cost > ratio_char_budget:
                     char_skips += 1
