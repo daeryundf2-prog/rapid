@@ -111,6 +111,7 @@ export function invalidateReviewQueries(queryClient: QueryClient, runId: string)
       return (
         head === "review-counts" ||
         head === "review-map" ||
+        head === "timeline-grid-histogram" ||
         (head === "collection" && collection === "review")
       );
     },

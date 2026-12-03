@@ -6628,6 +6628,8 @@
               "ese_pages_read": 0,
               "ese_unreadable_page_count": 0,
               "ese_loss_locations": [],
+              "ese_undecodable_record_count": 0,
+              "ese_undecodable_records": [],
               "catalog_decoded": false,
               "table_pages_decoded": false,
               "page_checksums_verified": false,
@@ -6751,6 +6753,10 @@
               "pages_read": 0,
               "unreadable_page_count": 0,
               "loss_locations": [],
+              "undecodable_record_count": 0,
+              "undecodable_records": [],
+              "catalog_anomaly_count": 0,
+              "catalog_anomalies": [],
               "format_major": 0,
               "format_minor": 0,
               "tables": [],
@@ -15927,7 +15933,10 @@
               ],
               "errors": [
                 "unsupported-format-major=0"
-              ]
+              ],
+              "catalog_record_failure_count": 0,
+              "catalog_anomaly_count": 0,
+              "catalog_incomplete_tables": []
             },
             "parser_confidence": 0.65,
             "evidence_strength": "search-index-database-presence",

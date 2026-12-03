@@ -51,9 +51,13 @@ from collections import OrderedDict
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from ...core.filetime import LOCAL_TIMEZONE_LABELS
 from .artifact_sort import TIME_KEYS
+
+if TYPE_CHECKING:
+    from .artifact_family_chart import FamilySelection
 
 COLLECTIONS = ("artifacts", "files", "timeline")
 WEEKDAYS: tuple[str, ...] = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
@@ -607,6 +611,7 @@ class RowConditions:
     partial: bool = False
     content: frozenset[str] | None = None
     geo: tuple[float, float, float, float] | None = None
+    family: FamilySelection | None = None
 
     @property
     def clock(self) -> bool:
@@ -630,6 +635,8 @@ class RowConditions:
         return self.hours is None or in_hours(local.hour, self.hours)
 
     def matches(self, row: Mapping[str, object], collection: str, ntfs_time: NtfsTime | None = None) -> bool:
+        if self.family is not None and not self.family.matches(row):
+            return False
         if self.uses_time:
             moment = row_time(row, collection, ntfs_time)
             if moment is None:
@@ -670,11 +677,14 @@ class RowConditions:
             self.partial,
             tuple(sorted(self.content)) if self.content is not None else None,
             self.geo,
+            (self.family.version, tuple(sorted(self.family.ids))) if self.family else None,
         )
 
     def describe(self) -> dict[str, object]:
         """The applied conditions, echoed in the page (``conditions``)."""
         out: dict[str, object] = {"tz": self.tz_label}
+        if self.family is not None:
+            out["catalog_family"] = sorted(self.family.ids)
         if self.time_from is not None:
             out["from"] = self.time_from.isoformat()
         if self.time_to is not None:

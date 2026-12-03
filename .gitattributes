@@ -10,3 +10,17 @@
 *.bat text eol=crlf
 *.cmd text eol=crlf
 *.ps1 text eol=crlf
+
+# Build output that is committed because the server ships it and
+# `test_d16_time.ShippedConsoleTests` proves it matches the source.
+#
+# `linguist-generated` collapses these in a pull request, so a reviewer reads the
+# source change instead of scrolling past a hundred rebuilt bundles. It also says
+# how to resolve them: never by hand — take either side and run the generator
+# (`scripts/resolve-generated-conflicts.py`).
+#
+# `tests/test_generated_files_are_marked.py` reads the generators and fails when
+# one writes somewhere this list does not cover.
+rapidtriage/web/static/v2/** linguist-generated=true
+frontend/src/features/flags/families.fallback.json linguist-generated=true
+tests/fixtures/api_openapi_snapshot.json linguist-generated=true
