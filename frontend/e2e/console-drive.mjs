@@ -25,6 +25,7 @@ const { values } = parseArgs({
     script: { type: "string" },
     output: { type: "string" },
     "repo-root": { type: "string" },
+    "scratch-dir": { type: "string" },
     help: { type: "boolean", short: "h" },
   },
 });
@@ -167,7 +168,14 @@ async function drive() {
     compileScenario(scenario, features, "sample"); // reject invalid steps before allocating any resources
     if (!existsSync(join(repo, "rapidtriage/web/static/v2/index.html")))
       throw new Error("Built v2 console missing from --repo-root");
-    scratch = mkdtempSync(join(tmpdir(), "rapid-console-"));
+    if (values["scratch-dir"]) {
+      // Acquire a new directory before taking ownership of cleanup. Never reuse existing state.
+      const requested = resolve(values["scratch-dir"]);
+      mkdirSync(requested, { mode: 0o700 });
+      scratch = requested;
+    } else {
+      scratch = mkdtempSync(join(tmpdir(), "rapid-console-"));
+    }
     server = startServer(python, repo, scratch, token);
     const base = await server.ready;
     // The same read-only synthetic fixture used by e2e/workbench.spec.ts.

@@ -28,6 +28,10 @@ def drive(repo, tree, scenario, output):
         repo / "frontend/e2e/console-drive.mjs",
         "--repo-root",
         tree,
+        # Imported run IDs depend on the absolute summary path. Recreate this private
+        # directory for each sequential side so the UI gets the same ID and fresh state.
+        "--scratch-dir",
+        output.parent / ".console-sample",
         "--script",
         scenario,
         "--output",
