@@ -197,9 +197,26 @@ class MobileExportProvider:
                 continue
             hint = acquisition_root.relative_hint(path)
             root_details = acquisition_root.to_details(root)
-            for record in self._collect_file(path, hint, acquisition_root):
-                record.details.update(root_details)
-                yield record
+            try:
+                for record in self._collect_file(path, hint, acquisition_root):
+                    record.details.update(root_details)
+                    yield record
+            except OSError as exc:
+                name = str(path.absolute())
+                yield ArtifactRecord(
+                    provider=self.name,
+                    artifact_type="collection-error",
+                    path=name,
+                    supported=True,
+                    details={
+                        **root_details,
+                        "source_path": name,
+                        "parser_error": True,
+                        "reason": exc.strerror or str(exc),
+                        "errno": exc.errno,
+                        "collection_status": "unreadable-partial",
+                    },
+                )
         if inner_dir is not None and inner_copies:
             try:
                 write_inner_index(inner_dir, inner_copies)
@@ -299,8 +316,8 @@ class _ExportSnapshot:
             version = _export_version(target.stat())
             if version != self.checked_version:
                 matches = version == self.version
-                if not matches and target != self.target and version[2] == self.version[2]:
-                    # A moved link may still cite a byte-identical copy of the export.
+                if not matches and version[2] == self.version[2]:
+                    # A replacement or a retargeted link may still cite byte-identical content.
                     digest = hashlib.sha256()
                     with _open_export(self.path, target) as (stream, version):
                         for chunk in iter(lambda: stream.read(1024 * 1024), b""):

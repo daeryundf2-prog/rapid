@@ -648,6 +648,64 @@ class MessengerResolveParityTest(unittest.TestCase):
         self.assertEqual(row.details["message_text"], "two")
         self.assertEqual(row.details["source_hashes"]["sha256"], hashlib.sha256(data).hexdigest())
 
+    def _two_sms_exports(self, root: Path) -> tuple[Path, Path]:
+        directory = root / "data/data/example.synthetic"
+        directory.mkdir(parents=True)
+        first, sibling = directory / "A-Messages.csv", directory / "Z-Messages.csv"
+        first.write_bytes(b"Service,Body,MessageId\nSMS,one,1\nSMS,two,2\n")
+        sibling.write_bytes(b"Service,Body,MessageId\nSMS,three,3\nSMS,four,4\n")
+        return first, sibling
+
+    def test_provider_accepts_identical_replacement_of_message_export(self) -> None:
+        first, sibling = self._two_sms_exports(self.base)
+        rows = iter(MobileExportProvider().collect(self.base))
+        initial = next(rows)
+        replacement = self.base / "replacement"
+        replacement.write_bytes(first.read_bytes())
+        replacement.replace(first)
+
+        records = [initial, *rows]
+        self.assertEqual(len(records), 8)
+        self.assertEqual([r.details["message_text"] for r in records if r.artifact_type == "mobile-message"],
+                         ["one", "two", "three", "four"])
+        for path in (first, sibling):
+            cited = [r for r in records if r.path == str(path.resolve())]
+            self.assertEqual(len(cited), 4)
+            self.assertEqual({r.details["source_hashes"]["sha256"] for r in cited},
+                             {hashlib.sha256(path.read_bytes()).hexdigest()})
+
+    def test_changed_export_reports_partial_and_collects_sibling(self) -> None:
+        collect = MobileExportProvider.collect
+        for indexed in (False, True):
+            with self.subTest(indexed=indexed):
+                root = self.base / str(indexed)
+                first, sibling = self._two_sms_exports(root)
+                if indexed:
+                    with mock.patch.dict(os.environ, {"RAPIDTRIAGE_COLLECTION_INDEX": "1"}):
+                        files.enable_evidence_path_cache(root)
+                    self.addCleanup(files.disable_evidence_path_cache, root)
+
+                def replace_after_first(provider, source, first=first):
+                    records = iter(collect(provider, source))
+                    yield next(records)
+                    replacement = self.base / "replacement"
+                    replacement.write_bytes(first.read_bytes().replace(b"two", b"new"))
+                    replacement.replace(first)
+                    yield from records
+
+                with mock.patch.object(MobileExportProvider, "collect", replace_after_first):
+                    payload = run_artifact_collection(
+                        root, kind="mobile-export", records_path=self.base / "records.jsonl", use_cache=False,
+                    )
+                self.assertEqual(payload["summary"]["collection_status"], "unreadable-partial")
+                records = payload["artifacts"]
+                self.assertEqual([r["details"]["message_text"] for r in records if r["artifact_type"] == "mobile-message"],
+                                 ["one", "three", "four"])
+                self.assertEqual([e["path"] for e in payload["parser_errors"]], [str(first.resolve())])
+                sibling_rows = [r for r in records if r["path"] == str(sibling.resolve())]
+                self.assertEqual([r["artifact_type"] for r in sibling_rows],
+                                 ["mobile-message", "mobile-message", "mobile-export-source", "mobile-correlation-summary"])
+
     def test_replaced_export_with_no_remaining_citation_reports_change(self) -> None:
         path = self.base / "Messages.csv"
         data = b"Service,Body,MessageId\nSMS,a1,1\nSMS,a2,2\n"
