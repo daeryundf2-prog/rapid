@@ -609,6 +609,38 @@ describe("DerivedPane (Q-X5 / Q-X12)", () => {
     });
   });
 
+  it.each(["success", "failure"] as const)("keeps the load-more button busy until %s", async (outcome) => {
+    let finishPage!: (response: Response) => void;
+    const nextPage = new Promise<Response>((resolve) => {
+      finishPage = resolve;
+    });
+    const calls = installFetch({
+      "/derived/people/rows": () => jsonResponse({ samples: [] }),
+      "/derived/people": (url) =>
+        url.searchParams.get("after") === "c1" ? nextPage : jsonResponse(page([row("first", 1)], "c1")),
+      "/derived": () => jsonResponse(META),
+    });
+    const { client } = openPane();
+    registerDerivedCommands(client);
+    const grid = await screen.findByRole("grid", { name: "사람 식별자 표" });
+    fireEvent.click(await within(grid).findByText("FIRST"));
+    const button = screen.getByRole("button", { name: "값 더 불러오기" });
+    await act(async () => fireEvent.click(button));
+    await waitFor(() => expect(grid.getAttribute("aria-busy")).toBe("true"));
+    expect(calls.filter((call) => call.url.includes("after=c1"))).toHaveLength(1);
+    expect(button.getAttribute("aria-busy")).toBe("true");
+    expect(button.getAttribute("data-feedback")).toBe("pending");
+
+    if (outcome === "success") {
+      await act(async () => finishPage(jsonResponse(page([row("second", 1)], "c2"))));
+      await within(grid).findByText("SECOND");
+    } else {
+      await act(async () => finishPage(jsonResponse({ detail: "sample page unavailable" }, 500)));
+      expect(button.getAttribute("data-feedback")).toBe("failure");
+    }
+    expect(button.hasAttribute("aria-busy")).toBe(false);
+  });
+
   it("kind chips and the search box filter on the server; load more follows the cursor", async () => {
     const calls = installFetch({
       "/derived/people": (url) => {

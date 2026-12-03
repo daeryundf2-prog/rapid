@@ -170,9 +170,13 @@ function DerivedTablePane() {
     if (hasNextPage && !isFetchingNextPage) void fetchNextPage();
   }, [hasNextPage, isFetchingNextPage, fetchNextPage]);
   useEffect(() => {
-    setLoadMore(hasNextPage ? loadMore : null);
+    // An explicit command waits for the page, including a request already started by scrolling.
+    const loadPageForCommand = async () => {
+      await fetchNextPage({ cancelRefetch: false, throwOnError: true });
+    };
+    setLoadMore(hasNextPage ? loadPageForCommand : null);
     return () => setLoadMore(null);
-  }, [hasNextPage, loadMore, setLoadMore]);
+  }, [hasNextPage, fetchNextPage, setLoadMore]);
   const focusRows = useCallback(() => {
     rowsPanelRef.current
       ?.querySelector<HTMLElement>("button.derived-sample, .derived-graph-node[tabindex='0'], [tabindex='0']")
