@@ -65,3 +65,12 @@ class CommentPolicyTests(unittest.TestCase):
                 (10, "missing-evidence-rationale"),
             ],
         )
+
+    def test_wrapping_an_evidence_phrase_preserves_its_classification(self):
+        for phrase in ("row identity", "source record", "chain of custody"):
+            with self.subTest(phrase=phrase):
+                old = f"# WHY: Preserve {phrase}.\n"
+                wrapped = old.replace(phrase, phrase.replace(" ", "\n# "))
+                parsed = comments({"old": ("rows.py", old), "new": ("rows.py", wrapped)})
+                self.assertEqual(list(new_comments([], parsed["old"])), [(1, "why")])
+                self.assertEqual(list(new_comments(parsed["old"], parsed["new"])), [(1, "why")])

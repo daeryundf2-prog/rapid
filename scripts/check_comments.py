@@ -45,7 +45,7 @@ def git(*args):
 
 def classify(raw):
     body = re.sub(r"^(?:#|//|/\*)\s*", "", raw).removesuffix("*/").strip()
-    body = re.sub(r"(?m)^\s*\* ?", "", body).strip()
+    body = " ".join(re.sub(r"(?m)^\s*\* ?", "", body).split())
     if TODO.search(body) and not ISSUE.search(body):
         return "todo-without-issue"
     if WORKAROUND.search(body):
