@@ -149,3 +149,20 @@ class IncrementalTextCoverageTests(unittest.TestCase):
             self.assertEqual(scan["fuzzy_text_duplicate_groups"][0]["file_count"], 2)
         self.assertTrue(resumed["duplicate_content_manifest"]["fuzzy_text_comparison_coverage"]
                         ["comparison_scope"]["covers_current_candidates"])
+
+    def test_reused_failed_comparison_keeps_the_read_gap(self):
+        from rapidtriage.core import files
+
+        read = files.normalized_text_for_duplicate_candidate
+
+        def transient_error(path, **options):
+            if path.name == "a.txt":
+                raise PermissionError("synthetic read failure")
+            return read(path, **options)
+
+        with patch.object(files, "normalized_text_for_duplicate_candidate", transient_error):
+            initial = self.scan(resume=False)
+        coverage = self.check_report(initial, "blocked")
+        self.assertEqual(coverage["read_error_file_count"], 1)
+        self.assertEqual(self.check_report(self.scan(), "blocked"), coverage)
+        self.assertEqual(self.check_report(self.scan(resume=False), "ready")["read_error_file_count"], 0)

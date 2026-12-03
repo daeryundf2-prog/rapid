@@ -16,6 +16,7 @@ import threading
 import zipfile
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from functools import partial
 from itertools import chain
 from pathlib import Path, PurePosixPath
 from typing import BinaryIO, NamedTuple
@@ -740,6 +741,7 @@ def _evidence_name_matcher(pattern: str):
     flags = 0 if _EVIDENCE_PATH_CASE_SENSITIVE else re.IGNORECASE
     return re.compile(fnmatch.translate(pattern), flags).match
 
+FUZZY_TEXT_MAX_BYTES = 256 * 1024
 FUZZY_TEXT_EXTENSIONS = {
     ".txt",
     ".md",
@@ -1078,6 +1080,11 @@ def run_files_scan(
     fuzzy_text_groups = build_fuzzy_text_duplicate_groups(visible_candidates, stats=fuzzy_stats, text_status=text_status)
     for row in candidate_payloads:
         row["fuzzy_text_eligibility"] = text_status.get(row["path"], "ineligible")
+    fuzzy_stats["collection_limit_excluded_file_count"] = exclusions["reasons"].get("limit", 0)
+    fuzzy_stats["collection_limit_unexamined_text_file_count"] = exclusions["limit_text_file_count"]
+    if exclusions["limit_text_file_count"]:
+        fuzzy_stats["truncated"] = True
+        fuzzy_stats["truncation_reasons"].append("collection_limit")
     if collection_index.index_for(input_root.root_path) is not None:
         for row in chain(candidate_payloads, inventory or ()):
             path = Path(row["path"])
@@ -1326,6 +1333,18 @@ def scan_file_candidates(
 
     candidate_classification: dict[str, object] = {}
     limit_reached = False
+    limit_text_file_count = 0
+
+    def count_limit_exclusion(path: Path, size: int, build: Callable[[], FileCandidate | None]) -> None:
+        nonlocal limit_text_file_count
+        reason_counts["limit"] += 1
+        if fuzzy_text_size_and_extension_match(path.suffix.lower(), size):
+            # Apply the same category and scan filters before counting an unexamined
+            # text. Its content eligibility is unknown because the cap stopped collection.
+            candidate = build()
+            if candidate is not None and filter_reason(candidate) is None:
+                limit_text_file_count += 1
+
     while pending:
         current = pending.pop()
         try:
@@ -1345,13 +1364,17 @@ def scan_file_candidates(
                         reason_counts["stat-error"] += 1
                         continue
                     scanned_files += 1
-                    if limit_reached:
-                        reason_counts["limit"] += 1
-                        continue
                     relative_key = ""
                     if on_disk_keys is not None:
                         relative_key = normalize_relative_key(entry.path[len(root_text) :])
                         on_disk_keys.add(relative_key)
+                    if limit_reached:
+                        path = Path(entry.path)
+                        count_limit_exclusion(
+                            path, entry_stat.st_size,
+                            partial(build_file_candidate, path, entry_stat, categories, root=root, time_origin=time_origin),
+                        )
+                        continue
                     candidate = classify_and_build(Path(entry.path), entry_stat, relative_key)
                     if candidate is None:
                         continue
@@ -1377,7 +1400,7 @@ def scan_file_candidates(
             reason_counts["directory-unreadable"] += 1
             continue
 
-    if extraction_stage is not None and not limit_reached:
+    if extraction_stage is not None:
         on_disk_inodes = {inode_index[key] for key in on_disk_keys or () if key in inode_index}
         for sidecar in iter_extraction_sidecar_files(root):
             if sidecar.source_id == ZERO_BYTE_SOURCE_ID:
@@ -1387,6 +1410,11 @@ def scan_file_candidates(
                     continue
                 if normalize_relative_key(sidecar.relative_path) in (on_disk_keys or ()):
                     continue
+            if limit_reached:
+                count_limit_exclusion(
+                    Path(sidecar.relative_path), sidecar.size, partial(build_sidecar_file_candidate, root, sidecar, categories),
+                )
+                continue
             candidate = build_sidecar_file_candidate(root, sidecar, categories)
             reason = EXCLUSION_CATEGORY_NOT_SELECTED if candidate is None else filter_reason(candidate)
             if reason is not None:
@@ -1408,7 +1436,7 @@ def scan_file_candidates(
                 continue
             candidates.append(candidate)
             if limit and len(candidates) >= limit:
-                break
+                limit_reached = True
 
     candidates.sort(key=lambda item: (-item.modified_epoch, item.path))
     if exclusions is not None:
@@ -1420,6 +1448,7 @@ def scan_file_candidates(
                 "category_not_selected": dict(sorted(not_selected_counts.items())),
                 "selected_categories": list(categories),
                 "limit_reached": limit_reached,
+                "limit_text_file_count": limit_text_file_count,
             }
         )
     return candidates, scanned_files
@@ -2958,11 +2987,15 @@ def build_duplicate_content_groups(
     return groups
 
 
+def fuzzy_text_size_and_extension_match(extension: str, size: int, max_bytes: int = FUZZY_TEXT_MAX_BYTES) -> bool:
+    return extension in FUZZY_TEXT_EXTENSIONS and 0 < size <= max_bytes
+
+
 def build_fuzzy_text_duplicate_groups(
     candidates: Sequence[FileCandidate],
     *,
     max_files: int = 200,
-    max_text_bytes: int = 256 * 1024,
+    max_text_bytes: int = FUZZY_TEXT_MAX_BYTES,
     min_similarity: float = 0.82,
     ratio_char_budget: int = FUZZY_TEXT_RATIO_CHAR_BUDGET,
     ratio_pair_work_limit: int = FUZZY_TEXT_RATIO_PAIR_WORK_LIMIT,
@@ -2975,11 +3008,12 @@ def build_fuzzy_text_duplicate_groups(
     # the pairs left out by ``ratio_char_budget`` (near_duplicate_text_pairs).
     text_items = []
     eligible = 0
+    read_errors = 0
     skipped_cap = 0
     # Collection order reflects host mtimes. Select files and orient asymmetric ratio()
     # comparisons by their evidence-relative paths before applying either budget.
     for candidate in sorted(candidates, key=lambda item: (item.relative_path or item.path, item.path)):
-        if candidate.extension not in FUZZY_TEXT_EXTENSIONS or int(candidate.size) <= 0 or int(candidate.size) > max_text_bytes:
+        if not fuzzy_text_size_and_extension_match(candidate.extension, int(candidate.size), max_text_bytes):
             continue
         eligible += 1
         if text_status is not None:
@@ -2990,6 +3024,7 @@ def build_fuzzy_text_duplicate_groups(
         try:
             normalized = normalized_text_for_duplicate_candidate(Path(candidate.path), max_text_bytes=max_text_bytes)
         except OSError:
+            read_errors += 1
             continue
         tokens = set(normalized.split())
         qualifies = len(normalized) >= 16 and len(tokens) >= 3
@@ -3067,6 +3102,8 @@ def build_fuzzy_text_duplicate_groups(
         )
     if stats is not None:
         truncation_reasons = []
+        if read_errors:
+            truncation_reasons.append("read_error")
         if skipped_cap:
             truncation_reasons.append("max_files")
         if comparison.char_skipped_pairs:
@@ -3079,6 +3116,7 @@ def build_fuzzy_text_duplicate_groups(
             {
                 "comparison_order": "relative-path-codepoint-ascending",
                 "eligible_text_file_count": eligible,
+                "read_error_file_count": read_errors,
                 "skipped_cap_file_count": skipped_cap,
                 "compared_text_file_count": len(text_items),
                 "max_files": max_files,

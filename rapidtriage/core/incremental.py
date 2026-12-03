@@ -588,7 +588,7 @@ def merge_delta_files_payload(
             delta_payload is not None and not reused_text_candidate
             and not delta.scope_manifest.get("skipped")
             and not delta.scope_manifest.get("truncated")
-            and not (summary.get("exclusion_reason_counts") or {}).get("limit")
+            and not (summary.get("fuzzy_text_duplicate_profile") or {}).get("truncated")
         ),
     )
     merged["incremental_delta"] = {
