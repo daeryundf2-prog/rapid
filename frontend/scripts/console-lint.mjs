@@ -109,29 +109,97 @@ function liveProps(expr, declaration, seen = new Set()) {
   );
 }
 
-function renderedControls(display, declaration) {
-  const inputs = new Set();
-  const followed = new Set();
-  function visit(node, followCalls = true) {
+function booleanValue(node, bindings, declaration) {
+  if (node?.kind === ts.SyntaxKind.TrueKeyword) return true;
+  if (node?.kind === ts.SyntaxKind.FalseKeyword) return false;
+  if (node && ts.isIdentifier(node)) return bindings.get(declaration(node))?.truth;
+  return undefined;
+}
+
+function returnPaths(body, bindings, declaration) {
+  const paths = [];
+  function fallsThrough(node) {
+    if (ts.isReturnStatement(node)) {
+      paths.push(node.expression);
+      return false;
+    }
+    if (ts.isBlock(node)) return node.statements.every(fallsThrough);
+    if (ts.isIfStatement(node)) {
+      const condition = booleanValue(node.expression, bindings, declaration);
+      const thenContinues = condition !== false && fallsThrough(node.thenStatement);
+      const elseContinues = condition !== true && (!node.elseStatement || fallsThrough(node.elseStatement));
+      return thenContinues || elseContinues;
+    }
+    if (!ts.isFunctionLike(node)) ts.forEachChild(node, (child) => void fallsThrough(child));
+    return true;
+  }
+  if (fallsThrough(body)) paths.push(undefined);
+  return paths;
+}
+
+function renderedControls(display, declaration, guaranteed = false) {
+  const active = new Set();
+  function choices(paths, bindings) {
+    const sets = paths.map((path) => visit(path, bindings));
+    return sets.reduce((a, b) => (guaranteed ? a.intersection(b) : a.union(b)));
+  }
+  function visit(node, bindings) {
+    if (!node) return new Set();
+    if (ts.isIdentifier(node)) return bindings.get(declaration(node))?.fields ?? new Set();
     const field = controlled(node);
-    if (field) inputs.add(field.getText());
-    if (followCalls && ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
-      const decl = declaration(node.expression);
-      const fn = decl && ts.isVariableDeclaration(decl) ? decl.initializer : decl;
-      if (fn && ts.isFunctionLike(fn) && fn.body && !followed.has(fn)) {
-        followed.add(fn);
-        if (ts.isBlock(fn.body)) visitReturns(fn.body);
-        else visit(fn.body);
+    if (field) return new Set([field.getText()]);
+    if (ts.isConditionalExpression(node)) {
+      const condition = booleanValue(node.condition, bindings, declaration);
+      if (condition !== undefined) return visit(condition ? node.whenTrue : node.whenFalse, bindings);
+      return choices([node.whenTrue, node.whenFalse], bindings);
+    }
+    if (ts.isBinaryExpression(node)) {
+      const op = node.operatorToken.kind;
+      if (op === ts.SyntaxKind.AmpersandAmpersandToken || op === ts.SyntaxKind.BarBarToken) {
+        const left = booleanValue(node.left, bindings, declaration);
+        if (left !== undefined) {
+          return left === (op === ts.SyntaxKind.AmpersandAmpersandToken)
+            ? visit(node.right, bindings)
+            : new Set();
+        }
+        return choices([op === ts.SyntaxKind.BarBarToken ? node.left : undefined, node.right], bindings);
       }
     }
-    ts.forEachChild(node, (child) => visit(child, followCalls && !ts.isJsxAttribute(node)));
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
+      const decl = declaration(node.expression);
+      const fn = decl && ts.isVariableDeclaration(decl) ? decl.initializer : decl;
+      if (fn && ts.isFunctionLike(fn) && fn.body && !active.has(fn)) {
+        const args = new Map();
+        for (const [i, param] of fn.parameters.entries()) {
+          const argument = node.arguments[i];
+          args.set(param, {
+            truth: booleanValue(argument, bindings, declaration),
+            fields: visit(argument, bindings),
+          });
+        }
+        active.add(fn);
+        const result = ts.isBlock(fn.body)
+          ? choices(returnPaths(fn.body, args, declaration), args)
+          : visit(fn.body, args);
+        active.delete(fn);
+        return result;
+      }
+    }
+    if (ts.isReturnStatement(node) || ts.isParenthesizedExpression(node) || ts.isJsxExpression(node))
+      return visit(node.expression, bindings);
+    if (ts.isJsxElement(node) || ts.isJsxFragment(node)) {
+      const fields = ts.isJsxElement(node) ? visit(node.openingElement, bindings) : new Set();
+      return node.children.reduce((all, child) => all.union(visit(child, bindings)), fields);
+    }
+    const fields = new Set();
+    if (!guaranteed && !isTag(node) && !ts.isJsxAttribute(node)) {
+      ts.forEachChild(node, (child) => {
+        for (const input of visit(child, bindings)) fields.add(input);
+      });
+    }
+    return fields;
   }
-  function visitReturns(node) {
-    if (ts.isReturnStatement(node) && node.expression) visit(node.expression);
-    else if (!ts.isFunctionLike(node)) ts.forEachChild(node, visitReturns);
-  }
-  if (display) visit(display);
-  return inputs;
+  return visit(display, new Map());
 }
 
 function losesControl(guard, display, alternate, declaration) {
@@ -144,7 +212,7 @@ function losesControl(guard, display, alternate, declaration) {
   );
   if (!pending) return false;
   const inputs = renderedControls(display, declaration);
-  for (const field of renderedControls(alternate, declaration)) inputs.delete(field);
+  for (const field of renderedControls(alternate, declaration, true)) inputs.delete(field);
   if (!inputs.size) return false;
   let scope = guard.parent;
   while (scope && !ts.isFunctionLike(scope)) scope = scope.parent;

@@ -139,3 +139,29 @@ test("cloned elements and JSX spread fallbacks receive live-region props", () =>
   assert.deepEqual(rules(`${props} model.cloneElement(row, live);`), []);
   assert.deepEqual(rules(`${props} cloneElement(child, {metadata: live});`), []);
 });
+
+test("a helper only preserves the query input on paths that render it", () => {
+  function check(toolbar, argument) {
+    return rules(render(`${toolbar} if (result.isPending) return toolbar(${argument}); return ${field};`));
+  }
+  for (const toolbar of [
+    `function toolbar(show) { return show ? ${field} : null; }`,
+    `function toolbar(show) { if (show) return ${field}; }`,
+    `const toolbar = (show) => <main>{show && ${field}}</main>;`,
+  ]) {
+    assert.deepEqual(check(toolbar, "false"), ["query-unmounts-control"]);
+    assert.deepEqual(check(toolbar, "maybe"), ["query-unmounts-control"]);
+    assert.deepEqual(check(toolbar, "true"), []);
+  }
+  const always = `function toolbar(show) { if (show) return ${field}; return <label>${field}</label>; }`;
+  assert.deepEqual(check(always, "maybe"), []);
+});
+
+test("query controls passed through a helper remain visible to the guard check", () => {
+  const wrapper = "const wrap = child => <section>{child}</section>;";
+  const wrapped = `wrap(${field})`;
+  assert.deepEqual(rules(render(`${wrapper} if (result.isPending) return null; return ${wrapped};`)), [
+    "query-unmounts-control",
+  ]);
+  assert.deepEqual(rules(render(`${wrapper} if (result.isPending) return ${wrapped}; return ${field};`)), []);
+});
