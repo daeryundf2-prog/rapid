@@ -6,12 +6,30 @@
 
 import type { RunTree, TreeNode } from "../../api/runs";
 import type { CollectionId, GridRow } from "../../contracts/collection";
-import { formatTimestamp, startOfDayMs, type TimezoneChoice, zoneShort } from "../../utils/time";
+import {
+  formatTimestamp,
+  startOfDayMs,
+  type TimezoneChoice,
+  tzOffsetMinutes,
+  zoneShort,
+} from "../../utils/time";
 
 /** `GET /api/runs/{id}/timeline-histogram` (api/app/timeline_hist.py). */
 export interface TimelineHistogramPayload {
   profile_version?: string;
+  supports_histogram_rows?: boolean;
+  /** Scope returned by servers predating per-row histogram membership. */
+  legacyScope?: "whole" | "range";
   total_events: number;
+  matched_events?: number;
+  unconfirmed_events?: number;
+  partial_events?: number;
+  partial_input_kinds?: string[];
+  inputs_partial?: boolean;
+  plan_status?: string | null;
+  out_of_range_count?: number;
+  plot_start?: string | null;
+  plot_end?: string | null;
   parsed_events: number;
   unparsed_events: number;
   bucket_seconds: number | null;
@@ -40,6 +58,12 @@ export interface TimeBucket {
 
 const HOUR = 3_600_000;
 const DAY = 86_400_000;
+
+/** Start of the next local date after a day boundary, accounting for the clock change. */
+export function nextDayStartMs(at: number, tz: TimezoneChoice): number {
+  const next = startOfDayMs(at + 26 * HOUR, tz);
+  return next > at ? next : startOfDayMs(at + 48 * HOUR, tz);
+}
 /** Hour bars up to three days of span, day bars up to ~13 months; wider spans keep the server buckets. */
 export const HOUR_SPAN_LIMIT = 3 * DAY;
 export const DAY_SPAN_LIMIT = 400 * DAY;
@@ -103,29 +127,35 @@ export function rebucket(
     return { granularity: "native", buckets: trimEmpty(native) };
   }
   const slotOf = (ms: number) => (size === DAY ? startOfDayMs(ms, tz) : Math.floor(ms / size) * size);
-  // The next bar's start: +26 h then back to midnight covers 23 h and 25 h days alike.
-  const nextOf = (at: number) => (size === DAY ? startOfDayMs(at + 26 * HOUR, tz) : at + size);
-  const counts = new Map<number, number>();
+  const nextOf = (at: number) => (size === DAY ? nextDayStartMs(at, tz) : at + size);
+  const groups = new Map<number, TimeBucket>();
   for (const bucket of payload.buckets) {
     if (!bucket.count) continue;
     const s = parseMs(bucket.start);
     const e = parseMs(bucket.end);
-    if (s === null) continue;
+    if (s === null || e === null) continue;
     const key = slotOf(s);
-    // A server bucket that crosses a bar edge of the display zone (a UTC day bucket vs a KST
-    // midnight) cannot be split: keep the server's own buckets, whose span and click filter are
-    // exact, rather than count its events into the wrong day (review P2-3).
-    if (e !== null && e > s && slotOf(e - 1) !== key) return rebucket(payload, "native", tz);
-    counts.set(key, (counts.get(key) ?? 0) + bucket.count);
+    const group = groups.get(key) ?? { startMs: key, endMs: nextOf(key), count: 0 };
+    // A clock can fall back across midnight into yesterday. Both ends can then have
+    // yesterday's label while lying outside yesterday's UTC interval. Only merge whole
+    // source intervals contained in the exact bar that a click will open.
+    if (s < group.startMs || e > group.endMs || slotOf(e - 1) !== key) return rebucket(payload, "native", tz);
+    group.count += bucket.count;
+    groups.set(key, group);
   }
-  if (counts.size === 0) return { granularity, buckets: [] };
-  const keys = [...counts.keys()];
+  if (groups.size === 0) return { granularity, buckets: [] };
+  const keys = [...groups.keys()];
   const first = Math.min(...keys);
   const last = Math.max(...keys);
   const buckets: TimeBucket[] = [];
-  for (let at = first; at <= last; at = nextOf(at)) {
-    buckets.push({ startMs: at, endMs: nextOf(at), count: counts.get(at) ?? 0 });
+  for (let at = first; at <= last; ) {
+    const group = groups.get(at) ?? { startMs: at, endMs: nextOf(at), count: 0 };
+    buckets.push(group);
+    groups.delete(at);
+    at = group.endMs;
   }
+  // Every occupied interval must be reachable on this single, increasing UTC axis.
+  if (groups.size) return rebucket(payload, "native", tz);
   return { granularity, buckets };
 }
 
@@ -171,9 +201,32 @@ export function bucketAriaLabel(
   granularity: Granularity,
   tz: TimezoneChoice = "UTC",
 ): string {
-  const from = bucketLabel(bucket.startMs, granularity === "day" ? "native" : granularity, tz);
-  const to = bucketLabel(bucket.endMs, granularity === "day" ? "native" : granularity, tz);
-  return `${from} ~ ${to} (${zoneShort(tz, new Date(bucket.startMs))}): ${bucket.count.toLocaleString("ko-KR")}건`;
+  const endpoint = (ms: number) =>
+    ms % 60_000 === 0
+      ? bucketLabel(ms, granularity === "day" ? "native" : granularity, tz)
+      : formatTimestamp(new Date(ms), tz, { precision: ms % 1_000 === 0 ? "second" : "ms" });
+  const from = endpoint(bucket.startMs);
+  const to = endpoint(bucket.endMs);
+  const startZone = zoneShort(tz, new Date(bucket.startMs));
+  const endZone = zoneShort(tz, new Date(bucket.endMs));
+  const span =
+    startZone === endZone ? `${from} ~ ${to} (${startZone})` : `${from} ${startZone} ~ ${to} ${endZone}`;
+  return `${span}: ${bucket.count.toLocaleString("ko-KR")}건`;
+}
+
+/** Explain changes in local clock time across the displayed bins. Counts stay on the UTC axis. */
+export function clockChangeNote(buckets: readonly TimeBucket[], tz: TimezoneChoice): string {
+  const first = buckets[0];
+  if (!first || tz.toUpperCase() === "UTC") return "";
+  let previous = tzOffsetMinutes(tz, new Date(first.startMs));
+  const changes = new Set<string>();
+  for (const bucket of buckets) {
+    const offset = tzOffsetMinutes(tz, new Date(bucket.endMs));
+    if (offset < previous) changes.add("현지 시각 반복");
+    if (offset > previous) changes.add("현지 시각 건너뜀");
+    previous = offset;
+  }
+  return [...changes].join(" · ");
 }
 
 /** One label under a bar axis: the bar it starts at and its text. */
@@ -201,6 +254,12 @@ export function axisTicks(buckets: readonly TimeBucket[], tz: TimezoneChoice, ma
   const texts = buckets.map((bucket) =>
     formatTimestamp(new Date(bucket.startMs), tz, { precision: "minute" }),
   );
+  const seen = new Set<string>();
+  const repeated = new Set<string>();
+  for (const text of texts) {
+    if (seen.has(text)) repeated.add(text);
+    seen.add(text);
+  }
   const years = new Set(texts.map((text) => text.slice(0, 4)));
   const out: AxisTick[] = [];
   if (size >= 20 * HOUR) {
@@ -226,7 +285,10 @@ export function axisTicks(buckets: readonly TimeBucket[], tz: TimezoneChoice, ma
         : text.endsWith(":00")
           ? `${text.slice(11, 13)}시`
           : text.slice(11, 16);
-    out.push({ index, label });
+    out.push({
+      index,
+      label: repeated.has(text) ? `${label} ${zoneShort(tz, new Date(buckets[index]?.startMs ?? 0))}` : label,
+    });
   });
   return out;
 }
