@@ -12,7 +12,7 @@ import os
 import re
 import subprocess
 import tempfile
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Generator, Iterable, Mapping, Sequence
 from contextlib import closing
 from pathlib import Path
 from typing import BinaryIO
@@ -5602,7 +5602,7 @@ class _ImportSnapshot:
                 self.capture(raw)
 
 
-def _import_rows(path: Path, stream: BinaryIO) -> Iterable[Mapping[str, object]]:
+def _import_rows(path: Path, stream: BinaryIO) -> Generator[Mapping[str, object], None, None]:
     stream.seek(0)
     csv_input = path.suffix.lower() == ".csv"
     text = io.TextIOWrapper(stream, encoding="utf-8-sig", newline="" if csv_input else None)
@@ -5617,6 +5617,7 @@ def _import_rows(path: Path, stream: BinaryIO) -> Iterable[Mapping[str, object]]
 
 def _collect_import_records(path: Path, family: str, root: Path) -> Iterable[ArtifactRecord]:
     next_index = 0
+    minimum_rows = 0
     stalled_at = None
     observed_source = False
     reason = "changed during collection"
@@ -5635,22 +5636,29 @@ def _collect_import_records(path: Path, family: str, root: Path) -> Iterable[Art
                     with path.open("rb") as raw:
                         snapshot.capture(raw)
                 start = next_index
-                for index, row in enumerate(_import_rows(path, snapshot.content)):
-                    if index < next_index:
-                        continue
-                    if not hashes and index > start:
-                        retry = file_hashes(path)
-                        if retry.get("sha256") == snapshot.sha256:
-                            hashes = retry
-                    if not _import_paths_match(path, source_path, version):
-                        break
-                    next_index = index + 1
-                    yield build_filesystem_record(
-                        path, family, row, index, source_hashes=hashes, source_path=source_path,
-                    )
-                else:
-                    if _import_paths_match(path, source_path, version):
-                        return
+                with closing(_import_rows(path, snapshot.content)) as rows:
+                    for index, row in enumerate(rows):
+                        if index < next_index:
+                            continue
+                        if not hashes and index > start:
+                            retry = file_hashes(path)
+                            if retry.get("sha256") == snapshot.sha256:
+                                hashes = retry
+                        if not _import_paths_match(path, source_path, version):
+                            if next_index and collection_index.index_for(path) is None:
+                                # Resume by ordinal only if the replacement covers the
+                                # rows still pending in this immutable snapshot.
+                                minimum_rows = max(minimum_rows, index + 1 + sum(1 for _ in rows))
+                            break
+                        next_index = index + 1
+                        yield build_filesystem_record(
+                            path, family, row, index, source_hashes=hashes, source_path=source_path,
+                        )
+                    else:
+                        if _import_paths_match(path, source_path, version):
+                            if next_index < minimum_rows:
+                                break
+                            return
                 if collection_index.index_for(path) is not None:
                     collection_index.note_changed(path)
                     snapshot.refresh_indexed_growth(source_path)
@@ -5665,6 +5673,8 @@ def _collect_import_records(path: Path, family: str, root: Path) -> Iterable[Art
         except collection_index.ChangedDuringCollectionError:
             pass
         except (UnicodeError, csv.Error):
+            if minimum_rows or stalled_at is not None:
+                break
             return
         except (FileNotFoundError, NotADirectoryError):
             if not observed_source:

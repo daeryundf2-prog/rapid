@@ -180,6 +180,37 @@ class FilesystemCsvHashParityTest(unittest.TestCase):
                     self.assertEqual(second.details["file_path"], "b2")
                     self.assertEqual(second.details["source_hashes"]["sha256"], hashlib.sha256(versions["b"]).hexdigest())
 
+    def test_shorter_replacement_reports_unrecovered_rows(self) -> None:
+        collect = fs.WindowsFilesystemProvider.collect
+        for count in (0, 1, 2, 3):
+            with self.subTest(count=count), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                path = root / "MFT.json"
+                path.write_text(json.dumps([{"FullPath": f"a{i}"} for i in range(3)]), encoding="utf-8")
+                replacement = root / "replacement.tmp"
+                replacement.write_text(json.dumps([{"FullPath": f"b{i}"} for i in range(count)]), encoding="utf-8")
+
+                def replace_after_first(provider, source, replacement=replacement, path=path):
+                    rows = iter(collect(provider, source))
+                    yield next(rows)
+                    replacement.replace(path)
+                    yield from rows
+
+                with mock.patch.object(fs.WindowsFilesystemProvider, "collect", replace_after_first):
+                    payload = artifacts.run_artifact_collection(root, kind="windows-filesystem", use_cache=False)
+                records = payload["artifacts"]
+                paths = [r["details"]["file_path"] for r in records if r["artifact_type"] == "mft-record"]
+                self.assertEqual(paths, ["a0", *(f"b{i}" for i in range(1, count))])
+                if count < 3:
+                    self.assertEqual(payload["summary"]["collection_status"], "unreadable-partial")
+                    errors = [r for r in records if r["artifact_type"] == "collection-error"]
+                    self.assertEqual([(r["path"], r["details"]["reason"]) for r in errors],
+                                     [(str(path.resolve()), "changed during collection")])
+                    self.assertEqual(payload["summary"]["parser_error_count"], 1)
+                else:
+                    self.assertEqual(payload["summary"]["collection_status"], "completed")
+                    self.assertEqual(payload["parser_errors"], [])
+
     def test_replacement_during_initial_hash_restarts_or_reports_change(self) -> None:
         replacement_bytes = b"EntryNumber,FullPath\n1,b\n"
         real_hashes = fs.file_hashes
