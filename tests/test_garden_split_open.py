@@ -43,3 +43,41 @@ def collect(path):
             [(f.rule, f.scope) for f in analyze("collector.py", source, True)],
             [("split-open", "profile")],
         )
+
+    def test_prefix_reader_resolves_in_the_callers_scope(self):
+        source = """
+def header(path):
+    return read_prefix(path, 8)
+
+def collect(path):
+    def header(path):
+        return b"AB"
+    def nested():
+        return header(path), file_hashes(path)
+    return header(path), file_hashes(path)
+
+def other(path):
+    return header(path), file_hashes(path)
+
+def local_reader(path):
+    def header(item):
+        return read_prefix(item, 8)
+    return header(item=path), file_hashes(path)
+
+def callback(path, header):
+    return header(path), file_hashes(path)
+
+class Collector:
+    def header(self, path):
+        return b"AB"
+    def collect(self, path):
+        return header(path), file_hashes(path)
+"""
+        self.assertCountEqual(
+            [(f.scope, f.rule) for f in analyze("collector.py", source, True)],
+            [
+                ("other", "split-open"),
+                ("local_reader", "split-open"),
+                ("Collector.collect", "split-open"),
+            ],
+        )

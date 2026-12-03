@@ -7,6 +7,7 @@ import hashlib
 import json
 import re
 import subprocess
+import symtable
 import sys
 from collections import defaultdict
 from dataclasses import dataclass
@@ -277,6 +278,42 @@ MAY_WRITE_ENGINE = re.compile(
 )
 
 
+def visible_prefix_readers(path, source, parameters):
+    if not parameters:
+        return {}
+    module = symtable.symtable(source, path, "exec")
+    readers = {}
+
+    def visit(table, enclosing, globals_):
+        local = {}
+        for symbol in table.get_symbols():
+            key = symbol.get_name()
+            if table is not module and symbol.is_global():
+                parameter = globals_.get(key)
+            elif symbol.is_free() or symbol.is_nonlocal():
+                parameter = enclosing.get(key)
+            else:
+                declarations = symbol.get_namespaces()
+                parameter = (
+                    parameters.get((key, declarations[0].get_lineno()))
+                    if len(declarations) == 1
+                    else None
+                )
+            if parameter:
+                local[key] = parameter
+        scope_key = None if table is module else (table.get_name(), table.get_lineno())
+        readers[scope_key] = local
+        for child in table.get_children():
+            visit(
+                child,
+                enclosing if table.get_type() == "class" else local,
+                local if table is module else globals_,
+            )
+
+    visit(module, {}, {})
+    return readers
+
+
 def analyze(path, source, collector):
     collector = bool(collector and MAY_HASH.search(source))
     engine = bool(MAY_WRITE_ENGINE.search(source))
@@ -313,7 +350,7 @@ def analyze(path, source, collector):
         )
         check_engine = engine and MAY_WRITE_ENGINE.search(segment)
         if collector or check_engine:
-            nodes_by_scope.append((symbol, nodes, bool(check_engine)))
+            nodes_by_scope.append((scope, symbol, nodes, bool(check_engine)))
         if (
             collector
             and isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef))
@@ -326,16 +363,23 @@ def analyze(path, source, collector):
                 if name(n.func) in HASHERS and name(source_arg(n)) == first:
                     wrappers.add(scope.name)
                 if (
-                    symbol == scope.name
-                    and isinstance(n.func, ast.Name)
+                    isinstance(n.func, ast.Name)
                     and n.func.id == "read_prefix"
                     and isinstance(arg := source_arg(n), ast.Name)
                     and arg.id == first
                 ):
-                    prefix_readers[scope.name] = first
-    for symbol, nodes, check_engine in nodes_by_scope:
+                    prefix_readers[scope.name, scope.lineno] = first
+    readers = visible_prefix_readers(path, source, prefix_readers)
+    for scope, symbol, nodes, check_engine in nodes_by_scope:
+        scope_key = (scope.name, scope.lineno) if isinstance(scope, SCOPES) else None
         yield from scope_findings(
-            path, nodes, symbol, collector, wrappers, prefix_readers, check_engine
+            path,
+            nodes,
+            symbol,
+            collector,
+            wrappers,
+            readers.get(scope_key, {}),
+            check_engine,
         )
 
 
