@@ -114,3 +114,15 @@ test("each reviewed occurrence needs its current code, a reason and a base entry
     2,
   );
 });
+
+test("live-region props must reach a rendered element", () => {
+  const job = 'export const job = { role: "status" };';
+  assert.deepEqual(rules(job, "src/job.ts"), []);
+  assert.deepEqual(rules(`${job} const view = <section data-job={job} />;`), []);
+  assert.deepEqual(rules(`${job} const view = <section {...{ metadata: job }} />;`), []);
+  assert.deepEqual(rules(`${job} const view = <section {...job} />;`), ["shared-live-region"]);
+  assert.deepEqual(rules(`${job} const props = { ...job }; createElement("section", props);`), [
+    "shared-live-region",
+  ]);
+  assert.deepEqual(rules(`${job} function View() { const job = {role:"note"}; return <p {...job}/>; }`), []);
+});

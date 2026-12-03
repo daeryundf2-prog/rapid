@@ -81,6 +81,29 @@ function localDeclarations(source) {
   };
 }
 
+function liveProps(expr, declaration, seen = new Set()) {
+  if (!expr || seen.has(expr)) return false;
+  seen.add(expr);
+  if (ts.isIdentifier(expr)) {
+    const decl = declaration(expr);
+    return decl && ts.isVariableDeclaration(decl) && liveProps(decl.initializer, declaration, seen);
+  }
+  if (ts.isParenthesizedExpression(expr) || ts.isAsExpression(expr) || ts.isSatisfiesExpression(expr))
+    return liveProps(expr.expression, declaration, seen);
+  if (ts.isConditionalExpression(expr))
+    return liveProps(expr.whenTrue, declaration, seen) || liveProps(expr.whenFalse, declaration, seen);
+  if (ts.isBinaryExpression(expr) && expr.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken)
+    return liveProps(expr.right, declaration, seen);
+  return (
+    ts.isObjectLiteralExpression(expr) &&
+    expr.properties.some((p) =>
+      ts.isSpreadAssignment(p)
+        ? liveProps(p.expression, declaration, seen)
+        : ts.isPropertyAssignment(p) && liveProperty(name(p.name), p.initializer),
+    )
+  );
+}
+
 function renderedControls(display, declaration) {
   const inputs = new Set();
   const followed = new Set();
@@ -159,6 +182,7 @@ export function lintConsole(path, text) {
   );
   const findings = [];
   const declaration = localDeclarations(source);
+  const sharedAnnouncer = (node) => path === "src/a11y/primitives.tsx" && owner(node) === "LiveRegion";
   function report(rule, node) {
     const location = owner(node);
     const printed = printer.printNode(ts.EmitHint.Unspecified, node, source);
@@ -174,11 +198,12 @@ export function lintConsole(path, text) {
   }
   walk(source, (node) => {
     if (isTag(node)) {
-      const shared = path === "src/a11y/primitives.tsx" && owner(node) === "LiveRegion";
       if (
-        !shared &&
-        node.attributes.properties.some(
-          (p) => ts.isJsxAttribute(p) && liveProperty(p.name.getText(), value(p.initializer)),
+        !sharedAnnouncer(node) &&
+        node.attributes.properties.some((p) =>
+          ts.isJsxSpreadAttribute(p)
+            ? liveProps(p.expression, declaration)
+            : liveProperty(p.name.getText(), value(p.initializer)),
         )
       ) {
         report("shared-live-region", ts.isJsxOpeningElement(node) ? node.parent : node);
@@ -208,9 +233,6 @@ export function lintConsole(path, text) {
           report("stable-control-key", node);
       }
     }
-    if (ts.isPropertyAssignment(node) && liveProperty(name(node.name), node.initializer)) {
-      report("shared-live-region", node);
-    }
     if (
       ts.isBinaryExpression(node) &&
       node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
@@ -223,6 +245,13 @@ export function lintConsole(path, text) {
     if (ts.isCallExpression(node)) {
       const method = name(node.expression);
       const [first, second] = node.arguments;
+      if (
+        method === "createElement" &&
+        (ts.isIdentifier(node.expression) || node.expression.getText() === "React.createElement") &&
+        !sharedAnnouncer(node) &&
+        liveProps(second, declaration)
+      )
+        report("shared-live-region", node);
       if (
         method === "setAttribute" &&
         first &&
