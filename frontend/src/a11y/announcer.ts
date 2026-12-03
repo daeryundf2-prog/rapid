@@ -2,9 +2,9 @@ export type Politeness = "polite" | "assertive";
 
 export interface AnnounceOptions {
   politeness?: Politeness;
-  /** Identifies a polite message that its producer can later withdraw. */
+  /** WHY: lets the producer withdraw a polite live-region message before it is read (https://www.w3.org/TR/wai-aria-1.2/#aria-live). */
   politeOwner?: symbol;
-  /** Held messages have time to be heard. A stage switch (true) takes priority over a range. */
+  /** WHY: a held message stays long enough to be read; a stage switch (true) outranks a range (https://www.w3.org/TR/wai-aria-1.2/#aria-live). */
   hold?: boolean | "range";
 }
 
@@ -43,7 +43,7 @@ export function getAnnouncerSnapshot(): Snapshot {
 }
 
 function publish(politeness: Politeness, text: string) {
-  // Repeating the same sentence must still be re-announced.
+  // WHY: screen readers can skip a live-region update whose text did not change (https://www.w3.org/TR/wai-aria-1.2/#aria-live).
   toggles[politeness] = !toggles[politeness];
   const value = text === "" || toggles[politeness] ? text : `${text} `;
   snapshot = { ...snapshot, [politeness]: value };
@@ -70,7 +70,7 @@ function schedulePolite() {
   }
 }
 
-/** Debounce bursts within each priority and keep assertive feedback independent. */
+/** WHY: polite bursts are debounced per priority so assertive feedback never waits behind them (https://www.w3.org/TR/wai-aria-1.2/#aria-live). */
 export function announce(text: string, options: AnnounceOptions = {}): void {
   const clean = text.replace(/\s+/g, " ").trim().slice(0, MAX_ANNOUNCE_LENGTH);
   if (options.politeness === "assertive") {

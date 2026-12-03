@@ -1008,7 +1008,7 @@ export function DataGrid(props: DataGridProps = {}) {
     ],
   );
 
-  // Batch commands can replace the selection outside the grid, even after the last page arrives.
+  // WHY: batch verdict commands can replace the selection outside the grid, even after the last page arrives.
   useEffect(() => {
     if (pendingRange.current && pendingRange.current.applied !== selectedKeys) cancelRange();
   }, [selectedKeys, cancelRange]);
