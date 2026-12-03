@@ -20,7 +20,6 @@ class CarveNestedAliasTests(unittest.TestCase):
             (other / "rapidtriage-carve.json").write_bytes(pdf)
             alias = root / "outer" / "out"
             if not alias.exists():
-                # Use real directory aliases on case-sensitive volumes.
                 (root / "outer").symlink_to(output.parent, target_is_directory=True)
                 (output.parent / "out").symlink_to(output, target_is_directory=True)
             root_alias = root.with_name("sources")

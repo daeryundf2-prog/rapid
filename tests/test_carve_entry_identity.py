@@ -26,7 +26,6 @@ class CarveDirectoryEntryTests(unittest.TestCase):
             source.write_bytes(b"%PDF-1.4\nA\n%%EOF")
             output = root / "out"
             carving.run_bounded_carving(source, output, extract=True)
-            # The old spelling still opens the renamed file on a case-insensitive volume.
             source.rename(root / "SAMPLE.BIN")
             self.assert_refused(source, output)
 

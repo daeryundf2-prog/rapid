@@ -393,7 +393,7 @@ def run_bounded_carving(
                     completed_sources = set(state["completed_sources"])
                     entries = list(state["entries"])
                     failed = {row["path"]: row for row in state["skipped"]}
-                    # Earlier v3 runs counted skipped I/O errors as completed.
+                    # WHY: Older v3 checkpoints used the same schema but included skipped I/O errors in completed_sources.
                     completed_sources.difference_update(
                         _source_key(Path(path), source_root) for path in failed
                     )
@@ -427,16 +427,14 @@ def run_bounded_carving(
     def save_file(key: str, rows: list, scanned: int, failure=None) -> None:
         nonlocal first_file, start_journal
         if first_file:
-            # Preserve a standalone first-file checkpoint, including legacy resume
-            # state. Later records contain only the file that just finished.
+            # WHY: JSONL records describe one file each, so replay needs a checkpoint containing the earlier progress.
             save_progress()
             first_file = False
         else:
             _append_progress(journal, generation, start_journal, key, rows, scanned, failure)
             start_journal = False
 
-    # Pin every newly readable window before processing any of its candidates.
-    # An unreadable source has an explicit failure record until it can be pinned.
+    # WHY: A source first read on resume needs a digest before any candidates can be attributed to its bytes.
     needs_pin = source_stamps.keys() - scanned_hashes.keys()
     for key in sorted(needs_pin):
         path = source_root / key
@@ -513,7 +511,6 @@ def run_bounded_carving(
         for row in failed.values():
             row["retry_blocked"] = "candidate-cap-reached"
     if resumed and entries:
-        # Retried files can precede results already present in the checkpoint.
         source_order = {str(path): index for index, path in enumerate(sources)}
         entries.sort(key=lambda row: source_order[row["source_path"]])
     report_skipped = [*failed.values(), *unprocessed]
@@ -556,7 +553,7 @@ def run_bounded_carving(
     }
     with _atomic_output(output_dir / "rapidtriage-carve.json") as tmp:
         write_result(payload, tmp)
-    # A distinct generation makes any prior journal stale even if cleanup is interrupted.
+    # WHY: If cleanup is interrupted, the new generation prevents replaying JSONL records already in the checkpoint.
     generation = uuid.uuid4().hex
     save_progress(complete=not failed)
     journal.unlink(missing_ok=True)
@@ -638,8 +635,7 @@ def _hash_window(handle, remaining: int, *, copy_to=None) -> str:
 
 
 def _sync_directory(path: Path) -> None:
-    # Python cannot open a directory for fsync on Windows. File handles there are
-    # still flushed before the same-volume rename.
+    # WHY: Windows supports flushing the artifact file handle, but os.open cannot open its parent directory for fsync.
     if os.name != "nt":
         fd = os.open(path, os.O_RDONLY)
         try:
@@ -678,8 +674,7 @@ def _stage_extracts(output_dir: Path, entries: list[dict[str, object]], enabled:
         yield output_dir
         return
 
-    # The inner source handle performs its final identity check before control
-    # returns here. A refusal discards every candidate from this source.
+    # WHY: Extracted bytes stay private until _open_source checks the source identity on exit.
     with tempfile.TemporaryDirectory(prefix=".stage-", dir=output_dir) as tmp:
         yield Path(tmp)
         pending = {}
@@ -695,8 +690,8 @@ def _stage_extracts(output_dir: Path, entries: list[dict[str, object]], enabled:
         with ExitStack() as rollback:
             for staged, (target, entry) in pending.items():
                 if target.exists() or target.is_symlink():
-                    # A previous source (or an interrupted checkpoint write) can
-                    # have produced this exact name. Never overwrite its bytes.
+                    # WHY: An earlier scan may have published this name before saving its checkpoint.
+                    # Its size and digest must match before the extract can be reused.
                     _verify_extract(target, entry)
                     continue
                 os.replace(staged, target)
@@ -1238,7 +1233,7 @@ def _directory_entry_path(path: Path) -> Path:
                 return path
             if unicodedata.normalize("NFC", sibling.name).casefold() == folded:
                 candidates.append(Path(sibling.path))
-    # Resolve an alias only after ruling out an exact name (case-sensitive hard links).
+    # WHY: Two case-sensitive hard links can share an inode, so only the exact name preserves path provenance.
     identity = path.lstat()
     return next((p for p in candidates if os.path.samestat(p.lstat(), identity)), path)
 
@@ -1318,8 +1313,6 @@ def _load_checkpoint(
     hashes = state.get("scanned_sha256")
     if not isinstance(hashes, dict) or not hashes.keys() <= recorded.keys():
         raise CarvingError("cannot resume: missing checkpoint source hashes")
-    # A missing digest is valid only when preflight explicitly recorded why
-    # that file could not be read and no results from it were ever published.
     missing = recorded.keys() - hashes.keys()
     for key in recorded.keys() | source_stamps.keys():
         if key not in recorded or key not in source_stamps:
@@ -1352,8 +1345,7 @@ def _load_checkpoint(
         except OSError as exc:
             if key in completed or isinstance(exc, FileNotFoundError):
                 raise CarvingError(f"cannot resume: cannot verify input source {path}: {exc}") from exc
-            # No completed result depends on this source. Keep its original pin
-            # and compare against it when permission or storage is restored.
+            # WHY: A pending source keeps its checkpoint digest so a later retry can detect changed bytes.
             source_errors[key] = f"read-error:{exc}"
             continue
         except CarvingError as exc:
@@ -1362,8 +1354,7 @@ def _load_checkpoint(
             raise CarvingError(f"cannot resume: input source changed: {path}")
     for entry in state.get("entries", []):
         if entry.get("extracted_path"):
-            # Locate outputs in this checkpoint's directory even if the operator
-            # moved the whole directory between runs.
+            # WHY: Moving the output directory changes an extract's absolute path but preserves its filename and digest.
             target = checkpoint_path.parent / "carved" / Path(entry["extracted_path"]).name
             try:
                 _verify_extract(target, entry)
@@ -1455,12 +1446,13 @@ def _replay_progress(journal: Path, state: dict, root: Path) -> bool:
     try:
         with journal.open("rb") as handle:
             if handle.readline() != (generation + "\n").encode("ascii"):
-                return False  # A standalone checkpoint superseded this journal.
+                return False
             failures = {row["path"]: row for row in state["skipped"]}
             completed = set(state["completed_sources"])
             for line in handle:
                 if not line.endswith(b"\n"):
-                    break  # Uncommitted tail. Its source will be retried.
+                    # WHY: A missing newline marks an incomplete JSONL append, so this source still needs a retry.
+                    break
                 record = json.loads(line)
                 key = record["source"]
                 path = str(root / key)
