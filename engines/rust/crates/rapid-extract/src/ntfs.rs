@@ -960,6 +960,14 @@ enum EntrySource<'a> {
 impl<M: Media> Ntfs<M> {
     /// `NTFS(fh)`: boot sector, then the `$MFT` stream from record 0 (plus attribute-list runs).
     pub fn open(volume: Volume<M>) -> Res<Ntfs<M>> {
+        Self::open_volume(volume, false)
+    }
+
+    pub(crate) fn open_image(volume: Volume<M>) -> Res<Ntfs<M>> {
+        Self::open_volume(volume, true)
+    }
+
+    fn open_volume(volume: Volume<M>, bound_to_boot: bool) -> Res<Ntfs<M>> {
         let vol = RefCell::new(volume);
         let boot = vol.borrow_mut().read(0, 512)?;
         if boot.len() < 512 {
@@ -969,6 +977,16 @@ impl<M: Media> Ntfs<M> {
             return Err("Invalid NTFS magic".into());
         }
         let sector_size = u16_at(&boot, 0x0B) as i128;
+        if bound_to_boot {
+            // The boot count excludes the backup sector on standard NTFS volumes.
+            // Padding in the host file must not extend the NTFS data area.
+            let declared = u64_at(&boot, 0x28)
+                .checked_mul(sector_size as u64)
+                .filter(|size| *size >= 512)
+                .ok_or("invalid declared NTFS volume size")?;
+            let mut volume = vol.borrow_mut();
+            volume.size = volume.size.min(declared);
+        }
         let spc_raw = boot[0x0D] as i8;
         let spc: i128 = if (spc_raw as u8) > 0x80 {
             shifted(-(spc_raw as i32))?

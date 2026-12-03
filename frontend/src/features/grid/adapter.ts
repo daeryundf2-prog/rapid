@@ -55,6 +55,7 @@ export interface Toast {
  * not loaded past `count` (a client-filtered list), so the total is a lower bound.
  */
 export interface ListPosition {
+  runId: string;
   rowKey: string;
   index: number;
   count: number;
@@ -122,6 +123,7 @@ export const useGridLocalStore = create<LocalState>((set) => ({
         prev === position ||
         (prev !== null &&
           position !== null &&
+          prev.runId === position.runId &&
           prev.rowKey === position.rowKey &&
           prev.index === position.index &&
           prev.count === position.count &&

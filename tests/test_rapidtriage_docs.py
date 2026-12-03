@@ -143,6 +143,26 @@ def write_minimal_mail_container(path: Path, text: str) -> None:
 
 
 class RapidTriageDocsTests(unittest.TestCase):
+    def test_docx_tracked_deletion_remains_searchable_and_is_labeled_in_preview(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            path = root / "review.docx"
+            with zipfile.ZipFile(path, "w") as archive:
+                archive.writestr(
+                    "word/document.xml",
+                    '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+                    '<w:body><w:p><w:r><w:t xml:space="preserve">Before </w:t></w:r>'
+                    '<w:del w:id="1" w:author="Synthetic">'
+                    '<w:r><w:delText>Invoice</w:delText></w:r>'
+                    '<w:r><w:delText>Obsolete</w:delText></w:r></w:del>'
+                    '<w:ins w:id="2" w:author="Synthetic"><w:r><w:t xml:space="preserve"> New</w:t></w:r></w:ins>'
+                    '</w:p></w:body></w:document>',
+                )
+            result = run_docs_search(root, ["InvoiceObsolete"])
+            self.assertEqual([Path(hit["path"]).name for hit in result["results"]], ["review.docx"])
+            preview, _ = extract_redacted_text(path, "docx", include_layout=True)
+            self.assertEqual(preview, "Before [추적 삭제: InvoiceObsolete] New")
+
     def test_xlsx_extraction_resolves_cell_references_and_keeps_unused_strings_searchable(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             path = Path(tmp_dir) / "ledger.xlsx"

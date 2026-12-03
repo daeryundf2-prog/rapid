@@ -172,8 +172,8 @@ describe("verdictLine", () => {
   });
 
   it("positionText: 1-based, a lower bound marked +", () => {
-    expect(positionText({ rowKey: "k", index: 2, count: 720, more: false })).toBe("3 / 720");
-    expect(positionText({ rowKey: "k", index: 0, count: 250, more: true })).toBe("1 / 250+");
+    expect(positionText({ runId: "run-1", rowKey: "k", index: 2, count: 720, more: false })).toBe("3 / 720");
+    expect(positionText({ runId: "run-1", rowKey: "k", index: 0, count: 250, more: true })).toBe("1 / 250+");
   });
 });
 
@@ -346,7 +346,9 @@ describe("DetailContext", () => {
     ];
     try {
       act(() =>
-        useGridLocalStore.getState().setListPosition({ rowKey: "other", index: 4, count: 10, more: false }),
+        useGridLocalStore
+          .getState()
+          .setListPosition({ runId: "run-1", rowKey: "other", index: 4, count: 10, more: false }),
       );
       render(<DetailContext row={row} runId="run-1" />);
       const nav = screen.getByRole("group", { name: "지금 조건의 목록에서 위치" });
@@ -362,7 +364,7 @@ describe("DetailContext", () => {
       act(() =>
         useGridLocalStore
           .getState()
-          .setListPosition({ rowKey: row.rowKey, index: 0, count: 10, more: false }),
+          .setListPosition({ runId: "run-1", rowKey: row.rowKey, index: 0, count: 10, more: false }),
       );
       expect(screen.getByRole("group", { name: "지금 조건의 목록에서 위치" })).toBe(nav);
       expect(document.activeElement).toBe(down);

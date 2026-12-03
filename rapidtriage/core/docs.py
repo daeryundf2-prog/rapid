@@ -1166,6 +1166,11 @@ def _extract_office_open_xml_text(
                     sections.append(body)
                     if include_layout and kind == "pptx":
                         layouts.append(f"{name.rsplit('/', 1)[-1]}\n{body}")
+                    elif include_layout and kind == "docx" and root.find(".//{*}delText") is not None:
+                        layouts.append("\n".join(
+                            text for paragraph in root.iterfind(".//{*}p")
+                            if (text := _office_text(paragraph, label_deletions=True)).strip()
+                        ))
         # Shared strings no cell references (text left from earlier edits, or a workbook whose
         # sheets cannot be read) are still keyword-search evidence; they follow the sheets.
         unused = [text.strip() for index, text in enumerate(shared) if index not in used_shared and text.strip()]
@@ -1189,22 +1194,35 @@ def _extract_office_open_xml_text(
         return plain
 
 
-def _office_text(node: ET.Element) -> str:
+def _office_text(node: ET.Element, *, label_deletions: bool = False) -> str:
     """Join the text runs without inventing spaces between formatting changes."""
     pieces: list[str] = []
     stack = list(reversed(node))
+    in_deletion = False
     while stack:
         child = stack.pop()
-        if child.tag.rsplit("}", 1)[-1] == "p":
+        tag = child.tag.rsplit("}", 1)[-1]
+        if tag == "p":
             continue  # Nested paragraphs belong to themselves, not their anchor paragraph.
         stack.extend(reversed(child))
-        match child.tag.rsplit("}", 1)[-1]:
-            case "t":
-                pieces.append(child.text or "")
+        match tag:
+            case "t" | "delText":
+                text = child.text or ""
             case "tab":
-                pieces.append("\t")
+                text = "\t"
             case "br" | "cr":
-                pieces.append("\n")
+                text = "\n"
+            case _:
+                continue
+        if not text:
+            continue
+        deleted = label_deletions and tag == "delText"
+        if deleted != in_deletion:
+            pieces.append("[추적 삭제: " if deleted else "]")
+            in_deletion = deleted
+        pieces.append(text)
+    if in_deletion:
+        pieces.append("]")
     return "".join(pieces)
 
 

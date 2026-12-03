@@ -827,11 +827,11 @@ export function DataGrid(props: DataGridProps = {}) {
     useGridLocalStore
       .getState()
       .setListPosition(
-        focusedRow
-          ? { rowKey: focusedRow.rowKey, index: clampedFocus, count: displayCount, more: positionMore }
+        focusedRow && runId
+          ? { runId, rowKey: focusedRow.rowKey, index: clampedFocus, count: displayCount, more: positionMore }
           : null,
       );
-  }, [focusedRow, clampedFocus, displayCount, positionMore]);
+  }, [focusedRow, runId, clampedFocus, displayCount, positionMore]);
   useEffect(() => () => useGridLocalStore.getState().setListPosition(null), []);
 
   // Server-sorted deep link: the locator is the JSONL record_index, not the display position;

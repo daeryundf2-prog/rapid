@@ -17,6 +17,7 @@ import { keyLabel } from "../../shortcuts";
 import { useTimezone } from "../../state/hooks";
 import { formatTimeRange } from "../../utils/time";
 import { setTimeRange, useFilterStore } from "../filters/filterStore";
+import { boundUnitMs, serverUpperBound } from "../filters/rowConditions";
 import { fetchTimelineHistogram } from "./HistogramView";
 import { axisTicks, rangeOf, type TimeBucket } from "./histogram";
 import { TimelineJump } from "./TimelineJump";
@@ -36,12 +37,12 @@ export function TimelineStrip({ runId }: { runId: string }) {
   });
   const filters = useFilterStore((s) => s.filters);
   const extent = useMemo(() => (histogram.data ? extentOf(histogram.data) : null), [histogram.data]);
-  const range = useMemo(
-    () => rangeFromBounds(filters.from, filters.to, extent),
-    [filters.from, filters.to, extent],
-  );
+  const gridTo = serverUpperBound(filters.to);
+  const range = useMemo(() => rangeFromBounds(filters.from, gridTo, extent), [filters.from, gridTo, extent]);
   // A range gets its own histogram (finer server buckets); the previous bars stay while it loads.
   const zoomWindow = range ? toIsoBounds(range) : null;
+  // Histogram bounds are exact, unlike a grid bound that names a whole minute or second.
+  if (zoomWindow && gridTo && boundUnitMs(gridTo) > 1) zoomWindow.to = `${zoomWindow.to.slice(0, -1)}999Z`;
   const zoom = useQuery({
     queryKey: ["timeline-histogram", runId, zoomWindow?.from, zoomWindow?.to] as const,
     queryFn: ({ signal }) => fetchTimelineHistogram(runId, signal, zoomWindow ?? undefined),

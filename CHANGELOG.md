@@ -613,6 +613,11 @@
   Full-profile AV collection retains the serial source and sidecar hash-cache
   audit while resolving audio digests using the listed alias.
 
+- NTFS image inspection caps reads at the declared data area, even in a padded
+  capture. Viewer row controls only navigate the active run's grid. DOCX search
+  retains tracked deletions and the document preview labels them. Timeline
+  zooms include the final minute or second covered by a coarse grid bound.
+
 - ESE (`ese_native.py`): a column with a catalog DefaultValue that a record
   did not store raised `TypeError` (the parsed default was parsed again), so
   one such record ended the whole `windows-execution` kind (`failed-isolated`,

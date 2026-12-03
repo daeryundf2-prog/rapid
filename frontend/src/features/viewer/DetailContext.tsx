@@ -140,7 +140,8 @@ export function DetailContext({ row, runId }: { row: GridRow; runId: string }) {
   const { timezone } = useTimezone();
   // The grid's list position (any row: see the group below), and whether it is this row's.
   const position = useGridLocalStore((s) => s.listPosition);
-  const here = position?.rowKey === row.rowKey;
+  const gridRunId = useGridLocalStore((s) => s.route.runId);
+  const here = gridRunId === runId && position?.runId === runId && position.rowKey === row.rowKey;
   const [open, setOpen] = useState(false);
   const historyId = useId();
   const mark = rowReviewMark(row);

@@ -321,7 +321,7 @@ impl ImageIndex {
             return Err("bitlocker-encrypted: image contains a BitLocker volume".into());
         }
         let size = image.size;
-        let ntfs = Ntfs::open(Volume::new(image, 0, size))?;
+        let ntfs = Ntfs::open_image(Volume::new(image, 0, size))?;
         let files = inventory(&ntfs)?;
         Ok(Self {
             ntfs,

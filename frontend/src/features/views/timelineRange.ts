@@ -9,6 +9,7 @@
  */
 
 import { startOfDayMs, type TimezoneChoice, wallClockToMs } from "../../utils/time";
+import { boundUnitMs } from "../filters/rowConditions";
 import {
   DAY_SPAN_LIMIT,
   type Granularity,
@@ -46,14 +47,15 @@ export function extentOf(payload: TimelineHistogramPayload): MsRange | null {
   return first && last ? { fromMs: first.startMs, toMs: last.endMs - 1 } : null;
 }
 
-/** The route's `from`/`to` as a range; an open bound takes the extent's edge. */
+/** The route's normalized grid bounds as a range; an open bound takes the extent's edge. */
 export function rangeFromBounds(
   from: string | undefined,
   to: string | undefined,
   extent: MsRange | null,
 ): MsRange | null {
   const fromMs = parseMs(from) ?? (to ? extent?.fromMs : undefined);
-  const toMs = parseMs(to) ?? (from ? extent?.toMs : undefined);
+  const end = parseMs(to);
+  const toMs = end !== null && to ? end + boundUnitMs(to) - 1 : from ? extent?.toMs : undefined;
   return fromMs === undefined || toMs === undefined || toMs < fromMs ? null : { fromMs, toMs };
 }
 

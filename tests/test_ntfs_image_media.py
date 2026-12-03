@@ -89,6 +89,18 @@ class NtfsImageMediaTests(unittest.TestCase):
         paths, _ = self.engine.list_ntfs_image(self.image)
         self.assertCountEqual(paths, expected)
 
+    def test_padded_capture_never_reads_past_declared_volume(self) -> None:
+        volume = self.image.read_bytes()
+        sector_bytes = struct.unpack_from("<H", volume, 0x0B)[0]
+        volume_end = sector_bytes * struct.unpack_from("<Q", volume, 0x28)[0]
+        with tempfile.TemporaryDirectory(dir=self.tree.parent) as temp:
+            image = Path(temp) / "padded.raw"
+            image.write_bytes(volume + bytes(2 * 1024 * 1024))
+            index, index_reads = self.engine.open_ntfs_image(image)
+            data, data_reads = index.read_file("samples/fragments.bin", 0, len(self.fragmented))
+        self.assertEqual(data, self.fragmented)
+        self.assertLessEqual(max(offset + length for offset, length in index_reads + data_reads), volume_end)
+
     def test_index_metadata_matches_fingerprint_fields(self) -> None:
         with tempfile.TemporaryDirectory(dir=self.tree.parent) as temp:
             root = Path(temp) / "reference"
