@@ -79,6 +79,7 @@ from .pagination import (
     paginate_artifact_output,
     paginate_payload,
 )
+from .viewer_scan import native_scanner
 
 LOGGER = logging.getLogger(__name__)
 
@@ -413,6 +414,8 @@ class SortIndex:
     # Records that were not valid JSON at build time (ascending; row-less).
     invalid: array = field(default_factory=lambda: array("q"))
 
+    engine: str = "python"
+
     @property
     def total(self) -> int:
         return len(self.offsets)
@@ -473,12 +476,25 @@ def _scan(
     progress: _Build | None,
     *,
     record_limit: int | None = None,
-) -> tuple[SortKeyCollector, array, array, os.stat_result]:
+) -> tuple[SortKeyCollector, array, array, int, int, str]:
     """One pass in ``mode``; numbers records like ``jsonl_records.iter_jsonl_records``.
 
     ``record_limit`` stops before record ``record_limit`` (rows past it, e.g.
     a running analysis' unflushed tail, are not indexed).
     """
+    native = native_scanner()
+    if native is not None:
+        from .artifact_sort_native import scan
+
+        try:
+            result = scan(native, records_path, key, profiles, mode, progress, record_limit)
+        except OSError:
+            # Python's open/read supplies the platform errno and filename used
+            # in a failed build's reason (PyO3's io::Error drops both).
+            result = None
+        if result is not None:
+            return result
+
     collector = SortKeyCollector(mode)
     offsets = array("q")
     max_records = sort_max_records()
@@ -513,7 +529,7 @@ def _scan(
             else:
                 collector.add(value, index)
             index += 1
-    return collector, offsets, invalid, stat
+    return collector, offsets, invalid, stat.st_size, stat.st_mtime_ns, "python"
 
 
 def build_sort_index(
@@ -535,10 +551,10 @@ def build_sort_index(
     # Passed only when set, so the unbounded call keeps its historical shape.
     bound = {} if record_limit is None else {"record_limit": record_limit}
     try:
-        collector, offsets, invalid, stat = _scan(records_path, key, profiles, mode, progress, **bound)
+        collector, offsets, invalid, size, mtime_ns, engine = _scan(records_path, key, profiles, mode, progress, **bound)
     except _NeedsText:
         LOGGER.info("sort key %s of %s is not numeric; rescanning in text mode", key, records_path)
-        collector, offsets, invalid, stat = _scan(records_path, key, profiles, "text", progress, **bound)
+        collector, offsets, invalid, size, mtime_ns, engine = _scan(records_path, key, profiles, "text", progress, **bound)
     if invalid:
         LOGGER.warning("%d invalid JSONL records in %s sort as missing", len(invalid), records_path)
     ascending, descending = collector.finish()
@@ -546,9 +562,10 @@ def build_sort_index(
         ascending=ascending,
         descending=descending,
         offsets=offsets,
-        size=stat.st_size,
-        mtime_ns=stat.st_mtime_ns,
+        size=size,
+        mtime_ns=mtime_ns,
         invalid=invalid,
+        engine=engine,
     )
 
 
@@ -802,6 +819,8 @@ def sort_descriptor(
         "status": state.status,
         "progress": round(min(1.0, max(0.0, state.progress)), 4),
     }
+    if state.index is not None:
+        descriptor["engine"] = state.index.engine
     if state.reason:
         descriptor["reason"] = state.reason
     if locate is not None:
