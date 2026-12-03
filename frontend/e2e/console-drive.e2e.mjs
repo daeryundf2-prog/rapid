@@ -29,6 +29,15 @@ test("headless CLI selects synthetic files, applies a filter and opens the comma
     { action: "click", feature: "CaseWizard.button.취소", within: "CaseWizard.dialog.케이스 만들기" },
     ...routes.map(([feature]) => ({ action: "open", feature })),
     ...scenario.steps,
+    { action: "shortcut", feature: "palette-button" },
+    { action: "click", feature: "grid.rows", within: "screen.files", occurrence: 2 },
+    { action: "click", feature: "viewer-popout" },
+    {
+      action: "checkpoint",
+      name: "viewer-window",
+      feature: "popout-status",
+      contains: "메인 창의 선택을 따라갑니다",
+    },
   ];
   const runScript = join(scratch, "screens.json");
   writeFileSync(runScript, JSON.stringify({ steps }));
@@ -41,9 +50,9 @@ test("headless CLI selects synthetic files, applies a filter and opens the comma
   assert.equal(result.ok, true);
   assert.deepEqual(
     result.checkpoints.map(({ name }) => name),
-    ["selected-files", "filtered-files", "command-palette"],
+    ["selected-files", "filtered-files", "command-palette", "viewer-window"],
   );
-  const [selected, filtered, palette] = result.checkpoints;
+  const [selected, filtered, palette, viewer] = result.checkpoints;
   for (const { screenshot } of result.checkpoints) {
     assert.equal(readFileSync(join(output, screenshot)).subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
   }
@@ -51,6 +60,8 @@ test("headless CLI selects synthetic files, applies a filter and opens the comma
   assert.match(read(filtered.snapshot), /row .*invoice-wire-transfer/);
   assert.equal(read(filtered.snapshot).match(/button "행 메뉴"/g)?.length, 1);
   assert.match(read(palette.snapshot), /dialog "명령 팔레트"/);
+  assert.match(read(viewer.snapshot), /메인 창의 선택을 따라갑니다/);
+  assert.match(read(viewer.snapshot), /heading "invoice-wire-transfer\.txt"/);
   const network = JSON.parse(read("network.json"));
   assert.ok(network.some(({ path, status }) => /\/api\/runs\/[^/]+\/files$/.test(path) && status === 200));
   assert.ok(network.every((entry) => !Object.hasOwn(entry, "headers") && !entry.path.includes("?")));

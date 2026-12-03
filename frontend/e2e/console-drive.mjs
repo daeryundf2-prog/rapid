@@ -218,9 +218,9 @@ async function drive() {
         },
         { origin: base, credential: token },
       );
+    context.setDefaultTimeout(12_000);
+    context.setDefaultNavigationTimeout(30_000);
     page = await context.newPage();
-    page.setDefaultTimeout(12_000);
-    page.setDefaultNavigationTimeout(30_000);
     context.on("console", (message) => {
       if (message.type() === "error") errors.push({ type: "console", message: redact(message.text()) });
     });
@@ -252,7 +252,7 @@ async function drive() {
     await page.goto(`${base}/v2/`);
     for (const [index, step] of compileScenario(scenario, features, runId).entries()) {
       currentStep = `Step ${index + 1} (${step.action} ${step.feature})`;
-      await performStep(page, step, { base, output, result, redact });
+      page = await performStep(page, step, { base, output, result, redact });
     }
     result.ok = true;
   } catch (error) {
@@ -289,13 +289,13 @@ try {
 JSON script: {"steps": [...]} (see frontend/e2e/scenarios/files.json).
 Set "session": "guest" to capture the unauthenticated screen.token form.
 Each step names an action and feature from frontend/feature-map.json:
-  open       visit a screen route and wait for its selector
+  open       visit a screen route; screen.viewer-window opens the selected row in its popup
   click      click the mapped control
   filter     fill the field with value and press Enter
   selectRows check rows by one-based data indices, e.g. "rows": [1, 2]
   shortcut   press the mapped shortcut
   checkpoint save a screenshot and accessibility snapshot with a unique name;
-             optionally wait for contains text in the feature
+             optionally wait for contains text and a positive rowCount on grid.rows
 Use params for selector/route placeholders, within for a parent feature, or occurrence
 for a one-based match on repeated elements. At least one checkpoint is required.`);
   else await drive();

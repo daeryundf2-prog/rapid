@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { runInNewContext } from "node:vm";
 import { compileScenario, performStep } from "./drive-actions.mjs";
 
 const features = {
@@ -134,6 +135,53 @@ test("the shipped file checkpoint rejects an ignored filter with a matching and 
   matches.pop();
   await performStep(page, step, options);
   assert.equal(options.result.checkpoints.length, 1);
+});
+
+test("opening the viewer waits for its popup to receive the main window's selected row", async () => {
+  const map = JSON.parse(readFileSync(new URL("../feature-map.json", import.meta.url)));
+  const [open, click, shortcut] = compileScenario(
+    {
+      steps: [
+        { action: "open", feature: "screen.viewer-window" },
+        { action: "click", feature: "viewer-popout" },
+        { action: "shortcut", feature: "command.viewer.popout" },
+        { action: "checkpoint", feature: "popout-status", name: "viewer" },
+      ],
+    },
+    map.features,
+    "synthetic",
+  );
+  const events = [];
+  let receivedRow = null;
+  const popup = {
+    waitForFunction: (predicate, expectedRow) => {
+      const document = { querySelector: () => ({ getAttribute: () => receivedRow }) };
+      assert.ok(
+        runInNewContext(`(${predicate})(expectedRow)`, { document, expectedRow }),
+        "row not received",
+      );
+    },
+    getByTestId: () => ({ waitFor: () => {} }),
+  };
+  const main = {
+    url: () => "http://localhost/v2/#/case/synthetic/explore/files?row=files%7C%7C%2Fcandidates%2F3%7C",
+    opener: () => null,
+    getByTestId: (id) => ({ click: () => events.push(id), waitFor: () => {} }),
+    keyboard: { press: (keys) => events.push(keys) },
+    goto: () => events.push("orphan navigation"),
+    waitForEvent: (name) => {
+      events.push(name);
+      return popup;
+    },
+  };
+  await assert.rejects(performStep(main, open, { base: "http://localhost" }), /row not received/);
+  receivedRow = "/candidates/2";
+  await assert.rejects(performStep(main, open, { base: "http://localhost" }), /row not received/);
+  receivedRow = "/candidates/3";
+  assert.equal(await performStep(main, open, { base: "http://localhost" }), popup);
+  assert.equal(await performStep(main, click, {}), popup);
+  assert.equal(await performStep(main, shortcut, {}), popup);
+  assert.deepEqual(events, [...Array(4).fill(["popup", "viewer-popout"]).flat(), "popup", "Control+Shift+V"]);
 });
 
 test("a transient empty grid cannot satisfy the count while later unfiltered rows satisfy the text", async (t) => {

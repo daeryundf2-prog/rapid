@@ -1,6 +1,7 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect } from "@playwright/test";
+import { decodeRowRef } from "../src/contracts/rowRef.ts";
 
 const fields = {
   open: [],
@@ -109,18 +110,45 @@ export async function checkpoint(page, output, result, name, redact) {
   result.checkpoints.push({ name, screenshot, snapshot });
 }
 
+async function openViewerWindow(page, activate) {
+  const opener = await page.opener();
+  const host = opener ?? page;
+  const encoded = /[?&]row=([^&]+)/.exec(new URL(host.url()).hash)?.[1];
+  const row = decodeRowRef(encoded);
+  if (!row) throw new Error("Select a grid row before opening the viewer window");
+  let popup = page;
+  if (!opener) {
+    [popup] = await Promise.all([host.waitForEvent("popup"), activate()]);
+  }
+  // Only state from the main window populates this locator in the popout.
+  await popup.waitForFunction(
+    (locator) => document.querySelector(".popout-main")?.getAttribute("data-row") === locator,
+    row.locator,
+  );
+  return popup;
+}
+
 export async function performStep(page, step, options) {
+  const viewerScreen = step.feature === "screen.viewer-window";
+  if (step.action === "open") {
+    if (viewerScreen) page = await openViewerWindow(page, () => page.getByTestId("viewer-popout").click());
+    else page = (await page.opener()) ?? page;
+  }
   const scope = step.scope ? locate(page, step.scope) : page;
   const matches = locate(scope, step.selector);
   const target = step.occurrence === undefined ? matches : matches.nth(step.occurrence - 1);
+  const activatesViewer = step.feature === "viewer-popout" || step.feature === "command.viewer.popout";
   switch (step.action) {
     case "open":
-      await page.goto(new URL(step.route, options.base).href);
+      if (!viewerScreen) await page.goto(new URL(step.route, options.base).href);
       await target.waitFor({ state: "visible" });
       break;
-    case "click":
+    case "click": {
+      if (activatesViewer) return openViewerWindow(page, () => target.click());
+      const opener = step.feature === "popout-return" ? await page.opener() : null;
       await target.click();
-      break;
+      return opener ?? page;
+    }
     case "filter":
       await target.fill(step.value);
       await target.press("Enter");
@@ -142,9 +170,12 @@ export async function performStep(page, step, options) {
       }
       break;
     }
-    case "shortcut":
-      await page.keyboard.press(step.keys.replace(/^Ctrl\+/, "Control+"));
+    case "shortcut": {
+      const press = () => page.keyboard.press(step.keys.replace(/^Ctrl\+/, "Control+"));
+      if (activatesViewer) return openViewerWindow(page, press);
+      await press();
       break;
+    }
     case "checkpoint": {
       if (step.rowCount !== undefined) {
         const rows = target.and(page.locator("[data-row-key][data-index]"));
@@ -169,4 +200,5 @@ export async function performStep(page, step, options) {
       break;
     }
   }
+  return page;
 }
