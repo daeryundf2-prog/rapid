@@ -8,6 +8,7 @@ import dataclasses
 import hashlib
 import json
 import os
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -446,6 +447,17 @@ class ShellbagsResolveOnceParityTests(unittest.TestCase):
             self.assertEqual(self.assert_parity(Path(temp) / "missing" / "NTUSER.DAT"), [])
 
 
+def _link_cache_directory(link: Path, target: Path) -> None:
+    try:
+        link.symlink_to(target, target_is_directory=True)
+    except OSError as exc:
+        if getattr(exc, "winerror", None) != 1314:
+            raise
+        import _winapi
+
+        _winapi.CreateJunction(str(target), str(link))
+
+
 class WebcacheBaseResolveOnceParityTests(unittest.TestCase):
     CASES = (
         ("ABCD1234WXYZ5678", 0, "ok[1].gif"),
@@ -505,6 +517,9 @@ class WebcacheBaseResolveOnceParityTests(unittest.TestCase):
         return webcache
 
     def test_content_row_hash_follows_retargeted_base(self) -> None:
+        self.assert_retargeted_content_hashes()
+
+    def assert_retargeted_content_hashes(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             database = root / "WebCache" / "WebCacheV01.dat"
@@ -515,17 +530,34 @@ class WebcacheBaseResolveOnceParityTests(unittest.TestCase):
                 folder = root / version / "ABCD1234"
                 folder.mkdir(parents=True)
                 (folder / "sample.bin").write_bytes(version.encode())
-            link.symlink_to(root / "first", target_is_directory=True)
+            _link_cache_directory(link, root / "first")
             bases = content_base_dirs(database)
             for version in ("first", "second"):
                 if version == "second":
-                    link.unlink()
-                    link.symlink_to(root / version, target_is_directory=True)
+                    if link.is_symlink():
+                        link.unlink()
+                    else:
+                        link.rmdir()  # Remove the junction, preserving its target.
+                    _link_cache_directory(link, root / version)
                 *_, fields = map_container_row(
                     database, "browser-cache-entry", "Content", row, secure_dirs="ABCD1234", base_dirs=bases
                 )
                 self.assertEqual(fields["body_status"], "hashed", version)
                 self.assertEqual(fields["body_sha256"], hashlib.sha256(version.encode()).hexdigest(), version)
+
+    def test_content_hash_when_symlink_privilege_is_missing(self) -> None:
+        denied = PermissionError("synthetic symlink privilege denial")
+        denied.winerror = 1314
+        with mock.patch.object(Path, "symlink_to", side_effect=denied):
+            if sys.platform == "win32":
+                self.assert_retargeted_content_hashes()
+            else:
+                # Exercise the same directory redirection and hash checks on POSIX.
+                winapi = mock.Mock()
+                winapi.CreateJunction.side_effect = lambda target, link: os.symlink(target, link, target_is_directory=True)
+                with mock.patch.dict(sys.modules, {"_winapi": winapi}):
+                    self.assert_retargeted_content_hashes()
+                self.assertEqual(winapi.CreateJunction.call_count, 2)
 
     def test_resolve_content_file_matches_old(self) -> None:
         for ie in ("dir", "symlink", "loop", "missing"):
