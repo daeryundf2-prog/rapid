@@ -915,9 +915,10 @@ def _run_triage_stages(
         else None
     )
     identity_blockers = (
-        fingerprint_reuse_blockers(previous_fingerprint, current_fingerprint) if previous_fingerprint is not None else []
+        fingerprint_reuse_blockers(previous_fingerprint, current_fingerprint)
+        if previous_fingerprint is not None else ["previous fingerprint is missing or unreadable"]
     )
-    fingerprint_changed = previous_fingerprint is not None and not incremental_fingerprints_equivalent(
+    fingerprint_changed = previous_fingerprint is None or not incremental_fingerprints_equivalent(
         previous_fingerprint,
         current_fingerprint,
     )
