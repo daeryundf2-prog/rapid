@@ -190,8 +190,7 @@ class SnapshotRun:
 
     @contextmanager
     def observe_phone_snapshot(self, path):
-        # Phone Link checks the copied DB internally. Observe the real snapshot digest
-        # for the same connection the collector consumes; the rows carry only the path.
+        # Observe the copied DB used by this connection, including for path-only rows.
         with sqlite_snapshot.open_sqlite_snapshot(path, provenance=self.phone_snapshot) as db:
             yield db
 
@@ -276,8 +275,12 @@ class SnapshotRun:
                 continue
             markers = row_markers(self.kind, details)
             digest = receipt if kind == "eventlog-event" else source_digest(details)
-            if kind == "phone-link-message" and self.phone_snapshot:
-                digest = self.phone_snapshot["files"][0]["sha256"]
+            if kind == "phone-link-message":
+                snapshot_digest = self.phone_snapshot["files"][0]["sha256"]
+                if digest is not None:
+                    case.assertEqual(digest, snapshot_digest, kind)
+                digest = details.get("source_sha256", snapshot_digest)
+                case.assertEqual(digest, snapshot_digest, kind)
             if types is None and (not markers or not digest):
                 continue  # stable controls identify which row types carry both facts
             case.assertEqual(source, self.path, kind)
