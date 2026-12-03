@@ -1,7 +1,9 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { CommandButton } from "../commands/CommandButton";
 import { registerCommand, resetCommandRegistry } from "../commands/registry";
 import { KEY_MAP } from "../contracts/command";
+import { registerCaseCommands } from "../features/case/commands";
 import { resetAppStore, useAppStore } from "../state/store";
 import { CommandPalette } from "./CommandPalette";
 import { HelpOverlay } from "./HelpOverlay";
@@ -42,11 +44,47 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   resetCommandRegistry();
   document.body.innerHTML = "";
 });
 
 describe("CommandPalette", () => {
+  it.each(["button", "palette"])("submits one sample request when %s starts it", async (first) => {
+    let finish!: (reply: Response) => void;
+    const request = new Promise<Response>((resolve) => {
+      finish = resolve;
+    });
+    const post = vi.fn(() => request);
+    vi.stubGlobal("fetch", post);
+    registerCaseCommands({ reportCandidates: 0 });
+    render(
+      <>
+        <CommandButton command="case.sample" />
+        <CommandPalette />
+      </>,
+    );
+    const button = screen.getByRole("button", { name: "샘플 케이스 실행" });
+    function enterSample() {
+      act(() => useAppStore.getState().setOverlay("palette", true));
+      fireEvent.change(input(), { target: { value: "샘플 케이스 실행" } });
+      fireEvent.keyDown(input(), { key: "Enter" });
+    }
+    if (first === "button") {
+      fireEvent.click(button);
+      enterSample();
+    } else {
+      enterSample();
+      fireEvent.click(button);
+    }
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(post).toHaveBeenCalledWith("/api/sample-case/run", expect.objectContaining({ method: "POST" }));
+    expect(button.getAttribute("aria-busy")).toBe("true");
+    await act(async () => finish(Response.json({ run: { run_id: "sample-run" } })));
+    expect(button.hasAttribute("aria-busy")).toBe(false);
+    expect(useAppStore.getState().route.runId).toBe("sample-run");
+  });
+
   it("is a labelled modal dialog with a combobox driving a grouped listbox", () => {
     setup();
     const dialog = screen.getByRole("dialog");

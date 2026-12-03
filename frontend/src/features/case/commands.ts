@@ -116,6 +116,7 @@ export function buildCaseCommands(facts: CaseCommandFacts): Command[] {
     },
     {
       id: "case.sample",
+      pendingTarget: () => null, // The sample endpoint is shared across runs.
       label: "샘플 케이스 실행",
       group: "case",
       icon: "package",
