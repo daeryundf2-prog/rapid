@@ -32,12 +32,12 @@ import { baseName, currentTimezone, str } from "./columns/common";
 export type BatchAction = MarkAction | "tag" | "extract" | UnmarkAction;
 
 /**
- * Undo of a pressed review toggle: "clear-review" puts the status back to the case DB's
- * `unreviewed` (core/case.py REVIEW_STATUSES); "remove-from-report" clears include_in_report.
+ * WHY: The case DB stores an undecided verdict as `unreviewed` (core/case.py REVIEW_STATUSES). Report
+ * inclusion is a separate flag.
  */
 export type UnmarkAction = "clear-review" | "remove-from-report";
 
-/** The undo of a pressed mark (bookmark tags are not removed here). */
+/** WHY: Clearing a verdict must preserve bookmark tags, which may have been assigned independently. */
 export function unmarkActionOf(action: string): UnmarkAction | null {
   if (action === "relevant" || action === "needs-review" || action === "excluded") return "clear-review";
   if (action === "include-in-report") return "remove-from-report";
@@ -56,16 +56,25 @@ export const MARK_LABELS: Record<BatchAction, string> = {
   "remove-from-report": "보고서 포함 해제",
 };
 
-/** Max rows per extract request (API limit). */
+/** WHY: The extraction API accepts at most 500 evidence rows per request. */
 export const EXTRACT_LIMIT = 500;
 
-/** Bookmark API target (`source` alias + JSON pointer) for a grid row, or null when unknown. */
+/**
+ * WHY: A bookmark identifies a source record by its source alias and JSON pointer. A row without that
+ * address cannot be bookmarked.
+ */
 export function bookmarkTarget(row: GridRow): { source: string; pointer: string } | null {
   const raw = row.fields.pointer ? str(row.fields.pointer) : row.ref.locator;
-  // Search rows may carry "docs-index:/results/3"; the pointer is the part after the scheme.
+  /*
+   * WHY: A search locator such as "docs-index:/results/3" includes a scheme outside the source record’s
+   * JSON pointer.
+   */
   const pointer = raw.includes(":/") ? raw.slice(raw.indexOf(":/") + 1) : raw;
   if (!pointer.startsWith("/")) return reviewRowTarget(row);
-  // docs.json lists every document under `candidates` (parser-quality r1): same prefix as files.
+  /*
+   * WHY: The docs.json format shares the /candidates/ prefix with files (parser-quality r1), so the
+   * collection disambiguates them.
+   */
   if (row.ref.collection === "docs") return { source: "docs", pointer };
   if (pointer.startsWith("/candidates/")) return { source: "files", pointer };
   if (pointer.startsWith("/results/")) return { source: "docs", pointer };
@@ -78,7 +87,10 @@ export function bookmarkTarget(row: GridRow): { source: string; pointer: string 
   return null;
 }
 
-/** Review-board rows are bookmarks already; re-target them via their recorded source. */
+/**
+ * WHY: A review-board bookmark points back to its original source record. Its board address identifies a
+ * different row.
+ */
 function reviewRowTarget(row: GridRow): { source: string; pointer: string } | null {
   if (row.ref.collection !== "review") return null;
   const pointer = str(row.fields.pointer);
@@ -119,14 +131,15 @@ function markBody(action: BatchAction, tag?: string): MarkPayload {
   }
 }
 
-/** Optimistic row transform applied immediately; rolled back on failure. */
+/** WHY: The pending verdict must show the same status and report membership that the server will store. */
 export function optimisticPatch(action: BatchAction, tag?: string): (row: GridRow) => GridRow {
   return (row) => {
     switch (action) {
       case "relevant":
       case "needs-review":
-      case "excluded":
         return { ...row, reviewStatus: action as ReviewStatus };
+      case "excluded":
+        return { ...row, reviewStatus: action, fields: { ...row.fields, includeInReport: false } };
       case "include-in-report":
         return {
           ...row,
@@ -158,11 +171,14 @@ function isCaseDbRow(row: GridRow): boolean {
   return typeof row.ref.caseDbId === "number" && typeof row.fields.targetType === "string";
 }
 
-/** Run-output locator of a row as the case DB resolves it (`collection` + `kind` + `locator`). */
+/**
+ * WHY: The case DB needs the collection, kind and locator to distinguish source records with the same JSON
+ * pointer.
+ */
 export function reviewLocatorTarget(
   row: GridRow,
 ): { collection: string; kind: string; locator: string } | null {
-  // Analysis result rows: the case DB maps `{collection:"analysis", kind:<analysis_id>, locator:"/rows/<n>"}`.
+  // WHY: Each analysis uses its own /rows/ namespace, so the analysis ID is part of row identity.
   if (row.ref.collection === "analysis") {
     return row.ref.kind && row.ref.locator.startsWith("/rows/")
       ? { collection: "analysis", kind: row.ref.kind, locator: row.ref.locator }
@@ -180,7 +196,6 @@ export function reviewLocatorTarget(
   return { collection: target.source, kind: "", locator: target.pointer };
 }
 
-/** The review-batch target for a row: its case-db id, else its run-output locator; null when neither is known. */
 export function reviewTargetOf(row: GridRow): ReviewBatchTarget | null {
   if (isCaseDbRow(row))
     return { target_type: str(row.fields.targetType), target_id: String(row.ref.caseDbId) };
@@ -197,7 +212,7 @@ async function inChunks<T>(items: T[], size: number, work: (item: T) => Promise<
   }
 }
 
-/** Where a mark was stored: the run's case DB (canonical) or case.json bookmarks (fallback). */
+/** WHY: The examiner needs the store that actually recorded the verdict to retrieve it later. */
 export type ReviewStore = "case-db" | "bookmarks";
 
 export interface ApplyResult {
@@ -205,48 +220,51 @@ export interface ApplyResult {
   extract?: RunExtractResult;
   store?: ReviewStore;
   /**
-   * Case-DB writes: per row (same order), the version of the mark this write stored. A later write
-   * that must not overwrite someone else's change since (an undo) passes it back as `expected`.
+   * WHY: Undo needs the version each verdict wrote to detect subsequent edits. Versions follow the request
+   * row order.
    */
   versions?: Array<number | undefined>;
 }
 
 /**
- * Per row (same order), the version of the mark the examiner saw when the edit began (F14, P1-1):
- * a write refuses (409 + conflict prompt) when the stored mark changed since. `undefined` for a row
- * = no check. Take it with `pinExpected` when a form opens, or from a previous `ApplyResult.versions`.
+ * WHY: F14/P1-1 pins the verdict versions the examiner saw when editing began. A changed version produces
+ * a 409. A row with an unknown version has no such check.
  */
 export type ExpectedVersions = ReadonlyArray<number | undefined>;
 
-/** Options of a review write. */
 export interface ApplyOptions {
-  /** Pinned versions (`pinExpected`); omitted = the versions drawn on `rows` right now. */
+  /**
+   * WHY: An edit form can pin verdict versions when it opens. An immediate action uses the versions
+   * displayed at the time of the action.
+   */
   expected?: ExpectedVersions;
 }
 
-/** Toast suffix that tells the analyst a mark went to the case.json fallback, not the case DB. */
+/**
+ * WHY: A case.json bookmark and a case DB verdict have different storage locations. The examiner needs a
+ * notice when the bookmark was used.
+ */
 export const BOOKMARK_FALLBACK_NOTICE = "케이스 DB를 만들 수 없어 case.json 북마크에 저장했습니다";
 
 export function storeNotice(result: ApplyResult): string {
   return result.store === "bookmarks" ? ` (${BOOKMARK_FALLBACK_NOTICE})` : "";
 }
 
-// ---- case DB handle (ensure once per run) ----------------------------------
-
 const caseDbHandles = new Map<string, Promise<CaseDbHandle | null>>();
-/** Runs whose ensure call has settled (the handle is known; marks apply without waiting). */
 const settledRuns = new Set<string>();
 
-/** Forget cached handles (tests; a run re-import). */
+/** WHY: Reimporting a run can replace the database holding its verdicts, invalidating the cached handle. */
 export function resetCaseDbHandles(): void {
   caseDbHandles.clear();
   settledRuns.clear();
 }
 
-/** Shown while POST /case-db/ensure is still running (first import can take minutes). */
+/**
+ * WHY: A first import can take minutes. Queuing a verdict warrants a different status from confirming that
+ * it was written.
+ */
 export const CASE_DB_PREPARING_NOTICE = "케이스 DB 준비 중… 완료되면 표시가 적용됩니다";
 
-/** Immediate feedback for a mark that waits on the case DB: one polite sentence + the status-bar notice. */
 function notifyPreparing(): void {
   announce(CASE_DB_PREPARING_NOTICE);
   useAppStore.getState().showNotice(CASE_DB_PREPARING_NOTICE);
@@ -257,9 +275,8 @@ function apiReason(error: ApiError): string {
 }
 
 /**
- * The run's case DB handle via POST /case-db/ensure, once per run. Resolves null
- * when the server says no case DB can be created for this run (4xx); network and
- * 5xx errors reject so the mark fails visibly instead of silently falling back.
+ * WHY: An unavailable case DB can redirect a verdict to case.json. Authentication, network and server
+ * failures must remain visible to the examiner.
  */
 function caseDbHandle(runId: string): Promise<CaseDbHandle | null> {
   const cached = caseDbHandles.get(runId);
@@ -272,7 +289,6 @@ function caseDbHandle(runId: string): Promise<CaseDbHandle | null> {
     (error: unknown) => {
       caseDbHandles.delete(runId);
       if (error instanceof ApiError && error.status < 500 && error.status !== 401) {
-        // Same fallback as before (case.json bookmarks), but say why.
         announce(`케이스 DB를 만들 수 없습니다(${apiReason(error)}). ${BOOKMARK_FALLBACK_NOTICE}`);
         return null;
       }
@@ -283,22 +299,18 @@ function caseDbHandle(runId: string): Promise<CaseDbHandle | null> {
   return pending;
 }
 
-// ---- change listeners (react-query invalidation lives in the app) ----------
-
 type ReviewListener = (runId: string, store: ReviewStore) => void;
 const listeners = new Set<ReviewListener>();
 
-/** Subscribe to applied review marks/notes (the app invalidates review-counts / review-map). */
+/** WHY: Review counts and overlays must reflect the store that recorded the verdict. */
 export function onReviewApplied(listener: ReviewListener): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);
 }
 
 /**
- * Apply a review mark to rows. The run's case DB is the canonical store:
- * ensure it once per run, then POST /api/case-db/review-batch with each row's
- * case-db id or run-output locator (the server resolves locators to rows). Only
- * when no case DB can be created does the mark go to the case.json bookmarks.
+ * WHY: The case DB is the canonical verdict store. Its batch endpoint resolves source locators to rows. A
+ * run without a case DB can still record addressable rows as case.json bookmarks.
  */
 export async function applyReviewAction(
   runId: string,
@@ -340,7 +352,10 @@ export async function applyReviewAction(
   return result;
 }
 
-/** Telemetry action of a review mark (the approved enum: tag | untag | bookmark | relevant | irrelevant). */
+/**
+ * WHY: The telemetry schema uses a fixed action vocabulary across review surfaces, including different
+ * controls for the same mark.
+ */
 export function tagActionOf(action: Exclude<BatchAction, "extract">): TagAction {
   switch (action) {
     case "tag":
@@ -369,13 +384,16 @@ function tagSurfaceOf(rows: readonly GridRow[]): TagSurface {
   return collection === "search" || collection === "timeline" ? collection : "grid";
 }
 
-/** The rows' artifact kind (collection id for kind-less rows); "mixed" when they differ. */
+/** WHY: Reporting a single artifact kind for a heterogeneous selection would misattribute the batch. */
 function uniformKind(rows: readonly GridRow[]): string {
   const kinds = new Set(rows.map((row) => row.ref.kind ?? row.ref.collection));
   return kinds.size === 1 ? ([...kinds][0] ?? "other") : "mixed";
 }
 
-/** Save one free-text note (X5) on every row; same store routing as review marks. */
+/**
+ * WHY: A review note (X5) belongs to each selected source record and follows the same storage rules as its
+ * verdict.
+ */
 export async function applyNote(
   runId: string,
   rows: GridRow[],
@@ -408,10 +426,9 @@ function caseDbMark(action: BatchAction, tag?: string): ReviewMarkBody {
 }
 
 /**
- * The write was refused (409, F14): another examiner changed a mark after this console read it.
- * Nothing was written; the conflict prompt (ReviewToolsHost) asks what to do. `choice` settles
- * with the examiner's answer once the prompt's write is done: a form keeps its text on "keep"
- * (review P3-4) and treats "mine" as saved.
+ * WHY: A 409 (F14) means another examiner changed the verdict before this write. The form waits for the
+ * conflict prompt to finish its write. Choosing “keep” preserves the draft, while “mine” marks it saved
+ * (P3-4).
  */
 export class ReviewConflictError extends Error {
   readonly conflicts: ReviewConflict[];
@@ -429,7 +446,7 @@ export class ReviewConflictError extends Error {
   }
 }
 
-/** Where a row's write goes, for its versions: its case-DB target, else its locator. */
+/** WHY: Pending verdict versions follow the stored row identity, which may be known only by its run locator. */
 function markAddress(target: ReviewBatchTarget): MarkAddress {
   return "target_type" in target
     ? { target: `${target.target_type}:${target.target_id}` }
@@ -437,10 +454,9 @@ function markAddress(target: ReviewBatchTarget): MarkAddress {
 }
 
 /**
- * What each row's write expects right now: the version drawn on the row (`fields.markVersion`, set
- * by the review-map overlay and the board), else the newest version the console knows. Call it
- * when an edit begins and pass the result as `expected` (P1-1): a review-map reload while the form
- * is open must not move it.
+ * WHY: A review-map refresh during an edit must not advance the verdict version the examiner agreed to
+ * change (P1-1). Pin the displayed version at edit start, using the latest known version when the row
+ * carries none.
  */
 export function pinExpected(runId: string, rows: readonly GridRow[]): ExpectedVersions {
   return rows.map((row) => {
@@ -462,9 +478,8 @@ function sameTarget(conflict: ReviewConflict, target: ReviewBatchTarget): boolea
 }
 
 /**
- * Record the versions a successful write of this console stored (review-batch marks, or a tag
- * batch's `marks`), so its next write on those rows does not conflict with itself (P3-2). A mark
- * names its own locator, or `targets[i]` does (review-batch answers keep them in step).
+ * WHY: A subsequent edit must recognize this console’s own verdict version (P3-2). The locator comes from
+ * the mark or from the target at the same index in the batch response.
  */
 export function rememberWrite(
   runId: string,
@@ -491,11 +506,6 @@ export function rememberWrite(
   return written;
 }
 
-/**
- * POST the marks; a 409 `review-conflict` opens the conflict prompt and rejects with
- * ReviewConflictError (nothing was written). The prompt's choices post again from here.
- * Resolves with the stored version per target.
- */
 async function postChecked(
   runId: string,
   handle: CaseDbHandle,
@@ -514,7 +524,10 @@ async function postChecked(
     const choice = openConflictPrompt(runId, handle, targets, rows, mark, label, conflicts);
     throw new ReviewConflictError(conflicts, currentTimezone(), choice);
   }
-  // The answer lists case-DB targets before resolved locators: match each request target by address.
+  /*
+   * WHY: The batch response lists case-DB targets before resolved locators. Row identity restores the
+   * request order.
+   */
   const written = rememberWrite(runId, answer);
   return targets.map((target) => {
     const address = markAddress(target);
@@ -543,7 +556,10 @@ function openConflictPrompt(
   const choice = new Promise<ConflictChoice>((resolve) => {
     settle = resolve;
   });
-  // "내 판정으로" met a third change: its own prompt replaces this one and answers for it.
+  /*
+   * WHY: A third edit can open a fresh verdict conflict. The replacement prompt must resolve the original
+   * choice.
+   */
   let followed = false;
   useReviewConflict.getState().open({
     runId,
@@ -553,17 +569,20 @@ function openConflictPrompt(
     action: label,
     ...(typeof mark.note === "string" ? { mine: { note: mark.note } } : {}),
     resolve: async (picked) => {
-      // Either way the examiner has now seen the current marks: a pin on the version this write
-      // expected means the reported one from here on (no second prompt for the same change).
+      /*
+       * WHY: The examiner has now seen the conflicting verdict version. Future writes can use that version
+       * as their expectation.
+       */
       for (const target of targets) {
         const conflict = conflictOf(target);
         if (conflict && "expected_version" in target && typeof target.expected_version === "number")
           noteSeenVersion(runId, markAddress(target), target.expected_version, conflict.current.version);
       }
       if (picked === "mine") {
-        // Overwrite exactly the versions the conflict reported; a third change conflicts again. A Z
-        // write no longer undoes the current verdict there (another examiner's is), so it goes out as an
-        // ordinary write without `undo_of_version` (the server takes only the current version; P3-D1).
+        /*
+         * WHY: P3-D1 permits undo only against the current verdict. Overwriting another examiner’s
+         * decision is a new write against the version shown in the conflict prompt.
+         */
         const again = targets.map((target) => {
           const conflict = conflictOf(target);
           if (!conflict) return target;
@@ -588,7 +607,6 @@ function openConflictPrompt(
             : "다른 판정을 그대로 두었습니다.",
         );
       }
-      // Either way the console shows the stored marks now.
       for (const listener of listeners) listener(runId, "case-db");
       settle(picked);
     },
@@ -605,28 +623,37 @@ async function applyBody(
   rows: GridRow[],
   body: MarkPayload,
   mark: ReviewMarkBody,
-  // What the conflict prompt calls this write; callers that restore or replay marks keep the default.
+  /*
+   * WHY: The conflict prompt names the pending verdict action so the examiner knows which change they are
+   * resolving.
+   */
   label = "판정",
   expected?: ExpectedVersions,
-  // Z: per row, the verdict version this write undoes (the history records an undo; re-review P2).
+  /*
+   * WHY: The verdict history needs the original version to attribute an undo to the decision it reverses
+   * (re-review P2).
+   */
   undoOf?: ExpectedVersions,
 ): Promise<ApplyResult> {
   const targets = rows.map(reviewTargetOf);
   const unresolved = targets.filter((t) => t === null).length;
   if (unresolved > 0) throw new Error(`출처 위치를 알 수 없는 행이 ${unresolved}건 있습니다.`);
-  // Queue on the (shared, cached) ensure promise: a mark made while the case DB is still being
-  // prepared is applied when it resolves, never dropped; the analyst hears that right away.
+  // WHY: A verdict entered during case import still belongs in that run’s database once it becomes available.
   const pending = caseDbHandle(runId);
   if (!settledRuns.has(runId)) notifyPreparing();
   const handle = await pending;
   let store: ReviewStore;
   let versions: Array<number | undefined> | undefined;
   if (handle) {
-    // The configured review author (AXIOM E3) rides on every mark; "web-ui" when unset.
+    /*
+     * WHY: Each verdict needs reviewer attribution (E3), including the web-ui default when no author was
+     * configured.
+     */
     const authored: ReviewMarkBody = { ...mark, reviewer: currentReviewer() };
-    // F14 / P1-1: each target carries the version the examiner saw (pinned when the edit began,
-    // moved only by this console's own writes), so another examiner's newer decision is never
-    // overwritten silently (no version known → no check, the old behaviour).
+    /*
+     * WHY: F14/P1-1 protects newer verdicts from silent overwrites. The version pin advances only for
+     * edits this console observed.
+     */
     const pins = expected ?? pinExpected(runId, rows);
     const checked = (targets as ReviewBatchTarget[]).map((target, index) => {
       const version = resolvePin(runId, markAddress(target), pins[index]);
@@ -660,26 +687,20 @@ async function applyBody(
   };
 }
 
-// ---- review tools (AXIOM E3) ---------------------------------------------
-
-/**
- * The run's case DB handle (POST /case-db/ensure once per run, shared with the marks above);
- * null when the server says no case DB can be created for this run.
- */
 export function ensureRunCaseDb(runId: string): Promise<CaseDbHandle | null> {
   const pending = caseDbHandle(runId);
   if (!settledRuns.has(runId)) notifyPreparing();
   return pending;
 }
 
-/** Tell the listeners (review-map / review-counts invalidation) that marks of the run changed. */
 export function notifyReviewApplied(runId: string): void {
   for (const listener of listeners) listener(runId, "case-db");
 }
 
-// ---- undo (design-viewer-keys F17) ------------------------------------------
-
-/** Which review fields an action changed, so its undo puts exactly those back. */
+/**
+ * WHY: F17 undo must preserve verdict fields an independent edit could have changed since the original
+ * action.
+ */
 export function changedReviewFields(action: BatchAction): {
   status: boolean;
   report: boolean;
@@ -691,7 +712,7 @@ export function changedReviewFields(action: BatchAction): {
     case "clear-review":
       return { status: true, report: false, tags: false };
     case "excluded":
-      // 제외 also takes the row out of the report (markBody above).
+      // WHY: Excluding evidence also removes it from the report. Undo needs both prior values.
       return { status: true, report: true, tags: false };
     case "include-in-report":
     case "remove-from-report":
@@ -706,33 +727,35 @@ export function changedReviewFields(action: BatchAction): {
 
 const EXCLUSIVE_STATUSES: ReadonlySet<string> = new Set(["relevant", "needs-review", "excluded"]);
 
-/** The exclusive review status of a row as the case DB stores it (`unreviewed` when none). */
+/**
+ * WHY: The case DB stores the exclusive verdict separately from report membership and uses `unreviewed`
+ * for an undecided row.
+ */
 export function storedStatusOf(row: GridRow): string {
   return row.reviewStatus && EXCLUSIVE_STATUSES.has(row.reviewStatus) ? row.reviewStatus : "unreviewed";
 }
 
-/** True when the row is in the report (the flag, or the derived `include-in-report` status). */
+/**
+ * WHY: Imported rows can represent report membership with a flag or a derived status. Undo must preserve
+ * either representation of the evidence selection.
+ */
 export function inReportOf(row: GridRow): boolean {
   return row.fields.includeInReport === true || row.reviewStatus === "include-in-report";
 }
 
-/** What a Z undo did: rows written, and the conflicts the examiner chose to keep (not undone). */
+/**
+ * WHY: Undo callers must preserve any verdict the examiner explicitly chose to keep during conflict
+ * resolution.
+ */
 export interface RestoreResult extends ApplyResult {
   kept: ReviewConflict[];
 }
 
 /**
- * Put rows back to the review state they had before `action` (Z undo): the rows are the
- * snapshots taken before the mark. Rows sharing one previous state go in one request; only the
- * fields the action changed are written (a later note or another field stays).
- *
- * `written` (per row, same order) is the version the verdict itself stored (`ApplyResult.versions`):
- * each row expects it, so a row another examiner changed since answers 409 and the conflict prompt
- * asks (review #106 P1-1); the undo waits for the answer. "그대로 두기" leaves those rows (they come
- * back in `kept`), "내 판정으로 바꾸기" restores them anyway as an ordinary write (it overwrites the
- * other examiner's verdict, not the one Z undoes). The same version goes out as `undo_of_version`,
- * so the history row of the write says it was an undo of that verdict and names the verdict it put
- * back; the actor is whoever pressed Z.
+ * WHY: Undo writes only the fields changed by the original verdict, preserving later notes. Rows with the
+ * same prior values can share a request. The written version identifies both the version to check and the
+ * verdict to reverse in history (#106 P1-1). If another examiner changed it, “keep” returns that row in
+ * `kept`. Choosing “mine” records an ordinary write attributed to the person pressing Z.
  */
 export async function restoreReviewState(
   runId: string,
@@ -783,7 +806,10 @@ export async function restoreReviewState(
       store = result.store;
     } catch (error) {
       if (!(error instanceof ReviewConflictError)) throw error;
-      // The prompt writes the group's other rows (keep) or all of them (mine) itself.
+      /*
+       * WHY: The conflict prompt already writes the accepted rows. Replaying those verdicts here would
+       * create duplicate history.
+       */
       store = "case-db";
       if ((await error.choice) === "keep") kept.push(...error.conflicts);
     }
@@ -791,13 +817,22 @@ export async function restoreReviewState(
   return { applied: previous.length, store, kept };
 }
 
-/** Optimistic undo: the row's review fields as they were in `before`. */
+/**
+ * WHY: A local undo must restore the same verdict fields as the persisted undo, preserving the row’s other
+ * fields.
+ */
 export function restoredPatch(before: GridRow, action: BatchAction): (row: GridRow) => GridRow {
   const changed = changedReviewFields(action);
   return (row) => {
     const next: GridRow = { ...row, fields: { ...row.fields } };
     if (changed.status || changed.report) next.reviewStatus = before.reviewStatus;
-    if (changed.report) next.fields.includeInReport = before.fields.includeInReport;
+    if (changed.report) {
+      if (Object.hasOwn(before.fields, "includeInReport")) {
+        next.fields.includeInReport = before.fields.includeInReport;
+      } else {
+        delete next.fields.includeInReport;
+      }
+    }
     if (changed.tags) next.tags = [...before.tags];
     return next;
   };
