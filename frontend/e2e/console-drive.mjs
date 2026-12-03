@@ -157,6 +157,11 @@ async function drive() {
   process.once("SIGINT", interrupt);
   process.once("SIGTERM", interrupt);
   try {
+    // Playwright's inspector overrides even an explicit headless launch.
+    const debug =
+      process.env.PWDEBUG ?? process.env.npm_config_pwdebug ?? process.env.npm_package_config_pwdebug;
+    if (debug && !["0", "false", "console"].includes(debug))
+      throw new Error("PWDEBUG inspector mode is incompatible with the headless driver");
     const scenario = readJson(resolve(values.script));
     const { features } = readJson(join(harness, "frontend/feature-map.json"));
     compileScenario(scenario, features, "sample"); // reject invalid steps before allocating any resources
