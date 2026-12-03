@@ -30,6 +30,7 @@ from .artifact_store import (
     artifact_record_contract_summary,
     attach_artifact_record_contracts,
 )
+from .collection_scope import provider_decoders
 from .collection_scope import scopes as collection_scopes
 from .collector_errors import (
     NEXT_ACTIONS_KO,
@@ -333,6 +334,7 @@ class _ProviderPump:
         self._error: BaseException | None = None
         self.cancelled = False
         self._collection_scopes = collection_scopes.get()
+        self._decoder_counts = provider_decoders.get()
         self.thread = threading.Thread(target=self._produce, name=f"{PROVIDER_THREAD_PREFIX}{kind}", daemon=True)
 
     def start(self) -> None:
@@ -340,6 +342,7 @@ class _ProviderPump:
 
     def _produce(self) -> None:
         collection_scopes.set(self._collection_scopes)
+        provider_decoders.set(self._decoder_counts)
         with provider_progress_sink(self._on_message):
             self._produce_rows()
 

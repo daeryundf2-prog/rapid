@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import threading
 from collections import Counter
+from collections.abc import Iterator
+from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -12,6 +14,21 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from .collection_index import CollectionIndex
     from .files import _EvidencePathSnapshot
+
+
+DecoderCounts = Counter[tuple[str, str, str, str]]
+# One collection's counter follows its worker into the streaming provider thread.
+provider_decoders: ContextVar[DecoderCounts | None] = ContextVar("provider_decoders", default=None)
+
+
+@contextmanager
+def capture_provider_decoders() -> Iterator[DecoderCounts]:
+    counts = DecoderCounts()
+    token = provider_decoders.set(counts)
+    try:
+        yield counts
+    finally:
+        provider_decoders.reset(token)
 
 
 @dataclass(eq=False)
@@ -25,7 +42,7 @@ class CollectionScope:
     lock: threading.Lock = field(default_factory=threading.Lock)
     index: CollectionIndex | None = None
     active: bool = True
-    decoder_executions: Counter[tuple[str, str, str, str]] = field(default_factory=Counter)
+    decoder_executions: DecoderCounts = field(default_factory=Counter)
 
 
 # Some library callers nest enable/disable. A rootless scope masks an outer
@@ -43,15 +60,19 @@ def record_decoder_execution(role: str, engine: str, fallback_reason: str = "", 
     scope = current_scope()
     if scope is not None:
         with scope.lock:
-            scope.decoder_executions[role, operation, engine, fallback_reason] += 1
+            event = (role, operation, engine, fallback_reason)
+            scope.decoder_executions[event] += 1
+            provider = provider_decoders.get()
+            if provider is not None:
+                provider[event] += 1
 
 
-def decoder_audit_fields() -> dict[str, dict[str, object]]:
+def decoder_audit_fields(provider: DecoderCounts | None = None) -> dict[str, dict[str, object]]:
     scope = current_scope()
     if scope is None:
         return {}
     with scope.lock:
-        counts = scope.decoder_executions.copy()
+        counts = (scope.decoder_executions if provider is None else provider).copy()
     totals: dict[str, Counter[tuple[str, str]]] = {}
     operations: dict[str, dict[str, Counter[tuple[str, str]]]] = {}
     for (role, operation, engine, reason), count in counts.items():
