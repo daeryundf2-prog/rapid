@@ -37,9 +37,12 @@ def drive(repo, tree, scenario, output):
         "--output",
         output,
     ]
-    with subprocess.Popen(
-        command, cwd=repo, env={**os.environ, "RAPIDTRIAGE_NO_BROWSER": "1"}
-    ) as proc:
+    env = {**os.environ, "RAPIDTRIAGE_NO_BROWSER": "1"}
+    interpreter = env.get("RAPIDTRIAGE_PYTHON")
+    if interpreter and os.path.dirname(interpreter):
+        # Preserve the venv symlink and PATH lookup for bare command names.
+        env["RAPIDTRIAGE_PYTHON"] = os.path.abspath(interpreter)
+    with subprocess.Popen(command, cwd=repo, env=env) as proc:
         try:
             return proc.wait()
         except (KeyboardInterrupt, SystemExit):

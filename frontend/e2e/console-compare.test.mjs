@@ -43,3 +43,30 @@ test("both revisions seed a fresh sample at the same absolute path", {
   assert.equal(paths[0], paths[1]);
   assert.equal(existsSync(paths[0]), false);
 });
+
+test("both revision servers use the caller's relative interpreter path", {
+  skip: process.platform === "win32",
+}, (t) => {
+  const temp = mkdtempSync(join(tmpdir(), "compare-interpreter-"));
+  t.after(() => rmSync(temp, { recursive: true, force: true }));
+  const log = join(temp, "calls");
+  writeFileSync(join(temp, "server"), '#!/bin/sh\necho called >> "$PROBE_LOG"\n', { mode: 0o700 });
+  const result = spawnSync(
+    python,
+    [
+      join(root, "scripts/console-compare.py"),
+      "--base",
+      "HEAD",
+      "--head",
+      "HEAD",
+      "--script",
+      join(root, "frontend/e2e/scenarios/files.json"),
+      "--output",
+      join(temp, "report"),
+    ],
+    { cwd: temp, env: { ...process.env, RAPIDTRIAGE_PYTHON: "./server", PROBE_LOG: log }, encoding: "utf8" },
+  );
+  assert.equal(result.status, 1, result.stderr);
+  assert.equal(existsSync(log), true, result.stderr);
+  assert.deepEqual(readFileSync(log, "utf8").trim().split("\n"), ["called", "called"]);
+});
