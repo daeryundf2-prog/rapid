@@ -564,6 +564,30 @@
       "api": ["GET /api/runs/{runId}/artifacts"],
       "context": "features/views/ChatView.tsx#ChatView"
     },
+    "ClassicPanes.separator.뷰어 높이 조절": {
+      "label": "뷰어 높이 조절",
+      "kind": "action",
+      "selector": {
+        "role": "separator",
+        "name": "뷰어 높이 조절"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "shell/Layout.tsx#ClassicPanes"
+    },
+    "ClassicPanes.separator.트리 너비 조절": {
+      "label": "트리 너비 조절",
+      "kind": "action",
+      "selector": {
+        "role": "separator",
+        "name": "트리 너비 조절"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "shell/Layout.tsx#ClassicPanes"
+    },
     "ClockSection.combobox.끝 시 (이 시각 전까지)": {
       "label": "끝 시 (이 시각 전까지)",
       "kind": "action",
@@ -1585,6 +1609,18 @@
       "shortcut": null,
       "api": [],
       "context": "features/filters/ConditionSections.tsx#IncidentRange"
+    },
+    "InlineTreeAndGrid.separator.트리 너비 조절": {
+      "label": "트리 너비 조절",
+      "kind": "action",
+      "selector": {
+        "role": "separator",
+        "name": "트리 너비 조절"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "shell/Layout.tsx#InlineTreeAndGrid"
     },
     "IntegritySeal.dialog.증거 무결성": {
       "label": "증거 무결성",
@@ -2984,6 +3020,30 @@
       "api": [],
       "context": "shell/Layout.tsx#ViewerRail"
     },
+    "WidePanes.separator.뷰어 너비 조절": {
+      "label": "뷰어 너비 조절",
+      "kind": "action",
+      "selector": {
+        "role": "separator",
+        "name": "뷰어 너비 조절"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "shell/Layout.tsx#WidePanes"
+    },
+    "WidePanes.separator.트리 너비 조절": {
+      "label": "트리 너비 조절",
+      "kind": "action",
+      "selector": {
+        "role": "separator",
+        "name": "트리 너비 조절"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "shell/Layout.tsx#WidePanes"
+    },
     "action-dialog.button.apply": {
       "label": "apply",
       "kind": "action",
@@ -3802,17 +3862,6 @@
       "shortcut": null,
       "api": [],
       "context": "features/case/CasePicker.tsx#CasePicker"
-    },
-    "case-wizard.button.button": {
-      "label": "button",
-      "kind": "action",
-      "selector": {
-        "testId": "case-wizard.button.button"
-      },
-      "route": "/v2/",
-      "shortcut": null,
-      "api": [],
-      "context": "features/case/CaseWizard.tsx#CaseWizard"
     },
     "case-wizard.button.set-drafts": {
       "label": "증거 {label} 삭제",
@@ -5409,6 +5458,17 @@
       "shortcut": null,
       "api": []
     },
+    "command.search.query": {
+      "kind": "action",
+      "label": "‘{query}’ 전체 검색",
+      "selector": {
+        "testId": "palette-search.query"
+      },
+      "route": "/v2/#/case/{runId}/explore/files",
+      "prerequisite": "command-palette",
+      "shortcut": null,
+      "api": ["POST /api/runs/{runId}/search/query"]
+    },
     "command.search.save": {
       "kind": "action",
       "label": "현재 검색 저장…",
@@ -5474,6 +5534,17 @@
       "prerequisite": "command-palette",
       "shortcut": "Alt+4",
       "api": []
+    },
+    "command.timeline.jump": {
+      "kind": "action",
+      "label": "입력한 날짜나 시각으로 타임라인 이동",
+      "selector": {
+        "testId": "palette-timeline.jump"
+      },
+      "route": "/v2/#/case/{runId}/explore/timeline",
+      "prerequisite": "command-palette",
+      "shortcut": null,
+      "api": ["GET /api/runs/{runId}/timeline"]
     },
     "command.timeline.next": {
       "kind": "action",
@@ -7297,6 +7368,17 @@
       "shortcut": null,
       "api": [],
       "context": "shell/Layout.tsx#GridPane"
+    },
+    "grid-resize-{id}": {
+      "label": "grid-resize-{id}",
+      "kind": "action",
+      "selector": {
+        "testId": "grid-resize-{id}"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "features/grid/DataGrid.tsx#DataGrid"
     },
     "grid-sort-status": {
       "label": "grid-sort-status",
@@ -11642,17 +11724,6 @@
       },
       "shortcut": null,
       "api": ["GET /api/runs/{runId}/source-sqlite-table", "GET /api/runs/{runId}/source-sqlite-wal-preview"]
-    },
-    "viewer.tabpanel.viewer-panel": {
-      "label": "viewer.tabpanel.viewer-panel",
-      "kind": "panel",
-      "selector": {
-        "testId": "viewer.tabpanel.viewer-panel"
-      },
-      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
-      "shortcut": null,
-      "api": [],
-      "context": "features/viewer/Viewer.tsx#Viewer"
     },
     "viewer.tabpanel.viewer-panel-2": {
       "label": "viewer.tabpanel.viewer-panel-2",

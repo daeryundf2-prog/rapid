@@ -150,3 +150,26 @@ it("requires explicit test hooks for controls that share an inferred ID", () => 
     /editor.button.update/,
   );
 });
+
+it("discovers the column resize handle and all five operable panel separators", () => {
+  const { features } = generateMap(join(frontend, "src"));
+  expect(features["grid-resize-{id}"]).toMatchObject({
+    kind: "action",
+    selector: { testId: "grid-resize-{id}" },
+  });
+  const separators = Object.values(features).filter(
+    ({ context, selector }) =>
+      context?.startsWith("shell/Layout.tsx#") && "role" in selector && selector.role === "separator",
+  );
+  expect(separators).toHaveLength(5);
+  for (const feature of separators)
+    expect(feature).toMatchObject({ kind: "action", selector: { name: expect.any(String) } });
+});
+
+it("excludes permanently hidden wizard controls while keeping conditionally visible actions", () => {
+  const { features } = generateMap(join(frontend, "src"));
+  expect(features["case-wizard.button.button"]).toBeUndefined();
+  const source =
+    "function Editor(){return <><button hidden={true}>Hidden</button><button hidden={busy}>Save</button></>}";
+  expect(elements("Editor.tsx", source).features.map((feature) => feature.label)).toEqual(["Save"]);
+});

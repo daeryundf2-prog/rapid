@@ -299,7 +299,7 @@ function InlineTreeAndGrid({ id, treeSize }: { id: string; treeSize: string }) {
       style={{ height: "100%" }}
     >
       <TreeColumn fold={fold} size={treeSize} />
-      <Separator className="resize-handle" />
+      <Separator aria-label="트리 너비 조절" className="resize-handle" />
       <Panel id={PANEL.grid} minSize="320px">
         <GridPane />
       </Panel>
@@ -464,11 +464,11 @@ function WidePanes() {
       style={{ height: "100%" }}
     >
       <TreeColumn fold={fold} size={TREE_DEFAULT} />
-      <Separator className="resize-handle" />
+      <Separator aria-label="트리 너비 조절" className="resize-handle" />
       <Panel id={PANEL.grid} minSize="320px">
         <GridPane />
       </Panel>
-      <Separator className="resize-handle" />
+      <Separator aria-label="뷰어 너비 조절" className="resize-handle" />
       <Panel
         id={PANEL.viewer}
         panelRef={viewerRef}
@@ -619,7 +619,7 @@ function ClassicPanes() {
       style={{ height: "100%" }}
     >
       <TreeColumn fold={fold} size={TREE_DEFAULT} />
-      <Separator className="resize-handle" />
+      <Separator aria-label="트리 너비 조절" className="resize-handle" />
       <Panel id="pane-classic" minSize="420px">
         <Group
           id="rapidtriage-console-classic-rows"
@@ -633,7 +633,7 @@ function ClassicPanes() {
           <Panel id={PANEL.grid} defaultSize="55%" minSize="160px">
             <GridPane />
           </Panel>
-          <Separator className="resize-handle resize-handle-rows" />
+          <Separator aria-label="뷰어 높이 조절" className="resize-handle resize-handle-rows" />
           <Panel id={PANEL.viewer} defaultSize="45%" minSize="160px">
             <aside
               id={VIEWER_ID}

@@ -762,3 +762,17 @@ describe("DataGrid scale", () => {
     expect(screen.getByText(/총 281,595건/)).toBeTruthy();
   });
 });
+
+it("drags a file column by its mapped resize selector", async () => {
+  const { features } = JSON.parse(readFileSync(join(process.cwd(), "feature-map.json"), "utf8"));
+  const selector = features["grid-resize-{id}"]?.selector.testId;
+  expect(selector).toBe("grid-resize-{id}");
+  await renderFiles(2);
+  const header = screen.getByRole("columnheader", { name: /크기/ });
+  const handle = within(header).getByTestId(selector.replace("{id}", header.dataset.col));
+  const width = parseFloat(header.style.width);
+  fireEvent.mouseDown(handle, { clientX: 100 });
+  fireEvent.mouseMove(document, { clientX: 130 });
+  fireEvent.mouseUp(document);
+  expect(parseFloat(header.style.width)).toBe(width + 30);
+});

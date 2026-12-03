@@ -25,6 +25,8 @@ const run = "/api/runs/{runId}";
 const reviewBatch = "POST /api/case-db/review-batch";
 const reviewWrites = [reviewBatch, `POST ${run}/bookmarks`];
 const directApi: Record<string, string[]> = {
+  "search.query": [`POST ${run}/search/query`],
+  "timeline.jump": [`GET ${run}/timeline`],
   "case.sample": ["POST /api/sample-case/run"],
   "case.doctor": ["GET /api/doctor"],
   "case.cancel": [`POST ${run}/cancel`],
@@ -110,8 +112,13 @@ export function commandFeatures() {
       homeListCommand(),
     ];
     const items = buildPaletteGroups(commands, "", () => undefined).flatMap((group) => group.items);
+    // These entries are synthesized by the palette for typed queries, outside the command registry.
+    const typedItems = [
+      { key: "search.query", label: "‘{query}’ 전체 검색", shortcut: undefined },
+      { key: "timeline.jump", label: "입력한 날짜나 시각으로 타임라인 이동", shortcut: undefined },
+    ];
     return Object.fromEntries(
-      items.map((item) => [
+      [...items, ...typedItems].map((item) => [
         `command.${item.key}`,
         {
           kind: "action" as const,

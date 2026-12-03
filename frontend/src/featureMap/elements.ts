@@ -24,6 +24,7 @@ const roles: Record<string, string> = {
   table: "table",
   fieldset: "group",
   search: "search",
+  Separator: "separator",
   Modal: "dialog",
   Popover: "dialog",
   ReasonButton: "button",
@@ -50,10 +51,14 @@ const actions = new Set([
   "menuitemcheckbox",
 ]);
 
-function prop(node: ts.JsxOpeningLikeElement, name: string) {
+function attr(node: ts.JsxOpeningLikeElement, name: string) {
   return node.attributes.properties.find(
     (attr): attr is ts.JsxAttribute => ts.isJsxAttribute(attr) && attr.name.getText() === name,
-  )?.initializer;
+  );
+}
+
+function prop(node: ts.JsxOpeningLikeElement, name: string) {
+  return attr(node, name)?.initializer;
 }
 
 function value(node: ts.Node | undefined): string | undefined {
@@ -159,7 +164,11 @@ export function elements(file: string, code: string) {
       title && !title.includes("{") && !(tag === "CommandButton" && !prop(node, "iconOnly"))
         ? title
         : undefined;
-    const action = needsInputHook || Boolean(role && actions.has(role));
+    const action =
+      needsInputHook ||
+      tag === "Separator" ||
+      Boolean(role && actions.has(role)) ||
+      Boolean(testId && prop(node, "onMouseDown"));
     const dialog = role === "dialog" || role === "alertdialog";
     const panel = Boolean(role && (explicit || prop(node, "aria-labelledby")));
     const meaningful = testId || action || dialog || panel;
@@ -233,7 +242,16 @@ export function elements(file: string, code: string) {
     }
   }
   function visit(node: ts.Node) {
-    if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) inspect(node);
+    const element = ts.isJsxElement(node)
+      ? node.openingElement
+      : ts.isJsxSelfClosingElement(node)
+        ? node
+        : undefined;
+    if (element) {
+      const hidden = attr(element, "hidden");
+      if (hidden && (!hidden.initializer || hidden.initializer.getText() === "{true}")) return;
+      inspect(element);
+    }
     ts.forEachChild(node, visit);
   }
   visit(source);

@@ -151,3 +151,16 @@ it("exposes the mapped command selector after palette filtering", async () => {
   fireEvent.click(option);
   expect(theme).toHaveBeenCalledOnce();
 });
+
+it("resolves both data-dependent command selectors in a palette with a typed date", async () => {
+  const { commandFeatures } = await import("../../scripts/feature-map-commands");
+  const features = commandFeatures();
+  useAppStore.getState().navigate({ runId: "r1", collection: "files" });
+  setup();
+  fireEvent.change(input(), { target: { value: "2026-04-18" } });
+  for (const key of ["search.query", "timeline.jump"]) {
+    const feature = features[`command.${key}`];
+    if (!feature) throw new Error(`Missing palette command feature: ${key}`);
+    expect(screen.getByTestId(feature.selector.testId).getAttribute("role")).toBe("option");
+  }
+});
