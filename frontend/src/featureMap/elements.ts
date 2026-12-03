@@ -108,7 +108,16 @@ export function elements(file: string, code: string) {
   const source = ts.createSourceFile(file, code, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   const features: ElementFeature[] = [];
   const missing: { id: string; position: number; prop: string }[] = [];
-  const seen = new Map<string, number>();
+  const inferred = new Set<string>();
+  const explicitIds = new Set<string>();
+  function collectIds(node: ts.Node) {
+    if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
+      const id = value(prop(node, "data-testid")) ?? value(prop(node, "testId"));
+      if (id) explicitIds.add(id);
+    }
+    ts.forEachChild(node, collectIds);
+  }
+  collectIds(source);
   function inspect(node: ts.JsxOpeningLikeElement) {
     const tag = node.tagName.getText();
     const component = componentOf(node);
@@ -201,9 +210,13 @@ export function elements(file: string, code: string) {
           })
           .find(Boolean) ?? tag;
       const base = [component, role ?? tag, hint].map(idPart).join(".");
-      const n = (seen.get(base) ?? 0) + 1;
-      seen.set(base, n);
-      const id = n > 1 ? `${base}-${n}` : base;
+      // Published hooks pinned at their call sites keep their meaning across insertions.
+      // Two inferred controls cannot safely share a hint: require an explicit hook.
+      let id = base;
+      let suffix = 1;
+      while (explicitIds.has(id)) id = `${base}-${++suffix}`;
+      if (inferred.has(id)) throw new Error(`${file}: ambiguous selector ${id}; add an explicit test ID`);
+      inferred.add(id);
       features.push({
         selector: { testId: id },
         label: explicit ?? hint,

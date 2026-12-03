@@ -267,7 +267,13 @@ function DerivedTablePane() {
         </h2>
         <p className="derived-hint">{reason}</p>
         <div className="derived-actions">
-          <CommandButton command="derived.rebuild" label="통합 보기 만들기" variant="primary" showReason />
+          <CommandButton
+            testId="derived-table-pane.button.derived-rebuild"
+            command="derived.rebuild"
+            label="통합 보기 만들기"
+            variant="primary"
+            showReason
+          />
         </div>
       </section>
     );
@@ -355,7 +361,12 @@ function DerivedTablePane() {
             연결 그래프
           </button>
         </div>
-        <CommandButton command="derived.rebuild" label="다시 만들기" variant="ghost" />
+        <CommandButton
+          testId="derived-table-pane.button.derived-rebuild-2"
+          command="derived.rebuild"
+          label="다시 만들기"
+          variant="ghost"
+        />
       </div>
       {kindChips.length > 1 ? (
         <div className="derived-chips" role="group" aria-label="출처 종류 필터">

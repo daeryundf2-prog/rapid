@@ -176,6 +176,7 @@ function FilterPopoverBody({ tagListId }: { tagListId: string }) {
           <label className="filter-field is-stacked">
             <span className="filter-range-label">시작</span>
             <input
+              data-testid="filter-popover-body.input.patch"
               type="datetime-local"
               aria-label="시작 시각"
               value={toZonedInput(filters.from, timezone)}
@@ -186,6 +187,7 @@ function FilterPopoverBody({ tagListId }: { tagListId: string }) {
           <label className="filter-field is-stacked">
             <span className="filter-range-label">종료</span>
             <input
+              data-testid="filter-popover-body.input.patch-2"
               type="datetime-local"
               aria-label="종료 시각"
               value={toZonedInput(filters.to, timezone)}
@@ -791,6 +793,7 @@ export function FilterBar(props: FilterBarProps) {
             {displayChips.map((chip) => (
               <li key={chip.id} className="filter-chip chip is-display">
                 <button
+                  data-testid="filter-bar.button.open-panel"
                   type="button"
                   className="chip-open"
                   title="조건 패널의 표시 설정 열기"
@@ -799,6 +802,7 @@ export function FilterBar(props: FilterBarProps) {
                   {chip.label}
                 </button>
                 <button
+                  data-testid="filter-bar.button.chip-remove"
                   type="button"
                   className="chip-remove"
                   aria-label={`${chip.label} 기본값으로 되돌리기`}
@@ -814,10 +818,17 @@ export function FilterBar(props: FilterBarProps) {
           <ul className="filter-chips" aria-label="적용된 조건">
             {chips.map((chip) => (
               <li key={chip.id} className="filter-chip chip">
-                <button type="button" className="chip-open" title="조건 패널 열기" onClick={openPanel}>
+                <button
+                  data-testid="filter-bar.button.open-panel-2"
+                  type="button"
+                  className="chip-open"
+                  title="조건 패널 열기"
+                  onClick={openPanel}
+                >
                   {chip.label}
                 </button>
                 <button
+                  data-testid="filter-bar.button.chip-remove-2"
                   type="button"
                   className="chip-remove"
                   aria-label={`${chip.label} 조건 제거`}

@@ -121,3 +121,32 @@ it("resolves mapped test hooks and accessible-name text against the shipped chun
     .map(([key]) => key);
   expect(missing, "Rebuild the console, then regenerate the map if the public selector changed").toEqual([]);
 }, 30_000);
+
+it("keeps both published SQLite paging selectors on the same actions after a reset is inserted", () => {
+  const file = "features/viewer/views/SqliteView.tsx";
+  const code = readFileSync(join(frontend, "src", file), "utf8");
+  const at = code.lastIndexOf("<button", code.indexOf("disabled={offset === 0}"));
+  expect(at).toBeGreaterThan(-1);
+  const reset = "<button onClick={() => setOffset(0)}>{resetLabel}</button>";
+  for (const source of [code, code.slice(0, at) + reset + code.slice(at)]) {
+    const output = withFeatureSelectors(file, source) ?? source;
+    for (const [id, label] of [
+      ["set-offset", "이전"],
+      ["set-offset-2", "다음"],
+    ] as const) {
+      const buttons = [
+        ...output.matchAll(
+          new RegExp(`<button[^<]*?data-testid="sqlite-view.button.${id}"[^<]*?</button>`, "g"),
+        ),
+      ];
+      expect(buttons.map(([button]) => button.includes(label))).toEqual([true]);
+    }
+  }
+});
+
+it("requires explicit test hooks for controls that share an inferred ID", () => {
+  const node = (arg: string) => `<button onClick={() => update(${arg})}>{label}</button>`;
+  expect(() => elements("Editor.tsx", `function Editor(){return <>${node("a")}${node("b")}</>}`)).toThrow(
+    /editor.button.update/,
+  );
+});

@@ -73,6 +73,7 @@ export function ArtifactFamilyChart({ runId }: { runId: string }) {
             {bars.map(({ label, ids, count }) => (
               <li key={ids.join(",")}>
                 <button
+                  data-testid="artifact-family-chart.button.open-rows"
                   type="button"
                   className="family-chart-bar"
                   aria-label={`${label} ${n(count)}행 열기`}
@@ -111,6 +112,7 @@ export function ArtifactFamilyChart({ runId }: { runId: string }) {
                   <tr key={id}>
                     <th scope="row">
                       <button
+                        data-testid="artifact-family-chart.button.open-rows-2"
                         type="button"
                         className="dash-link"
                         aria-label={`${label} 원본 행 열기`}

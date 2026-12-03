@@ -162,6 +162,30 @@
       "api": [],
       "context": "features/analysis/AnalysisDialog.tsx#AnalysisDialog"
     },
+    "ArtifactFamilyChart.button.미분류 유형 내역": {
+      "label": "미분류 유형 내역",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "미분류 유형 내역"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/dashboard/ArtifactFamilyChart.tsx#ArtifactFamilyChart"
+    },
+    "ArtifactFamilyChart.button.집계 다시 시도": {
+      "label": "집계 다시 시도",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "집계 다시 시도"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/dashboard/ArtifactFamilyChart.tsx#ArtifactFamilyChart"
+    },
     "BaselineHistogram.button.취소": {
       "label": "취소",
       "kind": "action",
@@ -2994,7 +3018,7 @@
       "context": "features/actions/ActionDialog.tsx#ActionDialog"
     },
     "activity-by-date.button.open-range": {
-      "label": "openRange",
+      "label": "activity-by-date.button.open-range",
       "kind": "action",
       "selector": {
         "testId": "activity-by-date.button.open-range"
@@ -3258,7 +3282,7 @@
       "context": "features/viewer/views/ArchiveView.tsx#ArchiveView"
     },
     "archive-view.button.narrow": {
-      "label": "narrow",
+      "label": "archive-view.button.narrow",
       "kind": "action",
       "selector": {
         "testId": "archive-view.button.narrow"
@@ -3269,7 +3293,7 @@
       "context": "features/viewer/views/ArchiveView.tsx#ArchiveView"
     },
     "archive-view.button.narrow-2": {
-      "label": "narrow",
+      "label": "archive-view.button.narrow-2",
       "kind": "action",
       "selector": {
         "testId": "archive-view.button.narrow-2"
@@ -3291,7 +3315,7 @@
       "context": "features/viewer/views/ArchiveView.tsx#ArchiveView"
     },
     "archive-view.button.set-offset": {
-      "label": "setOffset",
+      "label": "archive-view.button.set-offset",
       "kind": "action",
       "selector": {
         "testId": "archive-view.button.set-offset"
@@ -3302,7 +3326,7 @@
       "context": "features/viewer/views/ArchiveView.tsx#ArchiveView"
     },
     "archive-view.button.set-offset-2": {
-      "label": "setOffset",
+      "label": "archive-view.button.set-offset-2",
       "kind": "action",
       "selector": {
         "testId": "archive-view.button.set-offset-2"
@@ -3311,6 +3335,39 @@
       "shortcut": null,
       "api": ["GET /api/runs/{runId}/source-archive-entries"],
       "context": "features/viewer/views/ArchiveView.tsx#ArchiveView"
+    },
+    "artifact-family-chart.button.open-rows": {
+      "label": "{label} {value}행 열기",
+      "kind": "action",
+      "selector": {
+        "testId": "artifact-family-chart.button.open-rows"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/dashboard/ArtifactFamilyChart.tsx#ArtifactFamilyChart"
+    },
+    "artifact-family-chart.button.open-rows-2": {
+      "label": "{label} 원본 행 열기",
+      "kind": "action",
+      "selector": {
+        "testId": "artifact-family-chart.button.open-rows-2"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/dashboard/ArtifactFamilyChart.tsx#ArtifactFamilyChart"
+    },
+    "artifact-family-chart.button.summary": {
+      "label": "summary",
+      "kind": "action",
+      "selector": {
+        "testId": "artifact-family-chart.button.summary"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/dashboard/ArtifactFamilyChart.tsx#ArtifactFamilyChart"
     },
     "baseline-histogram.combobox.select-id": {
       "label": "selectId",
@@ -3351,7 +3408,7 @@
       "context": "features/review/BaselineHistogram.tsx#BaselineHistogram"
     },
     "batch-bar.button.run-command": {
-      "label": "runCommand",
+      "label": "batch-bar.button.run-command",
       "kind": "action",
       "selector": {
         "testId": "batch-bar.button.run-command"
@@ -3362,7 +3419,7 @@
       "context": "features/grid/BatchBar.tsx#BatchBar"
     },
     "batch-bar.button.run-command-2": {
-      "label": "runCommand",
+      "label": "batch-bar.button.run-command-2",
       "kind": "action",
       "selector": {
         "testId": "batch-bar.button.run-command-2"
@@ -6615,7 +6672,7 @@
       "context": "features/analysis/AnalysisDialog.tsx#Field"
     },
     "field.combobox.id": {
-      "label": "id",
+      "label": "field.combobox.id",
       "kind": "action",
       "selector": {
         "testId": "field.combobox.id"
@@ -6626,7 +6683,7 @@
       "context": "features/analysis/AnalysisDialog.tsx#Field"
     },
     "field.combobox.id-2": {
-      "label": "id",
+      "label": "field.combobox.id-2",
       "kind": "action",
       "selector": {
         "testId": "field.combobox.id-2"
@@ -6637,7 +6694,7 @@
       "context": "features/analysis/AnalysisDialog.tsx#Field"
     },
     "field.textbox.id": {
-      "label": "id",
+      "label": "field.textbox.id",
       "kind": "action",
       "selector": {
         "testId": "field.textbox.id"
@@ -6648,7 +6705,7 @@
       "context": "features/analysis/AnalysisDialog.tsx#Field"
     },
     "field.textbox.id-2": {
-      "label": "id",
+      "label": "field.textbox.id-2",
       "kind": "action",
       "selector": {
         "testId": "field.textbox.id-2"
@@ -6725,7 +6782,7 @@
       "context": "features/filters/FilterBar.tsx#FilterBar"
     },
     "filter-bar.button.open-panel": {
-      "label": "openPanel",
+      "label": "filter-bar.button.open-panel",
       "kind": "action",
       "selector": {
         "testId": "filter-bar.button.open-panel"
@@ -6736,7 +6793,7 @@
       "context": "features/filters/FilterBar.tsx#FilterBar"
     },
     "filter-bar.button.open-panel-2": {
-      "label": "openPanel",
+      "label": "filter-bar.button.open-panel-2",
       "kind": "action",
       "selector": {
         "testId": "filter-bar.button.open-panel-2"
@@ -7011,7 +7068,7 @@
       "context": "features/explorers/FsExplorer.tsx#FsExplorerHeader"
     },
     "fs-explorer-header.button.patch-route": {
-      "label": "patchRoute",
+      "label": "fs-explorer-header.button.patch-route",
       "kind": "action",
       "selector": {
         "testId": "fs-explorer-header.button.patch-route"
@@ -7022,7 +7079,7 @@
       "context": "features/explorers/FsExplorer.tsx#FsExplorerHeader"
     },
     "fs-explorer-header.button.patch-route-2": {
-      "label": "patchRoute",
+      "label": "fs-explorer-header.button.patch-route-2",
       "kind": "action",
       "selector": {
         "testId": "fs-explorer-header.button.patch-route-2"
@@ -8606,7 +8663,7 @@
       "context": "features/stages/ProcessStage.tsx#ProcessPage"
     },
     "processing-card.button.summary": {
-      "label": "summary",
+      "label": "processing-card.button.summary",
       "kind": "action",
       "selector": {
         "testId": "processing-card.button.summary"
@@ -8617,7 +8674,7 @@
       "context": "features/dashboard/cards.tsx#ProcessingCard"
     },
     "processing-card.button.summary-2": {
-      "label": "summary",
+      "label": "processing-card.button.summary-2",
       "kind": "action",
       "selector": {
         "testId": "processing-card.button.summary-2"
@@ -10086,7 +10143,7 @@
       "context": "features/case/SearchOptionsPopover.tsx#SearchOptionsPopover"
     },
     "search-options-popover.checkbox.patch": {
-      "label": "patch",
+      "label": "search-options-popover.checkbox.patch",
       "kind": "action",
       "selector": {
         "testId": "search-options-popover.checkbox.patch"
@@ -10097,7 +10154,7 @@
       "context": "features/case/SearchOptionsPopover.tsx#SearchOptionsPopover"
     },
     "search-options-popover.checkbox.patch-2": {
-      "label": "patch",
+      "label": "search-options-popover.checkbox.patch-2",
       "kind": "action",
       "selector": {
         "testId": "search-options-popover.checkbox.patch-2"
@@ -10424,7 +10481,7 @@
       "context": "features/viewer/views/SqliteView.tsx#SqliteView"
     },
     "sqlite-view.button.set-offset": {
-      "label": "setOffset",
+      "label": "sqlite-view.button.set-offset",
       "kind": "action",
       "selector": {
         "testId": "sqlite-view.button.set-offset"
@@ -10435,7 +10492,7 @@
       "context": "features/viewer/views/SqliteView.tsx#SqliteView"
     },
     "sqlite-view.button.set-offset-2": {
-      "label": "setOffset",
+      "label": "sqlite-view.button.set-offset-2",
       "kind": "action",
       "selector": {
         "testId": "sqlite-view.button.set-offset-2"
@@ -10668,7 +10725,7 @@
       "context": "shell/StatusBar.tsx#StatusBar"
     },
     "step-list.button.summary": {
-      "label": "summary",
+      "label": "step-list.button.summary",
       "kind": "action",
       "selector": {
         "testId": "step-list.button.summary"
@@ -10679,7 +10736,7 @@
       "context": "features/stages/ProcessStage.tsx#StepList"
     },
     "step-list.button.summary-2": {
-      "label": "summary",
+      "label": "step-list.button.summary-2",
       "kind": "action",
       "selector": {
         "testId": "step-list.button.summary-2"
@@ -11587,7 +11644,7 @@
       "api": ["GET /api/runs/{runId}/source-sqlite-table", "GET /api/runs/{runId}/source-sqlite-wal-preview"]
     },
     "viewer.tabpanel.viewer-panel": {
-      "label": "viewer-panel",
+      "label": "viewer.tabpanel.viewer-panel",
       "kind": "panel",
       "selector": {
         "testId": "viewer.tabpanel.viewer-panel"
@@ -11598,7 +11655,7 @@
       "context": "features/viewer/Viewer.tsx#Viewer"
     },
     "viewer.tabpanel.viewer-panel-2": {
-      "label": "viewer-panel",
+      "label": "viewer.tabpanel.viewer-panel-2",
       "kind": "panel",
       "selector": {
         "testId": "viewer.tabpanel.viewer-panel-2"
