@@ -279,6 +279,19 @@ class FilesystemCsvHashParityTest(unittest.TestCase):
                     self.assertEqual([r.details["file_path"] for r in records], ["sample"])
                     self.assertEqual(records[0].details["source_hashes"], {"sha256": hashlib.sha256(content).hexdigest()})
 
+    def test_unavailable_scratch_marks_public_collection_partial(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / "MFT.json"
+            data = [{"FullPath": "a", "padding": "x" * fs.IMPORT_MEMORY_LIMIT}, {"FullPath": "b"}, {"FullPath": "c"}]
+            path.write_text(json.dumps(data), encoding="utf-8")
+            with mock.patch.object(fs.collection_index, "scratch_directory", return_value=None):
+                payload = artifacts.run_artifact_collection(root, kind="windows-filesystem", use_cache=False)
+            self.assertEqual(payload["summary"]["collection_status"], "unreadable-partial")
+            self.assertEqual([e["path"] for e in payload["parser_errors"]], [str(path.resolve())])
+            self.assertEqual([(r["artifact_type"], r["details"]["errno"]) for r in payload["artifacts"]],
+                             [("collection-error", errno.ENOSPC)])
+
     def test_spill_requires_scratch_outside_the_evidence(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

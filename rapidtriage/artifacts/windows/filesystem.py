@@ -5687,7 +5687,10 @@ def _collect_import_records(path: Path, family: str, root: Path) -> Iterable[Art
         artifact_type="collection-error",
         path=name,
         supported=True,
-        details={"source_path": name, "parser_error": True, "reason": reason, "errno": error_number},
+        details={
+            "source_path": name, "parser_error": True, "reason": reason, "errno": error_number,
+            "collection_status": "unreadable-partial",
+        },
     )
 
 
