@@ -127,9 +127,13 @@ jobs:
     name: Frontend checks
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    env:
+      GARDEN_BASE: ${{ github.event.pull_request.base.sha || github.event.before || 'HEAD^' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Setup Node
         uses: actions/setup-node@v4
@@ -149,6 +153,13 @@ jobs:
       - name: Install frontend dependencies
         working-directory: frontend
         run: npm ci
+
+      - name: Check changed comments and forensic lint exceptions
+        run: |
+          node --test frontend/scripts/read-comments.test.mjs
+          python scripts/check_comments.py
+          python -m pip install "ruff==0.16.*"
+          python -m unittest tests.test_garden_python
 
       # Committed src/schemas must match rapidtriage/schemas; regenerating here hid drift.
       - name: Check generated schema types
@@ -563,6 +574,9 @@ jobs:
           # The installed package, not the checkout, must be the one imported.
           "$venv_python" -c "import os, sys, rapidtriage; package = os.path.realpath(rapidtriage.__file__); print(package); sys.exit(package.startswith(os.path.realpath(os.environ['GITHUB_WORKSPACE'])))"
           RAPIDTRIAGE_REQUIRE_NATIVE_ENGINES=1 "$venv_python" "$GITHUB_WORKSPACE/tests/test_native_engines.py" -v
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            RAPIDTRIAGE_REQUIRE_NATIVE_ENGINES=1 "$venv_python" -m unittest discover -s "$GITHUB_WORKSPACE/tests" -p test_viewer_sort_scan.py
+          fi
           "$venv_python" -m rapidtriage doctor --no-write-probe
 
       - name: Upload the wheel
