@@ -116,9 +116,22 @@ async function openViewerWindow(page, activate) {
   const encoded = /[?&]row=([^&]+)/.exec(new URL(host.url()).hash)?.[1];
   const row = decodeRowRef(encoded);
   if (!row) throw new Error("Select a grid row before opening the viewer window");
-  let popup = page;
+  // Only an open-screen step is idempotent. An explicit input belongs to the
+  // active page, even when that page is itself the viewer.
+  let popup = opener && !activate ? page : undefined;
   if (!opener) {
-    [popup] = await Promise.all([host.waitForEvent("popup"), activate()]);
+    for (const other of page.context().pages()) {
+      if (new URL(other.url()).searchParams.get("popout") === "viewer" && (await other.opener()) === page) {
+        popup = other;
+        break;
+      }
+    }
+  }
+  if (!popup) {
+    const trigger = activate ?? (() => page.getByTestId("viewer-popout").click());
+    [popup] = await Promise.all([page.waitForEvent("popup"), trigger()]);
+  } else if (activate) {
+    await activate();
   }
   // Only state from the main window populates this locator in the popout.
   await popup.waitForFunction(
@@ -131,7 +144,7 @@ async function openViewerWindow(page, activate) {
 export async function performStep(page, step, options) {
   const viewerScreen = step.feature === "screen.viewer-window";
   if (step.action === "open") {
-    if (viewerScreen) page = await openViewerWindow(page, () => page.getByTestId("viewer-popout").click());
+    if (viewerScreen) page = await openViewerWindow(page);
     else page = (await page.opener()) ?? page;
   }
   const scope = step.scope ? locate(page, step.scope) : page;

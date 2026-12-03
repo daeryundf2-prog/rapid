@@ -166,6 +166,7 @@ test("opening the viewer waits for its popup to receive the main window's select
   const main = {
     url: () => "http://localhost/v2/#/case/synthetic/explore/files?row=files%7C%7C%2Fcandidates%2F3%7C",
     opener: () => null,
+    context: () => ({ pages: () => [main] }),
     getByTestId: (id) => ({ click: () => events.push(id), waitFor: () => {} }),
     keyboard: { press: (keys) => events.push(keys) },
     goto: () => events.push("orphan navigation"),
@@ -218,4 +219,50 @@ test("a transient empty grid cannot satisfy the count while later unfiltered row
   const result = { checkpoints: [] };
   await performStep(page, step, { output, result, redact: (text) => text });
   assert.equal(readFileSync(join(output, result.checkpoints[0].snapshot), "utf8"), invoice);
+});
+
+test("viewer actions dispatch on the active window and reuse the main window's live viewer", async () => {
+  const events = [];
+  const main = {
+    opener: () => null,
+    url: () => "http://localhost/v2/#/case/synthetic/explore/files?row=files%7C%7C%2Fcandidates%2F3%7C",
+    context: () => ({ pages: () => [main, popup] }),
+    getByTestId: () => ({ click: () => events.push("main click") }),
+    keyboard: { press: () => events.push("main shortcut") },
+    waitForEvent: () => {
+      throw new Error("already-open viewer emits no new popup");
+    },
+  };
+  const popup = {
+    opener: () => main,
+    url: () => "http://localhost/v2/?popout=viewer&host=synthetic",
+    waitForFunction: (_fn, row) => assert.equal(row, "/candidates/3"),
+    waitForEvent: async () => {
+      await new Promise((resolve) => setImmediate(resolve));
+      throw new Error("no popup opened");
+    },
+    getByTestId: () => ({
+      waitFor: () => {},
+      click: async () => {
+        events.push("popup click");
+        throw new Error("missing popout control");
+      },
+    }),
+    keyboard: { press: () => events.push("popup shortcut") },
+  };
+  const click = { action: "click", feature: "viewer-popout", selector: { testId: "viewer-popout" } };
+  const shortcut = { ...click, action: "shortcut", feature: "command.viewer.popout", keys: "Ctrl+Shift+V" };
+  const open = {
+    ...click,
+    action: "open",
+    feature: "screen.viewer-window",
+    selector: { testId: "popout-shell" },
+  };
+  assert.equal(await performStep(popup, open, {}), popup);
+  await assert.rejects(performStep(popup, click, {}), /missing popout control/);
+  await assert.rejects(performStep(popup, shortcut, {}), /no popup opened/);
+  assert.equal(await performStep(main, shortcut, {}), popup);
+  assert.equal(await performStep(main, click, {}), popup);
+  assert.equal(await performStep(main, open, {}), popup);
+  assert.deepEqual(events, ["popup click", "popup shortcut", "main shortcut", "main click"]);
 });
