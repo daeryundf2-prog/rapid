@@ -6,6 +6,7 @@ import io
 import json
 import os
 import plistlib
+import re
 import sqlite3
 import tempfile
 import unittest
@@ -22,6 +23,7 @@ from rapidtriage.artifacts.email_clients import LIVECOMM_PARTS
 from rapidtriage.artifacts.knowledgec import SYSTEM_DB
 from rapidtriage.artifacts.windows import phone_link
 from rapidtriage.artifacts.windows.messenger import APPS
+from rapidtriage.artifacts.windows.os_account import WindowsOsAccountProvider
 from rapidtriage.core import artifacts, collection_index, files, sqlite_snapshot
 from rapidtriage.core.native_engines import ENGINES
 from tests.test_parser_quality_prefetch_lnk import build_scca
@@ -361,6 +363,32 @@ class PhoneLinkCitationTests(unittest.TestCase):
 
 
 class IndexedRefusalTests(unittest.TestCase):
+    def test_exception_must_name_the_complete_replaced_path(self):
+        collect = WindowsOsAccountProvider.collect
+        for format_path, accepted in (
+            (str, True),
+            (repr, True),
+            (lambda path: f'"{path}"', True),
+            (lambda path: path + ".bak", False),
+            (lambda path: "other" + path, False),
+        ):
+            def report_change(provider, root, format_path=format_path):
+                if collection_index.index_for(root) is not None:
+                    cited = format_path(str(root / "account.reg"))
+                    raise OSError(f"file changed during collection: {cited}")
+                yield from collect(provider, root)
+
+            provider_test = provider_case("windows-os-account", "indexed")("test_reports_the_replaced_file")
+            with self.subTest(citation=format_path("account.reg")), patch.object(
+                WindowsOsAccountProvider, "collect", report_change
+            ):
+                if accepted:
+                    provider_test.setUp()
+                    provider_test.test_reports_the_replaced_file()
+                else:
+                    with self.assertRaises(AssertionError):
+                        provider_test.setUp()
+
     def test_parse_note_must_cite_the_replaced_file_in_its_details(self):
         with tempfile.TemporaryDirectory() as tmp:
             run = SnapshotRun(Path(tmp).resolve(), "omp-pi")
@@ -439,7 +467,11 @@ def provider_case(kind, phase):
                             self.assertEqual(run.root / error["path"], run.path, error)
                         else:
                             # Raised I/O errors publish the filename inside the exception text.
-                            self.assertIn(repr(str(run.path)), message, error)
+                            filename = str(run.path)
+                            spellings = (filename, repr(filename), f'"{filename}"', f"'{filename}'")
+                            alternatives = "|".join(re.escape(value) for value in spellings)
+                            pattern = rf"(?:^|[\s=:(])(?:{alternatives})(?=$|[\s)]|[,;](?:\s|$))"
+                            self.assertRegex(message, pattern, error)
                         diagnosed = True
                 if phase == "indexed":
                     refusal_row = any(
