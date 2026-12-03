@@ -190,7 +190,11 @@ class ImageAndScanContract(unittest.TestCase):
             self.assertNotEqual(previous, current)
             self.assertTrue(any(previous[:12] in line and current[:12] in line for line in self.warning.splitlines()), key)
 
-    @unittest.expectedFailure  # PR #220: receipt must retain the producing scan's thread limit.
+    def test_original_audit_records_the_applied_scan_thread_limit(self):
+        engines = self.original[0]
+        self.assertEqual((engines["memscan"].get("threads") or {}).get("applied"), self.original_threads)
+
+    @unittest.expectedFailure  # After #220, reuse records the resume setting even though no scanner ran.
     def test_audit_keeps_the_thread_limit_from_the_completed_scan(self):
         engines = self.reused[0]
         self.assertEqual((engines["memscan"].get("threads") or {}).get("applied"), self.original_threads)
