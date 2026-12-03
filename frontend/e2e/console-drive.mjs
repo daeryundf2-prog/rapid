@@ -92,31 +92,40 @@ function startServer(python, repo, scratch, token) {
       }
     });
   });
-  function terminate(signal) {
-    if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
-    if (!ownProcessGroup) {
-      child.kill(signal);
-      return;
-    }
-    // An interrupted sample workflow may still be waiting on its own child processes.
+  function signalServer(signal) {
+    if (!child.pid) return false;
+    if (!ownProcessGroup) return child.kill(signal);
+    // A POSIX group outlives its leader while any descendant is still in the group.
     try {
-      process.kill(-child.pid, signal);
+      return process.kill(-child.pid, signal);
     } catch (error) {
       if (error.code !== "ESRCH") throw error;
+      return false;
     }
   }
   async function stop() {
-    terminate("SIGTERM");
-    const timer = setTimeout(() => terminate("SIGKILL"), 5000);
+    signalServer("SIGTERM");
+    let timer;
+    const escalated = new Promise((done) => {
+      timer = setTimeout(() => {
+        signalServer("SIGKILL");
+        done();
+      }, 5000);
+    });
     try {
       await ended;
+      // A descendant may have closed stderr before the grace period elapsed.
+      if (ownProcessGroup && signalServer(0)) await escalated;
     } finally {
       clearTimeout(timer);
       lines.close();
     }
   }
   let stopping;
-  return { ready, stop: () => (stopping ??= stop()) };
+  const stopOnce = () => (stopping ??= stop());
+  // Inherited stderr can delay "close" (and the startup failure) after the leader exits.
+  if (ownProcessGroup) child.once("exit", stopOnce);
+  return { ready, stop: stopOnce };
 }
 
 async function drive() {
