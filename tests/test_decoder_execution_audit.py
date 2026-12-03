@@ -77,3 +77,34 @@ class DecoderExecutionAuditTests(unittest.TestCase):
                     self.assertGreater(entry["executed_fallback_count"], 0)
                     self.assertEqual(entry["executed_fallback_count"], kernel.call_count)
                     self.assertIn(f"{operation}: RuntimeError", entry["executed_fallback_reason"])
+
+    def test_memory_scan_and_prefetch_report_their_own_execution(self):
+        from rapidtriage.artifacts.windows.prefetch import decompress_mam_prefetch
+
+        pattern = b"sample"
+        module = Mock()
+        module.PatternScanner.return_value.scan.return_value = ([[0, 7]], [2], [])
+        module.xpress_huffman_decompress.side_effect = RuntimeError("synthetic")
+        files.enable_evidence_path_cache()
+        self.addCleanup(files.disable_evidence_path_cache)
+        with (
+            patch.dict(os.environ, {memscan.MEMSCAN_ENGINE_ENV: "rust"}),
+            patch.object(memscan, "load_memscan_extension", return_value=(module, "")),
+        ):
+            plan = memscan.PatternPlan(caps={pattern: 2}, counted={pattern})
+            scan = memscan.segment_scanner(memscan.resolve_memscan_engine(), plan)
+            hits = scan(b"sample|sample")
+            self.assertIsInstance(hits, memscan.RustSegmentHits)
+            self.assertEqual(list(hits.offsets(pattern)), [0, 7])
+            self.assertEqual(hits.count(pattern), 2)
+            plain = b"SCCA" * 512
+            self.assertEqual(decompress_mam_prefetch(mam(plain))[0], plain)
+            entry = next(e for e in run_tool_build_identity()["native_engines"] if e["engine"] == "memscan")
+        self.assertEqual(entry["executed"], "mixed")
+        self.assertEqual(entry["executed_fallback_count"], 1)
+        operations = entry["operations"]
+        self.assertEqual(operations["segment_scan"]["executed"], "rust")
+        self.assertEqual(operations["segment_scan"]["executed_fallback_count"], 0)
+        self.assertEqual(operations["prefetch_xpress"]["executed"], "python")
+        self.assertEqual(operations["prefetch_xpress"]["executed_fallback_reasons"],
+                         {"xpress_huffman_decompress: RuntimeError": 1})
