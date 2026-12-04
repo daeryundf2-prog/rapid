@@ -5631,8 +5631,8 @@ def _collect_import_records(path: Path, family: str, root: Path) -> Iterable[Art
             with closing(_ImportSnapshot(path, version, scratch)) as snapshot:
                 hashes = file_hashes(snapshot)
                 if not snapshot.sha256:
-                    # WHY: A later hash read can cite these rows only if its digest matches the snapshot digest.
-                    with path.open("rb") as raw:
+                    # WHY: Rows can still be decoded after a hash failure if their bytes pass the version check.
+                    with collection_index.open_content(path) as raw:
                         snapshot.capture(raw)
                 start = next_index
                 with closing(_import_rows(path, snapshot.content)) as rows:
@@ -5640,9 +5640,7 @@ def _collect_import_records(path: Path, family: str, root: Path) -> Iterable[Art
                         if index < next_index:
                             continue
                         if not hashes and index > start:
-                            retry = file_hashes(path)
-                            if retry.get("sha256") == snapshot.sha256:
-                                hashes = retry
+                            hashes = file_hashes(snapshot)
                         if not _import_paths_match(path, source_path, version):
                             if next_index and collection_index.index_for(path) is None:
                                 # WHY: Pending source records would be lost if a shorter replacement counted
@@ -6342,13 +6340,15 @@ def _import_source_version(info: os.stat_result) -> tuple[int, ...]:
 
 def _import_paths_match(path: Path, source_path: Path, version: tuple[int, ...]) -> bool:
     # WHY: A provider path can cache its stat result even after the evidence file has been replaced.
-    return _import_source_version(os.stat(path)) == version and (
+    return _import_source_version(Path(path).stat()) == version and (
         path == source_path or _import_source_version(source_path.stat()) == version
     )
 
 
 def file_hashes(path: Path | _ImportSnapshot) -> dict[str, str]:
     if isinstance(path, _ImportSnapshot):
+        if path.sha256:
+            return {"sha256": path.sha256}
         try:
             with collection_index.open_content(path.path) as raw:
                 path.capture(raw)

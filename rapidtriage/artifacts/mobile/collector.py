@@ -203,6 +203,9 @@ class MobileExportProvider:
                     yield record
             except OSError as exc:
                 name = str(path.absolute())
+                reason = exc.strerror or str(exc)
+                if isinstance(exc, collection_index.ChangedDuringCollectionError):
+                    reason = "changed during collection"
                 yield ArtifactRecord(
                     provider=self.name,
                     artifact_type="collection-error",
@@ -212,7 +215,7 @@ class MobileExportProvider:
                         **root_details,
                         "source_path": name,
                         "parser_error": True,
-                        "reason": exc.strerror or str(exc),
+                        "reason": reason,
                         "errno": exc.errno,
                         "collection_status": "unreadable-partial",
                     },
@@ -341,7 +344,13 @@ class _ExportSnapshot:
 
 def collect_mobile_export(path: Path, *, hint: Path | None = None, source_tool: str = "") -> Iterable[ArtifactRecord]:
     hint_path = hint if hint is not None else Path(path.name)
-    snapshot = _ExportSnapshot(path)
+    try:
+        snapshot = _ExportSnapshot(path)
+    except collection_index.ChangedDuringCollectionError:
+        if collection_index.index_for(path) is not None:
+            raise
+        # WHY: No published row cites the old digest yet, so the replacement can supply the whole export.
+        snapshot = _ExportSnapshot(path)
     source_hashes = snapshot.hashes
     source_tool = source_tool or detect_source_tool(hint_path)
     rows = snapshot.rows
