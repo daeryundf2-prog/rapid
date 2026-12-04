@@ -330,7 +330,7 @@ def run_bounded_carving(
     input_root = resolve_input_root(root)
     source_root = input_root.root_path.resolve()
     if source_root.is_file():
-        source_root = _directory_entry_path(source_root)
+        source_root = _directory_entry_path(source_root, allow_unlisted_parent=True)
     if max_scan_bytes < 1 or max_carve_bytes < 1 or max_candidates < 1:
         raise CarvingError("carving caps must be positive integers")
 
@@ -1220,11 +1220,17 @@ def _config_fingerprint(
     return hashlib.sha256(material.encode("utf-8")).hexdigest()
 
 
-def _directory_entry_path(path: Path) -> Path:
+def _directory_entry_path(path: Path, *, allow_unlisted_parent: bool = False) -> Path:
     """Recover the stored spelling when the filesystem accepts a case alias."""
     folded = unicodedata.normalize("NFC", path.name).casefold()
     candidates = []
-    with os.scandir(path.parent) as siblings:
+    try:
+        siblings = os.scandir(path.parent)
+    except PermissionError:
+        if allow_unlisted_parent:
+            return path
+        raise
+    with siblings:
         for sibling in siblings:
             if sibling.name == path.name:
                 return path
