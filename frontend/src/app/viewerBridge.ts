@@ -30,6 +30,7 @@ export function viewerTargetKey(target: ViewerTarget | null): string {
     encodeRowRef(target.ref),
     target.sourcePath ?? "",
     target.preferredMode ?? "",
+    target.indexBuildId ?? "",
     highlight,
   ].join("|");
 }

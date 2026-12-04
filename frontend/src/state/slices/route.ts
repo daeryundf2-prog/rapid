@@ -54,7 +54,11 @@ export function applyRoute(
     // Only an explicit row removal (back/forward, cleared selection) empties the viewer;
     // a target that was never mirrored into the URL (auto-focused first row) survives.
     if (prev.row) partial.viewerTarget = null;
-  } else if (!target || encodeRowRef(target.ref) !== encodeRowRef(next.row)) {
+  } else if (
+    !target ||
+    encodeRowRef(target.ref) !== encodeRowRef(next.row) ||
+    (next.collection === "search" && target.indexBuildId !== next.indexBuildId)
+  ) {
     partial.viewerTarget = seedTarget(next);
   }
   if ("viewerTarget" in partial) partial.viewerRow = null;
@@ -73,9 +77,15 @@ export function isRestoredTarget(target: AppState["viewerTarget"]): boolean {
   return target !== null && restoredTargets.has(target);
 }
 
-function seedTarget(route: Route): AppState["viewerTarget"] {
+export function seedTarget(route: Route): AppState["viewerTarget"] {
   if (!route.row || !route.runId) return null;
-  const target = { ref: route.row, runId: route.runId, sourcePath: null, preferredMode: route.mode };
+  const target = {
+    ref: route.row,
+    runId: route.runId,
+    sourcePath: null,
+    preferredMode: route.mode,
+    indexBuildId: route.collection === "search" ? route.indexBuildId : undefined,
+  };
   restoredTargets.add(target);
   return target;
 }
@@ -111,6 +121,8 @@ export const createRouteSlice: StateCreator<AppState, [], [], RouteSlice> = (set
     if (sameRun && current.row) {
       next.row = current.row;
       if (current.mode) next.mode = current.mode;
+      if (collection === "search" && current.collection === "search")
+        next.indexBuildId = current.indexBuildId;
     }
     get().navigate(next, options);
   },

@@ -932,7 +932,7 @@ interface MetaViewProps {
   hashBusy: boolean;
   row: GridRow | null;
   sessionMarks: string[];
-  onComputeHash: () => void;
+  onComputeHash?: () => void;
   onOpenHex: (offset: number) => void;
 }
 
@@ -1170,7 +1170,7 @@ export function MetaView({
           ) : (
             <p className="viewer-note">
               {hashBusy ? "해시 계산 중…" : "아직 해시를 계산하지 않았습니다."}{" "}
-              {!hashBusy ? (
+              {!hashBusy && onComputeHash ? (
                 <button type="button" className="viewer-button" onClick={onComputeHash}>
                   지금 계산
                 </button>

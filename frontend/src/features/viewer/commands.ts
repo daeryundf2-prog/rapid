@@ -13,6 +13,7 @@ export const NO_TARGET_REASON = "뷰어에 표시된 행이 없습니다.";
 
 export interface ViewerController {
   getTarget(): ViewerTarget | null;
+  sourceReason(): string | undefined;
   openOriginal(): Promise<void>;
   copyHash(): Promise<void>;
   copyPath(): Promise<void>;
@@ -49,13 +50,14 @@ export function buildViewerCommands(controller: ViewerController): Command[] {
     if (!target) return NO_TARGET_REASON;
     return target.sourcePath ? undefined : REASONS.noPath;
   };
+  const needsAvailablePath = () => needsPath() ?? controller.sourceReason();
   const commands: Command[] = [
     {
       id: VIEWER_COMMAND_IDS.openOriginal,
       label: "원본 열기",
       group: "viewer",
       icon: "external",
-      disabledReason: needsPath,
+      disabledReason: needsAvailablePath,
       run: () => controller.openOriginal(),
     },
     {
@@ -63,7 +65,7 @@ export function buildViewerCommands(controller: ViewerController): Command[] {
       label: "해시 복사 (SHA-256)",
       group: "viewer",
       icon: "hash",
-      disabledReason: needsPath,
+      disabledReason: needsAvailablePath,
       run: () => controller.copyHash(),
     },
     {
@@ -118,7 +120,7 @@ export function buildViewerCommands(controller: ViewerController): Command[] {
       label: `표시: ${MARK_LABELS[action]}`,
       group: "review",
       icon: action === "bookmark" ? "bookmark" : "flag",
-      disabledReason: () => markDisabledReason(controller.getTarget(), action),
+      disabledReason: () => markDisabledReason(controller.getTarget(), action) ?? controller.sourceReason(),
       run: () => controller.mark(action),
     });
   }

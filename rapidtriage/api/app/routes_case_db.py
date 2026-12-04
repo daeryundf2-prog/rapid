@@ -56,6 +56,7 @@ from .helpers import (
     server_actor,
     summary_with_allowed_outputs,
 )
+from .indexed_document import indexed_document
 from .models import (
     CaseCatalogAddRunRequest,
     CaseDbImportRunRequest,
@@ -370,7 +371,23 @@ def build_case_db_router(
                 outputs if isinstance(outputs, dict) else {},
                 output_dir=_summary_output_dir(job.summary),
             )
-            return resolve_run_locator_targets(located, index.resolve)
+            resolved = resolve_run_locator_targets(located, index.resolve)
+            for target, row in zip(located, resolved, strict=True):
+                search_build = target.get("search_build")
+                if search_build is None:
+                    continue
+                if row["collection"] != "docs":
+                    raise HTTPException(status_code=422, detail="검색 색인 위치는 문서만 지원합니다.")
+                evidence = indexed_document(store, run_id, search_build, row["locator"])
+                stored = connection.execute(
+                    "SELECT f.path FROM indexed_document d JOIN file_record f ON f.id = d.file_record_id "
+                    "WHERE d.id = ? AND d.case_id = ? AND f.case_id = d.case_id "
+                    "AND f.evidence_source_id = d.evidence_source_id",
+                    (row["target_id"], case_id),
+                ).fetchone()
+                if stored is None or Path(stored[0]) != evidence.recorded_path:
+                    raise HTTPException(status_code=409, detail="케이스 DB의 문서와 검색 색인의 원본이 일치하지 않습니다.")
+            return resolved
 
 
     @router.get("/api/runs/{run_id}/review-map")

@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import type { SourcePreview } from "../../../api/viewer";
+import type { SourceAddress, SourcePreview } from "../../../api/viewer";
 import { isRenderablePdf } from "../modes";
 import { countHits, keywordPattern } from "./Highlight";
 import { PdfView, usePdfDocument } from "./PdfView";
@@ -10,6 +10,7 @@ type Presentation = "pdf" | "text";
 
 interface DocumentViewProps {
   runId: string;
+  readonly source?: SourceAddress;
   preview: SourcePreview;
   terms: string[];
   onOpenOriginal: () => void;
@@ -22,7 +23,13 @@ interface DocumentViewProps {
  * bytes are fetched the first time its pages show and kept until the file changes or the viewer
  * closes, so toggling back does not fetch them again.
  */
-export function DocumentView({ runId, preview, terms, onOpenOriginal }: DocumentViewProps) {
+export function DocumentView({
+  runId,
+  preview,
+  source = preview.path,
+  terms,
+  onOpenOriginal,
+}: DocumentViewProps) {
   const text = preview.text ?? "";
   const pdf = isRenderablePdf(preview);
   const hits = useMemo(() => countHits(text, keywordPattern(terms)), [text, terms]);
@@ -30,7 +37,7 @@ export function DocumentView({ runId, preview, terms, onOpenOriginal }: Document
   const presentation: Presentation = pdf ? (chosen ?? (hits > 0 ? "text" : "pdf")) : "text";
   const [pagesShown, setPagesShown] = useState(false);
   if (presentation === "pdf" && !pagesShown) setPagesShown(true);
-  const pdfDocument = usePdfDocument(runId, preview, pdf && (pagesShown || presentation === "pdf"));
+  const pdfDocument = usePdfDocument(runId, preview, pdf && (pagesShown || presentation === "pdf"), source);
   return (
     <div className="viewer-document" data-presentation={presentation}>
       {pdf ? (

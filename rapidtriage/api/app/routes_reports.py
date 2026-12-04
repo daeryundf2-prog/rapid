@@ -40,6 +40,7 @@ from .helpers import (
     resolve_request_reviewer,
     run_not_finished_message,
 )
+from .indexed_document import indexed_document
 from .models import (
     BookmarkCreateRequest,
     CaseReportCreateRequest,
@@ -318,6 +319,11 @@ def build_reports_router(
         case_path = default_case_path(store, run_id)
         actor = recorded_actor()
         with CASE_JSON_WRITE_LOCK:
+            row_hash = None
+            if request.search_build is not None:
+                if source_name != "docs":
+                    raise HTTPException(status_code=422, detail="검색 색인 위치는 문서만 지원합니다.")
+                row_hash = indexed_document(store, run_id, request.search_build, request.pointer).row_hash
             try:
                 payload = create_or_update_case_payload(
                     case_path,
@@ -332,6 +338,7 @@ def build_reports_router(
                     review_status=request.review_status,
                     include_in_report=request.include_in_report,
                     actor=actor,
+                    expected_source_row_sha256=row_hash,
                 )
             except (FileNotFoundError, CaseBookmarkError) as exc:
                 raise HTTPException(status_code=400, detail=str(exc))

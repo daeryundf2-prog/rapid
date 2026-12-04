@@ -24,6 +24,7 @@ import contextvars
 import email.parser
 import email.policy
 import json
+import sqlite3
 import threading
 from collections.abc import Callable
 from pathlib import Path
@@ -299,6 +300,7 @@ def build_search_index_router(store: RunJobStore, *, owner: object | None = None
         options = (body or IndexBuildBody()).model_dump()
         state = submit_build(store, run_id, options, owner=owner, requested_by=resolve_request_reviewer(None) or "local-user")
         return public_state(state)
+
 
     @router.post("/api/runs/{run_id}/search/query")
     async def search_query(run_id: str, body: SearchQueryBody, request: Request) -> Any:

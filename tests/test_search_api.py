@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
 import tempfile
 import time
 import unittest
@@ -98,6 +99,12 @@ class SearchApiTests(unittest.TestCase):
         self.assertEqual(anonymous.get(self.url("/search/index")).status_code, 401)
         self.assertEqual(anonymous.post(self.url("/search/query"), json={"q": "x"}).status_code, 401)
         self.assertEqual(anonymous.get("/api/hash-sets").status_code, 401)
+        self.assertEqual(
+            anonymous.get(
+                self.url("/source-file"), params={"search_build": "a" * 16, "locator": "/candidates/0"}
+            ).status_code,
+            401,
+        )
 
     def test_no_index_and_build_lifecycle(self) -> None:
         status = self.client.get(self.url("/search/index")).json()
@@ -144,6 +151,101 @@ class SearchApiTests(unittest.TestCase):
         result = self.query("급여대장")
         self.assertTrue(result["index"]["stale"])
         self.assertTrue(any("오래되었습니다" in warning for warning in result["query"]["parsed"]["warnings"]))
+
+    def test_document_source_rejects_changed_candidate_at_the_same_position(self) -> None:
+        root = self.fixture["evidence"]
+        paths = [root / folder / "same.txt" for folder in ("a", "b")]
+        for path, text in zip(paths, ("moonidentity FIRST", "moonidentity OTHER"), strict=True):
+            path.parent.mkdir()
+            path.write_text(text, encoding="utf-8")
+        docs = Path(self.fixture["summary"]["outputs"]["docs"])
+        rows = [
+            {"path": str(path), "kind": "txt", "text_status": "ok", "size": path.stat().st_size}
+            for path in paths
+        ]
+        docs.write_text(json.dumps({"candidates": rows}), encoding="utf-8")
+        self.build_index()
+        result = self.query("moonidentity")
+        hit = next(row for row in result["rows"] if row["collection"] == "docs" and row["locator"] == "/candidates/0")
+        self.assertEqual(hit["path"], "/a/same.txt")
+        params = {"search_build": result["index"]["build_id"], "locator": hit["locator"]}
+        source = self.client.get(self.url("/source-file"), params=params)
+        self.assertEqual(source.status_code, 200, source.text)
+        self.assertEqual(source.content, paths[0].read_bytes())
+
+        signature = docs.stat()
+        docs.write_text(json.dumps({"candidates": list(reversed(rows))}), encoding="utf-8")
+        os.utime(docs, ns=(signature.st_atime_ns, signature.st_mtime_ns))
+        self.assertEqual(self.client.get(self.url("/search/index")).json()["status"], "ready")
+        stale = self.client.get(self.url("/source-preview"), params=params)
+        self.assertEqual(stale.status_code, 409, stale.text)
+        self.assertNotIn(str(paths[1]), stale.text)
+        bookmark = self.client.post(
+            self.url("/bookmarks"),
+            json={"search_build": params["search_build"], "source": "docs", "pointer": params["locator"]},
+        )
+        self.assertEqual(bookmark.status_code, 409, bookmark.text)
+
+        self.build_index()
+        rebuilt = self.query("moonidentity")["index"]["build_id"]
+        self.assertNotEqual(rebuilt, params["search_build"])
+        self.assertEqual(self.client.get(self.url("/source-file"), params=params).status_code, 409)
+        current = self.client.get(self.url("/source-file"), params={**params, "search_build": rebuilt})
+        self.assertEqual(current.status_code, 200, current.text)
+        self.assertEqual(current.content, paths[1].read_bytes())
+
+    def test_older_index_keeps_search_readable_until_document_sources_are_rebuilt(self) -> None:
+        self.build_index()
+        with sqlite3.connect(self.run_dir / INDEX_FILE_NAME) as connection:
+            connection.execute("DROP TABLE search_document_source")
+            connection.execute("UPDATE search_meta SET value = 'flatten-v2' WHERE key = 'flatten_version'")
+        self.assertEqual(self.client.get(self.url("/search/index")).json()["status"], "stale")
+        old = self.query("급여대장")
+        hit = next(row for row in old["rows"] if row["collection"] == "docs")
+        params = {"search_build": old["index"]["build_id"], "locator": hit["locator"]}
+        self.assertEqual(self.client.get(self.url("/source-preview"), params=params).status_code, 409)
+
+        queued = self.client.post(self.url("/search/index/build"), json={"mode": "incremental"})
+        self.assertEqual(queued.status_code, 202, queued.text)
+        self.assertEqual(self.wait(queued.json()["analysis_id"])["status"], "completed")
+        current = self.query("급여대장")
+        self.assertNotEqual(current["index"]["build_id"], params["search_build"])
+        updated = self.client.get(
+            self.url("/source-preview"), params={**params, "search_build": current["index"]["build_id"]}
+        )
+        self.assertEqual(updated.status_code, 200, updated.text)
+
+    def test_document_source_keeps_the_run_boundary_when_an_indexed_file_becomes_a_link(self) -> None:
+        self.build_index()
+        result = self.query("급여대장")
+        hit = next(row for row in result["rows"] if row["collection"] == "docs")
+        params = {"search_build": result["index"]["build_id"], "locator": hit["locator"]}
+        available = self.client.get(self.url("/source-preview"), params=params)
+        self.assertEqual(available.status_code, 200, available.text)
+        original = Path(available.json()["path"])
+        inside = original.with_name("different.txt")
+        inside.write_text("different document within the run", encoding="utf-8")
+        outside = Path(self.temp.name) / "outside.txt"
+        outside.write_text("not part of the synthetic run", encoding="utf-8")
+        replacement = original.with_name(f"{original.name}.link")
+        try:
+            replacement.symlink_to(outside)
+        except (NotImplementedError, PermissionError) as exc:
+            self.skipTest(f"cannot create an isolated file link: {exc}")
+        replacement.unlink()
+        replacement.symlink_to(inside)
+        replacement.replace(original)
+        for endpoint in ("source-preview", "source-metadata", "source-file", "source-text", "source-hex-range"):
+            with self.subTest(endpoint=endpoint):
+                denied = self.client.get(self.url(f"/{endpoint}"), params=params)
+                self.assertEqual(denied.status_code, 409, denied.text)
+                self.assertNotIn(str(inside), denied.text)
+
+        replacement.symlink_to(outside)
+        replacement.replace(original)
+        denied = self.client.get(self.url("/source-file"), params=params)
+        self.assertEqual(denied.status_code, 403, denied.text)
+        self.assertNotIn(str(outside), denied.text)
 
     def test_build_validation_and_conflicts(self) -> None:
         response = self.client.post(self.url("/search/index/build"), json={"mode": "weird"})

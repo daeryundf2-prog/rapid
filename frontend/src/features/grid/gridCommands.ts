@@ -72,6 +72,7 @@ export function buildViewerTarget(runId: string, row: GridRow, mode?: ViewerMode
     ref: row.ref,
     runId,
     sourcePath: row.sourcePath,
+    ...(row.indexBuildId ? { indexBuildId: row.indexBuildId } : {}),
     ...(row.fields.isDirectory === true ? { isDirectory: true, preferredMode: "meta" as const } : {}),
     ...(preferred && row.fields.isDirectory !== true ? { preferredMode: preferred } : {}),
     ...(highlight ? { highlight } : {}),

@@ -85,6 +85,7 @@ async function indexPage(
       truncated: page.truncated,
       elapsedMs: page.elapsedMs,
       hasMore,
+      meta: { indexBuildId: page.indexBuildId },
     },
     warnings: page.warnings,
   };

@@ -92,6 +92,7 @@ export async function buildSearchIndex(runId: string): Promise<AnalysisState | n
 
 export interface SearchIndexPage {
   readonly rows: RawRow[];
+  readonly indexBuildId: string | null;
   /** Resumes after this page; null on the last page. */
   readonly nextCursor: string | null;
   readonly elapsedMs: number;
@@ -123,8 +124,10 @@ export async function querySearchIndex(
   if (body.status === "index-unavailable") return null;
   const page = isRecord(body.page) ? body.page : {};
   const parsed = isRecord(body.query) && isRecord(body.query.parsed) ? body.query.parsed : {};
+  const index = isRecord(body.index) ? body.index : {};
   return {
     rows: Array.isArray(body.rows) ? body.rows.filter(isRecord) : [],
+    indexBuildId: typeof index.build_id === "string" ? index.build_id : null,
     nextCursor: typeof page.next_cursor === "string" && page.next_cursor ? page.next_cursor : null,
     elapsedMs: numberOf(body.elapsed_ms) ?? 0,
     truncated: body.truncated === true,

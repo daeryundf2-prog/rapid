@@ -815,24 +815,19 @@ export function DataGrid(props: DataGridProps = {}) {
     (row: GridRow) => {
       if (!runId) return;
       lastPublished.current = row;
-      publishFocusedRow(row, buildViewerTarget(runId, row));
+      publishFocusedRow(row, buildViewerTarget(runId, row), true);
       setRow(row.ref);
     },
     [runId, publishFocusedRow, setRow],
   );
   useEffect(() => {
-    if (!focusedRow || !userNavigated.current || !runId) {
-      setFocused(focusedRow?.rowKey ?? null);
-      // Automatic focus (first loaded row, deep-link restore): the viewer loads the row too.
-      // No setRow here — the shell keeps the URL canonical until the analyst moves/selects.
-      if (focusedRow && runId && lastPublished.current !== focusedRow) {
-        lastPublished.current = focusedRow;
-        publishFocusedRow(focusedRow, buildViewerTarget(runId, focusedRow));
-      }
-      return;
+    if (!focusedRow || !userNavigated.current || !runId) setFocused(focusedRow?.rowKey ?? null);
+    if (!focusedRow || !runId) return;
+    if (lastPublished.current !== focusedRow) {
+      lastPublished.current = focusedRow;
+      publishFocusedRow(focusedRow, buildViewerTarget(runId, focusedRow));
     }
-    if (lastPublished.current !== focusedRow) publishNow(focusedRow);
-  }, [focusedRow, runId, setFocused, publishNow, publishFocusedRow]);
+  }, [focusedRow, runId, setFocused, publishFocusedRow]);
 
   // Server-sorted deep link: the locator is the JSONL record_index, not the display position;
   // ask the server where that record sits in the sorted order (`locate=` → `sort.position`).
@@ -1066,7 +1061,7 @@ export function DataGrid(props: DataGridProps = {}) {
     (row: GridRow, mode?: ViewerMode) => {
       if (!runId) return;
       lastPublished.current = row;
-      publishFocusedRow(row, buildViewerTarget(runId, row, mode));
+      publishFocusedRow(row, buildViewerTarget(runId, row, mode), true);
       setRow(row.ref);
       viewer.requestFocus();
     },

@@ -21,6 +21,7 @@ function showHex(body: SourcePreview, overrides: Partial<ViewerBodyProps> = {}) 
   render(
     <ViewerBody
       target={target({ sourcePath: body.path })}
+      sourceAddress={body.path}
       mode="hex"
       resolving={false}
       highlight={undefined}

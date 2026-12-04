@@ -116,6 +116,7 @@ export interface Route {
   q?: string;
   /** Row shown in the viewer. */
   row?: RowRef;
+  indexBuildId?: string;
   /** Viewer mode for `row`. */
   mode?: ViewerMode;
   /** Filter bar (X19): time range start/end (ISO or `YYYY-MM-DDTHH:mm`), URL `from`/`to`. */
@@ -363,6 +364,8 @@ export function parseHash(hash: string): Route {
     else if (key === "row" && value) {
       const ref = decodeRowRef(value);
       if (ref) route.row = ref;
+    } else if (key === "indexBuild" && /^[0-9a-f]{16}$/.test(value)) {
+      route.indexBuildId = value;
     } else if (key === "mode" && (VIEWER_MODES as readonly string[]).includes(value)) {
       route.mode = value as ViewerMode;
     } else if (key === "from" && value) route.from = safeDecode(value);
@@ -489,6 +492,9 @@ export function serializeRoute(route: Route): string {
   if (collection === "analysis" && route.analysisId) query.push(`id=${encodeURIComponent(route.analysisId)}`);
   if (route.q) query.push(`q=${encodeURIComponent(route.q)}`);
   if (route.row) query.push(`row=${encodeRowRef(route.row)}`);
+  if (route.row && route.collection === "search" && route.indexBuildId) {
+    query.push(`indexBuild=${route.indexBuildId}`);
+  }
   if (route.row && route.mode) query.push(`mode=${route.mode}`);
   if (route.from) query.push(`from=${encodeURIComponent(route.from)}`);
   if (route.to) query.push(`to=${encodeURIComponent(route.to)}`);

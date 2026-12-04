@@ -71,7 +71,8 @@ interface LocalState {
   select: (keys: string[]) => void;
   setFocused: (key: string | null) => void;
   publish: (target: ViewerTarget | null) => void;
-  publishFocusedRow: (row: GridRow | null, target: ViewerTarget | null) => void;
+  publishFocusedRow: (row: GridRow | null, target: ViewerTarget | null, selected?: boolean) => void;
+  selectionPulse: number;
   requestViewerFocus: () => void;
   setDensity: (density: Density) => void;
   pushToast: (message: string, tone: Toast["tone"]) => void;
@@ -87,6 +88,7 @@ export const useGridLocalStore = create<LocalState>((set) => ({
   target: null,
   focusedRow: null,
   viewerFocusRequests: 0,
+  selectionPulse: 0,
   density: "default",
   toasts: [],
   selectionScope: null,
@@ -103,7 +105,13 @@ export const useGridLocalStore = create<LocalState>((set) => ({
   select: (keys) => set({ selectedKeys: new Set(keys) }),
   setFocused: (key) => set({ focusedRowKey: key }),
   publish: (target) => set({ target }),
-  publishFocusedRow: (row, target) => set({ focusedRow: row, target, focusedRowKey: row?.rowKey ?? null }),
+  publishFocusedRow: (row, target, selected = false) =>
+    set((state) => ({
+      focusedRow: row,
+      target,
+      focusedRowKey: row?.rowKey ?? null,
+      selectionPulse: state.selectionPulse + Number(selected),
+    })),
   requestViewerFocus: () => set((s) => ({ viewerFocusRequests: s.viewerFocusRequests + 1 })),
   setDensity: (density) => set({ density }),
   // Grid feedback shows in the shell's one toast stack (U-V7); the local list keeps the last few

@@ -115,6 +115,81 @@ async function show(
   return calls;
 }
 
+describe("indexed document source", () => {
+  it("opens only the selected build's verified bytes and keeps the displayed path for copying", async () => {
+    const display = "/Users/same.txt";
+    const newSource = "/synthetic/evidence/backing.txt";
+    const oldBuild = "a".repeat(16);
+    const newBuild = "b".repeat(16);
+    let releaseOld = () => {};
+    const oldLookup = new Promise<void>((resolve) => {
+      releaseOld = resolve;
+    });
+    const calls = installFetch({
+      "source-preview": async (url) => {
+        const isOld = url.searchParams.get("search_build") === oldBuild;
+        if (isOld) await oldLookup;
+        return preview({
+          path: newSource,
+          name: "backing.txt",
+          extension: ".txt",
+          preview_type: "text",
+          text: isOld ? "Stale first document" : "Verified second document",
+        });
+      },
+      "source-metadata": () => metadata(newSource, 64, SHA),
+    });
+    render(<Viewer />);
+    const hit = target({
+      ref: { collection: "docs", source: "docs", locator: "/candidates/0" },
+      sourcePath: display,
+    });
+    act(() => setViewerTarget({ ...hit, indexBuildId: oldBuild }));
+    await waitFor(() =>
+      expect(calls.some(({ url }) => url.searchParams.get("search_build") === oldBuild)).toBe(true),
+    );
+    expect(region().getAttribute("aria-busy")).toBe("true");
+    expect(tool("viewer.open-original").getAttribute("aria-disabled")).toBe("true");
+    expect(calls.filter(({ url }) => url.searchParams.has("path"))).toHaveLength(0);
+
+    act(() => setViewerTarget({ ...hit, indexBuildId: newBuild }));
+    await screen.findByText("Verified second document");
+    await act(async () => {
+      releaseOld();
+      await oldLookup;
+    });
+    expect(screen.queryByText("Stale first document")).toBeNull();
+    expect(screen.getByRole("heading", { name: "same.txt" })).toBeTruthy();
+    expect(calls.filter(({ url }) => url.searchParams.has("path"))).toHaveLength(0);
+    expect(tool("viewer.open-original").getAttribute("aria-disabled")).not.toBe("true");
+    fireEvent.click(tool("viewer.copy-path"));
+    await waitFor(() => expect(clipboard).toEqual([display]));
+  });
+
+  it("shows a rejected index binding without requesting the displayed path as a file", async () => {
+    const calls = installFetch({
+      "source-preview": () => jsonResponse({ detail: "색인을 다시 만드세요." }, 409),
+      "source-metadata": () => jsonResponse({ detail: "색인을 다시 만드세요." }, 409),
+    });
+    render(<Viewer />);
+    act(() =>
+      setViewerTarget(
+        target({
+          sourcePath: "/Users/stale.txt",
+          indexBuildId: "c".repeat(16),
+          ref: { collection: "docs", source: "docs", locator: "/candidates/12" },
+        }),
+      ),
+    );
+    await screen.findByText(/메타데이터를 불러오지 못했습니다: 색인을 다시 만드세요/);
+    expect(calls.filter(({ url }) => url.searchParams.has("path"))).toHaveLength(0);
+    expect(tool("viewer.open-original").getAttribute("aria-disabled")).toBe("true");
+    expect(tab("메타").getAttribute("aria-selected")).toBe("true");
+    expect(tool("viewer.mark.bookmark").getAttribute("aria-disabled")).toBe("true");
+    expect(screen.queryByRole("button", { name: "지금 계산" })).toBeNull();
+  });
+});
+
 describe("Viewer — empty state and toolbar", () => {
   it("shows one sentence with the Enter hint and disables every toolbar command with a reason", () => {
     render(

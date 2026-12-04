@@ -160,6 +160,7 @@ function onMessage(data: unknown): void {
           current &&
           target &&
           current.runId === target.runId &&
+          current.indexBuildId === target.indexBuildId &&
           encodeRowRef(current.ref) === encodeRowRef(target.ref);
         app.setViewerTarget(target, { row: message.row ?? (sameRow ? app.viewerRow : null) });
       }

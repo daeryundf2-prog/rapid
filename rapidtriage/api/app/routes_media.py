@@ -44,6 +44,7 @@ from .image import (
     build_source_ocr_queue,
     build_source_ocr_translation_package,
 )
+from .indexed_document import indexed_document_path, indexed_document_query
 from .media import (
     build_media_cue_package,
 )
@@ -97,15 +98,30 @@ def build_media_router(
 ) -> APIRouter:
     router = APIRouter()
 
+    def document_source(
+        run_id: str,
+        search_build: str | None = Query(default=None, pattern=r"^[0-9a-f]{16}$"),
+        locator: str | None = Query(default=None, max_length=32),
+    ) -> Path | None:
+        if search_build is None:
+            return None
+        return indexed_document_path(store, run_id, search_build, locator)
+
+    def plain_source_path(path: str | None) -> str:
+        if path is None:
+            raise HTTPException(status_code=422, detail="원본 경로가 필요합니다.")
+        return path
+
     @router.get("/api/runs/{run_id}/source-file")
     def download_source_file(
         run_id: str,
-        path: str = Query(..., min_length=1),
+        path: str | None = Query(default=None, min_length=1),
         row_ref: AnalysisRowRef = Depends(analysis_row_ref),
+        document: Path | None = Depends(document_source),
         range_header: str | None = Header(default=None, alias="Range"),
     ) -> Response:
         """The original's bytes; an `archive.zip::entry` path streams that member, ranges included."""
-        source = resolve_allowed_source_target(store, run_id, path, **row_ref)
+        source = document or resolve_allowed_source_target(store, run_id, plain_source_path(path), **row_ref)
         if isinstance(source, ArchiveEntry):
             return archive_entry_response(source, range_header)
         return FileResponse(source, filename=source.name)
@@ -142,17 +158,29 @@ def build_media_router(
     @router.get("/api/runs/{run_id}/source-preview")
     def preview_source_file(
         run_id: str,
-        path: str = Query(..., min_length=1),
+        path: str | None = Query(default=None, min_length=1),
         row_ref: AnalysisRowRef = Depends(analysis_row_ref),
+        search_build: str | None = Query(default=None),
+        locator: str | None = Query(default=None),
+        document: Path | None = Depends(document_source),
     ) -> dict[str, object]:
-        if "::" in path:
-            entry = resolve_allowed_source_target(store, run_id, path, **row_ref)
-            if isinstance(entry, ArchiveEntry):
-                return build_archived_source_api_preview(run_id, entry.archive_path, entry.entry_name)
-        source_path = resolve_allowed_source_file(store, run_id, path, allow_directory=True, **row_ref)
+        if document is not None:
+            source_path = document
+        else:
+            raw = plain_source_path(path)
+            if "::" in raw:
+                entry = resolve_allowed_source_target(store, run_id, raw, **row_ref)
+                if isinstance(entry, ArchiveEntry):
+                    return build_archived_source_api_preview(run_id, entry.archive_path, entry.entry_name)
+            source_path = resolve_allowed_source_file(store, run_id, raw, allow_directory=True, **row_ref)
         if source_path.is_dir():
             return build_directory_preview(run_id, source_path)
         payload = build_source_preview(run_id, source_path)
+        if document is not None and search_build is not None:
+            address = indexed_document_query(search_build, locator)
+            payload["download_url"] = f"/api/runs/{run_id}/source-file?{address}"
+            payload["metadata_url"] = f"/api/runs/{run_id}/source-metadata?{address}"
+            payload["search_url"] = f"/api/runs/{run_id}/source-search?{address}"
         image = payload.get("image")
         sidecar = (image.get("ocr_sidecar") or {}) if isinstance(image, dict) else {}
         if isinstance(image, dict) and (not sidecar.get("text") or sidecar.get("match") == "stem"):
@@ -167,25 +195,27 @@ def build_media_router(
     @router.get("/api/runs/{run_id}/source-text")
     def source_text(
         run_id: str,
-        path: str = Query(..., min_length=1),
+        path: str | None = Query(default=None, min_length=1),
         row_ref: AnalysisRowRef = Depends(analysis_row_ref),
+        document: Path | None = Depends(document_source),
         max_bytes: int = Query(SOURCE_TEXT_MAX_BYTES, ge=1, le=SOURCE_TEXT_MAX_BYTES),
     ) -> dict[str, object]:
         """The start of a file as redacted text: the console's text views read this, never source-file."""
-        source_path = resolve_allowed_source_target(store, run_id, path, **row_ref)
+        source_path = document or resolve_allowed_source_target(store, run_id, plain_source_path(path), **row_ref)
         return build_source_text(source_path, max_bytes=max_bytes)
 
 
     @router.get("/api/runs/{run_id}/source-hex-range")
     def source_hex_range(
         run_id: str,
-        path: str = Query(..., min_length=1),
+        path: str | None = Query(default=None, min_length=1),
         row_ref: AnalysisRowRef = Depends(analysis_row_ref),
+        document: Path | None = Depends(document_source),
         offset: int = Query(0, ge=0),
         length: int = Query(256, ge=1, le=HEX_RANGE_EXPORT_MAX_BYTES),
         include_hashes: bool = False,
     ) -> dict[str, object]:
-        source_path = resolve_allowed_source_target(store, run_id, path, **row_ref)
+        source_path = document or resolve_allowed_source_target(store, run_id, plain_source_path(path), **row_ref)
         return build_hex_range_citation_package(
             run_id=run_id,
             source_path=source_path,
@@ -280,13 +310,14 @@ def build_media_router(
     @router.get("/api/runs/{run_id}/source-email-attachment")
     def source_email_attachment(
         run_id: str,
-        path: str = Query(..., min_length=1),
+        path: str | None = Query(default=None, min_length=1),
         row_ref: AnalysisRowRef = Depends(analysis_row_ref),
+        document: Path | None = Depends(document_source),
         message_index: int = Query(1, ge=1),
         attachment_index: int = Query(1, ge=1),
         include_content: bool = False,
     ) -> dict[str, object]:
-        source_path = resolve_allowed_source_file(store, run_id, path, **row_ref)
+        source_path = document or resolve_allowed_source_file(store, run_id, plain_source_path(path), **row_ref)
         suffix = source_path.suffix.lower()
         if suffix not in {".eml", ".mbox"}:
             raise HTTPException(status_code=400, detail="source file is not a supported EML/MBOX email preview")
@@ -384,11 +415,14 @@ def build_media_router(
     @router.get("/api/runs/{run_id}/source-metadata")
     def source_metadata(
         run_id: str,
-        path: str = Query(..., min_length=1),
+        path: str | None = Query(default=None, min_length=1),
         row_ref: AnalysisRowRef = Depends(analysis_row_ref),
+        document: Path | None = Depends(document_source),
         hash: bool = False,
     ) -> dict[str, object]:
-        source_path = resolve_allowed_source_file(store, run_id, path, allow_directory=True, **row_ref)
+        source_path = document or resolve_allowed_source_file(
+            store, run_id, plain_source_path(path), allow_directory=True, **row_ref
+        )
         if source_path.is_dir():
             return build_directory_metadata(source_path)
         return build_source_metadata(source_path, include_hashes=hash)

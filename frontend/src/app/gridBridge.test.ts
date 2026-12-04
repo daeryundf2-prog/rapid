@@ -25,8 +25,14 @@ function row(locator: string): GridRow {
   };
 }
 
-function publish(r: GridRow) {
-  useGridLocalStore.getState().publishFocusedRow(r, { ref: r.ref, runId: "r1", sourcePath: r.sourcePath });
+function publish(r: GridRow, selected = false) {
+  useGridLocalStore
+    .getState()
+    .publishFocusedRow(
+      r,
+      { ref: r.ref, runId: "r1", sourcePath: r.sourcePath, indexBuildId: r.indexBuildId },
+      selected,
+    );
 }
 
 let off: () => void;
@@ -80,6 +86,35 @@ describe("gridBridge automatic first row", () => {
       mode: "meta",
       row: { locator: "/candidates/9" },
     });
+  });
+
+  it("keeps the saved document build when a new build reuses the same search locator", () => {
+    const ref = { collection: "docs", source: "docs", locator: "/candidates/0" } as const;
+    const saved = "a".repeat(16);
+    const replacement = "b".repeat(16);
+    s().navigate({ runId: "r1", collection: "search", row: ref, indexBuildId: saved });
+    s().syncRouteFromLocation(parseHash(window.location.hash));
+    const other = { ...row(ref.locator), ref, indexBuildId: replacement };
+    publish(other);
+    expect(s().viewerTarget?.indexBuildId).toBe(saved);
+    expect(s().viewerRow).toBeNull();
+
+    const main = document.createElement("main");
+    main.id = "main";
+    document.body.appendChild(main);
+    try {
+      main.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+      publish(other, true);
+      expect(s().viewerRow?.sourcePath).toBe(other.sourcePath);
+      expect(parseHash(window.location.hash).indexBuildId).toBe(replacement);
+      publish({ ...other, indexBuildId: "c".repeat(16) });
+      expect(parseHash(window.location.hash).indexBuildId).toBe(replacement);
+      expect(s().viewerTarget?.indexBuildId).toBe(replacement);
+      s().openCollection("search", { q: "invoice" });
+      expect(parseHash(window.location.hash).indexBuildId).toBe(replacement);
+    } finally {
+      main.remove();
+    }
   });
 
   it("keeps the viewer's new routed row when the grid refreshes its previously selected row", () => {

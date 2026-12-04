@@ -1115,6 +1115,7 @@ export type ReviewBatchTarget =
       collection: string;
       kind?: string;
       locator: string;
+      search_build?: string;
       expected_version?: number;
       undo_of_version?: number;
     };
@@ -1151,6 +1152,7 @@ export interface BookmarkBody {
   source: string;
   /** JSON pointer inside that output, e.g. /candidates/894. */
   pointer: string;
+  search_build?: string;
   tags?: string[];
   note?: string;
   review_status?: string;

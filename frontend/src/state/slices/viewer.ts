@@ -42,24 +42,33 @@ export const createViewerSlice: StateCreator<AppState, [], [], ViewerSlice> = (s
   setViewerTarget: (target, options = {}) => {
     const { route, patchRoute } = get();
     const row =
-      target && options.row && encodeRowRef(options.row.ref) === encodeRowRef(target.ref)
+      target &&
+      options.row &&
+      options.row.indexBuildId === target.indexBuildId &&
+      encodeRowRef(options.row.ref) === encodeRowRef(target.ref)
         ? options.row
         : null;
     if (options.syncUrl === false) {
       // Drop a stale `row=` (it names another row) before publishing; never add one.
       if (route.row && (!target || encodeRowRef(route.row) !== encodeRowRef(target.ref))) {
-        patchRoute({ row: undefined, mode: undefined }, { replace: true });
+        patchRoute({ row: undefined, mode: undefined, indexBuildId: undefined }, { replace: true });
       }
       set({ viewerTarget: target, viewerRow: row });
       return;
     }
     set({ viewerTarget: target, viewerRow: row });
     if (!target) {
-      if (route.row) patchRoute({ row: undefined, mode: undefined }, { replace: true });
+      if (route.row)
+        patchRoute({ row: undefined, mode: undefined, indexBuildId: undefined }, { replace: true });
       return;
     }
-    const sameRow = route.row ? encodeRowRef(route.row) === encodeRowRef(target.ref) : false;
-    if (!sameRow) patchRoute({ row: target.ref, mode: undefined }, { replace: true });
+    const sameRow =
+      route.row &&
+      encodeRowRef(route.row) === encodeRowRef(target.ref) &&
+      route.indexBuildId === target.indexBuildId;
+    if (!sameRow) {
+      patchRoute({ row: target.ref, mode: undefined, indexBuildId: target.indexBuildId }, { replace: true });
+    }
   },
   setViewerMode: (mode) => {
     const { route, patchRoute } = get();

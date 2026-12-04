@@ -1090,6 +1090,10 @@ class SearchIndex:
         self.budget = budget
         self.connection = open_read_only(index_path)
         try:
+            found_build = self.connection.execute(
+                "SELECT value FROM search_meta WHERE key = 'build_id'"
+            ).fetchone()
+            self._build_id = str(found_build[0]) if found_build is not None else ""
             register_functions(self.connection)
             self.connection.set_progress_handler(self._progress, PROGRESS_OPCODES)
         except BaseException:
@@ -1123,7 +1127,7 @@ class SearchIndex:
 
     @property
     def build_id(self) -> str:
-        return str(self.meta.get("build_id") or "")
+        return self._build_id
 
     def tz(self, override: str | None) -> dt.timedelta:
         if override:

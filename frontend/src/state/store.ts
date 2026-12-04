@@ -15,21 +15,25 @@ import { create } from "zustand";
 import { onHashChange } from "../router";
 import { createOverlaySlice, type OverlaySlice } from "./slices/overlays";
 import { createPrefsSlice, type PrefsSlice } from "./slices/prefs";
-import { createRouteSlice, type RouteSlice } from "./slices/route";
+import { createRouteSlice, type RouteSlice, seedTarget } from "./slices/route";
 import { createRunsSlice, type RunsSlice } from "./slices/runs";
 import { createSelectionSlice, type SelectionSlice } from "./slices/selection";
 import { createViewerSlice, type ViewerSlice } from "./slices/viewer";
 
 export type AppState = RouteSlice & SelectionSlice & ViewerSlice & PrefsSlice & OverlaySlice & RunsSlice;
 
-export const useAppStore = create<AppState>()((...a) => ({
-  ...createRouteSlice(...a),
-  ...createSelectionSlice(...a),
-  ...createViewerSlice(...a),
-  ...createPrefsSlice(...a),
-  ...createOverlaySlice(...a),
-  ...createRunsSlice(...a),
-}));
+export const useAppStore = create<AppState>()((...a) => {
+  const routeSlice = createRouteSlice(...a);
+  return {
+    ...routeSlice,
+    ...createSelectionSlice(...a),
+    ...createViewerSlice(...a),
+    viewerTarget: seedTarget(routeSlice.route),
+    ...createPrefsSlice(...a),
+    ...createOverlaySlice(...a),
+    ...createRunsSlice(...a),
+  };
+});
 
 // The hash is the source of truth: follow back/forward and manual edits for the
 // lifetime of the page (one listener, attached when the store module loads).

@@ -1,5 +1,11 @@
-import { fetchSourceBlob, fetchSourcePrefix, type SourcePreview } from "../../../api/viewer";
+import {
+  fetchSourceBlob,
+  fetchSourcePrefix,
+  type SourceAddress,
+  type SourcePreview,
+} from "../../../api/viewer";
 import { bytesLabel } from "../fieldFormat";
+import { viewerSourceKey } from "../fileSource";
 import { type BlobUrlState, useBlobUrl } from "../useAsync";
 import { Unavailable } from "./Unavailable";
 
@@ -24,7 +30,7 @@ function hasPdfHeader(head: Uint8Array): boolean {
  * The original as an `application/pdf` blob, only when its bytes carry the PDF header. The header
  * is read first from the start of the stream, so a large file that is not a PDF is never fetched whole.
  */
-async function fetchPdfBlob(runId: string, path: string, signal: AbortSignal): Promise<Blob> {
+async function fetchPdfBlob(runId: string, path: SourceAddress, signal: AbortSignal): Promise<Blob> {
   const head = await fetchSourcePrefix(runId, path, PDF_HEADER_WINDOW, signal);
   if (!hasPdfHeader(head.bytes)) throw new PdfSignatureError();
   const blob = head.complete ? new Blob([head.bytes]) : await fetchSourceBlob(runId, path, signal);
@@ -51,11 +57,16 @@ export interface PdfDocument {
  * The PDF's bytes as a blob URL, loaded once `wanted` and kept (not refetched) while the caller
  * stays mounted; the URL is revoked when it unmounts or the file changes.
  */
-export function usePdfDocument(runId: string, preview: SourcePreview, wanted: boolean): PdfDocument {
+export function usePdfDocument(
+  runId: string,
+  preview: SourcePreview,
+  wanted: boolean,
+  source: SourceAddress = preview.path,
+): PdfDocument {
   const inline = preview.size <= PDF_INLINE_MAX_BYTES;
   const embeddable = navigator.pdfViewerEnabled !== false;
-  const pdf = useBlobUrl(wanted && inline && embeddable ? `${runId}|${preview.path}` : null, (signal) =>
-    fetchPdfBlob(runId, preview.path, signal),
+  const pdf = useBlobUrl(wanted && inline && embeddable ? viewerSourceKey(runId, source) : null, (signal) =>
+    fetchPdfBlob(runId, source, signal),
   );
   return { inline, embeddable, pdf };
 }
