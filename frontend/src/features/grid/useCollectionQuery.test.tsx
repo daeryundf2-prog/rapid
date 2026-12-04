@@ -153,6 +153,50 @@ describe("useCollectionQuery paging", () => {
     await waitFor(() => expect(result.current.getRow(260)?.rowKey).toBe("artifacts:eventlog:/artifacts/260"));
   });
 
+  it("keeps scan offsets stable across an external index build and refreshes from page zero", async () => {
+    let indexed = false;
+    const scans = Array.from({ length: 260 }, (_, i) => ({ source: "eventlog", pointer: `/artifacts/${i}` }));
+    const hits = [
+      { collection: "files", locator: "/inventory/0" },
+      ...scans.map(({ pointer }) => ({ collection: "artifacts", kind: "eventlog", locator: pointer })),
+    ].map((row, doc_id) => ({ ...row, doc_id }));
+    const calls = installFetch({
+      "/search/index": () => jsonResponse({ status: "none" }),
+      "/search/query": (_url, init) => {
+        if (!indexed) return jsonResponse({ status: "index-unavailable" });
+        const { cursor, limit } = JSON.parse(String(init?.body)).page;
+        const start = Number(cursor ?? 0);
+        const end = start + limit;
+        return jsonResponse({
+          rows: hits.slice(start, end),
+          page: { next_cursor: end < hits.length ? String(end) : null },
+        });
+      },
+      "/search": () => jsonResponse({ backend: "scan", matches: scans }),
+    });
+    const query: CollectionQuery = {
+      ref: { id: "search" },
+      offset: 0,
+      limit: PAGE_SIZE,
+      search: { keywords: ["Security"], mode: "exact" },
+    };
+    const { wrapper } = queryWrapper();
+    const { result } = renderHook(() => useCollectionQuery(query, { runId: "boundary" }), { wrapper });
+    await waitFor(() => expect(result.current.getRow(249)?.ref.locator).toBe("/artifacts/249"));
+    indexed = true;
+    act(() => result.current.ensureRange(250, 259));
+    await waitFor(() => expect(result.current.getRow(250)?.ref.locator).toBe("/artifacts/250"));
+    expect(calls.filter(({ url }) => url.endsWith("/search/query"))).toHaveLength(1);
+
+    act(() => result.current.refetch());
+    await waitFor(() => {
+      expect(result.current.backend).toBe("index");
+      expect(result.current.getRow(0)?.ref.locator).toBe("/inventory/0");
+      expect(result.current.getRow(249)?.ref.locator).toBe("/artifacts/248");
+      expect(result.current.getRow(250)?.ref.locator).toBe("/artifacts/249");
+    });
+  });
+
   it("artifacts of one kind page through GET /artifacts?offset&limit and use the kind total", async () => {
     const calls = installFetch({
       "/artifacts": (url) => {

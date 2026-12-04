@@ -163,6 +163,38 @@ describe("fetchSearchPage on the scan", () => {
     expect(useSearchActivity.getState()).toMatchObject({ arrived: { backend: "scan" }, scanReason: null });
   });
 
+  it("finishes the original scan when another session builds the index between pages", async () => {
+    let ready = false;
+    const indexed = indexOf(301);
+    const calls = installFetch({
+      "/search/query": (url, init) => (ready ? indexed(url, init) : noIndex()),
+      "/search": scanOf(300),
+    });
+    const query = { search: SPEC, offset: 0, limit: PAGE };
+    const first = await fetchSearchPage("r1", query);
+    expect(first.rows.at(-1)?.pointer).toBe("/candidates/249");
+    ready = true;
+    const next = await fetchSearchPage("r1", { ...query, offset: PAGE });
+    expect(next.rows[0]?.pointer).toBe("/candidates/250");
+    expect(calls.filter(({ method }) => method === "POST")).toHaveLength(1);
+    expect((await fetchSearchPage("r1", query)).backend).toBe("index");
+  });
+
+  it("asks to restart if the index disappears after the first page", async () => {
+    let ready = true;
+    const indexed = indexOf(300);
+    const calls = installFetch({
+      "/search/query": (url, init) => (ready ? indexed(url, init) : noIndex()),
+      "/search": scanOf(300),
+    });
+    await fetchSearchPage("r1", { search: SPEC, offset: 0, limit: PAGE });
+    ready = false;
+    await expect(fetchSearchPage("r1", { search: SPEC, offset: PAGE, limit: PAGE })).rejects.toThrow(
+      /처음부터/,
+    );
+    expect(calls.filter(({ method }) => method === "GET")).toHaveLength(0);
+  });
+
   it("never asks the index for an option only the scan has, and says why", async () => {
     const calls = installFetch({ "/search/query": indexOf(3), "/search": scanOf(2) });
     const page = await fetchSearchPage("r1", {

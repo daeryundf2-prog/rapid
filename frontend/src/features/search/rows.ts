@@ -30,6 +30,7 @@ const cursors = new Map<string, Map<number, string>>();
 /** Forget every cursor: a rebuilt index does not accept the old ones. */
 export function resetSearchCursors(): void {
   cursors.clear();
+  lastScan = null;
 }
 
 /** One index page and the server's notes on the query. */
@@ -40,7 +41,7 @@ async function indexPage(
   signal: AbortSignal | undefined,
 ): Promise<{ readonly page: RawPage; readonly warnings: readonly string[] } | null> {
   const key = `${runId}\u0000${q}`;
-  const known = cursors.get(key) ?? new Map<number, string>();
+  const known = (query.offset > 0 && cursors.get(key)) || new Map<number, string>();
   cursors.set(key, known);
   let position = 0;
   let cursor: string | undefined;
@@ -127,7 +128,12 @@ async function scanPage(
   // The first page asks the server; the later ones cut the same response.
   if (query.offset === 0 || lastScan?.url !== url) lastScan = { url, response: scanAll(url, signal) };
   const all = await lastScan.response;
-  return { ...all, rows: all.rows.slice(query.offset, query.offset + query.limit), offset: query.offset };
+  return {
+    ...all,
+    scanRows: query.offset === 0 ? all.rows : undefined,
+    rows: all.rows.slice(query.offset, query.offset + query.limit),
+    offset: query.offset,
+  };
 }
 
 function isMissingIndex(error: unknown): boolean {
@@ -139,6 +145,7 @@ export async function fetchSearchPage(
   runId: string,
   query: SearchPageQuery,
   signal?: AbortSignal,
+  firstPage?: RawPage,
 ): Promise<RawPage> {
   const spec = query.search;
   if (!spec || spec.keywords.length === 0) {
@@ -147,7 +154,18 @@ export async function fetchSearchPage(
   const plan = searchPlan(spec, query.extension);
   const activity = query.offset === 0 ? useSearchActivity.getState() : null;
   try {
-    if (plan.kind === "index") {
+    if (firstPage?.scanRows) {
+      const { scanRows, ...page } = firstPage;
+      return {
+        ...page,
+        rows: scanRows.slice(query.offset, query.offset + query.limit),
+        offset: query.offset,
+      };
+    }
+    const url = scanUrl(runId, spec, query.extension ?? []);
+    if (query.offset === 0 && lastScan?.url === url) lastScan = null;
+    const continuingScan = query.offset > 0 && !firstPage && lastScan?.url === url;
+    if (plan.kind === "index" && !continuingScan) {
       activity?.begin("index", null);
       try {
         const result = await indexPage(runId, plan.q, query, signal);
@@ -159,6 +177,7 @@ export async function fetchSearchPage(
         // No usable index (none yet, or unreadable): the bounded scan still answers.
         if (!isMissingIndex(error)) throw error;
       }
+      if (query.offset > 0) throw new Error("검색 색인이 바뀌었습니다. 처음부터 다시 검색하세요.");
     }
     activity?.begin("scan", plan.kind === "scan" ? plan.reason : null);
     const page = await scanPage(runId, spec, query, signal);

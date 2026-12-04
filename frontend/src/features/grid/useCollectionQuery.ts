@@ -233,20 +233,26 @@ export function useCollectionQuery(
 
   // Page 0 always loads first; its `total` gates every later page (no speculative requests).
   const firstPass = def.source === "whole" ? [0] : wanted;
-  const page0 = queryClient.getQueryData<RawPage>([...baseKey, "page", 0]);
+  const firstPageState = queryClient.getQueryState<RawPage>([...baseKey, "page", 0]);
+  const page0 = firstPageState?.data;
+  const pageKey = (p: number) =>
+    p > 0 && query.ref.id === "search"
+      ? [...baseKey, "page", p, firstPageState?.dataUpdatedAt]
+      : [...baseKey, "page", p];
   // While the server builds a sort index, page 0 is polled and no later page is requested.
   const gateTotal = page0?.sort?.status === "building" ? null : (page0?.total ?? null);
   const sortBuilding = page0?.sort?.status === "building";
 
   const results = useQueries({
     queries: firstPass.map((p) => ({
-      queryKey: [...baseKey, "page", p] as const,
+      queryKey: pageKey(p),
       queryFn: async ({ signal }: { signal: AbortSignal }) => {
         const started = performance.now();
         const page = await def.fetch(
           runId as string,
           { ...query, offset: p * pageSize, limit: pageSize },
           signal,
+          p > 0 ? page0 : undefined,
         );
         if (p === 0 && !passive && runId && !reportedLoads.has(keyString)) {
           reportedLoads.add(keyString);
@@ -270,7 +276,7 @@ export function useCollectionQuery(
           (!sortBuilding &&
             (gateTotal !== null
               ? p * pageSize < gateTotal
-              : queryClient.getQueryData<RawPage>([...baseKey, "page", p - 1])?.hasMore === true))),
+              : queryClient.getQueryData<RawPage>(pageKey(p - 1))?.hasMore === true))),
       staleTime: 30_000,
       refetchInterval: (q: { state: { data?: RawPage } }) =>
         q.state.data?.sort?.status === "building" ? SORT_POLL_MS : false,

@@ -152,6 +152,7 @@ export interface CollectionDef {
     runId: string,
     query: import("../../contracts/collection").CollectionQuery,
     signal?: AbortSignal,
+    firstPage?: RawPage,
   ) => Promise<RawPage>;
   /**
    * Server-sorted collections: sorted position of one record (`locate=`), for `row=` deep links.
