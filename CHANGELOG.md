@@ -614,6 +614,9 @@
   Full-profile AV collection retains the serial source and sidecar hash-cache
   audit while resolving audio digests using the listed alias.
 
+- For historical partial EVTX rows, the viewer labels and pivots on the header
+  instant only when the stored timestamp ticks corroborate that source.
+
 - NTFS image inspection caps reads at the declared data area, even in a padded
   capture. Viewer row controls only navigate the active run's grid. DOCX search
   indexes current text, tracked deletions, and field instructions separately.

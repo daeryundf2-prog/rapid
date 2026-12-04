@@ -1,3 +1,5 @@
+import { parseInstant } from "../../utils/time";
+
 interface EventMeaning {
   readonly meaning: string;
   readonly trigger: string;
@@ -185,13 +187,27 @@ export function eventMeaning(fields: Record<string, unknown>): EventMeaning | un
   return undefined;
 }
 
+export function eventHeaderTime(fields: Record<string, unknown>): string | undefined {
+  const status = recordField(fields, "timestamp_status");
+  if (recordField(fields, "timestamp_source") !== "record-header" || (status && status !== "ok"))
+    return undefined;
+  const header = recordField(fields, "record_header_filetime");
+  const ticks = recordField(fields, "timestamp_filetime");
+  const precise = recordField(fields, "timestamp_100ns");
+  // WHY: historical EVTX display fields used recovered System text, but these evidence ticks track the header.
+  return header && ticks === header && parseInstant(precise) ? precise : undefined;
+}
+
 export function eventTimestampMeaning(fields: Record<string, unknown>): string {
   const status = recordField(fields, "timestamp_status");
   if (status && status !== "ok")
     return "이 레코드의 시각은 파서가 검증하지 못했습니다. 시간 순서의 확정 근거로 쓰지 마세요.";
   const source = recordField(fields, "timestamp_source");
-  if (source === "record-header")
-    return "EVTX 레코드 헤더의 시각입니다. System/TimeCreated 본문에서 확인한 값은 아닙니다.";
+  if (source === "record-header") {
+    return needsNativeSystem(fields) && !eventHeaderTime(fields)
+      ? "표시된 시각의 원본 위치를 확인할 수 없습니다. 수집 시각이나 파일 수정 시각으로 해석하지 마세요."
+      : "EVTX 레코드 헤더의 시각입니다. System/TimeCreated 본문에서 확인한 값은 아닙니다.";
+  }
   // Before the native parser fixed timestamp_source, a decoded row could label the
   // header fallback as System time. Full-detail rows retain the original System field.
   const system = fields.binxml_system_fields;

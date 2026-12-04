@@ -4,6 +4,7 @@ import type { GridRow } from "../../../contracts/collection";
 import { EMPTY_CATALOG_FOR_TESTS, setCatalog } from "../../flags/catalog";
 import { useGridLocalStore } from "../../grid/adapter";
 import { evidenceInfo, timelineWindowHash } from "../evidenceInfo";
+import { recordPivots } from "../pivots";
 import { MetaView } from "./MetaView";
 
 afterEach(cleanup);
@@ -478,6 +479,29 @@ describe("MetaView evidence-first record (viewer redesign)", () => {
     const explanation = screen.getByRole("region", { name: "이벤트 해설" });
     expect(explanation.textContent).toContain("EVTX 레코드 헤더의 시각");
     expect(explanation.textContent).not.toContain("이벤트가 로그에 기록된 시스템 시각");
+  });
+
+  it("displays and pivots on the header instant for historical partial EVTX rows", () => {
+    const details = {
+      ...LOGON,
+      source_format: "evtx",
+      timestamp_status: "ok",
+      timestamp_source: "record-header",
+      event_created_at: "2024-04-01T12:30:00Z",
+      timestamp: "2024-04-01T12:30:00Z",
+      timestamp_100ns: "2024-04-01T12:34:56.1234567Z",
+      timestamp_filetime: "133563332961234567",
+      record_header_filetime: "133563332961234567",
+      binxml_system_fields: { TimeCreated: "2024-04-01T12:30:00Z" },
+    };
+    render4624(details);
+    const core = screen.getByRole("region", { name: "레코드 핵심" });
+    expect(core.querySelector(".meta-time")?.getAttribute("data-iso")).toBe("2024-04-01T12:34:56.123Z");
+    const pivot = recordPivots(evtx(details), "r1").find((item) => item.id === "timeline-window");
+    expect(pivot?.route?.from).toBe("2024-04-01T12:29:56.123Z");
+    expect(screen.getByRole("region", { name: "이벤트 해설" }).textContent).toContain(
+      "EVTX 레코드 헤더의 시각",
+    );
   });
 
   it.each([

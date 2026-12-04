@@ -32,7 +32,7 @@ import { recordBanners } from "../banners";
 import { bytesOfHex, filterUtf16Strings, hexDump, utf16Strings } from "../binaryValue";
 import { locatorText } from "../citation";
 import { ROWS_FOR_SOURCE_COMMAND, writeClipboard } from "../commands";
-import { eventMeaning, eventTimestampMeaning } from "../eventMeaning";
+import { eventHeaderTime, eventMeaning, eventTimestampMeaning } from "../eventMeaning";
 import { evidenceInfo, isSourceMissing, RECOVERY_LABELS } from "../evidenceInfo";
 import {
   bytesLabel,
@@ -393,6 +393,8 @@ function preciseTime(
   const base = key === "event_created_at" || key === "time_created" ? "timestamp" : key;
   const precise = fields[`${key}_100ns`] ?? fields[`${base}_100ns`];
   const filetime = fields[`${key}_filetime`] ?? fields[`${base}_filetime`];
+  const headerTime = base === "timestamp" ? eventHeaderTime(fields) : undefined;
+  if (headerTime) return { value: headerTime, filetime };
   const a = parseInstant(typeof precise === "string" ? precise : null);
   const b = parseInstant(typeof raw === "string" || typeof raw === "number" ? raw : null);
   const same = a && b && Math.floor(a.getTime() / 1000) === Math.floor(b.getTime() / 1000);
