@@ -45,14 +45,17 @@ export function RunPlanGroupsField({
   form,
   onChange,
   idPrefix = "run",
+  active = true,
 }: {
   form: RunForm;
   onChange: (skipGroups: string[]) => void;
   idPrefix?: string;
+  active?: boolean;
 }) {
   const reasonId = useId();
   const preview = useQuery({
     queryKey: runPlanPreviewKey(form),
+    enabled: active,
     queryFn: () =>
       previewRunPlan({
         mode: form.mode,
@@ -64,7 +67,7 @@ export function RunPlanGroupsField({
     retry: false,
     staleTime: 60_000,
   });
-  const data = preview.data;
+  const data = active ? preview.data : undefined;
   const appliedMode = useRef<string | null>(null);
   /** `default_on` per group of the last applied preview: a change re-applies that group's default. */
   const appliedDefaults = useRef(new Map<string, boolean>());

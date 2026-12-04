@@ -480,19 +480,6 @@ button.dash-figure:hover {
   font-variant-numeric: tabular-nums;
 }
 
-/* Dashboard tables wrap instead of clipping at the card edge (the shared .data-table is one-line
-   for the legacy panes): long settings values and hash words stay readable (F6). */
-.data-table.dash-table th,
-.data-table.dash-table td {
-  block-size: auto;
-  min-block-size: var(--row-h);
-  padding-block: var(--space-1);
-  overflow: visible;
-  white-space: normal;
-  overflow-wrap: anywhere;
-  vertical-align: top;
-}
-
 .dash-table .seal-item {
   white-space: normal;
 }

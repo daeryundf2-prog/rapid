@@ -162,6 +162,18 @@
       "api": [],
       "context": "features/analysis/AnalysisDialog.tsx#AnalysisDialog"
     },
+    "App.main.연결": {
+      "label": "연결",
+      "kind": "panel",
+      "selector": {
+        "role": "main",
+        "name": "연결"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "app/App.tsx#App"
+    },
     "ArtifactFamilyChart.button.미분류 유형 내역": {
       "label": "미분류 유형 내역",
       "kind": "action",
@@ -2428,7 +2440,7 @@
         "name": "처리 계획표"
       },
       "route": "/v2/#/case/{runId}/process",
-      "shortcut": null,
+      "shortcut": "Shift+ArrowLeft Shift+ArrowRight",
       "api": [],
       "context": "features/stages/RunPlanTable.tsx#RunPlanTable"
     },
