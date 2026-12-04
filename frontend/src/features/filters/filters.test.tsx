@@ -240,7 +240,33 @@ describe("조건 줄 (visual-polish S1/S2, viewer-families U-F1)", () => {
     expect(useAppStore.getState().route.to).toBe(exact);
     fireEvent.click(screen.getByRole("button", { name: "종료 시각 달력" }));
     fireEvent.change(end, { target: { value: "2025-03-10T01:30" } });
-    expect(useAppStore.getState().route.to).toBe("2025-03-10T05:30:45.1234567Z");
+    expect(useAppStore.getState().route.to).toBe("2025-03-10T05:30Z");
+  });
+
+  it("includes early rows in the start minute picked in the Seoul calendar", () => {
+    useAppStore.getState().patchRoute({ tz: "Asia/Seoul", from: "2025-05-29T17:15:45.5Z" });
+    bar();
+    fireEvent.click(screen.getByTestId("filter-popover-button"));
+    fireEvent.click(screen.getByRole("button", { name: "시작 시각 달력" }));
+    const start = screen.getByLabelText("시작 시각") as HTMLInputElement;
+    expect(start.value).toBe("2025-05-30T02:15");
+    expect(useAppStore.getState().route.from).toBe("2025-05-29T17:15:45.5Z");
+    fireEvent.change(start, { target: { value: "2025-05-30T03:00" } });
+    const rows = [row({ title: "early", timestamp: "2025-05-29T18:00:10Z" })];
+    expect(applyClientFilters(rows, useFilterStore.getState().filters, "Asia/Seoul")).toEqual(rows);
+    expect(useAppStore.getState().route.from).toBe("2025-05-29T18:00Z");
+  });
+
+  it.each(["05", "06"])("keeps the %s UTC occurrence when editing a repeated New York minute", (hour) => {
+    useAppStore.getState().patchRoute({ tz: "America/New_York", from: `2025-11-02T${hour}:30Z` });
+    bar();
+    fireEvent.click(screen.getByTestId("filter-popover-button"));
+    const start = screen.getByRole("textbox", { name: "시작 시각" }) as HTMLInputElement;
+    expect(start.value).toBe("2025-11-02 01:30");
+    fireEvent.change(start, { target: { value: "2025-11-02 01:31" } });
+    expect(useAppStore.getState().route.from).toBe(`2025-11-02T${hour}:31Z`);
+    fireEvent.change(start, { target: { value: "2025-11-02 02:00" } });
+    expect(useAppStore.getState().route.from).toBe("2025-11-02T07:00Z");
   });
 
   it("edits a fraction in the second occurrence of a repeated minute without moving the hour", () => {

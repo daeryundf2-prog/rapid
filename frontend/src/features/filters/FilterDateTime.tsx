@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { announce } from "../../a11y";
-import { minuteBound, toZonedInput, zonedInputToBound } from "../../utils/time";
+import { toZonedInput, zonedInputToBound } from "../../utils/time";
 
 const WALL_TIME = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})(:[0-5]\d(?:\.\d{1,9})?)?$/;
 const INVALID_WALL_TIME = "표시 시간대에서 유효한 날짜와 시각을 입력하세요 (YYYY-MM-DD HH:mm).";
@@ -10,11 +10,7 @@ function inputBound(text: string, timezone: string, current: string | undefined)
   const match = WALL_TIME.exec(text);
   if (!match) return undefined;
   const wall = `${match[1]}T${match[2]}`;
-  // WHY: A fall-back hour has two UTC readings; editing sub-minute digits keeps the selected reading.
-  const minute =
-    current && wall === toZonedInput(current, timezone)
-      ? minuteBound(Date.parse(current))
-      : zonedInputToBound(wall, timezone);
+  const minute = zonedInputToBound(wall, timezone, current);
   return minute && match[3] ? `${minute.slice(0, -1)}${match[3]}Z` : minute;
 }
 
@@ -52,7 +48,7 @@ export function FilterDateTime(props: FilterDateTimeProps) {
   const modeLabel = calendar ? "직접 입력" : "달력";
 
   function edit(next: string) {
-    const bound = inputBound(calendar && next.length === 16 ? next + seconds : next, timezone, value);
+    const bound = inputBound(next, timezone, value);
     const valid = !next || !!bound;
     setDraft(valid ? null : { value, timezone, text: next });
     setShowError(false);
