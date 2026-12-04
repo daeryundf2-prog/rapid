@@ -1113,7 +1113,7 @@
         "role": "link",
         "name": "원본 아티팩트 행으로 이동"
       },
-      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "route": "/v2/#/case/{runId}/explore/timeline?row={row}&mode=meta",
       "shortcut": null,
       "api": [],
       "context": "features/viewer/views/MetaView.tsx#EvidenceTail"

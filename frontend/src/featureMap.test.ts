@@ -17,12 +17,15 @@ it("keeps the checked-in console feature map synchronized with routes, controls 
   expect(JSON.parse(readFileSync(mapPath, "utf8"))).toEqual(map);
 });
 
-it("routes analysis overview, snapshot controls and explorer paging to their owning screens", () => {
+it("routes feature-map actions to the screens that render them", () => {
   const { features } = generateMap(join(frontend, "src"));
   const routeOf = (id: string) => {
     const feature = features[id];
     if (!feature) throw new Error(`Missing feature-map action: ${id}`);
-    const url = new URL(feature.route.replace("{runId}", "synthetic"), "http://localhost");
+    const path = feature.route
+      .replace("{runId}", "synthetic")
+      .replace("{row}", encodeURIComponent("timeline||/events/2|"));
+    const url = new URL(path, "http://localhost");
     return parseHash(url.hash);
   };
   expect(routeOf("overview.link.stage-link")).toEqual({ runId: "synthetic", collection: "analysis" });
@@ -39,6 +42,12 @@ it("routes analysis overview, snapshot controls and explorer paging to their own
     kind: "ocr-batch",
   });
   expect(routeOf("explorer-more-{id}")).toEqual({ runId: "synthetic", collection: "files", dir: "" });
+  expect(routeOf("EvidenceTail.link.원본 아티팩트 행으로 이동")).toMatchObject({
+    runId: "synthetic",
+    collection: "timeline",
+    row: { collection: "timeline", locator: "/events/2" },
+    mode: "meta",
+  });
 });
 
 it("keeps an ambiguous action's selector across unrelated insertions", () => {

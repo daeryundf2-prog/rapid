@@ -172,6 +172,10 @@ const apiByDialog: Record<string, string[]> = {
 
 const locationOverrides: Readonly<Record<string, { readonly selector: Selector; readonly route?: string }>> =
   {
+    "EvidenceTail.link.원본 아티팩트 행으로 이동": {
+      selector: { role: "link", name: "원본 아티팩트 행으로 이동" },
+      route: `${route("timeline")}?row={row}&mode=meta`,
+    },
     "FilterBar.textbox.태그": {
       selector: { role: "combobox", name: "태그" },
       route: route("review"),
