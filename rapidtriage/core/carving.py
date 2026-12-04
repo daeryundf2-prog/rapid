@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import errno
 import hashlib
 import io
 import json
@@ -380,13 +381,18 @@ def run_bounded_carving(
             continue
         if allowed_extensions and path.suffix.lower() not in allowed_extensions:
             continue
-        sources.append(path)
         key = _source_key(path, source_root)
         try:
-            source_stamps[key] = _source_stamp(path.stat(), path)
+            info = path.stat()
+            if not stat.S_ISREG(info.st_mode):
+                continue
+            source_stamps[key] = _source_stamp(info, path)
         except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.ELOOP) and path.is_symlink():
+                continue
             source_stamps[key] = None
             source_errors[key] = f"stat-error:{exc}"
+        sources.append(path)
     sources.sort(key=lambda p: str(p).lower())
     scanned_hashes: dict[str, str] = {}
     completed_sources: set[str] = set()
@@ -1191,9 +1197,7 @@ def iter_carving_sources(
         if exclude_dir is not None and parent == exclude_dir.parent and exclude_dir.name in dirs:
             dirs.remove(exclude_dir.name)
         for name in files:
-            path = parent / name
-            if path.is_file():
-                yield path
+            yield parent / name
 
 
 def normalize_extensions(extensions: Sequence[str] | None) -> set[str]:
