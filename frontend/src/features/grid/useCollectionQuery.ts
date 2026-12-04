@@ -76,6 +76,7 @@ export interface CollectionQueryResult {
   loadedCount: number;
   /** Row at an index of the unfiltered collection; undefined while its page is not loaded. */
   getRow: (index: number) => GridRow | undefined;
+  artifactKindStarts: ReadonlyMap<string, number> | undefined;
   /** Every loaded row in collection order (client filter/sort run over this). */
   loadedRows: GridRow[];
   /** Ask for the pages covering [start, end] (+ the next page, prefetched). */
@@ -496,6 +497,7 @@ export function useCollectionQuery(
     pagesLoaded: mappedByPage.size,
     loadedCount: unfilteredRows.length,
     getRow,
+    artifactKindStarts: firstData?.artifactKindStarts,
     loadedRows,
     ensureRange,
     loadMore,

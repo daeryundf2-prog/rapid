@@ -33,6 +33,7 @@ import { WaitPanel } from "../../components/WaitPanel";
 import { ZoneTime } from "../../components/ZoneTime";
 import type { CollectionRef, GridRow } from "../../contracts/collection";
 import type { CommandContext } from "../../contracts/command";
+import type { ViewerMode } from "../../contracts/viewer";
 import { Icon } from "../../icons";
 import { useTimezone } from "../../state/hooks";
 import { emit, gridSorted, surfaceOf } from "../../telemetry/telemetry";
@@ -806,7 +807,7 @@ export function DataGrid(props: DataGridProps = {}) {
   // Focused row -> store and viewer. Identity is published SYNCHRONOUSLY (never debounced) so a
   // mark pressed right after J/K applies to the new row; only the viewer's load may be debounced.
   const { setFocused } = selection;
-  const { publish, publishFocusedRow } = viewer;
+  const { publishFocusedRow } = viewer;
   const { setRow } = route;
   const lastPublished = useRef<GridRow | null>(null);
   const publishNow = useCallback(
@@ -890,6 +891,11 @@ export function DataGrid(props: DataGridProps = {}) {
       idx = located.position;
     } else {
       idx = indexFromRef(target);
+      if (idx !== null && ref.id === "artifacts" && !ref.kind) {
+        if (cq.isLoading) return;
+        const start = target.kind ? cq.artifactKindStarts?.get(target.kind) : undefined;
+        idx = start === undefined ? null : start + idx;
+      }
     }
     if (idx === null) {
       restoredRow.current = true;
@@ -897,7 +903,12 @@ export function DataGrid(props: DataGridProps = {}) {
     }
     ensureRange(idx, idx);
     const row = cq.getRow(idx);
-    if (row && row.ref.locator !== target.locator) {
+    if (
+      row &&
+      (row.ref.collection !== target.collection ||
+        row.ref.kind !== target.kind ||
+        row.ref.locator !== target.locator)
+    ) {
       // Path-filtered (unsorted) pages: the locator index is not the display position; leave focus alone.
       restoredRow.current = true;
       return;
@@ -910,6 +921,10 @@ export function DataGrid(props: DataGridProps = {}) {
   }, [
     route.rowRef,
     compactMode,
+    ref.id,
+    ref.kind,
+    cq.isLoading,
+    cq.artifactKindStarts,
     ensureRange,
     cq.getRow,
     virtualizer,
@@ -1046,13 +1061,14 @@ export function DataGrid(props: DataGridProps = {}) {
   );
 
   const openRow = useCallback(
-    (row: GridRow, mode?: import("../../contracts/viewer").ViewerMode) => {
+    (row: GridRow, mode?: ViewerMode) => {
       if (!runId) return;
-      publish(buildViewerTarget(runId, row, mode));
+      lastPublished.current = row;
+      publishFocusedRow(row, buildViewerTarget(runId, row, mode));
       setRow(row.ref);
       viewer.requestFocus();
     },
-    [runId, publish, setRow, viewer],
+    [runId, publishFocusedRow, setRow, viewer],
   );
 
   const pageRows = Math.max(1, virtualItems.length > 4 ? lastVisible - firstVisible - 12 : 10);
@@ -1090,7 +1106,12 @@ export function DataGrid(props: DataGridProps = {}) {
     }
     if (key === "Enter") {
       const row = getDisplayRow(index);
-      if (row) handled(() => openRow(row));
+      if (row)
+        handled(() => {
+          userNavigated.current = true;
+          setFocusIdx(index);
+          openRow(row);
+        });
       return;
     }
     if (mod && lower === "a") {

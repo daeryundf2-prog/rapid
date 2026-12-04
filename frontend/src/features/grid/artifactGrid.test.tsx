@@ -191,6 +191,35 @@ describe("artifacts header sort (server, whole kind)", () => {
 describe("focus follows the RowRef under a server sort (locate=)", () => {
   const focused = () => rows().find((r) => r.tabIndex === 0) as HTMLElement;
 
+  it("opens and restores the selected family when mixed rows share the same record number", async () => {
+    const audioRef = { collection: "artifacts", kind: "media-image", locator: "/artifacts/0" } as const;
+    useGridLocalStore.setState((s) => ({
+      route: { ...s.route, collection: { id: "artifacts" }, rowRef: audioRef },
+    }));
+    const groups = {
+      email: {
+        count: 1,
+        artifacts: [{ record_index: 0, artifact_type: "email-message", path: "D:/evidence/inbox.mbox" }],
+      },
+      "media-image": {
+        count: 1,
+        artifacts: [{ record_index: 0, artifact_type: "media-audio", path: "D:/evidence/quartz.wav" }],
+      },
+    };
+    installFetch({
+      "/artifacts": (url) => {
+        const kind = url.searchParams.get("kind");
+        return jsonResponse({ artifacts: kind ? { [kind]: groups[kind as keyof typeof groups] } : groups });
+      },
+    });
+    renderWithClient(<DataGrid />);
+    const audio = await screen.findByRole("row", { name: /quartz\.wav/ });
+    await waitFor(() => expect(focused()).toBe(audio));
+    fireEvent.keyDown(audio, { key: "Enter" });
+    expect(useGridLocalStore.getState().target?.sourcePath).toBe("D:/evidence/quartz.wav");
+    expect(useGridLocalStore.getState().focusedRow?.ref).toEqual(audioRef);
+  });
+
   it("a sorted deep link asks the server for the row's position and focuses that record", async () => {
     useGridLocalStore.setState((s) => ({
       route: {
