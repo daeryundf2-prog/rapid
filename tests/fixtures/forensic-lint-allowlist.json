@@ -203,10 +203,6 @@
     1,
     "Legacy binary reader has distinct hash and parse failure paths; migration requires preserving its error evidence."
   ],
-  "split-open|rapidtriage/artifacts/mobile/collector.py|collect_mobile_export|6dd5856609c9bc9df640": [
-    1,
-    "Known export-reader debt (#212); streaming CSV/JSON and all row citations must share one admitted source generation."
-  ],
   "split-open|rapidtriage/artifacts/windows/eventlog.py|WindowsEventLogProvider.collect|0e14237f1aef4f09d049": [
     1,
     "Provider dispatch checks headers or import rows on format-specific branches; the syntactic rule conservatively pairs branches."
@@ -262,14 +258,6 @@
   "split-open|rapidtriage/artifacts/windows/execution.py|collect_srum_imports|cada5dae1022c400f64e": [
     1,
     "Legacy incremental reader needs a shared descriptor while retaining row caps and per-file errors."
-  ],
-  "split-open|rapidtriage/artifacts/windows/filesystem.py|WindowsFilesystemProvider.collect|39dadca7409ae73002e2": [
-    1,
-    "Known import debt (#212); streamed rows and their per-record hashes need a descriptor shared through iteration."
-  ],
-  "split-open|rapidtriage/artifacts/windows/filesystem.py|WindowsFilesystemProvider.collect|9259993e6b17e5427f65": [
-    1,
-    "Known import debt (#212); streamed rows and their per-record hashes need a descriptor shared through iteration."
   ],
   "split-open|rapidtriage/artifacts/windows/filesystem.py|build_mft_inventory_record|ba221e87593bf62b098f": [
     1,

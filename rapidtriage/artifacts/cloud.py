@@ -1068,6 +1068,7 @@ def build_record(
     source_hashes: Mapping[str, str],
     details: Mapping[str, object],
 ) -> ArtifactRecord:
+    resolved_source_path = str(path.resolve())
     detail_payload = dict(details)
     service = str(detail_payload.get("service") or "")
     gap_ids, family = cloud_gap_ids(service, artifact_type)
@@ -1084,7 +1085,7 @@ def build_record(
         family=family,
         service=service,
         artifact_type=artifact_type,
-        source_path=str(path.resolve()),
+        source_path=resolved_source_path,
         details=detail_payload,
     )
     if google_review_profile:
@@ -1102,7 +1103,7 @@ def build_record(
         family=family,
         service=service,
         artifact_type=artifact_type,
-        source_path=str(path.resolve()),
+        source_path=resolved_source_path,
         details=detail_payload,
     )
     if icloud_review_profile:
@@ -1120,7 +1121,7 @@ def build_record(
         family=family,
         service=service,
         artifact_type=artifact_type,
-        source_path=str(path.resolve()),
+        source_path=resolved_source_path,
         details=detail_payload,
     )
     if m365_review_profile:
@@ -1140,7 +1141,7 @@ def build_record(
         service=service,
         source_index=source_index,
         source_hashes=source_hashes,
-        source_path=str(path.resolve()),
+        source_path=resolved_source_path,
         details=detail_payload,
     )
     detail_payload["cloud_export_import_manifest_hash"] = detail_payload["cloud_export_import_manifest"]["manifest_sha256"]
@@ -1150,7 +1151,7 @@ def build_record(
             service=service,
             source_index=source_index,
             source_hashes=source_hashes,
-            source_path=str(path.resolve()),
+            source_path=resolved_source_path,
             details=detail_payload,
         )
         detail_payload["google_takeout_parser_manifest_hash"] = detail_payload["google_takeout_parser_manifest"][
@@ -1162,7 +1163,7 @@ def build_record(
                 service=service,
                 source_index=source_index,
                 source_hashes=source_hashes,
-                source_path=str(path.resolve()),
+                source_path=resolved_source_path,
                 details=detail_payload,
             )
         )
@@ -1185,7 +1186,7 @@ def build_record(
             service=service,
             source_index=source_index,
             source_hashes=source_hashes,
-            source_path=str(path.resolve()),
+            source_path=resolved_source_path,
             details=detail_payload,
         )
         detail_payload["icloud_export_parser_manifest_hash"] = detail_payload["icloud_export_parser_manifest"][
@@ -1197,7 +1198,7 @@ def build_record(
                 service=service,
                 source_index=source_index,
                 source_hashes=source_hashes,
-                source_path=str(path.resolve()),
+                source_path=resolved_source_path,
                 details=detail_payload,
             )
         )
@@ -1220,7 +1221,7 @@ def build_record(
             service=service,
             source_index=source_index,
             source_hashes=source_hashes,
-            source_path=str(path.resolve()),
+            source_path=resolved_source_path,
             details=detail_payload,
         )
         detail_payload["m365_export_parser_manifest_hash"] = detail_payload["m365_export_parser_manifest"][
@@ -1232,7 +1233,7 @@ def build_record(
                 service=service,
                 source_index=source_index,
                 source_hashes=source_hashes,
-                source_path=str(path.resolve()),
+                source_path=resolved_source_path,
                 details=detail_payload,
             )
         )
@@ -1256,12 +1257,12 @@ def build_record(
     return ArtifactRecord(
         provider=CloudExportProvider.name,
         artifact_type=artifact_type,
-        path=str(path.resolve()),
+        path=resolved_source_path,
         supported=True,
         details={
             "parser": "cloud-export",
             "parser_version": PARSER_VERSION,
-            "source_path": str(path.resolve()),
+            "source_path": resolved_source_path,
             "source_format": str(detail_payload.get("source_format") or ("zip" if artifact_type == "cloud-export-archive" else "json")),
             "source_index": source_index,
             "source_hashes": dict(source_hashes),
@@ -1281,7 +1282,7 @@ def build_record(
                 issue_matrix=cloud_issue_matrix(family, artifact_type),
                 report_grade=report_grade,
                 details=detail_payload,
-                source_path=str(path.resolve()),
+                source_path=resolved_source_path,
             ),
             "cloud_native_capabilities": dict(CLOUD_NATIVE_CAPABILITIES),
             "cloud_provider_profile": cloud_provider_profile(family, service),
@@ -1294,7 +1295,7 @@ def build_record(
                 source_hashes=source_hashes,
                 details=detail_payload,
                 source_index=source_index,
-                source_path=str(path.resolve()),
+                source_path=resolved_source_path,
             ),
             "forensic_review": cloud_forensic_review(
                 gap_ids=gap_ids,
@@ -1311,7 +1312,7 @@ def build_record(
                 artifact_type=artifact_type,
                 source_index=source_index,
                 source_hashes=source_hashes,
-                source_path=str(path.resolve()),
+                source_path=resolved_source_path,
                 report_grade=report_grade,
                 details=detail_payload,
             ),

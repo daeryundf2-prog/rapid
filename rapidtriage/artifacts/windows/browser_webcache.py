@@ -127,13 +127,27 @@ def safe_component(value: str) -> bool:
     return bool(SAFE_COMPONENT.fullmatch(value)) and value.strip(". ") != "" and value not in {".", ".."}
 
 
-def resolve_content_file(webcache_path: Path, secure_dirs: str, directory_index: object, file_name: str) -> Path | None:
+def content_base_dirs(webcache_path: Path) -> tuple[Path, ...]:
+    """INetCache directory names for the database, resolved when a row uses them."""
+    local = webcache_path.parent.parent  # …\AppData\Local\Microsoft\Windows
+    return local / "INetCache" / "IE", local / "Temporary Internet Files" / "Content.IE5"
+
+
+def resolve_content_file(
+    webcache_path: Path,
+    secure_dirs: str,
+    directory_index: object,
+    file_name: str,
+    *,
+    base_dirs: tuple[Path, ...] | None = None,
+) -> Path | None:
     """INetCache file of a ``Content`` row: ``…\\INetCache\\IE\\<SecureDirectories[index]>\\<Filename>``.
 
     ``Filename`` and the ``SecureDirectories`` slot come from the (untrusted) database:
     each must be a single plain path component, and the resolved file must stay under
     the INetCache base directory of the evidence, so a crafted row cannot point the
-    hasher at another file of the examiner's machine.
+    hasher at another file of the examiner's machine. A directory link can change
+    between rows, so resolve the base and candidate during the same lookup.
     """
     if not file_name or isinstance(directory_index, bool) or not isinstance(directory_index, int) or directory_index < 0:
         return None
@@ -142,8 +156,7 @@ def resolve_content_file(webcache_path: Path, secure_dirs: str, directory_index:
     name = secure_dirs[directory_index * 8 : (directory_index + 1) * 8]
     if not safe_component(name) or not safe_component(file_name):
         return None
-    local = webcache_path.parent.parent  # …\AppData\Local\Microsoft\Windows
-    for base in (local / "INetCache" / "IE", local / "Temporary Internet Files" / "Content.IE5"):
+    for base in base_dirs if base_dirs is not None else content_base_dirs(webcache_path):
         candidate = base / name / file_name
         try:
             resolved_base = base.resolve()
@@ -249,6 +262,7 @@ def decode_webcache(path: Path, *, max_rows: int = MAX_WEBCACHE_ROWS) -> WebCach
             containers.append(row)
     except Exception as exc:
         result.errors.append(f"containers-table-unreadable:{type(exc).__name__}")
+    base_dirs = content_base_dirs(path)
     for container in containers:
         container_id = container.get("ContainerId")
         name = ese_text(container.get("Name"))
@@ -286,7 +300,7 @@ def decode_webcache(path: Path, *, max_rows: int = MAX_WEBCACHE_ROWS) -> WebCach
                 result.truncated = True
                 continue
             try:
-                mapped_row = map_container_row(path, mapped, name, row, secure_dirs=secure_dirs)
+                mapped_row = map_container_row(path, mapped, name, row, secure_dirs=secure_dirs, base_dirs=base_dirs)
             except (ValueError, OSError, TypeError) as exc:
                 error_count += 1
                 if len(result.errors) < 20:
@@ -321,7 +335,13 @@ def _safe_rows(database: EseDatabase, table: EseTable, entry: dict[str, object])
 
 
 def map_container_row(
-    path: Path, mapped: str, container: str, row: Mapping[str, Any], *, secure_dirs: str
+    path: Path,
+    mapped: str,
+    container: str,
+    row: Mapping[str, Any],
+    *,
+    secure_dirs: str,
+    base_dirs: tuple[Path, ...] | None = None,
 ) -> tuple[str, str | None, str, dict[str, object]]:
     raw_url = ese_text(row.get("Url"))
     user, url = split_user_url(raw_url)
@@ -413,7 +433,7 @@ def map_container_row(
             "body_status": "cached-file-not-found",
         }
     )
-    cached = resolve_content_file(path, secure_dirs, row.get("SecureDirectory"), file_name)
+    cached = resolve_content_file(path, secure_dirs, row.get("SecureDirectory"), file_name, base_dirs=base_dirs)
     if cached is not None:
         common.update(hash_content_file(cached))
     return mapped, accessed or created, "last-accessed" if accessed else "created", common
