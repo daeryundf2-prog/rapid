@@ -609,6 +609,99 @@ describe("DerivedPane (Q-X5 / Q-X12)", () => {
     });
   });
 
+  it.each(["success", "failure"] as const)("keeps the load-more button busy until %s", async (outcome) => {
+    let finishPage!: (response: Response) => void;
+    const nextPage = new Promise<Response>((resolve) => {
+      finishPage = resolve;
+    });
+    const calls = installFetch({
+      "/derived/people/rows": () => jsonResponse({ samples: [] }),
+      "/derived/people": (url) =>
+        url.searchParams.get("after") === "c1" ? nextPage : jsonResponse(page([row("first", 1)], "c1")),
+      "/derived": () => jsonResponse(META),
+    });
+    const { client } = openPane();
+    registerDerivedCommands(client);
+    const grid = await screen.findByRole("grid", { name: "사람 식별자 표" });
+    fireEvent.click(await within(grid).findByText("FIRST"));
+    const button = screen.getByRole("button", { name: "값 더 불러오기" });
+    await act(async () => fireEvent.click(button));
+    await waitFor(() => expect(grid.getAttribute("aria-busy")).toBe("true"));
+    expect(calls.filter((call) => call.url.includes("after=c1"))).toHaveLength(1);
+    expect(button.getAttribute("aria-busy")).toBe("true");
+    expect(button.getAttribute("data-feedback")).toBe("pending");
+
+    if (outcome === "success") {
+      await act(async () => finishPage(jsonResponse(page([row("second", 1)], "c2"))));
+      await within(grid).findByText("SECOND");
+    } else {
+      await act(async () => finishPage(jsonResponse({ detail: "sample page unavailable" }, 500)));
+      expect(button.getAttribute("data-feedback")).toBe("failure");
+    }
+    expect(button.hasAttribute("aria-busy")).toBe(false);
+  });
+
+  it.each(["new cursor", "last page", "error"] as const)(
+    "waits for the overlapping refresh before loading more values (%s)",
+    async (outcome) => {
+      let finishRefresh!: (response: Response) => void;
+      const refresh = new Promise<Response>((resolve) => {
+        finishRefresh = resolve;
+      });
+      let finishNext!: (response: Response) => void;
+      const next = new Promise<Response>((resolve) => {
+        finishNext = resolve;
+      });
+      const firstPage = vi
+        .fn()
+        .mockReturnValueOnce(jsonResponse(page([row("first", 1)], "old-cursor")))
+        .mockReturnValueOnce(refresh);
+      const cursors: string[] = [];
+      installFetch({
+        "/derived/people/rows": () => jsonResponse({ samples: [] }),
+        "/derived/people": (url) => {
+          const cursor = url.searchParams.get("after");
+          if (cursor === null) return firstPage();
+          cursors.push(cursor);
+          return next;
+        },
+        "/derived": () => jsonResponse(META),
+      });
+      const { client } = openPane();
+      registerDerivedCommands(client);
+      const firstRow = await screen.findByRole("row", { name: /FIRST/ });
+      fireEvent.click(firstRow);
+      const button = screen.getByRole("button", { name: "값 더 불러오기" });
+      void client.invalidateQueries({ queryKey: ["derived-page"] });
+      expect(firstPage).toHaveBeenCalledTimes(2);
+      fireEvent.click(button);
+      expect(button.getAttribute("aria-busy")).toBe("true");
+
+      const response =
+        outcome === "error"
+          ? jsonResponse({ detail: "refresh failed" }, 500)
+          : jsonResponse(page([row("first", 1)], outcome === "last page" ? null : "fresh-cursor"));
+      await act(async () => finishRefresh(response));
+      if (outcome === "error") {
+        expect(button.getAttribute("data-feedback")).toBe("failure");
+        expect(cursors).toEqual([]);
+        return;
+      }
+      if (outcome === "last page") {
+        expect(screen.queryByRole("button", { name: "값 더 불러오기" })).toBeNull();
+        expect(cursors).toEqual([]);
+        return;
+      }
+      expect(cursors).toEqual(["fresh-cursor"]);
+      expect(button.getAttribute("aria-busy")).toBe("true");
+      fireEvent.keyDown(firstRow, { key: "End" });
+      expect(cursors).toEqual(["fresh-cursor"]);
+      await act(async () => finishNext(jsonResponse(page([row("second", 1)]))));
+      expect(await screen.findByRole("row", { name: /SECOND/ })).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "값 더 불러오기" })).toBeNull();
+    },
+  );
+
   it("kind chips and the search box filter on the server; load more follows the cursor", async () => {
     const calls = installFetch({
       "/derived/people": (url) => {

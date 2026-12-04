@@ -33,6 +33,14 @@ export function currentRun(state: Pick<AppState, "route" | "runs">): RunWithProg
   return runId ? (state.runs.find((r) => r.run_id === runId) ?? null) : null;
 }
 
+/** WHY: a changed re-import keeps the run ID; the appended transition, not the second-resolution timestamp, marks the new artifact revision. */
+export function artifactRunRevision(state: Pick<AppState, "runs">, runId: string | null): string | null {
+  const run = state.runs.find((item) => item.run_id === runId);
+  return run?.origin === "imported"
+    ? (run.transition_log_profile?.head_hash ?? run.updated_at ?? null)
+    : null;
+}
+
 export function anyRunActive(state: Pick<AppState, "runs">): boolean {
   return state.runs.some(isRunActive);
 }

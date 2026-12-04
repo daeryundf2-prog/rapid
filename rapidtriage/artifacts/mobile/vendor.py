@@ -5,6 +5,7 @@ import json
 from collections.abc import Mapping, MutableMapping, Sequence
 from pathlib import Path
 
+from ...core.hash_cache import read_hashed_bytes
 from .constants import (
     CHAT_APP_PROFILES,
     FUNCTIONAL_EXPANSION_BATCH_ID,
@@ -28,7 +29,6 @@ from .helpers import (
     _mobile_vendor_export_validation_command,
     chat_app_blockers,
     chat_app_gap_ids,
-    compute_file_sha256,
     discover_vendor_export_manifest,
     first_value,
     normalize_keys,
@@ -67,26 +67,25 @@ def build_vendor_export_manifest_profile(
             "validation_status": "metadata-missing",
             "warnings": ["Vendor export metadata sidecar is missing; parser version, settings, and original acquisition hash are unverified."],
         }
+    manifest_bytes, manifest_sha256 = read_hashed_bytes(manifest_path)
     profile: dict[str, object] = {
         "profile_version": "mobile-vendor-export-manifest-v1",
         "manifest_present": True,
         "manifest_path": str(manifest_path.resolve()),
-        "manifest_sha256": compute_file_sha256(manifest_path),
+        "manifest_sha256": manifest_sha256,
         "source_tool": source_tool,
         "vendor_family": registry.get("family", source_tool),
         "validation_status": "review-required",
         "warnings": [],
     }
     try:
-        manifest_bytes = manifest_path.read_bytes()
         try:
             manifest = json.loads(manifest_bytes.decode("utf-8"))
         except UnicodeDecodeError:
-            # Vendor exports authored on non-UTF-8 hosts (e.g. CP949 Korean
-            # Windows) can carry manifest sidecars in the host codepage.
+            # WHY: Keep the digest of the original sidecar bytes when decoding a non-UTF-8 export for display.
             manifest = json.loads(manifest_bytes.decode("utf-8", errors="replace"))
             profile["warnings"] = ["Vendor export metadata sidecar was not valid UTF-8; decoded with replacement characters."]
-    except (OSError, json.JSONDecodeError) as exc:
+    except json.JSONDecodeError as exc:
         profile.update({"parse_status": "failed", "error": str(exc), "warnings": ["Vendor export metadata sidecar is not valid JSON."]})
         return profile
     if not isinstance(manifest, Mapping):

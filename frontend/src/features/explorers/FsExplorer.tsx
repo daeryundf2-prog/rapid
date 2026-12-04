@@ -309,6 +309,7 @@ export function FsExplorerHeader() {
           <li>
             {crumbs.length ? (
               <button
+                data-testid="fs-explorer-header.button.patch-route"
                 type="button"
                 className="view-link"
                 onClick={() => patchRoute({ dir: "", row: undefined, mode: undefined })}
@@ -328,6 +329,7 @@ export function FsExplorerHeader() {
                 <span aria-current="page">{crumb.name}</span>
               ) : (
                 <button
+                  data-testid="fs-explorer-header.button.patch-route-2"
                   type="button"
                   className="view-link"
                   onClick={() => patchRoute({ dir: crumb.path, row: undefined, mode: undefined })}

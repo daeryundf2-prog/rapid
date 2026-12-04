@@ -566,6 +566,7 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
         .filter((m) => m.mode !== activeMode)
         .map((m) => (
           <div
+            data-testid="viewer.tabpanel.viewer-panel"
             key={m.mode}
             className="viewer-panel"
             role="tabpanel"
@@ -575,6 +576,7 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
           />
         ))}
       <div
+        data-testid="viewer.tabpanel.viewer-panel-2"
         className="viewer-panel"
         role="tabpanel"
         id={hasActiveTab ? panelId(activeMode) : VIEWER_PANEL_ID}

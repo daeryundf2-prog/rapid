@@ -36,6 +36,7 @@ __all__ = [
     "count_rows",
     "field_label",
     "hash_existing_file",
+    "indexed_artifact_data",
     "indicator_artifact_row",
     "ioc_scanner_artifact_row",
     "matched_keywords",
@@ -171,6 +172,15 @@ def metadata_matches(metadata: object, filters: Mapping[str, str]) -> bool:
         if expected.lower() not in haystack.lower():
             return False
     return True
+
+
+def indexed_artifact_data(row: dict[str, object], varying: dict[str, object], locator: Mapping[str, object]) -> dict[str, object]:
+    stored = dict(varying)
+    # WHY: Replay needs the digest of the expanded artifact because compact rows omit shared fields.
+    if row is not varying:
+        stored["indexed_row_sha256"] = stable_payload_sha256(row)
+    stored["source_locator"] = locator
+    return stored
 
 
 def artifact_details(row: Mapping[str, object]) -> Mapping[str, object]:

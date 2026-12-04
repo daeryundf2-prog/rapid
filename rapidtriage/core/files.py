@@ -16,11 +16,12 @@ import threading
 import zipfile
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from functools import cache, lru_cache, partial
 from itertools import chain
 from pathlib import Path, PurePosixPath
 from typing import BinaryIO, NamedTuple
 
-from . import collection_index
+from . import collection_index, textdup_engine
 from .approved_inputs import approve_path, approved_parent_fd, open_in_directory
 from .collection_scope import CollectionScope, current_scope, scopes
 from .extraction_failures import (
@@ -47,7 +48,9 @@ from .hash_cache import (
 from .input_root import InputRoot, resolve_input_root
 from .link_safe_walk import RootLinkGuard, info_is_link, iter_files_no_links
 from .models import FileCandidate
-from .native_engines import collection_index_enabled
+from .native_engines import PYTHON as PYTHON_ENGINE
+from .native_engines import RUST as RUST_ENGINE
+from .native_engines import collection_index_enabled, loaded_build_sha256
 from .recovery import (
     CANDIDATE_KIND_EXISTING,
     build_recovery_record,
@@ -738,6 +741,7 @@ def _evidence_name_matcher(pattern: str):
     flags = 0 if _EVIDENCE_PATH_CASE_SENSITIVE else re.IGNORECASE
     return re.compile(fnmatch.translate(pattern), flags).match
 
+FUZZY_TEXT_MAX_BYTES = 256 * 1024
 FUZZY_TEXT_EXTENSIONS = {
     ".txt",
     ".md",
@@ -755,6 +759,12 @@ FUZZY_TEXT_EXTENSIONS = {
     ".conf",
     ".log",
 }
+
+# WHY: The 200-log benchmark in docs/architecture/textdup-rust-engine.md used 1,016.1M
+# characters at 32 KiB per file. Repeated matching-block searches also need a separate work limit.
+FUZZY_TEXT_RATIO_CHAR_BUDGET = 2**30
+FUZZY_TEXT_RATIO_PAIR_WORK_LIMIT = 2**19
+FUZZY_TEXT_RATIO_WORK_BUDGET = 2**26
 
 # Category tables (parser-quality r1, finding Major 4). Membership is decided
 # by extension tables, a few exact file names, and content magic for
@@ -1002,6 +1012,7 @@ def run_files_scan(
     hide_known_good: bool = False,
     known_good_max_hash_bytes: int = DEFAULT_KNOWN_GOOD_MAX_HASH_BYTES,
     inventory_all_files: bool = False,
+    duplicate_report_root: Path | None = None,
 ) -> dict[str, object]:
     """Scan files; ``inventory_all_files`` also records every non-candidate
     file in ``inventory`` (lightweight rows for the case DB file_record)."""
@@ -1055,7 +1066,9 @@ def run_files_scan(
     duplicate_stats: dict[str, object] = {}
     fuzzy_stats: dict[str, object] = {}
     hashes_by_path: dict[str, dict[str, str]] = {}
-    duplicate_groups = build_duplicate_content_groups(visible_candidates, stats=duplicate_stats, hashes_by_path=hashes_by_path)
+    duplicate_groups = build_duplicate_content_groups(
+        visible_candidates, stats=duplicate_stats, hashes_by_path=hashes_by_path, report_root=duplicate_report_root,
+    )
     # Hashes computed for duplicate detection are recorded on the candidate
     # (case DB file_record/hash_record use them; nothing is hashed twice).
     for candidate, candidate_payload in zip(visible_candidates, candidate_payloads):
@@ -1063,7 +1076,18 @@ def run_files_scan(
         if hashes and not candidate_payload.get("hashes"):
             candidate_payload["hashes"] = dict(hashes)
             candidate_payload["hash_scope"] = "file-content"
-    fuzzy_text_groups = build_fuzzy_text_duplicate_groups(visible_candidates, stats=fuzzy_stats)
+    # WHY: On resume, a reused row whose bytes were unread or skipped at the cap could still match new text.
+    text_status: dict[str, str] = {}
+    fuzzy_text_groups = build_fuzzy_text_duplicate_groups(
+        visible_candidates, stats=fuzzy_stats, text_status=text_status, report_root=duplicate_report_root,
+    )
+    for row in candidate_payloads:
+        row["fuzzy_text_eligibility"] = text_status.get(row["path"], "ineligible")
+    fuzzy_stats["collection_limit_excluded_file_count"] = exclusions["reasons"].get("limit", 0)
+    fuzzy_stats["collection_limit_unexamined_text_file_count"] = exclusions["limit_text_file_count"]
+    if exclusions["limit_text_file_count"]:
+        fuzzy_stats["truncated"] = True
+        fuzzy_stats["truncation_reasons"].append("collection_limit")
     if collection_index.index_for(input_root.root_path) is not None:
         for row in chain(candidate_payloads, inventory or ()):
             path = Path(row["path"])
@@ -1077,6 +1101,7 @@ def run_files_scan(
     duplicate_content_manifest = build_duplicate_content_manifest(
         duplicate_groups,
         fuzzy_text_groups=fuzzy_text_groups,
+        fuzzy_profile=fuzzy_stats,
     )
     hash_cache_manifest = build_hash_cache_manifest()
     hash_cache_profile = hash_cache_assessment(cache_manifest=hash_cache_manifest)
@@ -1311,6 +1336,16 @@ def scan_file_candidates(
 
     candidate_classification: dict[str, object] = {}
     limit_reached = False
+    limit_text_file_count = 0
+
+    def count_limit_exclusion(path: Path, size: int, build: Callable[[], FileCandidate | None]) -> None:
+        nonlocal limit_text_file_count
+        reason_counts["limit"] += 1
+        if fuzzy_text_size_and_extension_match(path.suffix.lower(), size):
+            candidate = build()
+            if candidate is not None and filter_reason(candidate) is None:
+                limit_text_file_count += 1
+
     while pending:
         current = pending.pop()
         try:
@@ -1330,13 +1365,17 @@ def scan_file_candidates(
                         reason_counts["stat-error"] += 1
                         continue
                     scanned_files += 1
-                    if limit_reached:
-                        reason_counts["limit"] += 1
-                        continue
                     relative_key = ""
                     if on_disk_keys is not None:
                         relative_key = normalize_relative_key(entry.path[len(root_text) :])
                         on_disk_keys.add(relative_key)
+                    if limit_reached:
+                        path = Path(entry.path)
+                        count_limit_exclusion(
+                            path, entry_stat.st_size,
+                            partial(build_file_candidate, path, entry_stat, categories, root=root, time_origin=time_origin),
+                        )
+                        continue
                     candidate = classify_and_build(Path(entry.path), entry_stat, relative_key)
                     if candidate is None:
                         continue
@@ -1362,7 +1401,7 @@ def scan_file_candidates(
             reason_counts["directory-unreadable"] += 1
             continue
 
-    if extraction_stage is not None and not limit_reached:
+    if extraction_stage is not None:
         on_disk_inodes = {inode_index[key] for key in on_disk_keys or () if key in inode_index}
         for sidecar in iter_extraction_sidecar_files(root):
             if sidecar.source_id == ZERO_BYTE_SOURCE_ID:
@@ -1372,6 +1411,11 @@ def scan_file_candidates(
                     continue
                 if normalize_relative_key(sidecar.relative_path) in (on_disk_keys or ()):
                     continue
+            if limit_reached:
+                count_limit_exclusion(
+                    Path(sidecar.relative_path), sidecar.size, partial(build_sidecar_file_candidate, root, sidecar, categories),
+                )
+                continue
             candidate = build_sidecar_file_candidate(root, sidecar, categories)
             reason = EXCLUSION_CATEGORY_NOT_SELECTED if candidate is None else filter_reason(candidate)
             if reason is not None:
@@ -1393,7 +1437,7 @@ def scan_file_candidates(
                 continue
             candidates.append(candidate)
             if limit and len(candidates) >= limit:
-                break
+                limit_reached = True
 
     candidates.sort(key=lambda item: (-item.modified_epoch, item.path))
     if exclusions is not None:
@@ -1405,6 +1449,7 @@ def scan_file_candidates(
                 "category_not_selected": dict(sorted(not_selected_counts.items())),
                 "selected_categories": list(categories),
                 "limit_reached": limit_reached,
+                "limit_text_file_count": limit_text_file_count,
             }
         )
     return candidates, scanned_files
@@ -2839,6 +2884,13 @@ def first_contains(text: str, values: Iterable[str]) -> str | None:
     return None
 
 
+def _duplicate_report_path(candidate: FileCandidate, report_root: Path | None) -> str:
+    """Identify a delta-scope file by its path in the evidence for reporting and hashing group membership."""
+    if report_root is None:
+        return candidate.path
+    return str(report_root / candidate.relative_path)
+
+
 def build_duplicate_content_groups(
     candidates: Sequence[FileCandidate],
     *,
@@ -2847,6 +2899,7 @@ def build_duplicate_content_groups(
     max_groups: int = 0,
     stats: dict[str, object] | None = None,
     hashes_by_path: dict[str, dict[str, str]] | None = None,
+    report_root: Path | None = None,
 ) -> list[dict[str, object]]:
     """Hash-identical groups among same-size candidates.
 
@@ -2896,7 +2949,7 @@ def build_duplicate_content_groups(
         if len(bucket) < 2:
             continue
         sorted_bucket = sorted(bucket, key=lambda candidate: (candidate.path.lower(), candidate.modified_epoch))
-        paths = [candidate.path for candidate in sorted_bucket[:20]]
+        paths = [_duplicate_report_path(candidate, report_root) for candidate in sorted_bucket[:20]]
         group_core = {
             "sha256": sha256,
             "size": sorted_bucket[0].size,
@@ -2910,7 +2963,7 @@ def build_duplicate_content_groups(
                 "group_fingerprint": group_fingerprint,
                 "file_count": len(sorted_bucket),
                 "size": sorted_bucket[0].size,
-                "representative_path": sorted_bucket[0].path,
+                "representative_path": paths[0],
                 "representative_name": sorted_bucket[0].name,
                 "paths": paths,
                 "truncated_paths": len(sorted_bucket) > 20,
@@ -2943,32 +2996,48 @@ def build_duplicate_content_groups(
     return groups
 
 
+def fuzzy_text_size_and_extension_match(extension: str, size: int, max_bytes: int = FUZZY_TEXT_MAX_BYTES) -> bool:
+    return extension in FUZZY_TEXT_EXTENSIONS and 0 < size <= max_bytes
+
+
 def build_fuzzy_text_duplicate_groups(
     candidates: Sequence[FileCandidate],
     *,
     max_files: int = 200,
-    max_text_bytes: int = 256 * 1024,
+    max_text_bytes: int = FUZZY_TEXT_MAX_BYTES,
     min_similarity: float = 0.82,
+    ratio_char_budget: int = FUZZY_TEXT_RATIO_CHAR_BUDGET,
+    ratio_pair_work_limit: int = FUZZY_TEXT_RATIO_PAIR_WORK_LIMIT,
+    ratio_work_budget: int = FUZZY_TEXT_RATIO_WORK_BUDGET,
+    report_root: Path | None = None,
     stats: dict[str, object] | None = None,
+    text_status: dict[str, str] | None = None,
 ) -> list[dict[str, object]]:
-    # Pairwise comparison is O(n^2): the first ``max_files`` eligible text
-    # files are compared and the remainder is disclosed via ``stats``.
     text_items = []
     eligible = 0
-    for candidate in candidates:
-        if candidate.extension not in FUZZY_TEXT_EXTENSIONS or int(candidate.size) <= 0 or int(candidate.size) > max_text_bytes:
+    read_errors = 0
+    skipped_cap = 0
+    # WHY: Copy timestamps can change between scans. Evidence-relative paths keep the same files
+    # under the cap and the same left operand for difflib's asymmetric ratio.
+    for candidate in sorted(candidates, key=lambda item: (item.relative_path or item.path, item.path)):
+        if not fuzzy_text_size_and_extension_match(candidate.extension, int(candidate.size), max_text_bytes):
             continue
         eligible += 1
+        if text_status is not None:
+            text_status[candidate.path] = "unknown"
         if len(text_items) >= max_files:
+            skipped_cap += 1
             continue
         try:
             normalized = normalized_text_for_duplicate_candidate(Path(candidate.path), max_text_bytes=max_text_bytes)
         except OSError:
-            continue
-        if len(normalized) < 16:
+            read_errors += 1
             continue
         tokens = set(normalized.split())
-        if len(tokens) < 3:
+        qualifies = len(normalized) >= 16 and len(tokens) >= 3
+        if text_status is not None:
+            text_status[candidate.path] = "eligible" if qualifies else "ineligible"
+        if not qualifies:
             continue
         text_items.append(
             {
@@ -2978,27 +3047,19 @@ def build_fuzzy_text_duplicate_groups(
                 "normalized_sha256": hashlib.sha256(normalized.encode("utf-8")).hexdigest(),
             }
         )
+    comparison = near_duplicate_text_pairs(
+        [item["normalized"] for item in text_items],
+        [item["tokens"] for item in text_items],
+        min_similarity=min_similarity,
+        ratio_char_budget=ratio_char_budget,
+        ratio_pair_work_limit=ratio_pair_work_limit,
+        ratio_work_budget=ratio_work_budget,
+        stats=stats,
+    )
     adjacency: dict[int, set[int]] = {index: set() for index in range(len(text_items))}
-    # 오른쪽 문서를 바깥에 둔다. ``SequenceMatcher`` 는 **seq2 의 인덱스만** 캐시하므로
-    # (``set_seq2`` 가 b2j 를 다시 만들고 ``set_seq1`` 은 만들지 않는다) 쌍마다 새
-    # matcher 를 만들면 그 인덱스를 n 번 다시 만든다. seq2 를 고정하고 seq1 만 바꾸면
-    # 같은 쌍·같은 순서·같은 값으로 1.45배 빨라진다(문서 120개 합성 측정, 값 전수 일치).
-    for right_index, right in enumerate(text_items):
-        matcher = difflib.SequenceMatcher(None)
-        matcher.set_seq2(right["normalized"])
-        for left_index in range(right_index):
-            left = text_items[left_index]
-            token_score = jaccard_similarity(left["tokens"], right["tokens"])
-            if token_score < min_similarity:
-                matcher.set_seq1(left["normalized"])
-                if matcher.real_quick_ratio() < min_similarity:
-                    continue
-                if matcher.quick_ratio() < min_similarity:
-                    continue
-                if matcher.ratio() < min_similarity:
-                    continue
-            adjacency[left_index].add(right_index)
-            adjacency[right_index].add(left_index)
+    for left_index, right_index in comparison.pairs:
+        adjacency[left_index].add(right_index)
+        adjacency[right_index].add(left_index)
     groups: list[dict[str, object]] = []
     visited: set[int] = set()
     for start in range(len(text_items)):
@@ -3016,7 +3077,7 @@ def build_fuzzy_text_duplicate_groups(
         if len(component) < 2:
             continue
         members = sorted((text_items[index] for index in component), key=lambda item: item["candidate"].path.lower())
-        paths = [item["candidate"].path for item in members[:20]]
+        paths = [_duplicate_report_path(item["candidate"], report_root) for item in members[:20]]
         group_core = {
             "paths": paths,
             "normalized_sha256_values": [item["normalized_sha256"] for item in members],
@@ -3029,7 +3090,7 @@ def build_fuzzy_text_duplicate_groups(
                 "group_id": f"textdup-{group_fingerprint[:16]}",
                 "group_fingerprint": group_fingerprint,
                 "file_count": len(members),
-                "representative_path": representative.path,
+                "representative_path": paths[0],
                 "representative_name": representative.name,
                 "paths": paths,
                 "truncated_paths": len(members) > 20,
@@ -3047,15 +3108,210 @@ def build_fuzzy_text_duplicate_groups(
             }
         )
     if stats is not None:
+        truncation_reasons = []
+        if read_errors:
+            truncation_reasons.append("read_error")
+        if skipped_cap:
+            truncation_reasons.append("max_files")
+        if comparison.char_skipped_pairs:
+            truncation_reasons.append("ratio_char_budget")
+        if comparison.pair_work_skipped_pairs:
+            truncation_reasons.append("ratio_pair_work_limit")
+        if comparison.run_work_skipped_pairs:
+            truncation_reasons.append("ratio_work_budget")
         stats.update(
             {
+                "comparison_order": "relative-path-codepoint-ascending",
                 "eligible_text_file_count": eligible,
+                "read_error_file_count": read_errors,
+                "skipped_cap_file_count": skipped_cap,
                 "compared_text_file_count": len(text_items),
                 "max_files": max_files,
-                "truncated": eligible > max_files,
+                "ratio_char_budget": ratio_char_budget,
+                "ratio_char_count": comparison.ratio_chars,
+                "ratio_pair_work_limit": ratio_pair_work_limit,
+                "ratio_work_budget": ratio_work_budget,
+                "ratio_work_count": comparison.ratio_work,
+                "char_budget_skipped_pair_count": comparison.char_skipped_pairs,
+                "pair_work_skipped_pair_count": comparison.pair_work_skipped_pairs,
+                "run_work_skipped_pair_count": comparison.run_work_skipped_pairs,
+                "ratio_pair_count": comparison.ratio_pairs,
+                "budget_skipped_pair_count": comparison.budget_skipped_pairs,
+                "budget_exhausted": bool(comparison.budget_skipped_pairs),
+                "truncated": bool(truncation_reasons),
+                "truncation_reasons": truncation_reasons,
+                "engine": comparison.engine,
+                "engine_requested": comparison.engine_requested,
+                "engine_fallback_reason": comparison.engine_fallback_reason,
             }
         )
     return groups
+
+
+class NearDuplicatePairs(NamedTuple):
+    """Linked ``(left, right)`` text pairs (sorted), the ``ratio()`` budget accounting, and the
+    engine that compared them (``None`` when there was no pair to compare)."""
+
+    pairs: list[tuple[int, int]]
+    ratio_pairs: int
+    ratio_chars: int
+    budget_skipped_pairs: int
+    engine: str | None = None
+    engine_requested: str | None = None
+    engine_fallback_reason: str = ""
+    ratio_work: int = 0
+    pair_work_skipped_pairs: int = 0
+    run_work_skipped_pairs: int = 0
+
+    @property
+    def char_skipped_pairs(self) -> int:
+        return self.budget_skipped_pairs - self.pair_work_skipped_pairs - self.run_work_skipped_pairs
+
+
+def near_duplicate_text_pairs(
+    texts: Sequence[str],
+    token_sets: Sequence[set[str]],
+    *,
+    min_similarity: float,
+    ratio_char_budget: int,
+    ratio_pair_work_limit: int = FUZZY_TEXT_RATIO_PAIR_WORK_LIMIT,
+    ratio_work_budget: int = FUZZY_TEXT_RATIO_WORK_BUDGET,
+    stats: dict[str, object] | None = None,
+) -> NearDuplicatePairs:
+    """The linked pairs of ``build_fuzzy_text_duplicate_groups`` on the engine
+    ``RAPIDTRIAGE_TEXTDUP_ENGINE`` selects (``rapid_textdup_native`` or
+    :func:`python_near_duplicate_pairs`, the reference; same pairs and accounting).
+    A failure of the Rust engine reruns the comparison in Python and records why."""
+    if stats is not None:
+        stats.pop("engine_sha256", None)
+    if len(texts) < 2:
+        return NearDuplicatePairs([], 0, 0, 0)
+    engine = textdup_engine.resolve_textdup_engine()
+    fallback_reason = ""
+    if engine.module is not None:
+        try:
+            pairs, ratio_pairs, ratio_chars, skipped, work, pair_skips, run_skips = engine.module.near_duplicate_pairs(
+                list(texts), float(min_similarity), int(ratio_char_budget), textdup_engine.textdup_threads(),
+                ratio_pair_work_limit, ratio_work_budget,
+            )
+            result = NearDuplicatePairs(
+                [(int(left), int(right)) for left, right in pairs],
+                int(ratio_pairs), int(ratio_chars), int(skipped), RUST_ENGINE, engine.requested,
+                ratio_work=work, pair_work_skipped_pairs=pair_skips, run_work_skipped_pairs=run_skips,
+            )
+        except BaseException as exc:
+            if not (isinstance(exc, Exception) or type(exc).__name__ == "PanicException"):
+                raise
+            fallback_reason = f"rust-failed: {type(exc).__name__}: {exc}"
+            textdup_engine.LOGGER.warning("Rust 근사 중복 텍스트 엔진이 실패해 Python 엔진으로 다시 비교합니다(%s).", fallback_reason)
+        else:
+            if stats is not None:
+                stats["engine_sha256"] = loaded_build_sha256(engine.module)
+            return result
+    result = python_near_duplicate_pairs(
+        texts, token_sets, min_similarity=min_similarity, ratio_char_budget=ratio_char_budget,
+        ratio_pair_work_limit=ratio_pair_work_limit, ratio_work_budget=ratio_work_budget,
+    )
+    return result._replace(engine=PYTHON_ENGINE, engine_requested=engine.requested, engine_fallback_reason=fallback_reason)
+
+
+class _RatioWorkLimitReached(Exception):
+    """The next matching-block search would exceed its deterministic work allowance."""
+
+
+class _WorkLimitedMatcher(difflib.SequenceMatcher):
+    """Charge a conservative bound before each difflib matching-block search."""
+
+    def compare(self, left: str, left_counts: Counter[str], limit: int) -> float | None:
+        self.set_seq1(left)
+        self.left_counts = left_counts
+        self.limit = limit
+        self.work = 0
+        try:
+            return self.ratio()
+        except _RatioWorkLimitReached:
+            return None
+        finally:
+            # WHY: SequenceMatcher caches matching blocks by input identity. A repeated evidence text
+            # must incur its own search cost even when Python reuses the same string object.
+            self.set_seq1("")
+
+    def find_longest_match(self, alo=0, ahi=None, blo=0, bhi=None):
+        ahi = len(self.a) if ahi is None else ahi
+        # WHY: Both engines charge the full right-hand index list because difflib can visit it even
+        # for a narrow subrange (docs/architecture/textdup-rust-engine.md, Comparison limits).
+        cost = ahi - alo
+        if cost > self.limit - self.work:
+            raise _RatioWorkLimitReached
+        if alo == 0 and ahi == len(self.a):
+            cost += sum(count * len(self.b2j.get(c, ())) for c, count in self.left_counts.items())
+        else:
+            cost += sum(len(self.b2j.get(c, ())) for c in self.a[alo:ahi])
+        if cost > self.limit - self.work:
+            raise _RatioWorkLimitReached
+        self.work += cost
+        return super().find_longest_match(alo, ahi, blo, bhi)
+
+
+def python_near_duplicate_pairs(
+    texts: Sequence[str],
+    token_sets: Sequence[set[str]],
+    *,
+    min_similarity: float,
+    ratio_char_budget: int,
+    ratio_pair_work_limit: int = FUZZY_TEXT_RATIO_PAIR_WORK_LIMIT,
+    ratio_work_budget: int = FUZZY_TEXT_RATIO_WORK_BUDGET,
+) -> NearDuplicatePairs:
+    """Reference comparison. A pair links when its token Jaccard similarity, else its
+    ``difflib.SequenceMatcher(None, left, right)`` ratio, reaches ``min_similarity``. ``ratio()``
+    gets at most ``ratio_char_budget`` characters (``len(left) + len(right)`` per pair) in
+    ``(left, right)`` order: the first pair that does not fit and every later pair that needs
+    ``ratio()`` are not linked and are counted in ``budget_skipped_pairs``."""
+    pairs: list[tuple[int, int]] = []
+    ratio_pairs = ratio_chars = char_skips = 0
+    work = pair_skips = run_skips = 0
+    character_counts = cache(Counter)
+
+    @lru_cache(maxsize=2)
+    def matcher_for(right: str) -> _WorkLimitedMatcher:
+        return _WorkLimitedMatcher(None, "", right)
+
+    for left_index, left in enumerate(texts):
+        for right_index in range(left_index + 1, len(texts)):
+            right = texts[right_index]
+            if jaccard_similarity(token_sets[left_index], token_sets[right_index]) < min_similarity:
+                # WHY: Rejecting impossible matches before charging the budget keeps them out of the
+                # duplicate manifest's count of unevaluated evidence pairs.
+                cost = len(left) + len(right)
+                if (2.0 * min(len(left), len(right)) / cost if cost else 1.0) < min_similarity:
+                    continue
+                left_counts = character_counts(left)
+                if (2.0 * (left_counts & character_counts(right)).total() / cost if cost else 1.0) < min_similarity:
+                    continue
+                if char_skips or ratio_chars + cost > ratio_char_budget:
+                    char_skips += 1
+                    continue
+                allowance = min(ratio_pair_work_limit, ratio_work_budget - work)
+                ratio = None
+                if len(left) <= allowance:
+                    matcher = matcher_for(right)
+                    ratio = matcher.compare(left, left_counts, allowance)
+                    work += matcher.work
+                if ratio is None:
+                    if allowance == ratio_pair_work_limit:
+                        pair_skips += 1
+                    else:
+                        run_skips += 1
+                    continue
+                ratio_chars += cost
+                ratio_pairs += 1
+                if ratio < min_similarity:
+                    continue
+            pairs.append((left_index, right_index))
+    return NearDuplicatePairs(
+        pairs, ratio_pairs, ratio_chars, char_skips + pair_skips + run_skips,
+        ratio_work=work, pair_work_skipped_pairs=pair_skips, run_work_skipped_pairs=run_skips,
+    )
 
 
 def normalized_text_for_duplicate_candidate(path: Path, *, max_text_bytes: int) -> str:
@@ -3075,6 +3331,7 @@ def build_duplicate_content_manifest(
     groups: Sequence[Mapping[str, object]],
     *,
     fuzzy_text_groups: Sequence[Mapping[str, object]] | None = None,
+    fuzzy_profile: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
     fuzzy_text_groups = fuzzy_text_groups or []
     compact_groups = []
@@ -3142,8 +3399,24 @@ def build_duplicate_content_manifest(
         "commercial_gap_ids": [DEDUPLICATE_CONTENT_GAP_ID],
         "commercial_claim_allowed": False,
     }
+    if fuzzy_profile is not None:
+        # WHY: Equal comparison coverage must give the same manifest digest across engines.
+        # The stage profile and run audit retain the engine provenance.
+        coverage = {key: value for key, value in fuzzy_profile.items() if not key.startswith("engine")}
+        selected = int(coverage["compared_text_file_count"])
+        coverage["candidate_pair_count"] = selected * (selected - 1) // 2
+        coverage["evaluated_pair_count"] = coverage["candidate_pair_count"] - int(coverage["budget_skipped_pair_count"])
+        return bind_fuzzy_comparison_coverage(manifest_core, coverage)
     manifest_hash = hashlib.sha256(json.dumps(manifest_core, sort_keys=True).encode("utf-8")).hexdigest()
     return {**manifest_core, "manifest_hash": manifest_hash}
+
+
+def bind_fuzzy_comparison_coverage(manifest: Mapping[str, object], coverage: Mapping[str, object]) -> dict[str, object]:
+    core = dict(manifest)
+    core.pop("manifest_hash", None)
+    core["fuzzy_text_comparison_coverage"] = dict(coverage)
+    core["fuzzy_text_comparison_coverage_hash"] = hashlib.sha256(json.dumps(coverage, sort_keys=True).encode()).hexdigest()
+    return {**core, "manifest_hash": hashlib.sha256(json.dumps(core, sort_keys=True).encode()).hexdigest()}
 
 
 def duplicate_detection_assessment(
@@ -3274,6 +3547,26 @@ def duplicate_content_report_grade_validation_plan(
         "fuzzy_text_file_count": int(duplicate_manifest.get("fuzzy_text_file_count") or 0),
     }
     duplicate_counts_hash = hashlib.sha256(json.dumps(duplicate_counts, sort_keys=True).encode("utf-8")).hexdigest()
+    coverage = duplicate_manifest.get("fuzzy_text_comparison_coverage")
+    coverage_hash = duplicate_manifest.get("fuzzy_text_comparison_coverage_hash")
+    scope = coverage.get("comparison_scope") if isinstance(coverage, Mapping) else None
+    partial_scope = isinstance(scope, Mapping) and not scope.get("covers_current_candidates")
+    partial_coverage = partial_scope or (isinstance(coverage, Mapping) and bool(coverage.get("truncated")))
+    fuzzy_slot = {
+        "slot_id": "fuzzy-text-candidate-grouping",
+        "status": "ready",
+        "evidence_ref": "fuzzy_text_group_head_hash",
+        "evidence_hash": str(duplicate_manifest.get("fuzzy_text_group_head_hash") or ""),
+        "description": "Normalized text near-duplicate candidates are grouped without automatic suppression.",
+    }
+    if coverage_hash:
+        fuzzy_slot.update(evidence_ref="fuzzy_text_comparison_coverage_hash", evidence_hash=coverage_hash)
+    if partial_coverage:
+        fuzzy_slot.update(
+            status="blocked",
+            blocker="fuzzy-text-comparison-scope-limited" if partial_scope else "fuzzy-text-comparison-truncated",
+            required_evidence="Complete the omitted text comparisons before reporting full candidate coverage.",
+        )
     ready_slots: list[dict[str, object]] = [
         {
             "slot_id": "duplicate-content-manifest",
@@ -3289,13 +3582,7 @@ def duplicate_content_report_grade_validation_plan(
             "evidence_hash": str(duplicate_manifest.get("group_head_hash") or ""),
             "description": "Same-size candidate files are confirmed by bounded SHA-256 exact grouping.",
         },
-        {
-            "slot_id": "fuzzy-text-candidate-grouping",
-            "status": "ready",
-            "evidence_ref": "fuzzy_text_group_head_hash",
-            "evidence_hash": str(duplicate_manifest.get("fuzzy_text_group_head_hash") or ""),
-            "description": "Normalized text near-duplicate candidates are grouped without automatic suppression.",
-        },
+        *([] if partial_coverage else [fuzzy_slot]),
         {
             "slot_id": "duplicate-suppression-review-matrix",
             "status": "ready",
@@ -3319,6 +3606,7 @@ def duplicate_content_report_grade_validation_plan(
         },
     ]
     blocking_slots: list[dict[str, object]] = [
+        *([fuzzy_slot] if partial_coverage else []),
         {
             "slot_id": "trusted-duplicate-manifest",
             "status": "blocked",
@@ -3381,11 +3669,17 @@ def duplicate_content_report_grade_validation_plan(
         "blocking_slots": blocking_slots,
         "ready_slot_count": len(ready_slots),
         "blocking_slot_count": len(blocking_slots),
-        "blockers": list(DUPLICATE_CONTENT_REPORT_GRADE_BLOCKERS),
+        "blockers": [
+            *DUPLICATE_CONTENT_REPORT_GRADE_BLOCKERS,
+            *([fuzzy_slot["blocker"]] if partial_coverage else []),
+        ],
         "commercial_claim_allowed": False,
         "ready_for_court_report": False,
         "report_use_warning": "Use as exact-hash and fuzzy-text duplicate review evidence only; do not auto-suppress or claim perceptual media coverage until blocker slots are satisfied.",
     }
+    if coverage is not None:
+        plan_core["fuzzy_text_comparison_coverage"] = coverage
+        plan_core["fuzzy_text_comparison_coverage_hash"] = coverage_hash
     validation_plan_hash = hashlib.sha256(json.dumps(plan_core, sort_keys=True).encode("utf-8")).hexdigest()
     return {
         **plan_core,

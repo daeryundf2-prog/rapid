@@ -36,8 +36,13 @@ from ..textnorm import normalize_nfc
 from .base import now_iso
 from .constants import ARTIFACT_FTS_COMPRESSED_INSERT_TRIGGER_SQL
 from .fts import sync_fts_row_nfc
-from .helpers import artifact_details, artifact_summary, artifact_title
-from .schema import ARTIFACT_DATA_LOCATOR_KEY, encode_artifact_data
+from .helpers import (
+    artifact_details,
+    artifact_summary,
+    artifact_title,
+    indexed_artifact_data,
+)
+from .schema import encode_artifact_data
 
 __all__ = [
     "BULK_IMPORT_BATCH_ROWS",
@@ -139,9 +144,8 @@ def _prepared_artifacts(
             details = artifact_details(row)
             title = artifact_title(row)
             summary = artifact_summary(row)
-            stored = dict(varying_row)
             locator = {"output_name": name, "row_index": row_index}
-            stored[ARTIFACT_DATA_LOCATOR_KEY] = locator
+            stored = indexed_artifact_data(row, varying_row, locator)
             data_json = encode(stored)
             stub, blob, codec = encode_artifact_data(data_json, locator=locator)
             yield (

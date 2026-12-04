@@ -63,6 +63,7 @@ test = [
   "coverage>=7.0",
   "fastapi>=0.110",
   "httpx>=0.27",
+  "hypothesis>=6.100,<7",
   "jsonschema>=4.0",
   "pip-audit>=2.7",
   "pycryptodome>=3.20",
@@ -98,6 +99,9 @@ rapidtriage-web = "rapidtriage.cli:web_app_main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["dashcam_tools", "rapidtriage"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"engines/rust/crates/rapid-textdup/LICENSE.txt" = "rapidtriage/licenses/rapid-textdup.txt"
 
 # Staged Rust engines (rapidtriage/native/, scripts/build-native-accel.py) go into a
 # platform-tagged wheel; without them the wheel stays pure Python. See hatch_build.py.

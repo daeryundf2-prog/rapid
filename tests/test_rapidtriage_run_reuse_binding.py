@@ -17,7 +17,9 @@ import unittest
 from pathlib import Path
 
 from rapidtriage.cli import main
+from rapidtriage.core.artifacts import materialize_artifact_payload
 from rapidtriage.core.jobs import default_run_output_dir
+from rapidtriage.core.run import RUN_PROFILES, run_triage_mode
 from rapidtriage.core.run.incremental_indexing import (
     build_run_evidence_identity,
     build_run_input_fingerprint,
@@ -79,6 +81,29 @@ def tree_snapshot(root: Path) -> dict[str, object]:
 
 
 class ResumeEvidenceIdentityTests(unittest.TestCase):
+    def test_missing_fingerprint_recollects_changed_event_above_hash_cap(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root, output = Path(tmp) / "source", Path(tmp) / "out"
+            log = root / "Windows/System32/winevt/Logs/sample.xml"
+            log.parent.mkdir(parents=True)
+            skip = [kind for kind in RUN_PROFILES["seizure"].artifacts_kinds if kind != "eventlog"]
+            for record_id in (10, 12, 14):
+                log.write_text(
+                    f"<Events><Event><System><EventID>17</EventID><EventRecordID>{record_id}</EventRecordID>"
+                    "<Channel>System</Channel></System></Event>" + " " * (16 * 1024**2) + "</Events>",
+                    encoding="utf-8",
+                )
+                os.utime(log, ns=(FIXED_NS, FIXED_NS))
+                if record_id == 14:
+                    (output / "rapidtriage-run-fingerprint.json").unlink()
+                result = run_triage_mode(root, mode="seizure", output_dir=output, resume=record_id != 10,
+                                         case_db=False, skip_tasks=skip)
+                path = Path(result["outputs"]["artifacts_eventlog"])
+                rows = materialize_artifact_payload(read_json(path), payload_path=path)["artifacts"]
+                self.assertEqual([int(r["details"]["record_id"]) for r in rows
+                                  if r["artifact_type"] == "eventlog-event"], [record_id])
+                self.assertNotIn("artifacts-eventlog", result["safety"]["reused_outputs"])
+
     def test_resume_into_other_exhibit_output_recollects_instead_of_reusing(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)

@@ -12,7 +12,12 @@ export function serverSortOf(query: CollectionQuery): CollectionQuery["sort"] {
 }
 
 /** react-query key of a collection listing; its pages append `"page", <n>`. */
-export function collectionQueryKey(runId: string | null, query: CollectionQuery, pageSize: number) {
+export function collectionQueryKey(
+  runId: string | null,
+  query: CollectionQuery,
+  pageSize: number,
+  revision: string | null = null,
+) {
   // A whole collection is one response and a search is its own request: both depend on these.
   const ownRequest = collectionDef(query.ref.id).source === "whole" || query.ref.id === "search";
   return [
@@ -49,5 +54,6 @@ export function collectionQueryKey(runId: string | null, query: CollectionQuery,
     query.ref.id === "analysis" && query.detailFilters ? JSON.stringify(query.detailFilters) : "",
     // Row conditions (r4 §2.3: time, 요일·시간대, 부분 결과, 콘텐츠 유형, 위치), artifacts · files · timeline.
     query.rowConditions ? JSON.stringify(query.rowConditions) : "",
+    ...(revision ? [revision] : []),
   ] as const;
 }

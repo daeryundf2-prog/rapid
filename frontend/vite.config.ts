@@ -6,6 +6,8 @@ import react from "@vitejs/plugin-react";
 import type { Plugin } from "vite";
 import { defineConfig } from "vitest/config";
 
+import { withFeatureSelectors } from "./src/featureMap/elements";
+
 const here = fileURLToPath(new URL(".", import.meta.url));
 
 /**
@@ -53,7 +55,23 @@ function consoleSourceStamp(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [react(), consoleSourceStamp()],
+  plugins: [
+    {
+      name: "console-feature-selectors",
+      enforce: "pre",
+      transform(source, id) {
+        if (
+          !id.startsWith(`${join(here, "src").split(sep).join("/")}/`) ||
+          !id.endsWith(".tsx") ||
+          /(?:\.test|testSupport|testUtils)\.tsx$/.test(id)
+        )
+          return null;
+        return withFeatureSelectors(id, source);
+      },
+    },
+    react(),
+    consoleSourceStamp(),
+  ],
   base: "/v2/",
   build: {
     outDir: "../rapidtriage/web/static/v2",

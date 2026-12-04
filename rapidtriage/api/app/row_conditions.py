@@ -53,7 +53,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from ...core.filetime import LOCAL_TIMEZONE_LABELS
+from ...core.filetime import FILETIME_EPOCH, LOCAL_TIMEZONE_LABELS
 from .artifact_sort import TIME_KEYS
 
 if TYPE_CHECKING:
@@ -634,22 +634,23 @@ class RowConditions:
             return False
         return self.hours is None or in_hours(local.hour, self.hours)
 
+    def matches_moment(self, moment: dt.datetime | None) -> bool:
+        if moment is None:
+            return False
+        try:
+            if self.time_from is not None and moment < self.time_from:
+                return False
+            if self.time_until is not None and moment >= self.time_until:
+                return False
+        except (OverflowError, ValueError):
+            return False
+        return not self.clock or self._clock_matches(moment)
+
     def matches(self, row: Mapping[str, object], collection: str, ntfs_time: NtfsTime | None = None) -> bool:
         if self.family is not None and not self.family.matches(row):
             return False
-        if self.uses_time:
-            moment = row_time(row, collection, ntfs_time)
-            if moment is None:
-                return False
-            try:
-                if self.time_from is not None and moment < self.time_from:
-                    return False
-                if self.time_until is not None and moment >= self.time_until:
-                    return False
-            except (OverflowError, ValueError):
-                return False
-            if self.clock and not self._clock_matches(moment):
-                return False
+        if self.uses_time and not self.matches_moment(row_time(row, collection, ntfs_time)):
+            return False
         if self.partial and not row_is_partial(row):
             return False
         if self.content is not None and self.content.isdisjoint(row_content_types(row, collection)):
@@ -663,6 +664,11 @@ class RowConditions:
         return True
 
     def predicate(self, collection: str, ntfs_time: NtfsTime | None = None) -> Callable[[Mapping[str, object]], bool]:
+        if (
+            collection == "artifacts" and self.uses_time and self.family is None
+            and not self.partial and self.content is None and self.geo is None
+        ):
+            return _ArtifactTimePredicate(self)
         return lambda row: self.matches(row, collection, ntfs_time)
 
     def cache_key(self) -> tuple[object, ...]:
@@ -704,6 +710,19 @@ class RowConditions:
         if self.geo is not None:
             out["geo"] = list(self.geo)
         return out
+
+
+@dataclass(frozen=True)
+class _ArtifactTimePredicate:
+    """Time-only predicate whose moment can also come from the JSONL scanner."""
+
+    conditions: RowConditions
+
+    def __call__(self, row: Mapping[str, object]) -> bool:
+        return self.conditions.matches(row, "artifacts")
+
+    def matches_micros(self, micros: int) -> bool:
+        return self.conditions.matches_moment(FILETIME_EPOCH + dt.timedelta(microseconds=micros))
 
 
 def parse_row_conditions(

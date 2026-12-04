@@ -10,7 +10,7 @@
  * results are announced in the app's one polite live region.
  */
 
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   type KeyboardEvent,
   type RefObject,
@@ -132,8 +132,13 @@ function DerivedTablePane() {
   const source = meta.data?.source ?? null;
   const summary = meta.data?.tables.find((entry) => entry.table === table);
 
+  const client = useQueryClient();
+  const pageKey = useMemo(
+    () => ["derived-page", runId, source?.analysis_id ?? "", table, q, kind ?? "", sort],
+    [runId, source?.analysis_id, table, q, kind, sort],
+  );
   const pages = useInfiniteQuery({
-    queryKey: ["derived-page", runId, source?.analysis_id ?? "", table, q, kind ?? "", sort],
+    queryKey: pageKey,
     queryFn: ({ pageParam, signal }) =>
       fetchDerivedPage(runId, table, { q, kind, sort, after: pageParam }, signal),
     initialPageParam: undefined as string | undefined,
@@ -163,16 +168,29 @@ function DerivedTablePane() {
   }, [first, table, q, kind, sort, label]);
 
   // Commands: load more / focus the original rows.
-  const { fetchNextPage, hasNextPage, isFetchingNextPage } = pages;
+  const { fetchNextPage, hasNextPage, isFetching } = pages;
   const setLoadMore = useDerivedStore((s) => s.setLoadMore);
   const setFocusRows = useDerivedStore((s) => s.setFocusRows);
   const loadMore = useCallback(() => {
-    if (hasNextPage && !isFetchingNextPage) void fetchNextPage();
-  }, [hasNextPage, isFetchingNextPage, fetchNextPage]);
+    if (hasNextPage && !isFetching) void fetchNextPage({ cancelRefetch: false });
+  }, [hasNextPage, isFetching, fetchNextPage]);
   useEffect(() => {
-    setLoadMore(hasNextPage ? loadMore : null);
-    return () => setLoadMore(null);
-  }, [hasNextPage, loadMore, setLoadMore]);
+    let active = true;
+    const loadPageForCommand = async () => {
+      const query = client.getQueryCache().find({ queryKey: pageKey });
+      // WHY: Refreshing source records can replace the cursor, so follow the cursor from the completed refresh.
+      while (query?.promise && query.state.fetchStatus !== "idle" && !query.state.fetchMeta?.fetchMore) {
+        await query.promise;
+        if (!active) return;
+      }
+      await fetchNextPage({ cancelRefetch: false, throwOnError: true });
+    };
+    setLoadMore(hasNextPage ? loadPageForCommand : null);
+    return () => {
+      active = false;
+      setLoadMore(null);
+    };
+  }, [client, pageKey, hasNextPage, fetchNextPage, setLoadMore]);
   const focusRows = useCallback(() => {
     rowsPanelRef.current
       ?.querySelector<HTMLElement>("button.derived-sample, .derived-graph-node[tabindex='0'], [tabindex='0']")
@@ -244,7 +262,12 @@ function DerivedTablePane() {
 
   if (meta.isPending) {
     return (
-      <section className="derived-pane" aria-busy="true" aria-labelledby={headingId}>
+      <section
+        className="derived-pane"
+        data-testid="derived-pane"
+        aria-busy="true"
+        aria-labelledby={headingId}
+      >
         <h2 id={headingId} className="derived-title">
           통합 보기 · {label}
         </h2>
@@ -256,13 +279,19 @@ function DerivedTablePane() {
   if (meta.isError || !source) {
     const reason = meta.isError ? errorText(meta.error) : (meta.data?.reason ?? "통합 보기 결과가 없습니다.");
     return (
-      <section className="derived-pane" aria-labelledby={headingId}>
+      <section className="derived-pane" data-testid="derived-pane" aria-labelledby={headingId}>
         <h2 id={headingId} className="derived-title">
           통합 보기 · {label}
         </h2>
         <p className="derived-hint">{reason}</p>
         <div className="derived-actions">
-          <CommandButton command="derived.rebuild" label="통합 보기 만들기" variant="primary" showReason />
+          <CommandButton
+            testId="derived-table-pane.button.derived-rebuild"
+            command="derived.rebuild"
+            label="통합 보기 만들기"
+            variant="primary"
+            showReason
+          />
         </div>
       </section>
     );
@@ -350,7 +379,12 @@ function DerivedTablePane() {
             연결 그래프
           </button>
         </div>
-        <CommandButton command="derived.rebuild" label="다시 만들기" variant="ghost" />
+        <CommandButton
+          testId="derived-table-pane.button.derived-rebuild-2"
+          command="derived.rebuild"
+          label="다시 만들기"
+          variant="ghost"
+        />
       </div>
       {kindChips.length > 1 ? (
         <div className="derived-chips" role="group" aria-label="출처 종류 필터">

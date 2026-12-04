@@ -1,7 +1,14 @@
+import type { ByRoleMatcher, ByRoleOptions } from "@testing-library/react";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+// @ts-expect-error The Node scenario driver is plain JavaScript.
+import { compileScenario, performStep } from "../../e2e/drive-actions.mjs";
+import scenario from "../../e2e/scenarios/palette-search.json";
+import map from "../../feature-map.json";
+import { CommandButton } from "../commands/CommandButton";
 import { registerCommand, resetCommandRegistry } from "../commands/registry";
 import { KEY_MAP } from "../contracts/command";
+import { registerCaseCommands } from "../features/case/commands";
 import { resetAppStore, useAppStore } from "../state/store";
 import { CommandPalette } from "./CommandPalette";
 import { HelpOverlay } from "./HelpOverlay";
@@ -42,11 +49,47 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   resetCommandRegistry();
   document.body.innerHTML = "";
 });
 
 describe("CommandPalette", () => {
+  it.each(["button", "palette"])("submits one sample request when %s starts it", async (first) => {
+    let finish!: (reply: Response) => void;
+    const request = new Promise<Response>((resolve) => {
+      finish = resolve;
+    });
+    const post = vi.fn(() => request);
+    vi.stubGlobal("fetch", post);
+    registerCaseCommands({ reportCandidates: 0 });
+    render(
+      <>
+        <CommandButton command="case.sample" />
+        <CommandPalette />
+      </>,
+    );
+    const button = screen.getByRole("button", { name: "샘플 케이스 실행" });
+    function enterSample() {
+      act(() => useAppStore.getState().setOverlay("palette", true));
+      fireEvent.change(input(), { target: { value: "샘플 케이스 실행" } });
+      fireEvent.keyDown(input(), { key: "Enter" });
+    }
+    if (first === "button") {
+      fireEvent.click(button);
+      enterSample();
+    } else {
+      enterSample();
+      fireEvent.click(button);
+    }
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(post).toHaveBeenCalledWith("/api/sample-case/run", expect.objectContaining({ method: "POST" }));
+    expect(button.getAttribute("aria-busy")).toBe("true");
+    await act(async () => finish(Response.json({ run: { run_id: "sample-run" } })));
+    expect(button.hasAttribute("aria-busy")).toBe(false);
+    expect(useAppStore.getState().route.runId).toBe("sample-run");
+  });
+
   it("is a labelled modal dialog with a combobox driving a grouped listbox", () => {
     setup();
     const dialog = screen.getByRole("dialog");
@@ -138,4 +181,46 @@ describe("HelpOverlay", () => {
     fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
     expect(useAppStore.getState().helpOpen).toBe(false);
   });
+});
+
+it("exposes the mapped command selector after palette filtering", async () => {
+  const { commandFeatures } = await import("../../scripts/feature-map-commands");
+  const feature = commandFeatures()["command.app.theme.toggle"];
+  if (!feature) throw new Error("Theme command missing from the console feature map");
+  const { theme } = setup();
+  fireEvent.change(input(), { target: { value: "테마" } });
+  const option = screen.getByTestId(feature.selector.testId);
+  expect(option.getAttribute("role")).toBe("option");
+  fireEvent.click(option);
+  expect(theme).toHaveBeenCalledOnce();
+});
+
+it("resolves both data-dependent command selectors in a palette with a typed date", async () => {
+  const { commandFeatures } = await import("../../scripts/feature-map-commands");
+  const features = commandFeatures();
+  useAppStore.getState().navigate({ runId: "r1", collection: "files" });
+  setup();
+  fireEvent.change(input(), { target: { value: "2026-04-18" } });
+  for (const key of ["search.query", "timeline.jump"]) {
+    const feature = features[`command.${key}`];
+    if (!feature) throw new Error(`Missing palette command feature: ${key}`);
+    expect(screen.getByTestId(feature.selector.testId).getAttribute("role")).toBe("option");
+  }
+});
+
+it("drives a typed date to search by clicking the non-default palette command", async () => {
+  useAppStore.getState().navigate({ runId: "r1", collection: "files" });
+  setup();
+  const page = {
+    getByRole: (role: ByRoleMatcher, options: ByRoleOptions) => ({
+      fill: (value: string) => fireEvent.change(screen.getByRole(role, options), { target: { value } }),
+      press: (key: string) => fireEvent.keyDown(screen.getByRole(role, options), { key }),
+    }),
+    getByTestId: (id: string) => ({ click: () => fireEvent.click(screen.getByTestId(id)) }),
+  };
+  const [, , fill, click] = compileScenario(scenario, map.features, "r1");
+  await performStep(page, fill, {});
+  expect(activeOption()).toBe(screen.getByTestId("palette-timeline.jump"));
+  await performStep(page, click, {});
+  expect(window.location.hash).toBe("#/case/r1/explore/search?q=2026-04-18");
 });
