@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import datetime as dt
+import errno
 import hashlib
 import io
 import json
 import os
+import stat
 import tempfile
 import unicodedata
 import uuid
@@ -330,7 +332,7 @@ def run_bounded_carving(
     input_root = resolve_input_root(root)
     source_root = input_root.root_path.resolve()
     if source_root.is_file():
-        source_root = _directory_entry_path(source_root)
+        source_root = _directory_entry_path(source_root, allow_unlisted_parent=True)
     if max_scan_bytes < 1 or max_carve_bytes < 1 or max_candidates < 1:
         raise CarvingError("carving caps must be positive integers")
 
@@ -358,20 +360,45 @@ def run_bounded_carving(
     }
     sources = []
     source_stamps = {}
+    pending_entry_ids = {}
+    non_sources: set[str] = set()
     source_errors = {}
     nested_output = output_dir.is_relative_to(source_root)
-    for path in iter_carving_sources(source_root):
+    directory_errors: dict[str, dict[str, object]] = {}
+    visited_directories: set[Path] = set()
+
+    def enumeration_failed(exc: OSError) -> None:
+        path = Path(exc.filename)
+        visited_directories.add(path)
+        directory_errors[str(path)] = {
+            "reason": f"enumeration-error:{exc}",
+            "identity": _directory_identity(path),
+            "allow_discovery": True,
+        }
+
+    for path, entry in _iter_carving_entries(
+        source_root, on_error=enumeration_failed, visited=visited_directories,
+        exclude_dir=carved_dir if nested_output and extract else None, include_directory_links=True,
+    ):
         if nested_output and (path in generated or (extract and path.is_relative_to(carved_dir))):
             continue
-        sources.append(path)
         if allowed_extensions and path.suffix.lower() not in allowed_extensions:
             continue
         key = _source_key(path, source_root)
         try:
-            source_stamps[key] = _source_stamp(path.stat(), path)
+            info = path.stat()
+            if not stat.S_ISREG(info.st_mode):
+                non_sources.add(key)
+                continue
+            source_stamps[key] = _source_stamp(info, path)
         except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.ELOOP) and path.is_symlink():
+                non_sources.add(key)
+                continue
+            pending_entry_ids[key] = _entry_identity(path, entry)
             source_stamps[key] = None
             source_errors[key] = f"stat-error:{exc}"
+        sources.append(path)
     sources.sort(key=lambda p: str(p).lower())
     scanned_hashes: dict[str, str] = {}
     completed_sources: set[str] = set()
@@ -386,7 +413,8 @@ def run_bounded_carving(
             if checkpoint_path.is_file():
                 state = _load_checkpoint(
                     checkpoint_path, fingerprint, source_root, source_stamps, max_scan_bytes, source_errors,
-                    sources, max_candidates, extract,
+                    allowed_extensions, max_candidates, extract, visited_directories, directory_errors, pending_entry_ids,
+                    non_sources,
                 )
                 scanned_hashes = state["scanned_sha256"]
                 if resume:
@@ -421,7 +449,8 @@ def run_bounded_carving(
             checkpoint_path, fingerprint, root=source_root, source_stamps=source_stamps,
             scanned_hashes=scanned_hashes, completed_sources=completed_sources, entries=entries,
             skipped=list(failed.values()), scanned_files=scanned_files, scanned_bytes=scanned_bytes,
-            complete=complete, generation=generation,
+            complete=complete, generation=generation, directory_errors=directory_errors,
+            pending_entry_ids=pending_entry_ids,
         )
 
     def save_file(key: str, rows: list, scanned: int, failure=None) -> None:
@@ -459,9 +488,6 @@ def run_bounded_carving(
             break
         source_key = _source_key(path, source_root)
         if source_key in completed_sources:
-            continue
-        if source_key not in source_stamps:  # extension filter
-            completed_sources.add(source_key)
             continue
         stamp = source_stamps[source_key]
         if source_key in source_errors:
@@ -513,11 +539,13 @@ def run_bounded_carving(
     if resumed and entries:
         source_order = {str(path): index for index, path in enumerate(sources)}
         entries.sort(key=lambda row: source_order[row["source_path"]])
-    report_skipped = [*failed.values(), *unprocessed]
+    partial = bool(failed or directory_errors)
+    unlisted = [{"path": path, "reason": error["reason"]} for path, error in sorted(directory_errors.items())]
+    report_skipped = [*failed.values(), *unlisted, *unprocessed]
 
     payload = {
         "command": "carve",
-        "status": "partial" if failed else "complete",
+        "status": "partial" if partial else "complete",
         "root": str(source_root),
         "input_kind": input_root.kind,
         "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
@@ -555,7 +583,7 @@ def run_bounded_carving(
         write_result(payload, tmp)
     # WHY: If cleanup is interrupted, the new generation prevents replaying JSONL records already in the checkpoint.
     generation = uuid.uuid4().hex
-    save_progress(complete=not failed)
+    save_progress(complete=not partial)
     journal.unlink(missing_ok=True)
     return payload
 
@@ -1163,13 +1191,60 @@ def carve_candidate(
     return data[offset:end_offset], end_offset, STATUS_FOOTER_VALIDATED, "signature-footer"
 
 
-def iter_carving_sources(root: Path) -> Iterable[Path]:
+def iter_carving_sources(
+    root: Path, *, on_error: Callable[[OSError], None] | None = None,
+    visited: set[Path] | None = None, exclude_dir: Path | None = None,
+) -> Iterable[Path]:
+    for path, _ in _iter_carving_entries(root, on_error=on_error, visited=visited, exclude_dir=exclude_dir):
+        yield path
+
+
+def _iter_carving_entries(
+    root: Path, *, on_error: Callable[[OSError], None] | None,
+    visited: set[Path] | None, exclude_dir: Path | None, include_directory_links: bool = False,
+) -> Iterable[tuple[Path, os.DirEntry | None]]:
     if root.is_file():
-        yield root
+        yield root, None
         return
-    for path in root.rglob("*"):
-        if path.is_file():
-            yield path
+    directories = [root]
+    while directories:
+        parent = directories.pop()
+        if os.path.islink(parent):
+            continue
+        try:
+            with os.scandir(parent) as listing:
+                entries = list(listing)
+        except OSError as exc:
+            if on_error:
+                on_error(exc)
+            continue
+        if visited is not None:
+            visited.add(parent)
+        children = []
+        for entry in entries:
+            path = parent / entry.name
+            try:
+                is_dir = entry.is_dir(follow_symlinks=not include_directory_links)
+            except OSError:
+                is_dir = False
+            if is_dir:
+                if path != exclude_dir:
+                    children.append(path)
+            else:
+                yield path, entry
+        directories.extend(reversed(children))
+
+
+def _entry_identity(path: Path, entry: os.DirEntry | None = None) -> dict[str, int] | None:
+    try:
+        if entry is None:
+            info = path.lstat()
+            device, inode = info.st_dev, info.st_ino
+        else:
+            device, inode = path.parent.stat().st_dev, entry.inode()
+    except OSError:
+        return None
+    return {"device": device, "inode": inode} if inode else None
 
 
 def normalize_extensions(extensions: Sequence[str] | None) -> set[str]:
@@ -1189,6 +1264,16 @@ def _select_signatures(kinds: Sequence[str] | None) -> list[CarvingSignature]:
             f"(supported: {', '.join(SIGNATURE_KINDS)})"
         )
     return [signature for signature in SIGNATURES if signature.kind in wanted]
+
+
+def _directory_identity(path: Path) -> dict[str, int] | None:
+    try:
+        info = path.lstat()
+    except OSError:
+        return None
+    if not stat.S_ISDIR(info.st_mode) or not info.st_ino:
+        return None
+    return {"device": info.st_dev, "inode": info.st_ino}
 
 
 def _source_key(path: Path, source_root: Path) -> str:
@@ -1223,11 +1308,17 @@ def _config_fingerprint(
     return hashlib.sha256(material.encode("utf-8")).hexdigest()
 
 
-def _directory_entry_path(path: Path) -> Path:
+def _directory_entry_path(path: Path, *, allow_unlisted_parent: bool = False) -> Path:
     """Recover the stored spelling when the filesystem accepts a case alias."""
     folded = unicodedata.normalize("NFC", path.name).casefold()
     candidates = []
-    with os.scandir(path.parent) as siblings:
+    try:
+        siblings = os.scandir(path.parent)
+    except PermissionError:
+        if allow_unlisted_parent:
+            return path
+        raise
+    with siblings:
         for sibling in siblings:
             if sibling.name == path.name:
                 return path
@@ -1286,7 +1377,9 @@ def _audit_resume_refusal(output_dir: Path, root: Path, error: CarvingError) -> 
 def _load_checkpoint(
     checkpoint_path: Path, fingerprint: str, root: Path,
     source_stamps: dict[str, _SourceStamp | None], max_scan_bytes: int, source_errors: dict[str, str],
-    sources: Sequence[Path], max_candidates: int, extract: bool,
+    extensions: set[str], max_candidates: int, extract: bool, visited_directories: set[Path],
+    directory_errors: dict[str, dict[str, object]],
+    pending_entry_ids: dict[str, dict[str, int] | None], non_sources: set[str],
 ) -> dict[str, object]:
     try:
         state = json.loads(checkpoint_path.read_text(encoding="utf-8"))
@@ -1305,7 +1398,15 @@ def _load_checkpoint(
             "cannot resume: carving options changed since the checkpoint was "
             "written; start a fresh carve in a new output directory"
         )
-    if state.get("root") != str(root) or not root.exists():
+    saved_root = state.get("root")
+    if saved_root != str(root) or not root.exists():
+        if (root.is_file() and isinstance(saved_root, str)
+                and unicodedata.normalize("NFC", saved_root).casefold() == unicodedata.normalize("NFC", str(root)).casefold()):
+            raise CarvingError(
+                "cannot resume: input root does not match the checkpoint: filename spelling differs. "
+                "Restored directory listing can reveal a different stored spelling. "
+                "Start a fresh carve in a new output directory."
+            )
         raise CarvingError(f"cannot resume: input root does not match the checkpoint: {root}")
     recorded = state.get("source_stamps")
     if not isinstance(recorded, dict):
@@ -1314,14 +1415,40 @@ def _load_checkpoint(
     if not isinstance(hashes, dict) or not hashes.keys() <= recorded.keys():
         raise CarvingError("cannot resume: missing checkpoint source hashes")
     missing = recorded.keys() - hashes.keys()
-    for key in recorded.keys() | source_stamps.keys():
-        if key not in recorded or key not in source_stamps:
+    pending = state.get("directory_errors", {})
+    if not isinstance(pending, dict) or (pending and state.get("complete")):
+        raise CarvingError("cannot resume: invalid checkpoint directory errors")
+    pending_dirs = set()
+    for name, error in pending.items():
+        path = Path(name)
+        recorded_identity = error.get("identity") if isinstance(error, dict) else None
+        if path not in visited_directories or not recorded_identity or recorded_identity != _directory_identity(path):
+            raise CarvingError(f"cannot resume: cannot verify input directory: {path}")
+        if error.get("allow_discovery") is True:
+            pending_dirs.add(path)
+    for name, current_error in directory_errors.items():
+        path = Path(name)
+        current_error["allow_discovery"] = path in pending_dirs or not pending_dirs.isdisjoint(path.parents)
+    # WHY: Only a previously unenumerated subtree can reveal new source records on resume.
+    for key in source_stamps.keys() - recorded.keys():
+        if pending_dirs.isdisjoint((root / key).parents):
             raise CarvingError(f"cannot resume: input source changed: {root / key}")
-        if recorded[key] != source_stamps[key] and not (key in missing and recorded[key] is None):
+    previous_ids = state.get("pending_entry_ids", {})
+    if not isinstance(previous_ids, dict):
+        raise CarvingError("cannot resume: invalid pending source identities")
+    reclassified = set()
+    for key in recorded:
+        if recorded[key] is None and key in missing and (key in source_stamps or key in non_sources):
+            current_id = pending_entry_ids[key] if key in pending_entry_ids else _entry_identity(root / key)
+            if not current_id or previous_ids.get(key) != current_id:
+                raise CarvingError(f"cannot resume: cannot verify pending input source: {root / key}")
+            if key in non_sources:
+                reclassified.add(key)
+        elif key not in source_stamps or recorded[key] != source_stamps[key]:
             raise CarvingError(f"cannot resume: input source changed: {root / key}")
-    _validate_progress(state, root, sources, source_stamps, max_scan_bytes, max_candidates, extract)
+    _validate_progress(state, root, extensions, recorded, max_scan_bytes, max_candidates, extract)
     if _replay_progress(checkpoint_path.with_suffix(".jsonl"), state, root):
-        _validate_progress(state, root, sources, source_stamps, max_scan_bytes, max_candidates, extract)
+        _validate_progress(state, root, extensions, recorded, max_scan_bytes, max_candidates, extract)
     if missing:
         unreadable = {
             row["path"] for row in state.get("skipped", [])
@@ -1333,6 +1460,10 @@ def _load_checkpoint(
         }
         if any(str(root / key) not in unreadable or str(root / key) in published for key in missing):
             raise CarvingError("cannot resume: missing checkpoint source hashes")
+    if reclassified:
+        excluded_paths = {str(root / key) for key in reclassified}
+        state["skipped"] = [row for row in state["skipped"] if row["path"] not in excluded_paths]
+        state["completed_sources"] = [key for key in state["completed_sources"] if key not in reclassified]
     completed = set(state["completed_sources"])
     for key, expected in hashes.items():
         stamp = source_stamps[key]
@@ -1365,7 +1496,7 @@ def _load_checkpoint(
 
 
 def _validate_progress(
-    state: dict, root: Path, sources: Sequence[Path], stamps: dict[str, _SourceStamp | None],
+    state: dict, root: Path, extensions: set[str], stamps: dict[str, _SourceStamp | None],
     max_scan_bytes: int, max_candidates: int, extract: bool,
 ) -> None:
     """Cross-check counters and rows before reusing or publishing checkpoint data."""
@@ -1377,10 +1508,25 @@ def _validate_progress(
             or not isinstance(entries, list) or len(entries) > max_candidates
             or not isinstance(skipped, list) or type(state.get("complete")) is not bool):
         raise error
-    paths = {str(path): _source_key(path, root) for path in sources}
+    paths = {str(root / key): key for key in stamps}
     completed = set(done)
-    if len(completed) != len(done) or not completed.issubset(paths.values()):
+    if len(completed) != len(done):
         raise error
+    unknown = completed - stamps.keys()
+    if unknown:
+        # WHY: Older v3 checkpoints listed extension-filtered paths as completed despite recording no source bytes.
+        if not extensions:
+            raise error
+        single_file = root.is_file()
+        for key in unknown:
+            path = Path(key)
+            if (
+                path.anchor or ".." in path.parts or "\x00" in key or str(path) != key
+                or (key == ".") != single_file or (root / path).suffix.lower() in extensions
+            ):
+                raise error
+        completed.difference_update(unknown)
+        state["completed_sources"] = [key for key in done if key in completed]
     failed = set()
     for row in skipped:
         if (not isinstance(row, dict) or not isinstance(row.get("path"), str)
@@ -1492,6 +1638,8 @@ def _write_checkpoint(
     scanned_bytes: int,
     complete: bool = False,
     generation: str,
+    directory_errors: dict[str, dict[str, object]],
+    pending_entry_ids: dict[str, dict[str, int] | None],
 ) -> None:
     state = {
         "schema": CARVE_CHECKPOINT_SCHEMA,
@@ -1499,6 +1647,8 @@ def _write_checkpoint(
         "config_fingerprint": fingerprint,
         "root": str(root),
         "source_stamps": source_stamps,
+        "directory_errors": directory_errors,
+        "pending_entry_ids": pending_entry_ids,
         "scanned_sha256": scanned_hashes,
         "complete": complete,
         "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),

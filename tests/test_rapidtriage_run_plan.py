@@ -517,6 +517,23 @@ class RunControlPipelineTests(unittest.TestCase):
 
 
 class JobStoreTests(unittest.TestCase):
+    def test_imported_canceled_plan_exposes_partial_outputs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            summary = folder / "rapidtriage-run-summary.json"
+            original = b'{"outputs": {}, "plan": {"outcome": "canceled"}}'
+            summary.write_bytes(original)
+            store = RunJobStore(state_path=folder / "catalog.json")
+            self.addCleanup(store._executor.shutdown)
+
+            row = store.import_completed_run(folder).to_dict(include_summary=True)
+            self.assertEqual(
+                (row["status"], row["plan_outcome"], row["partial_output_policy"]["partial_outputs_possible"]),
+                ("completed", "cancelled", True),
+            )
+            self.assertEqual(row["summary"]["plan"]["outcome"], "canceled")
+            self.assertEqual(summary.read_bytes(), original)
+
     def test_canceled_spelling_and_restart_interrupted(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             state = Path(tmp) / "runs.json"

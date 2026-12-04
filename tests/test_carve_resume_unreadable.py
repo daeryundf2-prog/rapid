@@ -37,6 +37,35 @@ class CarveUnreadableRetryTests(unittest.TestCase):
 
         return patch.object(carving, "_open_source", side_effect=open_readable)
 
+    def test_list_only_directory_keeps_candidate_and_retries_unstatable_file(self):
+        sub = self.root / "list-only"
+        sub.mkdir()
+        other = self.blocked.rename(sub / "other.bin")
+        self.addCleanup(sub.chmod, 0o700)
+        sub.chmod(0o444)
+        self.assertEqual(list(sub.iterdir()), [other])
+        try:
+            other.stat()
+        except PermissionError:
+            pass
+        else:
+            self.skipTest("directory search requires enforced POSIX permissions")
+
+        partial = self.carve()
+        self.assertEqual(partial["status"], "partial")
+        self.assertEqual([row["source_path"] for row in partial["entries"]], [str(self.healthy)])
+        self.assertEqual([row["path"] for row in partial["skipped"]], [str(other)])
+        self.assertIn(f"[Errno {errno.EACCES}]", partial["skipped"][0]["reason"])
+        self.assertFalse(json.loads(self.checkpoint.read_bytes())["complete"])
+
+        sub.chmod(0o700)
+        resumed = self.carve(resume=True)
+        self.assertTrue(resumed["resume"]["resumed_from_checkpoint"])
+        self.assertEqual(resumed["status"], "complete")
+        self.assertEqual(resumed["skipped"], [])
+        self.assertCountEqual([row["source_path"] for row in resumed["entries"]], [str(other), str(self.healthy)])
+        self.assertTrue(json.loads(self.checkpoint.read_bytes())["complete"])
+
     def test_permission_restored_pins_then_extracts_only_the_pending_source(self):
         with self.unreadable():
             for resume in (False, True):
