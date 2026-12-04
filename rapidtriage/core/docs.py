@@ -1148,10 +1148,10 @@ def _extract_office_open_xml_text(
                 heading = name if label == name else f"{label} ({name})"
                 rows, values, sheet_budget = _xlsx_rows(
                     root, shared, used_shared, max_chars=remaining - len(heading) - 2,
-                    search_formulas=not include_layout,
+                    include_layout=include_layout,
                 )
                 phonetics.extend(_xlsx_phonetics(root))
-                if rows:
+                if values:
                     remaining = sheet_budget
                     sections.append(" ".join(values))
                     if include_layout:
@@ -1283,7 +1283,7 @@ def _xlsx_phonetics(node: ET.Element) -> list[str]:
 
 
 def _xlsx_rows(
-    sheet: ET.Element, shared: list[str], used_shared: set[int], *, max_chars: int, search_formulas: bool,
+    sheet: ET.Element, shared: list[str], used_shared: set[int], *, max_chars: int, include_layout: bool,
 ) -> tuple[list[str], list[str], int]:
     rows: list[str] = []
     values: list[str] = []
@@ -1291,6 +1291,7 @@ def _xlsx_rows(
         cells: list[str] = []
         for cell in row.findall("{*}c"):
             value = cell.findtext("{*}v") or ""
+            repeated_shared = False
             match cell.get("t"):
                 case "s":
                     # Shared strings are a lookup table; the caller lists the ones no cell uses.
@@ -1299,27 +1300,32 @@ def _xlsx_rows(
                     index = int(value)
                     if index >= len(shared):
                         continue
+                    repeated_shared = not include_layout and index in used_shared
                     used_shared.add(index)
                     value = shared[index]
                 case "inlineStr":
                     value = _xlsx_text(cell.find("{*}is"))
             formula = cell.findtext("{*}f") or ""
-            cached_formula = formula.strip() if value and search_formulas else ""
+            cached_formula = formula.strip() if value and not include_layout else ""
             if not value and formula:
                 value = f"={formula}"
             if value:
-                address = cell.get("r")
-                # A long shared string can be repeated in many cells; the ZIP limit alone
-                # does not bound the resulting text.
-                max_chars -= len(value) + (len(address) + 2 if address else 0) + 1
+                address = cell.get("r") if include_layout else None
+                # WHY: repeated references can crowd unique cells out of bounded search text.
+                if not repeated_shared:
+                    max_chars -= len(value) + (len(address) + 2 if address else 0) + 1
+                elif not cached_formula:
+                    continue
                 if cached_formula:
                     max_chars -= len(cached_formula) + 1
                 if max_chars < 0:
                     raise TextExtractionTooLarge("spreadsheet text exceeds extraction size limit")
-                cells.append(f"{address}: {value}" if address else value)
+                if include_layout:
+                    cells.append(f"{address}: {value}" if address else value)
                 if cached_formula:
                     values.append(cached_formula)
-                values.append(value.strip())
+                if not repeated_shared:
+                    values.append(value.strip())
         if cells:
             rows.append("\t".join(cells))
     return rows, values, max_chars

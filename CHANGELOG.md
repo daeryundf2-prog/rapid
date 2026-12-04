@@ -625,6 +625,9 @@
   Previews label deletions but omit instructions; resume refreshes older indexes.
   Timeline zooms include the final minute or second covered by a coarse grid bound.
 
+- XLSX search indexes each referenced shared string once so repeated cells
+  cannot hide later values behind the search text cap. Preview still shows each cell.
+
 - ESE (`ese_native.py`): a column with a catalog DefaultValue that a record
   did not store raised `TypeError` (the parsed default was parsed again), so
   one such record ended the whole `windows-execution` kind (`failed-isolated`,

@@ -299,7 +299,7 @@ class RapidTriageDocsTests(unittest.TestCase):
 
             self.assertEqual(extract_text(path, "xlsx"), "Payee")
 
-    def test_xlsx_extraction_caps_expansion_from_repeated_shared_values(self) -> None:
+    def test_xlsx_preview_caps_expansion_from_repeated_shared_values(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             path = Path(tmp_dir) / "ledger.xlsx"
             with zipfile.ZipFile(path, "w") as archive:
@@ -310,7 +310,27 @@ class RapidTriageDocsTests(unittest.TestCase):
                 )
 
             with self.assertRaisesRegex(TextExtractionTooLarge, "spreadsheet text"):
-                extract_text(path, "xlsx", max_archive_total_bytes=600)
+                extract_redacted_text(path, "xlsx", include_layout=True, max_archive_total_bytes=600)
+            self.assertEqual(extract_text(path, "xlsx", max_archive_total_bytes=600), "A" * 240)
+
+    def test_xlsx_shared_repetition_does_not_hide_later_cells_from_unified_search(self) -> None:
+        from rapidtriage.core.search_index.build import extract_document_body
+
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "ledger.xlsx"
+            repeated = "Repeated invoice memo for a settled customer"
+            rows = [
+                f'<row r="{i}"><c r="A{i}" t="s"><v>0</v></c></row>'
+                for i in range(1, 2001)
+            ]
+            rows.append('<row r="2001"><c r="A2001" t="inlineStr"><is><t>TailNeedle</t></is></c></row>')
+            write_xlsx_workbook(path, [repeated], [("Memo", "worksheets/data.xml", "".join(rows))])
+            indexed = extract_document_body(str(path), "xlsx")
+            preview, _ = extract_redacted_text(path, "xlsx", include_layout=True)
+
+        self.assertEqual(indexed, (f"{repeated} TailNeedle", False))
+        self.assertIn(f"A1: {repeated}\nA2: {repeated}\n", preview)
+        self.assertIn("A2001: TailNeedle", preview)
 
     def test_office_xml_text_extraction_rejects_dtd_entities(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
