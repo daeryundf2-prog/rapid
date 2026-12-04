@@ -16,6 +16,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   useCallback,
   useEffect,
+  useEffectEvent,
   useId,
   useMemo,
   useRef,
@@ -1263,16 +1264,15 @@ export function DataGrid(props: DataGridProps = {}) {
   // Background refetches (job polling, review overlays) that only change the count stay silent,
   // and the elapsed time is not part of the key.
   const resultCount = compactMode ? displayCount : (cq.total ?? cq.countedTotal ?? displayCount);
-  const filterSig = useFilterStore((s) => JSON.stringify(s.filters));
-  const querySig = `${runId}|${collectionKey}|${q}|${routeSort ? `${routeSort.key}:${routeSort.order}` : ""}|${filterSig}`;
-  const announcedFor = useRef("");
-  const elapsedRef = useRef(cq.elapsedMs);
-  elapsedRef.current = cq.elapsedMs;
+  const filters = useFilterStore((s) => s.filters);
+  const querySig = JSON.stringify([runId, ref, q, route.search, routeSort, filters]);
+  const readyQuery = !cq.isLoading && runId ? querySig : null;
+  const announceResult = useEffectEvent(() =>
+    announce(resultSentence(resultCount, cq.backend, cq.elapsedMs)),
+  );
   useEffect(() => {
-    if (cq.isLoading || !runId || announcedFor.current === querySig) return;
-    announcedFor.current = querySig;
-    announce(resultSentence(resultCount, cq.backend, elapsedRef.current));
-  }, [cq.isLoading, runId, querySig, resultCount, cq.backend]);
+    if (readyQuery) return announceResult();
+  }, [readyQuery]);
 
   const lastToast = toast.toasts.at(-1);
   useEffect(() => {

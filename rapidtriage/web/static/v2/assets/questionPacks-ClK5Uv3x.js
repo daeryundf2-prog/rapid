@@ -1,0 +1,1 @@
+import{ir as e,yc as t}from"./index-C3Lck5vF.js";async function n(){let e=await t(`/api/question-packs`);return{packs:Array.isArray(e.packs)?e.packs:[],categories:Array.isArray(e.categories)?e.categories:[],limits:Array.isArray(e.limits)?e.limits:[]}}export{n as listQuestionPacks,e as searchFromQuestion};
