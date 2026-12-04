@@ -81,6 +81,31 @@ describe("gridBridge automatic first row", () => {
       row: { locator: "/candidates/9" },
     });
   });
+
+  it("keeps the viewer's new routed row when the grid refreshes its previously selected row", () => {
+    s().navigate({ runId: "r1", collection: "files" });
+    const first = row("/candidates/0");
+    const second = row("/candidates/1");
+    const main = document.createElement("main");
+    main.id = "main";
+    document.body.appendChild(main);
+    try {
+      main.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+      publish(second);
+      expect(parseHash(window.location.hash).row).toEqual(second.ref);
+
+      s().setViewerTarget({ runId: "r1", ref: first.ref, sourcePath: first.sourcePath });
+      publish({ ...second, title: "Updated row" });
+
+      expect(s().viewerTarget?.sourcePath).toBe(first.sourcePath);
+      expect(parseHash(window.location.hash).row).toEqual(first.ref);
+      main.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+      publish(second);
+      expect(parseHash(window.location.hash).row).toEqual(second.ref);
+    } finally {
+      main.remove();
+    }
+  });
 });
 
 describe("gridBridge server sort and promoted columns", () => {
