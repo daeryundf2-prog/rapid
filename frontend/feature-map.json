@@ -8413,7 +8413,7 @@
       "selector": {
         "testId": "overview.link.stage-link"
       },
-      "route": "/v2/#/case/{runId}/explore/analysis/ocr-batch",
+      "route": "/v2/#/case/{runId}/explore/analysis",
       "shortcut": null,
       "api": [],
       "context": "features/analysis/AnalysisPane.tsx#Overview"
@@ -8424,7 +8424,7 @@
       "selector": {
         "testId": "overview.region.analysis-overview-title"
       },
-      "route": "/v2/#/case/{runId}/explore/analysis/ocr-batch",
+      "route": "/v2/#/case/{runId}/explore/analysis",
       "shortcut": null,
       "api": [],
       "context": "features/analysis/AnalysisPane.tsx#Overview"
