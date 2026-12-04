@@ -1501,6 +1501,10 @@ def _run_triage_stages(
             output_dir,
             {**provisional_outputs, "indicators": indicators_path},
             root=str(input_root.root_path),
+            run_id=progress.run_id,
+            input_fingerprint=str(current_fingerprint["fingerprint"]),
+            same_evidence=not fingerprint_changed,
+            docs_reused="docs" in reused_outputs,
             source={"type": input_root.kind, "analysis_root": str(input_root.root_path)},
             docs_text_spool=docs_text_spool_path,
             on_progress=lambda rows, message: progress.task_progress("persist", rows=rows, message=message),
@@ -1512,7 +1516,10 @@ def _run_triage_stages(
         if partial_kinds:
             case_db_record["inputs_partial"] = True
             case_db_record["partial_kinds"] = list(partial_kinds)
-        record_run_checkpoint(checkpoint_records, "persist", output_dir / CASE_DB_FILE_NAME, reused=False)
+        reused = bool(case_db_record.get("reused"))
+        if reused:
+            reused_outputs.add("persist")
+        record_run_checkpoint(checkpoint_records, "persist", output_dir / CASE_DB_FILE_NAME, reused=reused)
     elif persist_planned is not None:
         record_run_checkpoint(
             checkpoint_records,
@@ -1609,6 +1616,8 @@ def _run_triage_stages(
     }
     if case_db_record.get("status") == "completed":
         outputs["case_db"] = output_dir / CASE_DB_FILE_NAME
+    elif case_db_record.get("status") == "failed" and (output_dir / CASE_DB_FILE_NAME).is_file():
+        outputs["previous_case_db"] = output_dir / CASE_DB_FILE_NAME
     if evidence_delta_manifest is not None:
         outputs["evidence_delta"] = output_dir / EVIDENCE_DELTA_MANIFEST_NAME
     if carve_payload is not None:
