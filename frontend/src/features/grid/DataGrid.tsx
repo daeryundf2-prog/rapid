@@ -1272,34 +1272,10 @@ export function DataGrid(props: DataGridProps = {}) {
       ? displayCount
       : null
     : cq.exactTotal;
-  const activeQuery = runId && !cq.error ? querySig : null;
   const resultMessage =
     cq.pagesLoaded > 0 && exactResultCount !== null && !sortBuilding
       ? resultSentence(exactResultCount, cq.backend, cq.elapsedMs)
       : null;
-  const lastResult = useRef<{ withdraw: ReturnType<typeof announce> } | null>(null);
-  useEffect(() => {
-    if (activeQuery) {
-      return () => {
-        lastResult.current?.withdraw?.();
-        lastResult.current = null;
-      };
-    }
-  }, [activeQuery]);
-  useEffect(() => {
-    if (!activeQuery) return;
-    const previous = lastResult.current;
-    if (previous && !previous.withdraw?.isPending()) return;
-    previous?.withdraw?.();
-    lastResult.current = resultMessage ? { withdraw: announce(resultMessage) } : null;
-  }, [activeQuery, resultMessage]);
-
-  const lastToast = toast.toasts.at(-1);
-  useEffect(() => {
-    if (lastToast)
-      announce(lastToast.message, { politeness: lastToast.tone === "error" ? "assertive" : "polite" });
-  }, [lastToast]);
-
   const sortOf = (spec: ColumnSpec): "ascending" | "descending" | "none" => {
     if (serverSorted) {
       if (!routeSort || !spec.sortKey || spec.sortKey !== routeSort.key) return "none";
@@ -1365,6 +1341,7 @@ export function DataGrid(props: DataGridProps = {}) {
   // A 409 survived the automatic retry: the server's own words go in the status line.
   const staleDetail =
     serverSorted && cq.error instanceof ApiError && cq.error.status === 409 ? cq.error.message : "";
+  const sortTotal = exactResultCount === null ? "" : ` (전체 ${formatCount(exactResultCount)}건)`;
   const sortStatusText = !serverSorted
     ? ""
     : staleDetail
@@ -1374,9 +1351,7 @@ export function DataGrid(props: DataGridProps = {}) {
         : routeSort && sortBuilding
           ? `전체 정렬 인덱스 생성 중 … ${Math.round((sortState?.progress ?? 0) * 100)}%`
           : routeSort && sortState?.status === "ready"
-            ? `정렬: ${sortedSpec?.header ?? routeSort.key} ${routeSort.order === "desc" ? "내림차순" : "오름차순"} (전체 ${
-                cq.total !== null ? formatCount(cq.total) : "-"
-              }건)`
+            ? `정렬: ${sortedSpec?.header ?? routeSort.key} ${routeSort.order === "desc" ? "내림차순" : "오름차순"}${sortTotal}`
             : routeSort
               ? "전체 정렬 준비 중 …"
               : "";
@@ -1392,9 +1367,32 @@ export function DataGrid(props: DataGridProps = {}) {
           : routeSort && sortState?.status === "ready"
             ? sortStatusText
             : "";
+  const activeQuery = runId && (!cq.error || staleDetail) ? querySig : null;
+  const message = sortAnnouncement || (routeSort ? null : resultMessage);
+  const hasSortFeedback = Boolean(sortAnnouncement);
+  const lastFeedback = useRef<{ text: string; withdraw: ReturnType<typeof announce> } | null>(null);
   useEffect(() => {
-    if (sortAnnouncement) announce(sortAnnouncement);
-  }, [sortAnnouncement]);
+    if (activeQuery) {
+      return () => {
+        lastFeedback.current?.withdraw?.();
+        lastFeedback.current = null;
+      };
+    }
+  }, [activeQuery]);
+  useEffect(() => {
+    if (!activeQuery) return;
+    const previous = lastFeedback.current;
+    if (previous?.text === message) return;
+    if (previous && !previous.withdraw?.isPending() && !hasSortFeedback) return;
+    previous?.withdraw?.();
+    lastFeedback.current = message ? { text: message, withdraw: announce(message) } : null;
+  }, [activeQuery, message, hasSortFeedback]);
+
+  const lastToast = toast.toasts.at(-1);
+  useEffect(() => {
+    if (lastToast)
+      announce(lastToast.message, { politeness: lastToast.tone === "error" ? "assertive" : "polite" });
+  }, [lastToast]);
 
   // 유형(정확히) suggestions: the run's artifact types (`/tree` artifact_type_counts) + loaded rows.
   const typeSuggestions = useMemo(() => {

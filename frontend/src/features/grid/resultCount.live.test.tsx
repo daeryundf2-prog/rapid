@@ -399,3 +399,54 @@ it("replaces a queued count when refreshed metadata changes the result before pu
     useAppStore.setState({ runs, runsStatus });
   }
 });
+
+const serverSort = { key: "details.run_count", order: "asc" } as const;
+
+it("withdraws a sorted listing's pending announcement on stage exit", async () => {
+  const { route } = useAppStore.getState();
+  useGridLocalStore.getState().setRoute({ collection: artifacts, sort: serverSort });
+  useAppStore.setState({ route: { runId: "run-1", collection: "artifacts", kind: artifacts.kind } });
+  installFetch({ "/artifacts": sortedArtifactsHandler({ total: 12 }) });
+  const grid = renderWithClient(<DataGrid />);
+  renderWithClient(<LiveRegion />);
+  try {
+    await advance(10);
+    expect(screen.getByTestId("grid-sort-status").textContent).toContain("전체 12건");
+    act(() => openStage("process"));
+    grid.unmount();
+    await advance(ANNOUNCE_DEBOUNCE_MS.polite);
+    const polite = screen.getByTestId("live-polite");
+    expect(polite.textContent?.trim()).toBe("단계: 처리");
+    await advance(ANNOUNCE_HOLD_MS + 1);
+    expect(polite.textContent?.trim()).toBe("단계: 처리");
+  } finally {
+    useAppStore.setState({ route });
+  }
+});
+
+it("announces a server sort once across a metadata refresh of the same listing", async () => {
+  const { runs, runsStatus } = useAppStore.getState();
+  useGridLocalStore.getState().setRoute({ collection: artifacts, sort: serverSort });
+  const calls = installFetch({
+    "/artifacts": sortedArtifactsHandler({ total: 12 }),
+    "/tree": () => jsonResponse({ nodes: [] }),
+  });
+  const { messages, stop } = recordPoliteMessages();
+  const grid = renderWithClient(
+    <>
+      <LiveRegion />
+      <DataGrid />
+    </>,
+  );
+  try {
+    await settleAnnouncement();
+    refreshImportedRun();
+    await settleAnnouncement();
+    expect(calls.filter((call) => call.url.includes("/artifacts?"))).toHaveLength(2);
+    expect(messages).toEqual(["정렬: 실행 횟수 오름차순 (전체 12건)"]);
+  } finally {
+    stop();
+    grid.unmount();
+    useAppStore.setState({ runs, runsStatus });
+  }
+});
