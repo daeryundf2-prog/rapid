@@ -11,7 +11,6 @@
   "shared-live-region|src/features/explorers/FsExplorer.tsx|FsExplorerPane|524be8af17e6514f": "A failed file-tree read currently announces its error in the explorer pane.",
   "shared-live-region|src/features/explorers/RegistryExplorer.tsx|KeyDetails|5f0bcd6c99ba6ca9": "Registry value retrieval failure is reported within the selected key.",
   "shared-live-region|src/features/explorers/RegistryExplorer.tsx|RegistryExplorer|7b7519809cdc7786": "Hive-tree load failure occurs before a key can be selected.",
-  "shared-live-region|src/features/filters/FilterBar.tsx|FilterPopoverBody|cd1f27349f52a91b": "The popover currently announces when it swaps reversed evidence-time endpoints.",
   "shared-live-region|src/features/grid/DataGrid.tsx|DataGrid|508399236b0be543": "Keep the collection-query failure and its retry control discoverable.",
   "shared-live-region|src/features/grid/DataGrid.tsx|DataGrid|a63c66434dac98ae": "The empty grid error card currently announces that retrieval failed.",
   "shared-live-region|src/features/grid/DataGrid.tsx|DataGrid|b910a71af9db123c": "Extraction completion currently reads actual and selected counts from its result panel.",

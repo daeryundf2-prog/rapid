@@ -6922,6 +6922,17 @@
       "api": [],
       "context": "features/filters/FilterBar.tsx#FilterBar"
     },
+    "filter-date-time.button.switch-mode": {
+      "label": "{label} {modeLabel}",
+      "kind": "action",
+      "selector": {
+        "testId": "filter-date-time.button.switch-mode"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "features/filters/FilterDateTime.tsx#FilterDateTime"
+    },
     "filter-input.textbox.text": {
       "label": "text",
       "kind": "action",
@@ -7619,7 +7630,7 @@
       "context": "features/filters/ConditionSections.tsx#IncidentRange"
     },
     "incident-range.input.at-id": {
-      "label": "atId",
+      "label": "사건 시각",
       "kind": "action",
       "selector": {
         "testId": "incident-range.input.at-id"
