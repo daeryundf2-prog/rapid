@@ -6,7 +6,14 @@ import { ANNOUNCE_DEBOUNCE_MS, ANNOUNCE_HOLD_MS, resetAnnouncer } from "../../a1
 import { useAppStore } from "../../state/store";
 import { openStage } from "../stages/stages";
 import { DataGrid } from "./DataGrid";
-import { filesHandler, installFetch, mockLayout, renderWithClient, resetGridStore } from "./testSupport";
+import {
+  filesHandler,
+  installFetch,
+  jsonResponse,
+  mockLayout,
+  renderWithClient,
+  resetGridStore,
+} from "./testSupport";
 
 let restoreLayout: () => void;
 const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
@@ -81,4 +88,30 @@ it("withdraws the displayed count while another folder loads and announces its r
   } finally {
     release();
   }
+});
+
+const filesView = (dir?: string) => (
+  <>
+    <LiveRegion />
+    <DataGrid collection={{ id: "files", dir }} />
+  </>
+);
+
+it("withdraws the old count and stays silent when a folder request fails", async () => {
+  installFetch({
+    "/files": (url, init) =>
+      url.searchParams.has("path_prefix")
+        ? jsonResponse({ detail: "synthetic folder unavailable" }, 403)
+        : filesHandler(12)(url, init),
+  });
+  const { rerender } = renderWithClient(filesView());
+  const polite = screen.getByTestId("live-polite");
+  await advance(10);
+  await advance(ANNOUNCE_DEBOUNCE_MS.polite);
+  expect(polite.textContent).toMatch(/^12건/);
+  rerender(filesView("folder"));
+  await advance(10);
+  await advance(ANNOUNCE_DEBOUNCE_MS.polite);
+  expect(screen.getByText(/목록을 불러오지 못했습니다.*synthetic/)).toBeTruthy();
+  expect(polite.textContent).toBe("");
 });

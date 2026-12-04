@@ -1266,7 +1266,7 @@ export function DataGrid(props: DataGridProps = {}) {
   const resultCount = compactMode ? displayCount : (cq.total ?? cq.countedTotal ?? displayCount);
   const filters = useFilterStore((s) => s.filters);
   const querySig = JSON.stringify([runId, ref, q, route.search, routeSort, filters]);
-  const readyQuery = !cq.isLoading && runId ? querySig : null;
+  const readyQuery = cq.pagesLoaded > 0 && !cq.error && runId ? querySig : null;
   const announceResult = useEffectEvent(() =>
     announce(resultSentence(resultCount, cq.backend, cq.elapsedMs)),
   );
