@@ -3,6 +3,7 @@ import { useState } from "react";
 import { resetArtifactCountsCache } from "../../api/collections";
 import { importRun } from "../../api/runs";
 import { navigate } from "../tree/adapter";
+import { resetFullRecordCache } from "../viewer/fullRecord";
 import { BrowsePanel } from "./BrowsePanel";
 import { ErrorText } from "./ErrorText";
 import { Modal } from "./Modal";
@@ -26,6 +27,7 @@ export function ImportDialog({
     onSuccess: (job) => {
       // WHY: the summary can be identical even when a referenced JSONL artifact was replaced.
       resetArtifactCountsCache(job.run_id);
+      resetFullRecordCache(job.run_id);
       void queryClient.resetQueries({ queryKey: ["collection", job.run_id, "artifacts"] });
       void queryClient.resetQueries({ queryKey: ["artifact-family-counts", job.run_id] });
       void queryClient.invalidateQueries({ queryKey: ["runs"] });

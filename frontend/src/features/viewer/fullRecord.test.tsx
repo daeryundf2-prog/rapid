@@ -1,4 +1,4 @@
-import { act, renderHook, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   fetchArtifactsPage,
@@ -7,10 +7,13 @@ import {
   resetArtifactCountsCache,
 } from "../../api/collections";
 import type { GridRow } from "../../contracts/collection";
+import { resetAppStore, useAppStore } from "../../state/store";
+import { ImportDialog } from "../case/ImportDialog";
 import { COLLECTIONS } from "../grid/columns/index";
-import { installFetch, jsonResponse } from "../grid/testSupport";
+import { installFetch, jsonResponse, queryWrapper } from "../grid/testSupport";
+import { useCollectionQuery } from "../grid/useCollectionQuery";
 import { resetViewerAdapter, setViewerTarget, useViewerRowContext } from "./adapter";
-import { PARTIAL_COPY_REASON, useFullRecordStatus } from "./fullRecord";
+import { PARTIAL_COPY_REASON, resetFullRecordCache, useFullRecordStatus } from "./fullRecord";
 
 const FULL_DETAILS = {
   file_name: "a.txt",
@@ -40,10 +43,14 @@ function show(row: GridRow): void {
 }
 
 beforeEach(() => {
+  resetAppStore();
   resetViewerAdapter();
   resetArtifactCountsCache();
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 describe("view=list listing requests", () => {
   it("asks for lean artifact, files and timeline pages", async () => {
@@ -69,6 +76,97 @@ describe("view=list listing requests", () => {
 });
 
 describe("viewer full record", () => {
+  it.each(["same-hash import", "changed-hash poll"])(
+    "opens the replacement at the same index after a %s",
+    async (change) => {
+      const job = (hash: string) => ({
+        run_id: "run-1",
+        status: "completed",
+        origin: "imported",
+        transition_log_profile: { head_hash: hash },
+      });
+      resetAppStore({ runs: [job("first")] });
+      let value = 1;
+      const calls = installFetch({
+        "/runs/import": () => jsonResponse(job("first")),
+        "/artifacts": (url) => {
+          const list = url.searchParams.get("view") === "list";
+          const record = {
+            record_index: 0,
+            ...(list
+              ? { details: { flat: value }, details_omitted: ["raw"] }
+              : { details: { flat: value, raw: { nested: value } } }),
+          };
+          return jsonResponse({ artifacts: { kind: { artifacts: [record], total: 1 } } });
+        },
+      });
+      const { wrapper } = queryWrapper();
+      const grid = renderHook(
+        () =>
+          useCollectionQuery(
+            { ref: { id: "artifacts", kind: "kind" }, offset: 0, limit: 50 },
+            { runId: "run-1" },
+          ),
+        { wrapper },
+      );
+      const openRow = async () => {
+        await waitFor(() =>
+          expect(grid.result.current.loadedRows[0]?.fields.details).toEqual({ flat: value }),
+        );
+        const row = grid.result.current.loadedRows[0] as GridRow;
+        expect(row.ref.locator).toBe("/artifacts/0");
+        show(row);
+        return renderHook(() => useViewerRowContext());
+      };
+      const first = await openRow();
+      await waitFor(() =>
+        expect(first.result.current?.fields.details).toEqual({ flat: 1, raw: { nested: 1 } }),
+      );
+      first.unmount();
+
+      value = 2;
+      if (change === "same-hash import") {
+        render(<ImportDialog runIsActive={false} onClose={() => {}} />, { wrapper });
+        fireEvent.change(screen.getByLabelText("완료된 런의 출력 폴더"), {
+          target: { value: "/synthetic/run" },
+        });
+        fireEvent.click(screen.getByRole("button", { name: "불러오기" }));
+      } else {
+        act(() => useAppStore.getState().setRuns([job("second")]));
+      }
+      const second = await openRow();
+      await waitFor(() =>
+        expect(second.result.current?.fields.details).toEqual({ flat: 2, raw: { nested: 2 } }),
+      );
+      expect(
+        calls.filter(({ url }) => url.includes("/artifacts?") && !url.includes("view=list")),
+      ).toHaveLength(2);
+    },
+  );
+
+  it("discards an outstanding response when the mounted record is invalidated and fetched again", async () => {
+    const pending: Array<(response: Response) => void> = [];
+    installFetch({ "/artifacts": () => new Promise<Response>((resolve) => pending.push(resolve)) });
+    show(listRow(["raw"]));
+    const { result } = renderHook(() => useViewerRowContext());
+    await waitFor(() => expect(pending).toHaveLength(1));
+    act(() => resetFullRecordCache());
+    await waitFor(() => expect(pending).toHaveLength(2));
+    const respond = async (request: number, value: number) => {
+      await act(async () =>
+        pending[request]?.(
+          jsonResponse({
+            artifacts: { "windows-filesystem": { artifacts: [{ record_index: 42, details: { value } }] } },
+          }),
+        ),
+      );
+    };
+    await respond(0, 1);
+    expect(result.current?.fields.details).toEqual(LIST_DETAILS);
+    await respond(1, 2);
+    await waitFor(() => expect(result.current?.fields.details).toEqual({ value: 2 }));
+  });
+
   it("loads the full details of a list row once and swaps them in", async () => {
     const calls = installFetch({
       "/artifacts": () =>
