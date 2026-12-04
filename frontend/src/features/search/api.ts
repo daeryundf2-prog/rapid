@@ -90,6 +90,7 @@ export interface SearchIndexPage {
   readonly rows: RawRow[];
   /** Resumes after this page; null on the last page. */
   readonly nextCursor: string | null;
+  readonly confirmedTotal: number | null;
   readonly elapsedMs: number;
   readonly truncated: boolean;
   /** Server notes on the query and the index (short terms scan, a stale index, cut rows). */
@@ -121,8 +122,9 @@ export async function querySearchIndex(
   return {
     rows: Array.isArray(body.rows) ? body.rows.filter(isRecord) : [],
     nextCursor: typeof page.next_cursor === "string" && page.next_cursor ? page.next_cursor : null,
+    confirmedTotal: page.total_exact === true ? numberOf(page.total) : null,
     elapsedMs: numberOf(body.elapsed_ms) ?? 0,
-    truncated: body.truncated === true,
+    truncated: body.truncated === true || (page.total_exact === false && numberOf(page.total) !== null),
     warnings: Array.isArray(parsed.warnings) ? parsed.warnings.map(String) : [],
   };
 }

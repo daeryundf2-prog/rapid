@@ -69,7 +69,7 @@ export interface CollectionQueryResult {
   total: number | null;
   /** Total counted by a separate request (search): shown, never used to size or page the list. */
   countedTotal: number | null;
-  countedTotalExact: boolean;
+  exactTotal: number | null;
   /** Number of server pages (1 for whole collections); null while total is unknown. */
   pageCount: number | null;
   /** Pages currently loaded. */
@@ -453,6 +453,14 @@ export function useCollectionQuery(
       : typeof metaMatched === "number"
         ? metaMatched
         : null;
+  const counted = firstData?.backend === "index" && searchCount?.exact ? searchCount.count : null;
+  const pageConfirmed = pageData.find((page) => page?.confirmedTotal != null)?.confirmedTotal;
+  const exactServerTotal = counted ?? pageConfirmed ?? (truncatedFlag ? null : serverTotal);
+  const exactTotal = clientFiltering
+    ? exactServerTotal !== null && unfilteredRows.length === exactServerTotal
+      ? loadedRows.length
+      : null
+    : exactServerTotal;
   const capped = clientFiltering && def.source === "paged" && canLoadMore;
   const filtering = hasActiveFilters(filters);
   useEffect(() => {
@@ -493,7 +501,7 @@ export function useCollectionQuery(
     pageSize,
     total,
     countedTotal: searchCount?.count ?? null,
-    countedTotalExact: searchCount?.exact === true && searchCount.count !== null,
+    exactTotal,
     pageCount,
     pagesLoaded: mappedByPage.size,
     loadedCount: unfilteredRows.length,

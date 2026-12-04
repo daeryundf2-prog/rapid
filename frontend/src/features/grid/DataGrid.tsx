@@ -1268,17 +1268,14 @@ export function DataGrid(props: DataGridProps = {}) {
   const filters = useFilterStore((s) => s.filters);
   const clockZone = hasClock(filters) ? zoneName(timezone) : null;
   const querySig = JSON.stringify([runId, ref, q, route.search, routeSort, filters, clockZone]);
-  const needsSearchTotal =
-    !compactMode &&
-    ref.id === "search" &&
-    cq.backend === "index" &&
-    cq.total === null &&
-    !cq.countedTotalExact;
+  const exactResultCount = compactMode ? displayCount : cq.exactTotal;
   const activeQuery = runId && !cq.error ? querySig : null;
-  const readyQuery = cq.pagesLoaded > 0 && !needsSearchTotal ? activeQuery : null;
+  const readyQuery = cq.pagesLoaded > 0 && exactResultCount !== null && !sortBuilding ? activeQuery : null;
   const withdrawResult = useRef<(() => void) | undefined>(undefined);
   const announceResult = useEffectEvent(() =>
-    announce(resultSentence(resultCount, cq.backend, cq.elapsedMs)),
+    exactResultCount === null
+      ? undefined
+      : announce(resultSentence(exactResultCount, cq.backend, cq.elapsedMs)),
   );
   useEffect(() => {
     if (activeQuery) {

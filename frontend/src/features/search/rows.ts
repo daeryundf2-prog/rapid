@@ -58,10 +58,18 @@ async function indexPage(
       signal,
     );
     if (!skipped.nextCursor || skipped.rows.length === 0) {
-      const total = position + skipped.rows.length;
+      const total = skipped.nextCursor || skipped.truncated ? null : position + skipped.rows.length;
       const { truncated, elapsedMs, warnings } = skipped;
       return {
-        page: { rows: [], total, offset: query.offset, backend: "index", truncated, elapsedMs },
+        page: {
+          rows: [],
+          total,
+          confirmedTotal: skipped.confirmedTotal,
+          offset: query.offset,
+          backend: "index",
+          truncated,
+          elapsedMs,
+        },
         warnings,
       };
     }
@@ -77,7 +85,8 @@ async function indexPage(
     page: {
       rows: page.rows,
       // The last page fixes the total; before that it comes from the count request.
-      total: hasMore ? null : end,
+      total: page.nextCursor || page.truncated ? null : end,
+      confirmedTotal: page.confirmedTotal,
       offset: query.offset,
       backend: "index",
       truncated: page.truncated,

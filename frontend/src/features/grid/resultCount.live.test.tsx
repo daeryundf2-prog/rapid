@@ -254,3 +254,50 @@ it("publishes a single result when the runs poll supplies metadata for the same 
     useAppStore.setState({ runs, runsStatus });
   }
 });
+
+async function settleAnnouncement() {
+  await advance(10);
+  await advance(ANNOUNCE_DEBOUNCE_MS.polite);
+}
+
+it("waits for an exact count after the index query runs out of time", async () => {
+  let release!: () => void;
+  const countReady = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  useGridLocalStore.getState().setRoute({
+    collection: { id: "search" },
+    search: { keywords: ["re:/[Q]{3}[Z]{3}/"], mode: "exact" },
+  });
+  installFetch({
+    "/search/index": () => jsonResponse({ status: "ready", doc_count: 1200 }),
+    "/search/query": () =>
+      jsonResponse({
+        rows: [],
+        truncated: true,
+        elapsed_ms: 7,
+        page: { total: 0, total_exact: false, next_cursor: null },
+      }),
+    "/search/count": async () => {
+      await countReady;
+      return jsonResponse({ items: [{ count: 900, count_exact: true }] });
+    },
+  });
+  const { messages, stop } = recordPoliteMessages();
+  try {
+    renderWithClient(
+      <>
+        <LiveRegion />
+        <DataGrid />
+      </>,
+    );
+    await settleAnnouncement();
+    expect(messages).toEqual([]);
+    await act(async () => release());
+    await settleAnnouncement();
+    expect(messages).toEqual(["900건 · 색인 · 7ms"]);
+  } finally {
+    release();
+    stop();
+  }
+});
