@@ -273,7 +273,7 @@ class RunJob:
     def plan_outcome(self) -> str | None:
         plan = self.summary.get("plan") if self.summary else None
         outcome = plan.get("outcome") if isinstance(plan, Mapping) else None
-        return outcome if isinstance(outcome, str) else None
+        return normalize_run_status(outcome) if isinstance(outcome, str) else None
 
     def to_dict(self, *, include_summary: bool = False) -> dict[str, object]:
         payload: dict[str, object] = {
