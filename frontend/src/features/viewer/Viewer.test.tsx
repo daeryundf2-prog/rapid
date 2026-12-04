@@ -386,6 +386,35 @@ describe("Viewer — loading, modes, focus", () => {
     expect(routeMode).toBeUndefined();
   });
 
+  it("opens the selected byte in hex from the evidence tail even after choosing Meta", async () => {
+    const selected = target();
+    const row: GridRow = {
+      rowKey: "files:/candidates/1",
+      ref: selected.ref,
+      title: "selected-text",
+      sourcePath: selected.sourcePath,
+      timestamp: null,
+      artifactType: null,
+      provider: null,
+      sha256: null,
+      reviewStatus: null,
+      tags: [],
+      fields: { sourceOffset: 37 },
+    };
+    await show({ preview_type: "text", extension: ".txt", text: "synthetic text" });
+    act(() => setViewerTarget(selected, row));
+    fireEvent.click(tab("메타"));
+    const offset = await screen.findByRole("button", { name: "0x25 (37)", hidden: true });
+    const details = offset.closest("details");
+    if (details) details.open = true;
+
+    fireEvent.click(offset);
+
+    expect(tab("헥스").getAttribute("aria-selected")).toBe("true");
+    expect(getViewerTarget()?.highlight).toEqual({ offset: 37, length: 1 });
+    expect(getViewerTarget()?.ref).toEqual(selected.ref);
+  });
+
   it("does not steal focus on a plain selection change", async () => {
     await show({ preview_type: "text", extension: ".txt", text: "hi" });
     expect(document.activeElement).toBe(document.body);

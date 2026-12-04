@@ -27,7 +27,7 @@ import { NTFS_EMPTY_HINT, NTFS_RUN_COMMAND } from "../../grid/columns/files";
 import { EmptyHintLink } from "../../grid/EmptyHintLink";
 import { noteKey, useSessionNote } from "../../grid/sessionNotes";
 import { usePromotedFields } from "../../grid/usePromotedFields";
-import { dispatchCommand, setViewerTarget, useCommandContext, useViewerRouteMode } from "../adapter";
+import { dispatchCommand, useCommandContext } from "../adapter";
 import { recordBanners } from "../banners";
 import { bytesOfHex, filterUtf16Strings, hexDump, utf16Strings } from "../binaryValue";
 import { locatorText } from "../citation";
@@ -933,6 +933,7 @@ interface MetaViewProps {
   row: GridRow | null;
   sessionMarks: string[];
   onComputeHash: () => void;
+  onOpenHex: (offset: number) => void;
 }
 
 /** Cross-case result row: every case (run) the indicator occurs in, each a link to open it there. */
@@ -992,9 +993,9 @@ export function MetaView({
   row,
   sessionMarks,
   onComputeHash,
+  onOpenHex,
 }: MetaViewProps) {
   const { timezone } = useTimezone();
-  const { setMode } = useViewerRouteMode();
   const sessionNote = useSessionNote(noteKey(target.runId, target.ref));
   const note = sessionNote ?? (typeof row?.fields.note === "string" ? row.fields.note : "");
   const formatTime = (value: number | string | undefined) => {
@@ -1003,10 +1004,6 @@ export function MetaView({
   };
   const directory = isDirectoryTarget(target, preview) || metadata?.is_directory === true;
   const sourceMissing = !directory && Boolean(target.sourcePath) && isSourceMissing(metadataError);
-  const openHex = (offset: number) => {
-    setViewerTarget({ ...target, highlight: { offset, length: 1 } }, row);
-    setMode("hex");
-  };
   /** A time of the record/file: the evidence format + kind chip + "타임라인 ±5분". */
   const time = (label: string, value: number | string | undefined | null, kind?: string) =>
     value === undefined || value === null || value === "" ? (
@@ -1239,7 +1236,7 @@ export function MetaView({
         </dl>
       </section>
       {/* U-F8 fixed tail: the same seven evidence facts on every row, "없음" with a reason. */}
-      <EvidenceTail target={target} row={row} onOpenHex={openHex} />
+      <EvidenceTail target={target} row={row} onOpenHex={onOpenHex} />
       <GovernanceSection layout={layout} row={row} runId={target.runId} />
     </div>
   );

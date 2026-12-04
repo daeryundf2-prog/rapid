@@ -611,6 +611,7 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
             onComputeHash={() => {
               ensureSha256().catch((error: unknown) => announce(`해시 계산 실패: ${errorText(error)}`));
             }}
+            onOpenHex={(offset) => openRecordLocation({ kind: "hex", offset, length: 1 })}
             onOpenPath={openGalleryPath}
             onCopy={copyAndAnnounce}
             onOpenOriginal={() => runCommand(byId(VIEWER_COMMAND_IDS.openOriginal))}
