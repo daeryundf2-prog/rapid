@@ -319,16 +319,25 @@ test("Q-A1: keyboard-only loop (palette search, J x3, Enter, hex mode, R, review
   await page.keyboard.press("Enter");
 
   const grid = page.getByRole("grid", { name: "검색 결과 목록" });
-  await expect(grid.getByRole("row", { name: /invoice-wire-transfer\.txt/ })).toBeVisible();
+  const invoiceRow = grid.getByRole("row", { name: /invoice-wire-transfer\.txt/ });
+  await expect(invoiceRow).toBeVisible();
   const focusedRow = grid.locator('[role="row"][tabindex="0"]');
   await expect(focusedRow).toBeFocused();
-  const startingIndex = Number(await focusedRow.getAttribute("data-index"));
-  for (let step = 1; step <= 3; step++) {
-    await page.keyboard.press("j");
-    await expect(focusedRow).toHaveAttribute("data-index", String(startingIndex + step));
+  let index = Number(await focusedRow.getAttribute("data-index"));
+  async function moveRow(key: "j" | "k") {
+    await page.keyboard.press(key);
+    index += key === "j" ? 1 : -1;
+    await expect(focusedRow).toHaveAttribute("data-index", String(index));
     await expect(focusedRow).toBeFocused();
   }
-  await page.keyboard.press("k");
+  for (let step = 0; step < 3; step++) await moveRow("j");
+  await moveRow("k");
+
+  // WHY: Document hits follow evidence enumeration order, so the invoice can occupy a different row.
+  const invoiceIndex = Number(await invoiceRow.getAttribute("data-index"));
+  while (index < invoiceIndex) await moveRow("j");
+  while (index > invoiceIndex) await moveRow("k");
+  await expect(invoiceRow).toBeFocused();
   await expect(focusedRow).toContainText("invoice-wire-transfer.txt");
 
   await page.keyboard.press("Enter");
