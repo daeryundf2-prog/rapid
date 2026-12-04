@@ -442,6 +442,24 @@ class ReviewToolsApiTests(unittest.TestCase):
         self.assertEqual(wrong_case.status_code, 404)
         self.assertEqual(self.client.get(f"/api/cases/{self.handle['case_id']}/tags").status_code, 422)
 
+    def test_review_history_distinguishes_query_failure_from_empty_history(self) -> None:
+        url = f"/api/runs/{self.run_id}/review-history"
+        params = {"target_type": "file_record", "target_id": "0"}
+        empty = self.client.get(url, params=params)
+        self.assertEqual(empty.status_code, 200, empty.text)
+        self.assertEqual(empty.json()["entries"], [])
+
+        missing_table_db = Path(self.temp.name) / "missing-history-table.db"
+        missing_table_db.touch()
+        with patch(
+            "rapidtriage.api.app.routes_review_tools.canonical_run_case",
+            return_value=(missing_table_db, self.handle["case_id"]),
+        ):
+            failed = self.client.get(url, params=params)
+        self.assertEqual(failed.status_code, 500, failed.text)
+        self.assertIn("검토 이력", failed.json()["detail"])
+        self.assertNotIn("entries", failed.json())
+
     def test_review_batch_tag_ids_and_hash_propagation(self) -> None:
         tag = self.client.post(self._tags_url(), json={"name": "같은 해시"}).json()["tag"]
         connection = sqlite3.connect(self.handle["database"])

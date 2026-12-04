@@ -42,6 +42,16 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("메모·이력 panel (P1-1)", () => {
+  it("shows the history query error in the review history section", async () => {
+    const detail = "케이스 DB에서 검토 이력을 읽을 수 없습니다.";
+    installFetch({ "/review-history": () => jsonResponse({ detail }, 500) });
+    const view = renderWithClient(<NotePanel target={{ runId: RUN, row }} onClose={() => {}} />);
+    const history = within(view.getByRole("region", { name: "검토 이력" }));
+    await history.findByText(`이력을 불러오지 못했습니다. ${detail}`);
+    expect(history.queryByText("이 행의 검토 기록이 없습니다.")).toBeNull();
+    view.unmount();
+  });
+
   it("expects the version it showed when it opened, even after the review map reloads", async () => {
     const bodies: Array<{ targets: Array<{ expected_version?: number }> }> = [];
     installFetch({
