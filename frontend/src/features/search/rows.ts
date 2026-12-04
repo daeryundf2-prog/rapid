@@ -117,7 +117,13 @@ async function scanPage(
 }
 
 function isMissingIndex(error: unknown): boolean {
-  return error instanceof ApiError && (error.status === 404 || error.status === 409);
+  if (!(error instanceof ApiError) || typeof error.detail !== "string") return false;
+  return (
+    (error.status === 404 && error.detail === "검색 색인이 없습니다. 처리 단계에서 색인을 만드세요") ||
+    (error.status === 409 &&
+      error.detail.startsWith("검색 색인을 읽을 수 없습니다(") &&
+      error.detail.endsWith("). 처리 단계에서 색인을 다시 만드세요"))
+  );
 }
 
 /** One grid page of the search collection. */

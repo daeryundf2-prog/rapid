@@ -148,6 +148,14 @@ describe("fetchSearchPage on the scan", () => {
   it.each([
     ["an opt-in server signaling the missing index", () => jsonResponse({ status: "index-unavailable" })],
     ["an older server returning a missing-index error", noIndex],
+    [
+      "an older server returning a damaged-index error",
+      () =>
+        jsonResponse(
+          { detail: "검색 색인을 읽을 수 없습니다(손상). 처리 단계에서 색인을 다시 만드세요" },
+          409,
+        ),
+    ],
   ])("scans once and pages the scan with %s", async (_case, unavailable) => {
     const calls = installFetch({ "/search/query": unavailable, "/search": scanOf(300) });
     const scanning = pendingBackend("scan");
@@ -225,6 +233,22 @@ describe("fetchSearchPage on the scan", () => {
     expect(url.searchParams.getAll("extension")).toEqual([".txt"]);
     expect(url.searchParams.get("ocr")).toBe("false");
     expect(url.searchParams.get("proximity_window")).toBe("8");
+  });
+
+  it.each([
+    [404, "해시 세트를 찾을 수 없습니다: hs-0123456789ab"],
+    [409, "런이 아직 완료되지 않았습니다"],
+  ])("preserves a %i query error: %s", async (status, detail) => {
+    const calls = installFetch({
+      "/search/query": () => jsonResponse({ detail }, status),
+      "/search": scanOf(0),
+    });
+    const search = { ...SPEC, keywords: ["hashset:hs-0123456789ab"] };
+    await expect(fetchSearchPage("r1", { search, offset: 0, limit: PAGE })).rejects.toMatchObject({
+      status,
+      message: detail,
+    });
+    expect(calls).toHaveLength(1);
   });
 
   it("never asks the index for an option only the scan has, and says why", async () => {
