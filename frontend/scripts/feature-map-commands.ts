@@ -61,6 +61,7 @@ function apisFor(id: string) {
 }
 
 function paletteRoute(id: string) {
+  if (id.startsWith("analysis.snapshot.")) return "/v2/#/case/{runId}/explore/analysis/vsc";
   const view = id.startsWith("timeline.")
     ? "timeline"
     : id.startsWith("derived.")

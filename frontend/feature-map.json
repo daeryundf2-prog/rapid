@@ -4192,7 +4192,7 @@
       "selector": {
         "testId": "palette-analysis.snapshot.compare"
       },
-      "route": "/v2/#/case/{runId}/explore/files",
+      "route": "/v2/#/case/{runId}/explore/analysis/vsc",
       "prerequisite": "command-palette",
       "shortcut": null,
       "api": []
@@ -4203,7 +4203,7 @@
       "selector": {
         "testId": "palette-analysis.snapshot.extract"
       },
-      "route": "/v2/#/case/{runId}/explore/files",
+      "route": "/v2/#/case/{runId}/explore/analysis/vsc",
       "prerequisite": "command-palette",
       "shortcut": null,
       "api": []

@@ -30,10 +30,15 @@ it("routes feature-map actions to the screens that render them", () => {
   };
   expect(routeOf("overview.link.stage-link")).toEqual({ runId: "synthetic", collection: "analysis" });
   for (const action of ["compare", "extract"]) {
-    expect(routeOf(`snapshot-actions.button.analysis-snapshot-${action}`)).toEqual({
+    for (const id of [
+      `snapshot-actions.button.analysis-snapshot-${action}`,
+      `command.analysis.snapshot.${action}`,
+    ]) {
+      expect(routeOf(id), id).toEqual({ runId: "synthetic", collection: "analysis", kind: "vsc" });
+    }
+    expect(routeOf(`command.analysis.run.vsc-${action}`)).toEqual({
       runId: "synthetic",
-      collection: "analysis",
-      kind: "vsc",
+      collection: "files",
     });
   }
   expect(routeOf("analysis-process-link")).toEqual({
