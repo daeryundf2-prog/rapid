@@ -10,6 +10,7 @@ import {
   subscribeAnnouncer,
 } from "../../a11y/announcer";
 import { useAppStore } from "../../state/store";
+import { useFilterStore } from "../filters/filterStore";
 import { openStage } from "../stages/stages";
 import { useGridLocalStore } from "./adapter";
 import { DataGrid } from "./DataGrid";
@@ -597,4 +598,42 @@ it("recounts an incomplete page when its cached aggregate belongs to another ind
   await settleAnnouncement();
   expect(calls.filter((call) => call.url.includes("/search/count"))).toHaveLength(2);
   expect([aria(), spoken()]).toEqual(["4", expect.stringMatching(/^3건/)]);
+});
+
+it("keeps the capped analysis total unknown", async () => {
+  const filters = useFilterStore.getState().filters;
+  const source = "logfile-transaction";
+  const sort = { key: "details.lsn", order: "asc" as const };
+  route({ collection: { id: "analysis", kind: "ntfs-meta", analysisId: "job-1" }, sort });
+  useFilterStore.setState({
+    filters: { ...filters, columns: [{ col: "f:source", op: ":", value: source }] },
+  });
+  const calls = installFetch({
+    "/analyses/job-1/rows": () =>
+      jsonResponse({
+        rows: [0, 1].map((i) => ({ record_index: i, details: { lsn: i, source } })),
+        matched: 2,
+        record_count: 10,
+        pagination: {
+          filtered: true,
+          total: 2,
+          matched: 2,
+          has_more: false,
+          details_filter: { source: [source], truncated: true, scan_cap: 2 },
+        },
+        sort: { ...sort, status: "ready", progress: 1 },
+      }),
+  });
+  try {
+    renderWithClient(view());
+    await settleAnnouncement();
+    expect(calls.some((c) => c.url.includes("source=logfile-transaction") && c.url.includes("sort="))).toBe(
+      true,
+    );
+    expect([aria(), spoken()]).toEqual(["-1", expect.stringMatching(/^정렬:(?!.*전체)/)]);
+    expect(screen.getByTestId("grid-footer-total").textContent).toBe("총 알 수 없음");
+  } finally {
+    cleanup();
+    useFilterStore.setState({ filters });
+  }
 });
