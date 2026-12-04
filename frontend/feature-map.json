@@ -1230,10 +1230,10 @@
       "label": "태그",
       "kind": "action",
       "selector": {
-        "role": "textbox",
+        "role": "combobox",
         "name": "태그"
       },
-      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "route": "/v2/#/case/{runId}/review/board",
       "shortcut": null,
       "api": [],
       "context": "features/filters/FilterBar.tsx#FilterBar"

@@ -167,9 +167,16 @@ const apiByDialog: Record<string, string[]> = {
   "처리 문제 · {reasonLabel}": get("problems"),
 };
 
-const selectorOverrides: Record<string, Selector> = {
-  "FilterPopoverBody.textbox.태그": { role: "combobox", name: "태그" },
-};
+const locationOverrides: Readonly<Record<string, { readonly selector: Selector; readonly route?: string }>> =
+  {
+    "FilterBar.textbox.태그": {
+      selector: { role: "combobox", name: "태그" },
+      route: route("review"),
+    },
+    "FilterPopoverBody.textbox.태그": {
+      selector: { role: "combobox", name: "태그" },
+    },
+  };
 
 export function generateMap(src: string) {
   const features: Record<string, Feature> = {};
@@ -183,11 +190,12 @@ export function generateMap(src: string) {
     ).features) {
       const id = "testId" in selector ? selector.testId : `${component}.${selector.role}.${selector.name}`;
       const binding = command ? commands[`command.${command}`] : undefined;
+      const location = locationOverrides[id];
       features[id] ??= {
         label,
         kind,
-        selector: selectorOverrides[id] ?? selector,
-        route: locationFor(portable, component),
+        selector: location?.selector ?? selector,
+        route: location?.route ?? locationFor(portable, component),
         shortcut: shortcut ?? binding?.shortcut ?? null,
         api:
           actionApis[id] ??
