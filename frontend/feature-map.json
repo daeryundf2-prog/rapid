@@ -4007,7 +4007,7 @@
       "route": "/v2/#/case/{runId}/explore/artifacts",
       "shortcut": null,
       "api": [],
-      "context": "commands/CommandButton.tsx#CommandButton"
+      "context": "commands/CommandButton.tsx#CommandButtonView"
     },
     "command-palette": {
       "label": "command-palette",

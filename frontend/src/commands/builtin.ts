@@ -504,6 +504,7 @@ export function caseCommands(queryClient: QueryClient): Command[] {
     },
     {
       id: "case.cancel",
+      pendingTarget: (ctx) => ctx.runId,
       label: "런 취소",
       group: "case",
       icon: "stop",
