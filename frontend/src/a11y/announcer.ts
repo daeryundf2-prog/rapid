@@ -13,12 +13,12 @@ export const MAX_ANNOUNCE_LENGTH = 200;
 export const ANNOUNCE_DEBOUNCE_MS: Record<Politeness, number> = { polite: 150, assertive: 50 };
 export const ANNOUNCE_HOLD_MS = 800;
 
-type PoliteAnnouncement = (() => void) & { isPending: () => boolean };
+type PoliteAnnouncement = (() => void) & { isPending: () => boolean; wasPublished: () => boolean };
 
 type Snapshot = { polite: string; assertive: string };
 const politePriorities = ["stage", "range", "ordinary"] as const;
 type PolitePriority = (typeof politePriorities)[number];
-type Message = { text: string; owner?: symbol; readyAt: number };
+type Message = { text: string; owner?: symbol; readyAt: number; published: boolean };
 
 let snapshot: Snapshot = { polite: "", assertive: "" };
 let displayedPoliteOwner: symbol | undefined;
@@ -61,6 +61,7 @@ function schedulePolite() {
     politeTimer = setTimeout(
       () => {
         delete pending[priority];
+        next.published = true;
         displayedPoliteOwner = next.owner;
         holdUntil = priority === "ordinary" ? 0 : Date.now() + ANNOUNCE_HOLD_MS;
         publish("polite", next.text);
@@ -88,10 +89,14 @@ export function announce(text: string, options: AnnounceOptions = {}): PoliteAnn
     text: clean,
     owner,
     readyAt: Date.now() + ANNOUNCE_DEBOUNCE_MS.polite,
+    published: false,
   };
   pending[priority] = message;
   schedulePolite();
-  return Object.assign(() => withdrawPolite(owner), { isPending: () => pending[priority] === message });
+  return Object.assign(() => withdrawPolite(owner), {
+    isPending: () => pending[priority] === message,
+    wasPublished: () => message.published,
+  });
 }
 
 export function withdrawPolite(owner: symbol): void {

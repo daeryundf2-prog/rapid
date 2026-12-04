@@ -1342,7 +1342,8 @@ export function DataGrid(props: DataGridProps = {}) {
   const staleDetail =
     serverSorted && cq.error instanceof ApiError && cq.error.status === 409 ? cq.error.message : "";
   const { exactTotal: exactResultCount, sortStatusText } = useGridAnnouncement({
-    identity: runId && (!cq.error || staleDetail) ? querySig : null,
+    identity: runId ? querySig : null,
+    error: cq.error,
     result: needle ? filteredCount(cq.result, cq.loadedRows.length, displayCount) : cq.result,
     backend: cq.backend,
     elapsedMs: cq.elapsedMs,

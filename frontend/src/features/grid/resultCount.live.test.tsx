@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { StrictMode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { LiveRegion } from "../../a11y";
+import { announce, LiveRegion } from "../../a11y";
 import {
   ANNOUNCE_DEBOUNCE_MS,
   ANNOUNCE_HOLD_MS,
@@ -671,4 +671,57 @@ it("waits when the review marks used by both search endpoints were limited", asy
   renderWithClient(view());
   await settleAnnouncement();
   expect([aria(), spoken()]).toEqual(["-1", ""]);
+});
+
+it("keeps delivered sort feedback quiet when only its count changes", async () => {
+  const { runs, runsStatus } = useAppStore.getState();
+  route({ collection: artifacts, sort: serverSort });
+  let total = 12;
+  installFetch({
+    "/artifacts": (url, init) => sortedArtifactsHandler({ total })(url, init),
+    "/tree": () => jsonResponse({ nodes: [] }),
+  });
+  const { messages, stop } = recordPoliteMessages();
+  const grid = renderWithClient(view());
+  try {
+    await settleAnnouncement();
+    total = 3;
+    refreshImportedRun();
+    await settleAnnouncement();
+    expect(shown()).toBe("3건");
+    expect(screen.getByTestId("grid-sort-status").textContent).toContain("전체 3건");
+    expect(messages).toEqual(["정렬: 실행 횟수 오름차순 (전체 12건)"]);
+  } finally {
+    stop();
+    grid.unmount();
+    useAppStore.setState({ runs, runsStatus });
+  }
+});
+
+it("replaces sort feedback that another announcement displaced before publication", async () => {
+  const { runs, runsStatus } = useAppStore.getState();
+  route({ collection: artifacts, sort: serverSort });
+  let total = 12;
+  installFetch({
+    "/artifacts": (url, init) => sortedArtifactsHandler({ total })(url, init),
+    "/tree": () => jsonResponse({ nodes: [] }),
+  });
+  const { messages, stop } = recordPoliteMessages();
+  const grid = renderWithClient(view());
+  try {
+    await advance(10);
+    expect(shown()).toBe("12건");
+    act(() => {
+      announce("다른 작업을 완료했습니다.");
+    });
+    await settleAnnouncement();
+    total = 3;
+    refreshImportedRun();
+    await settleAnnouncement();
+    expect(messages).toEqual(["다른 작업을 완료했습니다.", "정렬: 실행 횟수 오름차순 (전체 3건)"]);
+  } finally {
+    stop();
+    grid.unmount();
+    useAppStore.setState({ runs, runsStatus });
+  }
 });
