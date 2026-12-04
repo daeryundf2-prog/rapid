@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import ntpath
 import os
 import sqlite3
 import tempfile
@@ -528,6 +529,82 @@ class CaseIntakeApiTests(unittest.TestCase):
         self.assertIn("폴더 증거는 폴더 경로여야", wrong_kind["problem"])
         relative = self.client.post("/api/cases/evidence-check", json={"path": "rel\\x"}).json()
         self.assertIn("경로를 허용하지 않습니다", relative["problem"])
+
+    def test_case_only_file_names_do_not_share_a_verified_citation(self) -> None:
+        case = self.create_case()
+        url = f"/api/cases/{case['case_id']}"
+        registered = self.temp / "Sample.bin"
+        processed = self.temp / "sample.bin"
+        registered.write_bytes(b"registered")
+        registered_response = self.client.post(f"{url}/evidence", json={
+            "evidence_number": "E-01", "source_type": "export", "path": str(registered),
+            "verify_hash": True, "expected_hash": hashlib.sha256(b"registered").hexdigest(),
+        })
+        self.assertEqual(registered_response.status_code, 201, registered_response.text)
+        self.client.app.state.case_workspace.join_hash_jobs()
+        verified = self.client.get(f"{url}/evidence").json()["evidence"][0]
+        self.assertEqual(verified["hash_status"], "matched")
+
+        # WHY: On a case-insensitive test volume a backing file supplies the distinct inode of the processed evidence.
+        backing = self.temp / "second-input" if processed.exists() else processed
+        backing.write_bytes(b"processed")
+        self.assertFalse(os.path.samefile(registered, backing))
+        native_stat = os.stat
+
+        def volume_stat(path, *args, **kwargs):
+            return native_stat(backing if str(path) == str(processed) else path, *args, **kwargs)
+
+        run_dir = self.temp / "old-run"
+        write_run(run_dir, processed)
+        job = self.store.import_completed_run(run_dir)
+        with patch("os.stat", volume_stat), patch("os.path.normcase", ntpath.normcase):
+            queued = self.client.post(f"{url}/runs", json={
+                "evidence_citation_id": verified["citation_id"], "mode": "fraud", "root": str(processed),
+            })
+            self.assertEqual(queued.status_code, 422, queued.text)
+            self.assertEqual(queued.json()["detail"], "런 경로가 증거 경로와 다릅니다")
+            wrong = self.client.post(f"{url}/runs/link", json={
+                "run_id": job.run_id, "evidence_citation_id": verified["citation_id"],
+            })
+            self.assertEqual(wrong.status_code, 422, wrong.text)
+            linked = self.client.post(f"{url}/runs/link", json={"run_id": job.run_id, "evidence_number": "E-02"})
+        self.assertEqual(linked.status_code, 201, linked.text)
+        snapshot_evidence = linked.json()["snapshot"]["snapshot"]["evidence"]
+        self.assertEqual(snapshot_evidence["path"], str(processed))
+        self.assertNotEqual(snapshot_evidence["citation_id"], verified["citation_id"])
+        self.assertEqual(snapshot_evidence["hash_status"], "not-requested")
+
+    def test_link_uses_the_approved_input_when_the_request_path_now_names_other_evidence(self) -> None:
+        case = self.create_case()
+        url = f"/api/cases/{case['case_id']}/runs/link"
+        evidence = self.add_folder_evidence(case)
+        processed = self.temp / "processed"
+        processed.mkdir()
+        run_dir = self.temp / "old-run"
+        write_run(run_dir, processed)
+        job = self.store.import_completed_run(run_dir)
+        job.request = RunRequest(root=str(self.evidence_dir), approved_root=str(processed), mode="fraud")
+        explicit = self.client.post(url, json={"run_id": job.run_id, "evidence_citation_id": evidence["citation_id"]})
+        self.assertEqual(explicit.status_code, 422, explicit.text)
+        automatic = self.client.post(url, json={"run_id": job.run_id, "evidence_number": "E-02"})
+        self.assertEqual(automatic.status_code, 201, automatic.text)
+        self.assertEqual(automatic.json()["snapshot"]["snapshot"]["evidence"]["path"], str(processed))
+
+    def test_link_finds_registered_file_by_hard_link(self) -> None:
+        case = self.create_case()
+        url = f"/api/cases/{case['case_id']}"
+        registered = self.evidence_dir / "a.txt"
+        alias = self.temp / "alias.txt"
+        os.link(registered, alias)
+        evidence = self.client.post(f"{url}/evidence", json={
+            "evidence_number": "E-01", "source_type": "export", "path": str(registered),
+        }).json()["evidence"]
+        run_dir = self.temp / "old-run"
+        write_run(run_dir, alias)
+        job = self.store.import_completed_run(run_dir)
+        linked = self.client.post(f"{url}/runs/link", json={"run_id": job.run_id})
+        self.assertEqual(linked.status_code, 201, linked.text)
+        self.assertEqual(linked.json()["snapshot"]["evidence_citation_id"], evidence["citation_id"])
 
     def test_review3_link_with_explicit_evidence_requires_same_path_or_audited_force(self) -> None:
         case = self.create_case()
