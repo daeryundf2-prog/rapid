@@ -11,6 +11,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import { create } from "zustand";
 import { announce } from "../../../a11y";
 import { authToken } from "../../../api/client";
+import { viewerTargetKey } from "../../../app/viewerBridge";
 import { runCommand } from "../../../commands/registry";
 import { type Command, KEY_MAP } from "../../../contracts/command";
 import { encodeRowRef } from "../../../contracts/rowRef";
@@ -85,9 +86,7 @@ function stateMessage(): PopoutState {
 
 function stateKey(message: PopoutState): string {
   return JSON.stringify([
-    message.target ? encodeRowRef(message.target.ref) : "",
-    message.target?.sourcePath ?? "",
-    message.target?.runId ?? "",
+    viewerTargetKey(message.target),
     message.row ? encodeRowRef(message.row.ref) : "",
     message.row?.fields.reviewStatus ?? "",
     message.row?.fields.tags ?? "",
@@ -155,13 +154,15 @@ function onMessage(data: unknown): void {
       return;
     case "history": {
       const current = app.viewerTarget;
-      const same =
-        (current === null && message.target === null) ||
-        (current !== null &&
-          message.target !== null &&
-          encodeRowRef(current.ref) === encodeRowRef(message.target.ref) &&
-          current.runId === message.target.runId);
-      if (!same) app.setViewerTarget(message.target, { row: message.row });
+      const target = message.target;
+      if (viewerTargetKey(current) !== viewerTargetKey(target)) {
+        const sameRow =
+          current &&
+          target &&
+          current.runId === target.runId &&
+          encodeRowRef(current.ref) === encodeRowRef(target.ref);
+        app.setViewerTarget(target, { row: message.row ?? (sameRow ? app.viewerRow : null) });
+      }
       return;
     }
     case "mode":

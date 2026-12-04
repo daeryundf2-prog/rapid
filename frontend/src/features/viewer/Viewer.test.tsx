@@ -407,10 +407,13 @@ describe("Viewer — loading, modes, focus", () => {
     const offset = await screen.findByRole("button", { name: "0x25 (37)", hidden: true });
     const details = offset.closest("details");
     if (details) details.open = true;
+    offset.focus();
+    expect(document.activeElement).toBe(offset);
 
     fireEvent.click(offset);
 
     expect(tab("헥스").getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(tab("헥스"));
     expect(getViewerTarget()?.highlight).toEqual({ offset: 37, length: 1 });
     expect(getViewerTarget()?.ref).toEqual(selected.ref);
   });

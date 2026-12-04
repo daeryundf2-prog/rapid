@@ -193,6 +193,28 @@ describe("main window host (U-F2)", () => {
     expect(useAppStore.getState().route.mode).toBe("hex");
   });
 
+  it("keeps the new byte range and row context when the detached viewer changes the same row", () => {
+    const bus = makeBus();
+    setChannelFactory(bus.factory);
+    vi.stubGlobal("BroadcastChannel", class {});
+    vi.spyOn(window, "open").mockReturnValue(fakePopup() as unknown as Window);
+    useAppStore.getState().setViewerTarget({ ...target, highlight: { offset: 20, length: 30 } }, { row });
+    openViewerPopout();
+    const other = bus.peer();
+    const received: unknown[] = [];
+    other.onmessage = (event) => received.push(event.data);
+    const wanted = { ...target, highlight: { offset: 37, length: 1 } };
+
+    other.postMessage({ type: "history", target: wanted, row: null });
+
+    expect(useAppStore.getState().viewerTarget).toEqual(wanted);
+    expect(useAppStore.getState().viewerRow).toBe(row);
+    expect(received).toContainEqual(expect.objectContaining({ type: "state", target: wanted, row }));
+    const count = received.length;
+    other.postMessage({ type: "history", target: wanted, row: null });
+    expect(received).toHaveLength(count);
+  });
+
   it("the popup closing (× or 되돌리기) brings the pane back; blocked popups say why", () => {
     const bus = makeBus();
     setChannelFactory(bus.factory);
