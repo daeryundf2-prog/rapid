@@ -458,6 +458,12 @@ input[type="radio"]:disabled:checked {
   cursor: not-allowed;
 }
 
+/* Icon buttons stay borderless when disabled (U-V3, e2e/lazy-css.spec.ts "stay borderless 32px
+   icon buttons"); --disabled-text and not-allowed carry the state there. */
+.icon-btn:is(:disabled, [aria-disabled="true"]) {
+  border-color: transparent;
+}
+
 .button[data-command] {
   position: relative;
 }
