@@ -363,9 +363,9 @@ def run_bounded_carving(
     for path in iter_carving_sources(source_root):
         if nested_output and (path in generated or (extract and path.is_relative_to(carved_dir))):
             continue
-        sources.append(path)
         if allowed_extensions and path.suffix.lower() not in allowed_extensions:
             continue
+        sources.append(path)
         key = _source_key(path, source_root)
         try:
             source_stamps[key] = _source_stamp(path.stat(), path)
@@ -386,7 +386,7 @@ def run_bounded_carving(
             if checkpoint_path.is_file():
                 state = _load_checkpoint(
                     checkpoint_path, fingerprint, source_root, source_stamps, max_scan_bytes, source_errors,
-                    sources, max_candidates, extract,
+                    allowed_extensions, max_candidates, extract,
                 )
                 scanned_hashes = state["scanned_sha256"]
                 if resume:
@@ -459,9 +459,6 @@ def run_bounded_carving(
             break
         source_key = _source_key(path, source_root)
         if source_key in completed_sources:
-            continue
-        if source_key not in source_stamps:  # extension filter
-            completed_sources.add(source_key)
             continue
         stamp = source_stamps[source_key]
         if source_key in source_errors:
@@ -1286,7 +1283,7 @@ def _audit_resume_refusal(output_dir: Path, root: Path, error: CarvingError) -> 
 def _load_checkpoint(
     checkpoint_path: Path, fingerprint: str, root: Path,
     source_stamps: dict[str, _SourceStamp | None], max_scan_bytes: int, source_errors: dict[str, str],
-    sources: Sequence[Path], max_candidates: int, extract: bool,
+    extensions: set[str], max_candidates: int, extract: bool,
 ) -> dict[str, object]:
     try:
         state = json.loads(checkpoint_path.read_text(encoding="utf-8"))
@@ -1319,9 +1316,9 @@ def _load_checkpoint(
             raise CarvingError(f"cannot resume: input source changed: {root / key}")
         if recorded[key] != source_stamps[key] and not (key in missing and recorded[key] is None):
             raise CarvingError(f"cannot resume: input source changed: {root / key}")
-    _validate_progress(state, root, sources, source_stamps, max_scan_bytes, max_candidates, extract)
+    _validate_progress(state, root, extensions, source_stamps, max_scan_bytes, max_candidates, extract)
     if _replay_progress(checkpoint_path.with_suffix(".jsonl"), state, root):
-        _validate_progress(state, root, sources, source_stamps, max_scan_bytes, max_candidates, extract)
+        _validate_progress(state, root, extensions, source_stamps, max_scan_bytes, max_candidates, extract)
     if missing:
         unreadable = {
             row["path"] for row in state.get("skipped", [])
@@ -1365,7 +1362,7 @@ def _load_checkpoint(
 
 
 def _validate_progress(
-    state: dict, root: Path, sources: Sequence[Path], stamps: dict[str, _SourceStamp | None],
+    state: dict, root: Path, extensions: set[str], stamps: dict[str, _SourceStamp | None],
     max_scan_bytes: int, max_candidates: int, extract: bool,
 ) -> None:
     """Cross-check counters and rows before reusing or publishing checkpoint data."""
@@ -1377,10 +1374,25 @@ def _validate_progress(
             or not isinstance(entries, list) or len(entries) > max_candidates
             or not isinstance(skipped, list) or type(state.get("complete")) is not bool):
         raise error
-    paths = {str(path): _source_key(path, root) for path in sources}
+    paths = {str(root / key): key for key in stamps}
     completed = set(done)
-    if len(completed) != len(done) or not completed.issubset(paths.values()):
+    if len(completed) != len(done):
         raise error
+    unknown = completed - stamps.keys()
+    if unknown:
+        # WHY: Older v3 checkpoints listed extension-filtered paths as completed despite recording no source bytes.
+        if not extensions:
+            raise error
+        single_file = root.is_file()
+        for key in unknown:
+            path = Path(key)
+            if (
+                path.anchor or ".." in path.parts or "\x00" in key or str(path) != key
+                or (key == ".") != single_file or (root / path).suffix.lower() in extensions
+            ):
+                raise error
+        completed.difference_update(unknown)
+        state["completed_sources"] = [key for key in done if key in completed]
     failed = set()
     for row in skipped:
         if (not isinstance(row, dict) or not isinstance(row.get("path"), str)
