@@ -1724,10 +1724,19 @@ def _check_index(meta: Mapping[str, object]) -> None:
         raise QueryError("검색 색인 형식이 오래되었습니다. 처리 단계에서 색인을 다시 만드세요", status=409)
 
 
+class DamagedSearchIndex(QueryError):
+    """The search index schema or data is unreadable after its metadata was loaded."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason, status=409)
+
+
 def _sql_error(exc: Exception) -> QueryError:
     """SQLite/limit errors of a query (never a 500)."""
     text = str(exc)
     lowered = text.lower()
+    if isinstance(exc, sqlite3.OperationalError) and lowered.startswith(("no such table: search_", "no such table: main.search_")):
+        return DamagedSearchIndex("검색 색인에 필요한 테이블이 없습니다")
     if "too many sql variables" in lowered or "too many terms" in lowered or "expression tree is too large" in lowered:
         return QueryError("질의가 너무 복잡합니다(조건·목록 값을 줄이세요)")
     if "parser stack overflow" in lowered or "too many attached" in lowered:
@@ -1777,6 +1786,10 @@ def run_query(
     except (sqlite3.OperationalError, sqlite3.IntegrityError, OverflowError) as exc:
         raise _sql_error(exc) from exc
     except sqlite3.DatabaseError as exc:
+        uses_hashsets = request.options.hide_hashsets or any(term.field == "hashset" for term, _ in parsed.terms)
+        code = getattr(exc, "sqlite_errorcode", 0) & 0xff
+        if not uses_hashsets and code in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB):
+            raise DamagedSearchIndex("검색 색인 데이터가 손상되었습니다") from exc
         raise QueryError(f"검색 색인을 읽을 수 없습니다(손상): {exc}. 색인을 다시 만드세요", status=409) from exc
 
 

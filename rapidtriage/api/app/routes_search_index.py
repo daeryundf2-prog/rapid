@@ -41,6 +41,7 @@ from ...core.search_index.engine import (
     DEFAULT_BUDGET_SECONDS,
     PAGE_MAX,
     Budget,
+    DamagedSearchIndex,
     QueryRequest,
     SearchOptions,
     run_count,
@@ -319,9 +320,15 @@ def build_search_index_router(store: RunJobStore, *, owner: object | None = None
             aggregates=body.aggregates,
         )
         built: dict[str, object] = {}
+        signal_unavailable = request.headers.get("X-RapidTriage-Search-Unavailable") == "signal"
 
         def work(cancel: threading.Event) -> dict[str, object]:
-            meta = load_meta(index_path)
+            try:
+                meta = load_meta(index_path)
+            except SearchIndexUnavailable:
+                if signal_unavailable:
+                    parse_query(body.q)
+                raise
             built["build_id"] = meta.get("build_id")
             stale = bool(stale_reasons(meta, job.summary or {}, output_dir, ANALYSIS_RUNNER.load_state))
             result = run_query(
@@ -340,12 +347,14 @@ def build_search_index_router(store: RunJobStore, *, owner: object | None = None
         slot = QUERY_LIMITER.acquire(run_id)
         try:
             result = await run_cancellable(request, work, slot)
+        except (SearchIndexUnavailable, DamagedSearchIndex) as exc:
+            if signal_unavailable:
+                return {"run_id": run_id, "status": "index-unavailable"}
+            if isinstance(exc, DamagedSearchIndex):
+                raise HTTPException(status_code=409, detail=CORRUPT_INDEX.format(reason=exc.message)) from exc
+            raise
         except QueryError as exc:
             return query_error(exc)
-        except SearchIndexUnavailable:
-            if request.headers.get("X-RapidTriage-Search-Unavailable") == "signal":
-                return {"run_id": run_id, "status": "index-unavailable"}
-            raise
         page = result["page"] if isinstance(result.get("page"), dict) else {}
         if not body.page.cursor:
             # Telemetry keeps the query's shape only; written off the event loop in this request's context.

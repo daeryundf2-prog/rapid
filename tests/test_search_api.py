@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
 import tempfile
 import time
 import unittest
@@ -144,6 +145,46 @@ class SearchApiTests(unittest.TestCase):
         result = self.query("급여대장")
         self.assertTrue(result["index"]["stale"])
         self.assertTrue(any("오래되었습니다" in warning for warning in result["query"]["parsed"]["warnings"]))
+
+    def test_query_signals_partial_index_damage_but_keeps_query_errors(self) -> None:
+        url = self.url("/search/query")
+        headers = {"X-RapidTriage-Search-Unavailable": "signal"}
+        missing = self.client.post(url, headers=headers, json={"q": "("})
+        self.assertEqual(missing.status_code, 400)
+        self.assertIn("position", missing.json())
+
+        self.build_index()
+        db = sqlite3.connect(self.run_dir / INDEX_FILE_NAME)
+        try:
+            db.execute("DROP TABLE search_doc")
+            db.commit()
+        finally:
+            db.close()
+        invalid = self.client.post(url, headers=headers, json={"q": "("})
+        self.assertEqual(invalid.status_code, 400)
+        self.assertIn("position", invalid.json())
+        signalled = self.client.post(url, headers=headers, json={"q": "Security"})
+        self.assertEqual(signalled.status_code, 200, signalled.text)
+        self.assertEqual(signalled.json(), {"run_id": self.run_id, "status": "index-unavailable"})
+        legacy = self.client.post(url, json={"q": "Security"})
+        self.assertEqual(legacy.status_code, 409)
+        self.assertIn("검색 색인을 읽을 수 없습니다", legacy.json()["detail"])
+
+    def test_query_signals_a_damaged_full_text_index(self) -> None:
+        self.build_index()
+        db = sqlite3.connect(self.run_dir / INDEX_FILE_NAME)
+        try:
+            db.execute("UPDATE search_text_data SET block = x'00' WHERE id > 10")
+            db.commit()
+        finally:
+            db.close()
+        response = self.client.post(
+            self.url("/search/query"),
+            headers={"X-RapidTriage-Search-Unavailable": "signal"},
+            json={"q": "Security", "aggregates": False},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json(), {"run_id": self.run_id, "status": "index-unavailable"})
 
     def test_build_validation_and_conflicts(self) -> None:
         response = self.client.post(self.url("/search/index/build"), json={"mode": "weird"})
