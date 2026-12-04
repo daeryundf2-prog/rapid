@@ -78,7 +78,7 @@ def synthetic_blob(seed: int, unique_count: int) -> bytes:
             pieces.append(text.encode("utf-16le"))
         else:
             pieces.append(text.encode("ascii"))
-        if index % 7 == 0:  # duplicate and whitespace variants exercise the dedupe
+        if index % 7 == 0:
             pieces.append(b"\x00" + f"  {text}\t ".encode("ascii"))
         pieces.append(bytes([0, 0xFF, rng.randrange(0, 31), 0x80]))
     return b"".join(pieces)

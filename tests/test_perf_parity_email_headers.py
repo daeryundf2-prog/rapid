@@ -23,7 +23,6 @@ from rapidtriage.artifacts.email_pst import (
 )
 
 MESSAGES = [
-    # RFC 2047 encoded-words, folded subject, duplicate To, non-ASCII display names, attachments.
     b"From: =?utf-8?B?7ZmN6ri464+Z?= <hong@example.com>\n"
     b"To: a@x.org, \"Bob, Jr\" <bob@y.org>\nTo: second@x.org\n"
     b"Subject: =?utf-8?Q?caf=C3=A9?= folded\n  continuation\n\tmore\n"
@@ -32,11 +31,9 @@ MESSAGES = [
     b"--BB\nContent-Type: text/plain; charset=utf-8\nContent-Transfer-Encoding: 8bit\n\nhello \xed\x95\x9c\n"
     b"--BB\nContent-Type: image/png; name=a.png\nContent-ID: <img1>\nContent-Transfer-Encoding: base64\n\niVBORw0KGgo=\n"
     b"--BB\nContent-Type: application/pdf\nContent-Disposition: attachment; filename*=utf-8''%ED%95%9C.pdf\n\nxx\n--BB--\n",
-    # Malformed addresses / date, bad encoded-word, raw 8-bit header bytes, CRLF line endings.
     b"From: <<broken@@x>>, \"unterminated <a@b\r\nTo: =?bogus?Q?x?= ;;; @@\r\nCc: undisclosed-recipients:;\r\n"
     b"Subject: \xc3\xa9t\xe9 raw\r\nDate: not a date\r\nX-Mozilla-Status: zz\r\nStatus: RO\r\n"
     b"Content-Type: text/html; charset=\"unknown-8bit\"\r\nMessage-ID: no brackets\r\n\r\n<p>x</p>\r\n",
-    # Odd header casing, missing body, Reply-To group, empty headers.
     b"fRoM: Someone <s@x>\nsubject:\nREPLY-TO: grp: a@x, b@y;\nreturn-path: <>\ncontent-type: text/plain; charset=\"iso-8859-1\"\n"
     b"Content-Transfer-Encoding: quoted-printable\n\ncaf=E9\n",
     b"",
@@ -90,7 +87,7 @@ class EmailHeaderPolicyParityTest(unittest.TestCase):
         self.assertEqual(email.message_from_bytes(raw, policy=pol)["Subject"], "revised sample")
 
     def test_mbox_messages_identical(self) -> None:
-        for _ in range(2):  # second pass hits the cache
+        for _ in range(2):
             for raw in MESSAGES:
                 self.assertEqual(_snapshot(raw, policy.default), _snapshot(raw, HEADER_POLICY))
 

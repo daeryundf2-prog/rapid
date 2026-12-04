@@ -809,7 +809,6 @@ def collect_native_shellbag_hive(path: Path, *, context: object = None) -> Itera
         entry_count = 0
         kind_counts: Counter[str] = Counter()
         reconciliation: Counter[str] = Counter()
-        # Resolved once per hive: every entry row and the summary carry the same source path.
         source_path = str(path.resolve())
         for components, root_key in roots:
             for record in with_registry_engine_fields(

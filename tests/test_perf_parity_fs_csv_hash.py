@@ -74,7 +74,6 @@ class FilesystemCsvHashParityTest(unittest.TestCase):
             new = _new_import_records(root)
             self.assertGreater(len(new), 30)
             self.assertEqual(_dump(old), _dump(new))
-            # Each record must own an independent hashes dict (no shared aliasing).
             self.assertIsNot(new[0].details["source_hashes"], new[1].details["source_hashes"])
 
     def test_parity_symlinked_source(self) -> None:
@@ -277,7 +276,7 @@ class FilesystemCsvHashParityTest(unittest.TestCase):
                 os.utime(path, ns=(first_stat.st_atime_ns, first_stat.st_mtime_ns))
                 return real_hashes(source)
 
-            # Model filesystems where a separate change timestamp is unavailable.
+            # WHY: These rewrites share a size and timestamp, so the digest must distinguish them.
             file_version = fs._import_source_version
 
             def version(info):
@@ -303,7 +302,7 @@ class FilesystemCsvHashParityTest(unittest.TestCase):
                     else:
                         content = b'{"EntryNumber":1,"FullPath":"sample"}\n'
                     if on_disk:
-                        # Blank CSV records and trailing JSON whitespace keep the same answer.
+                        # WHY: Padding forces a disk snapshot with the same single source record.
                         content += (b"\n" if suffix == "csv" else b" ") * fs.IMPORT_MEMORY_LIMIT
                     path.write_bytes(content)
                     records = _new_import_records(root)

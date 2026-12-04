@@ -60,7 +60,7 @@ from rapidtriage.artifacts.mobile.vendor import (
 from rapidtriage.core import files
 from rapidtriage.core.artifacts import run_artifact_collection
 
-# --- old code, verbatim (only the function names changed) ---------------------------------------
+# WHY: The renamed pre-cache functions preserve the reference rows and schema matrix for parity tests.
 
 
 def old_collect_mobile_export(path: Path, *, hint: Path | None = None, source_tool: str = "") -> Iterable[ArtifactRecord]:
@@ -468,8 +468,6 @@ def old_build_mobile_schema_compatibility_matrix(
     return matrix
 
 
-# --- helpers ------------------------------------------------------------------------------------
-
 EXPORT_COLUMNS = [
     "Timestamp", "From", "To", "Body", "Direction", "Service", "Chat ID", "Message ID", "Attachment", "Deleted",
     "App Version",
@@ -535,7 +533,7 @@ def old_code():
 
 
 def serialized_rows(records: Iterable[ArtifactRecord]) -> list[tuple[str, str]]:
-    # Collect every record first: a later row must not change an earlier one (shared templates).
+    # WHY: Collecting first exposes any later mutation of an earlier row’s nested schema fields.
     collected = list(records)
     return [(dumps(record.to_dict()), dumps_ordered(record.to_dict())) for record in collected]
 
@@ -770,7 +768,7 @@ class MessengerResolveParityTest(unittest.TestCase):
             for candidate in (
                 Path("exp/Cellebrite UFED/Messages.csv"),
                 Path("exp/sub/../Cellebrite UFED/Messages.csv"),
-                Path("EXP/cellebrite ufed/MESSAGES.csv"),  # same file on case-insensitive volumes
+                Path("EXP/cellebrite ufed/MESSAGES.csv"),
             ):
                 self.assert_same_export(candidate)
         finally:
@@ -834,7 +832,7 @@ class MessengerManifestParityTest(unittest.TestCase):
             ({}, {**message, "app_version": True}, ["#26"]),
             ({}, {**message, "app_version": 0.0}, ["#26"]),
             ({}, {**message, "app_version": -0.0}, ["#26"]),
-            ({}, {**message, "app_version": Path("odd")}, ["#26"]),  # not freezable: no cache
+            ({}, {**message, "app_version": Path("odd")}, ["#26"]),
             ({}, {**message, "app_version": "\x00rapidtriage-schema-matrix-source-index\x00"}, ["#26"]),
             ({}, {**message, "app_version": "\\u0000rapidtriage-schema-matrix-source-index\\u0000"}, ["#26"]),
             ({"source_tool": ""}, {**message, "service": "LINE", "risk_flags": []}, ["#26"]),

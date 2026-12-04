@@ -551,9 +551,7 @@ def build_mobile_vendor_export_report_grade_validation_plan(
     return payload
 
 
-# ``details`` keys the schema matrix reads. The matrix body sees only these (projected where it
-# only tests truthiness or one sub-key), so a row's matrix is a pure function of the cache key
-# built in ``build_mobile_schema_compatibility_matrix``. Reading a new key: list it here.
+# WHY: The schema cache key must include every detail field that can change the matrix.
 _SCHEMA_MATRIX_DETAIL_KEYS = (
     "service",
     "mobile_export_source_profile",
@@ -579,7 +577,6 @@ _SCHEMA_MATRIX_VALIDATION_KEYS = (
     "values_redacted",
     "secrets_extracted",
 )
-# Distinct matrix inputs kept per source; past this the cache restarts (costs time only).
 _SCHEMA_MATRIX_CACHE_LIMIT = 64
 
 

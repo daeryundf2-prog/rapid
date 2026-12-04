@@ -280,7 +280,7 @@ class _HashingReader(io.RawIOBase):
 
 def _export_version(info: os.stat_result) -> tuple[int, ...]:
     identity = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns)
-    # Windows stat and fstat can report different timestamps in st_ctime.
+    # WHY: On Windows, stat and fstat can return different st_ctime timestamps for the same export.
     return identity if os.name == "nt" else (*identity, info.st_ctime_ns)
 
 
@@ -298,7 +298,7 @@ def _open_export(path: Path, target: Path) -> Iterator[tuple[BinaryIO, tuple[int
 class _ExportSnapshot:
     def __init__(self, path: Path) -> None:
         self.path = path
-        # Run-scoped evidence paths memoize stat/resolve. Check citations against live entries.
+        # WHY: A run-scoped evidence path can cache its resolved target even after the link changes.
         self.target = Path(path).resolve()
         with _open_export(path, self.target) as (stream, self.version):
             reader = _HashingReader(stream)
@@ -317,7 +317,7 @@ class _ExportSnapshot:
             if version != self.checked_version:
                 matches = version == self.version
                 if not matches and version[2] == self.version[2]:
-                    # A replacement or a retargeted link may still cite byte-identical content.
+                    # WHY: A replacement with the same bytes can still support the original citation.
                     digest = hashlib.sha256()
                     with _open_export(self.path, target) as (stream, version):
                         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
@@ -327,7 +327,8 @@ class _ExportSnapshot:
             if self.matches:
                 return current
         except (OSError, RuntimeError):
-            pass  # A broken or changed link can still have a valid original citation.
+            # WHY: The original evidence file may still be reachable after its link breaks.
+            pass
 
         original = _SourcePath(self.target)
         try:
@@ -719,7 +720,7 @@ def build_record(
         source_cache=schema_matrix_cache,
     )
     if schema_matrix_cache is not None:
-        # Each returned record owns its editable nested fields, including on the first cache miss.
+        # WHY: Editing one row’s nested schema fields must leave the cached matrix intact.
         schema_compatibility_matrix = deepcopy(schema_compatibility_matrix)
     detail_payload.setdefault("mobile_schema_compatibility_matrix", schema_compatibility_matrix)
     detail_payload.setdefault(

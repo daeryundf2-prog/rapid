@@ -55,7 +55,7 @@ def _load_rows(path: Path, suffix: str, stream: TextIO | None = None) -> list[Ma
             return rows
     except OSError:
         if stream is not None:
-            # A snapshot caller owns the read and must see any I/O failure.
+            # WHY: The collector needs the snapshot read error to report unreadable evidence.
             raise
         return []
     except (csv.Error, json.JSONDecodeError):

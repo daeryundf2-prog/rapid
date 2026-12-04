@@ -133,7 +133,6 @@ FILE_NAME_RE = re.compile(r"^[^\\/:*?\"<>|\x00-\x1f]{1,200}\.[A-Za-z0-9]{1,6}$")
 ASCII_RUN_RE = re.compile(rb"[\x20-\x7e]{3,1024}")
 # UTF-16LE runs of ASCII and Hangul syllables (U+AC00-U+D7A3): Korean file names in log parameters.
 UTF16_RUN_RE = re.compile(rb"(?:[\x20-\x7e]\x00|[\x00-\xff][\xac-\xd7]){4,512}")
-# An ODL record is parsed only if it contains one of these (ASCII case-insensitive substring; see ``LogKeywordScan``).
 LOG_KEYWORDS = (b"upload", b"download", b"hydrat", b"delete", b"recycle", b"rename", b"move", b"share", b"sharing")
 SOURCE_SUFFIX_EXCLUDED = ("-wal", "-shm", "-journal")
 # URL-like row fields: credential query values are replaced, the raw value's sha256 kept in ``<field>_sha256``.
@@ -2029,8 +2028,8 @@ class LogKeywordScan:
 
     def __init__(self, body: bytes) -> None:
         self.lowered = body.lower()
-        self.found = [-1] * len(LOG_KEYWORDS)  # first occurrence at/after the last refresh start; len(body) + 1 = none
-        self.ends = [0] * len(LOG_KEYWORDS)  # found + len(keyword)
+        self.found = [-1] * len(LOG_KEYWORDS)
+        self.ends = [0] * len(LOG_KEYWORDS)
         self.nearest = -1
         self.first_end = 0
 
@@ -2048,7 +2047,7 @@ class LogKeywordScan:
                     ends[index] = position + len(keyword)
             self.nearest = min(found)
             self.first_end = min(ends)
-        # The occurrence ending first among those starting at/after ``start`` decides whether one fits before ``limit``.
+        # WHY: A keyword counts only when all its bytes fit inside this ODL record.
         return self.first_end <= limit
 
 

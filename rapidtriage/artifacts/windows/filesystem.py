@@ -5591,8 +5591,7 @@ class _ImportSnapshot:
         self.sha256 = digest.hexdigest()
 
     def refresh_indexed_growth(self, source_path: Path) -> None:
-        # An admitted CSV may grow between rows. Reopen only the original
-        # object under its observed live identity, and publish no trusted hash.
+        # WHY: The original CSV digest no longer describes the file after bytes are appended.
         info = source_path.stat()
         live = _import_source_version(info)
         if (live[:2] == self.version[:2] and info.st_size > self.version[2]
@@ -5612,7 +5611,8 @@ def _import_rows(path: Path, stream: BinaryIO) -> Generator[Mapping[str, object]
         else:
             yield from _json_rows(path, text.read())
     finally:
-        text.detach()  # The caller owns the snapshot or evidence descriptor.
+        # WHY: The caller owns the snapshot bytes and can read them again after decoding.
+        text.detach()
 
 
 def _collect_import_records(path: Path, family: str, root: Path) -> Iterable[ArtifactRecord]:
@@ -5631,8 +5631,7 @@ def _collect_import_records(path: Path, family: str, root: Path) -> Iterable[Art
             with closing(_ImportSnapshot(path, version, scratch)) as snapshot:
                 hashes = file_hashes(snapshot)
                 if not snapshot.sha256:
-                    # A transient hash read can still yield unverified rows. Capture
-                    # their bytes and compare any later successful retry to that digest.
+                    # WHY: A later hash read can cite these rows only if its digest matches the snapshot digest.
                     with path.open("rb") as raw:
                         snapshot.capture(raw)
                 start = next_index
@@ -5646,8 +5645,8 @@ def _collect_import_records(path: Path, family: str, root: Path) -> Iterable[Art
                                 hashes = retry
                         if not _import_paths_match(path, source_path, version):
                             if next_index and collection_index.index_for(path) is None:
-                                # Resume by ordinal only if the replacement covers the
-                                # rows still pending in this immutable snapshot.
+                                # WHY: Pending source records would be lost if a shorter replacement counted
+                                # as complete.
                                 minimum_rows = max(minimum_rows, index + 1 + sum(1 for _ in rows))
                             break
                         next_index = index + 1
@@ -5684,8 +5683,6 @@ def _collect_import_records(path: Path, family: str, root: Path) -> Iterable[Art
             reason = exc.strerror or str(exc)
             error_number = exc.errno
             break
-        # Reopen the new version and replay up to the next ordinal. Bound retries
-        # at one per ordinal if the file keeps changing without any progress.
         if stalled_at == next_index:
             break
         stalled_at = next_index
@@ -6339,12 +6336,12 @@ def truthy(value: object) -> bool:
 
 def _import_source_version(info: os.stat_result) -> tuple[int, ...]:
     key = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns)
-    # Windows path stat and descriptor fstat have different st_ctime semantics.
+    # WHY: On Windows, stat and fstat can return different st_ctime timestamps for the same export.
     return key if os.name == "nt" else (*key, info.st_ctime_ns)
 
 
 def _import_paths_match(path: Path, source_path: Path, version: tuple[int, ...]) -> bool:
-    # os.stat bypasses the run-scoped directory entry memo on a provider path.
+    # WHY: A provider path can cache its stat result even after the evidence file has been replaced.
     return _import_source_version(os.stat(path)) == version and (
         path == source_path or _import_source_version(source_path.stat()) == version
     )

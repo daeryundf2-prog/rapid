@@ -33,8 +33,7 @@ from tests.test_parser_quality_registry import (
     shell_volume,
 )
 
-# Verbatim pre-change copy of collect_native_shellbag_hive / iter_bagmru_entries /
-# _node_slot / _shellbag_entry_record (``path.resolve()`` per entry row, twice).
+# WHY: The copied pre-change ShellBag functions provide the reference artifact paths for parity checks.
 OLD_SHELLBAGS_SOURCE = r'''
 def collect_native_shellbag_hive(path: Path, *, context: object = None) -> Iterable[ArtifactRecord]:
     """Walk every Shell/ShellNoRoam BagMRU tree of a user hive and decode each slot."""
@@ -346,7 +345,6 @@ def _shellbag_entry_record(
 
 def _old_shellbags_namespace() -> dict[str, object]:
     namespace = dict(vars(shellbags))
-    # Trusted constant: the verbatim old functions, bound to the live module's globals.
     exec(compile(OLD_SHELLBAGS_SOURCE, "<old-shellbags>", "exec"), namespace)  # noqa: S102
     return namespace
 
@@ -363,7 +361,7 @@ def old_resolve_content_file(webcache_path: Path, secure_dirs: str, directory_in
     name = secure_dirs[directory_index * 8 : (directory_index + 1) * 8]
     if not safe_component(name) or not safe_component(file_name):
         return None
-    local = webcache_path.parent.parent  # …\AppData\Local\Microsoft\Windows
+    local = webcache_path.parent.parent
     for base in (local / "INetCache" / "IE", local / "Temporary Internet Files" / "Content.IE5"):
         candidate = base / name / file_name
         try:
@@ -400,7 +398,7 @@ def shellbag_hive(*, folders: int = 3, bagmru: bool = True) -> bytes:
             if index % 2 == 0:
                 child.key(str(index))
         child.value("MRUListEx", REG_BINARY, mru_list_ex(list(range(folders))))
-        node.key("3")  # child key without a value
+        node.key("3")
         root.path(r"Software\Microsoft\Windows\Shell\Bags\1\Shell")
     else:
         root.path(r"Software\Microsoft\Windows\CurrentVersion\Run").value("x", REG_BINARY, b"\x00")
@@ -431,7 +429,7 @@ class ShellbagsResolveOnceParityTests(unittest.TestCase):
             target.write_bytes(shellbag_hive(folders=5))
             linked_dir = Path(temp) / "mount"
             linked_dir.symlink_to(Path(temp) / "evidence", target_is_directory=True)
-            linked_file = Path(temp) / "ntuser.dat"  # odd casing, symlink to another name
+            linked_file = Path(temp) / "ntuser.dat"
             linked_file.symlink_to(target)
             for path in (linked_dir / "Users" / "bob" / "UsrClass.dat", linked_file, Path(temp) / "mount" / ".." / "evidence" / "Users" / "bob" / "UsrClass.dat"):
                 records = self.assert_parity(path)
@@ -502,7 +500,7 @@ class WebcacheBaseResolveOnceParityTests(unittest.TestCase):
             (local / "INetCache").mkdir(parents=True)
             (local / "INetCache" / "IE").symlink_to(local / "INetCache" / "IE")
             base = None
-        else:  # missing INetCache entirely
+        else:
             base = None
         if base is not None:
             (base / "ABCD1234").mkdir()
@@ -537,7 +535,7 @@ class WebcacheBaseResolveOnceParityTests(unittest.TestCase):
                     if link.is_symlink():
                         link.unlink()
                     else:
-                        link.rmdir()  # Remove the junction, preserving its target.
+                        link.rmdir()
                     _link_cache_directory(link, root / version)
                 *_, fields = map_container_row(
                     database, "browser-cache-entry", "Content", row, secure_dirs="ABCD1234", base_dirs=bases
@@ -552,7 +550,7 @@ class WebcacheBaseResolveOnceParityTests(unittest.TestCase):
             if sys.platform == "win32":
                 self.assert_retargeted_content_hashes()
             else:
-                # Exercise the same directory redirection and hash checks on POSIX.
+                # WHY: A POSIX directory symlink lets the hash assertions read both sets of target bytes.
                 winapi = mock.Mock()
                 winapi.CreateJunction.side_effect = lambda target, link: os.symlink(target, link, target_is_directory=True)
                 with mock.patch.dict(sys.modules, {"_winapi": winapi}):

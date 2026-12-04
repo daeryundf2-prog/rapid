@@ -30,7 +30,7 @@ from tests.cloud_sync_fixtures import (
     odl_record,
 )
 
-# Verbatim copy of the former pattern.
+# WHY: The original byte regex defines the per-record matches that the optimized scan must preserve.
 OLD_LOG_KEYWORD_RE = re.compile(rb"(?i)upload|download|hydrat|delete|recycle|rename|move|shar(?:e|ing)")
 
 
@@ -55,7 +55,6 @@ def new_hits(body: bytes, cap: int) -> list[int]:
 
 KEYWORDS = (b"upload", b"download", b"hydrat", b"delete", b"recycle", b"rename", b"move", b"share", b"sharing")
 NEAR_MISSES = (b"uploa", b"ownload", b"hydra", b"delet", b"recycl", b"renam", b"mov", b"shar", b"sharin", b"sharng", b"shared")
-# Non-ASCII look-alikes: UTF-8 long s (folds to "s" only in str regexes), Kelvin sign, dotted I, Latin-1 bytes, UTF-16LE text.
 NON_ASCII = ("ſhare".encode(), "\u212aelvin".encode(), "İ".encode(), "MOVE".encode("utf-16-le"), b"\xc0\xdf\xe9\xff", b"\x80\x9f")
 
 
@@ -64,7 +63,7 @@ def random_case(rng: random.Random, word: bytes) -> bytes:
 
 
 def random_body(rng: random.Random) -> bytes:
-    parts = [rng.choice((b"", b"prefix-upload-", random_case(rng, rng.choice(KEYWORDS))))]  # bytes before the first record
+    parts = [rng.choice((b"", b"prefix-upload-", random_case(rng, rng.choice(KEYWORDS))))]
     for _ in range(rng.randrange(0, 40)):
         parts.append(ODL_RECORD_SIGNATURE)
         for _ in range(rng.randrange(0, 8)):
@@ -76,7 +75,7 @@ def random_body(rng: random.Random) -> bytes:
             elif kind < 0.45:
                 parts.append(rng.choice(NON_ASCII))
             elif kind < 0.5:
-                parts.append(ODL_RECORD_SIGNATURE[: rng.randrange(1, 8)])  # partial signature, not a boundary
+                parts.append(ODL_RECORD_SIGNATURE[: rng.randrange(1, 8)])
             else:
                 parts.append(bytes(rng.randrange(256) for _ in range(rng.randrange(0, 12))))
     return b"".join(parts)
@@ -92,7 +91,7 @@ class OdlKeywordParityTests(unittest.TestCase):
         self.assertEqual(first, second)
 
     def test_every_byte_value_at_every_keyword_position(self) -> None:
-        # Case folding: a bytes (?i) regex folds A-Z only, as bytes.lower() does; every other byte must match only itself.
+        # WHY: The original byte regex folds only ASCII letters, including when the input contains UTF-8.
         for keyword in KEYWORDS:
             for upper in (False, True):
                 base = keyword.upper() if upper else keyword
@@ -110,9 +109,9 @@ class OdlKeywordParityTests(unittest.TestCase):
             b"",
             b"no signature but upload",
             b"UPLOAD before" + sig + b"nothing here" + sig + b"DownLoad",
-            sig + b"xxupl" + sig + b"oadxx",  # keyword split by a record boundary: neither record matches
+            sig + b"xxupl" + sig + b"oadxx",
             sig + b"sharing" + sig + b"shareing" + sig + b"sharng" + sig + b"SHARiNG",
-            sig + b"downloadupload" + sig + b"removemove" + sig + b"recyclerename",  # adjacent/overlapping keywords
+            sig + b"downloadupload" + sig + b"removemove" + sig + b"recyclerename",
             sig + b"xxxxxxxxxxmove" + sig + b"movexxxxxxxxxx" + sig + b"xxxxx\xc5\xbfhare",
             sig * 5 + b"delete",
             sig + b"hydrat" * 50 + sig + b"a" * 100 + b"Rename",
