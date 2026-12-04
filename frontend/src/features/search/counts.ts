@@ -82,14 +82,14 @@ export function useSearchCounts(runId: string | null, queries: readonly string[]
   });
 }
 
-/** Total of the search grid's query (null while unknown, and for a search the scan answers). */
+/** WHY: the search/count response schema distinguishes an exact total from a count stopped at its cap. */
 export function useSearchTotal(
   runId: string | null,
   query: Pick<CollectionQuery, "ref" | "search" | "extension">,
-): number | null {
+): SearchCount | undefined {
   const spec = query.ref.id === "search" && query.search?.keywords.length ? query.search : undefined;
   const plan = spec ? searchPlan(spec, query.extension) : null;
   const countable = useCountableRun(plan?.kind === "index" ? runId : null);
   const counted = useQuery(countQuery(countable, plan?.kind === "index" ? plan.q : null));
-  return counted.data?.count ?? null;
+  return counted.data;
 }

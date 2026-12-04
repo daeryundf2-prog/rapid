@@ -69,6 +69,7 @@ export interface CollectionQueryResult {
   total: number | null;
   /** Total counted by a separate request (search): shown, never used to size or page the list. */
   countedTotal: number | null;
+  countedTotalExact: boolean;
   /** Number of server pages (1 for whole collections); null while total is unknown. */
   pageCount: number | null;
   /** Pages currently loaded. */
@@ -222,7 +223,7 @@ export function useCollectionQuery(
   const pageSize = query.limit > 0 ? query.limit : PAGE_SIZE;
   const revision = useArtifactRunRevision(query.ref.id === "artifacts" ? runId : null);
   const baseKey = collectionQueryKey(runId, query, pageSize, revision);
-  const countedTotal = useSearchTotal(runId, query);
+  const searchCount = useSearchTotal(runId, query);
   const keyString = JSON.stringify(baseKey);
 
   const [wantedState, setWantedState] = useState<{ key: string; pages: number[] }>({
@@ -491,7 +492,8 @@ export function useCollectionQuery(
     def,
     pageSize,
     total,
-    countedTotal,
+    countedTotal: searchCount?.count ?? null,
+    countedTotalExact: searchCount?.exact === true && searchCount.count !== null,
     pageCount,
     pagesLoaded: mappedByPage.size,
     loadedCount: unfilteredRows.length,

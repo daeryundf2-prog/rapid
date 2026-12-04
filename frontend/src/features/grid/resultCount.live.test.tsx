@@ -2,9 +2,16 @@ import { act, cleanup, screen } from "@testing-library/react";
 import { StrictMode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { LiveRegion } from "../../a11y";
-import { ANNOUNCE_DEBOUNCE_MS, ANNOUNCE_HOLD_MS, resetAnnouncer } from "../../a11y/announcer";
+import {
+  ANNOUNCE_DEBOUNCE_MS,
+  ANNOUNCE_HOLD_MS,
+  getAnnouncerSnapshot,
+  resetAnnouncer,
+  subscribeAnnouncer,
+} from "../../a11y/announcer";
 import { useAppStore } from "../../state/store";
 import { openStage } from "../stages/stages";
+import { useGridLocalStore } from "./adapter";
 import { DataGrid } from "./DataGrid";
 import {
   filesHandler,
@@ -143,5 +150,68 @@ it("announces the cached UTC list when returning from Seoul with off-hours activ
   } finally {
     grid.unmount();
     useAppStore.setState({ route: previousRoute });
+  }
+});
+
+function recordPoliteMessages() {
+  const messages: string[] = [];
+  const stop = subscribeAnnouncer(() => {
+    const message = getAnnouncerSnapshot().polite.trim();
+    if (message) messages.push(message);
+  });
+  return { messages, stop };
+}
+
+it("shows the first index page immediately and announces the confirmed total once", async () => {
+  let release!: () => void;
+  const countReady = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  useGridLocalStore
+    .getState()
+    .setRoute({ collection: { id: "search" }, search: { keywords: ["sample"], mode: "exact" } });
+  installFetch({
+    "/search/index": () => jsonResponse({ status: "ready", doc_count: 1200 }),
+    "/search/count": async () => {
+      await countReady;
+      return jsonResponse({ items: [{ count: 900, count_exact: true }] });
+    },
+    "/search/query": async (_, init) => {
+      const { cursor, limit } = JSON.parse(String(init?.body)).page;
+      if (cursor) await countReady;
+      const start = Number(cursor ?? 0);
+      const end = Math.min(900, start + limit);
+      return jsonResponse({
+        rows: Array.from({ length: end - start }, (_, i) => ({
+          doc_id: start + i,
+          collection: "files",
+          locator: `/candidates/${start + i}`,
+        })),
+        page: { next_cursor: end < 900 ? String(end) : null },
+        elapsed_ms: 7,
+      });
+    },
+  });
+  const { messages, stop } = recordPoliteMessages();
+  try {
+    renderWithClient(
+      <>
+        <LiveRegion />
+        <DataGrid />
+      </>,
+    );
+    const count = screen.getByTestId("filter-result-count");
+    await advance(10);
+    await advance(ANNOUNCE_DEBOUNCE_MS.polite);
+    expect(count.textContent).toBe("250건");
+    await act(async () => release());
+    await advance(10);
+    await advance(ANNOUNCE_DEBOUNCE_MS.polite);
+    expect(count.textContent).toBe("900건");
+    expect(screen.getByTestId("live-polite").textContent?.trim()).toBe("900건 · 색인 · 7ms");
+    expect(messages).toEqual(["900건 · 색인 · 7ms"]);
+  } finally {
+    release();
+    stop();
   }
 });
