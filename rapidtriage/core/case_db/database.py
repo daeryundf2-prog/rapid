@@ -13,6 +13,7 @@ from pathlib import Path
 
 from ..artifact_profiles import iter_artifact_output_row_views
 from ..artifact_store import read_jsonl_artifacts, validate_artifact_record
+from ..docs import OFFICE_SEARCH_TEXT_KINDS, OFFICE_SEARCH_TEXT_VERSION
 from ..json_stream import JsonStreamError, iter_array_items
 from ..recovery import (
     is_deleted_candidate_kind,
@@ -1954,6 +1955,7 @@ class CaseDatabase:
         rows = iter_output_member(outputs, "docs", "candidates")
         texts = iter(document_texts) if document_texts is not None else None
         count = 0
+        office_text_imported = False
         self._report_import("docs", 0, force=True)
         with self.connect() as connection, CitationAllocator(connection, case_id, "indexed_document") as citations:
             for row in rows:
@@ -1975,6 +1977,8 @@ class CaseDatabase:
                 # (external content): store NFC so the index, snippet() and
                 # 'rebuild' all see the same composed text (NFD Korean names).
                 body = normalize_nfc(body)
+                if body and kind in OFFICE_SEARCH_TEXT_KINDS:
+                    office_text_imported = True
                 title = normalize_nfc(path.name)
                 cursor = connection.execute(
                     """
@@ -2029,6 +2033,11 @@ class CaseDatabase:
                 count += 1
                 commit_periodically(connection, count, citations)
                 self._report_import("docs", count)
+            if office_text_imported:
+                connection.execute(
+                    "INSERT INTO schema_info (key, value) VALUES (?, ?)",
+                    (f"office_text_revision:{evidence_source_id}", OFFICE_SEARCH_TEXT_VERSION),
+                )
         return count
 
     def _import_artifacts(self, case_id: str, evidence_source_id: int, outputs: Mapping[str, object]) -> int:

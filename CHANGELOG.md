@@ -587,6 +587,9 @@
 
 ### Fixed
 
+- Unified Search marks old Office text indexes stale and rebuilds affected DOCX
+  and spreadsheet body text from available evidence without rewriting the case DB.
+
 - Integration of #122, #123, #125, #131, #150 and #154: `--replay-audit` restores
   the media hash profile a run records (old audits replay the full profile;
   other collector options are still refused); evidence rows carry one

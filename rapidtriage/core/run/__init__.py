@@ -73,6 +73,7 @@ from ..disk_image import (
     is_raw_image_path,
 )
 from ..docs import (
+    OFFICE_SEARCH_TEXT_VERSION,
     build_manifest,
     build_manifest_summary,
     provider_progress_key,
@@ -2258,8 +2259,8 @@ def run_stage_reuse_bindings(
     files = {**docs, "known_good": dict(known_good)}
     # The docs stage also produces the index. Invalidate old search text and its
     # consumers without disturbing file extraction or artifact checkpoints.
-    docx_search_semantics = {"docx_search_semantics": "separate-revisions-and-fields-v2"}
-    doc_search = {**docs, **docx_search_semantics}
+    office_search_semantics = {"office_search_text_version": OFFICE_SEARCH_TEXT_VERSION}
+    doc_search = {**docs, **office_search_semantics}
     # Derived media fields changed meaning without a collector option (DERIVED_SEMANTICS_VERSION):
     # the media stage and every stage built from it never reuse a checkpoint from before.
     media_semantics = {"media_semantics": DERIVED_SEMANTICS_VERSION} if "media-image" in artifact_kinds else {}
@@ -2276,7 +2277,7 @@ def run_stage_reuse_bindings(
     manifest = {
         **common, "artifact_kinds": list(artifact_kinds), "collector_options": options_by_kind, **media_semantics,
     }
-    downstream = {**files, "manifest": manifest, **docx_search_semantics}
+    downstream = {**files, "manifest": manifest, **office_search_semantics}
     stage_options.update(
         {
             "manifest": manifest,

@@ -52,6 +52,7 @@ from ..artifact_profiles import (
     read_artifact_output_head,
     resolve_records_path,
 )
+from ..docs import OFFICE_SEARCH_TEXT_KINDS, OFFICE_SEARCH_TEXT_VERSION
 from ..json_stream import JsonStreamError, iter_array_items
 from .schema import (
     BUILDING_SUFFIX,
@@ -965,9 +966,11 @@ def load_document_bodies(case_db: Path | None) -> dict[str, tuple[str, bool]]:
         return bodies
     try:
         rows = connection.execute(
-            "SELECT f.path, substr(d.body, 1, ?), length(d.body) > ? FROM indexed_document d JOIN file_record f ON f.id = d.file_record_id "
-            "WHERE d.source_type = 'document'",
-            (TEXT_MAX_CHARS, TEXT_MAX_CHARS),
+            "SELECT f.path, substr(d.body, 1, ?), length(d.body) > ? "
+            "FROM indexed_document d JOIN file_record f ON f.id = d.file_record_id "
+            "LEFT JOIN schema_info s ON s.key = 'office_text_revision:' || d.evidence_source_id "
+            "WHERE d.source_type = 'document' AND (d.field_name NOT IN (?, ?, ?) OR s.value = ?)",
+            (TEXT_MAX_CHARS, TEXT_MAX_CHARS, *OFFICE_SEARCH_TEXT_KINDS, OFFICE_SEARCH_TEXT_VERSION),
         )
         for path, body, cut in rows:
             if path and body:
@@ -977,6 +980,24 @@ def load_document_bodies(case_db: Path | None) -> dict[str, tuple[str, bool]]:
     finally:
         connection.close()
     return bodies
+
+def _legacy_empty_office_source(path: str, kind: str, status: object, summary: Mapping[str, object]) -> bool:
+    if kind not in OFFICE_SEARCH_TEXT_KINDS or status != "no-text" or not path:
+        return False
+    source = summary.get("source")
+    analysis_root = source.get("analysis_root") if isinstance(source, Mapping) else None
+    try:
+        resolved = Path(path).resolve()
+        return any(
+            isinstance(root, str) and root and resolved.is_relative_to(Path(root).resolve())
+            for root in (summary.get("root"), summary.get("scan_scope_root"), analysis_root)
+        )
+    except (OSError, RuntimeError):
+        return False
+
+
+def _requires_office_text_rebuild(meta: Mapping[str, object], summary: Mapping[str, object]) -> bool:
+    return meta.get("office_text_revision") != OFFICE_SEARCH_TEXT_VERSION and "docs" in run_outputs(summary)
 
 
 def extract_document_body(path: str, kind: str) -> tuple[str, bool] | None:
@@ -1297,8 +1318,9 @@ def build_search_index(
     output_dir = Path(output_dir)
     target = Path(index_path) if index_path is not None else output_dir / INDEX_FILE_NAME
     if mode == "incremental":
-        if not target.is_file() or (index_meta(target) or {}).get("index_version") != INDEX_VERSION:
-            mode = "full"  # nothing (or an older format) to update: build everything
+        meta = (index_meta(target) or {}) if target.is_file() else {}
+        if meta.get("index_version") != INDEX_VERSION or _requires_office_text_rebuild(meta, summary):
+            mode = "full"  # WHY: existing document evidence can't be refreshed by analysis-only updates.
         else:
             return _build_incremental(output_dir, summary, target, list(analysis_ids or []), hooks, domain_of or default_domain_of, started, load_state)
     if mode != "full":
@@ -1339,8 +1361,10 @@ def build_search_index(
                     continue
                 path = str(row.get("path") or "")
                 loaded = bodies.get(os.path.normcase(path))
-                if loaded is None and row.get("text_status") == "ok":
-                    loaded = extract_document_body(path, str(row.get("kind") or ""))
+                kind = str(row.get("kind") or "")
+                status = row.get("text_status")
+                if loaded is None and (status == "ok" or _legacy_empty_office_source(path, kind, status, summary)):
+                    loaded = extract_document_body(path, kind)
                     if loaded is None:
                         ctx.skipped["doc-body-unavailable"] += 1
                 body, body_cut = loaded if loaded is not None else (None, False)
@@ -1398,6 +1422,7 @@ def build_search_index(
             {
                 "index_version": INDEX_VERSION,
                 "flatten_version": FLATTEN_VERSION,
+                "office_text_revision": OFFICE_SEARCH_TEXT_VERSION,
                 "build_id": build_id,
                 "built_at": built_at,
                 "run_id": run_id,
@@ -1653,6 +1678,8 @@ def stale_reasons(meta: Mapping[str, object], summary: Mapping[str, object], out
     reasons: list[str] = []
     if meta.get("index_version") != INDEX_VERSION or meta.get("flatten_version") != FLATTEN_VERSION:
         reasons.append("색인 형식이 바뀌었습니다. 다시 만드세요")
+    if _requires_office_text_rebuild(meta, summary):
+        reasons.append("Office 문서 검색 텍스트 형식이 바뀌었습니다. 색인을 다시 만드세요")
     if meta.get("source_summary_sha256") != summary_sha256(summary):
         reasons.append("런 출력 목록이 바뀌었습니다")
     sources = meta.get("sources") if isinstance(meta.get("sources"), Mapping) else {}
