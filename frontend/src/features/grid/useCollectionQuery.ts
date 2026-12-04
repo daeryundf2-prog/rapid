@@ -24,6 +24,7 @@ import { collectionDef } from "./columns";
 import { promotedColumn } from "./columns/fieldColumns";
 import { overlayReview, useReviewMap } from "./reviewMap";
 import type { CollectionDef, ColumnSpec } from "./types";
+import { filteredCount, type GridCount, resolveGridCount } from "./useGridAnnouncement";
 
 /** Server page size (plan: 250). */
 export const PAGE_SIZE = 250;
@@ -69,6 +70,8 @@ export interface CollectionQueryResult {
   total: number | null;
   /** Total counted by a separate request (search): shown, never used to size or page the list. */
   countedTotal: number | null;
+  result: GridCount;
+  fetchingFirstPage: boolean;
   /** Number of server pages (1 for whole collections); null while total is unknown. */
   pageCount: number | null;
   /** Pages currently loaded. */
@@ -222,7 +225,6 @@ export function useCollectionQuery(
   const pageSize = query.limit > 0 ? query.limit : PAGE_SIZE;
   const revision = useArtifactRunRevision(query.ref.id === "artifacts" ? runId : null);
   const baseKey = collectionQueryKey(runId, query, pageSize, revision);
-  const countedTotal = useSearchTotal(runId, query);
   const keyString = JSON.stringify(baseKey);
 
   const [wantedState, setWantedState] = useState<{ key: string; pages: number[] }>({
@@ -282,7 +284,17 @@ export function useCollectionQuery(
 
   const pageData: (RawPage | undefined)[] = results.map((r) => r.data);
   const firstData = pageData[0];
-  const total0 = pageData.find((d) => d && d.total !== null)?.total ?? gateTotal;
+  const searchCount = useSearchTotal(runId, query, firstData);
+  const currentPages =
+    firstData?.backend === "index"
+      ? pageData.filter(
+          (page) =>
+            page?.backend === "index" &&
+            page.indexBuild === firstData.indexBuild &&
+            (page.indexRequestedAt ?? 0) >= (firstData.indexRequestedAt ?? 0),
+        )
+      : pageData;
+  const total0 = currentPages.find((d) => d && d.total !== null)?.total ?? gateTotal;
   const signature = `${firstPass.join(",")}|${results.map((r) => r.dataUpdatedAt).join(",")}`;
 
   // Stored review state (case DB) overlays rows by run-output locator; the review board is the map itself.
@@ -452,6 +464,17 @@ export function useCollectionQuery(
       : typeof metaMatched === "number"
         ? metaMatched
         : null;
+  const confirmed = currentPages.find((page) => page?.confirmedTotal != null)?.confirmedTotal;
+  const pageTotal =
+    firstData?.confirmedTotal ??
+    (firstData?.backend === "index" ? firstData.total : null) ??
+    confirmed ??
+    (currentPages.some((page) => page?.truncated) ? null : serverTotal);
+  const reviewLimited = currentPages.some((page) => page?.reviewMarksTruncated);
+  const serverCount = resolveGridCount(pageTotal, serverTotal, searchCount, reviewLimited);
+  const result = clientFiltering
+    ? filteredCount(serverCount, unfilteredRows.length, loadedRows.length)
+    : serverCount;
   const capped = clientFiltering && def.source === "paged" && canLoadMore;
   const filtering = hasActiveFilters(filters);
   useEffect(() => {
@@ -491,7 +514,9 @@ export function useCollectionQuery(
     def,
     pageSize,
     total,
-    countedTotal,
+    countedTotal: reviewLimited ? null : (searchCount?.count ?? null),
+    result,
+    fetchingFirstPage: results[0]?.isFetching ?? false,
     pageCount,
     pagesLoaded: mappedByPage.size,
     loadedCount: unfilteredRows.length,

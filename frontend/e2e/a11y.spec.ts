@@ -485,3 +485,29 @@ test("viewer-families: the viewer window, the 조건 panel and shown empty famil
   expect(await audit(page)).toEqual([]);
   await popup.close();
 });
+
+test("leaving Files before its count is announced keeps the Process stage name", async ({ page }) => {
+  const start = new Date("2026-01-01T00:00:00Z");
+  await page.clock.install({ time: start });
+  await openRoute(page, "process");
+  await page.clock.pauseAt(new Date(start.getTime() + 60_000));
+  await page.keyboard.press("Alt+3");
+  const row = page.getByRole("grid").locator('[data-index="0"]');
+  await expect
+    .poll(
+      async () => {
+        await page.clock.runFor(10);
+        return row.isVisible();
+      },
+      { intervals: [20], timeout: 20_000 },
+    )
+    .toBe(true);
+  const polite = page.getByTestId("live-polite");
+  await expect(polite).not.toContainText("건 ·");
+  await page.keyboard.press("Alt+2");
+  await expect(page.locator("#stage-heading")).toHaveText("처리");
+  await page.clock.runFor(160);
+  await expect(polite).toHaveText("단계: 처리");
+  await page.clock.runFor(900);
+  await expect(polite).toHaveText("단계: 처리");
+});

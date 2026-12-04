@@ -39,6 +39,7 @@ async function indexPage(
   query: SearchPageQuery,
   signal: AbortSignal | undefined,
 ): Promise<{ readonly page: RawPage; readonly warnings: readonly string[] }> {
+  const indexRequestedAt = Date.now();
   const key = `${runId}\u0000${q}`;
   const known = cursors.get(key) ?? new Map<number, string>();
   cursors.set(key, known);
@@ -58,10 +59,21 @@ async function indexPage(
       signal,
     );
     if (!skipped.nextCursor || skipped.rows.length === 0) {
-      const total = position + skipped.rows.length;
+      const total = skipped.nextCursor || skipped.truncated ? null : position + skipped.rows.length;
       const { truncated, elapsedMs, warnings } = skipped;
       return {
-        page: { rows: [], total, offset: query.offset, backend: "index", truncated, elapsedMs },
+        page: {
+          rows: [],
+          total,
+          confirmedTotal: skipped.reviewMarksTruncated ? null : skipped.confirmedTotal,
+          reviewMarksTruncated: skipped.reviewMarksTruncated,
+          indexBuild: skipped.indexBuild,
+          indexRequestedAt,
+          offset: query.offset,
+          backend: "index",
+          truncated,
+          elapsedMs,
+        },
         warnings,
       };
     }
@@ -77,7 +89,11 @@ async function indexPage(
     page: {
       rows: page.rows,
       // The last page fixes the total; before that it comes from the count request.
-      total: hasMore ? null : end,
+      total: page.nextCursor || page.truncated ? null : end,
+      confirmedTotal: page.reviewMarksTruncated ? null : page.confirmedTotal,
+      reviewMarksTruncated: page.reviewMarksTruncated,
+      indexBuild: page.indexBuild,
+      indexRequestedAt,
       offset: query.offset,
       backend: "index",
       truncated: page.truncated,
@@ -105,12 +121,15 @@ function scanUrl(runId: string, spec: SearchSpec, extensions: readonly string[])
 async function scanAll(url: string, signal: AbortSignal | undefined): Promise<RawPage> {
   const payload = await api<Record<string, unknown>>(url, { signal });
   const rows = Array.isArray(payload.matches) ? payload.matches.filter(isRecord) : [];
+  const incompleteSource =
+    isRecord(payload.scanned) &&
+    Object.values(payload.scanned).some((source) => isRecord(source) && source.complete === false);
   return {
     rows,
     total: rows.length,
     offset: 0,
     backend: typeof payload.backend === "string" ? payload.backend : "scan",
-    truncated: payload.truncated === true,
+    truncated: payload.truncated === true || incompleteSource || rows.length >= SCAN_LIMIT,
     elapsedMs: typeof payload.elapsed_ms === "number" ? payload.elapsed_ms : 0,
   };
 }

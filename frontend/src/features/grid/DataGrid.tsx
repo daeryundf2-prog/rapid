@@ -36,11 +36,12 @@ import type { CommandContext } from "../../contracts/command";
 import { Icon } from "../../icons";
 import { useTimezone } from "../../state/hooks";
 import { emit, gridSorted, surfaceOf } from "../../telemetry/telemetry";
-import { headerZone } from "../../utils/time";
+import { headerZone, zoneName } from "../../utils/time";
 import { runCommandId } from "../analysis/commands";
 import { setColumnFilter } from "../filters/columnFilters";
 import type { FilterBarVariant } from "../filters/FilterBar";
 import { useFilterStore } from "../filters/filterStore";
+import { hasClock } from "../filters/rowConditions";
 import { noteKindTypeCounts, useCatalog } from "../flags/catalog";
 import { flagsPartialNotice, flagsUnavailableReason, mergedKindNode, policyAbsences } from "../tree/model";
 import { useDensity, useGridLocalStore, useRoute, useSelection, useToast, useViewerTarget } from "./adapter";
@@ -86,7 +87,6 @@ import {
   indexFromRef,
   matchesFilter,
   priorityHiddenColumns,
-  resultSentence,
   serverPathFilter,
   uniformColumns,
 } from "./gridUtils";
@@ -105,6 +105,7 @@ import {
   SORT_POLL_MS,
   useCollectionQuery,
 } from "./useCollectionQuery";
+import { filteredCount, useGridAnnouncement } from "./useGridAnnouncement";
 import "./grid.css";
 
 interface RowValueReader {
@@ -437,7 +438,7 @@ export function DataGrid(props: DataGridProps = {}) {
   const [tagPromptOpen, setTagPromptOpen] = useState(false);
   const [extractResult, setExtractResult] = useState<RunExtractResult | null>(null);
   /** Last server-sort refusal ("unsupported"), shown in the sort status line until the next sort. */
-  const [sortNotice, setSortNotice] = useState<string | null>(null);
+  const [sortNotice, setSortNotice] = useState<{ identity: string | null; reason: string } | null>(null);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   // Visible grid width (for fitColumnWidths); 0 until measured (and in jsdom).
@@ -1262,24 +1263,10 @@ export function DataGrid(props: DataGridProps = {}) {
   // One polite sentence per result of a query the analyst asked for (collection, filters, sort).
   // Background refetches (job polling, review overlays) that only change the count stay silent,
   // and the elapsed time is not part of the key.
-  const resultCount = compactMode ? displayCount : (cq.total ?? cq.countedTotal ?? displayCount);
-  const filterSig = useFilterStore((s) => JSON.stringify(s.filters));
-  const querySig = `${runId}|${collectionKey}|${q}|${routeSort ? `${routeSort.key}:${routeSort.order}` : ""}|${filterSig}`;
-  const announcedFor = useRef("");
-  const elapsedRef = useRef(cq.elapsedMs);
-  elapsedRef.current = cq.elapsedMs;
-  useEffect(() => {
-    if (cq.isLoading || !runId || announcedFor.current === querySig) return;
-    announcedFor.current = querySig;
-    announce(resultSentence(resultCount, cq.backend, elapsedRef.current));
-  }, [cq.isLoading, runId, querySig, resultCount, cq.backend]);
-
-  const lastToast = toast.toasts.at(-1);
-  useEffect(() => {
-    if (lastToast)
-      announce(lastToast.message, { politeness: lastToast.tone === "error" ? "assertive" : "polite" });
-  }, [lastToast]);
-
+  const filters = useFilterStore((s) => s.filters);
+  const clockZone = hasClock(filters) ? zoneName(timezone) : null;
+  const listingIdentity = JSON.stringify([runId, ref, q, route.search, filters, clockZone]);
+  const querySig = JSON.stringify([listingIdentity, routeSort]);
   const sortOf = (spec: ColumnSpec): "ascending" | "descending" | "none" => {
     if (serverSorted) {
       if (!routeSort || !spec.sortKey || spec.sortKey !== routeSort.key) return "none";
@@ -1334,47 +1321,48 @@ export function DataGrid(props: DataGridProps = {}) {
     setFocusIdx(0);
   };
 
+  useEffect(() => {
+    setSortNotice((notice) =>
+      notice?.identity && notice.identity !== listingIdentity ? { ...notice, identity: null } : notice,
+    );
+  }, [listingIdentity]);
+
   // "unsupported": the server cannot sort this key: say why and drop the sort (never a silent page sort).
   useEffect(() => {
     if (sortState?.status !== "unsupported") return;
-    setSortNotice(sortState.reason ?? "서버가 이 열의 전체 정렬을 지원하지 않습니다.");
+    setSortNotice({
+      identity: listingIdentity,
+      reason: sortState.reason ?? "서버가 이 열의 전체 정렬을 지원하지 않습니다.",
+    });
     setSort(undefined);
-  }, [sortState, setSort]);
+  }, [listingIdentity, sortState, setSort]);
 
   const sortedSpec = routeSort ? columns.find((c) => c.sortKey === routeSort.key) : undefined;
   // A 409 survived the automatic retry: the server's own words go in the status line.
   const staleDetail =
     serverSorted && cq.error instanceof ApiError && cq.error.status === 409 ? cq.error.message : "";
-  const sortStatusText = !serverSorted
-    ? ""
-    : staleDetail
-      ? `정렬 인덱스를 다시 만들어야 합니다: ${staleDetail}`
-      : sortNotice
-        ? `전체 정렬을 할 수 없습니다: ${sortNotice}`
-        : routeSort && sortBuilding
-          ? `전체 정렬 인덱스 생성 중 … ${Math.round((sortState?.progress ?? 0) * 100)}%`
-          : routeSort && sortState?.status === "ready"
-            ? `정렬: ${sortedSpec?.header ?? routeSort.key} ${routeSort.order === "desc" ? "내림차순" : "오름차순"} (전체 ${
-                cq.total !== null ? formatCount(cq.total) : "-"
-              }건)`
-            : routeSort
-              ? "전체 정렬 준비 중 …"
-              : "";
-  // The status line is plain text; its transitions go through the one announce() live region.
-  const sortAnnouncement = !serverSorted
-    ? ""
-    : staleDetail
-      ? sortStatusText
-      : sortNotice
-        ? sortStatusText
-        : routeSort && sortBuilding
-          ? "전체 정렬 인덱스 생성을 시작했습니다."
-          : routeSort && sortState?.status === "ready"
-            ? sortStatusText
-            : "";
+  const { exactTotal: exactResultCount, sortStatusText } = useGridAnnouncement({
+    identity: runId ? querySig : null,
+    error: cq.error,
+    result: needle ? filteredCount(cq.result, cq.loadedRows.length, displayCount) : cq.result,
+    backend: cq.backend,
+    elapsedMs: cq.elapsedMs,
+    fetchingFirstPage: cq.fetchingFirstPage,
+    sort: serverSorted ? routeSort : undefined,
+    sortState,
+    sortLabel: sortedSpec?.header,
+    refusal: serverSorted ? sortNotice : null,
+    listingIdentity,
+    staleDetail,
+  });
+
+  const resultCount = exactResultCount ?? (compactMode ? displayCount : (cq.result.count ?? displayCount));
+
+  const lastToast = toast.toasts.at(-1);
   useEffect(() => {
-    if (sortAnnouncement) announce(sortAnnouncement);
-  }, [sortAnnouncement]);
+    if (lastToast)
+      announce(lastToast.message, { politeness: lastToast.tone === "error" ? "assertive" : "polite" });
+  }, [lastToast]);
 
   // 유형(정확히) suggestions: the run's artifact types (`/tree` artifact_type_counts) + loaded rows.
   const typeSuggestions = useMemo(() => {
@@ -1385,7 +1373,7 @@ export function DataGrid(props: DataGridProps = {}) {
   }, [ref.id, filterRowShown, treeTypes, cq.loadedRows]);
   /** Header row (+ the column filter row when shown) precede the data rows in aria-rowindex. */
   const headRows = filterRowShown ? 2 : 1;
-  const rowCountAria = (compactMode ? displayCount : (cq.total ?? cq.countedTotal ?? -1)) + headRows;
+  const rowCountAria = exactResultCount === null ? -1 : exactResultCount + headRows;
   // Files NTFS columns: until an NTFS-meta analysis is joined the column note offers running it.
   const ntfsJoin = ref.id === "files" ? ntfsJoinOf(cq.pageMeta) : null;
   const hintsActive = ref.id === "files" && !cq.isLoading && ntfsJoin === null;
@@ -1850,7 +1838,7 @@ export function DataGrid(props: DataGridProps = {}) {
       <GridFooter
         page={currentPage}
         pageCount={cq.pageCount}
-        total={cq.total ?? cq.countedTotal}
+        total={exactResultCount}
         shown={displayCount}
         backend={cq.backend}
         elapsedMs={cq.elapsedMs}

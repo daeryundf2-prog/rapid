@@ -384,6 +384,10 @@ class ReviewMarks:
         if isinstance(warnings, list) and message not in warnings:
             warnings.append(message)
         if uses_review:
+            result["review_marks_truncated"] = True
+            page = result.get("page")
+            if isinstance(page, dict):
+                page["total_exact"] = False
             result["truncated"] = True
             result["truncated_reason"] = result.get("truncated_reason") or message
 
