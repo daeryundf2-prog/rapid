@@ -287,7 +287,10 @@ def fts_unified_matches(
         raise CaseIndexError("run summary does not include outputs")
     mode = str(search_options.get("search_mode") or "exact")
     fuzzy_distance = int(search_options.get("fuzzy_distance") or 0)
-    query = build_candidate_query(keywords, mode=mode, fuzzy_distance=fuzzy_distance)
+    # WHY: A SQLite FTS token prefix omits source records where the literal occurs inside a word.
+    query = None
+    if not search_options.get("index_literals"):
+        query = build_candidate_query(keywords, mode=mode, fuzzy_distance=fuzzy_distance)
     plan = build_keyword_match_plan(keywords, search_options=search_options)
     collector = MatchCollector(
         limit=limit,

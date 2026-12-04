@@ -94,6 +94,31 @@ class SearchApiTests(unittest.TestCase):
 
     # -- tests --------------------------------------------------------------
 
+    def test_fallback_literals_preserve_index_matching(self) -> None:
+        source = self.run_dir / "rapidtriage-files.json"
+        names = ["parcel.txt", "parcels.txt", "mypArcels.txt", "Äpfel.txt", "äpfel.txt", "straße.txt", "strasse.txt"]
+        candidates = [{"name": name, "path": name} for name in names]
+        source.write_text(json.dumps({"candidates": candidates}), encoding="utf-8")
+        self.build_index()
+        legacy = self.client.get(self.url("/search"), params={"keyword": "parcels", "source": "files"})
+        self.assertEqual({row["pointer"] for row in legacy.json()["matches"]}, {"/candidates/0", "/candidates/1", "/candidates/2"})
+
+        for backend in ("scan", "fts"):
+            if backend == "fts":
+                database = open_case_database(self.run_dir / "rapidtriage-case.db")
+                database.import_run_output(self.fixture["summary"], case_id="synthetic", hash_files=False)
+            for term, expected in [("parcels", {1, 2}), ("Äpfel", {3}), ("strasse", {6})]:
+                with self.subTest(term=term, backend=backend):
+                    indexed = self.query(f"in:files AND {term}")["rows"]
+                    pointers = {f"/candidates/{i}" for i in expected}
+                    self.assertEqual({row["locator"] for row in indexed}, pointers)
+                    params = {"keyword": term, "source": "files", "index_literals": "true"}
+                    response = self.client.get(self.url("/search"), params=params)
+                    self.assertEqual(response.status_code, 200, response.text)
+                    payload = response.json()
+                    self.assertEqual(payload["backend"], backend)
+                    self.assertEqual({row["pointer"] for row in payload["matches"]}, pointers)
+
     def test_requires_auth_token(self) -> None:
         anonymous = TestClient(self.app)
         self.assertEqual(anonymous.get(self.url("/search/index")).status_code, 401)

@@ -75,6 +75,7 @@ def run_unified_search(
     path_contains: str | None = None,
     include_analysis: bool = True,
     search_mode: str = "exact",
+    index_literals: bool = False,
     fuzzy_distance: int = 1,
     proximity_window: int = 0,
     hide_known_good: bool = False,
@@ -92,7 +93,7 @@ def run_unified_search(
     returns the matches found so far with ``truncated: true``.
     """
     summary = load_run_summary(run_summary)
-    normalized = normalize_keywords(keywords, search_mode=search_mode)
+    normalized = normalize_keywords(keywords, search_mode=search_mode, index_literals=index_literals)
     if not normalized:
         raise SearchError("at least one keyword is required")
     normalized_search_mode = normalize_search_mode(search_mode)
@@ -111,6 +112,8 @@ def run_unified_search(
         "fuzzy_distance": normalized_fuzzy_distance,
         "proximity_window": normalized_proximity_window,
     }
+    if index_literals:
+        search_options["index_literals"] = True
     budget = SearchBudget(resolve_scan_budget_seconds(scan_budget_seconds))
     backend = SEARCH_BACKEND_SCAN
     index_error = ""
@@ -1526,7 +1529,7 @@ def normalize_search_mode(value: str) -> str:
     return normalized
 
 
-def normalize_keywords(keywords: Sequence[str], *, search_mode: str) -> list[str]:
+def normalize_keywords(keywords: Sequence[str], *, search_mode: str, index_literals: bool = False) -> list[str]:
     mode = normalize_search_mode(search_mode)
     output = []
     seen = set()
@@ -1534,9 +1537,8 @@ def normalize_keywords(keywords: Sequence[str], *, search_mode: str) -> list[str
         keyword = str(item or "").strip()
         if not keyword:
             continue
-        # Regex patterns get NFC only: casefolding would rewrite escapes
-        # (``\D`` -> ``\d``); case is handled by re.IGNORECASE.
-        normalized = normalize_nfc(keyword) if mode == "regex" else normalize_search_text(keyword)
+        # WHY: Folding here would rewrite regex escapes and merge terms that SQLite distinguishes.
+        normalized = normalize_nfc(keyword) if mode == "regex" or index_literals else normalize_search_text(keyword)
         if normalized in seen:
             continue
         seen.add(normalized)
@@ -1560,6 +1562,11 @@ def build_keyword_match_plan(
     mode = normalize_search_mode(str(options.get("search_mode") or "exact"))
     plan: list[dict[str, object]] = []
     for keyword in keywords:
+        if options.get("index_literals"):
+            # WHY: SQLite literal searches fold ASCII case only and never expand a word to its stem.
+            pattern = re.compile(re.escape(normalize_nfc(keyword)), flags=re.ASCII | re.IGNORECASE)
+            plan.append({"keyword": keyword, "mode": "regex", "regex": pattern})
+            continue
         entry: dict[str, object] = {
             "keyword": keyword,
             "mode": mode,

@@ -219,6 +219,17 @@ describe("fetchSearchPage on the scan", () => {
     expect(calls).toHaveLength(1);
   });
 
+  it("requests literal index matching only for automatic fallback", async () => {
+    const calls = installFetch({ "/search/query": noIndex, "/search": scanOf(1) });
+    const first = { search: { ...SPEC, keywords: ["parcels"] }, offset: 0, limit: PAGE };
+    await fetchSearchPage("r1", first);
+    await fetchSearchPage("r1", { ...first, search: { ...first.search, hideKnownGood: true } });
+    const scans = calls
+      .filter(({ method }) => method === "GET")
+      .map(({ url }) => new URL(url, "https://example.test"));
+    expect(scans.map(({ searchParams }) => searchParams.get("index_literals"))).toEqual(["true", null]);
+  });
+
   it("sends scan-only restrictions together on the first request", async () => {
     const calls = installFetch({ "/search/query": indexOf(3), "/search": scanOf(1) });
     await fetchSearchPage("r1", {

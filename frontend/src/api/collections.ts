@@ -972,6 +972,7 @@ export async function fetchSearchRows(
   query: Pick<CollectionQuery, "search" | "extension">,
   limit: number,
   signal?: AbortSignal,
+  indexLiterals = false,
 ): Promise<RawPage> {
   const spec = query.search;
   if (!spec || spec.keywords.length === 0) {
@@ -986,6 +987,7 @@ export async function fetchSearchRows(
   for (const keyword of spec.keywords) params.append("keyword", keyword);
   params.set("limit", String(Math.min(limit, 1000)));
   params.set("search_mode", spec.mode);
+  if (indexLiterals) params.set("index_literals", "true");
   if (spec.mode === "fuzzy" && spec.fuzzyDistance !== undefined) {
     params.set("fuzzy_distance", String(spec.fuzzyDistance));
   }

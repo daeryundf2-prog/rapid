@@ -102,10 +102,11 @@ async function scanPage(
   runId: string,
   key: string,
   query: SearchPageQuery,
+  indexLiterals: boolean,
   signal: AbortSignal | undefined,
 ): Promise<RawPage> {
   if (query.offset === 0 || lastScan?.key !== key) {
-    lastScan = { key, response: fetchSearchRows(runId, query, SCAN_LIMIT, signal) };
+    lastScan = { key, response: fetchSearchRows(runId, query, SCAN_LIMIT, signal, indexLiterals) };
   }
   const all = await lastScan.response;
   return {
@@ -169,7 +170,7 @@ export async function fetchSearchPage(
       throw new Error("원본 스캔에서는 이 검색 조건을 적용할 수 없습니다. 검색 색인을 사용하세요.");
     }
     activity?.begin("scan", plan.kind === "scan" ? plan.reason : null);
-    const page = await scanPage(runId, key, query, signal);
+    const page = await scanPage(runId, key, query, plan.kind === "index", signal);
     activity?.arrive("scan", []);
     return page;
   } catch (error) {
