@@ -310,8 +310,8 @@ def _open_native_filter_scan(
         return None
     if not needle and row_filter is None:
         return None
-    scan_type = getattr(native_scanner(), "FilterScan", None)
-    if scan_type is None:
+    module = native_scanner(for_filter=True)
+    if module is None:
         return None
     time_keys = TIME_KEYS if row_filter is not None else ()
     specs = {}
@@ -331,7 +331,7 @@ def _open_native_filter_scan(
         )
         specs[name] = (lengths, supplies_time)
     try:
-        return scan_type(records_path, needle, time_keys, specs)
+        return module.FilterScan(records_path, needle, time_keys, specs)
     except (OSError, TypeError, UnicodeEncodeError):
         return None
 
