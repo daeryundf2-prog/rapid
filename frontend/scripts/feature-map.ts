@@ -188,6 +188,7 @@ const locationOverrides: Readonly<Record<string, { readonly selector?: Selector;
     "Field.button.찾아보기": { route: route("process", { kind: "ntfs-meta" }) },
     "cross-case-current": { route: route("process", { kind: "cross-case" }) },
     "cross-case-ineligible": { route: route("process", { kind: "cross-case" }) },
+    "empty-action.button.action-command": { route: route("analysis", { kind: "carve" }) },
     "field.button.set-show-ineligible": { route: route("process", { kind: "cross-case" }) },
     "field.checkbox.on-change": { route: route("process", { kind: "ocr-batch" }) },
     "field.checkbox.toggle": { route: route("process", { kind: "ocr-batch" }) },

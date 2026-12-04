@@ -53,6 +53,11 @@ it("routes feature-map actions to the screens that render them", () => {
     expect(routeOf(id), id).toEqual({ runId: "synthetic", collection: "process", kind });
   }
   expect(routeOf("explorer-more-{id}")).toEqual({ runId: "synthetic", collection: "files", dir: "" });
+  expect(routeOf("empty-action.button.action-command")).toEqual({
+    runId: "synthetic",
+    collection: "analysis",
+    kind: "carve",
+  });
   expect(routeOf("empty-hint-link.button.event-stop-propagation")).toEqual({
     runId: "synthetic",
     collection: "files",

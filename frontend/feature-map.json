@@ -6440,7 +6440,7 @@
       "selector": {
         "testId": "empty-action.button.action-command"
       },
-      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "route": "/v2/#/case/{runId}/explore/analysis/carve",
       "shortcut": null,
       "api": [],
       "context": "features/grid/GridEmpty.tsx#EmptyAction"
