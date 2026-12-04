@@ -1,4 +1,4 @@
-import { act, cleanup, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { StrictMode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { LiveRegion } from "../../a11y";
@@ -14,6 +14,7 @@ import { openStage } from "../stages/stages";
 import { useGridLocalStore } from "./adapter";
 import { DataGrid } from "./DataGrid";
 import {
+  fileCandidates,
   filesHandler,
   installFetch,
   jsonResponse,
@@ -298,6 +299,59 @@ it("waits for an exact count after the index query runs out of time", async () =
     expect(messages).toEqual(["900건 · 색인 · 7ms"]);
   } finally {
     release();
+    stop();
+  }
+});
+
+it("announces the cached folder's total after sorting a different folder", async () => {
+  const calls = installFetch({
+    "/files": (url) => {
+      const total = url.searchParams.get("path_prefix") === "small" ? 3 : 900;
+      const offset = Number(url.searchParams.get("offset"));
+      const end = Math.min(total, offset + Number(url.searchParams.get("limit")));
+      return jsonResponse({
+        candidates: fileCandidates(offset, end),
+        matched: total,
+        pagination: { truncated: false, has_more: end < total },
+      });
+    },
+  });
+  const { messages, stop } = recordPoliteMessages();
+  try {
+    const grid = renderWithClient(filesView("big"));
+    await settleAnnouncement();
+    grid.rerender(filesView("small"));
+    await settleAnnouncement();
+    const size = screen.getByRole("columnheader", { name: /크기/ });
+    fireEvent.click(within(size).getByRole("button"));
+    expect(size.getAttribute("aria-sort")).toBe("ascending");
+
+    const requests = calls.filter((call) => call.url.includes("/files?")).length;
+    grid.rerender(filesView("big"));
+    await settleAnnouncement();
+    expect(calls.filter((call) => call.url.includes("/files?"))).toHaveLength(requests);
+    expect(screen.getByTestId("filter-result-count").textContent).toBe("900건");
+    expect(screen.getByRole("grid").getAttribute("aria-rowcount")).toBe("901");
+    expect(messages).toEqual([
+      expect.stringMatching(/^900건/),
+      expect.stringMatching(/^3건/),
+      expect.stringMatching(/^900건/),
+    ]);
+  } finally {
+    stop();
+  }
+});
+
+it("stays silent when a local text filter has seen only the first page", async () => {
+  useGridLocalStore.getState().setRoute({ q: "not-in-the-first-page" });
+  installFetch({ "/files": filesHandler(900) });
+  const { messages, stop } = recordPoliteMessages();
+  try {
+    renderWithClient(filesView());
+    await settleAnnouncement();
+    expect(screen.getByTestId("filter-result-count").textContent).toBe("0건");
+    expect(messages).toEqual([]);
+  } finally {
     stop();
   }
 });
