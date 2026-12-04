@@ -9,7 +9,7 @@
  */
 
 import type { SearchOptions } from "../../api/keywordPacks";
-import type { CollectionQuery } from "../../contracts/collection";
+import { type CollectionQuery, searchExtensions } from "../../contracts/collection";
 
 /** How several searches show together: `any` = a row of any search, `all` = rows every search matches. */
 export type SearchCombine = "any" | "all";
@@ -164,6 +164,19 @@ const INDEX_COLLECTIONS: Readonly<Record<string, string>> = {
   indicators: "indicators",
 };
 
+export function isIndexLiteral(keyword: string): boolean {
+  if (!keyword.trim() || /[()"[\]]/.test(keyword)) return false;
+  return keyword
+    .split(/\s+/)
+    .every(
+      (part) =>
+        !OPERATORS.has(part) &&
+        !part.startsWith("-") &&
+        (!/^[a-z][\w.-]*:/i.test(part) || /^(?:[a-z]:[\\/]|(?:https?|ftps?|file):\/\/)/i.test(part)) &&
+        !/^\/(?:\\.|[^/\\])+\/i*$/.test(part),
+    );
+}
+
 /** Where a search runs: the run's index, or the bounded scan when an option only the scan has is on. */
 export type SearchPlan =
   | { readonly kind: "index"; readonly q: string }
@@ -176,6 +189,9 @@ export function searchPlan(spec: SearchSpec, extensions: readonly string[] = [])
   if (spec.hideKnownGood) {
     return { kind: "scan", reason: "known-good 숨기기는 원본 스캔에서만 적용됩니다." };
   }
+  if (spec.pathContains || spec.proximityWindow || spec.ocr === false || spec.keywordPacks?.length) {
+    return { kind: "scan", reason: "선택한 검색 조건은 원본 스캔에서만 적용됩니다." };
+  }
   const collections: string[] = [];
   for (const source of spec.sources ?? []) {
     const collection = INDEX_COLLECTIONS[source];
@@ -184,10 +200,16 @@ export function searchPlan(spec: SearchSpec, extensions: readonly string[] = [])
     }
     collections.push(collection);
   }
+  const allowed = searchExtensions(extensions, spec.extensions);
+  if (!allowed) return { kind: "scan", reason: "두 확장자 필터에 공통 항목이 없습니다." };
   const scope = [
     ...(collections.length ? [`in:(${collections.join(", ")})`] : []),
-    ...(extensions.length ? [`ext:(${extensions.map((ext) => ext.replace(/^\./, "")).join(", ")})`] : []),
+    ...(allowed.length ? [`ext:(${allowed.map((ext) => ext.replace(/^\./, "")).join(", ")})`] : []),
   ];
-  const q = combineSearches(spec.keywords, spec.combine ?? "any");
+  // WHY: The index interprets an unquoted space as AND, which could match different evidence records than a phrase chip.
+  const terms = spec.keywords.map((word) =>
+    isIndexLiteral(word) && /\s/.test(word) ? `"${word.replaceAll("\\", "\\\\")}"` : word,
+  );
+  const q = combineSearches(terms, spec.combine ?? "any");
   return { kind: "index", q: scope.length ? `(${q}) AND ${scope.join(" AND ")}` : q };
 }

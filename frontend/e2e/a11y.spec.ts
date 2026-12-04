@@ -318,13 +318,27 @@ test("Q-A1: keyboard-only loop (palette search, J x3, Enter, hex mode, R, review
   await page.keyboard.type("powershell");
   await page.keyboard.press("Enter");
 
-  await expect(page.getByRole("grid").first()).toBeVisible();
-  for (let i = 0; i < 3; i++) await page.keyboard.press("j");
-  // J moves keyboard focus (roving tabindex, .is-focused); it does not change the
-  // checkbox selection, so aria-selected is not the signal here.
-  const focusedRow = page.locator('[role="row"][tabindex="0"]');
-  await expect(focusedRow).toHaveCount(1);
+  const grid = page.getByRole("grid", { name: "검색 결과 목록" });
+  const invoiceRow = grid.getByRole("row", { name: /invoice-wire-transfer\.txt/ });
+  await expect(invoiceRow).toBeVisible();
+  const focusedRow = grid.locator('[role="row"][tabindex="0"]');
   await expect(focusedRow).toBeFocused();
+  let index = Number(await focusedRow.getAttribute("data-index"));
+  async function moveRow(key: "j" | "k") {
+    await page.keyboard.press(key);
+    index += key === "j" ? 1 : -1;
+    await expect(focusedRow).toHaveAttribute("data-index", String(index));
+    await expect(focusedRow).toBeFocused();
+  }
+  for (let step = 0; step < 3; step++) await moveRow("j");
+  await moveRow("k");
+
+  // WHY: Document hits follow evidence enumeration order, so the invoice can occupy a different row.
+  const invoiceIndex = Number(await invoiceRow.getAttribute("data-index"));
+  while (index < invoiceIndex) await moveRow("j");
+  while (index > invoiceIndex) await moveRow("k");
+  await expect(invoiceRow).toBeFocused();
+  await expect(focusedRow).toContainText("invoice-wire-transfer.txt");
 
   await page.keyboard.press("Enter");
   const viewer = page.getByRole("region", { name: "원본 뷰어" });
@@ -345,9 +359,13 @@ test("Q-A1: keyboard-only loop (palette search, J x3, Enter, hex mode, R, review
   await expect(tablist.getByRole("tab", { name: /hex|헥스/i })).toHaveAttribute("aria-selected", "true");
 
   // Mark relevant: R while focus is on the grid/viewer; must hit the review API.
-  const review = page.waitForRequest((r) => /case-db\/review/.test(r.url()) && r.method() !== "GET");
-  await page.keyboard.press("r");
-  await review;
+  const [review] = await Promise.all([
+    page.waitForResponse(
+      (response) => /case-db\/review/.test(response.url()) && response.request().method() !== "GET",
+    ),
+    page.keyboard.press("r"),
+  ]);
+  expect(review.ok()).toBe(true);
 
   await page.evaluate(
     ([run]) => {

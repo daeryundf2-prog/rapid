@@ -308,6 +308,28 @@ describe("처리 stage (Q-IA-3)", () => {
 });
 
 describe("검토 / 보고 stages (Q-IA-5)", () => {
+  it("loads existing tags when a running case finishes with the review panel open", async () => {
+    const runId = "pending-review";
+    const setStatus = (status: string) => useAppStore.getState().setRuns([{ run_id: runId, status }]);
+    setStatus("running");
+    setRoute(`#/case/${runId}/review/board`);
+    const calls = installFetch({
+      "/tree": () => jsonResponse({ nodes: [] }),
+      "/review-map": () => jsonResponse({ marks: [] }),
+      [`/runs/${runId}/case`]: () => jsonResponse({ exists: true }),
+      "/review-counts": () =>
+        useAppStore.getState().runs[0]?.status === "completed"
+          ? jsonResponse({ exists: true, case_id: "synthetic", by_status: {} })
+          : jsonResponse({ detail: "출력 준비 중" }, 409),
+      "/tags": () => jsonResponse({ exists: true, tags: [{ id: 1, name: "조사", kind: "user", count: 2 }] }),
+    });
+    renderWithClient(<ReviewPanel />);
+    await waitFor(() => expect(calls.some(({ url }) => url.endsWith("/tree"))).toBe(true));
+    expect(calls.filter(({ url }) => url.endsWith("/review-counts") || url.includes("/tags"))).toEqual([]);
+    act(() => setStatus("completed"));
+    expect(await screen.findByRole("link", { name: "조사, 2건" })).toBeTruthy();
+  });
+
   it("the review panel lists statuses with counts, bookmarks and tags as board filters", async () => {
     setRoute(`#/case/${RUN}/review/board/relevant`);
     installFetch({

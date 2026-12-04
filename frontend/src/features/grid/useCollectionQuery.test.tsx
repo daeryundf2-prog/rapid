@@ -153,6 +153,134 @@ describe("useCollectionQuery paging", () => {
     await waitFor(() => expect(result.current.getRow(260)?.rowKey).toBe("artifacts:eventlog:/artifacts/260"));
   });
 
+  it("keeps loaded rows past the first page while page 0 refreshes", async () => {
+    const hits = Array.from({ length: 600 }, (_, doc_id) => ({
+      doc_id,
+      collection: "artifacts",
+      kind: "eventlog",
+      locator: `/artifacts/${doc_id}`,
+    }));
+    const calls = installFetch({
+      "/search/index": () => jsonResponse({ status: "none" }),
+      "/search/query": (_url, init) => {
+        const { cursor, limit } = JSON.parse(String(init?.body)).page;
+        const start = Number(cursor ?? 0);
+        const end = start + limit;
+        return jsonResponse({
+          rows: hits.slice(start, end),
+          page: { next_cursor: end < hits.length ? String(end) : null },
+        });
+      },
+    });
+    const query: CollectionQuery = {
+      ref: { id: "search" },
+      offset: 0,
+      limit: PAGE_SIZE,
+      search: { keywords: ["Security"], mode: "exact" },
+    };
+    const { client, wrapper } = queryWrapper();
+    const seen: (string | undefined)[] = [];
+    const { result } = renderHook(
+      () => {
+        const r = useCollectionQuery(query, { runId: "focus" });
+        seen.push(r.getRow(260)?.ref.locator);
+        return r;
+      },
+      { wrapper },
+    );
+    await waitFor(() => expect(result.current.getRow(0)?.ref.locator).toBe("/artifacts/0"));
+    act(() => result.current.ensureRange(250, 270));
+    await waitFor(() => expect(result.current.getRow(260)?.ref.locator).toBe("/artifacts/260"));
+    await waitFor(() => expect(result.current.getRow(599)?.ref.locator).toBe("/artifacts/599"));
+    const before = calls.filter(({ url }) => url.endsWith("/search/query")).length;
+    seen.length = 0;
+    await act(() => client.refetchQueries({ type: "active" }));
+    await waitFor(() => expect(result.current.getRow(260)?.ref.locator).toBe("/artifacts/260"));
+    const after = calls.filter(({ url }) => url.endsWith("/search/query")).length;
+    expect(after - before).toBe(3);
+    expect(seen.filter((locator) => locator === undefined)).toEqual([]);
+  });
+
+  it("updates later scan pages from the refreshed bounded response", async () => {
+    let prefix = "first";
+    const calls = installFetch({
+      "/search": () =>
+        jsonResponse({
+          backend: "scan",
+          matches: Array.from({ length: 270 }, (_, i) => ({ source: "files", pointer: `/${prefix}/${i}` })),
+        }),
+    });
+    const query: CollectionQuery = {
+      ref: { id: "search" },
+      offset: 0,
+      limit: PAGE_SIZE,
+      search: { keywords: ["record"], mode: "exact", hideKnownGood: true },
+    };
+    const { client, wrapper } = queryWrapper();
+    const seen: (string | undefined)[] = [];
+    const { result } = renderHook(
+      () => {
+        const grid = useCollectionQuery(query, { runId: "scan-refresh" });
+        seen.push(grid.getRow(260)?.ref.locator);
+        return grid;
+      },
+      { wrapper },
+    );
+    await waitFor(() => expect(result.current.total).toBe(270));
+    act(() => result.current.ensureRange(250, 260));
+    await waitFor(() => expect(result.current.getRow(260)?.ref.locator).toBe("/first/260"));
+    seen.length = 0;
+    prefix = "second";
+    await act(() => client.refetchQueries({ type: "active" }));
+    await waitFor(() => expect(result.current.getRow(260)?.ref.locator).toBe("/second/260"));
+    expect(seen).not.toContain(undefined);
+    expect(calls.filter(({ url }) => url.includes("/search?"))).toHaveLength(2);
+  });
+
+  it("keeps scan offsets stable across an external index build and refreshes from page zero", async () => {
+    let indexed = false;
+    const scans = Array.from({ length: 260 }, (_, i) => ({ source: "eventlog", pointer: `/artifacts/${i}` }));
+    const hits = [
+      { collection: "files", locator: "/inventory/0" },
+      ...scans.map(({ pointer }) => ({ collection: "artifacts", kind: "eventlog", locator: pointer })),
+    ].map((row, doc_id) => ({ ...row, doc_id }));
+    const calls = installFetch({
+      "/search/index": () => jsonResponse({ status: "none" }),
+      "/search/query": (_url, init) => {
+        if (!indexed) return jsonResponse({ status: "index-unavailable" });
+        const { cursor, limit } = JSON.parse(String(init?.body)).page;
+        const start = Number(cursor ?? 0);
+        const end = start + limit;
+        return jsonResponse({
+          rows: hits.slice(start, end),
+          page: { next_cursor: end < hits.length ? String(end) : null },
+        });
+      },
+      "/search": () => jsonResponse({ backend: "scan", matches: scans }),
+    });
+    const query: CollectionQuery = {
+      ref: { id: "search" },
+      offset: 0,
+      limit: PAGE_SIZE,
+      search: { keywords: ["Security"], mode: "exact" },
+    };
+    const { wrapper } = queryWrapper();
+    const { result } = renderHook(() => useCollectionQuery(query, { runId: "boundary" }), { wrapper });
+    await waitFor(() => expect(result.current.getRow(249)?.ref.locator).toBe("/artifacts/249"));
+    indexed = true;
+    act(() => result.current.ensureRange(250, 259));
+    await waitFor(() => expect(result.current.getRow(250)?.ref.locator).toBe("/artifacts/250"));
+    expect(calls.filter(({ url }) => url.endsWith("/search/query"))).toHaveLength(1);
+
+    act(() => result.current.refetch());
+    await waitFor(() => {
+      expect(result.current.backend).toBe("index");
+      expect(result.current.getRow(0)?.ref.locator).toBe("/inventory/0");
+      expect(result.current.getRow(249)?.ref.locator).toBe("/artifacts/248");
+      expect(result.current.getRow(250)?.ref.locator).toBe("/artifacts/249");
+    });
+  });
+
   it("artifacts of one kind page through GET /artifacts?offset&limit and use the kind total", async () => {
     const calls = installFetch({
       "/artifacts": (url) => {

@@ -287,7 +287,10 @@ def fts_unified_matches(
         raise CaseIndexError("run summary does not include outputs")
     mode = str(search_options.get("search_mode") or "exact")
     fuzzy_distance = int(search_options.get("fuzzy_distance") or 0)
-    query = build_candidate_query(keywords, mode=mode, fuzzy_distance=fuzzy_distance)
+    # WHY: A SQLite FTS token prefix omits source records where the literal occurs inside a word.
+    query = None
+    if not search_options.get("index_literals"):
+        query = build_candidate_query(keywords, mode=mode, fuzzy_distance=fuzzy_distance)
     plan = build_keyword_match_plan(keywords, search_options=search_options)
     collector = MatchCollector(
         limit=limit,
@@ -338,7 +341,7 @@ def fts_unified_matches(
             handlers[source](connection, context, scan, sources)
             scan.finish(matches=len(collector.matches) - before, limit_reached=collector.full)
         if "documents" in wanted:
-            document_errors = _document_errors(outputs)
+            document_errors = document_errors_for_output(outputs)
     except sqlite3.Error as exc:
         raise CaseIndexError(f"case DB query failed: {exc}") from exc
     finally:
@@ -443,7 +446,7 @@ def _docs_result_index(docs_path: Path | None) -> dict[str, int]:
     return index
 
 
-def _document_errors(outputs: Mapping[str, object]) -> list[dict[str, object]]:
+def document_errors_for_output(outputs: Mapping[str, object]) -> list[dict[str, object]]:
     docs_path = _output_path(outputs, "docs")
     if docs_path is None or not docs_path.is_file():
         return []

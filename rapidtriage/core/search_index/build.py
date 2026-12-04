@@ -229,7 +229,7 @@ class BuildContext:
     skipped: Counter[str] = field(default_factory=Counter)
     skipped_fields: dict[str, Counter[str]] = field(default_factory=dict)
     tz_offset: dt.timedelta | None = None
-    # Text/list caps of the artifact row being flattened (``_write_kind`` sets them per row).
+    # WHY: The artifact specification allows larger text and list caps for small artifact types.
     row_text_cap: int = ARTIFACT_TEXT_MAX_CHARS
     row_list_cap: int = LIST_MAX_ITEMS
 
@@ -246,7 +246,7 @@ class BuildContext:
         return text
 
 
-def _evidence_roots(summary: Mapping[str, object]) -> list[str]:
+def evidence_roots(summary: Mapping[str, object]) -> list[str]:
     source = summary.get("source") if isinstance(summary.get("source"), Mapping) else {}
     values = [summary.get("root"), summary.get("scan_scope_root"), source.get("analysis_root"), source.get("stage_dir"), source.get("source_path")]
     roots: list[str] = []
@@ -953,7 +953,7 @@ def load_timeline_times(
     return times
 
 
-def load_document_bodies(case_db: Path | None) -> dict[str, tuple[str, bool]]:
+def load_document_bodies(case_db: Path | None, check_cancel: Callable[[], None] | None = None) -> dict[str, tuple[str, bool]]:
     """``normcase(path) -> (body, cut)`` from the run case DB ``indexed_document`` (read-only)."""
     bodies: dict[str, tuple[str, bool]] = {}
     if case_db is None or not case_db.is_file():
@@ -969,6 +969,8 @@ def load_document_bodies(case_db: Path | None) -> dict[str, tuple[str, bool]]:
             (TEXT_MAX_CHARS, TEXT_MAX_CHARS),
         )
         for path, body, cut in rows:
+            if check_cancel:
+                check_cancel()
             if path and body:
                 bodies.setdefault(os.path.normcase(str(path)), (str(body), bool(cut)))
     except sqlite3.Error as exc:
@@ -1004,6 +1006,23 @@ DOC_COLUMNS = (
 DOC_INSERT = f"INSERT INTO search_doc ({DOC_COLUMNS}) VALUES ({', '.join('?' for _ in DOC_COLUMNS.split(','))})"
 
 
+def index_document_text(doc: Doc, display_path: str) -> str:
+    body = "\n".join(part for part in doc.body if part)
+    if len(body) > doc.text_cap:
+        body = body[: doc.text_cap]
+        doc.cuts["text-truncated:body"] += 1
+    text = nfc("\n".join(part for part in (doc.title, display_path if doc.text_path else "", body) if part))
+    if len(text) > doc.text_cap + 1024:
+        text = text[: doc.text_cap + 1024]
+        doc.cuts["text-truncated:title"] += 1
+    return text
+
+
+def index_extension(fold_path: str) -> str:
+    name = fold_path.rsplit("/", 1)[-1]
+    return name.rsplit(".", 1)[-1][:16] if "." in name and not name.startswith("!") else ""
+
+
 class IndexWriter:
     """Assigns doc ids, expands per-time rows and batches inserts."""
 
@@ -1023,14 +1042,7 @@ class IndexWriter:
 
     def add(self, doc: Doc) -> None:
         display_path = self.ctx.evidence_path(doc.path)
-        body = "\n".join(part for part in doc.body if part)
-        if len(body) > doc.text_cap:
-            body = body[: doc.text_cap]
-            doc.cuts["text-truncated:body"] += 1
-        text = nfc("\n".join(part for part in (doc.title, display_path if doc.text_path else "", body) if part))
-        if len(text) > doc.text_cap + 1024:
-            text = text[: doc.text_cap + 1024]
-            doc.cuts["text-truncated:title"] += 1
+        text = index_document_text(doc, display_path)
         truncated = 1 if doc.cuts else 0
         for key, count in doc.cuts.items():
             reason, _sep, name = key.partition(":")
@@ -1039,8 +1051,7 @@ class IndexWriter:
         path2 = doc.path2.strip()
         path2_fold = target_path_key(path2) if path2 else ""
         fold_path = path_key(display_path)
-        name = fold_path.rsplit("/", 1)[-1]
-        ext = name.rsplit(".", 1)[-1] if "." in name and not name.startswith("!") else ""
+        ext = index_extension(fold_path)
         hashes = {alg: value for alg, value in doc.hashes}
         times = sorted(set(doc.times), key=lambda item: (item[0], item[1])) or [(None, "", ())]
         primary = self.next_id
@@ -1064,7 +1075,7 @@ class IndexWriter:
                     fold_path,
                     path2[:2048],
                     path2_fold[:2048],
-                    ext[:16],
+                    ext,
                     doc.size,
                     millis,
                     label,
@@ -1202,7 +1213,7 @@ def _timeline_offset(path: Path | None) -> dt.timedelta | None:
     return None
 
 
-def _write_kind(writer: IndexWriter, ctx: BuildContext, kind: str, path: Path, hooks: BuildHooks, sources: dict[str, object]) -> None:
+def iter_kind_docs(ctx: BuildContext, kind: str, path: Path, hooks: BuildHooks, sources: dict[str, object]) -> Iterator[tuple[Doc, Mapping[str, object]]]:
     head_signature = source_signature(path)
     if head_signature is None:
         ctx.skipped["missing-output"] += 1
@@ -1227,7 +1238,7 @@ def _write_kind(writer: IndexWriter, ctx: BuildContext, kind: str, path: Path, h
         else:
             ctx.row_text_cap, ctx.row_list_cap = SMALL_TYPE_TEXT_MAX_CHARS, SMALL_TYPE_LIST_MAX_ITEMS
         for doc in flatten_artifact_row(ctx, kind, record_index, row, text):
-            writer.add(doc)
+            yield doc, row
     try:
         head = read_artifact_output_head(path)
         records = resolve_records_path(head, path)
@@ -1239,21 +1250,18 @@ def _write_kind(writer: IndexWriter, ctx: BuildContext, kind: str, path: Path, h
         pass
 
 
-def _write_analysis(writer: IndexWriter, ctx: BuildContext, analysis: Mapping[str, object], hooks: BuildHooks) -> int:
+def iter_analysis_docs(ctx: BuildContext, analysis: Mapping[str, object], hooks: BuildHooks) -> Iterator[tuple[Doc, Mapping[str, object]]]:
     analysis_id = str(analysis["analysis_id"])
     rows_path = ctx.output_dir / "analyses" / analysis_id / "rows.jsonl"
     if not rows_path.is_file():
-        return 0
-    written = 0
+        return
     for index, row in iter_jsonl_rows(rows_path, limit=int(analysis.get("row_count") or 0)):
         if index % CANCEL_EVERY_ROWS == 0:
             hooks.check_cancel()
         if row is None:
             ctx.skipped["invalid-record"] += 1
             continue
-        writer.add(flatten_analysis_row(ctx, analysis_id, str(analysis.get("kind") or ""), index, row))
-        written += 1
-    return written
+        yield flatten_analysis_row(ctx, analysis_id, str(analysis.get("kind") or ""), index, row), row
 
 
 def _collect_doc_meta(ctx: BuildContext, path: Path | None, hooks: BuildHooks) -> None:
@@ -1269,6 +1277,51 @@ def _collect_doc_meta(ctx: BuildContext, path: Path | None, hooks: BuildHooks) -
         source = str(details.get("source_path") or row.get("path") or "")
         if meta and source:
             ctx.doc_meta.setdefault(os.path.normcase(source), meta)
+
+
+def iter_document_docs(ctx: BuildContext, outputs: Mapping[str, Path], case_db: Path | None, hooks: BuildHooks, sources: dict[str, object]) -> Iterator[tuple[Doc, Mapping[str, object]]]:
+    _collect_doc_meta(ctx, outputs.get("artifacts_generic-documents"), hooks)
+    docs_path = outputs.get("docs")
+    if docs_path is not None and docs_path.is_file():
+        sources[str(docs_path)] = source_signature(docs_path)
+        bodies = load_document_bodies(case_db, hooks.check_cancel)
+        for index, row in enumerate(iter_array_items(docs_path, "candidates")):
+            if index % CANCEL_EVERY_ROWS == 0:
+                hooks.check_cancel()
+            if not isinstance(row, dict):
+                ctx.skipped["invalid-record"] += 1
+                continue
+            path = str(row.get("path") or "")
+            loaded = bodies.get(os.path.normcase(path))
+            if loaded is None and row.get("text_status") == "ok":
+                loaded = extract_document_body(path, str(row.get("kind") or ""))
+                if loaded is None:
+                    ctx.skipped["doc-body-unavailable"] += 1
+            body, body_cut = loaded if loaded is not None else (None, False)
+            yield flatten_doc(ctx, index, row, body, body_cut=body_cut), row
+
+
+def iter_file_docs(ctx: BuildContext, outputs: Mapping[str, Path], hooks: BuildHooks, sources: dict[str, object]) -> Iterator[tuple[Doc, Mapping[str, object]]]:
+    files_path = outputs.get("files")
+    if files_path is not None and files_path.is_file():
+        sources[str(files_path)] = source_signature(files_path)
+        for member in ("candidates", "inventory"):
+            for index, row in enumerate(iter_array_items(files_path, member)):
+                if index % CANCEL_EVERY_ROWS == 0:
+                    hooks.check_cancel()
+                if isinstance(row, dict):
+                    yield flatten_file(ctx, member, index, row), row
+
+
+def iter_indicator_docs(ctx: BuildContext, outputs: Mapping[str, Path], hooks: BuildHooks, sources: dict[str, object]) -> Iterator[tuple[Doc, Mapping[str, object]]]:
+    indicators_path = outputs.get("indicators")
+    if indicators_path is not None and indicators_path.is_file():
+        sources[str(indicators_path)] = source_signature(indicators_path)
+        for index, row in enumerate(iter_array_items(indicators_path, "indicators")):
+            if index % CANCEL_EVERY_ROWS == 0:
+                hooks.check_cancel()
+            if isinstance(row, dict):
+                yield flatten_indicator(ctx, index, row), row
 
 
 def build_search_index(
@@ -1315,7 +1368,7 @@ def build_search_index(
     skipped: Counter[str] = Counter()
     timeline = load_timeline_times(timeline_path, hooks.check_cancel, skipped)
     hooks.advance("타임라인 시각을 읽었습니다")
-    ctx = BuildContext(output_dir=output_dir, roots=_evidence_roots(summary), domain_of=domain_of or default_domain_of, timeline=timeline, skipped=skipped)
+    ctx = BuildContext(output_dir=output_dir, roots=evidence_roots(summary), domain_of=domain_of or default_domain_of, timeline=timeline, skipped=skipped)
     sources: dict[str, object] = {}
     if timeline_path is not None and timeline_path.is_file():
         sources[str(timeline_path)] = source_signature(timeline_path)
@@ -1324,54 +1377,27 @@ def build_search_index(
         create_schema(connection, tokenizer, with_indexes=False)
         writer = IndexWriter(connection, ctx)
         connection.execute("BEGIN")
-        # documents first (index order = relevance order): bodies from the case DB.
-        _collect_doc_meta(ctx, outputs.get("artifacts_generic-documents"), hooks)
-        docs_path = outputs.get("docs")
-        if docs_path is not None and docs_path.is_file():
-            sources[str(docs_path)] = source_signature(docs_path)
-            bodies = load_document_bodies(case_db if case_db is not None else output_dir / "rapidtriage-case.db")
-            for index, row in enumerate(iter_array_items(docs_path, "candidates")):
-                if index % CANCEL_EVERY_ROWS == 0:
-                    hooks.check_cancel()
-                if not isinstance(row, dict):
-                    ctx.skipped["invalid-record"] += 1
-                    continue
-                path = str(row.get("path") or "")
-                loaded = bodies.get(os.path.normcase(path))
-                if loaded is None and row.get("text_status") == "ok":
-                    loaded = extract_document_body(path, str(row.get("kind") or ""))
-                    if loaded is None:
-                        ctx.skipped["doc-body-unavailable"] += 1
-                body, body_cut = loaded if loaded is not None else (None, False)
-                writer.add(flatten_doc(ctx, index, row, body, body_cut=body_cut))
+        for doc, _record in iter_document_docs(ctx, outputs, case_db if case_db is not None else output_dir / "rapidtriage-case.db", hooks, sources):
+            writer.add(doc)
         hooks.advance("문서를 색인했습니다")
-        files_path = outputs.get("files")
-        if files_path is not None and files_path.is_file():
-            sources[str(files_path)] = source_signature(files_path)
-            for scope, member in (("candidates", "candidates"), ("inventory", "inventory")):
-                for index, row in enumerate(iter_array_items(files_path, member)):
-                    if index % CANCEL_EVERY_ROWS == 0:
-                        hooks.check_cancel()
-                    if isinstance(row, dict):
-                        writer.add(flatten_file(ctx, scope, index, row))
+        for doc, _record in iter_file_docs(ctx, outputs, hooks, sources):
+            writer.add(doc)
         hooks.advance("파일 목록을 색인했습니다")
         for name in kinds:
             kind = name.removeprefix("artifacts_")
-            _write_kind(writer, ctx, kind, outputs[name], hooks, sources)
+            for doc, _record in iter_kind_docs(ctx, kind, outputs[name], hooks, sources):
+                writer.add(doc)
             writer.flush()
             hooks.advance(f"{kind} 아티팩트를 색인했습니다")
-        indicators_path = outputs.get("indicators")
-        if indicators_path is not None and indicators_path.is_file():
-            sources[str(indicators_path)] = source_signature(indicators_path)
-            for index, row in enumerate(iter_array_items(indicators_path, "indicators")):
-                if index % CANCEL_EVERY_ROWS == 0:
-                    hooks.check_cancel()
-                if isinstance(row, dict):
-                    writer.add(flatten_indicator(ctx, index, row))
+        for doc, _record in iter_indicator_docs(ctx, outputs, hooks, sources):
+            writer.add(doc)
         hooks.advance("지표 후보를 색인했습니다")
         indexed: list[dict[str, object]] = []
         for analysis in analyses:
-            written = _write_analysis(writer, ctx, analysis, hooks)
+            before = writer.doc_count
+            for doc, _record in iter_analysis_docs(ctx, analysis, hooks):
+                writer.add(doc)
+            written = writer.doc_count - before
             indexed.append({**analysis, "doc_count": written})
             hooks.advance(f"분석 {analysis['analysis_id']} 결과를 색인했습니다")
         writer.flush()
@@ -1507,7 +1533,7 @@ def _build_incremental(
     connection = open_writable(target, bulk=False)
     try:
         meta = read_meta(connection)
-        ctx = BuildContext(output_dir=output_dir, roots=_evidence_roots(summary), domain_of=domain_of, timeline={})
+        ctx = BuildContext(output_dir=output_dir, roots=evidence_roots(summary), domain_of=domain_of, timeline={})
         row = connection.execute("SELECT COALESCE(MAX(doc_id), 0) FROM search_doc").fetchone()
         writer = IndexWriter(connection, ctx, next_id=int(row[0]) + 1, fts_inline=True)
         try:
@@ -1529,7 +1555,10 @@ def _build_incremental(
             connection.execute("DELETE FROM search_doc WHERE analysis_id = ?", (analysis_id,))
             analysis = available.get(analysis_id)
             if analysis is not None:
-                written = _write_analysis(writer, ctx, analysis, hooks)
+                before = writer.doc_count
+                for doc, _record in iter_analysis_docs(ctx, analysis, hooks):
+                    writer.add(doc)
+                written = writer.doc_count - before
                 writer.flush()
                 indexed.append({**analysis, "doc_count": written})
             hooks.advance(f"분석 {analysis_id} 결과를 색인했습니다")

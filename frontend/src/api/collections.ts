@@ -10,6 +10,7 @@ import {
   type RecordFieldFilters,
   type ServerSort,
   type ServerSortState,
+  searchExtensions,
 } from "../contracts/collection";
 import { artifactRunRevision } from "../state/slices/runs";
 import { useAppStore } from "../state/store";
@@ -24,6 +25,9 @@ export interface TimelineHistogramRow {
 }
 
 export interface RawPage {
+  /** WHY: A scan offset refers to the original bounded response, even after a new index becomes available. */
+  scanRows?: RawRow[];
+  nextCursor?: string | null;
   histogramRows?: TimelineHistogramRow[];
   rows: RawRow[];
   /** null when the backend cannot tell (never for the paged JSON outputs). */
@@ -969,27 +973,22 @@ export async function fetchSearchRows(
   query: Pick<CollectionQuery, "search" | "extension">,
   limit: number,
   signal?: AbortSignal,
+  indexLiterals = false,
 ): Promise<RawPage> {
   const spec = query.search;
   if (!spec || spec.keywords.length === 0) {
     return { rows: [], total: 0, offset: 0, backend: "none", truncated: false, elapsedMs: 0 };
   }
   // Both the grid's extension filter and the search options' extensions narrow: send what both allow.
-  const bare = (value: string) => value.trim().replace(/^\./, "").toLowerCase();
-  const gridExtensions = query.extension ?? [];
-  const optionExtensions = spec.extensions ?? [];
-  const allowed = new Set(optionExtensions.map(bare));
-  const extensions =
-    gridExtensions.length && optionExtensions.length
-      ? gridExtensions.filter((value) => allowed.has(bare(value)))
-      : [...gridExtensions, ...optionExtensions];
-  if (gridExtensions.length && optionExtensions.length && extensions.length === 0) {
+  const extensions = searchExtensions(query.extension, spec.extensions);
+  if (!extensions) {
     return { rows: [], total: 0, offset: 0, backend: "none", truncated: false, elapsedMs: 0 };
   }
   const params = new URLSearchParams();
   for (const keyword of spec.keywords) params.append("keyword", keyword);
   params.set("limit", String(Math.min(limit, 1000)));
   params.set("search_mode", spec.mode);
+  if (indexLiterals) params.set("index_literals", "true");
   if (spec.mode === "fuzzy" && spec.fuzzyDistance !== undefined) {
     params.set("fuzzy_distance", String(spec.fuzzyDistance));
   }

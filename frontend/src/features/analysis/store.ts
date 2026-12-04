@@ -10,6 +10,7 @@ import { create } from "zustand";
 import { announce } from "../../a11y";
 import { type AnalysisKind, type AnalysisState, isAnalysisActive, listAnalyses } from "../../api/analyses";
 import { ApiError } from "../../api/client";
+import { useRunOutputsReady } from "../../api/runsProgress";
 import { kindLabel, STATUS_LABEL } from "./kinds";
 
 /** Poll interval while any job of the run is queued/running (plan §4: 1 s). */
@@ -69,10 +70,11 @@ export interface UseAnalysesOptions {
  * queued/running and stops when none is (and when the owner unmounts).
  */
 export function useAnalyses(runId: string | null, options: UseAnalysesOptions = {}) {
+  const ready = useRunOutputsReady(runId);
   const query = useQuery({
     queryKey: analysesQueryKey(runId),
     queryFn: ({ signal }) => listAnalyses(runId as string, signal),
-    enabled: Boolean(runId),
+    enabled: ready,
     retry: false,
     // Several readers mount together (tree, pane, chip): one request, then the chip's poll.
     staleTime: 500,
@@ -94,8 +96,9 @@ export function useAnalyses(runId: string | null, options: UseAnalysesOptions = 
   }, [runId, data, unavailable]);
   return {
     analyses: data ?? NO_ANALYSES,
-    loading: query.isPending && Boolean(runId),
+    loading: ready && query.isPending,
     unavailable,
+    loaded: query.isSuccess,
     error: query.error && !unavailable ? query.error : null,
     refetch: query.refetch,
   };

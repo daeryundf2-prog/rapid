@@ -1,6 +1,7 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useId, useState } from "react";
 import { getReviewCounts } from "../../api/caseDb";
+import { useRunOutputsReady } from "../../api/runsProgress";
 import { caseLinkOf } from "./caseLink";
 import { ErrorText } from "./ErrorText";
 import {
@@ -43,10 +44,11 @@ export function ReportDialog({
   const [caseNumber, setCaseNumber] = useState(() => caseLinkOf(runId)?.caseNumber ?? "");
   const [investigator, setInvestigator] = useState(() => caseLinkOf(runId)?.examiner ?? "");
   const groupId = useId();
+  const outputsReady = useRunOutputsReady(runId);
   const counts = useQuery({
     queryKey: ["review-counts", runId],
     queryFn: () => getReviewCounts(runId as string),
-    enabled: Boolean(runId),
+    enabled: outputsReady,
     retry: false,
   });
   const exportMutation = useMutation({

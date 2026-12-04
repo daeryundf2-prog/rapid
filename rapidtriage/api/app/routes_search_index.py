@@ -41,6 +41,7 @@ from ...core.search_index.engine import (
     DEFAULT_BUDGET_SECONDS,
     PAGE_MAX,
     Budget,
+    DamagedSearchIndex,
     QueryRequest,
     SearchOptions,
     run_count,
@@ -233,13 +234,17 @@ async def run_cancellable(request: Request, work: Callable[[threading.Event], di
             slot.release()
 
 
+class SearchIndexUnavailable(HTTPException):
+    """The indexed query cannot run because its index is absent or unreadable."""
+
+
 def load_meta(index_path: Path) -> dict[str, object]:
     """Index meta or 404 (no index) / 409 (unreadable); a short lock is retried (never a false 404)."""
     meta, unreadable = read_index_meta(index_path)
     if meta is None:
         if unreadable is not None:
-            raise HTTPException(status_code=409, detail=CORRUPT_INDEX.format(reason=unreadable))
-        raise HTTPException(status_code=404, detail=NO_INDEX)
+            raise SearchIndexUnavailable(status_code=409, detail=CORRUPT_INDEX.format(reason=unreadable))
+        raise SearchIndexUnavailable(status_code=404, detail=NO_INDEX)
     return meta
 
 
@@ -315,9 +320,15 @@ def build_search_index_router(store: RunJobStore, *, owner: object | None = None
             aggregates=body.aggregates,
         )
         built: dict[str, object] = {}
+        signal_unavailable = request.headers.get("X-RapidTriage-Search-Unavailable") == "signal"
 
         def work(cancel: threading.Event) -> dict[str, object]:
-            meta = load_meta(index_path)
+            try:
+                meta = load_meta(index_path)
+            except SearchIndexUnavailable:
+                if signal_unavailable:
+                    parse_query(body.q)
+                raise
             built["build_id"] = meta.get("build_id")
             stale = bool(stale_reasons(meta, job.summary or {}, output_dir, ANALYSIS_RUNNER.load_state))
             result = run_query(
@@ -336,6 +347,12 @@ def build_search_index_router(store: RunJobStore, *, owner: object | None = None
         slot = QUERY_LIMITER.acquire(run_id)
         try:
             result = await run_cancellable(request, work, slot)
+        except (SearchIndexUnavailable, DamagedSearchIndex) as exc:
+            if signal_unavailable:
+                return {"run_id": run_id, "status": "index-unavailable"}
+            if isinstance(exc, DamagedSearchIndex):
+                raise HTTPException(status_code=409, detail=CORRUPT_INDEX.format(reason=exc.message)) from exc
+            raise
         except QueryError as exc:
             return query_error(exc)
         page = result["page"] if isinstance(result.get("page"), dict) else {}

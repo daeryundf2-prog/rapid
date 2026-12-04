@@ -18,6 +18,7 @@ import { getReviewCounts } from "../../api/caseDb";
 import { getCase } from "../../api/cases";
 import { fetchOutputRows } from "../../api/collections";
 import { getRunTree } from "../../api/runs";
+import { useRunOutputsReady } from "../../api/runsProgress";
 import { CommandButton } from "../../commands/CommandButton";
 import { useCommandState } from "../../commands/registry";
 import type { GridRow } from "../../contracts/collection";
@@ -65,10 +66,11 @@ export const FLAG_GRADE_HELP = {
 const n = (value: number) => value.toLocaleString("ko-KR");
 
 function useReviewCounts(runId: string | null) {
+  const outputsReady = useRunOutputsReady(runId);
   return useQuery({
     queryKey: ["review-counts", runId],
     queryFn: () => getReviewCounts(runId as string),
-    enabled: Boolean(runId),
+    enabled: outputsReady,
     retry: false,
   });
 }
@@ -89,7 +91,7 @@ export function ReviewPanel() {
     staleTime: 30_000,
   });
   const flags = treeFlagsSection(tree.data);
-  const caseTags = useCaseTags(runId);
+  const caseTags = useCaseTags(counts.isEnabled ? runId : null);
   const { tags, notes, bookmarks } = useMemo(() => {
     const byTag = new Map<string, number>();
     let withNote = 0;

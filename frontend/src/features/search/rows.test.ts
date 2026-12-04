@@ -145,8 +145,19 @@ describe("fetchSearchPage on the index", () => {
 });
 
 describe("fetchSearchPage on the scan", () => {
-  it("scans once when the run has no index and cuts the grid pages from that response", async () => {
-    const calls = installFetch({ "/search/query": noIndex, "/search": scanOf(300) });
+  it.each([
+    ["an opt-in server signaling the missing index", () => jsonResponse({ status: "index-unavailable" })],
+    ["an older server returning a missing-index error", noIndex],
+    [
+      "an older server returning a damaged-index error",
+      () =>
+        jsonResponse(
+          { detail: "검색 색인을 읽을 수 없습니다(손상). 처리 단계에서 색인을 다시 만드세요" },
+          409,
+        ),
+    ],
+  ])("scans once and pages the scan with %s", async (_case, unavailable) => {
+    const calls = installFetch({ "/search/query": unavailable, "/search": scanOf(300) });
     const scanning = pendingBackend("scan");
     const first = await fetchSearchPage("r1", { search: SPEC, offset: 0, limit: PAGE });
     await scanning;
@@ -158,6 +169,120 @@ describe("fetchSearchPage on the scan", () => {
     );
     expect(calls.filter((call) => call.url.startsWith("/api/runs/r1/search?"))).toHaveLength(1);
     expect(useSearchActivity.getState()).toMatchObject({ arrived: { backend: "scan" }, scanReason: null });
+  });
+
+  it("finishes the original scan when another session builds the index between pages", async () => {
+    let ready = false;
+    const indexed = indexOf(301);
+    const calls = installFetch({
+      "/search/query": (url, init) => (ready ? indexed(url, init) : noIndex()),
+      "/search": scanOf(300),
+    });
+    const query = { search: SPEC, offset: 0, limit: PAGE };
+    const first = await fetchSearchPage("r1", query);
+    expect(first.rows.at(-1)?.pointer).toBe("/candidates/249");
+    ready = true;
+    const next = await fetchSearchPage("r1", { ...query, offset: PAGE });
+    expect(next.rows[0]?.pointer).toBe("/candidates/250");
+    expect(calls.filter(({ method }) => method === "POST")).toHaveLength(1);
+    expect((await fetchSearchPage("r1", query)).backend).toBe("index");
+  });
+
+  it("asks to restart if the index disappears after the first page", async () => {
+    let ready = true;
+    const indexed = indexOf(300);
+    const calls = installFetch({
+      "/search/query": (url, init) => (ready ? indexed(url, init) : noIndex()),
+      "/search": scanOf(300),
+    });
+    await fetchSearchPage("r1", { search: SPEC, offset: 0, limit: PAGE });
+    ready = false;
+    await expect(fetchSearchPage("r1", { search: SPEC, offset: PAGE, limit: PAGE })).rejects.toThrow(
+      /처음부터/,
+    );
+    expect(calls.filter(({ method }) => method === "GET")).toHaveLength(0);
+  });
+
+  it.each([
+    { keywords: ["amber", "cobalt"], combine: "all" as const },
+    { keywords: ["in:files AND amber"] },
+    { keywords: ["-amber"] },
+    { keywords: ["/amber/i"] },
+    { keywords: ["path:\\Users"] },
+    { keywords: ["amber OR cobalt"] },
+    { keywords: ["(amber)"] },
+  ])("preserves index-only conditions when the index is unavailable: %j", async (search) => {
+    const calls = installFetch({
+      "/search/query": () => jsonResponse({ status: "index-unavailable" }),
+      "/search": scanOf(3),
+    });
+    await expect(
+      fetchSearchPage("r1", { search: { ...SPEC, ...search, sources: ["files"] }, offset: 0, limit: PAGE }),
+    ).rejects.toThrow(/색인/);
+    expect(calls).toHaveLength(1);
+  });
+
+  it.each<Partial<typeof SPEC>>([
+    { keywords: ["sample@example.test"], hideKnownGood: true },
+    { keywords: ["wire transfer"], pathContains: "Users" },
+    { keywords: ["C:\\Users"], keywordPacks: ["pii"] },
+    { keywords: ["sample@example.test"] },
+    { keywords: ["wire transfer"] },
+    { keywords: ["https://example.test/path"] },
+    { keywords: ["folder/report.txt"] },
+    { keywords: ["C:\\Users"] },
+  ])("scans literal searches with their selected options: %j", async (options) => {
+    const calls = installFetch({ "/search/query": noIndex, "/search": scanOf(1) });
+    const page = await fetchSearchPage("r1", { search: { ...SPEC, ...options }, offset: 0, limit: PAGE });
+    expect(page.rows.map((row) => row.pointer)).toEqual(["/candidates/0"]);
+    expect(calls.filter(({ method }) => method === "GET")).toHaveLength(1);
+    if (options.hideKnownGood || options.pathContains || options.keywordPacks) expect(calls).toHaveLength(1);
+    else if (options.keywords?.[0] === "wire transfer") {
+      expect(calls[0]?.body).toMatchObject({ q: '"wire transfer"' });
+    }
+  });
+
+  it("requests literal index matching only for automatic fallback", async () => {
+    const calls = installFetch({ "/search/query": noIndex, "/search": scanOf(1) });
+    const first = { search: { ...SPEC, keywords: ["parcels"] }, offset: 0, limit: PAGE };
+    await fetchSearchPage("r1", first);
+    await fetchSearchPage("r1", { ...first, search: { ...first.search, hideKnownGood: true } });
+    const scans = calls
+      .filter(({ method }) => method === "GET")
+      .map(({ url }) => new URL(url, "https://example.test"));
+    expect(scans.map(({ searchParams }) => searchParams.get("index_literals"))).toEqual(["true", null]);
+  });
+
+  it("sends scan-only restrictions together on the first request", async () => {
+    const calls = installFetch({ "/search/query": indexOf(3), "/search": scanOf(1) });
+    await fetchSearchPage("r1", {
+      search: { ...SPEC, pathContains: "archive", extensions: ["txt"], ocr: false, proximityWindow: 8 },
+      extension: [".txt", ".bin"],
+      offset: 0,
+      limit: PAGE,
+    });
+    expect(calls).toHaveLength(1);
+    const url = new URL(calls[0]?.url ?? "", "http://x");
+    expect(url.searchParams.get("path_contains")).toBe("archive");
+    expect(url.searchParams.getAll("extension")).toEqual([".txt"]);
+    expect(url.searchParams.get("ocr")).toBe("false");
+    expect(url.searchParams.get("proximity_window")).toBe("8");
+  });
+
+  it.each([
+    [404, "해시 세트를 찾을 수 없습니다: hs-0123456789ab"],
+    [409, "런이 아직 완료되지 않았습니다"],
+  ])("preserves a %i query error: %s", async (status, detail) => {
+    const calls = installFetch({
+      "/search/query": () => jsonResponse({ detail }, status),
+      "/search": scanOf(0),
+    });
+    const search = { ...SPEC, keywords: ["hashset:hs-0123456789ab"] };
+    await expect(fetchSearchPage("r1", { search, offset: 0, limit: PAGE })).rejects.toMatchObject({
+      status,
+      message: detail,
+    });
+    expect(calls).toHaveLength(1);
   });
 
   it("never asks the index for an option only the scan has, and says why", async () => {

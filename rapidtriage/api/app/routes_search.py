@@ -16,7 +16,7 @@ from ...core.keyword_packs import (
     resolve_keyword_packs,
 )
 from ...core.search import SearchError, run_unified_search
-from .analyses import AnalysisRowRef, analysis_row_ref
+from .analyses import ANALYSIS_RUNNER, AnalysisRowRef, analysis_row_ref
 from .helpers import (
     get_job,
     get_output_path,
@@ -167,13 +167,16 @@ def build_search_router(
         proximity_window: int = Query(0, ge=0, le=100),
         hide_known_good: bool = False,
         keyword_pack: list[str] = Query(default=[]),
+        index_literals: bool = False,
     ) -> dict[str, object]:
         job = get_job(store, run_id)
         if job.summary is None:
             raise HTTPException(status_code=409, detail=run_not_finished_message(job))
         try:
             selected_pack_names = [name.strip() for name in keyword_pack if name.strip()]
-            keywords = resolve_keyword_packs(keyword, pack_names=selected_pack_names)
+            if index_literals and (selected_pack_names or search_mode != "exact"):
+                raise SearchError("색인 검색어는 키워드 팩 없이 정확히 일치 모드에서만 지원됩니다")
+            keywords = keyword if index_literals else resolve_keyword_packs(keyword, pack_names=selected_pack_names)
             payload = run_unified_search(
                 job.summary,
                 keywords,
@@ -184,6 +187,8 @@ def build_search_router(
                 path_contains=path_contains,
                 include_analysis=analysis,
                 search_mode=search_mode,
+                index_literals=index_literals,
+                load_analysis_state=ANALYSIS_RUNNER.load_state,
                 fuzzy_distance=fuzzy_distance,
                 proximity_window=proximity_window,
                 hide_known_good=hide_known_good,

@@ -18,8 +18,8 @@ import "./analysis.css";
 export function AnalysisProgressChip() {
   const { route } = useRoute();
   const runId = route.runId;
-  const { analyses, loading } = useAnalyses(runId, { poll: true });
-  useAnalysisTransitions(runId, analyses, { loaded: !loading });
+  const { analyses, loaded } = useAnalyses(runId, { poll: true });
+  useAnalysisTransitions(runId, analyses, { loaded });
   const active = analyses.filter(isAnalysisActive);
   if (!runId || active.length === 0) return null;
   const job = active[0];

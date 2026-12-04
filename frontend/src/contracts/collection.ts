@@ -172,6 +172,18 @@ export interface CollectionQuery {
   };
 }
 
+export function searchExtensions(
+  grid: readonly string[] = [],
+  options: readonly string[] = [],
+): readonly string[] | null {
+  if (!grid.length) return options;
+  if (!options.length) return grid;
+  const bare = (value: string) => value.trim().replace(/^\./, "").toLowerCase();
+  const allowed = new Set(options.map(bare));
+  const common = grid.filter((value) => allowed.has(bare(value)));
+  return common.length ? common : null;
+}
+
 export interface CollectionPage<Row = GridRow> {
   rows: Row[];
   /** Total rows in the collection after server filters; null when unknown (scan backend). */

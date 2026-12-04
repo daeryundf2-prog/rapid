@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_SEARCH_OPTIONS, searchQueryString } from "../../api/keywordPacks";
+import { useAppStore } from "../../state/store";
 import { DeleteCaseDialog } from "./CasePicker";
 import { buildCaseCommands } from "./commands";
 import { DoctorDialog } from "./DoctorDialog";
@@ -50,6 +51,7 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   useCaseDialogs.setState({ open: null, deleteRunId: null, notice: "" });
+  useAppStore.getState().setRuns([]);
 });
 
 describe("run form", () => {
@@ -242,7 +244,10 @@ describe("ReportDialog / export commands", () => {
   });
 
   it("disables report exports with 보고서 포함 0건 but keeps the validation package", async () => {
-    mockFetch({ "GET /api/runs/r1/review-counts": review(0) });
+    useAppStore.getState().setRuns([{ run_id: "r1", status: "completed" }]);
+    mockFetch({
+      "GET /api/runs/r1/review-counts": review(0),
+    });
     renderWithQuery(<ReportDialog runId="r1" runIsActive={false} onClose={() => undefined} />);
     await screen.findByText("보고서 포함 0건");
     // One radio group + one primary 내보내기 carrying the chosen kind's single reason (review #4).
@@ -257,6 +262,7 @@ describe("ReportDialog / export commands", () => {
   });
 
   it("creates the case report then downloads the chosen format", async () => {
+    useAppStore.getState().setRuns([{ run_id: "r1", status: "completed" }]);
     const { calls } = mockFetch({
       "GET /api/runs/r1/review-counts": review(3),
       "POST /api/runs/r1/case-report": { report_path: "/o/r.md", exports: {} },
