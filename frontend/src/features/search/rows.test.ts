@@ -195,6 +195,38 @@ describe("fetchSearchPage on the scan", () => {
     expect(calls.filter(({ method }) => method === "GET")).toHaveLength(0);
   });
 
+  it.each([
+    { keywords: ["amber", "cobalt"], combine: "all" as const },
+    { keywords: ["in:files AND amber"] },
+    { keywords: ["-amber"] },
+    { keywords: ["/amber/i"] },
+  ])("preserves index-only conditions when the index is unavailable: %j", async (search) => {
+    const calls = installFetch({
+      "/search/query": () => jsonResponse({ status: "index-unavailable" }),
+      "/search": scanOf(3),
+    });
+    await expect(
+      fetchSearchPage("r1", { search: { ...SPEC, ...search, sources: ["files"] }, offset: 0, limit: PAGE }),
+    ).rejects.toThrow(/색인/);
+    expect(calls).toHaveLength(1);
+  });
+
+  it("sends scan-only restrictions together on the first request", async () => {
+    const calls = installFetch({ "/search/query": indexOf(3), "/search": scanOf(1) });
+    await fetchSearchPage("r1", {
+      search: { ...SPEC, pathContains: "archive", extensions: ["txt"], ocr: false, proximityWindow: 8 },
+      extension: [".txt", ".bin"],
+      offset: 0,
+      limit: PAGE,
+    });
+    expect(calls).toHaveLength(1);
+    const url = new URL(calls[0]?.url ?? "", "http://x");
+    expect(url.searchParams.get("path_contains")).toBe("archive");
+    expect(url.searchParams.getAll("extension")).toEqual([".txt"]);
+    expect(url.searchParams.get("ocr")).toBe("false");
+    expect(url.searchParams.get("proximity_window")).toBe("8");
+  });
+
   it("never asks the index for an option only the scan has, and says why", async () => {
     const calls = installFetch({ "/search/query": indexOf(3), "/search": scanOf(2) });
     const page = await fetchSearchPage("r1", {

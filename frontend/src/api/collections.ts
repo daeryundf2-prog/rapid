@@ -10,6 +10,7 @@ import {
   type RecordFieldFilters,
   type ServerSort,
   type ServerSortState,
+  searchExtensions,
 } from "../contracts/collection";
 import { artifactRunRevision } from "../state/slices/runs";
 import { useAppStore } from "../state/store";
@@ -977,15 +978,8 @@ export async function fetchSearchRows(
     return { rows: [], total: 0, offset: 0, backend: "none", truncated: false, elapsedMs: 0 };
   }
   // Both the grid's extension filter and the search options' extensions narrow: send what both allow.
-  const bare = (value: string) => value.trim().replace(/^\./, "").toLowerCase();
-  const gridExtensions = query.extension ?? [];
-  const optionExtensions = spec.extensions ?? [];
-  const allowed = new Set(optionExtensions.map(bare));
-  const extensions =
-    gridExtensions.length && optionExtensions.length
-      ? gridExtensions.filter((value) => allowed.has(bare(value)))
-      : [...gridExtensions, ...optionExtensions];
-  if (gridExtensions.length && optionExtensions.length && extensions.length === 0) {
+  const extensions = searchExtensions(query.extension, spec.extensions);
+  if (!extensions) {
     return { rows: [], total: 0, offset: 0, backend: "none", truncated: false, elapsedMs: 0 };
   }
   const params = new URLSearchParams();

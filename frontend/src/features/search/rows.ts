@@ -4,8 +4,8 @@
  * scan has, gets the bounded scan of the run outputs, one response cut into grid pages.
  */
 
-import { ApiError, api } from "../../api/client";
-import type { RawPage, RawRow } from "../../api/collections";
+import { ApiError } from "../../api/client";
+import { fetchSearchRows, type RawPage } from "../../api/collections";
 import type { CollectionQuery } from "../../contracts/collection";
 import { useSearchActivity } from "./activity";
 import { querySearchIndex } from "./api";
@@ -14,15 +14,10 @@ import { searchPlan } from "./queryModel";
 type SearchPageQuery = Pick<CollectionQuery, "search" | "extension" | "offset" | "limit">;
 type SearchSpec = NonNullable<CollectionQuery["search"]>;
 
-const enc = encodeURIComponent;
 /** Rows one scan response may hold (API limit). */
 const SCAN_LIMIT = 1000;
 /** Rows one index request may hold (API limit). */
 const INDEX_LIMIT = 1000;
-
-function isRecord(value: unknown): value is RawRow {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 /** Cursor that resumes an index search at a row offset, per run and query. */
 const cursors = new Map<string, Map<number, string>>();
@@ -92,41 +87,26 @@ async function indexPage(
 }
 
 /** The last scan response: one scan answers every grid page of its search. */
-let lastScan: { readonly url: string; readonly response: Promise<RawPage> } | null = null;
+let lastScan: { readonly key: string; readonly response: Promise<RawPage> } | null = null;
 
-function scanUrl(runId: string, spec: SearchSpec, extensions: readonly string[]): string {
-  const params = new URLSearchParams();
-  for (const keyword of spec.keywords) params.append("keyword", keyword);
-  params.set("limit", String(SCAN_LIMIT));
-  params.set("search_mode", spec.mode);
-  for (const source of spec.sources ?? []) params.append("source", source);
-  for (const extension of extensions) params.append("extension", extension);
-  if (spec.hideKnownGood) params.set("hide_known_good", "true");
-  return `/api/runs/${enc(runId)}/search?${params}`;
-}
-
-async function scanAll(url: string, signal: AbortSignal | undefined): Promise<RawPage> {
-  const payload = await api<Record<string, unknown>>(url, { signal });
-  const rows = Array.isArray(payload.matches) ? payload.matches.filter(isRecord) : [];
-  return {
-    rows,
-    total: rows.length,
-    offset: 0,
-    backend: typeof payload.backend === "string" ? payload.backend : "scan",
-    truncated: payload.truncated === true,
-    elapsedMs: typeof payload.elapsed_ms === "number" ? payload.elapsed_ms : 0,
-  };
+function supportsScan(spec: SearchSpec): boolean {
+  if (spec.combine === "all" && spec.keywords.length > 1) return false;
+  if (spec.mode !== "exact") return true;
+  // WHY: The scan treats each keyword as a literal. Passing index syntax would change which evidence rows match.
+  return spec.keywords.every(
+    (word) => /^[\p{L}\p{N}_][\p{L}\p{M}\p{N}_.-]*$/u.test(word) && !/^(AND|OR|NOT)$/.test(word),
+  );
 }
 
 async function scanPage(
   runId: string,
-  spec: SearchSpec,
+  key: string,
   query: SearchPageQuery,
   signal: AbortSignal | undefined,
 ): Promise<RawPage> {
-  const url = scanUrl(runId, spec, query.extension ?? []);
-  // The first page asks the server; the later ones cut the same response.
-  if (query.offset === 0 || lastScan?.url !== url) lastScan = { url, response: scanAll(url, signal) };
+  if (query.offset === 0 || lastScan?.key !== key) {
+    lastScan = { key, response: fetchSearchRows(runId, query, SCAN_LIMIT, signal) };
+  }
   const all = await lastScan.response;
   return {
     ...all,
@@ -162,9 +142,9 @@ export async function fetchSearchPage(
         offset: query.offset,
       };
     }
-    const url = scanUrl(runId, spec, query.extension ?? []);
-    if (query.offset === 0 && lastScan?.url === url) lastScan = null;
-    const continuingScan = query.offset > 0 && !firstPage && lastScan?.url === url;
+    const key = JSON.stringify([runId, spec, query.extension ?? []]);
+    if (query.offset === 0 && lastScan?.key === key) lastScan = null;
+    const continuingScan = query.offset > 0 && !firstPage && lastScan?.key === key;
     if (plan.kind === "index" && !continuingScan) {
       activity?.begin("index", null);
       try {
@@ -179,8 +159,11 @@ export async function fetchSearchPage(
       }
       if (query.offset > 0) throw new Error("검색 색인이 바뀌었습니다. 처음부터 다시 검색하세요.");
     }
+    if (!supportsScan(spec)) {
+      throw new Error("원본 스캔에서는 이 검색 조건을 적용할 수 없습니다. 검색 색인을 사용하세요.");
+    }
     activity?.begin("scan", plan.kind === "scan" ? plan.reason : null);
-    const page = await scanPage(runId, spec, query, signal);
+    const page = await scanPage(runId, key, query, signal);
     activity?.arrive("scan", []);
     return page;
   } catch (error) {
