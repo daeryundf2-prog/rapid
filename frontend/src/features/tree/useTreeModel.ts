@@ -4,6 +4,7 @@ import { getReviewCounts, listSavedSearches } from "../../api/caseDb";
 import { getRunDashboard } from "../../api/dashboard";
 import { getRunSummary, getRunTree, type RunTreeLive } from "../../api/runs";
 import { useRunOutputsReady } from "../../api/runsProgress";
+import { useAppStore } from "../../state/store";
 import { useAnalyses } from "../analysis/store";
 import { useSearchState } from "../case/searchState";
 import { navigate, useRunLive } from "./adapter";
@@ -22,6 +23,7 @@ export function useTreeData(runId: string | null) {
   const refetchInterval = live.active ? 3000 : false;
   const enabled = Boolean(runId);
   const outputsReady = useRunOutputsReady(runId);
+  const runsPending = useAppStore((state) => state.runsStatus === "loading");
   const summary = useQuery({
     queryKey: ["run-summary", runId],
     queryFn: () => getRunSummary(runId as string),
@@ -81,7 +83,7 @@ export function useTreeData(runId: string | null) {
   }, [runId, live.active, queryClient]);
   return {
     live,
-    analyses: analyses.unavailable || analyses.loading ? undefined : analyses.analyses,
+    analyses: analyses.loaded ? analyses.analyses : undefined,
     summary: summary.data,
     tree: tree.data,
     review: review.data,
@@ -94,7 +96,8 @@ export function useTreeData(runId: string | null) {
      * summary and the analysis jobs — before that n would still move.
      */
     treeSettled:
-      !enabled || (!tree.isPending && (!outputsReady || (!summary.isPending && !analyses.loading))),
+      !enabled ||
+      (!runsPending && !tree.isPending && (!outputsReady || (!summary.isPending && !analyses.loading))),
   };
 }
 
