@@ -518,3 +518,83 @@ it("withdraws a queued count during an in-place refresh", async () => {
   expect(calls.filter((c) => c.url.includes("/files?"))).toHaveLength(2);
   expect([whileLoading, shown(), spoken()]).toEqual(["", "3건", expect.stringMatching(/^3건/)]);
 });
+const aria = () => screen.getByRole("grid").getAttribute("aria-rowcount");
+const route = (patch: Parameters<ReturnType<typeof useGridLocalStore.getState>["setRoute"]>[0]) =>
+  act(() => useGridLocalStore.getState().setRoute(patch));
+
+it("uses the fresh complete index page on a return visit", async () => {
+  const search = { keywords: ["sample"], mode: "exact" as const };
+  let total = 12;
+  const calls = installFetch({
+    "/files": filesHandler(1),
+    "/search/index": () => jsonResponse({ status: "ready", doc_count: 100 }),
+    "/search/count": () => jsonResponse({ items: [{ count: total, count_exact: true }] }),
+    "/search/query": () =>
+      jsonResponse({
+        rows: Array.from({ length: total }, (_, i) => ({
+          doc_id: i,
+          collection: "files",
+          locator: `/candidates/${i}`,
+        })),
+        page: { next_cursor: null, total: null, total_exact: false },
+        truncated: false,
+        elapsed_ms: 7,
+      }),
+  });
+  route({ collection: { id: "search" }, search });
+  renderWithClient(view());
+  await settleAnnouncement();
+  expect([shown(), spoken()]).toEqual(["12건", expect.stringMatching(/^12건/)]);
+  route({ collection: { id: "files" }, search: undefined });
+  await settleAnnouncement();
+  await advance(31_000);
+  total = 3;
+  route({ collection: { id: "search" }, search });
+  await settleAnnouncement();
+  expect(calls.filter((c) => c.url.includes("/search/count"))).toHaveLength(1);
+  expect(calls.filter((c) => c.url.includes("/search/query"))).toHaveLength(2);
+  expect([shown(), aria(), spoken()]).toEqual(["3건", "4", expect.stringMatching(/^3건/)]);
+});
+
+it("recounts an incomplete page when its cached aggregate belongs to another index build", async () => {
+  const search = { keywords: ["sample"], mode: "exact" as const };
+  let build = "first";
+  let release!: () => void;
+  const counting = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const calls = installFetch({
+    "/files": filesHandler(1),
+    "/search/index": () => jsonResponse({ status: "ready", doc_count: 100 }),
+    "/search/count": async () => {
+      if (build === "second") await counting;
+      return jsonResponse({
+        index: { build_id: build },
+        items: [{ count: build === "first" ? 12 : 3, count_exact: true }],
+      });
+    },
+    "/search/query": () =>
+      jsonResponse({
+        index: { build_id: build },
+        rows: [],
+        page: { next_cursor: null },
+        truncated: true,
+        elapsed_ms: 7,
+      }),
+  });
+  route({ collection: { id: "search" }, search });
+  renderWithClient(view());
+  await settleAnnouncement();
+  expect(spoken()).toMatch(/^12건/);
+  route({ collection: { id: "files" }, search: undefined });
+  await settleAnnouncement();
+  await advance(31_000);
+  build = "second";
+  route({ collection: { id: "search" }, search });
+  await settleAnnouncement();
+  expect([aria(), spoken()]).toEqual(["-1", ""]);
+  await act(async () => release());
+  await settleAnnouncement();
+  expect(calls.filter((call) => call.url.includes("/search/count"))).toHaveLength(2);
+  expect([aria(), spoken()]).toEqual(["4", expect.stringMatching(/^3건/)]);
+});

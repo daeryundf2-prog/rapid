@@ -5,6 +5,8 @@
  */
 
 import { useQueries, useQuery } from "@tanstack/react-query";
+import { useEffect, useRef } from "react";
+import type { RawPage } from "../../api/collections";
 import type { CollectionQuery } from "../../contracts/collection";
 import { countSearch, getSearchIndexStatus, type SearchCount, type SearchIndexStatus } from "./api";
 import { searchPlan } from "./queryModel";
@@ -86,10 +88,26 @@ export function useSearchCounts(runId: string | null, queries: readonly string[]
 export function useSearchTotal(
   runId: string | null,
   query: Pick<CollectionQuery, "ref" | "search" | "extension">,
+  firstPage: RawPage | undefined,
 ): SearchCount | undefined {
   const spec = query.ref.id === "search" && query.search?.keywords.length ? query.search : undefined;
   const plan = spec ? searchPlan(spec, query.extension) : null;
   const countable = useCountableRun(plan?.kind === "index" ? runId : null);
   const counted = useQuery(countQuery(countable, plan?.kind === "index" ? plan.q : null));
-  return counted.data;
+  const requested = useRef<RawPage | undefined>(undefined);
+  const current =
+    firstPage?.backend === "index" &&
+    counted.data &&
+    firstPage.indexBuild === counted.data.indexBuild &&
+    counted.dataUpdatedAt >= (firstPage.indexRequestedAt ?? 0);
+  const needsCount =
+    firstPage?.backend === "index" && firstPage.total === null && firstPage.confirmedTotal == null;
+  const { refetch } = counted;
+  useEffect(() => {
+    if (!needsCount || current || !counted.data || counted.isFetching || requested.current === firstPage)
+      return;
+    requested.current = firstPage;
+    void refetch();
+  }, [needsCount, current, counted.data, counted.isFetching, firstPage, refetch]);
+  return current && !counted.isFetching && !counted.isError ? counted.data : undefined;
 }

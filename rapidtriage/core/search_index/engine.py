@@ -1121,9 +1121,10 @@ class SearchIndex:
     def tokenizer(self) -> str:
         return str(self.meta.get("tokenizer") or TOKENIZER_TRIGRAM)
 
-    @property
+    @functools.cached_property
     def build_id(self) -> str:
-        return str(self.meta.get("build_id") or "")
+        row = self.connection.execute("SELECT value FROM search_meta WHERE key = 'build_id'").fetchone()
+        return str(row[0]) if row else ""
 
     def tz(self, override: str | None) -> dt.timedelta:
         if override:
@@ -2052,6 +2053,7 @@ def run_count(
     truncated = False
     try:
         with SearchIndex(index_path, meta, budget=budget) as index:
+            build_id = index.build_id
             tz = index.tz(options.tz)
             for position in range(offset, len(terms)):
                 term = terms[position]
@@ -2092,7 +2094,7 @@ def run_count(
                 items.append(item)
     except (sqlite3.OperationalError, OverflowError) as exc:
         raise _sql_error(exc) from exc
-    return {"items": items, "offset": offset, "done": done, "total_terms": len(terms), "elapsed_ms": budget.elapsed_ms(), "truncated": truncated}
+    return {"index": {"build_id": build_id}, "items": items, "offset": offset, "done": done, "total_terms": len(terms), "elapsed_ms": budget.elapsed_ms(), "truncated": truncated}
 
 
 def run_hashes(

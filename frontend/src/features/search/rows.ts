@@ -39,6 +39,7 @@ async function indexPage(
   query: SearchPageQuery,
   signal: AbortSignal | undefined,
 ): Promise<{ readonly page: RawPage; readonly warnings: readonly string[] }> {
+  const indexRequestedAt = Date.now();
   const key = `${runId}\u0000${q}`;
   const known = cursors.get(key) ?? new Map<number, string>();
   cursors.set(key, known);
@@ -65,6 +66,8 @@ async function indexPage(
           rows: [],
           total,
           confirmedTotal: skipped.confirmedTotal,
+          indexBuild: skipped.indexBuild,
+          indexRequestedAt,
           offset: query.offset,
           backend: "index",
           truncated,
@@ -87,6 +90,8 @@ async function indexPage(
       // The last page fixes the total; before that it comes from the count request.
       total: page.nextCursor || page.truncated ? null : end,
       confirmedTotal: page.confirmedTotal,
+      indexBuild: page.indexBuild,
+      indexRequestedAt,
       offset: query.offset,
       backend: "index",
       truncated: page.truncated,

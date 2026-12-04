@@ -1263,7 +1263,6 @@ export function DataGrid(props: DataGridProps = {}) {
   // One polite sentence per result of a query the analyst asked for (collection, filters, sort).
   // Background refetches (job polling, review overlays) that only change the count stay silent,
   // and the elapsed time is not part of the key.
-  const resultCount = compactMode ? displayCount : (cq.total ?? cq.countedTotal ?? displayCount);
   const filters = useFilterStore((s) => s.filters);
   const clockZone = hasClock(filters) ? zoneName(timezone) : null;
   const querySig = JSON.stringify([runId, ref, q, route.search, routeSort, filters, clockZone]);
@@ -1344,6 +1343,8 @@ export function DataGrid(props: DataGridProps = {}) {
     refusal: serverSorted ? sortNotice : null,
     staleDetail,
   });
+
+  const resultCount = exactResultCount ?? (compactMode ? displayCount : (cq.result.count ?? displayCount));
 
   const lastToast = toast.toasts.at(-1);
   useEffect(() => {
@@ -1825,7 +1826,7 @@ export function DataGrid(props: DataGridProps = {}) {
       <GridFooter
         page={currentPage}
         pageCount={cq.pageCount}
-        total={cq.total ?? cq.countedTotal}
+        total={exactResultCount}
         shown={displayCount}
         backend={cq.backend}
         elapsedMs={cq.elapsedMs}

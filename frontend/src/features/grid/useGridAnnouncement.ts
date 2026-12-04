@@ -9,6 +9,16 @@ export interface GridCount {
   origin: "page" | "count" | "filter";
 }
 
+export function resolveGridCount(
+  exactPage: number | null,
+  pageCount: number | null,
+  aggregate?: { count: number | null; exact: boolean },
+): GridCount {
+  if (exactPage !== null) return { count: exactPage, exact: true, origin: "page" };
+  if (aggregate?.count != null) return { count: aggregate.count, exact: aggregate.exact, origin: "count" };
+  return { count: pageCount, exact: false, origin: "page" };
+}
+
 export function filteredCount(source: GridCount, loaded: number, shown: number): GridCount {
   return { count: shown, exact: source.exact && loaded === source.count, origin: "filter" };
 }

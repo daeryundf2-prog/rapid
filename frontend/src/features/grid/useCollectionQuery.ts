@@ -24,7 +24,7 @@ import { collectionDef } from "./columns";
 import { promotedColumn } from "./columns/fieldColumns";
 import { overlayReview, useReviewMap } from "./reviewMap";
 import type { CollectionDef, ColumnSpec } from "./types";
-import { filteredCount, type GridCount } from "./useGridAnnouncement";
+import { filteredCount, type GridCount, resolveGridCount } from "./useGridAnnouncement";
 
 /** Server page size (plan: 250). */
 export const PAGE_SIZE = 250;
@@ -225,7 +225,6 @@ export function useCollectionQuery(
   const pageSize = query.limit > 0 ? query.limit : PAGE_SIZE;
   const revision = useArtifactRunRevision(query.ref.id === "artifacts" ? runId : null);
   const baseKey = collectionQueryKey(runId, query, pageSize, revision);
-  const searchCount = useSearchTotal(runId, query);
   const keyString = JSON.stringify(baseKey);
 
   const [wantedState, setWantedState] = useState<{ key: string; pages: number[] }>({
@@ -285,7 +284,17 @@ export function useCollectionQuery(
 
   const pageData: (RawPage | undefined)[] = results.map((r) => r.data);
   const firstData = pageData[0];
-  const total0 = pageData.find((d) => d && d.total !== null)?.total ?? gateTotal;
+  const searchCount = useSearchTotal(runId, query, firstData);
+  const currentPages =
+    firstData?.backend === "index"
+      ? pageData.filter(
+          (page) =>
+            page?.backend === "index" &&
+            page.indexBuild === firstData.indexBuild &&
+            (page.indexRequestedAt ?? 0) >= (firstData.indexRequestedAt ?? 0),
+        )
+      : pageData;
+  const total0 = currentPages.find((d) => d && d.total !== null)?.total ?? gateTotal;
   const signature = `${firstPass.join(",")}|${results.map((r) => r.dataUpdatedAt).join(",")}`;
 
   // Stored review state (case DB) overlays rows by run-output locator; the review board is the map itself.
@@ -455,14 +464,13 @@ export function useCollectionQuery(
       : typeof metaMatched === "number"
         ? metaMatched
         : null;
-  const counted = firstData?.backend === "index" && searchCount?.exact ? searchCount.count : null;
-  const pageConfirmed = pageData.find((page) => page?.confirmedTotal != null)?.confirmedTotal;
-  const exactServerTotal = counted ?? pageConfirmed ?? (truncatedFlag ? null : serverTotal);
-  const serverCount: GridCount = {
-    count: exactServerTotal ?? serverTotal,
-    exact: exactServerTotal !== null,
-    origin: counted !== null ? "count" : "page",
-  };
+  const confirmed = currentPages.find((page) => page?.confirmedTotal != null)?.confirmedTotal;
+  const pageTotal =
+    firstData?.confirmedTotal ??
+    (firstData?.backend === "index" ? firstData.total : null) ??
+    confirmed ??
+    (currentPages.some((page) => page?.truncated) ? null : serverTotal);
+  const serverCount = resolveGridCount(pageTotal, serverTotal, searchCount);
   const result = clientFiltering
     ? filteredCount(serverCount, unfilteredRows.length, loadedRows.length)
     : serverCount;
