@@ -36,6 +36,7 @@ import type { CommandContext } from "../../contracts/command";
 import type { ViewerMode } from "../../contracts/viewer";
 import { Icon } from "../../icons";
 import { useTimezone } from "../../state/hooks";
+import { rowKeyOf } from "../../state/slices/selection";
 import { emit, gridSorted, surfaceOf } from "../../telemetry/telemetry";
 import { headerZone } from "../../utils/time";
 import { runCommandId } from "../analysis/commands";
@@ -885,6 +886,7 @@ export function DataGrid(props: DataGridProps = {}) {
       restoredRow.current = true;
       return;
     }
+    const targetKey = rowKeyOf(target);
     let idx: number | null;
     if (locateKey) {
       if (located?.key !== locateKey) return; // waiting for the sorted position
@@ -894,7 +896,11 @@ export function DataGrid(props: DataGridProps = {}) {
       if (idx !== null && ref.id === "artifacts" && !ref.kind) {
         if (cq.isLoading) return;
         const start = target.kind ? cq.artifactKindStarts?.get(target.kind) : undefined;
-        idx = start === undefined ? null : start + idx;
+        if (start !== undefined) idx += start;
+        else {
+          const loaded = cq.loadedRows.findIndex((row) => row.rowKey === targetKey);
+          idx = loaded < 0 ? null : loaded;
+        }
       }
     }
     if (idx === null) {
@@ -903,12 +909,7 @@ export function DataGrid(props: DataGridProps = {}) {
     }
     ensureRange(idx, idx);
     const row = cq.getRow(idx);
-    if (
-      row &&
-      (row.ref.collection !== target.collection ||
-        row.ref.kind !== target.kind ||
-        row.ref.locator !== target.locator)
-    ) {
+    if (row && rowKeyOf(row.ref) !== targetKey) {
       // Path-filtered (unsorted) pages: the locator index is not the display position; leave focus alone.
       restoredRow.current = true;
       return;
@@ -925,6 +926,7 @@ export function DataGrid(props: DataGridProps = {}) {
     ref.kind,
     cq.isLoading,
     cq.artifactKindStarts,
+    cq.loadedRows,
     ensureRange,
     cq.getRow,
     virtualizer,

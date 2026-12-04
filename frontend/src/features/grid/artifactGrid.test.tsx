@@ -2,6 +2,7 @@
 import { act, cleanup, configure, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetArtifactCountsCache } from "../../api/collections";
+import { useFilterStore } from "../filters/filterStore";
 import { EMPTY_CATALOG_FOR_TESTS, setCatalog } from "../flags/catalog";
 import { useGridLocalStore } from "./adapter";
 import { fieldColumnsStorageKey } from "./columns/fieldColumns";
@@ -218,6 +219,38 @@ describe("focus follows the RowRef under a server sort (locate=)", () => {
     fireEvent.keyDown(audio, { key: "Enter" });
     expect(useGridLocalStore.getState().target?.sourcePath).toBe("D:/evidence/quartz.wav");
     expect(useGridLocalStore.getState().focusedRow?.ref).toEqual(audioRef);
+  });
+
+  it("restores a filtered mixed artifact row by exact family and record even when its position shifted", async () => {
+    const ref = { collection: "artifacts", kind: "media-image", locator: "/artifacts/4" } as const;
+    useGridLocalStore.setState((s) => ({
+      route: { ...s.route, collection: { id: "artifacts" }, rowRef: ref },
+    }));
+    useFilterStore.getState().patchFilters({ path: "D:/witness" });
+    installFetch({
+      "/artifacts": (url) => {
+        expect(url.searchParams.get("path_contains")).toBe("D:/witness");
+        return jsonResponse({
+          artifacts: {
+            email: {
+              artifacts: [{ record_index: 4, artifact_type: "email-message", path: "D:/witness/mail.mbox" }],
+            },
+            "media-image": {
+              artifacts: [{ record_index: 4, artifact_type: "media-audio", path: "D:/witness/selected.wav" }],
+            },
+          },
+        });
+      },
+    });
+    renderWithClient(<DataGrid />);
+    try {
+      const selected = await screen.findByRole("row", { name: /selected\.wav/ });
+      expect(focused()).toBe(selected);
+      expect(useGridLocalStore.getState().focusedRow?.ref).toEqual(ref);
+    } finally {
+      cleanup();
+      useFilterStore.getState().clearFilters();
+    }
   });
 
   it("a sorted deep link asks the server for the row's position and focuses that record", async () => {
