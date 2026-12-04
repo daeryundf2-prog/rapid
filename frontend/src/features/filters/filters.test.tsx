@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import featureMap from "../../../feature-map.json";
 import type { GridRow } from "../../contracts/collection";
 import { parseHash, serializeRoute } from "../../router";
 import { useAppStore } from "../../state/store";
@@ -35,6 +36,23 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   window.location.hash = "";
+});
+
+it("finds the review tag combobox on the route in the published feature map", () => {
+  const entry = featureMap.features["FilterBar.textbox.태그"];
+  render(
+    <FilterBar
+      variant="review"
+      filterRef={{ current: null }}
+      query=""
+      onQuery={() => {}}
+      onReturnToGrid={() => {}}
+    />,
+  );
+  expect(screen.getByRole(entry.selector.role, { name: entry.selector.name })).toBe(
+    screen.getByRole("combobox", { name: "태그" }),
+  );
+  expect(entry.route).toBe(featureMap.features["screen.review"].route);
 });
 
 describe("URL round trip", () => {
