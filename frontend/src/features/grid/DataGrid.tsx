@@ -438,7 +438,7 @@ export function DataGrid(props: DataGridProps = {}) {
   const [tagPromptOpen, setTagPromptOpen] = useState(false);
   const [extractResult, setExtractResult] = useState<RunExtractResult | null>(null);
   /** Last server-sort refusal ("unsupported"), shown in the sort status line until the next sort. */
-  const [sortNotice, setSortNotice] = useState<string | null>(null);
+  const [sortNotice, setSortNotice] = useState<{ identity: string | null; reason: string } | null>(null);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   // Visible grid width (for fitColumnWidths); 0 until measured (and in jsdom).
@@ -1265,7 +1265,8 @@ export function DataGrid(props: DataGridProps = {}) {
   // and the elapsed time is not part of the key.
   const filters = useFilterStore((s) => s.filters);
   const clockZone = hasClock(filters) ? zoneName(timezone) : null;
-  const querySig = JSON.stringify([runId, ref, q, route.search, routeSort, filters, clockZone]);
+  const listingIdentity = JSON.stringify([runId, ref, q, route.search, filters, clockZone]);
+  const querySig = JSON.stringify([listingIdentity, routeSort]);
   const sortOf = (spec: ColumnSpec): "ascending" | "descending" | "none" => {
     if (serverSorted) {
       if (!routeSort || !spec.sortKey || spec.sortKey !== routeSort.key) return "none";
@@ -1320,12 +1321,21 @@ export function DataGrid(props: DataGridProps = {}) {
     setFocusIdx(0);
   };
 
+  useEffect(() => {
+    setSortNotice((notice) =>
+      notice?.identity && notice.identity !== listingIdentity ? { ...notice, identity: null } : notice,
+    );
+  }, [listingIdentity]);
+
   // "unsupported": the server cannot sort this key: say why and drop the sort (never a silent page sort).
   useEffect(() => {
     if (sortState?.status !== "unsupported") return;
-    setSortNotice(sortState.reason ?? "서버가 이 열의 전체 정렬을 지원하지 않습니다.");
+    setSortNotice({
+      identity: listingIdentity,
+      reason: sortState.reason ?? "서버가 이 열의 전체 정렬을 지원하지 않습니다.",
+    });
     setSort(undefined);
-  }, [sortState, setSort]);
+  }, [listingIdentity, sortState, setSort]);
 
   const sortedSpec = routeSort ? columns.find((c) => c.sortKey === routeSort.key) : undefined;
   // A 409 survived the automatic retry: the server's own words go in the status line.
@@ -1341,6 +1351,7 @@ export function DataGrid(props: DataGridProps = {}) {
     sortState,
     sortLabel: sortedSpec?.header,
     refusal: serverSorted ? sortNotice : null,
+    listingIdentity,
     staleDetail,
   });
 

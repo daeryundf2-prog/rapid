@@ -637,3 +637,19 @@ it("keeps the capped analysis total unknown", async () => {
     useFilterStore.setState({ filters });
   }
 });
+
+it("announces the new filtered result after a rejected sort", async () => {
+  route({
+    collection: { id: "artifacts", kind: "windows-prefetch" },
+    sort: { key: "details.run_count", order: "asc" },
+  });
+  installFetch({ "/artifacts": sortedArtifactsHandler({ total: 12, unsupported: ["details.run_count"] }) });
+  renderWithClient(view());
+  await settleAnnouncement();
+  expect(screen.getByTestId("grid-sort-status").textContent).toMatch(/전체 정렬을 할 수 없습니다/);
+  expect(useGridLocalStore.getState().route.sort).toBeUndefined();
+  route({ q: "synthetic absent" });
+  await settleAnnouncement();
+  expect([shown(), spoken()]).toEqual(["0건", expect.stringMatching(/^0건/)]);
+  expect(screen.getByTestId("grid-sort-status").textContent).toMatch(/전체 정렬을 할 수 없습니다/);
+});

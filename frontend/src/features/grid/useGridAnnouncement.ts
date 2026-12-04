@@ -32,7 +32,8 @@ interface GridFacts {
   sort?: ServerSort;
   sortState: ServerSortState | null;
   sortLabel?: string;
-  refusal: string | null;
+  refusal: { identity: string | null; reason: string } | null;
+  listingIdentity: string;
   staleDetail: string;
 }
 
@@ -40,12 +41,13 @@ export function useGridAnnouncement(facts: GridFacts) {
   const { identity, result, sort, sortState, sortLabel, refusal, staleDetail } = facts;
   const exactTotal = result.exact ? result.count : null;
   const suffix = exactTotal === null ? "" : ` (전체 ${formatCount(exactTotal)}건)`;
+  const refusalText = refusal ? `전체 정렬을 할 수 없습니다: ${refusal.reason}` : "";
   let status = "";
   let message: string | null = null;
   if (staleDetail) {
     status = message = `정렬 인덱스를 다시 만들어야 합니다: ${staleDetail}`;
-  } else if (refusal) {
-    status = message = `전체 정렬을 할 수 없습니다: ${refusal}`;
+  } else if (refusal && refusal.identity === facts.listingIdentity) {
+    status = message = refusalText;
   } else if (sort) {
     if (sortState?.status === "building") {
       status = `전체 정렬 인덱스 생성 중 … ${Math.round(sortState.progress * 100)}%`;
@@ -78,5 +80,5 @@ export function useGridAnnouncement(facts: GridFacts) {
     previous?.withdraw?.();
     last.current = message ? { text: message, withdraw: announce(message) } : null;
   }, [identity, message, sortFeedback]);
-  return { exactTotal, sortStatusText: status };
+  return { exactTotal, sortStatusText: status || (!sort ? refusalText : "") };
 }
