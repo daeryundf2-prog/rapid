@@ -1398,7 +1398,15 @@ def _load_checkpoint(
             "cannot resume: carving options changed since the checkpoint was "
             "written; start a fresh carve in a new output directory"
         )
-    if state.get("root") != str(root) or not root.exists():
+    saved_root = state.get("root")
+    if saved_root != str(root) or not root.exists():
+        if (root.is_file() and isinstance(saved_root, str)
+                and unicodedata.normalize("NFC", saved_root).casefold() == unicodedata.normalize("NFC", str(root)).casefold()):
+            raise CarvingError(
+                "cannot resume: input root does not match the checkpoint: filename spelling differs. "
+                "Restored directory listing can reveal a different stored spelling. "
+                "Start a fresh carve in a new output directory."
+            )
         raise CarvingError(f"cannot resume: input root does not match the checkpoint: {root}")
     recorded = state.get("source_stamps")
     if not isinstance(recorded, dict):

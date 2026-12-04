@@ -86,3 +86,22 @@ class CarveResumePermissionTests(unittest.TestCase):
         self.assertEqual((self.run_case("--resume"), self.count()), (2, 1))
         pending.symlink_to("absent")
         self.assertEqual((self.run_case("--resume"), self.count()), (2, 1))
+
+    def test_restored_listing_explains_unverifiable_single_file_spelling(self):
+        stored = self.sub / "Sample.bin"
+        stored.write_bytes(self.pdf)
+        alias = self.sub / "sample.bin"
+        if not alias.exists() or not alias.samefile(stored):
+            self.skipTest("requires a case-insensitive filesystem")
+        output = self.base / "out"
+        args = ["carve", str(alias), "--extract", "--output-dir", str(output)]
+        self.sub.chmod(0o111)
+        self.assertEqual(self.cli(args), 0)
+        report = output / "rapidtriage-carve.json"
+        original = report.read_bytes()
+        self.sub.chmod(0o700)
+        self.assertEqual(self.cli([*args, "--resume"]), 2)
+        audit = json.loads((output / "rapidtriage-carve.resume-audit.jsonl").read_bytes())
+        self.assertIn("spelling", audit["reason"])
+        self.assertIn("new output directory", audit["reason"])
+        self.assertEqual(report.read_bytes(), original)
