@@ -119,6 +119,67 @@ class SearchApiTests(unittest.TestCase):
                     self.assertEqual(payload["backend"], backend)
                     self.assertEqual({row["pointer"] for row in payload["matches"]}, pointers)
 
+    def test_index_literal_fallback_uses_index_text_and_record_coverage(self) -> None:
+        files = self.run_dir / "rapidtriage-files.json"
+        data = json.loads(files.read_text(encoding="utf-8"))
+        data["candidates"] = [
+            {"name": "report.txt", "path": "/items/report.txt", "size": 4096,
+             "deletion_state": "deleted", "known_good_status": "unknown"},
+            {"name": "memo.txt", "path": "/items/memo.txt", "size": 12, "known_good_status": "unknown"},
+        ]
+        files.write_text(json.dumps(data), encoding="utf-8")
+        for backend in ("scan", "fts"):
+            if backend == "fts":
+                database = open_case_database(self.run_dir / "rapidtriage-case.db")
+                database.import_run_output(self.fixture["summary"], case_id="synthetic", hash_files=False)
+            self.build_index()
+            cases = [
+                ("files", "deleted"), ("files", "unknown"), ("files", "deletion_state"), ("files", "4096"),
+                ("files", "report.txt"), ("files", "Security"), ("documents", "Normal.dotm"),
+                ("artifacts", "successfully"), ("indicators", "sha256"), ("", "jpeg"), ("", "Security"),
+            ]
+            references = {}
+            for source, term in cases:
+                collection = "docs" if source == "documents" else source
+                query = f"in:{collection} AND {term}" if collection else term
+                references[source, term] = {
+                    (row["collection"], row["kind"], row["locator"]) for row in self.query(query)["rows"]
+                }
+            self.assertEqual({r[2] for r in references["files", "Security"]}, {"/inventory/0"})
+            for source, term in cases[4:]:
+                self.assertTrue(references[source, term], (source, term))
+            (self.run_dir / INDEX_FILE_NAME).unlink()
+            for source, term in cases:
+                with self.subTest(backend=backend, source=source, term=term):
+                    params = {"keyword": term, "index_literals": "true"}
+                    if source:
+                        params["source"] = source
+                    response = self.client.get(self.url("/search"), params=params)
+                    self.assertEqual(response.status_code, 200, response.text)
+                    payload = response.json()
+                    self.assertEqual(payload["backend"], backend)
+                    found = set()
+                    for row in payload["matches"]:
+                        collection = "docs" if row["source"] == "documents" else row["source"]
+                        kind = row["kind"] if collection in {"artifacts", "analysis"} else ""
+                        found.add((collection, kind, row["pointer"]))
+                    self.assertEqual(found, references[source, term])
+                    if source == "files" and term == "report.txt":
+                        self.assertEqual(payload["matches"][0]["metadata"], data["candidates"][0])
+
+    def test_literal_fallback_requires_the_index_for_ambiguous_document_bodies(self) -> None:
+        database = open_case_database(self.run_dir / "rapidtriage-case.db")
+        database.import_run_output(self.fixture["summary"], case_id="synthetic", hash_files=False)
+        other = build_fixture_run(Path(self.temp.name), name="second")
+        database.import_run_output(other["summary"], case_id="synthetic", hash_files=False)
+        params = {"keyword": "Security", "index_literals": "true"}
+        response = self.client.get(self.url("/search"), params={**params, "source": "documents"})
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("색인", response.json()["detail"])
+        files = self.client.get(self.url("/search"), params={**params, "source": "files"})
+        self.assertEqual(files.status_code, 200)
+        self.assertEqual([hit["pointer"] for hit in files.json()["matches"]], ["/inventory/0"])
+
     def test_requires_auth_token(self) -> None:
         anonymous = TestClient(self.app)
         self.assertEqual(anonymous.get(self.url("/search/index")).status_code, 401)

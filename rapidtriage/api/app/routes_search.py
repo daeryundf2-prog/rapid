@@ -16,7 +16,7 @@ from ...core.keyword_packs import (
     resolve_keyword_packs,
 )
 from ...core.search import SearchError, run_unified_search
-from .analyses import AnalysisRowRef, analysis_row_ref
+from .analyses import ANALYSIS_RUNNER, AnalysisRowRef, analysis_row_ref
 from .helpers import (
     get_job,
     get_output_path,
@@ -188,6 +188,7 @@ def build_search_router(
                 include_analysis=analysis,
                 search_mode=search_mode,
                 index_literals=index_literals,
+                load_analysis_state=ANALYSIS_RUNNER.load_state,
                 fuzzy_distance=fuzzy_distance,
                 proximity_window=proximity_window,
                 hide_known_good=hide_known_good,

@@ -341,7 +341,7 @@ def fts_unified_matches(
             handlers[source](connection, context, scan, sources)
             scan.finish(matches=len(collector.matches) - before, limit_reached=collector.full)
         if "documents" in wanted:
-            document_errors = _document_errors(outputs)
+            document_errors = document_errors_for_output(outputs)
     except sqlite3.Error as exc:
         raise CaseIndexError(f"case DB query failed: {exc}") from exc
     finally:
@@ -446,7 +446,7 @@ def _docs_result_index(docs_path: Path | None) -> dict[str, int]:
     return index
 
 
-def _document_errors(outputs: Mapping[str, object]) -> list[dict[str, object]]:
+def document_errors_for_output(outputs: Mapping[str, object]) -> list[dict[str, object]]:
     docs_path = _output_path(outputs, "docs")
     if docs_path is None or not docs_path.is_file():
         return []

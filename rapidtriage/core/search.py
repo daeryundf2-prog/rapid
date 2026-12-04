@@ -4,7 +4,7 @@ import datetime as dt
 import hashlib
 import json
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -76,6 +76,7 @@ def run_unified_search(
     include_analysis: bool = True,
     search_mode: str = "exact",
     index_literals: bool = False,
+    load_analysis_state: Callable[[Path, str], Mapping[str, object] | None] | None = None,
     fuzzy_distance: int = 1,
     proximity_window: int = 0,
     hide_known_good: bool = False,
@@ -123,7 +124,7 @@ def run_unified_search(
 
         index_path = Path(case_db_path) if case_db_path is not None else resolve_run_case_db(summary)
     fts_result = None
-    if index_path is not None and index_path.is_file():
+    if not index_literals and index_path is not None and index_path.is_file():
         from .search_fts import CaseIndexError, fts_unified_matches
 
         try:
@@ -153,7 +154,22 @@ def run_unified_search(
         except CaseIndexError as exc:
             index_error = str(exc)
             budget = SearchBudget(budget.seconds)
-    if fts_result is not None:
+    if index_literals:
+        from .search_index.literals import SOURCES, literal_matches
+
+        if normalized_sources.difference(SOURCES) or normalized_search_mode != "exact" or (
+            normalized_path_fragment or hide_known_good or normalized_proximity_window
+        ):
+            raise SearchError("이 검색 조건을 적용하려면 검색 색인을 사용하세요.")
+        matches, backend = literal_matches(
+            summary, normalized, sources=normalized_sources, extensions=normalized_extensions,
+            case_db=index_path, budget=budget, limit=limit, load_state=load_analysis_state,
+        )
+        from .search_fts import document_errors_for_output
+
+        document_errors = document_errors_for_output(outputs) if not normalized_sources or "documents" in normalized_sources else []
+        ocr_errors = []
+    elif fts_result is not None:
         backend = SEARCH_BACKEND_FTS
         matches, document_errors, ocr_errors = fts_result
     else:
@@ -168,12 +184,13 @@ def run_unified_search(
             limit=limit,
             budget=budget,
         )
-    matches = filter_matches(
-        matches,
-        sources=normalized_sources,
-        extensions=normalized_extensions,
-        path_fragment=normalized_path_fragment,
-    )
+    if not index_literals:
+        matches = filter_matches(
+            matches,
+            sources=normalized_sources,
+            extensions=normalized_extensions,
+            path_fragment=normalized_path_fragment,
+        )
     matches, known_good_search_profile = apply_known_good_search_suppression(
         matches,
         hide_known_good=hide_known_good,
@@ -299,7 +316,7 @@ def run_unified_search(
     if include_analysis:
         payload["analysis"] = build_search_analysis(matches, normalized)
     payload["backend"] = backend
-    payload["truncated"] = budget.truncated
+    payload["truncated"] = budget.truncated or (index_literals and bool(limit) and len(matches) >= limit)
     payload["scanned"] = budget.scanned()
     payload["scan_budget_seconds"] = budget.seconds
     if index_error:
