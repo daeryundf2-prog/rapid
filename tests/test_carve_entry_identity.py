@@ -87,3 +87,49 @@ class CarveDirectoryEntryTests(unittest.TestCase):
             link.symlink_to(second)
             self.assertTrue(os.path.samefile(first, link))
             self.assert_refused(source, output)
+
+    def pending_directory(self, root):
+        source, output = root / "input", root / "out"
+        locked = source / "locked"
+        locked.mkdir(parents=True)
+        pdf = b"%PDF-1.4\nsynthetic\n%%EOF"
+        (source / "visible.bin").write_bytes(pdf)
+        (locked / "old.bin").write_bytes(pdf)
+        locked.chmod(0o111)
+        try:
+            try:
+                list(locked.iterdir())
+            except PermissionError:
+                pass
+            else:
+                self.skipTest("directory enumeration requires enforced POSIX permissions")
+            partial = carving.run_bounded_carving(source, output, extract=True)
+        finally:
+            locked.chmod(0o700)
+        self.assertEqual(partial["status"], "partial")
+        return locked, output
+
+    def test_resume_refuses_replaced_pending_directory_and_preserves_results(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            locked, output = self.pending_directory(root)
+            report_path = output / "rapidtriage-carve.json"
+            original_report = report_path.read_bytes()
+            old = locked.rename(root / "original")
+            locked.mkdir()
+            (locked / "new.bin").write_bytes(b"%PDF-1.4\nnew\n%%EOF")
+            self.assertFalse(locked.samefile(old))
+
+            self.assert_refused(locked.parent, output)
+            self.assertEqual(report_path.read_bytes(), original_report)
+            self.assertEqual([p.read_bytes() for p in (output / "carved").iterdir()],
+                             [(locked.parent / "visible.bin").read_bytes()])
+
+    def test_resume_refuses_legacy_pending_directory_without_identity(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            locked, output = self.pending_directory(Path(tmp).resolve())
+            checkpoint = output / carving.CARVE_CHECKPOINT_NAME
+            state = json.loads(checkpoint.read_bytes())
+            state["directory_errors"] = {str(locked): "enumeration-error:permission denied"}
+            checkpoint.write_text(json.dumps(state), encoding="utf-8")
+            self.assert_refused(locked.parent, output)

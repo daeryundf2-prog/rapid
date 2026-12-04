@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 import os
+import stat
 import tempfile
 import unicodedata
 import uuid
@@ -360,13 +361,16 @@ def run_bounded_carving(
     source_stamps = {}
     source_errors = {}
     nested_output = output_dir.is_relative_to(source_root)
-    directory_errors: dict[str, str] = {}
+    directory_errors: dict[str, dict[str, object]] = {}
     visited_directories: set[Path] = set()
 
     def enumeration_failed(exc: OSError) -> None:
         path = Path(exc.filename)
         visited_directories.add(path)
-        directory_errors[str(path)] = f"enumeration-error:{exc}"
+        directory_errors[str(path)] = {
+            "reason": f"enumeration-error:{exc}",
+            "identity": _directory_identity(path),
+        }
 
     for path in iter_carving_sources(
         source_root, on_error=enumeration_failed, visited=visited_directories,
@@ -522,7 +526,7 @@ def run_bounded_carving(
         source_order = {str(path): index for index, path in enumerate(sources)}
         entries.sort(key=lambda row: source_order[row["source_path"]])
     partial = bool(failed or directory_errors)
-    unlisted = [{"path": path, "reason": reason} for path, reason in sorted(directory_errors.items())]
+    unlisted = [{"path": path, "reason": error["reason"]} for path, error in sorted(directory_errors.items())]
     report_skipped = [*failed.values(), *unlisted, *unprocessed]
 
     payload = {
@@ -1211,6 +1215,16 @@ def _select_signatures(kinds: Sequence[str] | None) -> list[CarvingSignature]:
     return [signature for signature in SIGNATURES if signature.kind in wanted]
 
 
+def _directory_identity(path: Path) -> dict[str, int] | None:
+    try:
+        info = path.lstat()
+    except OSError:
+        return None
+    if not stat.S_ISDIR(info.st_mode) or not info.st_ino:
+        return None
+    return {"device": info.st_dev, "inode": info.st_ino}
+
+
 def _source_key(path: Path, source_root: Path) -> str:
     try:
         return str(path.relative_to(source_root))
@@ -1343,10 +1357,13 @@ def _load_checkpoint(
     pending = state.get("directory_errors", {})
     if not isinstance(pending, dict) or (pending and state.get("complete")):
         raise CarvingError("cannot resume: invalid checkpoint directory errors")
-    pending_dirs = {Path(path) for path in pending}
-    if not pending_dirs <= visited_directories:
-        path = min(pending_dirs - visited_directories)
-        raise CarvingError(f"cannot resume: cannot verify input directory: {path}")
+    pending_dirs = set()
+    for name, error in pending.items():
+        path = Path(name)
+        recorded_identity = error.get("identity") if isinstance(error, dict) else None
+        if path not in visited_directories or not recorded_identity or recorded_identity != _directory_identity(path):
+            raise CarvingError(f"cannot resume: cannot verify input directory: {path}")
+        pending_dirs.add(path)
     # WHY: Only a previously unenumerated subtree can reveal new source records on resume.
     for key in source_stamps.keys() - recorded.keys():
         if pending_dirs.isdisjoint((root / key).parents):
@@ -1544,7 +1561,7 @@ def _write_checkpoint(
     scanned_bytes: int,
     complete: bool = False,
     generation: str,
-    directory_errors: dict[str, str],
+    directory_errors: dict[str, dict[str, object]],
 ) -> None:
     state = {
         "schema": CARVE_CHECKPOINT_SCHEMA,
