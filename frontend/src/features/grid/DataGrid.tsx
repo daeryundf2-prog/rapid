@@ -87,7 +87,6 @@ import {
   indexFromRef,
   matchesFilter,
   priorityHiddenColumns,
-  resultSentence,
   serverPathFilter,
   uniformColumns,
 } from "./gridUtils";
@@ -106,6 +105,7 @@ import {
   SORT_POLL_MS,
   useCollectionQuery,
 } from "./useCollectionQuery";
+import { filteredCount, useGridAnnouncement } from "./useGridAnnouncement";
 import "./grid.css";
 
 interface RowValueReader {
@@ -1267,15 +1267,6 @@ export function DataGrid(props: DataGridProps = {}) {
   const filters = useFilterStore((s) => s.filters);
   const clockZone = hasClock(filters) ? zoneName(timezone) : null;
   const querySig = JSON.stringify([runId, ref, q, route.search, routeSort, filters, clockZone]);
-  const exactResultCount = needle
-    ? cq.loadedRows.length === cq.exactTotal
-      ? displayCount
-      : null
-    : cq.exactTotal;
-  const resultMessage =
-    cq.pagesLoaded > 0 && exactResultCount !== null && !sortBuilding
-      ? resultSentence(exactResultCount, cq.backend, cq.elapsedMs)
-      : null;
   const sortOf = (spec: ColumnSpec): "ascending" | "descending" | "none" => {
     if (serverSorted) {
       if (!routeSort || !spec.sortKey || spec.sortKey !== routeSort.key) return "none";
@@ -1341,52 +1332,18 @@ export function DataGrid(props: DataGridProps = {}) {
   // A 409 survived the automatic retry: the server's own words go in the status line.
   const staleDetail =
     serverSorted && cq.error instanceof ApiError && cq.error.status === 409 ? cq.error.message : "";
-  const sortTotal = exactResultCount === null ? "" : ` (전체 ${formatCount(exactResultCount)}건)`;
-  const sortStatusText = !serverSorted
-    ? ""
-    : staleDetail
-      ? `정렬 인덱스를 다시 만들어야 합니다: ${staleDetail}`
-      : sortNotice
-        ? `전체 정렬을 할 수 없습니다: ${sortNotice}`
-        : routeSort && sortBuilding
-          ? `전체 정렬 인덱스 생성 중 … ${Math.round((sortState?.progress ?? 0) * 100)}%`
-          : routeSort && sortState?.status === "ready"
-            ? `정렬: ${sortedSpec?.header ?? routeSort.key} ${routeSort.order === "desc" ? "내림차순" : "오름차순"}${sortTotal}`
-            : routeSort
-              ? "전체 정렬 준비 중 …"
-              : "";
-  // The status line is plain text; its transitions go through the one announce() live region.
-  const sortAnnouncement = !serverSorted
-    ? ""
-    : staleDetail
-      ? sortStatusText
-      : sortNotice
-        ? sortStatusText
-        : routeSort && sortBuilding
-          ? "전체 정렬 인덱스 생성을 시작했습니다."
-          : routeSort && sortState?.status === "ready"
-            ? sortStatusText
-            : "";
-  const activeQuery = runId && (!cq.error || staleDetail) ? querySig : null;
-  const message = sortAnnouncement || (routeSort ? null : resultMessage);
-  const hasSortFeedback = Boolean(sortAnnouncement);
-  const lastFeedback = useRef<{ text: string; withdraw: ReturnType<typeof announce> } | null>(null);
-  useEffect(() => {
-    if (activeQuery) {
-      return () => {
-        lastFeedback.current?.withdraw?.();
-        lastFeedback.current = null;
-      };
-    }
-  }, [activeQuery]);
-  useEffect(() => {
-    if (!activeQuery) return;
-    const previous = lastFeedback.current;
-    if (previous?.text === message) return;
-    if (previous && !previous.withdraw?.isPending() && !hasSortFeedback) return;
-    previous?.withdraw?.();
-    lastFeedback.current = message ? { text: message, withdraw: announce(message) } : null;
-  }, [activeQuery, message, hasSortFeedback]);
+  const { exactTotal: exactResultCount, sortStatusText } = useGridAnnouncement({
+    identity: runId && (!cq.error || staleDetail) ? querySig : null,
+    result: needle ? filteredCount(cq.result, cq.loadedRows.length, displayCount) : cq.result,
+    backend: cq.backend,
+    elapsedMs: cq.elapsedMs,
+    fetchingFirstPage: cq.fetchingFirstPage,
+    sort: serverSorted ? routeSort : undefined,
+    sortState,
+    sortLabel: sortedSpec?.header,
+    refusal: serverSorted ? sortNotice : null,
+    staleDetail,
+  });
 
   const lastToast = toast.toasts.at(-1);
   useEffect(() => {

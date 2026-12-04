@@ -24,6 +24,7 @@ import { collectionDef } from "./columns";
 import { promotedColumn } from "./columns/fieldColumns";
 import { overlayReview, useReviewMap } from "./reviewMap";
 import type { CollectionDef, ColumnSpec } from "./types";
+import { filteredCount, type GridCount } from "./useGridAnnouncement";
 
 /** Server page size (plan: 250). */
 export const PAGE_SIZE = 250;
@@ -69,7 +70,8 @@ export interface CollectionQueryResult {
   total: number | null;
   /** Total counted by a separate request (search): shown, never used to size or page the list. */
   countedTotal: number | null;
-  exactTotal: number | null;
+  result: GridCount;
+  fetchingFirstPage: boolean;
   /** Number of server pages (1 for whole collections); null while total is unknown. */
   pageCount: number | null;
   /** Pages currently loaded. */
@@ -456,11 +458,14 @@ export function useCollectionQuery(
   const counted = firstData?.backend === "index" && searchCount?.exact ? searchCount.count : null;
   const pageConfirmed = pageData.find((page) => page?.confirmedTotal != null)?.confirmedTotal;
   const exactServerTotal = counted ?? pageConfirmed ?? (truncatedFlag ? null : serverTotal);
-  const exactTotal = clientFiltering
-    ? exactServerTotal !== null && unfilteredRows.length === exactServerTotal
-      ? loadedRows.length
-      : null
-    : exactServerTotal;
+  const serverCount: GridCount = {
+    count: exactServerTotal ?? serverTotal,
+    exact: exactServerTotal !== null,
+    origin: counted !== null ? "count" : "page",
+  };
+  const result = clientFiltering
+    ? filteredCount(serverCount, unfilteredRows.length, loadedRows.length)
+    : serverCount;
   const capped = clientFiltering && def.source === "paged" && canLoadMore;
   const filtering = hasActiveFilters(filters);
   useEffect(() => {
@@ -501,7 +506,8 @@ export function useCollectionQuery(
     pageSize,
     total,
     countedTotal: searchCount?.count ?? null,
-    exactTotal,
+    result,
+    fetchingFirstPage: results[0]?.isFetching ?? false,
     pageCount,
     pagesLoaded: mappedByPage.size,
     loadedCount: unfilteredRows.length,

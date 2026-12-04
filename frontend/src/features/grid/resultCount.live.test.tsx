@@ -481,3 +481,40 @@ it("keeps a limit-stopped fallback scan silent even when its time budget was suf
     stop();
   }
 });
+
+const view = () => (
+  <>
+    <LiveRegion />
+    <DataGrid />
+  </>
+);
+
+const spoken = () => screen.getByTestId("live-polite").textContent?.trim();
+const shown = () => screen.getByTestId("filter-result-count").textContent;
+
+it("withdraws a queued count during an in-place refresh", async () => {
+  let finish!: () => void;
+  const delay = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  let refreshing = false;
+  const calls = installFetch({
+    "/files": async (url, init) => {
+      if (refreshing) await delay;
+      return filesHandler(refreshing ? 3 : 12)(url, init);
+    },
+  });
+  const { client } = renderWithClient(view());
+  await advance(10);
+  expect([shown(), spoken()]).toEqual(["12건", ""]);
+  refreshing = true;
+  act(() => {
+    void client.invalidateQueries({ queryKey: ["collection", "run-1", "files"] });
+  });
+  await settleAnnouncement();
+  const whileLoading = spoken();
+  await act(async () => finish());
+  await settleAnnouncement();
+  expect(calls.filter((c) => c.url.includes("/files?"))).toHaveLength(2);
+  expect([whileLoading, shown(), spoken()]).toEqual(["", "3건", expect.stringMatching(/^3건/)]);
+});
