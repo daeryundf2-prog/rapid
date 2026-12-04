@@ -76,7 +76,6 @@ describe("shared button tokens", () => {
   });
 
   it("removes progress motion and transitions when reduced motion is selected", () => {
-    // Walk the parsed stylesheet with only the media rules that apply to this preference.
     const style = document.createElement("style");
     style.textContent = tokens + controls;
     document.head.append(style);

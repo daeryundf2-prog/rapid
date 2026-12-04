@@ -170,7 +170,7 @@ function DerivedTablePane() {
     if (hasNextPage && !isFetchingNextPage) void fetchNextPage();
   }, [hasNextPage, isFetchingNextPage, fetchNextPage]);
   useEffect(() => {
-    // An explicit command waits for the page, including a request already started by scrolling.
+    // WHY: Scrolling may already have requested the same cursor for values derived from the source records.
     const loadPageForCommand = async () => {
       await fetchNextPage({ cancelRefetch: false, throwOnError: true });
     };
@@ -248,7 +248,12 @@ function DerivedTablePane() {
 
   if (meta.isPending) {
     return (
-      <section className="derived-pane" aria-busy="true" aria-labelledby={headingId}>
+      <section
+        className="derived-pane"
+        data-testid="derived-pane"
+        aria-busy="true"
+        aria-labelledby={headingId}
+      >
         <h2 id={headingId} className="derived-title">
           통합 보기 · {label}
         </h2>
@@ -260,13 +265,19 @@ function DerivedTablePane() {
   if (meta.isError || !source) {
     const reason = meta.isError ? errorText(meta.error) : (meta.data?.reason ?? "통합 보기 결과가 없습니다.");
     return (
-      <section className="derived-pane" aria-labelledby={headingId}>
+      <section className="derived-pane" data-testid="derived-pane" aria-labelledby={headingId}>
         <h2 id={headingId} className="derived-title">
           통합 보기 · {label}
         </h2>
         <p className="derived-hint">{reason}</p>
         <div className="derived-actions">
-          <CommandButton command="derived.rebuild" label="통합 보기 만들기" variant="primary" showReason />
+          <CommandButton
+            testId="derived-table-pane.button.derived-rebuild"
+            command="derived.rebuild"
+            label="통합 보기 만들기"
+            variant="primary"
+            showReason
+          />
         </div>
       </section>
     );
@@ -354,7 +365,12 @@ function DerivedTablePane() {
             연결 그래프
           </button>
         </div>
-        <CommandButton command="derived.rebuild" label="다시 만들기" variant="ghost" />
+        <CommandButton
+          testId="derived-table-pane.button.derived-rebuild-2"
+          command="derived.rebuild"
+          label="다시 만들기"
+          variant="ghost"
+        />
       </div>
       {kindChips.length > 1 ? (
         <div className="derived-chips" role="group" aria-label="출처 종류 필터">

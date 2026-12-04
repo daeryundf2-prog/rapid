@@ -44,7 +44,6 @@ describe("command button feedback", () => {
     );
     const button = screen.getByRole("button", { name: "저장" });
     button.focus();
-    // Both events arrive before React can render aria-disabled.
     act(() => {
       button.click();
       button.click();

@@ -35,7 +35,7 @@ class DoctorEngineBuildTests(unittest.TestCase):
             ):
                 entries = {e["engine"]: e for e in doctor.check_native_engines().details["engines"]}
                 audit = native_engines.engine_statuses()
-        self.assertEqual(set(entries), {"evtx", "indicators", "ntfs", "registry", "e01-extract", "memscan", "collect"})
+        self.assertEqual(set(entries), {"evtx", "indicators", "ntfs", "registry", "e01-extract", "memscan", "collect", "textdup"})
         entry = entries["registry"]
         self.assertEqual((entry["env_value"], entry["requested"], entry["active"]), ("rust", "rust", "python"))
         self.assertEqual((entry["built"], entry["loaded"], entry["abi_version"]), (True, False, 8))
@@ -45,7 +45,7 @@ class DoctorEngineBuildTests(unittest.TestCase):
         self.assertEqual((ntfs["path"], ntfs["built"], ntfs["loaded"]), (str(foreign), True, False))
         self.assertIsNone(ntfs["build_commit"])
         self.assertIsNone(ntfs["commit_matches"])
-        self.assertEqual(len(audit), 6)
+        self.assertEqual(len(audit), 7)
         self.assertNotIn("build_commit", audit[0])
 
     def test_indicator_worker_probe_matches_opt_in_and_supports_legacy_builds(self):

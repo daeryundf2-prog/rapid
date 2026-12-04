@@ -65,6 +65,7 @@ from .helpers import (
     artifact_title,
     count_rows,
     hash_existing_file,
+    indexed_artifact_data,
     indicator_artifact_row,
     ioc_scanner_artifact_row,
     metadata_matches,
@@ -2066,8 +2067,7 @@ class CaseDatabase:
                     # Store/index what varies per row (per-type boilerplate stays
                     # in the output's artifact_type_profiles) plus a locator back
                     # to the run output row (``/artifacts/<row_index>``).
-                    stored = dict(varying_row)
-                    stored[ARTIFACT_SOURCE_LOCATOR_KEY] = {"output_name": name, "row_index": row_index}
+                    stored = indexed_artifact_data(row, varying_row, {"output_name": name, "row_index": row_index})
                     data_json = json.dumps(stored, ensure_ascii=False, sort_keys=True, default=str)
                     cursor = connection.execute(
                         """

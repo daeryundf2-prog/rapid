@@ -11,6 +11,7 @@
     "test": "vitest run",
     "lint": "biome check . && node --test scripts/console-lint.test.mjs && node scripts/console-lint.mjs",
     "lint:fix": "biome check --write . && node scripts/console-lint.mjs",
+    "gen:feature-map": "node scripts/gen-feature-map.mjs",
     "gen:schemas": "node scripts/gen-schemas.mjs",
     "check:contrast": "node scripts/check-contrast.mjs",
     "e2e": "playwright test --config e2e/playwright.config.ts",

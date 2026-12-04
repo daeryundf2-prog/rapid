@@ -357,14 +357,24 @@ def replay_engine_differences(recorded: object, current: object) -> list[str]:
     for entry in recorded:
         if not isinstance(entry, Mapping) or str(entry.get("engine")) not in now:
             continue
+        source = entry.get("execution_source")
+        if source in ("files-profile", "reused-files-profile") and entry.get("executed") is None:
+            # WHY: A null executed engine in the files receipt means no text pair needed comparison.
+            continue
         present = now[str(entry.get("engine"))]
         parts = []
         recorded_engine = _engine_of_rows(entry)
         current_engine = _engine_of_rows(present)
         if recorded_engine != current_engine:
             parts.append(f"사용 엔진 기록 {recorded_engine}, 현재 {current_engine}")
-        if entry.get("sha256") != present.get("sha256") and "rust" in (recorded_engine, current_engine):
-            parts.append(f"빌드 SHA-256 기록 {_short_sha256(entry.get('sha256'))}, 현재 {_short_sha256(present.get('sha256'))}")
+        # WHY: In legacy fresh receipts, sha256 identifies the producer. On resume it identifies the
+        # currently installed build, so only executed_sha256 can identify the producer.
+        reused = source == "reused-files-profile"
+        recorded_sha = entry.get("executed_sha256", None if reused else entry.get("sha256"))
+        if recorded_engine == "rust" and source in ("files-profile", "reused-files-profile") and not recorded_sha:
+            parts.append("결과 생성 빌드 확인 불가 (기록 SHA-256 없음)")
+        elif recorded_sha != present.get("sha256") and (recorded_engine == "rust" or (current_engine == "rust" and not reused)):
+            parts.append(f"빌드 SHA-256 기록 {_short_sha256(recorded_sha)}, 현재 {_short_sha256(present.get('sha256'))}")
         if parts:
             differences.append(f"{entry.get('label') or entry.get('engine')}: {'; '.join(parts)}")
     return differences

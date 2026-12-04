@@ -310,6 +310,7 @@ function Field({ field, value, error, showError, onChange, onTouch, runId }: Fie
       <div className="case-field analysis-field">
         <label htmlFor={id}>{field.label}</label>
         <select
+          data-testid="field.combobox.id"
           id={id}
           value={text}
           aria-describedby={describedBy}
@@ -348,6 +349,7 @@ function Field({ field, value, error, showError, onChange, onTouch, runId }: Fie
       <div className="case-field analysis-field">
         <label htmlFor={id}>{field.label}</label>
         <select
+          data-testid="field.combobox.id-2"
           id={id}
           value={current}
           aria-describedby={describedBy}
@@ -377,6 +379,7 @@ function Field({ field, value, error, showError, onChange, onTouch, runId }: Fie
         <label htmlFor={id}>{field.label}</label>
         <span className="analysis-number">
           <input
+            data-testid="field.textbox.id"
             id={id}
             type="text"
             inputMode="numeric"
@@ -403,6 +406,7 @@ function Field({ field, value, error, showError, onChange, onTouch, runId }: Fie
       <label htmlFor={id}>{field.label}</label>
       <div className="analysis-input-row">
         <input
+          data-testid="field.textbox.id-2"
           id={id}
           type="text"
           style={{ flex: 1 }}

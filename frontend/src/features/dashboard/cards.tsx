@@ -213,7 +213,7 @@ export function ProcessingCard({
       )}
       {providers.length ? (
         <details className="dash-details">
-          <summary>
+          <summary data-testid="processing-card.button.summary">
             provider {progress?.completed_count ?? 0}/{progress?.total_count ?? providers.length} · 오류{" "}
             {progress?.error_count ?? 0}
           </summary>
@@ -241,7 +241,7 @@ export function ProcessingCard({
       ) : null}
       {issues?.length ? (
         <details className="dash-details">
-          <summary>검증 이슈 {n(issues.length)}건</summary>
+          <summary data-testid="processing-card.button.summary-2">검증 이슈 {n(issues.length)}건</summary>
           <ul className="dash-issues">
             {issues.slice(0, 100).map((issue, index) => (
               // biome-ignore lint/suspicious/noArrayIndexKey: static read-only list

@@ -156,6 +156,7 @@ export function BatchBar({
     const key = verdictShortcut(action);
     return (
       <button
+        data-testid="batch-bar.button.run-command"
         key={action}
         type="button"
         className={action === "relevant" ? "button primary" : "button ghost"}
@@ -211,6 +212,7 @@ export function BatchBar({
           {TOOL_ACTIONS.map(actionButton)}
           {ocr ? (
             <button
+              data-testid="batch-bar.button.run-command-2"
               type="button"
               className="button ghost"
               data-command={OCR_SELECTED_COMMAND}

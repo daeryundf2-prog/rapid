@@ -22,6 +22,7 @@ import {
   useState,
 } from "react";
 import { announce } from "../../a11y";
+import { withdrawPolite } from "../../a11y/announcer";
 import { DisabledReason } from "../../a11y/primitives";
 import { ApiError, downloadFile } from "../../api/client";
 import { DOCS_MATCHED } from "../../api/collections";
@@ -464,7 +465,18 @@ export function DataGrid(props: DataGridProps = {}) {
    * selection it last wrote: any other change to the selection (Escape, a click, another listing,
    * a batch command) means the analyst moved on, and the late pages must not overwrite it.
    */
-  const pendingRange = useRef<{ anchor: number; target: number; applied: ReadonlySet<string> } | null>(null);
+  const pendingRange = useRef<{
+    anchor: number;
+    target: number;
+    applied: ReadonlySet<string>;
+    owner: symbol;
+    complete: boolean;
+  } | null>(null);
+  const cancelRange = useCallback(() => {
+    const range = pendingRange.current;
+    pendingRange.current = null;
+    if (range) withdrawPolite(range.owner);
+  }, []);
 
   // Preset / collection change resets the column model and view state.
   const collectionKey = `${ref.id}:${ref.kind ?? ""}:${ref.status ?? ""}:${ref.category ?? ""}:${ref.analysisId ?? ""}`;
@@ -482,7 +494,6 @@ export function DataGrid(props: DataGridProps = {}) {
     setColumnSizing({});
     setFocusIdx(0);
     anchorRef.current = null;
-    pendingRange.current = null;
     restoredRow.current = false;
     // Focus is identified by the route's RowRef, never by a stale position: a new collection
     // starts unnavigated, so the automatic first-row focus never rewrites `row=`.
@@ -490,7 +501,8 @@ export function DataGrid(props: DataGridProps = {}) {
     // The selection belongs to one grid: another collection / stage / run starts empty (a
     // remount of the same grid — e.g. the layout switching to the drawer — keeps it).
     useGridLocalStore.getState().enterSelectionScope(`${runId ?? ""}|${listingKey}`);
-  }, [listingKey, runId]);
+    return cancelRange;
+  }, [listingKey, runId, cancelRange]);
   // Server order / server path filter changed: positions mean other records now. Re-resolve the
   // focused row from the route's `row=` (locate= under a server sort), else fall back to row 0.
   const orderKey = serverSorted
@@ -503,9 +515,9 @@ export function DataGrid(props: DataGridProps = {}) {
     userNavigated.current = false;
     restoredRow.current = false;
     anchorRef.current = null;
-    pendingRange.current = null;
+    cancelRange();
     setFocusIdx(0);
-  }, [orderKey]);
+  }, [orderKey, cancelRange]);
 
   // A shared link without `cols=` gets the kind's stored promoted columns written into the URL.
   const { setCols, setSort } = route;
@@ -923,10 +935,10 @@ export function DataGrid(props: DataGridProps = {}) {
   // Every selection write other than the pending range's own drops that range.
   const setSelectionKeys = useCallback(
     (keys: string[]) => {
-      pendingRange.current = null;
+      cancelRange();
       selectRaw(keys);
     },
-    [selectRaw],
+    [selectRaw, cancelRange],
   );
   const rangeKeys = useCallback(
     (from: number, to: number): string[] => {
@@ -956,13 +968,26 @@ export function DataGrid(props: DataGridProps = {}) {
         const target = anchor + Math.sign(clamped - anchor) * (loadable - 1);
         const keys = rangeKeys(anchor, target);
         setSelectionKeys(keys);
-        pendingRange.current = { anchor, target, applied: useGridLocalStore.getState().selectedKeys };
+        const owner = Symbol("range selection");
+        pendingRange.current = {
+          anchor,
+          target,
+          applied: useGridLocalStore.getState().selectedKeys,
+          owner,
+          complete: keys.length >= loadable,
+        };
         ensureRange(Math.min(anchor, target), Math.max(anchor, target));
         // Keep the range explanation audible before BatchBar reports the loaded selection.
         if (loadable < span) {
-          announce(`범위가 커서 ${loadable.toLocaleString("ko-KR")}행까지 불러와 선택합니다`, { hold: true });
+          announce(`범위가 커서 ${loadable.toLocaleString("ko-KR")}행까지 불러와 선택합니다`, {
+            hold: "range",
+            politeOwner: owner,
+          });
         } else if (keys.length < loadable) {
-          announce(`범위 ${loadable.toLocaleString("ko-KR")}행의 목록을 불러오는 중입니다`, { hold: true });
+          announce(`범위 ${loadable.toLocaleString("ko-KR")}행의 목록을 불러오는 중입니다`, {
+            hold: "range",
+            politeOwner: owner,
+          });
         }
       }
       setFocusIdx(clamped);
@@ -983,14 +1008,19 @@ export function DataGrid(props: DataGridProps = {}) {
     ],
   );
 
+  // WHY: batch verdict commands can replace the selection outside the grid, even after the last page arrives.
+  useEffect(() => {
+    if (pendingRange.current && pendingRange.current.applied !== selectedKeys) cancelRange();
+  }, [selectedKeys, cancelRange]);
+
   // A Shift range that crossed unloaded pages is re-applied as each page arrives, so the
   // selection ends up covering the whole (capped) span instead of the first loaded page only.
   useEffect(() => {
     const pending = pendingRange.current;
-    if (!pending) return;
+    if (!pending || pending.complete) return;
     // A failed page means the span never completes; the selection changed means it is no longer wanted.
     if (cq.error || useGridLocalStore.getState().selectedKeys !== pending.applied) {
-      pendingRange.current = null;
+      cancelRange();
       return;
     }
     const span = Math.abs(pending.target - pending.anchor) + 1;
@@ -998,8 +1028,8 @@ export function DataGrid(props: DataGridProps = {}) {
     if (keys.length === 0) return;
     selectRaw(keys);
     pending.applied = useGridLocalStore.getState().selectedKeys;
-    if (keys.length >= span) pendingRange.current = null;
-  }, [rangeKeys, selectRaw, cq.error]);
+    pending.complete = keys.length >= span;
+  }, [rangeKeys, selectRaw, cq.error, cancelRange]);
 
   const toggleAt = useCallback(
     (index: number, on?: boolean) => {
@@ -1698,6 +1728,7 @@ export function DataGrid(props: DataGridProps = {}) {
                       <div
                         aria-hidden="true"
                         className="grid-resizer"
+                        data-testid={`grid-resize-${column.id}`}
                         onMouseDown={
                           column.getCanResize()
                             ? (e) => {

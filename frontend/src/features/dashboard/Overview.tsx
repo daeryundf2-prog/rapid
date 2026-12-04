@@ -214,6 +214,7 @@ export function OverviewFigures({
                 {MARK_ROWS.map((row) => (
                   <li key={row.status}>
                     <button
+                      data-testid="overview-figures.button.on-open"
                       type="button"
                       className="dash-link"
                       onClick={() => onOpen("marks", row.status)}
@@ -225,6 +226,7 @@ export function OverviewFigures({
                 ))}
                 <li>
                   <button
+                    data-testid="overview-figures.button.on-open-2"
                     type="button"
                     className="dash-link"
                     onClick={() => onOpen("marks", "include-in-report")}
@@ -238,6 +240,7 @@ export function OverviewFigures({
           ) : (
             <li key={figure.id}>
               <button
+                data-testid="overview-figures.button.on-open-3"
                 type="button"
                 className="dash-figure"
                 onClick={() => onOpen(figure.id)}
@@ -327,7 +330,12 @@ export function ActivityByDate({
               서버 집계 구간이 {zone} 하루 경계와 맞지 않아, 날짜로 나누지 않고 집계 구간 그대로 보여 줍니다.
             </p>
           ) : null}
-          <button type="button" className="button" onClick={() => openRange(busiest.startMs, busiest.endMs)}>
+          <button
+            data-testid="activity-by-date.button.open-range"
+            type="button"
+            className="button"
+            onClick={() => openRange(busiest.startMs, busiest.endMs)}
+          >
             이 {unitWord} 타임라인 열기
           </button>
         </div>
@@ -338,6 +346,7 @@ export function ActivityByDate({
           {activity.bars.map((bar) => (
             <li key={bar.startMs}>
               <button
+                data-testid="activity-by-date.button.open-range-2"
                 type="button"
                 className="dash-day"
                 data-busiest={bar === busiest ? "true" : undefined}

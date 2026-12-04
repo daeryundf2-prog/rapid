@@ -468,6 +468,7 @@ export function ExplorerTree({
               key={row.id}
               role="treeitem"
               data-explorer-id={row.id}
+              data-testid={`explorer-more-${row.id}`}
               ref={(el) => {
                 if (el) refs.current.set(row.id, el);
                 else refs.current.delete(row.id);
@@ -497,6 +498,7 @@ export function ExplorerTree({
             key={item.id}
             role="treeitem"
             data-explorer-id={item.id}
+            data-testid={`explorer-node-${item.id}`}
             ref={(el) => {
               if (el) refs.current.set(item.id, el);
               else refs.current.delete(item.id);

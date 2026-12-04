@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../../api/client";
-import { useRoute } from "../../state/hooks";
+import { useArtifactRunRevision, useRoute } from "../../state/hooks";
 import { artifactFamilyRowsRoute } from "../views/artifactFamilyRows";
 import { CardError, CardLoading } from "./Card";
 import "./artifactFamilyChart.css";
@@ -23,8 +23,9 @@ const n = (value: number) => value.toLocaleString("ko-KR");
 
 export function ArtifactFamilyChart({ runId }: { runId: string }) {
   const { navigate } = useRoute();
+  const revision = useArtifactRunRevision(runId);
   const query = useQuery({
-    queryKey: ["artifact-family-counts", runId],
+    queryKey: ["artifact-family-counts", runId, revision],
     queryFn: ({ signal }) =>
       api<FamilyCounts>(`/api/runs/${encodeURIComponent(runId)}/artifact-family-counts`, { signal }),
     staleTime: 60_000,
@@ -73,6 +74,7 @@ export function ArtifactFamilyChart({ runId }: { runId: string }) {
             {bars.map(({ label, ids, count }) => (
               <li key={ids.join(",")}>
                 <button
+                  data-testid="artifact-family-chart.button.open-rows"
                   type="button"
                   className="family-chart-bar"
                   aria-label={`${label} ${n(count)}행 열기`}
@@ -111,6 +113,7 @@ export function ArtifactFamilyChart({ runId }: { runId: string }) {
                   <tr key={id}>
                     <th scope="row">
                       <button
+                        data-testid="artifact-family-chart.button.open-rows-2"
                         type="button"
                         className="dash-link"
                         aria-label={`${label} 원본 행 열기`}

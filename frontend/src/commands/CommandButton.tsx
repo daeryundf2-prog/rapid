@@ -47,8 +47,8 @@ export function CommandButton(props: CommandButtonProps) {
   return <CommandButtonView key={state.pendingKey ?? props.command} {...props} state={state} />;
 }
 
-// These handlers catch their own errors and announce the outcome. A resolved
-// command only means their handler finished, so keep their own confirmation.
+/* WHY: These handlers can resolve after reporting an error. A second success mark
+ * could tell the examiner that a failed evidence export succeeded. */
 const SELF_REPORTED_COMMANDS = new Set([
   "case.sample",
   "derived.copy-citation",
@@ -87,21 +87,20 @@ function CommandButtonView({
     if (pending || running.current) return;
     running.current = true;
     setFeedback("pending");
-    // Opening a dialog, navigation and a cancelled prompt all settle in the
-    // same turn. Only confirm success when the user actually waited for work.
+    // WHY: Opening the report dialog completes immediately, before the user has exported any evidence.
     let waited = false;
-    const turn = window.setTimeout(() => {
-      waited = true;
-    }, 0);
     try {
-      const result = await run();
+      const result = await run({
+        onPending: () => {
+          waited = true;
+        },
+      });
       if (!result.ok) {
         setFeedback("failure");
       } else {
         setFeedback(waited && !SELF_REPORTED_COMMANDS.has(command) ? "success" : "idle");
       }
     } finally {
-      window.clearTimeout(turn);
       running.current = false;
     }
   }

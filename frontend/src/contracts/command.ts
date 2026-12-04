@@ -30,7 +30,7 @@ export interface Command {
   icon?: string;
   /** Returns a Korean reason when the command cannot run now; undefined = enabled. */
   disabledReason?: (ctx: CommandContext) => string | undefined;
-  /** Requests with the same command id and target share a pending guard across entry points. */
+  /* WHY: A pending cancel belongs to one evidence run. A null target shares the command across runs. */
   pendingTarget?: (ctx: CommandContext) => string | null;
   run: (ctx: CommandContext) => void | Promise<void>;
 }

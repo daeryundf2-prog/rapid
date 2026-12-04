@@ -220,6 +220,7 @@ function errorText(error: unknown): string {
 export interface RunCommandOptions {
   /** Do not announce a disabled reason (used for Esc with nothing to close). */
   silentWhenDisabled?: boolean;
+  onPending?: () => void;
   ctx?: CommandContext;
 }
 
@@ -249,7 +250,12 @@ export async function runCommand(id: string, options: RunCommandOptions = {}): P
     emit();
   }
   try {
-    await command.run(ctx);
+    const work = command.run(ctx);
+    if (work && options.onPending) {
+      const pending = Symbol();
+      if ((await Promise.race([work, pending])) === pending) options.onPending();
+    }
+    await work;
     return { ok: true };
   } catch (error) {
     const message = `${command.label} 실패: ${errorText(error)}`;
@@ -283,7 +289,7 @@ export interface CommandState {
   pending: boolean;
   /** Korean reason when the command cannot run now (also when it is not registered). */
   disabledReason: string | undefined;
-  run: () => Promise<CommandResult>;
+  run: (options?: RunCommandOptions) => Promise<CommandResult>;
 }
 
 /** A button's view of one command. */
@@ -294,5 +300,5 @@ export function useCommandState(id: string): CommandState {
   const disabledReason = command ? disabledReasonOf(command, ctx) : "아직 준비되지 않은 기능입니다";
   const pendingKey = command && pendingKeyOf(command, ctx);
   const pending = pendingKey !== undefined && pendingCommands.has(pendingKey);
-  return { command, disabledReason, pendingKey, pending, run: () => runCommand(id) };
+  return { command, disabledReason, pendingKey, pending, run: (options) => runCommand(id, options) };
 }
