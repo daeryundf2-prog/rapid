@@ -101,6 +101,11 @@ export function openAnalysis(runId: string, kind: string, analysisId?: string): 
   });
 }
 
+function lastResultJob(runId: string | null): AnalysisState | undefined {
+  const jobs = analysesFor(runId).filter((job) => nodeOfKind(job.kind) !== undefined);
+  return jobs.find((job) => job.status === "completed") ?? jobs.find(isAnalysisActive) ?? jobs[0];
+}
+
 export function analysisCommands(queryClient: QueryClient): Command[] {
   const runs: Command[] = ANALYSIS_KINDS.map((kind) => ({
     id: runCommandId(kind),
@@ -146,12 +151,10 @@ export function analysisCommands(queryClient: QueryClient): Command[] {
       icon: "list",
       disabledReason: (ctx) => {
         if (!ctx.runId) return NO_RUN_REASON;
-        return analysesFor(ctx.runId).length ? undefined : NO_ANALYSIS_REASON;
+        return lastResultJob(ctx.runId) ? undefined : NO_ANALYSIS_REASON;
       },
       run: (ctx) => {
-        // The newest COMPLETED job (its rows are final); else the running one; else the newest.
-        const jobs = analysesFor(ctx.runId);
-        const last = jobs.find((job) => job.status === "completed") ?? jobs.find(isAnalysisActive) ?? jobs[0];
+        const last = lastResultJob(ctx.runId);
         if (!ctx.runId || !last) return;
         openAnalysis(ctx.runId, last.kind, last.analysis_id);
         focusGridWhenReady();
