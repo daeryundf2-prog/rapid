@@ -163,7 +163,8 @@ def stage_payload_incomplete(payload: Mapping[str, object]) -> bool:
             return True
         if holder.get("inputs_partial"):
             return True
-    # Older files checkpoints could persist just the digests in the media cache.
+    # WHY: Older files checkpoints could leave digests in the media cache but
+    # omit them from candidate rows, so those checkpoints cannot be resumed.
     if payload.get("command") == "files" and isinstance(payload.get("candidates"), list):
         for row in payload["candidates"]:
             if isinstance(row, Mapping) and row.get("hash_scope") == "file-content":
@@ -270,9 +271,9 @@ def build_run_input_fingerprint(
     content_error_count = 0
     iterator, listing = fingerprint_metadata(root, live_listing, max_files)
     try:
-        # iter_evidence_files (fingerprint_metadata's walk), not iter_evidence_paths + is_file():
-        # the fingerprint runs before anything else, and one stat per path costs minutes on a
-        # mounted volume.
+        # WHY: The evidence walk uses directory entries to identify files;
+        # iter_evidence_paths plus is_file() adds a stat per path that can cost
+        # minutes on mounted volumes before collection starts.
         root_is_dir = root.is_dir()
         real_root = os.path.realpath(root) if root_is_dir else ""
         for entry in iterator:
@@ -287,7 +288,7 @@ def build_run_input_fingerprint(
                 try:
                     if root_is_dir:
                         # One lstat for a regular file (as one stat before); an in-root file link
-                        # (both listings keep those) also records where it points, so adding,
+                        # WHY: (kept by both listings) also records its target as evidence metadata, so adding,
                         # removing or retargeting an alias changes the fingerprint.
                         stat = path.lstat()
                         if info_is_link(stat):

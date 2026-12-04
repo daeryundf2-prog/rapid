@@ -142,8 +142,8 @@ def run_artifact_collection(
     if options and hasattr(collector, "with_options"):
         collector = collector.with_options(**options)
     if kind == "media-image" and options == {"media_hash_profile": "full"}:
-        # The legacy payload omitted collector_options. The audit and run reuse
-        # binding record the selected profile separately from the artifact output.
+        # WHY: Preserve the legacy artifact output schema; the audit and run reuse
+        # binding record the selected digest profile separately.
         options = {}
     if records_path is not None:
         return stream_artifact_collection(

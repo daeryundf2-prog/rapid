@@ -54,7 +54,7 @@ class PosterResumeTests(unittest.TestCase):
                 (root / "remove.png").unlink()
                 self.assert_current_posters(root, names, *self.collect(root, profile, resume=True))
 
-                # Removal-only deltas have an empty materialized scope.
+                # WHY: A removed poster must invalidate its video's artifact row even when the delta materializes no files.
                 (root / "change.png").unlink()
                 self.assert_current_posters(root, ("change",), *self.collect(root, profile, resume=True))
 

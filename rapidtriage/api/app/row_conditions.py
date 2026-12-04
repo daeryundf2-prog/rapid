@@ -29,9 +29,9 @@ Query parameters (all optional, AND-ed with each other and with the listing's ot
   inclusive, upper edges exclusive (``lat_min <= lat < lat_max``) except at 90 / 180; a box with
   ``lon_min > lon_max`` crosses the antimeridian (``lon >= lon_min`` or ``lon < lon_max``).
 * ``family`` -- repeatable or comma-joined timeline event families (:func:`event_family`: an
-  artifact event's ``details.kind``, else ``files`` / ``docs``; the 계열 개요's ``group=kind``
-  histogram keys): the event's family is one of them. ``/timeline`` only (the other listings do
-  not declare it, so it is the strict-filter 422 there).
+  artifact event's ``details.kind``, else its source; the ``group=kind`` histogram keys):
+  the timeline listing and histogram both keep rows in any selected family. Other listings
+  do not declare this parameter; ``/artifacts`` uses the parser catalog's ``catalog_family``.
 
 Row time (keep aligned with the console's row mapping): artifacts = the first *parseable* scalar
 of ``details`` among ``artifact_sort.TIME_KEYS`` (an unparseable value falls through to the next
@@ -55,9 +55,13 @@ from collections import OrderedDict
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from ...core.filetime import LOCAL_TIMEZONE_LABELS
+from ...core.filetime import FILETIME_EPOCH, LOCAL_TIMEZONE_LABELS
 from .artifact_sort import TIME_KEYS
+
+if TYPE_CHECKING:
+    from .artifact_family_chart import FamilySelection
 
 COLLECTIONS = ("artifacts", "files", "timeline")
 WEEKDAYS: tuple[str, ...] = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
@@ -641,8 +645,8 @@ class RowConditions:
     partial: bool = False
     content: frozenset[str] | None = None
     geo: tuple[float, float, float, float] | None = None
-    # Timeline event families (:func:`event_family`; ``/timeline`` only).
     family: frozenset[str] | None = None
+    catalog_family: FamilySelection | None = None
 
     @property
     def clock(self) -> bool:
@@ -665,20 +669,23 @@ class RowConditions:
             return False
         return self.hours is None or in_hours(local.hour, self.hours)
 
+    def matches_moment(self, moment: dt.datetime | None) -> bool:
+        if moment is None:
+            return False
+        try:
+            if self.time_from is not None and moment < self.time_from:
+                return False
+            if self.time_until is not None and moment >= self.time_until:
+                return False
+        except (OverflowError, ValueError):
+            return False
+        return not self.clock or self._clock_matches(moment)
+
     def matches(self, row: Mapping[str, object], collection: str, ntfs_time: NtfsTime | None = None) -> bool:
-        if self.uses_time:
-            moment = row_time(row, collection, ntfs_time)
-            if moment is None:
-                return False
-            try:
-                if self.time_from is not None and moment < self.time_from:
-                    return False
-                if self.time_until is not None and moment >= self.time_until:
-                    return False
-            except (OverflowError, ValueError):
-                return False
-            if self.clock and not self._clock_matches(moment):
-                return False
+        if self.catalog_family is not None and not self.catalog_family.matches(row):
+            return False
+        if self.uses_time and not self.matches_moment(row_time(row, collection, ntfs_time)):
+            return False
         if self.partial and not row_is_partial(row):
             return False
         if self.content is not None and self.content.isdisjoint(row_content_types(row, collection)):
@@ -694,12 +701,20 @@ class RowConditions:
         return True
 
     def predicate(self, collection: str, ntfs_time: NtfsTime | None = None) -> Callable[[Mapping[str, object]], bool]:
+        if (
+            collection == "artifacts" and self.uses_time and self.catalog_family is None and self.family is None
+            and not self.partial and self.content is None and self.geo is None
+        ):
+            return _ArtifactTimePredicate(self)
         return lambda row: self.matches(row, collection, ntfs_time)
 
     def without_family(self) -> RowConditions | None:
         """The same conditions minus ``family``; ``None`` when nothing else is left."""
         rest = replace(self, family=None)
-        active = rest.uses_time or rest.partial or rest.content is not None or rest.geo is not None
+        active = (
+            rest.uses_time or rest.partial or rest.content is not None or rest.geo is not None
+            or rest.catalog_family is not None
+        )
         return rest if active else None
 
     def cache_key(self) -> tuple[object, ...]:
@@ -714,12 +729,17 @@ class RowConditions:
             self.partial,
             tuple(sorted(self.content)) if self.content is not None else None,
             self.geo,
+            (self.catalog_family.version, tuple(sorted(self.catalog_family.ids)))
+            if self.catalog_family is not None
+            else None,
             tuple(sorted(self.family)) if self.family is not None else None,
         )
 
     def describe(self) -> dict[str, object]:
         """The applied conditions, echoed in the page (``conditions``)."""
         out: dict[str, object] = {"tz": self.tz_label}
+        if self.catalog_family is not None:
+            out["catalog_family"] = sorted(self.catalog_family.ids)
         if self.time_from is not None:
             out["from"] = self.time_from.isoformat()
         if self.time_to is not None:
@@ -741,6 +761,19 @@ class RowConditions:
         if self.family is not None:
             out["family"] = sorted(self.family)
         return out
+
+
+@dataclass(frozen=True)
+class _ArtifactTimePredicate:
+    """Time-only predicate whose moment can also come from the JSONL scanner."""
+
+    conditions: RowConditions
+
+    def __call__(self, row: Mapping[str, object]) -> bool:
+        return self.conditions.matches(row, "artifacts")
+
+    def matches_micros(self, micros: int) -> bool:
+        return self.conditions.matches_moment(FILETIME_EPOCH + dt.timedelta(microseconds=micros))
 
 
 def parse_row_conditions(
@@ -871,8 +904,8 @@ def matched_indices(
     )
 
 
-# A gap this short is read through (its rows parsed and dropped) rather than split into another
-# read: sparse matches (one in 64 rows) must not decode the rows between them.
+# WHY: Reading through short gaps saves indexed reads; sparse source record offsets should not
+# cause long stretches of unrelated rows to be decoded.
 ROWS_AT_GAP = 8
 ROWS_AT_RUN = 4096
 

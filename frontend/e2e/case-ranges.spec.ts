@@ -3,9 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 
-// craft-study S2 (review #122): the 사건 기간 quick ranges are the timeline listing's — their days
-// and counts are its events' — so the other explorers do not offer them (사건 전체 emptied files and
-// documents there), and on the timeline a range's count is the list it opens.
+// WHY: Case ranges summarize timeline timestamps; on files and documents the same bounds hid evidence (#122).
 const TOKEN = "e2e-token";
 const HEADERS = { "X-RapidTriage-Token": TOKEN };
 

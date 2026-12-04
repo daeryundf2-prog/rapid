@@ -50,9 +50,8 @@ export interface Toast {
 }
 
 /**
- * Where the focused row sits in the list on screen, under the current conditions (craft-study S3:
- * the viewer's "12 / 720"): `index` 0-based of `count` rows; `more` when the list has pages it has
- * not loaded past `count` (a client-filtered list), so the total is a lower bound.
+ * WHY: The viewer checks row identity and run before using the grid position. `index` is zero-based;
+ * `more` means `count` is a lower bound because additional source records may match.
  */
 export interface ListPosition {
   runId: string;
@@ -80,7 +79,6 @@ interface LocalState {
   /** Column ids the mounted grid currently shows (preset + visibility); null when no grid is mounted. */
   visibleColumnIds: string[] | null;
   setVisibleColumnIds: (ids: string[] | null) => void;
-  /** The focused row's place in the mounted grid's list; null when no grid is mounted. */
   listPosition: ListPosition | null;
   setListPosition: (position: ListPosition | null) => void;
   setRoute: (patch: Partial<RouteState>) => void;

@@ -678,7 +678,6 @@ describe("Viewer — decoded artifact rows (F2)", () => {
     expect(source.hasAttribute("open")).toBe(true);
     expect(source.textContent).toContain("EVTX 레코드 오프셋4608");
     expect(source.textContent).toContain("EVTX 레코드 SHA-256");
-    // Non-core values remain available, but do not take room until requested.
     expect(screen.queryByRole("region", { name: "레코드 검증" })).toBeNull();
     const other = screen.getByTestId("record-other");
     expect(other.hasAttribute("open")).toBe(false);

@@ -1171,7 +1171,7 @@ def _extract_office_open_xml_text(
                     if include_layout and kind == "pptx":
                         layouts.append(f"{name.rsplit('/', 1)[-1]}\n{body}")
                 if deletions:
-                    # Preserve masking of the original run order before separating revisions.
+                    # WHY: In the DOCX format, a secret can span live and deleted runs in source order.
                     flat = "\n".join(
                         text for paragraph in root.iterfind(".//{*}p")
                         if (text := _office_text(paragraph)).strip()
@@ -1188,8 +1188,8 @@ def _extract_office_open_xml_text(
                             if (text := _office_text(paragraph, label_deletions=True)).strip()
                         ))
                 sections.extend(instructions)
-        # Shared strings no cell references (text left from earlier edits, or a workbook whose
-        # sheets cannot be read) are still keyword-search evidence; they follow the sheets.
+        # WHY: Unreferenced shared strings can retain evidence of earlier edits or text
+        # from unreadable sheets, so keep them searchable after the sheet contents.
         unused = [text.strip() for index, text in enumerate(shared) if index not in used_shared and text.strip()]
         if unused:
             sections.append(" ".join(unused))
@@ -1203,9 +1203,8 @@ def _extract_office_open_xml_text(
         canonical = " ".join(plain.split())
         if canonical != plain and redact_document_text(path, canonical) != canonical:
             return canonical
-        # Addresses and part names are presentation, not search text. If the plain body
-        # needs masking, return it to the caller's redactor without inserting labels (which
-        # could separate pieces of one secret).
+        # WHY: Spreadsheet cell addresses and part names can split a secret in the
+        # extracted evidence text. Return the plain body for masking before adding labels.
         if layouts and redact_document_text(path, plain) == plain:
             return "\n\n".join(layouts)
         return plain
@@ -1222,9 +1221,9 @@ def _office_text(
         child = stack.pop()
         tag = child.tag.rsplit("}", 1)[-1]
         if tag == "p":
-            continue  # Nested paragraphs belong to themselves, not their anchor paragraph.
+            continue  # WHY: A nested paragraph supplies its own evidence text, not its anchor's.
         if deletions is not None and tag in {"del", "delText"}:
-            # A revision is a separate search span; formatting runs inside it still join.
+            # WHY: Keep deleted evidence separate for search, without splitting its formatting runs.
             deleted_text = _office_text(child) if tag == "del" else child.text or ""
             if deleted_text.strip():
                 deletions.append(deleted_text)
@@ -1299,7 +1298,6 @@ def _xlsx_rows(
             repeated_shared = False
             match cell.get("t"):
                 case "s":
-                    # Shared strings are a lookup table; the caller lists the ones no cell uses.
                     if not re.fullmatch(r"[0-9]{1,12}", value):
                         continue
                     index = int(value)
@@ -1316,7 +1314,7 @@ def _xlsx_rows(
                 value = f"={formula}"
             if value:
                 address = cell.get("r") if include_layout else None
-                # WHY: repeated references can crowd unique cells out of bounded search text.
+                # WHY: Repeated shared strings can crowd unique evidence out of bounded search text.
                 if not repeated_shared:
                     max_chars -= len(value) + (len(address) + 2 if address else 0) + 1
                 elif not cached_formula:
@@ -1376,7 +1374,7 @@ def _xlsx_sheet_parts(
             target = rel.get("Target") or ""
             if rel.get("TargetMode") == "External" or not (rel.get("Type") or "").endswith("/worksheet") or not target:
                 continue
-            # Targets are relative to xl/ unless absolute within the package; never outside it.
+            # WHY: The workbook format resolves relative worksheet targets from xl/ and absolute ones from the ZIP root.
             part = posixpath.normpath(target[1:] if target.startswith("/") else posixpath.join("xl", target))
             targets[rel.get("Id") or ""] = part
         for sheet in safe_xml_fromstring(archive.read(XLSX_WORKBOOK)).iterfind("./{*}sheets/{*}sheet"):

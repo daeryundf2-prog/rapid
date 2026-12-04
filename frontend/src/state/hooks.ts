@@ -10,7 +10,7 @@ import type { ViewerMode, ViewerTarget } from "../contracts/viewer";
 import type { ExplorerView, Route } from "../router";
 import { type Density, effectiveTheme, type PanelLayout, type SystemTheme, type Theme } from "./slices/prefs";
 import type { NavigateOptions, OpenCollectionOptions } from "./slices/route";
-import { currentRun } from "./slices/runs";
+import { artifactRunRevision, currentRun } from "./slices/runs";
 import { type AppState, useAppStore } from "./store";
 
 export interface RouteApi {
@@ -141,6 +141,10 @@ export function useRuns() {
       currentRun: currentRun(s),
     })),
   );
+}
+
+export function useArtifactRunRevision(runId: string | null) {
+  return useAppStore((s) => artifactRunRevision(s, runId));
 }
 
 export interface TimezoneApi {

@@ -176,8 +176,8 @@ export interface Route {
   /** Coordinate box `lat0,lon0,lat1,lon1` (map view cluster), URL `geo=`. */
   geo?: string;
   /**
-   * Timeline event families (계열 개요 → 타임라인: `details.kind` of an artifact event, else
-   * `files` / `docs`), URL `family=evtx,prefetch`; the timeline listing only (server `family=`).
+   * WHY: Only the timeline schema accepts `family`; the URL keeps artifact `details.kind`
+   * keys or the collection keys `files` and `docs` for other timeline events.
    */
   family?: string[];
 }

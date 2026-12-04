@@ -21,6 +21,9 @@ export const ROW_MENU_ADVANCED_IDS = [
   "grid.showInTimeline",
   // The menu's own OCR entry (menuRows rule), not the BatchBar/palette grid.ocrSelected.
   "grid.row.ocr",
+  // Single-row extract: the floating bar only appears for two or more rows, so one file is
+  // otherwise reachable only through the command palette.
+  "grid.row.extract",
 ] as const;
 
 /**
@@ -50,6 +53,9 @@ export const ROW_MENU_REVIEW_IDS = [
   "grid.row.excluded",
   "grid.row.include-in-report",
   "grid.row.bookmark",
+  // Tagging a single row: the batch bar's 태그 button needs two rows, and the digit keys only
+  // work once a tag is bound, so the menu carries the entry point.
+  "grid.row.tag",
 ] as const;
 
 /** Keys a row-menu entry mirrors (review #13): Enter opens, R / X / I / B / Shift+R mark the row. */
@@ -254,6 +260,7 @@ export function RowMenu({ id, anchor, context, onClose, onDisabled }: RowMenuPro
             title={entry.reason}
             data-disabled-reason={entry.reason || undefined}
             data-command={entry.command}
+            data-testid={`row-menu-${entry.command}`}
             onClick={() => {
               if (entry.reason) {
                 onDisabled(entry.reason);

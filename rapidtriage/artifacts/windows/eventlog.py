@@ -209,7 +209,7 @@ EVENTLOG_TRIAGE_IDENTITY_KEYS = (
     "event_id_qualifiers",
     "provider_guid",
     "timestamp_status",
-    # Where the displayed time came from (System/TimeCreated vs the record header).
+    # WHY: The displayed timestamp can come from EVTX System/TimeCreated or the record header.
     "timestamp_source",
     "evtx_legacy_display_timestamp",
     "timestamp_filetime",
@@ -2943,8 +2943,8 @@ def build_native_evtx_event_record(
     if timestamp_status != "ok":
         validation_required = True
         validation_reasons = [*validation_reasons, f"timestamp-{timestamp_status}"]
-    # Keep the displayed time, precision, ordering ticks and validation on the same
-    # FILETIME. Legacy text tokens remain in binxml_system_fields as separate evidence.
+    # WHY: Display, precision, ordering, and validation must share one timestamp source.
+    # Legacy text tokens in binxml_system_fields remain separate evidence.
     timestamp_iso = filetime_to_iso(created_filetime)
     event_created_at = timestamp_iso if timestamp_status == "ok" else ""
     data: dict[str, object] = {
@@ -9676,8 +9676,8 @@ def build_builtin_detection_record(source_record: ArtifactRecord, rule: Mapping[
         },
     }
     if details.get("parser") == EVTX_NATIVE_PARSER:
-        # Whether provider/channel/EventID and the time came from the decoded System section:
-        # the viewer's event explanation and time note rely on it.
+        # WHY: The viewer needs EVTX field and timestamp provenance to distinguish decoded
+        # System values from inferred values when explaining a detection.
         indicators = details.get("native_indicators") if isinstance(details.get("native_indicators"), Mapping) else {}
         detection_details["evtx_binxml_status"] = str(details.get("evtx_binxml_status") or "")
         detection_details["evtx_channel_hint_source"] = str(

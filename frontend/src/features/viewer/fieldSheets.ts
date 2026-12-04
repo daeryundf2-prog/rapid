@@ -1,19 +1,8 @@
 /**
- * Field sheets (viewer redesign §1): per artifact family, the ordered evidence fields of the
- * record view's 핵심 section — modelled on the field sets examiners know from AXIOM / EZ tools
- * (Event Log: 이벤트 ID · 레벨 · 제공자 · 채널 · 컴퓨터 · 사용자/SID · 로그온 ID · 로그온 유형 ·
- * 출발지 IP …). Keys are the ones the parsers emit (rapid-parsers rapidtriage/artifacts/**,
- * docs/rapidtriage-output-schemas.md); several aliases of one fact are listed together and shown
- * once.
- *
- * Every other key of the record is classified, never dropped, and listed in groups that are folded
- * by default (one click opens them; 핵심 and the record's table stay expanded):
- *  - 출처 (provenance): source path, container file hashes, record offsets, parser, decode state;
- *  - 기타 필드: anything else, with a humanised label (raw key as the tooltip);
- *  - 내부 검증 정보(증거 아님): governance/validation keys only (commercial_*, validation_*,
- *    blockers, *_plan*, readiness, grade …) — at the bottom.
- * Evidence an examiner must see stays outside the folds: the file path and container hashes (파일 /
- * 컨테이너 파일 해시), the record time with its zone, and the banners for unverified times or states.
+ * WHY: The field sheet orders evidence by artifact family and groups aliases from the parser
+ * schemas (`docs/rapidtriage-output-schemas.md`) so the same fact is shown once. Unmapped fields
+ * stay available; source path, container hashes, record time and uncertainty remain visible.
+ * Internal validation fields are explicitly separate from evidence.
  */
 
 import type { GridRow } from "../../contracts/collection";
@@ -2219,8 +2208,7 @@ export function layoutFields(row: GridRow | null): Record<string, unknown> {
   const { details, ...rest } = row.fields;
   const merged: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(rest)) {
-    // `detailsOmitted` (a list row's left-out keys) is disclosed by the record section, not a field;
-    // `reviewMark` is the case-DB review mark the grid laid over the row, not part of the record.
+    // WHY: Omission notices and case-DB review marks are listing metadata, not fields of the source record.
     if (key === "artifact_record" || key === "detailsOmitted" || key === "reviewMark") continue;
     merged[key] = value;
   }

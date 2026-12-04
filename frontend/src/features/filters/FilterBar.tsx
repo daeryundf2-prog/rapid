@@ -154,6 +154,7 @@ function FilterPopoverBody({ tagListId }: { tagListId: string }) {
           <label className="filter-field is-stacked">
             <span className="filter-range-label">시작</span>
             <input
+              data-testid="filter-popover-body.input.patch"
               type="datetime-local"
               aria-label="시작 시각"
               value={toZonedInput(filters.from, timezone)}
@@ -164,6 +165,7 @@ function FilterPopoverBody({ tagListId }: { tagListId: string }) {
           <label className="filter-field is-stacked">
             <span className="filter-range-label">종료</span>
             <input
+              data-testid="filter-popover-body.input.patch-2"
               type="datetime-local"
               aria-label="종료 시각"
               value={toZonedInput(filters.to, timezone)}
@@ -408,7 +410,6 @@ function SavedConditions({ onApply }: { onApply: (saved: SavedCondition) => void
       <legend className="popover-title">저장한 조건</legend>
       <ul className="filter-saved">
         {list.map((saved, index) => {
-          // 계열 is the timeline listing's condition: said before the set is applied elsewhere.
           const familyOff = !onTimeline && Boolean(saved.filters.family?.length);
           return (
             <li key={saved.name} className="filter-saved-item">
@@ -716,7 +717,6 @@ export function FilterBar(props: FilterBarProps) {
             // Opens leftwards from the button: the grid pane clips anything past its right edge.
             align="start"
             className="filter-popover"
-            // Opening lands on the heading, not on the first quick range (review #10): one Tab reaches it.
             initialFocus=".filter-popover-title"
           >
             <h2 className="filter-popover-title" tabIndex={-1}>
@@ -727,8 +727,7 @@ export function FilterBar(props: FilterBarProps) {
             {variant === "explore" ? (
               <SavedConditions
                 onApply={(saved) => {
-                  // 계열 is the timeline listing's condition (`family=`): elsewhere it would show a
-                  // chip no request applies, so it is left out there and said so.
+                  // WHY: Only the timeline listing schema supports `family`; retaining it elsewhere would show an unapplied filter.
                   const offTimeline = useAppStore.getState().route.collection !== "timeline";
                   const dropFamily = offTimeline && Boolean(saved.filters.family?.length);
                   setFilters({
@@ -795,6 +794,7 @@ export function FilterBar(props: FilterBarProps) {
             {displayChips.map((chip) => (
               <li key={chip.id} className="filter-chip chip is-display">
                 <button
+                  data-testid="filter-bar.button.open-panel"
                   type="button"
                   className="chip-open"
                   title="조건 패널의 표시 설정 열기"
@@ -803,6 +803,7 @@ export function FilterBar(props: FilterBarProps) {
                   {chip.label}
                 </button>
                 <button
+                  data-testid="filter-bar.button.chip-remove"
                   type="button"
                   className="chip-remove"
                   aria-label={`${chip.label} 기본값으로 되돌리기`}
@@ -818,10 +819,17 @@ export function FilterBar(props: FilterBarProps) {
           <ul className="filter-chips" aria-label="적용된 조건">
             {chips.map((chip) => (
               <li key={chip.id} className="filter-chip chip">
-                <button type="button" className="chip-open" title="조건 패널 열기" onClick={openPanel}>
+                <button
+                  data-testid="filter-bar.button.open-panel-2"
+                  type="button"
+                  className="chip-open"
+                  title="조건 패널 열기"
+                  onClick={openPanel}
+                >
                   {chip.label}
                 </button>
                 <button
+                  data-testid="filter-bar.button.chip-remove-2"
                   type="button"
                   className="chip-remove"
                   aria-label={`${chip.label} 조건 제거`}

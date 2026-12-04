@@ -222,8 +222,8 @@ export interface ReviewHistoryEntry {
 }
 
 /**
- * A mark's change history, newest first: by run-output locator, or by the mark's own case-DB
- * target (`target_type` / `target_id`, e.g. a review-board row, whose locator another target can share).
+ * WHY: Distinct case-DB targets can share a source record locator. Use the mark's own
+ * `target_type` and `target_id` when available; otherwise query by run-output locator.
  */
 export function getReviewHistory(
   runId: string,

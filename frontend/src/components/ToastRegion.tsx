@@ -14,7 +14,6 @@ function ToastView({ toast }: { toast: ToastItem }) {
 
   const close = () => {
     dismiss(toast.id);
-    // A modal can still own the operation that produced this toast.
     const dialogs = Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"][aria-modal="true"]'));
     const dialog = dialogs.at(-1);
     if (dialog) {
@@ -56,10 +55,6 @@ function ToastView({ toast }: { toast: ToastItem }) {
   );
 }
 
-/**
- * Bottom-right toast stack (visual-polish U-V7): max 3 transient, non-errors close after 6 s, Esc closes
- * the focused one. Deliberately not a live region — see toastStore.ts.
- */
 export function ToastRegion() {
   const toasts = useToastStore((s) => s.toasts);
   const region = useRef<HTMLDivElement>(null);

@@ -208,7 +208,7 @@ export interface RowConditionFilters extends ClockConditions {
   partial?: boolean;
   content?: readonly string[];
   geo?: string;
-  /** Timeline event families: a server condition only (`/timeline?family=`), never checked here. */
+  /** WHY: `/timeline?family=` is resolved by the evidence listing, not this client predicate. */
   family?: readonly string[];
 }
 
@@ -231,11 +231,18 @@ export function rowMatchesConditions(row: GridRow, filters: RowConditionFilters,
   return true;
 }
 
+/** WHY: Date.parse discards timestamp digits that distinguish two bounds in the same millisecond. */
+function subMillisecondDigits(value: string | undefined): string {
+  return /:\d{2}\.\d{3}(\d+)/.exec(value ?? "")?.[1] ?? "";
+}
+
 /** An ISO instant for the server from a filter bound (`YYYY-MM-DDTHH:mm` = browser local, like the inputs). */
 export function serverInstant(value: string | undefined): string | undefined {
   if (!value) return undefined;
   const ms = Date.parse(value);
-  return Number.isNaN(ms) ? undefined : new Date(ms).toISOString();
+  return Number.isNaN(ms)
+    ? undefined
+    : new Date(ms).toISOString().replace(/Z$/, `${subMillisecondDigits(value)}Z`);
 }
 
 /** Milliseconds a `to` bound covers (server `bound_unit`): a minute / second / day as written, else exact. */
@@ -260,7 +267,14 @@ export function orderedRange(
 } {
   const a = from ? Date.parse(from) : Number.NaN;
   const b = to ? Date.parse(to) : Number.NaN;
-  if (from && to && !Number.isNaN(a) && !Number.isNaN(b) && a > b)
+  if (
+    from &&
+    to &&
+    !Number.isNaN(a) &&
+    !Number.isNaN(b) &&
+    (a > b ||
+      (a === b && subMillisecondDigits(from).padEnd(7, "0") > subMillisecondDigits(to).padEnd(7, "0")))
+  )
     return { from: to, to: from, reversed: true };
   return { ...(from ? { from } : {}), ...(to ? { to } : {}), reversed: false };
 }
@@ -298,13 +312,13 @@ export function serverUpperBound(value: string | undefined): string | undefined 
 export type ServerConditionParams = Record<string, string | string[]>;
 
 /**
- * Query parameters of the row conditions a listing applies server-side. `geo` only where the
- * listing supports it (`/artifacts`), `family` only on `/timeline`; `tz` only with a clock condition.
+ * WHY: Filters follow the collection schema: `geo` only on `/artifacts`, `family` only on
+ * `/timeline` and `tz` only for a clock condition.
  */
 export function serverConditionParams(
   filters: RowConditionFilters & { from?: string; to?: string },
   tz: string,
-  options: { time: boolean; geo: boolean; family?: boolean },
+  options: { time: boolean; geo: boolean; timeline?: boolean },
 ): ServerConditionParams {
   const params: ServerConditionParams = {};
   if (options.time) {
@@ -312,7 +326,18 @@ export function serverConditionParams(
     const from = serverInstant(range.from);
     const to = serverUpperBound(range.to);
     if (from) params.from = from;
-    if (to) params.to = to;
+    if (to && range.to) {
+      params.to = to;
+      if (options.timeline) {
+        const unit = boundUnitMs(range.to);
+        const end = Date.parse(to);
+        // WHY: Whole units and bar end-minus-1-ms markers include the timestamp unit's final microsecond.
+        const barEnd = to.endsWith(".999Z") && (!from || Date.parse(from) !== end);
+        if (unit > 1 || barEnd) {
+          params.to = new Date(end + unit - 1).toISOString().replace(/Z$/, "999Z");
+        }
+      }
+    }
   }
   if (hasClock(filters)) {
     params.tz = zoneName(tz);
@@ -324,7 +349,7 @@ export function serverConditionParams(
   if (filters.partial) params.partial = "1";
   if (filters.content?.length) params.content = [...filters.content];
   if (options.geo && parseGeo(filters.geo)) params.geo = filters.geo as string;
-  if (options.family && filters.family?.length) params.family = [...filters.family];
+  if (options.timeline && filters.family?.length) params.family = [...filters.family];
   return params;
 }
 

@@ -73,8 +73,9 @@ Rust sources than the checkout's (for example the latest run of another branch) 
 ```
 
 To pin an engine, set `RAPIDTRIAGE_EVTX_ENGINE`, `RAPIDTRIAGE_REGISTRY_ENGINE`,
-`RAPIDTRIAGE_NTFS_ENGINE`, `RAPIDTRIAGE_E01_EXTRACT_ENGINE`, `RAPIDTRIAGE_MEMSCAN_ENGINE` or
-`RAPIDTRIAGE_COLLECT_ENGINE` to `python`, `rust` or `auto`.
+`RAPIDTRIAGE_NTFS_ENGINE`, `RAPIDTRIAGE_E01_EXTRACT_ENGINE`, `RAPIDTRIAGE_MEMSCAN_ENGINE`,
+`RAPIDTRIAGE_COLLECT_ENGINE` or `RAPIDTRIAGE_TEXTDUP_ENGINE` (near-duplicate text grouping of the
+files stage) to `python`, `rust` or `auto`.
 To opt into the collection index with its Rust backend for a parity run, use:
 
 ```powershell

@@ -1,10 +1,7 @@
 // biome-ignore-all lint/a11y/useSemanticElements: grouped toggle buttons inside the 시간 범위 fieldset use role="group" divs like the rest of the condition panel
 /**
- * 사건 기간 빠른 범위 (craft-study S2) in the 조건 panel: 사건 전체 · 가장 붐빈 날 · 첫 / 마지막 활동
- * 날 with their event counts, 커서 ±5분 / ±1시간 / ±1일 around the grid's focused row, and one
- * chip per active day. Each is a toggle: pressed while the range equals it, a second press clears
- * the range. The days come from the run's timeline histogram (the query the 시간 개요 띠 and the
- * intake overview share), read in the display zone.
+ * WHY: Case ranges read timeline timestamps in the display zone, so a past case is not filtered
+ * against today's date.
  */
 
 import { useQuery } from "@tanstack/react-query";
@@ -22,12 +19,11 @@ import { useFilterStore } from "./filterStore";
 
 const n = (value: number) => value.toLocaleString("ko-KR");
 
-/** The instant the applied cursor range was anchored on (the panel remounts on every open). */
+/** WHY: Persist the cursor timestamp across panel remounts so reopening can still clear the range. */
 let appliedCursorMs: number | null = null;
 
 /**
- * The cursor row's instant, or why there is none: no row, no time, or a wall clock whose zone the
- * evidence does not establish (shown as written, never turned into an instant).
+ * WHY: A source timestamp without an established zone must remain a wall clock, not anchor a range.
  */
 function cursorOf(row: GridRow | null, tz: string): { ms: number | null; reason: string } {
   if (!row) return { ms: null, reason: "표에서 시각이 있는 행을 고르면 그 시각 앞뒤로 좁힙니다" };
@@ -43,21 +39,18 @@ function cursorOf(row: GridRow | null, tz: string): { ms: number | null; reason:
 
 export function CaseQuickRanges() {
   const runId = useAppStore((s) => s.route.runId);
-  // The case's days are its timeline events' days: only the timeline listing selects exactly them
-  // (files, documents, artifacts … filter on their own row times, which the timeline may leave out).
+  // WHY: Files and artifacts filter their own row timestamps, so timeline ranges need not describe them.
   const onTimeline = useAppStore((s) => s.route.collection === "timeline");
   const { timezone } = useTimezone();
   const from = useFilterStore((s) => s.filters.from);
   const to = useFilterStore((s) => s.filters.to);
   const familyFiltered = useFilterStore((s) => Boolean(s.filters.family?.length));
   const patch = useFilterStore((s) => s.patchFilters);
-  // The grid's cursor row: only while the grid still names it (an empty list clears the key but
-  // keeps the last row object, which may belong to another case).
+  // WHY: An empty grid clears row identity but may retain a row object from a different case.
   const focusedRow = useGridLocalStore((s) =>
     s.focusedRowKey !== null && s.focusedRow?.rowKey === s.focusedRowKey ? s.focusedRow : null,
   );
-  // Count instants across the case, excluding zone-undetermined wall clocks.
-  // A range changes only the time bounds; it does not clear the other list conditions.
+  // WHY: A time-bounded listing cannot select timestamps whose source zone is unknown; omit them from counts too.
   const histogram = useQuery({
     queryKey: ["timeline-histogram", runId, "instants"] as const,
     queryFn: ({ signal }) =>
@@ -70,10 +63,7 @@ export function CaseQuickRanges() {
     retry: false,
   });
   const cursor = cursorOf(focusedRow, timezone);
-  // The applied cursor range: around the instant it was applied to (kept while the narrowed list
-  // moves the cursor to another row), or around the live cursor (a reloaded URL — then that instant
-  // becomes the anchor, so moving the cursor later still leaves the press clearing it). Pressing it
-  // clears it; any other span narrows around the live cursor.
+  // WHY: Preserve the applied timestamp when filtering moves the grid cursor; a restored URL can recover it from the live cursor.
   const applied = [appliedCursorMs, cursor.ms]
     .flatMap((at) => (at === null ? [] : CURSOR_SPANS.map((span) => ({ at, span }))))
     .find(({ at, span }) => isRange(from, to, cursorRange(at, span.ms)));
@@ -83,7 +73,6 @@ export function CaseQuickRanges() {
   }, [appliedAt]);
   if (!runId) return null;
   const { ranges, days, unit } = caseRanges(histogram.data, timezone);
-  // Pressed while the range is this one; a second press clears the range.
   const toggle = (range: { from: string; to: string }) =>
     isRange(from, to, range)
       ? patch({ from: undefined, to: undefined })
@@ -109,6 +98,7 @@ export function CaseQuickRanges() {
           <button
             key={range.id}
             type="button"
+            data-testid="case-quick-ranges.button.case-range"
             className="filter-quick-item"
             aria-pressed={isRange(from, to, range)}
             aria-label={`${range.label} ${range.detail} ${n(range.count)}건`}
@@ -187,6 +177,7 @@ export function CaseQuickRanges() {
             <button
               key={day.id}
               type="button"
+              data-testid="case-quick-ranges.button.active-day"
               className="filter-day"
               aria-pressed={isRange(from, to, day)}
               aria-label={`${day.label} ${n(day.count)}건`}

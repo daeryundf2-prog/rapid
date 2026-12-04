@@ -227,7 +227,7 @@ def apply_replay_audit(args: argparse.Namespace, parser: argparse.ArgumentParser
     for name in ("dry_run", "read_only", "extract", "overwrite", "hide_known_good", "columnar_store", "carve"):
         setattr(args, name, bool(options.get(name)))
     args.case_db = bool(options.get("case_db", True))
-    # Audits from before selectable media hashing used the full profile.
+    # WHY: Older audit receipts omit the profile but used the full digest set.
     args.media_hash_profile = options.get("media_hash_profile", "full")
     if args.media_hash_profile not in MEDIA_HASH_PROFILES:
         parser.error(f"--replay-audit: unsupported media_hash_profile: {args.media_hash_profile}")
@@ -238,15 +238,15 @@ def apply_replay_audit(args: argparse.Namespace, parser: argparse.ArgumentParser
     args.skip_group = list(options.get("skip_groups") or [])
     args.skip_task = list(options.get("skip_tasks") or [])
     args.live_fingerprint_listing = (options.get("fingerprint_listing") or {}).get("requested") == "live"
-    args.kakaotalk_memory = bool(options.get("memory_residue", True))  # older runs included it in every mode
+    args.kakaotalk_memory = bool(options.get("memory_residue", True))  # WHY: Legacy receipts omit it; all modes ran it.
     args.resume = False
     collector_options = options.get("collector_options") or {}
     if not isinstance(collector_options, dict) or not all(isinstance(v, dict) for v in collector_options.values()):
         parser.error("--replay-audit: invalid collector_options")
+    # WHY: Replay must preserve the original run's chain of custody.
     # Other collectors may record run-specific output destinations. Replaying
-    # one verbatim could write into the original run's preserved outputs. The
-    # media collector's only option is the hash profile run_triage_mode records
-    # beside the top-level media_hash_profile: restore it when the two agree.
+    # one verbatim could overwrite preserved outputs. The media digest profile
+    # can be restored only if it agrees with the top-level profile in the audit.
     media_options = collector_options.get("media-image") or {}
     if media_options:
         if media_options.keys() != {"media_hash_profile"} or media_options["media_hash_profile"] not in MEDIA_HASH_PROFILES:
@@ -381,14 +381,24 @@ def replay_engine_differences(recorded: object, current: object) -> list[str]:
     for entry in recorded:
         if not isinstance(entry, Mapping) or str(entry.get("engine")) not in now:
             continue
+        source = entry.get("execution_source")
+        if source in ("files-profile", "reused-files-profile") and entry.get("executed") is None:
+            # WHY: A null executed engine in the files receipt means no text pair needed comparison.
+            continue
         present = now[str(entry.get("engine"))]
         parts = []
         recorded_engine = _engine_of_rows(entry)
         current_engine = _engine_of_rows(present)
         if recorded_engine != current_engine:
             parts.append(f"사용 엔진 기록 {recorded_engine}, 현재 {current_engine}")
-        if entry.get("sha256") != present.get("sha256") and "rust" in (recorded_engine, current_engine):
-            parts.append(f"빌드 SHA-256 기록 {_short_sha256(entry.get('sha256'))}, 현재 {_short_sha256(present.get('sha256'))}")
+        # WHY: In legacy fresh receipts, sha256 identifies the producer. On resume it identifies the
+        # currently installed build, so only executed_sha256 can identify the producer.
+        reused = source == "reused-files-profile"
+        recorded_sha = entry.get("executed_sha256", None if reused else entry.get("sha256"))
+        if recorded_engine == "rust" and source in ("files-profile", "reused-files-profile") and not recorded_sha:
+            parts.append("결과 생성 빌드 확인 불가 (기록 SHA-256 없음)")
+        elif recorded_sha != present.get("sha256") and (recorded_engine == "rust" or (current_engine == "rust" and not reused)):
+            parts.append(f"빌드 SHA-256 기록 {_short_sha256(recorded_sha)}, 현재 {_short_sha256(present.get('sha256'))}")
         if parts:
             differences.append(f"{entry.get('label') or entry.get('engine')}: {'; '.join(parts)}")
     return differences

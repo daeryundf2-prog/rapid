@@ -1,9 +1,4 @@
 // biome-ignore-all lint/a11y: tests drive the grid and the detail head through their DOM roles
-/**
- * craft-study S3: the viewer's 상세 머리 — the row's place in the list under the current conditions
- * ("3 / 600", ↑ ↓) and one line of its verdict history (who set it, when, how many changes), which
- * unfolds into the mark's change history. The verdict facts ride on the row from the review map.
- */
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReviewMapMark } from "../../api/caseDb";
@@ -80,16 +75,14 @@ describe("verdictLine", () => {
   });
 
   it("a verdict not yet read back is not attributed to the stored mark's author", () => {
-    // The row was just marked 제외 (optimistic); the map still says kim's 관련 있음.
     const row = { ...marked(), reviewStatus: "excluded" as const };
     expect(verdictLine(row, KST)).toMatchObject({ by: "", at: "", pending: true });
-    // X then R back to the stored 관련 있음: the status matches, but this console wrote v3 since.
+    // WHY: Matching verdict text is not enough for attribution when a newer write is known.
     expect(verdictLine(marked(), KST, 3)).toMatchObject({ by: "", at: "", pending: true });
     expect(verdictLine(marked(), KST, 2)).toMatchObject({ by: "kim", pending: false });
   });
 
   it("a verdict Z put back names its own author and time, and who pressed Z", () => {
-    // lee set 제외 (v1), kim pressed R (v2), then Z (v3, actor kim): the verdict is lee's again.
     const line = verdictLine(
       overlayReview(
         baseRow(),
@@ -119,7 +112,7 @@ describe("verdictLine", () => {
   });
 
   it("a bookmark-only mark says when it last changed, naming nobody", () => {
-    // The stored `reviewer` is not always who changed it (a tag deleted in the tag manager).
+    // WHY: A tag-manager deletion can change the timestamp without updating the stored reviewer.
     const row = overlayReview(
       baseRow(),
       buildReviewMap(
@@ -133,7 +126,6 @@ describe("verdictLine", () => {
       at: "2026-11-27 12:40 KST",
       lastChange: true,
     });
-    // B pressed, the write not read back yet: the row shows the bookmark, the stored mark not.
     const pressed = {
       ...marked(mark({ status: "unreviewed", status_by: "", status_at: "" })),
       tags: ["북마크"],
@@ -151,12 +143,11 @@ describe("verdictLine", () => {
     );
     const line = verdictLine(row, KST);
     expect(line).toMatchObject({ by: "", at: "", undoBy: "kim" });
-    // No restored version on record: the tooltip claims nothing about what came back.
     expect(line.undo).toBe("kim v2 취소 (되돌린 사람 kim)");
   });
 
   it("a verdict that cleared the report flag on the server is attributed once read back", () => {
-    // The row keeps an earlier optimistic 보고서 포함 flag; the stored 제외 mark has none.
+    // WHY: The optimistic report flag can be stale even after the stored verdict is current.
     const row = {
       ...marked(mark({ status: "excluded", include_in_report: false })),
       reviewStatus: "excluded" as const,
@@ -222,7 +213,6 @@ describe("DetailContext", () => {
     render(<DetailContext row={marked()} runId="run-1" />);
     const head = screen.getByTestId("detail-context");
     expect(head.textContent).toContain("관련 있음 · kim · 2026-11-27 12:28 KST · 변경 2회");
-    // Nothing is fetched until the examiner unfolds it.
     expect(calls).toHaveLength(0);
     const toggle = within(head).getByRole("button", { name: /판정 이력/ });
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
@@ -232,13 +222,13 @@ describe("DetailContext", () => {
     const items = within(list).getAllByRole("listitem");
     expect(items).toHaveLength(2);
     expect(items[0]?.textContent).toContain("상태: 재검토 → 관련 있음");
-    // The mark's own case-DB target, not the row's locator (another target can share it).
+    // WHY: Two marks can share a source record locator; use the case-DB target to distinguish them.
     expect(calls[0]?.url).toBe("/api/runs/run-1/review-history?target_type=artifact&target_id=7");
     expect(calls[0]?.method).toBe("GET");
   });
 
   it("a row without an active mark says 판정 없음 and still opens its history by locator", async () => {
-    // R then Z on an unmarked row: the map drops the cleared mark, both writes stay in history.
+    // WHY: Clearing a verdict hides the mark but does not erase the recorded writes.
     const calls = installFetch({ "/review-history": () => jsonResponse({ entries: [] }) });
     render(<DetailContext row={baseRow()} runId="run-1" />);
     const head = screen.getByTestId("detail-context");
@@ -251,7 +241,7 @@ describe("DetailContext", () => {
   });
 
   it("an open history reloads when an assignment-only (hidden) mark's version changes", async () => {
-    // The board leaves an assignment-only mark out of the map; only its version rides on the row.
+    // WHY: A hidden assignment-only mark exposes only its version, which still invalidates verdict history.
     let served = 0;
     const calls = installFetch({
       "/review-history": () => {
@@ -314,7 +304,7 @@ describe("DetailContext", () => {
   });
 
   it("a review-board row unfolds its own mark's history, not another target at the same path", async () => {
-    // A document and a file share `/candidates/0`; the board row is the document's mark.
+    // WHY: A document and file can share the same source record path without sharing a mark.
     const calls = installFetch({ "/review-history": () => jsonResponse({ entries: [] }) });
     const board = COLLECTIONS.review.mapRow(
       {
@@ -352,8 +342,7 @@ describe("DetailContext", () => {
       );
       render(<DetailContext row={row} runId="run-1" />);
       const nav = screen.getByRole("group", { name: "지금 조건의 목록에서 위치" });
-      // Another row's place: no count for this one and both buttons inert; the group (and a
-      // focused button) stays.
+      // WHY: While row identities differ, retaining the controls preserves focus without navigating the wrong source record.
       expect(nav.textContent).toContain("–");
       expect(nav.textContent).not.toContain("/ 10");
       const down = within(nav).getByRole("button", { name: "다음 행 (J)" });
@@ -369,7 +358,6 @@ describe("DetailContext", () => {
       expect(screen.getByRole("group", { name: "지금 조건의 목록에서 위치" })).toBe(nav);
       expect(document.activeElement).toBe(down);
       expect(nav.textContent).toContain("1 / 10");
-      // At the first row ↑ is aria-disabled (still focusable), says why and runs nothing.
       const up = within(nav).getByRole("button", { name: "이전 행 (K)" });
       expect(up.getAttribute("aria-disabled")).toBe("true");
       expect((up as HTMLButtonElement).disabled).toBe(false);
@@ -416,7 +404,6 @@ describe("DataGrid publishes the focused row's place in the list", () => {
   });
 
   it("a status filter on the loaded pages of a longer list is a lower bound (n / m+)", async () => {
-    // 3,000 files, 관련 있음 filtered on the rows loaded so far: one match there, more pages unseen.
     installFetch({
       "/files": filesHandler(3000),
       "/review-map": () =>
@@ -440,8 +427,7 @@ describe("DataGrid publishes the focused row's place in the list", () => {
       await waitFor(() =>
         expect(useGridLocalStore.getState().listPosition).toMatchObject({ index: 0, count: 1, more: true }),
       );
-      // The count is a lower bound: ↓ / J cannot reach the rest from here, so ↓ is off at the
-      // loaded end rather than promising more.
+      // WHY: More source records may match than are loaded, but row navigation can only use the loaded page.
       render(<DetailContext row={useGridLocalStore.getState().focusedRow as GridRow} runId="run-1" />);
       const nav = screen.getByRole("group", { name: "지금 조건의 목록에서 위치" });
       expect(nav.textContent).toContain("1 / 1+");

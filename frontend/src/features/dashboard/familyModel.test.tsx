@@ -1,9 +1,4 @@
 // biome-ignore-all lint/a11y: tests drive the 계열 개요 through its DOM roles
-/**
- * craft-study S1: 계열 개요 — one small multiple per artifact family on the case's common date
- * axis (GET …/timeline-histogram?group=kind), named by the run tree, with verdict counts, the
- * busiest bucket's three-row preview and the families with no result folded into one line.
- */
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReviewMapMark } from "../../api/caseDb";
@@ -19,9 +14,8 @@ import { emptyFamilies, familyOverview, fitBars, OTHER_FAMILY } from "./familyMo
 import { type ActivityBar, inclusiveTo } from "./overviewModel";
 
 const HOUR = 3_600_000;
-const T0 = Date.parse("2026-10-17T23:00:00Z"); // 10-18 08:00 KST
+const T0 = Date.parse("2026-10-17T23:00:00Z");
 
-/** Hourly buckets; `counts[h]` = by_source of hour h after T0. */
 function histogram(counts: Record<number, Record<string, number>>, hours = 72): TimelineHistogramPayload {
   const buckets: TimelineHistogramPayload["buckets"] = [];
   for (let h = 0; h < hours; h += 1) {
@@ -50,8 +44,6 @@ function histogram(counts: Record<number, Record<string, number>>, hours = 72): 
   };
 }
 
-// Day 1 (10-18 KST): browser 3, files 1. Day 2 (10-19): browser 5 at one hour, synthetic 2.
-// Day 3 (10-20): docs 1, families past the server's named rows 4.
 const PAYLOAD = histogram({
   0: { browser: 2, files: 1 },
   3: { browser: 1 },
@@ -118,7 +110,7 @@ const MARKS = [
   mark({ status: "excluded" }),
   mark({ status: "unreviewed", tags: ["북마크"] }),
   mark({ collection: "files", kind: "", status: "needs-review" }),
-  // A timeline mark has no family: not counted.
+  // WHY: A timeline mark has no artifact family of its own and must not contribute a family verdict.
   mark({ collection: "timeline", kind: "", status: "relevant" }),
 ];
 
@@ -136,7 +128,6 @@ describe("familyOverview", () => {
     ]);
     const browser = overview.rows[0];
     expect(browser?.peak).toBe(1);
-    // The busiest server bucket of the family (10-19 04:00 KST hour, 5 events).
     expect(browser?.busiest).toEqual({ startMs: T0 + 20 * HOUR, endMs: T0 + 21 * HOUR, count: 5 });
     expect(browser?.verdicts).toEqual({ relevant: 1, "needs-review": 0, excluded: 1, bookmark: 1 });
     expect(overview.rows.find((row) => row.key === "files")?.verdicts["needs-review"]).toBe(1);
@@ -195,7 +186,6 @@ describe("familyOverview", () => {
       ["files", [1, 0], 0],
       [OTHER_FAMILY, [0, 4], 1],
     ]);
-    // 240 server buckets in a 390 px pane's ~110 bars: none beyond the room.
     const many = {
       ...overview,
       axis: Array.from({ length: 240 }, () => overview.axis[0] as ActivityBar),
@@ -266,7 +256,6 @@ describe("FamilyOverview (접수)", () => {
   it("lists the families, opens the largest one's preview, and routes 이 계열만 / 타임라인에서 보기", async () => {
     const calls = installFetch({
       "/timeline-histogram": () => jsonResponse(PAYLOAD),
-      // The server's family= condition and limit (record order).
       "/timeline": (url) =>
         jsonResponse({
           events: events
@@ -288,14 +277,12 @@ describe("FamilyOverview (접수)", () => {
     const section = await screen.findByTestId("dash-families");
     await waitFor(() => expect(within(section).getAllByTestId("dash-family")).toHaveLength(5));
     expect(calls[0]?.url).toBe("/api/runs/r1/timeline-histogram?group=kind&instants=1");
-    // Each row is scaled to its own busiest span, and the heading says so (review #125 P3-1).
     expect(
       within(section).getByRole("heading", { name: /막대 높이는 계열마다 그 계열의 가장 많은 \S+ 기준/ }),
     ).toBeTruthy();
     const [browser] = within(section).getAllByTestId("dash-family");
     expect(browser?.textContent).toContain("브라우저");
     expect(browser?.textContent).toContain("8건");
-    // The largest family's preview is open: its first three events of its busiest hour (family=).
     const preview = await within(browser as HTMLElement).findByRole("list");
     const lines = within(preview)
       .getAllByRole("listitem")
@@ -311,7 +298,6 @@ describe("FamilyOverview (접수)", () => {
     expect(previewCall?.url).toContain("family=browser");
     expect(previewCall?.url).toContain("limit=3");
     expect(calls.every((call) => call.method === "GET")).toBe(true);
-    // The other families' previews load only when opened.
     expect(calls.filter((call) => call.url.startsWith("/api/runs/r1/timeline?"))).toHaveLength(1);
     expect(within(section).getByText("결과 없는 계열 1개 · 시각 이벤트 없는 계열 1개")).toBeTruthy();
 
@@ -337,7 +323,7 @@ describe("FamilyOverview (접수)", () => {
       />,
     );
     const section = await screen.findByTestId("dash-families");
-    // While the histogram is on its way, browser (timed, 6 records) must not read as untimed.
+    // WHY: The tree's artifact count cannot establish that a family has no timed events before the histogram arrives.
     expect(within(section).getByText("결과 없는 계열 1개")).toBeTruthy();
     answer(jsonResponse(PAYLOAD));
     await waitFor(() => expect(within(section).getAllByTestId("dash-family")).toHaveLength(5));
@@ -391,14 +377,13 @@ describe("FamilyOverview (접수)", () => {
     await waitFor(() => expect(within(section).getAllByTestId("dash-family")).toHaveLength(5));
     const rows = within(section).getAllByTestId("dash-family");
     fireEvent.click(within(rows[3] as HTMLElement).getByRole("button", { name: /^파일 가장 많은 날 10-18/ }));
-    // 10-18 00:00 KST = 10-17 15:00Z, including fractions of the last second (family=files).
+    // WHY: The local day starts on the prior UTC date; the upper bound must include fractional timestamps in its last second.
     expect(useAppStore.getState().route).toMatchObject({
       collection: "timeline",
       from: "2026-10-17T15:00:00.000Z",
       to: "2026-10-18T14:59:59Z",
       family: ["files"],
     });
-    // 기타 계열: the families the server folded into it.
     fireEvent.click(
       within(rows[4] as HTMLElement).getByRole("button", { name: /^기타 계열 가장 많은 날 10-20/ }),
     );
@@ -441,7 +426,6 @@ describe("FamilyOverview (접수)", () => {
     );
     const empty = await screen.findByTestId("dash-families");
     expect(empty.textContent).toContain("시각이 있는 이벤트가 없습니다.");
-    // No timed event at all: every family with records is "시각 이벤트 없음" (browser, EVTX).
     expect(within(empty).getByText("결과 없는 계열 1개 · 시각 이벤트 없는 계열 2개")).toBeTruthy();
   });
 });

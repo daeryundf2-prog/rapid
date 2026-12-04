@@ -16,7 +16,7 @@ from typing import Any
 # A renamed XBM/TGA/PCX/JPEG2000/WMF/EPS file never reaches a plugin Rapid does not need.
 PILLOW_HEADER_ONLY_FORMATS = ("JPEG", "PNG", "GIF", "BMP", "TIFF")
 PILLOW_OPEN_FORMATS = (*PILLOW_HEADER_ONLY_FORMATS, "WEBP")
-# Bounds for pixel-derived media outputs, shared with the thumbnail endpoint.
+# WHY: Use the same source-byte and pixel bounds for artifact collection and thumbnail decoding.
 IMAGE_MAX_SOURCE_BYTES = 64 * 1024 * 1024
 IMAGE_MAX_PIXELS = 64_000_000
 

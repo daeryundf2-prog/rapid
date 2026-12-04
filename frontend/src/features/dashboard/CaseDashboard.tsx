@@ -20,6 +20,7 @@ import { runSeal } from "../case/integrity";
 import { useSearchState } from "../case/searchState";
 import { reviewMapKey } from "../grid/reviewMap";
 import { useTreeState } from "../tree/useTreeModel";
+import { ArtifactFamilyChart } from "./ArtifactFamilyChart";
 import { Card, CardEmpty, CardError, CardLoading, useCardLayout } from "./Card";
 import {
   CaseNotesCard,
@@ -61,6 +62,7 @@ export const CARD_IDS = [
   "notes",
   "evidence",
   "categories",
+  "artifact-families",
   "processing",
   "disclosures",
   "review",
@@ -86,6 +88,7 @@ const CARD_META: Record<CardId, { title: string; icon: IconName }> = {
   notes: { title: "케이스 요약 노트", icon: "file-text" },
   evidence: { title: "증거 소스", icon: "hard-drive" },
   categories: { title: "아티팩트 범주", icon: "layers" },
+  "artifact-families": { title: "아티팩트 계열별 행 수", icon: "layers" },
   processing: { title: "케이스 처리 세부", icon: "clock" },
   disclosures: { title: "공개 사항", icon: "alert" },
   review: { title: "태그 및 리뷰 상태", icon: "tag" },
@@ -125,7 +128,7 @@ export function CaseDashboard({ runId }: { runId: string }) {
     enabled: completed,
     retry: false,
   });
-  // 계열 개요's "결과 없는 계열": the evidence tree's own empty families (same model, same queries).
+  // WHY: The dashboard's empty family count must agree with the evidence tree's own model.
   const treeState = useTreeState(runId);
   const empty = useMemo(
     () => (treeState.treeSettled ? emptyFamilies(treeState.model) : undefined),
@@ -287,7 +290,6 @@ export function CaseDashboard({ runId }: { runId: string }) {
         <ActivityByDate runId={runId} completed={completed} events={counts?.timeline_events} />
       </div>
 
-      {/* 계열 개요 (craft-study S1): where activity sits per family, before the detail cards. */}
       <FamilyOverview
         runId={runId}
         completed={completed}
@@ -442,6 +444,16 @@ export function CaseDashboard({ runId }: { runId: string }) {
                 sourceName={dashboard.data?.evidence_source.name}
                 onOpenCategory={(category) => go("artifacts", { category })}
               />
+            )}
+          </Card>
+        ) : null}
+
+        {visible("artifact-families") ? (
+          <Card {...cardProps("artifact-families")}>
+            {completed ? (
+              <ArtifactFamilyChart runId={runId} />
+            ) : (
+              <p className="dash-note">완료된 런에서 계열별 행 수를 볼 수 있습니다.</p>
             )}
           </Card>
         ) : null}

@@ -207,7 +207,7 @@ class RunRequest:
 
     @classmethod
     def from_dict(cls, payload: Mapping[str, object]) -> RunRequest:
-        # Saved requests predating the option scheduled this task in every mode.
+        # WHY: Requests saved under the old schema omit the option but scheduled this task in every mode.
         residue = payload.get("memory_residue", True)
         media_profile = payload.get("media_hash_profile", "full")
         return cls(

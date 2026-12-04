@@ -18,11 +18,19 @@ import datetime as dt
 import json
 import re
 import sqlite3
+import zlib
 from collections.abc import Iterator, Mapping
 from pathlib import Path
 
-from .artifact_profiles import iter_payload_records
-from .artifact_store import ARTIFACT_ID_ENGINE_PROVENANCE_PREFIXES
+from .artifact_profiles import (
+    PROFILE_REF_KEY,
+    PROFILES_PAYLOAD_KEY,
+    expand_profile,
+    iter_payload_records,
+)
+from .artifact_store import (
+    ARTIFACT_ID_ENGINE_PROVENANCE_PREFIXES,
+)
 from .case import (
     CASE_SOURCE_EXTRA_ROWS,
     CASE_SOURCE_ROWS,
@@ -31,13 +39,16 @@ from .case import (
     load_case_payload,
     load_source_payload,
     resolve_case_source_row,
+    resolve_pointer_tokens,
     save_case_payload,
     source_row_sha256,
+    split_json_pointer,
 )
 from .case_db import CaseDatabase, CaseDatabaseError
 from .case_db.review_conflict import ACTIVE_MARK_SQL
 from .case_db.review_verdict import CarriedReviewOrigin, verdict_select_sql
-from .case_db.run_locator import RunLocatorIndex, location_source
+from .case_db.run_locator import ARTIFACT_LOCATOR_KEY, RunLocatorIndex, location_source
+from .case_db.schema import artifact_data_select_sql, artifact_row_data_json
 from .run.persist import CASE_DB_FILE_NAME, run_case_id
 
 CARRYOVER_FILE_NAME = "rapidtriage-review-carryover.json"
@@ -86,25 +97,48 @@ class _Rows:
         rows = payload.get(collection)
         yield from enumerate(rows if isinstance(rows, list) else [])
 
-    def identity(self, row: object, *, like: object = None) -> str:
-        """Comparable content of ``row``; ``like`` is the original row it is matched against."""
+    def identity(
+        self, row: object, suffix: list[str] | None = None, *, like: object = None,
+    ) -> str:
+        """Comparable parent and optional nested row, with documented legacy differences."""
         if like is not None:
             row = _without_keys_added_since(row, like)
         normalized = self._normalize(_without_engine_provenance(row))
+        if suffix:
+            value = resolve_pointer_tokens(row, suffix)
+            if not isinstance(value, dict):
+                raise CaseBookmarkError("artifact bookmark pointer must resolve to a JSON object row")
+            event_details = (
+                isinstance(row, Mapping)
+                and str(row.get("artifact_type") or "").startswith("eventlog-")
+                and suffix[0] == "details"
+            )
+            if event_details and len(suffix) > 1 and _event_payload_field(suffix[1]):
+                nested = value
+            else:
+                if suffix == ["details"]:
+                    value = _without_engine_provenance({"details": value})["details"]
+                nested = self._normalize(value, event_details=event_details and len(suffix) == 1)
+            # WHY: Different events can contain identical EventData. A nested verdict belongs to its parent row.
+            normalized = [normalized, nested]
         return json.dumps(normalized, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str)
 
-    def _normalize(self, value: object) -> object:
+    def _normalize(self, value: object, *, event_details: bool = False) -> object:
         if isinstance(value, str):
             for prefix, token in self.replacements:
                 value = value.replace(prefix, token)
             return value
         if isinstance(value, Mapping):
             copy_times = value.get("time_origin") == "acquisition-copy"
-            return {
-                self._normalize(key): self._normalize(item)
-                for key, item in value.items()
-                if not _location_bound(str(key), copy_times)
-            }
+            event_row = str(value.get("artifact_type") or "").startswith("eventlog-")
+            result = {}
+            for key, item in value.items():
+                # WHY: EventData is literal evidence, even when a field looks like a derived ID or scan path.
+                if event_details and _event_payload_field(str(key)):
+                    result[key] = item
+                elif not _location_bound(str(key), copy_times):
+                    result[self._normalize(key)] = self._normalize(item, event_details=event_row and key == "details")
+            return result
         if isinstance(value, list):
             return [self._normalize(item) for item in value]
         return value
@@ -115,15 +149,18 @@ class _Rows:
 # file times of the acquisition copy (icat/copy writes new ones).
 DERIVED_DIGEST_KEY_RE = re.compile(r"^(artifact_id|source_row_hashes|source_rows_head_hash)$|manifest_(hash|sha256)$")
 COPY_TIME_KEYS = frozenset({"source_file_atime", "source_file_ctime", "source_file_mtime"})
-# Event-log details keys added after rows were already written: which part of the record a value
-# the row already holds came from (System/TimeCreated vs record header; decoded System section).
-# A row of an earlier audit without them is still the same row; when both rows carry one, it
-# keeps counting.
+# WHY: older EVTX rows omit these diagnostics. When both runs record them they must agree.
 _LEGACY_EVTX_TIME = "evtx_legacy_display_timestamp"
 ADDED_PROVENANCE_DETAIL_KEYS = frozenset(
     {"timestamp_source", "evtx_binxml_status", "evtx_channel_hint_source", _LEGACY_EVTX_TIME}
 )
 _SHA256 = re.compile(r"[0-9a-f]{64}")
+
+
+def _event_payload_field(key: str) -> bool:
+    return key in ("data", "event_data", "evtx_binxml", "binxml_system_fields") or key.startswith(
+        ("event_data_", "binxml_event_data_", "binxml_user_data_")
+    )
 
 
 def _location_bound(key: str, copy_times: bool) -> bool:
@@ -160,7 +197,7 @@ def _legacy_evtx_comparison(
         return None
     if details.get("timestamp_source") != "record-header" or type(details.get("evtx_record_offset")) is not int:
         return None
-    # WHY: the legacy decoder called the header fallback System time even without a typed TimeCreated.
+    # WHY: old EVTX decoding labeled header fallback as System time without a typed TimeCreated.
     source_only = details.get("evtx_binxml_status") == "decoded" and before.get("timestamp_source") == "System/TimeCreated"
     legacy_time = details.get(_LEGACY_EVTX_TIME)
     if not source_only and (
@@ -173,8 +210,7 @@ def _legacy_evtx_comparison(
         if type(details.get("evtx_record_size")) is not int:
             return None
     elif row["artifact_type"] == "eventlog-detection":
-        # Older detections didn't keep a record digest. The complete EVTX
-        # digest plus the unchanged record offset also pins the record bytes.
+        # WHY: legacy EVTX detections pin bytes by source digest and offset, not record digest.
         hashes = details.get("source_hashes")
         digest = hashes.get("sha256") if isinstance(hashes, Mapping) else None
     else:
@@ -195,7 +231,7 @@ def _legacy_evtx_comparison(
             isinstance(fields, Mapping) and "event_created_at" in fields
             and fields["event_created_at"] == details["event_created_at"]
         ):
-            # The analyst pivot also copies the normalized display field for some event types.
+            # WHY: the analyst pivot repeats the normalized timestamp for some EVTX event types.
             legacy_details[profile_key] = {
                 **profile, "source_field_values": {**fields, "event_created_at": legacy_time},
             }
@@ -204,16 +240,14 @@ def _legacy_evtx_comparison(
     identity = manifest.get("row_identity") if isinstance(manifest, Mapping) else None
     display_time = details.get("timestamp")
     if isinstance(display_time, str) and isinstance(identity, Mapping) and identity.get("timestamp") == display_time:
-        # Full-detail citations repeat the display time. Compare a copy; never rewrite a citation.
+        # WHY: full-detail citations repeat the timestamp; only the comparison copy may change.
         legacy_details[manifest_key] = {**manifest, "row_identity": {**identity, "timestamp": legacy_time}}
-    # Whole-row comparison still requires the digest and byte locator to
-    # agree, along with every other value not covered by existing rules.
+    # WHY: whole-row equality still requires the digest and byte locator to agree.
     return {**row, "details": legacy_details}, "same-evtx-record-display-time-corrected"
 
 
 def _without_added_poster_reasons(details: Mapping, before: Mapping) -> Mapping:
-    # Old poster profiles have no limit diagnostic. Match all other fields,
-    # including each poster's path and content digests, in their original order.
+    # WHY: older posters lack the limit diagnostic; existing paths, order and evidence digests must match.
     sidecars = details.get("preview_sidecars")
     previous = before.get("preview_sidecars")
     if not isinstance(sidecars, list) or not isinstance(previous, list) or len(sidecars) != len(previous):
@@ -293,22 +327,24 @@ def _find_row(
 ) -> tuple[str | None, str]:
     """The replay pointer of the original row (same pointer first), or ``None`` and the reason."""
     try:
-        original_row = original.row(original_path, pointer)
-        wanted = original.identity(original_row)
+        suffix = split_json_pointer(pointer)[2:]
+        row_pointer = "/".join(pointer.split("/")[:3])
+        original_row = original.row(original_path, row_pointer)
+        wanted = original.identity(original_row, suffix)
     except (OSError, CaseBookmarkError) as exc:
         return None, f"original-row-unreadable: {exc}"
 
     def match(row: object, same_pointer: bool) -> str:
-        if replay.identity(row, like=original_row) == wanted:
+        if replay.identity(row, suffix, like=original_row) == wanted:
             return "same-pointer" if same_pointer else "pointer-corrected"
         if legacy := _legacy_evtx_comparison(row, original_row):
             comparison, reason = legacy
-            if replay.identity(comparison, like=original_row) == wanted:
+            if replay.identity(comparison, suffix, like=original_row) == wanted:
                 return reason
         return ""
 
     try:
-        if how := match(replay.row(replay_path, pointer), same_pointer=True):
+        if how := match(replay.row(replay_path, row_pointer), same_pointer=True):
             return pointer, how
     except (OSError, CaseBookmarkError):
         pass
@@ -318,17 +354,60 @@ def _find_row(
     except (OSError, CaseBookmarkError) as exc:
         return None, f"replay-output-unreadable: {exc}"
     command = str(payload.get("command") or "")
-    if len(parts) != 3 or parts[1] not in (CASE_SOURCE_ROWS.get(command), *CASE_SOURCE_EXTRA_ROWS.get(command, ())):
+    if len(parts) < 3 or parts[1] not in (CASE_SOURCE_ROWS.get(command), *CASE_SOURCE_EXTRA_ROWS.get(command, ())):
         return None, "row-changed"
-    matches = [
-        (index, how)
-        for index, row in replay.iter_rows(replay_path, parts[1])
-        if (how := match(row, same_pointer=False))
-    ]
-    if len(matches) == 1:
-        index, how = matches[0]
-        return f"/{parts[1]}/{index}", how
-    return None, "row-ambiguous" if matches else "row-changed"
+    matches = []
+    for index, row in replay.iter_rows(replay_path, parts[1]):
+        try:
+            if how := match(row, same_pointer=False):
+                matches.append((index, how))
+        except CaseBookmarkError:
+            continue
+    if len(matches) != 1:
+        return None, "row-ambiguous" if matches else "row-changed"
+    if suffix:
+        parent = original.identity(original_row)
+        copies = sum(original.identity(row) == parent for _, row in original.iter_rows(original_path, parts[1]))
+        if copies != 1:
+            return None, "row-ambiguous"
+    index, how = matches[0]
+    return "/".join(["", parts[1], str(index), *parts[3:]]), how
+
+
+def _matches_indexed_artifact(
+    connection: sqlite3.Connection, target_id: str, rows: _Rows, path: Path, pointer: str,
+) -> bool:
+    """Check the DB's imported artifact against the output at its recorded ordinal."""
+    record = connection.execute(
+        f"SELECT {artifact_data_select_sql(connection)} FROM artifact WHERE id = ?", (target_id,),
+    ).fetchone()
+    if record is None:
+        return False
+    try:
+        stored = json.loads(artifact_row_data_json(record))
+        if not isinstance(stored, dict):
+            return False
+        stored.pop(ARTIFACT_LOCATOR_KEY, None)
+        payload = rows.payload(path)
+        index = int(pointer.rsplit("/", 1)[1])
+        raw = next(iter_payload_records(payload, expand=False, offset=index, limit=1), None)
+        if raw is None:
+            return False
+        profiles = payload.get(PROFILES_PAYLOAD_KEY)
+        if stored.get(PROFILE_REF_KEY) or raw.get(PROFILE_REF_KEY):
+            ref = str(raw.get(PROFILE_REF_KEY) or "")
+            if not isinstance(profiles, Mapping) or not isinstance(profiles.get(ref), Mapping):
+                return False
+            # WHY: The stored digest binds the omitted profile fields to the artifact at import time.
+            varying = expand_profile(raw, profiles, include_type_templates=False)
+            full = expand_profile(raw, profiles)
+            if stored.pop("indexed_row_sha256", None) != source_row_sha256(full):
+                return False
+        else:
+            varying = raw
+        return source_row_sha256(stored) == source_row_sha256(varying)
+    except (OSError, ValueError, IndexError, TypeError, CaseBookmarkError, CaseDatabaseError, zlib.error):
+        return False
 
 
 def _carry_case_db_marks(
@@ -363,6 +442,8 @@ def _carry_case_db_marks(
         replay_case = run_case_id(replay_output)
         target_db = CaseDatabase(replay_db) if replay_db.is_file() else None
         replay_connection = sqlite3.connect(f"{replay_db.resolve().as_uri()}?mode=ro", uri=True) if target_db else None
+        if replay_connection is not None:
+            replay_connection.row_factory = sqlite3.Row
         indexes: dict[str, RunLocatorIndex] = {}
         try:
             replay_index = (
@@ -397,6 +478,11 @@ def _carry_case_db_marks(
                 if output_name not in translated or output_name not in replay_outputs:
                     entry["reason"] = f"output-missing: {output_name}"
                     continue
+                if location["collection"] == "artifacts" and not _matches_indexed_artifact(
+                    source, target_id, original, Path(translated[output_name]), pointer,
+                ):
+                    entry["reason"] = "original-case-db-row-stale"
+                    continue
                 new_pointer, how = _find_row(
                     original, replay, Path(translated[output_name]), Path(str(replay_outputs[output_name])), pointer
                 )
@@ -406,6 +492,11 @@ def _carry_case_db_marks(
                 resolved = replay_index.resolve(str(location["collection"]), new_pointer, str(location.get("kind") or ""))
                 if resolved is None:
                     entry["reason"] = "replay-row-not-in-case-db"
+                    continue
+                if location["collection"] == "artifacts" and not _matches_indexed_artifact(
+                    replay_connection, resolved[1], replay, Path(str(replay_outputs[output_name])), new_pointer,
+                ):
+                    entry["reason"] = "replay-case-db-row-stale"
                     continue
                 try:
                     tags = json.loads(str(row[6] or "[]"))
@@ -478,8 +569,11 @@ def _carry_case_bookmarks(original: _Rows, replay: _Rows, original_output: Path,
         # A bookmark whose saved row digest no longer matches the row at its pointer (the output was
         # rewritten after it was saved) names a row nobody reviewed: it is not carried.
         expected = str(reference.get("row_sha256") or "")
+        if not expected:
+            entry["reason"] = "original-row-digest-missing"
+            continue
         try:
-            stale = bool(expected) and source_row_sha256(original.row(original_path, pointer)) != expected
+            stale = source_row_sha256(original.row(original_path, pointer)) != expected
         except (OSError, CaseBookmarkError):
             stale = False  # _find_row reports the unreadable row
         if stale:

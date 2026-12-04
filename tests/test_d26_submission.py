@@ -608,16 +608,16 @@ class ReplayHandOffTests(unittest.TestCase):
         before = {"artifact_type": "eventlog-event", "details": {"event_id": "4624", "timestamp": "2025-05-27T01:51:29+00:00"}}
         after = {**before, "details": {**before["details"], "timestamp_source": "System/TimeCreated"}}
         self.assertEqual(rows.identity(after, like=before), rows.identity(before))
-        # Both rows carry it: a different value is a different row.
+        # WHY: A recorded timestamp source is part of row identity when both rows supply it.
         self.assertNotEqual(rows.identity({**before, "details": {**before["details"], "timestamp_source": "record-header"}}, like=after),
                             rows.identity(after))
-        # Any other added key still changes the row.
+        # WHY: Only the known provenance additions may be ignored when matching older row identities.
         other = {**before, "details": {**before["details"], "logon_type": "10"}}
         self.assertNotEqual(rows.identity(other, like=before), rows.identity(before))
 
     def test_replay_of_an_audit_written_before_the_event_provenance_keys_carries_review_decisions(self) -> None:
-        # An audit from before triage event rows kept timestamp_source and EVTX detection rows the
-        # System-identity keys: the replay's rows gain those keys; the evidence is the same rows.
+        # WHY: Recreate the pre-provenance audit schema to verify that adding EVTX System fields
+        # does not invalidate earlier review decisions for unchanged evidence.
         from rapidtriage.artifacts.windows import eventlog
 
         build_detection = eventlog.build_builtin_detection_record
@@ -629,7 +629,7 @@ class ReplayHandOffTests(unittest.TestCase):
             return built
 
         def eventlog_rows(output: Path) -> list[dict[str, object]]:
-            # Expanded rows (constant keys live in the payload's type profiles), as the carry reads them.
+            # WHY: Expand the type profiles so row identity sees the constant fields that replay sees.
             rows = review_carryover._Rows(output, str(output), "")
             return [row for _index, row in rows.iter_rows(output / "artifacts" / "rapidtriage-artifacts-eventlog.json", "artifacts")]
 
@@ -696,8 +696,8 @@ class ReplayHandOffTests(unittest.TestCase):
         def normalize_legacy_event(**kwargs):
             if header_only:
                 return normalize(**kwargs)
-            # Before #215 a partial decode used this recovered text for display,
-            # while the FILETIME, ordering ticks and validation used the header.
+            # WHY: Before #215 the partial decode displayed the recovered BinXML timestamp,
+            # but FILETIME, ordering ticks, and validation still came from the record header.
             recovered = kwargs["data"]["binxml_system_fields"]["TimeCreated"]
             self.assertEqual(eventlog.normalize_timestamp(recovered), legacy_time)
             return normalize(**{**kwargs, "event_created_at": recovered})
@@ -837,7 +837,7 @@ class ReplayHandOffTests(unittest.TestCase):
 
         def legacy_profile(path, *, capped=True):
             fields = profile(path, capped=capped)
-            fields.pop("reason", None)  # Pre-profile audits recorded the pixel limit without this diagnostic.
+            fields.pop("reason", None)  # WHY: The older audit schema kept the pixel limit but not its reason.
             return fields
 
         with tempfile.TemporaryDirectory() as temp, unittest.mock.patch.object(media, "IMAGE_MAX_PIXELS", 10):

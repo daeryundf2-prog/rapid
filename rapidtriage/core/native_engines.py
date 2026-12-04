@@ -88,11 +88,17 @@ ENGINES = (
     EngineSpec("e01-extract", "E01 추출", "rapid-extract", "rapid_extract_native", "RAPIDTRIAGE_E01_EXTRACT_ENGINE"),
     EngineSpec("memscan", "메모리 잔재 스캔", "rapid-memscan", "rapid_memscan_native", "RAPIDTRIAGE_MEMSCAN_ENGINE"),
     EngineSpec("collect", "파일 수집", "rapid-collect", "rapid_collect_native", "RAPIDTRIAGE_COLLECT_ENGINE"),
+    EngineSpec("textdup", "근사 중복 텍스트", "rapid-textdup", "rapid_textdup_native", "RAPIDTRIAGE_TEXTDUP_ENGINE"),
 )
 
 
 _IMPORT_LOCK = RLock()
 _loaded_sha256: dict[ModuleType, str] = {}
+
+
+def loaded_build_sha256(module: ModuleType | None) -> str | None:
+    """Digest captured when these module bytes were loaded, when available."""
+    return _loaded_sha256.get(module) if isinstance(module, ModuleType) else None
 
 
 def _file_identity(stat: os.stat_result) -> tuple[int, ...]:
@@ -261,6 +267,10 @@ def load_engine(key: str) -> tuple[ModuleType | None, str]:
         from .collect_engine import load_collect_extension
 
         return load_collect_extension()
+    if key == "textdup":
+        from .textdup_engine import load_textdup_extension
+
+        return load_textdup_extension()
     raise ValueError(f"unknown native engine: {key}")
 
 
@@ -288,12 +298,9 @@ def _describe_build(
 ) -> None:
     # A loader can reject an imported module (stale sources or ABI). Keep its metadata
     # visible in doctor while preserving the loader's verdict and the audit schema.
-    candidate = module or sys.modules.get(spec.module)
+    import_name = f"rapidtriage.native.{spec.module}" if spec.key in ("textdup", "collect") else spec.module
+    candidate = module or sys.modules.get(import_name)
     path = getattr(candidate, "__file__", None)
-    if not path:
-        # Failed imports, including a binary tagged for a different Python interpreter.
-        staged = sorted(p for p in NATIVE_DIR.glob(f"{spec.module}.*") if p.suffix in (".so", ".pyd"))
-        path = str(staged[0]) if staged else None
     if candidate is not None:
         entry["version"] = _module_version(candidate)
         # EVTX uses its decoder version as its contract and NTFS uses its crate version.
@@ -304,11 +311,17 @@ def _describe_build(
             abi = entry["version"]
         entry["abi_version"] = abi
         entry["source_digest"] = getattr(candidate, "SOURCE_DIGEST", None) or None
-    if path != entry["path"]:
-        entry.update(path=path, sha256=_file_sha256(path))
+        # WHY: A rebuild can replace the file after import. The captured digest identifies the bytes the loader inspected.
+        entry["sha256"] = loaded_build_sha256(candidate)
+    else:
+        # Failed imports, including a binary tagged for a different Python interpreter.
+        staged = sorted(p for p in NATIVE_DIR.glob(f"{spec.module}.*") if p.suffix in (".so", ".pyd"))
+        if staged:
+            path = str(staged[0])
+            entry["sha256"] = _file_sha256(path)
     build_commit = getattr(candidate, "BUILD_COMMIT", None) or None
     entry.update(
-        built=candidate is not None or path is not None, load_problem=problem,
+        path=path, built=candidate is not None or path is not None, load_problem=problem,
         env_value=os.environ.get(spec.env_var), build_commit=build_commit,
     )
 
@@ -362,7 +375,7 @@ def engine_statuses(evtx_option: str | None = None, *, diagnostics: bool = False
                 "abi_version": getattr(module, "ABI_VERSION", None) if module is not None else None,
                 "source_digest": (str(getattr(module, "SOURCE_DIGEST", "") or "") or None) if module is not None else None,
                 "path": path,
-                "sha256": _loaded_sha256.get(module) if isinstance(module, ModuleType) else None,
+                "sha256": loaded_build_sha256(module),
                 "fallback_reason": reason,
                 "note": spec.run_note if usable else "",
             }

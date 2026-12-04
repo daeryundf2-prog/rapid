@@ -49,11 +49,8 @@ export function rowReviewKey(row: GridRow): string | null {
 }
 
 /**
- * Row with the stored status/tags/note and the mark's version (`fields.markVersion`, what a write
- * from this row expects; F14), and the mark itself (`fields.reviewMark`: who set the verdict, when,
- * how many changes — the viewer's 판정 이력 line, craft-study S3). A row whose mark the board leaves
- * out (cleared / assignment-only) gets that mark's version; a row without a mark in a complete map
- * gets version 0 ("no mark"); otherwise rows without a mark are returned as-is.
+ * WHY: Verdict attribution needs the full mark; writes need its version even when the board hides
+ * a cleared or assignment-only mark. Only a complete map can establish version 0 for an absent mark.
  */
 export function overlayReview(row: GridRow, map: ReviewMap | undefined): GridRow {
   if (!map) return row;
@@ -113,6 +110,7 @@ export function invalidateReviewQueries(queryClient: QueryClient, runId: string)
       return (
         head === "review-counts" ||
         head === "review-map" ||
+        head === "timeline-grid-histogram" ||
         (head === "collection" && collection === "review")
       );
     },

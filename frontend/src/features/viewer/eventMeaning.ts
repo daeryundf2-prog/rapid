@@ -13,8 +13,10 @@ const securityAccount = {
     "이 이벤트에 기록된 네트워크 출발지 주소. 대화형·서비스 로그온처럼 네트워크 출발지가 없는 로컬 로그온은 ‘-’(또는 ::1·127.0.0.1)로 기록됩니다.",
 };
 
-// Microsoft Learn, Windows Security Auditing: event-4624, -4625, -4672, -4688, -4697, -4698, -1102.
-// An ID alone is not a schema key: different providers use the same ID for unrelated events.
+/**
+ * WHY: Different EVTX providers reuse event IDs; key the Windows Security Auditing schema by
+ * provider as well as ID. Reference: Microsoft Learn (4624, 4625, 4672, 4688, 4697, 4698, 1102).
+ */
 const SECURITY: Readonly<Record<string, EventMeaning>> = {
   "4624": {
     meaning: "이 컴퓨터에 로그온 세션이 만들어졌습니다.",
@@ -91,7 +93,7 @@ const AUDIT_LOG_CLEAR: EventMeaning = {
   },
 };
 
-// Microsoft Learn about_Logging (Windows PowerShell) and about_Logging_Windows (PowerShell Core).
+// WHY: Script block interpretation follows the logging specification in Microsoft Learn's about_Logging and about_Logging_Windows.
 const SCRIPT_BLOCK: EventMeaning = {
   meaning: "PowerShell이 처리한 스크립트 블록 내용입니다.",
   trigger:
@@ -142,10 +144,9 @@ function recordField(fields: Record<string, unknown>, ...keys: string[]): string
 }
 
 /**
- * Provider · channel · EventID of a native EVTX row, only when they came from the decoded System
- * section. Full-detail rows keep that section as `binxml_system_fields`; default (triage) event and
- * detection rows keep only the top-level copies, trusted when the record was decoded and the
- * channel was read from System rather than guessed from the file name.
+ * WHY: Event meaning requires provider, channel and ID from the decoded EVTX System section.
+ * Default triage rows omit `binxml_system_fields`; trust their copied values only when decoding
+ * succeeded and the channel came from System rather than from the file name.
  */
 function nativeSystemIdentity(fields: Record<string, unknown>): Record<string, unknown> | undefined {
   const system = fields.binxml_system_fields;
@@ -208,8 +209,7 @@ export function eventTimestampMeaning(fields: Record<string, unknown>): string {
       ? "표시된 시각의 원본 위치를 확인할 수 없습니다. 수집 시각이나 파일 수정 시각으로 해석하지 마세요."
       : "EVTX 레코드 헤더의 시각입니다. System/TimeCreated 본문에서 확인한 값은 아닙니다.";
   }
-  // Before the native parser fixed timestamp_source, a decoded row could label the
-  // header fallback as System time. Full-detail rows retain the original System field.
+  // WHY: Older rows can mislabel a header timestamp as System time; full-detail rows retain System/TimeCreated for comparison.
   const system = fields.binxml_system_fields;
   const storedTime = recordField(fields, "timestamp_100ns");
   const nativeSystemTime =

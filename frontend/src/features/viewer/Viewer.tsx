@@ -552,7 +552,6 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
           </DisabledReason>
         )}
       </div>
-      {/* 상세 머리 (craft-study S3): list position "12 / 720 ↑↓" and the verdict history line. */}
       {target && row ? <DetailContext row={row} runId={target.runId} /> : null}
       {/* 특이사항 (U-F4): the row's flags with their evidence, above the tabs (every mode). */}
       {/* Keyed by row: each row starts with its own default (open for A), never the last row's toggle. */}
@@ -569,6 +568,7 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
         .filter((m) => m.mode !== activeMode)
         .map((m) => (
           <div
+            data-testid="viewer.tabpanel.viewer-panel"
             key={m.mode}
             className="viewer-panel"
             role="tabpanel"
@@ -578,6 +578,7 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
           />
         ))}
       <div
+        data-testid="viewer.tabpanel.viewer-panel-2"
         className="viewer-panel"
         role="tabpanel"
         id={hasActiveTab ? panelId(activeMode) : VIEWER_PANEL_ID}

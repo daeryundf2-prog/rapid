@@ -73,7 +73,7 @@ async function openFile(page: Page, file: string) {
   await expect(page).not.toHaveURL(/token=/);
   await page.evaluate(
     ({ run, name }) => {
-      // Media can be in the inventory without being a selected fraud scan candidate.
+      // WHY: Media inventory is broader than fraud-scan selection; an inventoried artifact need not be a candidate.
       const inventory = /\.(wav|mp4|webm)$/.test(name) ? "&category=inventory%3Aother" : "";
       window.location.hash = `#/case/${run}/explore/files?path=${encodeURIComponent(name)}${inventory}`;
     },
@@ -117,7 +117,6 @@ test("the photo decodes in the image tab", async ({ page }) => {
 
 test("the WAV cue seeks in the actual audio player", async ({ page }) => {
   const viewer = await openFile(page, "sound.wav");
-  // Sidecar cues are listed under the collapsed 전사·자막 확인 group.
   await viewer.getByText(/전사·자막 확인/).click();
   const cue = viewer.getByRole("button", { name: /Audio cue/ });
   await expect(cue).toBeEnabled();

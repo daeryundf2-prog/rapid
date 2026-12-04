@@ -809,7 +809,8 @@ class Compiler:
             raise QueryError(f"해시 세트는 한 질의에 최대 {MAX_HASHSETS}개까지 쓸 수 있습니다", position)
         alias = f"hs{len(self.ctx.attached)}"
         self.ctx.connection.execute(f"ATTACH DATABASE ? AS {alias}", (f"{path.resolve().as_uri()}?mode=ro",))
-        # Exact primary-key prefix probes also work for large sets and older set files.
+        # WHY: SQLite primary-key prefix probes find digest algorithms without
+        # scanning large sets or requiring newer set metadata.
         for algorithm in HASH_LENGTHS.values():
             if self.ctx.connection.execute(f"SELECT 1 FROM {alias}.hash_entry WHERE algorithm = ? LIMIT 1", (algorithm,)).fetchone():
                 self.ctx.hash_algorithms.add(algorithm)
@@ -1138,7 +1139,7 @@ class SearchIndex:
         summary = self.meta.get("summary")
         if isinstance(summary, Mapping) and isinstance(summary.get("media_missing_hash_counts"), Mapping):
             return summary["media_missing_hash_counts"]
-        # Read historical indexes directly when the build predates coverage metadata.
+        # WHY: Older index builds do not store digest coverage, so derive it from the indexed rows.
         return media_missing_hash_counts(self.connection)
 
     def hash_coverage(self, algorithms: Iterable[str], warnings: list[str]) -> dict[str, int]:

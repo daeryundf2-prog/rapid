@@ -21,6 +21,7 @@ import re
 from collections.abc import Iterable
 from pathlib import Path
 
+from ...core.hash_cache import read_hashed_bytes
 from ...core.models import ArtifactRecord
 from .._walk import sorted_evidence_files
 
@@ -60,12 +61,15 @@ def decode_pca_text(data: bytes) -> str:
 
 def parse_pca_file(path: Path) -> tuple[list[dict[str, object]], int, bool]:
     """``(entries, malformed line count, truncated)`` of one PCA text file."""
-    data = path.read_bytes()
+    return _parse_pca_bytes(path.name, path.read_bytes())
+
+
+def _parse_pca_bytes(filename: str, data: bytes) -> tuple[list[dict[str, object]], int, bool]:
     lines = decode_pca_text(data).splitlines()
     truncated = len(lines) > MAX_PCA_LINES
     entries: list[dict[str, object]] = []
     malformed = 0
-    general = path.name.lower().startswith("pcageneraldb")
+    general = filename.lower().startswith("pcageneraldb")
     for number, line in enumerate(lines[:MAX_PCA_LINES], start=1):
         stripped = line.strip().strip("\x00")
         if not stripped:
@@ -117,8 +121,8 @@ def collect_pca_text_files(root: Path, provider: str) -> Iterable[ArtifactRecord
         try:
             if path.stat().st_size > MAX_PCA_FILE_BYTES:
                 continue
-            entries, malformed, truncated = parse_pca_file(path)
-            sha256 = hashlib.sha256(path.read_bytes()).hexdigest()
+            data, sha256 = read_hashed_bytes(path, max_bytes=MAX_PCA_FILE_BYTES)
+            entries, malformed, truncated = _parse_pca_bytes(path.name, data)
         except (OSError, ValueError, UnicodeError):
             continue
         resolved = str(path.resolve())

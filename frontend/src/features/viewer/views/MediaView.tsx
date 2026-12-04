@@ -99,9 +99,8 @@ export function MediaView({ runId, preview, onCopy, onOpenOriginal }: MediaViewP
           미디어를 불러오지 못했습니다: {blob.error}
         </Unavailable>
       ) : !blob.url ? (
-        // The whole file has to arrive before it plays (auth is a header, so <video src> cannot
-        // range-request). The poster frame arrives in one small request, so the examiner sees what
-        // the film is while it loads; until then (and for audio) the loading skeleton holds its place.
+        /* WHY: A media element cannot send the required auth header for byte-range requests.
+         * Load the file through the authenticated API and show the smaller poster while it arrives. */
         poster ? (
           <div className="media-loading">
             <img className="media-poster" src={poster} alt={`${preview.name} 첫 장면`} />
@@ -170,7 +169,7 @@ export function MediaView({ runId, preview, onCopy, onOpenOriginal }: MediaViewP
               <ol className="media-cues">
                 {(sidecar.cues || []).map((cue, cueIndex) => {
                   const cueTime = parseCueTime(cue.start);
-                  // A cue seeks once the player has read the media's metadata (its length).
+                  // WHY: Cue timestamps cannot be checked against the media duration until metadata is available.
                   const canSeek = Boolean(blob.url && playable && mediaReady && cueTime !== null);
                   return (
                     // biome-ignore lint/suspicious/noArrayIndexKey: cue order is the identity (API index)

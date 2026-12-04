@@ -288,8 +288,7 @@ class ActionApiTests(unittest.TestCase):
         bad = self.client.get(f"/api/runs/{self.run_id}/timeline-histogram", params={"from": "어제"})
         self.assertEqual(bad.status_code, 422)
         self.assertIn("범위 시각", bad.json()["detail"])
-        # instants=1 (사건 기간 quick ranges): the time-condition population, the zone-undetermined
-        # count beside it; any other value is a 422, and the default carries no new key.
+        # WHY: The reported instant and zone-undetermined counts together account for every legacy timestamp.
         instants = self.client.get(f"/api/runs/{self.run_id}/timeline-histogram", params={"instants": "1"})
         self.assertEqual(instants.status_code, 200, instants.text)
         body = instants.json()
@@ -299,7 +298,7 @@ class ActionApiTests(unittest.TestCase):
         self.assertEqual(refused.status_code, 422)
 
     def test_histogram_group_kind_counts_each_artifact_family(self) -> None:
-        # craft-study S1 계열 개요: the same buckets, keyed by `details.kind` for artifact events.
+        # WHY: Derive the expected family totals from the original artifact events, not the histogram response.
         expected: dict[str, int] = {}
         for index, _ in self.timed:
             event = self.events[index]
@@ -318,7 +317,6 @@ class ActionApiTests(unittest.TestCase):
             for key, count in bucket["by_source"].items():
                 per_bucket[key] = per_bucket.get(key, 0) + count
         self.assertEqual(per_bucket, expected)
-        # The default grouping and the buckets themselves are unchanged.
         whole = self.client.get(url).json()
         self.assertNotIn("group", whole)
         self.assertEqual([b["count"] for b in whole["buckets"]], [b["count"] for b in body["buckets"]])

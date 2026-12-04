@@ -187,7 +187,6 @@ describe("condition line (U-F8)", () => {
     bar();
     fireEvent.click(screen.getByTestId("filter-popover-button"));
     const panel = screen.getByRole("dialog", { name: "조건" });
-    // Said visibly before it is applied: 계열 only applies on the timeline.
     expect(within(panel).getByText("계열 조건은 타임라인에서만 적용됩니다")).toBeTruthy();
     fireEvent.click(within(panel).getByRole("button", { name: "계열 EVTX" }));
     expect(useFilterStore.getState().filters.from).toBe("2026-01-01T00:00");

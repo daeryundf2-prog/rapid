@@ -441,6 +441,7 @@ export function RunPlanTable({
                     <td>
                       <DisabledReason reason={reason}>
                         <button
+                          data-testid="run-plan-table.button.icon-btn-run-plan-x"
                           type="button"
                           className="icon-btn run-plan-x"
                           aria-label={`${group.label} 그룹 ${verb}`}
@@ -511,6 +512,7 @@ export function RunPlanTable({
                   <td>
                     <DisabledReason reason={reason}>
                       <button
+                        data-testid="run-plan-table.button.icon-btn-run-plan-x-2"
                         type="button"
                         className="icon-btn run-plan-x"
                         aria-label={`${task.label} ${verb}`}

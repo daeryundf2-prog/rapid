@@ -1,5 +1,4 @@
 // biome-ignore-all lint/a11y: tests drive the condition panel through its DOM roles
-/** r4 §2.3 V3 필터: incident ranges, 요일·업무 외 시간, 부분 결과, 콘텐츠 유형 — model, URL, server params, panel. */
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { artifactsQueryString } from "../../api/runs";
@@ -392,7 +391,6 @@ describe("chips and saved condition sets", () => {
       content: ["image"],
     });
     expect(normalizeFilters({ hours: "bad" }).hours).toBeUndefined();
-    // A saved 계열 set (계열 개요 → 타임라인) reapplies its family; non-strings are dropped.
     saveCondition("계열 EVTX", { ...filters, family: ["eventlog"] });
     expect(savedConditions().find((entry) => entry.name === "계열 EVTX")?.filters.family).toEqual([
       "eventlog",

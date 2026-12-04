@@ -55,7 +55,7 @@ class MediaHashPolicyTests(unittest.TestCase):
             for name in names:
                 (source / name).write_bytes(data)
             (source / "clip.mp4").write_bytes(b"synthetic video")
-            # The poster cache includes SHA-1 while the standalone images have only MD5 and SHA-256.
+            # WHY: The poster has a cached SHA-1 digest, unlike the standalone images with the same bytes.
             summary = run_triage_mode(source, mode="fraud", output_dir=Path(tmp) / "run")
             outputs = summary["outputs"]
             payload = json.loads(Path(outputs["files"]).read_bytes())
@@ -85,7 +85,7 @@ class MediaHashPolicyTests(unittest.TestCase):
             files_path = Path(summary["outputs"]["files"])
             for changed_input in (False, True):
                 with self.subTest(changed_input=changed_input):
-                    # Outputs from the previous media policy sometimes omitted SHA-1 on file rows.
+                    # WHY: Recreate the missing SHA-1 digest that older file rows could carry into a resumed run.
                     prior = json.loads(files_path.read_bytes())
                     prior["candidates"][0]["hashes"].pop("sha1", None)
                     files_path.write_text(json.dumps(prior), encoding="utf-8")
@@ -145,8 +145,8 @@ class MediaHashPolicyTests(unittest.TestCase):
             self.assertEqual(audit_row["algorithms"], sorted(expected))
 
     def test_full_legacy_serialized_rows(self) -> None:
-        # Golden SHA-256 values cover all serialized fields, including derived manifests.
-        # Fix the two machine-dependent inputs (resolved path and host mtime).
+        # WHY: Fix the resolved path and mtime so the golden SHA-256 digests cover every serialized
+        # field, including derived manifests, without depending on the host.
         fixtures = (
             ("sample.jpg", b"synthetic invalid image", "dbb7b42bbbc07425b11d9f1d7478ccb6fb7c3f60cb456d70ee79a2d44fad9767"),
             ("sample.mp4", b"synthetic invalid video", "1a98c7eff097a6eeab5882b35defec0805809ad655b06aaf5a589915c1acf752"),
@@ -207,8 +207,8 @@ class MediaHashPolicyTests(unittest.TestCase):
             with patch.dict(os.environ, {"RAPIDTRIAGE_COLLECTION_INDEX": "1", "RAPIDTRIAGE_COLLECT_ENGINE": "python"}):
                 files.enable_evidence_path_cache(root, prefetch_hashes=False)
                 try:
-                    # Model an unverified background result from an earlier revision without
-                    # racing a real file replacement or changing the indexed file's metadata.
+                    # WHY: Inject the stale digest without changing the indexed metadata to isolate
+                    # whether collection trusts an unverified background result.
                     with patch.object(hash_cache, "compute_hashes_fresh", return_value=earlier):
                         [(hashed_path, hashes)] = media.iter_media_hashes([path])
                     self.assertEqual(hashed_path, path)
@@ -261,12 +261,11 @@ class MediaHashPolicyTests(unittest.TestCase):
             self.assertTrue(record.details["perceptual_hash"])
             audit, = media_hash_audit_files({"artifacts": [record.to_dict()]})
             self.assertEqual(audit["algorithms"], ["md5", "sha256", "average-hash"])
-            # The full profile keeps the legacy row (no byte cap, no perceptual_hash_status) ...
             legacy, = media.MediaImageProvider("full").collect(source.parent)
             self.assertEqual(legacy.details["perceptual_hash"], record.details["perceptual_hash"])
             self.assertNotIn("perceptual_hash_status", legacy.details)
-            # ... and the memory guard's pixel ceiling, which applies in every profile, is its
-            # decoder pixel limit rather than the evidence profile's size skip.
+            # WHY: Full still enforces the shared decoder pixel ceiling, but does not report
+            # that limit as an evidence-profile size skip.
             with patch.object(media, "IMAGE_MAX_PIXELS", 1), patch.object(
                 media, "decode_image", side_effect=AssertionError("over-limit source decoded"),
             ):

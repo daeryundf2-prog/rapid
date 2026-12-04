@@ -71,6 +71,12 @@ class TimelineHistogramTests(unittest.TestCase):
         self.assertEqual(sum(b["count"] for b in result["buckets"]), 2)
         self.assertLessEqual(result["bucket_count"], 2000)
 
+    def test_planned_out_timeline_preserves_why_it_is_empty(self) -> None:
+        chart = build_timeline_histogram({"plan_status": "cancelled", "events": []})
+        self.assertEqual(chart["plan_status"], "cancelled")
+        self.assertEqual(chart["parsed_events"], 0)
+        self.assertEqual(chart["buckets"], [])
+
     def test_only_out_of_range_returns_empty_with_count(self) -> None:
         result = build_timeline_histogram({"events": [{"timestamp": "1628-03-01T00:00:00Z"}]})
         self.assertEqual(result["out_of_range_count"], 1)
@@ -88,8 +94,8 @@ class TimelineHistogramTests(unittest.TestCase):
         self.assertEqual(result["parsed_events"], 1)
 
     def test_instants_only_counts_what_a_time_condition_selects(self) -> None:
-        # 사건 기간 quick ranges (craft S2): a bucket's count = the events GET /timeline?from&to
-        # lists for it; zone-undetermined wall clocks are counted apart, not put at UTC.
+        # WHY: Quick-range bucket counts must match the timeline's time condition; wall clocks
+        # without a known timezone are counted separately rather than treated as UTC timestamps.
         events = [
             {"timestamp": "2026-10-21T15:00:00Z", "timezone": "UTC", "source": "artifacts"},
             {"timestamp": "2026-10-21T15:30:00", "source": "files"},
@@ -123,7 +129,7 @@ class TimelineHistogramTests(unittest.TestCase):
                 {"timestamp": "2024-01-01T11:00:00Z", "source": "artifacts", "details": {"kind": "eventlog"}},
                 {"timestamp": "2024-01-01T12:00:00Z", "source": "files"},
                 {"timestamp": "2024-01-01T12:30:00Z", "source": "artifacts", "details": {"kind": " "}},
-                # A document's details.kind is its file type, not a family: it stays `docs`.
+                # WHY: PDF is a document format, not an artifact family, so this event stays under docs.
                 {"timestamp": "2024-01-01T12:40:00Z", "source": "docs", "details": {"kind": "pdf"}},
             ]
         }
@@ -135,19 +141,15 @@ class TimelineHistogramTests(unittest.TestCase):
         )
         self.assertEqual(by_kind["other_sources"], [])
         by_source = build_timeline_histogram(payload)
-        # The default response keeps its shape (no new keys).
         self.assertNotIn("group", by_source)
         self.assertNotIn("other_sources", by_source)
         self.assertEqual({item["name"] for item in by_source["sources"]}, {"artifacts", "files", "docs"})
-        # Same buckets either way: only the per-bucket keys differ.
         self.assertEqual([b["count"] for b in by_kind["buckets"]], [b["count"] for b in by_source["buckets"]])
-        # Families past the named rows fold into `__other__` and are listed by name.
         capped = build_timeline_histogram(payload, group="kind", max_source_rows=2)
         self.assertEqual([item["name"] for item in capped["sources"]], ["browser", "artifacts"])
         self.assertEqual(capped["other_sources"], ["docs", "eventlog", "files"])
 
     def test_group_kind_and_instants_only_combine(self) -> None:
-        # Both opt-ins at once: family keys over only the events a time condition can select.
         payload = {
             "events": [
                 {"timestamp": "2024-01-01T10:00:00Z", "timezone": "UTC", "source": "artifacts", "details": {"kind": "browser"}},

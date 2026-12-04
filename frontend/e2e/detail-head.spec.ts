@@ -3,9 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 
-// craft-study S3 (review #123 P2): the viewer head's ↑ / ↓ keep the keyboard focus. Pressing one
-// moves the grid row; the viewer row and the list position arrive in different renders, and the
-// buttons must stay the same nodes (an end makes them aria-disabled, never natively disabled).
+// WHY: The viewer and list position update separately after a row step; stable buttons preserve focus across both renders (#123, https://www.w3.org/WAI/ARIA/apg/practices/keyboard-interface/#focusabilityofdisabledcontrols).
 const TOKEN = "e2e-token";
 const HEADERS = { "X-RapidTriage-Token": TOKEN };
 
@@ -18,7 +16,6 @@ test.beforeAll(async ({ request }) => {
     data: { output_dir: outputDir, overwrite: true, read_only: true },
   });
   expect(response.status()).toBe(201);
-  // This spec's own run (another worker may register its sample run in between).
   runId = ((await response.json()) as { run?: { run_id?: string } }).run?.run_id ?? "";
   expect(runId).not.toBe("");
 });
@@ -35,13 +32,11 @@ async function open(page: Page, hash: string) {
 const focusedLabel = (page: Page) =>
   page.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? "");
 
-/** Enter / Space on ↓ ↑ of the position group: the count moves, the focus stays on the button. */
 async function stepWithKeys(page: Page) {
   const nav = page.getByRole("group", { name: "지금 조건의 목록에서 위치" });
   await expect(nav).toContainText(/^1 \/ \d+/);
   const down = nav.getByRole("button", { name: "다음 행 (J)" });
   const up = nav.getByRole("button", { name: "이전 행 (K)" });
-  // The viewer settles first (opening it moves the focus into it once its row loads).
   await page.waitForLoadState("networkidle");
   await down.focus();
   await expect.poll(() => focusedLabel(page)).toBe("다음 행 (J)");
@@ -56,7 +51,6 @@ async function stepWithKeys(page: Page) {
   await expect(nav).toContainText(/^2 \/ \d+/);
   await page.keyboard.press("Enter");
   await expect(nav).toContainText(/^1 \/ \d+/);
-  // The first row: ↑ is aria-disabled with its reason, still the focused node.
   await expect(up).toHaveAttribute("aria-disabled", "true");
   await expect.poll(() => focusedLabel(page)).toBe("이전 행 (K)");
   await page.keyboard.press("Enter");
@@ -83,7 +77,6 @@ test("S3 head ↑ / ↓ keep the keyboard focus inside the 390 viewer drawer", a
   const head = page.getByTestId("detail-context");
   await expect(head).toBeVisible();
   await stepWithKeys(page);
-  // Still inside the drawer's viewer, not on <body>.
   expect(
     await page.evaluate(() => Boolean(document.activeElement?.closest('[data-testid="detail-context"]'))),
   ).toBe(true);

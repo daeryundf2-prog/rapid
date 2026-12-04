@@ -48,7 +48,7 @@ def build_plist_preview(source_path: Path) -> dict[str, object]:
     except (OSError, ValueError, LookupError, AttributeError, TypeError, OverflowError, RecursionError, ExpatError) as exc:
         return {"preview_type": "binary", "message": f"Property list parse failed: {exc}"}
 
-    # Check decoded scalars together before adding path labels. A secret may span array items.
+    # WHY: Path labels can split a secret spanning multiple scalars in the property list evidence.
     pending: list[tuple[int | None, Iterator[object]]] = [(None, iter((root,)))]
     active: set[int] = set()
     scalars: list[str] = []
@@ -121,7 +121,7 @@ def build_plist_preview(source_path: Path) -> dict[str, object]:
         elif isinstance(value, bytes):
             lines.append(f"{path}: 이진 데이터 ({len(value)}바이트)")
         elif isinstance(value, datetime):
-            # plistlib returns naive datetimes that hold UTC; name the zone so it never reads as local time.
+            # WHY: A naive plistlib timestamp represents UTC, not local time.
             moment = value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
             lines.append(f"{path}: 날짜 {moment.isoformat().replace('+00:00', 'Z')} (UTC)")
         elif isinstance(value, plistlib.UID):
@@ -239,9 +239,8 @@ def build_json_preview_from_text(
             "viewer_metadata": structured_viewer_metadata("json", "parse-fallback-text", "parse-failed"),
         }
     if withhold_line_numbers:
-        # Masking can collapse lines, so the excerpt's numbers are not the source's: keep the
-        # structured JSONL preview (each valid record is decoded-value redacted above) without
-        # assigning original line numbers to records or parse errors.
+        # WHY: Masking can collapse lines, so JSONL preview numbers no longer identify
+        # source records or parse errors. Keep the redacted values without those numbers.
         preview = {
             "type": "jsonl",
             "rows": [{"value": row["value"]} for row in rows],

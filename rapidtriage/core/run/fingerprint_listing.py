@@ -16,7 +16,8 @@ from ..files import (
 )
 from ..link_safe_walk import WalkStats, info_is_link
 
-# Path, logical size, integer nanoseconds and the stat-compatible seconds summary.
+# WHY: Fingerprints need the path and logical byte size, the exact nanosecond
+# timestamp for identity, and its stat-compatible seconds value for the summary.
 FileMetadata = tuple[Path, int, int, float]
 DirectoryReader = Callable[[Path], list[tuple[str, bool, bool, int, int]]]
 
@@ -31,11 +32,10 @@ def _walk_paths(root: Path) -> Iterator[Path]:
 def _directory_metadata(
     root: Path, read_directory: DirectoryReader, stats: WalkStats | None = None
 ) -> Iterator[Path | FileMetadata]:
-    # Match iter_evidence_files: sorted entries, files first, then directories
-    # popped from a stack. Bounded scans depend on this order. An in-root file
-    # alias the walk keeps (evidence_file_link_filter) is yielded as its Path,
-    # so the fingerprint records it exactly as on the walk: the target's
-    # metadata and where it points.
+    # WHY: A file cap must select the same evidence as iter_evidence_files: sort
+    # entries, yield files first, then pop directories from the stack.
+    # WHY: Yield in-root file aliases as paths so both evidence walks record
+    # the same target metadata and alias destination.
     stats = stats if stats is not None else WalkStats()
     keep_file_link = evidence_file_link_filter(root)
     pending = [root]
@@ -55,7 +55,7 @@ def _directory_metadata(
                     pending.append(path)
                 continue
             if reparse:
-                # Keep data-bearing reparse files, as the ordinary walk does.
+                # WHY: A reparse file can carry evidence bytes without being a link.
                 info = path.lstat()
                 if info_is_link(info):
                     if keep_file_link(path):
@@ -91,8 +91,8 @@ def fingerprint_metadata(
             return walk, selection
         stats = WalkStats()
         rows = _directory_metadata(root, reader, stats)
-        # Keep one lookahead for the existing truncation check. Buffering
-        # the bounded result allows an all-or-nothing backend fallback.
+        # WHY: One extra evidence row distinguishes a scan at the limit from a
+        # truncated scan; buffering lets a failed native scan restart without mixing backends.
         result = list(islice(rows, max_files + 1)) if max_files > 0 else list(rows)
     except OSError as exc:
         selection["reason"] = f"directory enumeration failed ({exc})"

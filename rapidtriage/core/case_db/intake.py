@@ -438,8 +438,7 @@ class CaseIntake:
         data = _row_dict(row)
         status = str(data.get("hash_status") or "not-requested")
         expected = str(data.get("hash_expected") or "")
-        # Only a finished comparison has one (None otherwise); a row hashed before the column
-        # existed was compared by the same expected-length rule.
+        # WHY: Evidence rows from before the algorithm column used the same expected digest length rule.
         compared = (
             str(data.get("hash_algorithm") or "") or EVIDENCE_HASH_LENGTHS.get(len(expected)) or None
             if status in ("matched", "mismatched")
@@ -458,7 +457,7 @@ class CaseIntake:
             "hash_status": status,
             "hash_status_label": HASH_STATUS_LABELS.get(status, status),
             "hash_message": data.get("hash_message") or "",
-            # The algorithm the expected value was compared with (None = no comparison was made):
+            # WHY: Report the digest algorithm actually used (None if no comparison was made):
             # the seal labels a match with this one, not with SHA-256 (audit 2026-11-29 #9).
             "hash_compared_algorithm": compared,
             "hashes": {

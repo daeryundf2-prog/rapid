@@ -58,6 +58,7 @@ RUN_PROFILES: dict[str, RunProfile] = {
             "memory-dumps",
             "vehicle-images",
             "images",
+            "videos",
         ),
         scan_root_parts=("Users",),
         preferred_locations=("downloads", "desktop", "documents"),

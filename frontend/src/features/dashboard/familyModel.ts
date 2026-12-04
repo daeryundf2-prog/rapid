@@ -1,9 +1,6 @@
 /**
- * 계열 개요 model (craft-study S1): one small multiple per artifact family over the case's common
- * date axis, from `GET …/timeline-histogram?group=kind&instants=1` (counts keyed by family: an
- * artifact event's `details.kind`, files / docs as themselves). Rows are sorted by event count; the
- * run tree names them; the tree's own empty-family rule (`filterEmptyNodes`) lists the families
- * with no result.
+ * WHY: Artifact events group by `details.kind`, file and document events by collection.
+ * Use the histogram for counts and the run tree for labels and empty-family membership.
  */
 
 import type { ReviewMapMark } from "../../api/caseDb";
@@ -13,10 +10,9 @@ import type { TreeModelNode } from "../tree/model";
 import type { TimelineHistogramPayload } from "../views/histogram";
 import { type Activity, type ActivityBar, activityBars, rangeLabel } from "./overviewModel";
 
-/** `by_source` key of events past the families the server names (its top rows). */
+/** WHY: The histogram schema uses `__other__` for artifact families beyond its named rows. */
 export const OTHER_FAMILY = "__other__";
 
-/** Verdicts counted per family (the glyph order of the grid). */
 export const FAMILY_VERDICTS = ["relevant", "needs-review", "excluded", "bookmark"] as const;
 export type FamilyVerdict = (typeof FAMILY_VERDICTS)[number];
 
@@ -24,15 +20,12 @@ export interface FamilyRow {
   key: string;
   label: string;
   count: number;
-  /** Events per axis bar (same length as `axis`). */
   bars: number[];
-  /** The axis bar with the most events of this family. */
   peak: number;
-  /** The family's busiest server bucket ("가장 붐빈 시각"): exclusive end. */
+  /** WHY: Keep the busiest bucket's timestamp end exclusive so its preview and timeline pivot agree. */
   busiest: { startMs: number; endMs: number; count: number } | null;
-  /** Where "이 계열만" goes; null for 기타 계열 / a family the tree does not list. */
   open: { collection: "artifacts"; kind: string } | { collection: "files" | "docs" } | null;
-  /** Verdicts on this family's rows (case-DB marks on its artifact / file / document rows). */
+  /** WHY: Aggregate verdicts by the mark's artifact, file or document row, not by its timestamp. */
   verdicts: Record<FamilyVerdict, number>;
 }
 
@@ -40,9 +33,8 @@ export interface FamilyOverview {
   unit: Activity["unit"];
   axis: ActivityBar[];
   rows: FamilyRow[];
-  /** Tree families with records but no timed event (not on the axis, nor folded into 기타 계열). */
+  /** WHY: An artifact family with source records but no timed events is neither empty nor part of `__other__`. */
   untimed: string[];
-  /** Family keys the server folded into 기타 계열 (`other_sources`). */
   other: ReadonlySet<string>;
 }
 
@@ -66,7 +58,6 @@ function kindNodes(tree: RunTree | undefined): TreeNode[] {
 
 const FIXED_LABELS: Record<string, string> = { files: "파일", docs: "문서", [OTHER_FAMILY]: "기타 계열" };
 
-/** The verdict a mark shows (bookmark: the 북마크 tag without a verdict), else null. */
 function markVerdict(mark: ReviewMapMark): FamilyVerdict | null {
   if (mark.status === "relevant" || mark.status === "needs-review" || mark.status === "excluded")
     return mark.status;
@@ -74,7 +65,7 @@ function markVerdict(mark: ReviewMapMark): FamilyVerdict | null {
   return mark.tags.some((tag) => tag === "북마크" || tag === "bookmark") ? "bookmark" : null;
 }
 
-/** The family key of a mark's row: its artifact kind, or files / docs; null for other lists (timeline). */
+/** WHY: Verdicts belong to artifact, file or document rows; timeline marks carry no such family key. */
 function markFamily(mark: ReviewMapMark): string | null {
   if (mark.collection === "artifacts") return mark.kind || null;
   if (mark.collection === "files" || mark.collection === "docs") return mark.collection;
@@ -146,7 +137,6 @@ export function familyOverview(
       verdicts: verdicts.get(key) ?? { relevant: 0, "needs-review": 0, excluded: 0, bookmark: 0 },
     };
   });
-  // Most events first; 기타 계열 (the families the server did not name) last.
   rows.sort((a, b) =>
     a.key === OTHER_FAMILY
       ? 1
@@ -161,10 +151,8 @@ export function familyOverview(
 }
 
 /**
- * Fit the bars to `slots` (how many 2 px bars and 1 px gaps the bars column holds): past that,
- * neighbouring axis bars merge — counts summed, each row's peak taken again — so the last bars are
- * never cut off nor drawn over the columns beside them. The axis labels and the timeline links use
- * the merged spans.
+ * WHY: Merge neighboring timestamp spans when the chart cannot fit every bar; the resulting
+ * axis, counts and timeline links must describe the same spans.
  */
 export function fitBars(
   overview: Pick<FamilyOverview, "unit" | "axis" | "rows">,
@@ -205,8 +193,8 @@ export function fitBars(
 }
 
 /**
- * The families the evidence tree hides as empty (U-F7 `hiddenReason`), at their top-most level —
- * the same set and count as the tree's "결과 없는 계열 n개" toggle.
+ * WHY: Reuse the evidence tree's `hiddenReason` so the overview lists the same top-level empty
+ * families counted by the tree's "결과 없는 계열 n개" toggle.
  */
 export function emptyFamilies(nodes: readonly TreeModelNode[]): string[] {
   const out: string[] = [];

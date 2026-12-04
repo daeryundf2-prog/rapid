@@ -4,8 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 
-// 이벤트 해설 on rows the real pipeline produces: synthetic EVTX files written the way Windows lays
-// them out, ingested by a default run (record_detail="triage", which keeps no binxml_system_fields).
+// WHY: Windows-format EVTX fixtures exercise the default triage run, which omits `binxml_system_fields`.
 const TOKEN = "e2e-token";
 let base: string | undefined;
 let runId: string;

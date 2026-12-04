@@ -49,7 +49,7 @@ def generate(root: Path, count: int) -> tuple[list[Path], dict[int, int], int]:
         if index % 100 == 0:
             directory.mkdir()
         path = directory / f"image-{index:07d}.bmp"
-        # An index in the final pixels makes each image's bytes unique.
+        # WHY: Encoding the index in the final pixels gives each file distinct bytes for digest comparisons.
         with path.open("wb") as output:
             output.write(memoryview(template)[:-4])
             output.write(index.to_bytes(4, "little"))
@@ -64,7 +64,7 @@ def benchmark(paths: list[Path], repeat: int) -> dict[str, object]:
     times: dict[str, list[float]] = {label: [] for label in labels}
     expected = []
     for trial in range(repeat):
-        # Rotate the start position to reduce order bias on a shared machine.
+        # WHY: Rotate which digest mode runs first so one mode doesn't always inherit a warmer OS file cache.
         offset = trial % len(labels)
         for label in labels[offset:] + labels[:offset]:
             reset_hash_cache()

@@ -1,11 +1,6 @@
 /**
- * 계열 개요 (craft-study S1, small multiples — the structure of a per-service log overview, in
- * Rapid's words and tokens): one line per artifact family with its timeline event count, a mini
- * bar per day on the case's common date axis (merged spans when the column is too narrow for one
- * bar per day), its verdict glyph counts, the busiest bucket with a three-row preview, and 이 계열만
- * / 타임라인에서 보기 (that family's events in the span). Families with no result fold into one line.
- * Data: `GET …/timeline-histogram?group=kind&instants=1`, the run tree (names, empty families),
- * the review map (verdicts) and, per opened preview, `GET …/timeline?from&to` (read-only).
+ * WHY: The chart and its timeline pivots must count the same artifact events. The histogram groups
+ * instants by family; the tree supplies family names and empty families, and the review map supplies verdicts.
  */
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -20,9 +15,8 @@ import { fetchTimelineHistogram } from "../views/HistogramView";
 import { FAMILY_VERDICTS, type FamilyRow, familyOverview, fitBars, OTHER_FAMILY } from "./familyModel";
 import { inclusiveTo } from "./overviewModel";
 
-/** One bar is at least 2 px with a 1 px gap. */
 const BAR_PITCH = 3;
-/** The server's `family=` limit (row_conditions.MAX_FAMILIES). */
+/** WHY: The timeline artifact-family filter accepts at most `row_conditions.MAX_FAMILIES` keys. */
 const MAX_FAMILIES = 512;
 
 const n = (value: number) => value.toLocaleString("ko-KR");
@@ -36,7 +30,6 @@ interface TimelineEvent {
   details?: Record<string, unknown>;
 }
 
-/** The first three events of the family in its busiest bucket (`family=`, record order). */
 function FamilyPreview({ runId, row, keys }: { runId: string; row: FamilyRow; keys: readonly string[] }) {
   const { timezone } = useTimezone();
   const busiest = row.busiest;
@@ -93,15 +86,13 @@ export function FamilyOverview({
 }: {
   runId: string;
   completed: boolean;
-  /** The run's timeline event count (summary); 0 = nothing to draw, undefined = unknown yet. */
   events: number | undefined;
   tree: RunTree | undefined;
-  /** The run's review-map marks (undefined while loading); `truncated`: counts are lower bounds. */
+  /** WHY: Truncated review maps lack some verdicts, so their counts are lower bounds. */
   review: { marks: readonly ReviewMapMark[]; truncated: boolean } | undefined;
   reviewFailed: boolean;
   /**
-   * "결과 없는 계열": the evidence tree's empty families (`emptyFamilies` of its model, the set its
-   * "결과 없는 계열 n개" toggle counts); undefined / empty while the tree is not settled.
+   * WHY: Use the evidence tree's `emptyFamilies` so the tree and overview agree on the count.
    */
   empty?: readonly string[];
 }) {
@@ -109,7 +100,7 @@ export function FamilyOverview({
   const headingId = useId();
   const { route, navigate } = useRoute();
   const { timezone } = useTimezone();
-  // Share the intake histogram: its counts must match the time filters that open them.
+  // WHY: Reusing the intake histogram makes the bars count the same timestamp population as their pivots.
   const histogram = useQuery({
     queryKey: ["timeline-histogram", runId, "kind", "instants"],
     queryFn: ({ signal }) => fetchTimelineHistogram(runId, signal, undefined, "kind", true),
@@ -117,8 +108,7 @@ export function FamilyOverview({
     staleTime: 60_000,
     retry: false,
   });
-  // Seed the default timeline histogram only when no events were excluded.
-  // Its consumers use the buckets, not the grouping keys.
+  // WHY: The default histogram also counts timestamps with unknown zones; reuse these buckets only when none were excluded.
   const queryClient = useQueryClient();
   useEffect(() => {
     const defaultKey = ["timeline-histogram", runId];
@@ -131,11 +121,8 @@ export function FamilyOverview({
   }, [histogram.data, queryClient, runId]);
   const overview = familyOverview(histogram.data, timezone, tree, review?.marks);
   const undetermined = histogram.data?.zone_undetermined_events ?? 0;
-  // Families with records but no timed event are known only once the histogram answered (or the
-  // run has no timed event at all); until then every family would look untimed.
+  // WHY: A family is untimed only if it has source records but no instant; a pending histogram cannot establish that.
   const untimed = histogram.isSuccess || events === 0 ? overview.untimed : [];
-  // How many bars the bars column holds (measured on the first row's bars: every row lays its
-  // columns out alike); until measured (and without ResizeObserver) one bar per axis slot.
   const [slots, setSlots] = useState<number | null>(null);
   const measure = useCallback((node: HTMLElement | null) => {
     if (!node || typeof ResizeObserver === "undefined") return;
@@ -149,14 +136,13 @@ export function FamilyOverview({
     slots === null
       ? { merged: false, axis: overview.axis, rows: overview.rows }
       : fitBars(overview, slots, timezone);
-  // The largest family's preview starts open; the others load when opened.
   const [opened, setOpened] = useState<ReadonlySet<string> | null>(null);
   const open = opened ?? new Set(overview.rows.slice(0, 1).map((row) => row.key));
   const zone = zoneShort(timezone, new Date(overview.axis[0]?.startMs ?? Date.now()));
   const tz = route.tz ? { tz: route.tz } : {};
   const unitWord =
     fitted.merged || overview.unit === "range" ? "구간" : overview.unit === "day" ? "날" : "달";
-  // Keep the same exclusive span as the preview, including fractions of its final second.
+  // WHY: Preserve fractional timestamps in the preview span's final second when opening the timeline.
   const familyKeys = (row: FamilyRow) => (row.key === OTHER_FAMILY ? [...overview.other] : [row.key]);
   const openTimeline = (row: FamilyRow, fromMs: number, toMs: number) =>
     navigate({
@@ -181,7 +167,6 @@ export function FamilyOverview({
     const last = fitted.axis[fitted.axis.length - 1];
     body = (
       <>
-        {/* The common axis, in the bars' column: first and last span of the case. */}
         <div className="dash-family-head dash-family-axis" aria-hidden="true">
           <span />
           <span />
@@ -198,7 +183,7 @@ export function FamilyOverview({
             const previewId = `${headingId}-${row.key}`;
             const verdicts = FAMILY_VERDICTS.filter((verdict) => row.verdicts[verdict] > 0);
             const keys = familyKeys(row).length;
-            // Why 타임라인에서 보기 cannot carry this family (기타 계열 without / past the server's list).
+            // WHY: A folded family can only open when its artifact keys are known and fit the server's filter limit.
             const linkOff = !keys
               ? "접힌 계열 목록이 없어 열 수 없습니다"
               : keys > MAX_FAMILIES
@@ -250,6 +235,7 @@ export function FamilyOverview({
                   <span className="dash-family-actions">
                     <button
                       type="button"
+                      data-testid="family-overview.button.open-family"
                       className="button ghost"
                       disabled={!row.open}
                       title={row.open ? undefined : "트리에 따로 없는 계열이라 목록으로 열 수 없습니다"}
@@ -260,6 +246,7 @@ export function FamilyOverview({
                     </button>
                     <button
                       type="button"
+                      data-testid="family-overview.button.open-peak-timeline"
                       className="button ghost"
                       disabled={!peak || linkOff !== null}
                       title={
@@ -316,8 +303,7 @@ export function FamilyOverview({
           시간대가 정해지지 않은 현지 시각 {n(undetermined)}건은 계열 막대와 시간 범위에서 제외됩니다.
         </p>
       ) : null}
-      {/* From the run tree, apart from the chart: a run with no timed event still lists them. The
-          empty families are the tree's own (its toggle "결과 없는 계열 n개" counts the same). */}
+      {/* WHY: The evidence tree still has families to report when the histogram has no timed events. */}
       {completed && (empty.length || untimed.length) ? (
         <details className="dash-family-empty">
           <summary>

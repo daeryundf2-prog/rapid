@@ -52,8 +52,7 @@ class WebOnlyImageDecodingTests(unittest.TestCase):
         self.assertTrue(image["decoded"], image.get("error"))
         self.assertEqual((image["width"], image["height"]), (40, 20))
         self.assertEqual(preview["viewer_metadata"]["preview_status"], "available")
-        # The evidence media hash profile's header check imports Pillow late the same way: the
-        # dimensions are verified and the pixels decoded, not "Pillow is not installed".
+        # WHY: The evidence profile must verify the header even when Pillow was unavailable at startup.
         with patch.object(media, "cv2", PillowCv2Compat()), patch.object(media, "Image", None):
             record = build_image_record(self.photo, media_hash_profile="evidence")
         self.assertTrue(record.details["decoded"], record.details.get("decode_reason"))
@@ -112,7 +111,6 @@ class WebOnlyImageDecodingTests(unittest.TestCase):
         root = self.photo.parent
         Image.new("L", (100, 100)).save(root / "bomb.png")  # 10,000 px > 2 × the patched 1,000
         Image.new("RGB", (20, 20)).save(root / "small.png")
-        # Both media hash profiles keep every record; each names the ceiling its own way.
         for profile, status in (("full", "decoder-pixel-limit"), ("evidence", "skipped-too-large")):
             with self.subTest(profile=profile), patch.object(media, "cv2", PillowCv2Compat()), patch.object(
                 Image, "MAX_IMAGE_PIXELS", 1000

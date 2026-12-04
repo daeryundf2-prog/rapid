@@ -19,7 +19,7 @@ import type { TimelineHistogramPayload } from "../views/histogram";
 
 const n = (value: number) => value.toLocaleString("ko-KR");
 
-/** The timeline's inclusive bound for an exclusive span end, without truncating a final second. */
+/** WHY: A second-precision upper bound includes every fractional timestamp before a whole-second span end. */
 export function inclusiveTo(endMs: number): string {
   return endMs % 1000 === 0
     ? `${new Date(endMs - 1000).toISOString().slice(0, 19)}Z`
@@ -337,8 +337,7 @@ export function activityBars(payload: TimelineHistogramPayload | undefined, tz: 
   for (const event of events) {
     while (index < bars.length - 1 && event.at >= (bars[index] as ActivityBar).endMs) index += 1;
     const bar = bars[index];
-    // A bucket before the first day the zone resolves (a repeated midnight: the day starts at its
-    // later instant) or past the last one fits no day: draw the server buckets themselves.
+    // WHY: At a repeated midnight the day resolves to the later instant; retain server buckets if any timestamp falls outside the day bins.
     if (!bar || event.at < bar.startMs || event.at >= bar.endMs) {
       crosses = true;
       break;

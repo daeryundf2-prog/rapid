@@ -64,7 +64,7 @@ class NtfsImageMediaTests(unittest.TestCase):
         os.link(cls.tree / "samples" / cls.long_name, cls.tree / "links" / "second.txt")
 
         volume = VolumeBuilder(seed=17)
-        # Separate boot and MFT reads by more than a metadata-cache block.
+        # WHY: Separate the NTFS boot and MFT offsets so one metadata-cache block cannot cover both.
         volume.alloc(512)
         samples = volume.add_dir(volume.root, "samples")
         links = volume.add_dir(volume.root, "links")
@@ -127,8 +127,8 @@ class NtfsImageMediaTests(unittest.TestCase):
                 os.utime(path, ns=(mtime_ns, mtime_ns))
             os.link(sub / "leaf-資料.txt", root / "other-name.txt")
             volume.add_file(folder, "deleted.bin", b"deleted", deleted=True)
-            # The filename attribute can retain an older size for a hard link.
-            # Its cached mtime already differs from STANDARD_INFORMATION in this generator.
+            # WHY: Stale NTFS filename size and mtime distinguish hard-link metadata sourced from
+            # the filename attribute from the current values in STANDARD_INFORMATION.
             def stale_name_size(*args, **kwargs):
                 return file_name_value(*args, **{**kwargs, "size": 123})
 
@@ -160,7 +160,7 @@ class NtfsImageMediaTests(unittest.TestCase):
             volume.add_file(folder, name, name.encode()): tag
             for name, tag in {**tags, "surrogate": 0xA000000C, "unknown": 0}.items()
         }
-        # A provider can also store its reparse buffer outside the MFT record.
+        # WHY: A nonresident NTFS reparse buffer checks that provider tags are read outside the MFT record too.
         cloud_buffer = struct.pack("<IHH", tags["cloud.docx"], 16, 0) + bytes(16)
         runs = [(volume.alloc(1), 1)]
         volume.write_runs(runs, cloud_buffer)
@@ -326,11 +326,11 @@ class NtfsImageMediaTests(unittest.TestCase):
             self.assertTrue(any(start == 0 and count >= 512 for start, count in ranges))
             previous_end = -1
             for start, count in ranges:
-                self.assertGreater(start, previous_end)  # sorted and coalesced
+                self.assertGreater(start, previous_end)
                 self.assertGreater(count, 0)
                 previous_end = start + count
                 self.assertLessEqual(previous_end, len(image))
-                self.assertFalse(start <= 1536 * 1024 < previous_end)  # untouched fixture gap
+                self.assertFalse(start <= 1536 * 1024 < previous_end)  # WHY: This byte is in an unread gap.
 
     def test_list_and_read_leave_image_bytes_intact(self) -> None:
         original = hashlib.sha256(self.image.read_bytes()).digest()
@@ -375,8 +375,8 @@ class NtfsImageMediaTests(unittest.TestCase):
         folder = volume.add_dir(volume.root, "indexed")
         for name, payload in files.items():
             volume.add_file(folder, name, payload)
-        # Pad the two MFT extents beyond a metadata-cache block. A whole MFT
-        # scan must read the unaligned middle even if the target record is cached.
+        # WHY: Separate the MFT extents so a fresh NTFS scan reads the unaligned middle
+        # even when the lookup's target record is already cached.
         volume.next_record += 4096
         image = self.image.with_name("indexed.raw")
         image.write_bytes(volume.build_volume())

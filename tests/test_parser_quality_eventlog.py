@@ -21,6 +21,8 @@ from rapidtriage.artifacts.windows.eventlog import (
     WindowsEventLogProvider,
     build_builtin_detection_records,
     collect_native_evtx_events,
+    collect_xml_events,
+    details_from_mapping,
     event_category_for,
     filetime_to_iso_100ns,
 )
@@ -442,8 +444,8 @@ class NativeEvtxStreamingTests(unittest.TestCase):
         self.assertIn("상한 없이", file_row["native_parse_note_ko"])
 
     def test_triage_rows_keep_system_section_provenance_for_the_viewer(self) -> None:
-        # Default runs keep no binxml_system_fields; the viewer's event explanation and time
-        # note read these keys to know provider/channel/EventID and the time came from System.
+        # WHY: Default runs omit binxml_system_fields, so the viewer relies on these provenance
+        # keys to explain the event identity and timestamp from the EVTX System section.
         writer = EvtxWriter()
         writer.build_chunk([logon_event(1, filetime(BASE_TIME), user="alice", logon_id=0x10)])
         with tempfile.TemporaryDirectory() as tmp:
@@ -628,6 +630,36 @@ class NativeEvtxDecodeTests(unittest.TestCase):
 
 
 class ProviderKeyedCategoryTests(unittest.TestCase):
+    @unittest.expectedFailure  # PR #221 preserves the exported GUID and classifies by exact provider identity.
+    def test_service_install_export_requires_exact_named_provider_or_guid(self) -> None:
+        scm = "{555908D1-A6D7-4695-8E1E-26931D2012F4}"
+        other = "{00000000-0000-0000-0000-000000000001}"
+        for name, guid, expected in (
+            ("Service Control Manager-x", scm, "event"),
+            ("Service-Control-Manager", "", "event"),
+            ("!", "", "event"),
+            ("Service Control Manager", other, "service-installed"),
+            ("", scm, "service-installed"),
+            ("", other, "event"),
+            ("", "Service Control Manager", "event"),
+        ):
+            with self.subTest(name=name, guid=guid), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "sample.xml"
+                path.write_text(
+                    f'<Event><System><Provider Name="{name}" Guid="{guid}"/>'
+                    '<EventID>7045</EventID><Channel>System</Channel></System></Event>',
+                    encoding="utf-8",
+                )
+                (record,) = collect_xml_events(path)
+                exported = details_from_mapping(
+                    {"ProviderName": name, "ProviderGuid": guid, "Channel": "System", "EventID": 7045},
+                    parser="windows-eventlog-json", source_format="json", source_path=path,
+                    source_index=0, source_hashes={},
+                )
+                for details in (record.details, exported):
+                    self.assertEqual(details["event_category"], expected)
+                    self.assertEqual(details.get("provider_guid", ""), guid)
+
     def test_event_104_is_log_cleared_only_from_eventlog_provider(self) -> None:
         writer = EvtxWriter()
         when = filetime(BASE_TIME)

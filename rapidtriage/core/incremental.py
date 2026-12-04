@@ -28,6 +28,11 @@ from pathlib import Path
 from .collector_errors import parser_error_reason_summary
 from .docs import write_result
 from .eventlog_channels import CHANNEL_COUNTS_KEY, EVENTLOG_KIND, ChannelCounter
+from .files import (
+    DEDUPLICATE_CONTENT_GAP_ID,
+    bind_fuzzy_comparison_coverage,
+    duplicate_detection_assessment,
+)
 
 __all__ = [
     "EVIDENCE_DELTA_MANIFEST_NAME",
@@ -43,6 +48,7 @@ __all__ = [
     "media_delta_needs_source_tree",
     "merge_delta_artifact_payload",
     "merge_delta_files_payload",
+    "qualify_legacy_delta_report",
     "rewrite_scoped_paths",
 ]
 
@@ -84,22 +90,22 @@ def media_delta_needs_source_tree(delta: EvidenceDeltaContext) -> bool:
     if any(Path(name).suffix.lower() in AV_EXTENSIONS for name in modified):
         return True
 
-    # A possible alias on a case- or normalization-insensitive volume only
-    # invalidates reuse. The collector links the actual files in the source tree.
+    # WHY: A possible alias on a case- or normalization-insensitive volume only
+    # invalidates evidence reuse; the collector links the actual files in the source tree.
     def lookup_key(path: Path) -> str:
         return unicodedata.normalize("NFC", path.as_posix()).casefold()
 
     changed_paths = [Path(name) for name in modified | delta.removed]
     changed_keys = {lookup_key(path) for path in changed_paths}
     changed_dirs = {lookup_key(path.parent) for path in changed_paths}
-    # A changed still image may need an unchanged OCR or translation sidecar.
+    # WHY: A changed still image can still depend on unchanged OCR or translation artifacts.
     required_sidecars = {
         lookup_key(candidate)
         for name in modified if (path := Path(name)).suffix.lower() in MEDIA_EXTENSIONS
         for candidate in media_sidecar_candidates(path)
     }
-    # A stem-only OCR sidecar is adopted only while no other image shares the stem
-    # (media.load_ocr_sidecar): removing an image can give an unchanged one its sidecar.
+    # WHY: A stem-only OCR artifact belongs to an image only if no other image shares
+    # the stem (media.load_ocr_sidecar); removing one image can reassign the artifact.
     removed_image_stems = {
         lookup_key(path.with_suffix(""))
         for name in delta.removed if (path := Path(name)).suffix.lower() in IMAGE_EXTENSIONS
@@ -497,17 +503,67 @@ def merge_delta_artifact_payload(
     return merged
 
 
+def _scope_duplicate_report(
+    payload: dict[str, object], *, current_fingerprint: str | None, delta_paths: list[str] | None = None,
+    covers_current_candidates: bool = False,
+) -> None:
+    """Bind the result's original input and the current candidate population to each standalone report."""
+    manifest = payload.get("duplicate_content_manifest") or {}
+    coverage = manifest.get("fuzzy_text_comparison_coverage") or {}
+    previous_scope = coverage.get("comparison_scope") or {}
+    if delta_paths is not None:
+        source = {"kind": "delta-scan", "input_fingerprint": current_fingerprint, "relative_paths": delta_paths}
+    elif previous_scope:
+        # WHY: A deletion-only resume reuses the prior comparisons, so their provenance still points to the original scan.
+        source = previous_scope["source"]
+    elif "incremental_delta" in payload:
+        source = {"kind": "unknown", "input_fingerprint": None}
+    else:
+        source = {"kind": "full-scan", "input_fingerprint": (payload.get("stage_reuse") or {}).get("input_fingerprint")}
+    scope = {
+        "source": source,
+        "reused_result": delta_paths is None,
+        "current_input_fingerprint": current_fingerprint,
+        "current_candidate_count": len(payload["candidates"]),
+        "covers_current_candidates": covers_current_candidates,
+    }
+    manifest = bind_fuzzy_comparison_coverage(manifest, {**coverage, "comparison_scope": scope})
+    prior_assessment = payload.get("duplicate_detection_assessment") or {}
+    assessment = duplicate_detection_assessment(
+        payload.get("duplicate_content_groups") or [],
+        fuzzy_text_groups=payload.get("fuzzy_text_duplicate_groups") or [],
+        duplicate_manifest=manifest,
+        trusted_diff=prior_assessment.get("trusted_duplicate_content_diff"),
+    )
+    payload["duplicate_content_manifest"] = manifest
+    payload["duplicate_detection_assessment"] = assessment
+    payload["core_accuracy_gates"] = [
+        *(gate for gate in payload.get("core_accuracy_gates") or [] if gate.get("gap_id") != DEDUPLICATE_CONTENT_GAP_ID),
+        *assessment["core_accuracy_gates"],
+    ]
+
+
+def qualify_legacy_delta_report(payload: dict[str, object], current_fingerprint: str) -> None:
+    """Older cached delta outputs disclosed scope only outside the standalone report."""
+    if "incremental_delta" in payload:
+        coverage = (payload.get("duplicate_content_manifest") or {}).get("fuzzy_text_comparison_coverage") or {}
+        if "comparison_scope" not in coverage:
+            _scope_duplicate_report(payload, current_fingerprint=current_fingerprint)
+
+
 def merge_delta_files_payload(
     previous: Mapping[str, object],
     delta_payload: Mapping[str, object] | None,
     *,
     delta: EvidenceDeltaContext,
+    current_fingerprint: str | None = None,
 ) -> dict[str, object]:
     """Merge prior file candidates for unchanged paths with delta-scope rows."""
     source_root = delta.source_root
     scope_root = delta.scope_root
     kept: list[object] = []
     reused_count = 0
+    reused_text_candidate = False
     dropped_count = 0
     previous_rows = previous.get("candidates") if isinstance(previous.get("candidates"), list) else []
     for row in previous_rows:
@@ -517,6 +573,8 @@ def merge_delta_files_payload(
             merged_row["incremental_reuse"] = {"decision": "reused-unchanged-evidence"}
             kept.append(merged_row)
             reused_count += 1
+            if row.get("fuzzy_text_eligibility") != "ineligible":
+                reused_text_candidate = True
         else:
             dropped_count += 1
 
@@ -569,6 +627,17 @@ def merge_delta_files_payload(
     summary["oldest_modified_at"] = min(modified_values) if modified_values else None
     merged["summary"] = summary
 
+    entries = delta.scope_manifest.get("entries") or []
+    _scope_duplicate_report(
+        merged, current_fingerprint=current_fingerprint,
+        delta_paths=sorted(entry["relative_path"] for entry in entries) if delta_payload is not None else None,
+        covers_current_candidates=(
+            delta_payload is not None and not reused_text_candidate
+            and not delta.scope_manifest.get("skipped")
+            and not delta.scope_manifest.get("truncated")
+            and not (summary.get("fuzzy_text_duplicate_profile") or {}).get("truncated")
+        ),
+    )
     merged["incremental_delta"] = {
         "profile_version": EVIDENCE_DELTA_PROFILE_VERSION,
         "mode": "delta-merged",

@@ -69,7 +69,7 @@ class MediaCollectorRegressionTests(unittest.TestCase):
         codec = self.root / "a.ffprobe.json"
         for path in (source, transcript, preview, codec):
             path.write_bytes(b"{}")
-        # The legacy AV builder requests the source at each sidecar and again for its row.
+        # WHY: Model the legacy digest-cache accounting, which requests the source for each sidecar and its own row.
         with patch.object(hash_cache, "_HASH_CACHE_SESSION_ID", "synthetic-session"):
             for path in (source, transcript, source, preview, source, codec, source, preview):
                 hash_cache.compute_hashes_cached(path)
@@ -192,8 +192,8 @@ class MediaCollectorRegressionTests(unittest.TestCase):
         self.assertEqual((row.details["width"], row.details["height"], row.details["dimension_source"]), (4, 3, "heif-ispe"))
 
     def test_unavailable_header_reader_does_not_enter_pixel_decoder(self):
-        # Genuinely missing Pillow: media.pillow_image() retries the import, so the cached module
-        # is cleared and the import itself fails (late availability is tests/test_web_pillow.py).
+        # WHY: Block import as well as clearing the cached Pillow module so the artifact exercises
+        # a genuinely missing header reader, not the late-availability case in test_web_pillow.py.
         source = self.root / "frame.png"
         Image.new("RGB", (4, 3)).save(source)
         with patch.object(media, "IMAGE_MAX_PIXELS", 10), patch.object(media, "Image", None), patch.dict(

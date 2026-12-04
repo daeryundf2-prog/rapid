@@ -769,7 +769,7 @@ def build_parser() -> argparse.ArgumentParser:
         action="append",
         help="Only carve these signature kinds (repeatable; default all: jpeg, png, pdf, zip, sqlite, gif, 7z, rar)",
     )
-    carve.add_argument("--resume", action="store_true", help="Resume from rapidtriage-carve.checkpoint.json in OUTPUT_DIR when the carving options match")
+    carve.add_argument("--resume", action="store_true", help="Resume from rapidtriage-carve.checkpoint.json in OUTPUT_DIR when the input root, sources, and carving options match")
     carve.add_argument("--json", action="store_true", help="Print machine-readable JSON")
 
     ntfs_meta = sub.add_parser(

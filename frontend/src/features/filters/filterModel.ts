@@ -1,6 +1,6 @@
 /**
- * Filter model (X19): pure state, URL mapping, server/client partitioning and
- * the client-side row predicate. No React, no stores.
+ * WHY: This pure model keeps URL and client/server predicates aligned with the evidence listing schema.
+ * It has no React or store dependencies.
  *
  * Server-capable filters (checked against the API, console-redesign S8 and
  * analysis-workbench-p1 §4):
@@ -38,8 +38,9 @@ import type { Route } from "../../router";
 import { formatTimeRange, parseInstant, type TimezoneChoice } from "../../utils/time";
 import { CARVE_KINDS } from "../analysis/analysisForm";
 import { kindLabel } from "../derived/tables";
-import { type Grade, isGrade } from "../flags/catalog";
+import { familyById, type Grade, isGrade } from "../flags/catalog";
 import { rowMatchesFlagFilter, ruleLabel } from "../flags/flags";
+import { FAMILY_FILTER_COLUMN, UNCLASSIFIED_FAMILY } from "../views/artifactFamilyRows";
 import { contentTypeLabel } from "./contentTypes";
 import {
   clockLabel,
@@ -84,7 +85,7 @@ export interface FilterState {
   content?: string[];
   /** Map cluster box `lat0,lon0,lat1,lon1` (URL `geo=`). */
   geo?: string;
-  /** Timeline event families (계열 개요 → 타임라인; URL `family=`, the timeline only). */
+  /** WHY: The listing schema accepts repeated `family=` only for timeline event rows. */
   family?: string[];
 }
 
@@ -278,13 +279,12 @@ export function partitionFilters(
     const params = serverConditionParams(filters, tz, {
       time: true,
       geo: geoOnServer,
-      family: familyOnServer,
+      timeline: familyOnServer,
     });
     if (Object.keys(params).length) server.conditions = params;
     serverLabels.push(...conditionLabels);
     if (parseGeo(filters.geo)) (geoOnServer ? serverLabels : clientLabels).push("위치");
-    // 계열 (family) is a timeline-only server condition (no client check; the route keeps it on
-    // the timeline only).
+    // WHY: Only the timeline evidence endpoint applies the `family` predicate.
     if (filters.family?.length && familyOnServer) serverLabels.push("계열");
   } else {
     clientLabels.push(...conditionLabels);
@@ -348,6 +348,16 @@ export function partitionFilters(
         serverColumns.push(filter);
         typeColumn = kept.length === 1 && kept[0] === filter.value.trim() ? "exact" : "contains";
       }
+    } else if (contains && filter.col === FAMILY_FILTER_COLUMN && ref.id === "artifacts") {
+      const ids = parseChannelFilterValue(filter.value);
+      if (ids.length) {
+        const existing = server.conditions?.catalog_family ?? [];
+        server.conditions = {
+          ...server.conditions,
+          catalog_family: [...new Set([...existing, ...ids])],
+        };
+        serverColumns.push(filter);
+      } else clientColumns.push(filter);
     } else if (contains && filter.col === CHANNEL_FILTER_COLUMN && ref.id === "artifacts") {
       // 이벤트 로그 채널 노드: exact channel names, sent as repeated `channel=`.
       const channels = parseChannelFilterValue(filter.value);
@@ -381,9 +391,13 @@ export function partitionFilters(
   if (typeColumn === "exact") serverLabels.push("유형(정확히)");
   else if (typeColumn === "contains")
     serverLabels.push(`유형(포함: ${(server.artifactTypes ?? []).length}개 유형)`);
+  if (server.conditions?.catalog_family) serverLabels.push("계열");
   if (server.channels?.length || server.channelGroups?.length) serverLabels.push("채널");
   if (
-    serverColumns.some((f) => !["type", CHANNEL_FILTER_COLUMN, CHANNEL_GROUP_FILTER_COLUMN].includes(f.col))
+    serverColumns.some(
+      (f) =>
+        !["type", FAMILY_FILTER_COLUMN, CHANNEL_FILTER_COLUMN, CHANNEL_GROUP_FILTER_COLUMN].includes(f.col),
+    )
   )
     serverLabels.push("열 필터");
   if (clientColumns.length) clientLabels.push("열 필터");
@@ -411,6 +425,7 @@ export function clientOnlyFilters(filters: FilterState, plan: FilterPlan): Filte
           partial: undefined,
           content: undefined,
           geo: plan.server.conditions.geo ? undefined : filters.geo,
+          family: plan.server.conditions.family ? undefined : filters.family,
         }
       : {}),
   };
@@ -564,6 +579,7 @@ export const RECOVERY_METHOD_LABELS: Readonly<Record<string, string>> = {
  * 복구됨(카빙)): shown as removable chips, else they would narrow the rows invisibly.
  */
 export const HIDDEN_FILTER_COLUMNS: readonly string[] = [
+  FAMILY_FILTER_COLUMN,
   CHANNEL_GROUP_FILTER_COLUMN,
   CHANNEL_FILTER_COLUMN,
   "f:source",
@@ -580,11 +596,8 @@ export interface ChipLabelOptions {
 }
 
 /**
- * "2026-10-22 13:45 ~ 14:59 KST": a time range read in the display zone, like the grid, the
- * 시간 개요 띠 and the palette. A bound is read as the server reads it (`Date.parse`: ISO as
- * written, `YYYY-MM-DDTHH:mm` as browser local); an unreadable one is shown as written. Seconds
- * show when the range does not start or end on a whole minute (커서 ±5분 around 14:10:27): a
- * minute label would name rows the range leaves out.
+ * WHY: A minute caption can imply timestamps the range omitted, e.g. a cursor span at 14:10:27.
+ * Show seconds for sub-minute boundaries in the display zone; keep unreadable bounds as written.
  */
 export function timeRangeText(
   from: string | undefined,
@@ -598,8 +611,7 @@ export function timeRangeText(
     return `${range.from?.replace("T", " ") ?? "…"} ~ ${range.to?.replace("T", " ") ?? "…"}`;
   const { until } = timeWindow(range.from, range.to);
   const seconds = (fromMs !== null && fromMs % 60_000 !== 0) || (until !== null && until % 60_000 !== 0);
-  // With seconds, the end reads as the last second the range covers: a `to` written to the minute
-  // ("14:16") covers through 14:16:59.
+  // WHY: The inclusive minute timestamp "14:16" includes seconds through 14:16:59.
   return formatTimeRange(fromMs, seconds && until !== null ? until - 1 : toMs, tz, { seconds });
 }
 
@@ -616,6 +628,12 @@ export function hiddenFilterLabel(filter: ColumnFilter, options: ChipLabelOption
     .map((value) => value.trim())
     .filter(Boolean);
   switch (filter.col) {
+    case FAMILY_FILTER_COLUMN: {
+      const names = parseChannelFilterValue(filter.value).map((id) =>
+        id === UNCLASSIFIED_FAMILY ? "미분류" : (familyById(id)?.label ?? id),
+      );
+      return `계열 ${listText(names, "계열")}`;
+    }
     case CHANNEL_GROUP_FILTER_COLUMN: {
       const names = parseChannelFilterValue(filter.value).map(
         (id) => options.channelGroupLabels?.[id] ?? CHANNEL_GROUP_LABELS[id] ?? id,
@@ -742,7 +760,6 @@ export function removeChip(filters: FilterState, chip: FilterChip): FilterState 
   }
 }
 
-/** "계열 EVTX" · "계열 EVTX, Prefetch" · "계열 12개" (기타 계열: the families folded into it). */
 export function familyChipLabel(family: readonly string[]): string {
   const name = (key: string) => (key === "files" ? "파일" : key === "docs" ? "문서" : kindLabel(key));
   return family.length <= 3 ? `계열 ${family.map(name).join(", ")}` : `계열 ${family.length}개`;

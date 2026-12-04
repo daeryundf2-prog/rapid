@@ -1,12 +1,6 @@
 /**
- * 상세 머리 (craft-study S3), under the viewer header: where the row sits in the list on screen
- * ("12 / 720", under the current conditions, ↑ ↓ = K / J) and one line of the row's verdict
- * history — glyph · verdict · who set it · when · 변경 n회 — that unfolds into the mark's change
- * history (the same entries as 메모·이력). An examiner sees whose verdict a key would overwrite
- * before pressing it.
- *
- * The verdict facts are the case-DB mark the grid laid over the row (`fields.reviewMark`, from
- * GET /review-map); the history is GET /review-history, loaded only when unfolded (read-only).
+ * WHY: Examiners need to see who set a verdict before overwriting it. Attribution comes from
+ * the mark in `/review-map`; the detailed audit history is fetched only when unfolded.
  */
 
 import { useId, useState } from "react";
@@ -31,33 +25,26 @@ import { useAsync } from "./useAsync";
 const n = (value: number) => value.toLocaleString("ko-KR");
 const NOT_CURSOR_ROW = "이 행은 지금 표의 커서 행이 아닙니다 — 표에서 행을 고르세요";
 
-/** "12 / 720" · "12 / 250+" (the list has pages past the loaded ones). */
 export function positionText(position: ListPosition): string {
   return `${n(position.index + 1)} / ${n(position.count)}${position.more ? "+" : ""}`;
 }
 
 export interface VerdictLine {
-  /** The row's verdict word ("관련 있음", "북마크"); null when it has none. */
   status: { id: string; label: string } | null;
   /**
-   * Who set the current verdict ("이름 없음" for an unnamed one) — for a verdict Z put back, the
-   * author of that verdict, not whoever pressed Z; "" when unknown.
+   * WHY: Undo restores the earlier verdict's author; the undo actor is a separate fact.
    */
   by: string;
-  /** When ("2026-11-27 12:28 KST"); "" when unknown. */
   at: string;
   /**
-   * `at` is the mark's last change, not a verdict (a bookmark or the report flag); `by` stays
-   * empty — the stored `reviewer` is not always who made that change.
+   * WHY: A bookmark or report-flag change updates the mark timestamp without establishing who made
+   * that change; the stored reviewer may still be the earlier verdict's author.
    */
   lastChange: boolean;
-  /** The mark's change count (its history versions). */
   changes: number;
-  /** Who pressed Z when Z put the current verdict back; "" otherwise. */
   undoBy: string;
-  /** The whole Z record: "kim v2 취소 → lee v1 판정 복원 (되돌린 사람 kim)". */
   undo: string;
-  /** The row's verdict is not the stored mark yet (a write not read back): nobody is named. */
+  /** WHY: An unconfirmed verdict must not be attributed to the previous mark's author. */
   pending: boolean;
 }
 
@@ -65,7 +52,6 @@ function isMark(value: unknown): value is ReviewMapMark {
   return typeof value === "object" && value !== null && typeof (value as ReviewMapMark).status === "string";
 }
 
-/** The case-DB mark the grid (or the review board) laid over the row, if any. */
 export function rowReviewMark(row: GridRow): ReviewMapMark | null {
   return isMark(row.fields.reviewMark) ? row.fields.reviewMark : null;
 }
@@ -76,9 +62,8 @@ function minute(value: string | undefined, tz: string): string {
 }
 
 /**
- * The verdict line of a row from its review mark (none: the row's own status, unattributed).
- * `knownVersion`: the newest mark version this console knows (its own writes included); newer than
- * the mark on the row means the row's verdict is a write the review map has not read back yet.
+ * WHY: A locally known version newer than the stored mark means verdict provenance is not confirmed,
+ * even when the visible status matches.
  */
 export function verdictLine(
   row: GridRow,
@@ -93,23 +78,19 @@ export function verdictLine(
   const stored = mark.status === "unreviewed" ? null : toReviewStatus(mark.status);
   const verdict = row.reviewStatus !== null && row.reviewStatus !== "include-in-report";
   const bookmarked = (tags: readonly string[]) => tags.some((tag) => tag === "북마크" || tag === "bookmark");
-  // What the row shows and the stored mark disagree (a verdict or a bookmark this console just
-  // wrote), or this console wrote a newer version: not read back yet, nobody named. (The report
-  // flag is left out: a verdict that clears it on the server keeps the optimistic flag on the row.)
+  // WHY: Divergent verdicts or bookmarks indicate an unconfirmed write; the report flag can stay stale after the server clears it.
   const unread =
     (verdict && stored !== row.reviewStatus) ||
     bookmarked(row.tags) !== bookmarked(mark.tags) ||
     (typeof mark.version === "number" && knownVersion !== undefined && knownVersion > mark.version);
   if (unread) return { ...none, pending: true };
   if (!verdict) {
-    // 북마크 / 보고서 포함 only: when the mark last changed. No name — the mark's `reviewer` is
-    // not always who made that change (a tag deleted in the tag manager keeps the old one).
+    // WHY: The mark's timestamp can change without a new verdict, and a tag deletion can leave the prior reviewer in place.
     return status ? { ...none, at: minute(mark.updated_at, tz), lastChange: true } : none;
   }
   const undo = mark.undo_of;
   if (undo) {
-    // Z set the current verdict: name who pressed Z, and the restored verdict's own author and
-    // time when the record has them (older undo records do not).
+    // WHY: An undo actor and the restored verdict's author are different facts, and older records may lack the latter.
     const actor = undo.actor ?? mark.status_by;
     const restored = typeof undo.restored_version === "number";
     return {
@@ -117,8 +98,7 @@ export function verdictLine(
       by: restored ? reviewerLabel(undo.restored_reviewer) : "",
       at: restored ? minute(undo.restored_at, tz) : "",
       undoBy: reviewerLabel(actor),
-      // An older undo record has no restored verdict: say who pressed Z, claim nothing about what
-      // came back (`undoText` would read the missing version as "판정 없음으로 복원").
+      // WHY: Missing restored-version provenance must not be described as restoring an empty verdict.
       undo: restored
         ? undoText(
             {
@@ -138,7 +118,6 @@ export function verdictLine(
 
 export function DetailContext({ row, runId }: { row: GridRow; runId: string }) {
   const { timezone } = useTimezone();
-  // The grid's list position (any row: see the group below), and whether it is this row's.
   const position = useGridLocalStore((s) => s.listPosition);
   const gridRunId = useGridLocalStore((s) => s.route.runId);
   const here = gridRunId === runId && position?.runId === runId && position.rowKey === row.rowKey;
@@ -147,19 +126,16 @@ export function DetailContext({ row, runId }: { row: GridRow; runId: string }) {
   const mark = rowReviewMark(row);
   const target = mark ? `${mark.target_type}:${mark.target_id}` : null;
   const line = verdictLine(row, timezone, target ? currentVersion(runId, { target }) : undefined);
-  // The mark's own case-DB target when the row carries one (a review-board row's locator can name
-  // another target with the same path); else a run-output row's locator — a row whose mark was
-  // cleared (Z back to nothing) still has its history there. A review-board row without a case-DB
-  // mark (a case.json bookmark) has no case-DB history.
+  /**
+   * WHY: A source record locator can be shared by separate targets; use the mark's case-DB identity
+   * when available. Cleared marks still have history by run-output locator; fallback bookmarks do not.
+   */
   const historyTarget = mark
     ? { target_type: mark.target_type, target_id: mark.target_id }
     : row.ref.collection === "review"
       ? null
       : reviewLocatorTarget(row);
-  // Keyed by the mark's version and change count: a new write while unfolded reloads the list. A row
-  // whose mark the board leaves out (cleared / assignment-only) has no `reviewMark` but still carries
-  // that hidden mark's version (`fields.markVersion`, laid over by the review map), so an assignment
-  // change on it reloads the list too.
+  // WHY: Hidden marks still change version; refresh any open verdict history when that version changes.
   const hiddenVersion = typeof row.fields.markVersion === "number" ? row.fields.markVersion : "";
   const history = useAsync(
     open && historyTarget ? `${runId}|${row.rowKey}|${mark?.version ?? hiddenVersion}|${line.changes}` : null,
@@ -194,11 +170,10 @@ export function DetailContext({ row, runId }: { row: GridRow; runId: string }) {
           </button>
         ) : null}
         {position ? (
-          // Mounted for as long as the grid lists rows, whatever row it names: the viewer row and the
-          // grid's position arrive in different renders after ↑ / ↓, and an unmounted group would
-          // drop the keyboard focus on the pressed button to <body>. While the grid's cursor is on
-          // another row (a moment after a step, or the viewer kept a row the filter left out) the
-          // count is "–" and both buttons are inert: a step would move a cursor the viewer does not show.
+          /**
+           * WHY: The viewer and grid can report different row identities during navigation or filtering.
+           * Keep focus on the controls, but do not move a cursor on a different source record.
+           */
           // biome-ignore lint/a11y/useSemanticElements: a labelled group of two buttons and a count, not a form fieldset
           <div className="detail-position" role="group" aria-label="지금 조건의 목록에서 위치">
             <span
@@ -218,7 +193,7 @@ export function DetailContext({ row, runId }: { row: GridRow; runId: string }) {
             <StepButton
               label={`다음 행 (${keyLabel(KEY_MAP.rowDown)})`}
               icon="chevron-down"
-              // At the loaded end of a lower-bound count ("1 / 1+") J cannot load the rest here.
+              // WHY: More source records may match than are loaded; J cannot step past the loaded rows here.
               reason={
                 !here
                   ? NOT_CURSOR_ROW
@@ -259,8 +234,8 @@ export function DetailContext({ row, runId }: { row: GridRow; runId: string }) {
 }
 
 /**
- * ↑ / ↓ of the position group: always the same button node. At an end it is `aria-disabled` with
- * the reason (never natively `disabled`, which would push the keyboard focus out of it).
+ * WHY: Keep keyboard focus at list bounds with `aria-disabled`, not native `disabled`:
+ * https://www.w3.org/WAI/ARIA/apg/practices/keyboard-interface/#focusabilityofdisabledcontrols
  */
 function StepButton(props: {
   label: string;

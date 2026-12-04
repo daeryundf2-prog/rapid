@@ -134,9 +134,8 @@ class LiveFingerprintListingTests(unittest.TestCase):
 
     @unittest.skipIf(os.name == "nt", "portable link fixture requires unprivileged symlinks")
     def test_reparse_files_follow_the_walks_in_root_alias_policy(self):
-        # Both backends list an in-root file alias under its own name with its target's metadata
-        # and link target, and skip a link out of the root, so a bounded listing has the same
-        # count and cutoff on either backend (the alias sorts first among the root's files).
+        # WHY: This in-root alias sorts first and must count toward the same evidence cutoff on
+        # both backends, with its target's metadata; the out-of-root alias must not count at all.
         outside = self.root.parent / "outside"
         outside.write_bytes(b"fixture")
         (self.root / "external").symlink_to(outside)

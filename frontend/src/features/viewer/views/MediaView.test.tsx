@@ -67,7 +67,6 @@ describe("media evidence preview", () => {
     Object.defineProperty(media, "duration", { value: 5 });
     if (details) details.open = true;
     expect(screen.getByText(/전체 구간이 아닐 수 있으며/)).toBeTruthy();
-    // Cues wait for the player's metadata (its length) before they seek.
     const valid = screen.getByRole("button", { name: /Valid fixture cue/ }) as HTMLButtonElement;
     expect(valid.disabled).toBe(true);
     fireEvent.loadedMetadata(media);

@@ -215,6 +215,7 @@ export function SqliteView({ runId, preview, highlight, record }: SqliteViewProp
                     행
                   </span>
                   <button
+                    data-testid="sqlite-view.button.set-offset"
                     type="button"
                     className="viewer-button"
                     disabled={offset === 0}
@@ -223,6 +224,7 @@ export function SqliteView({ runId, preview, highlight, record }: SqliteViewProp
                     이전 {SQLITE_PAGE_SIZE}행
                   </button>
                   <button
+                    data-testid="sqlite-view.button.set-offset-2"
                     type="button"
                     className="viewer-button"
                     disabled={!page.data.pagination.has_next}

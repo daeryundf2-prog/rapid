@@ -527,9 +527,8 @@ export function formatShortMinute(ms: number, tz: TimezoneChoice): string {
 }
 
 /**
- * "2026-10-22 13:45 ~ 14:59 KST" — the end's date only when it differs from the start's
- * ("2026-10-22 00:00 ~ 2026-10-23 23:59 KST"); an open end reads "…". `seconds`: "13:45:27 ~
- * 13:55:27" for a range that does not sit on whole minutes.
+ * WHY: Timestamp ranges with sub-minute bounds display seconds so the label does not imply
+ * a whole minute. Repeat the date only when it changes; an open end reads "…".
  */
 export function formatTimeRange(
   fromMs: number | null,
@@ -575,13 +574,25 @@ export function wallClockToMs(
   return same ? ms : null;
 }
 
-/** Midnight of `ms`'s day in the display zone. */
+/** First instant of this local date, including dates whose midnight was skipped. */
 export function startOfDayMs(ms: number, tz: TimezoneChoice): number {
   const w = wallClock(new Date(ms), tz);
-  return (
-    wallClockToMs(tz, w.year ?? 1970, w.month ?? 1, w.day ?? 1) ??
-    ms - ((w.hour ?? 0) * 3600 + (w.minute ?? 0) * 60 + (w.second ?? 0)) * 1000 - (ms % 1000)
-  );
+  const midnight = wallClockToMs(tz, w.year ?? 1970, w.month ?? 1, w.day ?? 1);
+  const sameDay = (at: number) => {
+    const date = wallClock(new Date(at), tz);
+    return date.year === w.year && date.month === w.month && date.day === w.day;
+  };
+  if (midnight !== null && midnight <= ms && !sameDay(midnight - 1)) return midnight;
+  // The first valid clock time following a midnight gap can be 01:00.
+  // Find the transition itself, including historical changes at sub-hour offsets.
+  let before = ms - 48 * 3_600_000;
+  let inside = ms;
+  while (inside - before > 1) {
+    const mid = Math.floor((before + inside) / 2);
+    if (sameDay(mid)) inside = mid;
+    else before = mid;
+  }
+  return inside;
 }
 
 /** `YYYY-MM-DDTHH:mm` of a bound in the display zone (the value of `<input type="datetime-local">`). */

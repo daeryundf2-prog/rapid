@@ -27,9 +27,9 @@ class RapidTriageIncrementalIngestTests(unittest.TestCase):
             max_file_count=1, rule_set=None, collector_options=None, known_good={}, extract={},
         )
         common = {"mode": "fraud", "input_kind": "windows", "rule_set": None}
-        # Actual pre-revision checkpoint option shapes; the evidence and user options stay fixed.
+        # WHY: Holding evidence and user options fixed isolates cache invalidation to the DOCX search revision.
         docs = {**common, "max_file_count": 1, "memory_residue": False}
-        files = {**docs, "known_good": {}}
+        files = {**docs, "known_good": {}, "fuzzy_comparison_version": 2}
         manifest = {**common, "artifact_kinds": [kind], "collector_options": {}}
         derived = {**files, "manifest": manifest}
         prior_options = {

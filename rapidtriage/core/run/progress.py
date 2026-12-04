@@ -510,7 +510,7 @@ class RunProgress:
             for kind in kinds:
                 task = find_task(self._plan, str(kind)) if self._plan is not None else None
                 if task is not None and task.get("reason") == REASON_OPTION_OFF:
-                    # The plan records the disabled option. No provider work was scheduled.
+                    # WHY: The plan artifact records disabled options; listing them here would imply provider work was scheduled.
                     continue
                 entry = providers.setdefault(str(kind), self._new_entry())
                 if task is not None and task.get("status") in {"skipped", "cancelled"} and entry["status"] == "queued":

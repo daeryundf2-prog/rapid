@@ -429,7 +429,7 @@ class _MediaHashQueue:
             raise ValueError(f"Unknown media hash profile: {profile}")
         self.pool = pool
         self.profile = profile
-        # Path equality folds case on Windows, including inside case-sensitive directories.
+        # WHY: Windows Path equality folds case even where differently cased evidence files coexist.
         self.jobs: dict[str, PrefetchedHashes | None] = {}
 
     def hashes(self, path: Path, *, sidecar: bool = False) -> dict[str, str]:
@@ -456,7 +456,7 @@ def _media_hash_queue(profile: str) -> Iterator[_MediaHashQueue]:
     try:
         yield _MediaHashQueue(pool, profile)
     finally:
-        # When the streaming collector closes early, finish only active reads.
+        # WHY: On early close, queued evidence reads would compute digests no caller will consume.
         pool.shutdown(cancel_futures=True)
 
 
@@ -491,8 +491,7 @@ class MediaImageProvider:
         paths = [path for path in sorted_evidence_files(root.absolute()) if path.suffix.lower() in MEDIA_EXTENSIONS]
         if self.media_hash_profile != "full":
             paths.sort(key=lambda path: (str(path).lower(), str(path)))
-        # A poster also has an image row. Prefetch the union of the requested
-        # digests once and let each consumer select its own set from the cache.
+        # WHY: A poster that also has an image row needs both digest sets from a single read.
         images = {str(path) for path in paths if path.suffix.lower() in IMAGE_EXTENSIONS}
         posters = {
             str(candidate)
@@ -507,7 +506,7 @@ class MediaImageProvider:
                     yield build_media_av_record(
                         path,
                         media_kind=kind,
-                        # Keep the listed alias for digest policy and preserve serial cache accesses.
+                        # WHY: The listed alias determines digest policy; cache accesses must stay serial.
                         source_hashes=lambda _, source=path: queue.hashes(source),
                         preview_hashes=lambda poster: queue.hashes(poster, sidecar=True),
                         media_hash_profile=self.media_hash_profile,
@@ -758,7 +757,7 @@ def image_header_profile(path: Path, *, source_size: int, capped: bool, load_pix
                 profile["parse_status"] = "header-read"
     except (image_module.DecompressionBombError, image_module.DecompressionBombWarning):
         profile.update(parse_status=over_limit, reason="Image exceeds the header reader's pixel limit")
-    except Exception as exc:  # one sidecar never stops the video record
+    except Exception as exc:  # WHY: An unreadable sidecar does not invalidate the primary video evidence.
         profile.update(parse_status="decode-failed", error=str(exc)[:120])
     return profile
 
@@ -2605,12 +2604,12 @@ def build_image_record(
         header_status == "skipped-too-large" and not header.get("width")
         and content_format in DECODABLE_IMAGE_FORMATS and pillow_image() is not None
     ):
-        # A recognized format with an unreadable bounded header is still an
-        # unreadable image. Do not enter the decoder to classify it.
+        # WHY: A recognized format with unreadable header dimensions cannot be classified
+        # safely by decoding pixels before the size check.
         header_status = "decode-failed"
         header["error"] = "Image dimensions could not be read from the header"
-    # Header-only size check first in every profile: a small file can hold a huge canvas (memory
-    # guard). The evidence profile's header read above already applied it.
+    # WHY: A small artifact can declare a huge pixel canvas, so every profile checks the
+    # header before decoding. The evidence profile already applied the guard above.
     header_size = (
         header_pixel_size(resolved) if header_status is None and content_format in DECODABLE_IMAGE_FORMATS else None
     )

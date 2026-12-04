@@ -804,8 +804,7 @@ function RecordSection({
   const json = JSON.stringify(isPlainObject(row?.fields.details) ? row?.fields.details : fields, null, 2);
   // A `view=list` grid row until its full record is loaded: say what is missing, never copy it as the record.
   const partial = useFullRecordStatus(row, runId);
-  // The event-log sheet also takes the per-file, chunk, summary and derived rows of the `eventlog` kind;
-  // only a single event (or its detection) gets an explanation and a time-source note.
+  // WHY: File, chunk and summary artifacts share the event-log sheet but do not carry one event's timestamp provenance.
   const singleEvent =
     row?.ref.collection !== "artifacts" ||
     row.artifactType === "eventlog-event" ||
@@ -888,13 +887,17 @@ function RecordSection({
       {hasEventRecord(row?.artifactType, fields) ? <RecordXml fields={fields} /> : null}
       {layout.provenance.length ? (
         <details className="viewer-details meta-record-group" data-testid="record-provenance">
-          <summary>레코드 출처 {layout.provenance.length}개</summary>
+          <summary data-testid="record-section.button.provenance">
+            레코드 출처 {layout.provenance.length}개
+          </summary>
           <EntryList entries={layout.provenance} fields={fields} runId={runId} columns={columns} />
         </details>
       ) : null}
       {layout.other.length ? (
         <details className="viewer-details meta-record-group" data-testid="record-other">
-          <summary>기타 필드 {layout.other.length}개</summary>
+          <summary data-testid="record-section.button.other-fields">
+            기타 필드 {layout.other.length}개
+          </summary>
           <EntryList entries={layout.other} fields={fields} runId={runId} columns={columns} />
         </details>
       ) : null}

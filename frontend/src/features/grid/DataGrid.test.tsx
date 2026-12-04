@@ -332,6 +332,7 @@ describe("DataGrid keyboard", () => {
       "grid.row.excluded",
       "grid.row.include-in-report",
       "grid.row.bookmark",
+      "grid.row.tag",
       "grid.menu.pivot",
       "grid.menu.advanced",
     ]);
@@ -346,7 +347,15 @@ describe("DataGrid keyboard", () => {
       within(advanced)
         .getAllByRole("menuitem")
         .map((i) => i.dataset.command),
-    ).toEqual(["grid.menu.back", "grid.openHex", "grid.copyPath", "grid.showInTimeline", "grid.row.ocr"]);
+    ).toEqual([
+      "grid.menu.back",
+      "grid.openHex",
+      "grid.copyPath",
+      "grid.showInTimeline",
+      "grid.row.ocr",
+      // 한 행만 추출: 떠 있는 막대는 두 행 이상일 때만 나오므로 여기가 유일한 길이다.
+      "grid.row.extract",
+    ]);
     const ocr = within(advanced)
       .getAllByRole("menuitem")
       .find((i) => i.dataset.command === "grid.row.ocr") as HTMLElement;
@@ -408,9 +417,9 @@ describe("DataGrid keyboard", () => {
     expect(button.getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(button);
     const menu = await screen.findByRole("menu", { name: "행 메뉴" });
-    // 3 row actions + 5 review marks + 피벗… + 고급… (+ contextual entries that apply): the
-    // 9 pivots and the 4 rarer actions are one level in (console complexity review: 21 entries).
-    expect(within(menu).getAllByRole("menuitem")).toHaveLength(10);
+    // 3 row actions + 6 review marks(태그 포함) + 피벗… + 고급… (+ contextual entries that apply):
+    // the 9 pivots and the 5 rarer actions (추출 포함) are one level in.
+    expect(within(menu).getAllByRole("menuitem")).toHaveLength(11);
     const trigger = screen.getAllByRole("button", { name: "행 메뉴" })[1] as HTMLButtonElement;
     expect(trigger.getAttribute("aria-expanded")).toBe("true");
     expect(trigger.getAttribute("aria-controls")).toBe(menu.id);
@@ -752,4 +761,18 @@ describe("DataGrid scale", () => {
     await waitFor(() => expect(screen.getByText(/페이지 1\/1,127/)).toBeTruthy());
     expect(screen.getByText(/총 281,595건/)).toBeTruthy();
   });
+});
+
+it("drags a file column by its mapped resize selector", async () => {
+  const { features } = JSON.parse(readFileSync(join(process.cwd(), "feature-map.json"), "utf8"));
+  const selector = features["grid-resize-{id}"]?.selector.testId;
+  expect(selector).toBe("grid-resize-{id}");
+  await renderFiles(2);
+  const header = screen.getByRole("columnheader", { name: /크기/ });
+  const handle = within(header).getByTestId(selector.replace("{id}", header.dataset.col));
+  const width = parseFloat(header.style.width);
+  fireEvent.mouseDown(handle, { clientX: 100 });
+  fireEvent.mouseMove(document, { clientX: 130 });
+  fireEvent.mouseUp(document);
+  expect(parseFloat(header.style.width)).toBe(width + 30);
 });

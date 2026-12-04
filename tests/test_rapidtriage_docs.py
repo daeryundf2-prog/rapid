@@ -62,7 +62,7 @@ def write_minimal_pdf(path: Path, text: str) -> None:
 
 
 def write_minimal_xlsx(path: Path, text: str) -> None:
-    # Shared strings only: no worksheet part, so search must still find the strings.
+    # WHY: A ZIP with only the shared-strings part checks that search can recover text without any worksheet references.
     with zipfile.ZipFile(path, "w") as archive:
         archive.writestr("xl/sharedStrings.xml", f"<sst><si><t>{text}</t></si></sst>")
 
@@ -234,7 +234,7 @@ class RapidTriageDocsTests(unittest.TestCase):
             result = run_docs_search(path.parent, ["InvoiceTotal"])
             preview, _ = extract_redacted_text(path, "xlsx", include_layout=True)
 
-        # Text no cell references (left over from earlier edits) is still evidence for keyword search.
+        # WHY: Unreferenced strings can survive earlier edits and still provide evidence for keyword search.
         self.assertEqual(text.split(), ["Quarter", "SUM(InvoiceTotal)", "42", "Memo", "Unused"])
         self.assertEqual([Path(hit["path"]).name for hit in result["results"]], ["ledger.xlsx"])
         self.assertEqual(

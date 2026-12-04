@@ -1,6 +1,6 @@
 /**
- * 시간 개요 띠 under a 계열 condition (review #125 round 4): the strip counts every family (the
- * histogram takes no row conditions), so with `family=` its total says so beside the grid's own.
+ * WHY: The histogram schema does not apply row conditions, so its total must be distinguished
+ * from the grid's family-filtered total.
  */
 import { cleanup, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";

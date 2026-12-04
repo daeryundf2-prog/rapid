@@ -48,6 +48,17 @@ def reset_hash_cache() -> None:
     ).hexdigest()
 
 
+def read_hashed_bytes(path: Path, *, max_bytes: int | None = None) -> tuple[bytes, str]:
+    """Read one immutable byte snapshot for both content hashes and an in-memory evidence parser."""
+    if max_bytes is not None and max_bytes < 0:
+        raise ValueError("negative evidence snapshot byte limit")
+    with collection_index.open_content(path) as stream:
+        data = stream.read() if max_bytes is None else stream.read(max_bytes + 1)
+    if max_bytes is not None and len(data) > max_bytes:
+        raise ValueError("evidence snapshot exceeds parser byte limit")
+    return data, hashlib.sha256(data).hexdigest()
+
+
 def compute_hashes_fresh(
     path: Path, *, chunk_size: int = 8 * 1024 * 1024, algorithms: tuple[str, ...] = HASH_ALGORITHMS
 ) -> dict[str, str]:
@@ -77,15 +88,14 @@ PrefetchedHashes = tuple[HashCacheKey, Future[dict[str, str]]]
 
 def prefetch_hashes(path: Path, pool: Executor, algorithms: tuple[str, ...]) -> PrefetchedHashes | None:
     """Start a cold digest read. The consumer records cache accesses in evidence order."""
-    # Indexed reads must use the collection's checked descriptor, not a worker
-    # opening the pathname outside the active collection context.
+    # WHY: indexed evidence reads require the collection's checked descriptor, unavailable to the worker.
     if collection_index.index_for(path) is not None:
         return None
     resolved = path.expanduser().resolve()
     try:
         key = hash_cache_key(resolved, resolved.stat())
     except OSError:
-        return None  # The ordered consumer handles a missing or unreadable source.
+        return None  # WHY: the ordered consumer reports missing evidence at its original position.
     if all(name in _HASH_CACHE.get(key, {}) for name in algorithms):
         return None
     return key, pool.submit(compute_hashes_fresh, resolved, algorithms=algorithms, chunk_size=1024 * 1024)

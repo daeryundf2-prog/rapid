@@ -456,7 +456,7 @@ describe("CaseDashboard 사건 개요 (F6/F7/F9)", () => {
     const route = useAppStore.getState().route;
     expect(route.collection).toBe("timeline");
     expect(route.from).toBe("2026-10-12T00:00:00.000Z");
-    // Second precision includes sub-millisecond events in the day's last second on the server.
+    // WHY: A second-precision upper bound includes fractional timestamps in the day's final second.
     expect(serverUpperBound(route.to)).toBe("2026-10-12T23:59:59Z");
   });
 

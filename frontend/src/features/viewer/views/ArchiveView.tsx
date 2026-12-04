@@ -101,6 +101,7 @@ export function ArchiveView({ runId, preview, onOpenPath }: ArchiveViewProps) {
       {/* 안에 뭐가 들어 있나: counted over the whole archive, filter or not. Each is a filter. */}
       <div className="archive-kinds" data-testid="archive-kinds">
         <button
+          data-testid="archive-view.button.narrow"
           type="button"
           className="viewer-button"
           aria-pressed={kind === ""}
@@ -112,6 +113,7 @@ export function ArchiveView({ runId, preview, onOpenPath }: ArchiveViewProps) {
           .sort((a, b) => b[1] - a[1])
           .map(([id, count]) => (
             <button
+              data-testid="archive-view.button.narrow-2"
               key={id}
               type="button"
               className="viewer-button"
@@ -138,6 +140,7 @@ export function ArchiveView({ runId, preview, onOpenPath }: ArchiveViewProps) {
           {offset > 0 || hasNext ? (
             <>
               <button
+                data-testid="archive-view.button.set-offset"
                 type="button"
                 className="viewer-button"
                 disabled={offset === 0}
@@ -146,6 +149,7 @@ export function ArchiveView({ runId, preview, onOpenPath }: ArchiveViewProps) {
                 이전 {ARCHIVE_PAGE}개
               </button>
               <button
+                data-testid="archive-view.button.set-offset-2"
                 type="button"
                 className="viewer-button"
                 disabled={!hasNext}

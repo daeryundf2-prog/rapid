@@ -1,13 +1,7 @@
 /**
- * Quick time ranges anchored on the case's own events (craft-study S2), replacing 오늘 / 최근 1 ·
- * 7 · 30일 that ended at the clock: a past case (events 2026-10-18 … 26, opened on 11-29) got
- * nothing from "최근 7일". The ranges are 사건 전체 · 가장 붐빈 날 · 첫 / 마지막 활동 날, one chip
- * per active day, and 커서 ±5분 / ±1시간 / ±1일 around the grid's focused row.
- *
- * The days are the 날짜별 활동 days of the intake overview (`activityBars`: display-zone days, a
- * month past 62 days, the server buckets themselves when they cross a day). Day and month bounds
- * are minute bounds like every other range (`minuteBound`: a `to` covers its whole minute); odd
- * server buckets and the cursor spans are exact instants.
+ * WHY: A past case needs ranges anchored to its evidence timestamps, not the current clock.
+ * Reuse the intake overview's display-zone bins, preserving exact timestamps when the histogram
+ * buckets cross a calendar boundary.
  */
 
 import { formatTimestamp, minuteBound, type TimezoneChoice, zoneShort } from "../../utils/time";
@@ -17,33 +11,27 @@ import { timeWindow } from "./rowConditions";
 
 export interface QuickRange {
   id: string;
-  /** "사건 전체" · "가장 붐빈 날" · "10-22 (목)". */
   label: string;
-  /** What the range covers: "10-18 (토) – 10-26 (일)" · "10-22 (목)"; "" for a day chip. */
   detail: string;
   from: string;
   to: string;
-  /** Timeline events inside (from the histogram). */
   count: number;
 }
 
 export interface CaseRanges {
-  /** 사건 전체 · 가장 붐빈 · 첫 활동 · 마지막 활동 (fewer when they coincide). */
   ranges: QuickRange[];
-  /** One chip per day (month) with events; empty when the bars are raw server ranges. */
+  /** WHY: Raw histogram ranges can cross local midnight and do not represent calendar-day timestamps. */
   days: QuickRange[];
   total: number;
-  /** "range": the server buckets cross display-zone days, so there are no day presets. */
   unit: Activity["unit"];
 }
 
 const UNIT_WORD: Record<Activity["unit"], string> = { day: "날", month: "달", range: "구간" };
 
 /**
- * Bounds of `[startMs, endMs)` with a `to` the server reads as covering exactly up to `endMs`:
- * the last minute (`…T14:59Z`) when both edges sit on a minute (display-zone days, months), else
- * the last second (`…T00:04:32Z`, the server's second-precision `to`) — a server bucket of odd
- * width (301 s) must neither pull in the seconds around it nor drop a fraction of its last second.
+ * WHY: The server interprets a minute- or second-precision upper bound as the whole unit.
+ * Preserve the exclusive end of the timestamp span; rounding an odd-width bucket to minutes
+ * would pull timestamps from neighboring buckets or drop fractions of its final second.
  */
 function bounds(startMs: number, endMs: number): { from: string; to: string } {
   if (startMs % 60_000 === 0 && endMs % 60_000 === 0)
@@ -64,7 +52,6 @@ function barRange(id: string, label: string, bar: ActivityBar, withDetail = true
   };
 }
 
-/** Quick ranges of a case from its timeline histogram, read in the display zone `tz`. */
 export function caseRanges(payload: TimelineHistogramPayload | undefined, tz: TimezoneChoice): CaseRanges {
   const activity = activityBars(payload, tz);
   const active = activity.bars.filter((bar) => bar.count > 0);
@@ -81,7 +68,6 @@ export function caseRanges(payload: TimelineHistogramPayload | undefined, tz: Ti
       ...bounds(first.startMs, last.endMs),
     },
   ];
-  // One active day: 사건 전체 is that day already.
   if (first !== last) {
     ranges.push(barRange("busiest", `가장 붐빈 ${word}`, activity.busiest));
     ranges.push(barRange("first", `첫 활동 ${word}`, first));
@@ -107,22 +93,21 @@ export const CURSOR_SPANS: readonly CursorSpan[] = [
 ];
 
 /**
- * `atMs` ± `spanMs` as exact instants, like the viewer's 타임라인 ±5분 pivot: a minute bound would
- * stretch "±5분" by up to a minute on each side.
+ * WHY: Minute rounding stretches the requested window beyond the cursor timestamp's exact offset.
  */
 export function cursorRange(atMs: number, spanMs: number): { from: string; to: string } {
   return { from: new Date(atMs - spanMs).toISOString(), to: new Date(atMs + spanMs).toISOString() };
 }
 
-/** "10-22 14:03:27 KST": the cursor row's time in the display zone, its zone at that instant (DST). */
+/** WHY: Use the UTC offset at the cursor timestamp so repeated wall-clock times stay distinguishable. */
 export function cursorLabel(atMs: number, tz: TimezoneChoice): string {
   const date = new Date(atMs);
   return `${formatTimestamp(date, tz, { precision: "second" }).slice(5)} ${zoneShort(tz, date)}`;
 }
 
 /**
- * The filter's range selects what `range` selects: the same start and the same exclusive end, each
- * `to` read at the precision it is written in (`14:59Z` covers the minute, `14:59:00.000Z` does not).
+ * WHY: The timestamp format controls which rows are included: `14:59Z` covers the whole minute,
+ * while `14:59:00.000Z` does not. Compare the effective exclusive ends.
  */
 export function isRange(
   from: string | undefined,

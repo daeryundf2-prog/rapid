@@ -42,8 +42,8 @@ class MediaCheckpointTests(unittest.TestCase):
         self.assertNotEqual(current["artifacts-media-image"], prior)
 
     def test_checkpoints_before_the_derived_media_semantics_are_recollected(self):
-        # A legacy (pre-profile) or full checkpoint carries the same options as today's full run,
-        # but its derived fields (16-bit pixels, the pixel guard) meant something else.
+        # WHY: The legacy checkpoint options match today's full profile, but the derived artifact
+        # fields predate the current 16-bit pixel handling and pixel guard.
         source = {"evidence_identity": {"source_path": "fixture"}, "input_fingerprint": "fixture-fingerprint"}
         legacy_media = build_stage_reuse_binding(**source, options={
             "kind": "media-image", "input_kind": "folder", "rule_set": None, "collector_options": {},
@@ -91,7 +91,7 @@ class MediaCheckpointTests(unittest.TestCase):
             root.mkdir()
             (root / "broken.jpg").write_bytes(b"\xff\xd8\xffsynthetic broken JPEG")
             output = Path(tmp) / "output"
-            # Genuinely missing Pillow (media.pillow_image() retries the import).
+            # WHY: Block the import too so the original artifact records unverified dimensions, not late Pillow availability.
             with patch.object(media, "Image", None), patch.dict(sys.modules, {"PIL": None, "PIL.Image": None}):
                 first = run_triage_mode(root, mode="fraud", output_dir=output, case_db=False)
             path = Path(first["outputs"]["artifacts_media-image"])
@@ -99,7 +99,7 @@ class MediaCheckpointTests(unittest.TestCase):
             old_row, = iter_payload_records(payload, payload_path=path, expand=True)
             self.assertEqual(old_row["details"]["decode_status"], "skipped-dimensions-unverified")
 
-            # Stamp the pre-fix binding, retaining the actual evidence identity and fingerprint.
+            # WHY: Keep the evidence identity and fingerprint fixed so only the old header policy can invalidate the checkpoint.
             fingerprint = json.loads(Path(first["outputs"]["fingerprint"]).read_bytes())
             payload["stage_reuse"] = build_stage_reuse_binding(
                 evidence_identity=fingerprint["evidence_identity"], input_fingerprint=fingerprint["fingerprint"],

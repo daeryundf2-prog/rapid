@@ -303,7 +303,7 @@ class RapidTriageApiTests(unittest.TestCase):
             self.assertIn('$["Work"][0]["Enabled"]: True', preview["text"])
 
     def test_property_list_preview_labels_dates_as_utc(self) -> None:
-        # plistlib returns naive datetimes holding UTC; a bare wall clock reads as local time.
+        # WHY: plistlib returns naive datetimes that represent UTC; without a label they read as local time.
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "settings.plist"
             for encoding in (plistlib.FMT_XML, plistlib.FMT_BINARY):
@@ -349,7 +349,7 @@ class RapidTriageApiTests(unittest.TestCase):
         })
 
     def test_redacted_jsonl_preview_stays_structured_without_source_line_numbers(self) -> None:
-        # Masking a PEM block collapses lines, so record numbers would not match the source.
+        # WHY: Masking a multiline PEM block shifts JSONL line numbers away from those of the source records.
         pem = "-----BEGIN RSA PRIVATE KEY-----\n" + "QUJD" * 20 + "\n-----END RSA PRIVATE KEY-----"
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "events.jsonl"

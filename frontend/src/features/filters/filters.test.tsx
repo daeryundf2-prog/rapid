@@ -28,7 +28,7 @@ function row(over: Partial<GridRow> & { title: string }, fields: Record<string, 
 
 const HASH = "#/case/r1/files";
 
-/** The 사건 기간 quick ranges are the timeline listing's (its events are what they count). */
+/** WHY: Only the timeline listing filters the same timestamp population as the case quick ranges. */
 function onTimeline() {
   window.location.hash = "#/case/r1/timeline";
   useAppStore.setState({ route: parseHash("#/case/r1/timeline") });
@@ -38,7 +38,6 @@ beforeEach(() => {
   window.location.hash = HASH;
   useAppStore.setState({ route: parseHash(HASH) });
   useFilterStore.setState({ filters: EMPTY_FILTERS, report: null });
-  // The 조건 panel's quick ranges read the case's timeline histogram: one hour of events.
   installFetch({
     "timeline-histogram": () =>
       jsonResponse({

@@ -3,9 +3,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 
-// craft-study S1 (review #125): the 계열 개요 bars stay inside their column (merged spans when it
-// is narrow) and read at 3:1, a long count keeps one line, 결과 없는 계열 counts what the tree hides,
-// and 타임라인에서 보기 opens that family's events of the span — the timeline total is the bar's count.
 const TOKEN = "e2e-token";
 const HEADERS = { "X-RapidTriage-Token": TOKEN };
 
@@ -27,9 +24,8 @@ const HOUR = 3_600_000;
 const START = Date.parse("2026-01-01T00:00:00Z");
 
 /**
- * A long synthetic case for `group=kind`: 240 six-hour buckets (60 days) that cross KST midnight,
- * so the axis is 240 range bars (the review's 50–60-day case). 브라우저 varies bucket to bucket
- * (non-peak bars), 파일 is 300,447 events, 문서 has its 5 events in the very last bucket.
+ * WHY: Six-hour buckets cross KST midnight so this fixture retains all 240 timestamp spans.
+ * The last bucket holds the only document events, making a clipped last bar detectable.
  */
 function wideHistogram() {
   const buckets = Array.from({ length: 240 }, (_, index) => {
@@ -97,7 +93,6 @@ const SIZES: ReadonlyArray<readonly [number, number]> = [
 for (const [width, height] of SIZES) {
   test(`S1 family bars stay inside their column (${width})`, async ({ page }) => {
     await page.setViewportSize({ width, height });
-    // 240 range bars: past the column's room at both widths (~168 at 1440, ~110 at 390).
     const section = await openIntake(page, "Asia/Seoul", { wide: true });
     const rows = await section.evaluate((root) =>
       [...root.querySelectorAll("[data-testid=dash-family]")].map((row) => {
@@ -107,7 +102,6 @@ for (const [width, height] of SIZES) {
         const lastDrawn = drawn.filter((bar) => bar.getBoundingClientRect().height > 0).at(-1);
         return {
           name: row.querySelector(".dash-family-name")?.textContent,
-          // How far the last bar slot and the last drawn bar end past the column (> 0: cut or over).
           lastSlot: Math.round((drawn.at(-1)?.getBoundingClientRect().right ?? 0) - edge),
           lastDrawn: Math.round(
             (lastDrawn?.getBoundingClientRect().right ?? Number.POSITIVE_INFINITY) - edge,
@@ -118,14 +112,12 @@ for (const [width, height] of SIZES) {
     expect(rows.map((row) => row.name)).toEqual(["파일", "브라우저", "문서"]);
     for (const row of rows) {
       expect(row.lastSlot, `${row.name} last bar slot`).toBeLessThanOrEqual(0);
-      // 문서's only bar is the case's last span: it must be drawn, not cut off.
       expect(row.lastDrawn, `${row.name} last drawn bar`).toBeLessThanOrEqual(0);
     }
   });
 }
 
-// A six-digit count stays on one line inside its own cell (P3-4: the 3rem column wrapped "2,220건"
-// and let "300,447건" spill into the bars).
+// WHY: A six-digit count reproduces the wrap and spill into the timestamp bars seen in #125.
 test("S1 a family's six-digit count keeps one line in its cell", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const section = await openIntake(page, "Asia/Seoul", { wide: true });
@@ -154,8 +146,7 @@ test("S1 결과 없는 계열 counts the families the evidence tree hides as emp
   expect(dashboard).toBe(tree);
 });
 
-// Every drawn bar, not only each row's peak, reads at >= 3:1 on the surface under it (WCAG 1.4.11;
-// review #125 P3-2: the non-peak bars' opacity .55 left light 2.38:1 and dim 2.51:1).
+// WHY: WCAG 1.4.11 (https://www.w3.org/TR/WCAG22/#non-text-contrast) applies to non-peak bars too; #125 measured 2.38:1 on light and 2.51:1 on dim.
 for (const mode of ["light", "dim", "dark", "cvd", "hc-dark", "hc-light"]) {
   test(`S1 family bars read at 3:1 on their surface (${mode})`, async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -177,7 +168,6 @@ for (const mode of ["light", "dim", "dark", "cvd", "hc-dark", "hc-light"]) {
         .filter((bar) => bar.getBoundingClientRect().height > 0)
         .map((bar) => {
           const fill = rgba(getComputedStyle(bar).backgroundColor);
-          // The bar's own alpha times its and its ancestors' opacity, down to the first painted surface.
           let alpha = fill.alpha;
           let surface = [255, 255, 255];
           for (let node: HTMLElement | null = bar; node; node = node.parentElement) {
@@ -220,7 +210,7 @@ test("S2 quick ranges disclose case-wide counts while retaining the chosen famil
   const base = mkdtempSync(join(tmpdir(), "rt-v2-e2e-filtered-case-ranges-"));
   try {
     const root = join(base, "evidence");
-    // The stock sample contains only browser timeline events. Add a separate family.
+    // WHY: The stock sample has only browser timestamp events; a second family makes the pivot filter observable.
     cpSync(join(sampleDir, "evidence"), root, { recursive: true });
     const logs = join(root, "Windows", "System32", "winevt", "Logs");
     mkdirSync(logs, { recursive: true });

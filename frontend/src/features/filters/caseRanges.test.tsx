@@ -1,7 +1,5 @@
 /**
- * craft-study S2: quick ranges anchored on the case's events. Regression: the old presets
- * (오늘 · 최근 1 / 7 / 30일) ended at the clock, so on a past case (events 2026-10-18 … 26, opened
- * 2026-11-29) every one of them selected zero events.
+ * WHY: Wall-clock presets returned no evidence when a case was opened a month after its last event.
  */
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -18,7 +16,6 @@ import { EMPTY_FILTERS, rowMatchesFilters, timeRangeText } from "./filterModel";
 import { useFilterStore } from "./filterStore";
 
 const HOUR = 3_600_000;
-/** The synthetic case: events 2026-10-18 08:02 KST … 2026-10-26 23:30 KST, busiest on 10-22. */
 const EVENTS: readonly string[] = [
   "2026-10-17T23:02:48Z",
   ...Array.from({ length: 5 }, () => "2026-10-22T05:10:00Z"),
@@ -29,8 +26,7 @@ const EVENTS: readonly string[] = [
 ];
 
 /**
- * Server buckets over the events, as GET …/timeline-histogram returns them: hourly by default, or
- * `width` ms from `origin` (the server widens odd spans to buckets like 301 s).
+ * WHY: Mirror the histogram schema's bucket widths, including non-minute widths such as 301 s.
  */
 function histogramOf(events: readonly string[], width = HOUR, origin?: number): TimelineHistogramPayload {
   const times = events.map((at) => Date.parse(at));
@@ -78,7 +74,6 @@ describe("caseRanges", () => {
       ["첫 활동 날", "10-18 (일)", 1],
       ["마지막 활동 날", "10-26 (월)", 1],
     ]);
-    // KST days: 10-22 00:00 KST = 10-21 15:00Z; the `to` minute covers the day's last minute.
     expect(ranges[1]).toMatchObject({ from: "2026-10-21T15:00Z", to: "2026-10-22T14:59Z" });
     expect(days.map((d) => [d.label, d.count])).toEqual([
       ["10-18 (일)", 1],
@@ -86,7 +81,6 @@ describe("caseRanges", () => {
       ["10-24 (토)", 2],
       ["10-26 (월)", 1],
     ]);
-    // Every range selects exactly the events it counts.
     for (const range of [...ranges, ...days]) expect(selected(range.from, range.to)).toBe(range.count);
   });
 
@@ -97,8 +91,7 @@ describe("caseRanges", () => {
   });
 
   it("odd-width server buckets keep their exact edges: a range selects exactly what it counts", () => {
-    // 301 s buckets; one crosses UTC midnight, so the bars are the server buckets themselves.
-    // The busiest bucket starts at 00:04:33 — a minute bound would pull in the 00:04:32 event.
+    // WHY: A 301 s bucket crosses UTC midnight; rounding the following start to a minute would include the previous bucket's 00:04:32 timestamp.
     const events = [
       "2026-10-21T22:00:00Z",
       "2026-10-22T00:04:32Z",
@@ -112,8 +105,7 @@ describe("caseRanges", () => {
     expect(days).toEqual([]);
     const busiest = ranges.find((r) => r.id === "busiest");
     expect(busiest?.count).toBe(2);
-    // The bucket's last whole second as a second-precision `to`: the server includes that entire
-    // second (no fraction of 00:09:33 dropped), nothing past it.
+    // WHY: Second precision includes fractional timestamps in the bucket's last second without including the next second.
     expect(busiest).toMatchObject({ from: "2026-10-22T00:04:33.000Z", to: "2026-10-22T00:09:33Z" });
     for (const range of ranges) expect(selected(range.from, range.to, rowsOf(events))).toBe(range.count);
   });
@@ -124,7 +116,7 @@ describe("caseRanges", () => {
     expect(five).toEqual({ from: "2026-10-22T05:05:27.000Z", to: "2026-10-22T05:15:27.000Z" });
     const around = rowsOf(["2026-10-22T05:05:10Z", "2026-10-22T05:10:27Z", "2026-10-22T05:15:40Z"]);
     expect(selected(five.from, five.to, around)).toBe(1);
-    // New York's repeated hour: the same wall clock, two zones.
+    // WHY: During New York's repeated hour the same wall clock identifies two timestamps with different offsets.
     expect(cursorLabel(Date.parse("2026-11-01T05:30:00Z"), "America/New_York")).toBe("11-01 01:30:00 EDT");
     expect(cursorLabel(Date.parse("2026-11-01T06:30:00Z"), "America/New_York")).toBe("11-01 01:30:00 EST");
   });
@@ -134,11 +126,9 @@ describe("caseRanges", () => {
     expect(timeRangeText("2026-10-22T05:05:27.000Z", "2026-10-22T05:15:27.000Z", tz)).toBe(
       "2026-10-22 14:05:27 ~ 14:15:27 KST",
     );
-    // Only the end edited to a minute: it covers that whole minute.
     expect(timeRangeText("2026-10-22T05:05:27.000Z", "2026-10-22T05:16Z", tz)).toBe(
       "2026-10-22 14:05:27 ~ 14:16:59 KST",
     );
-    // Whole minutes (and a brush's `…:59.999Z` end) stay minutes.
     expect(timeRangeText("2026-10-21T15:00Z", "2026-10-22T14:59Z", tz)).toBe("2026-10-22 00:00 ~ 23:59 KST");
     expect(timeRangeText("2026-10-21T15:00:00.000Z", "2026-10-22T14:59:59.999Z", tz)).toBe(
       "2026-10-22 00:00 ~ 23:59 KST",
@@ -148,7 +138,7 @@ describe("caseRanges", () => {
   it("isRange compares what the bounds select, at the precision each `to` is written in", () => {
     const day = { from: "2026-10-21T15:00Z", to: "2026-10-22T14:59Z" };
     expect(isRange("2026-10-21T15:00:00.000Z", "2026-10-22T14:59Z", day)).toBe(true);
-    // A shared link ending at the minute's first millisecond selects less than the whole minute.
+    // WHY: A shared-link timestamp with millisecond precision selects less than the same minute-precision bound.
     expect(isRange("2026-10-21T15:00Z", "2026-10-22T14:59:00.000Z", day)).toBe(false);
     expect(isRange(undefined, "2026-10-22T14:59Z", day)).toBe(false);
   });
@@ -156,7 +146,6 @@ describe("caseRanges", () => {
 
 describe("조건 panel quick ranges on a past case", () => {
   beforeEach(() => {
-    // Opened 2026-11-29, a month after the last event: "now"-anchored ranges would be empty.
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-11-29T01:00:00Z"));
     const hash = "#/case/r1/timeline?tz=Asia%2FSeoul";
@@ -196,7 +185,6 @@ describe("조건 panel quick ranges on a past case", () => {
       act(() => useFilterStore.getState().patchFilters({ from: undefined, to: undefined }));
       fireEvent.click(button);
       const { from, to } = useFilterStore.getState().filters;
-      // Named per button so a failure says which range came back empty.
       const name = button.getAttribute("aria-label") ?? button.textContent;
       expect({ name, selected: selected(from, to) }).not.toEqual({ name, selected: 0 });
     }
@@ -211,7 +199,6 @@ describe("조건 panel quick ranges on a past case", () => {
       to: "2026-10-22T14:59Z",
     });
     await waitFor(() => expect(busiest.getAttribute("aria-pressed")).toBe("true"));
-    // The day chip of 10-22 is the same range: pressed too.
     expect(within(group).getByRole("button", { name: "10-22 (목) 8건" }).getAttribute("aria-pressed")).toBe(
       "true",
     );
@@ -236,10 +223,8 @@ describe("조건 panel quick ranges on a past case", () => {
       from: "2026-10-22T04:10:00.000Z",
       to: "2026-10-22T06:10:00.000Z",
     });
-    // 05:10 ×5 inside, 06:20 outside.
     const { from, to } = useFilterStore.getState().filters;
     expect(selected(from, to)).toBe(5);
-    // Exact instants: the chip names the seconds, so it never claims rows of the edge minutes.
     expect(
       screen.getByRole("button", { name: "시간 2026-10-22 13:10:00 ~ 15:10:00 KST 조건 제거" }),
     ).toBeTruthy();
@@ -249,7 +234,6 @@ describe("조건 panel quick ranges on a past case", () => {
     const group = await openPanel();
     focus(rows[1] ?? null);
     fireEvent.click(spanButton(group, "±5분"));
-    // The list refreshed and its focus clamped to another row (06:20).
     focus(rows[7] ?? null);
     await waitFor(() => expect(spanButton(group, "±5분").getAttribute("aria-pressed")).toBe("true"));
     expect(cursorGroup(group).textContent).toContain("커서 10-22 15:20:00 KST ±");
@@ -271,14 +255,13 @@ describe("조건 panel quick ranges on a past case", () => {
   });
 
   it("a cursor range restored from the URL (reload) is pressed on the live cursor and clears", async () => {
-    // Applied before a reload: only the URL bounds are left; the grid's cursor is the same row.
+    // WHY: After reload only URL timestamps remain; the live cursor is needed to recover the anchor.
     act(() =>
       useFilterStore.getState().patchFilters(cursorRange(Date.parse("2026-10-24T01:00:00Z"), 300_000)),
     );
     const group = await openPanel();
     focus(rows[9] ?? null);
     await waitFor(() => expect(spanButton(group, "±5분").getAttribute("aria-pressed")).toBe("true"));
-    // The examiner then moves the cursor to another row: the press still clears the range.
     focus(rows[10] ?? null);
     expect(spanButton(group, "±5분").getAttribute("aria-pressed")).toBe("true");
     fireEvent.click(spanButton(group, "±5분"));
@@ -287,7 +270,7 @@ describe("조건 panel quick ranges on a past case", () => {
 
   it("no cursor from a row the grid no longer names, or from a wall clock of undetermined zone", async () => {
     const group = await openPanel();
-    // An empty list clears the focus key but keeps the last row object (maybe another case's).
+    // WHY: A cleared row identity invalidates the retained row object, which may be from another case.
     act(() => useGridLocalStore.setState({ focusedRow: rows[1] ?? null, focusedRowKey: null }));
     expect(spanButton(group, "±5분").disabled).toBe(true);
     const wallClock = makeRow(
@@ -309,7 +292,6 @@ describe("조건 panel quick ranges on a past case", () => {
     expect(within(group).getByTestId("quick-undetermined").textContent).toContain(
       "현지 시각 4건은 시간 범위에 들지 않습니다",
     );
-    // 사건 전체 counts what the list will hold (the zone-undetermined 4 are not in it).
     expect(
       within(group)
         .getByRole("button", { name: /^사건 전체/ })
@@ -319,8 +301,7 @@ describe("조건 panel quick ranges on a past case", () => {
 });
 
 describe("조건 panel outside the timeline listing", () => {
-  // Files, documents, artifacts … filter on their own row times, which the timeline's days do not
-  // describe (review #122 P1: 사건 전체 emptied files 9 → 0): only the cursor spans are offered.
+  // WHY: Those collections filter their own timestamps; timeline-derived bounds emptied the files list in #122.
   afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();
@@ -328,7 +309,6 @@ describe("조건 panel outside the timeline listing", () => {
     window.location.hash = "";
   });
 
-  // The explorers that mount the 조건 panel (the registry explorer has its own key pane).
   for (const collection of ["files", "docs", "artifacts", "search", "analysis", "indicators"]) {
     it(`${collection}: no 사건 기간 ranges or day chips, no histogram request, the reason instead`, () => {
       const hash = `#/case/r1/${collection}`;
