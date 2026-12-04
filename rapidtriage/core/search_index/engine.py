@@ -2044,6 +2044,7 @@ def run_count(
     offset: int,
     budget: Budget,
     review_provider: ReviewProvider | None = None,
+    review_truncated: Callable[[], bool] | None = None,
     hashset_resolver: HashsetResolver | None = None,
 ) -> dict[str, object]:
     """``search/count``: per-term totals (collapsed), domains and first/last time until the budget ends."""
@@ -2069,7 +2070,8 @@ def run_count(
                     _rows, capped = index.materialize(prepared.where, prepared.params)
                     total, first, last = index.connection.execute("SELECT COALESCE(SUM(first), 0), MIN(ts), MAX(ts) FROM temp.m").fetchone()
                     item["count"] = int(total)
-                    item["count_exact"] = not capped and not prepared.regex_unchecked
+                    partial_review = prepared.ctx.uses_review and review_truncated is not None and review_truncated()
+                    item["count_exact"] = not (capped or prepared.regex_unchecked or partial_review)
                     item["first_ts"] = ms_to_iso(first, tz) if first is not None else None
                     item["last_ts"] = ms_to_iso(last, tz) if last is not None else None
                     item["by_domain"] = {

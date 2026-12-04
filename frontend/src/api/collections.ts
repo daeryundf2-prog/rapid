@@ -28,6 +28,7 @@ export interface RawPage {
   rows: RawRow[];
   /** null when the backend cannot tell (never for the paged JSON outputs). */
   total: number | null;
+  reviewMarksTruncated?: boolean;
   indexBuild?: string;
   indexRequestedAt?: number;
   confirmedTotal?: number | null;

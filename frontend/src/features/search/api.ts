@@ -96,6 +96,7 @@ export interface SearchIndexPage {
   readonly rows: RawRow[];
   /** Resumes after this page; null on the last page. */
   readonly nextCursor: string | null;
+  readonly reviewMarksTruncated: boolean;
   readonly confirmedTotal: number | null;
   readonly elapsedMs: number;
   readonly truncated: boolean;
@@ -129,6 +130,11 @@ export async function querySearchIndex(
     indexBuild: indexBuild(body),
     rows: Array.isArray(body.rows) ? body.rows.filter(isRecord) : [],
     nextCursor: typeof page.next_cursor === "string" && page.next_cursor ? page.next_cursor : null,
+    reviewMarksTruncated:
+      body.review_marks_truncated === true ||
+      (body.truncated === true &&
+        typeof body.truncated_reason === "string" &&
+        body.truncated_reason.startsWith("리뷰 표시가 ")),
     confirmedTotal: page.total_exact === true ? numberOf(page.total) : null,
     elapsedMs: numberOf(body.elapsed_ms) ?? 0,
     truncated: body.truncated === true || (page.total_exact === false && numberOf(page.total) !== null),

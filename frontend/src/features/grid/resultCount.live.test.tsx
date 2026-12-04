@@ -653,3 +653,22 @@ it("announces the new filtered result after a rejected sort", async () => {
   expect([shown(), spoken()]).toEqual(["0건", expect.stringMatching(/^0건/)]);
   expect(screen.getByTestId("grid-sort-status").textContent).toMatch(/전체 정렬을 할 수 없습니다/);
 });
+
+it("waits when the review marks used by both search endpoints were limited", async () => {
+  route({ collection: { id: "search" }, search: { keywords: ["review:relevant"], mode: "exact" } });
+  installFetch({
+    "/search/index": () => jsonResponse({ status: "ready", doc_count: 20 }),
+    "/search/count": () => jsonResponse({ items: [{ count: 1, count_exact: true }] }),
+    "/search/query": () =>
+      jsonResponse({
+        rows: [{ doc_id: 1, collection: "artifacts", kind: "eventlog", locator: "/artifacts/0" }],
+        truncated: true,
+        truncated_reason: "리뷰 표시가 50,000건을 넘어 최근 50,000건만 반영했습니다",
+        page: { total: null, total_exact: false, next_cursor: null },
+        elapsed_ms: 7,
+      }),
+  });
+  renderWithClient(view());
+  await settleAnnouncement();
+  expect([aria(), spoken()]).toEqual(["-1", ""]);
+});

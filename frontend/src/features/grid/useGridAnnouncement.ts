@@ -12,8 +12,10 @@ export interface GridCount {
 export function resolveGridCount(
   exactPage: number | null,
   pageCount: number | null,
-  aggregate?: { count: number | null; exact: boolean },
+  aggregate: { count: number | null; exact: boolean } | undefined,
+  reviewLimited: boolean,
 ): GridCount {
+  if (reviewLimited) return { count: pageCount, exact: false, origin: "page" };
   if (exactPage !== null) return { count: exactPage, exact: true, origin: "page" };
   if (aggregate?.count != null) return { count: aggregate.count, exact: aggregate.exact, origin: "count" };
   return { count: pageCount, exact: false, origin: "page" };

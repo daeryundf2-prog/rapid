@@ -470,7 +470,8 @@ export function useCollectionQuery(
     (firstData?.backend === "index" ? firstData.total : null) ??
     confirmed ??
     (currentPages.some((page) => page?.truncated) ? null : serverTotal);
-  const serverCount = resolveGridCount(pageTotal, serverTotal, searchCount);
+  const reviewLimited = currentPages.some((page) => page?.reviewMarksTruncated);
+  const serverCount = resolveGridCount(pageTotal, serverTotal, searchCount, reviewLimited);
   const result = clientFiltering
     ? filteredCount(serverCount, unfilteredRows.length, loadedRows.length)
     : serverCount;
@@ -513,7 +514,7 @@ export function useCollectionQuery(
     def,
     pageSize,
     total,
-    countedTotal: searchCount?.count ?? null,
+    countedTotal: reviewLimited ? null : (searchCount?.count ?? null),
     result,
     fetchingFirstPage: results[0]?.isFetching ?? false,
     pageCount,

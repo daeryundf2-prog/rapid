@@ -65,7 +65,8 @@ async function indexPage(
         page: {
           rows: [],
           total,
-          confirmedTotal: skipped.confirmedTotal,
+          confirmedTotal: skipped.reviewMarksTruncated ? null : skipped.confirmedTotal,
+          reviewMarksTruncated: skipped.reviewMarksTruncated,
           indexBuild: skipped.indexBuild,
           indexRequestedAt,
           offset: query.offset,
@@ -89,7 +90,8 @@ async function indexPage(
       rows: page.rows,
       // The last page fixes the total; before that it comes from the count request.
       total: page.nextCursor || page.truncated ? null : end,
-      confirmedTotal: page.confirmedTotal,
+      confirmedTotal: page.reviewMarksTruncated ? null : page.confirmedTotal,
+      reviewMarksTruncated: page.reviewMarksTruncated,
       indexBuild: page.indexBuild,
       indexRequestedAt,
       offset: query.offset,
