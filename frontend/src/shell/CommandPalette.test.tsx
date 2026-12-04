@@ -123,6 +123,25 @@ describe("CommandPalette", () => {
     expect(document.activeElement).toBe(opener);
   });
 
+  it.each(["keyboard", "pointer"])("keeps focus moved by a command chosen with the %s", (method) => {
+    setup();
+    const region = document.createElement("button");
+    document.body.append(region);
+    act(() => {
+      registerCommand({
+        id: "navigate.focus-fixture",
+        label: "목록으로 포커스 이동",
+        group: "navigate",
+        run: () => region.focus(),
+      });
+    });
+    fireEvent.change(input(), { target: { value: "navigate.focus-fixture" } });
+    if (method === "keyboard") fireEvent.keyDown(input(), { key: "Enter" });
+    else fireEvent.click(screen.getByRole("option", { name: "목록으로 포커스 이동" }));
+
+    expect(document.activeElement).toBe(region);
+  });
+
   it("keeps disabled commands visible with their reason and does not run them", () => {
     setup();
     fireEvent.change(input(), { target: { value: "런 취소" } });
