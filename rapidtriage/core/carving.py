@@ -371,6 +371,7 @@ def run_bounded_carving(
         directory_errors[str(path)] = {
             "reason": f"enumeration-error:{exc}",
             "identity": _directory_identity(path),
+            "allow_discovery": True,
         }
 
     for path in iter_carving_sources(
@@ -407,7 +408,7 @@ def run_bounded_carving(
             if checkpoint_path.is_file():
                 state = _load_checkpoint(
                     checkpoint_path, fingerprint, source_root, source_stamps, max_scan_bytes, source_errors,
-                    allowed_extensions, max_candidates, extract, visited_directories,
+                    allowed_extensions, max_candidates, extract, visited_directories, directory_errors,
                 )
                 scanned_hashes = state["scanned_sha256"]
                 if resume:
@@ -1331,6 +1332,7 @@ def _load_checkpoint(
     checkpoint_path: Path, fingerprint: str, root: Path,
     source_stamps: dict[str, _SourceStamp | None], max_scan_bytes: int, source_errors: dict[str, str],
     extensions: set[str], max_candidates: int, extract: bool, visited_directories: set[Path],
+    directory_errors: dict[str, dict[str, object]],
 ) -> dict[str, object]:
     try:
         state = json.loads(checkpoint_path.read_text(encoding="utf-8"))
@@ -1367,7 +1369,11 @@ def _load_checkpoint(
         recorded_identity = error.get("identity") if isinstance(error, dict) else None
         if path not in visited_directories or not recorded_identity or recorded_identity != _directory_identity(path):
             raise CarvingError(f"cannot resume: cannot verify input directory: {path}")
-        pending_dirs.add(path)
+        if error.get("allow_discovery") is True:
+            pending_dirs.add(path)
+    for name, current_error in directory_errors.items():
+        path = Path(name)
+        current_error["allow_discovery"] = path in pending_dirs or not pending_dirs.isdisjoint(path.parents)
     # WHY: Only a previously unenumerated subtree can reveal new source records on resume.
     for key in source_stamps.keys() - recorded.keys():
         if pending_dirs.isdisjoint((root / key).parents):
