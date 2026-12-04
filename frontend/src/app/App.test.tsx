@@ -90,6 +90,39 @@ function renderApp() {
 }
 
 describe("App shell", () => {
+  it.each(["landing", "palette"])("submits one sample run when started from the %s first", async (first) => {
+    let finish!: (response: Response) => void;
+    const reply = new Promise<Response>((resolve) => {
+      finish = resolve;
+    });
+    const sampleRequest = vi.fn(() => reply);
+    const otherRequests = window.fetch;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
+      url === "/api/sample-case/run" && init?.method === "POST" ? sampleRequest() : otherRequests(url, init),
+    );
+    renderApp();
+    const landingButton = screen.getByRole("button", { name: "샘플" });
+    const chooseFromPalette = () => {
+      fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
+      const input = screen.getByRole("combobox", { name: "명령 또는 검색어" });
+      fireEvent.change(input, { target: { value: "샘플 케이스 실행" } });
+      fireEvent.keyDown(input, { key: "Enter" });
+    };
+
+    if (first === "landing") {
+      fireEvent.click(landingButton);
+      chooseFromPalette();
+    } else {
+      chooseFromPalette();
+      fireEvent.click(landingButton);
+    }
+
+    expect(sampleRequest).toHaveBeenCalledTimes(1);
+    expect(landingButton.getAttribute("aria-busy")).toBe("true");
+    await act(async () => finish(Response.json({ run: { run_id: "sample-run" } })));
+    expect(window.location.hash).toBe("#/case/sample-run/intake");
+  });
+
   it("renders the landmarks, skip link and live status bar", async () => {
     renderApp();
     act(() => useAppStore.getState().navigate({ runId: "run-aaaaaaaa", collection: "files" }));
