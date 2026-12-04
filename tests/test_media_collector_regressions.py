@@ -146,6 +146,21 @@ class MediaCollectorRegressionTests(unittest.TestCase):
         self.assertEqual(still.details["decode_status"], "skipped-too-large")
         self.assertEqual((still.details["width"], still.details["height"]), (4, 3))
 
+    def test_default_webp_profile_uses_native_dimensions_when_pillow_is_unavailable(self):
+        source = self.root / "still.webp"
+        Image.new("RGB", (4, 3), "blue").save(source, lossless=True)
+        if not media.image_decoder_available() or isinstance(media.cv2, media.PillowCv2Compat):
+            self.skipTest("OpenCV is not installed")
+        with patch.object(media, "pillow_image", return_value=None):
+            still, = media.MediaImageProvider().collect(self.root)
+            self.assertTrue(still.details["decoded"])
+            self.assertEqual((still.details["width"], still.details["height"]), (4, 3))
+            with patch.object(media, "IMAGE_MAX_PIXELS", 10):
+                capped, = media.MediaImageProvider().collect(self.root)
+            self.assertFalse(capped.details["decoded"])
+            self.assertEqual(capped.details["decode_status"], "skipped-too-large")
+            self.assertEqual((capped.details["width"], capped.details["height"]), (4, 3))
+
     def test_corrupt_jpeg_header_keeps_unreadable_classification(self):
         source = self.root / "broken.jpg"
         source.write_bytes(b"\xff\xd8\xffsynthetic broken JPEG")

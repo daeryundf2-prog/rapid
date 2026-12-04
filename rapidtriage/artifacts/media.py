@@ -140,10 +140,8 @@ def pixel_limit_reason(size: tuple[int, int] | None) -> str:
 
 
 PARSER_VERSION = "media-image-v6"  # v6: derived color_signature (rgb-mean-2x2)
-# Meaning of the derived media fields (pixels, signatures, decode status) beyond the collector
-# options: v2 = 16-bit pixel normalization, the header pixel guard in every profile, the profile
-# aware header policy. Part of the media stage's resume key, so an older checkpoint is recollected.
-DERIVED_SEMANTICS_VERSION = "media-derived-v2"
+# WHY: media checkpoints must refresh WebP evidence decoded without Pillow.
+DERIVED_SEMANTICS_VERSION = "media-derived-v3"
 IMAGE_EXTENSIONS = {
     ".jpg",
     ".jpeg",
@@ -731,17 +729,22 @@ def image_header_profile(path: Path, *, source_size: int, capped: bool, load_pix
             profile.update(width=size[0], height=size[1])
         return profile
     image_module = pillow_image()
+    header_size = header_pixel_size(path)
+    pixel_limit = decode_pixel_limit(image_module) if image_module is not None else IMAGE_MAX_PIXELS
+    over_limit = "skipped-too-large" if capped else "pixel-limit"
+    if header_size is not None:
+        width, height = header_size
+        profile.update(width=width, height=height)
+        if width * height > pixel_limit:
+            profile.update(parse_status=over_limit, reason=f"Image header exceeds the {pixel_limit} pixel limit")
+            return profile
     if image_module is None:
+        if header_size is not None and not load_pixels and image_decoder_available():
+            profile["parse_status"] = "header-read"
+            return profile
         if not capped:
             profile["parse_status"] = "pillow-unavailable"
         profile.setdefault("reason", "Cannot verify image dimensions because Pillow is not installed")
-        return profile
-    pixel_limit = decode_pixel_limit(image_module)
-    over_limit = "skipped-too-large" if capped else "pixel-limit"
-    header_size = header_pixel_size(path)
-    if header_size is not None and header_size[0] * header_size[1] > pixel_limit:
-        profile.update(width=header_size[0], height=header_size[1])
-        profile.update(parse_status=over_limit, reason=f"Image header exceeds the {pixel_limit} pixel limit")
         return profile
     try:
         with open_evidence_image(image_module, path) as image:
