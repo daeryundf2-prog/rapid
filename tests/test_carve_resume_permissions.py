@@ -49,3 +49,18 @@ class CarveResumePermissionTests(unittest.TestCase):
         (self.sub / "late.bin").write_bytes(self.pdf)
         self.assertEqual((self.run_case("--resume", dest="control"), self.count("control")), (2, 1))
         self.assertEqual((self.run_case("--resume"), self.count()), (2, 1))
+
+    def test_replacement_at_pending_filename_is_refused(self):
+        pending = self.sub / "pending.bin"
+        pending.write_bytes(self.pdf)
+        self.sub.chmod(0o444)
+        with os.scandir(self.sub) as entries:
+            original_inode = next(entries).inode()
+        self.assertGreater(original_inode, 0)
+        self.assertEqual((self.run_case(), self.count()), (1, 1))
+        self.assertEqual((self.run_case("--resume"), self.count()), (1, 1))
+        self.sub.chmod(0o700)
+        pending.rename(self.base / "original.bin")
+        pending.write_bytes(self.pdf.replace(b"synthetic", b"replacement"))
+        self.assertNotEqual(pending.stat().st_ino, original_inode)
+        self.assertEqual((self.run_case("--resume"), self.count()), (2, 1))

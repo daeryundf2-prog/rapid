@@ -360,6 +360,7 @@ def run_bounded_carving(
     }
     sources = []
     source_stamps = {}
+    pending_entry_ids = {}
     source_errors = {}
     nested_output = output_dir.is_relative_to(source_root)
     directory_errors: dict[str, dict[str, object]] = {}
@@ -374,7 +375,7 @@ def run_bounded_carving(
             "allow_discovery": True,
         }
 
-    for path in iter_carving_sources(
+    for path, entry in _iter_carving_entries(
         source_root, on_error=enumeration_failed, visited=visited_directories,
         exclude_dir=carved_dir if nested_output and extract else None,
     ):
@@ -391,6 +392,7 @@ def run_bounded_carving(
         except OSError as exc:
             if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.ELOOP) and path.is_symlink():
                 continue
+            pending_entry_ids[key] = _entry_identity(path, entry)
             source_stamps[key] = None
             source_errors[key] = f"stat-error:{exc}"
         sources.append(path)
@@ -408,7 +410,7 @@ def run_bounded_carving(
             if checkpoint_path.is_file():
                 state = _load_checkpoint(
                     checkpoint_path, fingerprint, source_root, source_stamps, max_scan_bytes, source_errors,
-                    allowed_extensions, max_candidates, extract, visited_directories, directory_errors,
+                    allowed_extensions, max_candidates, extract, visited_directories, directory_errors, pending_entry_ids,
                 )
                 scanned_hashes = state["scanned_sha256"]
                 if resume:
@@ -444,6 +446,7 @@ def run_bounded_carving(
             scanned_hashes=scanned_hashes, completed_sources=completed_sources, entries=entries,
             skipped=list(failed.values()), scanned_files=scanned_files, scanned_bytes=scanned_bytes,
             complete=complete, generation=generation, directory_errors=directory_errors,
+            pending_entry_ids=pending_entry_ids,
         )
 
     def save_file(key: str, rows: list, scanned: int, failure=None) -> None:
@@ -1188,17 +1191,56 @@ def iter_carving_sources(
     root: Path, *, on_error: Callable[[OSError], None] | None = None,
     visited: set[Path] | None = None, exclude_dir: Path | None = None,
 ) -> Iterable[Path]:
+    for path, _ in _iter_carving_entries(root, on_error=on_error, visited=visited, exclude_dir=exclude_dir):
+        yield path
+
+
+def _iter_carving_entries(
+    root: Path, *, on_error: Callable[[OSError], None] | None,
+    visited: set[Path] | None, exclude_dir: Path | None,
+) -> Iterable[tuple[Path, os.DirEntry | None]]:
     if root.is_file():
-        yield root
+        yield root, None
         return
-    for directory, dirs, files in os.walk(root, onerror=on_error, followlinks=False):
-        parent = Path(directory)
+    directories = [root]
+    while directories:
+        parent = directories.pop()
+        if os.path.islink(parent):
+            continue
+        try:
+            with os.scandir(parent) as listing:
+                entries = list(listing)
+        except OSError as exc:
+            if on_error:
+                on_error(exc)
+            continue
         if visited is not None:
             visited.add(parent)
-        if exclude_dir is not None and parent == exclude_dir.parent and exclude_dir.name in dirs:
-            dirs.remove(exclude_dir.name)
-        for name in files:
-            yield parent / name
+        children = []
+        for entry in entries:
+            path = parent / entry.name
+            try:
+                is_dir = entry.is_dir()
+            except OSError:
+                is_dir = False
+            if is_dir:
+                if path != exclude_dir:
+                    children.append(path)
+            else:
+                yield path, entry
+        directories.extend(reversed(children))
+
+
+def _entry_identity(path: Path, entry: os.DirEntry | None = None) -> dict[str, int] | None:
+    try:
+        if entry is None:
+            info = path.lstat()
+            device, inode = info.st_dev, info.st_ino
+        else:
+            device, inode = path.parent.stat().st_dev, entry.inode()
+    except OSError:
+        return None
+    return {"device": device, "inode": inode} if inode else None
 
 
 def normalize_extensions(extensions: Sequence[str] | None) -> set[str]:
@@ -1333,6 +1375,7 @@ def _load_checkpoint(
     source_stamps: dict[str, _SourceStamp | None], max_scan_bytes: int, source_errors: dict[str, str],
     extensions: set[str], max_candidates: int, extract: bool, visited_directories: set[Path],
     directory_errors: dict[str, dict[str, object]],
+    pending_entry_ids: dict[str, dict[str, int] | None],
 ) -> dict[str, object]:
     try:
         state = json.loads(checkpoint_path.read_text(encoding="utf-8"))
@@ -1378,10 +1421,17 @@ def _load_checkpoint(
     for key in source_stamps.keys() - recorded.keys():
         if pending_dirs.isdisjoint((root / key).parents):
             raise CarvingError(f"cannot resume: input source changed: {root / key}")
+    previous_ids = state.get("pending_entry_ids", {})
+    if not isinstance(previous_ids, dict):
+        raise CarvingError("cannot resume: invalid pending source identities")
     for key in recorded:
         if key not in source_stamps:
             raise CarvingError(f"cannot resume: input source changed: {root / key}")
-        if recorded[key] != source_stamps[key] and not (key in missing and recorded[key] is None):
+        if recorded[key] is None and key in missing:
+            current_id = pending_entry_ids[key] if key in pending_entry_ids else _entry_identity(root / key)
+            if not current_id or previous_ids.get(key) != current_id:
+                raise CarvingError(f"cannot resume: cannot verify pending input source: {root / key}")
+        elif recorded[key] != source_stamps[key]:
             raise CarvingError(f"cannot resume: input source changed: {root / key}")
     _validate_progress(state, root, extensions, recorded, max_scan_bytes, max_candidates, extract)
     if _replay_progress(checkpoint_path.with_suffix(".jsonl"), state, root):
@@ -1572,6 +1622,7 @@ def _write_checkpoint(
     complete: bool = False,
     generation: str,
     directory_errors: dict[str, dict[str, object]],
+    pending_entry_ids: dict[str, dict[str, int] | None],
 ) -> None:
     state = {
         "schema": CARVE_CHECKPOINT_SCHEMA,
@@ -1580,6 +1631,7 @@ def _write_checkpoint(
         "root": str(root),
         "source_stamps": source_stamps,
         "directory_errors": directory_errors,
+        "pending_entry_ids": pending_entry_ids,
         "scanned_sha256": scanned_hashes,
         "complete": complete,
         "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
