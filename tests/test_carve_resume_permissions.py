@@ -9,6 +9,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
 from rapidtriage.cli import main
+from rapidtriage.core.run.plan import find_task
 
 
 @unittest.skipUnless(os.name == "posix" and os.geteuid() != 0, "requires enforced POSIX permissions")
@@ -105,3 +106,19 @@ class CarveResumePermissionTests(unittest.TestCase):
         self.assertIn("spelling", audit["reason"])
         self.assertIn("new output directory", audit["reason"])
         self.assertEqual(report.read_bytes(), original)
+
+    def test_partial_plan_links_to_carve_report_and_explains_retained_rows(self):
+        self.sub.chmod(0o111)
+        self.assertEqual(self.run_case(), 1)
+        out = self.base / "out"
+        task = find_task(json.loads((out / "rapidtriage-run-plan.json").read_bytes()), "carve")
+        self.assertEqual((task["status"], task["artifact_count"], task["requested_by"]), ("partial", 1, None))
+        with self.subTest(field="output"):
+            self.assertIsInstance(task["output"], dict)
+            details = out / task["output"]["path"]
+            self.assertEqual(details, out / "carving/rapidtriage-carve.json")
+            self.assertIn(str(self.sub), [row["path"] for row in json.loads(details.read_bytes())["skipped"]])
+        with self.subTest(field="markdown"):
+            markdown = (out / "rapidtriage-run-report.md").read_text(encoding="utf-8")
+            self.assertNotIn("취소 시점까지 수집", markdown)
+            self.assertIn(task["reason"], markdown)

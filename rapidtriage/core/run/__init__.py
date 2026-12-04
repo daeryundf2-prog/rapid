@@ -1322,6 +1322,7 @@ def _run_triage_stages(
         finish_stage("carve", {
             "status": "partial" if partial else "completed",
             "artifact_count": carve_payload["summary"]["candidate_count"],
+            "output": {"path": str(carve_output_path.relative_to(output_dir))},
             "reason": reason,
         })
 

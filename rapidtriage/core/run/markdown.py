@@ -158,7 +158,7 @@ def build_plan_section(plan: object) -> str:
         f"- 처리 결과: {PLAN_OUTCOME_TEXT.get(outcome, outcome or '-')}"
         f" (태스크 {tasks.get('total', 0)} · 완료 {tasks.get('completed', 0)} · 일부 {tasks.get('partial', 0)}"
         f" · 건너뜀 {tasks.get('skipped', 0)} · 취소 {tasks.get('cancelled', 0)} · 실패 {tasks.get('failed', 0)})",
-        "- 취소·건너뛰기는 이미 쓴 출력을 지우지 않습니다. 일부 완료 태스크의 행은 취소 시점까지 수집된 것입니다.",
+        "- 일부 완료 태스크의 ‘남은 행’은 저장된 결과의 수입니다.",
         "",
     ]
     if rows:
