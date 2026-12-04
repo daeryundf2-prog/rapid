@@ -6,9 +6,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useToastStore } from "../../components/toastStore";
 import type { GridRow } from "../../contracts/collection";
 import type { CommandContext } from "../../contracts/command";
+import { useAppStore } from "../../state/store";
 import { useAnalysisStore } from "../analysis/store";
+import { useFilterStore } from "../filters/filterStore";
 import { getRegisteredCommand, useGridLocalStore } from "./adapter";
 import { DataGrid } from "./DataGrid";
+import { GridEmptyFilters } from "./GridEmpty";
 import { OCR_SELECTED_COMMAND } from "./gridCommands";
 import { ROW_MENU_PIVOT_IDS } from "./RowMenu";
 import { applyReviewAction } from "./reviewActions";
@@ -460,6 +463,57 @@ describe("DataGrid filter", () => {
       target: { value: "zzzz-no-match" },
     });
     await waitFor(() => expect(screen.getByText(/조건에 맞는 행이 없습니다/)).toBeTruthy());
+  });
+
+  it("lists the active conditions, releases just one and clears the rest from the empty grid", async () => {
+    await renderFiles(8);
+    act(() => {
+      useGridLocalStore.getState().setRoute({ q: "absent-record" });
+      useFilterStore.getState().patchFilters({
+        tags: ["synthetic-tag"],
+        columns: [{ col: "title", op: ":", value: "absent-title" }],
+      });
+    });
+    const empty = within(await screen.findByTestId("grid-empty"));
+    expect(empty.getByRole("list", { name: "적용된 필터" }).closest('[role="grid"]')).toBeNull();
+    expect(empty.getByRole("button", { name: /검색어 absent-record 필터 해제/ })).toBeTruthy();
+    expect(empty.getByRole("button", { name: /absent-title.*필터 해제/ })).toBeTruthy();
+    fireEvent.click(empty.getByRole("button", { name: "태그 synthetic-tag 필터 해제" }));
+    expect(useFilterStore.getState().filters.tags).toEqual([]);
+    expect(useFilterStore.getState().filters.columns).toHaveLength(1);
+    expect(useGridLocalStore.getState().route.q).toBe("absent-record");
+    fireEvent.click(empty.getByRole("button", { name: "모든 필터 해제" }));
+    await waitFor(() => expect(rows()).toHaveLength(8));
+    expect(useGridLocalStore.getState().route.q).toBe("");
+    expect(useFilterStore.getState().filters.columns ?? []).toEqual([]);
+    expect(document.activeElement).toBe(screen.getByRole("searchbox", { name: "이 목록에서 찾기" }));
+  });
+
+  it("keeps an unfiltered empty collection free of filter actions", async () => {
+    installFetch({ "/files": filesHandler(0) });
+    renderWithClient(<DataGrid />);
+    const empty = within(await screen.findByTestId("grid-empty"));
+    expect(empty.queryByRole("button", { name: /필터 해제/ })).toBeNull();
+  });
+
+  it("preserves the routed phrase when releasing its companion full-text search", () => {
+    const original = useAppStore.getState().route;
+    try {
+      useAppStore
+        .getState()
+        .patchRoute({ runId: "run-1", collection: "search", q: '("blue phrase") AND (green)' });
+      useGridLocalStore.getState().setRoute({
+        collection: { id: "search" },
+        search: { keywords: ["blue phrase", "green"], combine: "all", mode: "exact" },
+      });
+      renderWithClient(
+        <GridEmptyFilters collection={{ id: "search" }} columnLabel={(id) => id} focusSearch={() => {}} />,
+      );
+      fireEvent.click(screen.getByRole("button", { name: "검색 green 필터 해제" }));
+      expect(useAppStore.getState().route.q).toBe('"blue phrase"');
+    } finally {
+      act(() => useAppStore.getState().navigate(original, { replace: true }));
+    }
   });
 });
 
