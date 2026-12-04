@@ -37,11 +37,12 @@ import type { CommandContext } from "../../contracts/command";
 import { Icon } from "../../icons";
 import { useTimezone } from "../../state/hooks";
 import { emit, gridSorted, surfaceOf } from "../../telemetry/telemetry";
-import { headerZone } from "../../utils/time";
+import { headerZone, zoneName } from "../../utils/time";
 import { runCommandId } from "../analysis/commands";
 import { setColumnFilter } from "../filters/columnFilters";
 import type { FilterBarVariant } from "../filters/FilterBar";
 import { useFilterStore } from "../filters/filterStore";
+import { hasClock } from "../filters/rowConditions";
 import { noteKindTypeCounts, useCatalog } from "../flags/catalog";
 import { flagsPartialNotice, flagsUnavailableReason, mergedKindNode, policyAbsences } from "../tree/model";
 import { useDensity, useGridLocalStore, useRoute, useSelection, useToast, useViewerTarget } from "./adapter";
@@ -1265,7 +1266,8 @@ export function DataGrid(props: DataGridProps = {}) {
   // and the elapsed time is not part of the key.
   const resultCount = compactMode ? displayCount : (cq.total ?? cq.countedTotal ?? displayCount);
   const filters = useFilterStore((s) => s.filters);
-  const querySig = JSON.stringify([runId, ref, q, route.search, routeSort, filters]);
+  const clockZone = hasClock(filters) ? zoneName(timezone) : null;
+  const querySig = JSON.stringify([runId, ref, q, route.search, routeSort, filters, clockZone]);
   const readyQuery = cq.pagesLoaded > 0 && !cq.error && runId ? querySig : null;
   const announceResult = useEffectEvent(() =>
     announce(resultSentence(resultCount, cq.backend, cq.elapsedMs)),

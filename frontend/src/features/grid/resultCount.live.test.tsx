@@ -115,3 +115,33 @@ it("withdraws the old count and stays silent when a folder request fails", async
   expect(screen.getByText(/목록을 불러오지 못했습니다.*synthetic/)).toBeTruthy();
   expect(polite.textContent).toBe("");
 });
+
+it("announces the cached UTC list when returning from Seoul with off-hours active", async () => {
+  const previousRoute = useAppStore.getState().route;
+  const setZone = (tz: string) =>
+    useAppStore.setState({ route: { runId: "run-1", collection: "files", offhours: true, tz } });
+  setZone("utc");
+  const calls = installFetch({
+    "/files": (url, init) => filesHandler(url.searchParams.get("tz") === "UTC" ? 12 : 3)(url, init),
+  });
+  const grid = renderWithClient(filesView());
+  const polite = screen.getByTestId("live-polite");
+  try {
+    await advance(10);
+    await advance(ANNOUNCE_DEBOUNCE_MS.polite);
+    expect(polite.textContent).toMatch(/^12건/);
+    act(() => setZone("Asia/Seoul"));
+    await advance(10);
+    await advance(ANNOUNCE_DEBOUNCE_MS.polite);
+    expect(polite.textContent).toMatch(/^3건/);
+    act(() => setZone("utc"));
+    await advance(10);
+    await advance(ANNOUNCE_DEBOUNCE_MS.polite);
+    expect(calls.filter((call) => call.url.includes("/files?"))).toHaveLength(2);
+    expect(screen.getByRole("grid").getAttribute("aria-rowcount")).toBe("13");
+    expect(polite.textContent).toMatch(/^12건/);
+  } finally {
+    grid.unmount();
+    useAppStore.setState({ route: previousRoute });
+  }
+});
