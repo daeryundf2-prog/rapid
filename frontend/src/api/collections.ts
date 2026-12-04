@@ -27,6 +27,7 @@ export interface TimelineHistogramRow {
 export interface RawPage {
   /** WHY: A scan offset refers to the original bounded response, even after a new index becomes available. */
   scanRows?: RawRow[];
+  nextCursor?: string | null;
   histogramRows?: TimelineHistogramRow[];
   rows: RawRow[];
   /** null when the backend cannot tell (never for the paged JSON outputs). */

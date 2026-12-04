@@ -233,18 +233,18 @@ export function useCollectionQuery(
 
   // Page 0 always loads first; its `total` gates every later page (no speculative requests).
   const firstPass = def.source === "whole" ? [0] : wanted;
-  const firstPageState = queryClient.getQueryState<RawPage>([...baseKey, "page", 0]);
-  const page0 = firstPageState?.data;
+  const page0 = queryClient.getQueryData<RawPage>([...baseKey, "page", 0]);
+  const requested = page0?.scanRows ? [0] : firstPass;
   const pageKey = (p: number) =>
     p > 0 && query.ref.id === "search"
-      ? [...baseKey, "page", p, firstPageState?.dataUpdatedAt]
+      ? [...baseKey, "page", p, page0?.backend, page0?.nextCursor]
       : [...baseKey, "page", p];
   // While the server builds a sort index, page 0 is polled and no later page is requested.
   const gateTotal = page0?.sort?.status === "building" ? null : (page0?.total ?? null);
   const sortBuilding = page0?.sort?.status === "building";
 
   const results = useQueries({
-    queries: firstPass.map((p) => ({
+    queries: requested.map((p) => ({
       queryKey: pageKey(p),
       queryFn: async ({ signal }: { signal: AbortSignal }) => {
         const started = performance.now();
@@ -286,8 +286,15 @@ export function useCollectionQuery(
     })),
   });
 
-  const pageData: (RawPage | undefined)[] = results.map((r) => r.data);
-  const firstData = pageData[0];
+  const firstData = results[0]?.data;
+  const pageData = firstPass.map((p, i) => {
+    if (p > 0 && firstData?.scanRows) {
+      const offset = p * pageSize;
+      if (offset >= firstData.scanRows.length) return undefined;
+      return { ...firstData, offset, rows: firstData.scanRows.slice(offset, offset + pageSize) };
+    }
+    return results[i]?.data;
+  });
   const total0 = pageData.find((d) => d && d.total !== null)?.total ?? gateTotal;
   const signature = `${firstPass.join(",")}|${results.map((r) => r.dataUpdatedAt).join(",")}`;
 

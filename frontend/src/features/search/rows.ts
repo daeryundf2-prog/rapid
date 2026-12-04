@@ -34,8 +34,8 @@ async function indexPage(
   query: SearchPageQuery,
   signal: AbortSignal | undefined,
 ): Promise<{ readonly page: RawPage; readonly warnings: readonly string[] } | null> {
-  const key = `${runId}\u0000${q}`;
-  const known = (query.offset > 0 && cursors.get(key)) || new Map<number, string>();
+  const key = JSON.stringify([runId, q, query.limit]);
+  let known = cursors.get(key) ?? new Map<number, string>();
   cursors.set(key, known);
   let position = 0;
   let cursor: string | undefined;
@@ -69,6 +69,11 @@ async function indexPage(
   if (!page) return null;
   const end = query.offset + page.rows.length;
   const hasMore = page.nextCursor !== null && page.rows.length === query.limit;
+  if (query.offset === 0 && (!page.nextCursor || known.get(end) !== page.nextCursor)) {
+    // WHY: The first cursor identifies the index build and row boundary. Later offsets belong to that sequence.
+    known = new Map<number, string>();
+    cursors.set(key, known);
+  }
   if (page.nextCursor) known.set(end, page.nextCursor);
   return {
     page: {
@@ -80,6 +85,7 @@ async function indexPage(
       truncated: page.truncated,
       elapsedMs: page.elapsedMs,
       hasMore,
+      nextCursor: page.nextCursor,
     },
     warnings: page.warnings,
   };
