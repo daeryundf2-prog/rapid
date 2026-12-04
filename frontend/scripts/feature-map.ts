@@ -82,6 +82,7 @@ function locationFor(file: string, component: string): string {
   if (file.includes("/dashboard/") || file.includes("IntakePane")) return route("intake");
   if (file.includes("/analysis/")) {
     if (component === "Overview") return route("analysis");
+    if (component === "AnalysisDialog") return route("process", { kind: "ocr-batch" });
     return route("analysis", { kind: component === "SnapshotActions" ? "vsc" : "ocr-batch" });
   }
   if (/ProcessStage|RunPlanTable/.test(file)) return route("process");
@@ -171,7 +172,7 @@ const apiByDialog: Record<string, string[]> = {
   "처리 문제 · {reasonLabel}": get("problems"),
 };
 
-const locationOverrides: Readonly<Record<string, { readonly selector: Selector; readonly route?: string }>> =
+const locationOverrides: Readonly<Record<string, { readonly selector?: Selector; readonly route?: string }>> =
   {
     "EvidenceTail.link.원본 아티팩트 행으로 이동": {
       selector: { role: "link", name: "원본 아티팩트 행으로 이동" },
@@ -184,6 +185,17 @@ const locationOverrides: Readonly<Record<string, { readonly selector: Selector; 
     "FilterPopoverBody.textbox.태그": {
       selector: { role: "combobox", name: "태그" },
     },
+    "Field.button.찾아보기": { route: route("process", { kind: "ntfs-meta" }) },
+    "cross-case-current": { route: route("process", { kind: "cross-case" }) },
+    "cross-case-ineligible": { route: route("process", { kind: "cross-case" }) },
+    "field.button.set-show-ineligible": { route: route("process", { kind: "cross-case" }) },
+    "field.checkbox.on-change": { route: route("process", { kind: "ocr-batch" }) },
+    "field.checkbox.toggle": { route: route("process", { kind: "ocr-batch" }) },
+    "field.combobox.id": { route: route("process", { kind: "vsc" }) },
+    "field.combobox.id-2": { route: route("process", { kind: "ntfs-meta" }) },
+    "field.textbox.id": { route: route("process", { kind: "ocr-batch" }) },
+    "field.textbox.id-2": { route: route("process", { kind: "memory-import" }) },
+    "snapshot-loading": { route: route("process", { kind: "vsc" }) },
   };
 
 export function generateMap(src: string) {

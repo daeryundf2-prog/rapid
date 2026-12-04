@@ -145,7 +145,7 @@
         "role": "button",
         "name": "취소"
       },
-      "route": "/v2/#/case/{runId}/explore/analysis/ocr-batch",
+      "route": "/v2/#/case/{runId}/process/ocr-batch",
       "shortcut": null,
       "api": [],
       "context": "features/analysis/AnalysisDialog.tsx#AnalysisDialog"
@@ -157,7 +157,7 @@
         "role": "dialog",
         "name": "{label} 실행"
       },
-      "route": "/v2/#/case/{runId}/explore/analysis/ocr-batch",
+      "route": "/v2/#/case/{runId}/process/ocr-batch",
       "shortcut": null,
       "api": [],
       "context": "features/analysis/AnalysisDialog.tsx#AnalysisDialog"
@@ -1161,7 +1161,7 @@
         "role": "button",
         "name": "찾아보기"
       },
-      "route": "/v2/#/case/{runId}/explore/analysis/ocr-batch",
+      "route": "/v2/#/case/{runId}/process/ntfs-meta",
       "shortcut": null,
       "api": ["GET /api/browse"],
       "context": "features/analysis/AnalysisDialog.tsx#Field"
@@ -3186,7 +3186,7 @@
       "selector": {
         "testId": "analysis-caution"
       },
-      "route": "/v2/#/case/{runId}/explore/analysis/ocr-batch",
+      "route": "/v2/#/case/{runId}/process/ocr-batch",
       "shortcut": null,
       "api": [],
       "context": "features/analysis/AnalysisDialog.tsx#AnalysisDialog"
@@ -3296,7 +3296,7 @@
       "selector": {
         "testId": "analysis-submit"
       },
-      "route": "/v2/#/case/{runId}/explore/analysis/ocr-batch",
+      "route": "/v2/#/case/{runId}/process/ocr-batch",
       "shortcut": null,
       "api": ["POST /api/runs/{runId}/analyses"],
       "context": "features/analysis/AnalysisDialog.tsx#AnalysisDialog"
@@ -3307,7 +3307,7 @@
       "selector": {
         "testId": "analysis-target"
       },
-      "route": "/v2/#/case/{runId}/explore/analysis/ocr-batch",
+      "route": "/v2/#/case/{runId}/process/ocr-batch",
       "shortcut": null,
       "api": [],
       "context": "features/analysis/AnalysisDialog.tsx#AnalysisDialog"
@@ -3318,7 +3318,7 @@
       "selector": {
         "testId": "analysis-target-warning"
       },
-      "route": "/v2/#/case/{runId}/explore/analysis/ocr-batch",
+      "route": "/v2/#/case/{runId}/process/ocr-batch",
       "shortcut": null,
       "api": [],
       "context": "features/analysis/AnalysisDialog.tsx#AnalysisDialog"
@@ -6033,7 +6033,7 @@
       "selector": {
         "testId": "cross-case-current"
       },
-      "route": "/v2/#/case/{runId}/explore/analysis/ocr-batch",
+      "route": "/v2/#/case/{runId}/process/cross-case",
       "shortcut": null,
       "api": [],
       "context": "features/analysis/AnalysisDialog.tsx#Field"
@@ -6044,7 +6044,7 @@
       "selector": {
         "testId": "cross-case-ineligible"
       },
-      "route": "/v2/#/case/{runId}/explore/analysis/ocr-batch",
+      "route": "/v2/#/case/{runId}/process/cross-case",
       "shortcut": null,
       "api": [],
       "context": "features/analysis/AnalysisDialog.tsx#Field"
@@ -6730,7 +6730,7 @@
       "selector": {
         "testId": "field.button.set-show-ineligible"
       },
-      "route": "/v2/#/case/{runId}/explore/analysis/ocr-batch",
+      "route": "/v2/#/case/{runId}/process/cross-case",
       "shortcut": null,
       "api": [],
       "context": "features/analysis/AnalysisDialog.tsx#Field"
@@ -6741,7 +6741,7 @@
       "selector": {
         "testId": "field.checkbox.on-change"
       },
-      "route": "/v2/#/case/{runId}/explore/analysis/ocr-batch",
+      "route": "/v2/#/case/{runId}/process/ocr-batch",
       "shortcut": null,
       "api": [],
       "context": "features/analysis/AnalysisDialog.tsx#Field"
@@ -6752,7 +6752,7 @@
       "selector": {
         "testId": "field.checkbox.toggle"
       },
-      "route": "/v2/#/case/{runId}/explore/analysis/ocr-batch",
+      "route": "/v2/#/case/{runId}/process/ocr-batch",
       "shortcut": null,
       "api": [],
       "context": "features/analysis/AnalysisDialog.tsx#Field"
@@ -6763,7 +6763,7 @@
       "selector": {
         "testId": "field.combobox.id"
       },
-      "route": "/v2/#/case/{runId}/explore/analysis/ocr-batch",
+      "route": "/v2/#/case/{runId}/process/vsc",
       "shortcut": null,
       "api": [],
       "context": "features/analysis/AnalysisDialog.tsx#Field"
@@ -6774,7 +6774,7 @@
       "selector": {
         "testId": "field.combobox.id-2"
       },
-      "route": "/v2/#/case/{runId}/explore/analysis/ocr-batch",
+      "route": "/v2/#/case/{runId}/process/ntfs-meta",
       "shortcut": null,
       "api": [],
       "context": "features/analysis/AnalysisDialog.tsx#Field"
@@ -6785,7 +6785,7 @@
       "selector": {
         "testId": "field.textbox.id"
       },
-      "route": "/v2/#/case/{runId}/explore/analysis/ocr-batch",
+      "route": "/v2/#/case/{runId}/process/ocr-batch",
       "shortcut": null,
       "api": [],
       "context": "features/analysis/AnalysisDialog.tsx#Field"
@@ -6796,7 +6796,7 @@
       "selector": {
         "testId": "field.textbox.id-2"
       },
-      "route": "/v2/#/case/{runId}/explore/analysis/ocr-batch",
+      "route": "/v2/#/case/{runId}/process/memory-import",
       "shortcut": null,
       "api": [],
       "context": "features/analysis/AnalysisDialog.tsx#Field"
@@ -10506,7 +10506,7 @@
       "selector": {
         "testId": "snapshot-loading"
       },
-      "route": "/v2/#/case/{runId}/explore/analysis/ocr-batch",
+      "route": "/v2/#/case/{runId}/process/vsc",
       "shortcut": null,
       "api": [],
       "context": "features/analysis/AnalysisDialog.tsx#Field"

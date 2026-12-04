@@ -41,6 +41,17 @@ it("routes feature-map actions to the screens that render them", () => {
     collection: "analysis",
     kind: "ocr-batch",
   });
+  for (const [id, kind] of [
+    ["AnalysisDialog.button.취소", "ocr-batch"],
+    ["Field.button.찾아보기", "ntfs-meta"],
+    ["field.button.set-show-ineligible", "cross-case"],
+    ["field.combobox.id", "vsc"],
+    ["field.combobox.id-2", "ntfs-meta"],
+    ["field.textbox.id-2", "memory-import"],
+    ["field.checkbox.toggle", "ocr-batch"],
+  ] as const) {
+    expect(routeOf(id), id).toEqual({ runId: "synthetic", collection: "process", kind });
+  }
   expect(routeOf("explorer-more-{id}")).toEqual({ runId: "synthetic", collection: "files", dir: "" });
   expect(routeOf("empty-hint-link.button.event-stop-propagation")).toEqual({
     runId: "synthetic",
