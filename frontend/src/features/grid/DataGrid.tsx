@@ -16,7 +16,6 @@ import {
   type MouseEvent as ReactMouseEvent,
   useCallback,
   useEffect,
-  useEffectEvent,
   useId,
   useMemo,
   useRef,
@@ -1274,24 +1273,26 @@ export function DataGrid(props: DataGridProps = {}) {
       : null
     : cq.exactTotal;
   const activeQuery = runId && !cq.error ? querySig : null;
-  const readyQuery = cq.pagesLoaded > 0 && exactResultCount !== null && !sortBuilding ? activeQuery : null;
-  const withdrawResult = useRef<(() => void) | undefined>(undefined);
-  const announceResult = useEffectEvent(() =>
-    exactResultCount === null
-      ? undefined
-      : announce(resultSentence(exactResultCount, cq.backend, cq.elapsedMs)),
-  );
+  const resultMessage =
+    cq.pagesLoaded > 0 && exactResultCount !== null && !sortBuilding
+      ? resultSentence(exactResultCount, cq.backend, cq.elapsedMs)
+      : null;
+  const lastResult = useRef<{ withdraw: ReturnType<typeof announce> } | null>(null);
   useEffect(() => {
     if (activeQuery) {
       return () => {
-        withdrawResult.current?.();
-        withdrawResult.current = undefined;
+        lastResult.current?.withdraw?.();
+        lastResult.current = null;
       };
     }
   }, [activeQuery]);
   useEffect(() => {
-    if (readyQuery && !withdrawResult.current) withdrawResult.current = announceResult();
-  }, [readyQuery]);
+    if (!activeQuery) return;
+    const previous = lastResult.current;
+    if (previous && !previous.withdraw?.isPending()) return;
+    previous?.withdraw?.();
+    lastResult.current = resultMessage ? { withdraw: announce(resultMessage) } : null;
+  }, [activeQuery, resultMessage]);
 
   const lastToast = toast.toasts.at(-1);
   useEffect(() => {

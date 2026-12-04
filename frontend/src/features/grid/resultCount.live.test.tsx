@@ -355,3 +355,47 @@ it("stays silent when a local text filter has seen only the first page", async (
     stop();
   }
 });
+
+const artifacts = { id: "artifacts", kind: "windows-prefetch" } as const;
+
+function refreshImportedRun() {
+  act(() =>
+    useAppStore
+      .getState()
+      .setRuns([
+        { run_id: "run-1", origin: "imported", updated_at: "2026-01-01T00:00:00Z", status: "completed" },
+      ]),
+  );
+}
+
+it("replaces a queued count when refreshed metadata changes the result before publication", async () => {
+  const { runs, runsStatus } = useAppStore.getState();
+  useGridLocalStore.getState().setRoute({ collection: artifacts });
+  let total = 12;
+  const calls = installFetch({
+    "/artifacts": (url, init) => sortedArtifactsHandler({ total })(url, init),
+    "/tree": () => jsonResponse({ nodes: [] }),
+  });
+  const { messages, stop } = recordPoliteMessages();
+  const grid = renderWithClient(
+    <>
+      <LiveRegion />
+      <DataGrid />
+    </>,
+  );
+  try {
+    await advance(10);
+    expect(screen.getByTestId("filter-result-count").textContent).toBe("12건");
+    expect(screen.getByTestId("live-polite").textContent).toBe("");
+    total = 3;
+    refreshImportedRun();
+    await settleAnnouncement();
+    expect(calls.filter((call) => call.url.includes("/artifacts?"))).toHaveLength(2);
+    expect(screen.getByTestId("filter-result-count").textContent).toBe("3건");
+    expect(messages).toEqual([expect.stringMatching(/^3건 · 파일 ·/)]);
+  } finally {
+    stop();
+    grid.unmount();
+    useAppStore.setState({ runs, runsStatus });
+  }
+});

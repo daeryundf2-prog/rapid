@@ -13,6 +13,8 @@ export const MAX_ANNOUNCE_LENGTH = 200;
 export const ANNOUNCE_DEBOUNCE_MS: Record<Politeness, number> = { polite: 150, assertive: 50 };
 export const ANNOUNCE_HOLD_MS = 800;
 
+type PoliteAnnouncement = (() => void) & { isPending: () => boolean };
+
 type Snapshot = { polite: string; assertive: string };
 const politePriorities = ["stage", "range", "ordinary"] as const;
 type PolitePriority = (typeof politePriorities)[number];
@@ -72,8 +74,8 @@ function schedulePolite() {
 
 /** WHY: polite bursts are debounced per priority so assertive feedback never waits behind them (https://www.w3.org/TR/wai-aria-1.2/#aria-live). */
 export function announce(text: string, options: AnnounceOptions & { politeness: "assertive" }): void;
-export function announce(text: string, options?: AnnounceOptions): (() => void) | undefined;
-export function announce(text: string, options: AnnounceOptions = {}): (() => void) | undefined {
+export function announce(text: string, options?: AnnounceOptions): PoliteAnnouncement | undefined;
+export function announce(text: string, options: AnnounceOptions = {}): PoliteAnnouncement | undefined {
   const clean = text.replace(/\s+/g, " ").trim().slice(0, MAX_ANNOUNCE_LENGTH);
   if (options.politeness === "assertive") {
     clearTimeout(assertiveTimer);
@@ -82,13 +84,14 @@ export function announce(text: string, options: AnnounceOptions = {}): (() => vo
   }
   const priority = options.hold === true ? "stage" : options.hold === "range" ? "range" : "ordinary";
   const owner = options.politeOwner ?? Symbol();
-  pending[priority] = {
+  const message = {
     text: clean,
     owner,
     readyAt: Date.now() + ANNOUNCE_DEBOUNCE_MS.polite,
   };
+  pending[priority] = message;
   schedulePolite();
-  return () => withdrawPolite(owner);
+  return Object.assign(() => withdrawPolite(owner), { isPending: () => pending[priority] === message });
 }
 
 export function withdrawPolite(owner: symbol): void {
