@@ -240,13 +240,6 @@ export function RunPlanTable({
 
   const onKeyDown = (event: KeyboardEvent<HTMLTableElement>) => {
     const target = event.target as HTMLElement;
-    if (event.shiftKey && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
-      event.currentTarget.parentElement?.scrollBy({
-        left: event.key === "ArrowLeft" ? -120 : 120,
-      });
-      event.preventDefault();
-      return;
-    }
     const actionOf = target.dataset.actionFor;
     if (actionOf) {
       // On a row's × button: ← / Esc back to the row, ↑ / ↓ to the neighbouring rows.
@@ -265,6 +258,19 @@ export function RunPlanTable({
     const index = rows.findIndex((row) => rowKey(row) === key);
     const row = rows[index];
     if (!row) return;
+    if (
+      event.shiftKey &&
+      !event.altKey &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      (event.key === "ArrowLeft" || event.key === "ArrowRight")
+    ) {
+      event.currentTarget.parentElement?.scrollBy({
+        left: event.key === "ArrowLeft" ? -120 : 120,
+      });
+      event.preventDefault();
+      return;
+    }
     let handled = true;
     switch (event.key) {
       case "ArrowDown": {
