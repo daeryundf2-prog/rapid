@@ -1274,12 +1274,22 @@ export function DataGrid(props: DataGridProps = {}) {
     cq.backend === "index" &&
     cq.total === null &&
     !cq.countedTotalExact;
-  const readyQuery = cq.pagesLoaded > 0 && !cq.error && !needsSearchTotal && runId ? querySig : null;
+  const activeQuery = runId && !cq.error ? querySig : null;
+  const readyQuery = cq.pagesLoaded > 0 && !needsSearchTotal ? activeQuery : null;
+  const withdrawResult = useRef<(() => void) | undefined>(undefined);
   const announceResult = useEffectEvent(() =>
     announce(resultSentence(resultCount, cq.backend, cq.elapsedMs)),
   );
   useEffect(() => {
-    if (readyQuery) return announceResult();
+    if (activeQuery) {
+      return () => {
+        withdrawResult.current?.();
+        withdrawResult.current = undefined;
+      };
+    }
+  }, [activeQuery]);
+  useEffect(() => {
+    if (readyQuery && !withdrawResult.current) withdrawResult.current = announceResult();
   }, [readyQuery]);
 
   const lastToast = toast.toasts.at(-1);

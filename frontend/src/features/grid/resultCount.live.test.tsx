@@ -20,6 +20,7 @@ import {
   mockLayout,
   renderWithClient,
   resetGridStore,
+  sortedArtifactsHandler,
 } from "./testSupport";
 
 let restoreLayout: () => void;
@@ -213,5 +214,43 @@ it("shows the first index page immediately and announces the confirmed total onc
   } finally {
     release();
     stop();
+  }
+});
+
+it("publishes a single result when the runs poll supplies metadata for the same list", async () => {
+  const { runs, runsStatus } = useAppStore.getState();
+  useGridLocalStore.getState().setRoute({ collection: { id: "artifacts", kind: "windows-prefetch" } });
+  const calls = installFetch({
+    "/artifacts": sortedArtifactsHandler({ total: 12 }),
+    "/tree": () => jsonResponse({ nodes: [] }),
+  });
+  const { messages, stop } = recordPoliteMessages();
+  const grid = renderWithClient(
+    <>
+      <LiveRegion />
+      <DataGrid />
+    </>,
+  );
+  try {
+    await advance(10);
+    await advance(ANNOUNCE_DEBOUNCE_MS.polite);
+    const initial = screen.getByTestId("live-polite").textContent?.trim();
+    expect(initial).toMatch(/^12건/);
+    act(() =>
+      useAppStore
+        .getState()
+        .setRuns([
+          { run_id: "run-1", origin: "imported", updated_at: "2026-01-01T00:00:00Z", status: "completed" },
+        ]),
+    );
+    await advance(10);
+    await advance(ANNOUNCE_DEBOUNCE_MS.polite);
+    expect(calls.filter((call) => call.url.includes("/artifacts?"))).toHaveLength(2);
+    expect(screen.getByTestId("filter-result-count").textContent).toBe("12건");
+    expect(messages).toEqual([initial]);
+  } finally {
+    stop();
+    grid.unmount();
+    useAppStore.setState({ runs, runsStatus });
   }
 });
