@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Mapping
 
@@ -109,6 +110,11 @@ def apply_report_disclosures(markdown: str, summary_payload: Mapping[str, object
     plan_section = build_plan_section(summary_payload.get("plan"))
     if plan_section:
         section = section.rstrip("\n") + "\n\n" + plan_section
+    carving = summary_payload.get("carving")
+    if isinstance(carving, Mapping) and carving.get("skipped"):
+        paths = [json.dumps(row["path"], ensure_ascii=False) for row in carving["skipped"]]
+        section += "\n\n### 카빙에서 건너뛴 경로 / Skipped carving paths\n\n"
+        section += "\n".join(f"    {path}" for path in paths) + "\n"
     anchor = "\n## Mode profile"
     if anchor in markdown:
         return markdown.replace(anchor, "\n" + section + anchor, 1)

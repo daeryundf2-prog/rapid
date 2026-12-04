@@ -1319,7 +1319,11 @@ def _run_triage_stages(
             checkpoint_records, "carve", carve_output_path, reused=False,
             plan_status="partial" if partial else None, plan_reason=reason,
         )
-        finish_stage("carve", {"status": "partial", "reason": reason} if partial else None)
+        finish_stage("carve", {
+            "status": "partial" if partial else "completed",
+            "artifact_count": carve_payload["summary"]["candidate_count"],
+            "reason": reason,
+        })
 
     write_result(docs_payload, docs_path)
     write_result(files_payload, files_path)
@@ -1720,6 +1724,7 @@ def _run_triage_stages(
             "enabled": True,
             "status": carve_payload["status"],
             "output": str(carve_output_path),
+            "skipped": carve_payload["skipped"],
             "summary": carve_payload.get("summary", {}),
             "limitation": (
                 "Signature carving over the scan root is a bounded triage aid; "

@@ -115,3 +115,35 @@ class RunCarvePermissionTests(unittest.TestCase):
         self.assertEqual(report["skipped"], [])
         self.assertTrue(self.read(Path("carving") / CARVE_CHECKPOINT_NAME)["complete"])
         self.assertEqual(self.read("rapidtriage-run-plan.json")["outcome"], "complete")
+
+    def run_with_unreadable_file(self):
+        denied = self.root / "unreadable.bin"
+        denied.write_bytes(self.pdf)
+        denied.chmod(0)
+        self.addCleanup(denied.chmod, 0o600)
+        try:
+            denied.read_bytes()
+        except PermissionError:
+            pass
+        else:
+            self.skipTest("file reads require enforced POSIX permissions")
+        self.assertEqual(self.run_carve(), 1)
+        return denied
+
+    def test_partial_task_and_report_count_retained_candidates(self):
+        denied = self.run_with_unreadable_file()
+        carve = self.read("carving/rapidtriage-carve.json")
+        self.assertEqual([row["source_path"] for row in carve["entries"]], [str(self.visible)])
+        self.assertEqual([row["path"] for row in carve["skipped"]], [str(denied)])
+        self.assertIn(f"[Errno {errno.EACCES}]", carve["skipped"][0]["reason"])
+
+        plan = self.read("rapidtriage-run-plan.json")
+        task = find_task(plan, "carve")
+        self.assertEqual((task["status"], task["artifact_count"], task["rows_so_far"]), ("partial", 1, 1))
+        summary = self.read("rapidtriage-run-summary.json")["carving"]
+        self.assertEqual(summary["summary"]["candidate_count"], 1)
+        self.assertEqual(summary["skipped"], carve["skipped"])
+        markdown = (self.out / "rapidtriage-run-report.md").read_text(encoding="utf-8")
+        row = next(line for line in markdown.splitlines() if "| 카빙(선택) |" in line)
+        self.assertIn("| 일부 완료 | 1 |", row)
+        self.assertIn(str(denied), markdown)

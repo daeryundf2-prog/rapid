@@ -211,9 +211,11 @@ class RunProgress:
                 entry.update({key: value for key, value in details.items() if key not in entry})
             self._completed_stages.append(entry)
             status = str((details or {}).get("status") or "completed")
+            artifact_count = entry.get("artifact_count")
             for task_id in STAGE_TASKS.get(stage, ()):
                 self._task_finished_locked(
-                    task_id, status=status if status in {"partial", "failed"} else "completed",
+                    task_id, artifact_count=artifact_count if isinstance(artifact_count, int) else None,
+                    status=status if status in {"partial", "failed"} else "completed",
                     reason=str(entry["reason"]) if entry.get("reason") else None,
                 )
             self._write_locked()
