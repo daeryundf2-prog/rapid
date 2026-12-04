@@ -221,10 +221,10 @@ class SearchIndexMutationTests(unittest.TestCase):
             )
         outputs = self.summary["outputs"]
         docs_path, files_path = Path(outputs["docs"]), Path(outputs["files"])
-        docs = json.loads(docs_path.read_text())
+        docs = json.loads(docs_path.read_text(encoding="utf-8"))
         docs["candidates"].append({"path": str(source), "kind": "docx", "text_status": "ok"})
         docs_path.write_text(json.dumps(docs), encoding="utf-8")
-        files = json.loads(files_path.read_text())
+        files = json.loads(files_path.read_text(encoding="utf-8"))
         files["candidates"].append({"path": str(source), "extension": ".docx"})
         files_path.write_text(json.dumps(files), encoding="utf-8")
         db_path = self.run_dir / "rapidtriage-case.db"

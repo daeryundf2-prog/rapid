@@ -90,7 +90,9 @@ test("S2 day chip includes the final minute in both the grid and the zoomed stri
     await expect(page.getByTestId("grid-footer-total")).toHaveText("총 2건");
     const { parsed_events: zoomCount }: { parsed_events: number } = await result.json();
     expect(zoomCount).toBe(2);
-    await expect(page.getByTestId("timeline-strip").locator(".tl-strip-count")).toHaveText("2건");
+    await expect(page.getByTestId("timeline-strip").locator(".tl-strip-count")).toHaveText(
+      "현재 필터 기준 · 이벤트 2건 중 막대 2건 · UTC",
+    );
   } finally {
     rmSync(base, { recursive: true, force: true });
   }

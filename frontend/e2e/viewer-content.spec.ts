@@ -68,16 +68,16 @@ test.afterAll(() => {
   if (base) rmSync(base, { recursive: true, force: true });
 });
 
-async function openFile(page: Page, file: string) {
+async function openFile(page: Page, file: string, inventoryCategory?: "other" | "videos") {
   await page.goto(`/v2/#token=${TOKEN}`);
   await expect(page).not.toHaveURL(/token=/);
   await page.evaluate(
-    ({ run, name }) => {
-      // WHY: Media inventory is broader than fraud-scan selection; an inventoried artifact need not be a candidate.
-      const inventory = /\.(wav|mp4|webm)$/.test(name) ? "&category=inventory%3Aother" : "";
+    ({ run, name, category }) => {
+      // WHY: The fraud profile inventories WAV as other and videos under their own evidence category.
+      const inventory = category ? `&category=inventory%3A${category}` : "";
       window.location.hash = `#/case/${run}/explore/files?path=${encodeURIComponent(name)}${inventory}`;
     },
-    { run: runId, name: file },
+    { run: runId, name: file, category: inventoryCategory },
   );
   await page.getByRole("grid").getByText(file, { exact: true }).first().click();
   const viewer = page.getByRole("region", { name: "원본 뷰어" });
@@ -116,7 +116,7 @@ test("the photo decodes in the image tab", async ({ page }) => {
 });
 
 test("the WAV cue seeks in the actual audio player", async ({ page }) => {
-  const viewer = await openFile(page, "sound.wav");
+  const viewer = await openFile(page, "sound.wav", "other");
   await viewer.getByText(/전사·자막 확인/).click();
   const cue = viewer.getByRole("button", { name: /Audio cue/ });
   await expect(cue).toBeEnabled();
@@ -131,14 +131,14 @@ test("the WAV cue seeks in the actual audio player", async ({ page }) => {
 });
 
 test("unplayable video offers the original instead of broken controls", async ({ page }) => {
-  const viewer = await openFile(page, "broken.mp4");
+  const viewer = await openFile(page, "broken.mp4", "videos");
   await expect(viewer.getByText(/브라우저가 재생하지 못하는 형식/)).toBeVisible();
   await expect(viewer.getByRole("button", { name: "원본 열기" })).toBeVisible();
   await expect(viewer.locator("video")).toHaveCount(0);
 });
 
 test("WebM renders frames in the video player", async ({ page }) => {
-  const viewer = await openFile(page, "video.webm");
+  const viewer = await openFile(page, "video.webm", "videos");
   const video = viewer.locator("video");
   await expect(video).toBeVisible();
   await expect
