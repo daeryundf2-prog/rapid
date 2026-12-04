@@ -86,3 +86,10 @@ export function useRunsPoll() {
   }, [isError]);
   return query;
 }
+
+export function useRunOutputsReady(runId: string | null): boolean {
+  return useAppStore((state) => {
+    const run = state.runs.find((item) => item.run_id === runId);
+    return run?.outputs !== undefined || run?.status === "completed";
+  });
+}

@@ -18,6 +18,7 @@ import { getReviewCounts } from "../../api/caseDb";
 import { getCase } from "../../api/cases";
 import { fetchOutputRows } from "../../api/collections";
 import { getRunTree } from "../../api/runs";
+import { useRunOutputsReady } from "../../api/runsProgress";
 import { CommandButton } from "../../commands/CommandButton";
 import { useCommandState } from "../../commands/registry";
 import type { GridRow } from "../../contracts/collection";
@@ -65,10 +66,11 @@ export const FLAG_GRADE_HELP = {
 const n = (value: number) => value.toLocaleString("ko-KR");
 
 function useReviewCounts(runId: string | null) {
+  const outputsReady = useRunOutputsReady(runId);
   return useQuery({
     queryKey: ["review-counts", runId],
     queryFn: () => getReviewCounts(runId as string),
-    enabled: Boolean(runId),
+    enabled: outputsReady,
     retry: false,
   });
 }

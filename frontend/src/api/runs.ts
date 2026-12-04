@@ -37,6 +37,7 @@ export interface RunListItem {
   request?: RunRequest;
   origin?: string;
   transition_log_profile?: { head_hash?: string };
+  outputs?: Record<string, string>;
   /** The run this one retries (이어서 실행 / 처음부터 다시), when it is a retry. */
   retry_of_run_id?: string | null;
 }

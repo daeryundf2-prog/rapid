@@ -12,6 +12,7 @@ import { type AnalysisState, isAnalysisActive } from "../../api/analyses";
 import { ApiError } from "../../api/client";
 import { useRunPlan } from "../../api/runPlan";
 import { getRunSummary, normalizeRunStatus, RETRYABLE_RUN_STATUSES } from "../../api/runs";
+import { useRunOutputsReady } from "../../api/runsProgress";
 import { RUN_MODE_LABEL, runDisplayName } from "../../app/collections";
 import { CommandButton } from "../../commands/CommandButton";
 import { useCommandState } from "../../commands/registry";
@@ -313,9 +314,11 @@ export function stepNoteText(step: Record<string, unknown>): string {
  * R4 V1). With a plan (`planned`) only the 공개 사항 digest is left here.
  */
 function StepList({ runId, planned = false }: { runId: string; planned?: boolean }) {
+  const outputsReady = useRunOutputsReady(runId);
   const summary = useQuery({
     queryKey: ["run-summary", runId],
     queryFn: () => getRunSummary(runId),
+    enabled: outputsReady,
     retry: false,
   });
   const steps = (summary.data?.steps ?? []) as Array<Record<string, unknown>>;
@@ -354,7 +357,7 @@ function StepList({ runId, planned = false }: { runId: string; planned?: boolean
       ) : null}
       {steps.length === 0 ? (
         <p className="analysis-desc">
-          {summary.isPending ? "단계 목록을 불러오는 중…" : "기록된 처리 단계가 없습니다."}
+          {summary.isLoading ? "단계 목록을 불러오는 중…" : "기록된 처리 단계가 없습니다."}
         </p>
       ) : (
         <div className="process-plan-wrap">

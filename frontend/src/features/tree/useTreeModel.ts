@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef } from "react";
 import { getReviewCounts, listSavedSearches } from "../../api/caseDb";
 import { getRunDashboard } from "../../api/dashboard";
 import { getRunSummary, getRunTree, type RunTreeLive } from "../../api/runs";
+import { useRunOutputsReady } from "../../api/runsProgress";
 import { useAnalyses } from "../analysis/store";
 import { useSearchState } from "../case/searchState";
 import { navigate, useRunLive } from "./adapter";
@@ -20,12 +21,12 @@ export function useTreeData(runId: string | null) {
   const live = useRunLive(runId);
   const refetchInterval = live.active ? 3000 : false;
   const enabled = Boolean(runId);
+  const outputsReady = useRunOutputsReady(runId);
   const summary = useQuery({
     queryKey: ["run-summary", runId],
     queryFn: () => getRunSummary(runId as string),
-    enabled,
+    enabled: outputsReady,
     retry: false,
-    refetchInterval,
   });
   const tree = useQuery({
     queryKey: ["run-tree", runId],
@@ -37,9 +38,8 @@ export function useTreeData(runId: string | null) {
   const review = useQuery({
     queryKey: ["review-counts", runId],
     queryFn: () => getReviewCounts(runId as string),
-    enabled,
+    enabled: outputsReady,
     retry: false,
-    refetchInterval,
   });
   // Shared with the 접수 dashboard (same query key): evidence source + partitions.
   const dashboard = useQuery({
@@ -93,7 +93,8 @@ export function useTreeData(runId: string | null) {
      * Every source of the hidden-family count (U-F7) answered (or failed): `/tree`, the run
      * summary and the analysis jobs — before that n would still move.
      */
-    treeSettled: !enabled || (!tree.isPending && !summary.isPending && !analyses.loading),
+    treeSettled:
+      !enabled || (!tree.isPending && (!outputsReady || (!summary.isPending && !analyses.loading))),
   };
 }
 
