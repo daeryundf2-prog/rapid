@@ -142,24 +142,24 @@ class OdlKeywordParityTests(unittest.TestCase):
             odl_record(BASE_MS + 8, "SyncEngine.cpp", "HydrationStart", ["C:\\Users\\alice\\OneDrive\\g.mp4"]),
         ]
 
-        def run(scan: type, cap: int) -> str:
-            with tempfile.TemporaryDirectory() as tmp:
-                root = Path(tmp)
-                build_onedrive(root)
-                logs = appdata_local(root) / "Microsoft" / "OneDrive" / "logs" / "Personal"
-                (logs / "SyncEngine-2024-05-03.odl").write_bytes(odl_file(records, compressed=False))
-                (logs / "SyncEngine-2024-05-04.odlgz").write_bytes(odl_file(records[::-1], compressed=True))
-                with mock.patch.object(cloud_sync, "LogKeywordScan", scan), mock.patch.object(cloud_sync, "MAX_LOG_RECORD_BYTES", cap):
-                    provider = CloudSyncClientsProvider()
-                    rows = [row.to_dict() for row in provider.collect(root)]
-                    return json.dumps([rows, provider.collection_notes], sort_keys=True, default=str).replace(tmp, "<root>")
+        def run(root: Path, scan: type, cap: int) -> str:
+            with mock.patch.object(cloud_sync, "LogKeywordScan", scan), mock.patch.object(cloud_sync, "MAX_LOG_RECORD_BYTES", cap):
+                provider = CloudSyncClientsProvider()
+                rows = [row.to_dict() for row in provider.collect(root)]
+                return json.dumps([rows, provider.collection_notes], sort_keys=True, default=str)
 
-        for cap in (MAX_LOG_RECORD_BYTES, 60, 72, 80, 90):
-            with self.subTest(cap=cap):
-                new = run(LogKeywordScan, cap)
-                self.assertEqual(new, run(OldLogKeywordScan, cap))
-                if cap == MAX_LOG_RECORD_BYTES:
-                    self.assertIn("cloud-sync-event", new)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            build_onedrive(root)
+            logs = appdata_local(root) / "Microsoft" / "OneDrive" / "logs" / "Personal"
+            (logs / "SyncEngine-2024-05-03.odl").write_bytes(odl_file(records, compressed=False))
+            (logs / "SyncEngine-2024-05-04.odlgz").write_bytes(odl_file(records[::-1], compressed=True))
+            for cap in (MAX_LOG_RECORD_BYTES, 60, 72, 80, 90):
+                with self.subTest(cap=cap):
+                    new = run(root, LogKeywordScan, cap)
+                    self.assertEqual(new, run(root, OldLogKeywordScan, cap))
+                    if cap == MAX_LOG_RECORD_BYTES:
+                        self.assertIn("cloud-sync-event", new)
 
 
 if __name__ == "__main__":

@@ -15,11 +15,12 @@ import contextlib
 import csv
 import hashlib
 import json
+import ntpath
 import os
 import tempfile
 import unittest
 from collections.abc import Iterable, Mapping, Sequence
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from unittest import mock
 
 from rapidtriage.artifacts.mobile import collector, vendor
@@ -44,6 +45,7 @@ from rapidtriage.artifacts.mobile.collector import (
     source_record_id,
     source_validation_checks,
 )
+from rapidtriage.artifacts.mobile.roots import MobileAcquisitionRoot
 from rapidtriage.artifacts.mobile.vendor import (
     CHAT_APP_PROFILES,
     VENDOR_SCHEMA_REGISTRY,
@@ -781,16 +783,34 @@ class MessengerResolveParityTest(unittest.TestCase):
     def test_source_path_resolve_semantics(self) -> None:
         real = write_export(self.base / "exp", ["KakaoTalk"], 2)
         missing = self.base / "exp" / "nope" / ".." / "gone.csv"
-        for raw in (real, missing, Path(os.path.relpath(real))):
+
+        def assert_resolves_like_path(raw: Path) -> None:
             wrapped = collector._SourcePath(raw)
             self.assertEqual(str(wrapped.resolve()), str(Path(raw).resolve()))
             self.assertIs(wrapped.resolve(), wrapped.resolve())
             self.assertEqual(str(wrapped.parent.resolve()), str(Path(raw).parent.resolve()))
             self.assertEqual(wrapped, Path(raw))
             self.assertEqual(str(wrapped), str(raw))
+
+        assert_resolves_like_path(real)
+        assert_resolves_like_path(missing)
+        previous = Path.cwd()
+        try:
+            os.chdir(self.base)
+            assert_resolves_like_path(real.relative_to(self.base))
+        finally:
+            os.chdir(previous)
         with self.assertRaises(FileNotFoundError):
             collector._SourcePath(missing).resolve(strict=True)
         self.assertEqual(str(collector._SourcePath(real).resolve(strict=True)), str(real.resolve(strict=True)))
+
+    def test_acquisition_root_preserves_absolute_path_across_windows_drives(self) -> None:
+        evidence = PureWindowsPath(r"C:\EVIDEN~1\Export")
+        base = PureWindowsPath(r"D:\checkout")
+        with self.assertRaises(ValueError):
+            ntpath.relpath(evidence, base)
+        root = MobileAcquisitionRoot(evidence, "mobile-export", "", "synthetic")
+        self.assertEqual(root.to_details(base)["mobile_acquisition_root"], str(evidence))
 
 
 class MessengerManifestParityTest(unittest.TestCase):
