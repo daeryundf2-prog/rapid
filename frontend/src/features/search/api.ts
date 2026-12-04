@@ -29,15 +29,19 @@ function pause(ms: number, signal: AbortSignal | undefined): Promise<void> {
 }
 
 /** `api` for a query endpoint: a 429 (all slots taken) waits for a slot instead of failing the search. */
-async function queryApi<T>(path: string, body: unknown, signal: AbortSignal | undefined): Promise<T> {
-  const request = () => api<T>(path, { method: "POST", body: JSON.stringify(body), signal });
+async function queryApi<T>(
+  path: string,
+  body: unknown,
+  requestOptions: Pick<RequestInit, "signal" | "headers">,
+): Promise<T> {
+  const request = () => api<T>(path, { ...requestOptions, method: "POST", body: JSON.stringify(body) });
   for (const wait of SLOT_WAITS_MS) {
     try {
       return await request();
     } catch (error) {
       if (!(error instanceof ApiError && error.status === 429)) throw error;
     }
-    await pause(wait, signal);
+    await pause(wait, requestOptions.signal ?? undefined);
   }
   return request();
 }
@@ -105,7 +109,7 @@ export async function querySearchIndex(
   runId: string,
   request: { readonly q: string; readonly limit: number; readonly cursor?: string },
   signal?: AbortSignal,
-): Promise<SearchIndexPage> {
+): Promise<SearchIndexPage | null> {
   const raw = await queryApi<unknown>(
     `/api/runs/${enc(runId)}/search/query`,
     {
@@ -113,9 +117,10 @@ export async function querySearchIndex(
       aggregates: false,
       page: { limit: request.limit, ...(request.cursor ? { cursor: request.cursor } : {}) },
     },
-    signal,
+    { signal, headers: { "X-RapidTriage-Search-Unavailable": "signal" } },
   );
   const body = isRecord(raw) ? raw : {};
+  if (body.status === "index-unavailable") return null;
   const page = isRecord(body.page) ? body.page : {};
   const parsed = isRecord(body.query) && isRecord(body.query.parsed) ? body.query.parsed : {};
   return {
@@ -140,7 +145,7 @@ export interface SearchCount {
 
 /** `POST /search/count` for one search. */
 export async function countSearch(runId: string, q: string, signal?: AbortSignal): Promise<SearchCount> {
-  const raw = await queryApi<unknown>(`/api/runs/${enc(runId)}/search/count`, { terms: [{ q }] }, signal);
+  const raw = await queryApi<unknown>(`/api/runs/${enc(runId)}/search/count`, { terms: [{ q }] }, { signal });
   const items = isRecord(raw) && Array.isArray(raw.items) ? raw.items : [];
   const item = isRecord(items[0]) ? items[0] : {};
   const domains = isRecord(item.by_domain) ? item.by_domain : {};

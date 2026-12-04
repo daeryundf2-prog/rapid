@@ -52,6 +52,59 @@ async function controlsOutsideTheViewport(page: Page, width: number): Promise<st
   }, width);
 }
 
+for (const width of [320, 390]) {
+  test(`${width}px: 하단 런 정보와 기록 이름·시간대가 겹치지 않는다`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await open(page, `#/case/${runId}/explore/files`);
+    const run = page.getByTestId("status-run");
+    const facts = [
+      run.getByText(/^런 /),
+      run.getByText("완료", { exact: true }),
+      run.getByText("오류 0", { exact: true }),
+      page.getByTestId("status-actor"),
+      page.getByTestId("status-tz-menu").getByRole("button"),
+      page.getByTestId("status-connection"),
+    ];
+    const boxes = await Promise.all(
+      facts.map(async (fact) => {
+        await expect(fact).toBeVisible();
+        return fact.evaluate((element) => {
+          const { left, right, top, bottom } = element.getBoundingClientRect();
+          return { left, right, top, bottom, label: element.textContent?.trim() };
+        });
+      }),
+    );
+    const overlaps = boxes.flatMap((box, index) =>
+      boxes
+        .slice(index + 1)
+        .filter(
+          (other) =>
+            Math.min(box.right, other.right) - Math.max(box.left, other.left) > 1 &&
+            Math.min(box.bottom, other.bottom) - Math.max(box.top, other.top) > 1,
+        )
+        .map((other) => [box.label, other.label]),
+    );
+    expect(overlaps).toEqual([]);
+  });
+
+  test(`${width}px: 시간대 메뉴를 열고 선택할 수 있다`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await open(page, `#/case/${runId}/explore/files`);
+    const trigger = page.getByRole("button", { name: /^표시 시간대:/ });
+    await trigger.press("ArrowDown");
+    const zone = page.getByRole("menuitemcheckbox", { name: "UTC", exact: true });
+    await expect(zone).toBeFocused();
+    await expect(zone).toBeInViewport({ ratio: 1 });
+    await zone.click();
+    await expect(trigger).toHaveAccessibleName("표시 시간대: UTC+00:00");
+    await expect(trigger).toBeFocused();
+    await trigger.press("ArrowDown");
+    await expect(zone).toHaveAttribute("aria-checked", "true");
+    await page.keyboard.press("Escape");
+    await expect(trigger).toBeFocused();
+  });
+}
+
 for (const width of WIDTHS) {
   test(`${width}px: 조작할 수 있는 컨트롤이 화면 밖으로 나가지 않는다`, async ({ page }) => {
     await page.setViewportSize({ width, height: 844 });

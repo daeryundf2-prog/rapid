@@ -105,6 +105,10 @@ class SearchApiTests(unittest.TestCase):
         response = self.client.post(self.url("/search/query"), json={"q": "급여대장"})
         self.assertEqual(response.status_code, 404)
         self.assertEqual(response.json()["detail"], "검색 색인이 없습니다. 처리 단계에서 색인을 만드세요")
+        headers = {"X-RapidTriage-Search-Unavailable": "signal"}
+        signalled = self.client.post(self.url("/search/query"), json={"q": "급여대장"}, headers=headers)
+        self.assertEqual(signalled.status_code, 200)
+        self.assertEqual(signalled.json()["status"], "index-unavailable")
         self.assertEqual(self.client.post(self.url("/search/count"), json={"terms": [{"q": "x"}]}).status_code, 404)
         self.assertEqual(self.client.post(self.url("/search/hashes"), json={"hashes": ["a" * 32]}).status_code, 404)
         self.assertFalse(self.client.get("/api/runs").json()["runs"][0]["search_index_available"])
@@ -126,6 +130,9 @@ class SearchApiTests(unittest.TestCase):
         runs = self.client.get("/api/runs").json()["runs"]
         self.assertTrue(runs[0]["search_index_available"])
         self.assertTrue(self.client.get(self.url("")).json()["search_index_available"])
+        indexed = self.client.post(self.url("/search/query"), json={"q": "급여대장"}, headers=headers)
+        self.assertEqual(indexed.status_code, 200)
+        self.assertEqual(indexed.json()["rows"], self.query("급여대장")["rows"])
 
         # Stale after an output changes: queries still answer, with a warning.
         files_output = Path(self.fixture["summary"]["outputs"]["files"])

@@ -233,13 +233,17 @@ async def run_cancellable(request: Request, work: Callable[[threading.Event], di
             slot.release()
 
 
+class SearchIndexUnavailable(HTTPException):
+    """The indexed query cannot run because its index is absent or unreadable."""
+
+
 def load_meta(index_path: Path) -> dict[str, object]:
     """Index meta or 404 (no index) / 409 (unreadable); a short lock is retried (never a false 404)."""
     meta, unreadable = read_index_meta(index_path)
     if meta is None:
         if unreadable is not None:
-            raise HTTPException(status_code=409, detail=CORRUPT_INDEX.format(reason=unreadable))
-        raise HTTPException(status_code=404, detail=NO_INDEX)
+            raise SearchIndexUnavailable(status_code=409, detail=CORRUPT_INDEX.format(reason=unreadable))
+        raise SearchIndexUnavailable(status_code=404, detail=NO_INDEX)
     return meta
 
 
@@ -338,6 +342,10 @@ def build_search_index_router(store: RunJobStore, *, owner: object | None = None
             result = await run_cancellable(request, work, slot)
         except QueryError as exc:
             return query_error(exc)
+        except SearchIndexUnavailable:
+            if request.headers.get("X-RapidTriage-Search-Unavailable") == "signal":
+                return {"run_id": run_id, "status": "index-unavailable"}
+            raise
         page = result["page"] if isinstance(result.get("page"), dict) else {}
         if not body.page.cursor:
             # Telemetry keeps the query's shape only; written off the event loop in this request's context.

@@ -38,7 +38,7 @@ async function indexPage(
   q: string,
   query: SearchPageQuery,
   signal: AbortSignal | undefined,
-): Promise<{ readonly page: RawPage; readonly warnings: readonly string[] }> {
+): Promise<{ readonly page: RawPage; readonly warnings: readonly string[] } | null> {
   const key = `${runId}\u0000${q}`;
   const known = cursors.get(key) ?? new Map<number, string>();
   cursors.set(key, known);
@@ -57,6 +57,7 @@ async function indexPage(
       { q, limit: Math.min(INDEX_LIMIT, query.offset - position), cursor },
       signal,
     );
+    if (!skipped) return null;
     if (!skipped.nextCursor || skipped.rows.length === 0) {
       const total = position + skipped.rows.length;
       const { truncated, elapsedMs, warnings } = skipped;
@@ -70,6 +71,7 @@ async function indexPage(
     known.set(position, cursor);
   }
   const page = await querySearchIndex(runId, { q, limit: query.limit, cursor }, signal);
+  if (!page) return null;
   const end = query.offset + page.rows.length;
   const hasMore = page.nextCursor !== null && page.rows.length === query.limit;
   if (page.nextCursor) known.set(end, page.nextCursor);
@@ -148,9 +150,11 @@ export async function fetchSearchPage(
     if (plan.kind === "index") {
       activity?.begin("index", null);
       try {
-        const { page, warnings } = await indexPage(runId, plan.q, query, signal);
-        activity?.arrive("index", warnings);
-        return page;
+        const result = await indexPage(runId, plan.q, query, signal);
+        if (result) {
+          activity?.arrive("index", result.warnings);
+          return result.page;
+        }
       } catch (error) {
         // No usable index (none yet, or unreadable): the bounded scan still answers.
         if (!isMissingIndex(error)) throw error;
