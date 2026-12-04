@@ -42,6 +42,10 @@ it("routes feature-map actions to the screens that render them", () => {
     kind: "ocr-batch",
   });
   expect(routeOf("explorer-more-{id}")).toEqual({ runId: "synthetic", collection: "files", dir: "" });
+  expect(routeOf("empty-hint-link.button.event-stop-propagation")).toEqual({
+    runId: "synthetic",
+    collection: "files",
+  });
   expect(routeOf("EvidenceTail.link.원본 아티팩트 행으로 이동")).toMatchObject({
     runId: "synthetic",
     collection: "timeline",

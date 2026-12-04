@@ -106,6 +106,7 @@ function locationFor(file: string, component: string): string {
   }
   if (/TimelineCells|BaselineHistogram/.test(file)) return route("timeline");
   if (/FileCells/.test(file)) return route("files");
+  if (file.endsWith("/grid/EmptyHintLink.tsx")) return route("files");
   if (file.includes("/review/")) return route("review");
   if (/Landing|TokenGate|CaseWizard|RunDialog|ImportDialog|DoctorDialog|CasePicker/.test(file)) return root;
   if (file.includes("/case/")) return route("intake");

@@ -6451,7 +6451,7 @@
       "selector": {
         "testId": "empty-hint-link.button.event-stop-propagation"
       },
-      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "route": "/v2/#/case/{runId}/explore/files",
       "shortcut": null,
       "api": [],
       "context": "features/grid/EmptyHintLink.tsx#EmptyHintLink"
