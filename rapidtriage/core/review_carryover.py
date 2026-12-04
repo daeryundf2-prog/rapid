@@ -149,19 +149,23 @@ def _without_keys_added_since(row: object, original: object) -> object:
     return row if details is row.get("details") else {**row, "details": details}
 
 
-def _legacy_evtx_display_row(row: object, original: Mapping[str, object]) -> Mapping[str, object] | None:
-    """Reconstruct the prior display fields only for evidence at the same byte locator."""
+def _legacy_evtx_comparison(
+    row: object, original: Mapping[str, object],
+) -> tuple[Mapping[str, object], str] | None:
+    """Reconstruct prior display or provenance fields for the same EVTX bytes."""
     if not isinstance(row, Mapping) or row.get("artifact_type") != original.get("artifact_type"):
         return None
     details, before = row.get("details"), original.get("details")
     if not isinstance(details, Mapping) or not isinstance(before, Mapping):
         return None
+    if details.get("timestamp_source") != "record-header" or type(details.get("evtx_record_offset")) is not int:
+        return None
+    # WHY: the legacy decoder called the header fallback System time even without a typed TimeCreated.
+    source_only = details.get("evtx_binxml_status") == "decoded" and before.get("timestamp_source") == "System/TimeCreated"
     legacy_time = details.get(_LEGACY_EVTX_TIME)
-    if (
+    if not source_only and (
         not isinstance(legacy_time, str) or not legacy_time
         or _LEGACY_EVTX_TIME in before or before.get("timestamp") != legacy_time
-        or details.get("timestamp_source") != "record-header"
-        or type(details.get("evtx_record_offset")) is not int
     ):
         return None
     if row["artifact_type"] == "eventlog-event":
@@ -177,6 +181,9 @@ def _legacy_evtx_display_row(row: object, original: Mapping[str, object]) -> Map
         return None
     if not isinstance(digest, str) or not _SHA256.fullmatch(digest):
         return None
+    if source_only:
+        legacy_details = {**details, "timestamp_source": "System/TimeCreated"}
+        return {**row, "details": legacy_details}, "same-evtx-record-provenance-corrected"
     legacy_details = {key: value for key, value in details.items() if key != _LEGACY_EVTX_TIME}
     legacy_details["timestamp"] = legacy_time
     if "event_created_at" in details:
@@ -201,7 +208,7 @@ def _legacy_evtx_display_row(row: object, original: Mapping[str, object]) -> Map
         legacy_details[manifest_key] = {**manifest, "row_identity": {**identity, "timestamp": legacy_time}}
     # Whole-row comparison still requires the digest and byte locator to
     # agree, along with every other value not covered by existing rules.
-    return {**row, "details": legacy_details}
+    return {**row, "details": legacy_details}, "same-evtx-record-display-time-corrected"
 
 
 def _without_added_poster_reasons(details: Mapping, before: Mapping) -> Mapping:
@@ -294,9 +301,10 @@ def _find_row(
     def match(row: object, same_pointer: bool) -> str:
         if replay.identity(row, like=original_row) == wanted:
             return "same-pointer" if same_pointer else "pointer-corrected"
-        legacy = _legacy_evtx_display_row(row, original_row)
-        if legacy is not None and replay.identity(legacy, like=original_row) == wanted:
-            return "same-evtx-record-display-time-corrected"
+        if legacy := _legacy_evtx_comparison(row, original_row):
+            comparison, reason = legacy
+            if replay.identity(comparison, like=original_row) == wanted:
+                return reason
         return ""
 
     try:

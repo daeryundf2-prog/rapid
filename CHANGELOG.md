@@ -616,6 +616,8 @@
 
 - For historical partial EVTX rows, the viewer labels and pivots on the header
   instant only when the stored timestamp ticks corroborate that source.
+  Replaying identical decoded records also retains review decisions when
+  a legacy source label called the header fallback a System time.
 
 - NTFS image inspection caps reads at the declared data area, even in a padded
   capture. Viewer row controls only navigate the active run's grid. DOCX search

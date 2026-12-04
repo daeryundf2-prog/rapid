@@ -29,7 +29,7 @@ import tempfile
 import unittest
 import unittest.mock
 import zipfile
-from contextlib import closing, redirect_stderr, redirect_stdout
+from contextlib import closing, nullcontext, redirect_stderr, redirect_stdout
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -665,15 +665,37 @@ class ReplayHandOffTests(unittest.TestCase):
     def test_replay_carries_full_detail_partial_evtx_after_display_time_correction(self) -> None:
         self._assert_replay_carries_same_partial_evtx_after_display_time_correction("full")
 
-    def _assert_replay_carries_same_partial_evtx_after_display_time_correction(self, detail: str) -> None:
+    def test_replay_carries_decoded_evtx_after_header_provenance_correction(self) -> None:
+        self._assert_replay_carries_same_partial_evtx_after_display_time_correction("full", header_only=True)
+
+    def _assert_replay_carries_same_partial_evtx_after_display_time_correction(
+        self, detail: str, *, header_only: bool = False,
+    ) -> None:
         from rapidtriage.artifacts.windows import eventlog
+        from tests import test_parser_quality_eventlog as fixture
 
         normalize = eventlog.normalize_event_details
         build_detection = eventlog.build_builtin_detection_record
+        build_record = eventlog.event_record
+        system_tree = fixture.system_tree
         replay_time = _when(2).isoformat()
-        legacy_time = _when(1).isoformat()
+        legacy_time = replay_time if header_only else _when(1).isoformat()
+
+        def no_system_time(event_data):
+            tree = system_tree(event_data)
+            system = tree.children[0]
+            system.children = [child for child in system.children if child.name != "TimeCreated"]
+            return tree
+
+        def record_with_legacy_provenance(path, kind, details):
+            if header_only and kind == "eventlog-event":
+                self.assertEqual(details["timestamp_source"], "record-header")
+                details = {**details, "timestamp_source": "System/TimeCreated"}
+            return build_record(path, kind, details)
 
         def normalize_legacy_event(**kwargs):
+            if header_only:
+                return normalize(**kwargs)
             # Before #215 a partial decode used this recovered text for display,
             # while the FILETIME, ordering ticks and validation used the header.
             recovered = kwargs["data"]["binxml_system_fields"]["TimeCreated"]
@@ -682,8 +704,9 @@ class ReplayHandOffTests(unittest.TestCase):
 
         def detection_before(record, rule):
             built = build_detection(record, rule)
-            for key in review_carryover.ADDED_PROVENANCE_DETAIL_KEYS:
-                built.details.pop(key, None)
+            if not header_only:
+                for key in review_carryover.ADDED_PROVENANCE_DETAIL_KEYS:
+                    built.details.pop(key, None)
             return built
 
         with (
@@ -691,7 +714,7 @@ class ReplayHandOffTests(unittest.TestCase):
             unittest.mock.patch.dict(os.environ, {"RAPIDTRIAGE_EVTX_ENGINE": "python"}),
             unittest.mock.patch.object(
                 eventlog.EvtxChunkDecoder, "decode_record", side_effect=eventlog.EvtxDecodeError("fixture partial decode"),
-            ),
+            ) if not header_only else nullcontext(),
         ):
             base = Path(temp)
             selected = base / "selected"
@@ -702,7 +725,8 @@ class ReplayHandOffTests(unittest.TestCase):
 
             def write_event() -> None:
                 writer = EvtxWriter()
-                writer.build_chunk([event])
+                with unittest.mock.patch.object(fixture, "system_tree", no_system_time) if header_only else nullcontext():
+                    writer.build_chunk([event])
                 source.write_bytes(writer.file_bytes())
 
             def event_rows(output: Path) -> dict[str, tuple[int, dict[str, object]]]:
@@ -717,12 +741,13 @@ class ReplayHandOffTests(unittest.TestCase):
             original = base / "original"
             with (
                 unittest.mock.patch.object(eventlog, "normalize_event_details", normalize_legacy_event),
+                unittest.mock.patch.object(eventlog, "event_record", record_with_legacy_provenance),
                 unittest.mock.patch.object(eventlog, "build_builtin_detection_record", detection_before),
                 unittest.mock.patch.object(
                     eventlog, "EVENTLOG_TRIAGE_IDENTITY_KEYS",
                     tuple(
                         key for key in eventlog.EVENTLOG_TRIAGE_IDENTITY_KEYS
-                        if key not in {"timestamp_source", "evtx_legacy_display_timestamp"}
+                        if header_only or key not in {"timestamp_source", "evtx_legacy_display_timestamp"}
                     ),
                 ),
             ):
@@ -738,6 +763,8 @@ class ReplayHandOffTests(unittest.TestCase):
                 counts = client.get(f"/api/runs/{run_id}/review-counts").json()
                 for kind, (index, row) in old_rows.items():
                     self.assertEqual(row["details"]["timestamp"], legacy_time)
+                    if header_only:
+                        self.assertEqual(row["details"]["timestamp_source"], "System/TimeCreated")
                     if detail == "full" and kind == "eventlog-event":
                         manifest = row["details"]["evtx_report_citation_manifest"]
                         self.assertEqual(manifest["row_identity"]["timestamp"], legacy_time)
@@ -769,6 +796,8 @@ class ReplayHandOffTests(unittest.TestCase):
                     for kind, (_, new_row) in new_rows.items():
                         self.assertEqual(new_row["details"]["timestamp"], replay_time)
                         self.assertEqual(new_row["details"]["timestamp_source"], "record-header")
+                        if header_only:
+                            self.assertEqual(new_row["details"]["evtx_binxml_status"], "decoded")
                         if detail == "full" and kind == "eventlog-event":
                             manifest = new_row["details"]["evtx_report_citation_manifest"]
                             self.assertEqual(manifest["row_identity"]["timestamp"], replay_time)
@@ -786,7 +815,11 @@ class ReplayHandOffTests(unittest.TestCase):
                                 self.assertEqual(entry["carried"], unchanged, entry)
                                 self.assertTrue(entry["include_in_report"])
                                 if unchanged:
-                                    self.assertEqual(entry["match"], "same-evtx-record-display-time-corrected")
+                                    self.assertEqual(
+                                        entry["match"],
+                                        "same-evtx-record-provenance-corrected" if header_only
+                                        else "same-evtx-record-display-time-corrected",
+                                    )
                     if unchanged:
                         with closing(sqlite3.connect(replay / CASE_DB_FILE_NAME)) as connection:
                             notes = connection.execute("SELECT note FROM review_mark WHERE include_in_report = 1")
