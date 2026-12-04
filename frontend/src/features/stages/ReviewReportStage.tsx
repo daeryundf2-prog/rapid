@@ -91,7 +91,7 @@ export function ReviewPanel() {
     staleTime: 30_000,
   });
   const flags = treeFlagsSection(tree.data);
-  const caseTags = useCaseTags(runId);
+  const caseTags = useCaseTags(counts.isEnabled ? runId : null);
   const { tags, notes, bookmarks } = useMemo(() => {
     const byTag = new Map<string, number>();
     let withNote = 0;
