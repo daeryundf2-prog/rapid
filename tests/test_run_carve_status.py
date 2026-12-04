@@ -6,7 +6,12 @@ from pathlib import Path
 from unittest.mock import patch
 
 from rapidtriage.cli import main
-from rapidtriage.core.carving import CARVE_CHECKPOINT_NAME, SCAN_CHUNK_BYTES
+from rapidtriage.core.carving import (
+    CARVE_CHECKPOINT_NAME,
+    SCAN_CHUNK_BYTES,
+    CarvingError,
+    run_bounded_carving,
+)
 from rapidtriage.core.run.plan import find_group, find_task
 
 
@@ -51,3 +56,62 @@ class RunCarveStatusTests(unittest.TestCase):
             self.assertTrue(carve["resume"]["resumed_from_checkpoint"])
             self.assertEqual([(row["kind"], row["size"]) for row in carve["entries"]], [("pdf", len(pdf))])
             self.assertTrue(read(Path("carving") / CARVE_CHECKPOINT_NAME)["complete"])
+
+
+class RunCarvePermissionTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve() / "input"
+        self.root.mkdir()
+        self.out = self.root.parent / "out"
+        self.pdf = b"%PDF-1.4\nsynthetic\n%%EOF"
+        self.visible = self.root / "visible.bin"
+        self.visible.write_bytes(self.pdf)
+
+    def run_carve(self, *extra):
+        return main(["run", str(self.root), "--mode", "recovery", "--carve",
+                     "--output-dir", str(self.out), *extra])
+
+    def read(self, name):
+        return json.loads((self.out / name).read_text(encoding="utf-8"))
+
+    def test_unlisted_directory_stays_pending_until_resume_can_enumerate_it(self):
+        locked = self.root / "locked"
+        locked.mkdir()
+        hidden = locked / "known.bin"
+        hidden.write_bytes(self.pdf)
+        locked.chmod(0o111)
+        self.addCleanup(locked.chmod, 0o700)
+        try:
+            list(locked.iterdir())
+        except PermissionError:
+            pass
+        else:
+            self.skipTest("directory enumeration requires enforced POSIX permissions")
+        self.assertEqual(hidden.read_bytes(), self.pdf)
+        for args in ((), ("--resume",)):
+            self.assertEqual(self.run_carve(*args), 1)
+            report = self.read("carving/rapidtriage-carve.json")
+            self.assertEqual(report["status"], "partial")
+            self.assertEqual([row["source_path"] for row in report["entries"]], [str(self.visible)])
+            self.assertEqual([row["path"] for row in report["skipped"]], [str(locked)])
+            self.assertIn(f"[Errno {errno.EACCES}]", report["skipped"][0]["reason"])
+            self.assertFalse(self.read(Path("carving") / CARVE_CHECKPOINT_NAME)["complete"])
+            plan = self.read("rapidtriage-run-plan.json")
+            self.assertEqual((find_task(plan, "carve")["status"], plan["outcome"]), ("partial", "partial"))
+        locked.chmod(0o700)
+        extra = self.root / "new.bin"
+        extra.write_bytes(self.pdf)
+        with self.assertRaisesRegex(CarvingError, "input source changed"):
+            run_bounded_carving(self.root, self.out / "carving", resume=True)
+        extra.unlink()
+        resumed = run_bounded_carving(self.root, self.out / "carving", resume=True)
+        self.assertTrue(resumed["resume"]["resumed_from_checkpoint"])
+        self.assertEqual(resumed["status"], "complete")
+        self.assertEqual(self.run_carve("--resume"), 0)
+        report = self.read("carving/rapidtriage-carve.json")
+        self.assertCountEqual([row["source_path"] for row in report["entries"]], [str(self.visible), str(hidden)])
+        self.assertEqual(report["skipped"], [])
+        self.assertTrue(self.read(Path("carving") / CARVE_CHECKPOINT_NAME)["complete"])
+        self.assertEqual(self.read("rapidtriage-run-plan.json")["outcome"], "complete")
