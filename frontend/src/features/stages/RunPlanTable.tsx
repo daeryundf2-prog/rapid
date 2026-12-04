@@ -240,6 +240,13 @@ export function RunPlanTable({
 
   const onKeyDown = (event: KeyboardEvent<HTMLTableElement>) => {
     const target = event.target as HTMLElement;
+    if (event.shiftKey && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
+      event.currentTarget.parentElement?.scrollBy({
+        left: event.key === "ArrowLeft" ? -120 : 120,
+      });
+      event.preventDefault();
+      return;
+    }
     const actionOf = target.dataset.actionFor;
     if (actionOf) {
       // On a row's × button: ← / Esc back to the row, ↑ / ↓ to the neighbouring rows.
@@ -345,12 +352,17 @@ export function RunPlanTable({
           </DisabledReason>
         </div>
       ) : null}
+      <p id="run-plan-scroll-help" className="process-plan-tally">
+        표를 가로로 이동하려면 Shift + ←/→
+      </p>
       <div className="process-plan-wrap">
         <table
           // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: a table is the treegrid container (rows expand)
           role="treegrid"
           className="analysis-history process-plan-table run-plan-table"
           aria-label="처리 계획표"
+          aria-describedby="run-plan-scroll-help"
+          aria-keyshortcuts="Shift+ArrowLeft Shift+ArrowRight"
           onKeyDown={onKeyDown}
         >
           <thead>
