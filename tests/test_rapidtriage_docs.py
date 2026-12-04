@@ -199,18 +199,23 @@ class RapidTriageDocsTests(unittest.TestCase):
                     "word/document.xml",
                     '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
                     '<w:body><w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r>'
+                    '<w:del w:id="1" w:author="Synthetic">'
+                    '<w:r><w:delInstrText xml:space="preserve"> HYPERLINK "https://example.test/Retired</w:delInstrText></w:r>'
+                    '<w:r><w:delInstrText>Needle"</w:delInstrText></w:r></w:del>'
                     '<w:r><w:instrText xml:space="preserve"> HYPERLINK "https://example.test/Field</w:instrText></w:r>'
                     '<w:r><w:instrText>Needle"</w:instrText></w:r>'
                     '<w:r><w:fldChar w:fldCharType="separate"/></w:r>'
                     '<w:r><w:t>Visible policy</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>'
                     '</w:p></w:body></w:document>',
                 )
-            result = run_docs_search(root, ["FieldNeedle"], index_output=index)
-            indexed = query_docs_index(index, ["FieldNeedle"])
+            keywords = ["FieldNeedle", "RetiredNeedle"]
+            result = run_docs_search(root, keywords, index_output=index)
+            indexed = query_docs_index(index, keywords)
             preview, _ = extract_redacted_text(source, "docx", include_layout=True)
 
-        self.assertEqual([hit["matched_keywords"] for hit in result["results"]], [["fieldneedle"]])
+        self.assertEqual([hit["matched_keywords"] for hit in result["results"]], [["fieldneedle", "retiredneedle"]])
         self.assertEqual([Path(hit["path"]).name for hit in indexed["results"]], ["field.docx"])
+        self.assertEqual(indexed["summary"]["missing_terms"], [])
         self.assertEqual(preview, "Visible policy")
 
     def test_xlsx_extraction_resolves_cell_references_and_keeps_unused_strings_searchable(self) -> None:

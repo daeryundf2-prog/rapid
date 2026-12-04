@@ -621,7 +621,7 @@
 
 - NTFS image inspection caps reads at the declared data area, even in a padded
   capture. Viewer row controls only navigate the active run's grid. DOCX search
-  indexes current text, tracked deletions, and field instructions separately.
+  indexes current text, tracked deletions, and active or deleted field instructions separately.
   Previews label deletions but omit instructions; resume refreshes older indexes.
   Timeline zooms include the final minute or second covered by a coarse grid bound.
 

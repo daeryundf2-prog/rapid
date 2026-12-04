@@ -1252,14 +1252,17 @@ def _office_text(
 def _docx_field_instructions(root: ET.Element) -> Iterator[str]:
     """Read field codes for search only; join formatting runs within one instruction."""
     parts: list[str] = []
+    previous = ""
     for node in root.iter():
         tag = node.tag.rsplit("}", 1)[-1]
-        if tag == "instrText":
-            if node.text:
-                parts.append(node.text)
-        elif parts and tag in {"fldChar", "p", "t", "delText", "tab", "br", "cr"}:
+        instruction = tag in {"instrText", "delInstrText"}
+        # WHY: active and tracked-deleted field codes are separate evidence spans.
+        if parts and (tag in {"fldChar", "del", "p", "t", "delText", "tab", "br", "cr"} or (instruction and tag != previous)):
             yield "".join(parts)
             parts.clear()
+        if instruction and node.text:
+            parts.append(node.text)
+            previous = tag
     if parts:
         yield "".join(parts)
 
