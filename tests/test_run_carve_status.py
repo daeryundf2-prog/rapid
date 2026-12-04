@@ -12,6 +12,7 @@ from rapidtriage.core.carving import (
     CarvingError,
     run_bounded_carving,
 )
+from rapidtriage.core.jobs import RunJobStore
 from rapidtriage.core.run.plan import find_group, find_task
 
 
@@ -147,3 +148,27 @@ class RunCarvePermissionTests(unittest.TestCase):
         row = next(line for line in markdown.splitlines() if "| 카빙(선택) |" in line)
         self.assertIn("| 일부 완료 | 1 |", row)
         self.assertIn(str(denied), markdown)
+
+    def test_imported_job_exposes_partial_plan_until_complete_reimport(self):
+        denied = self.run_with_unreadable_file()
+        state = self.out.parent / "catalog.json"
+        store = RunJobStore(state_path=state)
+        self.addCleanup(store._executor.shutdown)
+        imported = store.import_completed_run(self.out)
+
+        def assert_partial(job):
+            public = job.to_dict()
+            self.assertNotIn("summary", public)
+            self.assertTrue(public["partial_output_policy"]["partial_outputs_possible"])
+            self.assertEqual((public["status"], public["plan_outcome"]), ("completed", "partial"))
+
+        assert_partial(imported)
+        reopened = RunJobStore(state_path=state)
+        self.addCleanup(reopened._executor.shutdown)
+        assert_partial(reopened.list()[0])
+        denied.chmod(0o600)
+        self.assertEqual(self.run_carve("--resume"), 0)
+        updated = reopened.import_completed_run(self.out).to_dict()
+        self.assertEqual(updated["run_id"], imported.run_id)
+        self.assertEqual((updated["status"], updated["plan_outcome"]), ("completed", "complete"))
+        self.assertFalse(updated["partial_output_policy"]["partial_outputs_possible"])

@@ -269,10 +269,17 @@ class RunJob:
         if not self.transition_log:
             self.transition_log = [build_job_transition_record(self, event_type="job-created", status=self.status)]
 
+    @property
+    def plan_outcome(self) -> str | None:
+        plan = self.summary.get("plan") if self.summary else None
+        outcome = plan.get("outcome") if isinstance(plan, Mapping) else None
+        return outcome if isinstance(outcome, str) else None
+
     def to_dict(self, *, include_summary: bool = False) -> dict[str, object]:
         payload: dict[str, object] = {
             "run_id": self.run_id,
             "status": self.status,
+            "plan_outcome": self.plan_outcome,
             "origin": self.origin,
             "owner": self.owner,
             "created_at": self.created_at,
@@ -1426,7 +1433,10 @@ def job_partial_output_policy(job: RunJob) -> dict[str, object]:
         "known_outputs": output_paths[:20],
         "known_output_head_hash": output_head_hash,
         "outputs_truncated": len(output_paths) > 20,
-        "partial_outputs_possible": job.status in {"failed", "cancelled", "interrupted", "running"},
+        "partial_outputs_possible": (
+            job.status in {"failed", "cancelled", "interrupted", "running"}
+            or job.plan_outcome in {"partial", "cancelled", "failed", "interrupted"}
+        ),
         "cleanup_strategy": "preserve-for-analyst-review",
         "partial_output_cleanup_status": "preserved-not-cleaned",
         "safe_to_auto_delete_partial_outputs": False,
