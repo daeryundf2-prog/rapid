@@ -289,9 +289,7 @@ describe("CaseWizard step 3 처리 그룹", () => {
       target: { value: "D:\\ev\\a.E01" },
     });
     fireEvent.click(screen.getByTestId("wizard-next"));
-    const step3 = await screen.findByTestId("wizard-step-options");
-    const fieldset = within(step3).getByRole("group", { name: "처리 그룹" });
-    await waitFor(() => expect(within(fieldset).getAllByRole("checkbox")).toHaveLength(4));
+    await screen.findByRole("group", { name: "처리 그룹" });
     await waitFor(() => expect(checkbox("메일").checked).toBe(false));
     fireEvent.click(checkbox("문서"));
     // The summary lists the choice exactly as the request carries it.

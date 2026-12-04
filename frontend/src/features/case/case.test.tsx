@@ -200,8 +200,13 @@ describe("ImportDialog", () => {
 });
 
 describe("DeleteCaseDialog", () => {
-  it("issues DELETE /api/runs/{id} after confirmation", async () => {
-    const { calls } = mockFetch({ "DELETE /api/runs/r9": new Response(null, { status: 204 }) });
+  it("closes the current case after DELETE returns 204 with a JSON header and no body", async () => {
+    const { calls } = mockFetch({
+      "DELETE /api/runs/r9": new Response(null, {
+        status: 204,
+        headers: { "content-type": "application/json" },
+      }),
+    });
     const onClose = vi.fn();
     renderWithQuery(<DeleteCaseDialog runId="r9" currentRunId="r9" onClose={onClose} />);
     expect(calls).toHaveLength(0);

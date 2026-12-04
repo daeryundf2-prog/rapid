@@ -84,8 +84,7 @@ describe("review 1: one output folder never serves several runs", () => {
       ["folder", "D:\\ev\\a"],
       ["folder", "D:\\ev\\b"],
     ]);
-    await screen.findByTestId("wizard-step-options");
-    fireEvent.click(screen.getByRole("button", { name: /고급 옵션/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /고급 옵션/ }));
     fill("출력 폴더", "D:\\out");
     const submit = screen.getByTestId("wizard-submit");
     expect(submit.getAttribute("aria-disabled")).toBe("true");
@@ -116,7 +115,7 @@ describe("review 2: register-only evidence", () => {
       ["folder", "D:\\ev\\a"],
       ["export", "D:\\ev\\b.zip"],
     ]);
-    await screen.findByTestId("wizard-step-options");
+    await screen.findByRole("button", { name: /^실행 \(런 1개\)$/ });
     expect(screen.getByTestId("wizard-skipped").textContent).toContain("E-02");
     expect(screen.getByRole("table", { name: "증거 요약" }).textContent).toContain(
       "등록만 — 바로 처리할 수 없는",
@@ -317,7 +316,7 @@ describe("review 10: retry adopts evidence that already exists", () => {
     });
     renderWithQuery(<CaseWizard runIsActive={false} onClose={vi.fn()} />);
     await fillWizard([["folder", "D:\\ev\\a"]], "9");
-    await screen.findByTestId("wizard-step-options");
+    await screen.findByRole("button", { name: /^실행 \(런 1개\)$/ });
     fireEvent.click(screen.getByTestId("wizard-submit"));
     await waitFor(() => expect(window.location.hash).toBe("#/case/run-9/intake"));
     expect(attempts).toBe(1);
@@ -378,7 +377,7 @@ describe("review 12: Enter moves on", () => {
     fireEvent.keyDown(within(step2).getByRole("switch"), { key: "Enter" });
     expect(screen.getByTestId("wizard-step-evidence")).toBeTruthy();
     fireEvent.keyDown(path, { key: "Enter" });
-    expect(await screen.findByTestId("wizard-step-options")).toBeTruthy();
+    await screen.findByRole("button", { name: /^실행 \(런 1개\)$/ });
     // The form has a (hidden) submit button, so implicit submission is defined too.
     const form = screen.getByTestId("wizard-step-options").closest("form") as HTMLFormElement;
     expect(form.querySelector("button[type=submit][hidden]")).not.toBeNull();
