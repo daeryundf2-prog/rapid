@@ -64,3 +64,25 @@ class CarveResumePermissionTests(unittest.TestCase):
         pending.write_bytes(self.pdf.replace(b"synthetic", b"replacement"))
         self.assertNotEqual(pending.stat().st_ino, original_inode)
         self.assertEqual((self.run_case("--resume"), self.count()), (2, 1))
+
+    def test_non_sources_do_not_block_a_pending_pdf(self):
+        (self.sub / "hidden.bin").write_bytes(self.pdf)
+        (self.sub / "unused.link").symlink_to("absent")
+        (self.sub / "directory.link").symlink_to(self.root, target_is_directory=True)
+        os.mkfifo(self.sub / "unused.fifo")
+        self.sub.chmod(0o444)
+        self.assertEqual((self.run_case(), self.count()), (1, 1))
+        self.sub.chmod(0o700)
+        self.assertEqual((self.run_case(dest="fresh"), self.count("fresh")), (0, 2))
+        self.assertEqual((self.run_case("--resume"), self.count()), (0, 2))
+
+    def test_missing_pending_entry_and_replacement_symlink_are_refused(self):
+        pending = self.sub / "hidden.bin"
+        pending.write_bytes(self.pdf)
+        self.sub.chmod(0o444)
+        self.assertEqual((self.run_case(), self.count()), (1, 1))
+        self.sub.chmod(0o700)
+        pending.rename(self.base / "original.bin")
+        self.assertEqual((self.run_case("--resume"), self.count()), (2, 1))
+        pending.symlink_to("absent")
+        self.assertEqual((self.run_case("--resume"), self.count()), (2, 1))

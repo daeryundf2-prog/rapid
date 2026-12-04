@@ -361,6 +361,7 @@ def run_bounded_carving(
     sources = []
     source_stamps = {}
     pending_entry_ids = {}
+    non_sources: set[str] = set()
     source_errors = {}
     nested_output = output_dir.is_relative_to(source_root)
     directory_errors: dict[str, dict[str, object]] = {}
@@ -377,7 +378,7 @@ def run_bounded_carving(
 
     for path, entry in _iter_carving_entries(
         source_root, on_error=enumeration_failed, visited=visited_directories,
-        exclude_dir=carved_dir if nested_output and extract else None,
+        exclude_dir=carved_dir if nested_output and extract else None, include_directory_links=True,
     ):
         if nested_output and (path in generated or (extract and path.is_relative_to(carved_dir))):
             continue
@@ -387,10 +388,12 @@ def run_bounded_carving(
         try:
             info = path.stat()
             if not stat.S_ISREG(info.st_mode):
+                non_sources.add(key)
                 continue
             source_stamps[key] = _source_stamp(info, path)
         except OSError as exc:
             if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.ELOOP) and path.is_symlink():
+                non_sources.add(key)
                 continue
             pending_entry_ids[key] = _entry_identity(path, entry)
             source_stamps[key] = None
@@ -411,6 +414,7 @@ def run_bounded_carving(
                 state = _load_checkpoint(
                     checkpoint_path, fingerprint, source_root, source_stamps, max_scan_bytes, source_errors,
                     allowed_extensions, max_candidates, extract, visited_directories, directory_errors, pending_entry_ids,
+                    non_sources,
                 )
                 scanned_hashes = state["scanned_sha256"]
                 if resume:
@@ -1197,7 +1201,7 @@ def iter_carving_sources(
 
 def _iter_carving_entries(
     root: Path, *, on_error: Callable[[OSError], None] | None,
-    visited: set[Path] | None, exclude_dir: Path | None,
+    visited: set[Path] | None, exclude_dir: Path | None, include_directory_links: bool = False,
 ) -> Iterable[tuple[Path, os.DirEntry | None]]:
     if root.is_file():
         yield root, None
@@ -1220,7 +1224,7 @@ def _iter_carving_entries(
         for entry in entries:
             path = parent / entry.name
             try:
-                is_dir = entry.is_dir()
+                is_dir = entry.is_dir(follow_symlinks=not include_directory_links)
             except OSError:
                 is_dir = False
             if is_dir:
@@ -1375,7 +1379,7 @@ def _load_checkpoint(
     source_stamps: dict[str, _SourceStamp | None], max_scan_bytes: int, source_errors: dict[str, str],
     extensions: set[str], max_candidates: int, extract: bool, visited_directories: set[Path],
     directory_errors: dict[str, dict[str, object]],
-    pending_entry_ids: dict[str, dict[str, int] | None],
+    pending_entry_ids: dict[str, dict[str, int] | None], non_sources: set[str],
 ) -> dict[str, object]:
     try:
         state = json.loads(checkpoint_path.read_text(encoding="utf-8"))
@@ -1424,14 +1428,15 @@ def _load_checkpoint(
     previous_ids = state.get("pending_entry_ids", {})
     if not isinstance(previous_ids, dict):
         raise CarvingError("cannot resume: invalid pending source identities")
+    reclassified = set()
     for key in recorded:
-        if key not in source_stamps:
-            raise CarvingError(f"cannot resume: input source changed: {root / key}")
-        if recorded[key] is None and key in missing:
+        if recorded[key] is None and key in missing and (key in source_stamps or key in non_sources):
             current_id = pending_entry_ids[key] if key in pending_entry_ids else _entry_identity(root / key)
             if not current_id or previous_ids.get(key) != current_id:
                 raise CarvingError(f"cannot resume: cannot verify pending input source: {root / key}")
-        elif recorded[key] != source_stamps[key]:
+            if key in non_sources:
+                reclassified.add(key)
+        elif key not in source_stamps or recorded[key] != source_stamps[key]:
             raise CarvingError(f"cannot resume: input source changed: {root / key}")
     _validate_progress(state, root, extensions, recorded, max_scan_bytes, max_candidates, extract)
     if _replay_progress(checkpoint_path.with_suffix(".jsonl"), state, root):
@@ -1447,6 +1452,10 @@ def _load_checkpoint(
         }
         if any(str(root / key) not in unreadable or str(root / key) in published for key in missing):
             raise CarvingError("cannot resume: missing checkpoint source hashes")
+    if reclassified:
+        excluded_paths = {str(root / key) for key in reclassified}
+        state["skipped"] = [row for row in state["skipped"] if row["path"] not in excluded_paths]
+        state["completed_sources"] = [key for key in state["completed_sources"] if key not in reclassified]
     completed = set(state["completed_sources"])
     for key, expected in hashes.items():
         stamp = source_stamps[key]
