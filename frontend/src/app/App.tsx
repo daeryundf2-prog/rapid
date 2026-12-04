@@ -5,6 +5,7 @@ import { ApiError } from "../api/client";
 import { RUNS_QUERY_KEY, useRunsPoll } from "../api/runsProgress";
 import { caseOpenCommands, registerBuiltinCommands } from "../commands/builtin";
 import { registerCommands } from "../commands/registry";
+import { WaitPanel } from "../components/WaitPanel";
 import { AnalysisFeature } from "../features/analysis/AnalysisFeature";
 import { CaseFeature } from "../features/case/CaseFeature";
 import { DerivedFeature } from "../features/derived/DerivedFeature";
@@ -25,7 +26,7 @@ export function App() {
   const { route } = useRoute();
   useShortcuts();
   // Family catalogue (U-F3/U-F4): the bundled fallback until the server's loads.
-  useFamilyCatalogLoader(!runsQuery.isError);
+  useFamilyCatalogLoader(runsQuery.isSuccess);
   useReviewInvalidation();
 
   useEffect(() => registerBuiltinCommands(queryClient), [queryClient]);
@@ -45,10 +46,16 @@ export function App() {
   const unauthorized =
     runsQuery.isError && runsQuery.error instanceof ApiError && runsQuery.error.status === 401;
 
-  if (unauthorized) {
+  if (runsQuery.isPending || unauthorized) {
     return (
       <div className="shell" data-testid="workbench-shell">
-        <TokenGate onSaved={() => void queryClient.invalidateQueries({ queryKey: RUNS_QUERY_KEY })} />
+        {unauthorized ? (
+          <TokenGate onSaved={() => void queryClient.invalidateQueries({ queryKey: RUNS_QUERY_KEY })} />
+        ) : (
+          <main id="main" className="landing-frame" aria-label="연결">
+            <WaitPanel label="서버에 연결하는 중…" />
+          </main>
+        )}
         <LiveRegion />
       </div>
     );
