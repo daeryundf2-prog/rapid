@@ -1403,7 +1403,7 @@ export function DataGrid(props: DataGridProps = {}) {
   }, [ref.id, filterRowShown, treeTypes, cq.loadedRows]);
   /** Header row (+ the column filter row when shown) precede the data rows in aria-rowindex. */
   const headRows = filterRowShown ? 2 : 1;
-  const rowCountAria = (compactMode ? displayCount : (cq.total ?? cq.countedTotal ?? -1)) + headRows;
+  const rowCountAria = exactResultCount === null ? -1 : exactResultCount + headRows;
   // Files NTFS columns: until an NTFS-meta analysis is joined the column note offers running it.
   const ntfsJoin = ref.id === "files" ? ntfsJoinOf(cq.pageMeta) : null;
   const hintsActive = ref.id === "files" && !cq.isLoading && ntfsJoin === null;

@@ -114,12 +114,15 @@ function scanUrl(runId: string, spec: SearchSpec, extensions: readonly string[])
 async function scanAll(url: string, signal: AbortSignal | undefined): Promise<RawPage> {
   const payload = await api<Record<string, unknown>>(url, { signal });
   const rows = Array.isArray(payload.matches) ? payload.matches.filter(isRecord) : [];
+  const incompleteSource =
+    isRecord(payload.scanned) &&
+    Object.values(payload.scanned).some((source) => isRecord(source) && source.complete === false);
   return {
     rows,
     total: rows.length,
     offset: 0,
     backend: typeof payload.backend === "string" ? payload.backend : "scan",
-    truncated: payload.truncated === true,
+    truncated: payload.truncated === true || incompleteSource || rows.length >= SCAN_LIMIT,
     elapsedMs: typeof payload.elapsed_ms === "number" ? payload.elapsed_ms : 0,
   };
 }

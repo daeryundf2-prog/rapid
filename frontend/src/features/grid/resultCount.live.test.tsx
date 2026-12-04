@@ -450,3 +450,34 @@ it("announces a server sort once across a metadata refresh of the same listing",
     useAppStore.setState({ runs, runsStatus });
   }
 });
+
+it("keeps a limit-stopped fallback scan silent even when its time budget was sufficient", async () => {
+  useGridLocalStore.getState().setRoute({
+    collection: { id: "search" },
+    search: { keywords: ["sample"], mode: "fuzzy" },
+  });
+  installFetch({
+    "/search": () =>
+      jsonResponse({
+        backend: "scan",
+        truncated: false,
+        scanned: { files: { complete: false, stopped: "limit" } },
+        matches: [{ source: "files", pointer: "/candidates/0" }],
+      }),
+  });
+  const { messages, stop } = recordPoliteMessages();
+  try {
+    renderWithClient(
+      <>
+        <LiveRegion />
+        <DataGrid />
+      </>,
+    );
+    await settleAnnouncement();
+    expect(screen.getByTestId("filter-result-count").textContent).toBe("1건");
+    expect(screen.getByRole("grid").getAttribute("aria-rowcount")).toBe("-1");
+    expect(messages).toEqual([]);
+  } finally {
+    stop();
+  }
+});
