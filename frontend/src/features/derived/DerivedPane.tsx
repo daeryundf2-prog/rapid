@@ -10,7 +10,7 @@
  * results are announced in the app's one polite live region.
  */
 
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   type KeyboardEvent,
   type RefObject,
@@ -132,8 +132,13 @@ function DerivedTablePane() {
   const source = meta.data?.source ?? null;
   const summary = meta.data?.tables.find((entry) => entry.table === table);
 
+  const client = useQueryClient();
+  const pageKey = useMemo(
+    () => ["derived-page", runId, source?.analysis_id ?? "", table, q, kind ?? "", sort],
+    [runId, source?.analysis_id, table, q, kind, sort],
+  );
   const pages = useInfiniteQuery({
-    queryKey: ["derived-page", runId, source?.analysis_id ?? "", table, q, kind ?? "", sort],
+    queryKey: pageKey,
     queryFn: ({ pageParam, signal }) =>
       fetchDerivedPage(runId, table, { q, kind, sort, after: pageParam }, signal),
     initialPageParam: undefined as string | undefined,
@@ -163,20 +168,29 @@ function DerivedTablePane() {
   }, [first, table, q, kind, sort, label]);
 
   // Commands: load more / focus the original rows.
-  const { fetchNextPage, hasNextPage, isFetchingNextPage } = pages;
+  const { fetchNextPage, hasNextPage, isFetching } = pages;
   const setLoadMore = useDerivedStore((s) => s.setLoadMore);
   const setFocusRows = useDerivedStore((s) => s.setFocusRows);
   const loadMore = useCallback(() => {
-    if (hasNextPage && !isFetchingNextPage) void fetchNextPage();
-  }, [hasNextPage, isFetchingNextPage, fetchNextPage]);
+    if (hasNextPage && !isFetching) void fetchNextPage({ cancelRefetch: false });
+  }, [hasNextPage, isFetching, fetchNextPage]);
   useEffect(() => {
-    // WHY: Scrolling may already have requested the same cursor for values derived from the source records.
+    let active = true;
     const loadPageForCommand = async () => {
+      const query = client.getQueryCache().find({ queryKey: pageKey });
+      // WHY: Refreshing source records can replace the cursor, so follow the cursor from the completed refresh.
+      while (query?.promise && query.state.fetchStatus !== "idle" && !query.state.fetchMeta?.fetchMore) {
+        await query.promise;
+        if (!active) return;
+      }
       await fetchNextPage({ cancelRefetch: false, throwOnError: true });
     };
     setLoadMore(hasNextPage ? loadPageForCommand : null);
-    return () => setLoadMore(null);
-  }, [hasNextPage, fetchNextPage, setLoadMore]);
+    return () => {
+      active = false;
+      setLoadMore(null);
+    };
+  }, [client, pageKey, hasNextPage, fetchNextPage, setLoadMore]);
   const focusRows = useCallback(() => {
     rowsPanelRef.current
       ?.querySelector<HTMLElement>("button.derived-sample, .derived-graph-node[tabindex='0'], [tabindex='0']")
