@@ -9,10 +9,9 @@ import { fetchSearchRows, type RawPage } from "../../api/collections";
 import type { CollectionQuery } from "../../contracts/collection";
 import { useSearchActivity } from "./activity";
 import { querySearchIndex } from "./api";
-import { searchPlan } from "./queryModel";
+import { isIndexLiteral, searchPlan } from "./queryModel";
 
 type SearchPageQuery = Pick<CollectionQuery, "search" | "extension" | "offset" | "limit">;
-type SearchSpec = NonNullable<CollectionQuery["search"]>;
 
 /** Rows one scan response may hold (API limit). */
 const SCAN_LIMIT = 1000;
@@ -89,15 +88,6 @@ async function indexPage(
 /** The last scan response: one scan answers every grid page of its search. */
 let lastScan: { readonly key: string; readonly response: Promise<RawPage> } | null = null;
 
-function supportsScan(spec: SearchSpec): boolean {
-  if (spec.combine === "all" && spec.keywords.length > 1) return false;
-  if (spec.mode !== "exact") return true;
-  // WHY: The scan treats each keyword as a literal. Passing index syntax would change which evidence rows match.
-  return spec.keywords.every(
-    (word) => /^[\p{L}\p{N}_][\p{L}\p{M}\p{N}_.-]*$/u.test(word) && !/^(AND|OR|NOT)$/.test(word),
-  );
-}
-
 async function scanPage(
   runId: string,
   key: string,
@@ -165,9 +155,9 @@ export async function fetchSearchPage(
         if (!isMissingIndex(error)) throw error;
       }
       if (query.offset > 0) throw new Error("검색 색인이 바뀌었습니다. 처음부터 다시 검색하세요.");
-    }
-    if (!supportsScan(spec)) {
-      throw new Error("원본 스캔에서는 이 검색 조건을 적용할 수 없습니다. 검색 색인을 사용하세요.");
+      if ((spec.combine === "all" && spec.keywords.length > 1) || !spec.keywords.every(isIndexLiteral)) {
+        throw new Error("원본 스캔에서는 이 검색 조건을 적용할 수 없습니다. 검색 색인을 사용하세요.");
+      }
     }
     activity?.begin("scan", plan.kind === "scan" ? plan.reason : null);
     const page = await scanPage(runId, key, query, plan.kind === "index", signal);

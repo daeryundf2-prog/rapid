@@ -164,6 +164,19 @@ const INDEX_COLLECTIONS: Readonly<Record<string, string>> = {
   indicators: "indicators",
 };
 
+export function isIndexLiteral(keyword: string): boolean {
+  if (!keyword.trim() || /[()"[\]]/.test(keyword)) return false;
+  return keyword
+    .split(/\s+/)
+    .every(
+      (part) =>
+        !OPERATORS.has(part) &&
+        !part.startsWith("-") &&
+        (!/^[a-z][\w.-]*:/i.test(part) || /^(?:[a-z]:[\\/]|(?:https?|ftps?|file):\/\/)/i.test(part)) &&
+        !/^\/(?:\\.|[^/\\])+\/i*$/.test(part),
+    );
+}
+
 /** Where a search runs: the run's index, or the bounded scan when an option only the scan has is on. */
 export type SearchPlan =
   | { readonly kind: "index"; readonly q: string }
@@ -193,6 +206,10 @@ export function searchPlan(spec: SearchSpec, extensions: readonly string[] = [])
     ...(collections.length ? [`in:(${collections.join(", ")})`] : []),
     ...(allowed.length ? [`ext:(${allowed.map((ext) => ext.replace(/^\./, "")).join(", ")})`] : []),
   ];
-  const q = combineSearches(spec.keywords, spec.combine ?? "any");
+  // WHY: The index interprets an unquoted space as AND, which could match different evidence records than a phrase chip.
+  const terms = spec.keywords.map((word) =>
+    isIndexLiteral(word) && /\s/.test(word) ? `"${word.replaceAll("\\", "\\\\")}"` : word,
+  );
+  const q = combineSearches(terms, spec.combine ?? "any");
   return { kind: "index", q: scope.length ? `(${q}) AND ${scope.join(" AND ")}` : q };
 }

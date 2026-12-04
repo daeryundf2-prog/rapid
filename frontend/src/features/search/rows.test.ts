@@ -208,6 +208,9 @@ describe("fetchSearchPage on the scan", () => {
     { keywords: ["in:files AND amber"] },
     { keywords: ["-amber"] },
     { keywords: ["/amber/i"] },
+    { keywords: ["path:\\Users"] },
+    { keywords: ["amber OR cobalt"] },
+    { keywords: ["(amber)"] },
   ])("preserves index-only conditions when the index is unavailable: %j", async (search) => {
     const calls = installFetch({
       "/search/query": () => jsonResponse({ status: "index-unavailable" }),
@@ -217,6 +220,26 @@ describe("fetchSearchPage on the scan", () => {
       fetchSearchPage("r1", { search: { ...SPEC, ...search, sources: ["files"] }, offset: 0, limit: PAGE }),
     ).rejects.toThrow(/색인/);
     expect(calls).toHaveLength(1);
+  });
+
+  it.each<Partial<typeof SPEC>>([
+    { keywords: ["sample@example.test"], hideKnownGood: true },
+    { keywords: ["wire transfer"], pathContains: "Users" },
+    { keywords: ["C:\\Users"], keywordPacks: ["pii"] },
+    { keywords: ["sample@example.test"] },
+    { keywords: ["wire transfer"] },
+    { keywords: ["https://example.test/path"] },
+    { keywords: ["folder/report.txt"] },
+    { keywords: ["C:\\Users"] },
+  ])("scans literal searches with their selected options: %j", async (options) => {
+    const calls = installFetch({ "/search/query": noIndex, "/search": scanOf(1) });
+    const page = await fetchSearchPage("r1", { search: { ...SPEC, ...options }, offset: 0, limit: PAGE });
+    expect(page.rows.map((row) => row.pointer)).toEqual(["/candidates/0"]);
+    expect(calls.filter(({ method }) => method === "GET")).toHaveLength(1);
+    if (options.hideKnownGood || options.pathContains || options.keywordPacks) expect(calls).toHaveLength(1);
+    else if (options.keywords?.[0] === "wire transfer") {
+      expect(calls[0]?.body).toMatchObject({ q: '"wire transfer"' });
+    }
   });
 
   it("requests literal index matching only for automatic fallback", async () => {
