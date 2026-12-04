@@ -6649,7 +6649,7 @@
       "selector": {
         "testId": "explorer-more-{id}"
       },
-      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "route": "/v2/#/case/{runId}/explore/files?dir=%2F",
       "shortcut": null,
       "api": [],
       "context": "features/explorers/ExplorerTree.tsx#ExplorerTree"
@@ -6660,7 +6660,7 @@
       "selector": {
         "testId": "explorer-node-{id}"
       },
-      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "route": "/v2/#/case/{runId}/explore/files?dir=%2F",
       "shortcut": null,
       "api": [
         "GET /api/runs/{runId}/fs-tree",
@@ -10473,7 +10473,7 @@
       "selector": {
         "testId": "snapshot-actions.button.analysis-snapshot-compare"
       },
-      "route": "/v2/#/case/{runId}/explore/analysis/ocr-batch",
+      "route": "/v2/#/case/{runId}/explore/analysis/vsc",
       "shortcut": null,
       "api": [],
       "context": "features/analysis/AnalysisPane.tsx#SnapshotActions"
@@ -10484,7 +10484,7 @@
       "selector": {
         "testId": "snapshot-actions.button.analysis-snapshot-extract"
       },
-      "route": "/v2/#/case/{runId}/explore/analysis/ocr-batch",
+      "route": "/v2/#/case/{runId}/explore/analysis/vsc",
       "shortcut": null,
       "api": [],
       "context": "features/analysis/AnalysisPane.tsx#SnapshotActions"

@@ -5,6 +5,7 @@ import ts from "typescript";
 import { expect, it } from "vitest";
 import { generateMap } from "../scripts/feature-map";
 import { elements, withFeatureSelectors } from "./featureMap/elements";
+import { parseHash } from "./router";
 
 const frontend = dirname(dirname(fileURLToPath(import.meta.url)));
 const mapPath = join(frontend, "feature-map.json");
@@ -14,6 +15,30 @@ it("keeps the checked-in console feature map synchronized with routes, controls 
   if (process.env.UPDATE_CONSOLE_FEATURE_MAP === "1")
     writeFileSync(mapPath, `${JSON.stringify(map, null, 2)}\n`);
   expect(JSON.parse(readFileSync(mapPath, "utf8"))).toEqual(map);
+});
+
+it("routes analysis overview, snapshot controls and explorer paging to their owning screens", () => {
+  const { features } = generateMap(join(frontend, "src"));
+  const routeOf = (id: string) => {
+    const feature = features[id];
+    if (!feature) throw new Error(`Missing feature-map action: ${id}`);
+    const url = new URL(feature.route.replace("{runId}", "synthetic"), "http://localhost");
+    return parseHash(url.hash);
+  };
+  expect(routeOf("overview.link.stage-link")).toEqual({ runId: "synthetic", collection: "analysis" });
+  for (const action of ["compare", "extract"]) {
+    expect(routeOf(`snapshot-actions.button.analysis-snapshot-${action}`)).toEqual({
+      runId: "synthetic",
+      collection: "analysis",
+      kind: "vsc",
+    });
+  }
+  expect(routeOf("analysis-process-link")).toEqual({
+    runId: "synthetic",
+    collection: "analysis",
+    kind: "ocr-batch",
+  });
+  expect(routeOf("explorer-more-{id}")).toEqual({ runId: "synthetic", collection: "files", dir: "" });
 });
 
 it("keeps an ambiguous action's selector across unrelated insertions", () => {
