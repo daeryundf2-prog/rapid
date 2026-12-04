@@ -14,8 +14,11 @@ from unittest import mock
 
 from rapidtriage.cli import build_parser
 from rapidtriage.core.artifact_profiles import iter_artifact_output_rows
+from rapidtriage.core.case_db import CaseDatabase
+from rapidtriage.core.case_db.run_locator import RunLocatorIndex
 from rapidtriage.core.jobs import RunRequest, persist_step_message
 from rapidtriage.core.json_stream import iter_array_items
+from rapidtriage.core.review_submission import review_mark_bookmarks
 from rapidtriage.core.run import run_triage_mode
 from rapidtriage.core.run.persist import CASE_DB_FILE_NAME, DOCS_TEXT_SPOOL_NAME
 from rapidtriage.core.run.progress import read_run_progress
@@ -162,6 +165,144 @@ class SearchIndexRunTests(unittest.TestCase):
     def test_missing_index_falls_back_to_scan(self) -> None:
         payload = self.search(["powershell"], case_db_path=self.output_dir / "missing.db", sources=["files"])
         self.assertEqual(payload["backend"], "scan")
+
+
+class ReviewedRunResumeTests(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name) / "source"
+        self.root.mkdir()
+        self.document = self.root / "invoice.txt"
+        self.document.write_text("synthetic invoice", encoding="utf-8")
+        self.output = Path(tmp.name) / "run-output"
+        first = run_triage_mode(self.root, mode="fraud", output_dir=self.output)
+        self.case_id = first["case_db"]["case_id"]
+        self.database = CaseDatabase(self.output / CASE_DB_FILE_NAME)
+        with self.database.connect() as db:
+            row = db.execute("SELECT id, citation_id FROM file_record WHERE path = ?", (str(self.document.resolve()),)).fetchone()
+            self.target_id = str(row["id"])
+            self.target_citation = row["citation_id"]
+            index = RunLocatorIndex(db, self.case_id, first["outputs"])
+            self.location = index.locate("file_record", self.target_id)
+            self.assertIsNotNone(self.location)
+        self.mark = self.database.mark_review(
+            case_id=self.case_id, target_type="file_record", target_id=self.target_id,
+            status="relevant", note="retain for the report", include_in_report=True,
+            tags=["checked"], reviewer="synthetic-reviewer",
+        )
+
+    def assert_original_review(self) -> None:
+        marks = self.database.list_review_marks(self.case_id)
+        self.assertEqual(len(marks), 1)
+        for field in ("citation_id", "target_id", "status", "note", "include_in_report", "tags", "reviewer", "updated_at"):
+            self.assertEqual(marks[0][field], self.mark[field], field)
+        with self.database.connect() as db:
+            row = db.execute("SELECT citation_id, path FROM file_record WHERE id = ?", (self.target_id,)).fetchone()
+            self.assertEqual(tuple(row), (self.target_citation, str(self.document.resolve())))
+
+    def test_in_place_resume_preserves_review_and_target_identity(self) -> None:
+        with self.database.connect() as reader:
+            resumed = run_triage_mode(self.root, mode="fraud", output_dir=self.output, resume=True)
+            self.assertEqual(resumed["case_db"]["status"], "completed", resumed["case_db"])
+            self.assert_original_review()
+            index = RunLocatorIndex(reader, self.case_id, resumed["outputs"])
+            self.assertEqual(index.resolve(**self.location), ("file_record", self.target_id))
+            bookmark, = review_mark_bookmarks(self.database.path, self.case_id, resumed["outputs"], output_dir=self.output)
+            self.assertEqual(bookmark["reference"]["pointer"], self.location["locator"])
+            self.assertTrue(bookmark["review"]["include_in_report"])
+            updated = self.database.mark_review(
+                case_id=self.case_id, target_type="file_record", target_id=self.target_id,
+                expected_version=self.mark["version"], note="second review",
+            )
+            self.assertEqual(updated["version"], self.mark["version"] + 1)
+            self.assertEqual(reader.execute("SELECT note FROM review_mark").fetchone()[0], "second review")
+
+    def test_failed_refresh_retains_prior_review_and_searches_current_outputs(self) -> None:
+        self.document.rename(self.root / "replacement.txt")
+        with mock.patch.object(CaseDatabase, "_import_timeline", side_effect=OSError("persist interrupted")):
+            resumed = run_triage_mode(self.root, mode="fraud", output_dir=self.output, resume=True)
+        self.assertEqual(resumed["case_db"]["status"], "failed")
+        self.assertIn("persist interrupted", resumed["case_db"]["error"])
+        self.assert_original_review()
+        with self.database.connect() as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM evidence_source").fetchone()[0], 1)
+            index = RunLocatorIndex(db, self.case_id, resumed["outputs"])
+            self.assertIsNone(index.resolve(**self.location))
+        bookmark, = review_mark_bookmarks(self.database.path, self.case_id, resumed["outputs"], output_dir=self.output)
+        self.assertTrue(bookmark["review"]["include_in_report"])
+        self.assertEqual(bookmark["reference"]["pointer"], "")
+        self.assertEqual(bookmark["reference"]["case_db"]["target_id"], self.target_id)
+        search = run_unified_search(resumed, ["replacement"], sources=["files"], include_ocr=False)
+        self.assertEqual(search["backend"], "scan")
+        self.assertTrue(search["matches"])
+
+    def test_changed_evidence_does_not_inherit_old_rows_verdict(self) -> None:
+        replacement = self.root / "replacement.txt"
+        self.document.rename(replacement)
+        resumed = run_triage_mode(self.root, mode="fraud", output_dir=self.output, resume=True)
+        self.assertEqual(resumed["case_db"]["status"], "completed", resumed["case_db"])
+        self.assert_original_review()
+        with self.database.connect() as db:
+            index = RunLocatorIndex(db, self.case_id, resumed["outputs"])
+            current = index.resolve(**self.location)
+            self.assertIsNotNone(current)
+            self.assertNotEqual(current, ("file_record", self.target_id))
+            self.assertEqual(db.execute("SELECT path FROM file_record WHERE id = ?", (current[1],)).fetchone()[0],
+                             str(replacement.resolve()))
+        search = run_unified_search(resumed, ["replacement"], sources=["files"], include_ocr=False)
+        self.assertEqual(search["backend"], "fts")
+        self.assertTrue(search["matches"])
+
+
+class ArtifactReviewResumeTests(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name) / "source"
+        self.root.mkdir()
+        build_run_fixture(self.root)
+        self.output = Path(tmp.name) / "run-browser"
+
+    def test_artifact_review_stays_on_current_grid_after_full_fixture_resume(self) -> None:
+        first = run_triage_mode(self.root, mode="fraud", output_dir=self.output)
+        self.check_review_after_resume(first)
+
+    def test_resume_review_from_legacy_document_import(self) -> None:
+        import_outputs = CaseDatabase.import_run_output
+
+        def legacy_import(database, summary, **kwargs):
+            # WHY: Older resumes extracted text directly from the evidence and omitted the fingerprint from the receipt.
+            kwargs.pop("input_fingerprint", None)
+            kwargs["document_texts"] = None
+            return import_outputs(database, summary, **kwargs)
+
+        with mock.patch.object(CaseDatabase, "import_run_output", legacy_import):
+            first = run_triage_mode(self.root, mode="fraud", output_dir=self.output)
+        self.check_review_after_resume(first)
+
+    def check_review_after_resume(self, first: dict) -> None:
+        database = CaseDatabase(self.output / CASE_DB_FILE_NAME)
+        case_id = first["case_db"]["case_id"]
+        locator = ("artifacts", "/artifacts/0", "browser")
+        with database.connect() as db:
+            target = RunLocatorIndex(db, case_id, first["outputs"]).resolve(*locator)
+        self.assertIsNotNone(target)
+        mark = database.mark_review(
+            case_id=case_id, target_type=target[0], target_id=target[1],
+            status="relevant", note="retain browser row", include_in_report=True,
+        )
+        initial, = review_mark_bookmarks(database.path, case_id, first["outputs"], output_dir=self.output)
+        self.assertEqual(initial["reference"]["pointer"], "/artifacts/0")
+        resumed = run_triage_mode(self.root, mode="fraud", output_dir=self.output, resume=True)
+        self.assertEqual(resumed["case_db"]["status"], "completed", resumed["case_db"])
+        with database.connect() as db:
+            current = RunLocatorIndex(db, case_id, resumed["outputs"])
+            self.assertEqual(current.resolve(*locator), target)
+        bookmark, = review_mark_bookmarks(database.path, case_id, resumed["outputs"], output_dir=self.output)
+        self.assertEqual(bookmark["bookmark_id"], mark["citation_id"])
+        self.assertEqual(bookmark["reference"]["pointer"], "/artifacts/0")
+        self.assertTrue(bookmark["review"]["include_in_report"])
 
 
 class PersistFailureTests(unittest.TestCase):

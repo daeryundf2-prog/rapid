@@ -202,12 +202,6 @@ ImportProgress = Callable[[str, int], None]
 """``(phase, rows imported in that phase)``; phase is files/docs/artifacts/indicators/timeline."""
 
 
-def commit_periodically(connection: sqlite3.Connection, count: int, citations: CitationAllocator) -> None:
-    if count % IMPORT_COMMIT_INTERVAL == 0:
-        citations.flush()
-        connection.commit()
-
-
 # Distinct unresolved paths remembered by ``_file_id_for`` per import.
 RESOLVED_PATH_CACHE_LIMIT = 200_000
 
@@ -293,13 +287,34 @@ class CaseDatabase:
         self._artifact_ids: dict[tuple[str, int], int] = {}
         self._hash_record_count = 0
         self._import_progress: ImportProgress | None = None
+        self._import_connection: sqlite3.Connection | None = None
 
     def _report_import(self, phase: str, count: int, *, force: bool = False) -> None:
         if self._import_progress is not None and (force or count % IMPORT_PROGRESS_INTERVAL == 0):
             self._import_progress(phase, count)
 
+    def _commit_periodically(self, connection: sqlite3.Connection, count: int, citations: CitationAllocator) -> None:
+        if self._import_connection is None and count % IMPORT_COMMIT_INTERVAL == 0:
+            citations.flush()
+            connection.commit()
+
     @contextmanager
-    def connect(self) -> Iterator[sqlite3.Connection]:
+    def atomic_run_import(self) -> Iterator[tuple[CaseDatabase, sqlite3.Connection]]:
+        """Bind an importer to one durable SQLite transaction across every import phase."""
+        assert_supported_existing_schema_version(self.path)
+        with self.connect(preserve_journal_mode=True) as connection:
+            apply_schema(connection, compressed_artifacts=self.bulk_load)
+            connection.commit()
+            connection.execute("BEGIN IMMEDIATE")
+            importer = CaseDatabase(self.path, bulk_load=True)
+            importer._import_connection = connection
+            yield importer, connection
+
+    @contextmanager
+    def connect(self, *, preserve_journal_mode: bool = False) -> Iterator[sqlite3.Connection]:
+        if self._import_connection is not None:
+            yield self._import_connection
+            return
         self.path.parent.mkdir(parents=True, exist_ok=True)
         connection = sqlite3.connect(self.path, timeout=CASE_DB_BUSY_TIMEOUT_SECONDS)
         connection.row_factory = sqlite3.Row
@@ -308,14 +323,15 @@ class CaseDatabase:
         connection.execute("PRAGMA foreign_keys = ON")
         connection.execute("PRAGMA temp_store = MEMORY")
         connection.execute("PRAGMA cache_size = -262144" if self.bulk_load else "PRAGMA cache_size = -65536")
-        try:
-            if self.bulk_load:
-                connection.execute("PRAGMA journal_mode = MEMORY")
-                connection.execute("PRAGMA synchronous = OFF")
-            else:
-                connection.execute("PRAGMA journal_mode = WAL")
-        except sqlite3.DatabaseError:
-            pass
+        if not preserve_journal_mode:
+            try:
+                if self.bulk_load:
+                    connection.execute("PRAGMA journal_mode = MEMORY")
+                    connection.execute("PRAGMA synchronous = OFF")
+                else:
+                    connection.execute("PRAGMA journal_mode = WAL")
+            except sqlite3.DatabaseError:
+                pass
         try:
             yield connection
             try:
@@ -557,6 +573,7 @@ class CaseDatabase:
         on_progress: ImportProgress | None = None,
         source_allowed: Callable[[str], bool] | None = None,
         actor: str = "local-user",
+        input_fingerprint: str | None = None,
     ) -> dict[str, object]:
         """Import a run's outputs (files, docs, artifacts, indicators, timeline).
 
@@ -617,7 +634,7 @@ class CaseDatabase:
         counts["hash_record_count"] = self._hash_record_count
         counts.update(getattr(self, "_indicator_disclosure", {}) or {})
         counts["artifact_table_row_count"] = int(counts["artifact_count"]) + int(counts["indicator_count"])
-        counts.update(self._link_counts(case_id))
+        counts.update(self._link_counts(evidence_source_id))
         audit_id = self.add_audit_event(
             case_id=case_id,
             action=RUN_IMPORTED_ACTION,
@@ -625,7 +642,11 @@ class CaseDatabase:
             target_id=str(summary.get("outputs", {}).get("summary") or ""),
             actor=actor,
             params_json=json.dumps(
-                {"counts": counts, **run_import_attribution(evidence_source_id, outputs)},
+                {
+                    "counts": counts,
+                    **run_import_attribution(evidence_source_id, outputs),
+                    **({"input_fingerprint": input_fingerprint} if input_fingerprint is not None else {}),
+                },
                 ensure_ascii=False,
                 sort_keys=True,
             ),
@@ -1939,7 +1960,7 @@ class CaseDatabase:
                     {"path": path, "extension": str(row.get("extension") or "")},
                 )
                 count += 1
-                commit_periodically(connection, count, citations)
+                self._commit_periodically(connection, count, citations)
                 self._report_import("files", count)
         return count
 
@@ -2028,7 +2049,7 @@ class CaseDatabase:
                         ),
                     )
                 count += 1
-                commit_periodically(connection, count, citations)
+                self._commit_periodically(connection, count, citations)
                 self._report_import("docs", count)
         return count
 
@@ -2095,7 +2116,7 @@ class CaseDatabase:
                     sync_artifact_fts_nfc(connection, int(cursor.lastrowid), title, summary, data_json)
                     self._artifact_ids[(name, int(row_index))] = int(cursor.lastrowid)
                     count += 1
-                    commit_periodically(connection, count, citations)
+                    self._commit_periodically(connection, count, citations)
                     self._report_import("artifacts", count)
         return count
 
@@ -2118,18 +2139,18 @@ class CaseDatabase:
                 self._resolved_path_keys[path] = resolved
         return self._file_ids.get(resolved) if resolved else None
 
-    def _link_counts(self, case_id: str) -> dict[str, int]:
+    def _link_counts(self, evidence_source_id: int) -> dict[str, int]:
         with self.connect() as connection:
             def count(sql: str) -> int:
-                row = connection.execute(sql, (case_id,)).fetchone()
+                row = connection.execute(sql, (evidence_source_id,)).fetchone()
                 return int(row[0]) if row else 0
 
             return {
-                "event_with_artifact_id_count": count("SELECT count(*) FROM event WHERE case_id = ? AND artifact_id IS NOT NULL"),
-                "event_with_file_record_id_count": count("SELECT count(*) FROM event WHERE case_id = ? AND file_record_id IS NOT NULL"),
-                "artifact_with_file_record_id_count": count("SELECT count(*) FROM artifact WHERE case_id = ? AND file_record_id IS NOT NULL"),
+                "event_with_artifact_id_count": count("SELECT count(*) FROM event WHERE evidence_source_id = ? AND artifact_id IS NOT NULL"),
+                "event_with_file_record_id_count": count("SELECT count(*) FROM event WHERE evidence_source_id = ? AND file_record_id IS NOT NULL"),
+                "artifact_with_file_record_id_count": count("SELECT count(*) FROM artifact WHERE evidence_source_id = ? AND file_record_id IS NOT NULL"),
                 "indexed_document_with_file_record_id_count": count(
-                    "SELECT count(*) FROM indexed_document WHERE case_id = ? AND file_record_id IS NOT NULL"
+                    "SELECT count(*) FROM indexed_document WHERE evidence_source_id = ? AND file_record_id IS NOT NULL"
                 ),
             }
 
@@ -2203,7 +2224,7 @@ class CaseDatabase:
                     },
                 )
                 count += 1
-                commit_periodically(connection, count, citations)
+                self._commit_periodically(connection, count, citations)
                 self._report_import("timeline", count)
         return count
 
@@ -2256,7 +2277,7 @@ class CaseDatabase:
                 )
                 sync_artifact_fts_nfc(connection, int(cursor.lastrowid), title, summary, data_json)
                 count += 1
-                commit_periodically(connection, count, citations)
+                self._commit_periodically(connection, count, citations)
             for index, row in enumerate(scanner_rows if isinstance(scanner_rows, list) else []):
                 if not isinstance(row, Mapping):
                     continue
@@ -2289,7 +2310,7 @@ class CaseDatabase:
                 )
                 sync_artifact_fts_nfc(connection, int(cursor.lastrowid), title, summary, data_json)
                 count += 1
-                commit_periodically(connection, count, citations)
+                self._commit_periodically(connection, count, citations)
         return count
 
     def _import_vsc_artifacts(self, case_id: str, evidence_source_id: int, payload: Mapping[str, object]) -> int:

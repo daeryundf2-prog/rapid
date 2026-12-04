@@ -63,6 +63,9 @@ class CaseIndexError(RuntimeError):
 
 def resolve_run_case_db(summary: Mapping[str, object]) -> Path | None:
     """The run-local case DB for ``summary`` when it exists on disk."""
+    persist = summary.get("case_db")
+    if isinstance(persist, Mapping) and persist.get("status") == "failed":
+        return None
     outputs = summary.get("outputs")
     candidates: list[Path] = []
     if isinstance(outputs, Mapping):
