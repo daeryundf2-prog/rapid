@@ -212,7 +212,10 @@ class RunProgress:
             self._completed_stages.append(entry)
             status = str((details or {}).get("status") or "completed")
             for task_id in STAGE_TASKS.get(stage, ()):
-                self._task_finished_locked(task_id, status="failed" if status == "failed" else "completed")
+                self._task_finished_locked(
+                    task_id, status=status if status in {"partial", "failed"} else "completed",
+                    reason=str(entry["reason"]) if entry.get("reason") else None,
+                )
             self._write_locked()
             rows = next(
                 (value for key in ("flagged_rows", "table_rows") if isinstance(value := entry.get(key), int)),

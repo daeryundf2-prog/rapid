@@ -1313,8 +1313,13 @@ def _run_triage_stages(
             )
         except CarvingError as exc:
             raise RunModeError(f"carve stage failed: {exc}") from exc
-        record_run_checkpoint(checkpoint_records, "carve", carve_output_path, reused=False)
-        finish_stage("carve")
+        partial = carve_payload["status"] == "partial"
+        reason = "카빙 중 입출력 오류" if partial else None
+        record_run_checkpoint(
+            checkpoint_records, "carve", carve_output_path, reused=False,
+            plan_status="partial" if partial else None, plan_reason=reason,
+        )
+        finish_stage("carve", {"status": "partial", "reason": reason} if partial else None)
 
     write_result(docs_payload, docs_path)
     write_result(files_payload, files_path)
@@ -1713,6 +1718,7 @@ def _run_triage_stages(
     if carve_payload is not None:
         summary_payload["carving"] = {
             "enabled": True,
+            "status": carve_payload["status"],
             "output": str(carve_output_path),
             "summary": carve_payload.get("summary", {}),
             "limitation": (
@@ -2065,8 +2071,8 @@ def plan_audit_notes(plan: Mapping[str, object] | None) -> list[str]:
             requested = task.get("requested_by") if isinstance(task.get("requested_by"), Mapping) else {}
             who = f"{requested.get('actor')}, {requested.get('at')}" if requested else "사유 기록"
             label = labels[status]
-            if status == "partial" and not requested and task.get("parser_error_count"):
-                label = "일부 완료(읽기 오류)"
+            if status == "partial" and not requested:
+                label = "일부 완료(읽기 오류)" if task.get("parser_error_count") else "일부 완료"
             notes.append(
                 f"부분 런: 그룹 {group.get('label')} · 태스크 {task.get('label')} {label} ({who}) — {task.get('reason') or ''}"
             )
