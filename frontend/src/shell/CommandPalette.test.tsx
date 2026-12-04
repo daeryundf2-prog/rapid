@@ -9,6 +9,7 @@ import { CommandButton } from "../commands/CommandButton";
 import { registerCommand, resetCommandRegistry } from "../commands/registry";
 import { KEY_MAP } from "../contracts/command";
 import { registerCaseCommands } from "../features/case/commands";
+import { buildTreeCommands } from "../features/tree/commands";
 import { resetAppStore, useAppStore } from "../state/store";
 import { CommandPalette } from "./CommandPalette";
 import { HelpOverlay } from "./HelpOverlay";
@@ -123,23 +124,25 @@ describe("CommandPalette", () => {
     expect(document.activeElement).toBe(opener);
   });
 
-  it.each(["keyboard", "pointer"])("keeps focus moved by a command chosen with the %s", (method) => {
+  it.each(["keyboard", "pointer"])("focuses the active tree item via palette %s", async (method) => {
+    useAppStore.getState().navigate({ runId: "r1", collection: "files" });
     setup();
-    const region = document.createElement("button");
-    document.body.append(region);
+    const tree = document.createElement("ul");
+    tree.setAttribute("role", "tree");
+    const item = document.createElement("li");
+    item.setAttribute("role", "treeitem");
+    item.tabIndex = 0;
+    tree.append(item);
+    document.body.append(tree);
     act(() => {
-      registerCommand({
-        id: "navigate.focus-fixture",
-        label: "목록으로 포커스 이동",
-        group: "navigate",
-        run: () => region.focus(),
-      });
+      for (const command of buildTreeCommands("r1", [])) registerCommand(command);
     });
-    fireEvent.change(input(), { target: { value: "navigate.focus-fixture" } });
+    fireEvent.change(input(), { target: { value: "tree.focus" } });
     if (method === "keyboard") fireEvent.keyDown(input(), { key: "Enter" });
-    else fireEvent.click(screen.getByRole("option", { name: "목록으로 포커스 이동" }));
+    else fireEvent.click(screen.getByRole("option", { name: "탐색 트리로 포커스 이동" }));
 
-    expect(document.activeElement).toBe(region);
+    await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
+    expect(document.activeElement).toBe(item);
   });
 
   it("keeps disabled commands visible with their reason and does not run them", () => {
