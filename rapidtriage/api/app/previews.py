@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import json
 import plistlib
+from collections.abc import Iterator
 from datetime import datetime, timezone
-from itertools import islice
+from itertools import chain, islice
 from pathlib import Path
 from xml.etree import ElementTree as ET
 from xml.parsers.expat import ExpatError
@@ -48,23 +49,31 @@ def build_plist_preview(source_path: Path) -> dict[str, object]:
         return {"preview_type": "binary", "message": f"Property list parse failed: {exc}"}
 
     # Check decoded scalars together before adding path labels. A secret may span array items.
-    pending = [root]
-    seen: set[int] = set()
+    pending: list[tuple[int | None, Iterator[object]]] = [(None, iter((root,)))]
+    active: set[int] = set()
     scalars: list[str] = []
     chars = 0
+    remaining = STRUCTURED_PREVIEW_MAX_BYTES
     while pending:
-        value = pending.pop()
+        owner, children = pending[-1]
+        try:
+            value = next(children)
+        except StopIteration:
+            pending.pop()
+            if owner is not None:
+                active.remove(owner)
+            continue
+        remaining -= 1
+        if remaining < 0:
+            return {"preview_type": "text", "text": WITHHELD_TEXT, "redacted": True}
         if isinstance(value, (dict, list)):
             identity = id(value)
-            if identity in seen:
-                # An aliased/cyclic container cannot be safely checked once per identity.
+            if identity in active:
                 return {"preview_type": "text", "text": WITHHELD_TEXT, "redacted": True}
-            seen.add(identity)
-            if isinstance(value, dict):
-                pending.extend(reversed(value))
-                pending.extend(reversed(value.values()))
-            else:
-                pending.extend(reversed(value))
+            active.add(identity)
+            # WHY: recheck shared evidence scalars in each context, without revisiting cycles.
+            nested = chain(value.values(), value) if isinstance(value, dict) else iter(value)
+            pending.append((identity, nested))
         elif isinstance(value, (str, int)):
             try:
                 scalar = str(value).strip()

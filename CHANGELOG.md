@@ -591,6 +591,8 @@
   and spreadsheet body text from available evidence without rewriting the case DB.
 - The default media profile uses native WebP dimensions to enforce pixel limits
   and permits OpenCV decoding of in-limit WebP files even without Pillow.
+- Binary property-list previews show each path to a shared container while
+  keeping cycle, redaction and traversal limits in effect.
 
 - Integration of #122, #123, #125, #131, #150 and #154: `--replay-audit` restores
   the media hash profile a run records (old audits replay the full profile;

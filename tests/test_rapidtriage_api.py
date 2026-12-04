@@ -290,6 +290,18 @@ class RapidTriageApiTests(unittest.TestCase):
                     self.assertIn('$["Nested"]["Enabled"]: True', preview["text"])
                     self.assertIn('$["Data"]: 이진 데이터 (2바이트)', preview["text"])
 
+    def test_property_list_preview_keeps_shared_binary_container_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "settings.plist"
+            shared = [{"Enabled": True}]
+            path.write_bytes(plistlib.dumps({"Home": shared, "Work": shared}, fmt=plistlib.FMT_BINARY))
+
+            preview = build_source_preview("run-1", path)
+
+            self.assertFalse(preview["redacted"])
+            self.assertIn('$["Home"][0]["Enabled"]: True', preview["text"])
+            self.assertIn('$["Work"][0]["Enabled"]: True', preview["text"])
+
     def test_property_list_preview_labels_dates_as_utc(self) -> None:
         # plistlib returns naive datetimes holding UTC; a bare wall clock reads as local time.
         with tempfile.TemporaryDirectory() as temp:
