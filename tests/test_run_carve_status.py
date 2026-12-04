@@ -77,6 +77,34 @@ class RunCarvePermissionTests(unittest.TestCase):
     def read(self, name):
         return json.loads((self.out / name).read_text(encoding="utf-8"))
 
+    def test_run_resume_keeps_previous_candidate_when_new_sources_fill_cap(self):
+        hidden = self.root / "a-hidden"
+        hidden.mkdir()
+        collection = hidden / "collection.bin"
+        collection.write_bytes((self.pdf + b"\n") * 250)
+        hidden.chmod(0o111)
+        try:
+            try:
+                list(hidden.iterdir())
+            except PermissionError:
+                pass
+            else:
+                self.skipTest("directory enumeration requires enforced POSIX permissions")
+            self.assertEqual(self.run_carve(), 1)
+            report = self.read("carving/rapidtriage-carve.json")
+            retained, = report["entries"]
+            self.assertEqual(retained["source_path"], str(self.visible))
+        finally:
+            hidden.chmod(0o700)
+
+        self.assertEqual(self.run_carve("--resume"), 0)
+        report = self.read("carving/rapidtriage-carve.json")
+        self.assertIn(retained, report["entries"])
+        self.assertTrue(report["resume"]["resumed_from_checkpoint"])
+        self.assertEqual(report["status"], "complete")
+        self.assertEqual(sum(row["source_path"] == str(collection) for row in report["entries"]), 249)
+        self.assertEqual(report["skipped"], [])
+
     def test_unlisted_directory_stays_pending_until_resume_can_enumerate_it(self):
         locked = self.root / "locked"
         locked.mkdir()

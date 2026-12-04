@@ -1309,7 +1309,7 @@ def _run_triage_stages(
             carve_payload = run_bounded_carving(
                 scan_input_root,
                 carve_output_path.parent,
-                resume=effective_resume,
+                resume=resume,
             )
         except CarvingError as exc:
             raise RunModeError(f"carve stage failed: {exc}") from exc
