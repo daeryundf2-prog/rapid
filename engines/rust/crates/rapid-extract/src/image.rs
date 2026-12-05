@@ -149,13 +149,15 @@ fn component(name: &str) -> bool {
     !name.is_empty() && name != "." && name != ".." && !name.contains([':', '/', '\\', '\0'])
 }
 
-fn listed_component(name: String) -> String {
+fn listed_component(name: Result<String, Vec<u8>>) -> String {
     const ESCAPE: &str = "~ntfs~";
-    if component(&name) && !name.starts_with(ESCAPE) {
-        name
-    } else {
+    match name {
+        Ok(name) if component(&name) && !name.starts_with(ESCAPE) => name,
         // Escaping literal prefixes makes every listed component reversible.
-        format!("{ESCAPE}{}", rapid_ntfs::bytes::hex(name.as_bytes()))
+        Ok(name) => format!("{ESCAPE}{}", rapid_ntfs::bytes::hex(name.as_bytes())),
+        // A name with an unpaired surrogate has no UTF-8 spelling. Its marker is not a hex
+        // digit, so it never matches the UTF-8 escape of any other name.
+        Err(utf16le) => format!("{ESCAPE}utf16le-{}", rapid_ntfs::bytes::hex(&utf16le)),
     }
 }
 
@@ -259,7 +261,7 @@ fn inventory(ntfs: &Ntfs<Image>) -> Res<BTreeMap<String, IndexedFile>> {
                 .and_then(|record| ntfs.image_attribute_list_size(&record))
                 .ok()
         } else {
-            Some(slot.unnamed_size.unwrap_or(0))
+            slot.unnamed_size
         };
         let file = IndexedFile {
             reference: slot.reference,
@@ -420,6 +422,31 @@ pub fn read(path: &Path, relative_path: &str, offset: u64, length: usize) -> Aud
         validate_query(relative_path, length)?;
         ImageIndex::build(path, &log)?.read_file(relative_path, offset, length)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::listed_component;
+
+    #[test]
+    fn escaped_components_are_distinct_and_reversible() {
+        let lone = vec![0x6f, 0x00, 0x80, 0xdc];
+        let listed = [
+            listed_component(Ok("plain.txt".into())),
+            listed_component(Ok("a:b".into())),
+            listed_component(Err(lone)),
+            listed_component(Ok("~ntfs~utf16le-6f0080dc".into())),
+        ];
+        assert_eq!(
+            listed,
+            [
+                "plain.txt",
+                "~ntfs~613a62",
+                "~ntfs~utf16le-6f0080dc",
+                "~ntfs~7e6e7466737e75746631366c652d3666303038306463",
+            ]
+        );
+    }
 }
 
 #[cfg(all(test, windows))]

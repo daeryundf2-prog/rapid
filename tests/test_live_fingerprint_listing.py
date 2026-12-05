@@ -163,6 +163,36 @@ class LiveFingerprintListingTests(unittest.TestCase):
         self.assertEqual(alias["link_target"], "root.txt")
         self.assertEqual(alias["size_bytes"], (self.root / "root.txt").stat().st_size)
 
+    @unittest.skipIf(os.name == "nt", "portable link fixture requires unprivileged symlinks")
+    def test_vanished_alias_keeps_the_truncation_marker(self):
+        # WHY: The alias row sorts first and its target lookup fails after enumeration, so the
+        # walk still reaches the evidence file beyond the cap; the buffered native rows must reach it too.
+        root = self.root.parent / "vanishing"
+        root.mkdir()
+        for name in ("b.txt", "c.txt", "d.txt"):
+            (root / name).write_bytes(name.encode())
+        alias = root / "a-alias"
+        alias.symlink_to(root / "b.txt")
+        real_stat = Path.stat
+
+        def stat_without_alias_target(path, *args, **kwargs):
+            if path == alias and kwargs.get("follow_symlinks", True):
+                raise FileNotFoundError(2, "alias target removed", str(path))
+            return real_stat(path, *args, **kwargs)
+
+        engine = Mock(list_windows_directory=directory_rows)
+        with patch.object(Path, "stat", stat_without_alias_target):
+            walk = build_run_input_fingerprint(root, max_files=2)
+            with patch("rapidtriage.core.run.fingerprint_listing.sys.platform", "win32"), patch(
+                "rapidtriage.core.run.fingerprint_listing.load_extract_extension", return_value=(engine, "")
+            ):
+                live = build_run_input_fingerprint(root, live_listing=True, max_files=2)
+        self.assertEqual(live["listing"]["backend"], "FindFirstFileExW")
+        self.assertEqual([row["relative_path"] for row in walk["files"]], ["b.txt", "c.txt"])
+        self.assertEqual(fields(live), fields(walk))
+        self.assertTrue(walk["summary"]["truncated"])
+        self.assertTrue(live["summary"]["truncated"])
+
     def test_run_audit_records_selection_and_disables_resume(self):
         output = self.root.parent / "output"
         with contextlib.redirect_stdout(io.StringIO()):

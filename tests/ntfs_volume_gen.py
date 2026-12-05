@@ -125,7 +125,8 @@ def standard_information(times: tuple[int, int, int, int], attributes: int = 0x2
 def file_name_value(
     parent: int, name: str, namespace: int, times: tuple[int, int, int, int], *, size: int = 0, attributes: int = 0x20
 ) -> bytes:
-    encoded = name.encode("utf-16-le")
+    # WHY: NTFS FILE_NAME stores raw UTF-16 code units and accepts an unpaired surrogate.
+    encoded = name.encode("utf-16-le", "surrogatepass")
     return struct.pack("<Qqqqqqq", parent, *times, _align_cluster(size), size) + struct.pack(
         "<IIBB", attributes, 0, len(encoded) // 2, namespace
     ) + encoded

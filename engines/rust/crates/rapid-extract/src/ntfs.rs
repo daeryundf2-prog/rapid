@@ -1190,7 +1190,15 @@ impl<M: Media> Ntfs<M> {
                 file_size,
                 parsed: Parsed::Other,
             };
-            if matches!(type_code, 0x10 | 0x20 | 0x30 | 0xC0) {
+            // Selected image reads take names from the rapid_ntfs namespace, which keeps a
+            // name with an unpaired surrogate as raw UTF-16LE; only the recovery walk decodes
+            // FILE_NAME here.
+            let decoded = if image_bounds {
+                matches!(type_code, 0x10 | 0x20 | 0xC0)
+            } else {
+                matches!(type_code, 0x10 | 0x20 | 0x30 | 0xC0)
+            };
+            if decoded {
                 let stream = attr.open_single(self)?;
                 let value = stream.read(&mut *self.vol.borrow_mut(), 0, stream.size.max(0))?;
                 attr.parsed = match type_code {

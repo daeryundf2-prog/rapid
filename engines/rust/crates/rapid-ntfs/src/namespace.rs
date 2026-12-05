@@ -17,7 +17,9 @@ pub struct FileSlot {
 
 pub struct FileName {
     pub parent: u64,
-    pub name: String,
+    /// The decoded name, or the raw UTF-16LE bytes of a name with an unpaired surrogate,
+    /// which NTFS stores as ordinary code units.
+    pub name: Result<String, Vec<u8>>,
     pub dos: bool,
 }
 
@@ -181,10 +183,10 @@ pub fn file_slot(raw: &[u8], number: u64) -> Result<Option<FileSlot>, &'static s
                 if value.len() < 66 || value[65] > 3 {
                     return Err("invalid FILE_NAME");
                 }
-                let name = value
+                let raw = value
                     .get(66..66 + usize::from(value[64]) * 2)
-                    .and_then(utf16_strict)
-                    .ok_or("invalid UTF-16 file name")?;
+                    .ok_or("invalid FILE_NAME length")?;
+                let name = utf16_strict(raw).ok_or_else(|| raw.to_vec());
                 slot.names.push(FileName {
                     parent: u64_at(value, 0),
                     name,
@@ -194,4 +196,58 @@ pub fn file_slot(raw: &[u8], number: u64) -> Result<Option<FileSlot>, &'static s
         }
     }
     Err("MFT record without end marker")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One allocated two-sector FILE record holding a single Win32 FILE_NAME.
+    fn record_with_name(units: &[u16]) -> Vec<u8> {
+        let mut record = vec![0u8; 1024];
+        let put = |record: &mut [u8], at: usize, bytes: &[u8]| {
+            record[at..at + bytes.len()].copy_from_slice(bytes)
+        };
+        put(&mut record, 0, b"FILE");
+        put(&mut record, 0x04, &0x30u16.to_le_bytes());
+        put(&mut record, 0x06, &3u16.to_le_bytes());
+        put(&mut record, 0x10, &1u16.to_le_bytes());
+        put(&mut record, 0x14, &0x38u16.to_le_bytes());
+        put(&mut record, 0x16, &1u16.to_le_bytes());
+        put(&mut record, 0x1c, &1024u32.to_le_bytes());
+        put(&mut record, 0x2c, &30u32.to_le_bytes());
+        put(&mut record, 0x30, &7u16.to_le_bytes());
+        put(&mut record, 510, &7u16.to_le_bytes());
+        put(&mut record, 1022, &7u16.to_le_bytes());
+        let mut value = vec![0u8; 66];
+        value[..8].copy_from_slice(&(5u64 | 5 << 48).to_le_bytes());
+        value[64] = units.len() as u8;
+        value[65] = 1;
+        value.extend(units.iter().flat_map(|unit| unit.to_le_bytes()));
+        let length = (24 + value.len()).next_multiple_of(8);
+        let at = 0x38;
+        put(&mut record, at, &0x30u32.to_le_bytes());
+        put(&mut record, at + 4, &(length as u32).to_le_bytes());
+        put(&mut record, at + 0x10, &(value.len() as u32).to_le_bytes());
+        put(&mut record, at + 0x14, &24u16.to_le_bytes());
+        put(&mut record, at + 24, &value);
+        put(&mut record, at + length, &u32::MAX.to_le_bytes());
+        put(&mut record, 0x18, &((at + length + 8) as u32).to_le_bytes());
+        record
+    }
+
+    #[test]
+    fn unpaired_surrogate_name_keeps_its_raw_utf16le_bytes() {
+        let units = [0x6f, 0xdc80, 0x2e];
+        let slot = file_slot(&record_with_name(&units), 30).unwrap().unwrap();
+        let raw: Vec<u8> = units.iter().flat_map(|unit| unit.to_le_bytes()).collect();
+        assert_eq!(slot.names.len(), 1);
+        assert_eq!(slot.names[0].name, Err(raw));
+        assert_eq!(slot.names[0].parent, 5 | 5 << 48);
+
+        let slot = file_slot(&record_with_name(&[0x61, 0xd83d, 0xde00]), 30)
+            .unwrap()
+            .unwrap();
+        assert_eq!(slot.names[0].name.as_deref(), Ok("a\u{1f600}"));
+    }
 }

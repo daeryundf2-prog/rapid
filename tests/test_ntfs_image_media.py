@@ -453,6 +453,59 @@ class NtfsImageMediaTests(unittest.TestCase):
                 data, _ = index.read_file(path, 0, len(payload))
                 self.assertEqual(data, payload)
 
+    def test_unpaired_surrogate_name_has_a_queryable_escaped_path(self) -> None:
+        # WHY: NTFS FILE_NAME accepts an unpaired UTF-16 surrogate; its raw UTF-16LE bytes keep a
+        # distinct reversible path, and the other evidence files stay readable.
+        odd = "odd\udc80.txt"
+        listed = "~ntfs~utf16le-" + odd.encode("utf-16-le", "surrogatepass").hex()
+        volume = VolumeBuilder()
+        docs = volume.add_dir(volume.root, "docs")
+        volume.add_file(docs, "normal.txt", b"normal evidence")
+        volume.add_file(volume.root, odd, b"odd name")
+        volume.add_file(volume.root, listed, b"literal escape spelling")
+        image = self.image.with_name("surrogate.raw")
+        image.write_bytes(volume.build_volume())
+        self.addCleanup(image.unlink)
+        expected = {
+            "docs/normal.txt": b"normal evidence",
+            listed: b"odd name",
+            "~ntfs~" + listed.encode().hex(): b"literal escape spelling",
+        }
+        paths, _ = self.engine.list_ntfs_image(image)
+        self.assertEqual(sorted(paths), sorted(expected))
+        self.assertEqual(self.engine.read_ntfs_image(image, "docs/normal.txt", 0, 64)[0], b"normal evidence")
+        index, _ = self.engine.open_ntfs_image(image)
+        self.assertEqual({p: size for p, size, _ in index.list_metadata()}, {p: len(v) for p, v in expected.items()})
+        for path, payload in expected.items():
+            with self.subTest(path=path):
+                self.assertEqual(index.read_file(path, 0, 64)[0], payload)
+
+    def test_unresolved_unnamed_stream_size_is_not_reported_as_zero(self) -> None:
+        # WHY: A base record whose only unnamed DATA extent starts past VCN 0 has no logical EOF;
+        # the metadata listing must refuse it like the read path instead of reporting 0 bytes.
+        volume = VolumeBuilder(seed=8)
+        payload = b"Q" * (3 * CLUSTER)
+        volume.add_file(volume.root, "orphan-extent.bin", payload, layout="contiguous")
+        volume.add_file(volume.root, "ok.bin", b"fine")
+        original = nonresident_attr
+
+        def shifted(kind, runs, size, **kwargs):
+            if kind == 0x80 and size == len(payload) and not kwargs.get("name"):
+                kwargs["lowest_vcn"] = 5
+            return original(kind, runs, size, **kwargs)
+
+        image = self.image.with_name("nonleading-extent.raw")
+        with patch("tests.ntfs_volume_gen.nonresident_attr", side_effect=shifted):
+            image.write_bytes(volume.build_volume())
+        self.addCleanup(image.unlink)
+        index, _ = self.engine.open_ntfs_image(image)
+        self.assertEqual(index.list_files(), ["ok.bin", "orphan-extent.bin"])
+        with self.assertRaisesRegex(RuntimeError, "unresolved unnamed stream size: orphan-extent.bin"):
+            index.list_metadata()
+        with self.assertRaises(RuntimeError):
+            index.read_file("orphan-extent.bin", 0, 8)
+        self.assertEqual(index.read_file("ok.bin", 0, 8)[0], b"fine")
+
     def test_dos_names_only_when_no_long_name_in_base_or_extensions(self) -> None:
         volume = VolumeBuilder()
         volume.add_file(volume.root, "ONLYDOS.TXT", b"dos only", namespace=NS_DOS)
