@@ -955,9 +955,13 @@ def load_timeline_times(
     return times
 
 
-def load_document_bodies(case_db: Path | None) -> dict[str, tuple[str, bool]]:
-    """``normcase(path) -> (body, cut)`` from the run case DB ``indexed_document`` (read-only)."""
-    bodies: dict[str, tuple[str, bool]] = {}
+def load_document_bodies(case_db: Path | None) -> dict[str, tuple[str, bool, bool]]:
+    """``normcase(path) -> (body, cut, legacy)`` from the run case DB ``indexed_document`` (read-only).
+
+    ``legacy`` marks an Office body stored without the current ``office_text_revision`` (flat text
+    without deleted-revision labels or unreferenced shared strings).
+    """
+    bodies: dict[str, tuple[str, bool, bool]] = {}
     if case_db is None or not case_db.is_file():
         return bodies
     try:
@@ -966,15 +970,19 @@ def load_document_bodies(case_db: Path | None) -> dict[str, tuple[str, bool]]:
         return bodies
     try:
         rows = connection.execute(
-            "SELECT f.path, substr(d.body, 1, ?), length(d.body) > ? "
+            "SELECT f.path, substr(d.body, 1, ?), length(d.body) > ?, "
+            "d.field_name IN (?, ?, ?) AND s.value IS NOT ? "
             "FROM indexed_document d JOIN file_record f ON f.id = d.file_record_id "
             "LEFT JOIN schema_info s ON s.key = 'office_text_revision:' || d.evidence_source_id "
-            "WHERE d.source_type = 'document' AND (d.field_name NOT IN (?, ?, ?) OR s.value = ?)",
+            "WHERE d.source_type = 'document'",
             (TEXT_MAX_CHARS, TEXT_MAX_CHARS, *OFFICE_SEARCH_TEXT_KINDS, OFFICE_SEARCH_TEXT_VERSION),
         )
-        for path, body, cut in rows:
+        for path, body, cut, legacy in rows:
             if path and body:
-                bodies.setdefault(os.path.normcase(str(path)), (str(body), bool(cut)))
+                key = os.path.normcase(str(path))
+                known = bodies.get(key)
+                if known is None or (known[2] and not legacy):
+                    bodies[key] = (str(body), bool(cut), bool(legacy))
     except sqlite3.Error as exc:
         LOGGER.warning("search index: document bodies unavailable from %s: %s", case_db, exc)
     finally:
@@ -998,6 +1006,16 @@ def _legacy_empty_office_source(path: str, kind: str, status: object, summary: M
 
 def _requires_office_text_rebuild(meta: Mapping[str, object], summary: Mapping[str, object]) -> bool:
     return meta.get("office_text_revision") != OFFICE_SEARCH_TEXT_VERSION and "docs" in run_outputs(summary)
+
+
+LEGACY_OFFICE_BODY_SKIP = "doc-body-legacy-office-text"
+
+
+def _legacy_office_bodies(meta: Mapping[str, object]) -> int:
+    summary = meta.get("summary") if isinstance(meta.get("summary"), Mapping) else {}
+    skipped = summary.get("skipped") if isinstance(summary.get("skipped"), Mapping) else {}
+    count = skipped.get(LEGACY_OFFICE_BODY_SKIP)
+    return count if isinstance(count, int) else 0
 
 
 def extract_document_body(path: str, kind: str) -> tuple[str, bool] | None:
@@ -1360,12 +1378,17 @@ def build_search_index(
                     ctx.skipped["invalid-record"] += 1
                     continue
                 path = str(row.get("path") or "")
-                loaded = bodies.get(os.path.normcase(path))
+                stored = bodies.get(os.path.normcase(path))
+                loaded = stored[:2] if stored is not None and not stored[2] else None
                 kind = str(row.get("kind") or "")
                 status = row.get("text_status")
-                if loaded is None and (status == "ok" or _legacy_empty_office_source(path, kind, status, summary)):
+                if loaded is None and (stored is not None or status == "ok" or _legacy_empty_office_source(path, kind, status, summary)):
                     loaded = extract_document_body(path, kind)
-                    if loaded is None:
+                    if loaded is None and stored is not None:
+                        # WHY: the case DB still holds the pre-revision Office body of evidence no longer on disk; index it and disclose the legacy text through summary.skipped and stale_reasons.
+                        loaded = stored[:2]
+                        ctx.skipped[LEGACY_OFFICE_BODY_SKIP] += 1
+                    elif loaded is None:
                         ctx.skipped["doc-body-unavailable"] += 1
                 body, body_cut = loaded if loaded is not None else (None, False)
                 writer.add(flatten_doc(ctx, index, row, body, body_cut=body_cut))
@@ -1680,6 +1703,11 @@ def stale_reasons(meta: Mapping[str, object], summary: Mapping[str, object], out
         reasons.append("색인 형식이 바뀌었습니다. 다시 만드세요")
     if _requires_office_text_rebuild(meta, summary):
         reasons.append("Office 문서 검색 텍스트 형식이 바뀌었습니다. 색인을 다시 만드세요")
+    legacy_bodies = _legacy_office_bodies(meta)
+    if legacy_bodies:
+        reasons.append(
+            f"원본을 찾지 못한 Office 문서 {legacy_bodies:,}개는 이전 형식 본문(추적 삭제·공유 문자열 구분 없음)으로 색인했습니다. 원본을 다시 연결한 뒤 색인을 다시 만드세요"
+        )
     if meta.get("source_summary_sha256") != summary_sha256(summary):
         reasons.append("런 출력 목록이 바뀌었습니다")
     sources = meta.get("sources") if isinstance(meta.get("sources"), Mapping) else {}

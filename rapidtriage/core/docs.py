@@ -11,14 +11,16 @@ import re
 import struct
 import zipfile
 import zlib
+from bisect import bisect_right
 from collections import Counter
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from email import policy
 from email.message import EmailMessage
+from itertools import accumulate
 from pathlib import Path
-from typing import Protocol
+from typing import NamedTuple, Protocol
 from xml.etree import ElementTree as ET
 
 from ..artifacts import all_providers, collect_cached
@@ -1011,7 +1013,7 @@ def extract_redacted_text(
     include_layout: bool = False,
 ) -> tuple[str, bool]:
     """``(text, redacted)``: :func:`extract_text`, and whether masking changed it (the console says so)."""
-    text = _extract_text(
+    text, masked = _extract_text(
         path,
         kind,
         max_input_bytes=max_input_bytes,
@@ -1022,7 +1024,7 @@ def extract_redacted_text(
         include_layout=include_layout,
     )
     redacted = redact_document_text(path, text)
-    return redacted, redacted != text
+    return redacted, masked or redacted != text
 
 
 def _extract_text(
@@ -1035,25 +1037,24 @@ def _extract_text(
     max_archive_member_count: int,
     max_pdf_stream_decompressed_bytes: int,
     include_layout: bool,
-) -> str:
+) -> tuple[str, bool]:
+    """``(text, masked)``: ``masked`` when the extractor already masked secrets its layout labels would split."""
     if max_input_bytes > 0 and path.stat().st_size > max_input_bytes:
         raise TextExtractionTooLarge(f"{kind} file exceeds text extraction size limit")
     if kind in NATIVE_BINARY_EXTRACTORS:
-        return NATIVE_BINARY_EXTRACTORS[kind](path).text
+        return NATIVE_BINARY_EXTRACTORS[kind](path).text, False
     if kind in HANCOM_OOXML_KINDS:
         kind = HANCOM_OOXML_KINDS[kind]
     if kind in TEXT_EXTS:
-        return decode_text_bytes(read_document_bytes(path))
+        return decode_text_bytes(read_document_bytes(path)), False
     if kind == "eml":
-        return _extract_eml_text(path)
+        return _extract_eml_text(path), False
     if kind == "mbox":
-        return _extract_mbox_text(path)
-    if kind == "msg":
-        return _extract_bounded_container_text(path)
-    if kind in {"ost", "pst"}:
-        return _extract_bounded_container_text(path)
+        return _extract_mbox_text(path), False
+    if kind in {"msg", "ost", "pst"}:
+        return _extract_bounded_container_text(path), False
     if kind in HTML_EXTS:
-        return _strip_markup(decode_text_bytes(read_document_bytes(path)))
+        return _strip_markup(decode_text_bytes(read_document_bytes(path))), False
     if kind in OFFICE_OPEN_XML_EXTS:
         return _extract_office_open_xml_text(
             path,
@@ -1064,20 +1065,21 @@ def _extract_text(
             include_layout=include_layout,
         )
     if kind in OPEN_DOCUMENT_EXTS:
-        return _extract_open_document_text(
+        text = _extract_open_document_text(
             path,
             max_member_bytes=max_archive_member_bytes,
             max_total_bytes=max_archive_total_bytes,
             max_member_count=max_archive_member_count,
         )
+        return text, False
     if kind == "pdf":
         native = extract_pdf_document_text(path, max_stream_bytes=max_pdf_stream_decompressed_bytes)
         if native.status in {"ok", "encrypted", "no-text", "binary-rejected"}:
-            return native.text
-        return _extract_pdf_text(path, max_stream_decompressed_bytes=max_pdf_stream_decompressed_bytes)
+            return native.text, False
+        return _extract_pdf_text(path, max_stream_decompressed_bytes=max_pdf_stream_decompressed_bytes), False
     if kind == "rtf":
-        return _extract_rtf_text(path)
-    return ""
+        return _extract_rtf_text(path), False
+    return "", False
 
 
 def _check_zip_member_limits(
@@ -1108,7 +1110,9 @@ def _extract_office_open_xml_text(
     max_total_bytes: int = MAX_ZIP_TEXT_TOTAL_BYTES,
     max_member_count: int = MAX_ZIP_TEXT_MEMBER_COUNT,
     include_layout: bool = False,
-) -> str:
+) -> tuple[str, bool]:
+    """``(text, masked)``: the part texts (``include_layout``: with part, cell and revision labels);
+    ``masked`` when secrets were already masked here because labels would split them."""
     with collection_index.open_content(path) as stream, zipfile.ZipFile(stream) as archive:
         members = set(archive.namelist())
         if kind == "xlsx":
@@ -1142,10 +1146,12 @@ def _extract_office_open_xml_text(
             phonetics.extend(_xlsx_phonetics(strings))
         used_shared: set[int] = set()
         sections: list[str] = []
-        layouts: list[str] = []
+        layout: list[str | _Label] = []
         remaining = max_total_bytes or MAX_EXTRACT_TEXT_BYTES
         for label, name in sheets:
             root = safe_xml_fromstring(archive.read(name))
+            if kind == "docx":
+                return _docx_text(path, root, include_layout=include_layout)
             if kind == "xlsx":
                 heading = name if label == name else f"{label} ({name})"
                 rows, values, sheet_budget = _xlsx_rows(
@@ -1157,78 +1163,224 @@ def _extract_office_open_xml_text(
                     remaining = sheet_budget
                     sections.append(" ".join(values))
                     if include_layout:
-                        layouts.append("\n".join([heading, *rows]))
+                        _add_layout_section(layout, f"{heading}\n", _xlsx_cell_segments(rows))
             else:
-                deletions: list[str] | None = [] if kind == "docx" else None
-                instructions = list(_docx_field_instructions(root)) if kind == "docx" and not include_layout else []
-                paragraphs = [
-                    _office_text(paragraph, deletions=deletions)
-                    for paragraph in root.iterfind(".//{*}p")
-                ]
-                body = "\n".join(text for text in paragraphs if text.strip())
+                body = "\n".join(
+                    text for paragraph in root.iterfind(".//{*}p")
+                    if (text := "".join(run.text for run in _office_runs(paragraph))).strip()
+                )
                 if body:
                     sections.append(body)
-                    if include_layout and kind == "pptx":
-                        layouts.append(f"{name.rsplit('/', 1)[-1]}\n{body}")
-                if deletions:
-                    # WHY: In the DOCX format, a secret can span live and deleted runs in source order.
-                    flat = "\n".join(
-                        text for paragraph in root.iterfind(".//{*}p")
-                        if (text := _office_text(paragraph)).strip()
-                    )
-                    canonical_flat = " ".join(flat.split())
-                    if canonical_flat != flat and redact_document_text(path, canonical_flat) != canonical_flat:
-                        return "\n\n".join([canonical_flat, *instructions])
-                    if redact_document_text(path, flat) != flat:
-                        return "\n\n".join([flat, *instructions])
-                    sections.extend(deletions)
                     if include_layout:
-                        layouts.append("\n".join(
-                            text for paragraph in root.iterfind(".//{*}p")
-                            if (text := _office_text(paragraph, label_deletions=True)).strip()
-                        ))
-                sections.extend(instructions)
+                        _add_layout_section(layout, f"{name.rsplit('/', 1)[-1]}\n", [body])
         # WHY: Unreferenced shared strings can retain evidence of earlier edits or text
         # from unreadable sheets, so keep them searchable after the sheet contents.
         unused = [text.strip() for index, text in enumerate(shared) if index not in used_shared and text.strip()]
         if unused:
             sections.append(" ".join(unused))
             if include_layout:
-                layouts.append("\n".join([f"{XLSX_SHARED_STRINGS} (셀이 참조하지 않는 공유 문자열)", *unused]))
+                _add_layout_section(layout, f"{XLSX_SHARED_STRINGS} (셀이 참조하지 않는 공유 문자열)\n", _joined_lines(unused))
         if phonetics:
             sections.append(" ".join(phonetics))
             if include_layout:
-                layouts.append("\n".join(["발음 주석 (셀 값 아님)", *phonetics]))
+                _add_layout_section(layout, "발음 주석 (셀 값 아님)\n", _joined_lines(phonetics))
+        if layout:
+            shown, masked = _mask_segments(path, layout)
+            return "".join(shown), masked
         plain = "\n\n".join(sections)
         canonical = " ".join(plain.split())
         if canonical != plain and redact_document_text(path, canonical) != canonical:
-            return canonical
-        # WHY: Spreadsheet cell addresses and part names can split a secret in the
-        # extracted evidence text. Return the plain body for masking before adding labels.
-        if layouts and redact_document_text(path, plain) == plain:
-            return "\n\n".join(layouts)
-        return plain
+            return canonical, False
+        return plain, False
 
 
-def _office_text(
-    node: ET.Element, *, label_deletions: bool = False, deletions: list[str] | None = None,
-) -> str:
-    """Join the text runs without inventing spaces between formatting changes."""
-    pieces: list[str] = []
-    stack = list(reversed(node))
-    in_deletion = False
+_Label = tuple[str, str]
+"""Layout text ``(shown, plain)``: shown in the preview, read by the masking as ``plain``."""
+MASK_RESYNC_CHARS = 64
+MASK_RESYNC_WINDOW = 4096
+
+
+def _add_layout_section(layout: list[str | _Label], heading: str, segments: Sequence[str | _Label]) -> None:
+    """One preview section; its heading is a label and sections reach the masking ``\\n\\n``-joined like the search text."""
+    if layout:
+        layout.append(("\n\n", "\n\n"))
+    layout.append((heading, ""))
+    layout.extend(segments)
+
+
+def _joined_lines(texts: Sequence[str]) -> list[str | _Label]:
+    """One text per preview line; the masking reads them space-joined like the search text."""
+    segments: list[str | _Label] = []
+    for text in texts:
+        if segments:
+            segments.append(("\n", " "))
+        segments.append(text)
+    return segments
+
+
+def _xlsx_cell_segments(rows: Sequence[Sequence[tuple[str | None, str]]]) -> list[str | _Label]:
+    """``A1: value`` cells, tab-separated per row; the masking reads the stripped values space-joined like the search text."""
+    segments: list[str | _Label] = []
+    for row in rows:
+        for position, (address, value) in enumerate(row):
+            if segments:
+                segments.append(("\t", " ") if position else ("\n", " "))
+            if address:
+                segments.append((f"{address}: ", ""))
+            core = value.strip()
+            lead = value[: len(value) - len(value.lstrip())]
+            if lead:
+                segments.append((lead, ""))
+            segments.append(core)
+            if trail := value[len(lead) + len(core):]:
+                segments.append((trail, ""))
+    return segments
+
+
+def _mask_segments(path: Path, segments: Sequence[str | _Label]) -> tuple[list[str], bool]:
+    """Each segment as shown with secrets masked across segment boundaries, and whether masking changed text.
+
+    ``str`` segments are evidence text. The masking reads labels as their ``plain`` text, so it
+    sees the plain text the search path stores and still finds a secret split across runs,
+    revisions or cells. A masked span is shown in the evidence segment where it starts.
+    """
+    plains = [segment if isinstance(segment, str) else segment[1] for segment in segments]
+    plain = "".join(plains)
+    canonical = " ".join(plain.split())
+    if canonical != plain and redact_document_text(path, canonical) != canonical:
+        plains = _collapse_whitespace(plains)
+        plain = canonical
+    masked = redact_document_text(path, plain)
+    if masked == plain:
+        return [segment if isinstance(segment, str) else segment[0] for segment in segments], False
+    starts = list(accumulate((len(text) for text in plains), initial=0))
+    shown: list[list[str]] = [[] if isinstance(segment, str) else [segment[0]] for segment in segments]
+    for plain_start, plain_end, masked_start, masked_end, same in _masking_alignment(plain, masked):
+        if not same:
+            shown[_masked_span_owner(segments, starts, plain_start, plain_end)].append(masked[masked_start:masked_end])
+            continue
+        index = bisect_right(starts, plain_start) - 1
+        while index < len(segments) and starts[index] < plain_end:
+            low, high = max(plain_start, starts[index]), min(plain_end, starts[index + 1])
+            if isinstance(segments[index], str) and low < high:
+                shown[index].append(masked[masked_start + low - plain_start : masked_start + high - plain_start])
+            index += 1
+    return ["".join(parts) for parts in shown], True
+
+
+def _masked_span_owner(segments: Sequence[str | _Label], starts: Sequence[int], start: int, end: int) -> int:
+    """The evidence segment a masked span is shown in: the first one it covers, else the nearest before, else after."""
+    first = min(bisect_right(starts, start) - 1, len(segments) - 1)
+    index = first
+    while index < len(segments) and starts[index] < max(end, start + 1):
+        if isinstance(segments[index], str) and starts[index + 1] > start:
+            return index
+        index += 1
+    for index in range(first, -1, -1):
+        if isinstance(segments[index], str):
+            return index
+    for index in range(first + 1, len(segments)):
+        if isinstance(segments[index], str):
+            return index
+    return first
+
+
+def _collapse_whitespace(texts: Sequence[str]) -> list[str]:
+    """``texts`` whose concatenation is ``" ".join("".join(texts).split())``; a collapsed run's space stays where the run began."""
+    collapsed: list[list[str]] = [[] for _ in texts]
+    started = False
+    pending: int | None = None
+    for index, text in enumerate(texts):
+        for char in text:
+            if char.isspace():
+                if started and pending is None:
+                    pending = index
+                continue
+            if pending is not None:
+                collapsed[pending].append(" ")
+                pending = None
+            collapsed[index].append(char)
+            started = True
+    return ["".join(parts) for parts in collapsed]
+
+
+def _masking_alignment(plain: str, masked: str) -> Iterator[tuple[int, int, int, int, bool]]:
+    """``(plain_start, plain_end, masked_start, masked_end, same)`` spans in order. Masking only
+    substitutes substrings, so the text between two substitutions is identical in both."""
+    plain_at = masked_at = 0
+    while plain_at < len(plain) or masked_at < len(masked):
+        same = _common_prefix_length(plain, plain_at, masked, masked_at)
+        if same:
+            yield plain_at, plain_at + same, masked_at, masked_at + same, True
+            plain_at += same
+            masked_at += same
+            continue
+        resume, skip = _masking_resync(plain, plain_at, masked, masked_at)
+        yield plain_at, resume, masked_at, masked_at + skip, False
+        plain_at, masked_at = resume, masked_at + skip
+
+
+def _common_prefix_length(left: str, left_at: int, right: str, right_at: int) -> int:
+    limit = min(len(left) - left_at, len(right) - right_at)
+    done = 0
+    step = 64
+    while done < limit:
+        size = min(step, limit - done)
+        if left[left_at + done : left_at + done + size] == right[right_at + done : right_at + done + size]:
+            done += size
+            step *= 2
+            continue
+        while size > 1:
+            half = size // 2
+            if left[left_at + done : left_at + done + half] == right[right_at + done : right_at + done + half]:
+                done += half
+                size -= half
+            else:
+                size = half
+        return done
+    return done
+
+
+def _masking_resync(plain: str, plain_at: int, masked: str, masked_at: int) -> tuple[int, int]:
+    """``(plain resume, masked skip)``: where the text after a substitution continues in both."""
+    rest = len(masked) - masked_at
+    for limit, skips in ((plain_at + MASK_RESYNC_WINDOW, min(rest, MASK_RESYNC_WINDOW)), (len(plain), rest)):
+        for skip in range(skips + 1):
+            anchor = masked[masked_at + skip : masked_at + skip + MASK_RESYNC_CHARS]
+            if len(anchor) < MASK_RESYNC_CHARS:
+                resume = len(plain) - len(anchor)
+                if plain_at <= resume <= limit and plain.endswith(anchor):
+                    return resume, skip
+                continue
+            resume = plain.find(anchor, plain_at, min(len(plain), limit + len(anchor)))
+            if resume >= 0:
+                return resume, skip
+    return len(plain), rest
+
+
+class _OfficeRun(NamedTuple):
+    text: str
+    deleted: bool
+    """A ``w:delText`` run: labelled as a tracked deletion in the preview."""
+    group: int | None
+    """Search-text deletion span within the paragraph (a ``w:del`` element or a stray ``w:delText``); ``None``: live text."""
+
+
+def _office_runs(node: ET.Element) -> list[_OfficeRun]:
+    """The paragraph's text runs in source order, without inventing spaces between formatting changes."""
+    runs: list[_OfficeRun] = []
+    groups = 0
+    stack: list[tuple[ET.Element, int | None]] = [(child, None) for child in reversed(node)]
     while stack:
-        child = stack.pop()
+        child, group = stack.pop()
         tag = child.tag.rsplit("}", 1)[-1]
         if tag == "p":
             continue  # WHY: A nested paragraph supplies its own evidence text, not its anchor's.
-        if deletions is not None and tag in {"del", "delText"}:
+        if group is None and tag in {"del", "delText"}:
             # WHY: Keep deleted evidence separate for search, without splitting its formatting runs.
-            deleted_text = _office_text(child) if tag == "del" else child.text or ""
-            if deleted_text.strip():
-                deletions.append(deleted_text)
-            continue
-        stack.extend(reversed(child))
+            group = groups
+            groups += 1
+        stack.extend((item, group) for item in reversed(child))
         match tag:
             case "t" | "delText":
                 text = child.text or ""
@@ -1238,16 +1390,85 @@ def _office_text(
                 text = "\n"
             case _:
                 continue
-        if not text:
-            continue
-        deleted = label_deletions and tag == "delText"
-        if deleted != in_deletion:
-            pieces.append("[추적 삭제: " if deleted else "]")
-            in_deletion = deleted
-        pieces.append(text)
-    if in_deletion:
-        pieces.append("]")
-    return "".join(pieces)
+        if text:
+            runs.append(_OfficeRun(text, tag == "delText", group))
+    return runs
+
+
+def _docx_text(path: Path, root: ET.Element, *, include_layout: bool) -> tuple[str, bool]:
+    """``(text, masked)`` of ``word/document.xml``.
+
+    Search text: live text, then each tracked deletion and field code as its own span. Preview:
+    deletions labelled in place. Secrets are masked over the source-order text, where a secret can
+    span live and deleted runs, then over the search text, before the labels go in.
+    """
+    runs: list[_OfficeRun] = []
+    paragraphs: list[range] = []
+    groups: dict[tuple[int, int], list[int]] = {}
+    for number, paragraph in enumerate(root.iterfind(".//{*}p")):
+        start = len(runs)
+        for run in _office_runs(paragraph):
+            if run.group is not None:
+                groups.setdefault((number, run.group), []).append(len(runs))
+            runs.append(run)
+        paragraphs.append(range(start, len(runs)))
+    instructions = [] if include_layout else list(_docx_field_instructions(root))
+    texts = [run.text for run in runs] + instructions
+    has_deletions = any("".join(texts[index] for index in members).strip() for members in groups.values())
+    live = [[index for index in span if runs[index].group is None] for span in paragraphs]
+
+    def joined(spans: Sequence[Sequence[int]], separator: str) -> list[int | _Label]:
+        order: list[int | _Label] = []
+        for span in spans:
+            if "".join(texts[index] for index in span).strip():
+                if order:
+                    order.append((separator, separator))
+                order.extend(span)
+        return order
+
+    def search_order() -> list[int | _Label]:
+        sections = [joined(live, "\n"), *(joined([members], "") for members in groups.values())]
+        sections.extend([index] for index in range(len(runs), len(texts)))
+        order: list[int | _Label] = []
+        for section in sections:
+            if section:
+                if order:
+                    order.append(("\n\n", "\n\n"))
+                order.extend(section)
+        return order
+
+    def mask(order: list[int | _Label]) -> bool:
+        shown, changed = _mask_segments(path, [texts[item] if isinstance(item, int) else item for item in order])
+        for item, text in zip(order, shown, strict=True):
+            if isinstance(item, int):
+                texts[item] = text
+        return changed
+
+    def text_of(order: list[int | _Label]) -> str:
+        return "".join(texts[item] if isinstance(item, int) else item[0] for item in order)
+
+    masked = mask(joined(paragraphs, "\n"))
+    masked = mask(search_order()) or masked
+    if not include_layout:
+        return text_of(search_order()), masked
+    if not has_deletions:
+        return text_of(joined(live, "\n")), masked
+    lines: list[str] = []
+    for span in paragraphs:
+        pieces: list[str] = []
+        in_deletion = False
+        for index in span:
+            if not texts[index]:
+                continue
+            if runs[index].deleted != in_deletion:
+                in_deletion = runs[index].deleted
+                pieces.append("[추적 삭제: " if in_deletion else "]")
+            pieces.append(texts[index])
+        if in_deletion:
+            pieces.append("]")
+        if (line := "".join(pieces)).strip():
+            lines.append(line)
+    return "\n".join(lines), masked
 
 
 def _docx_field_instructions(root: ET.Element) -> Iterator[str]:
@@ -1288,11 +1509,12 @@ def _xlsx_phonetics(node: ET.Element) -> list[str]:
 
 def _xlsx_rows(
     sheet: ET.Element, shared: list[str], used_shared: set[int], *, max_chars: int, include_layout: bool,
-) -> tuple[list[str], list[str], int]:
-    rows: list[str] = []
+) -> tuple[list[list[tuple[str | None, str]]], list[str], int]:
+    """``(rows of (address, value) cells for the preview, search values, remaining budget)``."""
+    rows: list[list[tuple[str | None, str]]] = []
     values: list[str] = []
     for row in sheet.iterfind("./{*}sheetData/{*}row"):
-        cells: list[str] = []
+        cells: list[tuple[str | None, str]] = []
         for cell in row.findall("{*}c"):
             value = cell.findtext("{*}v") or ""
             repeated_shared = False
@@ -1324,13 +1546,13 @@ def _xlsx_rows(
                 if max_chars < 0:
                     raise TextExtractionTooLarge("spreadsheet text exceeds extraction size limit")
                 if include_layout:
-                    cells.append(f"{address}: {value}" if address else value)
+                    cells.append((address, value))
                 if cached_formula:
                     values.append(cached_formula)
                 if not repeated_shared:
                     values.append(value.strip())
         if cells:
-            rows.append("\t".join(cells))
+            rows.append(cells)
     return rows, values, max_chars
 
 

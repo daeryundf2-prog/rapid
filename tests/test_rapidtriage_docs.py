@@ -101,6 +101,21 @@ def write_minimal_xlsx_workbook(path: Path, text: str) -> None:
     write_xlsx_workbook(path, [text], [("Sheet1", "worksheets/data.xml", '<row><c r="A1" t="s"><v>0</v></c></row>')])
 
 
+# WHY: BitLocker recovery-password format: every 6-digit group is a multiple of 11 and at most 720885, so this key passes the checksum.
+RECOVERY_GROUPS = ["000011", "000022", "000033", "000044", "000055", "000066", "000077", "000088"]
+RECOVERY_KEY = "-".join(RECOVERY_GROUPS)
+
+
+def write_docx_body(path: Path, body_xml: str) -> Path:
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr(
+            "word/document.xml",
+            '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+            f"<w:body>{body_xml}</w:body></w:document>",
+        )
+    return path
+
+
 def write_minimal_pptx(path: Path, text: str) -> None:
     xml = (
         '<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" '
@@ -336,6 +351,111 @@ class RapidTriageDocsTests(unittest.TestCase):
         self.assertEqual(indexed, (f"{repeated} TailNeedle", False))
         self.assertIn(f"A1: {repeated}\nA2: {repeated}\n", preview)
         self.assertIn("A2001: TailNeedle", preview)
+
+    def assert_recovery_key_masked(self, text: str) -> None:
+        self.assertIn("XXXXXX-XXXXXX-XXXXXX-XXXXXX-XXXXXX-XXXXXX-XXXXXX-XXXX", text)
+        self.assertNotRegex(text, r"\d{3}")
+
+    def test_docx_preview_labels_deletions_when_a_secret_is_masked(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            memo = write_docx_body(
+                root / "memo.docx",
+                f"<w:p><w:r><w:t>Key {RECOVERY_KEY}</w:t></w:r></w:p>"
+                '<w:p><w:r><w:t xml:space="preserve">Pay </w:t></w:r>'
+                '<w:del w:id="1" w:author="a"><w:r><w:delText>ONE MILLION</w:delText></w:r></w:del>'
+                '<w:ins w:id="2" w:author="a"><w:r><w:t>ten</w:t></w:r></w:ins>'
+                '<w:r><w:t xml:space="preserve"> dollars</w:t></w:r></w:p>',
+            )
+            preview, redacted = extract_redacted_text(memo, "docx", include_layout=True)
+            search_root = root / "search"
+            search_root.mkdir()
+            write_docx_body(
+                search_root / "inv.docx",
+                f"<w:p><w:r><w:t>Key {RECOVERY_KEY}</w:t></w:r></w:p>"
+                '<w:p><w:r><w:t>Inv</w:t></w:r><w:del w:id="1" w:author="a"><w:r><w:delText>Obsolete</w:delText></w:r></w:del>'
+                "<w:r><w:t>oice</w:t></w:r></w:p>",
+            )
+            result = run_docs_search(search_root, ["invoice", "invobsoleteoice", "obsolete"])
+
+        self.assertTrue(redacted)
+        self.assertEqual(preview, "Key XXXXXX-XXXXXX-XXXXXX-XXXXXX-XXXXXX-XXXXXX-XXXXXX-XXXX88\nPay [추적 삭제: ONE MILLION]ten dollars")
+        self.assertEqual([hit["matched_keywords"] for hit in result["results"]], [["invoice", "obsolete"]])
+
+    def test_xlsx_preview_keeps_cell_addresses_when_a_secret_is_masked(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "book.xlsx"
+            write_xlsx_workbook(
+                path,
+                ["Payee", "DELETED-OLD-PAYEE", RECOVERY_KEY],
+                [("Payments", "worksheets/data.xml", '<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>2</v></c></row>')],
+            )
+            preview, redacted = extract_redacted_text(path, "xlsx", include_layout=True)
+
+        self.assertTrue(redacted)
+        self.assertEqual(
+            preview.splitlines(),
+            [
+                "Payments (xl/worksheets/data.xml)",
+                "A1: Payee\tB1: XXXXXX-XXXXXX-XXXXXX-XXXXXX-XXXXXX-XXXXXX-XXXXXX-XXXX88",
+                "",
+                "xl/sharedStrings.xml (셀이 참조하지 않는 공유 문자열)",
+                "DELETED-OLD-PAYEE",
+            ],
+        )
+
+    def test_docx_secret_split_across_runs_and_revisions_stays_masked(self) -> None:
+        head, tail = RECOVERY_KEY[:26], RECOVERY_KEY[26:]
+        bodies = {
+            "live runs": f'<w:p><w:r><w:t>Key {head}</w:t></w:r><w:r><w:t>{tail}</w:t></w:r></w:p>',
+            "live then deleted": (
+                f'<w:p><w:r><w:t>Key {head}</w:t></w:r>'
+                f'<w:del w:id="1" w:author="a"><w:r><w:delText>{tail}</w:delText></w:r></w:del></w:p>'
+            ),
+            "deleted then live": (
+                f'<w:p><w:del w:id="1" w:author="a"><w:r><w:delText>Key {head}</w:delText></w:r></w:del>'
+                f'<w:r><w:t>{tail}</w:t></w:r></w:p>'
+            ),
+            "live around a deletion": (
+                f'<w:p><w:r><w:t>Key {head}</w:t></w:r>'
+                '<w:del w:id="1" w:author="a"><w:r><w:delText>JUNK</w:delText></w:r></w:del>'
+                f'<w:r><w:t>{tail}</w:t></w:r></w:p>'
+            ),
+            "two paragraphs": f'<w:p><w:r><w:t>Key {RECOVERY_KEY[:27]}</w:t></w:r></w:p><w:p><w:r><w:t>{RECOVERY_KEY[28:]}</w:t></w:r></w:p>',
+            "whitespace collapsed": (
+                f'<w:p><w:r><w:t xml:space="preserve">Key {RECOVERY_KEY[:27]} </w:t></w:r>'
+                f'<w:del w:id="1" w:author="a"><w:r><w:delText xml:space="preserve"> </w:delText></w:r></w:del>'
+                f'<w:r><w:t xml:space="preserve"> {RECOVERY_KEY[28:]}</w:t></w:r></w:p>'
+            ),
+        }
+        for name, body in bodies.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as temp:
+                path = write_docx_body(Path(temp) / "split.docx", body)
+                preview, redacted = extract_redacted_text(path, "docx", include_layout=True)
+                text, text_redacted = extract_redacted_text(path, "docx")
+                self.assertTrue(redacted)
+                self.assertTrue(text_redacted)
+                self.assert_recovery_key_masked(preview)
+                self.assert_recovery_key_masked(text)
+
+    def test_xlsx_secret_split_across_cells_stays_masked(self) -> None:
+        head, tail = RECOVERY_KEY[:27], RECOVERY_KEY[28:]
+        layouts = {
+            "same row": '<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c></row>',
+            "next row": '<row r="1"><c r="A1" t="s"><v>0</v></c></row><row r="2"><c r="A2" t="s"><v>1</v></c></row>',
+        }
+        for name, rows in layouts.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as temp:
+                path = Path(temp) / "split.xlsx"
+                write_xlsx_workbook(path, [f" {head} ", tail, "Unused"], [("Keys", "worksheets/data.xml", rows)])
+                preview, redacted = extract_redacted_text(path, "xlsx", include_layout=True)
+                text, text_redacted = extract_redacted_text(path, "xlsx")
+                self.assertTrue(redacted)
+                self.assertTrue(text_redacted)
+                self.assert_recovery_key_masked(preview)
+                self.assert_recovery_key_masked(text)
+                self.assertIn("Keys (xl/worksheets/data.xml)\nA1: ", preview)
+                self.assertIn("xl/sharedStrings.xml (셀이 참조하지 않는 공유 문자열)\nUnused", preview)
 
     def test_office_xml_text_extraction_rejects_dtd_entities(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

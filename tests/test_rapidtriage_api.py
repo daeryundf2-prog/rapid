@@ -335,6 +335,37 @@ class RapidTriageApiTests(unittest.TestCase):
 
         self.assertEqual(preview["preview_type"], "binary")
 
+    def test_property_list_preview_reports_cycles_and_expansion_limits_without_claiming_secrets(self) -> None:
+        def bplist(objects: list[bytes], ref_size: int) -> bytes:
+            out = bytearray(b"bplist00")
+            offsets = []
+            for item in objects:
+                offsets.append(len(out))
+                out += item
+            table = len(out)
+            for offset in offsets:
+                out += struct.pack(">I", offset)
+            return bytes(out + b"\x00" * 6 + bytes([4, ref_size]) + struct.pack(">QQQ", len(objects), 0, table))
+
+        def array(refs: list[int]) -> bytes:
+            return b"\xaf\x11" + struct.pack(">H", len(refs)) + b"".join(struct.pack(">H", ref) for ref in refs)
+
+        cases = {
+            "cycle": (bplist([b"\xa1\x00"], 1), "cyclic"),
+            "shared fan-out": (bplist([array([1] * 2300), array([2] * 2300), b"\x51x"], 2), "expands"),
+        }
+        with tempfile.TemporaryDirectory() as temp:
+            for name, (data, message) in cases.items():
+                with self.subTest(name):
+                    path = Path(temp) / f"{name}.plist"
+                    path.write_bytes(data)
+
+                    preview = build_source_preview("run-1", path)
+
+                    self.assertEqual(preview["preview_type"], "binary")
+                    self.assertFalse(preview.get("redacted"))
+                    self.assertIn(message, str(preview["message"]))
+
     def test_jsonl_preview_keeps_physical_line_numbers_and_discloses_invalid_records(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "events.jsonl"

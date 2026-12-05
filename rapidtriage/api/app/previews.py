@@ -65,11 +65,14 @@ def build_plist_preview(source_path: Path) -> dict[str, object]:
             continue
         remaining -= 1
         if remaining < 0:
-            return {"preview_type": "text", "text": WITHHELD_TEXT, "redacted": True}
+            return {
+                "preview_type": "binary",
+                "message": f"Property list preview expands beyond {STRUCTURED_PREVIEW_MAX_BYTES} values.",
+            }
         if isinstance(value, (dict, list)):
             identity = id(value)
             if identity in active:
-                return {"preview_type": "text", "text": WITHHELD_TEXT, "redacted": True}
+                return {"preview_type": "binary", "message": "Property list preview stopped at a cyclic reference."}
             active.add(identity)
             # WHY: recheck shared evidence scalars in each context, without revisiting cycles.
             nested = chain(value.values(), value) if isinstance(value, dict) else iter(value)
@@ -81,7 +84,10 @@ def build_plist_preview(source_path: Path) -> dict[str, object]:
                 return {"preview_type": "binary", "message": f"Property list value cannot be formatted: {exc}"}
             chars += len(scalar) + 1
             if chars > STRUCTURED_PREVIEW_MAX_BYTES:
-                return {"preview_type": "text", "text": WITHHELD_TEXT, "redacted": True}
+                return {
+                    "preview_type": "binary",
+                    "message": f"Property list preview text expands beyond {STRUCTURED_PREVIEW_MAX_BYTES} bytes.",
+                }
             scalars.append(scalar)
     decoded_text = " ".join(scalars)
     if redact_document_text(source_path, decoded_text) != decoded_text:
