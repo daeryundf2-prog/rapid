@@ -331,9 +331,8 @@ export function serverConditionParams(
       if (options.timeline) {
         const unit = boundUnitMs(range.to);
         const end = Date.parse(to);
-        // WHY: Whole units and bar end-minus-1-ms markers include the timestamp unit's final microsecond.
-        const barEnd = to.endsWith(".999Z") && (!from || Date.parse(from) !== end);
-        if (unit > 1 || barEnd) {
+        // WHY: A whole-unit or millisecond `to` (bar end, cursor span) covers the 100 ns FILETIME timestamp digits of its last millisecond.
+        if (unit > 1 || !subMillisecondDigits(range.to)) {
           params.to = new Date(end + unit - 1).toISOString().replace(/Z$/, "999Z");
         }
       }

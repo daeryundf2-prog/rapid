@@ -129,6 +129,19 @@ test("S3 history from another run cannot step the active grid at a matching row 
     await nav.getByRole("button", { name: "다음 행 (J)" }).click();
     await expect(nav).toContainText(/^2 \/ \d+/);
   } finally {
-    rmSync(outputDir, { recursive: true, force: true });
+    await page.close();
+    removeScratch(outputDir);
   }
 });
+
+/**
+ * WHY: The server can still write run output (case DB, search history) under the scratch directory
+ * after the last response; a leftover temporary directory must not change the evidence checks' verdict.
+ */
+function removeScratch(dir: string) {
+  try {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  } catch (error) {
+    console.warn(`left scratch directory ${dir}: ${error}`);
+  }
+}

@@ -14,6 +14,7 @@ import { caseRanges, cursorLabel, cursorRange, isRange } from "./caseRanges";
 import { FilterBar } from "./FilterBar";
 import { EMPTY_FILTERS, rowMatchesFilters, timeRangeText } from "./filterModel";
 import { useFilterStore } from "./filterStore";
+import { serverConditionParams, timeWindow } from "./rowConditions";
 
 const HOUR = 3_600_000;
 const EVENTS: readonly string[] = [
@@ -110,6 +111,26 @@ describe("caseRanges", () => {
     for (const range of ranges) expect(selected(range.from, range.to, rowsOf(events))).toBe(range.count);
   });
 
+  it("a day bar crossing the histogram's 1980 / 2100 plot window opens only the rows it counts", () => {
+    // WHY: The histogram excludes timestamps outside [1980-01-01Z, 2100-01-01Z); the KST 1980-01-01 day opens at 1979-12-31T15:00Z.
+    const listed = ["1979-12-31T20:00:00Z", "1980-01-01T03:00:00Z", "1980-01-01T05:00:00Z"];
+    const plotted = {
+      ...histogramOf(listed.slice(1)),
+      plot_start: "1980-01-01T00:00:00+00:00",
+      plot_end: "2100-01-01T00:00:00+00:00",
+    };
+    const [whole] = caseRanges(plotted, "Asia/Seoul").ranges;
+    expect(whole).toMatchObject({ count: 2, from: "1980-01-01T00:00Z", to: "1980-01-01T14:59Z" });
+    expect(selected(whole?.from, whole?.to, rowsOf(listed))).toBe(2);
+    const late = ["2099-12-31T20:00:00Z", "2100-01-01T03:00:00Z"];
+    const [last] = caseRanges(
+      { ...histogramOf(late.slice(0, 1)), plot_end: plotted.plot_end },
+      "Asia/Seoul",
+    ).ranges;
+    expect(last).toMatchObject({ count: 1, to: "2099-12-31T23:59Z" });
+    expect(selected(last?.from, last?.to, rowsOf(late))).toBe(1);
+  });
+
   it("cursor ± spans are exact instants, labelled with the zone at that instant", () => {
     const at = Date.parse("2026-10-22T05:10:27Z");
     const five = cursorRange(at, 5 * 60_000);
@@ -119,6 +140,15 @@ describe("caseRanges", () => {
     // WHY: During New York's repeated hour the same wall clock identifies two timestamps with different offsets.
     expect(cursorLabel(Date.parse("2026-11-01T05:30:00Z"), "America/New_York")).toBe("11-01 01:30:00 EDT");
     expect(cursorLabel(Date.parse("2026-11-01T06:30:00Z"), "America/New_York")).toBe("11-01 01:30:00 EST");
+  });
+
+  it("cursor ± sends the server the whole final millisecond of a FILETIME row at +span", () => {
+    // WHY: FILETIME timestamps carry 100 ns digits; `…05:00.1234567Z` falls inside the cursor's last millisecond.
+    const at = Date.parse("2026-01-01T10:00:00.1234567Z");
+    const range = cursorRange(at, 5 * 60_000);
+    const params = serverConditionParams(range, "UTC", { time: true, geo: false, timeline: true });
+    expect(params).toEqual({ from: "2026-01-01T09:55:00.123Z", to: "2026-01-01T10:05:00.123999Z" });
+    expect(timeWindow(range.from, range.to).until).toBe(Date.parse("2026-01-01T10:05:00.124Z"));
   });
 
   it("the 시간 chip shows seconds for a range off whole minutes, each end as far as it reaches", () => {

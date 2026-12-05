@@ -94,6 +94,19 @@ test("S2 day chip includes the final minute in both the grid and the zoomed stri
       "현재 필터 기준 · 이벤트 2건 중 막대 2건 · UTC",
     );
   } finally {
-    rmSync(base, { recursive: true, force: true });
+    await page.close();
+    removeScratch(base);
   }
 });
+
+/**
+ * WHY: The server can still write run output (case DB, search history) under the scratch directory
+ * after the last response; a leftover temporary directory must not change the evidence checks' verdict.
+ */
+function removeScratch(dir: string) {
+  try {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  } catch (error) {
+    console.warn(`left scratch directory ${dir}: ${error}`);
+  }
+}

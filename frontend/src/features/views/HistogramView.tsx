@@ -242,6 +242,11 @@ function TimelineHistogram({ runId }: { runId: string }) {
         {legacyScope ? " 막대를 선택하면 기존 필터를 해제하고 해당 구간 전체를 엽니다." : ""}
         {changeNote && ` ${changeNote}`}
       </p>
+      {allFamilies ? (
+        <p className="view-help hist-filter" role="note">
+          계열 조건을 적용할 수 없어 모든 계열의 이벤트를 표시합니다.
+        </p>
+      ) : null}
       <div
         ref={barsRef}
         className="hist-bars"
@@ -310,11 +315,6 @@ function TimelineHistogram({ runId }: { runId: string }) {
             선택: {bucketLabel(buckets[lo]?.startMs ?? 0, granularity, timezone)} ~{" "}
             {bucketLabel(buckets[hi]?.startMs ?? 0, granularity, timezone)} ({zone}) ·{" "}
             {selectedCount.toLocaleString("ko-KR")}건
-          </span>
-        ) : null}
-        {allFamilies ? (
-          <span className="hist-filter" role="note">
-            계열 조건을 적용할 수 없어 모든 계열의 이벤트를 표시합니다.
           </span>
         ) : null}
         {hasFilter ? (

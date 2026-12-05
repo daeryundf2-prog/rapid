@@ -9,6 +9,18 @@ const HEADERS = { "X-RapidTriage-Token": TOKEN };
 let runId = "";
 let sampleDir = "";
 
+/**
+ * WHY: The server can still write run output (case DB, search history) under the scratch directory
+ * after the last response; a leftover temporary directory must not change the evidence checks' verdict.
+ */
+function removeScratch(dir: string) {
+  try {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  } catch (error) {
+    console.warn(`left scratch directory ${dir}: ${error}`);
+  }
+}
+
 test.beforeAll(async ({ request }) => {
   sampleDir = mkdtempSync(join(tmpdir(), "rt-v2-e2e-family-overview-"));
   const response = await request.post("/api/sample-case/run", {
@@ -228,7 +240,8 @@ test("S2 quick ranges disclose case-wide counts while retaining the chosen famil
     const { run_id: run } = (await response.json()) as { run_id: string };
     await checkFilteredQuickRanges(page, run);
   } finally {
-    rmSync(base, { recursive: true, force: true });
+    await page.close();
+    removeScratch(base);
   }
 });
 
