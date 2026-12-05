@@ -11,6 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 from xml.etree import ElementTree as ET
 
+from rapidtriage.artifacts.windows.system_extras import WITHHELD_TEXT
 from rapidtriage.cli import main
 from rapidtriage.core.docs import (
     MAX_EXTRACT_TEXT_BYTES,
@@ -434,6 +435,25 @@ class RapidTriageDocsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             path = write_docx_body(Path(temp) / "memo.docx", bodies["one secret and a deletion"][0])
             self.assertIn("Pay ONE MILLION ten dollars", extract_text(path, "docx"))
+
+    def test_office_secret_the_flat_text_cannot_mask_withholds_the_document(self) -> None:
+        def run(text: str) -> str:
+            return f'<w:r><w:t xml:space="preserve">{text}</w:t></w:r>'
+
+        split = f"{run('Recovery key: ')}{run(RECOVERY_KEY[:32])}<w:proofErr w:type=\"spellStart\"/>{run(RECOVERY_KEY[32:])}"
+        bodies = {
+            "key split mid-group by a run boundary": f"<w:p>{split}</w:p>",
+            "whole key and a run-split key": f"<w:p>{run(f'Old {recovery_key(1)}')}</w:p><w:p>{split}</w:p>",
+            "password element split by a run boundary": f"<w:p>{run('&lt;Pa')}{run('ss&gt;QZJWX&lt;/Pass&gt;')}</w:p>",
+        }
+        for name, body in bodies.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as temp:
+                path = write_docx_body(Path(temp) / "keys.docx", body)
+                for include_layout in (True, False):
+                    text, redacted = extract_redacted_text(path, "docx", include_layout=include_layout)
+                    self.assertEqual(text, WITHHELD_TEXT)
+                    self.assertTrue(redacted)
+                self.assertEqual(extract_document_text(path, "docx").text, WITHHELD_TEXT)
 
     def test_xlsx_and_pptx_with_a_secret_show_the_redacted_flat_text(self) -> None:
         one, two = recovery_key(1), recovery_key(2)

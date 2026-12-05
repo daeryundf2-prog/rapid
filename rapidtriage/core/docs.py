@@ -24,6 +24,7 @@ from xml.etree import ElementTree as ET
 from ..artifacts import all_providers, collect_cached
 from ..artifacts.windows.antiforensics import redact_recovery_key_text
 from ..artifacts.windows.system_extras import (
+    WITHHELD_TEXT,
     is_secret_store_path,
     redact_secret_store_text,
 )
@@ -1133,15 +1134,21 @@ def _extract_office_open_xml_text(
     """``(text, masked)``: the preview with part, cell and revision labels (``include_layout``) or the search text.
 
     When the redactor finds a secret in any reading of the document, both are the redacted flat text
-    instead (``masked``): every XML text node space-joined, as the extraction before these labels.
+    instead (``masked``): every XML text node space-joined, as the extraction before these labels. When
+    that redaction would miss a secret another reading reveals, both are :data:`WITHHELD_TEXT`.
     """
     limits = {"max_member_bytes": max_member_bytes, "max_total_bytes": max_total_bytes, "max_member_count": max_member_count}
     with collection_index.open_content(path) as stream, zipfile.ZipFile(stream) as archive:
         flat = _office_flat_text(archive, kind, **limits)
         office = _office_layout(archive, kind, include_layout=include_layout, **limits)
-    if not is_secret_store_path(path) and any(_reveals_secret(path, text) for text in (flat, *office.readings)):
-        # WHY: labels and run boundaries split or glue secret evidence differently in each reading order,
-        # so a document holding a secret is shown only as the redacted flat text, masked as before them.
+    readings = (flat, *office.readings)
+    if not is_secret_store_path(path) and any(_reveals_secret(path, text) for text in readings):
+        # WHY: run boundaries split or glue secret evidence differently in each reading order; the flat text
+        # (every XML text node space-joined, as before the labels) is shown redacted only when its redaction
+        # masks as many secrets as any reading reveals, otherwise the whole evidence text is withheld.
+        found = max(_masked_secret_count(path, text) for text in readings)
+        if not found or _masked_secret_count(path, flat, collapse=False) < found:
+            return WITHHELD_TEXT, True
         masked = redact_document_text(path, flat)
         return (f"{OFFICE_SECRET_NOTICE}\n\n{masked}" if include_layout else masked), True
     return (office.preview if include_layout else office.search), False
@@ -1150,6 +1157,18 @@ def _extract_office_open_xml_text(
 def _reveals_secret(path: Path, text: str) -> bool:
     """The redactor changes ``text`` or its whitespace-collapsed form."""
     return any(candidate and redact_document_text(path, candidate) != candidate for candidate in (text, " ".join(text.split())))
+
+
+REDACTION_MARKERS = re.compile(r"X{4}\d{2}(?!\d)|\(비밀번호 값 — 저장하지 않음\)|본문 저장하지 않음")
+
+
+def _masked_secret_count(path: Path, text: str, *, collapse: bool = True) -> int:
+    """How many secrets the redactor masks in ``text`` (and, with ``collapse``, its whitespace-collapsed form)."""
+    candidates = (text, " ".join(text.split())) if collapse else (text,)
+    return max(
+        len(REDACTION_MARKERS.findall(redact_document_text(path, candidate))) - len(REDACTION_MARKERS.findall(candidate))
+        for candidate in candidates
+    )
 
 
 def _office_flat_text(archive: zipfile.ZipFile, kind: str, *, max_member_bytes: int, max_total_bytes: int, max_member_count: int) -> str:
