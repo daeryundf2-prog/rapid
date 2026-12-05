@@ -626,6 +626,7 @@ export const HIDDEN_FILTER_COLUMNS: readonly string[] = [
 ];
 
 export interface ChipLabelOptions {
+  columnLabel?: (id: string) => string;
   /** Channel group id → Korean label (`/tree` `channel_groups[].label`); CHANNEL_GROUP_LABELS otherwise. */
   channelGroupLabels?: Readonly<Record<string, string>>;
   /** Display zone of the 시간 chip (the grid's zone); browser local when unset. */
@@ -728,8 +729,11 @@ export function activeChips(
     }
   }
   for (const filter of filters.columns ?? []) {
-    if (!HIDDEN_FILTER_COLUMNS.includes(filter.col)) continue;
-    const label = hiddenFilterLabel(filter, options);
+    let label = HIDDEN_FILTER_COLUMNS.includes(filter.col) ? hiddenFilterLabel(filter, options) : null;
+    if (!label && options.columnLabel) {
+      const op = filter.op === ">" ? " ≥ " : filter.op === "<" ? " ≤ " : " ";
+      label = `${options.columnLabel(filter.col)}${op}${filter.value}`;
+    }
     if (label) chips.push({ key: "column", value: columnFilterId(filter), label });
   }
   if (hasClock(filters)) chips.push({ key: "clock", label: clockLabel(filters) });

@@ -56,6 +56,19 @@ test("Q-F1: one 조건 line ≤32px; F opens the panel, Esc closes it and focus 
   await expect(page.getByTestId("filter-popover-button")).toBeFocused();
 });
 
+test("enter a case-local time by keyboard and reopen its UTC filter", async ({ page }) => {
+  await open(page, `#/case/${runId}/explore/files?tz=Asia%2FSeoul`);
+  const trigger = page.getByTestId("filter-popover-button");
+  await trigger.click();
+  const start = page.getByRole("textbox", { name: "시작 시각" });
+  await start.pressSequentially("2025-05-30 02:15");
+  await start.press("Tab");
+  await expect(page).toHaveURL(/from=2025-05-29T17%3A15Z/);
+  await page.keyboard.press("Escape");
+  await trigger.click();
+  await expect(start).toHaveValue("2025-05-30 02:15");
+});
+
 test("Q-F2: conditions survive a reload as chips (URL unchanged); chip × refetches at once", async ({
   page,
 }) => {

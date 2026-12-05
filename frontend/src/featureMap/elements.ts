@@ -31,6 +31,7 @@ const roles: Record<string, string> = {
   MenuButton: "button",
   CommandButton: "button",
   CommitInput: "textbox",
+  FilterDateTime: "textbox",
 };
 const actions = new Set([
   "button",
@@ -148,7 +149,7 @@ export function elements(file: string, code: string) {
       attribute("aria-label") ??
       (tag === "Modal"
         ? attribute("title")
-        : ["Popover", "MenuButton", "CommandButton", "CommitInput"].includes(tag)
+        : ["Popover", "MenuButton", "CommandButton", "CommitInput", "FilterDateTime"].includes(tag)
           ? attribute("label")
           : undefined);
     const title =

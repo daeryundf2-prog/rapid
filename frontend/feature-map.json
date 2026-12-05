@@ -1382,6 +1382,18 @@
       "api": [],
       "context": "shell/TopBar.tsx#GlobalSearch"
     },
+    "GridEmptyFilters.button.모든 필터 해제": {
+      "label": "모든 필터 해제",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "모든 필터 해제"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "features/grid/GridEmpty.tsx#GridEmptyFilters"
+    },
     "GridFooter.button.다음 페이지 불러오기": {
       "label": "다음 페이지 불러오기",
       "kind": "action",
@@ -6910,6 +6922,17 @@
       "api": [],
       "context": "features/filters/FilterBar.tsx#FilterBar"
     },
+    "filter-date-time.button.switch-mode": {
+      "label": "{label} {modeLabel}",
+      "kind": "action",
+      "selector": {
+        "testId": "filter-date-time.button.switch-mode"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "features/filters/FilterDateTime.tsx#FilterDateTime"
+    },
     "filter-input.textbox.text": {
       "label": "text",
       "kind": "action",
@@ -7306,6 +7329,17 @@
       "api": [],
       "context": "features/grid/DataGrid.tsx#DataGrid"
     },
+    "grid-empty-filters.button.action-remove": {
+      "label": "{label} 필터 해제",
+      "kind": "action",
+      "selector": {
+        "testId": "grid-empty-filters.button.action-remove"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "features/grid/GridEmpty.tsx#GridEmptyFilters"
+    },
     "grid-flag-{id}": {
       "label": "grid-flag-{id}",
       "kind": "panel",
@@ -7596,7 +7630,7 @@
       "context": "features/filters/ConditionSections.tsx#IncidentRange"
     },
     "incident-range.input.at-id": {
-      "label": "atId",
+      "label": "사건 시각",
       "kind": "action",
       "selector": {
         "testId": "incident-range.input.at-id"
