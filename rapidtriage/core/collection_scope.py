@@ -23,6 +23,9 @@ class CollectionScope:
     resolves: dict[tuple[str, bool], str] = field(default_factory=dict)
     lock: threading.Lock = field(default_factory=threading.Lock)
     index: CollectionIndex | None = None
+    # WHY: Private copies of evidence go where the run chose at enable time, outside the evidence root
+    # and honouring its scratch parent (the output drive); None when no such directory exists.
+    scratch: Path | None = None
     active: bool = True
 
 

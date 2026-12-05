@@ -18,14 +18,22 @@ from ...core.forensic_accuracy import build_accuracy_gate
 from ...core.models import ArtifactRecord
 from ...core.source_bytes import (
     SourceRead,
+    StagedSource,
     changed_source_record,
     read_or_refuse,
+    scratch_failure_record,
     source_copy_or_unreadable,
 )
 from .._walk import iter_evidence_paths, sorted_evidence_files
 from .antiforensics import redact_recovery_passwords
 from .common import build_forensic_review, iter_windows_user_homes
-from .ese import ESE_SCAN_READ_SIZE, build_ese_string_pivots, probe_ese_database
+from .ese import (
+    ESE_SCAN_READ_SIZE,
+    build_ese_string_pivots,
+    probe_ese_database,
+    unread_ese_header,
+    unread_ese_string_pivots,
+)
 from .ese_native import RECORD_STRUCTURE_INVALID, TABLE_CATALOG_INCOMPLETE
 from .os_account import decode_reg_export, decode_sid
 from .pca import collect_pca_text_files
@@ -36,7 +44,11 @@ from .registry import (
     read_u32,
 )
 from .registry_engine import with_registry_engine_fields
-from .srum_ese import analyze_srudb_native, iter_srudb_schema_rows
+from .srum_ese import (
+    analyze_srudb_native,
+    build_srudb_validation,
+    iter_srudb_schema_rows,
+)
 
 PARSER_VERSION = "windows-execution-v15"
 STRING_CANDIDATE_LIMIT = 100
@@ -2392,26 +2404,54 @@ def collect_srum_database(path: Path) -> Iterable[ArtifactRecord]:
     """Rows of one SRUDB.dat, all parsed from a private copy of one read whose digest they cite.
 
     The ESE readers take a file name; they read the copy, never the evidence path. An unreadable
-    database (locked, no permission) is still inventoried, without content or digest; one replaced
-    during an indexed collection yields its ``collection-error`` row instead."""
+    database (locked, no permission) is still inventoried, without content or digest; one whose copy
+    cannot be written is inventoried with its digest and size, beside the parser-error row naming the
+    scratch fault; one replaced during an indexed collection yields its ``collection-error`` row instead."""
     try:
-        with source_copy_or_unreadable(path) as (staged, source_hashes):
-            inventory = build_srum_database_inventory_record(path, staged, source_hashes)
+        with source_copy_or_unreadable(path) as source:
+            inventory = build_srum_database_inventory_record(path, source)
             yield inventory
             yield from build_srum_database_pivot_records(path, inventory.details)
-            yield from build_srum_schema_row_records(path, staged, inventory.details)
+            if source.copy is not None:
+                yield from build_srum_schema_row_records(path, source.copy, inventory.details)
     except ChangedDuringCollectionError:
         yield changed_source_record(WindowsExecutionProvider.name, path)
+        return
+    if source.scratch_error is not None:
+        yield scratch_failure_record(WindowsExecutionProvider.name, path, source.scratch_error)
 
 
-def build_srum_database_inventory_record(path: Path, staged: Path, source_hashes: Mapping[str, str]) -> ArtifactRecord:
-    """Inventory of the SRUDB ``path`` decoded from ``staged``, its private copy whose digest is
-    ``source_hashes`` (``{}`` with a ``staged`` path that cannot be read when ``path`` was unreadable)."""
-    size = staged.stat().st_size if source_hashes else path.stat().st_size
+def undecoded_srudb_probes(path: Path, status: str) -> tuple[dict[str, object], dict[str, object], dict[str, object]]:
+    """Header, string-pivot and native-decode results of the SRUDB ``path`` with no copy to decode:
+    nothing decoded, catalog ``decode_status`` ``status`` ("unreadable": locked, no permission;
+    "scratch-unavailable": the copy could not be written). Only the file size comes from ``path``."""
+    ese_header = unread_ese_header()
+    pivots = unread_ese_string_pivots()
+    catalog: dict[str, object] = {"decode_status": status, "tables": [], "table_count": 0, "total_rows": 0}
+    native_srudb: dict[str, object] = {
+        "native_srudb_validation": build_srudb_validation(path, ese_header, b"", ese_decode=catalog),
+        "native_string_hit_count": 0,
+        "native_srum_table_candidates": [],
+        "native_srum_row_candidates": [],
+        "native_ese_catalog": catalog,
+    }
+    return ese_header, pivots, native_srudb
+
+
+def build_srum_database_inventory_record(path: Path, source: StagedSource) -> ArtifactRecord:
+    """Inventory of the SRUDB ``path`` decoded from ``source.copy``, the private copy of the read whose
+    digest is ``source.hashes`` (``{}`` when ``path`` was unreadable). Without a copy nothing is decoded."""
+    source_hashes = source.hashes
     modified_at = path.stat().st_mtime
-    ese_header = probe_ese_database(staged)
-    pivots = build_ese_string_pivots(staged)
-    native_srudb = analyze_srudb_native(staged, ese_header=ese_header)
+    if source.copy is not None and source.size is not None:
+        size = source.size
+        ese_header = probe_ese_database(source.copy)
+        pivots = build_ese_string_pivots(source.copy)
+        native_srudb = analyze_srudb_native(source.copy, ese_header=ese_header)
+    else:
+        size = path.stat().st_size if source.size is None else source.size
+        status = "scratch-unavailable" if source.scratch_error is not None else "unreadable"
+        ese_header, pivots, native_srudb = undecoded_srudb_probes(path, status)
     native_validation = native_srudb["native_srudb_validation"]
     table_candidates = native_srudb["native_srum_table_candidates"]
     row_candidates = native_srudb["native_srum_row_candidates"]

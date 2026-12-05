@@ -57,7 +57,8 @@ export function buildViewerCommands(controller: ViewerController): Command[] {
   const needsAvailableSource = () => {
     const target = controller.getTarget();
     if (!target) return NO_TARGET_REASON;
-    return target.sourcePath || isIndexedDocument(target) ? controller.sourceReason() : REASONS.noPath;
+    if (!target.sourcePath && !isIndexedDocument(target)) return REASONS.noPath;
+    return target.isDirectory ? REASONS.directory : controller.sourceReason();
   };
   const commands: Command[] = [
     {

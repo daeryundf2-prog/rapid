@@ -163,7 +163,7 @@ class MemscanEngine:
     active: str
     module: Any = None
     threads: int = 1
-    # The audit receipt of ``threads`` when it came from RAPIDTRIAGE_MEMSCAN_THREADS (see
+    # WHY: the audit receipt of ``threads`` when it came from RAPIDTRIAGE_MEMSCAN_THREADS (see
     # :func:`resolve_memscan_engine`); the output the pass produced keeps it with its build.
     thread_settings: MemscanThreadReceipt | None = None
     # Why the Rust engine stopped during the pass (the Python engine redid it).
@@ -391,7 +391,7 @@ def segment_scanner(engine: MemscanEngine, plan: PatternPlan) -> Callable[[bytes
             raise
         raise NativeMemscanError(f"PatternScanner: {exc!r}") from exc
 
-    # The output being written names this build and its thread limit as a producer.
+    # WHY: provenance: the output being written names this build and its thread limit as a producer.
     build = loaded_build_sha256(engine.module)
     settings = {"threads": engine.thread_settings} if engine.thread_settings is not None else {}
 

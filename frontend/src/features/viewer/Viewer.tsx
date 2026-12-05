@@ -56,7 +56,7 @@ import {
 import { PARTIAL_COPY_REASON, useFullRecordStatus } from "./fullRecord";
 import { targetKey } from "./history";
 import { ModeTabs, panelId, tabId, tabModes, VIEWER_PANEL_ID } from "./ModeTabs";
-import { REASONS, resolveModes } from "./modes";
+import { resolveModes } from "./modes";
 import { PivotStrip } from "./PivotStrip";
 import { POPOUT_COMMAND_ID } from "./popout/host";
 import { RecordHead } from "./RecordHead";
@@ -111,7 +111,7 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
   const fileKey = viewerSourceKey(runId, source);
   const key = target ? targetKey(target) : null;
   const livePending = useRunOutputsPending(target?.runId ?? null);
-  // A distinct key re-requests the source once the run publishes its outputs.
+  // WHY: a distinct key re-requests the evidence source once the run publishes its outputs.
   const sourceKey = livePending && fileKey ? `${fileKey}#live` : fileKey;
   const blocked = source === null ? NO_SEARCH_BUILD : livePending ? LIVE_SOURCE_PENDING : null;
 
@@ -280,15 +280,11 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
   const controller = useRef<ViewerController | null>(null);
   controller.current = {
     getTarget: () => target,
+    /* WHY: a directory row has no bytes to preview, but its review marks are still evidence decisions,
+       so only source reads (commands.ts) add the directory reason; marks wait only on the source build. */
     sourceReason: () =>
       sourceError ??
-      (livePending
-        ? LIVE_SOURCE_PENDING
-        : target?.isDirectory
-          ? REASONS.directory
-          : sourcePending
-            ? "원본을 불러오는 중입니다"
-            : undefined),
+      (livePending ? LIVE_SOURCE_PENDING : sourcePending ? "원본을 불러오는 중입니다" : undefined),
     openOriginal: async () => {
       if (!target || availableSource === null) return;
       try {

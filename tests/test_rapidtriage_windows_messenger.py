@@ -649,6 +649,21 @@ class HostileInputRegressionTests(unittest.TestCase):
             log_file = home.joinpath(*fx.ROAMING, "discord", "Local Storage", "leveldb", "000003.log")
             self.assertGreater(int(discord["bytes_read"]), cache_file.stat().st_size + log_file.stat().st_size)
 
+    def test_encrypted_telegram_cache_does_not_spend_the_budget_saved_attachments_need(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            home = Path(temp) / "Users" / "u"
+            app = home.joinpath(*fx.ROAMING, "Telegram Desktop")
+            fx.write(app / "Telegram.exe", b"MZ")
+            fx.write(app / "tdata" / "key_datas", b"\x07" * 100)
+            for index in range(4):
+                fx.write(app / "tdata" / "user_data" / "cache" / "0" / f"E{index}", b"\x01\x02" + bytes([index]) * 4094)
+            pdf = b"%PDF-1.4 synthetic\n"
+            fx.write(home / "Downloads" / "Telegram Desktop" / "invoice.pdf", pdf)
+            rows = collect(Path(temp), MessengerLimits(max_app_bytes=16384))
+        attachments = [details(row) for row in by_app(rows, "telegram-desktop", "chat-attachment")]
+        self.assertEqual([item["sha256"] for item in attachments], [hashlib.sha256(pdf).hexdigest()])
+        self.assertLess(int(details(by_app(rows, "telegram-desktop", "chat-app-inventory")[0])["bytes_read"]), 4096)
+
     def test_multi_member_gzip_body_is_read_whole_or_marked_truncated(self) -> None:
         text = json.dumps([{"id": "1", "channel_id": "9", "content": "두 조각 본문", "timestamp": "2024-03-01T02:10:00+00:00",
                             "author": {"username": "minsu"}}], ensure_ascii=False).encode("utf-8")

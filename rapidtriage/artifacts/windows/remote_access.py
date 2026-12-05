@@ -159,7 +159,7 @@ def collect_third_party_remote_control_artifacts(root: Path) -> Iterable[Artifac
             continue
         stat_result = path.stat()
         suffix = path.suffix.lower()
-        # One read per file: a ``.pf`` whole (up to one byte past the Prefetch size cap, so an
+        # WHY: one read per file: a ``.pf`` whole (up to one byte past the Prefetch size cap, so an
         # oversized file is recognised), anything else its scan prefix; the digest covers the file.
         scan_limit = MAX_PREFETCH_FILE_BYTES + 1 if suffix == ".pf" else REMOTE_CONTROL_SCAN_LIMIT
         blob, source_hashes = yield from prefix_or_refuse(WindowsRemoteAccessProvider.name, path, scan_limit)

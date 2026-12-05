@@ -158,7 +158,7 @@ def open_sqlite_snapshot(
                     "journal_reason": journal.get("reason", ""),
                     "journal_policy": "hot only when magic d9d505f920a163d7 and page records present; otherwise ignored, never copied",
                 })
-                # MD5/SHA-1/SHA-256 of the database copy (its SHA-256 was checked against the source):
+                # WHY: MD5/SHA-1/SHA-256 of the database copy (its SHA-256 was checked against the source):
                 # rows read from this snapshot cite the same three digests a file row would.
                 with working.open("rb") as copied:
                     provenance["database_hashes"] = hash_stream(copied)

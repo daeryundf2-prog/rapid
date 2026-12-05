@@ -12,6 +12,8 @@ import time
 import unittest
 from pathlib import Path
 
+from rapidtriage.core.docs import run_docs_search
+from rapidtriage.core.run.persist import DocumentTextSpool, build_run_case_db
 from rapidtriage.core.search_index.build import (
     BuildCancelled,
     BuildHooks,
@@ -196,6 +198,30 @@ class SearchIndexMutationTests(unittest.TestCase):
         result = build_search_index(self.run_dir, self.summary, mode="incremental", analysis_ids=["x"])
         self.assertEqual(result["mode"], "full")
         self.assertEqual(result["doc_count"], EXPECTED_DOCS)
+
+    def test_detached_evidence_keeps_the_case_db_document_body(self) -> None:
+        root = self.fixture["evidence"]
+        outputs = self.summary["outputs"]
+        spool_path = self.run_dir / "docs-test-spool.jsonl"
+        files = json.loads(Path(outputs["files"]).read_text(encoding="utf-8"))
+        for row in files["candidates"]:
+            row["path"] = str(Path(row["path"]).resolve())
+        Path(outputs["files"]).write_text(json.dumps(files), encoding="utf-8")
+        with DocumentTextSpool(spool_path) as spool:
+            docs = run_docs_search(root, ["급여대장"], manifest={}, snapshot_sink=spool.write)
+        Path(outputs["docs"]).write_text(json.dumps(docs), encoding="utf-8")
+        persisted = build_run_case_db(self.run_dir, outputs, root=str(root), run_id="fixture", docs_text_spool=spool_path)
+        self.assertEqual(persisted["status"], "completed", persisted)
+        doc_sql = "SELECT COUNT(*) FROM search_doc WHERE collection = 'docs' AND text LIKE '%공제 내역%' AND json_extract(fields_json, '$.body_source') = ?"
+
+        build_search_index(self.run_dir, self.summary)
+        self.assertEqual(self.count(doc_sql, ("evidence",)), 1)
+        self.assertEqual(self.count("SELECT COUNT(*) FROM search_document_source"), 1)
+
+        root.rename(root.with_name(root.name + "-detached"))
+        build_search_index(self.run_dir, self.summary)
+        self.assertEqual(self.count(doc_sql, ("case-db",)), 1)
+        self.assertEqual(self.count("SELECT COUNT(*) FROM search_document_source"), 0)
 
     def test_stale_when_an_output_changes(self) -> None:
         build_search_index(self.run_dir, self.summary)

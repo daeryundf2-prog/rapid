@@ -114,7 +114,7 @@ class SrumExportCountersTests(unittest.TestCase):
         folder.mkdir()
         export = folder / "srum-network.csv"
         export.write_bytes(data)
-        # The rows a streaming UTF-8 reader of the file yields before the CP949 byte.
+        # WHY: expected rows are those a streaming UTF-8 reader of the file yields before the CP949 byte.
         expected = []
         with export.open("r", encoding="utf-8-sig", newline="") as handle:
             with contextlib.suppress(UnicodeError):

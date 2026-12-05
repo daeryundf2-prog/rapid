@@ -32,18 +32,23 @@ WINDOWS_PATH_RE = re.compile(
 URL_RE = re.compile(r"(?i)https?://[^\s\x00\"'<>]{4,300}")
 
 
+def unread_ese_header() -> dict[str, object]:
+    """``probe_ese_database``'s result when no header bytes were read."""
+    return {
+        "header_readable": False,
+        "signature_valid": False,
+        "signature_hex": "",
+        "header_sha256": "",
+        "format_version": 0,
+        "file_type": 0,
+        "page_size": 0,
+    }
+
+
 def probe_ese_database(path: Path) -> dict[str, object]:
     header = read_prefix(path, ESE_HEADER_READ_SIZE)
     if not header:
-        return {
-            "header_readable": False,
-            "signature_valid": False,
-            "signature_hex": "",
-            "header_sha256": "",
-            "format_version": 0,
-            "file_type": 0,
-            "page_size": 0,
-        }
+        return unread_ese_header()
     page_size = int_from(header, 0xEC)
     return {
         "header_readable": True,
@@ -77,6 +82,41 @@ def build_ese_string_pivots(path: Path, *, max_strings: int = 250) -> dict[str, 
         "risk_flags": risk_flags,
         "risk_score": min(100, len(risk_flags) * 15),
     }
+
+
+def unread_ese_string_pivots() -> dict[str, object]:
+    """``build_ese_string_pivots``'s result when no bytes were scanned."""
+    return {
+        "string_scan_bytes": 0,
+        "extracted_string_count": 0,
+        "extracted_strings": [],
+        "path_candidates": [],
+        "url_candidates": [],
+        "suspicious_strings": [],
+        "risk_flags": [],
+        "risk_score": 0,
+    }
+
+
+def undecoded_ese_probes(
+    size: int, status: str, limitation: str
+) -> tuple[dict[str, object], dict[str, object], dict[str, object]]:
+    """Header, string-pivot and page-map results of an ESE database with no bytes to decode, nothing
+    read: ``status`` names why ("source-unreadable": locked or no permission; "scratch-unavailable":
+    its private copy could not be written), ``limitation`` says so, ``size`` is the file's size."""
+    page_map: dict[str, object] = {
+        "page_map_available": False,
+        "analysis_status": status,
+        "page_size": 0,
+        "file_size": size,
+        "page_count_total": 0,
+        "page_count_scanned": 0,
+        "page_samples": [],
+        "page_marker_family_counts": [],
+        "page_risk_flags": [],
+        "limitations": [limitation],
+    }
+    return unread_ese_header(), unread_ese_string_pivots(), page_map
 
 
 def build_ese_page_map(

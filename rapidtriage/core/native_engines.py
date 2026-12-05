@@ -103,11 +103,11 @@ def loaded_build_sha256(module: ModuleType | None) -> str | None:
     return _loaded_sha256.get(module) if isinstance(module, ModuleType) else None
 
 
-# Stage payload key: per engine, the builds that produced part of that output (see
+# WHY: stage payload key: per engine, the builds that produced part of that output (see
 # :func:`record_native_producer`). It travels with the output, so a reused output keeps naming
 # the build that produced it while the audit's ``sha256`` names this run's installation.
 NATIVE_PRODUCERS_KEY = "native_producers"
-# The recorder of the output being written; a provider thread sets its output's recorder.
+# WHY: provenance recorder of the output being written; a provider thread sets its output's recorder.
 native_producers: contextvars.ContextVar[dict[str, list[dict[str, object]]] | None] = contextvars.ContextVar(
     "native_producers", default=None
 )

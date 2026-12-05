@@ -18,6 +18,7 @@ import {
 } from "./adapter";
 import { clearCaseDbCache } from "./citation";
 import { LIVE_SOURCE_PENDING } from "./fileSource";
+import { REASONS } from "./modes";
 import { type Handler, installFetch, jsonResponse, metadata, preview, target } from "./testSupport";
 import { Viewer } from "./Viewer";
 
@@ -647,7 +648,7 @@ describe("Viewer — loading, modes, focus", () => {
       act(() => setViewerTarget(target()));
       await waitFor(() => expect(live()).toBe(`원본을 불러오지 못했습니다: ${LIVE_SOURCE_PENDING}`));
       expect(calls.map(({ url }) => url.pathname.split("/").pop())).toEqual([]);
-      // Only 메타 is offered, and the source actions say why instead of silently doing nothing.
+      // WHY: only 메타 is offered for an unpublished evidence source, and the source actions say why instead of silently doing nothing.
       expect(tab("메타").getAttribute("aria-selected")).toBe("true");
       expect(screen.queryByRole("tab", { name: "헥스" })).toBeNull();
       expect(getCommand("viewer.open-original")?.disabledReason?.(ctx(true))).toBe(LIVE_SOURCE_PENDING);
@@ -658,6 +659,25 @@ describe("Viewer — loading, modes, focus", () => {
     } finally {
       act(() => resetAppStore());
     }
+  });
+
+  it("lets a directory row be marked while its source actions explain the directory", async () => {
+    routes(preview({ name: "Users", preview_type: "directory", is_directory: true }));
+    render(<Viewer />);
+    act(() =>
+      setViewerTarget(
+        target({
+          ref: { collection: "files", locator: "/candidates/7" },
+          sourcePath: "C:/e/Users",
+          isDirectory: true,
+        }),
+      ),
+    );
+    await waitFor(() => expect(tab("메타").getAttribute("aria-selected")).toBe("true"));
+    for (const action of ["relevant", "needs-review", "excluded", "bookmark"]) {
+      expect(getCommand(`viewer.mark.${action}`)?.disabledReason?.(ctx(true))).toBeUndefined();
+    }
+    expect(getCommand("viewer.open-original")?.disabledReason?.(ctx(true))).toBe(REASONS.directory);
   });
 });
 

@@ -1120,7 +1120,7 @@ export function MetaView({
               <dd className="mono viewer-break">{preview.container_path}</dd>
             </>
           ) : null}
-          {/* A directory's metadata and preview carry `size: null` (runops directory metadata). */}
+          {/* WHY: a directory's metadata and preview carry `size: null` (runops directory metadata schema). */}
           {fileSize != null ? (
             <>
               <dt>크기</dt>

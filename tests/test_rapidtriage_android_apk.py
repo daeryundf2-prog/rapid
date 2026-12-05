@@ -24,7 +24,7 @@ class RapidTriageAndroidApkTests(unittest.TestCase):
         self.assertIn("android-apk", help_text)
 
     def test_apk_row_needs_no_scratch_copy_of_the_apk(self) -> None:
-        # The APK row must not depend on scratch space: the ZIP inventory and the digests are read
+        # WHY: the APK row must not depend on scratch space: the ZIP inventory and the digests are read
         # through the APK itself (no spool, no private copy), and the digests cover exactly its bytes.
         import errno
         import hashlib

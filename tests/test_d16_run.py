@@ -291,7 +291,7 @@ class ActivitiesWalCitationTests(unittest.TestCase):
                 connection.commit()
             cited = sha256(path)
             path.write_bytes(b"not a database, replaced after the cited read")
-            # Replaced bytes are not judged (as "not SQLite" or otherwise) under the earlier digest.
+            # WHY: replaced bytes are not judged (as "not SQLite" or otherwise) under the earlier digest.
             changed = system.sqlite_schema_inventory(path, source_sha256=cited)
             self.assertEqual(changed["open_status"], "source-changed-during-read")
             self.assertFalse(changed["opened_readonly"])

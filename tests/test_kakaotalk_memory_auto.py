@@ -183,7 +183,7 @@ class KakaoTalkMemoryDiscoveryTests(unittest.TestCase):
         self.assertEqual([Path(row["path"]).name for row in limited], ["memo.bin"])
 
     def test_dumps_replaced_during_analysis_cost_at_most_one_rerun(self) -> None:
-        # memo.bin is replaced during the first pass, crash.dmp during the second: both are refused,
+        # WHY: evidence memo.bin is replaced during the first pass, crash.dmp during the second: both are refused,
         # neither has a published row, and the residue sources are scanned only twice.
         real_analyses = kakaotalk_memory.run_kakaotalk_memory_analyses
         passes: list[list[str]] = []

@@ -294,7 +294,7 @@ class GenericOle2MetadataTests(unittest.TestCase):
         self.assertEqual(records["locked.pdf"].details["encryption_reason"], "pdf-trailer-encrypt-dictionary")
 
     def test_case_db_extraction_records_an_encrypted_document_as_an_error(self) -> None:
-        # The case-DB import API and the run pipeline must agree that this document was not indexed.
+        # WHY: the case-DB import API and the run pipeline must agree that this evidence document was not indexed.
         from rapidtriage.core.case_db.helpers import safe_extract_text
 
         encrypted_ooxml = build_cfb(
@@ -306,6 +306,18 @@ class GenericOle2MetadataTests(unittest.TestCase):
             text, error = safe_extract_text(path, "xlsx")
         self.assertEqual(text, "")
         self.assertTrue(error.startswith("encrypted: "), error)
+
+    def test_case_db_extraction_keeps_a_partial_document_as_text_without_an_error(self) -> None:
+        from rapidtriage.core.case_db.helpers import safe_extract_text
+
+        preview = "미리보기 본문 partialhwp"
+        partial = build_cfb({"FileHeader": hwp_file_header(0x1), "PrvText": preview.encode("utf-16le")})
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "preview-only.hwp"
+            path.write_bytes(partial)
+            text, error = safe_extract_text(path, "hwp")
+        self.assertIn("partialhwp", text)
+        self.assertEqual(error, "")
 
     def test_hwp_summary_information(self) -> None:
         summary = build_property_set(

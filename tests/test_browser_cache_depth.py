@@ -388,25 +388,25 @@ class WebCacheTests(unittest.TestCase):
             self.assertEqual(download.details["target_path"], r"C:\Users\alice\Downloads\setup.exe")
 
     def test_rows_decode_the_bytes_the_cited_digest_covers(self) -> None:
-        # The evidence file is overwritten right after the collector copies it: every row must still
+        # WHY: the evidence file is overwritten right after the collector copies it: every row must still
         # come from the copied (cited) bytes, never from a second read of the evidence path.
         from contextlib import contextmanager
 
         from rapidtriage.artifacts.windows import browser as browser_module
 
-        real_copy = browser_module.source_copy
+        real_copy = browser_module.source_copy_or_unreadable
 
         @contextmanager
         def copy_then_overwrite(source: Path):
-            with real_copy(source) as copied:
+            with real_copy(source) as staged:
                 source.write_bytes(b"\x00" * 8192)
-                yield copied
+                yield staged
 
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             path = self.write(root)
             cited = hashlib.sha256(path.read_bytes()).hexdigest()
-            with mock.patch.object(browser_module, "source_copy", copy_then_overwrite):
+            with mock.patch.object(browser_module, "source_copy_or_unreadable", copy_then_overwrite):
                 records = list(collect_webcachev01_artifacts(root))
             inventory = by_type(records, "webcachev01-ese-file")[0]
             self.assertEqual(inventory.details["source_hashes"]["sha256"], cited)

@@ -5646,6 +5646,17 @@ def _import_rows(path: Path, stream: BinaryIO) -> Generator[Mapping[str, object]
         text.detach()
 
 
+def _import_scratch(path: Path, root: Path) -> Path | None:
+    """Where an import too large for memory spills: the collection's choice outside its evidence
+    root (``collection_index.scratch_for``, honouring the run's scratch parent); outside a rooted
+    collection, a temporary directory outside ``root``. ``None`` when there is no such directory."""
+    try:
+        chosen = collection_index.scratch_for(path)
+    except collection_index.ScratchSpaceError:
+        return None
+    return Path(chosen) if chosen is not None else collection_index.scratch_directory(root, None)
+
+
 def _collect_import_records(path: Path, family: str, root: Path) -> Iterable[ArtifactRecord]:
     next_index = 0
     minimum_rows = 0
@@ -5653,7 +5664,7 @@ def _collect_import_records(path: Path, family: str, root: Path) -> Iterable[Art
     observed_source = False
     reason = "changed during collection"
     error_number = errno.EIO
-    scratch = collection_index.scratch_directory(root, None)
+    scratch = _import_scratch(path, root)
     while True:
         try:
             source_path = Path(path).resolve()

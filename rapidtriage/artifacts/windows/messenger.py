@@ -1658,15 +1658,20 @@ class WindowsMessengerProvider:
                 stat_result = path.stat()
             except OSError:
                 continue
+            cache_entry = "user_data" in {part.lower() for part in path.parts}
             try:
+                if cache_entry and _signature(_read_head(path, 16)) == "unknown":
+                    # WHY: Telegram cache entries are encrypted and are counted on the store, not listed as
+                    # attachments; classifying from the head before hashing keeps them from spending the app
+                    # byte budget that saved attachments need for their digests. Nothing from this read is cited.
+                    continue
                 head, sha256 = self._head_and_charged_sha256(run, path, stat_result.st_size)
             except ChangedDuringCollectionError:
                 run.add(changed_source_record(self.name, path))
                 continue
             signature = _signature(head)
-            cache_entry = "user_data" in {part.lower() for part in path.parts}
             if cache_entry and signature == "unknown":
-                # Telegram cache entries are encrypted: counted on the store, not listed as attachments.
+                # WHY: the cited digest's own read decides; an entry rewritten between the two reads is skipped too.
                 continue
             candidate = Candidate(
                 "chat-attachment",

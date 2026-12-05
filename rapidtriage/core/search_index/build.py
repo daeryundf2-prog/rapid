@@ -54,6 +54,7 @@ from ..artifact_profiles import (
 )
 from ..document_snapshot import candidate_file_revision
 from ..json_stream import JsonStreamError, iter_array_items
+from ..run.persist import CASE_DB_FILE_NAME
 from .document_sources import remember_document_source
 from .schema import (
     BUILDING_SUFFIX,
@@ -778,7 +779,9 @@ def flatten_file(ctx: BuildContext, scope: str, index: int, row: Mapping[str, ob
     return doc
 
 
-def flatten_doc(ctx: BuildContext, index: int, row: Mapping[str, object], body: str | None, *, body_cut: bool = False) -> Doc:
+def flatten_doc(
+    ctx: BuildContext, index: int, row: Mapping[str, object], body: str | None, *, body_cut: bool = False, body_source: str | None = None
+) -> Doc:
     """Document candidate: title + body (<= 64 KB) + metadata (author, last saved by, template, company)."""
     raw_path = str(row.get("path") or "")
     doc = Doc(collection="docs", locator=f"/candidates/{index}", domain="media", artifact_type=f"document-{row.get('kind') or 'file'}", path=raw_path)
@@ -795,6 +798,8 @@ def flatten_doc(ctx: BuildContext, index: int, row: Mapping[str, object], body: 
     doc.fields.update(meta)
     if row.get("text_status") not in (None, "ok"):
         doc.fields["text_reason"] = str(row.get("text_reason") or "")[:256]
+    if body_source is not None:
+        doc.fields["body_source"] = body_source
     return doc
 
 
@@ -953,6 +958,31 @@ def load_timeline_times(
         elif skipped is not None:
             skipped["times-capped"] += 1
     return times
+
+
+def load_document_bodies(case_db: Path) -> dict[str, tuple[str, bool]]:
+    """``normcase(path) -> (body, cut)`` from the run case DB ``indexed_document`` (read-only)."""
+    bodies: dict[str, tuple[str, bool]] = {}
+    if not case_db.is_file():
+        return bodies
+    try:
+        connection = sqlite3.connect(f"{case_db.resolve().as_uri()}?mode=ro", uri=True)
+    except sqlite3.Error:
+        return bodies
+    try:
+        rows = connection.execute(
+            "SELECT f.path, substr(d.body, 1, ?), length(d.body) > ? FROM indexed_document d JOIN file_record f ON f.id = d.file_record_id "
+            "WHERE d.source_type = 'document'",
+            (TEXT_MAX_CHARS, TEXT_MAX_CHARS),
+        )
+        for path, body, cut in rows:
+            if path and body:
+                bodies.setdefault(os.path.normcase(str(path)), (str(body), bool(cut)))
+    except sqlite3.Error as exc:
+        LOGGER.warning("search index: document bodies unavailable from %s: %s", case_db, exc)
+    finally:
+        connection.close()
+    return bodies
 
 
 def extract_document_body(path: str, kind: str) -> tuple[str, bool] | None:
@@ -1306,11 +1336,13 @@ def build_search_index(
         create_schema(connection, tokenizer, with_indexes=False)
         writer = IndexWriter(connection, ctx)
         connection.execute("BEGIN")
-        # WHY: Cached case DB text lacks file revision provenance linking it to the bytes the viewer opens.
+        # WHY: The evidence at its recorded revision is the bytes the viewer opens, so its text wins; the case DB
+        # copy keeps the body searchable when the evidence is detached or moved (no revision proof is recorded then).
         _collect_doc_meta(ctx, outputs.get("artifacts_generic-documents"), hooks)
         docs_path = outputs.get("docs")
         if docs_path is not None and docs_path.is_file():
             sources[str(docs_path)] = source_signature(docs_path)
+            bodies = load_document_bodies(output_dir / CASE_DB_FILE_NAME)
             for index, row in enumerate(iter_array_items(docs_path, "candidates")):
                 if index % CANCEL_EVERY_ROWS == 0:
                     hooks.check_cancel()
@@ -1324,11 +1356,15 @@ def build_search_index(
                 loaded = None
                 if revision is not None and row.get("text_status") == "ok":
                     loaded = extract_document_body(path, str(row.get("kind") or ""))
-                    if loaded is None:
-                        ctx.skipped["doc-body-unavailable"] += 1
                 unchanged = revision is not None and candidate_file_revision(candidate) == revision
-                body, body_cut = loaded if loaded is not None and unchanged else (None, False)
-                writer.add(flatten_doc(ctx, index, row, body, body_cut=body_cut))
+                body_source = "evidence" if loaded is not None and unchanged else None
+                if body_source is None:
+                    loaded = bodies.get(os.path.normcase(path))
+                    body_source = "case-db" if loaded is not None else None
+                if loaded is None and row.get("text_status") == "ok":
+                    ctx.skipped["doc-body-unavailable"] += 1
+                body, body_cut = loaded or (None, False)
+                writer.add(flatten_doc(ctx, index, row, body, body_cut=body_cut, body_source=body_source))
                 if unchanged and revision is not None:
                     remember_document_source(connection, index, row, revision)
         hooks.advance("문서를 색인했습니다")

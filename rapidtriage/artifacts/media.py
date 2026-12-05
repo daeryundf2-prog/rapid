@@ -2394,12 +2394,12 @@ def build_waveform_preview(path: Path, container_profile: Mapping[str, object], 
 
 def build_image_record(path: Path) -> ArtifactRecord:
     resolved = path.resolve()
-    # Every content reader parses one private copy of a single read, so the hashes, the decoded
+    # WHY: every content reader parses one private copy of a single read, so the hashes, the decoded
     # pixels and the metadata describe the same bytes; sidecar lookups still use the evidence path.
     try:
         with source_copy(resolved) as (content, _digest):
             record = image_record(resolved, content)
-            # Decoder messages about the private copy name the evidence file instead.
+            # WHY: decoder messages about the private copy name the evidence file instead.
             record.details = named_as_source(record.details, content, resolved)  # type: ignore[assignment]
             return record
     except collection_index.ChangedDuringCollectionError:

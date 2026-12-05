@@ -393,7 +393,7 @@ def merge_delta_artifact_payload(
     merged["artifacts"] = kept
     merged["root"] = str(source_root)
     merged["generated_at"] = dt.datetime.now(dt.timezone.utc).isoformat()
-    # Kept rows of the previous output and the recollected rows each keep their producer builds.
+    # WHY: kept rows of the previous output and the recollected rows each keep their producer build provenance.
     producers = merge_native_producers(previous, delta_payload or {})
     if producers:
         merged[NATIVE_PRODUCERS_KEY] = producers
@@ -558,7 +558,7 @@ def merge_delta_files_payload(
     merged["candidates"] = kept
     merged["root"] = str(source_root)
     merged["generated_at"] = dt.datetime.now(dt.timezone.utc).isoformat()
-    # Kept candidates of the previous output and the rescanned ones each keep their producer builds.
+    # WHY: kept candidates of the previous output and the rescanned ones each keep their producer build provenance.
     producers = merge_native_producers(previous, delta_payload or {})
     if producers:
         merged[NATIVE_PRODUCERS_KEY] = producers

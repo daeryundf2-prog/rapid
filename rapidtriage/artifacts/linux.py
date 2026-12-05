@@ -528,7 +528,7 @@ def collect_container_artifacts(root: Path) -> Iterable[ArtifactRecord]:
     for config_path in sorted(docker_root.glob("*/config.v2.json"), key=lambda item: str(item).lower()):
         data, source_hashes = yield from read_hashed_bytes(config_path)
         if collection_index.collection_error_for(config_path):
-            continue  # its collection-error row stands for it
+            continue  # WHY: its collection-error row already stands for this artifact
         details = parse_docker_container_config(data, folder_id=config_path.parent.name)
         flags = container_risk_flags(details)
         yield ArtifactRecord(

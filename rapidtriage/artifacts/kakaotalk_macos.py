@@ -89,7 +89,7 @@ class KakaoTalkMacOsProvider:
             try:
                 records.append(collect_kakaotalk_macos_database(db_path, root=root))
             except ChangedDuringCollectionError as error:
-                # The database or one of its WAL/SHM companions.
+                # WHY: the changed evidence file may be the database or one of its WAL/SHM companions.
                 yield changed_source_record(self.name, Path(error.filename).resolve())
         yield from records
         summary = build_kakaotalk_macos_summary(root, candidate_roots, records)
@@ -240,7 +240,7 @@ def is_kakaotalk_macos_database_path(path: Path) -> bool:
 
 
 def collect_kakaotalk_macos_database(path: Path, *, root: Path) -> ArtifactRecord:
-    # One read into a private copy: the digest, size and every analysis describe the same bytes.
+    # WHY: one read into a private copy: the digest, size and every analysis describe the same bytes.
     with stage_database(path) as staged:
         sqlite_meta = inspect_sqlite_database(staged.copy)
         identity_context = build_kakaotalk_macos_identity_context(path)

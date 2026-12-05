@@ -518,7 +518,7 @@ def collect_launch_agent_dir(path: Path, *, owner: str) -> Iterable[ArtifactReco
     for plist_path in sorted(path.glob("*.plist"), key=lambda item: str(item).lower()):
         data, source_hashes = yield from read_hashed_bytes(plist_path)
         if collection_index.collection_error_for(plist_path):
-            continue  # its collection-error row stands for it
+            continue  # WHY: its collection-error row already stands for this artifact
         details = parse_launch_agent_plist(data)
         yield ArtifactRecord(
             provider=MacOsSystemArtifactsProvider.name,

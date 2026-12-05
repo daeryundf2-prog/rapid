@@ -40,7 +40,7 @@ from tests.test_unified_sidecars import make_dsc, make_timesync, make_uuidtext
 from tests.unified_trace_fixture import BOOT, CACHE, MAIN, make_trace
 
 ALPHA, BRAVO = MARKERS
-# Generation modification times (seconds): A 2001-01-01, B 2002-02-02 UTC.
+# WHY: generation modification timestamps (seconds): A 2001-01-01, B 2002-02-02 UTC.
 MTIMES = {ALPHA: 978_307_200, BRAVO: 1_012_608_000}
 DIGEST_KEY = re.compile(r"sha1|sha256|md5|hash|digest", re.IGNORECASE)
 HEX_DIGEST = re.compile(r"[0-9a-fA-F]{32}|[0-9a-fA-F]{40}|[0-9a-fA-F]{64}")
@@ -67,7 +67,7 @@ def claude_session(marker):
 
 
 def codex_rollout(marker):
-    # A progress event and its replay in one turn: the replay stands for the event (``replay_counts``).
+    # WHY: a progress event and its replay in one turn: the replay stands for the event (``replay_counts``) in the artifact rows.
     return padded(marker, jsonl(
         {"type": "session_meta", "payload": {"id": "session", "cwd": "/work"}},
         {"type": "turn_context", "payload": {"turn_id": "t1", "cwd": "/work"}},
@@ -107,7 +107,7 @@ def journal(marker):
     return bytes(make_journal([fields])[0])
 
 
-# Every event of the trace names its process; each generation's process ID differs.
+# WHY: every event of the trace names its process; each generation's process ID differs so rows show their provenance.
 TRACE_PID = {ALPHA: 4101, BRAVO: 4102}
 
 
@@ -222,15 +222,15 @@ def no_setup(_root):
 class Coverage:
     relative: Path
     encode: Callable[[str], bytes]
-    # Row types decoded from the input: each must carry exactly one generation's marker.
+    # WHY: row types decoded from the input: each must carry exactly one generation's marker (provenance).
     types: frozenset
     setup: Callable[[Path], None] = no_setup
     markers: Callable[[dict], list] = default_markers
-    # Digests a row may publish about one generation besides the input file's own (independently computed).
+    # WHY: digests a row may publish about one generation besides the input file's own (independently computed).
     derived: Callable[[str], set] = lambda _marker: set()
-    # (field, generation value) facts other than digests and size, e.g. a file time.
+    # WHY: (field, generation value) facts other than digests and size, e.g. a file time.
     facts: Callable[[str], dict] = lambda _marker: {}
-    # Digests of sub-values of the inputs that stay the same across generations.
+    # WHY: digests of sub-values of the inputs that stay the same across generations.
     constants: Callable[[Path], set] = lambda _root: set()
 
 
@@ -445,7 +445,7 @@ def coverage_case(kind):
             self.assertLessEqual(len(found), 1, f"{kind} published facts of both generations: {found}")
             decoded = run.content(payload)
             if decoded:
-                # A single read of either generation decodes exactly what a stable run of it decodes.
+                # WHY: a single read of either generation decodes exactly the bytes a stable run of it decodes.
                 self.assertIn(decoded, [run.content(stable) for stable in self.stable.values()])
             else:
                 self.assertTrue(run.refusals(payload), f"{kind} dropped its rows without a refusal")

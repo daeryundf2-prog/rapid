@@ -170,7 +170,7 @@ class MemoryVolatilityProvider:
 
 
 def collect_volatility_output(path: Path, *, plugin: str) -> Iterable[ArtifactRecord]:
-    # One read: the rows and the cited hashes describe the same bytes.
+    # WHY: one read, so the rows and the cited hashes describe the same bytes.
     try:
         data, file_hashes = yield from read_or_refuse_hashes(MemoryVolatilityProvider.name, path)
     except OSError:
@@ -200,7 +200,7 @@ def collect_volatility_output(path: Path, *, plugin: str) -> Iterable[ArtifactRe
 
 
 def collect_memory_dump_indicators(path: Path) -> ArtifactRecord:
-    # One open serves the size, the hashes, the scan and the minidump header.
+    # WHY: one open serves the size, the hashes, the scan and the minidump header, so all describe the same bytes.
     file_size = 0
     source_hashes = memory_source_hashes(None, path, file_size=file_size)
     scan_ranges: list[tuple[int, int]] = []
@@ -216,7 +216,13 @@ def collect_memory_dump_indicators(path: Path) -> ArtifactRecord:
     except collection_index.ChangedDuringCollectionError:
         return changed_source_record(MemoryVolatilityProvider.name, path)
     except OSError:
-        pass
+        if not file_size:
+            # WHY: a dump that cannot be opened (permissions, a live hiberfil/pagefile lock) still has a
+            # real evidence size on disk; only the scan and hashes are missing, so the size comes from the path.
+            try:
+                file_size = path.stat().st_size
+            except OSError:
+                pass
     memory_file_kind = classify_memory_file(path)
     web_recovery_profile = build_memory_web_recovery_profile(pivots, memory_file_kind=memory_file_kind)
     flags = build_memory_dump_flags(pivots=pivots, file_size=file_size, scan_ranges=scan_ranges)
@@ -311,7 +317,7 @@ def memory_source_hashes(handle: BinaryIO | None, path: Path, *, file_size: int)
         except collection_index.ChangedDuringCollectionError:
             raise
         except OSError:
-            pass  # fall through to the "unavailable" marker, as before this read was shared
+            pass  # WHY: fall through to the "unavailable" digest marker, as before this read was shared
     return {
         "md5": "",
         "sha1": "",

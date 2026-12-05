@@ -354,7 +354,7 @@ def drain_rows(generator: object) -> object:
 
 def _old_shellbags_namespace() -> dict[str, object]:
     namespace = dict(vars(shellbags))
-    # The pre-change module hashed the hive through a separate open and read the logs as a plain call.
+    # WHY: the pre-change module computed the hive digest through a separate open and read the logs as a plain call.
     namespace["file_hashes"] = lambda path: {"sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
     namespace["registry_transaction_log_evidence"] = lambda path, *, hive_metadata: drain_rows(
         shellbags.registry_transaction_log_evidence(shellbags.WindowsShellbagsProvider.name, path, hive_metadata=hive_metadata)

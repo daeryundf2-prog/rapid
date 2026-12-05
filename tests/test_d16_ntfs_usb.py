@@ -308,7 +308,7 @@ class SetupApiTests(unittest.TestCase):
     def test_mid_read_io_error_keeps_earlier_entries_and_discloses_the_unread_tail(self) -> None:
         data = "".join(setupapi_section(i) for i in range(1, 5)).encode("ascii")
         self.log.write_bytes(data)
-        cut = data.index(b">>>  [", 1)  # the error hits after section 1
+        cut = data.index(b">>>  [", 1)  # WHY: the read error hits at the byte offset after section 1
 
         class FailingRead:
             def __iter__(self):
@@ -326,7 +326,7 @@ class SetupApiTests(unittest.TestCase):
         self.assertTrue(details["scan_truncated"])
         self.assertEqual(details["scan_window_bytes"], cut)
         self.assertEqual(details["unscanned_bytes"], len(data) - cut)
-        self.assertEqual(details["source_hashes"], {})  # a prefix digest is not the file's digest
+        self.assertEqual(details["source_hashes"], {})  # WHY: a prefix digest is not the file's digest
 
     def test_each_device_gets_its_own_row_in_the_usb_family_keys(self) -> None:
         """SetupAPI 의 장치가 레지스트리 USB 행 옆에 설 수 있어야 한다 (한 묶음)."""

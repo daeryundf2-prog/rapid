@@ -12,7 +12,7 @@ from itertools import chain
 from pathlib import Path
 from typing import BinaryIO
 
-from ...core.collection_index import ChangedDuringCollectionError
+from ...core.collection_index import ChangedDuringCollectionError, ScratchSpaceError
 from ...core.forensic_accuracy import build_accuracy_gate
 from ...core.models import ArtifactRecord
 from ...core.recovery import build_recovery_record
@@ -22,6 +22,7 @@ from ...core.source_bytes import (
     changed_source_record,
     read_or_refuse,
     read_source,
+    scratch_failure_record,
 )
 from .._walk import iter_evidence_paths, sorted_evidence_files
 from .registry_depth import (
@@ -396,12 +397,16 @@ def enter_source_or_refuse(
     """``source = yield from enter_source_or_refuse(...)``: one ``read_source`` open held by ``stack``.
 
     Parse ``source.stream`` and cite ``source.hashes()``. An input replaced during an indexed
-    collection yields ``provider``'s ``collection-error`` row for it and returns ``None``; other
-    ``OSError`` propagate."""
+    collection, or one whose bytes could not be held for lack of scratch space, yields
+    ``provider``'s ``collection-error`` row for it and returns ``None``; other ``OSError`` (a failed
+    read of the evidence) propagate."""
     try:
         return stack.enter_context(read_source(path))
     except ChangedDuringCollectionError:
         yield changed_source_record(provider, path)
+        return None
+    except ScratchSpaceError as exc:
+        yield scratch_failure_record(provider, path, exc)
         return None
 
 
@@ -3790,6 +3795,9 @@ def registry_transaction_log_evidence(
                 if isinstance(exc, ChangedDuringCollectionError):
                     yield changed_source_record(provider, candidate)
                 header = unreadable_transaction_log_header(exc)
+                if isinstance(exc, ScratchSpaceError):
+                    yield scratch_failure_record(provider, candidate, exc)
+                    header["signature_status"] = "scratch-unavailable"
                 log_hashes, log_size = {}, stat.st_size
             present.append(
                 {

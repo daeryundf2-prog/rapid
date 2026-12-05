@@ -365,7 +365,7 @@ class RapidTriageCloudExportTests(unittest.TestCase):
             self.assertTrue(details["validation_checks"]["bounded_csv_row_parse"])
 
     def test_archive_and_csv_rows_need_no_scratch_copy_of_the_input(self) -> None:
-        # Provider exports must not depend on scratch space: rows and digests are read through the
+        # WHY: provider exports must not depend on scratch space: rows and digests are read through the
         # input itself (no spool, no private copy), and the digests cover exactly the input's bytes.
         import errno
         import hashlib

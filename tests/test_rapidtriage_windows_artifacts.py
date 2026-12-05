@@ -37,7 +37,7 @@ from rapidtriage.artifacts.windows.recent_files import (
 )
 from rapidtriage.artifacts.windows.system import web_request_basename_sources
 from rapidtriage.cli import main
-from rapidtriage.core.source_bytes import source_copy
+from rapidtriage.core.source_bytes import source_copy_or_unreadable
 from tests.windows_artifact_fixtures import (
     _minimal_ese_database_with_catalog,
     build_chunk_template_evtx,
@@ -4058,9 +4058,9 @@ class RapidTriageWindowsArtifactsTests(unittest.TestCase):
             path = Path(tmp_dir) / "SRUDB.dat"
             path.write_bytes(_minimal_ese_database_with_catalog())
 
-            with source_copy(path) as (staged, source_hashes):
-                inventory = build_srum_database_inventory_record(path, staged, source_hashes)
-                rows = list(build_srum_schema_row_records(path, staged, inventory.details))
+            with source_copy_or_unreadable(path) as source:
+                inventory = build_srum_database_inventory_record(path, source)
+                rows = list(build_srum_schema_row_records(path, source.copy, inventory.details))
 
             self.assertEqual(inventory.details["native_ese_catalog"]["decode_status"], "decoded")
             self.assertTrue(inventory.details["validation_checks"]["row_level_decoding_available"])

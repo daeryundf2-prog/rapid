@@ -471,7 +471,7 @@ def build_android_app_data_record(path: Path, package: str) -> ArtifactRecord:
     resolved = path.resolve()
     stat_result = resolved.stat()
     category = android_app_data_category(path)
-    # Header and digest through one open handle, streamed (bounded memory, no copy).
+    # WHY: header and digest come from one open handle, streamed (bounded memory, no copy).
     with collection_index.open_content(path) as handle:
         sqlite_header = handle.read(16) == b"SQLite format 3\x00"
         handle.seek(0)
@@ -479,7 +479,7 @@ def build_android_app_data_record(path: Path, package: str) -> ArtifactRecord:
     app_data_profile = build_android_app_data_profile(path, package, category, sqlite_header=sqlite_header)
     sqlite_inventory = app_data_profile.get("sqlite_schema_inventory", {})
     if sqlite_inventory.get("opened_readonly"):
-        # The schema inventory was read from a SQLite snapshot: cite the database file it copied.
+        # WHY: the schema inventory was read from a SQLite snapshot: cite the database file it copied.
         hashes = database_hashes(sqlite_inventory.get("sqlite_snapshot_provenance") or {})
     details = {
         "parser": "android-app-data-export",

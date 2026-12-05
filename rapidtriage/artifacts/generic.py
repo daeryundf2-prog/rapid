@@ -17,9 +17,10 @@ from pathlib import Path
 from xml.etree import ElementTree as ET
 from zipfile import ZipInfo
 
+from ..core import collection_index
 from ..core.models import ArtifactRecord
 from ..core.safe_xml import UnsafeXmlError, safe_xml_fromstring
-from ..core.source_bytes import read_or_refuse_hashes
+from ..core.source_bytes import read_or_refuse_hashes, scratch_failure_record
 from ..core.sqlite_snapshot import database_hashes, open_sqlite_snapshot
 from ._walk import sorted_evidence_files
 
@@ -191,7 +192,11 @@ def collect_archive_inventory(root: Path) -> Iterable[ArtifactRecord]:
         data, source_hashes = yield from read_document_source(path)
         if not source_hashes:
             continue
-        profile = archive_inventory_profile(path, path if data is None else data)
+        scratch_error = None
+        try:
+            profile = archive_inventory_profile(path, path if data is None else data)
+        except collection_index.ScratchSpaceError as exc:
+            profile, scratch_error = scratch_unavailable_archive_profile(path), exc
         risk_flags = archive_risk_flags(profile)
         yield ArtifactRecord(
             provider=GenericDocumentArtifactProvider.name,
@@ -225,6 +230,24 @@ def collect_archive_inventory(root: Path) -> Iterable[ArtifactRecord]:
                 "risk_flags": risk_flags,
             },
         )
+        if scratch_error is not None:
+            yield scratch_failure_record(GenericDocumentArtifactProvider.name, path, scratch_error)
+
+
+def scratch_unavailable_archive_profile(path: Path) -> dict[str, object]:
+    """Inventory profile of an archive whose private copy for its lister could not be written: nothing
+    listed, the fault named as the analyst's scratch space, never as a damaged archive header."""
+    return {
+        "profile_version": "archive-inventory-profile-v1",
+        "analysis_status": "scratch-unavailable",
+        "format_hint": archive_format_hint(path),
+        "entry_count": 0,
+        "sample_entries": [],
+        "validation_guidance": (
+            "증거 루트 밖 임시 공간에 사본을 쓰지 못해 목록을 만들지 못했습니다(증거 파일 결함 아님). "
+            "출력 드라이브의 여유 공간을 확보한 뒤 다시 수집하세요."
+        ),
+    }
 
 
 def archive_inventory_profile(path: Path, source: Path | bytes) -> dict[str, object]:
@@ -304,7 +327,10 @@ EXTENDED_ARCHIVE_NOTES = {
 
 
 def extended_archive_profile(path: Path, source: Path | bytes, fmt: str) -> dict[str, object]:
-    """Archive inventory profile of an EGG / ALZ / ISO 9660 file (R5 L3); a corrupt file is isolated."""
+    """Archive inventory profile of an EGG / ALZ / ISO 9660 file (R5 L3); a corrupt file is isolated.
+
+    ``ScratchSpaceError`` (the lister's private copy could not be written) propagates: it is no
+    fact about the archive, and the caller reports it as a scratch fault."""
     from ..core.egg_archive import list_alz, list_egg
     from ..core.iso9660 import list_iso
 
@@ -312,6 +338,8 @@ def extended_archive_profile(path: Path, source: Path | bytes, fmt: str) -> dict
     try:
         with source_file(path, source) as listed:
             listing = readers[fmt](listed)
+    except collection_index.ScratchSpaceError:
+        raise
     except (ValueError, OSError, EOFError, struct.error) as exc:
         return {
             "profile_version": "archive-inventory-profile-v1",
@@ -1917,7 +1945,7 @@ def document_metadata_risk_flags(
 
 
 def collect_sticky_notes_sqlite(path: Path) -> Iterable[ArtifactRecord]:
-    # Evidence SQLite is only ever read from a private snapshot copy
+    # WHY: Evidence SQLite is only ever read from a private snapshot copy
     # (immutable working copy), never opened in place. Rows cite that copy's digest.
     provenance: dict[str, object] = {}
     snapshot_stack = contextlib.ExitStack()
@@ -2260,7 +2288,7 @@ def collect_local_llm_inventory(root: Path) -> Iterable[ArtifactRecord]:
         suffix = path.suffix.lower()
         if not product and suffix not in LOCAL_LLM_MODEL_SUFFIXES:
             continue
-        # Cheap content pre-check; the published magic is re-read from the bytes the digest covers.
+        # WHY: Cheap content pre-check; the published magic is re-read from the bytes the digest covers.
         if suffix in LOCAL_LLM_MAGIC_REQUIRED_SUFFIXES and not local_llm_model_magic(read_prefix(path, 64)):
             continue
         if not product and suffix in LOCAL_LLM_MODEL_SUFFIXES:
@@ -2373,7 +2401,7 @@ def collect_local_llm_sqlite_prompt_candidates(
     path: Path,
     product: str,
 ) -> Iterable[ArtifactRecord]:
-    # Evidence SQLite is only ever read from a private snapshot copy
+    # WHY: Evidence SQLite is only ever read from a private snapshot copy
     # (immutable working copy), never opened in place. Rows cite that copy's digest.
     provenance: dict[str, object] = {}
     snapshot_stack = contextlib.ExitStack()
@@ -2487,7 +2515,7 @@ def collect_desktop_ai_app_inventory(root: Path) -> Iterable[ArtifactRecord]:
             if source_hashes:
                 yield desktop_ai_app_record(path, product, stat_result, {"database_open_status": "not-sqlite-extension"}, source_hashes)
             continue
-        # Evidence SQLite is only ever read from a private snapshot copy (immutable working copy),
+        # WHY: Evidence SQLite is only ever read from a private snapshot copy (immutable working copy),
         # never opened in place: the profile and the message rows come from one snapshot and cite its digest.
         provenance: dict[str, object] = {}
         snapshot_stack = contextlib.ExitStack()
@@ -3015,13 +3043,22 @@ def mapped_source(source: Path | bytes) -> Iterator[bytes | mmap.mmap]:
 
 @contextlib.contextmanager
 def source_file(path: Path, source: Path | bytes) -> Iterator[Path]:
-    """A file name for parsers that need one: a private copy of already-read bytes, else the input itself."""
+    """A file name for parsers that need one: a private copy of already-read bytes, else the input itself.
+
+    The copy goes to the collection's scratch space outside the evidence root (``scratch_for``); one
+    that cannot be written raises ``ScratchSpaceError``, naming the scratch fault, not the input."""
     if not isinstance(source, bytes):
         yield source
         return
-    with tempfile.TemporaryDirectory(prefix="rapidtriage-document-") as scratch:
-        staged = Path(scratch) / path.name
-        staged.write_bytes(source)
+    with contextlib.ExitStack() as stack:
+        try:
+            scratch = stack.enter_context(
+                tempfile.TemporaryDirectory(prefix="rapidtriage-document-", dir=collection_index.scratch_for(path))
+            )
+            staged = Path(scratch) / path.name
+            staged.write_bytes(source)
+        except OSError as exc:
+            raise collection_index.ScratchSpaceError.of(exc)
         yield staged
 
 

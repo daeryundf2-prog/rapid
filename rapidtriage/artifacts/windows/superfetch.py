@@ -126,7 +126,7 @@ def collect_superfetch_databases(root: Path) -> Iterable[ArtifactRecord]:
 
 def superfetch_records(path: Path) -> Iterable[ArtifactRecord]:
     stat_result = path.stat()
-    # One read: the scanned prefix (none for an oversized file) and the digest of the whole file.
+    # WHY: one read gives the scanned prefix (none for an oversized file) and the digest of the whole file.
     scan_limit = 0 if stat_result.st_size > MAX_SUPERFETCH_FILE_BYTES else MAX_SUPERFETCH_SCAN_BYTES
     raw, source_hashes = yield from prefix_or_refuse("windows-prefetch", path, scan_limit)
     if not source_hashes:

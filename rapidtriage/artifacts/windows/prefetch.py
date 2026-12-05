@@ -59,9 +59,9 @@ MAX_PREFETCH_VOLUMES = 64
 MAM_RUN_OUTPUT_BUDGET = 256 * 1024 * 1024
 # A ``.pf`` larger than this is not parsed (row ``prefetch-invalid-content`` / ``size-exceeded``).
 MAX_PREFETCH_FILE_BYTES = 64 * 1024 * 1024
-# Bytes of an unusable ``.pf`` sniffed for its content kind (and kept as ``header_hex``).
+# WHY: bytes of an unusable ``.pf`` sniffed for its content kind (and kept as ``header_hex``).
 INVALID_CONTENT_PREFIX_BYTES = 4096
-# Reference rows (``prefetch-referenced-file``) one ``.pf`` may emit; the rest is disclosed.
+# WHY: cap on reference rows (``prefetch-referenced-file``) one ``.pf`` artifact may emit; the rest is disclosed.
 MAX_PREFETCH_REFERENCE_ROWS = 65_536
 MAX_PREFETCH_DIRECTORY_STRINGS = 4_096
 MAM_ALGORITHM_XPRESS_HUFFMAN = 4

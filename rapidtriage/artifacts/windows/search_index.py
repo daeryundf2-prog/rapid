@@ -15,14 +15,21 @@ from ...core.collection_index import ChangedDuringCollectionError
 from ...core.forensic_accuracy import build_accuracy_gate
 from ...core.models import ArtifactRecord
 from ...core.source_bytes import (
+    StagedSource,
     changed_source_record,
     read_or_refuse,
+    scratch_failure_record,
     source_copy_or_unreadable,
     source_prefix,
 )
 from .._walk import iter_evidence_paths
 from .common import build_forensic_review, isoformat_from_timestamp
-from .ese import build_ese_page_map, build_ese_string_pivots, probe_ese_database
+from .ese import (
+    build_ese_page_map,
+    build_ese_string_pivots,
+    probe_ese_database,
+    undecoded_ese_probes,
+)
 from .ese_native import EseDatabase
 from .system import (
     build_activity_style_row_records,
@@ -31,6 +38,9 @@ from .system import (
 )
 
 PARSER_VERSION = "windows-search-index-import-v8"
+# WHY: The most bytes of Windows.edb any probe reads (the native catalog's prefix; the header, string
+# and page-map probes read far less), so the private copy of a multi-GB index holds only these.
+EDB_PROBE_BYTES = 256 * 1024 * 1024
 SEARCH_EDB_PATH = ("ProgramData", "Microsoft", "Search", "Data", "Applications", "Windows", "Windows.edb")
 SEARCH_DB_PATH = ("ProgramData", "Microsoft", "Search", "Data", "Applications", "Windows", "Windows.db")
 SUPPORTED_EXPORT_SUFFIXES = {".csv", ".json", ".jsonl", ".ndjson"}
@@ -226,17 +236,23 @@ def refuse_changed(
 def build_edb_records(path: Path) -> list[ArtifactRecord]:
     """Rows of one Windows.edb, all decoded from a private copy of one read whose digest they cite.
 
-    The ESE readers take a file name; they read the copy, never the evidence path. An unreadable
-    database (locked by SearchIndexer, no permission) is still inventoried, without content or digest."""
-    with source_copy_or_unreadable(path) as (staged, source_hashes):
-        inventory = build_edb_inventory_record(path, staged, source_hashes)
-        return [
+    The ESE readers take a file name; they read the copy, never the evidence path. The copy holds the
+    first ``EDB_PROBE_BYTES`` (no probe reads further) while the digest covers the whole file. An
+    unreadable database (locked by SearchIndexer, no permission) is still inventoried, without content
+    or digest; one whose copy cannot be written is inventoried with its digest and size, beside the
+    parser-error row naming the scratch fault."""
+    with source_copy_or_unreadable(path, limit=EDB_PROBE_BYTES) as source:
+        inventory = build_edb_inventory_record(path, source)
+        rows = [
             inventory,
             *build_edb_pivot_records(path, inventory.details),
             *build_edb_page_candidate_records(path, inventory.details),
             *build_edb_table_candidate_records(path, inventory.details),
             *build_edb_row_candidate_records(path, inventory.details),
         ]
+    if source.scratch_error is not None:
+        rows.append(scratch_failure_record(WindowsSearchIndexProvider.name, path, source.scratch_error))
+    return rows
 
 
 def build_windows_db_records(path: Path, *, root: Path) -> list[ArtifactRecord]:
@@ -285,7 +301,7 @@ def iter_search_index_candidates(root: Path) -> Iterable[Path]:
             yield path
 
 
-def probe_edb_native_catalog(path: Path, *, max_bytes: int = 256 * 1024 * 1024) -> dict[str, object]:
+def probe_edb_native_catalog(path: Path, *, max_bytes: int = EDB_PROBE_BYTES) -> dict[str, object]:
     """Bounded native ESE catalog/table probe for Windows.edb (``path``: the private copy being decoded)."""
     profile: dict[str, object] = {
         "native_ese_decode_attempted": False,
@@ -331,64 +347,54 @@ def probe_edb_native_catalog(path: Path, *, max_bytes: int = 256 * 1024 * 1024) 
     return profile
 
 
-def unreadable_edb_probes(size: int) -> tuple[dict[str, object], dict[str, object], dict[str, object], dict[str, object]]:
-    """Header, catalog, string-pivot and page-map results of a Windows.edb that could not be read
-    (locked, no permission): fixed "source-unreadable" values, nothing decoded and no read attempted."""
-    ese_header: dict[str, object] = {
-        "header_readable": False,
-        "signature_valid": False,
-        "signature_hex": "",
-        "header_sha256": "",
-        "format_version": 0,
-        "file_type": 0,
-        "page_size": 0,
-    }
+EDB_UNDECODED_LIMITATIONS = {
+    "source-unreadable": "Windows.edb could not be read (locked or permission denied); no content was decoded.",
+    "scratch-unavailable": (
+        "The private copy of Windows.edb could not be written to scratch space; the file was read and hashed "
+        "whole but no content was decoded."
+    ),
+}
+
+
+def undecoded_edb_probes(
+    size: int, status: str
+) -> tuple[dict[str, object], dict[str, object], dict[str, object], dict[str, object]]:
+    """Header, catalog, string-pivot and page-map results of a Windows.edb with no copy to decode:
+    fixed ``status`` values ("source-unreadable": locked, no permission; "scratch-unavailable": the
+    copy could not be written), nothing decoded."""
+    ese_header, pivots, page_map = undecoded_ese_probes(size, status, EDB_UNDECODED_LIMITATIONS[status])
     native_catalog: dict[str, object] = {
         "native_ese_decode_attempted": False,
         "catalog_decoded": False,
         "tables": [],
         "limitations": [],
-        "errors": ["source-unreadable"],
-    }
-    pivots: dict[str, object] = {
-        "string_scan_bytes": 0,
-        "extracted_string_count": 0,
-        "extracted_strings": [],
-        "path_candidates": [],
-        "url_candidates": [],
-        "suspicious_strings": [],
-        "risk_flags": [],
-        "risk_score": 0,
-    }
-    page_map: dict[str, object] = {
-        "page_map_available": False,
-        "analysis_status": "source-unreadable",
-        "page_size": 0,
-        "file_size": size,
-        "page_count_total": 0,
-        "page_count_scanned": 0,
-        "page_samples": [],
-        "page_marker_family_counts": [],
-        "page_risk_flags": [],
-        "limitations": ["Windows.edb could not be read (locked or permission denied); no content was decoded."],
+        "errors": [status],
     }
     return ese_header, native_catalog, pivots, page_map
 
 
-def build_edb_inventory_record(path: Path, staged: Path, source_hashes: Mapping[str, str]) -> ArtifactRecord:
-    """Inventory of the Windows.edb ``path`` decoded from ``staged``, its private copy whose digest is
-    ``source_hashes``. Without a digest (``path`` was unreadable) nothing is decoded: the row carries
-    fixed "source-unreadable" probe results."""
+def build_edb_inventory_record(path: Path, source: StagedSource) -> ArtifactRecord:
+    """Inventory of the Windows.edb ``path`` decoded from ``source.copy``, the private copy of the first
+    ``source.copied`` bytes of the read whose digest is ``source.hashes``. Without a copy nothing is
+    decoded: the row carries fixed "source-unreadable" (no digest) or "scratch-unavailable" probe results."""
     modified_at = path.stat().st_mtime
-    if source_hashes:
-        size = staged.stat().st_size
-        ese_header = probe_ese_database(staged)
-        native_catalog = probe_edb_native_catalog(staged)
-        pivots = build_ese_string_pivots(staged)
-        page_map = build_ese_page_map(staged, table_markers=WINDOWS_SEARCH_TABLE_MARKERS)
+    source_hashes = source.hashes
+    if source.copy is not None and source.size is not None:
+        size = source.size
+        ese_header = probe_ese_database(source.copy)
+        native_catalog = probe_edb_native_catalog(source.copy)
+        pivots = build_ese_string_pivots(source.copy)
+        page_map = build_ese_page_map(source.copy, table_markers=WINDOWS_SEARCH_TABLE_MARKERS)
+        if source.copied < size:
+            # WHY: The copy holds only the probed prefix of the evidence; the page map counts the pages
+            # of the whole file, as reading Windows.edb in place did.
+            page_map["file_size"] = size
+            if page_map.get("page_size"):
+                page_map["page_count_total"] = -(-size // int(page_map["page_size"]))
     else:
-        size = path.stat().st_size
-        ese_header, native_catalog, pivots, page_map = unreadable_edb_probes(size)
+        size = path.stat().st_size if source.size is None else source.size
+        status = "scratch-unavailable" if source.scratch_error is not None else "source-unreadable"
+        ese_header, native_catalog, pivots, page_map = undecoded_edb_probes(size, status)
     content_candidates = build_search_content_candidates(pivots)
     table_families = detect_search_table_families(pivots)
     row_candidates = build_search_row_candidates({**pivots, "content_candidates": content_candidates, "ese_page_map": page_map})
@@ -581,7 +587,7 @@ def build_edb_inventory_record(path: Path, staged: Path, source_hashes: Mapping[
 
 def build_windows_db_inventory_record(path: Path, source_hashes: Mapping[str, str], *, root: Path | None = None) -> ArtifactRecord:
     stat_result = path.stat()
-    # Without a digest (unreadable input) the database is not opened: a later open could read other bytes.
+    # WHY: Without a digest (unreadable input) the database is not opened: a later open could read other bytes.
     schema_inventory = (
         sqlite_schema_inventory(path, source_sha256=source_hashes["sha256"])
         if source_hashes

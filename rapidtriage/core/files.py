@@ -464,14 +464,17 @@ def enable_evidence_path_cache(
 ) -> None:
     """Start a collection for a run root. Rootless callers retain the lazy path-only cache."""
     root = root.absolute() if root is not None and root.is_dir() else None
-    scope = CollectionScope(root, legacy=not collection_index_enabled())
+    scope = CollectionScope(
+        root,
+        legacy=not collection_index_enabled(),
+        scratch=collection_index.scratch_directory(root, scratch_parent) if root is not None else None,
+    )
     scopes.set((*scopes.get(), scope))
     if root is None or scope.legacy:
         return
     index = None
     try:
         index = collection_index.CollectionIndex(root)
-        scratch = collection_index.scratch_directory(root, scratch_parent)
         path_filters = normalize_text_filters(path_contains)
         selected = set(categories)
         selected_extensions = {ext for cat in selected for ext in CATEGORY_RULES[cat]["extensions"]}
@@ -492,7 +495,7 @@ def enable_evidence_path_cache(
 
         index.build(
             is_tool_output_dir, scan_root=scan_root or root, known_good_limit=known_good_limit,
-            media_hashes=media_hashes, files_enabled=files_enabled, scratch_dir=scratch,
+            media_hashes=media_hashes, files_enabled=files_enabled, scratch_dir=scope.scratch,
             hash_candidate=hash_candidate if categories or path_filters else None,
             signature_candidate=signature_candidate, prefetch_hashes=prefetch_hashes,
         )
@@ -2722,7 +2725,7 @@ def _sniff_signature_with_basis(header: bytes, sniff: object) -> tuple[str | Non
     if sniff is None:
         detected = detect_file_signature(header)
         return detected, "magic" if detected else "unknown"
-    # Only kind and basis are read: a magic match needs no byte statistics.
+    # WHY: Only kind and basis are read: a magic match needs no byte statistics.
     result = sniff(header, statistics=False)  # type: ignore[operator]
     if not isinstance(result, Mapping):
         return None, "unknown"

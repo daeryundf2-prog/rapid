@@ -553,8 +553,8 @@ def collect_cloud_archive(
             return
         except OSError:
             if scope is None:
-                return  # an unreadable ZIP shows no provider signature
-            raise  # an inherited-scope archive must be hashed; its read error is the provider's
+                return  # WHY: an unreadable ZIP shows no provider signature
+            raise  # WHY: an inherited-scope archive must be hashed (digest); its read error is the provider's
         archive_scope = zip_archive_scope(path, handle)
         if archive_scope is None and scope is not None:
             archive_scope = CloudExportScope(path, scope.family, scope.service, f"inherited:{scope.signature}")
@@ -927,7 +927,7 @@ def collect_cloud_csv(
     scope: CloudExportScope | None = None,
     walk_root: Path | None = None,
 ) -> Iterable[ArtifactRecord]:
-    # Rows and digest come from one open handle, streamed (bounded memory, no copy). As before, an
+    # WHY: rows and digest come from one open handle, streamed (bounded memory, no copy). As before, an
     # unreadable CSV yields no rows and a read error while hashing parsed rows propagates.
     with ExitStack() as stack:
         try:
@@ -1388,7 +1388,7 @@ def load_csv_rows(stream: BinaryIO, *, limit: int) -> list[Mapping[str, object]]
     except (OSError, UnicodeDecodeError, csv.Error):
         return []
     finally:
-        handle.detach()  # the caller owns the byte stream
+        handle.detach()  # WHY: the caller owns the byte stream
     return rows
 
 

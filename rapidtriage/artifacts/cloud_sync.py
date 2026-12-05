@@ -767,9 +767,9 @@ class CloudSyncCollector:
         self.instances: dict[str, ClientInstance] = {}
         self.traces: dict[str, list[str]] = {}
         self.budget = RowBudget()
-        # Digest per source path, recorded from the very bytes (or SQLite snapshot) its rows were parsed from.
+        # WHY: digest per source path, recorded from the very bytes (or SQLite snapshot) its rows were parsed from.
         self.hash_cache: dict[str, dict[str, str]] = {}
-        self.changed: list[Path] = []  # indexed inputs replaced before they were read
+        self.changed: list[Path] = []  # WHY: evidence inputs indexed but replaced before they were read
         self.log_files = 0
         self.log_bytes = 0
         self.google_stubs: list[Path] = []

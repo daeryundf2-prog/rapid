@@ -122,7 +122,7 @@ class DeltaFilesProducerTests(unittest.TestCase):
             merged[NATIVE_PRODUCERS_KEY],
             {"ntfs": [{"sha256": BUILD_A}, {"sha256": BUILD_B}], "memscan": [{"sha256": BUILD_A}]},
         )
-        # A delta with nothing to rescan still credits the reused candidates to their build.
+        # WHY: provenance: a delta with nothing to rescan still credits the reused candidates to their build.
         merged = merge_delta_files_payload(previous, None, delta=delta)
         self.assertEqual(merged[NATIVE_PRODUCERS_KEY], {"ntfs": [{"sha256": BUILD_A}]})
 

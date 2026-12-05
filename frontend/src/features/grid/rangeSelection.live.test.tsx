@@ -21,8 +21,8 @@ import {
 } from "./testSupport";
 import { PAGE_SIZE } from "./useCollectionQuery";
 
-// Each case chains several WAIT_FOR-bounded waits (5 s each); the 5 s default test timeout was
-// shorter than their sum and failed these cases whenever the full suite loaded the machine.
+/* WHY: each case chains several WAIT_FOR-bounded waits (5 s each); the 5 s default test bound was
+   shorter than their sum, and full-suite run evidence showed these cases failing under load. */
 vi.setConfig({ testTimeout: 30_000 });
 
 let restoreLayout: () => void;

@@ -223,7 +223,7 @@ class EmailArtifactsProvider:
                 if os.path.normcase(os.path.normpath(str(path))) in consumed:
                     continue
             if path.is_file() and path.suffix.lower() in {".pst", ".ost"}:
-                # The inventory's digest is shared with the pffexport/readpst run (which reads the file itself).
+                # WHY: the inventory's digest is shared with the pffexport/readpst run (which reads the file itself).
                 container = collect_mail_container(path)
                 yield container
                 yield from collect_outlook_rows(path, source_hashes=container.details.get("source_hashes"))

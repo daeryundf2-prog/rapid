@@ -141,7 +141,7 @@ class KakaoTalkWindowsProvider:
     def collect(self, root: Path) -> Iterable[ArtifactRecord]:
         records: list[ArtifactRecord] = []
         with ExitStack() as stack:
-            # Each application database is read once into a private copy: its inventory row and the
+            # WHY: each application database is read once into a private copy: its inventory row and the
             # messages decrypted from it describe the bytes its digest covers.
             app_databases: dict[Path, StagedDatabase] = {}
             for db_path in find_kakaotalk_app_databases(root):
@@ -149,7 +149,7 @@ class KakaoTalkWindowsProvider:
                     staged = stack.enter_context(stage_database(db_path))
                     record = collect_kakaotalk_app_database(db_path, staged)
                 except ChangedDuringCollectionError as error:
-                    # The database or one of its WAL/SHM/copy companions.
+                    # WHY: the changed evidence file may be the database or one of its WAL/SHM/copy companions.
                     yield changed_source_record(self.name, Path(error.filename).resolve())
                     continue
                 app_databases[db_path] = staged
@@ -167,7 +167,7 @@ class KakaoTalkWindowsProvider:
                 records.extend(collect_registry_crypto_material(source))
                 records.extend(collect_registry_user_id_candidates(source))
                 records.extend(collect_registry_kakao_candidates(source))
-            # A dump refused as changed feeds nothing else, like a refused registry source.
+            # WHY: a dump refused as changed feeds no other artifact, like a refused registry source.
             memory_paths = []
             for memory_path in find_memory_sources(root):
                 try:
@@ -206,6 +206,14 @@ def stage_database(path: Path) -> Iterator[StagedDatabase]:
     with source_copy(path) as (copy, _sha256):
         with copy.open("rb") as handle:
             hashes = hash_stream(handle)
+        wal = path.with_name(path.name + "-wal")
+        if wal.is_file():
+            # WHY: tables and messages committed only to the WAL are part of the database a reader sees;
+            # the copy gets its own one-read WAL beside it so every probe of the copy sees them, while
+            # the cited digest stays that of the main database bytes.
+            with open_content(wal) as source, copy.with_name(copy.name + "-wal").open("wb") as target:
+                for chunk in iter(lambda: source.read(1 << 20), b""):
+                    target.write(chunk)
         yield StagedDatabase(copy, hashes)
 
 

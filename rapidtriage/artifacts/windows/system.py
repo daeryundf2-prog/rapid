@@ -1307,7 +1307,7 @@ def collect_setupapi_usb_artifacts(root: Path) -> Iterable[ArtifactRecord]:
             continue
         except OSError:
             continue
-        # After a short read the entries before it are kept, but the digest of those bytes is
+        # WHY: after a short read the entries before it are kept, but the digest of those bytes is
         # not the file's: no file digest is cited then.
         source_hashes = {} if log.read_error else {"sha256": log.digest.hexdigest()}
         scanned_bytes = log.scanned

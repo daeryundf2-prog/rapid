@@ -488,7 +488,7 @@ class SystemHivePluginTests(unittest.TestCase):
                 with patch.dict(os.environ, {"RAPIDTRIAGE_COLLECTION_INDEX": "1"}):
                     files.enable_evidence_path_cache(root)
                     try:
-                        log.write_bytes(b"HvLE" + bytes(1020))  # replaced after the index recorded it
+                        log.write_bytes(b"HvLE" + bytes(1020))  # WHY: bytes replaced after the index recorded it
                         records = list(collect(path, root))
                     finally:
                         files.disable_evidence_path_cache(root)

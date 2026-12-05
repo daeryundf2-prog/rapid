@@ -24,7 +24,8 @@ from ...core.models import ArtifactRecord
 from ...core.source_bytes import (
     changed_source_record,
     read_or_refuse_hashes,
-    source_copy,
+    scratch_failure_record,
+    source_copy_or_unreadable,
 )
 from ...core.sqlite_snapshot import database_hashes, sqlite_snapshot_reference
 from .._walk import iter_evidence_paths, sorted_evidence_files
@@ -45,7 +46,7 @@ from .browser_cache import (
     chromium_cache_directories,
     decode_cache_directory,
 )
-from .browser_webcache import WEBCACHE_PARSER, decode_webcache
+from .browser_webcache import WEBCACHE_PARSER, WebCacheDecode, decode_webcache
 from .browser_webstorage import (
     MAX_WEB_STORAGE_ENTRIES,
     MAX_WEB_STORAGE_VALUE_CHARS,
@@ -64,7 +65,12 @@ from .common import (
     iter_windows_user_homes,
     open_sqlite_snapshot,
 )
-from .ese import build_ese_page_map, build_ese_string_pivots, probe_ese_database
+from .ese import (
+    build_ese_page_map,
+    build_ese_string_pivots,
+    probe_ese_database,
+    undecoded_ese_probes,
+)
 from .location_urls import LocationUrlScanner
 from .web_upload import WebUploadScanner
 
@@ -751,41 +757,61 @@ def collect_webcachev01_artifacts(root: Path) -> Iterable[ArtifactRecord]:
             continue
         stat_result = path.stat()
         if not 0 < stat_result.st_size <= MAX_BROWSER_DEEP_FILE_HASH_BYTES:
-            # Empty or too large to hash: parsed in place; a large file cites no content digest.
+            # WHY: empty or too large to hash: parsed in place; a large file cites no content digest.
             yield from webcachev01_records(root, path, path, stat_result, safe_browser_file_hashes(path))
             continue
         try:
-            # The ESE probes and the decoder read one private copy; the digest covers exactly that copy.
-            with source_copy(path) as (staged, _sha256):
-                with staged.open("rb") as handle:
-                    source_hashes = hash_stream(handle)
-                records = list(webcachev01_records(root, path, staged, stat_result, source_hashes))
+            with source_copy_or_unreadable(path) as source:
+                if source.copy is not None:
+                    # WHY: the ESE probes and the decoder read one private copy; the digest covers exactly that copy.
+                    with source.copy.open("rb") as handle:
+                        source_hashes = hash_stream(handle)
+                    records = list(webcachev01_records(root, path, source.copy, stat_result, source_hashes))
         except collection_index.ChangedDuringCollectionError:
             yield changed_source_record(WindowsBrowserArtifactsProvider.name, path)
             continue
-        except OSError:
-            # Unreadable for copying: the in-place probes record their own read failures.
-            yield from webcachev01_records(root, path, path, stat_result, safe_browser_file_hashes(path))
-            continue
-        yield from records
+        if source.scratch_error is not None:
+            # WHY: the evidence was read and hashed once but its copy could not be written: the row cites
+            # that digest, nothing is decoded in place, and the scratch fault is reported as its own row.
+            yield from webcachev01_records(root, path, None, stat_result, source.hashes)
+            yield scratch_failure_record(WindowsBrowserArtifactsProvider.name, path, source.scratch_error)
+        elif source.copy is None:
+            # WHY: unreadable evidence: the in-place probes record their own read failures, and no digest
+            # from a second open is cited for bytes that were never parsed.
+            yield from webcachev01_records(root, path, path, stat_result, unhashed_browser_file(path, "unavailable"))
+        else:
+            yield from records
+
+
+WEBCACHE_SCRATCH_LIMITATION = (
+    "The private copy of WebCacheV01.dat could not be written to scratch space; the file was read and hashed "
+    "whole but no content was decoded."
+)
 
 
 def webcachev01_records(
-    root: Path, path: Path, source: Path, stat_result: os.stat_result, source_hashes: Mapping[str, str]
+    root: Path, path: Path, source: Path | None, stat_result: os.stat_result, source_hashes: Mapping[str, str]
 ) -> Iterable[ArtifactRecord]:
-    """Rows of the WebCache file ``path`` decoded from ``source`` (``path`` itself or a private copy of it)."""
-    ese_probe = probe_ese_database(source)
-    string_pivots = build_ese_string_pivots(source, max_strings=180)
-    page_map = build_ese_page_map(
-        source,
-        table_markers=WEBCACHE_TABLE_MARKERS,
-        max_pages=512,
-        max_strings_per_page=24,
-    )
+    """Rows of the WebCache file ``path`` decoded from ``source`` (``path`` itself or a private copy of it);
+    ``None`` when its copy could not be written: fixed "scratch-unavailable" probe results, nothing decoded."""
+    if source is None:
+        ese_probe, string_pivots, page_map = undecoded_ese_probes(
+            stat_result.st_size, "scratch-unavailable", WEBCACHE_SCRATCH_LIMITATION
+        )
+        decoded = WebCacheDecode()
+    else:
+        ese_probe = probe_ese_database(source)
+        string_pivots = build_ese_string_pivots(source, max_strings=180)
+        page_map = build_ese_page_map(
+            source,
+            table_markers=WEBCACHE_TABLE_MARKERS,
+            max_pages=512,
+            max_strings_per_page=24,
+        )
+        # WHY: the ESE rows decode the same bytes; only the INetCache body lookup is anchored at the evidence path.
+        decoded = decode_webcache(path, source=source)
     review_profile = webcachev01_review_profile(string_pivots, page_map)
     profile = windows_browser_user_profile(path, root=root)
-    # The ESE rows decode the same bytes; only the INetCache body lookup is anchored at the evidence path.
-    decoded = decode_webcache(path, source=source)
     decode_summary = decoded.summary()
     yield ArtifactRecord(
         provider=WindowsBrowserArtifactsProvider.name,
@@ -952,7 +978,7 @@ def collect_desktop_cloud_sync_db_artifacts(root: Path) -> Iterable[ArtifactReco
         provenance: dict[str, object] = {}
         schema_inventory = sqlite_sync_schema_inventory(path, provenance=provenance)
         profile = windows_browser_user_profile(path, root=root)
-        # A parsed schema cites the database file its snapshot copied; an unparsed file only its own digest.
+        # WHY: a parsed schema cites the database file its snapshot copied; an unparsed file only its own digest.
         source_hashes = database_hashes(provenance) or safe_browser_file_hashes(path)
         sync_provider = infer_cloud_sync_provider(path)
         yield ArtifactRecord(
@@ -1951,7 +1977,7 @@ def collect_desktop_cloud_sync_row_candidates(
     provenance: dict[str, object] = {}
     try:
         with open_sqlite_snapshot(path, provenance=provenance) as connection:
-            # Candidate rows cite the database file this snapshot copied.
+            # WHY: candidate rows cite the digest of the database file this snapshot copied.
             source_hashes = database_hashes(provenance)
             for table_profile in tables[:DESKTOP_CLOUD_SYNC_TABLE_LIMIT]:
                 if emitted >= DESKTOP_CLOUD_SYNC_ROW_LIMIT or not isinstance(table_profile, Mapping):
@@ -2336,11 +2362,18 @@ def safe_browser_file_hashes(path: Path) -> dict[str, str]:
             return file_hashes(path)
         except OSError:
             pass
+    return unhashed_browser_file(
+        path, "deferred-large-browser-file" if size > MAX_BROWSER_DEEP_FILE_HASH_BYTES else "unavailable"
+    )
+
+
+def unhashed_browser_file(path: Path, status: str) -> dict[str, str]:
+    """Hash fields of a browser file whose content digest is not published (``hash_status``: why)."""
     return {
         "md5": "",
         "sha1": "",
         "sha256": "",
-        "hash_status": "deferred-large-browser-file" if size > MAX_BROWSER_DEEP_FILE_HASH_BYTES else "unavailable",
+        "hash_status": status,
         "path_sha256": hashlib.sha256(str(path.resolve()).encode("utf-8")).hexdigest(),
     }
 
@@ -2408,7 +2441,7 @@ def build_browser_artifacts(
     usage_rows = summarize_internet_usage(history_rows)
     ai_rows = extract_ai_usage(history_rows)
     profile_dir = source_path.parent
-    # Cite the database file copied by the SQLite snapshot of source_path the rows were read from:
+    # WHY: cite the database file copied by the SQLite snapshot of source_path the rows were read from:
     # ``source_snapshot``, else the one the rows carry. A snapshot of another database (e.g. the
     # quarantine DB behind Safari download rows) never stands for source_path.
     if source_snapshot is None:

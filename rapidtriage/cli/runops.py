@@ -323,7 +323,7 @@ def apply_replay_audit(args: argparse.Namespace, parser: argparse.ArgumentParser
             f"현재 {current_build['version']} {str(current_build['package_source_sha256'])[:12]}).",
             file=sys.stderr,
         )
-    # The indicator worker is not a loaded engine; its record has the same replay comparison.
+    # WHY: the indicator worker is not a loaded engine, but its recorded build digest gets the same replay comparison.
     recorded_engines = recorded_build.get("native_engines")
     if isinstance(recorded_engines, list) and isinstance(recorded_build.get("indicator_worker"), Mapping):
         recorded_engines = [*recorded_engines, recorded_build["indicator_worker"]]

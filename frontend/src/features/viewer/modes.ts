@@ -105,7 +105,7 @@ export interface ResolveInput {
   /** Preview request failed (message shown as the reason). */
   previewError?: string | null;
   loading?: boolean;
-  /** The source cannot be read yet (a live run): 메타 only, every other mode says why. */
+  /** WHY: the evidence source cannot be read yet (a live run): 메타 only, every other mode says why. */
   unavailableReason?: string | null;
 }
 

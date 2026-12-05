@@ -372,7 +372,7 @@ class IndicatorBatch:
         self._native_rows = 0
         self._python_rows = 0
         self._fallback_reason: str | None = None
-        # The output being written names this worker build as a producer once it matched rows.
+        # WHY: provenance: the output being written names this worker build as a producer once it matched rows.
         self._worker_sha256 = worker_sha256()
 
     @property

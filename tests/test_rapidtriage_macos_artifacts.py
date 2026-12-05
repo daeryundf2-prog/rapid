@@ -163,7 +163,7 @@ class RapidTriageMacOsArtifactsTests(unittest.TestCase):
             self.assertIn("ai_service_export_parser_manifest", ai_export["details"])
 
     def test_safari_history_downloads_row_cites_the_safari_history_database(self) -> None:
-        # Safari's history rows and the quarantine download rows come from different databases;
+        # WHY: Safari's history rows and the quarantine download rows come from different SQLite databases;
         # the row's source_hashes describe Safari's History.db (the source_path), not the quarantine DB.
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)

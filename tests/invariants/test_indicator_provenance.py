@@ -111,6 +111,6 @@ class IndicatorLifecycleContract(unittest.TestCase):
         self.assertIn(self.matched, [row["value"] for row in self.replayed["indicators"]])
 
     def test_replaying_reused_worker_output_discloses_build_change(self):
-        # Build-difference family (#213): the reused indicators keep naming the worker that produced them.
+        # WHY: build-difference family (#213): provenance of reused indicators keeps naming the worker that produced them.
         self.assertIn(self.old_digest[:12], self.replay_warnings)
         self.assertIn(self.new_digest[:12], self.replay_warnings)

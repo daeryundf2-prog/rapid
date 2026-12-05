@@ -4426,7 +4426,7 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
         self.assertFalse(edb["ese_header"]["header_readable"])
         self.assertEqual(edb["ese_native_catalog"]["errors"], ["source-unreadable"])
         self.assertEqual(edb["ese_page_map"]["analysis_status"], "source-unreadable")
-        # The unreadable input is reported by a fixed status: no errno text and no host scratch path.
+        # WHY: the unreadable input is reported by a fixed status: no errno text and no host scratch path leaks into the artifact.
         dumped = json.dumps([record.details for record in records], default=str)
         for leaked in ("Errno", "No such file", "rapidtriage-source"):
             self.assertNotIn(leaked, dumped)
@@ -4446,7 +4446,7 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
             root = Path(tmp_dir)
             export = root / "windows-search-index.csv"
             export.write_bytes(data)
-            # The rows a streaming UTF-8 reader of the file yields before the CP949 byte.
+            # WHY: expected rows are those a streaming UTF-8 reader of the file yields before the CP949 byte.
             expected = []
             with export.open("r", encoding="utf-8-sig", newline="") as handle:
                 with contextlib.suppress(UnicodeError):

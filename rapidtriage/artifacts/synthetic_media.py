@@ -145,7 +145,7 @@ def iter_synthetic_media_candidates(root: Path) -> Iterable[Path]:
 
 def scan_file_record(module: object, path: Path, *, cli_path: str | None = None) -> ArtifactRecord:
     resolved = path.resolve()
-    # deepfake_lens takes a file name. It scans a private copy made from one read of the evidence,
+    # WHY: deepfake_lens takes a file name. It scans a private copy made from one read of the evidence,
     # so the scan, the size and the hashes describe the same bytes even if the file is replaced.
     try:
         with source_copy(resolved) as (staged, _digest):

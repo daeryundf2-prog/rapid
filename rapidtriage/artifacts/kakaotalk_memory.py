@@ -89,7 +89,7 @@ class KakaoTalkMemoryProvider:
                 yield build_dump_record(dump, analysis_counts={})
         for dump in confirmed[MAX_ANALYSED_DUMPS:]:
             yield build_dump_record(dump, analysis_counts={}, skip_reason="analysis-limit")
-        # At most two passes over the residue sources: a dump replaced during the first pass is refused
+        # WHY: at most two passes over the residue evidence sources: a dump replaced during the first pass is refused
         # and the analyses run once more without it; one replaced during the second is refused and every
         # row citing it is dropped instead of scanning again.
         if not (analysed or residue_sources):

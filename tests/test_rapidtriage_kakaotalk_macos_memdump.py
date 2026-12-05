@@ -322,5 +322,48 @@ class MacosCollectorTests(unittest.TestCase):
         self.assertEqual(exit_code, 0)
 
 
+class WalOnlyDatabaseTests(unittest.TestCase):
+    def test_tables_and_messages_only_in_the_wal_are_inventoried(self) -> None:
+        import shutil
+        import sqlite3
+
+        from rapidtriage.artifacts.kakaotalk_macos import (
+            collect_kakaotalk_macos_database,
+        )
+        from rapidtriage.core.submission import compute_hashes
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "evidence"
+            store = root / "Users/sample/Library/Containers/com.kakao.KakaoTalkMac/Data/Library/Application Support/com.kakao.KakaoTalkMac"
+            store.mkdir(parents=True)
+            db = store / "talk.db"
+            connection = sqlite3.connect(db)
+            connection.execute("PRAGMA journal_mode=WAL")
+            connection.execute("PRAGMA wal_autocheckpoint=0")
+            connection.execute("CREATE TABLE base (id INTEGER PRIMARY KEY)")
+            connection.commit()
+            connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            connection.execute("CREATE TABLE chatLogs (id INTEGER PRIMARY KEY, message TEXT, sendAt INTEGER, userId INTEGER, chatId INTEGER)")
+            for index in range(3):
+                connection.execute("INSERT INTO chatLogs (message, sendAt, userId, chatId) VALUES (?, ?, 1, 2)", (f"m{index}", 1700000000 + index))
+            connection.commit()
+            saved = Path(temp) / "saved"
+            saved.mkdir()
+            shutil.copy(db, saved / "db")
+            shutil.copy(f"{db}-wal", saved / "wal")
+            connection.close()
+            shutil.copy(saved / "db", db)
+            shutil.copy(saved / "wal", f"{db}-wal")
+            Path(f"{db}-shm").unlink(missing_ok=True)
+
+            record = collect_kakaotalk_macos_database(db, root=root)
+            main_database_sha256 = compute_hashes(saved / "db")["sha256"]
+
+        self.assertEqual(record.details["sqlite_access"]["table_names"], ["base", "chatLogs"])
+        self.assertEqual(record.details["kakaotalk_macos_db_analysis"]["message_row_count_estimate"], 3)
+        self.assertEqual(record.details["database_role"], "conversation-database")
+        self.assertEqual(record.details["source_hashes"]["sha256"], main_database_sha256)
+
+
 if __name__ == "__main__":
     unittest.main()
