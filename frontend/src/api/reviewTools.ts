@@ -221,13 +221,20 @@ export interface ReviewHistoryEntry {
   restored_at?: string;
 }
 
+/**
+ * WHY: Distinct case-DB targets can share a source record locator. Use the mark's own
+ * `target_type` and `target_id` when available; otherwise query by run-output locator.
+ */
 export function getReviewHistory(
   runId: string,
-  target: { collection: string; kind?: string; locator: string },
+  target: { collection: string; kind?: string; locator: string } | { target_type: string; target_id: string },
   signal?: AbortSignal,
 ): Promise<{ entries: ReviewHistoryEntry[] }> {
-  const params = new URLSearchParams({ collection: target.collection, locator: target.locator });
-  if (target.kind) params.set("kind", target.kind);
+  const params =
+    "target_type" in target
+      ? new URLSearchParams({ target_type: target.target_type, target_id: target.target_id })
+      : new URLSearchParams({ collection: target.collection, locator: target.locator });
+  if ("locator" in target && target.kind) params.set("kind", target.kind);
   return api(`/api/runs/${enc(runId)}/review-history?${params.toString()}`, { signal });
 }
 

@@ -108,6 +108,39 @@ GUI와 CLI 산출물은 아래 6단계를 같은 순서로 보여야 한다. 기
 | 메일 | EML, MBOX, PST/OST workflow | email viewer/import 후보 | attachment, header, thread |
 | 메신저 | KakaoTalk, WhatsApp, Telegram 등 export/DB | 서비스별 parser 후보 | schema version, encryption, key authority |
 
+### 5.1 원본 뷰어: 파일 형식별 첫 화면
+
+아래 표는 `/v2/` 화면에서 해당 파일 또는 수집된 레코드를 열었을 때를 설명한다. 입력·수집이
+가능한 형식이라고 해서 전체 원본을 화면에 재현할 수 있는 것은 아니다. 미리보기는 읽기 전용이며,
+인용할 때는 원본 파일, 해시와 위치(행·테이블·레코드 번호·오프셋)를 함께 확인한다.
+
+| 확장자 또는 행 | 처음 볼 내용 | 한계 및 원본 확인 |
+| --- | --- | --- |
+| `.pdf` | 브라우저 내장 PDF 페이지. 검색어가 추출 본문에 있으면 강조된 텍스트 우선. 둘 사이 전환 가능 | 내장 뷰어와 256 MiB 이하 파일 필요. 이미지뿐인 페이지는 추출 텍스트가 없을 수 있다. |
+| `.docx`, `.doc`, `.hwp`, `.hwpx` | 문단별로 추출된 본문과 검색어 강조 | 원본 레이아웃·삽입 그림·주석을 재현하지 않는다. 암호·손상·본문 미지원 시 헥스 또는 원본. |
+| `.xlsx`, `.cell`, `.xls` | 추출 텍스트. OOXML은 시트 XML 경로와 셀 주소·값을 표시 | 수식은 실행하지 않는다. OOXML의 수식 결과는 저장된 값이며 표시 서식·병합·차트는 복원하지 않는다. |
+| `.pptx`, `.show`, `.ppt` | 추출 본문. OOXML은 슬라이드 XML 번호별로 구분 | 파일 번호가 실제 발표 순서와 다를 수 있다. 그림·전환·슬라이드 배치는 원본에서 확인. |
+| `.odt`, `.ods`, `.odp`, `.rtf`, `.htm`, `.html` | 추출한 텍스트 | 페이지·웹사이트로 실행하지 않는다. |
+| `.txt`, `.md`, `.csv`, `.tsv`, `.cfg`, `.conf`, `.ini`, `.log`, `.yaml`, `.yml` | 줄 번호가 있는 텍스트와 검색어 강조 | Markdown/CSV를 실행하거나 재해석하지 않는다. 큰 일반 텍스트는 최대 2 MiB 앞부분만 표시할 수 있다. |
+| `.json`, `.jsonl`, `.ndjson`, `.xml` | 텍스트와 구조 요약. JSONL/NDJSON은 앞 50줄의 레코드 번호·키와 해석 실패 줄 | 원본은 별도 확인. 입력 상한 5 MiB. JSONL 표시는 전체 레코드 수가 아니라 미리보기 범위에 한정된다. |
+| `.plist` (XML·바이너리) | 키 경로와 해석된 값. 배열과 사전은 항목 수, 이진 값은 바이트 수 | 최대 5 MiB 입력. 깊이·항목·문자 수를 제한한다. 원본과 동일한 텍스트는 아니다. |
+| 이미지 (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.bmp`, `.tif` 등) | 이미지 우선, OCR은 이미 수집된 경우 별도로 표시 | MIME·디코더 지원에 따르며 원본을 표시할 수 없으면 서버 미리보기 또는 원본 열기를 제공한다. |
+| 영상·오디오 (`.mp4`, `.webm`, `.mov`, `.mp3`, `.wav`, `.flac`, `.ogg` 등) | 재생기와 전사 구간 이동·인용 | MIME과 브라우저 코덱에 따르며 인라인 한도는 512 MiB. 미지원은 원본으로 확인. 전사는 별도 파일이 있을 때만 표시. |
+| SQLite (`.sqlite`, `.sqlite3`, `.db` 등 SQLite 형식) | 읽기 전용 테이블과 행, PK·rowid, NULL과 빈 문자열, WAL 경고 | 처음 보이는 테이블은 최대 8개. WAL 프레임은 확인용이며 체크포인트 전 값·삭제 행을 일반 행처럼 보증하지 않는다. |
+| `.evtx` 이벤트 행 | 기록 시각(표시 시간대와 UTC), ID·채널·제공자, 핵심 EventData | 등록된 ID·채널·제공자 조합만 기록 조건을 설명한다. 기록 시각은 활동·파일 수정과 다르고 헤더 시각은 별도 표기. 원본 XML이 아닌 재구성으로 표시한다. |
+| 레지스트리 하이브·`.reg`에서 수집한 행 | 하이브·키 경로·값 이름·종류·데이터, 키 마지막 기록 | 키 시각만으로 개별 값이 바뀐 때나 변경자를 확정하지 않는다. |
+| `.lnk` 수집 행 | 저장된 대상 경로와 인수, 대상 시각, 볼륨·추적 단서 | 현재 대상의 상태나 실행 증거가 아니다. 파일 자체 시각과 대상 시각을 구분한다. |
+| `.pf` 수집 행 | 실행 파일 단서, 파일에 기록된 실행 횟수·시각, 참조 경로 | 파일에 남은 범위만 읽는다. 참조가 모두 직접 열리거나 실행됐다는 뜻은 아니다. |
+| `.eml`, `.mbox` | 메일 헤더·본문·첨부 목록 | 제한된 범위만 보며 외부 리소스를 불러오지 않는다. |
+| `.msg`, `.pst`, `.ost` | 제한된 범위에서 추출한 문자열 | 메일 계층·삭제 항목을 복구하지 않는다. |
+| `.zip` | 내부 목록과 지원되는 항목의 PDF·이미지·텍스트·헥스 | 중첩 ZIP은 목록을 다시 열지 않는다. 암호·손상·용량 한도는 원본에서 확인. |
+| 기타 바이너리·미지원·손상·암호화 | 가능한 경우 헥스와 형식·실패 안내 | 파서 실패나 표시 불가는 증거 부재를 뜻하지 않는다. |
+
+EVTX 해설 근거: [기록 시각 (Microsoft Learn)](https://learn.microsoft.com/windows/win32/wes/eventschema-timecreated-systempropertiestype-element),
+[Security 감사 이벤트](https://learn.microsoft.com/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/appendix-l-events-to-monitor),
+[PowerShell 로깅](https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_logging_windows),
+[Sysmon 이벤트](https://learn.microsoft.com/sysinternals/downloads/sysmon#events).
+
 ## 6. 사용자 노출 기능 그룹
 
 ### 6.1 증거 이미지 입력 및 추출

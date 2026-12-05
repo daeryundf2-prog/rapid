@@ -118,6 +118,7 @@ from .models import (
 from .previews import (
     build_json_preview,
     build_json_preview_from_text,
+    build_plist_preview,
     build_xml_preview,
     write_json_file,
 )
@@ -1178,6 +1179,9 @@ def build_source_preview(run_id: str, source_path: Path, *, max_chars: int = 200
     if suffix in {".json", ".jsonl", ".ndjson"}:
         payload.update(build_json_preview(source_path, suffix))
         return payload
+    if suffix == ".plist":
+        payload.update(build_plist_preview(source_path))
+        return payload
     if suffix == ".xml":
         payload.update(build_xml_preview(source_path))
         return payload
@@ -1198,6 +1202,7 @@ def build_source_preview(run_id: str, source_path: Path, *, max_chars: int = 200
                 max_input_bytes=DOCUMENT_PREVIEW_MAX_BYTES,
                 max_archive_member_bytes=DOCUMENT_PREVIEW_MAX_BYTES,
                 max_archive_total_bytes=DOCUMENT_PREVIEW_MAX_BYTES,
+                include_layout=True,
             )
         except Exception as exc:
             payload["message"] = f"Text extraction failed: {exc}"

@@ -984,21 +984,23 @@
 
 /* First-page loading: 8 skeleton rows under the header (review #11). */
 .grid-skeleton-rows {
-  position: absolute;
-  inset: 32px 0 auto;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   pointer-events: none;
 }
 
 .grid-skeleton-row {
-  display: grid;
-  grid-template-columns: 3fr 1fr 2fr;
-  align-items: center;
-  gap: var(--space-4);
-  height: var(--row-h);
-  padding: 0 var(--space-3) 0 64px;
+  display: flex;
+  align-items: stretch;
   border-bottom: 1px solid var(--line-subtle);
+}
+
+.grid-sortstatus progress {
+  width: min(12rem, 40%);
+  margin-inline-start: var(--space-3);
+  vertical-align: middle;
+  accent-color: var(--accent);
 }
 
 /* Wait pill (components/WaitPanel) over the skeleton rows. */

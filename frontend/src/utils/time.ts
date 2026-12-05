@@ -527,14 +527,20 @@ export function formatShortMinute(ms: number, tz: TimezoneChoice): string {
 }
 
 /**
- * "2026-10-22 13:45 ~ 14:59 KST" — the end's date only when it differs from the start's
- * ("2026-10-22 00:00 ~ 2026-10-23 23:59 KST"); an open end reads "…".
+ * WHY: Timestamp ranges with sub-minute bounds display seconds so the label does not imply
+ * a whole minute. Repeat the date only when it changes; an open end reads "…".
  */
-export function formatTimeRange(fromMs: number | null, toMs: number | null, tz: TimezoneChoice): string {
+export function formatTimeRange(
+  fromMs: number | null,
+  toMs: number | null,
+  tz: TimezoneChoice,
+  options: { seconds?: boolean } = {},
+): string {
   if (fromMs === null && toMs === null) return "";
   const zoneAt = new Date(toMs ?? fromMs ?? 0);
-  const from = fromMs === null ? "…" : formatMinute(fromMs, tz, { zone: false });
-  let to = toMs === null ? "…" : formatMinute(toMs, tz, { zone: false });
+  const precision = options.seconds ? "second" : "minute";
+  const from = fromMs === null ? "…" : formatTimestamp(new Date(fromMs), tz, { precision });
+  let to = toMs === null ? "…" : formatTimestamp(new Date(toMs), tz, { precision });
   if (fromMs !== null && toMs !== null && from.slice(0, 10) === to.slice(0, 10)) to = to.slice(11);
   return `${from} ~ ${to} ${zoneShort(tz, zoneAt)}`;
 }

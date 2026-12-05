@@ -143,6 +143,8 @@ function mapCaseDbMark(raw: RawRow, index: number) {
         : {}),
       ...(typeof raw.version === "number" ? { markVersion: raw.version } : {}),
       source: boardSource(collection, targetType, targetKind),
+      // WHY: The viewer needs the stored mark for verdict attribution, not only the displayed status.
+      reviewMark: raw,
     },
   );
 }

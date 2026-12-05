@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import unittest
 
+from rapidtriage.api.app.row_conditions import parse_row_conditions
 from rapidtriage.api.app.timeline_hist import (
     build_timeline_histogram,
     choose_bucket_seconds,
@@ -91,6 +92,75 @@ class TimelineHistogramTests(unittest.TestCase):
         result = build_timeline_histogram({"events": ["x", 1, {"timestamp": "2024-01-01T00:00:00Z"}]})
         self.assertEqual(result["unparsed_events"], 2)
         self.assertEqual(result["parsed_events"], 1)
+
+    def test_instants_only_counts_what_a_time_condition_selects(self) -> None:
+        # WHY: Quick-range bucket counts must match the timeline's time condition; wall clocks
+        # without a known timezone are counted separately rather than treated as UTC timestamps.
+        events = [
+            {"timestamp": "2026-10-21T15:00:00Z", "timezone": "UTC", "source": "artifacts"},
+            {"timestamp": "2026-10-21T15:30:00", "source": "files"},
+            {"timestamp": "2026-10-21T15:40:00", "timezone": "local-unknown", "source": "artifacts"},
+            {"timestamp": "2026-10-21T16:10:00", "timezone": "exif-local", "source": "artifacts"},
+            {"timestamp": "2026-10-21T16:20:00+09:00", "timezone": "+09:00", "source": "docs"},
+            {"timestamp": "2026-10-21T17:05:00", "timezone": "device-local", "source": "artifacts"},
+        ]
+        default = build_timeline_histogram({"events": events})
+        self.assertNotIn("zone_undetermined_events", default)
+        self.assertEqual(default["parsed_events"], 6)
+        result = build_timeline_histogram({"events": events}, instants_only=True)
+        self.assertEqual(result["zone_undetermined_events"], 3)
+        self.assertEqual(result["parsed_events"], 3)
+        for bucket in result["buckets"]:
+            conditions = parse_row_conditions(time_from=bucket["start"], time_to=bucket["end"])
+            assert conditions is not None
+            listed = sum(
+                1
+                for event in events
+                if conditions.matches(event, "timeline")
+                and parse_event_timestamp(event["timestamp"]) < parse_event_timestamp(bucket["end"])
+            )
+            self.assertEqual(bucket["count"], listed, bucket)
+
+    def test_group_kind_keys_artifact_events_by_family(self) -> None:
+        payload = {
+            "events": [
+                {"timestamp": "2024-01-01T10:00:00Z", "source": "artifacts", "details": {"kind": "browser"}},
+                {"timestamp": "2024-01-01T10:10:00Z", "source": "artifacts", "details": {"kind": "browser"}},
+                {"timestamp": "2024-01-01T11:00:00Z", "source": "artifacts", "details": {"kind": "eventlog"}},
+                {"timestamp": "2024-01-01T12:00:00Z", "source": "files"},
+                {"timestamp": "2024-01-01T12:30:00Z", "source": "artifacts", "details": {"kind": " "}},
+                # WHY: PDF is a document format, not an artifact family, so this event stays under docs.
+                {"timestamp": "2024-01-01T12:40:00Z", "source": "docs", "details": {"kind": "pdf"}},
+            ]
+        }
+        by_kind = build_timeline_histogram(payload, group="kind")
+        self.assertEqual(by_kind["group"], "kind")
+        self.assertEqual(
+            {item["name"]: item["count"] for item in by_kind["sources"]},
+            {"browser": 2, "eventlog": 1, "files": 1, "artifacts": 1, "docs": 1},
+        )
+        self.assertEqual(by_kind["other_sources"], [])
+        by_source = build_timeline_histogram(payload)
+        self.assertNotIn("group", by_source)
+        self.assertNotIn("other_sources", by_source)
+        self.assertEqual({item["name"] for item in by_source["sources"]}, {"artifacts", "files", "docs"})
+        self.assertEqual([b["count"] for b in by_kind["buckets"]], [b["count"] for b in by_source["buckets"]])
+        capped = build_timeline_histogram(payload, group="kind", max_source_rows=2)
+        self.assertEqual([item["name"] for item in capped["sources"]], ["browser", "artifacts"])
+        self.assertEqual(capped["other_sources"], ["docs", "eventlog", "files"])
+
+    def test_group_kind_and_instants_only_combine(self) -> None:
+        payload = {
+            "events": [
+                {"timestamp": "2024-01-01T10:00:00Z", "timezone": "UTC", "source": "artifacts", "details": {"kind": "browser"}},
+                {"timestamp": "2024-01-01T10:05:00", "timezone": "local-unknown", "source": "artifacts", "details": {"kind": "browser"}},
+                {"timestamp": "2024-01-01T11:00:00Z", "source": "artifacts", "details": {"kind": "eventlog"}},
+            ]
+        }
+        result = build_timeline_histogram(payload, group="kind", instants_only=True)
+        self.assertEqual(result["group"], "kind")
+        self.assertEqual(result["zone_undetermined_events"], 1)
+        self.assertEqual({item["name"]: item["count"] for item in result["sources"]}, {"browser": 1, "eventlog": 1})
 
 
 if __name__ == "__main__":

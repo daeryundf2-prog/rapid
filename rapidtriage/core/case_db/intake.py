@@ -38,6 +38,8 @@ __all__ = [
     "same_local_path",
 ]
 
+EVIDENCE_HASH_LENGTHS = {32: "md5", 40: "sha1", 64: "sha256"}
+
 CASE_INTAKE_COLUMNS = (
     ("case_record", "case_number", "TEXT NOT NULL DEFAULT ''"),
     ("case_record", "case_type", "TEXT NOT NULL DEFAULT ''"),
@@ -52,9 +54,6 @@ EVIDENCE_INTAKE_COLUMNS = (
     # The algorithm the expected value was compared with (md5 / sha1 / sha256; "" = no comparison).
     ("evidence_source", "hash_algorithm", "TEXT NOT NULL DEFAULT ''"),
 )
-# Expected-value length → algorithm, the rule the hash worker compares by.
-EXPECTED_HASH_ALGORITHMS = {32: "md5", 40: "sha1", 64: "sha256"}
-
 # One statement per blank-line-separated block (apply_intake_schema executes them one by one).
 INTAKE_SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS case_note (
@@ -444,12 +443,11 @@ class CaseIntake:
         data = _row_dict(row)
         status = str(data.get("hash_status") or "not-requested")
         expected = str(data.get("hash_expected") or "")
-        # Only a finished comparison has one; a row hashed before the column existed was compared
-        # by the same expected-length rule.
+        # WHY: Evidence rows from before the algorithm column used the same expected digest length rule.
         compared = (
-            str(data.get("hash_algorithm") or "") or EXPECTED_HASH_ALGORITHMS.get(len(expected), "")
+            str(data.get("hash_algorithm") or "") or EVIDENCE_HASH_LENGTHS.get(len(expected)) or None
             if status in ("matched", "mismatched")
-            else ""
+            else None
         )
         return {
             "citation_id": data["citation_id"],
@@ -464,7 +462,7 @@ class CaseIntake:
             "hash_status": status,
             "hash_status_label": HASH_STATUS_LABELS.get(status, status),
             "hash_message": data.get("hash_message") or "",
-            # The algorithm the expected value was compared with ("" = no comparison was made):
+            # WHY: Report the digest algorithm actually used (None if no comparison was made):
             # the seal labels a match with this one, not with SHA-256 (audit 2026-11-29 #9).
             "hash_compared_algorithm": compared,
             "hashes": {

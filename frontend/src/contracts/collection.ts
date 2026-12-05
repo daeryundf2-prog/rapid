@@ -141,8 +141,9 @@ export interface CollectionQuery {
    */
   detailFilters?: Record<string, string[]>;
   /**
-   * Row conditions the listing API applies (r4 §2.3; artifacts · files · timeline): query params
-   * `from`, `to`, `weekday`, `hours`, `offhours`, `tz`, `partial`, `content`, `geo` (lists repeat).
+   * WHY: The listing API schema uses repeated query parameters for lists and scopes `geo` to
+   * artifacts and `family` to timeline. Shared parameters are `from`, `to`, `weekday`, `hours`,
+   * `offhours`, `tz`, `partial` and `content` (r4 §2.3).
    */
   rowConditions?: Record<string, string | string[]>;
   /** Navigation category (tree) filter; interpreted by the collection. */

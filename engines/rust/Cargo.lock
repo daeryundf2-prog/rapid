@@ -301,6 +301,7 @@ dependencies = [
  "flate2",
  "pyo3",
  "pyo3-build-config",
+ "rapid-ntfs",
 ]
 
 [[package]]

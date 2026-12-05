@@ -31,6 +31,11 @@ from pathlib import Path
 
 from ... import __version__
 from ...artifacts import all_providers, clear_collect_cache
+from ...artifacts.media import (
+    DERIVED_SEMANTICS_VERSION,
+    MEDIA_HASH_ALGORITHMS_BY_PROFILE,
+    MEDIA_HASH_PROFILES,
+)
 from .. import collection_index, telemetry
 from ..approved_inputs import FileIdentity
 from ..archive_image import (
@@ -45,6 +50,7 @@ from ..artifacts import (
     UNREADABLE_PARTIAL_STATUS,
     finalize_artifact_payload,
     materialize_artifact_payload,
+    media_hash_audit_files,
     run_artifact_collection,
 )
 from ..audit import (
@@ -67,6 +73,7 @@ from ..disk_image import (
     is_raw_image_path,
 )
 from ..docs import (
+    OFFICE_SEARCH_TEXT_VERSION,
     build_manifest,
     build_manifest_summary,
     provider_progress_key,
@@ -110,6 +117,7 @@ from ..files import (
 )
 from ..filetime import parse_iso_utc
 from ..forensic_accuracy import build_accuracy_gate
+from ..hash_cache import invalidate_hash_cache_paths
 from ..incremental import (
     EVIDENCE_DELTA_MANIFEST_NAME,
     EVIDENCE_DELTA_SCOPE_DIR_NAME,
@@ -118,6 +126,7 @@ from ..incremental import (
     build_evidence_delta_manifest,
     fingerprint_file_index,
     materialize_delta_scope,
+    media_delta_needs_source_tree,
     merge_delta_artifact_payload,
     merge_delta_files_payload,
     qualify_legacy_delta_report,
@@ -175,17 +184,21 @@ from .persist import (
     skipped_case_db_record,
 )
 from .plan import (
+    MEMORY_RESIDUE_TASK,
     PLAN_FILE_NAME,
     REASON_FOLDER_INPUT,
+    REASON_OPTION_OFF,
     PlanTargetError,
     RunControlWatcher,
     build_run_plan,
+    find_task,
     iter_tasks,
     utc_now,
 )
 from .planned_out import (
     mark_inputs_partial,
     partial_provider_kinds,
+    planned_out_artifact_payload,
     planned_out_docs_payload,
     planned_out_files_payload,
     planned_out_indicators_payload,
@@ -460,6 +473,7 @@ def run_triage_mode(
     e01_partition_start_sector: int | None = None,
     overwrite: bool = False,
     resume: bool = False,
+    live_fingerprint_listing: bool = False,
     extract_enabled: bool = False,
     known_good_hash_feeds: Sequence[str | Path] = (),
     approved_inputs: Mapping[str, FileIdentity] | None = None,
@@ -469,9 +483,11 @@ def run_triage_mode(
     columnar_store: bool = False,
     carve: bool = False,
     collector_options: Mapping[str, Mapping[str, object]] | None = None,
+    media_hash_profile: str | None = None,
     case_db: bool = True,
     skip_groups: Sequence[str] = (),
     skip_tasks: Sequence[str] = (),
+    memory_residue: bool | None = None,
     actor: str = "cli",
     control_since: str | None = None,
     source_image: Mapping[str, object] | None = None,
@@ -527,6 +543,13 @@ def run_triage_mode(
         }
 
     profile = RUN_PROFILES[normalized_mode]
+    media_options = dict((collector_options or {}).get("media-image", {}))
+    if media_hash_profile is None:
+        media_hash_profile = str(media_options.get("media_hash_profile", profile.media_hash_profile))
+    if media_hash_profile not in MEDIA_HASH_PROFILES:
+        raise RunModeError(f"unsupported media hash profile: {media_hash_profile}")
+    media_options["media_hash_profile"] = media_hash_profile
+    collector_options = {**(collector_options or {}), "media-image": media_options}
     if not extract_enabled:
         # Extraction is opt-in (--extract). RUN_PROFILES still documents the
         # extraction kinds/categories each mode uses when it is enabled; with
@@ -541,8 +564,15 @@ def run_triage_mode(
         case_db=case_db,
         skip_groups=skip_groups,
         skip_tasks=skip_tasks,
+        memory_residue=memory_residue,
         actor=actor,
     )
+    if (find_task(plan, MEMORY_RESIDUE_TASK) or {}).get("status") == "skipped":
+        # WHY: both checkpoint keys and the manifest fallback must honor the planned evidence providers.
+        # The disabled memory provider cannot be entered through the catch-all registry pass.
+        profile = replace(
+            profile, artifacts_kinds=tuple(kind for kind in profile.artifacts_kinds if kind != MEMORY_RESIDUE_TASK)
+        )
     output_dir = output_dir.expanduser().resolve()
     source_path = Path(root.source_path if isinstance(root, InputRoot) else root).expanduser().resolve()
     warn_wsl_drive_paths(source_path, output_dir, mode=normalized_mode, read_only=read_only, dry_run=dry_run)
@@ -689,6 +719,7 @@ def run_triage_mode(
                 memory_cap_bytes=memory_cap_bytes,
                 overwrite=overwrite,
                 resume=resume,
+                live_fingerprint_listing=live_fingerprint_listing,
                 extract_enabled=extract_enabled,
                 known_good_hash_feeds=known_good_hash_feeds,
                 known_good_feed_records=known_good_feed_records,
@@ -806,6 +837,7 @@ def _run_triage_stages(
     memory_cap_bytes: int,
     overwrite: bool,
     resume: bool,
+    live_fingerprint_listing: bool,
     extract_enabled: bool,
     known_good_hash_feeds: Sequence[str | Path],
     known_good_feed_records: Sequence[Mapping[str, object]],
@@ -886,21 +918,26 @@ def _run_triage_stages(
     if isinstance(image_result, VirtualDiskExtractionResult):
         write_result(image_result.to_dict(), virtual_disk_metadata_path)
 
-    # Every run hashes file contents (bounded per file) so that a later
-    # --resume can prove it reads the same evidence bytes; the fingerprint is
+    # WHY: the default resume fingerprint hashes evidence bytes (bounded per file) so that a later
+    # invocation can verify the same content. The fingerprint is
     # also bound to the evidence identity (input path, kind, scan root).
     # It covers the input root, not the profile's narrower scan scope: the
     # artifact providers read the whole input (event logs, registry hives...),
     # so a file they read must be part of the proof, or a revised log outside
     # the scan scope would leave the previous run's rows in a resumed run.
-    progress.task_set_message("fingerprint", "입력 지문 계산 중 (파일 내용 해시, 파일당 16 MB 상한)")
+    progress.task_set_message(
+        "fingerprint",
+        "입력 지문 계산 중 (파일 메타데이터)" if live_fingerprint_listing else "입력 지문 계산 중 (파일 내용 해시, 파일당 16 MB 상한)",
+    )
     evidence_identity = build_run_evidence_identity(
         input_root.source_path,
         input_kind=input_root.kind,
         scan_root=scan_root,
     )
     fingerprint_root = input_root.root_path
-    current_fingerprint = build_run_input_fingerprint(fingerprint_root, evidence_identity=evidence_identity)
+    current_fingerprint = build_run_input_fingerprint(
+        fingerprint_root, evidence_identity=evidence_identity, live_listing=live_fingerprint_listing
+    )
     replay_comparison = None
     if replay_of:
         replay_comparison = compare_replay_input_fingerprint(replay_of, current_fingerprint)
@@ -924,8 +961,10 @@ def _run_triage_stages(
         current_fingerprint,
     )
     resume_disabled_reason = ""
-    effective_resume = resume
-    if resume and stage_reuse_blocked and not fingerprint_changed:
+    effective_resume = resume and not live_fingerprint_listing
+    if resume and live_fingerprint_listing:
+        resume_disabled_reason = "metadata-only fingerprint cannot prove evidence content"
+    if effective_resume and stage_reuse_blocked and not fingerprint_changed:
         resume_disabled_reason = (
             "previous run plan did not end complete (partial/cancelled/failed/interrupted); "
             "stage outputs are rebuilt, completed provider outputs are reused"
@@ -972,8 +1011,18 @@ def _run_triage_stages(
     # prior files/artifact stage rows instead of being recollected.
     evidence_delta: dict[str, object] | None = None
     evidence_delta_context: EvidenceDeltaContext | None = None
-    if resume and fingerprint_changed and previous_fingerprint:
+    if resume and not live_fingerprint_listing and fingerprint_changed and previous_fingerprint:
         evidence_delta = build_evidence_delta(previous_fingerprint, current_fingerprint)
+        # WHY: The in-process digest cache keys on size/mtime/inode/device, which an in-place rewrite can
+        # keep; the content fingerprint proved these paths changed, so any source-tree recollection
+        # (media with sidecars, unusable deltas) must read their current bytes. relative_path folds "\\"
+        # into "/", so the cache key of a POSIX name containing a backslash needs relative_path_exact.
+        delta_paths = {str(path) for key in ("added", "changed") for path in evidence_delta.get(key) or []}
+        invalidate_hash_cache_paths(
+            fingerprint_root / str(record.get("relative_path_exact") or record["relative_path"])
+            for record in current_fingerprint.get("files") or []
+            if isinstance(record, Mapping) and record.get("relative_path") in delta_paths
+        )
         if evidence_delta.get("usable"):
             blockers = [str(item) for item in evidence_delta.get("blockers") or []]
             scope_manifest = materialize_delta_scope(
@@ -1076,14 +1125,21 @@ def _run_triage_stages(
         reuse_bindings=stage_bindings,
     )
     write_result(artifact_scheduler_manifest, scheduler_path)
-    for kind in profile.artifacts_kinds:
+    for kind in RUN_PROFILES[normalized_mode].artifacts_kinds:
         if kind not in artifact_results:
-            # Skipped or cancelled by the run plan before it started: no output.
             planned = stage_planned_out(kind) or ("skipped", "")
+            artifact_path = artifacts_dir / f"rapidtriage-artifacts-{kind}.json"
+            if planned == ("skipped", REASON_OPTION_OFF):
+                # WHY: plan and receipt record the disabled option, but there is no collection checkpoint.
+                payload = planned_out_artifact_payload(input_root, kind, artifact_records_path(artifact_path))
+                write_result(payload, artifact_path)
+                artifact_outputs[kind] = artifact_path
+                artifact_payloads[kind] = payload
+                continue
             record_run_checkpoint(
                 checkpoint_records,
                 f"artifacts-{kind}",
-                artifacts_dir / f"rapidtriage-artifacts-{kind}.json",
+                artifact_path,
                 reused=False,
                 plan_status=planned[0],
                 plan_reason=planned[1],
@@ -1667,6 +1723,7 @@ def _run_triage_stages(
             "max_file_count": max_file_count,
             "memory_cap_bytes": effective_memory_cap,
             "memory_cap_source": memory_cap_source(memory_cap_bytes),
+            "media_hash_profile": collector_options["media-image"]["media_hash_profile"],
             "overwrite": overwrite,
             "resume": resume,
             "extract": extract_enabled,
@@ -1677,6 +1734,7 @@ def _run_triage_stages(
             "known_good_max_hash_bytes": known_good_max_hash_bytes,
             "skip_groups": list(skip_groups),
             "skip_tasks": list(skip_tasks),
+            "memory_residue": final_plan["options"]["memory_residue"],
             "reused_outputs": sorted(reused_outputs),
             "delta_applied_outputs": sorted(delta_applied_outputs),
             "evidence_delta": evidence_delta_manifest or {},
@@ -1810,11 +1868,19 @@ def _run_triage_stages(
     ]
     approved_image_identity = (approved_inputs or {}).get(str(image_result.source_path)) if image_result else None
     rule_record = rule_set.source_record if rule_set else None
+    media_profile = collector_options["media-image"]["media_hash_profile"]
     audit_payload = write_audit_record(
         audit_output,
         command="run",
+        media_hash_files=media_hash_audit_files(
+            artifact_payloads.get("media-image", {}),
+            payload_path=artifact_outputs.get("media-image"),
+            reused="artifacts-media-image" in reused_outputs,
+        ),
         options={
             "mode": normalized_mode,
+            "media_hash_profile": media_profile,
+            "image_video_hash_algorithms": list(MEDIA_HASH_ALGORITHMS_BY_PROFILE[media_profile]),
             "output_dir": str(output_dir),
             "input_kind": input_root.kind,
             "scan_scope_root": str(scan_input_root.root_path),
@@ -1830,6 +1896,7 @@ def _run_triage_stages(
             "resume": resume,
             "resume_effective": effective_resume,
             "resume_disabled_reason": resume_disabled_reason,
+            "fingerprint_listing": current_fingerprint["listing"],
             "extract": extract_enabled,
             "known_good_hash_feeds": [str(path) for path in known_good_hash_feeds],
             # Path, SHA-256, size and the archived copy of each feed revision used.
@@ -1846,6 +1913,7 @@ def _run_triage_stages(
             "reused_outputs": sorted(reused_outputs),
             "skip_groups": list(skip_groups),
             "skip_tasks": list(skip_tasks),
+            "memory_residue": final_plan["options"]["memory_residue"],
             "plan_control": plan_control_requests(final_plan),
             "plan_outcome": (final_plan or {}).get("outcome"),
             "image_source": str(image_result.source_path) if image_result else None,
@@ -2227,26 +2295,47 @@ def run_stage_reuse_bindings(
         else None
     )
     options_by_kind = {str(kind): dict(value) for kind, value in (collector_options or {}).items()}
+    media_options = options_by_kind.get("media-image", {})
+    if media_options.get("media_hash_profile") == "full":
+        # WHY: the original three-digest format had no explicit profile option.
+        del media_options["media_hash_profile"]
+        if not media_options:
+            del options_by_kind["media-image"]
+    elif media_options.get("media_hash_profile") == "evidence":
+        # WHY: the first evidence profile recorded only SHA-256 under the same name.
+        media_options["image_video_algorithms"] = MEDIA_HASH_ALGORITHMS_BY_PROFILE["evidence"]
+        # WHY: older checkpoints reported rejected headers as metadata-only evidence.
+        media_options["image_header_policy"] = "distinguish-unreadable-v2"
     common = {"mode": mode, "input_kind": input_kind, "rule_set": rules}
     docs = {**common, "max_file_count": max_file_count}
+    if MEMORY_RESIDUE_TASK not in artifact_kinds:
+        docs["memory_residue"] = False  # WHY: the document manifest includes memory-residue evidence counts.
     files = {**docs, "known_good": dict(known_good), "fuzzy_comparison_version": 2}
+    # WHY: only checkpoints that consume document search evidence depend on its text recipe.
+    office_search_semantics = {"office_search_text_version": OFFICE_SEARCH_TEXT_VERSION}
+    doc_search = {**docs, **office_search_semantics}
+    # WHY: media evidence field semantics are part of the media stage's checkpoint identity.
+    media_semantics = {"media_semantics": DERIVED_SEMANTICS_VERSION} if "media-image" in artifact_kinds else {}
     stage_options: dict[str, Mapping[str, object]] = {
         f"artifacts-{kind}": {
             "kind": kind,
             "input_kind": input_kind,
             "rule_set": rules,
             "collector_options": options_by_kind.get(kind, {}),
+            **(media_semantics if kind == "media-image" else {}),
         }
         for kind in artifact_kinds
     }
-    manifest = {**common, "artifact_kinds": list(artifact_kinds), "collector_options": options_by_kind}
-    downstream = {**files, "manifest": manifest}
+    manifest = {
+        **common, "artifact_kinds": list(artifact_kinds), "collector_options": options_by_kind, **media_semantics,
+    }
+    downstream = {**files, "manifest": manifest, **office_search_semantics}
     stage_options.update(
         {
             "manifest": manifest,
-            "docs": docs,
+            "docs": doc_search,
             "files": files,
-            "docs-extract": {**docs, "extract": dict(extract)},
+            "docs-extract": {**doc_search, "extract": dict(extract)},
             "files-extract": {**files, "extract": dict(extract)},
             "timeline": downstream,
             "indicators": downstream,
@@ -2373,7 +2462,9 @@ def collect_artifact_stages(
                     duration_ms=0,
                 )
             )
-        elif reusable is not None and delta is not None:
+        elif reusable is not None and delta is not None and not (
+            kind == "media-image" and media_delta_needs_source_tree(delta)
+        ):
             delta_pending.append((kind, artifact_path, reusable))
         else:
             pending.append((kind, artifact_path))

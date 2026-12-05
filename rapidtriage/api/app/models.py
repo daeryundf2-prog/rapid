@@ -26,12 +26,14 @@ class RunCreateRequest(BaseModel):
     resume: bool = False
     extract: bool = False
     known_good_hash_feeds: list[str] = Field(default_factory=list)
+    media_hash_profile: Literal["evidence", "full"] | None = None
     hide_known_good: bool = False
     known_good_max_hash_bytes: int = Field(DEFAULT_KNOWN_GOOD_MAX_HASH_BYTES, ge=0)
     wait: bool = False
     #: Run plan groups/tasks left out before the run starts (``GET /api/run-plan/preview`` ids).
     skip_groups: list[str] = Field(default_factory=list, max_length=64)
     skip_tasks: list[str] = Field(default_factory=list, max_length=256)
+    memory_residue: bool | None = None
 
 
 class RunRetryRequest(BaseModel):

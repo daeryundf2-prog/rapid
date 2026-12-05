@@ -208,6 +208,8 @@ export interface RowConditionFilters extends ClockConditions {
   partial?: boolean;
   content?: readonly string[];
   geo?: string;
+  /** WHY: `/timeline?family=` is resolved by the evidence listing, not this client predicate. */
+  family?: readonly string[];
 }
 
 /** Client check of the clock / 부분 결과 / 콘텐츠 유형 / 위치 conditions (the time range is checked by the caller). */
@@ -229,7 +231,7 @@ export function rowMatchesConditions(row: GridRow, filters: RowConditionFilters,
   return true;
 }
 
-/** Fraction digits that Date.parse discards, including trailing zeros that specify precision. */
+/** WHY: Date.parse discards timestamp digits that distinguish two bounds in the same millisecond. */
 function subMillisecondDigits(value: string | undefined): string {
   return /:\d{2}\.\d{3}(\d+)/.exec(value ?? "")?.[1] ?? "";
 }
@@ -310,8 +312,8 @@ export function serverUpperBound(value: string | undefined): string | undefined 
 export type ServerConditionParams = Record<string, string | string[]>;
 
 /**
- * Query parameters of the row conditions a listing applies server-side. `geo` only where the
- * listing supports it (`/artifacts`); `tz` only with a clock condition.
+ * WHY: Filters follow the collection schema: `geo` only on `/artifacts`, `family` only on
+ * `/timeline` and `tz` only for a clock condition.
  */
 export function serverConditionParams(
   filters: RowConditionFilters & { from?: string; to?: string },
@@ -325,14 +327,14 @@ export function serverConditionParams(
     const to = serverUpperBound(range.to);
     if (from) params.from = from;
     if (to && range.to) {
-      // A chart selection stores an inclusive millisecond. The timeline API's fractional
-      // upper bound is inclusive to one microsecond. Carry the whole selected unit.
-      const unit = boundUnitMs(range.to);
-      if (options.timeline && !subMillisecondDigits(range.to) && unit !== 1_000 && unit !== 60_000) {
-        const lastMs = Date.parse(range.to) + unit - 1;
-        params.to = new Date(lastMs).toISOString().replace(/Z$/, "999Z");
-      } else {
-        params.to = to;
+      params.to = to;
+      if (options.timeline) {
+        const unit = boundUnitMs(range.to);
+        const end = Date.parse(to);
+        // WHY: A whole-unit or millisecond `to` (bar end, cursor span) covers the 100 ns FILETIME timestamp digits of its last millisecond.
+        if (unit > 1 || !subMillisecondDigits(range.to)) {
+          params.to = new Date(end + unit - 1).toISOString().replace(/Z$/, "999Z");
+        }
       }
     }
   }
@@ -346,6 +348,7 @@ export function serverConditionParams(
   if (filters.partial) params.partial = "1";
   if (filters.content?.length) params.content = [...filters.content];
   if (options.geo && parseGeo(filters.geo)) params.geo = filters.geo as string;
+  if (options.timeline && filters.family?.length) params.family = [...filters.family];
   return params;
 }
 

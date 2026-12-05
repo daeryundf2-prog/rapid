@@ -2,6 +2,7 @@ import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetAppStore, useAppStore } from "../../state/store";
 import { mockFetch, type RecordedCall, renderWithQuery } from "../case/testUtils";
+import { serverUpperBound } from "../filters/rowConditions";
 import { CaseDashboard } from "./CaseDashboard";
 import { KEYWORD_COUNT_LIMIT } from "./cards";
 
@@ -455,7 +456,8 @@ describe("CaseDashboard 사건 개요 (F6/F7/F9)", () => {
     const route = useAppStore.getState().route;
     expect(route.collection).toBe("timeline");
     expect(route.from).toBe("2026-10-12T00:00:00.000Z");
-    expect(route.to).toBe("2026-10-12T23:59:59.999Z");
+    // WHY: A second-precision upper bound includes fractional timestamps in the day's final second.
+    expect(serverUpperBound(route.to)).toBe("2026-10-12T23:59:59Z");
   });
 
   it("replaces the numbers with the failure and a way out when processing failed", async () => {

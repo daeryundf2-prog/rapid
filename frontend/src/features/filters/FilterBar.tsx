@@ -13,10 +13,12 @@ import { VerdictShape } from "../../components/VerdictGlyph";
 import type { ReviewStatus } from "../../contracts/collection";
 import { Icon } from "../../icons";
 import { useTimezone } from "../../state/hooks";
+import { useAppStore } from "../../state/store";
 import { zoneName } from "../../utils/time";
 import { type Grade, useCatalog } from "../flags/catalog";
 import { REVIEW_LABELS } from "../grid/columns/common";
 import { DEFAULT_PRESET, DENSITY_LABELS, type Density, type GridPreset, PRESET_LABELS } from "../grid/types";
+import { CaseQuickRanges } from "./CaseQuickRanges";
 import { ClockSection, IncidentRange, ResultSection } from "./ConditionSections";
 import {
   recentRanges,
@@ -29,17 +31,7 @@ import {
 } from "./conditionMemory";
 import { useConditionPanel } from "./conditionPanel";
 import { FilterDateTime } from "./FilterDateTime";
-import {
-  activeChips,
-  activePreset,
-  type FilterChip,
-  hasActiveFilters,
-  presetRange,
-  removeChip,
-  TIME_PRESET_LABELS,
-  type TimePreset,
-  timeRangeText,
-} from "./filterModel";
+import { activeChips, type FilterChip, hasActiveFilters, removeChip, timeRangeText } from "./filterModel";
 import { type FilterReport, useFilterStore } from "./filterStore";
 import { orderedRange } from "./rowConditions";
 import "./filters.css";
@@ -149,7 +141,6 @@ function FilterPopoverBody({ tagListId }: { tagListId: string }) {
   const typeCounts = useFilterStore((s) => s.typeCounts);
   const [typeQuery, setTypeQuery] = useState("");
   const { timezone } = useTimezone();
-  const preset = activePreset(filters, timezone);
   const { reversed } = orderedRange(filters.from, filters.to);
   useEffect(() => {
     if (reversed) announce(REVERSED_RANGE_MESSAGE);
@@ -161,20 +152,7 @@ function FilterPopoverBody({ tagListId }: { tagListId: string }) {
       <fieldset className="popover-section" aria-label="시간 범위">
         {/* The inputs read and show the display zone, like the grid's 시각 column. */}
         <legend className="popover-title">시간 범위 ({zoneName(timezone)})</legend>
-        <div className="segmented filter-segment">
-          {(Object.keys(TIME_PRESET_LABELS) as TimePreset[]).map((id) => (
-            <button
-              key={id}
-              type="button"
-              aria-pressed={preset === id}
-              onClick={() =>
-                preset === id ? patch({ from: undefined, to: undefined }) : patch(presetRange(id, timezone))
-              }
-            >
-              {TIME_PRESET_LABELS[id]}
-            </button>
-          ))}
-        </div>
+        <CaseQuickRanges />
         <IncidentRange />
         <RecentRanges onPick={(range) => patch({ from: range.from, to: range.to })} />
         {/* One column (review #10): a datetime field needs the popover's full width. */}
@@ -417,6 +395,8 @@ function RecentRanges({ onPick }: { onPick: (range: TimeRange) => void }) {
 /** Saved condition sets (U-F8 "조건 저장"): apply one, or delete it. */
 function SavedConditions({ onApply }: { onApply: (saved: SavedCondition) => void }) {
   const [list, setList] = useState(savedConditions);
+  const onTimeline = useAppStore((s) => s.route.collection === "timeline");
+  const noteId = useId();
   useEffect(() => {
     const refresh = () => setList(savedConditions());
     window.addEventListener("rapidtriage:conditions-saved", refresh);
@@ -427,21 +407,34 @@ function SavedConditions({ onApply }: { onApply: (saved: SavedCondition) => void
     <fieldset className="popover-section" aria-label="저장한 조건">
       <legend className="popover-title">저장한 조건</legend>
       <ul className="filter-saved">
-        {list.map((saved) => (
-          <li key={saved.name} className="filter-saved-item">
-            <button type="button" className="grid-btn grid-btn-quiet" onClick={() => onApply(saved)}>
-              {saved.name}
-            </button>
-            <button
-              type="button"
-              className="chip-remove"
-              aria-label={`${saved.name} 저장한 조건 삭제`}
-              onClick={() => setList(removeSavedCondition(saved.name))}
-            >
-              <Icon name="close" />
-            </button>
-          </li>
-        ))}
+        {list.map((saved, index) => {
+          const familyOff = !onTimeline && Boolean(saved.filters.family?.length);
+          return (
+            <li key={saved.name} className="filter-saved-item">
+              <button
+                type="button"
+                className="grid-btn grid-btn-quiet"
+                aria-describedby={familyOff ? `${noteId}-${index}` : undefined}
+                onClick={() => onApply(saved)}
+              >
+                {saved.name}
+              </button>
+              {familyOff ? (
+                <span id={`${noteId}-${index}`} className="filter-empty">
+                  계열 조건은 타임라인에서만 적용됩니다
+                </span>
+              ) : null}
+              <button
+                type="button"
+                className="chip-remove"
+                aria-label={`${saved.name} 저장한 조건 삭제`}
+                onClick={() => setList(removeSavedCondition(saved.name))}
+              >
+                <Icon name="close" />
+              </button>
+            </li>
+          );
+        })}
       </ul>
     </fieldset>
   );
@@ -722,7 +715,6 @@ export function FilterBar(props: FilterBarProps) {
             // Opens leftwards from the button: the grid pane clips anything past its right edge.
             align="start"
             className="filter-popover"
-            // Opening lands on the heading, not on "오늘" (review #10): one Tab reaches the presets.
             initialFocus=".filter-popover-title"
           >
             <h2 className="filter-popover-title" tabIndex={-1}>
@@ -733,8 +725,17 @@ export function FilterBar(props: FilterBarProps) {
             {variant === "explore" ? (
               <SavedConditions
                 onApply={(saved) => {
-                  setFilters({ ...saved.filters, columns: filters.columns });
-                  announce(`저장한 조건을 적용했습니다: ${saved.name}`);
+                  // WHY: Only the timeline listing schema supports `family`; retaining it elsewhere would show an unapplied filter.
+                  const offTimeline = useAppStore.getState().route.collection !== "timeline";
+                  const dropFamily = offTimeline && Boolean(saved.filters.family?.length);
+                  setFilters({
+                    ...saved.filters,
+                    columns: filters.columns,
+                    ...(dropFamily ? { family: undefined } : {}),
+                  });
+                  announce(
+                    `저장한 조건을 적용했습니다: ${saved.name}${dropFamily ? " (계열 조건은 타임라인에서만 적용됩니다)" : ""}`,
+                  );
                 }}
               />
             ) : null}

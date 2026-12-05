@@ -150,7 +150,11 @@ export function RunDialog({
           }
         />
 
-        <RunPlanGroupsField form={form} onChange={(skipGroups) => set("skipGroups", skipGroups)} />
+        <RunPlanGroupsField
+          form={form}
+          onChange={(skipGroups) => set("skipGroups", skipGroups)}
+          onMemoryResidueChange={(enabled) => set("memoryResidue", enabled)}
+        />
 
         {submitError && <ErrorText>{submitError}</ErrorText>}
         <div className="case-actions">

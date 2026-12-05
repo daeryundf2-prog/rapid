@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import os
+import plistlib
 import sqlite3
 import struct
 import tempfile
@@ -11,6 +12,7 @@ import unittest
 import wave
 import zipfile
 import zlib
+from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlparse
@@ -274,6 +276,294 @@ class RapidTriageApiTests(unittest.TestCase):
         self.assertTrue(resumed_payload["summary"]["sqlite_resume_requested"])
         self.assertEqual(resumed_payload["matches"][0]["row_number"], 100_001)
         self.assertEqual(resumed_payload["matches"][0]["source_viewer_locator"]["offset"], 100_000)
+
+    def test_property_list_preview_decodes_xml_and_binary_key_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "settings.plist"
+            for encoding in (plistlib.FMT_XML, plistlib.FMT_BINARY):
+                with self.subTest(encoding=encoding):
+                    path.write_bytes(plistlib.dumps({"Nested": {"Enabled": True}, "Data": b"\x00\x01"}, fmt=encoding))
+
+                    preview = build_source_preview("run-1", path)
+
+                    self.assertEqual(preview["viewer_metadata"]["source_format"], "plist")
+                    self.assertIn('$["Nested"]["Enabled"]: True', preview["text"])
+                    self.assertIn('$["Data"]: 이진 데이터 (2바이트)', preview["text"])
+
+    def test_property_list_preview_keeps_shared_binary_container_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "settings.plist"
+            shared = [{"Enabled": True}]
+            path.write_bytes(plistlib.dumps({"Home": shared, "Work": shared}, fmt=plistlib.FMT_BINARY))
+
+            preview = build_source_preview("run-1", path)
+
+            self.assertFalse(preview["redacted"])
+            self.assertIn('$["Home"][0]["Enabled"]: True', preview["text"])
+            self.assertIn('$["Work"][0]["Enabled"]: True', preview["text"])
+
+    def test_property_list_preview_labels_dates_as_utc(self) -> None:
+        # WHY: plistlib returns naive datetimes that represent UTC; without a label they read as local time.
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "settings.plist"
+            for encoding in (plistlib.FMT_XML, plistlib.FMT_BINARY):
+                with self.subTest(encoding=encoding):
+                    path.write_bytes(plistlib.dumps({"LastLogin": datetime(2025, 5, 27, 1, 51, 29)}, fmt=encoding))
+
+                    preview = build_source_preview("run-1", path)
+
+                    self.assertIn('$["LastLogin"]: 날짜 2025-05-27T01:51:29Z (UTC)', preview["text"])
+
+    def test_property_list_preview_withholds_protected_store_contents(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "Microsoft" / "Credentials" / "settings.plist"
+            path.parent.mkdir(parents=True)
+            path.write_bytes(plistlib.dumps({"Fixture": 123}, fmt=plistlib.FMT_BINARY))
+
+            preview = build_source_preview("run-1", path)
+
+        self.assertTrue(preview["redacted"])
+        self.assertNotIn("Fixture", str(preview["text"]))
+        self.assertNotIn("123", str(preview["text"]))
+
+    def test_property_list_preview_handles_invalid_dates_as_unavailable(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "settings.plist"
+            path.write_text('<plist version="1.0"><date>unknown</date></plist>', encoding="utf-8")
+
+            preview = build_source_preview("run-1", path)
+
+        self.assertEqual(preview["preview_type"], "binary")
+
+    def test_property_list_preview_guards_report_limits_and_still_withhold_secrets(self) -> None:
+        def bplist(objects: list[bytes], ref_size: int) -> bytes:
+            out = bytearray(b"bplist00")
+            offsets = []
+            for item in objects:
+                offsets.append(len(out))
+                out += item
+            table = len(out)
+            for offset in offsets:
+                out += struct.pack(">I", offset)
+            return bytes(out + b"\x00" * 6 + bytes([4, ref_size]) + struct.pack(">QQQ", len(objects), 0, table))
+
+        def array(refs: list[int]) -> bytes:
+            return b"\xaf\x11" + struct.pack(">H", len(refs)) + b"".join(struct.pack(">H", ref) for ref in refs)
+
+        def string(text: str) -> bytes:
+            return b"\x5f\x10" + bytes([len(text)]) + text.encode("ascii")
+
+        key = "000011-000022-000033-000044-000055-000066-000077-000088"
+        harmless = {
+            "cycle": (bplist([b"\xa1\x00"], 1), "cyclic"),
+            "shared fan-out": (bplist([array([1] * 2300), array([2] * 2300), b"\x40"], 2), "values"),
+            "shared text fan-out": (bplist([array([1] * 2300), array([2] * 2300), string("y" * 55)], 2), "bytes"),
+        }
+        secret = {
+            "cycle holding a key": bplist([b"\xa2\x00\x01", string(key)], 1),
+            "shared fan-out of a key": bplist([array([1] * 2300), array([2] * 2300), string(key)], 2),
+            "key after a text fan-out": bplist([array([1, 3]), array([2] * 2300), array([4] * 2300), string(key), string("y" * 55)], 2),
+            "password split after a fan-out": bplist(
+                [array([1, 3]), array([2] * 2300), array([7] * 2300), array([4, 5, 6]), string("<Pass>"), string("QZJQZJ"), string("</Pass>"), b"\x40"], 2,
+            ),
+        }
+        with tempfile.TemporaryDirectory() as temp:
+            for name, (data, message) in harmless.items():
+                with self.subTest(name):
+                    path = Path(temp) / f"{name}.plist"
+                    path.write_bytes(data)
+
+                    preview = build_source_preview("run-1", path)
+
+                    self.assertEqual(preview["preview_type"], "binary")
+                    self.assertFalse(preview.get("redacted"))
+                    self.assertIn(message, str(preview["message"]))
+            for name, data in secret.items():
+                with self.subTest(name):
+                    path = Path(temp) / f"{name}.plist"
+                    path.write_bytes(data)
+
+                    preview = build_source_preview("run-1", path)
+
+                    self.assertEqual(preview["preview_type"], "text")
+                    self.assertTrue(preview["redacted"])
+                    self.assertNotIn("000033", json.dumps(preview))
+                    self.assertNotIn("QZJQZJ", json.dumps(preview))
+
+    def test_property_list_guard_never_hands_the_expanded_text_to_the_redactor(self) -> None:
+        from rapidtriage.api.app import previews
+
+        def bplist(objects: list[bytes]) -> bytes:
+            out = bytearray(b"bplist00")
+            offsets = []
+            for item in objects:
+                offsets.append(len(out))
+                out += item
+            table = len(out)
+            for offset in offsets:
+                out += struct.pack(">I", offset)
+            return bytes(out + b"\x00" * 6 + bytes([4, 2]) + struct.pack(">QQQ", len(objects), 0, table))
+
+        def array(refs: list[int]) -> bytes:
+            return b"\xaf\x11" + struct.pack(">H", len(refs)) + b"".join(struct.pack(">H", ref) for ref in refs)
+
+        redact = previews.redact_document_text
+        seen: list[int] = []
+
+        def bounded(path: Path, text: str) -> str:
+            seen.append(len(text))
+            if len(text) > 64 * 1024:
+                raise AssertionError(f"{len(text)} characters of fan-out text handed to the redactor")
+            return redact(path, text)
+
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "open-pass.plist"
+            path.write_bytes(bplist([array([1] * 2300), array([2] * 2300), b"\x56<Pass>"]))
+            with patch.object(previews, "redact_document_text", bounded):
+                preview = previews.build_plist_preview(path)
+        self.assertEqual(preview["preview_type"], "binary")
+        self.assertIn("bytes", str(preview["message"]))
+        self.assertTrue(seen)
+
+    def test_property_list_guard_checks_each_repeated_string_object_once(self) -> None:
+        from rapidtriage.api.app import previews
+
+        def bplist(objects: list[bytes]) -> bytes:
+            out = bytearray(b"bplist00")
+            offsets = []
+            for item in objects:
+                offsets.append(len(out))
+                out += item
+            table = len(out)
+            for offset in offsets:
+                out += struct.pack(">I", offset)
+            return bytes(out + b"\x00" * 6 + bytes([4, 2]) + struct.pack(">QQQ", len(objects), 0, table))
+
+        redact = previews.redact_document_text
+        seen: list[int] = []
+
+        def bounded(path: Path, text: str) -> str:
+            seen.append(len(text))
+            if len(text) > 64 * 1024:
+                raise AssertionError(f"{len(text)} characters of repeated-reference text handed to the redactor")
+            return redact(path, text)
+
+        # WHY: 2,300 references to one 3,000-byte string trip the text guard; the once-per-object evidence
+        # check must not rebuild the 6.9 M characters those references expand to.
+        flat = b"\xaf\x11" + struct.pack(">H", 2300) + struct.pack(">H", 1) * 2300
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "repeated.plist"
+            path.write_bytes(bplist([flat, b"\x5f\x11" + struct.pack(">H", 3000) + b"y" * 3000]))
+            with patch.object(previews, "redact_document_text", bounded):
+                preview = previews.build_plist_preview(path)
+        self.assertEqual(preview["preview_type"], "binary")
+        self.assertIn("bytes", str(preview["message"]))
+        self.assertTrue(seen)
+
+    def test_property_list_parse_failure_message_never_quotes_decoded_evidence(self) -> None:
+        key = "-".join(["110011"] * 8)
+        head = '<?xml version="1.0"?><plist version="1.0">'
+        cases = {
+            "integer split by a comment": f"{head}<integer>{key[:27]}<!---->{key[27:]}</integer></plist>",
+            "real split by a comment": f"{head}<real>{key[:27]}<!---->{key[27:]}</real></plist>",
+            "dangling key split by a comment": f"{head}<dict><key>{key[:27]}<!---->{key[27:]}</key></dict></plist>",
+            "integer behind a character reference": f"{head}<integer>&#49;{key[1:]}</integer></plist>",
+            "escaped password element": f"{head}<dict><key>&lt;Pass&gt;hunter2&lt;/Pass&gt;</key></dict></plist>",
+        }
+        with tempfile.TemporaryDirectory() as temp:
+            for name, document in cases.items():
+                with self.subTest(name):
+                    path = Path(temp) / "settings.plist"
+                    path.write_text(document, encoding="utf-8")
+
+                    preview = build_source_preview("run-1", path)
+
+                    self.assertEqual(preview["preview_type"], "binary")
+                    self.assertIn("parse failed", str(preview["message"]))
+                    self.assertNotIn("110011", json.dumps(preview))
+                    self.assertNotIn("hunter2", json.dumps(preview))
+
+    def test_property_list_secret_check_reads_each_key_before_its_value(self) -> None:
+        def bplist(objects: list[bytes]) -> bytes:
+            out = bytearray(b"bplist00")
+            offsets = []
+            for item in objects:
+                offsets.append(len(out))
+                out += item
+            table = len(out)
+            for offset in offsets:
+                out += struct.pack(">I", offset)
+            return bytes(out + b"\x00" * 6 + bytes([4, 2]) + struct.pack(">QQQ", len(objects), 0, table))
+
+        def array(refs: list[int]) -> bytes:
+            return b"\xaf\x11" + struct.pack(">H", len(refs)) + b"".join(struct.pack(">H", ref) for ref in refs)
+
+        def string(text: str) -> bytes:
+            return b"\x5f\x10" + bytes([len(text)]) + text.encode("ascii")
+
+        pair = {"<Pass>": "QZJQZJ</Pass>"}
+        plists = {
+            "dictionary": plistlib.dumps(pair, fmt=plistlib.FMT_BINARY),
+            "dictionary after a fan-out": bplist(
+                [array([1, 3]), array([2] * 2300), array([6] * 2300), b"\xd1\x00\x04\x00\x05", string("<Pass>"), string("QZJQZJ</Pass>"), b"\x40"],
+            ),
+        }
+        with tempfile.TemporaryDirectory() as temp:
+            for name, data in plists.items():
+                with self.subTest(name):
+                    path = Path(temp) / f"{name}.plist"
+                    path.write_bytes(data)
+
+                    preview = build_source_preview("run-1", path)
+
+                    self.assertTrue(preview["redacted"])
+                    self.assertNotIn("QZJQZJ", json.dumps(preview))
+
+    def test_property_list_secret_split_across_two_values_of_one_dictionary_is_withheld(self) -> None:
+        groups = ["000011", "000022", "000033", "000044", "000055", "000066", "000077", "000088"]
+        pair = {"a": "-".join(groups[:4]), "b": "-".join(groups[4:])}
+        with tempfile.TemporaryDirectory() as temp:
+            for fmt in (plistlib.FMT_XML, plistlib.FMT_BINARY):
+                with self.subTest(fmt.name):
+                    path = Path(temp) / f"{fmt.name}.plist"
+                    path.write_bytes(plistlib.dumps(pair, fmt=fmt))
+
+                    preview = build_source_preview("run-1", path)
+
+                    self.assertTrue(preview["redacted"])
+                    self.assertNotIn("000044", json.dumps(preview))
+
+    def test_jsonl_preview_keeps_physical_line_numbers_and_discloses_invalid_records(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "events.jsonl"
+            path.write_text('{"event":"ok\u2028still one line"}\nnot-json\n\n{"duration":3}\n', encoding="utf-8")
+
+            preview = build_source_preview("run-1", path)
+
+        self.assertEqual(preview["json"]["line_info"], {
+            "records": [{"line": 1, "keys": ["event"]}, {"line": 4, "keys": ["duration"]}],
+            "invalid_count": 1,
+            "invalid_lines": [2],
+        })
+
+    def test_redacted_jsonl_preview_stays_structured_without_source_line_numbers(self) -> None:
+        # WHY: Masking a multiline PEM block shifts JSONL line numbers away from those of the source records.
+        pem = "-----BEGIN RSA PRIVATE KEY-----\n" + "QUJD" * 20 + "\n-----END RSA PRIVATE KEY-----"
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "events.jsonl"
+            path.write_text(f'{{"event":"ok"}}\n{pem}\nnot-json\n{{"duration":3}}\n', encoding="utf-8")
+
+            preview = build_source_preview("run-1", path)
+
+        self.assertEqual(preview["preview_type"], "json")
+        self.assertTrue(preview["redacted"])
+        self.assertEqual(preview["viewer_metadata"]["strategy"], "redacted-jsonl-text")
+        self.assertNotIn("QUJD" * 20, json.dumps(preview))
+        self.assertEqual(preview["json"]["line_info"], {"invalid_count": preview["json"]["summary"]["error_count"]})
+        summary = preview["json"]["summary"]
+        self.assertTrue(summary["rows"])
+        self.assertTrue(all(set(item) == {"value"} for item in summary["rows"]))
+        self.assertTrue(all("line" not in item for item in summary["errors"]))
 
     def test_source_preview_opens_zip_entry_locator_without_extraction(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
