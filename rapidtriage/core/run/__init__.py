@@ -1015,11 +1015,13 @@ def _run_triage_stages(
         evidence_delta = build_evidence_delta(previous_fingerprint, current_fingerprint)
         # WHY: The in-process digest cache keys on size/mtime/inode/device, which an in-place rewrite can
         # keep; the content fingerprint proved these paths changed, so any source-tree recollection
-        # (media with sidecars, unusable deltas) must read their current bytes.
+        # (media with sidecars, unusable deltas) must read their current bytes. relative_path folds "\\"
+        # into "/", so the cache key of a POSIX name containing a backslash needs relative_path_exact.
+        delta_paths = {str(path) for key in ("added", "changed") for path in evidence_delta.get(key) or []}
         invalidate_hash_cache_paths(
-            fingerprint_root / str(path)
-            for key in ("added", "changed")
-            for path in evidence_delta.get(key) or []
+            fingerprint_root / str(record.get("relative_path_exact") or record["relative_path"])
+            for record in current_fingerprint.get("files") or []
+            if isinstance(record, Mapping) and record.get("relative_path") in delta_paths
         )
         if evidence_delta.get("usable"):
             blockers = [str(item) for item in evidence_delta.get("blockers") or []]

@@ -5,6 +5,7 @@ from __future__ import annotations
 import stat
 import sys
 from collections.abc import Callable, Iterable, Iterator
+from itertools import islice
 from pathlib import Path
 
 from ..e01_extract_engine import load_extract_extension
@@ -68,24 +69,32 @@ def _directory_metadata(
             yield path, size, mtime_ns, seconds + nanos / 1_000_000_000
 
 
-def _buffer_rows(rows: Iterable[Path | FileMetadata], max_files: int) -> list[Path | FileMetadata]:
-    # WHY: The fingerprint drops an in-root alias row whose target stat fails, so only metadata
-    # rows certainly count toward the evidence cap; max_files + 1 of them prove a truncated scan.
-    buffered: list[Path | FileMetadata] = []
-    counted = 0
-    for row in rows:
-        buffered.append(row)
-        if not isinstance(row, Path):
-            counted += 1
-            if counted > max_files:
-                break
-    return buffered
+def _buffered_then_lazy(
+    buffered: list[Path | FileMetadata],
+    rows: Iterator[Path | FileMetadata],
+    stats: WalkStats,
+    selection: dict[str, str | int],
+) -> Iterator[Path | FileMetadata]:
+    # WHY: The fingerprint drops an in-root alias row whose target stat fails and then asks for
+    # one more native row, so the truncation marker for evidence beyond the cap survives
+    # without enumerating rows the cap never reaches.
+    yield from buffered
+    try:
+        for row in rows:
+            selection["unreadable_dirs"] = stats.unreadable_dirs
+            yield row
+    finally:
+        selection["unreadable_dirs"] = stats.unreadable_dirs
 
 
 def fingerprint_metadata(
     root: Path, live: bool, max_files: int
 ) -> tuple[Iterable[Path | FileMetadata], dict[str, str | int]]:
-    """Restart a failed native enumeration from the root before publishing any rows."""
+    """Restart a failed native enumeration from the root before publishing any rows.
+
+    Rows past the first ``max_files + 1`` are listed only on demand; a native error there
+    reaches the caller, which records the scan as truncated.
+    """
     selection: dict[str, str | int] = {"backend": "walk", "reason": "default", "requested": "live" if live else "walk"}
     walk = _walk_paths(root)
     if not live:
@@ -106,7 +115,12 @@ def fingerprint_metadata(
         rows = _directory_metadata(root, reader, stats)
         # WHY: One extra evidence row distinguishes a scan at the limit from a
         # truncated scan; buffering lets a failed native scan restart without mixing backends.
-        result = _buffer_rows(rows, max_files) if max_files > 0 else list(rows)
+        if max_files > 0:
+            result: Iterable[Path | FileMetadata] = _buffered_then_lazy(
+                list(islice(rows, max_files + 1)), rows, stats, selection
+            )
+        else:
+            result = list(rows)
     except OSError as exc:
         selection["reason"] = f"directory enumeration failed ({exc})"
         return walk, selection

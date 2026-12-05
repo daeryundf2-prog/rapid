@@ -33,6 +33,7 @@ from .files import (
     bind_fuzzy_comparison_coverage,
     duplicate_detection_assessment,
 )
+from .hash_cache import invalidate_hash_cache_paths
 
 __all__ = [
     "EVIDENCE_DELTA_MANIFEST_NAME",
@@ -269,6 +270,9 @@ def materialize_delta_scope(
             except OSError:
                 skipped.append({"relative_path": str(relative_path), "reason": "link-failed"})
                 continue
+        # WHY: The rebuilt scope path repeats the previous resume's path, inode, size and mtime (a hardlink
+        # or a copy2 of an mtime-preserving rewrite), so its cached digest may describe earlier bytes.
+        invalidate_hash_cache_paths((destination,))
         try:
             size_bytes = destination.stat().st_size
         except OSError:

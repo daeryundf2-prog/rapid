@@ -193,6 +193,52 @@ class LiveFingerprintListingTests(unittest.TestCase):
         self.assertTrue(walk["summary"]["truncated"])
         self.assertTrue(live["summary"]["truncated"])
 
+    @unittest.skipIf(os.name == "nt", "portable link fixture requires unprivileged symlinks")
+    def test_native_rows_beyond_the_cap_are_read_only_for_vanished_aliases(self):
+        # WHY: Many in-root aliases ahead of the evidence cap must not all be enumerated and
+        # buffered; only an alias whose target stat fails needs one more native row.
+        from rapidtriage.core.run import fingerprint_listing
+
+        root = self.root.parent / "aliases"
+        (root / "sub").mkdir(parents=True)
+        for name in ("a.txt", "sub/x.txt", "sub/y.txt"):
+            (root / name).write_bytes(name.encode())
+        aliases = [root / f"link-{number:03}" for number in range(50)]
+        for alias in aliases:
+            alias.symlink_to(root / "a.txt")
+        real_rows = fingerprint_listing._directory_metadata
+        real_stat = Path.stat
+        engine = Mock(list_windows_directory=directory_rows)
+        pulled: list = []
+        vanished: set[Path] = set()
+
+        def counted_rows(*args, **kwargs):
+            for row in real_rows(*args, **kwargs):
+                pulled.append(row)
+                yield row
+
+        def stat_without_targets(path, *args, **kwargs):
+            if path in vanished and kwargs.get("follow_symlinks", True):
+                raise FileNotFoundError(2, "alias target removed", str(path))
+            return real_stat(path, *args, **kwargs)
+
+        for removed in ([], aliases[:2]):
+            with self.subTest(vanished=len(removed)):
+                pulled.clear()
+                vanished.clear()
+                vanished.update(removed)
+                with patch.object(Path, "stat", stat_without_targets):
+                    walk = build_run_input_fingerprint(root, max_files=2)
+                    with patch("rapidtriage.core.run.fingerprint_listing.sys.platform", "win32"), patch(
+                        "rapidtriage.core.run.fingerprint_listing.load_extract_extension", return_value=(engine, "")
+                    ), patch.object(fingerprint_listing, "_directory_metadata", counted_rows):
+                        live = build_run_input_fingerprint(root, live_listing=True, max_files=2)
+                self.assertEqual(live["listing"]["backend"], "FindFirstFileExW")
+                self.assertEqual(fields(live), fields(walk))
+                self.assertTrue(walk["summary"]["truncated"])
+                self.assertTrue(live["summary"]["truncated"])
+                self.assertLessEqual(len(pulled), 2 + 1 + len(removed))
+
     def test_run_audit_records_selection_and_disables_resume(self):
         output = self.root.parent / "output"
         with contextlib.redirect_stdout(io.StringIO()):
