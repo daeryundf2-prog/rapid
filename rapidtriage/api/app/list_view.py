@@ -47,6 +47,7 @@ DETAILS_NESTED_KEPT: Mapping[str, frozenset[str] | None] = {
     "user_data": None,
     "binxml_event_data_values_by_name": None,
     "event_data_values_by_name": None,
+    "matched_event": frozenset({"path", "record_id"}),
     "commercial_uplift_evidence": frozenset({"source_refs"}),
 }
 
