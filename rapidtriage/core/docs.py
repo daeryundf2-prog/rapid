@@ -11,31 +11,19 @@ import re
 import struct
 import zipfile
 import zlib
-from bisect import bisect_right
 from collections import Counter
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from email import policy
 from email.message import EmailMessage
-from itertools import accumulate
 from pathlib import Path
 from typing import NamedTuple, Protocol
 from xml.etree import ElementTree as ET
 
 from ..artifacts import all_providers, collect_cached
-from ..artifacts.windows.antiforensics import (
-    RECOVERY_PASSWORD,
-    RECOVERY_PASSWORD_LOOSE,
-    is_recovery_key_text_name,
-    redact_recovery_key_text,
-    redact_recovery_passwords,
-)
+from ..artifacts.windows.antiforensics import redact_recovery_key_text
 from ..artifacts.windows.system_extras import (
-    FILEZILLA_PASS_ELEMENT,
-    PPK_PRIVATE_LINES,
-    PRIVATE_KEY_BLOCK,
-    WITHHELD_TEXT,
     is_secret_store_path,
     redact_secret_store_text,
 )
@@ -1036,8 +1024,10 @@ def extract_redacted_text(
         max_pdf_stream_decompressed_bytes=max_pdf_stream_decompressed_bytes,
         include_layout=include_layout,
     )
+    if masked:
+        return text, True
     redacted = redact_document_text(path, text)
-    return redacted, masked or redacted != text
+    return redacted, redacted != text
 
 
 def _extract_text(
@@ -1051,7 +1041,7 @@ def _extract_text(
     max_pdf_stream_decompressed_bytes: int,
     include_layout: bool,
 ) -> tuple[str, bool]:
-    """``(text, masked)``: ``masked`` when the extractor already masked secrets its layout labels would split."""
+    """``(text, masked)``: ``masked`` when the extractor returned text it already redacted."""
     if max_input_bytes > 0 and path.stat().st_size > max_input_bytes:
         raise TextExtractionTooLarge(f"{kind} file exceeds text extraction size limit")
     if kind in NATIVE_BINARY_EXTRACTORS:
@@ -1115,6 +1105,22 @@ def _check_zip_member_limits(
             raise TextExtractionTooLarge("archive expands beyond text extraction size limit")
 
 
+OFFICE_SECRET_NOTICE = "비밀값이 있어 추적 삭제·셀 위치를 구분해 표시하지 않습니다(삭제된 텍스트 포함)"
+OFFICE_FLAT_TEXT_PARTS = {
+    "docx": ("word/document.xml",),
+    "pptx": ("ppt/slides/slide",),
+    "xlsx": ("xl/sharedStrings.xml", "xl/worksheets/sheet"),
+}
+
+
+class _OfficeText(NamedTuple):
+    """One Office document's labelled preview, its search text, and the other texts read for secrets."""
+
+    preview: str
+    search: str
+    readings: list[str]
+
+
 def _extract_office_open_xml_text(
     path: Path,
     kind: str,
@@ -1124,530 +1130,121 @@ def _extract_office_open_xml_text(
     max_member_count: int = MAX_ZIP_TEXT_MEMBER_COUNT,
     include_layout: bool = False,
 ) -> tuple[str, bool]:
-    """``(text, masked)``: the part texts (``include_layout``: with part, cell and revision labels);
-    ``masked`` when secrets were already masked here because labels would split them."""
+    """``(text, masked)``: the preview with part, cell and revision labels (``include_layout``) or the search text.
+
+    When the redactor finds a secret in any reading of the document, both are the redacted flat text
+    instead (``masked``): every XML text node space-joined, as the extraction before these labels.
+    """
+    limits = {"max_member_bytes": max_member_bytes, "max_total_bytes": max_total_bytes, "max_member_count": max_member_count}
     with collection_index.open_content(path) as stream, zipfile.ZipFile(stream) as archive:
-        members = set(archive.namelist())
-        if kind == "xlsx":
-            sheets = _xlsx_sheet_parts(
-                archive,
-                members,
-                max_member_bytes=max_member_bytes,
-                max_total_bytes=max_total_bytes,
-                max_member_count=max_member_count,
-            )
-        else:
-            part_pattern = r"word/document\.xml" if kind == "docx" else r"ppt/slides/slide[^/]*\.xml"
-            sheets = [(name, name) for name in sorted(members, key=_part_order) if re.fullmatch(part_pattern, name)]
-        parts = [part for _, part in sheets]
-        names = [*parts, *(name for name in XLSX_INDEX_PARTS if kind == "xlsx" and name in members)]
-        has_shared = kind == "xlsx" and XLSX_SHARED_STRINGS in members
-        if has_shared:
-            names.append(XLSX_SHARED_STRINGS)
-        _check_zip_member_limits(
-            archive,
-            names,
-            max_member_bytes=max_member_bytes,
-            max_total_bytes=max_total_bytes,
-            max_member_count=max_member_count,
+        flat = _office_flat_text(archive, kind, **limits)
+        office = _office_layout(archive, kind, include_layout=include_layout, **limits)
+    if not is_secret_store_path(path) and any(_reveals_secret(path, text) for text in (flat, *office.readings)):
+        # WHY: labels and run boundaries split or glue secret evidence differently in each reading order,
+        # so a document holding a secret is shown only as the redacted flat text, masked as before them.
+        masked = redact_document_text(path, flat)
+        return (f"{OFFICE_SECRET_NOTICE}\n\n{masked}" if include_layout else masked), True
+    return (office.preview if include_layout else office.search), False
+
+
+def _reveals_secret(path: Path, text: str) -> bool:
+    """The redactor changes ``text`` or its whitespace-collapsed form."""
+    return any(candidate and redact_document_text(path, candidate) != candidate for candidate in (text, " ".join(text.split())))
+
+
+def _office_flat_text(archive: zipfile.ZipFile, kind: str, *, max_member_bytes: int, max_total_bytes: int, max_member_count: int) -> str:
+    """Every non-blank XML text node of the document parts, stripped and space-joined in archive order."""
+    names = [name for name in archive.namelist() if name.endswith(".xml") and name.startswith(OFFICE_FLAT_TEXT_PARTS[kind])]
+    _check_zip_member_limits(
+        archive, names, max_member_bytes=max_member_bytes, max_total_bytes=max_total_bytes, max_member_count=max_member_count,
+    )
+    return " ".join(text for name in names for text in _extract_xml_text(archive.read(name)))
+
+
+def _office_layout(
+    archive: zipfile.ZipFile, kind: str, *, include_layout: bool, max_member_bytes: int, max_total_bytes: int, max_member_count: int,
+) -> _OfficeText:
+    members = set(archive.namelist())
+    if kind == "xlsx":
+        sheets = _xlsx_sheet_parts(
+            archive, members, max_member_bytes=max_member_bytes, max_total_bytes=max_total_bytes, max_member_count=max_member_count,
         )
-        shared: list[tuple[str, ...]] = []
-        phonetics: list[str] = []
-        if has_shared:
-            strings = safe_xml_fromstring(archive.read(XLSX_SHARED_STRINGS))
-            shared = [_xlsx_nodes(item) for item in strings.findall("{*}si")]
-            phonetics.extend(_xlsx_phonetics(strings))
-        used_shared: set[int] = set()
-        layout = _MaskLayout()
-        remaining = max_total_bytes or MAX_EXTRACT_TEXT_BYTES
-        display_budget = remaining
-        for label, name in sheets:
-            root = safe_xml_fromstring(archive.read(name))
-            if kind == "docx":
-                return _docx_text(path, root, include_layout=include_layout)
-            if kind == "xlsx":
-                heading = name if label == name else f"{label} ({name})"
-                rows, sheet_budget = _xlsx_rows(
-                    root, shared, used_shared, max_chars=remaining - len(heading) - 2,
-                    include_layout=include_layout,
-                )
-                phonetics.extend(_xlsx_phonetics(root))
-                cells = [cell for row in rows for cell in row]
-                if any(not cell.repeated or cell.cached_formula for cell in cells) if not include_layout else cells:
-                    remaining = sheet_budget
-                if not include_layout:
-                    display_budget -= sum(len("".join(cell.nodes)) + len(cell.address or "") + 3 for cell in cells)
-                    if display_budget < 0:
-                        # WHY: the preview order repeats every shared-string reference of the evidence, which the
-                        # search text's byte budget does not bound; past that budget the search text is masked
-                        # against its own, the cell-alone and the text-node-alone orders only.
-                        layout.display = None
-                layout.sheet(f"{heading}\n", rows)
-            else:
-                nodes: list[str] = []
-                for paragraph in root.iterfind(".//{*}p"):
-                    runs = [run.text for run in _office_runs(paragraph)]
-                    if "".join(runs).strip():
-                        nodes.extend(["\n", *runs] if nodes else runs)
-                if nodes:
-                    layout.section(f"{name.rsplit('/', 1)[-1]}\n")
-                    layout.lines([nodes], ("\n", " "))
-        # WHY: Unreferenced shared strings can retain evidence of earlier edits or text
-        # from unreadable sheets, so keep them searchable after the sheet contents.
-        unused = [nodes for index, nodes in enumerate(shared) if index not in used_shared and "".join(nodes).strip()]
-        if unused:
-            layout.section(f"{XLSX_SHARED_STRINGS} (셀이 참조하지 않는 공유 문자열)\n")
-            layout.lines([_strip_nodes(nodes) for nodes in unused], ("\n", " "))
-        if phonetics:
-            layout.section("발음 주석 (셀 값 아님)\n")
-            layout.lines([(text,) for text in phonetics], ("\n", " "))
-        shown = layout.display if include_layout else layout.search
-        other = layout.search if include_layout else layout.display
-        orders = [order for order in (shown, other, layout.unit_order(), layout.node_order()) if order is not None]
-        masked = _mask_units(path, layout.texts, orders)
-        if masked is None:
-            return WITHHELD_TEXT, True
-        return _render_items(shown or [], masked[0], shown=include_layout), masked[1]
-
-
-_Label = tuple[str, str]
-"""Layout text ``(shown, plain)``: shown in the preview, read by the masking as ``plain``."""
-
-
-class _Slice(NamedTuple):
-    """``texts[unit][start:end]`` of the evidence units being masked."""
-
-    unit: int
-    start: int
-    end: int
-
-
-_MaskItem = _Slice | _Label
-# WHY: two line breaks are more than the one separator the recovery-password format allows between
-# digit groups, so each XML text node is redacted on its own; the whitespace-collapsed form of that
-# order joins nodes with one space, as the pre-layout extraction did.
-_NODE_SEPARATOR: _Label = ("\n\n", "\n\n")
-
-
-class _MaskLayout:
-    """Evidence units (cell values, slide bodies) with their XML text-node boundaries, in two reading orders:
-    ``display`` (the preview, with labels) and ``search`` (the search text).
-
-    A label reaches the masking as its ``plain`` text, which is the separator the search text uses,
-    so the masking reads plain text while the preview keeps labels. ``display`` is ``None`` once it
-    outgrew the extraction budget.
-    """
-
-    def __init__(self) -> None:
-        self.texts: list[str] = []
-        self.bounds: list[tuple[int, ...]] = []
-        self.display: list[_MaskItem] | None = []
-        self.search: list[_MaskItem] = []
-        self.shared_units: dict[int, _Slice] = {}
-
-    def _unit(self, nodes: Sequence[str]) -> _Slice:
-        self.bounds.append(tuple(accumulate(len(node) for node in nodes)))
-        self.texts.append("".join(nodes))
-        return _Slice(len(self.texts) - 1, 0, len(self.texts[-1]))
-
-    def _orders(self) -> list[list[_MaskItem]]:
-        return [order for order in (self.display, self.search) if order is not None]
-
-    @staticmethod
-    def _open(order: list[_MaskItem], heading: str) -> None:
-        if order:
-            order.append(("\n\n", "\n\n"))
-        order.append((heading, ""))
-
-    def section(self, heading: str) -> None:
-        for order in self._orders():
-            self._open(order, heading)
-
-    def lines(self, values: Sequence[Sequence[str]], separator: _Label) -> None:
-        slices = [self._unit(nodes) for nodes in values]
-        for order in self._orders():
-            for position, piece in enumerate(slices):
-                if position:
-                    order.append(separator)
-                order.append(piece)
-
-    def sheet(self, heading: str, rows: Sequence[Sequence[_XlsxCell]]) -> None:
-        """``A1: value`` cells, tab-separated per row, for the preview; the stripped values (cached formulas first,
-        repeated shared strings left out) space-joined for the search text."""
-        display = self.display
-        cores: list[_Slice | None] = []
-        for row in rows:
-            for position, cell in enumerate(row):
-                core = _strip_nodes(cell.nodes)
-                piece = self.shared_units.get(cell.shared) if cell.shared is not None else None
-                if piece is None and (display is not None or not cell.repeated):
-                    piece = self._unit(core)
-                    if cell.shared is not None:
-                        # WHY: every reference to one shared string shows the same evidence unit, so a
-                        # secret masked at one reference is masked at all of them.
-                        self.shared_units[cell.shared] = piece
-                cores.append(piece)
-                if display is None or piece is None:
-                    continue
-                if len(cores) == 1:
-                    self._open(display, heading)
-                else:
-                    display.append(("\t", " ") if position else ("\n", " "))
-                if cell.address:
-                    display.append((f"{cell.address}: ", ""))
-                if cell.prefix:
-                    display.append((cell.prefix, cell.prefix))
-                value = "".join(cell.nodes)
-                lead = value[: len(value) - len(value.lstrip())]
-                if lead:
-                    display.append((lead, ""))
-                display.append(piece)
-                if trail := value[len(lead) + piece.end :]:
-                    display.append((trail, ""))
-        entries: list[list[_MaskItem]] = []
-        for cell, piece in zip((cell for row in rows for cell in row), cores, strict=True):
-            if cell.cached_formula:
-                entries.append([self._unit((cell.cached_formula,))])
-            if not cell.repeated and piece is not None:
-                entries.append([(cell.prefix, cell.prefix), piece] if cell.prefix else [piece])
-        if entries:
-            self._open(self.search, "")
-            for position, entry in enumerate(entries):
-                if position:
-                    self.search.append((" ", " "))
-                self.search.extend(entry)
-
-    def node_order(self) -> list[_MaskItem]:
-        """Every XML text node on its own (:data:`_NODE_SEPARATOR`)."""
-        order: list[_MaskItem] = []
-        for unit, bounds in enumerate(self.bounds):
-            start = 0
-            for end in bounds:
-                if order:
-                    order.append(_NODE_SEPARATOR)
-                order.append(_Slice(unit, start, end))
-                start = end
-        return order
-
-    def unit_order(self) -> list[_MaskItem]:
-        """Every evidence unit (cell value, slide body) on its own (:data:`_NODE_SEPARATOR`)."""
-        order: list[_MaskItem] = []
-        for unit, text in enumerate(self.texts):
-            if order:
-                order.append(_NODE_SEPARATOR)
-            order.append(_Slice(unit, 0, len(text)))
-        return order
-
-
-def _render_items(items: Sequence[_MaskItem], texts: Sequence[str], *, shown: bool) -> str:
-    return "".join(texts[item.unit] if isinstance(item, _Slice) else item[0 if shown else 1] for item in items)
-
-
-def _strip_nodes(nodes: Sequence[str]) -> tuple[str, ...]:
-    """``nodes`` whose concatenation is ``"".join(nodes).strip()``."""
-    first, last = 0, len(nodes)
-    while first < last and not nodes[first].strip():
-        first += 1
-    while last > first and not nodes[last - 1].strip():
-        last -= 1
-    kept = list(nodes[first:last])
-    if kept:
-        kept[0] = kept[0].lstrip()
-        kept[-1] = kept[-1].rstrip()
-    return tuple(kept)
-
-
-class _UnitSpan(NamedTuple):
-    """A redactor substitution found in one reading order, in evidence-unit coordinates."""
-
-    order: int
-    pieces: tuple[_Slice, ...]
-    at: tuple[int, int] | None
-    replacement: str
-
-
-def _mask_units(path: Path, texts: Sequence[str], orders: Sequence[Sequence[_MaskItem]]) -> tuple[list[str], bool] | None:
-    """``texts`` with every character masked that the redactor substitutes in any reading order, and
-    whether masking changed text; ``None`` when a substitution cannot be reproduced.
-
-    Each order (and its whitespace-collapsed form) is redacted from the original texts, so a secret
-    one order splits or glues to its neighbour is still masked where another order finds it. The
-    substitutions that overlap form one masked region; it shows the replacements of the first order
-    whose substitutions cover the whole region, else of the order covering most of it.
-    """
-    spans: list[_UnitSpan] = []
-    for collapse in (False, True):
-        for number, items in enumerate(orders):
-            found = _order_spans(path, texts, items, number + (len(orders) if collapse else 0), collapse=collapse)
-            if found is None:
-                return None
-            spans.extend(found)
-    if not spans:
-        return list(texts), False
-    parent = list(range(len(spans)))
-
-    def root(index: int) -> int:
-        while parent[index] != index:
-            parent[index] = parent[parent[index]]
-            index = parent[index]
-        return index
-
-    pieces = sorted((piece.unit, piece.start, piece.end, index) for index, span in enumerate(spans) for piece in span.pieces)
-    unit, reach, owner = -1, -1, -1
-    for piece_unit, start, end, index in pieces:
-        if piece_unit == unit and start < reach:
-            parent[root(index)] = root(owner)
-            reach = max(reach, end)
-        else:
-            unit, reach, owner = piece_unit, end, index
-    regions: dict[int, list[int]] = {}
-    for index in range(len(spans)):
-        regions.setdefault(root(index), []).append(index)
-    cuts: dict[int, list[tuple[int, int]]] = {}
-    inserts: dict[int, dict[tuple[int, str], int]] = {}
-    for members in regions.values():
-        size = _covered(piece for index in members for piece in spans[index].pieces)
-        by_order: dict[int, list[_Slice]] = {}
-        for index in members:
-            by_order.setdefault(spans[index].order, []).extend(spans[index].pieces)
-        # WHY: an order can read one evidence unit more than once (a shared string a sheet references
-        # twice), so its coverage counts each character once.
-        coverage = {order: _covered(pieces) for order, pieces in by_order.items()}
-        chosen = min(coverage, key=lambda order: (coverage[order] != size, -coverage[order], order))
-        for index in members:
-            for piece in spans[index].pieces:
-                cuts.setdefault(piece.unit, []).append((piece.start, piece.end))
-            at = spans[index].at
-            if spans[index].order == chosen and at is not None:
-                inserts.setdefault(at[0], {}).setdefault((at[1], spans[index].replacement), index)
-    masked = list(texts)
-    for unit_index in cuts.keys() | inserts.keys():
-        placed = [(offset, index, replacement) for (offset, replacement), index in inserts.get(unit_index, {}).items()]
-        masked[unit_index] = _render_unit(texts[unit_index], cuts.get(unit_index, []), placed)
-    return masked, True
-
-
-def _covered(pieces: Iterator[_Slice] | Sequence[_Slice]) -> int:
-    """Characters covered by ``pieces`` (overlaps counted once)."""
-    total = 0
-    unit, reach = -1, -1
-    for piece in sorted(pieces):
-        if piece.unit != unit:
-            unit, reach = piece.unit, piece.start
-        start = max(piece.start, reach)
-        if piece.end > start:
-            total += piece.end - start
-            reach = piece.end
-    return total
-
-
-def _render_unit(text: str, cuts: list[tuple[int, int]], inserts: list[tuple[int, int, str]]) -> str:
-    """``text`` without the ``cuts`` ranges, each replacement inserted at its offset (after a cut it falls inside)."""
-    merged: list[list[int]] = []
-    for start, end in sorted(cuts):
-        if merged and start <= merged[-1][1]:
-            merged[-1][1] = max(merged[-1][1], end)
-        else:
-            merged.append([start, end])
-    pending = sorted(inserts)
-    out: list[str] = []
-    kept = 0
-    next_insert = 0
-    for start, end in [*merged, [len(text), len(text)]]:
-        while next_insert < len(pending) and pending[next_insert][0] <= start:
-            offset = max(pending[next_insert][0], kept)
-            out.append(text[kept:offset])
-            kept = offset
-            out.append(pending[next_insert][2])
-            next_insert += 1
-        out.append(text[kept:start])
-        kept = max(kept, end)
-    return "".join(out)
-
-
-def _order_spans(path: Path, texts: Sequence[str], items: Sequence[_MaskItem], number: int, *, collapse: bool) -> list[_UnitSpan] | None:
-    """The redactor's substitutions in the text ``items`` read in order (``collapse``: whitespace-collapsed), mapped to units."""
-    parts = [texts[item.unit][item.start : item.end] if isinstance(item, _Slice) else item[1] for item in items]
-    plain = "".join(parts)
-    ranges: list[tuple[int, int, str]] = []
-    if not collapse:
-        found = _redaction_spans(path, plain)
-        if found is None:
-            return None
-        ranges = found
     else:
-        canonical = " ".join(plain.split())
-        if canonical == plain:
-            return []
-        found = _redaction_spans(path, canonical)
-        if found is None:
-            return None
-        if found:
-            # WHY: collapsing whitespace joins secret digit groups that layout whitespace keeps apart in the evidence text.
-            blocks = _collapsed_blocks(plain, canonical)
-            if blocks is None:
-                return None
-            ranges = [(blocks(start), blocks(end - 1) + 1 if end > start else blocks(start), text) for start, end, text in found]
-    starts = list(accumulate((len(part) for part in parts), initial=0))
-    spans: list[_UnitSpan] = []
-    for start, end, replacement in ranges:
-        pieces: list[_Slice] = []
-        index = max(bisect_right(starts, start) - 1, 0)
-        while index < len(items) and starts[index] < end:
-            item = items[index]
-            low, high = max(start, starts[index]), min(end, starts[index + 1])
-            if isinstance(item, _Slice) and low < high:
-                pieces.append(_Slice(item.unit, item.start + low - starts[index], item.start + high - starts[index]))
-            index += 1
-        at = (pieces[0].unit, pieces[0].start) if pieces else _nearest_unit_offset(items, starts, start)
-        spans.append(_UnitSpan(number, tuple(pieces), at, replacement))
-    return spans
-
-
-def _collapsed_blocks(plain: str, canonical: str) -> Callable[[int], int] | None:
-    """Map a ``canonical`` (whitespace-collapsed ``plain``) index to its ``plain`` index; a collapsed space maps to the run's first whitespace."""
-    canonical_starts: list[int] = []
-    plain_starts: list[int] = []
-    length = 0
-    previous_end = 0
-    for match in re.finditer(r"\S+", plain):
-        if canonical_starts:
-            canonical_starts.append(length)
-            plain_starts.append(previous_end)
-            length += 1
-        canonical_starts.append(length)
-        plain_starts.append(match.start())
-        length += match.end() - match.start()
-        previous_end = match.end()
-    if length != len(canonical):
-        return None
-
-    def locate(index: int) -> int:
-        if index >= len(canonical):
-            return len(plain)
-        block = bisect_right(canonical_starts, index) - 1
-        return plain_starts[block] + index - canonical_starts[block]
-
-    return locate
-
-
-def _nearest_unit_offset(items: Sequence[_MaskItem], starts: Sequence[int], position: int) -> tuple[int, int] | None:
-    """Where a substitution covering no evidence character is shown: its position inside the evidence there,
-    else the end of the evidence before it, else the start of the one after."""
-    index = min(max(bisect_right(starts, position) - 1, 0), len(items) - 1) if items else -1
-    if index >= 0 and isinstance(items[index], _Slice) and starts[index] <= position <= starts[index + 1]:
-        return items[index].unit, items[index].start + position - starts[index]
-    for back in range(index, -1, -1):
-        item = items[back]
-        if isinstance(item, _Slice):
-            return item.unit, item.end
-    for ahead in range(index + 1, len(items)):
-        item = items[ahead]
-        if isinstance(item, _Slice):
-            return item.unit, item.start
-    return None
-
-
-class _Substitutions:
-    """Text under sequential regex substitutions, keeping each substituted span's range in the original text."""
-
-    def __init__(self, text: str) -> None:
-        self.text = text
-        self.spans: list[tuple[int, int, int, int]] = []
-        """``(start, end, original start, original end)`` of each substitution in :attr:`text`, in order."""
-        self.lost = False
-        """A match fell inside text an earlier substitution here had already extended over."""
-
-    def apply(self, pattern: re.Pattern[str], replace: Callable[[str], str]) -> None:
-        """``pattern.sub`` with ``replace`` called on each matched text, as the redactors' ``re.sub`` calls do."""
-        pieces: list[str] = []
-        spans: list[tuple[int, int, int, int]] = []
-        old = 0
-        shift = 0
-        delta = 0
-        copied = 0
-        for match in pattern.finditer(self.text):
-            start, end = match.span()
-            matched = match.group(0)
-            replacement = replace(matched)
-            if replacement == matched:
-                continue
-            # WHY: a redactor that re-emits captured evidence at the edges of its match (FileZilla keeps the
-            # ``<Pass …>`` and ``</Pass>`` tags) substitutes only the text between; the kept groups stay
-            # evidence in their own runs and remain subject to every other reading order's masking.
-            head = tail = 0
-            if pattern.groups:
-                first, last = match.group(1), match.group(pattern.groups)
-                if first is not None and match.start(1) == start and replacement.startswith(first):
-                    head = len(first)
-                if (
-                    pattern.groups > 1 and last is not None and match.end(pattern.groups) == end
-                    and head + len(last) <= min(len(matched), len(replacement)) and replacement.endswith(last)
-                ):
-                    tail = len(last)
-            start, end = start + head, end - tail
-            replacement = replacement[head : len(replacement) - tail]
-            if start < copied:
-                self.lost = True
-                continue
-            while old < len(self.spans) and self.spans[old][1] <= start:
-                span = self.spans[old]
-                spans.append((span[0] + shift, span[1] + shift, span[2], span[3]))
-                delta = span[3] - span[1]
-                old += 1
-            original_start = start + delta
-            if old < len(self.spans) and self.spans[old][0] < start:
-                # WHY: a match starting inside an earlier substitution covers that substitution's whole original evidence range.
-                replacement = self.text[self.spans[old][0] : start] + replacement
-                start, original_start = self.spans[old][0], self.spans[old][2]
-            original_end = end + delta
-            while old < len(self.spans) and self.spans[old][0] < end:
-                span = self.spans[old]
-                if span[1] > end:
-                    replacement += self.text[end : span[1]]
-                    end = span[1]
-                original_end = end - span[1] + span[3]
-                delta = span[3] - span[1]
-                old += 1
-            pieces.append(self.text[copied:start])
-            spans.append((start + shift, start + shift + len(replacement), original_start, original_end))
-            pieces.append(replacement)
-            shift += len(replacement) - (end - start)
-            copied = end
-        if not pieces:
-            return
-        spans.extend((span[0] + shift, span[1] + shift, span[2], span[3]) for span in self.spans[old:])
-        pieces.append(self.text[copied:])
-        self.text = "".join(pieces)
-        self.spans = spans
-
-
-def _redaction_spans(path: Path, text: str) -> list[tuple[int, int, str]] | None:
-    """``(start, end, replacement)`` spans of ``text`` that :func:`redact_document_text` substitutes, in order.
-
-    The same patterns run in the same order, and each match is replaced by the redactor itself, so
-    neighbouring secrets keep separate ranges. The WinSCP ``.ini``/``.reg`` line passes are not
-    replayed (they apply only to those file names). ``None`` when the replayed text differs from
-    the redactor's output.
-    """
-    expected = redact_document_text(path, text)
-    if expected == text:
-        return []
-    replay = _Substitutions(text)
-    replay.apply(RECOVERY_PASSWORD_LOOSE, redact_recovery_passwords)
-    if replay.text and is_recovery_key_text_name(path.name):
-        replay.apply(RECOVERY_PASSWORD, lambda value: redact_recovery_key_text(path.name, value))
-    if replay.text and is_secret_store_path(path):
-        replay.apply(re.compile(r".+", re.DOTALL), lambda _value: WITHHELD_TEXT)
-    elif replay.text:
-        for pattern in (FILEZILLA_PASS_ELEMENT, PRIVATE_KEY_BLOCK, PPK_PRIVATE_LINES):
-            replay.apply(pattern, lambda value: redact_secret_store_text(path, value))
-    if replay.lost or replay.text != expected:
-        return None
-    spans: list[tuple[int, int, str]] = []
-    for start, end, original_start, original_end in replay.spans:
-        spans.append((original_start, original_end, replay.text[start:end]))
-    return spans
+        part_pattern = r"word/document\.xml" if kind == "docx" else r"ppt/slides/slide[^/]*\.xml"
+        sheets = [(name, name) for name in sorted(members, key=_part_order) if re.fullmatch(part_pattern, name)]
+    names = [*(part for _, part in sheets), *(name for name in XLSX_INDEX_PARTS if kind == "xlsx" and name in members)]
+    has_shared = kind == "xlsx" and XLSX_SHARED_STRINGS in members
+    if has_shared:
+        names.append(XLSX_SHARED_STRINGS)
+    _check_zip_member_limits(
+        archive, names, max_member_bytes=max_member_bytes, max_total_bytes=max_total_bytes, max_member_count=max_member_count,
+    )
+    if kind == "docx":
+        return _docx_text(safe_xml_fromstring(archive.read(sheets[0][1]))) if sheets else _OfficeText("", "", [])
+    shared: list[tuple[str, ...]] = []
+    phonetics: list[str] = []
+    if has_shared:
+        strings = safe_xml_fromstring(archive.read(XLSX_SHARED_STRINGS))
+        shared = [_xlsx_nodes(item) for item in strings.findall("{*}si")]
+        phonetics.extend(_xlsx_phonetics(strings))
+    used_shared: set[int] = set()
+    sections: list[str] = []
+    layouts: list[str] = []
+    display: list[str] | None = []
+    alone: list[str] = []
+    nodes: list[str] = []
+    remaining = display_budget = max_total_bytes or MAX_EXTRACT_TEXT_BYTES
+    for label, name in sheets:
+        root = safe_xml_fromstring(archive.read(name))
+        if kind == "pptx":
+            paragraphs = [[run.text for run in _office_runs(paragraph)] for paragraph in root.iterfind(".//{*}p")]
+            body = "\n".join(text for runs in paragraphs if (text := "".join(runs)).strip())
+            if body:
+                sections.append(body)
+                layouts.append(f"{name.rsplit('/', 1)[-1]}\n{body}")
+            nodes.extend(run for runs in paragraphs for run in runs)
+            continue
+        heading = name if label == name else f"{label} ({name})"
+        rows, sheet_budget = _xlsx_rows(root, shared, used_shared, max_chars=remaining - len(heading) - 2, include_layout=include_layout)
+        phonetics.extend(_xlsx_phonetics(root))
+        cells = [cell for row in rows for cell in row]
+        values = [
+            value
+            for cell in cells
+            for value in ([cell.cached_formula] if cell.cached_formula else []) + ([] if cell.repeated else [cell.value.strip()])
+        ]
+        if cells if include_layout else values:
+            remaining = sheet_budget
+        if values:
+            sections.append(" ".join(values))
+        if cells and include_layout:
+            lines = ("\t".join(f"{cell.address}: {cell.value}" if cell.address else cell.value for cell in row) for row in rows)
+            layouts.append("\n".join([heading, *lines]))
+        if display is not None and cells:
+            display_budget -= sum(len(cell.value) + 1 for cell in cells)
+            # WHY: the display order repeats every shared-string reference of the evidence, which the search
+            # text's byte budget does not bound; past that budget it is not read for secrets.
+            display = [*display, " ".join(cell.value.strip() for cell in cells)] if display_budget >= 0 else None
+        alone.extend(cell.value.strip() for cell in cells if not cell.repeated)
+        nodes.extend(node for cell in cells if not cell.repeated for node in cell.nodes)
+    # WHY: Unreferenced shared strings can retain evidence of earlier edits or text
+    # from unreadable sheets, so keep them searchable after the sheet contents.
+    unused = [(text, runs) for index, runs in enumerate(shared) if index not in used_shared and (text := "".join(runs).strip())]
+    tails: list[str] = []
+    if unused:
+        tails.append(" ".join(text for text, _ in unused))
+        layouts.append("\n".join([f"{XLSX_SHARED_STRINGS} (셀이 참조하지 않는 공유 문자열)", *(text for text, _ in unused)]))
+        alone.extend(text for text, _ in unused)
+        nodes.extend(run for _, runs in unused for run in runs)
+    if phonetics:
+        tails.append(" ".join(phonetics))
+        layouts.append("\n".join(["발음 주석 (셀 값 아님)", *phonetics]))
+        alone.extend(phonetics)
+    search = "\n\n".join([*sections, *tails])
+    readings = [search, "\n\n".join(alone), "\n\n".join(nodes)]
+    if display is not None:
+        readings.append("\n\n".join([*display, *tails]))
+    return _OfficeText("\n\n".join(layouts) if layouts else search, search, readings)
 
 
 class _OfficeRun(NamedTuple):
@@ -1687,85 +1284,40 @@ def _office_runs(node: ET.Element) -> list[_OfficeRun]:
     return runs
 
 
-def _docx_text(path: Path, root: ET.Element, *, include_layout: bool) -> tuple[str, bool]:
-    """``(text, masked)`` of ``word/document.xml``.
-
-    Search text: live text, then each tracked deletion and field code as its own span. Preview:
-    deletions labelled in place. Secrets are masked in the source-order text (a secret can span live
-    and deleted runs), the search text (where a replaced key no longer touches its replacement) and
-    the run-by-run text (where runs glued without a separator split apart), before the labels go in.
-    """
-    runs: list[_OfficeRun] = []
-    paragraphs: list[range] = []
-    groups: dict[tuple[int, int], list[int]] = {}
+def _docx_text(root: ET.Element) -> _OfficeText:
+    """``word/document.xml``: preview with deletions labelled in place; search text with the live text, then
+    each tracked deletion and field code as its own span."""
+    paragraphs: list[list[_OfficeRun]] = []
+    deletions: dict[tuple[int, int], list[str]] = {}
     for number, paragraph in enumerate(root.iterfind(".//{*}p")):
-        start = len(runs)
-        for run in _office_runs(paragraph):
+        paragraphs.append(_office_runs(paragraph))
+        for run in paragraphs[-1]:
             if run.group is not None:
-                groups.setdefault((number, run.group), []).append(len(runs))
-            runs.append(run)
-        paragraphs.append(range(start, len(runs)))
-    # WHY: field codes are search text only, but they are masked with the preview too, so both outputs of
-    # the same evidence are masked against the same reading orders.
+                deletions.setdefault((number, run.group), []).append(run.text)
     instructions = list(_docx_field_instructions(root))
-    texts = [run.text for run in runs] + instructions
-    has_deletions = any("".join(texts[index] for index in members).strip() for members in groups.values())
-    live = [[index for index in span if runs[index].group is None] for span in paragraphs]
-
-    def joined(source: Sequence[str], spans: Sequence[Sequence[int]], separator: str) -> list[_MaskItem]:
-        order: list[_MaskItem] = []
-        for span in spans:
-            if "".join(source[index] for index in span).strip():
-                if order:
-                    order.append((separator, separator))
-                order.extend(_Slice(index, 0, len(source[index])) for index in span)
-        return order
-
-    def search_order(source: Sequence[str]) -> list[_MaskItem]:
-        sections = [joined(source, live, "\n"), *(joined(source, [members], "") for members in groups.values())]
-        sections.extend([_Slice(index, 0, len(source[index]))] for index in range(len(runs), len(source)))
-        order: list[_MaskItem] = []
-        for section in sections:
-            if section:
-                if order:
-                    order.append(("\n\n", "\n\n"))
-                order.extend(section)
-        return order
-
-    node_order: list[_MaskItem] = []
-    for index, text in enumerate(texts):
-        if node_order:
-            node_order.append(_NODE_SEPARATOR)
-        node_order.append(_Slice(index, 0, len(text)))
-    source_order, search = joined(texts, paragraphs, "\n"), search_order(texts)
-    result = _mask_units(path, texts, [source_order, search, node_order] if include_layout else [search, source_order, node_order])
-    if result is None:
-        return WITHHELD_TEXT, True
-    texts, masked = result
-
-    def text_of(order: list[_MaskItem]) -> str:
-        return "".join(texts[item.unit] if isinstance(item, _Slice) else item[0] for item in order)
-
-    if not include_layout:
-        return text_of(search_order(texts)), masked
-    if not has_deletions:
-        return text_of(joined(texts, live, "\n")), masked
+    source = "\n".join(text for paragraph in paragraphs if (text := "".join(run.text for run in paragraph)).strip())
+    body = "\n".join(
+        text for paragraph in paragraphs if (text := "".join(run.text for run in paragraph if run.group is None)).strip()
+    )
+    deleted = [text for pieces in deletions.values() if (text := "".join(pieces)).strip()]
+    search = "\n\n".join([*([body] if body else []), *deleted, *instructions])
+    readings = [source, search, "\n\n".join([*(run.text for paragraph in paragraphs for run in paragraph), *instructions])]
+    if not deleted:
+        return _OfficeText(body, search, readings)
     lines: list[str] = []
-    for span in paragraphs:
+    for paragraph in paragraphs:
         pieces: list[str] = []
         in_deletion = False
-        for index in span:
-            if not texts[index]:
-                continue
-            if runs[index].deleted != in_deletion:
-                in_deletion = runs[index].deleted
+        for run in paragraph:
+            if run.deleted != in_deletion:
+                in_deletion = run.deleted
                 pieces.append("[추적 삭제: " if in_deletion else "]")
-            pieces.append(texts[index])
+            pieces.append(run.text)
         if in_deletion:
             pieces.append("]")
         if (line := "".join(pieces)).strip():
             lines.append(line)
-    return "\n".join(lines), masked
+    return _OfficeText("\n".join(lines), search, readings)
 
 
 def _docx_field_instructions(root: ET.Element) -> Iterator[str]:
@@ -1806,16 +1358,13 @@ def _xlsx_phonetics(node: ET.Element) -> list[str]:
 
 class _XlsxCell(NamedTuple):
     address: str | None
+    value: str
     nodes: tuple[str, ...]
-    """The displayed value, one string per text run."""
+    """The value, one string per text run."""
     cached_formula: str
     """The formula of a cell that also has a cached value (search text only)."""
     repeated: bool
     """A shared string an earlier cell already referenced (left out of the search text)."""
-    prefix: str = ""
-    """``=`` before the formula of a cell without a value: shown, but not part of the formula's own text."""
-    shared: int | None = None
-    """The shared-string index the value comes from."""
 
 
 def _xlsx_rows(
@@ -1829,7 +1378,6 @@ def _xlsx_rows(
             value = cell.findtext("{*}v") or ""
             nodes: tuple[str, ...] = (value,)
             repeated = False
-            shared_index: int | None = None
             match cell.get("t"):
                 case "s":
                     if not re.fullmatch(r"[0-9]{1,12}", value):
@@ -1838,7 +1386,6 @@ def _xlsx_rows(
                     if index >= len(shared):
                         continue
                     repeated = index in used_shared
-                    shared_index = index
                     used_shared.add(index)
                     nodes = shared[index]
                     value = "".join(nodes)
@@ -1847,11 +1394,8 @@ def _xlsx_rows(
                     value = "".join(nodes)
             formula = cell.findtext("{*}f") or ""
             cached_formula = formula.strip() if value else ""
-            prefix = ""
             if not value and formula:
-                # WHY: the formula text is its own XML text node; the ``=`` shown before it is not evidence
-                # text, so the node-alone reading order sees the formula as the pre-layout extraction did.
-                value, nodes, prefix = f"={formula}", (formula,), "="
+                value, nodes = f"={formula}", (formula,)
             if not value:
                 continue
             address = cell.get("r")
@@ -1862,7 +1406,7 @@ def _xlsx_rows(
                 max_chars -= (0 if repeated else len(value) + 1) + (len(cached_formula) + 1 if cached_formula else 0)
             if max_chars < 0:
                 raise TextExtractionTooLarge("spreadsheet text exceeds extraction size limit")
-            cells.append(_XlsxCell(address, nodes, cached_formula, repeated, prefix, shared_index))
+            cells.append(_XlsxCell(address, value, nodes, cached_formula, repeated))
         if cells:
             rows.append(cells)
     return rows, max_chars
