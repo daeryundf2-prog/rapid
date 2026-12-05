@@ -22,16 +22,8 @@ from typing import NamedTuple, Protocol
 from xml.etree import ElementTree as ET
 
 from ..artifacts import all_providers, collect_cached
-from ..artifacts.windows.antiforensics import (
-    RECOVERY_PASSWORD_LOOSE,
-    recovery_password_candidate_valid,
-    redact_recovery_key_text,
-)
+from ..artifacts.windows.antiforensics import redact_recovery_key_text
 from ..artifacts.windows.system_extras import (
-    FILEZILLA_PASS_ELEMENT,
-    PPK_PRIVATE_LINES,
-    PRIVATE_KEY_BLOCK,
-    WITHHELD_TEXT,
     is_secret_store_path,
     redact_secret_store_text,
 )
@@ -1140,9 +1132,9 @@ def _extract_office_open_xml_text(
 ) -> tuple[str, bool]:
     """``(text, masked)``: the preview with part, cell and revision labels (``include_layout``) or the search text.
 
-    When the redactor finds a secret in any reading of the document, both are the redacted flat text
-    instead (``masked``): every XML text node space-joined, as the extraction before these labels. When
-    that redaction would miss a secret another reading reveals, both are :data:`WITHHELD_TEXT`.
+    When the redactor finds a secret in any reading of the document, both are main's flat text instead (every
+    XML text node space-joined, as the extraction before these labels), redacted the same way, and ``masked``
+    says whether that redaction changed it, as it did there.
     """
     limits = {"max_member_bytes": max_member_bytes, "max_total_bytes": max_total_bytes, "max_member_count": max_member_count}
     with collection_index.open_content(path) as stream, zipfile.ZipFile(stream) as archive:
@@ -1150,45 +1142,16 @@ def _extract_office_open_xml_text(
         office = _office_layout(archive, kind, include_layout=include_layout, **limits)
     readings = (flat, *office.readings)
     if not is_secret_store_path(path) and any(_reveals_secret(path, text) for text in readings):
-        # WHY: run boundaries split or glue secret evidence differently in each reading order; the flat text
-        # (every XML text node space-joined, as before the labels) is shown redacted only when that redaction
-        # masks something and no secret any reading reveals survives in it, otherwise the whole evidence
-        # text is withheld.
+        # WHY: run boundaries split or glue secret evidence differently in each reading order, so a document
+        # holding a secret in any of them is shown as the flat text, redacted exactly as before the labels.
         masked = redact_document_text(path, flat)
-        if masked == flat or _shows_any_secret(masked, readings):
-            return WITHHELD_TEXT, True
-        return (f"{OFFICE_SECRET_NOTICE}\n\n{masked}" if include_layout else masked), True
+        return (f"{OFFICE_SECRET_NOTICE}\n\n{masked}" if include_layout else masked), masked != flat
     return (office.preview if include_layout else office.search), False
 
 
 def _reveals_secret(path: Path, text: str) -> bool:
     """The redactor changes ``text`` or its whitespace-collapsed form."""
     return any(candidate and redact_document_text(path, candidate) != candidate for candidate in (text, " ".join(text.split())))
-
-
-STORE_SECRET_PATTERNS = (FILEZILLA_PASS_ELEMENT, PRIVATE_KEY_BLOCK, PPK_PRIVATE_LINES)
-
-
-def _decimal_digits(text: str) -> str:
-    return "".join(str(int(char)) for char in text if char.isdecimal())
-
-
-def _shows_any_secret(shown: str, readings: Sequence[str]) -> bool:
-    """A recovery password or saved-password, private-key or PuTTY body that the redactor finds in any
-    reading (plain or whitespace-collapsed) is still in ``shown``, compared digit by digit for recovery
-    passwords and with all whitespace removed for the rest."""
-    shown_digits = _decimal_digits(shown)
-    shown_compact = "".join(shown.split())
-    for reading in readings:
-        for candidate in (reading, " ".join(reading.split())):
-            for match in RECOVERY_PASSWORD_LOOSE.finditer(candidate):
-                if recovery_password_candidate_valid(match.group(0)) and _decimal_digits(match.group(0)) in shown_digits:
-                    return True
-            for pattern in STORE_SECRET_PATTERNS:
-                for match in pattern.finditer(candidate):
-                    if "".join(match.group(0).split()) in shown_compact:
-                        return True
-    return False
 
 
 def _office_flat_text(archive: zipfile.ZipFile, kind: str, *, max_member_bytes: int, max_total_bytes: int, max_member_count: int) -> str:

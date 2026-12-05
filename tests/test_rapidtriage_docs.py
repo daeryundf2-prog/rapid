@@ -11,7 +11,6 @@ from pathlib import Path
 from unittest.mock import patch
 from xml.etree import ElementTree as ET
 
-from rapidtriage.artifacts.windows.system_extras import WITHHELD_TEXT
 from rapidtriage.cli import main
 from rapidtriage.core.docs import (
     MAX_EXTRACT_TEXT_BYTES,
@@ -436,7 +435,7 @@ class RapidTriageDocsTests(unittest.TestCase):
             path = write_docx_body(Path(temp) / "memo.docx", bodies["one secret and a deletion"][0])
             self.assertIn("Pay ONE MILLION ten dollars", extract_text(path, "docx"))
 
-    def test_office_secret_the_flat_text_cannot_mask_withholds_the_document(self) -> None:
+    def test_office_secret_found_only_across_run_boundaries_shows_main_text_and_flag(self) -> None:
         def run(text: str) -> str:
             return f'<w:r><w:t xml:space="preserve">{text}</w:t></w:r>'
 
@@ -464,17 +463,13 @@ class RapidTriageDocsTests(unittest.TestCase):
         for name, body in bodies.items():
             with self.subTest(name), tempfile.TemporaryDirectory() as temp:
                 path = write_docx_body(Path(temp) / "keys.docx", body)
-                for include_layout in (True, False):
-                    text, redacted = extract_redacted_text(path, "docx", include_layout=include_layout)
-                    self.assertEqual(text, WITHHELD_TEXT)
-                    self.assertTrue(redacted)
-                self.assertEqual(extract_document_text(path, "docx").text, WITHHELD_TEXT)
-        with self.subTest("run-split key next to a whole key in another part"), tempfile.TemporaryDirectory() as temp:
-            path = write_docx_body(Path(temp) / "memo.docx", f"<w:p>{run(f'Key {RECOVERY_KEY[:18]}')}{run(RECOVERY_KEY[18:])}</w:p>")
-            with zipfile.ZipFile(path, "a") as archive:
-                archive.writestr("word/document.xmlx.xml", f"<x>Ref: {recovery_key(1)}</x>")
-            for include_layout in (True, False):
-                self.assertEqual(extract_redacted_text(path, "docx", include_layout=include_layout), (WITHHELD_TEXT, True))
+                flat = pre_layout_text(path, "docx")
+                expected = redact_document_text(path, flat)
+                # WHY: the flat evidence text and its redaction flag are exactly those of the extraction before
+                # the labels; the notice explains why the layout is not shown, it does not claim a masked value.
+                self.assertEqual(extract_redacted_text(path, "docx", include_layout=True), (f"{SECRET_NOTICE}\n\n{expected}", expected != flat))
+                self.assertEqual(extract_redacted_text(path, "docx"), (expected, expected != flat))
+                self.assertEqual(extract_document_text(path, "docx").text, expected)
 
     def test_xlsx_key_repeated_in_two_cells_keeps_the_other_cells(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
