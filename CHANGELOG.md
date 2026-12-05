@@ -649,17 +649,21 @@
 
 - Second integration review (rvf-215) follow-ups: a same-process resume rehashes media,
   posters and subtitles whose content fingerprint changed even when size and mtime were
-  kept, and the hash-cache manifest no longer fails while another job hashes. Default-mode
-  and detection EVTX rows keep `record_header_filetime`, so header-time provenance shows in
-  the viewer. An NTFS name with an unpaired UTF-16 surrogate is listed as
-  `~ntfs~utf16le-<hex>` and stays readable instead of failing the whole image; the live
-  fingerprint listing keeps its truncation marker when an alias vanishes. DOCX/XLSX
-  previews with a masked secret keep tracked-deletion labels and cell addresses, a search
-  rebuild that cannot re-extract an older Office body indexes the case-DB body and says so,
-  and plist previews stopped by a size or cycle guard no longer claim a secret. Cursor ±
-  ranges include the whole final millisecond again, quick-range bounds stay inside the
-  histogram's 1980–2100 window, and the media-image artifact JSON records the default
-  hash profile.
+  kept (also across consecutive resumes and for names containing a backslash), and the
+  hash-cache manifest no longer fails while another job hashes. Default-mode and detection
+  EVTX rows keep `record_header_filetime`, so header-time provenance shows in the viewer.
+  An NTFS name with an unpaired UTF-16 surrogate is listed as `~ntfs~utf16le-<hex>` and
+  stays readable instead of failing the whole image; the live fingerprint listing keeps
+  its truncation marker when an alias vanishes, with a bounded buffer and a disclosed
+  reason on a later enumeration error. A DOCX, XLSX or PPTX whose text holds a secret in
+  any reading order is shown as main's redacted flat text with the notice "비밀값이 있어
+  추적 삭제·셀 위치를 구분해 표시하지 않습니다(삭제된 텍스트 포함)"; documents without a secret
+  keep tracked-deletion labels and cell addresses. A search rebuild that cannot re-extract
+  an older Office body indexes the case-DB body and says why. Plist previews stopped by a
+  size or cycle guard say so, still withhold a secret, and parse errors no longer quote
+  decoded values. Cursor ± ranges include the whole final millisecond again, quick-range
+  bounds stay inside the histogram's 1980–2100 window, and the media-image artifact JSON
+  records the default hash profile.
 
 - Integration review compatibility: preserve all three digests for in-root audio
   aliases, carry review decisions on the same partial EVTX record after the display
