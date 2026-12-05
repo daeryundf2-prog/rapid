@@ -22,6 +22,10 @@ class CombinedReadRegressionTests(unittest.TestCase):
 
     def test_unreadable_skip_candidate_keeps_its_signature_skip_evidence(self) -> None:
         """P1-1: a skip reason wins over duplicate hashing, read failure or not."""
+        # WHY: this skip-evidence case needs a real read failure; root reads anything and Windows
+        # ignores ``chmod(0)`` (measured on the PR #256 windows-latest run: files stayed readable).
+        if not hasattr(os, "geteuid") or os.geteuid() == 0:
+            self.skipTest("chmod(0) does not make a file unreadable here")
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "case"
