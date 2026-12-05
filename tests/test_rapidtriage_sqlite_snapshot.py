@@ -145,6 +145,17 @@ class SqliteSnapshotTests(unittest.TestCase):
             self.assertEqual(1, len(search_sqlite_file(self.path, ["marker"], limit=1, context=20)[0]))
         self.assert_clean(before)
 
+    def test_rows_cite_md5_sha1_and_sha256_of_the_copied_database(self) -> None:
+        self.make_database(wal=False)
+        data = self.path.read_bytes()
+        provenance: dict[str, object] = {}
+        with open_sqlite_snapshot(self.path, provenance=provenance):
+            pass
+        self.assertEqual(
+            {name: hashlib.new(name, data).hexdigest() for name in ("md5", "sha1", "sha256")},
+            sqlite_snapshot.database_hashes(provenance),
+        )
+
     def test_exception_closes_connection_and_cleans_sidecars(self) -> None:
         self.make_database()
         before = self.inventory()
