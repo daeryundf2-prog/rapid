@@ -33,6 +33,7 @@ import contextlib
 import contextvars
 import hashlib
 import importlib.util
+import inspect
 import logging
 import os
 import subprocess
@@ -292,6 +293,35 @@ def stale_build_problem(crate: str, module: ModuleType) -> str:
     )
 
 
+@cache
+def _filter_scan_problem(module: ModuleType) -> str:
+    """Check the unbound PyO3 method once per build, including in wheels without Rust sources."""
+    try:
+        inspect.signature(module.FilterScan.next_batch).bind(None, 1)
+    except (AttributeError, TypeError, ValueError):
+        return "rapidcore_native FilterScan.next_batch(max_records) unavailable"
+    return ""
+
+
+def viewer_scan_selection(*, for_filter: bool) -> tuple[str, ModuleType | None, str]:
+    """Requested viewer engine, usable build and reason for choosing Python."""
+    requested = requested_engine(os.environ.get("RAPIDTRIAGE_VIEWER_SCAN_ENGINE"))
+    if requested == PYTHON:
+        return requested, None, "RAPIDTRIAGE_VIEWER_SCAN_ENGINE=python"
+    if requested not in (AUTO, RUST):
+        return requested, None, f"unknown RAPIDTRIAGE_VIEWER_SCAN_ENGINE={requested!r}"
+
+    from .native_accel import extension
+
+    module = extension()
+    if module is None or not hasattr(module, "SortKeyScan"):
+        return requested, None, "rapidcore_native viewer scanner unavailable"
+    reason = stale_build_problem("rapidcore", module)
+    if for_filter and not reason:
+        reason = _filter_scan_problem(module)
+    return requested, None if reason else module, reason
+
+
 def load_engine(key: str) -> tuple[ModuleType | None, str]:
     """``(module, "")`` when the Rust build of engine ``key`` is usable, else ``(None, reason)``."""
     if key == "evtx":
@@ -431,6 +461,13 @@ def engine_statuses(evtx_option: str | None = None, *, diagnostics: bool = False
                 "note": spec.run_note if usable else "",
             }
         )
+        if spec.key == "evtx":
+            # WHY: The same rapidcore binary can decode EVTX but lack the bounded JSONL filter API.
+            viewer_request, scanner, reason = viewer_scan_selection(for_filter=True)
+            statuses[-1]["viewer_filter"] = {
+                "requested": viewer_request, "selected": RUST if scanner is not None else PYTHON,
+                "fallback_reason": reason,
+            }
         if spec.key == "memscan":
             from .memscan import memscan_thread_settings
 

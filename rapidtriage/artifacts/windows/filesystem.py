@@ -1423,6 +1423,11 @@ def collect_native_ntfs_artifacts(root: Path) -> Iterable[ArtifactRecord]:
             mft_records_by_path[resolved] = mft_records
             mft_path_caches_by_volume[resolved.parent] = build_mft_bounded_path_cache(mft_records)
     for path in candidate_paths:
+        # WHY: Only the $MFT/$UsnJrnl NTFS sources can yield rows here and the file name
+        # decides that, so every other path is skipped before its stat and before the
+        # one-realpath-per-component resolution below (previously one of each per file).
+        if not (is_native_mft_path(path) or is_native_usn_path(path)):
+            continue
         if not path.is_file():
             continue
         resolved = path.resolve()
@@ -1436,7 +1441,10 @@ def collect_native_ntfs_artifacts(root: Path) -> Iterable[ArtifactRecord]:
             mft_records = mft_records_by_path.get(resolved) or parse_mft_record_headers(read_prefix(path, NATIVE_SCAN_LIMIT))
             bounded_path_cache = mft_path_caches_by_volume.get(resolved.parent) or build_mft_bounded_path_cache(mft_records)
             for index, record in enumerate(mft_records):
-                yield build_native_mft_record(path, record, index, bounded_path_cache, source_hashes=mft_source_hashes)
+                yield build_native_mft_record(
+                    path, record, index, bounded_path_cache,
+                    source_hashes=mft_source_hashes, resolved_source_path=str(resolved),
+                )
             seen.add(resolved)
         elif is_native_usn_path(path):
             bounded_path_cache = nearest_mft_path_cache(path, mft_path_caches_by_volume)
@@ -1445,7 +1453,10 @@ def collect_native_ntfs_artifacts(root: Path) -> Iterable[ArtifactRecord]:
             inventory.details.update(engine.provenance("usn"))
             yield inventory
             for index, record in enumerate(parse_usn_records(read_prefix(path, NATIVE_SCAN_LIMIT))):
-                yield build_native_usn_record(path, record, index, bounded_path_cache, source_hashes=usn_source_hashes)
+                yield build_native_usn_record(
+                    path, record, index, bounded_path_cache,
+                    source_hashes=usn_source_hashes, resolved_source_path=str(resolved),
+                )
             seen.add(resolved)
 
 
@@ -2350,8 +2361,12 @@ def build_native_mft_record(
     bounded_path_cache: Mapping[int, Mapping[str, object]] | None = None,
     *,
     source_hashes: Mapping[str, str] | None = None,
+    resolved_source_path: str = "",
 ) -> ArtifactRecord:
     resolved_source_hashes = dict(source_hashes) if source_hashes is not None else file_hashes(path)
+    # WHY: Resolving the NTFS source once per record costs one lstat per path component
+    # per record on every volume; the collector resolves it once and passes it down.
+    source_path_text = resolved_source_path or str(path.resolve())
     path_candidates = list(record.get("path_candidates") or [])
     file_path = str(path_candidates[0]) if path_candidates else ""
     standard_information = record.get("standard_information") if isinstance(record.get("standard_information"), Mapping) else {}
@@ -2373,7 +2388,7 @@ def build_native_mft_record(
         "parser_version": PARSER_VERSION,
         "coverage_status": "native-file-record-attributes-partial",
         "reportability": "triage",
-        "source_path": str(path.resolve()),
+        "source_path": source_path_text,
         "source_format": "ntfs-mft",
         "source_hashes": dict(resolved_source_hashes),
         "source_index": index,
@@ -2425,7 +2440,7 @@ def build_native_mft_record(
         "core_accuracy_gates": ntfs_core_accuracy_gates(
             "mft-record",
             {
-                "source_path": str(path.resolve()),
+                "source_path": source_path_text,
                 "source_hashes": dict(resolved_source_hashes),
                 "source_index": index,
                 "file_path": file_path,
@@ -2498,7 +2513,7 @@ def build_native_mft_record(
     return ArtifactRecord(
         provider=WindowsFilesystemProvider.name,
         artifact_type="mft-record",
-        path=str(path.resolve()),
+        path=source_path_text,
         supported=True,
         details=details,
     )
@@ -2545,15 +2560,17 @@ def build_native_usn_record(
     mft_path_cache: Mapping[int, Mapping[str, object]] | None = None,
     *,
     source_hashes: Mapping[str, str] | None = None,
+    resolved_source_path: str = "",
 ) -> ArtifactRecord:
     resolved_source_hashes = dict(source_hashes) if source_hashes is not None else file_hashes(path)
+    source_path_text = resolved_source_path or str(path.resolve())
     bounded_mft_path = usn_bounded_mft_path_correlation(record, mft_path_cache or {})
     details = {
         "parser": "windows-usn-native",
         "parser_version": PARSER_VERSION,
         "coverage_status": "native-record",
         "reportability": "triage",
-        "source_path": str(path.resolve()),
+        "source_path": source_path_text,
         "source_format": "ntfs-usn-journal",
         "source_hashes": dict(resolved_source_hashes),
         "source_index": index,
@@ -2600,7 +2617,7 @@ def build_native_usn_record(
         "core_accuracy_gates": ntfs_core_accuracy_gates(
             "usn-record",
             {
-                "source_path": str(path.resolve()),
+                "source_path": source_path_text,
                 "source_hashes": dict(resolved_source_hashes),
                 "source_index": index,
                 "file_path": str(record.get("file_name") or ""),
@@ -2671,7 +2688,7 @@ def build_native_usn_record(
     return ArtifactRecord(
         provider=WindowsFilesystemProvider.name,
         artifact_type="usn-record",
-        path=str(path.resolve()),
+        path=source_path_text,
         supported=True,
         details=details,
     )

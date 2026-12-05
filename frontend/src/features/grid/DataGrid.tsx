@@ -42,6 +42,7 @@ import { headerZone } from "../../utils/time";
 import { runCommandId } from "../analysis/commands";
 import { setColumnFilter } from "../filters/columnFilters";
 import type { FilterBarVariant } from "../filters/FilterBar";
+import { hasActiveFilters } from "../filters/filterModel";
 import { useFilterStore } from "../filters/filterStore";
 import { noteKindTypeCounts, useCatalog } from "../flags/catalog";
 import { flagsPartialNotice, flagsUnavailableReason, mergedKindNode, policyAbsences } from "../tree/model";
@@ -65,7 +66,7 @@ import {
   writeStoredFieldColumns,
 } from "./columns/fieldColumns";
 import { ntfsJoinOf } from "./columns/files";
-import { GridEmpty, type GridEmptyState } from "./GridEmpty";
+import { GridEmpty, GridEmptyFilters, type GridEmptyState } from "./GridEmpty";
 import { ColumnMenu, DocsMatchedToggle, GridFooter, GridToolbar } from "./GridToolbar";
 import {
   buildViewerTarget,
@@ -424,6 +425,7 @@ export function DataGrid(props: DataGridProps = {}) {
   const columnFilters = useFilterStore((s) => s.filters.columns);
   const storeTypes = useFilterStore((s) => s.filters.types);
   const storePath = useFilterStore((s) => s.filters.path);
+  const filtersActive = useFilterStore((s) => hasActiveFilters(s.filters));
   const patchFilters = useFilterStore((s) => s.patchFilters);
   const [filterRowOpen, setFilterRowOpen] = useState(() => (columnFilters?.length ?? 0) > 0);
   const filterRowShown = filterRowOpen && ref.id !== "intake";
@@ -1437,6 +1439,7 @@ export function DataGrid(props: DataGridProps = {}) {
   }, [ref.id, filterRowShown, treeTypes, cq.loadedRows]);
   /** Header row (+ the column filter row when shown) precede the data rows in aria-rowindex. */
   const headRows = filterRowShown ? 2 : 1;
+  const gridHeadHeight = HEADER_HEIGHT + (filterRowShown ? rowHeight + 4 : 0);
   const rowCountAria = (compactMode ? displayCount : (cq.total ?? cq.countedTotal ?? -1)) + headRows;
   // Files NTFS columns: until an NTFS-meta analysis is joined the column note offers running it.
   const ntfsJoin = ref.id === "files" ? ntfsJoinOf(cq.pageMeta) : null;
@@ -1483,6 +1486,12 @@ export function DataGrid(props: DataGridProps = {}) {
     });
   }
   const currentPage = Math.min(cq.pageCount ?? 1, Math.floor(firstVisible / cq.pageSize) + 1);
+  const filteredListing =
+    filtersActive ||
+    needle ||
+    (ref.id === "search" && route.search) ||
+    (ref.id === "review" && ref.status) ||
+    (ref.id === "docs" && ref.category === DOCS_MATCHED);
 
   const emptyState: GridEmptyState = !runId
     ? {
@@ -1496,8 +1505,14 @@ export function DataGrid(props: DataGridProps = {}) {
         ? { icon: "search", text: "검색어를 입력하면 결과가 여기에 표시됩니다." }
         : sortBuilding
           ? { icon: "clock", text: "전체 정렬 인덱스를 만드는 중입니다. 끝나면 정렬된 순서로 표시합니다." }
-          : compactMode && needle
-            ? { icon: "filter", text: "조건에 맞는 행이 없습니다. 불러온 행 안에서만 필터합니다." }
+          : filteredListing && (!isAnalysis || ref.analysisId)
+            ? {
+                icon: "filter",
+                text: needle
+                  ? "조건에 맞는 행이 없습니다. 불러온 행 안에서만 필터합니다."
+                  : "조건에 맞는 행이 없습니다.",
+                filtered: true,
+              }
             : isAnalysis && ref.kind
               ? {
                   icon: "inbox",
@@ -1682,7 +1697,7 @@ export function DataGrid(props: DataGridProps = {}) {
         }}
       />
 
-      <div className="grid-frame">
+      <div className="grid-frame" style={{ "--grid-head-height": `${gridHeadHeight}px` } as CSSProperties}>
         <div
           ref={scrollRef}
           className="grid-scroll"
@@ -1696,7 +1711,7 @@ export function DataGrid(props: DataGridProps = {}) {
           // select + first columns, so nothing scrolled "into view" lands underneath them.
           style={{
             scrollPaddingLeft: SELECT_COL_WIDTH + stickyWidth,
-            scrollPaddingTop: HEADER_HEIGHT + (filterRowShown ? rowHeight + 4 : 0),
+            scrollPaddingTop: gridHeadHeight,
           }}
           onKeyDown={onKeyDown}
           onMouseDown={onRowMouseDown}
@@ -1847,10 +1862,6 @@ export function DataGrid(props: DataGridProps = {}) {
               })}
             </div>
           </div>
-          {/* One state at a time (review #11): the error card replaces the empty state. */}
-          {displayCount === 0 && !cq.isLoading && !cq.error ? (
-            <GridEmpty state={emptyState} testId="grid-empty" />
-          ) : null}
           {displayCount === 0 && cq.isLoading && runId ? (
             // A typed / server-filtered page can scan for seconds: never a blank grid meanwhile —
             // eight skeleton rows under the header; the sentence goes to the footer.
@@ -1876,6 +1887,19 @@ export function DataGrid(props: DataGridProps = {}) {
             </div>
           ) : null}
         </div>
+        {/* One state at a time (review #11): the error card replaces the empty state. */}
+        {displayCount === 0 && !cq.isLoading && !cq.error ? (
+          <GridEmpty state={emptyState} testId="grid-empty">
+            {emptyState.filtered ? (
+              <GridEmptyFilters
+                collection={ref}
+                columnLabel={(id) => specById.get(id)?.header ?? id}
+                channelGroupLabels={channelGroupLabels}
+                focusSearch={() => filterRef.current?.focus()}
+              />
+            ) : null}
+          </GridEmpty>
+        ) : null}
         {/* First page: what is loading and for how long, over the skeleton rows. */}
         {displayCount === 0 && cq.isLoading && runId && ref.id !== "search" ? (
           <WaitPanel
