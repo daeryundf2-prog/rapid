@@ -724,7 +724,23 @@ def _literal_matches_like_pathlib(root: Path, candidates: Iterable[Path], patter
     for path in candidates:
         parent = path.parent
         directories.setdefault(str(parent), parent)
-    return [directory / pattern for directory in directories.values() if (directory / pattern).exists()]
+    guard = RootLinkGuard(root)
+    matches: list[Path] = []
+    for directory in directories.values():
+        match = directory / pattern
+        if not match.exists():
+            continue
+        # WHY: the uncached rglob walk drops a path that leaves the evidence root through
+        # a link and any path under a run-output folder; the cached literal answer must
+        # drop the same rows or the two agree only on link-free trees (review P3-2).
+        try:
+            relative_parts = match.relative_to(root).parts
+        except ValueError:
+            relative_parts = match.parts
+        if _relative_has_tool_output_dir(root, relative_parts) or not guard.allows(match):
+            continue
+        matches.append(match)
+    return matches
 
 
 def _literal_pattern_uses_pattern_casing() -> bool:
@@ -1041,6 +1057,18 @@ def run_files_scan(
     time_origin = file_time_origin_for_input_kind(input_root.kind)
     exclusions: dict[str, object] = {}
     inventory: list[dict[str, object]] | None = [] if inventory_all_files else None
+    # WHY: one open per file: with no collection index and no known-good feed (which
+    # hashes every candidate through the ordinary cached path), the head bytes the
+    # category magic probe reads also settle the signature check for the ambiguous or
+    # unknown extensions that reach the probe; a known extension keeps base's
+    # signature-only read (review P2-2). A feed argument alone keeps the read-per-file
+    # code, so a configured feed never sees a changed pass.
+    single_open_scan = (
+        collection_index.index_for(input_root.root_path) is None
+        and not known_good_hash_feeds
+        and not known_good_feed_records
+    )
+    signature_sink: dict[str, SignatureScan] | None = {} if single_open_scan else None
     candidates, scanned_files = scan_file_candidates(
         input_root.root_path,
         categories=selected_categories,
@@ -1053,6 +1081,7 @@ def run_files_scan(
         time_origin=time_origin,
         exclusions=exclusions,
         inventory=inventory,
+        signature_sink=signature_sink,
     )
 
     known_good_index = load_known_good_hash_feeds(known_good_hash_feeds or [], archived=known_good_feed_records)
@@ -1081,6 +1110,7 @@ def run_files_scan(
         hash_targets=duplicate_hash_targets(visible_candidates) if combined_hashes else None,
         hashes_out=computed_hashes if combined_hashes else None,
         hash_stats_out=computed_stats if combined_hashes else None,
+        precomputed=signature_sink,
     )
     signature_profile = signature_result["profile"]
 
@@ -1285,6 +1315,7 @@ def scan_file_candidates(
     time_origin: str = TIME_ORIGIN_ACQUISITION_COPY,
     exclusions: dict[str, object] | None = None,
     inventory: list[dict[str, object]] | None = None,
+    signature_sink: dict[str, SignatureScan] | None = None,
 ) -> tuple[list[FileCandidate], int]:
     """Walk ``root`` and return profile-matched candidates plus the scanned count.
 
@@ -1294,6 +1325,10 @@ def scan_file_candidates(
     ``inventory`` (optional list, filled in place) receives a lightweight
     record (path, size, times, all categories incl. ``other``, attributes,
     deletion state) for every scanned file that is not a candidate.
+    ``signature_sink`` (optional dict, filled in place) receives the
+    :class:`SignatureScan` :func:`scan_file_head` settled for every candidate and
+    inventory row whose extension needs the category probe, so the signature pass
+    does not read that head again.
     """
     candidates: list[FileCandidate] = []
     scanned_files = 0
@@ -1326,7 +1361,10 @@ def scan_file_candidates(
             return "modified-filter"
         return None
 
-    def add_inventory(path: Path, entry_stat: os.stat_result, classification, reason: str, relative_key: str) -> None:
+    def add_inventory(
+        path: Path, entry_stat: os.stat_result, classification, reason: str, relative_key: str,
+        scan: SignatureScan | None = None,
+    ) -> None:
         if inventory is None:
             return
         record = build_file_candidate(
@@ -1344,10 +1382,28 @@ def scan_file_candidates(
             listing = listing_times.get(inode) if inode is not None else None
             if listing:
                 apply_listing_times(record, listing)
+        if signature_sink is not None and scan is not None:
+            signature_sink[record.path] = scan
         inventory.append(file_inventory_record(record, reason=reason))
 
     def classify_and_build(path: Path, entry_stat: os.stat_result, relative_key: str = "") -> FileCandidate | None:
-        classification = classify_file_categories(path, root=root)
+        magic_id: str | None = None
+        scan: SignatureScan | None = None
+        extension = path.suffix.lower()
+        probe_needed = extension in MAGIC_PROBE_EXTENSIONS or extension not in _KNOWN_CATEGORY_EXTENSIONS
+        # WHY: the walk reads a head only where the category probe needs one. A known
+        # extension keeps base's opens -- the signature pass reads it as before -- so an
+        # inventory-off run never opens a file base left closed, and a duplicate hash
+        # target is not opened once in the walk and once for its digests (review P2-2).
+        if signature_sink is not None and probe_needed:
+            magic_id, scan = scan_file_head(path, path.name, extension)
+        classification = classify_file_categories(
+            path,
+            root=root,
+            magic_probe=(
+                (lambda _path, _extension: magic_id) if signature_sink is not None and probe_needed else None
+            ),
+        )
         candidate = build_file_candidate(
             path,
             entry_stat,
@@ -1361,9 +1417,11 @@ def scan_file_candidates(
             for category in classification[0]:
                 if category not in selected:
                     not_selected_counts[category] += 1
-            add_inventory(path, entry_stat, classification, EXCLUSION_CATEGORY_NOT_SELECTED, relative_key)
+            add_inventory(path, entry_stat, classification, EXCLUSION_CATEGORY_NOT_SELECTED, relative_key, scan)
         else:
             candidate_classification[candidate.path] = classification
+            if signature_sink is not None and scan is not None:
+                signature_sink[candidate.path] = scan
         return candidate
 
     candidate_classification: dict[str, object] = {}
@@ -1416,7 +1474,8 @@ def scan_file_candidates(
                         reason_counts[reason] += 1
                         classification = candidate_classification.pop(candidate.path, None)
                         if classification is not None:
-                            add_inventory(Path(entry.path), entry_stat, classification, reason, relative_key)
+                            scan = signature_sink.get(candidate.path) if signature_sink is not None else None
+                            add_inventory(Path(entry.path), entry_stat, classification, reason, relative_key, scan)
                         continue
                     candidate_classification.pop(candidate.path, None)
                     if inode_index:
@@ -2332,6 +2391,136 @@ def first_known_good_hash_match(
     return None
 
 
+class SignatureScan(NamedTuple):
+    """One file's signature check: its payload dict plus what the profile tallies."""
+
+    signature: dict[str, object]
+    checked: bool = False
+    skipped: str = ""
+    empty: bool = False
+    read_error: bool = False
+    mismatch_direction: str = ""
+    unrecognized: bool = False
+
+
+def signature_scan_from_head(name: str, extension: str, header: bytes, *, read_error: str = "") -> SignatureScan:
+    """The signature outcome for one file from header bytes already read.
+
+    Same rules, same skip list and same branch order as the check inside
+    :func:`apply_file_signature_profile`, so a scan taken while the file inventory
+    reads its head is the scan that pass would have made for the same bytes.
+    ``read_error`` names the error class when the header could not be read at all.
+    """
+    rules = _shared_signature_rules_full()
+    expected = sorted(rules["expected"].get(extension, set()))
+    signature: dict[str, object] = {
+        "status": "not-applicable",
+        "detected": None,
+        "expected": expected,
+        "mismatch": False,
+        "risk_flags": [],
+    }
+    skipped = _signature_skip_reason(name, extension)
+    if skipped:
+        return SignatureScan(signature, skipped=skipped)
+    if not expected and rules["sniff"] is None:
+        return SignatureScan(signature)
+    if read_error:
+        return SignatureScan({**signature, "status": "read-error", "error": read_error}, read_error=True)
+    if not header:
+        return SignatureScan(signature, empty=True)
+    detected, basis = _sniff_signature_with_basis(header, rules["sniff"])
+    direction = ""
+    checked = False
+    if expected:
+        checked = True
+        if detected not in expected:
+            direction = "magic-not-expected-for-extension" if basis == "magic" else "extension-expected-signature-missing"
+    elif basis == "magic" and detected in rules["strict"]:
+        checked = True
+        if extension not in rules["tolerated"].get(detected, frozenset()):
+            direction = "magic-not-expected-for-extension"
+    else:
+        return SignatureScan(signature)
+    if not direction:
+        return SignatureScan({**signature, "status": "signature-matches-extension", "detected": detected}, checked=checked)
+    risk_flags = ["extension-signature-mismatch", f"signature-mismatch:{direction}"]
+    return SignatureScan(
+        {
+            **signature,
+            "status": "extension-signature-mismatch",
+            "detected": detected,
+            "mismatch": True,
+            "mismatch_direction": direction,
+            "risk_flags": risk_flags,
+        },
+        checked=checked,
+        mismatch_direction=direction,
+        unrecognized=direction == "extension-expected-signature-missing",
+    )
+
+
+def signature_head_bytes(name: str, extension: str) -> int:
+    """Header bytes the signature scan reads for this file (0 when it reads none).
+
+    Mirrors the passes above: a skip reason reads nothing, an extension with no
+    expected signature reads nothing when no sniffer is installed, and otherwise the
+    sniffer's window (``SHARED_SIGNATURE_SCAN_BYTES``) is read.
+    """
+    if _signature_skip_reason(name, extension):
+        return 0
+    rules = _shared_signature_rules_full()
+    if not rules["expected"].get(extension) and rules["sniff"] is None:
+        return 0
+    return SHARED_SIGNATURE_SCAN_BYTES if rules["sniff"] is not None else MAX_SIGNATURE_HEADER_BYTES
+
+
+def scan_file_head(path: Path, name: str, extension: str) -> tuple[str | None, SignatureScan]:
+    """Read one file head and settle both the category magic and the signature.
+
+    The inventory needs a header for an ambiguous extension and the signature pass
+    reads one for every file it does not skip; both are computed from one prefix
+    read, so a file is opened once instead of twice. A 4 KiB head per corpus file
+    would be 377 MB, so only the outcome is kept, never the bytes.
+    """
+    signature_bytes = signature_head_bytes(name, extension)
+    magic_window = extension in MAGIC_PROBE_EXTENSIONS or extension not in _KNOWN_CATEGORY_EXTENSIONS
+    read_bytes = signature_bytes or (CATEGORY_MAGIC_HEADER_BYTES if magic_window else 0)
+    if read_bytes == 0:
+        return None, signature_scan_from_head(name, extension, b"")
+    opened = False
+    try:
+        # WHY: one open serves the category probe, its PE ``e_lfanew`` seek and the
+        # signature head, so the seek never reopens the file for the same evidence bytes
+        # (the review's P3-3: an ``e_lfanew`` past the read window must not add an open).
+        with collection_index.open_content(path) as handle:
+            opened = True
+            header = handle.read(read_bytes)
+            magic_id = None
+            if magic_window and header:
+                try:
+                    magic_id = category_magic_from_head(header, extension, handle=handle)
+                except OSError:
+                    # WHY: the ``e_lfanew`` seek is the read step after the head bytes, so a
+                    # media error there leaves those bytes valid; the signature outcome stays
+                    # the one they give and only the magic is lost, exactly as base's probe
+                    # lost its own magic on that seek (re-review P1-1 case B).
+                    magic_id = None
+    except OSError as exc:
+        # WHY: base read the probe's 16 bytes and the signature head in separate opens, so a
+        # media error in this merged read must not lose the probe's own magic (re-review P1-1
+        # case A); after an open that did succeed the probe re-reads the bytes here exactly as
+        # base's did, and the signature outcome is the read error base's signature open
+        # produced, with the profile counters base kept. An open that failed outright needs no
+        # probe re-read: base's probe would have failed the same way and returned its silent
+        # ``None``, so one failed attempt stays base's count instead of two (review P2-2).
+        magic_id = probe_category_magic(path, extension) if opened and magic_window else None
+        if signature_bytes == 0:
+            return magic_id, signature_scan_from_head(name, extension, b"")
+        return magic_id, signature_scan_from_head(name, extension, b"", read_error=exc.__class__.__name__)
+    return magic_id, signature_scan_from_head(name, extension, header if signature_bytes else b"")
+
+
 def apply_file_signature_profile(
     candidates: Sequence[FileCandidate],
     candidate_payloads: Sequence[dict[str, object]],
@@ -2340,6 +2529,7 @@ def apply_file_signature_profile(
     hash_targets: set[str] | None = None,
     hashes_out: dict[str, dict[str, str]] | None = None,
     hash_stats_out: dict[str, os.stat_result] | None = None,
+    precomputed: Mapping[str, SignatureScan] | None = None,
 ) -> dict[str, object]:
     """Extension/header signature check shared with ``windows-filesystem``.
 
@@ -2357,6 +2547,11 @@ def apply_file_signature_profile(
     skip, or an extension expected to have no signature) is left out of both, so
     the duplicate pass hashes it through the ordinary cached path: the counts,
     the cache events and the failure behaviour stay those of the base code.
+
+    ``precomputed`` is what :func:`scan_file_head` already settled while the file
+    inventory read the same head: those paths are not read again (only a hash
+    target is, for its digests). The tallies below are the same for the same
+    outcome, so the profile is the one the read-per-file code would have built.
     """
     checked_count = 0
     mismatch_candidates: list[dict[str, object]] = []
@@ -2368,8 +2563,27 @@ def apply_file_signature_profile(
     rules = _shared_signature_rules_full()
     expected_by_extension = rules["expected"]
 
-    def check(path_text: str, name: str, extension: str) -> dict[str, object] | None:
+    def tally(outcome: SignatureScan) -> dict[str, object]:
         nonlocal checked_count, unrecognized_known_extension_count, read_error_count
+        if outcome.skipped:
+            skip_counts[outcome.skipped] += 1
+        if outcome.empty:
+            skip_counts["empty"] += 1
+        if outcome.checked:
+            checked_count += 1
+        if outcome.read_error:
+            read_error_count += 1
+        if outcome.unrecognized:
+            unrecognized_known_extension_count += 1
+        if outcome.mismatch_direction:
+            direction_counts[outcome.mismatch_direction] += 1
+        return outcome.signature
+
+    def check(path_text: str, name: str, extension: str) -> dict[str, object] | None:
+        if precomputed is not None and (hash_targets is None or path_text not in hash_targets):
+            outcome = precomputed.get(path_text)
+            if outcome is not None:
+                return tally(outcome)
         expected = sorted(expected_by_extension.get(extension, set()))
         signature: dict[str, object] = {
             "status": "not-applicable",
@@ -2380,10 +2594,9 @@ def apply_file_signature_profile(
         }
         skip = _signature_skip_reason(name, extension)
         if skip:
-            skip_counts[skip] += 1
-            return signature
+            return tally(SignatureScan(signature, skipped=skip))
         if not expected and rules["sniff"] is None:
-            return signature
+            return tally(SignatureScan(signature))
         head_bytes = SHARED_SIGNATURE_SCAN_BYTES if rules["sniff"] is not None else MAX_SIGNATURE_HEADER_BYTES
         wants_hashes = hash_targets is not None and path_text in hash_targets
         try:
@@ -2397,37 +2610,8 @@ def apply_file_signature_profile(
             else:
                 header = collection_index.read_current_head(Path(path_text), head_bytes)
         except OSError as exc:
-            read_error_count += 1
-            return {**signature, "status": "read-error", "error": exc.__class__.__name__}
-        if not header:
-            skip_counts["empty"] += 1
-            return signature
-        detected, basis = _sniff_signature_with_basis(header, rules["sniff"])
-        direction = ""
-        if expected:
-            checked_count += 1
-            if detected not in expected:
-                direction = "magic-not-expected-for-extension" if basis == "magic" else "extension-expected-signature-missing"
-        elif basis == "magic" and detected in rules["strict"]:
-            checked_count += 1
-            if extension not in rules["tolerated"].get(detected, frozenset()):
-                direction = "magic-not-expected-for-extension"
-        else:
-            return signature
-        if not direction:
-            return {**signature, "status": "signature-matches-extension", "detected": detected}
-        if direction == "extension-expected-signature-missing":
-            unrecognized_known_extension_count += 1
-        direction_counts[direction] += 1
-        risk_flags = ["extension-signature-mismatch", f"signature-mismatch:{direction}"]
-        return {
-            **signature,
-            "status": "extension-signature-mismatch",
-            "detected": detected,
-            "mismatch": True,
-            "mismatch_direction": direction,
-            "risk_flags": risk_flags,
-        }
+            return tally(SignatureScan({**signature, "status": "read-error", "error": exc.__class__.__name__}, read_error=True))
+        return tally(signature_scan_from_head(name, extension, header))
 
     def record_mismatch(path_text: str, name: str, extension: str, size: object, modified_at: object, signature: Mapping[str, object]) -> None:
         mismatch_candidates.append(
@@ -2644,34 +2828,44 @@ def detect_category_magic(header: bytes, extension: str) -> str | None:
     return None
 
 
-def probe_category_magic(path: Path, extension: str) -> str | None:
-    """Content magic of ``path`` for category membership (``None`` when unknown).
+def category_magic_from_head(header: bytes, extension: str, *, handle: object | None = None) -> str | None:
+    """Content magic of an already-read header, for category membership.
 
-    ``MZ`` alone is two bytes (V8 code-cache and random blobs start with it),
-    so a PE needs ``e_lfanew`` pointing at a ``PE`` signature header.
+    ``MZ`` alone is two bytes (V8 code-cache and random blobs start with it), so a PE
+    needs ``e_lfanew`` pointing at a ``PE`` signature header. When the header stops
+    short of ``e_lfanew`` those four bytes are read again from the ``handle`` the probe
+    still holds open; without one, a header too short for the check is not a PE.
     """
+    magic_id = detect_category_magic(header[:CATEGORY_MAGIC_HEADER_BYTES], extension)
+    if magic_id != "windows-pe":
+        return magic_id
+    if len(header) >= 64:
+        offset = int.from_bytes(header[60:64], "little")
+    elif handle is not None:
+        handle.seek(0x3C)  # type: ignore[attr-defined]
+        raw = handle.read(4)  # type: ignore[attr-defined]
+        offset = int.from_bytes(raw, "little") if len(raw) == 4 else 0
+    else:
+        return None
+    if not 0x40 <= offset <= 0x10000:
+        return None
+    if len(header) >= offset + 4:
+        return magic_id if header[offset : offset + 4] == b"PE\x00\x00" else None
+    if handle is None:
+        return None
+    handle.seek(offset)  # type: ignore[attr-defined]
+    return magic_id if handle.read(4) == b"PE\x00\x00" else None  # type: ignore[attr-defined]
+
+
+def probe_category_magic(path: Path, extension: str) -> str | None:
+    """Content magic of ``path`` for category membership (``None`` when unknown)."""
     try:
         head = collection_index.magic_head(path)
         if head is not None:
-            magic_id = detect_category_magic(head[:CATEGORY_MAGIC_HEADER_BYTES], extension)
-            if magic_id == "windows-pe":
-                offset = int.from_bytes(head[60:64], "little")
-                if not 0x40 <= offset <= 0x10000 or head[offset:offset + 4] != b"PE\x00\x00":
-                    return None
-            return magic_id
+            return category_magic_from_head(head, extension)
         with collection_index.open_content(path) as handle:
             header = handle.read(CATEGORY_MAGIC_HEADER_BYTES)
-            magic_id = detect_category_magic(header, extension) if header else None
-            if magic_id == "windows-pe":
-                handle.seek(0x3C)
-                raw = handle.read(4)
-                lfanew = int.from_bytes(raw, "little") if len(raw) == 4 else 0
-                if lfanew < 0x40 or lfanew > 0x10000:
-                    return None
-                handle.seek(lfanew)
-                if handle.read(4) != b"PE\x00\x00":
-                    return None
-            return magic_id
+            return category_magic_from_head(header, extension, handle=handle) if header else None
     except OSError:
         return None
 
