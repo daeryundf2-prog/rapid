@@ -335,7 +335,7 @@ class RapidTriageApiTests(unittest.TestCase):
 
         self.assertEqual(preview["preview_type"], "binary")
 
-    def test_property_list_preview_reports_cycles_and_expansion_limits_without_claiming_secrets(self) -> None:
+    def test_property_list_preview_guards_report_limits_and_still_withhold_secrets(self) -> None:
         def bplist(objects: list[bytes], ref_size: int) -> bytes:
             out = bytearray(b"bplist00")
             offsets = []
@@ -350,12 +350,22 @@ class RapidTriageApiTests(unittest.TestCase):
         def array(refs: list[int]) -> bytes:
             return b"\xaf\x11" + struct.pack(">H", len(refs)) + b"".join(struct.pack(">H", ref) for ref in refs)
 
-        cases = {
+        def string(text: str) -> bytes:
+            return b"\x5f\x10" + bytes([len(text)]) + text.encode("ascii")
+
+        key = "000011-000022-000033-000044-000055-000066-000077-000088"
+        harmless = {
             "cycle": (bplist([b"\xa1\x00"], 1), "cyclic"),
-            "shared fan-out": (bplist([array([1] * 2300), array([2] * 2300), b"\x51x"], 2), "expands"),
+            "shared fan-out": (bplist([array([1] * 2300), array([2] * 2300), b"\x40"], 2), "values"),
+            "shared text fan-out": (bplist([array([1] * 2300), array([2] * 2300), string("y" * 55)], 2), "bytes"),
+        }
+        secret = {
+            "cycle holding a key": bplist([b"\xa2\x00\x01", string(key)], 1),
+            "shared fan-out of a key": bplist([array([1] * 2300), array([2] * 2300), string(key)], 2),
+            "key after a text fan-out": bplist([array([1, 3]), array([2] * 2300), array([4] * 2300), string(key), string("y" * 55)], 2),
         }
         with tempfile.TemporaryDirectory() as temp:
-            for name, (data, message) in cases.items():
+            for name, (data, message) in harmless.items():
                 with self.subTest(name):
                     path = Path(temp) / f"{name}.plist"
                     path.write_bytes(data)
@@ -365,6 +375,16 @@ class RapidTriageApiTests(unittest.TestCase):
                     self.assertEqual(preview["preview_type"], "binary")
                     self.assertFalse(preview.get("redacted"))
                     self.assertIn(message, str(preview["message"]))
+            for name, data in secret.items():
+                with self.subTest(name):
+                    path = Path(temp) / f"{name}.plist"
+                    path.write_bytes(data)
+
+                    preview = build_source_preview("run-1", path)
+
+                    self.assertEqual(preview["preview_type"], "text")
+                    self.assertTrue(preview["redacted"])
+                    self.assertNotIn("000033", json.dumps(preview))
 
     def test_jsonl_preview_keeps_physical_line_numbers_and_discloses_invalid_records(self) -> None:
         with tempfile.TemporaryDirectory() as temp:

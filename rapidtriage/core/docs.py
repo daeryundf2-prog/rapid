@@ -24,8 +24,21 @@ from typing import NamedTuple, Protocol
 from xml.etree import ElementTree as ET
 
 from ..artifacts import all_providers, collect_cached
-from ..artifacts.windows.antiforensics import redact_recovery_key_text
-from ..artifacts.windows.system_extras import redact_secret_store_text
+from ..artifacts.windows.antiforensics import (
+    RECOVERY_PASSWORD,
+    RECOVERY_PASSWORD_LOOSE,
+    is_recovery_key_text_name,
+    redact_recovery_key_text,
+    redact_recovery_passwords,
+)
+from ..artifacts.windows.system_extras import (
+    FILEZILLA_PASS_ELEMENT,
+    PPK_PRIVATE_LINES,
+    PRIVATE_KEY_BLOCK,
+    WITHHELD_TEXT,
+    is_secret_store_path,
+    redact_secret_store_text,
+)
 from . import collection_index
 from .artifacts import UNREADABLE_PARTIAL_STATUS, checked_artifact_row
 from .collection_scope import scopes as collection_scopes
@@ -1196,8 +1209,6 @@ def _extract_office_open_xml_text(
 
 _Label = tuple[str, str]
 """Layout text ``(shown, plain)``: shown in the preview, read by the masking as ``plain``."""
-MASK_RESYNC_CHARS = 64
-MASK_RESYNC_WINDOW = 4096
 
 
 def _add_layout_section(layout: list[str | _Label], heading: str, segments: Sequence[str | _Label]) -> None:
@@ -1245,27 +1256,143 @@ def _mask_segments(path: Path, segments: Sequence[str | _Label]) -> tuple[list[s
     revisions or cells. A masked span is shown in the evidence segment where it starts.
     """
     plains = [segment if isinstance(segment, str) else segment[1] for segment in segments]
+    masked = _masked_plains(path, segments, plains)
+    if masked is not None:
+        shown, changed = masked
+        plains = [text if isinstance(segment, str) else segment[1] for text, segment in zip(shown, segments, strict=True)]
+        plain = "".join(plains)
+        canonical = " ".join(plain.split())
+        if canonical == plain or redact_document_text(path, canonical) == canonical:
+            return shown, changed
+        # WHY: collapsing whitespace joins secret digit groups that layout whitespace keeps apart in the evidence text, so the collapsed text of the masked segments is masked too.
+        masked = _masked_plains(path, segments, _collapse_whitespace(plains))
+        if masked is not None:
+            return masked[0], True
+    # WHY: the substituted evidence ranges could not be reproduced, so the masked plain text is shown without labels rather than risk placing evidence text outside its mask.
+    plain = "".join(segment if isinstance(segment, str) else segment[1] for segment in segments)
+    flat = redact_document_text(path, plain)
+    canonical = " ".join(flat.split())
+    if canonical != flat and redact_document_text(path, canonical) != canonical:
+        flat = redact_document_text(path, canonical)
+    evidence = [index for index, segment in enumerate(segments) if isinstance(segment, str)]
+    shown = [""] * len(segments)
+    shown[evidence[0] if evidence else 0] = flat
+    return shown, flat != plain
+
+
+def _masked_plains(path: Path, segments: Sequence[str | _Label], plains: Sequence[str]) -> tuple[list[str], bool] | None:
+    """Segments as shown with ``"".join(plains)`` masked, each masked span in the evidence segment
+    where it starts, and whether masking changed text; ``None`` when the spans cannot be reproduced."""
     plain = "".join(plains)
-    canonical = " ".join(plain.split())
-    if canonical != plain and redact_document_text(path, canonical) != canonical:
-        plains = _collapse_whitespace(plains)
-        plain = canonical
-    masked = redact_document_text(path, plain)
-    if masked == plain:
-        return [segment if isinstance(segment, str) else segment[0] for segment in segments], False
+    spans = _redaction_spans(path, plain)
+    if spans is None:
+        return None
+    if not spans:
+        return [text if isinstance(segment, str) else segment[0] for text, segment in zip(plains, segments, strict=True)], False
     starts = list(accumulate((len(text) for text in plains), initial=0))
     shown: list[list[str]] = [[] if isinstance(segment, str) else [segment[0]] for segment in segments]
-    for plain_start, plain_end, masked_start, masked_end, same in _masking_alignment(plain, masked):
-        if not same:
-            shown[_masked_span_owner(segments, starts, plain_start, plain_end)].append(masked[masked_start:masked_end])
-            continue
-        index = bisect_right(starts, plain_start) - 1
-        while index < len(segments) and starts[index] < plain_end:
-            low, high = max(plain_start, starts[index]), min(plain_end, starts[index + 1])
+
+    def keep(start: int, end: int) -> None:
+        index = bisect_right(starts, start) - 1
+        while index < len(segments) and starts[index] < end:
+            low, high = max(start, starts[index]), min(end, starts[index + 1])
             if isinstance(segments[index], str) and low < high:
-                shown[index].append(masked[masked_start + low - plain_start : masked_start + high - plain_start])
+                shown[index].append(plain[low:high])
             index += 1
+
+    kept = 0
+    for start, end, replacement in spans:
+        keep(kept, start)
+        shown[_masked_span_owner(segments, starts, start, end)].append(replacement)
+        kept = end
+    keep(kept, len(plain))
     return ["".join(parts) for parts in shown], True
+
+
+class _Substitutions:
+    """Text under sequential regex substitutions, keeping each substituted span's range in the original text."""
+
+    def __init__(self, text: str) -> None:
+        self.text = text
+        self.spans: list[tuple[int, int, int, int]] = []
+        """``(start, end, original start, original end)`` of each substitution in :attr:`text`, in order."""
+        self.lost = False
+        """A match fell inside text an earlier substitution here had already extended over."""
+
+    def apply(self, pattern: re.Pattern[str], replace: Callable[[str], str]) -> None:
+        """``pattern.sub`` with ``replace`` called on each matched text, as the redactors' ``re.sub`` calls do."""
+        pieces: list[str] = []
+        spans: list[tuple[int, int, int, int]] = []
+        old = 0
+        shift = 0
+        delta = 0
+        copied = 0
+        for match in pattern.finditer(self.text):
+            start, end = match.span()
+            replacement = replace(match.group(0))
+            if replacement == match.group(0):
+                continue
+            if start < copied:
+                self.lost = True
+                continue
+            while old < len(self.spans) and self.spans[old][1] <= start:
+                span = self.spans[old]
+                spans.append((span[0] + shift, span[1] + shift, span[2], span[3]))
+                delta = span[3] - span[1]
+                old += 1
+            original_start = start + delta
+            if old < len(self.spans) and self.spans[old][0] < start:
+                # WHY: a match starting inside an earlier substitution covers that substitution's whole original evidence range.
+                replacement = self.text[self.spans[old][0] : start] + replacement
+                start, original_start = self.spans[old][0], self.spans[old][2]
+            original_end = end + delta
+            while old < len(self.spans) and self.spans[old][0] < end:
+                span = self.spans[old]
+                if span[1] > end:
+                    replacement += self.text[end : span[1]]
+                    end = span[1]
+                original_end = end - span[1] + span[3]
+                delta = span[3] - span[1]
+                old += 1
+            pieces.append(self.text[copied:start])
+            spans.append((start + shift, start + shift + len(replacement), original_start, original_end))
+            pieces.append(replacement)
+            shift += len(replacement) - (end - start)
+            copied = end
+        if not pieces:
+            return
+        spans.extend((span[0] + shift, span[1] + shift, span[2], span[3]) for span in self.spans[old:])
+        pieces.append(self.text[copied:])
+        self.text = "".join(pieces)
+        self.spans = spans
+
+
+def _redaction_spans(path: Path, text: str) -> list[tuple[int, int, str]] | None:
+    """``(start, end, replacement)`` spans of ``text`` that :func:`redact_document_text` substitutes, in order.
+
+    The same patterns run in the same order, and each match is replaced by the redactor itself, so
+    neighbouring secrets keep separate ranges. The WinSCP ``.ini``/``.reg`` line passes are not
+    replayed (they apply only to those file names). ``None`` when the replayed text differs from
+    the redactor's output.
+    """
+    expected = redact_document_text(path, text)
+    if expected == text:
+        return []
+    replay = _Substitutions(text)
+    replay.apply(RECOVERY_PASSWORD_LOOSE, redact_recovery_passwords)
+    if replay.text and is_recovery_key_text_name(path.name):
+        replay.apply(RECOVERY_PASSWORD, lambda value: redact_recovery_key_text(path.name, value))
+    if replay.text and is_secret_store_path(path):
+        replay.apply(re.compile(r".+", re.DOTALL), lambda _value: WITHHELD_TEXT)
+    elif replay.text:
+        for pattern in (FILEZILLA_PASS_ELEMENT, PRIVATE_KEY_BLOCK, PPK_PRIVATE_LINES):
+            replay.apply(pattern, lambda value: redact_secret_store_text(path, value))
+    if replay.lost or replay.text != expected:
+        return None
+    spans: list[tuple[int, int, str]] = []
+    for start, end, original_start, original_end in replay.spans:
+        spans.append((original_start, original_end, replay.text[start:end]))
+    return spans
 
 
 def _masked_span_owner(segments: Sequence[str | _Label], starts: Sequence[int], start: int, end: int) -> int:
@@ -1302,60 +1429,6 @@ def _collapse_whitespace(texts: Sequence[str]) -> list[str]:
             collapsed[index].append(char)
             started = True
     return ["".join(parts) for parts in collapsed]
-
-
-def _masking_alignment(plain: str, masked: str) -> Iterator[tuple[int, int, int, int, bool]]:
-    """``(plain_start, plain_end, masked_start, masked_end, same)`` spans in order. Masking only
-    substitutes substrings, so the text between two substitutions is identical in both."""
-    plain_at = masked_at = 0
-    while plain_at < len(plain) or masked_at < len(masked):
-        same = _common_prefix_length(plain, plain_at, masked, masked_at)
-        if same:
-            yield plain_at, plain_at + same, masked_at, masked_at + same, True
-            plain_at += same
-            masked_at += same
-            continue
-        resume, skip = _masking_resync(plain, plain_at, masked, masked_at)
-        yield plain_at, resume, masked_at, masked_at + skip, False
-        plain_at, masked_at = resume, masked_at + skip
-
-
-def _common_prefix_length(left: str, left_at: int, right: str, right_at: int) -> int:
-    limit = min(len(left) - left_at, len(right) - right_at)
-    done = 0
-    step = 64
-    while done < limit:
-        size = min(step, limit - done)
-        if left[left_at + done : left_at + done + size] == right[right_at + done : right_at + done + size]:
-            done += size
-            step *= 2
-            continue
-        while size > 1:
-            half = size // 2
-            if left[left_at + done : left_at + done + half] == right[right_at + done : right_at + done + half]:
-                done += half
-                size -= half
-            else:
-                size = half
-        return done
-    return done
-
-
-def _masking_resync(plain: str, plain_at: int, masked: str, masked_at: int) -> tuple[int, int]:
-    """``(plain resume, masked skip)``: where the text after a substitution continues in both."""
-    rest = len(masked) - masked_at
-    for limit, skips in ((plain_at + MASK_RESYNC_WINDOW, min(rest, MASK_RESYNC_WINDOW)), (len(plain), rest)):
-        for skip in range(skips + 1):
-            anchor = masked[masked_at + skip : masked_at + skip + MASK_RESYNC_CHARS]
-            if len(anchor) < MASK_RESYNC_CHARS:
-                resume = len(plain) - len(anchor)
-                if plain_at <= resume <= limit and plain.endswith(anchor):
-                    return resume, skip
-                continue
-            resume = plain.find(anchor, plain_at, min(len(plain), limit + len(anchor)))
-            if resume >= 0:
-                return resume, skip
-    return len(plain), rest
 
 
 class _OfficeRun(NamedTuple):

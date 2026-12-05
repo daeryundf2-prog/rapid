@@ -106,6 +106,18 @@ RECOVERY_GROUPS = ["000011", "000022", "000033", "000044", "000055", "000066", "
 RECOVERY_KEY = "-".join(RECOVERY_GROUPS)
 
 
+def recovery_key(number: int) -> str:
+    """A distinct checksum-valid recovery password per ``number`` (see :data:`RECOVERY_GROUPS`)."""
+    return "-".join(f"{11 * (8 * number + group + 1):06d}" for group in range(8))
+
+
+def recovery_mask(number: int) -> str:
+    return "XXXXXX-" * 7 + "XXXX" + recovery_key(number)[-2:]
+
+
+SECRET_GAPS = (1, 30, 61, 63, 200)
+
+
 def write_docx_body(path: Path, body_xml: str) -> Path:
     with zipfile.ZipFile(path, "w") as archive:
         archive.writestr(
@@ -456,6 +468,149 @@ class RapidTriageDocsTests(unittest.TestCase):
                 self.assert_recovery_key_masked(text)
                 self.assertIn("Keys (xl/worksheets/data.xml)\nA1: ", preview)
                 self.assertIn("xl/sharedStrings.xml (셀이 참조하지 않는 공유 문자열)\nUnused", preview)
+
+    def assert_keys_masked(self, text: str, count: int) -> None:
+        self.assertEqual(text.count("XXXXXX-" * 7 + "XXXX"), count, text)
+        self.assertNotRegex(text, r"\d{3}")
+
+    def test_docx_layout_survives_secrets_close_together(self) -> None:
+        one, two = recovery_mask(1), recovery_mask(2)
+        cases: dict[str, tuple[str, str]] = {}
+        for gap in SECRET_GAPS:
+            filler = "x" * gap
+            cases[f"around a deletion, {gap}"] = (
+                f'<w:p><w:r><w:t xml:space="preserve">Key {recovery_key(1)} </w:t></w:r>'
+                '<w:del w:id="1" w:author="a"><w:r><w:delText>ONE MILLION</w:delText></w:r></w:del>'
+                f'<w:r><w:t xml:space="preserve"> {filler}{recovery_key(2)} end</w:t></w:r></w:p>',
+                f"Key {one} [추적 삭제: ONE MILLION] {filler}{two} end",
+            )
+            cases[f"live runs, {gap}"] = (
+                f"<w:p><w:r><w:t>A {recovery_key(1)}</w:t></w:r><w:r><w:t>{filler}</w:t></w:r>"
+                f'<w:r><w:t>{recovery_key(2)}</w:t></w:r><w:del w:id="1" w:author="a"><w:r><w:delText>OLD</w:delText></w:r></w:del></w:p>',
+                f"A {one}{filler}{two}[추적 삭제: OLD]",
+            )
+            cases[f"deleted gap, {gap}"] = (
+                f'<w:p><w:r><w:t>Key {recovery_key(1)}</w:t></w:r><w:del w:id="1" w:author="a"><w:r><w:delText>{filler}</w:delText></w:r></w:del>'
+                f"<w:r><w:t>{recovery_key(2)} end</w:t></w:r></w:p>",
+                f"Key {one}[추적 삭제: {filler}]{two} end",
+            )
+            cases[f"deleted secret, {gap}"] = (
+                f'<w:p><w:r><w:t>Pay {recovery_key(1)}{filler}</w:t></w:r><w:del w:id="1" w:author="a"><w:r><w:delText>{recovery_key(2)}</w:delText></w:r></w:del>'
+                "<w:r><w:t> now</w:t></w:r></w:p>",
+                f"Pay {one}{filler}[추적 삭제: {two}] now",
+            )
+        cases["adjacent paragraphs"] = (
+            f'<w:p><w:r><w:t>{recovery_key(1)}</w:t></w:r></w:p><w:p><w:del w:id="1" w:author="a"><w:r><w:delText>{recovery_key(2)}</w:delText></w:r></w:del></w:p>',
+            f"{one}\n[추적 삭제: {two}]",
+        )
+        cases["three secrets"] = (
+            f'<w:p><w:r><w:t xml:space="preserve">{recovery_key(1)} </w:t></w:r><w:del w:id="1" w:author="a"><w:r><w:delText>{recovery_key(2)}</w:delText></w:r></w:del>'
+            f'<w:r><w:t xml:space="preserve"> {recovery_key(3)}</w:t></w:r></w:p>',
+            f"{one} [추적 삭제: {two}] {recovery_mask(3)}",
+        )
+        many = "".join(
+            f'<w:r><w:t xml:space="preserve">{recovery_key(number)} </w:t></w:r>' if number % 2 else
+            f'<w:del w:id="{number}" w:author="a"><w:r><w:delText xml:space="preserve">{recovery_key(number)} </w:delText></w:r></w:del>'
+            for number in range(30)
+        )
+        cases["thirty secrets"] = (
+            f"<w:p>{many}</w:p>",
+            "".join(f"{recovery_mask(number)} " if number % 2 else f"[추적 삭제: {recovery_mask(number)} ]" for number in range(30)),
+        )
+        for name, (body, expected) in cases.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as temp:
+                path = write_docx_body(Path(temp) / "keys.docx", body)
+                preview, redacted = extract_redacted_text(path, "docx", include_layout=True)
+                text, text_redacted = extract_redacted_text(path, "docx")
+                self.assertTrue(redacted)
+                self.assertTrue(text_redacted)
+                self.assertEqual(preview, expected)
+                self.assert_keys_masked(text, expected.count("XXXX") // 8)
+
+    def test_docx_search_text_keeps_deletions_apart_with_secrets_close_together(self) -> None:
+        for gap in SECRET_GAPS:
+            with self.subTest(gap), tempfile.TemporaryDirectory() as temp:
+                path = write_docx_body(
+                    Path(temp) / "inv.docx",
+                    f"<w:p><w:r><w:t>Key {recovery_key(1)}{'x' * gap}</w:t></w:r></w:p>"
+                    '<w:p><w:r><w:t>Inv</w:t></w:r><w:del w:id="1" w:author="a"><w:r><w:delText>Obsolete</w:delText></w:r></w:del>'
+                    f'<w:r><w:t xml:space="preserve">oice {recovery_key(2)}</w:t></w:r></w:p>',
+                )
+                text = extract_text(path, "docx")
+                self.assertEqual(text, f"Key {recovery_mask(1)}{'x' * gap}\nInvoice {recovery_mask(2)}\n\nObsolete")
+
+    def test_xlsx_layout_survives_secrets_close_together(self) -> None:
+        def cell(address: str, index: int) -> str:
+            return f'<c r="{address}" t="s"><v>{index}</v></c>'
+
+        shared = ["PC1", recovery_key(1), "PC2", recovery_key(2), "Unused"]
+        cases = {
+            "rows": (
+                f'<row r="1">{cell("A1", 0)}{cell("B1", 1)}</row><row r="2">{cell("A2", 2)}{cell("B2", 3)}</row>',
+                [f"A1: PC1\tB1: {recovery_mask(1)}", f"A2: PC2\tB2: {recovery_mask(2)}"],
+            ),
+            "adjacent cells": (
+                f'<row r="1">{cell("A1", 1)}{cell("B1", 3)}</row>',
+                [f"A1: {recovery_mask(1)}\tB1: {recovery_mask(2)}"],
+            ),
+            "adjacent rows": (
+                f'<row r="1">{cell("A1", 1)}</row><row r="2">{cell("A2", 3)}</row>',
+                [f"A1: {recovery_mask(1)}", f"A2: {recovery_mask(2)}"],
+            ),
+        }
+        for gap in SECRET_GAPS:
+            cases[f"gap cell, {gap}"] = (
+                f'<row r="1">{cell("A1", 1)}<c r="B1" t="inlineStr"><is><t>{"y" * gap}</t></is></c>{cell("C1", 3)}</row>',
+                [f"A1: {recovery_mask(1)}\tB1: {'y' * gap}\tC1: {recovery_mask(2)}"],
+            )
+        many_shared = [recovery_key(number) for number in range(30)] + ["Unused"]
+        for name, (rows, expected) in cases.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as temp:
+                path = Path(temp) / "keys.xlsx"
+                write_xlsx_workbook(path, shared, [("Keys", "worksheets/data.xml", rows)])
+                preview, redacted = extract_redacted_text(path, "xlsx", include_layout=True)
+                self.assertTrue(redacted)
+                lines = preview.splitlines()
+                self.assertEqual(lines[0], "Keys (xl/worksheets/data.xml)")
+                self.assertEqual(lines[1 : 1 + len(expected)], expected)
+                self.assert_keys_masked(preview, 2)
+        with self.subTest("thirty rows"), tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "many.xlsx"
+            rows = "".join(f'<row r="{number + 1}">{cell(f"A{number + 1}", number)}</row>' for number in range(30))
+            write_xlsx_workbook(path, many_shared, [("Keys", "worksheets/data.xml", rows)])
+            preview, _ = extract_redacted_text(path, "xlsx", include_layout=True)
+            self.assertEqual(preview.splitlines()[1:31], [f"A{number + 1}: {recovery_mask(number)}" for number in range(30)])
+            self.assert_keys_masked(preview, 30)
+
+    def test_masking_spans_replay_every_redactor_substitution(self) -> None:
+        from rapidtriage.artifacts.windows.system_extras import WITHHELD_TEXT
+        from rapidtriage.core.docs import _redaction_spans, redact_document_text
+
+        pem = "-----BEGIN RSA PRIVATE KEY-----\nMIIabc <Pass>zz</Pass>\n-----END RSA PRIVATE KEY-----"
+        texts = {
+            "keys apart": f"{recovery_key(1)} {recovery_key(2)}x{recovery_key(3)}",
+            "store secrets": f'<Pass encoding="base64">c2VjcmV0</Pass> {pem}\nPrivate-Lines: 2\nAAAA\nPrivate-MAC: ff {recovery_key(4)}',
+        }
+        paths = {
+            "document": Path("memo.docx"),
+            "key file": Path("BitLocker Recovery Key 1234ABCD-1234-1234-1234-1234567890AB.txt"),
+            "secret store": Path("Microsoft") / "Credentials" / "memo.docx",
+        }
+        for (text_name, text), (path_name, path) in ((t, p) for t in texts.items() for p in paths.items()):
+            with self.subTest(text=text_name, path=path_name):
+                spans = _redaction_spans(path, text)
+                self.assertIsNotNone(spans)
+                assert spans is not None
+                rebuilt, kept = [], 0
+                for start, end, replacement in spans:
+                    self.assertLessEqual(kept, start)
+                    rebuilt += [text[kept:start], replacement]
+                    kept = end
+                self.assertEqual("".join([*rebuilt, text[kept:]]), redact_document_text(path, text))
+                if path_name == "secret store":
+                    self.assertEqual(spans, [(0, len(text), WITHHELD_TEXT)])
+                elif text_name == "keys apart":
+                    self.assertEqual(len(spans), 3)
 
     def test_office_xml_text_extraction_rejects_dtd_entities(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

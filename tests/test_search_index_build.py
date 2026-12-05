@@ -250,14 +250,17 @@ class SearchIndexMutationTests(unittest.TestCase):
         self.assertTrue(stale_reasons(index_meta(self.index), self.summary, self.run_dir))
         self.assertEqual(build_search_index(self.run_dir, self.summary, mode="incremental")["mode"], "full")
 
-    def test_legacy_office_body_falls_back_to_case_db_when_source_is_gone(self) -> None:
-        source = self.fixture["evidence"] / "ledger.docx"
+    def add_legacy_docx(self, name: str, text: str, legacy_body: str, *, padding: int = 0) -> Path:
+        """A DOCX row whose case-DB body was stored before the current Office text revision."""
+        source = self.fixture["evidence"] / name
         with zipfile.ZipFile(source, "w") as archive:
             archive.writestr(
                 "word/document.xml",
                 '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
-                '<w:body><w:p><w:r><w:t>Wire to account ZEBRA9931</w:t></w:r></w:p></w:body></w:document>',
+                f"<w:body><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:body></w:document>",
             )
+            if padding:
+                archive.writestr("word/media/padding.bin", bytes(padding))
         outputs = self.summary["outputs"]
         docs_path, files_path = Path(outputs["docs"]), Path(outputs["files"])
         docs = json.loads(docs_path.read_text(encoding="utf-8"))
@@ -269,10 +272,14 @@ class SearchIndexMutationTests(unittest.TestCase):
         db_path = self.run_dir / "rapidtriage-case.db"
         CaseDatabase(db_path).import_run_output(
             self.summary, case_id="legacy", hash_files=False,
-            document_texts=[(docs["candidates"][0]["path"], "Trusted text cache", None), (str(source), "Wire to account ZEBRA9931", None)],
+            document_texts=[(docs["candidates"][0]["path"], "Trusted text cache", None), (str(source), legacy_body, None)],
         )
         with sqlite3.connect(db_path) as db:
             db.execute("DELETE FROM schema_info WHERE key LIKE 'office_text_revision:%'")
+        return source
+
+    def test_legacy_office_body_falls_back_to_case_db_when_source_is_gone(self) -> None:
+        source = self.add_legacy_docx("ledger.docx", "Wire to account ZEBRA9931", "Wire to account ZEBRA9931")
         source.unlink()
         result = build_search_index(self.run_dir, self.summary)
         self.assertEqual(self.count(
@@ -287,6 +294,25 @@ class SearchIndexMutationTests(unittest.TestCase):
         ])
         self.assertEqual(build_search_index(self.run_dir, self.summary, mode="incremental")["mode"], "incremental")
         self.assertEqual(stale_reasons(index_meta(self.index), self.summary, self.run_dir), [legacy_reason])
+
+    def test_legacy_office_body_is_re_extracted_up_to_the_docs_stage_size_limit(self) -> None:
+        self.add_legacy_docx("large.docx", "Current ZEBRA9931", "Legacy ZEBRA9931", padding=40_000_000)
+        result = build_search_index(self.run_dir, self.summary)
+        self.assertEqual(self.count("SELECT COUNT(*) FROM search_doc WHERE collection='docs' AND text LIKE '%Current ZEBRA9931%'"), 1)
+        self.assertEqual(self.count("SELECT COUNT(*) FROM search_doc WHERE collection='docs' AND text LIKE '%Legacy ZEBRA9931%'"), 0)
+        self.assertNotIn("doc-body-legacy-office-text", result["skipped"])
+        self.assertEqual(stale_reasons(index_meta(self.index), self.summary, self.run_dir), [])
+
+    def test_legacy_office_body_of_an_unreadable_source_is_disclosed_as_not_re_extracted(self) -> None:
+        source = self.add_legacy_docx("broken.docx", "Current ZEBRA9931", "Legacy ZEBRA9931")
+        source.write_bytes(b"not a zip archive")
+        result = build_search_index(self.run_dir, self.summary)
+        self.assertEqual(self.count("SELECT COUNT(*) FROM search_doc WHERE collection='docs' AND text LIKE '%Legacy ZEBRA9931%'"), 1)
+        self.assertEqual(result["skipped"].get("doc-body-legacy-office-text-unextracted"), 1)
+        self.assertNotIn("doc-body-legacy-office-text", result["skipped"])
+        self.assertEqual(stale_reasons(index_meta(self.index), self.summary, self.run_dir), [
+            "원본에서 다시 추출하지 못한 Office 문서 1개는 이전 형식 본문(추적 삭제·공유 문자열 구분 없음)으로 색인했습니다(원본이 손상되었거나 런 뒤에 바뀌었을 수 있음)",
+        ])
 
     def test_cancel_removes_building_file_and_keeps_old_index(self) -> None:
         build_search_index(self.run_dir, self.summary)

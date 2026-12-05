@@ -52,7 +52,11 @@ from ..artifact_profiles import (
     read_artifact_output_head,
     resolve_records_path,
 )
-from ..docs import OFFICE_SEARCH_TEXT_KINDS, OFFICE_SEARCH_TEXT_VERSION
+from ..docs import (
+    MAX_EXTRACT_TEXT_BYTES,
+    OFFICE_SEARCH_TEXT_KINDS,
+    OFFICE_SEARCH_TEXT_VERSION,
+)
 from ..json_stream import JsonStreamError, iter_array_items
 from .schema import (
     BUILDING_SUFFIX,
@@ -107,7 +111,9 @@ LIST_MAX_ITEMS = 200
 # automatic destinations) keep up to the plan's 64 KB / 1,000 list items.
 SMALL_TYPE_TEXT_MAX_CHARS = 64 * 1024
 SMALL_TYPE_LIST_MAX_ITEMS = 1000
-DOC_BODY_MAX_FILE_BYTES = 32 * 1024 * 1024
+# WHY: the docs stage extracts document text up to the same file size, so every document whose
+# body the case DB holds can be re-extracted while its evidence file is on disk.
+DOC_BODY_MAX_FILE_BYTES = MAX_EXTRACT_TEXT_BYTES
 MAX_TIMES_PER_ROW = 2000
 ANALYSIS_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
@@ -1009,13 +1015,21 @@ def _requires_office_text_rebuild(meta: Mapping[str, object], summary: Mapping[s
 
 
 LEGACY_OFFICE_BODY_SKIP = "doc-body-legacy-office-text"
+LEGACY_OFFICE_BODY_UNEXTRACTED_SKIP = "doc-body-legacy-office-text-unextracted"
 
 
-def _legacy_office_bodies(meta: Mapping[str, object]) -> int:
+def _legacy_office_bodies(meta: Mapping[str, object], key: str) -> int:
     summary = meta.get("summary") if isinstance(meta.get("summary"), Mapping) else {}
     skipped = summary.get("skipped") if isinstance(summary.get("skipped"), Mapping) else {}
-    count = skipped.get(LEGACY_OFFICE_BODY_SKIP)
+    count = skipped.get(key)
     return count if isinstance(count, int) else 0
+
+
+def _source_present(path: str) -> bool:
+    try:
+        return bool(path) and Path(path).is_file()
+    except OSError:
+        return False
 
 
 def extract_document_body(path: str, kind: str) -> tuple[str, bool] | None:
@@ -1385,9 +1399,9 @@ def build_search_index(
                 if loaded is None and (stored is not None or status == "ok" or _legacy_empty_office_source(path, kind, status, summary)):
                     loaded = extract_document_body(path, kind)
                     if loaded is None and stored is not None:
-                        # WHY: the case DB still holds the pre-revision Office body of evidence no longer on disk; index it and disclose the legacy text through summary.skipped and stale_reasons.
+                        # WHY: the case DB still holds the pre-revision Office body of evidence that cannot be re-extracted; index it and disclose the legacy text through summary.skipped and stale_reasons.
                         loaded = stored[:2]
-                        ctx.skipped[LEGACY_OFFICE_BODY_SKIP] += 1
+                        ctx.skipped[LEGACY_OFFICE_BODY_UNEXTRACTED_SKIP if _source_present(path) else LEGACY_OFFICE_BODY_SKIP] += 1
                     elif loaded is None:
                         ctx.skipped["doc-body-unavailable"] += 1
                 body, body_cut = loaded if loaded is not None else (None, False)
@@ -1703,10 +1717,15 @@ def stale_reasons(meta: Mapping[str, object], summary: Mapping[str, object], out
         reasons.append("색인 형식이 바뀌었습니다. 다시 만드세요")
     if _requires_office_text_rebuild(meta, summary):
         reasons.append("Office 문서 검색 텍스트 형식이 바뀌었습니다. 색인을 다시 만드세요")
-    legacy_bodies = _legacy_office_bodies(meta)
-    if legacy_bodies:
+    missing_bodies = _legacy_office_bodies(meta, LEGACY_OFFICE_BODY_SKIP)
+    if missing_bodies:
         reasons.append(
-            f"원본을 찾지 못한 Office 문서 {legacy_bodies:,}개는 이전 형식 본문(추적 삭제·공유 문자열 구분 없음)으로 색인했습니다. 원본을 다시 연결한 뒤 색인을 다시 만드세요"
+            f"원본을 찾지 못한 Office 문서 {missing_bodies:,}개는 이전 형식 본문(추적 삭제·공유 문자열 구분 없음)으로 색인했습니다. 원본을 다시 연결한 뒤 색인을 다시 만드세요"
+        )
+    unextracted_bodies = _legacy_office_bodies(meta, LEGACY_OFFICE_BODY_UNEXTRACTED_SKIP)
+    if unextracted_bodies:
+        reasons.append(
+            f"원본에서 다시 추출하지 못한 Office 문서 {unextracted_bodies:,}개는 이전 형식 본문(추적 삭제·공유 문자열 구분 없음)으로 색인했습니다(원본이 손상되었거나 런 뒤에 바뀌었을 수 있음)"
         )
     if meta.get("source_summary_sha256") != summary_sha256(summary):
         reasons.append("런 출력 목록이 바뀌었습니다")

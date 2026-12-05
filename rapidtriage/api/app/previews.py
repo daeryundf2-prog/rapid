@@ -28,6 +28,26 @@ def write_json_file(path: Path, payload: dict[str, object]) -> None:
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
+def _plist_scalars_once(root: object) -> Iterator[str]:
+    """Every string and integer scalar (and dictionary key) of a decoded property list, each container visited once."""
+    seen: set[int] = set()
+    stack = [root]
+    while stack:
+        value = stack.pop()
+        if isinstance(value, (dict, list)):
+            if id(value) in seen:
+                continue
+            seen.add(id(value))
+            stack.extend(chain(value.values(), value) if isinstance(value, dict) else value)
+        elif isinstance(value, str):
+            yield value.strip()
+        elif isinstance(value, int):
+            try:
+                yield str(value)
+            except ValueError:
+                continue
+
+
 def build_plist_preview(source_path: Path) -> dict[str, object]:
     """Bounded key paths and typed values, never a rendered executable document."""
     if is_secret_store_path(source_path):
@@ -54,6 +74,7 @@ def build_plist_preview(source_path: Path) -> dict[str, object]:
     scalars: list[str] = []
     chars = 0
     remaining = STRUCTURED_PREVIEW_MAX_BYTES
+    stopped: str | None = None
     while pending:
         owner, children = pending[-1]
         try:
@@ -65,14 +86,13 @@ def build_plist_preview(source_path: Path) -> dict[str, object]:
             continue
         remaining -= 1
         if remaining < 0:
-            return {
-                "preview_type": "binary",
-                "message": f"Property list preview expands beyond {STRUCTURED_PREVIEW_MAX_BYTES} values.",
-            }
+            stopped = f"Property list preview expands beyond {STRUCTURED_PREVIEW_MAX_BYTES} values."
+            break
         if isinstance(value, (dict, list)):
             identity = id(value)
             if identity in active:
-                return {"preview_type": "binary", "message": "Property list preview stopped at a cyclic reference."}
+                stopped = stopped or "Property list preview stopped at a cyclic reference."
+                continue
             active.add(identity)
             # WHY: recheck shared evidence scalars in each context, without revisiting cycles.
             nested = chain(value.values(), value) if isinstance(value, dict) else iter(value)
@@ -81,17 +101,22 @@ def build_plist_preview(source_path: Path) -> dict[str, object]:
             try:
                 scalar = str(value).strip()
             except ValueError as exc:
-                return {"preview_type": "binary", "message": f"Property list value cannot be formatted: {exc}"}
+                stopped = f"Property list value cannot be formatted: {exc}"
+                break
             chars += len(scalar) + 1
             if chars > STRUCTURED_PREVIEW_MAX_BYTES:
-                return {
-                    "preview_type": "binary",
-                    "message": f"Property list preview text expands beyond {STRUCTURED_PREVIEW_MAX_BYTES} bytes.",
-                }
+                stopped = f"Property list preview text expands beyond {STRUCTURED_PREVIEW_MAX_BYTES} bytes."
+                break
             scalars.append(scalar)
     decoded_text = " ".join(scalars)
     if redact_document_text(source_path, decoded_text) != decoded_text:
         return {"preview_type": "text", "text": WITHHELD_TEXT, "redacted": True}
+    if stopped is not None:
+        # WHY: the walk stopped early and the fallback hex view shows the raw bytes, so every scalar object is checked once for a secret.
+        unique = " ".join(_plist_scalars_once(root))
+        if redact_document_text(source_path, unique) != unique:
+            return {"preview_type": "text", "text": WITHHELD_TEXT, "redacted": True}
+        return {"preview_type": "binary", "message": stopped}
 
     redacted = False
     truncated = False
