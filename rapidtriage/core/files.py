@@ -711,7 +711,23 @@ def _literal_matches_like_pathlib(root: Path, candidates: Iterable[Path], patter
     for path in candidates:
         parent = path.parent
         directories.setdefault(str(parent), parent)
-    return [directory / pattern for directory in directories.values() if (directory / pattern).exists()]
+    guard = RootLinkGuard(root)
+    matches: list[Path] = []
+    for directory in directories.values():
+        match = directory / pattern
+        if not match.exists():
+            continue
+        # WHY: the uncached rglob walk drops a path that leaves the evidence root through
+        # a link and any path under a run-output folder; the cached literal answer must
+        # drop the same rows or the two agree only on link-free trees (review P3-2).
+        try:
+            relative_parts = match.relative_to(root).parts
+        except ValueError:
+            relative_parts = match.parts
+        if _relative_has_tool_output_dir(root, relative_parts) or not guard.allows(match):
+            continue
+        matches.append(match)
+    return matches
 
 
 def _literal_pattern_uses_pattern_casing() -> bool:
@@ -1358,10 +1374,20 @@ def scan_file_candidates(
     def classify_and_build(path: Path, entry_stat: os.stat_result, relative_key: str = "") -> FileCandidate | None:
         magic_id: str | None = None
         scan: SignatureScan | None = None
-        if signature_sink is not None:
-            magic_id, scan = scan_file_head(path, path.name, path.suffix.lower())
+        extension = path.suffix.lower()
+        probe_needed = extension in MAGIC_PROBE_EXTENSIONS or extension not in _KNOWN_CATEGORY_EXTENSIONS
+        # WHY: the walk reads a head only where the category probe needs one. A known
+        # extension keeps base's opens -- the signature pass reads it as before -- so an
+        # inventory-off run never opens a file base left closed, and a duplicate hash
+        # target is not opened once in the walk and once for its digests (review P2-2).
+        if signature_sink is not None and probe_needed:
+            magic_id, scan = scan_file_head(path, path.name, extension)
         classification = classify_file_categories(
-            path, root=root, magic_probe=(lambda _path, _extension: magic_id) if signature_sink is not None else None
+            path,
+            root=root,
+            magic_probe=(
+                (lambda _path, _extension: magic_id) if signature_sink is not None and probe_needed else None
+            ),
         )
         candidate = build_file_candidate(
             path,
@@ -2444,28 +2470,24 @@ def scan_file_head(path: Path, name: str, extension: str) -> tuple[str | None, S
     """
     signature_bytes = signature_head_bytes(name, extension)
     magic_window = extension in MAGIC_PROBE_EXTENSIONS or extension not in _KNOWN_CATEGORY_EXTENSIONS
-    if magic_window and signature_bytes <= CATEGORY_MAGIC_HEADER_BYTES:
-        # WHY: a probe-only read (an ambiguous extension the signature pass skips) must
-        # keep the probe's own shape -- the same 16 bytes and the same held-open handle
-        # -- so a PE's ``e_lfanew``/signature seeks stay inside this one open.
-        try:
-            with collection_index.open_content(path) as handle:
-                header = handle.read(CATEGORY_MAGIC_HEADER_BYTES)
-                magic_id = category_magic_from_head(header, extension, handle=handle) if header else None
-        except OSError:
-            return None, signature_scan_from_head(name, extension, b"")
-        return magic_id, signature_scan_from_head(name, extension, b"")
-    if signature_bytes == 0:
+    read_bytes = signature_bytes or (CATEGORY_MAGIC_HEADER_BYTES if magic_window else 0)
+    if read_bytes == 0:
         return None, signature_scan_from_head(name, extension, b"")
     try:
-        head = collection_index.read_current_head(path, signature_bytes)
+        # WHY: one open serves the category probe, its PE ``e_lfanew`` seek and the
+        # signature head, so the seek never reopens the file for the same evidence bytes
+        # (the review's P3-3: an ``e_lfanew`` past the read window must not add an open).
+        with collection_index.open_content(path) as handle:
+            header = handle.read(read_bytes)
+            magic_id = category_magic_from_head(header, extension, handle=handle) if magic_window and header else None
     except OSError as exc:
-        # WHY: only a file the signature pass would have read carries a read error; a
-        # file read for its magic alone keeps the probe's silent ``None`` magic for the
-        # bytes it could not read, so the error counts stay those of the two-pass code.
+        if signature_bytes == 0:
+            # WHY: a probe-only read keeps the probe's own silent ``None`` magic for the
+            # bytes it could not read; only a file the signature pass would have read
+            # carries the read error, so the profile counts stay base's.
+            return None, signature_scan_from_head(name, extension, b"")
         return None, signature_scan_from_head(name, extension, b"", read_error=exc.__class__.__name__)
-    magic_id = category_magic_from_head(head, extension, path=path) if magic_window else None
-    return magic_id, signature_scan_from_head(name, extension, head)
+    return magic_id, signature_scan_from_head(name, extension, header if signature_bytes else b"")
 
 
 def apply_file_signature_profile(
@@ -2775,16 +2797,13 @@ def detect_category_magic(header: bytes, extension: str) -> str | None:
     return None
 
 
-def category_magic_from_head(
-    header: bytes, extension: str, *, handle: object | None = None, path: Path | None = None
-) -> str | None:
+def category_magic_from_head(header: bytes, extension: str, *, handle: object | None = None) -> str | None:
     """Content magic of an already-read header, for category membership.
 
     ``MZ`` alone is two bytes (V8 code-cache and random blobs start with it), so a PE
     needs ``e_lfanew`` pointing at a ``PE`` signature header. When the header stops
-    short of ``e_lfanew`` those four bytes are read again, from the ``handle`` the
-    probe still holds open or from ``path`` (the merged inventory scan); with neither,
-    a header too short for the check is not a PE.
+    short of ``e_lfanew`` those four bytes are read again from the ``handle`` the probe
+    still holds open; without one, a header too short for the check is not a PE.
     """
     magic_id = detect_category_magic(header[:CATEGORY_MAGIC_HEADER_BYTES], extension)
     if magic_id != "windows-pe":
@@ -2801,17 +2820,10 @@ def category_magic_from_head(
         return None
     if len(header) >= offset + 4:
         return magic_id if header[offset : offset + 4] == b"PE\x00\x00" else None
-    if handle is not None:
-        handle.seek(offset)  # type: ignore[attr-defined]
-        return magic_id if handle.read(4) == b"PE\x00\x00" else None  # type: ignore[attr-defined]
-    if path is None:
+    if handle is None:
         return None
-    try:
-        with collection_index.open_content(path) as reopened:
-            reopened.seek(offset)
-            return magic_id if reopened.read(4) == b"PE\x00\x00" else None
-    except OSError:
-        return None
+    handle.seek(offset)  # type: ignore[attr-defined]
+    return magic_id if handle.read(4) == b"PE\x00\x00" else None  # type: ignore[attr-defined]
 
 
 def probe_category_magic(path: Path, extension: str) -> str | None:

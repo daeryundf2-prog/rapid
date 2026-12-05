@@ -13,6 +13,7 @@ import os
 import stat
 import tempfile
 import unittest
+from collections import Counter
 from pathlib import Path
 from unittest import mock
 
@@ -264,6 +265,56 @@ class MergedSignatureScanTests(unittest.TestCase):
         )
         self.assertEqual(with_feed["file_signature_profile"]["checked_count"], 0)
         self.assertEqual(without_feed["file_signature_profile"]["checked_count"], 0)
+
+
+FRAUD_CATEGORIES = ("documents", "archives", "databases", "emails", "mobile-images", "images")
+
+
+class KnownExtensionOpenTests(unittest.TestCase):
+    """Review P2-2: the head read must not open a file base left unopened, or open one twice."""
+
+    def test_an_inventory_off_scan_opens_only_the_files_it_can_select(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "narrow"
+            root.mkdir()
+            for index in range(40):
+                (root / f"lib{index:03d}.dll").write_bytes(b"MZ" + b"\x00" * (200 + index))
+            for index in range(10):
+                (root / f"doc{index:02d}.pdf").write_bytes(b"%PDF-1.7\n" + b"x" * (5000 + index))
+            _payload, opens = count_open_content(lambda: files.run_files_scan(root, categories=FRAUD_CATEGORIES))
+        # WHY: the .dll rows fall outside the selected categories and inventory is off, so
+        # base opened none of them; only the ten selected .pdf candidates carry evidence bytes.
+        self.assertEqual(sorted(Path(path).name for path in opens), [f"doc{index:02d}.pdf" for index in range(10)])
+
+    def test_a_duplicate_hash_target_is_opened_once(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "dups"
+            root.mkdir()
+            for index in range(30):
+                blob = b"\xff\xd8\xff\xe0" + bytes([index]) * (3000 + index)
+                (root / f"pair{index:02d}-a.jpg").write_bytes(blob)
+                (root / f"pair{index:02d}-b.jpg").write_bytes(blob)
+            for index in range(20):
+                (root / f"solo{index:02d}.jpg").write_bytes(b"\xff\xd8\xff\xe0" + b"s" * (9000 + index))
+            _payload, opens = count_open_content(lambda: files.run_files_scan(root, inventory_all_files=True))
+        counts = Counter(opens)
+        # WHY: every file here is a candidate; base read each one exactly once (the combined
+        # hash read is the duplicate target's only open of those bytes), so a pair opened
+        # twice is the regression.
+        self.assertEqual(len(counts), 80)
+        self.assertEqual(set(counts.values()), {1})
+
+    def test_a_pe_signature_past_the_read_window_is_read_in_one_open(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "case"
+            root.mkdir()
+            (root / "past.dat").write_bytes(pe_bytes(0x2000))
+            (root / "far.dat").write_bytes(pe_bytes(0x10000, 0x10010))
+            _result, opens = count_open_content(lambda: scan(root, merged=True))
+        # WHY: base's probe read 16 bytes and seeks inside its one open for the PE signature
+        # at ``e_lfanew``; the merged read must not reopen an evidence file for an offset past
+        # the read window (review P3-3).
+        self.assertEqual(len(opens), 2)
 
 
 if __name__ == "__main__":
