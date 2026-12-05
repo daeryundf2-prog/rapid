@@ -141,7 +141,18 @@ def scan(root: Path, *, merged: bool, name_contains: tuple[str, ...] = ()) -> tu
     )
     payloads = [candidate.to_dict() for candidate in candidates]
     result = files.apply_file_signature_profile(candidates, payloads, inventory=inventory, precomputed=sink)
-    return candidates, payloads, inventory, result
+    return candidates, without_ctime(payloads), without_ctime(inventory), without_ctime(result)
+
+
+def without_ctime(value):
+    """Drop ``source_file_ctime``: pinning the atime above is itself a metadata change."""
+    # WHY: ``os.utime`` moves the inode change timestamp, so the second scan always
+    # records a later ctime -- measured on the PR #257 ubuntu-latest run, not a merge effect.
+    if isinstance(value, dict):
+        return {key: without_ctime(item) for key, item in value.items() if key != "source_file_ctime"}
+    if isinstance(value, list):
+        return [without_ctime(item) for item in value]
+    return value
 
 
 def build_tree(root: Path) -> None:
