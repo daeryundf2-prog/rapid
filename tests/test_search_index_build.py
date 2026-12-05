@@ -11,7 +11,9 @@ import tempfile
 import time
 import unittest
 import zipfile
+from contextlib import closing, suppress
 from pathlib import Path
+from unittest import mock
 
 from rapidtriage.core.case_db import CaseDatabase
 from rapidtriage.core.search_index.build import (
@@ -30,6 +32,16 @@ from rapidtriage.core.search_index.schema import (
 from tests.search_index_fixture import EXPECTED_DOCS, build_fixture_run, write_analysis
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+
+
+class TrackedConnection(sqlite3.Connection):
+    """A connection that records whether ``close`` ran."""
+
+    closed = False
+
+    def close(self) -> None:
+        super().close()
+        self.closed = True
 
 
 class SearchIndexBuildTests(unittest.TestCase):
@@ -161,10 +173,38 @@ class SearchIndexMutationTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
+        self.track_connections()
         self.fixture = build_fixture_run(Path(self.temp.name))
         self.run_dir = self.fixture["run_dir"]
         self.summary = self.fixture["summary"]
         self.index = self.run_dir / INDEX_FILE_NAME
+
+    def track_connections(self) -> None:
+        """Fail a test that leaves any SQLite connection open, whether the build or the test opened it.
+
+        WHY: Windows cannot delete the run directory while a handle is open (WinError 32), and an
+        unclosed connection lives until the cyclic collector runs, so a leak passes on POSIX only.
+        """
+        connections: list[tuple[TrackedConnection, object]] = []
+        connect = sqlite3.connect
+
+        def tracked(*args: object, **kwargs: object) -> sqlite3.Connection:
+            connection = connect(*args, factory=TrackedConnection, **kwargs)  # type: ignore[call-overload]
+            connections.append((connection, args[0] if args else kwargs.get("database")))
+            return connection
+
+        def assert_closed() -> None:
+            leaked = [(connection, name) for connection, name in connections if not connection.closed]
+            for connection, _name in leaked:
+                # WHY: SQLite refuses close() from another thread; such a connection is still reported.
+                with suppress(sqlite3.ProgrammingError):
+                    connection.close()
+            self.assertEqual([str(name) for _connection, name in leaked], [], "SQLite connections left open")
+
+        patcher = mock.patch("sqlite3.connect", tracked)
+        patcher.start()
+        self.addCleanup(assert_closed)
+        self.addCleanup(patcher.stop)
 
     def count(self, sql: str, params: tuple[object, ...] = ()) -> int:
         connection = sqlite3.connect(self.index)
@@ -232,7 +272,7 @@ class SearchIndexMutationTests(unittest.TestCase):
             self.summary, case_id="legacy", hash_files=False,
             document_texts=[(docs["candidates"][0]["path"], "Trusted text cache", None), (str(source), "Current Needle", None)],
         )
-        with sqlite3.connect(db_path) as db:
+        with closing(sqlite3.connect(db_path)) as db, db:
             db.execute("DELETE FROM schema_info WHERE key LIKE 'office_text_revision:%'")
         build_search_index(self.run_dir, self.summary)
         self.assertEqual(self.count(
@@ -241,11 +281,11 @@ class SearchIndexMutationTests(unittest.TestCase):
         self.assertEqual(self.count(
             "SELECT COUNT(*) FROM search_doc WHERE collection='docs' AND text LIKE '%Trusted text cache%'",
         ), 1)
-        with sqlite3.connect(db_path) as db:
+        with closing(sqlite3.connect(db_path)) as db:
             self.assertEqual(db.execute(
                 "SELECT body FROM indexed_document WHERE field_name = 'docx'",
             ).fetchone(), ("Current Needle",))
-        with sqlite3.connect(self.index) as db:
+        with closing(sqlite3.connect(self.index)) as db, db:
             db.execute("DELETE FROM search_meta WHERE key='office_text_revision'")
         self.assertTrue(stale_reasons(index_meta(self.index), self.summary, self.run_dir))
         self.assertEqual(build_search_index(self.run_dir, self.summary, mode="incremental")["mode"], "full")
@@ -274,7 +314,7 @@ class SearchIndexMutationTests(unittest.TestCase):
             self.summary, case_id="legacy", hash_files=False,
             document_texts=[(docs["candidates"][0]["path"], "Trusted text cache", None), (str(source), legacy_body, None)],
         )
-        with sqlite3.connect(db_path) as db:
+        with closing(sqlite3.connect(db_path)) as db, db:
             db.execute("DELETE FROM schema_info WHERE key LIKE 'office_text_revision:%'")
         return source
 
