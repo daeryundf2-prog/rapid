@@ -1046,9 +1046,10 @@ def run_files_scan(
     inventory: list[dict[str, object]] | None = [] if inventory_all_files else None
     # WHY: one open per file: with no collection index and no known-good feed (which
     # hashes every candidate through the ordinary cached path), the head bytes the
-    # category magic probe reads also settle the signature check, so the file is not
-    # read twice. A feed argument alone keeps the read-per-file code, so a configured
-    # feed never sees a changed pass.
+    # category magic probe reads also settle the signature check for the ambiguous or
+    # unknown extensions that reach the probe; a known extension keeps base's
+    # signature-only read (review P2-2). A feed argument alone keeps the read-per-file
+    # code, so a configured feed never sees a changed pass.
     single_open_scan = (
         collection_index.index_for(input_root.root_path) is None
         and not known_good_hash_feeds
@@ -1313,7 +1314,8 @@ def scan_file_candidates(
     deletion state) for every scanned file that is not a candidate.
     ``signature_sink`` (optional dict, filled in place) receives the
     :class:`SignatureScan` :func:`scan_file_head` settled for every candidate and
-    inventory row, so the signature pass does not read the same head again.
+    inventory row whose extension needs the category probe, so the signature pass
+    does not read that head again.
     """
     candidates: list[FileCandidate] = []
     scanned_files = 0
