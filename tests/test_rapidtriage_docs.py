@@ -4,6 +4,7 @@ import json
 import tempfile
 import unittest
 import zipfile
+from collections.abc import Sequence
 from datetime import date, datetime, timezone
 from decimal import Decimal
 from pathlib import Path
@@ -13,6 +14,7 @@ from rapidtriage.cli import main
 from rapidtriage.core.docs import (
     MAX_EXTRACT_TEXT_BYTES,
     TextExtractionTooLarge,
+    extract_document_text,
     extract_redacted_text,
     extract_text,
     json_default,
@@ -581,6 +583,71 @@ class RapidTriageDocsTests(unittest.TestCase):
             preview, _ = extract_redacted_text(path, "xlsx", include_layout=True)
             self.assertEqual(preview.splitlines()[1:31], [f"A{number + 1}: {recovery_mask(number)}" for number in range(30)])
             self.assert_keys_masked(preview, 30)
+
+    def assert_keys_hidden_everywhere(self, path: Path, kind: str, keys: Sequence[str]) -> None:
+        """No 6-digit group of ``keys`` in the preview, the search text, the document text or the docs index terms."""
+        preview, preview_redacted = extract_redacted_text(path, kind, include_layout=True)
+        text, text_redacted = extract_redacted_text(path, kind)
+        document = extract_document_text(path, kind).text
+        index = path.parent / f"{path.name}.index.json"
+        run_docs_search(path.parent, ["key"], index_output=index)
+        terms = " ".join(json.loads(index.read_text(encoding="utf-8"))["terms"])
+        self.assertTrue(preview_redacted)
+        self.assertTrue(text_redacted)
+        groups = [group for key in keys for group in key.split("-")]
+        for name, output in {"preview": preview, "search text": text, "document text": document, "index terms": terms}.items():
+            for group in groups:
+                self.assertNotIn(group, output, f"{name}: {output!r}")
+
+    def test_tracked_key_replacements_and_glued_runs_mask_every_key(self) -> None:
+        one, two = recovery_key(1), recovery_key(2)
+        deleted = '<w:del w:id="1" w:author="a"><w:r><w:delText>{}</w:delText></w:r></w:del>'
+        inserted = '<w:ins w:id="2" w:author="a"><w:r><w:t>{}</w:t></w:r></w:ins>'
+        bodies = {
+            "deleted then inserted": f'<w:p><w:r><w:t xml:space="preserve">Key: </w:t></w:r>{deleted.format(one)}{inserted.format(two)}<w:r><w:t xml:space="preserve"> (new)</w:t></w:r></w:p>',
+            "inserted then deleted": f'<w:p><w:r><w:t xml:space="preserve">Key: </w:t></w:r>{inserted.format(two)}{deleted.format(one)}<w:r><w:t xml:space="preserve"> (new)</w:t></w:r></w:p>',
+            "live, deleted, live": f"<w:p><w:r><w:t>Key {one[:20]}</w:t></w:r>{deleted.format(one[20:34])}<w:r><w:t>{one[34:]} end</w:t></w:r></w:p>",
+            "glued live runs": f"<w:p><w:r><w:t>Key {one}</w:t></w:r><w:r><w:t>{two} end</w:t></w:r></w:p>",
+            "glued deletions": f"<w:p><w:r><w:t>Key </w:t></w:r>{deleted.format(one)}{deleted.format(two)}</w:p>",
+        }
+        for name, body in bodies.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as temp:
+                self.assert_keys_hidden_everywhere(write_docx_body(Path(temp) / "keys.docx", body), "docx", [one, two])
+        with self.subTest("xlsx rich-text runs"), tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "keys.xlsx"
+            with zipfile.ZipFile(path, "w") as archive:
+                archive.writestr("xl/sharedStrings.xml", f"<sst><si><r><t>Key {one}</t></r><r><t>{two}</t></r></si></sst>")
+                archive.writestr(
+                    "xl/worksheets/sheet1.xml",
+                    '<worksheet><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c>'
+                    f'<c r="B1" t="inlineStr"><is><r><t>{two}</t></r><r><t>{one}</t></r></is></c></row></sheetData></worksheet>',
+                )
+            self.assert_keys_hidden_everywhere(path, "xlsx", [one, two])
+        with self.subTest("pptx runs"), tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "keys.pptx"
+            with zipfile.ZipFile(path, "w") as archive:
+                archive.writestr(
+                    "ppt/slides/slide1.xml",
+                    '<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" '
+                    'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:sp><p:txBody>'
+                    f"<a:p><a:r><a:t>Key {one}</a:t></a:r><a:r><a:t>{two}</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>",
+                )
+            self.assert_keys_hidden_everywhere(path, "pptx", [one, two])
+
+    def test_unreproducible_masking_withholds_the_whole_document(self) -> None:
+        begin, end = "-----BEGIN RSA PRIVATE KEY-----", "-----END RSA PRIVATE KEY-----"
+        text = f'{begin}\nQZJ&lt;Pass x="{end} {begin}"&gt;QZJQ&lt;/Pass&gt;tail'
+        with tempfile.TemporaryDirectory() as temp:
+            path = write_docx_body(
+                Path(temp) / "crafted.docx",
+                f'<w:p><w:r><w:t xml:space="preserve">live {recovery_key(1)}</w:t></w:r>'
+                f'<w:del w:id="1" w:author="a"><w:r><w:delText>{recovery_key(2)}</w:delText></w:r></w:del>'
+                f'<w:r><w:t xml:space="preserve">{text}</w:t></w:r></w:p>',
+            )
+            outputs = [extract_redacted_text(path, "docx", include_layout=True), extract_redacted_text(path, "docx")]
+        for output, redacted in outputs:
+            self.assertTrue(redacted)
+            self.assertEqual(output, "(비밀 값이 든 파일 — 정책상 본문을 저장하지 않음)")
 
     def test_masking_spans_replay_every_redactor_substitution(self) -> None:
         from rapidtriage.artifacts.windows.system_extras import WITHHELD_TEXT

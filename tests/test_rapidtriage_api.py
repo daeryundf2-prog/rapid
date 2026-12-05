@@ -363,6 +363,9 @@ class RapidTriageApiTests(unittest.TestCase):
             "cycle holding a key": bplist([b"\xa2\x00\x01", string(key)], 1),
             "shared fan-out of a key": bplist([array([1] * 2300), array([2] * 2300), string(key)], 2),
             "key after a text fan-out": bplist([array([1, 3]), array([2] * 2300), array([4] * 2300), string(key), string("y" * 55)], 2),
+            "password split after a fan-out": bplist(
+                [array([1, 3]), array([2] * 2300), array([7] * 2300), array([4, 5, 6]), string("<Pass>"), string("QZJQZJ"), string("</Pass>"), b"\x40"], 2,
+            ),
         }
         with tempfile.TemporaryDirectory() as temp:
             for name, (data, message) in harmless.items():
@@ -385,6 +388,42 @@ class RapidTriageApiTests(unittest.TestCase):
                     self.assertEqual(preview["preview_type"], "text")
                     self.assertTrue(preview["redacted"])
                     self.assertNotIn("000033", json.dumps(preview))
+                    self.assertNotIn("QZJQZJ", json.dumps(preview))
+
+    def test_property_list_guard_never_hands_the_expanded_text_to_the_redactor(self) -> None:
+        from rapidtriage.api.app import previews
+
+        def bplist(objects: list[bytes]) -> bytes:
+            out = bytearray(b"bplist00")
+            offsets = []
+            for item in objects:
+                offsets.append(len(out))
+                out += item
+            table = len(out)
+            for offset in offsets:
+                out += struct.pack(">I", offset)
+            return bytes(out + b"\x00" * 6 + bytes([4, 2]) + struct.pack(">QQQ", len(objects), 0, table))
+
+        def array(refs: list[int]) -> bytes:
+            return b"\xaf\x11" + struct.pack(">H", len(refs)) + b"".join(struct.pack(">H", ref) for ref in refs)
+
+        redact = previews.redact_document_text
+        seen: list[int] = []
+
+        def bounded(path: Path, text: str) -> str:
+            seen.append(len(text))
+            if len(text) > 64 * 1024:
+                raise AssertionError(f"{len(text)} characters of fan-out text handed to the redactor")
+            return redact(path, text)
+
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "open-pass.plist"
+            path.write_bytes(bplist([array([1] * 2300), array([2] * 2300), b"\x56<Pass>"]))
+            with patch.object(previews, "redact_document_text", bounded):
+                preview = previews.build_plist_preview(path)
+        self.assertEqual(preview["preview_type"], "binary")
+        self.assertIn("bytes", str(preview["message"]))
+        self.assertTrue(seen)
 
     def test_jsonl_preview_keeps_physical_line_numbers_and_discloses_invalid_records(self) -> None:
         with tempfile.TemporaryDirectory() as temp:

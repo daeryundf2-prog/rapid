@@ -29,16 +29,20 @@ def write_json_file(path: Path, payload: dict[str, object]) -> None:
 
 
 def _plist_scalars_once(root: object) -> Iterator[str]:
-    """Every string and integer scalar (and dictionary key) of a decoded property list, each container visited once."""
+    """Every string and integer scalar (and dictionary key) of a decoded property list in walk order, each container visited once."""
     seen: set[int] = set()
-    stack = [root]
-    while stack:
-        value = stack.pop()
+    pending: list[Iterator[object]] = [iter((root,))]
+    while pending:
+        try:
+            value = next(pending[-1])
+        except StopIteration:
+            pending.pop()
+            continue
         if isinstance(value, (dict, list)):
             if id(value) in seen:
                 continue
             seen.add(id(value))
-            stack.extend(chain(value.values(), value) if isinstance(value, dict) else value)
+            pending.append(chain(value.values(), value) if isinstance(value, dict) else iter(value))
         elif isinstance(value, str):
             yield value.strip()
         elif isinstance(value, int):
@@ -108,15 +112,15 @@ def build_plist_preview(source_path: Path) -> dict[str, object]:
                 stopped = f"Property list preview text expands beyond {STRUCTURED_PREVIEW_MAX_BYTES} bytes."
                 break
             scalars.append(scalar)
-    decoded_text = " ".join(scalars)
-    if redact_document_text(source_path, decoded_text) != decoded_text:
-        return {"preview_type": "text", "text": WITHHELD_TEXT, "redacted": True}
     if stopped is not None:
-        # WHY: the walk stopped early and the fallback hex view shows the raw bytes, so every scalar object is checked once for a secret.
+        # WHY: shared containers repeat scalars far beyond the file's bytes, so after a guard trips each scalar object is checked once, in walk order, and the hex fallback is withheld if any holds a secret.
         unique = " ".join(_plist_scalars_once(root))
         if redact_document_text(source_path, unique) != unique:
             return {"preview_type": "text", "text": WITHHELD_TEXT, "redacted": True}
         return {"preview_type": "binary", "message": stopped}
+    decoded_text = " ".join(scalars)
+    if redact_document_text(source_path, decoded_text) != decoded_text:
+        return {"preview_type": "text", "text": WITHHELD_TEXT, "redacted": True}
 
     redacted = False
     truncated = False

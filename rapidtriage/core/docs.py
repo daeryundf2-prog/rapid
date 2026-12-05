@@ -1151,15 +1151,14 @@ def _extract_office_open_xml_text(
             max_total_bytes=max_total_bytes,
             max_member_count=max_member_count,
         )
-        shared: list[str] = []
+        shared: list[tuple[str, ...]] = []
         phonetics: list[str] = []
         if has_shared:
             strings = safe_xml_fromstring(archive.read(XLSX_SHARED_STRINGS))
-            shared = [_xlsx_text(item) for item in strings.findall("{*}si")]
+            shared = [_xlsx_nodes(item) for item in strings.findall("{*}si")]
             phonetics.extend(_xlsx_phonetics(strings))
         used_shared: set[int] = set()
-        sections: list[str] = []
-        layout: list[str | _Label] = []
+        layout = _MaskLayout()
         remaining = max_total_bytes or MAX_EXTRACT_TEXT_BYTES
         for label, name in sheets:
             root = safe_xml_fromstring(archive.read(name))
@@ -1174,139 +1173,322 @@ def _extract_office_open_xml_text(
                 phonetics.extend(_xlsx_phonetics(root))
                 if values:
                     remaining = sheet_budget
-                    sections.append(" ".join(values))
                     if include_layout:
-                        _add_layout_section(layout, f"{heading}\n", _xlsx_cell_segments(rows))
+                        layout.section(f"{heading}\n")
+                        layout.cells(rows)
+                    else:
+                        layout.section("")
+                        layout.lines(values, (" ", " "))
             else:
-                body = "\n".join(
-                    text for paragraph in root.iterfind(".//{*}p")
-                    if (text := "".join(run.text for run in _office_runs(paragraph))).strip()
-                )
-                if body:
-                    sections.append(body)
-                    if include_layout:
-                        _add_layout_section(layout, f"{name.rsplit('/', 1)[-1]}\n", [body])
+                nodes: list[str] = []
+                for paragraph in root.iterfind(".//{*}p"):
+                    runs = [run.text for run in _office_runs(paragraph)]
+                    if "".join(runs).strip():
+                        nodes.extend(["\n", *runs] if nodes else runs)
+                if nodes:
+                    layout.section(f"{name.rsplit('/', 1)[-1]}\n")
+                    layout.evidence(nodes)
         # WHY: Unreferenced shared strings can retain evidence of earlier edits or text
         # from unreadable sheets, so keep them searchable after the sheet contents.
-        unused = [text.strip() for index, text in enumerate(shared) if index not in used_shared and text.strip()]
+        unused = [nodes for index, nodes in enumerate(shared) if index not in used_shared and "".join(nodes).strip()]
         if unused:
-            sections.append(" ".join(unused))
-            if include_layout:
-                _add_layout_section(layout, f"{XLSX_SHARED_STRINGS} (셀이 참조하지 않는 공유 문자열)\n", _joined_lines(unused))
+            layout.section(f"{XLSX_SHARED_STRINGS} (셀이 참조하지 않는 공유 문자열)\n")
+            layout.lines([_strip_nodes(nodes) for nodes in unused], ("\n", " "))
         if phonetics:
-            sections.append(" ".join(phonetics))
-            if include_layout:
-                _add_layout_section(layout, "발음 주석 (셀 값 아님)\n", _joined_lines(phonetics))
-        if layout:
-            shown, masked = _mask_segments(path, layout)
-            return "".join(shown), masked
-        plain = "\n\n".join(sections)
-        canonical = " ".join(plain.split())
-        if canonical != plain and redact_document_text(path, canonical) != canonical:
-            return canonical, False
-        return plain, False
+            layout.section("발음 주석 (셀 값 아님)\n")
+            layout.lines([(text,) for text in phonetics], ("\n", " "))
+        masked = _mask_units(path, layout.texts, [layout.items, layout.unit_order(), layout.node_order()])
+        if masked is None:
+            return WITHHELD_TEXT, True
+        return layout.render(masked[0], shown=include_layout), masked[1]
 
 
 _Label = tuple[str, str]
 """Layout text ``(shown, plain)``: shown in the preview, read by the masking as ``plain``."""
 
 
-def _add_layout_section(layout: list[str | _Label], heading: str, segments: Sequence[str | _Label]) -> None:
-    """One preview section; its heading is a label and sections reach the masking ``\\n\\n``-joined like the search text."""
-    if layout:
-        layout.append(("\n\n", "\n\n"))
-    layout.append((heading, ""))
-    layout.extend(segments)
+class _Slice(NamedTuple):
+    """``texts[unit][start:end]`` of the evidence units being masked."""
+
+    unit: int
+    start: int
+    end: int
 
 
-def _joined_lines(texts: Sequence[str]) -> list[str | _Label]:
-    """One text per preview line; the masking reads them space-joined like the search text."""
-    segments: list[str | _Label] = []
-    for text in texts:
-        if segments:
-            segments.append(("\n", " "))
-        segments.append(text)
-    return segments
+_MaskItem = _Slice | _Label
+# WHY: two line breaks are more than the one separator the recovery-password format allows between
+# digit groups, so each XML text node is redacted on its own; the whitespace-collapsed form of that
+# order joins nodes with one space, as the pre-layout extraction did.
+_NODE_SEPARATOR: _Label = ("\n\n", "\n\n")
 
 
-def _xlsx_cell_segments(rows: Sequence[Sequence[tuple[str | None, str]]]) -> list[str | _Label]:
-    """``A1: value`` cells, tab-separated per row; the masking reads the stripped values space-joined like the search text."""
-    segments: list[str | _Label] = []
-    for row in rows:
-        for position, (address, value) in enumerate(row):
-            if segments:
-                segments.append(("\t", " ") if position else ("\n", " "))
-            if address:
-                segments.append((f"{address}: ", ""))
-            core = value.strip()
-            lead = value[: len(value) - len(value.lstrip())]
-            if lead:
-                segments.append((lead, ""))
-            segments.append(core)
-            if trail := value[len(lead) + len(core):]:
-                segments.append((trail, ""))
-    return segments
+class _MaskLayout:
+    """Evidence units (cell values, slide bodies) with their XML text-node boundaries, in preview order with labels.
 
-
-def _mask_segments(path: Path, segments: Sequence[str | _Label]) -> tuple[list[str], bool]:
-    """Each segment as shown with secrets masked across segment boundaries, and whether masking changed text.
-
-    ``str`` segments are evidence text. The masking reads labels as their ``plain`` text, so it
-    sees the plain text the search path stores and still finds a secret split across runs,
-    revisions or cells. A masked span is shown in the evidence segment where it starts.
+    A label reaches the masking as its ``plain`` text, which is the separator the search text uses,
+    so the masking reads the plain search text while the preview keeps labels.
     """
-    plains = [segment if isinstance(segment, str) else segment[1] for segment in segments]
-    masked = _masked_plains(path, segments, plains)
-    if masked is not None:
-        shown, changed = masked
-        plains = [text if isinstance(segment, str) else segment[1] for text, segment in zip(shown, segments, strict=True)]
-        plain = "".join(plains)
-        canonical = " ".join(plain.split())
-        if canonical == plain or redact_document_text(path, canonical) == canonical:
-            return shown, changed
-        # WHY: collapsing whitespace joins secret digit groups that layout whitespace keeps apart in the evidence text, so the collapsed text of the masked segments is masked too.
-        masked = _masked_plains(path, segments, _collapse_whitespace(plains))
-        if masked is not None:
-            return masked[0], True
-    # WHY: the substituted evidence ranges could not be reproduced, so the masked plain text is shown without labels rather than risk placing evidence text outside its mask.
-    plain = "".join(segment if isinstance(segment, str) else segment[1] for segment in segments)
-    flat = redact_document_text(path, plain)
-    canonical = " ".join(flat.split())
-    if canonical != flat and redact_document_text(path, canonical) != canonical:
-        flat = redact_document_text(path, canonical)
-    evidence = [index for index, segment in enumerate(segments) if isinstance(segment, str)]
-    shown = [""] * len(segments)
-    shown[evidence[0] if evidence else 0] = flat
-    return shown, flat != plain
+
+    def __init__(self) -> None:
+        self.texts: list[str] = []
+        self.bounds: list[tuple[int, ...]] = []
+        self.items: list[_MaskItem] = []
+
+    def evidence(self, nodes: Sequence[str]) -> None:
+        self.bounds.append(tuple(accumulate(len(node) for node in nodes)))
+        self.items.append(_Slice(len(self.texts), 0, sum(len(node) for node in nodes)))
+        self.texts.append("".join(nodes))
+
+    def section(self, heading: str) -> None:
+        if self.items:
+            self.items.append(("\n\n", "\n\n"))
+        self.items.append((heading, ""))
+
+    def lines(self, values: Sequence[Sequence[str]], separator: _Label) -> None:
+        for position, nodes in enumerate(values):
+            if position:
+                self.items.append(separator)
+            self.evidence(nodes)
+
+    def cells(self, rows: Sequence[Sequence[tuple[str | None, tuple[str, ...]]]]) -> None:
+        """``A1: value`` cells, tab-separated per row; the masking reads the stripped values space-joined like the search text."""
+        first = True
+        for row in rows:
+            for position, (address, nodes) in enumerate(row):
+                if not first:
+                    self.items.append(("\t", " ") if position else ("\n", " "))
+                first = False
+                if address:
+                    self.items.append((f"{address}: ", ""))
+                value = "".join(nodes)
+                core = _strip_nodes(nodes)
+                lead = value[: len(value) - len(value.lstrip())]
+                if lead:
+                    self.items.append((lead, ""))
+                self.evidence(core)
+                if trail := value[len(lead) + sum(len(node) for node in core):]:
+                    self.items.append((trail, ""))
+
+    def node_order(self) -> list[_MaskItem]:
+        """Every XML text node on its own (:data:`_NODE_SEPARATOR`)."""
+        order: list[_MaskItem] = []
+        for unit, bounds in enumerate(self.bounds):
+            start = 0
+            for end in bounds:
+                if order:
+                    order.append(_NODE_SEPARATOR)
+                order.append(_Slice(unit, start, end))
+                start = end
+        return order
+
+    def unit_order(self) -> list[_MaskItem]:
+        """Every evidence unit (cell value, slide body) on its own (:data:`_NODE_SEPARATOR`)."""
+        order: list[_MaskItem] = []
+        for unit, text in enumerate(self.texts):
+            if order:
+                order.append(_NODE_SEPARATOR)
+            order.append(_Slice(unit, 0, len(text)))
+        return order
+
+    def render(self, texts: Sequence[str], *, shown: bool) -> str:
+        return "".join(texts[item.unit] if isinstance(item, _Slice) else item[0 if shown else 1] for item in self.items)
 
 
-def _masked_plains(path: Path, segments: Sequence[str | _Label], plains: Sequence[str]) -> tuple[list[str], bool] | None:
-    """Segments as shown with ``"".join(plains)`` masked, each masked span in the evidence segment
-    where it starts, and whether masking changed text; ``None`` when the spans cannot be reproduced."""
-    plain = "".join(plains)
-    spans = _redaction_spans(path, plain)
-    if spans is None:
-        return None
+def _strip_nodes(nodes: Sequence[str]) -> tuple[str, ...]:
+    """``nodes`` whose concatenation is ``"".join(nodes).strip()``."""
+    kept = list(nodes)
+    while kept and not kept[0].strip():
+        kept.pop(0)
+    while kept and not kept[-1].strip():
+        kept.pop()
+    if kept:
+        kept[0] = kept[0].lstrip()
+        kept[-1] = kept[-1].rstrip()
+    return tuple(kept)
+
+
+class _UnitSpan(NamedTuple):
+    """A redactor substitution found in one reading order, in evidence-unit coordinates."""
+
+    order: int
+    pieces: tuple[_Slice, ...]
+    at: tuple[int, int] | None
+    replacement: str
+
+
+def _mask_units(path: Path, texts: Sequence[str], orders: Sequence[Sequence[_MaskItem]]) -> tuple[list[str], bool] | None:
+    """``texts`` with every character masked that the redactor substitutes in any reading order, and
+    whether masking changed text; ``None`` when a substitution cannot be reproduced.
+
+    Each order (and its whitespace-collapsed form) is redacted from the original texts, so a secret
+    one order splits or glues to its neighbour is still masked where another order finds it. The
+    substitutions that overlap form one masked region; it shows the replacements of the first order
+    whose substitutions cover the whole region, else of the order covering most of it.
+    """
+    spans: list[_UnitSpan] = []
+    for collapse in (False, True):
+        for number, items in enumerate(orders):
+            found = _order_spans(path, texts, items, number + (len(orders) if collapse else 0), collapse=collapse)
+            if found is None:
+                return None
+            spans.extend(found)
     if not spans:
-        return [text if isinstance(segment, str) else segment[0] for text, segment in zip(plains, segments, strict=True)], False
-    starts = list(accumulate((len(text) for text in plains), initial=0))
-    shown: list[list[str]] = [[] if isinstance(segment, str) else [segment[0]] for segment in segments]
+        return list(texts), False
+    parent = list(range(len(spans)))
 
-    def keep(start: int, end: int) -> None:
-        index = bisect_right(starts, start) - 1
-        while index < len(segments) and starts[index] < end:
-            low, high = max(start, starts[index]), min(end, starts[index + 1])
-            if isinstance(segments[index], str) and low < high:
-                shown[index].append(plain[low:high])
-            index += 1
+    def root(index: int) -> int:
+        while parent[index] != index:
+            parent[index] = parent[parent[index]]
+            index = parent[index]
+        return index
 
+    pieces = sorted((piece.unit, piece.start, piece.end, index) for index, span in enumerate(spans) for piece in span.pieces)
+    unit, reach, owner = -1, -1, -1
+    for piece_unit, start, end, index in pieces:
+        if piece_unit == unit and start < reach:
+            parent[root(index)] = root(owner)
+            reach = max(reach, end)
+        else:
+            unit, reach, owner = piece_unit, end, index
+    regions: dict[int, list[int]] = {}
+    for index in range(len(spans)):
+        regions.setdefault(root(index), []).append(index)
+    cuts: dict[int, list[tuple[int, int]]] = {}
+    inserts: dict[int, list[tuple[int, int, str]]] = {}
+    for members in regions.values():
+        size = _covered(piece for index in members for piece in spans[index].pieces)
+        coverage: dict[int, int] = {}
+        for index in members:
+            coverage[spans[index].order] = coverage.get(spans[index].order, 0) + sum(p.end - p.start for p in spans[index].pieces)
+        chosen = min(coverage, key=lambda order: (coverage[order] != size, -coverage[order], order))
+        for index in members:
+            for piece in spans[index].pieces:
+                cuts.setdefault(piece.unit, []).append((piece.start, piece.end))
+            at = spans[index].at
+            if spans[index].order == chosen and at is not None:
+                inserts.setdefault(at[0], []).append((at[1], index, spans[index].replacement))
+    masked = list(texts)
+    for unit_index in cuts.keys() | inserts.keys():
+        masked[unit_index] = _render_unit(texts[unit_index], cuts.get(unit_index, []), inserts.get(unit_index, []))
+    return masked, True
+
+
+def _covered(pieces: Iterator[_Slice] | Sequence[_Slice]) -> int:
+    """Characters covered by ``pieces`` (overlaps counted once)."""
+    total = 0
+    unit, reach = -1, -1
+    for piece in sorted(pieces):
+        if piece.unit != unit:
+            unit, reach = piece.unit, piece.start
+        start = max(piece.start, reach)
+        if piece.end > start:
+            total += piece.end - start
+            reach = piece.end
+    return total
+
+
+def _render_unit(text: str, cuts: list[tuple[int, int]], inserts: list[tuple[int, int, str]]) -> str:
+    """``text`` without the ``cuts`` ranges, each replacement inserted at its offset (after a cut it falls inside)."""
+    merged: list[list[int]] = []
+    for start, end in sorted(cuts):
+        if merged and start <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], end)
+        else:
+            merged.append([start, end])
+    pending = sorted(inserts)
+    out: list[str] = []
     kept = 0
-    for start, end, replacement in spans:
-        keep(kept, start)
-        shown[_masked_span_owner(segments, starts, start, end)].append(replacement)
-        kept = end
-    keep(kept, len(plain))
-    return ["".join(parts) for parts in shown], True
+    next_insert = 0
+    for start, end in [*merged, [len(text), len(text)]]:
+        while next_insert < len(pending) and pending[next_insert][0] <= start:
+            offset = max(pending[next_insert][0], kept)
+            out.append(text[kept:offset])
+            kept = offset
+            out.append(pending[next_insert][2])
+            next_insert += 1
+        out.append(text[kept:start])
+        kept = max(kept, end)
+    return "".join(out)
+
+
+def _order_spans(path: Path, texts: Sequence[str], items: Sequence[_MaskItem], number: int, *, collapse: bool) -> list[_UnitSpan] | None:
+    """The redactor's substitutions in the text ``items`` read in order (``collapse``: whitespace-collapsed), mapped to units."""
+    parts = [texts[item.unit][item.start : item.end] if isinstance(item, _Slice) else item[1] for item in items]
+    plain = "".join(parts)
+    ranges: list[tuple[int, int, str]] = []
+    if not collapse:
+        found = _redaction_spans(path, plain)
+        if found is None:
+            return None
+        ranges = found
+    else:
+        canonical = " ".join(plain.split())
+        if canonical == plain:
+            return []
+        found = _redaction_spans(path, canonical)
+        if found is None:
+            return None
+        if found:
+            # WHY: collapsing whitespace joins secret digit groups that layout whitespace keeps apart in the evidence text.
+            blocks = _collapsed_blocks(plain, canonical)
+            if blocks is None:
+                return None
+            ranges = [(blocks(start), blocks(end - 1) + 1 if end > start else blocks(start), text) for start, end, text in found]
+    starts = list(accumulate((len(part) for part in parts), initial=0))
+    spans: list[_UnitSpan] = []
+    for start, end, replacement in ranges:
+        pieces: list[_Slice] = []
+        index = max(bisect_right(starts, start) - 1, 0)
+        while index < len(items) and starts[index] < end:
+            item = items[index]
+            low, high = max(start, starts[index]), min(end, starts[index + 1])
+            if isinstance(item, _Slice) and low < high:
+                pieces.append(_Slice(item.unit, item.start + low - starts[index], item.start + high - starts[index]))
+            index += 1
+        at = (pieces[0].unit, pieces[0].start) if pieces else _nearest_unit_offset(items, starts, start)
+        spans.append(_UnitSpan(number, tuple(pieces), at, replacement))
+    return spans
+
+
+def _collapsed_blocks(plain: str, canonical: str) -> Callable[[int], int] | None:
+    """Map a ``canonical`` (whitespace-collapsed ``plain``) index to its ``plain`` index; a collapsed space maps to the run's first whitespace."""
+    canonical_starts: list[int] = []
+    plain_starts: list[int] = []
+    length = 0
+    previous_end = 0
+    for match in re.finditer(r"\S+", plain):
+        if canonical_starts:
+            canonical_starts.append(length)
+            plain_starts.append(previous_end)
+            length += 1
+        canonical_starts.append(length)
+        plain_starts.append(match.start())
+        length += match.end() - match.start()
+        previous_end = match.end()
+    if length != len(canonical):
+        return None
+
+    def locate(index: int) -> int:
+        if index >= len(canonical):
+            return len(plain)
+        block = bisect_right(canonical_starts, index) - 1
+        return plain_starts[block] + index - canonical_starts[block]
+
+    return locate
+
+
+def _nearest_unit_offset(items: Sequence[_MaskItem], starts: Sequence[int], position: int) -> tuple[int, int] | None:
+    """Where a substitution of label text only is shown: the end of the evidence before it, else the start of the one after."""
+    index = min(max(bisect_right(starts, position) - 1, 0), len(items) - 1) if items else -1
+    for back in range(index, -1, -1):
+        item = items[back]
+        if isinstance(item, _Slice):
+            return item.unit, item.end
+    for ahead in range(index + 1, len(items)):
+        item = items[ahead]
+        if isinstance(item, _Slice):
+            return item.unit, item.start
+    return None
 
 
 class _Substitutions:
@@ -1395,42 +1577,6 @@ def _redaction_spans(path: Path, text: str) -> list[tuple[int, int, str]] | None
     return spans
 
 
-def _masked_span_owner(segments: Sequence[str | _Label], starts: Sequence[int], start: int, end: int) -> int:
-    """The evidence segment a masked span is shown in: the first one it covers, else the nearest before, else after."""
-    first = min(bisect_right(starts, start) - 1, len(segments) - 1)
-    index = first
-    while index < len(segments) and starts[index] < max(end, start + 1):
-        if isinstance(segments[index], str) and starts[index + 1] > start:
-            return index
-        index += 1
-    for index in range(first, -1, -1):
-        if isinstance(segments[index], str):
-            return index
-    for index in range(first + 1, len(segments)):
-        if isinstance(segments[index], str):
-            return index
-    return first
-
-
-def _collapse_whitespace(texts: Sequence[str]) -> list[str]:
-    """``texts`` whose concatenation is ``" ".join("".join(texts).split())``; a collapsed run's space stays where the run began."""
-    collapsed: list[list[str]] = [[] for _ in texts]
-    started = False
-    pending: int | None = None
-    for index, text in enumerate(texts):
-        for char in text:
-            if char.isspace():
-                if started and pending is None:
-                    pending = index
-                continue
-            if pending is not None:
-                collapsed[pending].append(" ")
-                pending = None
-            collapsed[index].append(char)
-            started = True
-    return ["".join(parts) for parts in collapsed]
-
-
 class _OfficeRun(NamedTuple):
     text: str
     deleted: bool
@@ -1472,8 +1618,9 @@ def _docx_text(path: Path, root: ET.Element, *, include_layout: bool) -> tuple[s
     """``(text, masked)`` of ``word/document.xml``.
 
     Search text: live text, then each tracked deletion and field code as its own span. Preview:
-    deletions labelled in place. Secrets are masked over the source-order text, where a secret can
-    span live and deleted runs, then over the search text, before the labels go in.
+    deletions labelled in place. Secrets are masked in the source-order text (a secret can span live
+    and deleted runs), the search text (where a replaced key no longer touches its replacement) and
+    the run-by-run text (where runs glued without a separator split apart), before the labels go in.
     """
     runs: list[_OfficeRun] = []
     paragraphs: list[range] = []
@@ -1490,19 +1637,19 @@ def _docx_text(path: Path, root: ET.Element, *, include_layout: bool) -> tuple[s
     has_deletions = any("".join(texts[index] for index in members).strip() for members in groups.values())
     live = [[index for index in span if runs[index].group is None] for span in paragraphs]
 
-    def joined(spans: Sequence[Sequence[int]], separator: str) -> list[int | _Label]:
-        order: list[int | _Label] = []
+    def joined(source: Sequence[str], spans: Sequence[Sequence[int]], separator: str) -> list[_MaskItem]:
+        order: list[_MaskItem] = []
         for span in spans:
-            if "".join(texts[index] for index in span).strip():
+            if "".join(source[index] for index in span).strip():
                 if order:
                     order.append((separator, separator))
-                order.extend(span)
+                order.extend(_Slice(index, 0, len(source[index])) for index in span)
         return order
 
-    def search_order() -> list[int | _Label]:
-        sections = [joined(live, "\n"), *(joined([members], "") for members in groups.values())]
-        sections.extend([index] for index in range(len(runs), len(texts)))
-        order: list[int | _Label] = []
+    def search_order(source: Sequence[str]) -> list[_MaskItem]:
+        sections = [joined(source, live, "\n"), *(joined(source, [members], "") for members in groups.values())]
+        sections.extend([_Slice(index, 0, len(source[index]))] for index in range(len(runs), len(source)))
+        order: list[_MaskItem] = []
         for section in sections:
             if section:
                 if order:
@@ -1510,22 +1657,23 @@ def _docx_text(path: Path, root: ET.Element, *, include_layout: bool) -> tuple[s
                 order.extend(section)
         return order
 
-    def mask(order: list[int | _Label]) -> bool:
-        shown, changed = _mask_segments(path, [texts[item] if isinstance(item, int) else item for item in order])
-        for item, text in zip(order, shown, strict=True):
-            if isinstance(item, int):
-                texts[item] = text
-        return changed
+    node_order: list[_MaskItem] = []
+    for index, text in enumerate(texts):
+        if node_order:
+            node_order.append(_NODE_SEPARATOR)
+        node_order.append(_Slice(index, 0, len(text)))
+    result = _mask_units(path, texts, [joined(texts, paragraphs, "\n"), search_order(texts), node_order])
+    if result is None:
+        return WITHHELD_TEXT, True
+    texts, masked = result
 
-    def text_of(order: list[int | _Label]) -> str:
-        return "".join(texts[item] if isinstance(item, int) else item[0] for item in order)
+    def text_of(order: list[_MaskItem]) -> str:
+        return "".join(texts[item.unit] if isinstance(item, _Slice) else item[0] for item in order)
 
-    masked = mask(joined(paragraphs, "\n"))
-    masked = mask(search_order()) or masked
     if not include_layout:
-        return text_of(search_order()), masked
+        return text_of(search_order(texts)), masked
     if not has_deletions:
-        return text_of(joined(live, "\n")), masked
+        return text_of(joined(texts, live, "\n")), masked
     lines: list[str] = []
     for span in paragraphs:
         pieces: list[str] = []
@@ -1562,10 +1710,10 @@ def _docx_field_instructions(root: ET.Element) -> Iterator[str]:
         yield "".join(parts)
 
 
-def _xlsx_text(node: ET.Element | None) -> str:
-    """Base or formatted cell text; phonetic runs are annotations, not the value."""
+def _xlsx_nodes(node: ET.Element | None) -> tuple[str, ...]:
+    """Base or formatted cell text, one string per text run; phonetic runs are annotations, not the value."""
     if node is None:
-        return ""
+        return ("",)
     pieces: list[str] = []
     for child in node:
         match child.tag.rsplit("}", 1)[-1]:
@@ -1573,7 +1721,7 @@ def _xlsx_text(node: ET.Element | None) -> str:
                 pieces.append(child.text or "")
             case "r":
                 pieces.append(child.findtext("{*}t") or "")
-    return "".join(pieces)
+    return tuple(pieces) or ("",)
 
 
 def _xlsx_phonetics(node: ET.Element) -> list[str]:
@@ -1581,15 +1729,16 @@ def _xlsx_phonetics(node: ET.Element) -> list[str]:
 
 
 def _xlsx_rows(
-    sheet: ET.Element, shared: list[str], used_shared: set[int], *, max_chars: int, include_layout: bool,
-) -> tuple[list[list[tuple[str | None, str]]], list[str], int]:
-    """``(rows of (address, value) cells for the preview, search values, remaining budget)``."""
-    rows: list[list[tuple[str | None, str]]] = []
-    values: list[str] = []
+    sheet: ET.Element, shared: list[tuple[str, ...]], used_shared: set[int], *, max_chars: int, include_layout: bool,
+) -> tuple[list[list[tuple[str | None, tuple[str, ...]]]], list[tuple[str, ...]], int]:
+    """``(rows of (address, value text runs) cells for the preview, search values as text runs, remaining budget)``."""
+    rows: list[list[tuple[str | None, tuple[str, ...]]]] = []
+    values: list[tuple[str, ...]] = []
     for row in sheet.iterfind("./{*}sheetData/{*}row"):
-        cells: list[tuple[str | None, str]] = []
+        cells: list[tuple[str | None, tuple[str, ...]]] = []
         for cell in row.findall("{*}c"):
             value = cell.findtext("{*}v") or ""
+            nodes: tuple[str, ...] = (value,)
             repeated_shared = False
             match cell.get("t"):
                 case "s":
@@ -1600,13 +1749,16 @@ def _xlsx_rows(
                         continue
                     repeated_shared = not include_layout and index in used_shared
                     used_shared.add(index)
-                    value = shared[index]
+                    nodes = shared[index]
+                    value = "".join(nodes)
                 case "inlineStr":
-                    value = _xlsx_text(cell.find("{*}is"))
+                    nodes = _xlsx_nodes(cell.find("{*}is"))
+                    value = "".join(nodes)
             formula = cell.findtext("{*}f") or ""
             cached_formula = formula.strip() if value and not include_layout else ""
             if not value and formula:
                 value = f"={formula}"
+                nodes = (value,)
             if value:
                 address = cell.get("r") if include_layout else None
                 # WHY: Repeated shared strings can crowd unique evidence out of bounded search text.
@@ -1619,11 +1771,11 @@ def _xlsx_rows(
                 if max_chars < 0:
                     raise TextExtractionTooLarge("spreadsheet text exceeds extraction size limit")
                 if include_layout:
-                    cells.append((address, value))
+                    cells.append((address, nodes))
                 if cached_formula:
-                    values.append(cached_formula)
+                    values.append((cached_formula,))
                 if not repeated_shared:
-                    values.append(value.strip())
+                    values.append(_strip_nodes(nodes))
         if cells:
             rows.append(cells)
     return rows, values, max_chars
