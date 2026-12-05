@@ -682,7 +682,9 @@
   document as "too-large": a workbook index is dropped and worksheets follow by part name;
   otherwise the document keeps main's flat text. The workbook index is no longer counted
   with the text parts, so a workbook whose sheets fill the member count main allows keeps
-  its labelled layout. Limits tripped by the parts main reads still fail the document.
+  its labelled layout. Limits tripped by the parts main reads still fail the document, and
+  the search text's size guard no longer charges sheet headings it does not contain, so
+  it does not depend on the order the worksheets are read in.
 
 - Integration review compatibility: preserve all three digests for in-root audio
   aliases, carry review decisions on the same partial EVTX record after the display

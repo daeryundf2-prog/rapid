@@ -590,6 +590,32 @@ class RapidTriageDocsTests(unittest.TestCase):
                     extract_redacted_text(path, "xlsx", include_layout=True, max_archive_total_bytes=2000), (pre_layout_text(path, "xlsx"), False),
                 )
 
+    def test_xlsx_search_guard_does_not_depend_on_worksheet_order(self) -> None:
+        def worksheet(cells: str) -> str:
+            return f"<worksheet><sheetData><row>{cells}</row></sheetData></worksheet>"
+
+        shared = "<sst>" + "".join(f"<si><t>S{i}</t></si>" for i in range(10)) + "<si><t>Wire ZEBRA9931</t></si></sst>"
+        # WHY: the workbook lists one worksheet holding every value; in ZIP part-name order ten long-named parts see each value first.
+        parts = [
+            ("xl/sharedStrings.xml", shared),
+            ("xl/worksheets/sheet999.xml", worksheet("".join(f'<c t="s"><v>{i}</v></c>' for i in range(11)))),
+            *((f"xl/worksheets/sheet_{'p' * 200}_{i + 1}.xml", worksheet(f'<c t="s"><v>{i}</v></c>')) for i in range(10)),
+        ]
+        workbook = f'<workbook xmlns:r="{XLSX_REL}"><sheets><sheet name="All" r:id="rId1"/></sheets></workbook>'
+        rels = f'<Relationships><Relationship Id="rId1" Type="{XLSX_REL}/worksheet" Target="worksheets/sheet999.xml"/></Relationships>'
+        for name, workbook_xml, data in (
+            ("intact", workbook, "<worksheet/>"),
+            ("damaged worksheet without the sheet prefix", workbook, "<worksheet"),
+            ("damaged workbook", "<workbook", "<worksheet/>"),
+        ):
+            with self.subTest(name), tempfile.TemporaryDirectory() as temp:
+                path = Path(temp) / "ledger.xlsx"
+                with zipfile.ZipFile(path, "w") as archive:
+                    for part, xml in [("xl/workbook.xml", workbook_xml), (XLSX_RELS_PART, rels), *parts, ("xl/worksheets/data.xml", data)]:
+                        archive.writestr(part, xml)
+
+                self.assertIn("ZEBRA9931", extract_text(path, "xlsx", max_archive_total_bytes=1800))
+
     def test_xlsx_workbook_index_is_not_counted_with_the_text_parts(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "wide.xlsx"

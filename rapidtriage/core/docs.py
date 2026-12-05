@@ -1244,7 +1244,9 @@ def _office_layout(
             nodes.extend(run for runs in paragraphs for run in runs)
             continue
         heading = name if label == name else f"{label} ({name})"
-        rows, sheet_budget = _xlsx_rows(root, shared, used_shared, max_chars=remaining - len(heading) - 2, include_layout=include_layout)
+        # WHY: search text carries no headings, so charging them would make the guard depend on the ZIP part order.
+        charge = len(heading) + 2 if include_layout else 0
+        rows, sheet_budget = _xlsx_rows(root, shared, used_shared, max_chars=remaining - charge, include_layout=include_layout)
         phonetics.extend(_xlsx_phonetics(root))
         cells = [cell for row in rows for cell in row]
         values = [
