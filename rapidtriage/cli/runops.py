@@ -20,6 +20,7 @@ from ..core.files import MOBILE_INNER_DIR_NAME, path_is_within
 from ..core.input_root import resolve_input_root
 from ..core.jobs import default_run_output_dir
 from ..core.keyword_packs import keyword_pack_library_assessment, list_keyword_packs
+from ..core.native_engines import AUTO, RUST
 from ..core.plugins import (
     PluginError,
     load_plugin_registry,
@@ -322,7 +323,12 @@ def apply_replay_audit(args: argparse.Namespace, parser: argparse.ArgumentParser
             f"현재 {current_build['version']} {str(current_build['package_source_sha256'])[:12]}).",
             file=sys.stderr,
         )
-    for difference in replay_engine_differences(recorded_build.get("native_engines"), current_build["native_engines"]):
+    # WHY: the indicator worker is not a loaded engine, but its recorded build digest gets the same replay comparison.
+    recorded_engines = recorded_build.get("native_engines")
+    if isinstance(recorded_engines, list) and isinstance(recorded_build.get("indicator_worker"), Mapping):
+        recorded_engines = [*recorded_engines, recorded_build["indicator_worker"]]
+    current_engines = [*current_build["native_engines"], current_build["indicator_worker"]]
+    for difference in replay_engine_differences(recorded_engines, current_engines):
         print(f"경고: 감사 기록과 다른 네이티브 엔진으로 재생합니다 ({difference}).", file=sys.stderr)
     return rule_set
 
@@ -345,10 +351,26 @@ def _engine_of_rows(entry: Mapping[str, object]) -> object:
     return entry.get("executed") or entry.get("selected") or entry.get("active")
 
 
+def _output_producer_differences(entry: Mapping[str, object], present: Mapping[str, object]) -> list[str] | None:
+    """Each Rust build the audit lists as a producer of the run's outputs (``output_producers``,
+    reused outputs included) that is not the build this replay runs; ``None`` when none is listed."""
+    producers = entry.get("output_producers")
+    if not isinstance(producers, list) or not producers:
+        return None
+    current = present.get("sha256") if present.get("requested") in (AUTO, RUST) else None
+    return [
+        f"결과 생성 빌드 SHA-256 기록 {_short_sha256(producer.get('sha256'))}"
+        f"({', '.join(str(output) for output in producer.get('outputs') or [])}), 현재 {_short_sha256(current)}"
+        for producer in producers
+        if isinstance(producer, Mapping) and producer.get("sha256") != current
+    ]
+
+
 def replay_engine_differences(recorded: object, current: object) -> list[str]:
     """Per engine recorded in the audit (``tool_build.native_engines``), how the current engine
     differs: the engine that processed the recorded run (``executed``, else ``selected``) against
-    the current selection. Compare build hashes only when Rust is the engine on either side.
+    the current selection. Builds are compared against the producers of the run's outputs
+    (``output_producers``) when the audit lists them, else only when Rust is the engine on either side.
     An audit that predates the record, or an engine it does not name, is not compared."""
     if not isinstance(recorded, list) or not isinstance(current, list):
         return []
@@ -368,10 +390,13 @@ def replay_engine_differences(recorded: object, current: object) -> list[str]:
         if recorded_engine != current_engine:
             parts.append(f"사용 엔진 기록 {recorded_engine}, 현재 {current_engine}")
         # WHY: In legacy fresh receipts, sha256 identifies the producer. On resume it identifies the
-        # currently installed build, so only executed_sha256 can identify the producer.
+        # currently installed build, so only the recorded producers can identify the build of reused rows.
+        producer_parts = _output_producer_differences(entry, present)
         reused = source == "reused-files-profile"
         recorded_sha = entry.get("executed_sha256", None if reused else entry.get("sha256"))
-        if recorded_engine == "rust" and source in ("files-profile", "reused-files-profile") and not recorded_sha:
+        if producer_parts is not None:
+            parts.extend(producer_parts)
+        elif recorded_engine == "rust" and source in ("files-profile", "reused-files-profile") and not recorded_sha:
             parts.append("결과 생성 빌드 확인 불가 (기록 SHA-256 없음)")
         elif recorded_sha != present.get("sha256") and (recorded_engine == "rust" or (current_engine == "rust" and not reused)):
             parts.append(f"빌드 SHA-256 기록 {_short_sha256(recorded_sha)}, 현재 {_short_sha256(present.get('sha256'))}")

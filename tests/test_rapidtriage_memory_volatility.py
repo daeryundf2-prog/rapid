@@ -224,5 +224,21 @@ def write_volatility_fixtures(root: Path) -> None:
     )
 
 
+class UnopenableMemoryDumpTests(unittest.TestCase):
+    def test_a_dump_that_cannot_be_opened_keeps_its_size_on_disk(self) -> None:
+        from unittest import mock
+
+        from rapidtriage.artifacts import memory
+
+        with tempfile.TemporaryDirectory() as temp:
+            dump = Path(temp) / "host.dmp"
+            dump.write_bytes(b"\x00" * 8231)
+            with mock.patch.object(memory.collection_index, "open_content", side_effect=PermissionError(13, "denied")):
+                record = memory.collect_memory_dump_indicators(dump)
+        self.assertEqual(record.details["source_size"], 8231)
+        self.assertEqual(record.details["scan_ranges"], [])
+        self.assertEqual(record.details["source_hashes"]["sha256"], "")
+
+
 if __name__ == "__main__":
     unittest.main()

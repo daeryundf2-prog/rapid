@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
 import tempfile
 import time
 import unittest
 import uuid
+from email.message import EmailMessage
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -33,7 +35,9 @@ except ImportError:  # pragma: no cover
     HAS_FASTAPI = False
 
 from rapidtriage.core.case_db import open_case_database
+from rapidtriage.core.docs import run_docs_search
 from rapidtriage.core.jobs import RunJobStore
+from rapidtriage.core.run.persist import DocumentTextSpool, build_run_case_db
 from rapidtriage.core.search_index.hashsets import DATA_DIR_ENV
 from rapidtriage.core.search_index.schema import INDEX_FILE_NAME
 from tests.search_index_fixture import EXPECTED_DOCS, build_fixture_run, write_analysis
@@ -98,6 +102,12 @@ class SearchApiTests(unittest.TestCase):
         self.assertEqual(anonymous.get(self.url("/search/index")).status_code, 401)
         self.assertEqual(anonymous.post(self.url("/search/query"), json={"q": "x"}).status_code, 401)
         self.assertEqual(anonymous.get("/api/hash-sets").status_code, 401)
+        self.assertEqual(
+            anonymous.get(
+                self.url("/source-file"), params={"search_build": "a" * 16, "locator": "/candidates/0"}
+            ).status_code,
+            401,
+        )
 
     def test_no_index_and_build_lifecycle(self) -> None:
         status = self.client.get(self.url("/search/index")).json()
@@ -105,6 +115,10 @@ class SearchApiTests(unittest.TestCase):
         response = self.client.post(self.url("/search/query"), json={"q": "급여대장"})
         self.assertEqual(response.status_code, 404)
         self.assertEqual(response.json()["detail"], "검색 색인이 없습니다. 처리 단계에서 색인을 만드세요")
+        headers = {"X-RapidTriage-Search-Unavailable": "signal"}
+        signalled = self.client.post(self.url("/search/query"), json={"q": "급여대장"}, headers=headers)
+        self.assertEqual(signalled.status_code, 200)
+        self.assertEqual(signalled.json()["status"], "index-unavailable")
         self.assertEqual(self.client.post(self.url("/search/count"), json={"terms": [{"q": "x"}]}).status_code, 404)
         self.assertEqual(self.client.post(self.url("/search/hashes"), json={"hashes": ["a" * 32]}).status_code, 404)
         self.assertFalse(self.client.get("/api/runs").json()["runs"][0]["search_index_available"])
@@ -126,6 +140,9 @@ class SearchApiTests(unittest.TestCase):
         runs = self.client.get("/api/runs").json()["runs"]
         self.assertTrue(runs[0]["search_index_available"])
         self.assertTrue(self.client.get(self.url("")).json()["search_index_available"])
+        indexed = self.client.post(self.url("/search/query"), json={"q": "급여대장"}, headers=headers)
+        self.assertEqual(indexed.status_code, 200)
+        self.assertEqual(indexed.json()["rows"], self.query("급여대장")["rows"])
 
         # Stale after an output changes: queries still answer, with a warning.
         files_output = Path(self.fixture["summary"]["outputs"]["files"])
@@ -137,6 +154,213 @@ class SearchApiTests(unittest.TestCase):
         result = self.query("급여대장")
         self.assertTrue(result["index"]["stale"])
         self.assertTrue(any("오래되었습니다" in warning for warning in result["query"]["parsed"]["warnings"]))
+
+    def test_document_source_rejects_changed_candidate_at_the_same_position(self) -> None:
+        root = self.fixture["evidence"]
+        paths = [root / folder / "same.txt" for folder in ("a", "b")]
+        for path, text in zip(paths, ("moonidentity FIRST", "moonidentity OTHER"), strict=True):
+            path.parent.mkdir()
+            path.write_text(text, encoding="utf-8")
+        docs = Path(self.fixture["summary"]["outputs"]["docs"])
+        rows = [
+            {"path": str(path), "kind": "txt", "text_status": "ok", "size": path.stat().st_size}
+            for path in paths
+        ]
+        docs.write_text(json.dumps({"candidates": rows}), encoding="utf-8")
+        self.build_index()
+        result = self.query("moonidentity")
+        hit = next(row for row in result["rows"] if row["collection"] == "docs" and row["locator"] == "/candidates/0")
+        self.assertEqual(hit["path"], "/a/same.txt")
+        params = {"search_build": result["index"]["build_id"], "locator": hit["locator"]}
+        source = self.client.get(self.url("/source-file"), params=params)
+        self.assertEqual(source.status_code, 200, source.text)
+        bound = self.client.get(self.url("/source-preview"), params=params)
+        self.assertEqual(bound.status_code, 200, bound.text)
+        download = next(action["url"] for action in bound.json()["viewer_actions"] if action["id"] == "download")
+        self.assertEqual(self.client.get(download).content, paths[0].read_bytes())
+        self.assertEqual(source.content, paths[0].read_bytes())
+
+        signature = docs.stat()
+        docs.write_text(json.dumps({"candidates": list(reversed(rows))}), encoding="utf-8")
+        os.utime(docs, ns=(signature.st_atime_ns, signature.st_mtime_ns))
+        self.assertEqual(self.client.get(self.url("/search/index")).json()["status"], "ready")
+        stale = self.client.get(self.url("/source-preview"), params=params)
+        self.assertEqual(stale.status_code, 409, stale.text)
+        self.assertEqual(self.client.get(download).status_code, 409)
+        self.assertNotIn(str(paths[1]), stale.text)
+        bookmark = self.client.post(
+            self.url("/bookmarks"),
+            json={"search_build": params["search_build"], "source": "docs", "pointer": params["locator"]},
+        )
+        self.assertEqual(bookmark.status_code, 409, bookmark.text)
+
+        self.build_index()
+        rebuilt = self.query("moonidentity")["index"]["build_id"]
+        self.assertNotEqual(rebuilt, params["search_build"])
+        self.assertEqual(self.client.get(self.url("/source-file"), params=params).status_code, 409)
+        current = self.client.get(self.url("/source-file"), params={**params, "search_build": rebuilt})
+        self.assertEqual(current.status_code, 200, current.text)
+        self.assertEqual(current.content, paths[1].read_bytes())
+
+    def test_rebuilt_search_document_cannot_mark_the_case_db_copy_of_an_older_file(self) -> None:
+        root = self.fixture["evidence"]
+        outputs = self.fixture["summary"]["outputs"]
+        files = Path(outputs["files"])
+        listing = json.loads(files.read_text(encoding="utf-8"))
+        listing["candidates"][0].pop("hashes")
+        listing["candidates"][0]["path"] = str(Path(listing["candidates"][0]["path"]).resolve())
+        files.write_text(json.dumps(listing), encoding="utf-8")
+        spool_path = self.run_dir / "docs-test-spool.jsonl"
+        with DocumentTextSpool(spool_path) as spool:
+            docs = run_docs_search(root, ["급여대장"], manifest={}, snapshot_sink=spool.write)
+        Path(outputs["docs"]).write_text(json.dumps(docs), encoding="utf-8")
+        persisted = build_run_case_db(
+            self.run_dir, outputs, root=str(root), run_id=self.run_id, docs_text_spool=spool_path,
+        )
+        self.assertEqual(persisted["status"], "completed", persisted)
+        ready = self.client.post(self.url("/case-db/ensure"), json={})
+        self.assertEqual(ready.status_code, 200, ready.text)
+        handle = ready.json()
+        self.assertFalse(handle["imported"])
+        self.build_index()
+        result = self.query("급여대장")
+        locator = next(row["locator"] for row in result["rows"] if row["collection"] == "docs")
+        current = result["index"]["build_id"]
+        params = {"search_build": current, "locator": locator}
+        preview = self.client.get(self.url("/source-preview"), params=params)
+        self.assertEqual(preview.status_code, 200, preview.text)
+        source = Path(preview.json()["path"])
+        body = {
+            "database": handle["database"],
+            "case_id": handle["case_id"],
+            "run_id": self.run_id,
+            "targets": [{"collection": "docs", "locator": locator, "search_build": current}],
+            "status": "relevant",
+        }
+        saved = self.client.post("/api/case-db/review-batch", json=body)
+        self.assertEqual(saved.status_code, 200, saved.text)
+        self.assertEqual(saved.json()["updated_count"], 1)
+
+        source.write_text("moonshotsamepath fresh document", encoding="utf-8")
+        self.build_index()
+        rebuilt = self.query("moonshotsamepath")
+        self.assertTrue(any(row["locator"] == locator for row in rebuilt["rows"] if row["collection"] == "docs"))
+        body["targets"] = [{"collection": "docs", "locator": locator, "search_build": rebuilt["index"]["build_id"]}]
+        body["include_in_report"] = True
+        refused = self.client.post("/api/case-db/review-batch", json=body)
+        self.assertEqual(refused.status_code, 409, refused.text)
+
+    def test_bound_email_preview_attachments_keep_the_preview_identity(self) -> None:
+        source = self.fixture["evidence"] / "moonshotmail.eml"
+        message = EmailMessage()
+        message["Subject"] = "Moonshot attachment"
+        message.set_content("Synthetic evidence from the console test")
+        message.add_attachment(b"original bytes", maintype="application", subtype="octet-stream", filename="data.bin")
+        source.write_bytes(message.as_bytes())
+        docs = Path(self.fixture["summary"]["outputs"]["docs"])
+        docs.write_text(json.dumps({"candidates": [{"path": str(source), "kind": "eml", "text_status": "ok"}]}), encoding="utf-8")
+        self.build_index()
+        result = self.query("moonshotmail")
+        hit = next(row for row in result["rows"] if row["collection"] == "docs")
+        params = {"search_build": result["index"]["build_id"], "locator": hit["locator"]}
+        bound = self.client.get(self.url("/source-preview"), params=params)
+        ordinary = self.client.get(self.url("/source-preview"), params={"path": str(source)})
+        self.assertEqual(bound.status_code, 200, bound.text)
+        self.assertEqual(ordinary.status_code, 200, ordinary.text)
+        bound_link = bound.json()["email"]["attachment_package_profile"]["links"][0]["package_url"]
+        ordinary_link = ordinary.json()["email"]["attachment_package_profile"]["links"][0]["package_url"]
+        first = self.client.get(bound_link)
+        self.assertEqual(first.status_code, 200, first.text)
+        ordinary_before = self.client.get(ordinary_link)
+        self.assertEqual(ordinary_before.status_code, 200, ordinary_before.text)
+        self.assertEqual(first.json()["hashes"]["sha256"], ordinary_before.json()["hashes"]["sha256"])
+
+        message.clear_content()
+        message.set_content("Synthetic replacement")
+        message.add_attachment(b"replacement bytes", maintype="application", subtype="octet-stream", filename="data.bin")
+        source.write_bytes(message.as_bytes())
+        self.assertEqual(self.client.get(bound_link).status_code, 409)
+        changed = self.client.get(ordinary_link)
+        self.assertEqual(changed.status_code, 200, changed.text)
+        self.assertNotEqual(changed.json()["hashes"]["sha256"], first.json()["hashes"]["sha256"])
+
+    def test_bound_hex_preview_links_cannot_export_another_revision(self) -> None:
+        source = self.fixture["evidence"] / "moonshotbytes.bin"
+        source.write_bytes(b"\x00\x01\xff\xfe" * 16)
+        docs = Path(self.fixture["summary"]["outputs"]["docs"])
+        docs.write_text(
+            json.dumps({"candidates": [{"path": str(source), "kind": "bin", "text_status": "no-text"}]}),
+            encoding="utf-8",
+        )
+        self.build_index()
+        result = self.query("moonshotbytes")
+        hit = next(row for row in result["rows"] if row["collection"] == "docs")
+        params = {"search_build": result["index"]["build_id"], "locator": hit["locator"]}
+        preview = self.client.get(self.url("/source-preview"), params=params)
+        self.assertEqual(preview.status_code, 200, preview.text)
+        self.assertEqual(preview.json()["preview_type"], "hex")
+        url = preview.json()["hex"]["hex_preview_manifest"]["default_range_export_url"]
+        first = self.client.get(url)
+        self.assertEqual(first.status_code, 200, first.text)
+
+        source.write_bytes(b"\x00\x02\xff\xfd" * 16)
+        self.assertEqual(self.client.get(url).status_code, 409)
+        ordinary = self.client.get(self.url("/source-hex-range"), params={"path": str(source), "length": 64})
+        self.assertEqual(ordinary.status_code, 200, ordinary.text)
+        self.assertNotEqual(ordinary.json()["range_hashes"], first.json()["range_hashes"])
+
+    def test_older_index_keeps_search_readable_until_document_sources_are_rebuilt(self) -> None:
+        self.build_index()
+        with sqlite3.connect(self.run_dir / INDEX_FILE_NAME) as connection:
+            connection.execute("DROP TABLE search_document_source")
+            connection.execute("UPDATE search_meta SET value = 'flatten-v2' WHERE key = 'flatten_version'")
+        self.assertEqual(self.client.get(self.url("/search/index")).json()["status"], "stale")
+        old = self.query("급여대장")
+        hit = next(row for row in old["rows"] if row["collection"] == "docs")
+        params = {"search_build": old["index"]["build_id"], "locator": hit["locator"]}
+        self.assertEqual(self.client.get(self.url("/source-preview"), params=params).status_code, 409)
+
+        queued = self.client.post(self.url("/search/index/build"), json={"mode": "incremental"})
+        self.assertEqual(queued.status_code, 202, queued.text)
+        self.assertEqual(self.wait(queued.json()["analysis_id"])["status"], "completed")
+        current = self.query("급여대장")
+        self.assertNotEqual(current["index"]["build_id"], params["search_build"])
+        updated = self.client.get(
+            self.url("/source-preview"), params={**params, "search_build": current["index"]["build_id"]}
+        )
+        self.assertEqual(updated.status_code, 200, updated.text)
+
+    def test_document_source_keeps_the_run_boundary_when_an_indexed_file_becomes_a_link(self) -> None:
+        self.build_index()
+        result = self.query("급여대장")
+        hit = next(row for row in result["rows"] if row["collection"] == "docs")
+        params = {"search_build": result["index"]["build_id"], "locator": hit["locator"]}
+        available = self.client.get(self.url("/source-preview"), params=params)
+        self.assertEqual(available.status_code, 200, available.text)
+        original = Path(available.json()["path"])
+        inside = original.with_name("different.txt")
+        inside.write_text("different document within the run", encoding="utf-8")
+        outside = Path(self.temp.name) / "outside.txt"
+        outside.write_text("not part of the synthetic run", encoding="utf-8")
+        replacement = original.with_name(f"{original.name}.link")
+        try:
+            replacement.symlink_to(outside)
+        except (NotImplementedError, PermissionError) as exc:
+            self.skipTest(f"cannot create an isolated file link: {exc}")
+        replacement.unlink()
+        replacement.symlink_to(inside)
+        replacement.replace(original)
+        for endpoint in ("source-preview", "source-metadata", "source-file", "source-text", "source-hex-range"):
+            with self.subTest(endpoint=endpoint):
+                denied = self.client.get(self.url(f"/{endpoint}"), params=params)
+                self.assertEqual(denied.status_code, 409, denied.text)
+                self.assertNotIn(str(inside), denied.text)
+
+        replacement.symlink_to(outside)
+        replacement.replace(original)
+        denied = self.client.get(self.url("/source-file"), params=params)
+        self.assertEqual(denied.status_code, 403, denied.text)
+        self.assertNotIn(str(outside), denied.text)
 
     def test_build_validation_and_conflicts(self) -> None:
         response = self.client.post(self.url("/search/index/build"), json={"mode": "weird"})

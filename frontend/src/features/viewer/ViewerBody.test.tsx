@@ -21,6 +21,7 @@ function showHex(body: SourcePreview, overrides: Partial<ViewerBodyProps> = {}) 
   render(
     <ViewerBody
       target={target({ sourcePath: body.path })}
+      sourceAddress={body.path}
       mode="hex"
       resolving={false}
       highlight={undefined}
@@ -32,6 +33,7 @@ function showHex(body: SourcePreview, overrides: Partial<ViewerBodyProps> = {}) 
       sessionMarks={[]}
       terms={[]}
       onComputeHash={() => undefined}
+      onOpenHex={() => undefined}
       onOpenPath={() => undefined}
       onCopy={() => undefined}
       onOpenOriginal={onOpenOriginal}

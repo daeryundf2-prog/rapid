@@ -5,10 +5,12 @@ import hashlib
 import json
 import re
 import shlex
-from collections.abc import Iterable
+from collections.abc import Generator, Iterable
 from pathlib import Path
 
+from ..core import collection_index
 from ..core.models import ArtifactRecord
+from ..core.source_bytes import read_or_refuse
 from ._walk import sorted_evidence_files
 from .linux_login import collect_login_accounting
 
@@ -110,8 +112,8 @@ def collect_linux_users(root: Path) -> Iterable[ArtifactRecord]:
         for user_root in iter_linux_user_homes(root):
             yield linux_user_record(user_root.name, str(user_root), "", "", source_path=user_root)
         return
-    source_hashes = file_hashes(passwd_path)
-    for index, line in enumerate(read_text_lines(passwd_path)):
+    lines, source_hashes = yield from read_hashed_lines(passwd_path)
+    for index, line in enumerate(lines):
         if not line or line.startswith("#"):
             continue
         parts = line.split(":")
@@ -197,8 +199,8 @@ def collect_shell_history(user_root: Path) -> Iterable[ArtifactRecord]:
         path = user_root / name
         if not path.is_file():
             continue
-        source_hashes = file_hashes(path)
-        for index, raw_line in enumerate(read_text_lines(path)):
+        lines, source_hashes = yield from read_hashed_lines(path)
+        for index, raw_line in enumerate(lines):
             command, timestamp = parse_shell_history_line(raw_line)
             if not command:
                 continue
@@ -242,8 +244,8 @@ def collect_ssh_artifacts(user_root: Path) -> Iterable[ArtifactRecord]:
         return
     authorized = ssh_dir / "authorized_keys"
     if authorized.is_file():
-        source_hashes = file_hashes(authorized)
-        for index, line in enumerate(read_text_lines(authorized)):
+        lines, source_hashes = yield from read_hashed_lines(authorized)
+        for index, line in enumerate(lines):
             if not line or line.startswith("#"):
                 continue
             parsed = parse_authorized_key(line)
@@ -267,8 +269,8 @@ def collect_ssh_artifacts(user_root: Path) -> Iterable[ArtifactRecord]:
             )
     known_hosts = ssh_dir / "known_hosts"
     if known_hosts.is_file():
-        source_hashes = file_hashes(known_hosts)
-        for index, line in enumerate(read_text_lines(known_hosts)):
+        lines, source_hashes = yield from read_hashed_lines(known_hosts)
+        for index, line in enumerate(lines):
             if not line or line.startswith("#"):
                 continue
             yield ArtifactRecord(
@@ -324,8 +326,8 @@ def collect_auth_logs(root: Path) -> Iterable[ArtifactRecord]:
         path = root.joinpath(*relative_parts)
         if not path.is_file():
             continue
-        source_hashes = file_hashes(path)
-        for index, line in enumerate(read_text_lines(path, max_lines=MAX_LOG_LINES)):
+        lines, source_hashes = yield from read_hashed_lines(path, max_lines=MAX_LOG_LINES)
+        for index, line in enumerate(lines):
             parsed = parse_auth_log_line(line)
             if not parsed:
                 continue
@@ -355,8 +357,8 @@ def collect_auditd_logs(root: Path) -> Iterable[ArtifactRecord]:
         path = root.joinpath(*relative_parts)
         if not path.is_file():
             continue
-        source_hashes = file_hashes(path)
-        for index, line in enumerate(read_text_lines(path, max_lines=MAX_LOG_LINES)):
+        lines, source_hashes = yield from read_hashed_lines(path, max_lines=MAX_LOG_LINES)
+        for index, line in enumerate(lines):
             parsed = parse_auditd_line(line)
             if not parsed:
                 continue
@@ -431,8 +433,8 @@ def auditd_risk_score(flags: list[str]) -> int:
 def collect_package_artifacts(root: Path) -> Iterable[ArtifactRecord]:
     status_path = root.joinpath(*DPKG_STATUS)
     if status_path.is_file():
-        source_hashes = file_hashes(status_path)
-        for index, package in enumerate(parse_dpkg_status(status_path)):
+        lines, source_hashes = yield from read_hashed_lines(status_path, max_lines=MAX_LOG_LINES * 4)
+        for index, package in enumerate(parse_dpkg_status(lines)):
             yield ArtifactRecord(
                 provider=LinuxSystemArtifactsProvider.name,
                 artifact_type="linux-package",
@@ -453,8 +455,8 @@ def collect_package_artifacts(root: Path) -> Iterable[ArtifactRecord]:
         path = root.joinpath(*relative_parts)
         if not path.is_file():
             continue
-        source_hashes = file_hashes(path)
-        for index, row in enumerate(parse_dpkg_log(path)):
+        lines, source_hashes = yield from read_hashed_lines(path, max_lines=MAX_LOG_LINES)
+        for index, row in enumerate(parse_dpkg_log(lines)):
             yield ArtifactRecord(
                 provider=LinuxSystemArtifactsProvider.name,
                 artifact_type="linux-package-event",
@@ -473,10 +475,10 @@ def collect_package_artifacts(root: Path) -> Iterable[ArtifactRecord]:
             )
 
 
-def parse_dpkg_status(path: Path) -> list[dict[str, object]]:
+def parse_dpkg_status(lines: list[str]) -> list[dict[str, object]]:
     packages: list[dict[str, object]] = []
     current: dict[str, str] = {}
-    for line in read_text_lines(path, max_lines=MAX_LOG_LINES * 4):
+    for line in lines:
         if not line.strip():
             if current.get("Package"):
                 packages.append(dpkg_package_payload(current))
@@ -502,9 +504,9 @@ def dpkg_package_payload(row: dict[str, str]) -> dict[str, object]:
     }
 
 
-def parse_dpkg_log(path: Path) -> list[dict[str, object]]:
+def parse_dpkg_log(lines: list[str]) -> list[dict[str, object]]:
     rows: list[dict[str, object]] = []
-    for line in read_text_lines(path, max_lines=MAX_LOG_LINES):
+    for line in lines:
         parts = line.split()
         if len(parts) < 4 or parts[2] not in {"install", "upgrade", "remove", "purge", "status"}:
             continue
@@ -524,7 +526,10 @@ def collect_container_artifacts(root: Path) -> Iterable[ArtifactRecord]:
     if not docker_root.is_dir():
         return
     for config_path in sorted(docker_root.glob("*/config.v2.json"), key=lambda item: str(item).lower()):
-        details = parse_docker_container_config(config_path)
+        data, source_hashes = yield from read_hashed_bytes(config_path)
+        if collection_index.collection_error_for(config_path):
+            continue  # WHY: its collection-error row already stands for this artifact
+        details = parse_docker_container_config(data, folder_id=config_path.parent.name)
         flags = container_risk_flags(details)
         yield ArtifactRecord(
             provider=LinuxSystemArtifactsProvider.name,
@@ -537,7 +542,7 @@ def collect_container_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                 "coverage_status": "parsed" if details else "inventory",
                 "reportability": "triage",
                 "source_path": str(config_path.resolve()),
-                "source_hashes": file_hashes(config_path),
+                "source_hashes": source_hashes,
                 **details,
                 "risk_flags": flags,
                 "risk_score": command_risk_score(flags),
@@ -545,14 +550,14 @@ def collect_container_artifacts(root: Path) -> Iterable[ArtifactRecord]:
         )
 
 
-def parse_docker_container_config(path: Path) -> dict[str, object]:
+def parse_docker_container_config(data: bytes, *, folder_id: str) -> dict[str, object]:
     try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, json.JSONDecodeError):
+        payload = json.loads(data.decode("utf-8"))
+    except (UnicodeError, json.JSONDecodeError):
         return {}
     config = payload.get("Config") if isinstance(payload.get("Config"), dict) else {}
     return {
-        "container_id": str(payload.get("ID") or path.parent.name),
+        "container_id": str(payload.get("ID") or folder_id),
         "name": str(payload.get("Name") or "").lstrip("/"),
         "image": str(config.get("Image") or payload.get("Image") or ""),
         "command": " ".join(str(item) for item in config.get("Cmd", []) if item) if isinstance(config.get("Cmd"), list) else str(config.get("Cmd") or ""),
@@ -640,8 +645,8 @@ def collect_cron(root: Path) -> Iterable[ArtifactRecord]:
 
 
 def collect_cron_file(path: Path, *, owner: str, has_user_field: bool) -> Iterable[ArtifactRecord]:
-    source_hashes = file_hashes(path)
-    for index, line in enumerate(read_text_lines(path)):
+    lines, source_hashes = yield from read_hashed_lines(path)
+    for index, line in enumerate(lines):
         parsed = parse_cron_line(line, has_user_field=has_user_field)
         if not parsed:
             continue
@@ -695,7 +700,8 @@ def collect_systemd_units(root: Path) -> Iterable[ArtifactRecord]:
         if not directory.is_dir():
             continue
         for unit_path in sorted(directory.glob("*.service"), key=lambda item: str(item).lower()):
-            details = parse_systemd_unit(unit_path)
+            lines, source_hashes = yield from read_hashed_lines(unit_path)
+            details = parse_systemd_unit(lines)
             if not details:
                 continue
             command = " ".join(details.get("exec_start", []))
@@ -711,7 +717,7 @@ def collect_systemd_units(root: Path) -> Iterable[ArtifactRecord]:
                     "coverage_status": "parsed",
                     "reportability": "triage",
                     "source_path": str(unit_path.resolve()),
-                    "source_hashes": file_hashes(unit_path),
+                    "source_hashes": source_hashes,
                     "unit_name": unit_path.name,
                     **details,
                     "risk_flags": flags,
@@ -720,10 +726,10 @@ def collect_systemd_units(root: Path) -> Iterable[ArtifactRecord]:
             )
 
 
-def parse_systemd_unit(path: Path) -> dict[str, object]:
+def parse_systemd_unit(lines: list[str]) -> dict[str, object]:
     details: dict[str, object] = {"exec_start": [], "exec_start_pre": [], "user": "", "description": "", "wanted_by": []}
     current_section = ""
-    for line in read_text_lines(path):
+    for line in lines:
         stripped = line.strip()
         if not stripped or stripped.startswith("#"):
             continue
@@ -790,12 +796,23 @@ def command_risk_score(flags: list[str]) -> int:
     return min(sum(weights.get(flag, 5) for flag in flags), 100)
 
 
-def read_text_lines(path: Path, *, max_lines: int = MAX_LOG_LINES) -> list[str]:
+def read_hashed_bytes(path: Path) -> Generator[ArtifactRecord, None, tuple[bytes, dict[str, str]]]:
+    """The input and the digest of those same bytes, from one open (empty when unreadable).
+
+    A replaced indexed input yields its collection-error row (core.source_bytes.read_or_refuse).
+    """
     try:
-        data = path.read_bytes()[:MAX_TEXT_BYTES]
+        return (yield from read_or_refuse(LinuxSystemArtifactsProvider.name, path))
     except OSError:
-        return []
-    return data.decode("utf-8", errors="replace").splitlines()[:max_lines]
+        return b"", {}
+
+
+def read_hashed_lines(
+    path: Path, *, max_lines: int = MAX_LOG_LINES
+) -> Generator[ArtifactRecord, None, tuple[list[str], dict[str, str]]]:
+    """The input's leading lines and the digest of the whole input the lines were decoded from."""
+    data, hashes = yield from read_hashed_bytes(path)
+    return data[:MAX_TEXT_BYTES].decode("utf-8", errors="replace").splitlines()[:max_lines], hashes
 
 
 def isoformat_from_unix(value: str) -> str:
@@ -803,14 +820,3 @@ def isoformat_from_unix(value: str) -> str:
         return dt.datetime.fromtimestamp(int(value), tz=dt.timezone.utc).isoformat()
     except (OSError, OverflowError, TypeError, ValueError):
         return ""
-
-
-def file_hashes(path: Path) -> dict[str, str]:
-    digest = hashlib.sha256()
-    try:
-        with path.open("rb") as handle:
-            for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-                digest.update(chunk)
-    except OSError:
-        return {}
-    return {"sha256": digest.hexdigest()}

@@ -126,6 +126,7 @@ def create_or_update_case_payload(
     review_status: str | None = None,
     include_in_report: bool | None = None,
     actor: str | None = None,
+    expected_source_row_sha256: str | None = None,
 ) -> dict[str, object]:
     resolved_case_path = case_path.expanduser().resolve()
     payload = (
@@ -155,6 +156,7 @@ def create_or_update_case_payload(
             review_status=review_status,
             include_in_report=include_in_report,
             actor=actor,
+            expected_source_row_sha256=expected_source_row_sha256,
         )
     elif source_pointer or bookmark_id or tags or remove_tags or note or review_status or include_in_report is not None:
         raise CaseBookmarkError("--source is required when using bookmark-specific options")
@@ -240,6 +242,7 @@ def upsert_bookmark(
     review_status: str | None,
     include_in_report: bool | None,
     actor: str | None = None,
+    expected_source_row_sha256: str | None = None,
 ) -> None:
     """Add the row's bookmark or update it, appending to its ``review_history``.
 
@@ -263,6 +266,8 @@ def upsert_bookmark(
     # Two rows that share path, instant and type (two logons of one EVTX in the
     # same 100 ns) differ in content: the row digest keeps their bookmarks apart.
     row_sha256 = source_row_sha256(item)
+    if expected_source_row_sha256 is not None and row_sha256 != expected_source_row_sha256:
+        raise CaseBookmarkError("색인과 북마크 원본 행이 일치하지 않습니다.")
     stable_key = build_stable_bookmark_key(
         source_command=source_command,
         source_file=str(source_path),

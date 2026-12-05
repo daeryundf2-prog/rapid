@@ -6,25 +6,37 @@ import json
 import re
 from bisect import bisect_left
 from collections import Counter
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Generator, Iterable, Mapping, Sequence
+from contextlib import ExitStack
 from itertools import chain
 from pathlib import Path
+from typing import BinaryIO
 
+from ...core.collection_index import ChangedDuringCollectionError, ScratchSpaceError
 from ...core.forensic_accuracy import build_accuracy_gate
 from ...core.models import ArtifactRecord
 from ...core.recovery import build_recovery_record
+from ...core.source_bytes import (
+    SPOOL_MEMORY_BYTES,
+    SourceRead,
+    changed_source_record,
+    read_or_refuse,
+    read_source,
+    scratch_failure_record,
+)
 from .._walk import iter_evidence_paths, sorted_evidence_files
 from .registry_depth import (
+    MAX_EXPORT_BYTES,
     SECRET_PLACEHOLDER,
     SECRET_VALUE_NAMES,
     DepthStats,
     RegistryValueMap,
+    decode_export_bytes,
     export_depth_records,
     hive_depth_records,
     hive_secret_strings,
     is_secret_value,
     iter_export_keys,
-    read_export_lines,
 )
 from .registry_engine import (
     load_registry_extension,
@@ -297,13 +309,12 @@ class WindowsRegistryProvider:
         for path in sorted(iter_evidence_paths(root, "*.reg"), key=lambda item: str(item).lower()):
             if not path.is_file():
                 continue
-            source_hashes: Mapping[str, str] | None = None
-            for record in collect_reg_export(path):
-                source_hashes = source_hashes or record.details.get("source_hashes")  # type: ignore[assignment]
-                summary_records.append(record)
-                yield record
-            source_hashes = source_hashes or file_hashes(path)
-            for record in chain(export_depth_records(path, source_hashes), export_timezone_records(path, source_hashes)):
+            lines, source_hashes = yield from read_reg_export(self.name, path)
+            for record in chain(
+                collect_reg_export(path, lines, source_hashes),
+                export_depth_records(path, lines, source_hashes),
+                export_timezone_records(path, lines, source_hashes),
+            ):
                 summary_records.append(record)
                 yield record
         context = RegistryCollectionContext(root)
@@ -333,16 +344,29 @@ def candidate_registry_hive_paths(root: Path, *, names: set[str] | None = None) 
         yield path
 
 
-def collect_reg_export(path: Path) -> Iterable[ArtifactRecord]:
+def read_reg_export(provider: str, path: Path) -> Generator[ArtifactRecord, None, tuple[list[str], dict[str, str]]]:
+    """Decoded lines of one ``.reg`` export and the digest of exactly those bytes (one open).
+
+    An oversized or unreadable export has no lines; one replaced during an indexed collection
+    yields ``provider``'s ``collection-error`` row for it."""
+    try:
+        if path.stat().st_size > MAX_EXPORT_BYTES:
+            return [], {}
+        data, source_hashes = yield from read_or_refuse(provider, path)
+    except OSError:
+        return [], {}
     # Same decoding as the depth rows: UTF-16 only with a BOM or the UTF-16 NUL pattern, then
     # UTF-8, then CP949 (an even-length ANSI export is no longer misread as UTF-16).
-    lines = read_export_lines(path)
+    return decode_export_bytes(data).splitlines(), source_hashes
+
+
+def collect_reg_export(path: Path, lines: Sequence[str], source_hashes: Mapping[str, str]) -> Iterable[ArtifactRecord]:
+    """Key rows (and user-activity rows) of the ``read_reg_export`` lines of ``path``."""
     if not lines:
         return
 
     current_key = ""
     values: dict[str, str] = {}
-    source_hashes = file_hashes(path)
     for line in [*lines, ""]:
         stripped = line.strip()
         key_match = REGISTRY_EXPORT_PATTERN.match(stripped)
@@ -367,6 +391,25 @@ def collect_reg_export(path: Path) -> Iterable[ArtifactRecord]:
             yield activity
 
 
+def enter_source_or_refuse(
+    provider: str, path: Path, stack: ExitStack
+) -> Generator[ArtifactRecord, None, SourceRead | None]:
+    """``source = yield from enter_source_or_refuse(...)``: one ``read_source`` open held by ``stack``.
+
+    Parse ``source.stream`` and cite ``source.hashes()``. An input replaced during an indexed
+    collection, or one whose bytes could not be held for lack of scratch space, yields
+    ``provider``'s ``collection-error`` row for it and returns ``None``; other ``OSError`` (a failed
+    read of the evidence) propagate."""
+    try:
+        return stack.enter_context(read_source(path))
+    except ChangedDuringCollectionError:
+        yield changed_source_record(provider, path)
+        return None
+    except ScratchSpaceError as exc:
+        yield scratch_failure_record(provider, path, exc)
+        return None
+
+
 def collect_registry_hive(
     path: Path,
     *,
@@ -374,25 +417,38 @@ def collect_registry_hive(
     include_key_tree: bool = True,
 ) -> Iterable[ArtifactRecord]:
     """Full native walk of one hive: key tree rows, typed plugin rows, free-cell candidates, inventory."""
-    try:
-        stat_result = path.stat()
-    except OSError:
-        return
-    source_hashes = file_hashes(path)
-    hive = NativeRegistryHive.open(path)
-    if hive is None:
+    with ExitStack() as stack:
         try:
-            with path.open("rb") as handle:
-                header = handle.read(4096)
+            source = yield from enter_source_or_refuse(WindowsRegistryProvider.name, path, stack)
         except OSError:
             return
-        metadata = parse_registry_hive_header(header)
-        metadata["transaction_log_evidence"] = registry_transaction_log_evidence(path, hive_metadata=metadata)
-        yield build_registry_hive_record(path, stat_result.st_size, metadata, source_hashes)
+        if source is None:
+            return
+        yield from _collect_registry_hive_source(path, source, context=context, include_key_tree=include_key_tree)
+
+
+def _collect_registry_hive_source(
+    path: Path,
+    source: SourceRead,
+    *,
+    context: RegistryCollectionContext | None,
+    include_key_tree: bool,
+) -> Iterable[ArtifactRecord]:
+    source_hashes = source.hashes()
+    hive = NativeRegistryHive.from_source(source, path=path)
+    if hive is None:
+        source.stream.seek(0)
+        metadata = parse_registry_hive_header(source.stream.read(4096))
+        metadata["transaction_log_evidence"] = yield from registry_transaction_log_evidence(
+            WindowsRegistryProvider.name, path, hive_metadata=metadata
+        )
+        yield build_registry_hive_record(path, source.size, metadata, source_hashes)
         return
     try:
         metadata: dict[str, object] = dict(hive.header)
-        transaction_log_evidence = registry_transaction_log_evidence(path, hive_metadata=metadata)
+        transaction_log_evidence = yield from registry_transaction_log_evidence(
+            WindowsRegistryProvider.name, path, hive_metadata=metadata
+        )
         replay_validation_profile = registry_transaction_replay_validation_profile(metadata, transaction_log_evidence)
         transaction_log_evidence["replay_validation_profile"] = replay_validation_profile
         transaction_log_evidence["replay_validation_profile_hash"] = stable_registry_json_sha256(replay_validation_profile)
@@ -425,7 +481,7 @@ def collect_registry_hive(
         free_candidates, allocator_stats = iter_registry_free_cell_candidates(hive)
         completeness = registry_hive_completeness(
             hive,
-            file_size=stat_result.st_size,
+            file_size=source.size,
             allocator_stats=allocator_stats,
             walk_errors=walk_errors,
             key_tree_walked=include_key_tree,
@@ -433,7 +489,7 @@ def collect_registry_hive(
         coverage_status, parser_confidence, key_tree_status = registry_hive_coverage(completeness, include_key_tree)
         keys_examined = key_tree_status in {"walked", "partial"}
         recovery_candidates = [*free_candidates, *native_parent_key_candidates(hive, free_candidates)]
-        scan_end = min(stat_result.st_size, MAX_HIVE_STRING_SCAN_BYTES)
+        scan_end = min(source.size, MAX_HIVE_STRING_SCAN_BYTES)
         strings = hive.utf16le_strings(scan_end)
         # R5 L2: PuTTY/WinSCP password values never reach the string pivot — neither the current
         # values nor the data of deleted/free vk cells named Password/ProxyPassword/… (old passwords).
@@ -442,7 +498,7 @@ def collect_registry_hive(
             strings = [item for item in strings if not any(secret in item for secret in secrets)]
         if strings:
             strings_record = build_registry_hive_strings_record(path, strings, metadata, source_hashes)
-            strings_record.details["scan_truncated"] = stat_result.st_size > MAX_HIVE_STRING_SCAN_BYTES
+            strings_record.details["scan_truncated"] = source.size > MAX_HIVE_STRING_SCAN_BYTES
             strings_record.details["string_limit_reached"] = len(strings) >= MAX_HIVE_STRINGS
             strings_record.details["string_limit"] = MAX_HIVE_STRINGS
             strings_record.details["cap_disclosure"] = (
@@ -480,7 +536,7 @@ def collect_registry_hive(
             "read_cap_bytes": None,
             "cell_cap": None,
         }
-        record = build_registry_hive_record(path, stat_result.st_size, metadata, source_hashes)
+        record = build_registry_hive_record(path, source.size, metadata, source_hashes)
         record.details.update(
             {
                 "coverage_status": coverage_status,
@@ -2527,9 +2583,9 @@ def build_registry_record(
     path: Path,
     key: str,
     values: dict[str, str],
-    source_hashes: Mapping[str, str] | None = None,
+    source_hashes: Mapping[str, str],
 ) -> ArtifactRecord:
-    resolved_hashes = dict(source_hashes or file_hashes(path))
+    resolved_hashes = dict(source_hashes)
     # R5 L2: PuTTY/WinSCP password values of a .reg export are never copied.
     values = {name: SECRET_PLACEHOLDER if is_secret_value(key, name) else value for name, value in values.items()}
     lowered_key = key.lower()
@@ -3710,10 +3766,15 @@ def nearest_preceding_key(
 
 
 def registry_transaction_log_evidence(
+    provider: str,
     path: Path,
     *,
     hive_metadata: Mapping[str, object] | None = None,
-) -> dict[str, object]:
+) -> Generator[ArtifactRecord, None, dict[str, object]]:
+    """``evidence = yield from registry_transaction_log_evidence(...)``: LOG/LOG1/LOG2 disclosure of a hive.
+
+    A log replaced during an indexed collection yields ``provider``'s ``collection-error`` row for
+    that log and stays listed as present but unreadable."""
     candidates = registry_transaction_log_candidates(path)
     present: list[dict[str, object]] = []
     missing: list[str] = []
@@ -3726,16 +3787,27 @@ def registry_transaction_log_evidence(
                 continue
             seen_present.add(identity)
             resolved = candidate.resolve()
-            header = parse_registry_transaction_log_header(candidate)
+            try:
+                with read_source(candidate) as log:
+                    header = parse_registry_transaction_log_header(log.stream)
+                    log_hashes, log_size = log.hashes(), log.size
+            except OSError as exc:
+                if isinstance(exc, ChangedDuringCollectionError):
+                    yield changed_source_record(provider, candidate)
+                header = unreadable_transaction_log_header(exc)
+                if isinstance(exc, ScratchSpaceError):
+                    yield scratch_failure_record(provider, candidate, exc)
+                    header["signature_status"] = "scratch-unavailable"
+                log_hashes, log_size = {}, stat.st_size
             present.append(
                 {
                     "path": str(resolved),
                     "name": candidate.name,
-                    "size": stat.st_size,
-                    "hashes": file_hashes(candidate),
+                    "size": log_size,
+                    "hashes": log_hashes,
                     "header": header,
                     "signature_status": header["signature_status"],
-                    "replay_readiness": registry_transaction_log_replay_readiness(header, stat.st_size),
+                    "replay_readiness": registry_transaction_log_replay_readiness(header, log_size),
                 }
             )
         elif candidate.name.upper().endswith((".LOG1", ".LOG2")) and candidate.name.upper() not in {
@@ -3815,41 +3887,38 @@ def registry_transaction_log_candidates(path: Path) -> list[Path]:
     return [*actual, *(item for item in expected if item.name.casefold() not in present_names)]
 
 
-def parse_registry_transaction_log_header(path: Path) -> dict[str, object]:
-    try:
-        with path.open("rb") as handle:
-            header = handle.read(512)
-    except OSError as exc:
-        return {
-            "profile_version": "registry-transaction-log-header-v1",
-            "signature": "",
-            "signature_hex": "",
-            "signature_status": "unreadable",
-            "read_error": str(exc)[:200],
-            "header_size_observed": 0,
-            "likely_log_version": "unknown",
-            "sequence_number": 0,
-            "hive_sequence_hint": 0,
-            "flags": 0,
-        }
+def unreadable_transaction_log_header(exc: OSError) -> dict[str, object]:
+    return {
+        "profile_version": "registry-transaction-log-header-v1",
+        "signature": "",
+        "signature_hex": "",
+        "signature_status": "unreadable",
+        "read_error": str(exc)[:200],
+        "header_size_observed": 0,
+        "likely_log_version": "unknown",
+        "sequence_number": 0,
+        "hive_sequence_hint": 0,
+        "flags": 0,
+    }
+
+
+def parse_registry_transaction_log_header(handle: BinaryIO) -> dict[str, object]:
+    """Header of a transaction log read from ``handle`` (the bytes its cited digest covers)."""
+    handle.seek(0)
+    header = handle.read(512)
     signature = header[:4]
     signature_text = signature.decode("ascii", errors="replace")
     entries: dict[str, object] = {"log_entry_count": 0, "log_entry_sequences": []}
     log_format = "unknown"
     file_type = read_u32(header, 28) if signature == b"regf" else 0
-    marker = b""
     if signature == b"regf":
         # Modern logs (Windows 8.1+) start with a base-block copy (file type 6) followed by
         # HvLE log entries at offset 512; legacy logs carry a DIRT dirty vector there.
-        try:
-            with path.open("rb") as handle:
-                handle.seek(512)
-                marker = handle.read(4)
-        except OSError:
-            marker = b""
+        handle.seek(512)
+        marker = handle.read(4)
         if marker == b"HvLE":
             log_format = "new-hvle"
-            entries = parse_registry_transaction_log_entries(path)
+            entries = parse_registry_transaction_log_entries(handle)
         elif marker == b"DIRT":
             log_format = "legacy-dirt"
         else:
@@ -4692,17 +4761,6 @@ def counter_items(counter: Counter[str], limit: int = 25) -> list[dict[str, obje
     return [{"value": value, "count": count} for value, count in counter.most_common(limit)]
 
 
-def file_hashes(path: Path) -> dict[str, str]:
-    digest = hashlib.sha256()
-    try:
-        with path.open("rb") as handle:
-            for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-                digest.update(chunk)
-    except OSError:
-        return {}
-    return {"sha256": digest.hexdigest()}
-
-
 # ---------------------------------------------------------------------------
 # Native regf reader: full nk/vk/lf/lh/li/ri/db walk over a memory-mapped hive.
 #
@@ -4860,6 +4918,27 @@ class NativeRegistryHive:
             handle.close()
             return None
         return cls._create(data, path=path, handle=handle)
+
+    @classmethod
+    def from_source(cls, source: SourceRead, *, path: Path | None = None) -> NativeRegistryHive | None:
+        """Hive over one ``read_source`` read (the bytes its digest covers): held in memory, or
+        the spilled spool file mapped read-only; valid until ``close`` and the source's exit."""
+        import mmap
+
+        stream = source.stream
+        stream.seek(0)
+        head = stream.read(4096)
+        if len(head) < 512 or not head.startswith(REGISTRY_HIVE_SIGNATURE):
+            return None
+        data: object
+        if source.size <= SPOOL_MEMORY_BYTES:
+            data = source.read_bytes()
+        else:
+            try:
+                data = mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ)
+            except (OSError, ValueError):
+                data = source.read_bytes()
+        return cls._create(data, path=path)
 
     @classmethod
     def from_bytes(cls, blob: bytes) -> NativeRegistryHive | None:
@@ -5378,25 +5457,21 @@ def candidate_native_registry_hive_paths(root: Path) -> Iterable[Path]:
 # ---------------------------------------------------------------------------
 
 
-def parse_registry_transaction_log_entries(path: Path) -> dict[str, object]:
+def parse_registry_transaction_log_entries(handle: BinaryIO) -> dict[str, object]:
     """Read the HvLE entry headers (sequence numbers) of a new-format log."""
     sequences: list[int] = []
-    try:
-        with path.open("rb") as handle:
-            handle.seek(512)
-            offset = 512
-            while True:
-                head = handle.read(40)
-                if len(head) < 40 or head[:4] != b"HvLE":
-                    break
-                size = int.from_bytes(head[4:8], "little")
-                if size < 40 or size % 512:
-                    break
-                sequences.append(int.from_bytes(head[12:16], "little"))
-                offset += size
-                handle.seek(offset)
-    except OSError:
-        return {"log_entry_count": 0, "log_entry_sequences": []}
+    offset = 512
+    handle.seek(offset)
+    while True:
+        head = handle.read(40)
+        if len(head) < 40 or head[:4] != b"HvLE":
+            break
+        size = int.from_bytes(head[4:8], "little")
+        if size < 40 or size % 512:
+            break
+        sequences.append(int.from_bytes(head[12:16], "little"))
+        offset += size
+        handle.seek(offset)
     return {
         "log_entry_count": len(sequences),
         "log_entry_sequence_min": min(sequences) if sequences else 0,
@@ -5731,7 +5806,7 @@ def timezone_preview(fields: Mapping[str, object]) -> str:
     return f"시간대: {fields.get('time_zone_key_name')}" + (f" (UTC{utc_offset})" if utc_offset else "")
 
 
-def export_timezone_records(path: Path, source_hashes: Mapping[str, str]) -> Iterable[ArtifactRecord]:
+def export_timezone_records(path: Path, lines: Sequence[str], source_hashes: Mapping[str, str]) -> Iterable[ArtifactRecord]:
     """``windows-timezone`` row of a ``.reg`` export of ``TimeZoneInformation``.
 
     A live acquisition without administrator rights has no SYSTEM hive copy, only
@@ -5740,7 +5815,7 @@ def export_timezone_records(path: Path, source_hashes: Mapping[str, str]) -> Ite
     """
     keys: dict[str, tuple[str, str, dict[str, object], int]] = {}
     current = None
-    for key, values, line in iter_export_keys(read_export_lines(path)):
+    for key, values, line in iter_export_keys(lines):
         if key.casefold().endswith("\\system\\select") and isinstance(values.get("Current"), int):
             current = values["Current"]
         match = TIMEZONE_EXPORT_KEY_PATTERN.search(key)

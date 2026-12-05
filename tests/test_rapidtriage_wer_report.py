@@ -9,7 +9,7 @@ from pathlib import Path
 from rapidtriage.artifacts.windows.system import (
     collect_wer_reports,
     decode_text_auto,
-    parse_key_value_file,
+    parse_key_values,
     preview_text,
 )
 
@@ -56,13 +56,13 @@ class WerReportDecodingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             path = write_report(root, WER_TEXT, "utf-16")
-            fields = parse_key_value_file(path)
+            fields = parse_key_values(path.read_bytes())
             self.assertEqual(fields["AppName"], "ALPDF.exe")
             self.assertEqual(fields["FaultModuleName"], "KERNELBASE.dll")
             self.assertEqual(fields["FriendlyEventName"], "작동이 중지됨")
             self.assertNotIn("\ufeffVersion", fields)
             self.assertEqual(fields["Version"], "1")
-            self.assertTrue(preview_text(path).startswith("Version=1\nEventType=APPCRASH"))
+            self.assertTrue(preview_text(path.read_bytes()).startswith("Version=1\nEventType=APPCRASH"))
 
             records = list(collect_wer_reports(root))
             self.assertEqual(len(records), 1)

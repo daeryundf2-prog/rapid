@@ -286,7 +286,7 @@ export function CaseDashboard({ runId }: { runId: string }) {
           <Card
             {...cardProps("case-info", () => {
               void snapshot.refetch();
-              void intake.detail.refetch();
+              if (intake.caseId) void intake.detail.refetch();
             })}
             meta={caseDetail ? caseDetail.case_number : snapshot.data ? "케이스 없음" : undefined}
           >
@@ -306,7 +306,10 @@ export function CaseDashboard({ runId }: { runId: string }) {
 
         {visible("case-evidence") ? (
           <Card
-            {...cardProps("case-evidence", () => void intake.detail.refetch())}
+            {...cardProps("case-evidence", () => {
+              if (intake.caseId) void intake.detail.refetch();
+              else void snapshot.refetch();
+            })}
             meta={
               caseDetail ? `증거 ${caseDetail.evidence_count}건, 런 ${caseDetail.run_count}개` : undefined
             }

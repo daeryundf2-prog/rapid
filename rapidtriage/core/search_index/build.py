@@ -52,7 +52,10 @@ from ..artifact_profiles import (
     read_artifact_output_head,
     resolve_records_path,
 )
+from ..document_snapshot import candidate_file_revision
 from ..json_stream import JsonStreamError, iter_array_items
+from ..run.persist import CASE_DB_FILE_NAME
+from .document_sources import remember_document_source
 from .schema import (
     BUILDING_SUFFIX,
     FLATTEN_VERSION,
@@ -776,7 +779,9 @@ def flatten_file(ctx: BuildContext, scope: str, index: int, row: Mapping[str, ob
     return doc
 
 
-def flatten_doc(ctx: BuildContext, index: int, row: Mapping[str, object], body: str | None, *, body_cut: bool = False) -> Doc:
+def flatten_doc(
+    ctx: BuildContext, index: int, row: Mapping[str, object], body: str | None, *, body_cut: bool = False, body_source: str | None = None
+) -> Doc:
     """Document candidate: title + body (<= 64 KB) + metadata (author, last saved by, template, company)."""
     raw_path = str(row.get("path") or "")
     doc = Doc(collection="docs", locator=f"/candidates/{index}", domain="media", artifact_type=f"document-{row.get('kind') or 'file'}", path=raw_path)
@@ -793,6 +798,8 @@ def flatten_doc(ctx: BuildContext, index: int, row: Mapping[str, object], body: 
     doc.fields.update(meta)
     if row.get("text_status") not in (None, "ok"):
         doc.fields["text_reason"] = str(row.get("text_reason") or "")[:256]
+    if body_source is not None:
+        doc.fields["body_source"] = body_source
     return doc
 
 
@@ -953,10 +960,10 @@ def load_timeline_times(
     return times
 
 
-def load_document_bodies(case_db: Path | None) -> dict[str, tuple[str, bool]]:
+def load_document_bodies(case_db: Path) -> dict[str, tuple[str, bool]]:
     """``normcase(path) -> (body, cut)`` from the run case DB ``indexed_document`` (read-only)."""
     bodies: dict[str, tuple[str, bool]] = {}
-    if case_db is None or not case_db.is_file():
+    if not case_db.is_file():
         return bodies
     try:
         connection = sqlite3.connect(f"{case_db.resolve().as_uri()}?mode=ro", uri=True)
@@ -979,14 +986,14 @@ def load_document_bodies(case_db: Path | None) -> dict[str, tuple[str, bool]]:
 
 
 def extract_document_body(path: str, kind: str) -> tuple[str, bool] | None:
-    """Fallback without a case DB: re-extract the text (bounded); ``(body, cut)``."""
+    """Re-extract bounded text from the candidate itself; return ``(body, cut)``."""
     try:
         source = Path(path)
         if not source.is_file() or source.stat().st_size > DOC_BODY_MAX_FILE_BYTES:
             return None
-        from ..docs import extract_text
+        from ..docs import extract_document_text
 
-        text = extract_text(source, kind)
+        text = extract_document_text(source, kind).text
         return text[:TEXT_MAX_CHARS], len(text) > TEXT_MAX_CHARS
     except Exception:  # extraction failures never stop the build
         return None
@@ -1281,8 +1288,8 @@ def build_search_index(
     analysis_ids: Iterable[str] | None = None,
     hooks: BuildHooks | None = None,
     domain_of: Callable[[str, str], str] | None = None,
-    case_db: Path | None = None,
     load_state: Callable[[Path, str], Mapping[str, object] | None] | None = None,
+    source_allowed: Callable[[str], bool] | None = None,
 ) -> dict[str, object]:
     """Build (``full``) or update (``incremental``) the index; return the build summary.
 
@@ -1296,7 +1303,12 @@ def build_search_index(
     output_dir = Path(output_dir)
     target = Path(index_path) if index_path is not None else output_dir / INDEX_FILE_NAME
     if mode == "incremental":
-        if not target.is_file() or (index_meta(target) or {}).get("index_version") != INDEX_VERSION:
+        previous = index_meta(target) if target.is_file() else None
+        if (
+            previous is None
+            or previous.get("index_version") != INDEX_VERSION
+            or previous.get("flatten_version") != FLATTEN_VERSION
+        ):
             mode = "full"  # nothing (or an older format) to update: build everything
         else:
             return _build_incremental(output_dir, summary, target, list(analysis_ids or []), hooks, domain_of or default_domain_of, started, load_state)
@@ -1324,12 +1336,13 @@ def build_search_index(
         create_schema(connection, tokenizer, with_indexes=False)
         writer = IndexWriter(connection, ctx)
         connection.execute("BEGIN")
-        # documents first (index order = relevance order): bodies from the case DB.
+        # WHY: The evidence at its recorded revision is the bytes the viewer opens, so its text wins; the case DB
+        # copy keeps the body searchable when the evidence is detached or moved (no revision proof is recorded then).
         _collect_doc_meta(ctx, outputs.get("artifacts_generic-documents"), hooks)
         docs_path = outputs.get("docs")
         if docs_path is not None and docs_path.is_file():
             sources[str(docs_path)] = source_signature(docs_path)
-            bodies = load_document_bodies(case_db if case_db is not None else output_dir / "rapidtriage-case.db")
+            bodies = load_document_bodies(output_dir / CASE_DB_FILE_NAME)
             for index, row in enumerate(iter_array_items(docs_path, "candidates")):
                 if index % CANCEL_EVERY_ROWS == 0:
                     hooks.check_cancel()
@@ -1337,13 +1350,23 @@ def build_search_index(
                     ctx.skipped["invalid-record"] += 1
                     continue
                 path = str(row.get("path") or "")
-                loaded = bodies.get(os.path.normcase(path))
-                if loaded is None and row.get("text_status") == "ok":
+                admitted = source_allowed is None or source_allowed(path)
+                candidate = Path(path)
+                revision = candidate_file_revision(candidate) if admitted else None
+                loaded = None
+                if revision is not None and row.get("text_status") == "ok":
                     loaded = extract_document_body(path, str(row.get("kind") or ""))
-                    if loaded is None:
-                        ctx.skipped["doc-body-unavailable"] += 1
-                body, body_cut = loaded if loaded is not None else (None, False)
-                writer.add(flatten_doc(ctx, index, row, body, body_cut=body_cut))
+                unchanged = revision is not None and candidate_file_revision(candidate) == revision
+                body_source = "evidence" if loaded is not None and unchanged else None
+                if body_source is None:
+                    loaded = bodies.get(os.path.normcase(path))
+                    body_source = "case-db" if loaded is not None else None
+                if loaded is None and row.get("text_status") == "ok":
+                    ctx.skipped["doc-body-unavailable"] += 1
+                body, body_cut = loaded or (None, False)
+                writer.add(flatten_doc(ctx, index, row, body, body_cut=body_cut, body_source=body_source))
+                if unchanged and revision is not None:
+                    remember_document_source(connection, index, row, revision)
         hooks.advance("문서를 색인했습니다")
         files_path = outputs.get("files")
         if files_path is not None and files_path.is_file():

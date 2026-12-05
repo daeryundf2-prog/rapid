@@ -53,7 +53,6 @@ class EncoderFallbackContract(unittest.TestCase):
         self.result, self.result_rows = collect("fault", kernels)
         self.assertGreaterEqual(encoder.call_count, 2, "failed to reach the second row")
 
-    @unittest.expectedFailure  # #225 also selects this shared writer for additional collectors.
     def test_encoder_error_preserves_previous_and_remaining_rows(self):
         self.assertEqual(self.result_rows, self.reference_rows)
         self.assertEqual(self.result["record_count"], self.reference["record_count"])

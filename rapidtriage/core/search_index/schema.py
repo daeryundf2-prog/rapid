@@ -30,7 +30,7 @@ INDEX_FILE_NAME = "rapidtriage-search.db"
 BUILDING_SUFFIX = ".building"
 INDEX_VERSION = "search-index-v2"
 # Bump when the flattening rules change: an index of an older rule set is stale.
-FLATTEN_VERSION = "flatten-v2"
+FLATTEN_VERSION = "flatten-v3"
 
 TOKENIZER_TRIGRAM = "trigram"
 TOKENIZER_FALLBACK = "unicode61"
@@ -45,6 +45,11 @@ SCHEMA_TABLES = """
 CREATE TABLE IF NOT EXISTS search_meta (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS search_document_source (
+    position INTEGER PRIMARY KEY,
+    row_sha256 TEXT NOT NULL,
+    file_revision TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS search_doc (
     doc_id INTEGER PRIMARY KEY,

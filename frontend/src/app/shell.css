@@ -950,9 +950,35 @@ kbd {
     display: inline-flex;
   }
 
+  .status-tz-menu .menu-anchor {
+    position: static;
+  }
+
+  .status-tz-menu .popover {
+    left: var(--space-2);
+    right: auto;
+  }
+
   .statusbar {
     gap: var(--space-2);
+    height: auto;
+    min-height: 28px;
+    flex-wrap: wrap;
+    position: relative;
+    overflow: visible;
     padding: 0 var(--space-2);
+  }
+
+  .status-run,
+  .status-run .status-group {
+    flex-wrap: wrap;
+  }
+
+  .status-actor {
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    max-width: 100%;
   }
 }
 
@@ -1542,6 +1568,17 @@ kbd {
    table past its card: the cell's nowrap + ellipsis would otherwise beat .break-all. */
 .data-table td.break-all {
   white-space: normal;
+}
+
+.data-table.dash-table th,
+.data-table.dash-table td {
+  block-size: auto;
+  min-block-size: var(--row-h);
+  padding-block: var(--space-1);
+  overflow: visible;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  vertical-align: top;
 }
 
 .vtable {

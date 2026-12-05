@@ -12,7 +12,9 @@ from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
 
+from . import collection_index
 from .audit import compute_sha256
+from .hash_cache import hash_stream
 
 
 class SqliteSnapshotError(sqlite3.OperationalError):
@@ -123,7 +125,7 @@ def open_sqlite_snapshot(
         ("database", ""), ("wal", "-wal"), ("shm", "-shm"), ("journal", "-journal")
     )}
     try:
-        holder = tempfile.TemporaryDirectory(prefix="rapidtriage-sqlite-")
+        holder = tempfile.TemporaryDirectory(prefix="rapidtriage-sqlite-", dir=collection_index.scratch_for(path))
         try:
             directory = holder.name
             before = {kind: _fingerprint(source) for kind, source in paths.items()}
@@ -156,6 +158,10 @@ def open_sqlite_snapshot(
                     "journal_reason": journal.get("reason", ""),
                     "journal_policy": "hot only when magic d9d505f920a163d7 and page records present; otherwise ignored, never copied",
                 })
+                # WHY: MD5/SHA-1/SHA-256 of the database copy (its SHA-256 was checked against the source):
+                # rows read from this snapshot cite the same three digests a file row would.
+                with working.open("rb") as copied:
+                    provenance["database_hashes"] = hash_stream(copied)
             # The working copy is private: with a WAL the copy needs a rebuilt
             # -shm next to it, otherwise ``immutable=1`` keeps SQLite from
             # creating any sidecar at all.
@@ -207,3 +213,14 @@ def sqlite_snapshot_reference(provenance: object) -> dict[str, object]:
         "wal_included": bool(provenance.get("wal_included")),
         "hash_scope": str(provenance.get("hash_scope") or ""),
     }
+
+
+def database_hashes(provenance: Mapping[str, object]) -> dict[str, str]:
+    """MD5/SHA-1/SHA-256 of the database file the snapshot copied (``{}`` before a snapshot)."""
+    copied = provenance.get("database_hashes")
+    if isinstance(copied, Mapping) and copied.get("sha256"):
+        return {str(name): str(value) for name, value in copied.items()}
+    for item in provenance.get("files") or []:  # type: ignore[union-attr]
+        if isinstance(item, Mapping) and item.get("exists") and item.get("path") == provenance.get("source_path"):
+            return {"sha256": str(item["sha256"])}
+    return {}

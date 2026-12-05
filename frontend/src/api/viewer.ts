@@ -407,36 +407,50 @@ function query(params: Record<string, string | number | boolean | undefined>): s
   return search.toString();
 }
 
+export type SourceAddress = string | { readonly buildId: string; readonly locator: string };
+
+function sourceParams(source: SourceAddress) {
+  return typeof source === "string"
+    ? { path: source }
+    : { search_build: source.buildId, locator: source.locator };
+}
+
 // ---------------------------------------------------------------------------
 // Reads
 // ---------------------------------------------------------------------------
 
 export function fetchSourcePreview(
   runId: string,
-  path: string,
+  source: SourceAddress,
   signal?: AbortSignal,
 ): Promise<SourcePreview> {
-  return api<SourcePreview>(`${runBase(runId)}/source-preview?${query({ path })}`, { signal });
+  return api<SourcePreview>(`${runBase(runId)}/source-preview?${query(sourceParams(source))}`, { signal });
 }
 
 export function fetchSourceMetadata(
   runId: string,
-  path: string,
+  source: SourceAddress,
   options: { hash?: boolean; signal?: AbortSignal } = {},
 ): Promise<SourceMetadata> {
-  const params = query({ path: fileApiPath(path), hash: options.hash ? true : undefined });
+  const address = typeof source === "string" ? fileApiPath(source) : source;
+  const params = query({ ...sourceParams(address), hash: options.hash ? true : undefined });
   return api<SourceMetadata>(`${runBase(runId)}/source-metadata?${params}`, { signal: options.signal });
 }
 
 /** Server caps `length` at 64 KiB (HEX_RANGE_EXPORT_MAX_BYTES); 416 when offset ≥ size. */
 export function fetchHexRange(
   runId: string,
-  path: string,
+  source: SourceAddress,
   offset: number,
   length: number,
   signal?: AbortSignal,
 ): Promise<HexRange> {
-  return api<HexRange>(`${runBase(runId)}/source-hex-range?${query({ path, offset, length })}`, { signal });
+  return api<HexRange>(
+    `${runBase(runId)}/source-hex-range?${query({ ...sourceParams(source), offset, length })}`,
+    {
+      signal,
+    },
+  );
 }
 
 /** GET /source-text (runops.build_source_text): the start of a file as text, secrets masked. */
@@ -457,11 +471,11 @@ export interface SourceText {
  */
 export function fetchSourceText(
   runId: string,
-  path: string,
+  source: SourceAddress,
   maxBytes: number,
   signal?: AbortSignal,
 ): Promise<SourceText> {
-  const params = query({ path, max_bytes: maxBytes });
+  const params = query({ ...sourceParams(source), max_bytes: maxBytes });
   return api<SourceText>(`${runBase(runId)}/source-text?${params}`, { signal });
 }
 
@@ -576,13 +590,13 @@ export function fetchOcrTranslation(
 
 export function fetchEmailAttachment(
   runId: string,
-  path: string,
+  source: SourceAddress,
   messageIndex: number,
   attachmentIndex: number,
 ): Promise<EmailAttachmentPackage> {
   return api<EmailAttachmentPackage>(
     `${runBase(runId)}/source-email-attachment?${query({
-      path,
+      ...sourceParams(source),
       message_index: messageIndex,
       attachment_index: attachmentIndex,
     })}`,
@@ -601,16 +615,20 @@ export function fetchMediaCue(
 }
 
 /** The original's bytes; an `archive.zip::entry` path streams that member, never the container. */
-export function sourceFileUrl(runId: string, path: string): string {
-  return `${runBase(runId)}/source-file?${query({ path })}`;
+export function sourceFileUrl(runId: string, source: SourceAddress): string {
+  return `${runBase(runId)}/source-file?${query(sourceParams(source))}`;
 }
 
 /**
  * The auth token travels only in a header (query tokens are rejected), so a
  * plain `<a href>`/`<img src>` cannot load the original. Fetch it as a blob.
  */
-export async function fetchSourceBlob(runId: string, path: string, signal?: AbortSignal): Promise<Blob> {
-  const response = await apiResponse(sourceFileUrl(runId, path), { signal });
+export async function fetchSourceBlob(
+  runId: string,
+  source: SourceAddress,
+  signal?: AbortSignal,
+): Promise<Blob> {
+  const response = await apiResponse(sourceFileUrl(runId, source), { signal });
   return response.blob();
 }
 
@@ -620,11 +638,11 @@ export async function fetchSourceBlob(runId: string, path: string, signal?: Abor
  */
 export async function fetchSourcePrefix(
   runId: string,
-  path: string,
+  source: SourceAddress,
   maxBytes: number,
   signal?: AbortSignal,
 ): Promise<{ bytes: Uint8Array<ArrayBuffer>; complete: boolean }> {
-  const response = await apiResponse(sourceFileUrl(runId, path), { signal });
+  const response = await apiResponse(sourceFileUrl(runId, source), { signal });
   // A null body is an empty one (Fetch gives a body to every response that has content).
   const reader = response.body?.getReader();
   const chunks: Uint8Array[] = [];

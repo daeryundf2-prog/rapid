@@ -145,7 +145,7 @@
         "role": "button",
         "name": "취소"
       },
-      "route": "/v2/#/case/{runId}/explore/analysis/ocr-batch",
+      "route": "/v2/#/case/{runId}/process/ocr-batch",
       "shortcut": null,
       "api": [],
       "context": "features/analysis/AnalysisDialog.tsx#AnalysisDialog"
@@ -157,10 +157,22 @@
         "role": "dialog",
         "name": "{label} 실행"
       },
-      "route": "/v2/#/case/{runId}/explore/analysis/ocr-batch",
+      "route": "/v2/#/case/{runId}/process/ocr-batch",
       "shortcut": null,
       "api": [],
       "context": "features/analysis/AnalysisDialog.tsx#AnalysisDialog"
+    },
+    "App.main.연결": {
+      "label": "연결",
+      "kind": "panel",
+      "selector": {
+        "role": "main",
+        "name": "연결"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "app/App.tsx#App"
     },
     "ArtifactFamilyChart.button.미분류 유형 내역": {
       "label": "미분류 유형 내역",
@@ -1101,7 +1113,7 @@
         "role": "link",
         "name": "원본 아티팩트 행으로 이동"
       },
-      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "route": "/v2/#/case/{runId}/explore/timeline?row={row}&mode=meta",
       "shortcut": null,
       "api": [],
       "context": "features/viewer/views/MetaView.tsx#EvidenceTail"
@@ -1149,7 +1161,7 @@
         "role": "button",
         "name": "찾아보기"
       },
-      "route": "/v2/#/case/{runId}/explore/analysis/ocr-batch",
+      "route": "/v2/#/case/{runId}/process/ntfs-meta",
       "shortcut": null,
       "api": ["GET /api/browse"],
       "context": "features/analysis/AnalysisDialog.tsx#Field"
@@ -1218,10 +1230,10 @@
       "label": "태그",
       "kind": "action",
       "selector": {
-        "role": "textbox",
+        "role": "combobox",
         "name": "태그"
       },
-      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "route": "/v2/#/case/{runId}/review/board",
       "shortcut": null,
       "api": [],
       "context": "features/filters/FilterBar.tsx#FilterBar"
@@ -1290,7 +1302,7 @@
       "label": "태그",
       "kind": "action",
       "selector": {
-        "role": "textbox",
+        "role": "combobox",
         "name": "태그"
       },
       "route": "/v2/#/case/{runId}/explore/artifacts",
@@ -2396,18 +2408,6 @@
       "api": ["GET /api/collect/profiles", "GET /api/run-plan/preview"],
       "context": "features/case/RunDialog.tsx#RunDialog"
     },
-    "RunDialogPlaceholder.button.닫기": {
-      "label": "닫기",
-      "kind": "action",
-      "selector": {
-        "role": "button",
-        "name": "닫기"
-      },
-      "route": "/v2/#/case/{runId}/explore/artifacts",
-      "shortcut": null,
-      "api": [],
-      "context": "shell/TopBar.tsx#RunDialogPlaceholder"
-    },
     "RunPlanGroupsField.button.전부 선택": {
       "label": "전부 선택",
       "kind": "action",
@@ -2440,7 +2440,7 @@
         "name": "처리 계획표"
       },
       "route": "/v2/#/case/{runId}/process",
-      "shortcut": null,
+      "shortcut": "Shift+ArrowLeft Shift+ArrowRight",
       "api": [],
       "context": "features/stages/RunPlanTable.tsx#RunPlanTable"
     },
@@ -3186,7 +3186,7 @@
       "selector": {
         "testId": "analysis-caution"
       },
-      "route": "/v2/#/case/{runId}/explore/analysis/ocr-batch",
+      "route": "/v2/#/case/{runId}/process/ocr-batch",
       "shortcut": null,
       "api": [],
       "context": "features/analysis/AnalysisDialog.tsx#AnalysisDialog"
@@ -3296,7 +3296,7 @@
       "selector": {
         "testId": "analysis-submit"
       },
-      "route": "/v2/#/case/{runId}/explore/analysis/ocr-batch",
+      "route": "/v2/#/case/{runId}/process/ocr-batch",
       "shortcut": null,
       "api": ["POST /api/runs/{runId}/analyses"],
       "context": "features/analysis/AnalysisDialog.tsx#AnalysisDialog"
@@ -3307,7 +3307,7 @@
       "selector": {
         "testId": "analysis-target"
       },
-      "route": "/v2/#/case/{runId}/explore/analysis/ocr-batch",
+      "route": "/v2/#/case/{runId}/process/ocr-batch",
       "shortcut": null,
       "api": [],
       "context": "features/analysis/AnalysisDialog.tsx#AnalysisDialog"
@@ -3318,7 +3318,7 @@
       "selector": {
         "testId": "analysis-target-warning"
       },
-      "route": "/v2/#/case/{runId}/explore/analysis/ocr-batch",
+      "route": "/v2/#/case/{runId}/process/ocr-batch",
       "shortcut": null,
       "api": [],
       "context": "features/analysis/AnalysisDialog.tsx#AnalysisDialog"
@@ -4192,7 +4192,7 @@
       "selector": {
         "testId": "palette-analysis.snapshot.compare"
       },
-      "route": "/v2/#/case/{runId}/explore/files",
+      "route": "/v2/#/case/{runId}/explore/analysis/vsc",
       "prerequisite": "command-palette",
       "shortcut": null,
       "api": []
@@ -4203,7 +4203,7 @@
       "selector": {
         "testId": "palette-analysis.snapshot.extract"
       },
-      "route": "/v2/#/case/{runId}/explore/files",
+      "route": "/v2/#/case/{runId}/explore/analysis/vsc",
       "prerequisite": "command-palette",
       "shortcut": null,
       "api": []
@@ -5794,57 +5794,61 @@
     },
     "command.viewer.mark.bookmark": {
       "kind": "action",
-      "label": "표시: 북마크",
+      "label": "북마크",
       "selector": {
-        "testId": "palette-viewer.mark.bookmark"
+        "role": "button",
+        "name": "북마크"
       },
-      "route": "/v2/#/case/{runId}/explore/files",
-      "prerequisite": "command-palette",
-      "shortcut": null,
+      "route": "/v2/#/case/{runId}/explore/files?row={row}",
+      "prerequisite": "viewer-region",
+      "shortcut": "B",
       "api": ["POST /api/case-db/review-batch", "POST /api/runs/{runId}/bookmarks"]
     },
     "command.viewer.mark.excluded": {
       "kind": "action",
-      "label": "표시: 제외",
+      "label": "제외",
       "selector": {
-        "testId": "palette-viewer.mark.excluded"
+        "role": "button",
+        "name": "제외"
       },
-      "route": "/v2/#/case/{runId}/explore/files",
-      "prerequisite": "command-palette",
-      "shortcut": null,
+      "route": "/v2/#/case/{runId}/explore/files?row={row}",
+      "prerequisite": "viewer-region",
+      "shortcut": "X",
       "api": ["POST /api/case-db/review-batch", "POST /api/runs/{runId}/bookmarks"]
     },
     "command.viewer.mark.include-in-report": {
       "kind": "action",
-      "label": "표시: 보고서 포함",
+      "label": "보고서 포함",
       "selector": {
-        "testId": "palette-viewer.mark.include-in-report"
+        "testId": "menu-item-viewer.mark.include-in-report"
       },
-      "route": "/v2/#/case/{runId}/explore/files",
-      "prerequisite": "command-palette",
-      "shortcut": null,
+      "route": "/v2/#/case/{runId}/explore/files?row={row}",
+      "prerequisite": "viewer-actions-menu",
+      "shortcut": "Shift+R",
       "api": ["POST /api/case-db/review-batch", "POST /api/runs/{runId}/bookmarks"]
     },
     "command.viewer.mark.needs-review": {
       "kind": "action",
-      "label": "표시: 재검토",
+      "label": "재검토",
       "selector": {
-        "testId": "palette-viewer.mark.needs-review"
+        "role": "button",
+        "name": "재검토"
       },
-      "route": "/v2/#/case/{runId}/explore/files",
-      "prerequisite": "command-palette",
-      "shortcut": null,
+      "route": "/v2/#/case/{runId}/explore/files?row={row}",
+      "prerequisite": "viewer-region",
+      "shortcut": "I",
       "api": ["POST /api/case-db/review-batch", "POST /api/runs/{runId}/bookmarks"]
     },
     "command.viewer.mark.relevant": {
       "kind": "action",
-      "label": "표시: 관련 있음",
+      "label": "관련 있음",
       "selector": {
-        "testId": "palette-viewer.mark.relevant"
+        "role": "button",
+        "name": "관련 있음"
       },
-      "route": "/v2/#/case/{runId}/explore/files",
-      "prerequisite": "command-palette",
-      "shortcut": null,
+      "route": "/v2/#/case/{runId}/explore/files?row={row}",
+      "prerequisite": "viewer-region",
+      "shortcut": "R",
       "api": ["POST /api/case-db/review-batch", "POST /api/runs/{runId}/bookmarks"]
     },
     "command.viewer.notePanel": {
@@ -6033,7 +6037,7 @@
       "selector": {
         "testId": "cross-case-current"
       },
-      "route": "/v2/#/case/{runId}/explore/analysis/ocr-batch",
+      "route": "/v2/#/case/{runId}/process/cross-case",
       "shortcut": null,
       "api": [],
       "context": "features/analysis/AnalysisDialog.tsx#Field"
@@ -6044,7 +6048,7 @@
       "selector": {
         "testId": "cross-case-ineligible"
       },
-      "route": "/v2/#/case/{runId}/explore/analysis/ocr-batch",
+      "route": "/v2/#/case/{runId}/process/cross-case",
       "shortcut": null,
       "api": [],
       "context": "features/analysis/AnalysisDialog.tsx#Field"
@@ -6440,7 +6444,7 @@
       "selector": {
         "testId": "empty-action.button.action-command"
       },
-      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "route": "/v2/#/case/{runId}/explore/analysis/carve",
       "shortcut": null,
       "api": [],
       "context": "features/grid/GridEmpty.tsx#EmptyAction"
@@ -6451,7 +6455,7 @@
       "selector": {
         "testId": "empty-hint-link.button.event-stop-propagation"
       },
-      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "route": "/v2/#/case/{runId}/explore/files",
       "shortcut": null,
       "api": [],
       "context": "features/grid/EmptyHintLink.tsx#EmptyHintLink"
@@ -6649,7 +6653,7 @@
       "selector": {
         "testId": "explorer-more-{id}"
       },
-      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "route": "/v2/#/case/{runId}/explore/files?dir=%2F",
       "shortcut": null,
       "api": [],
       "context": "features/explorers/ExplorerTree.tsx#ExplorerTree"
@@ -6660,7 +6664,7 @@
       "selector": {
         "testId": "explorer-node-{id}"
       },
-      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "route": "/v2/#/case/{runId}/explore/files?dir=%2F",
       "shortcut": null,
       "api": [
         "GET /api/runs/{runId}/fs-tree",
@@ -6730,7 +6734,7 @@
       "selector": {
         "testId": "field.button.set-show-ineligible"
       },
-      "route": "/v2/#/case/{runId}/explore/analysis/ocr-batch",
+      "route": "/v2/#/case/{runId}/process/cross-case",
       "shortcut": null,
       "api": [],
       "context": "features/analysis/AnalysisDialog.tsx#Field"
@@ -6741,7 +6745,7 @@
       "selector": {
         "testId": "field.checkbox.on-change"
       },
-      "route": "/v2/#/case/{runId}/explore/analysis/ocr-batch",
+      "route": "/v2/#/case/{runId}/process/ocr-batch",
       "shortcut": null,
       "api": [],
       "context": "features/analysis/AnalysisDialog.tsx#Field"
@@ -6752,7 +6756,7 @@
       "selector": {
         "testId": "field.checkbox.toggle"
       },
-      "route": "/v2/#/case/{runId}/explore/analysis/ocr-batch",
+      "route": "/v2/#/case/{runId}/process/ocr-batch",
       "shortcut": null,
       "api": [],
       "context": "features/analysis/AnalysisDialog.tsx#Field"
@@ -6763,7 +6767,7 @@
       "selector": {
         "testId": "field.combobox.id"
       },
-      "route": "/v2/#/case/{runId}/explore/analysis/ocr-batch",
+      "route": "/v2/#/case/{runId}/process/vsc",
       "shortcut": null,
       "api": [],
       "context": "features/analysis/AnalysisDialog.tsx#Field"
@@ -6774,7 +6778,7 @@
       "selector": {
         "testId": "field.combobox.id-2"
       },
-      "route": "/v2/#/case/{runId}/explore/analysis/ocr-batch",
+      "route": "/v2/#/case/{runId}/process/ntfs-meta",
       "shortcut": null,
       "api": [],
       "context": "features/analysis/AnalysisDialog.tsx#Field"
@@ -6785,7 +6789,7 @@
       "selector": {
         "testId": "field.textbox.id"
       },
-      "route": "/v2/#/case/{runId}/explore/analysis/ocr-batch",
+      "route": "/v2/#/case/{runId}/process/ocr-batch",
       "shortcut": null,
       "api": [],
       "context": "features/analysis/AnalysisDialog.tsx#Field"
@@ -6796,7 +6800,7 @@
       "selector": {
         "testId": "field.textbox.id-2"
       },
-      "route": "/v2/#/case/{runId}/explore/analysis/ocr-batch",
+      "route": "/v2/#/case/{runId}/process/memory-import",
       "shortcut": null,
       "api": [],
       "context": "features/analysis/AnalysisDialog.tsx#Field"
@@ -8435,7 +8439,7 @@
       "selector": {
         "testId": "overview.link.stage-link"
       },
-      "route": "/v2/#/case/{runId}/explore/analysis/ocr-batch",
+      "route": "/v2/#/case/{runId}/explore/analysis",
       "shortcut": null,
       "api": [],
       "context": "features/analysis/AnalysisPane.tsx#Overview"
@@ -8446,7 +8450,7 @@
       "selector": {
         "testId": "overview.region.analysis-overview-title"
       },
-      "route": "/v2/#/case/{runId}/explore/analysis/ocr-batch",
+      "route": "/v2/#/case/{runId}/explore/analysis",
       "shortcut": null,
       "api": [],
       "context": "features/analysis/AnalysisPane.tsx#Overview"
@@ -9511,17 +9515,6 @@
       "api": ["GET /api/collect/profiles", "GET /api/run-plan/preview"],
       "context": "shell/TopBar.tsx#TopBar"
     },
-    "run-dialog-placeholder.dialog.title-id": {
-      "label": "titleId",
-      "kind": "dialog",
-      "selector": {
-        "testId": "run-dialog-placeholder.dialog.title-id"
-      },
-      "route": "/v2/#/case/{runId}/explore/artifacts",
-      "shortcut": null,
-      "api": [],
-      "context": "shell/TopBar.tsx#RunDialogPlaceholder"
-    },
     "run-dialog.combobox.run-collect-profile": {
       "label": "run-collect-profile",
       "kind": "action",
@@ -9687,17 +9680,6 @@
       "api": [],
       "context": "features/case/RunOptionsFields.tsx#RunOptionsFields"
     },
-    "run-plan-cancel-all": {
-      "label": "모두 취소",
-      "kind": "action",
-      "selector": {
-        "testId": "run-plan-cancel-all"
-      },
-      "route": "/v2/#/case/{runId}/process",
-      "shortcut": null,
-      "api": ["POST /api/runs/{runId}/plan/control"],
-      "context": "features/stages/RunPlanTable.tsx#RunPlanTable"
-    },
     "run-plan-error": {
       "label": "run-plan-error",
       "kind": "panel",
@@ -9708,17 +9690,6 @@
       "shortcut": null,
       "api": [],
       "context": "features/stages/ProcessStage.tsx#ProcessPage"
-    },
-    "run-plan-finish": {
-      "label": "지금까지로 마치기",
-      "kind": "action",
-      "selector": {
-        "testId": "run-plan-finish"
-      },
-      "route": "/v2/#/case/{runId}/process",
-      "shortcut": null,
-      "api": ["POST /api/runs/{runId}/plan/control"],
-      "context": "features/stages/RunPlanTable.tsx#RunPlanTable"
     },
     "run-plan-gated-{id}": {
       "label": "run-plan-gated-{id}",
@@ -10147,17 +10118,6 @@
       "api": [],
       "context": "features/case/IntegritySeal.tsx#SealDetails"
     },
-    "seal-details.button.rehash-mutate": {
-      "label": "rehash.mutate",
-      "kind": "action",
-      "selector": {
-        "testId": "seal-details.button.rehash-mutate"
-      },
-      "route": "/v2/#/case/{runId}/intake",
-      "shortcut": null,
-      "api": ["POST /api/cases/{caseId}/evidence/{citationId}/hash"],
-      "context": "features/case/IntegritySeal.tsx#SealDetails"
-    },
     "seal-unhashable": {
       "label": "seal-unhashable",
       "kind": "panel",
@@ -10495,7 +10455,7 @@
       "selector": {
         "testId": "snapshot-actions.button.analysis-snapshot-compare"
       },
-      "route": "/v2/#/case/{runId}/explore/analysis/ocr-batch",
+      "route": "/v2/#/case/{runId}/explore/analysis/vsc",
       "shortcut": null,
       "api": [],
       "context": "features/analysis/AnalysisPane.tsx#SnapshotActions"
@@ -10506,7 +10466,7 @@
       "selector": {
         "testId": "snapshot-actions.button.analysis-snapshot-extract"
       },
-      "route": "/v2/#/case/{runId}/explore/analysis/ocr-batch",
+      "route": "/v2/#/case/{runId}/explore/analysis/vsc",
       "shortcut": null,
       "api": [],
       "context": "features/analysis/AnalysisPane.tsx#SnapshotActions"
@@ -10528,7 +10488,7 @@
       "selector": {
         "testId": "snapshot-loading"
       },
-      "route": "/v2/#/case/{runId}/explore/analysis/ocr-batch",
+      "route": "/v2/#/case/{runId}/process/vsc",
       "shortcut": null,
       "api": [],
       "context": "features/analysis/AnalysisDialog.tsx#Field"
@@ -11321,39 +11281,6 @@
       "shortcut": null,
       "api": [],
       "context": "shell/Layout.tsx#TreePane"
-    },
-    "tree-slot.button.case-create": {
-      "label": "케이스 만들기…",
-      "kind": "action",
-      "selector": {
-        "testId": "tree-slot.button.case-create"
-      },
-      "route": "/v2/#/case/{runId}/explore/artifacts",
-      "shortcut": null,
-      "api": [],
-      "context": "app/registerSlots.tsx#TreeSlot"
-    },
-    "tree-slot.button.case-run-dialog": {
-      "label": "case.run-dialog",
-      "kind": "action",
-      "selector": {
-        "testId": "tree-slot.button.case-run-dialog"
-      },
-      "route": "/v2/#/case/{runId}/explore/artifacts",
-      "shortcut": null,
-      "api": ["GET /api/collect/profiles", "GET /api/run-plan/preview"],
-      "context": "app/registerSlots.tsx#TreeSlot"
-    },
-    "tree-slot.button.case-switch": {
-      "label": "케이스 열기…",
-      "kind": "action",
-      "selector": {
-        "testId": "tree-slot.button.case-switch"
-      },
-      "route": "/v2/#/case/{runId}/explore/artifacts",
-      "shortcut": null,
-      "api": ["GET /api/cases", "GET /api/runs"],
-      "context": "app/registerSlots.tsx#TreeSlot"
     },
     "tree-strip": {
       "label": "tree-strip",

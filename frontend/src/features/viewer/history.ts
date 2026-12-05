@@ -4,7 +4,14 @@ export const HISTORY_LIMIT = 50;
 
 export function targetKey(target: ViewerTarget): string {
   const { ref } = target;
-  return [target.runId, ref.collection, ref.kind ?? "", ref.locator, target.sourcePath ?? ""].join("|");
+  return [
+    target.runId,
+    ref.collection,
+    ref.kind ?? "",
+    ref.locator,
+    target.sourcePath ?? "",
+    target.indexBuildId ?? "",
+  ].join("|");
 }
 
 /** Bounded back/forward list over viewer targets (browser-history semantics). */

@@ -226,15 +226,20 @@ class WebCacheDecode:
         }
 
 
-def decode_webcache(path: Path, *, max_rows: int = MAX_WEBCACHE_ROWS) -> WebCacheDecode:
-    """Decode the mapped containers of one ``WebCacheV01.dat`` (bounded; failures recorded, never raised)."""
+def decode_webcache(path: Path, *, source: Path | None = None, max_rows: int = MAX_WEBCACHE_ROWS) -> WebCacheDecode:
+    """Decode the mapped containers of one ``WebCacheV01.dat`` (bounded; failures recorded, never raised).
+
+    The database bytes are read from ``source`` (a private copy of ``path`` whose digest the caller
+    publishes) when given, else from ``path``; ``path`` only anchors the INetCache directory lookup.
+    """
     result = WebCacheDecode()
+    database_file = path if source is None else source
     try:
-        size = path.stat().st_size
+        size = database_file.stat().st_size
         if size > MAX_WEBCACHE_BYTES:
             result.errors.append(f"file-over-cap:{size}>{MAX_WEBCACHE_BYTES}")
             return result
-        blob = path.read_bytes()
+        blob = database_file.read_bytes()
     except OSError as exc:
         result.errors.append(f"unreadable:{type(exc).__name__}")
         return result

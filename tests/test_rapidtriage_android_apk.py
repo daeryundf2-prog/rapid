@@ -23,6 +23,29 @@ class RapidTriageAndroidApkTests(unittest.TestCase):
 
         self.assertIn("android-apk", help_text)
 
+    def test_apk_row_needs_no_scratch_copy_of_the_apk(self) -> None:
+        # WHY: the APK row must not depend on scratch space: the ZIP inventory and the digests are read
+        # through the APK itself (no spool, no private copy), and the digests cover exactly its bytes.
+        import errno
+        import hashlib
+        from unittest import mock
+
+        from rapidtriage.artifacts.android import AndroidApkProvider
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            apk_path = root / "sample.apk"
+            write_apk_fixture(apk_path)
+            no_space = OSError(errno.ENOSPC, "No space left on device")
+            scratch = {
+                name: mock.Mock(side_effect=no_space)
+                for name in ("TemporaryFile", "NamedTemporaryFile", "SpooledTemporaryFile", "TemporaryDirectory", "mkstemp", "mkdtemp")
+            }
+            with mock.patch.multiple("tempfile", tempdir=str(root / "no-scratch"), **scratch):
+                (record,) = [record for record in AndroidApkProvider().collect(root) if record.artifact_type == "android-apk"]
+            self.assertEqual(record.details["hashes"]["sha256"], hashlib.sha256(apk_path.read_bytes()).hexdigest())
+            self.assertEqual(record.details["package"], "com.example.spy")
+
     def test_android_apk_artifacts_collect_manifest_permissions_hashes_and_risk(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)

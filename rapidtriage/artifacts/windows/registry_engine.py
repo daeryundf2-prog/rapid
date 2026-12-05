@@ -35,6 +35,8 @@ from ...core.native_engines import (
     AUTO,
     ENGINE_CHOICES,
     capture_native_import,
+    loaded_build_sha256,
+    record_native_producer,
     requested_engine,
     stale_build_problem,
     warn_auto_fallback,
@@ -101,9 +103,13 @@ def registry_engine_status() -> dict[str, str]:
 
 def registry_engine_row_fields(status: dict[str, str]) -> dict[str, str]:
     """Provenance fields for a ``registry-hive`` row (engine used and requested); empty when Python
-    runs as requested. The fallback notice is not a row field (logged, and in the run audit)."""
+    runs as requested. The fallback notice is not a row field (logged, and in the run audit).
+    Rows read by the Rust engine also name its build as a producer of the output being written
+    (:func:`~rapidtriage.core.native_engines.record_native_producer`); the rows stay build-free."""
     if status.get("active", "python") == "python" and not status.get("notice_ko"):
         return {}
+    if status.get("active") == "rust":
+        record_native_producer("registry", loaded_build_sha256(load_registry_extension()[0]))
     return {
         "native_registry_engine": status.get("active", "python"),
         "native_registry_engine_requested": status.get("requested", ""),

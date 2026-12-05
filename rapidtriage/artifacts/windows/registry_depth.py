@@ -1661,23 +1661,15 @@ def decode_export_bytes(data: bytes) -> str:
         return data.decode("cp949", errors="replace")
 
 
-def read_export_lines(path: Path) -> list[str]:
-    try:
-        if path.stat().st_size > MAX_EXPORT_BYTES:
-            return []
-        data = path.read_bytes()
-    except OSError:
-        return []
-    return decode_export_bytes(data).splitlines()
-
-
-def export_depth_records(path: Path, source_hashes: Mapping[str, str], stats: DepthStats | None = None) -> Iterable[ArtifactRecord]:
-    """Depth rows of one ``.reg`` export (keys of several hives/users are kept apart)."""
+def export_depth_records(
+    path: Path, lines: Sequence[str], source_hashes: Mapping[str, str], stats: DepthStats | None = None
+) -> Iterable[ArtifactRecord]:
+    """Depth rows of the decoded lines of one ``.reg`` export (keys of several hives/users are kept apart)."""
     from .registry import WindowsRegistryProvider
 
     stats = stats or DepthStats()
     resolved = str(path.resolve())
-    for source in export_sources(read_export_lines(path), stats):
+    for source in export_sources(lines, stats):
         for row in iter_depth_rows(source, stats):
             key_path = f"{source.mount}\\{row.view.rel}"
             details: dict[str, object] = {

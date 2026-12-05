@@ -27,6 +27,7 @@ from rapidtriage.artifacts.windows.registry_depth import (
     R5_DEPTH_ARTIFACT_TYPES,
     DepthStats,
     ExportKeySource,
+    decode_export_bytes,
     export_depth_records,
     iter_depth_rows,
     startup_approved_state,
@@ -243,7 +244,8 @@ class R5L2ProviderTests(unittest.TestCase):
                 f'"HostName"="192.0.2.1"\r\n"UserName"="op"\r\n"PortNumber"=dword:00000016\r\n"ProxyPassword"="{fx.PUTTY_PROXY_PASSWORD}"\r\n',
                 encoding="utf-16",
             )
-            rows = [record.details for record in export_depth_records(export, {"sha256": "0"})]
+            lines = decode_export_bytes(export.read_bytes()).splitlines()
+            rows = [record.details for record in export_depth_records(export, lines, {"sha256": "0"})]
         session = next(row for row in rows if row.get("session_name") == "exp")
         self.assertEqual((session["host_name"], session["port"]), ("192.0.2.1", 22))
         self.assertNotIn(fx.PUTTY_PROXY_PASSWORD, json.dumps(rows, ensure_ascii=False))

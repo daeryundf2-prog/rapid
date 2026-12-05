@@ -50,6 +50,38 @@ def scratch_directory(root: Path, scratch_parent: Path | None) -> Path | None:
     return None
 
 
+class ScratchSpaceError(OSError):
+    """A private copy or spool of evidence could not be written: no temporary directory outside the
+    evidence root, a full scratch disk, a file-size limit. A fault of the analyst's scratch space,
+    never of the evidence being read, which a collector must not record as unreadable or invalid."""
+
+    @classmethod
+    def of(cls, exc: OSError) -> ScratchSpaceError:
+        """``exc`` (raised writing scratch space) as a ``ScratchSpaceError`` keeping its errno."""
+        if isinstance(exc, cls):
+            return exc
+        error = cls(exc.errno or errno.EIO, exc.strerror or str(exc), exc.filename)
+        error.__cause__ = exc
+        return error
+
+
+def scratch_for(path: Path) -> str | None:
+    """Where a private copy of ``path`` may be written: the temporary directory the collection that
+    reads it chose outside its evidence root (``scratch_directory`` with the run's scratch parent, at
+    ``files.enable_evidence_path_cache``), never a temporary directory on the evidence volume itself.
+
+    ``None`` outside a rooted collection (the platform default applies, as for any library caller).
+    Raises ``ScratchSpaceError`` when the collection found no directory outside its root.
+    """
+    scope = current_scope()
+    root = scope.root if scope is not None else None
+    if root is None or not Path(os.path.realpath(path)).is_relative_to(os.path.realpath(root)):
+        return None
+    if scope.scratch is None:
+        raise ScratchSpaceError(errno.ENOSPC, "No temporary directory outside the evidence root", str(root))
+    return str(scope.scratch)
+
+
 def _worker_count() -> int:
     try:
         count = int(os.environ.get("RAPIDTRIAGE_COLLECT_THREADS", "8"))

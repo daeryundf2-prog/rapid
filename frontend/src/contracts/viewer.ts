@@ -25,6 +25,7 @@ export interface ViewerTarget {
   runId: string;
   /** Evidence path (null for rows without a source file, e.g. derived indicators). */
   sourcePath: string | null;
+  readonly indexBuildId?: string;
   /** Hint from the row: lets the viewer pick a mode before metadata arrives. */
   preferredMode?: ViewerMode;
   /**

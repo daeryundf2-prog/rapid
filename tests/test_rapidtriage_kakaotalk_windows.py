@@ -4,9 +4,15 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from rapidtriage.artifacts.kakaotalk_windows import decode_vk_value_at_name_offset
+from rapidtriage.artifacts import kakaotalk_messages, kakaotalk_windows
+from rapidtriage.artifacts.kakaotalk_windows import (
+    KakaoTalkWindowsProvider,
+    decode_vk_value_at_name_offset,
+)
 from rapidtriage.cli import build_parser, main
+from rapidtriage.core.collection_index import ChangedDuringCollectionError
 
 
 class RapidTriageKakaoTalkWindowsTests(unittest.TestCase):
@@ -99,6 +105,26 @@ class RapidTriageKakaoTalkWindowsTests(unittest.TestCase):
             self.assertEqual(summary["details"]["crypto_material_candidate_count"], len(crypto_contexts))
             self.assertEqual(summary["details"]["user_id_candidate_count"], len(user_id_contexts))
             self.assertFalse(summary["details"]["commercial_grade_ready"])
+
+    def test_memory_dump_changed_during_collection_feeds_no_key_material(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            write_kakaotalk_windows_fixture(root)
+            memory = root / "incident.raw"
+
+            def changed(path: Path) -> list:
+                raise ChangedDuringCollectionError(path)
+
+            gather = kakaotalk_messages.gather_key_material
+            with (
+                mock.patch.object(kakaotalk_windows, "collect_memory_kakao_candidates", changed),
+                mock.patch.object(kakaotalk_messages, "gather_key_material", wraps=gather) as spy,
+            ):
+                rows = list(KakaoTalkWindowsProvider().collect(root))
+
+        refused = [row for row in rows if row.artifact_type == "collection-error"]
+        self.assertEqual([Path(row.path) for row in refused], [memory.resolve()])
+        self.assertEqual(list(spy.call_args.args[1]), [])
 
     def test_native_hive_vk_deviceinfo_value_decoder(self) -> None:
         blob = bytearray(8192)

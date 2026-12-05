@@ -172,8 +172,15 @@ describe("vsc-compare snapshot list loading (13)", () => {
       release = resolve;
     });
     installFetch({
-      "/rows": async () => {
+      "/rows": async (url) => {
         await gate;
+        if (url.searchParams.has("sort")) {
+          return jsonResponse({
+            rows: [],
+            record_count: 1,
+            sort: { key: "details.score", order: "desc", status: "building", progress: 0 },
+          });
+        }
         return jsonResponse({
           rows: [
             {
@@ -197,8 +204,8 @@ describe("vsc-compare snapshot list loading (13)", () => {
     expect(submit.getAttribute("aria-disabled")).toBe("true");
     expect(document.body.textContent).toContain("스냅샷 목록을 불러오는 중입니다");
     release();
-    expect(await screen.findByRole("option", { name: /C:\/snap1/ })).toBeTruthy();
     await waitFor(() => expect(screen.queryByTestId("snapshot-loading")).toBeNull());
+    expect(screen.getByRole("option", { name: /C:\/snap1/ })).toBeTruthy();
   });
 });
 

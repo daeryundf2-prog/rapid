@@ -1,14 +1,16 @@
 from __future__ import annotations
 
 import datetime as dt
-import hashlib
 import plistlib
 import re
 import sqlite3
-from collections.abc import Iterable
+from collections.abc import Generator, Iterable, Mapping
 from pathlib import Path
 
+from ..core import collection_index
 from ..core.models import ArtifactRecord
+from ..core.source_bytes import changed_source_record, read_or_refuse, source_prefix
+from ..core.sqlite_snapshot import database_hashes
 from ._walk import iter_evidence_paths, sorted_evidence_files
 from .windows.browser import (
     build_browser_artifacts,
@@ -177,10 +179,13 @@ def collect_macos_browsers(user_root: Path) -> Iterable[ArtifactRecord]:
 
     safari_path = user_root.joinpath(*SAFARI_HISTORY)
     if safari_path.is_file():
-        history_rows = extract_safari_history(safari_path)
+        safari_snapshot: dict[str, object] = {}
+        history_rows = extract_safari_history(safari_path, safari_snapshot)
         download_rows = extract_safari_download_rows_from_quarantine(user_root.joinpath(*QUARANTINE_DB))
         if history_rows or download_rows:
-            yield from browser_records(user_root, "safari", "Default", safari_path, history_rows, download_rows)
+            yield from browser_records(
+                user_root, "safari", "Default", safari_path, history_rows, download_rows, source_snapshot=safari_snapshot
+            )
 
 
 def browser_records(
@@ -190,6 +195,8 @@ def browser_records(
     path: Path,
     history_rows: list[dict[str, object]],
     download_rows: list[dict[str, object]],
+    *,
+    source_snapshot: Mapping[str, object] | None = None,
 ) -> list[ArtifactRecord]:
     return build_browser_artifacts(
         provider=MacOsSystemArtifactsProvider.name,
@@ -200,6 +207,7 @@ def browser_records(
         source_path=path,
         history_rows=history_rows,
         download_rows=download_rows,
+        source_snapshot=source_snapshot,
         parser="macos-browser-history",
         parser_version=PARSER_VERSION,
         ai_artifact_type="macos-browser-ai-usage",
@@ -208,9 +216,10 @@ def browser_records(
     )
 
 
-def extract_safari_history(history_db: Path) -> list[dict[str, object]]:
+def extract_safari_history(history_db: Path, provenance: dict[str, object]) -> list[dict[str, object]]:
+    """Rows of one snapshot; ``provenance`` receives that snapshot's file hashes."""
     try:
-        with open_sqlite_snapshot(history_db) as connection:
+        with open_sqlite_snapshot(history_db, provenance=provenance) as connection:
             if not sqlite_table_exists(connection, "history_items") or not sqlite_table_exists(connection, "history_visits"):
                 return []
             rows = []
@@ -244,9 +253,11 @@ def extract_safari_history(history_db: Path) -> list[dict[str, object]]:
 def extract_safari_download_rows_from_quarantine(path: Path) -> list[dict[str, object]]:
     if not path.is_file():
         return []
-    source_hashes = file_hashes(path)
+    provenance: dict[str, object] = {}
+    quarantine_rows = extract_quarantine_rows(path, provenance)
+    source_hashes = database_hashes(provenance)
     rows: list[dict[str, object]] = []
-    for index, row in enumerate(extract_quarantine_rows(path)):
+    for index, row in enumerate(quarantine_rows):
         agent_name = str(row.get("agent_name") or "")
         data_url = str(row.get("data_url") or "")
         origin_url = str(row.get("origin_url") or "")
@@ -292,8 +303,10 @@ def collect_quarantine_events(user_root: Path) -> Iterable[ArtifactRecord]:
     path = user_root.joinpath(*QUARANTINE_DB)
     if not path.is_file():
         return
-    source_hashes = file_hashes(path)
-    for index, row in enumerate(extract_quarantine_rows(path)):
+    provenance: dict[str, object] = {}
+    rows = extract_quarantine_rows(path, provenance)
+    source_hashes = database_hashes(provenance)
+    for index, row in enumerate(rows):
         yield ArtifactRecord(
             provider=MacOsSystemArtifactsProvider.name,
             artifact_type="macos-quarantine-event",
@@ -313,9 +326,10 @@ def collect_quarantine_events(user_root: Path) -> Iterable[ArtifactRecord]:
         )
 
 
-def extract_quarantine_rows(path: Path) -> list[dict[str, object]]:
+def extract_quarantine_rows(path: Path, provenance: dict[str, object]) -> list[dict[str, object]]:
+    """Rows of one snapshot; ``provenance`` receives that snapshot's file hashes."""
     try:
-        with open_sqlite_snapshot(path) as connection:
+        with open_sqlite_snapshot(path, provenance=provenance) as connection:
             if not sqlite_table_exists(connection, "LSQuarantineEvent"):
                 return []
             rows = []
@@ -350,8 +364,10 @@ def extract_quarantine_rows(path: Path) -> list[dict[str, object]]:
 def collect_tcc_permissions(path: Path, *, owner: str, scope: str) -> Iterable[ArtifactRecord]:
     if not path.is_file():
         return
-    source_hashes = file_hashes(path)
-    for index, row in enumerate(extract_tcc_rows(path)):
+    provenance: dict[str, object] = {}
+    rows = extract_tcc_rows(path, provenance)
+    source_hashes = database_hashes(provenance)
+    for index, row in enumerate(rows):
         flags = tcc_risk_flags(row)
         yield ArtifactRecord(
             provider=MacOsSystemArtifactsProvider.name,
@@ -375,9 +391,10 @@ def collect_tcc_permissions(path: Path, *, owner: str, scope: str) -> Iterable[A
         )
 
 
-def extract_tcc_rows(path: Path) -> list[dict[str, object]]:
+def extract_tcc_rows(path: Path, provenance: dict[str, object]) -> list[dict[str, object]]:
+    """Rows of one snapshot; ``provenance`` receives that snapshot's file hashes."""
     try:
-        with open_sqlite_snapshot(path) as connection:
+        with open_sqlite_snapshot(path, provenance=provenance) as connection:
             if not sqlite_table_exists(connection, "access"):
                 return []
             columns = table_columns(connection, "access")
@@ -499,7 +516,10 @@ def collect_launch_agent_dir(path: Path, *, owner: str) -> Iterable[ArtifactReco
     if not path.is_dir():
         return
     for plist_path in sorted(path.glob("*.plist"), key=lambda item: str(item).lower()):
-        details = parse_launch_agent_plist(plist_path)
+        data, source_hashes = yield from read_hashed_bytes(plist_path)
+        if collection_index.collection_error_for(plist_path):
+            continue  # WHY: its collection-error row already stands for this artifact
+        details = parse_launch_agent_plist(data)
         yield ArtifactRecord(
             provider=MacOsSystemArtifactsProvider.name,
             artifact_type="macos-launch-agent",
@@ -511,7 +531,7 @@ def collect_launch_agent_dir(path: Path, *, owner: str) -> Iterable[ArtifactReco
                 "coverage_status": "parsed" if details else "inventory",
                 "reportability": "triage",
                 "source_path": str(plist_path.resolve()),
-                "source_hashes": file_hashes(plist_path),
+                "source_hashes": source_hashes,
                 "owner": owner,
                 "label": str(details.get("Label") or plist_path.stem),
                 "program": str(details.get("Program") or ""),
@@ -529,9 +549,19 @@ def collect_macos_native_inventory(root: Path) -> Iterable[ArtifactRecord]:
         if target is None:
             continue
         artifact_type, parser_name = target
-        yield build_macos_native_record(root, path, artifact_type=artifact_type, parser_name=parser_name)
+        try:
+            blob, source_hashes = read_prefix_hashed(path, NATIVE_SCAN_LIMIT)
+        except collection_index.ChangedDuringCollectionError:
+            yield changed_source_record(MacOsSystemArtifactsProvider.name, path)
+            continue
+        yield build_macos_native_record(
+            root, path, blob, source_hashes, artifact_type=artifact_type, parser_name=parser_name
+        )
     for snapshot_path in iter_apfs_snapshot_hints(root):
-        yield build_apfs_snapshot_hint(root, snapshot_path)
+        try:
+            yield build_apfs_snapshot_hint(root, snapshot_path)
+        except collection_index.ChangedDuringCollectionError:
+            yield changed_source_record(MacOsSystemArtifactsProvider.name, snapshot_path)
 
 
 def macos_native_target(relative_parts: tuple[str, ...], path: Path) -> tuple[str, str] | None:
@@ -546,9 +576,11 @@ def macos_native_target(relative_parts: tuple[str, ...], path: Path) -> tuple[st
     return None
 
 
-def build_macos_native_record(root: Path, path: Path, *, artifact_type: str, parser_name: str) -> ArtifactRecord:
+def build_macos_native_record(
+    root: Path, path: Path, blob: bytes, source_hashes: dict[str, str], *, artifact_type: str, parser_name: str
+) -> ArtifactRecord:
+    """``blob`` is the bounded prefix and ``source_hashes`` the digest of the input, from one read."""
     stat_result = path.stat()
-    blob = read_prefix(path, NATIVE_SCAN_LIMIT)
     strings = extract_macos_strings(blob)
     path_candidates = extract_unique_matches(strings, MACOS_PATH_RE)
     url_candidates = extract_unique_matches(strings, URL_RE)
@@ -565,7 +597,7 @@ def build_macos_native_record(root: Path, path: Path, *, artifact_type: str, par
             "reportability": "triage",
             "source_path": str(path.resolve()),
             "source_relative_path": path.relative_to(root).as_posix(),
-            "source_hashes": file_hashes(path),
+            "source_hashes": source_hashes,
             "source_format": path.suffix.lower().lstrip(".") or path.name,
             "size": stat_result.st_size,
             "modified_at": path_modified_at(path),
@@ -604,7 +636,7 @@ def build_apfs_snapshot_hint(root: Path, path: Path) -> ArtifactRecord:
             "reportability": "triage",
             "source_path": str(path.resolve()),
             "source_relative_path": path.relative_to(root).as_posix(),
-            "source_hashes": file_hashes(path) if path.is_file() else {},
+            "source_hashes": read_prefix_hashed(path, 0)[1] if path.is_file() else {},
             "is_directory": path.is_dir(),
             "modified_at": path_modified_at(path),
             "validation_required": True,
@@ -619,12 +651,26 @@ def contains_path_sequence(parts: tuple[str, ...], required: tuple[str, ...]) ->
     return any(parts[index : index + len(required)] == required for index in range(len(parts) - len(required) + 1))
 
 
-def read_prefix(path: Path, limit: int) -> bytes:
+def read_prefix_hashed(path: Path, limit: int) -> tuple[bytes, dict[str, str]]:
+    """A bounded prefix and the whole input's digest from one open (empty when unreadable).
+
+    A replaced indexed input raises ``ChangedDuringCollectionError`` for the caller to report.
+    """
     try:
-        with path.open("rb") as handle:
-            return handle.read(limit)
+        return source_prefix(path, limit)
+    except collection_index.ChangedDuringCollectionError:
+        raise
     except OSError:
-        return b""
+        return b"", {}
+
+
+def read_hashed_bytes(path: Path) -> Generator[ArtifactRecord, None, tuple[bytes, dict[str, str]]]:
+    """The input and the digest of those same bytes (empty when unreadable); a replaced indexed
+    input yields its collection-error row (core.source_bytes.read_or_refuse)."""
+    try:
+        return (yield from read_or_refuse(MacOsSystemArtifactsProvider.name, path))
+    except OSError:
+        return b"", {}
 
 
 def extract_macos_strings(blob: bytes, *, min_chars: int = 4, limit: int = 250) -> list[str]:
@@ -654,10 +700,10 @@ def macos_native_risk_flags(strings: list[str]) -> list[str]:
     return [f"macos-string:{term.strip()}" for term in MACOS_SUSPICIOUS_TERMS if term in blob]
 
 
-def parse_launch_agent_plist(path: Path) -> dict[str, object]:
+def parse_launch_agent_plist(data: bytes) -> dict[str, object]:
     try:
-        payload = plistlib.loads(path.read_bytes())
-    except (OSError, plistlib.InvalidFileException, ValueError):
+        payload = plistlib.loads(data)
+    except (plistlib.InvalidFileException, ValueError):
         return {}
     return payload if isinstance(payload, dict) else {}
 
@@ -684,14 +730,3 @@ def path_modified_at(path: Path) -> str:
         return dt.datetime.fromtimestamp(path.stat().st_mtime, tz=dt.timezone.utc).isoformat()
     except OSError:
         return ""
-
-
-def file_hashes(path: Path) -> dict[str, str]:
-    digest = hashlib.sha256()
-    try:
-        with path.open("rb") as handle:
-            for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-                digest.update(chunk)
-    except OSError:
-        return {}
-    return {"sha256": digest.hexdigest()}

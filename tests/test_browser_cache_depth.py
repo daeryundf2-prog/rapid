@@ -3,6 +3,7 @@ legacy Edge/IE WebCacheV01 container rows, extra Chromium profile roots, web upl
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 import struct
@@ -385,6 +386,32 @@ class WebCacheTests(unittest.TestCase):
             (download,) = by_type(records, "browser-download")
             self.assertEqual(download.details["source_url"], "https://files.example.com/setup.exe")
             self.assertEqual(download.details["target_path"], r"C:\Users\alice\Downloads\setup.exe")
+
+    def test_rows_decode_the_bytes_the_cited_digest_covers(self) -> None:
+        # WHY: the evidence file is overwritten right after the collector copies it: every row must still
+        # come from the copied (cited) bytes, never from a second read of the evidence path.
+        from contextlib import contextmanager
+
+        from rapidtriage.artifacts.windows import browser as browser_module
+
+        real_copy = browser_module.source_copy_or_unreadable
+
+        @contextmanager
+        def copy_then_overwrite(source: Path):
+            with real_copy(source) as staged:
+                source.write_bytes(b"\x00" * 8192)
+                yield staged
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            path = self.write(root)
+            cited = hashlib.sha256(path.read_bytes()).hexdigest()
+            with mock.patch.object(browser_module, "source_copy_or_unreadable", copy_then_overwrite):
+                records = list(collect_webcachev01_artifacts(root))
+            inventory = by_type(records, "webcachev01-ese-file")[0]
+            self.assertEqual(inventory.details["source_hashes"]["sha256"], cited)
+            self.assertEqual(inventory.details["webcache_decode"]["row_count"], 8)
+            self.assertEqual(len(by_type(records, "browser-history")), 3)
 
     def test_corrupt_webcache_keeps_inventory_and_reports(self) -> None:
         with tempfile.TemporaryDirectory() as temp:

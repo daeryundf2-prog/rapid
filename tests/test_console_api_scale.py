@@ -95,6 +95,20 @@ class ConsoleApiScaleTests(unittest.TestCase):
                 "records_path": str(records),
                 "artifacts": [],
             },
+            "artifacts_eventlog": {
+                "artifacts": [{
+                    "artifact_type": "eventlog-detection",
+                    "path": r"C:\Evidence\Security.evtx",
+                    "details": {
+                        "matched_event": {
+                            "path": r"C:\Evidence\Security.evtx",
+                            "record_id": 17,
+                            "source_hashes": {"sha256": "a" * 64},
+                        },
+                    },
+                }],
+                "record_count": 1,
+            },
             "files": FILES,
             "timeline": TIMELINE,
         }
@@ -156,6 +170,13 @@ class ConsoleApiScaleTests(unittest.TestCase):
         # The viewer's full row: the plain request at the record's offset.
         record = self.call("artifacts", "kind=windows-filesystem&offset=1&limit=1")["artifacts"]["windows-filesystem"]
         self.assertEqual(record["artifacts"][0]["details"], ARTIFACTS[1]["details"])
+
+    def test_event_detection_list_preserves_only_original_event_navigation_fields(self) -> None:
+        full = self.call("artifacts", "kind=eventlog&limit=1")["artifacts"]["eventlog"]["artifacts"][0]
+        listed = self.call("artifacts", "kind=eventlog&limit=1&view=list")["artifacts"]["eventlog"]["artifacts"][0]
+        self.assertEqual(listed["details"]["matched_event"], {"path": r"C:\Evidence\Security.evtx", "record_id": 17})
+        self.assertEqual(listed["details_omitted"], ["matched_event.source_hashes"])
+        self.assertEqual(full["details"]["matched_event"]["source_hashes"], {"sha256": "a" * 64})
 
     def test_list_view_composes_with_cross_kind_filters(self) -> None:
         payload = self.call("artifacts", "limit=10&artifact_type=mft-entry&view=list")

@@ -110,8 +110,7 @@ class IndicatorLifecycleContract(unittest.TestCase):
         self.assertEqual(self.replay_disclosure["native_rows"], self.replay_count)
         self.assertIn(self.matched, [row["value"] for row in self.replayed["indicators"]])
 
-    @unittest.expectedFailure
     def test_replaying_reused_worker_output_discloses_build_change(self):
-        # Build-difference family (#213). Main omits this doctor worker from the run audit.
+        # WHY: build-difference family (#213): provenance of reused indicators keeps naming the worker that produced them.
         self.assertIn(self.old_digest[:12], self.replay_warnings)
         self.assertIn(self.new_digest[:12], self.replay_warnings)

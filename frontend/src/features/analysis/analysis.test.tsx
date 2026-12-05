@@ -347,6 +347,7 @@ describe("analysis commands: run / cancel / openLast", () => {
       runId: RUN,
       available: true,
       analyses: [
+        job({ analysis_id: "s1", kind: "search-index", status: "completed" }),
         job({ analysis_id: "c3", kind: "carve", status: "queued" }),
         job({ analysis_id: "c2", kind: "carve", status: "running" }),
         job({ analysis_id: "d1", kind: "vsc-discover", status: "completed" }),
@@ -369,6 +370,20 @@ describe("analysis commands: run / cancel / openLast", () => {
 
     expect((await runCommand("analysis.run.ntfs-meta")).ok).toBe(true);
     expect(useAnalysisStore.getState().dialog).toEqual({ kind: "ntfs-meta" });
+  });
+
+  it("keeps last result unavailable when a run only has an internal index job", async () => {
+    setRun();
+    const files = `#/case/${RUN}/explore/files`;
+    setRoute(files);
+    offCommands = registerAnalysisCommands(new QueryClient());
+    useAnalysisStore.setState({
+      runId: RUN,
+      available: true,
+      analyses: [job({ analysis_id: "s1", kind: "search-index", status: "completed" })],
+    });
+    expect((await runCommand("analysis.openLast")).ok).toBe(false);
+    expect(window.location.hash).toBe(files);
   });
 
   it("an older server without /analyses: every run command says the server lacks it", async () => {

@@ -5,14 +5,19 @@ import hashlib
 import ipaddress
 import json
 import mmap
+import os
 import re
 import struct
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
+from typing import BinaryIO
 from urllib.parse import parse_qsl, unquote_plus, urlparse
 
+from ..core import collection_index
 from ..core.ai_service_domains import AI_CHAT_SERVICE_DOMAINS
+from ..core.hash_cache import hash_stream
 from ..core.models import ArtifactRecord
+from ..core.source_bytes import changed_source_record, read_or_refuse_hashes
 from ..core.submission import compute_hashes
 from ._walk import iter_evidence_paths
 
@@ -165,10 +170,14 @@ class MemoryVolatilityProvider:
 
 
 def collect_volatility_output(path: Path, *, plugin: str) -> Iterable[ArtifactRecord]:
-    rows = load_rows(path)
+    # WHY: one read, so the rows and the cited hashes describe the same bytes.
+    try:
+        data, file_hashes = yield from read_or_refuse_hashes(MemoryVolatilityProvider.name, path)
+    except OSError:
+        return
+    rows = load_rows(path, data)
     if not rows:
         return
-    file_hashes = compute_hashes(path)
     for index, row in enumerate(rows):
         normalized = normalize_row(row, plugin=plugin)
         yield ArtifactRecord(
@@ -191,17 +200,32 @@ def collect_volatility_output(path: Path, *, plugin: str) -> Iterable[ArtifactRe
 
 
 def collect_memory_dump_indicators(path: Path) -> ArtifactRecord:
+    # WHY: one open serves the size, the hashes, the scan and the minidump header, so all describe the same bytes.
+    file_size = 0
+    source_hashes = memory_source_hashes(None, path, file_size=file_size)
+    scan_ranges: list[tuple[int, int]] = []
+    pivots: list[dict[str, object]] = []
+    minidump: dict[str, object] | None = None
     try:
-        file_size = path.stat().st_size
+        with collection_index.open_content(path) as handle:
+            file_size = os.fstat(handle.fileno()).st_size
+            source_hashes = memory_source_hashes(handle, path, file_size=file_size)
+            scan_ranges = build_scan_ranges(file_size)
+            pivots = scan_memory_dump(handle, scan_ranges)
+            minidump = parse_minidump_handle(handle)
+    except collection_index.ChangedDuringCollectionError:
+        return changed_source_record(MemoryVolatilityProvider.name, path)
     except OSError:
-        file_size = 0
-    source_hashes = safe_memory_source_hashes(path, file_size=file_size)
-    scan_ranges = build_scan_ranges(file_size)
-    pivots = scan_memory_dump(path, scan_ranges)
+        if not file_size:
+            # WHY: a dump that cannot be opened (permissions, a live hiberfil/pagefile lock) still has a
+            # real evidence size on disk; only the scan and hashes are missing, so the size comes from the path.
+            try:
+                file_size = path.stat().st_size
+            except OSError:
+                pass
     memory_file_kind = classify_memory_file(path)
     web_recovery_profile = build_memory_web_recovery_profile(pivots, memory_file_kind=memory_file_kind)
     flags = build_memory_dump_flags(pivots=pivots, file_size=file_size, scan_ranges=scan_ranges)
-    minidump = parse_minidump(path)
     if minidump and minidump.get("status") == "parsed":
         flags.append("minidump-header-parsed")
     return ArtifactRecord(
@@ -280,6 +304,20 @@ def safe_memory_source_hashes(path: Path, *, file_size: int) -> dict[str, str]:
             return compute_hashes(path)
         except OSError:
             pass
+    return memory_source_hashes(None, path, file_size=file_size)
+
+
+def memory_source_hashes(handle: BinaryIO | None, path: Path, *, file_size: int) -> dict[str, str]:
+    """Hashes of the open ``handle`` when it is small enough, else the deferred/unavailable marker
+    (a read error while hashing leaves the hashes unavailable but the caller's scan still runs)."""
+    if handle is not None and 0 <= file_size <= MEMORY_DUMP_HASH_DEFER_BYTES:
+        try:
+            handle.seek(0)
+            return hash_stream(handle)
+        except collection_index.ChangedDuringCollectionError:
+            raise
+        except OSError:
+            pass  # WHY: fall through to the "unavailable" digest marker, as before this read was shared
     return {
         "md5": "",
         "sha1": "",
@@ -297,10 +335,10 @@ def infer_plugin(path: Path) -> str:
     return ""
 
 
-def load_rows(path: Path) -> list[Mapping[str, object]]:
+def load_rows(path: Path, data: bytes) -> list[Mapping[str, object]]:
     try:
-        text = path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
         return []
     if path.suffix.lower() in {".jsonl", ".ndjson"}:
         rows = []
@@ -484,27 +522,28 @@ def scanned_bytes(scan_ranges: list[tuple[int, int]]) -> int:
     return sum(max(0, end - start) for start, end in scan_ranges)
 
 
-def scan_memory_dump(path: Path, scan_ranges: list[tuple[int, int]]) -> list[dict[str, object]]:
+def scan_memory_dump(handle: BinaryIO, scan_ranges: list[tuple[int, int]]) -> list[dict[str, object]]:
     pivots: list[dict[str, object]] = []
     seen: set[tuple[str, str, int]] = set()
     try:
-        with path.open("rb") as handle:
-            for start, end in scan_ranges:
-                handle.seek(start)
-                remaining = end - start
-                previous_tail = b""
-                current_offset = start
-                while remaining > 0 and len(pivots) < MEMORY_DUMP_PIVOT_LIMIT:
-                    chunk = handle.read(min(MEMORY_DUMP_CHUNK_SIZE, remaining))
-                    if not chunk:
-                        break
-                    data = previous_tail + chunk
-                    data_offset = current_offset - len(previous_tail)
-                    collect_memory_pivots(data, data_offset, pivots, seen)
-                    collect_memory_process_candidates(data, data_offset, pivots, seen)
-                    previous_tail = data[-MEMORY_DUMP_OVERLAP:]
-                    current_offset += len(chunk)
-                    remaining -= len(chunk)
+        for start, end in scan_ranges:
+            handle.seek(start)
+            remaining = end - start
+            previous_tail = b""
+            current_offset = start
+            while remaining > 0 and len(pivots) < MEMORY_DUMP_PIVOT_LIMIT:
+                chunk = handle.read(min(MEMORY_DUMP_CHUNK_SIZE, remaining))
+                if not chunk:
+                    break
+                data = previous_tail + chunk
+                data_offset = current_offset - len(previous_tail)
+                collect_memory_pivots(data, data_offset, pivots, seen)
+                collect_memory_process_candidates(data, data_offset, pivots, seen)
+                previous_tail = data[-MEMORY_DUMP_OVERLAP:]
+                current_offset += len(chunk)
+                remaining -= len(chunk)
+    except collection_index.ChangedDuringCollectionError:
+        raise
     except OSError:
         return pivots
     return pivots
@@ -1290,15 +1329,18 @@ def fixed_file_version(ms: int, ls: int) -> str:
     return f"{ms >> 16}.{ms & 0xFFFF}.{ls >> 16}.{ls & 0xFFFF}"
 
 
-def parse_minidump(path: Path) -> dict[str, object] | None:
-    """Parse an MDMP header and its stream directory (no memory ranges are read)."""
+def parse_minidump_handle(handle: BinaryIO) -> dict[str, object] | None:
+    """Parse an MDMP header and its stream directory (no memory ranges are read) from the caller's
+    already open input, so the parse and the cited hashes come from one read of the file."""
     try:
-        with path.open("rb") as handle:
-            head = handle.read(32)
-            if len(head) < 32 or head[:4] != b"MDMP":
-                return None
-            with mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ) as data:
-                return parse_minidump_bytes(data)
+        handle.seek(0)
+        head = handle.read(32)
+        if len(head) < 32 or head[:4] != b"MDMP":
+            return None
+        with mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ) as data:
+            return parse_minidump_bytes(data)
+    except collection_index.ChangedDuringCollectionError:
+        raise
     except (OSError, ValueError):
         return None
     except struct.error:

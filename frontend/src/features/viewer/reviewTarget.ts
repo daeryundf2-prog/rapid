@@ -80,6 +80,7 @@ export function targetAsGridRow(target: ViewerTarget): GridRow {
     ref: target.ref,
     title: target.sourcePath ?? target.ref.locator,
     sourcePath: target.sourcePath,
+    indexBuildId: target.indexBuildId,
     timestamp: null,
     artifactType: null,
     provider: null,

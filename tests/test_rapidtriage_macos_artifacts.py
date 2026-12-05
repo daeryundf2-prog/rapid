@@ -162,6 +162,25 @@ class RapidTriageMacOsArtifactsTests(unittest.TestCase):
             self.assertEqual(ai_export["details"]["transcript_pairs"][0]["question"], "How do we preserve citations?")
             self.assertIn("ai_service_export_parser_manifest", ai_export["details"])
 
+    def test_safari_history_downloads_row_cites_the_safari_history_database(self) -> None:
+        # WHY: Safari's history rows and the quarantine download rows come from different SQLite databases;
+        # the row's source_hashes describe Safari's History.db (the source_path), not the quarantine DB.
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            build_macos_fixture(root)
+            user_root = root / "Users" / "alice"
+            history_db = user_root / "Library" / "Safari" / "History.db"
+            quarantine_db = user_root / "Library" / "Preferences" / "com.apple.LaunchServices.QuarantineEventsV2"
+
+            records = list(MacOsSystemArtifactsProvider().collect(root))
+
+            browser = next(record for record in records if record.artifact_type == "macos-browser-history-downloads")
+            self.assertEqual(browser.details["browser"], "safari")
+            self.assertEqual(browser.details["source_hashes"]["sha256"], hashlib.sha256(history_db.read_bytes()).hexdigest())
+            self.assertNotEqual(
+                browser.details["source_hashes"]["sha256"], hashlib.sha256(quarantine_db.read_bytes()).hexdigest()
+            )
+
     def test_macos_system_collector_is_wired_into_run_outputs(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)

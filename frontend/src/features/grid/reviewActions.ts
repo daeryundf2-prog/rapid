@@ -27,6 +27,7 @@ import {
   type WrittenMark,
 } from "../review/markVersions";
 import { type ConflictChoice, conflictSentence, useReviewConflict } from "../review/reviewConflict";
+import { isIndexedDocument } from "../viewer/fileSource";
 import { baseName, currentTimezone, str } from "./columns/common";
 
 export type BatchAction = MarkAction | "tag" | "extract" | UnmarkAction;
@@ -197,13 +198,17 @@ export function reviewLocatorTarget(
 }
 
 export function reviewTargetOf(row: GridRow): ReviewBatchTarget | null {
+  if (isIndexedDocument(row) && !row.indexBuildId) return null;
   if (isCaseDbRow(row))
     return { target_type: str(row.fields.targetType), target_id: String(row.ref.caseDbId) };
   const located = reviewLocatorTarget(row);
   if (!located) return null;
-  return located.kind
-    ? { collection: located.collection, kind: located.kind, locator: located.locator }
-    : { collection: located.collection, locator: located.locator };
+  return {
+    collection: located.collection,
+    locator: located.locator,
+    ...(located.kind ? { kind: located.kind } : {}),
+    ...(row.indexBuildId ? { search_build: row.indexBuildId } : {}),
+  };
 }
 
 async function inChunks<T>(items: T[], size: number, work: (item: T) => Promise<unknown>): Promise<void> {
@@ -670,7 +675,11 @@ async function applyBody(
     }
     await inChunks(bookmarkRows, 8, (row) => {
       const target = bookmarkTarget(row) as { source: string; pointer: string };
-      const payload: BookmarkBody = { source: target.source, pointer: target.pointer };
+      const payload: BookmarkBody = {
+        source: target.source,
+        pointer: target.pointer,
+        ...(row.indexBuildId ? { search_build: row.indexBuildId } : {}),
+      };
       if (body.review_status) payload.review_status = body.review_status;
       if (typeof body.include_in_report === "boolean") payload.include_in_report = body.include_in_report;
       if (body.tags) payload.tags = body.tags;

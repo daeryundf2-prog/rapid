@@ -15,7 +15,7 @@ import {
   useState,
 } from "react";
 import { announce, useRovingTabindex } from "../../../a11y";
-import { fetchHexRange, type HexRow } from "../../../api/viewer";
+import { fetchHexRange, type HexRow, type SourceAddress } from "../../../api/viewer";
 import {
   BYTES_PER_ROW,
   byteAscii,
@@ -45,7 +45,7 @@ type Chunk =
 
 export interface HexViewProps {
   runId: string;
-  path: string;
+  path: SourceAddress;
   /** File size in bytes (preview/metadata). */
   size: number;
   highlight?: { offset?: number; length?: number };

@@ -124,6 +124,7 @@ class _Rows:
                 value = value.replace(prefix, token)
             return value
         if isinstance(value, Mapping):
+            value = _digest_identity(value)
             copy_times = value.get("time_origin") == "acquisition-copy"
             event_row = str(value.get("artifact_type") or "").startswith("eventlog-")
             result = {}
@@ -144,6 +145,8 @@ class _Rows:
 # file times of the acquisition copy (icat/copy writes new ones).
 DERIVED_DIGEST_KEY_RE = re.compile(r"^(artifact_id|source_row_hashes|source_rows_head_hash)$|manifest_(hash|sha256)$")
 COPY_TIME_KEYS = frozenset({"source_file_atime", "source_file_ctime", "source_file_mtime"})
+DIGEST_ALGORITHMS = frozenset({"md5", "sha1", "sha256"})
+SQLITE_SNAPSHOT_PROFILE = "sqlite-working-snapshot-v1"
 
 
 def _event_payload_field(key: str) -> bool:
@@ -156,6 +159,18 @@ def _location_bound(key: str, copy_times: bool) -> bool:
     if DERIVED_DIGEST_KEY_RE.search(key) or key in COPY_TIME_KEYS:
         return True
     return copy_times and key in ("modified_at", "modified_epoch")
+
+
+def _digest_identity(value: Mapping[str, object]) -> Mapping[str, object]:
+    """``value`` as row identity sees it: a digest map by its SHA-256, a SQLite snapshot
+    provenance without the copy digests that restate its database file's SHA-256."""
+    # WHY: Newer collectors add MD5/SHA-1 beside a SHA-256 and copy digests to snapshot provenance; they hash
+    # the same bytes, so a replay of the same evidence must still match rows recorded before they existed.
+    if value.get("sha256") and set(value) <= DIGEST_ALGORITHMS:
+        return {"sha256": value["sha256"]}
+    if value.get("profile_version") == SQLITE_SNAPSHOT_PROFILE and "database_hashes" in value:
+        return {key: item for key, item in value.items() if key != "database_hashes"}
+    return value
 
 
 def _without_engine_provenance(row: object) -> object:

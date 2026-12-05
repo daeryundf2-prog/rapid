@@ -283,6 +283,21 @@ class ActivitiesWalCitationTests(unittest.TestCase):
                 self.assertTrue(row["source_locator"]["source_snapshot_id"])
                 self.assertEqual(row["source_snapshot_id"], row["source_locator"]["source_snapshot_id"])
 
+    def test_sqlite_header_is_judged_on_the_cited_bytes(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "ActivitiesCache.db"
+            with closing(sqlite3.connect(path)) as connection:
+                connection.execute("CREATE TABLE Activity(Id INTEGER PRIMARY KEY)")
+                connection.commit()
+            cited = sha256(path)
+            path.write_bytes(b"not a database, replaced after the cited read")
+            # WHY: replaced bytes are not judged (as "not SQLite" or otherwise) under the earlier digest.
+            changed = system.sqlite_schema_inventory(path, source_sha256=cited)
+            self.assertEqual(changed["open_status"], "source-changed-during-read")
+            self.assertFalse(changed["opened_readonly"])
+            current = system.sqlite_schema_inventory(path, source_sha256=sha256(path))
+            self.assertEqual(current["open_status"], "not-sqlite-header")
+
 
 LSM = eventlog.PROVIDER_TERMINAL_LSM
 

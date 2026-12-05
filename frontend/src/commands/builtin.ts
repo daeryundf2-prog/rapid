@@ -613,7 +613,7 @@ export function caseCommands(queryClient: QueryClient): Command[] {
       disabledReason: (ctx) => needsRun(ctx),
       run: () => {
         if (!store().treeIsDrawer) toggleTreePanel();
-        else if (store().treeDrawerOpen) closeTreeDrawer();
+        else if (store().treeDrawerOpen) nextFrame(closeTreeDrawer);
         else openTreeDrawer();
       },
     },

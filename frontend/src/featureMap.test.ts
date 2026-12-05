@@ -5,6 +5,7 @@ import ts from "typescript";
 import { expect, it } from "vitest";
 import { generateMap } from "../scripts/feature-map";
 import { elements, withFeatureSelectors } from "./featureMap/elements";
+import { parseHash } from "./router";
 
 const frontend = dirname(dirname(fileURLToPath(import.meta.url)));
 const mapPath = join(frontend, "feature-map.json");
@@ -14,6 +15,71 @@ it("keeps the checked-in console feature map synchronized with routes, controls 
   if (process.env.UPDATE_CONSOLE_FEATURE_MAP === "1")
     writeFileSync(mapPath, `${JSON.stringify(map, null, 2)}\n`);
   expect(JSON.parse(readFileSync(mapPath, "utf8"))).toEqual(map);
+});
+
+it("routes feature-map actions to the screens that render them", () => {
+  const { features } = generateMap(join(frontend, "src"));
+  const routeOf = (id: string, row = "timeline||/events/2|") => {
+    const feature = features[id];
+    if (!feature) throw new Error(`Missing feature-map action: ${id}`);
+    const path = feature.route.replace("{runId}", "synthetic").replace("{row}", encodeURIComponent(row));
+    const url = new URL(path, "http://localhost");
+    return parseHash(url.hash);
+  };
+  expect(routeOf("overview.link.stage-link")).toEqual({ runId: "synthetic", collection: "analysis" });
+  for (const action of ["compare", "extract"]) {
+    for (const id of [
+      `snapshot-actions.button.analysis-snapshot-${action}`,
+      `command.analysis.snapshot.${action}`,
+    ]) {
+      expect(routeOf(id), id).toEqual({ runId: "synthetic", collection: "analysis", kind: "vsc" });
+    }
+    expect(routeOf(`command.analysis.run.vsc-${action}`)).toEqual({
+      runId: "synthetic",
+      collection: "files",
+    });
+  }
+  expect(routeOf("analysis-process-link")).toEqual({
+    runId: "synthetic",
+    collection: "analysis",
+    kind: "ocr-batch",
+  });
+  for (const [id, kind] of [
+    ["AnalysisDialog.button.취소", "ocr-batch"],
+    ["Field.button.찾아보기", "ntfs-meta"],
+    ["field.button.set-show-ineligible", "cross-case"],
+    ["field.combobox.id", "vsc"],
+    ["field.combobox.id-2", "ntfs-meta"],
+    ["field.textbox.id-2", "memory-import"],
+    ["field.checkbox.toggle", "ocr-batch"],
+  ] as const) {
+    expect(routeOf(id), id).toEqual({ runId: "synthetic", collection: "process", kind });
+  }
+  expect(routeOf("explorer-more-{id}")).toEqual({ runId: "synthetic", collection: "files", dir: "" });
+  expect(routeOf("empty-action.button.action-command")).toEqual({
+    runId: "synthetic",
+    collection: "analysis",
+    kind: "carve",
+  });
+  expect(routeOf("empty-hint-link.button.event-stop-propagation")).toEqual({
+    runId: "synthetic",
+    collection: "files",
+  });
+  expect(routeOf("EvidenceTail.link.원본 아티팩트 행으로 이동")).toMatchObject({
+    runId: "synthetic",
+    collection: "timeline",
+    row: { collection: "timeline", locator: "/events/2" },
+    mode: "meta",
+  });
+  expect(routeOf("command.viewer.mark.relevant", "files||/files/2|")).toMatchObject({
+    runId: "synthetic",
+    collection: "files",
+    row: { collection: "files", locator: "/files/2" },
+  });
+  expect(routeOf("command.review.mark.relevant")).toEqual({
+    runId: "synthetic",
+    collection: "files",
+  });
 });
 
 it("keeps an ambiguous action's selector across unrelated insertions", () => {

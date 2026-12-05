@@ -68,10 +68,11 @@ def compute_hashes_fresh(path: Path, *, chunk_size: int = 8 * 1024 * 1024) -> di
     """
     resolved = path.expanduser().resolve()
     with resolved.open("rb") as handle:
-        return _hash_stream(handle, chunk_size)
+        return hash_stream(handle, chunk_size)
 
 
-def _hash_stream(handle, chunk_size: int) -> dict[str, str]:
+def hash_stream(handle, chunk_size: int = 8 * 1024 * 1024) -> dict[str, str]:
+    """MD5, SHA-1 and SHA-256 of the rest of ``handle`` (one pass)."""
     hashers = {
         "md5": hashlib.md5(usedforsecurity=False),
         "sha1": hashlib.sha1(usedforsecurity=False),
@@ -124,7 +125,7 @@ def compute_hashes_cached(path: Path, *, chunk_size: int = 8 * 1024 * 1024) -> d
             hashes = compute_hashes_fresh(resolved, chunk_size=chunk_size)
         else:
             with collection_index.open_content(path) as stream:
-                hashes = _hash_stream(stream, chunk_size)
+                hashes = hash_stream(stream, chunk_size)
     _HASH_CACHE[key] = hashes
     _HASH_CACHE_PATH_INDEX.setdefault(str(resolved), set()).add(key)
     return dict(hashes)

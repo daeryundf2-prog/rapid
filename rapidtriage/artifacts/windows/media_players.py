@@ -33,12 +33,14 @@ collect continues).
 from __future__ import annotations
 
 import datetime as dt
+import os
 import re
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path, PureWindowsPath
 from urllib.parse import unquote, urlsplit
 
+from ...core import collection_index
 from ...core.models import ArtifactRecord
 from ..url_redaction import redact_url_fields
 from .common import iter_windows_user_homes
@@ -208,10 +210,10 @@ def _path_fields(path: str, *, url: str) -> dict[str, object]:
     }
 
 
-def iso_mtime(path: Path) -> str:
+def iso_mtime(info: os.stat_result) -> str:
     try:
-        return dt.datetime.fromtimestamp(path.stat().st_mtime, dt.timezone.utc).isoformat()
-    except (OSError, OverflowError, ValueError):
+        return dt.datetime.fromtimestamp(info.st_mtime, dt.timezone.utc).isoformat()
+    except (OverflowError, ValueError):
         return ""
 
 
@@ -386,9 +388,8 @@ class WindowsMediaPlayersProvider:
     # -- VLC -------------------------------------------------------------------------------
 
     def _vlc_ini(self, run: _PlayerRun, path: Path) -> None:
-        text = _read_text(path, MAX_INI_BYTES)
+        text, modified = _read_text(path, MAX_INI_BYTES)
         entries = parse_ini(text)
-        modified = iso_mtime(path)
         recents = [entry for entry in entries if entry[0].lower() == "recentsmru"]
         items: list[str] = []
         times: list[str] = []
@@ -422,7 +423,7 @@ class WindowsMediaPlayersProvider:
         run.sources.append({"path": str(path), "format": "vlc-qt-interface-ini", "status": "read", "entries": len(items)})
 
     def _vlcrc(self, run: _PlayerRun, path: Path) -> None:
-        text = _read_text(path, MAX_INI_BYTES)
+        text, _modified = _read_text(path, MAX_INI_BYTES)
         for _section, key, value, _number in parse_ini(text):
             if key in ("snapshot-path", "input-record-path") and value:
                 run.config_paths[key] = value[:512]
@@ -431,8 +432,7 @@ class WindowsMediaPlayersProvider:
     # -- PotPlayer ini / playlists ---------------------------------------------------------
 
     def _generic_ini(self, run: _PlayerRun, path: Path, source_format: str) -> None:
-        text = _read_text(path, MAX_INI_BYTES)
-        modified = iso_mtime(path)
+        text, modified = _read_text(path, MAX_INI_BYTES)
         taken = 0
         for section, key, value, number in parse_ini(text):
             if not (RECENT_NAME_RE.search(section) or RECENT_NAME_RE.search(key)):
@@ -456,8 +456,7 @@ class WindowsMediaPlayersProvider:
         run.sources.append({"path": str(path), "format": source_format, "status": "read", "entries": taken})
 
     def _dpl(self, run: _PlayerRun, path: Path) -> None:
-        text = _read_text(path, MAX_PLAYLIST_BYTES)
-        modified = iso_mtime(path)
+        text, modified = _read_text(path, MAX_PLAYLIST_BYTES)
         current = ""
         taken = 0
         for number, raw in enumerate(text.splitlines(), start=1):
@@ -660,12 +659,14 @@ def _registry_texts(value: object) -> Iterator[str]:
                 yield text
 
 
-def _read_text(path: Path, limit: int) -> str:
-    with path.open("rb") as handle:
+def _read_text(path: Path, limit: int) -> tuple[str, str]:
+    """The decoded text (at most ``limit`` bytes) and the list time (``iso_mtime``) of one open of ``path``."""
+    with collection_index.open_content(path) as handle:
         data = handle.read(limit + 1)
+        modified = iso_mtime(os.fstat(handle.fileno()))
     if len(data) > limit:
         data = data[:limit]
-    return decode_text(data)
+    return decode_text(data), modified
 
 
 def _sorted_dirs(root: Path, pattern: str) -> list[Path]:

@@ -11,7 +11,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from rapidtriage.artifacts.windows.execution import build_native_amcache_records
+from rapidtriage.artifacts.windows.execution import (
+    build_native_amcache_records,
+    with_hive_engine,
+)
 from rapidtriage.artifacts.windows.registry import (
     NativeRegistryHive,
     RegistryValueMap,
@@ -131,7 +134,7 @@ class AmcacheCellAllocationTests(unittest.TestCase):
     def collect(self, blob: bytes) -> list:
         with tempfile.TemporaryDirectory() as tmp:
             path = write_hive(Path(tmp), "Amcache.hve", blob)
-            return list(build_native_amcache_records(path))
+            return list(with_hive_engine(path, build_native_amcache_records))
 
     def test_allocated_control_stays_current_inventory(self) -> None:
         blob = amcache_hive()

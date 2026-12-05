@@ -80,12 +80,16 @@ function locationFor(file: string, component: string): string {
   if (file.includes("/popout/")) return `${root}?popout=viewer`;
   if (file.includes("/viewer/")) return `${route("artifacts")}?row={row}`;
   if (file.includes("/dashboard/") || file.includes("IntakePane")) return route("intake");
-  if (file.includes("/analysis/")) return route("analysis", { kind: "ocr-batch" });
+  if (file.includes("/analysis/")) {
+    if (component === "Overview") return route("analysis");
+    if (component === "AnalysisDialog") return route("process", { kind: "ocr-batch" });
+    return route("analysis", { kind: component === "SnapshotActions" ? "vsc" : "ocr-batch" });
+  }
   if (/ProcessStage|RunPlanTable/.test(file)) return route("process");
   if (file.includes("ReviewReportStage")) return route(component.startsWith("Report") ? "outputs" : "review");
   if (file.includes("ReportDialog")) return route("outputs");
   if (file.includes("RegistryExplorer")) return route("registry");
-  if (file.includes("FsExplorer")) return route("files", { dir: "" });
+  if (/FsExplorer|ExplorerTree/.test(file)) return route("files", { dir: "" });
   if (file.includes("/derived/")) return route("derived");
   if (/SearchOptions|\/search\//.test(file)) return route("search");
   if (file.includes("/views/")) {
@@ -103,6 +107,7 @@ function locationFor(file: string, component: string): string {
   }
   if (/TimelineCells|BaselineHistogram/.test(file)) return route("timeline");
   if (/FileCells/.test(file)) return route("files");
+  if (file.endsWith("/grid/EmptyHintLink.tsx")) return route("files");
   if (file.includes("/review/")) return route("review");
   if (/Landing|TokenGate|CaseWizard|RunDialog|ImportDialog|DoctorDialog|CasePicker/.test(file)) return root;
   if (file.includes("/case/")) return route("intake");
@@ -143,7 +148,6 @@ const apiById: Record<string, string[]> = {
   "case-memo-card.button.remove-mutate": [`DELETE ${caseApi}/notes/{noteId}`],
   "case-memo-card.button.button-primary": [`POST ${caseApi}/notes`],
   "evidence-hash-button.button.rehash-mutate": [`POST ${caseApi}/evidence/{citationId}/hash`],
-  "seal-details.button.rehash-mutate": [`POST ${caseApi}/evidence/{citationId}/hash`],
   "note-panel": get("review-history"),
   "integrity-seal": [`GET ${caseApi}`],
   "related-media": get("related-media"),
@@ -167,6 +171,33 @@ const apiByDialog: Record<string, string[]> = {
   "처리 문제 · {reasonLabel}": get("problems"),
 };
 
+const locationOverrides: Readonly<Record<string, { readonly selector?: Selector; readonly route?: string }>> =
+  {
+    "EvidenceTail.link.원본 아티팩트 행으로 이동": {
+      selector: { role: "link", name: "원본 아티팩트 행으로 이동" },
+      route: `${route("timeline")}?row={row}&mode=meta`,
+    },
+    "FilterBar.textbox.태그": {
+      selector: { role: "combobox", name: "태그" },
+      route: route("review"),
+    },
+    "FilterPopoverBody.textbox.태그": {
+      selector: { role: "combobox", name: "태그" },
+    },
+    "Field.button.찾아보기": { route: route("process", { kind: "ntfs-meta" }) },
+    "cross-case-current": { route: route("process", { kind: "cross-case" }) },
+    "cross-case-ineligible": { route: route("process", { kind: "cross-case" }) },
+    "empty-action.button.action-command": { route: route("analysis", { kind: "carve" }) },
+    "field.button.set-show-ineligible": { route: route("process", { kind: "cross-case" }) },
+    "field.checkbox.on-change": { route: route("process", { kind: "ocr-batch" }) },
+    "field.checkbox.toggle": { route: route("process", { kind: "ocr-batch" }) },
+    "field.combobox.id": { route: route("process", { kind: "vsc" }) },
+    "field.combobox.id-2": { route: route("process", { kind: "ntfs-meta" }) },
+    "field.textbox.id": { route: route("process", { kind: "ocr-batch" }) },
+    "field.textbox.id-2": { route: route("process", { kind: "memory-import" }) },
+    "snapshot-loading": { route: route("process", { kind: "vsc" }) },
+  };
+
 export function generateMap(src: string) {
   const features: Record<string, Feature> = {};
   const commands = commandFeatures();
@@ -179,11 +210,12 @@ export function generateMap(src: string) {
     ).features) {
       const id = "testId" in selector ? selector.testId : `${component}.${selector.role}.${selector.name}`;
       const binding = command ? commands[`command.${command}`] : undefined;
+      const location = locationOverrides[id];
       features[id] ??= {
         label,
         kind,
-        selector,
-        route: locationFor(portable, component),
+        selector: location?.selector ?? selector,
+        route: location?.route ?? locationFor(portable, component),
         shortcut: shortcut ?? binding?.shortcut ?? null,
         api:
           actionApis[id] ??

@@ -1,8 +1,9 @@
 import { useEffect } from "react";
-import type { SourceMetadata, SourcePreview } from "../../api/viewer";
+import type { SourceAddress, SourceMetadata, SourcePreview } from "../../api/viewer";
 import { lazyFeature } from "../../components/lazyFeature";
 import type { ViewerMode, ViewerTarget } from "../../contracts/viewer";
 import type { useViewerRowContext } from "./adapter";
+import { viewerSourceKey } from "./fileSource";
 import { isRecordTarget, naturalMode, selectedEmailMessage } from "./modes";
 import type { AsyncState } from "./useAsync";
 import { FallbackView } from "./views/FallbackView";
@@ -30,6 +31,7 @@ const FORMAT_VIEWS: Partial<Record<ViewerMode, { preload: () => void }>> = {
 
 export interface ViewerBodyProps {
   target: ViewerTarget;
+  readonly sourceAddress: SourceAddress | null;
   mode: ViewerMode;
   /** Preview still loading and no mode chosen yet (artifact rows resolve to 메타 immediately). */
   resolving: boolean;
@@ -42,6 +44,7 @@ export interface ViewerBodyProps {
   sessionMarks: string[];
   terms: string[];
   onComputeHash: () => void;
+  onOpenHex: (offset: number) => void;
   onOpenPath: (path: string) => void;
   onCopy: (text: string, sentence: string) => void;
   /** Download the original (the viewer's 원본 열기 command): the way out of a view that cannot show the file. */
@@ -50,24 +53,25 @@ export interface ViewerBodyProps {
 
 /** The active mode's view of the target: loading and error states first, then one view per mode. */
 export function ViewerBody(props: ViewerBodyProps) {
-  const { target, mode, previewState, metadata, highlight } = props;
+  const { target, sourceAddress, mode, previewState, metadata, highlight } = props;
   // Fetch the mode's view chunk alongside the preview (a deep link knows its mode before the
   // preview arrives), so the view renders as soon as the preview does.
   useEffect(() => {
     FORMAT_VIEWS[mode]?.preload();
   }, [mode]);
-  const hexKey = `${target.sourcePath}|${highlight?.offset ?? ""}`;
+  const byteKey = viewerSourceKey(target.runId, sourceAddress);
+  const hexKey = `${byteKey}|${highlight?.offset ?? ""}`;
   const recordKey = `${target.ref.collection}:${target.ref.locator}`;
   const preview = previewState.status === "ok" ? previewState.data : null;
   if (
     props.resolving ||
     (mode !== "meta" &&
-      target.sourcePath &&
+      sourceAddress &&
       (previewState.status === "loading" || previewState.status === "idle"))
   ) {
     return <p className="viewer-note">원본을 불러오는 중…</p>;
   }
-  if (mode === "meta" || !target.sourcePath) {
+  if (mode === "meta" || sourceAddress === null) {
     return (
       <MetaView
         target={target}
@@ -77,7 +81,8 @@ export function ViewerBody(props: ViewerBodyProps) {
         hashBusy={props.hashBusy}
         row={props.row}
         sessionMarks={props.sessionMarks}
-        onComputeHash={props.onComputeHash}
+        onComputeHash={sourceAddress === null ? undefined : props.onComputeHash}
+        onOpenHex={props.onOpenHex}
       />
     );
   }
@@ -98,7 +103,7 @@ export function ViewerBody(props: ViewerBodyProps) {
       <HexView
         key={hexKey}
         runId={target.runId}
-        path={target.sourcePath}
+        path={sourceAddress}
         size={metadata.size}
         highlight={highlight}
       />
@@ -109,12 +114,21 @@ export function ViewerBody(props: ViewerBodyProps) {
   }
   switch (mode) {
     case "source":
-      return <SourceView key={preview.path} runId={target.runId} preview={preview} terms={props.terms} />;
+      return (
+        <SourceView
+          key={byteKey}
+          runId={target.runId}
+          source={sourceAddress}
+          preview={preview}
+          terms={props.terms}
+        />
+      );
     case "document":
       return (
         <DocumentView
-          key={preview.path}
+          key={byteKey}
           runId={target.runId}
+          source={sourceAddress}
           preview={preview}
           terms={props.terms}
           onOpenOriginal={props.onOpenOriginal}
@@ -125,7 +139,7 @@ export function ViewerBody(props: ViewerBodyProps) {
         <HexView
           key={hexKey}
           runId={target.runId}
-          path={target.sourcePath}
+          path={sourceAddress}
           size={preview.size}
           highlight={highlight}
         />
@@ -164,8 +178,9 @@ export function ViewerBody(props: ViewerBodyProps) {
     case "email":
       return (
         <EmailView
-          key={`${preview.path}|${recordKey}`}
+          key={`${byteKey}|${recordKey}`}
           runId={target.runId}
+          source={sourceAddress}
           preview={preview}
           terms={props.terms}
           onCopy={props.onCopy}

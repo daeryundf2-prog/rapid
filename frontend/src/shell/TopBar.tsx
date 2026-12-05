@@ -1,5 +1,5 @@
-import { type FormEvent, useEffect, useId, useRef, useState } from "react";
-import { announce, useEscape, useFocusTrap } from "../a11y";
+import { type FormEvent, useEffect, useId, useState } from "react";
+import { announce } from "../a11y";
 import { COLLECTION_LABEL } from "../app/collections";
 import { focusGridWhenReady, GLOBAL_SEARCH_ID, NO_RUN_REASON } from "../commands/builtin";
 import { CommandButton } from "../commands/CommandButton";
@@ -162,27 +162,6 @@ function PaletteButton() {
   );
 }
 
-/** Shown only until S4 registers the "run-dialog" slot. */
-function RunDialogPlaceholder({ onClose }: { onClose: () => void }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const titleId = useId();
-  useFocusTrap(ref, { active: true });
-  useEscape(onClose);
-  return (
-    <div className="overlay-scrim">
-      <div ref={ref} className="help-dialog" role="dialog" aria-modal="true" aria-labelledby={titleId}>
-        <div className="dialog-head">
-          <h2 id={titleId}>실행/불러오기</h2>
-        </div>
-        <p>실행 다이얼로그를 불러오지 못했습니다. 새로고침 후 다시 시도하세요.</p>
-        <button type="button" className="button" onClick={onClose}>
-          닫기
-        </button>
-      </div>
-    </div>
-  );
-}
-
 /**
  * The search-options dropdown (S4) is transient: it closes when the route changes (a press
  * outside is handled by the shared Popover), so it never lingers over the panes.
@@ -229,14 +208,7 @@ export function TopBar() {
         <ThemeMenu />
         <CommandButton command="app.help" iconOnly variant="ghost" testId="help-button" />
       </div>
-      <Slot
-        name="run-dialog"
-        open={runDialogOpen}
-        onClose={() => setOverlay("runDialog", false)}
-        fallback={
-          runDialogOpen ? <RunDialogPlaceholder onClose={() => setOverlay("runDialog", false)} /> : null
-        }
-      />
+      <Slot name="run-dialog" open={runDialogOpen} onClose={() => setOverlay("runDialog", false)} />
     </header>
   );
 }

@@ -5,27 +5,50 @@ import codecs
 import csv
 import datetime as dt
 import hashlib
+import io
 import json
 import math
 import re
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from contextlib import ExitStack
 from pathlib import Path
 
+from ...core.collection_index import ChangedDuringCollectionError
 from ...core.forensic_accuracy import build_accuracy_gate
 from ...core.models import ArtifactRecord
+from ...core.source_bytes import (
+    SourceRead,
+    StagedSource,
+    changed_source_record,
+    read_or_refuse,
+    scratch_failure_record,
+    source_copy_or_unreadable,
+)
 from .._walk import iter_evidence_paths, sorted_evidence_files
 from .antiforensics import redact_recovery_passwords
 from .common import build_forensic_review, iter_windows_user_homes
-from .ese import ESE_SCAN_READ_SIZE, build_ese_string_pivots, probe_ese_database
+from .ese import (
+    ESE_SCAN_READ_SIZE,
+    build_ese_string_pivots,
+    probe_ese_database,
+    unread_ese_header,
+    unread_ese_string_pivots,
+)
 from .ese_native import RECORD_STRUCTURE_INVALID, TABLE_CATALOG_INCOMPLETE
 from .os_account import decode_reg_export, decode_sid
 from .pca import collect_pca_text_files
 from .registry import (
+    NativeRegistryHive,
+    enter_source_or_refuse,
     filetime_to_iso_ticks,
     read_u32,
 )
 from .registry_engine import with_registry_engine_fields
-from .srum_ese import analyze_srudb_native, iter_srudb_schema_rows
+from .srum_ese import (
+    analyze_srudb_native,
+    build_srudb_validation,
+    iter_srudb_schema_rows,
+)
 
 PARSER_VERSION = "windows-execution-v15"
 STRING_CANDIDATE_LIMIT = 100
@@ -324,15 +347,19 @@ class WindowsExecutionProvider:
 def collect_execution_reg_exports(root: Path) -> Iterable[ArtifactRecord]:
     for path in sorted(iter_evidence_paths(root, f"*{REGISTRY_EXPORT_EXT}"), key=lambda item: str(item).lower()):
         try:
-            text = decode_reg_export(path.read_bytes())
+            data, source_hashes = yield from read_or_refuse(WindowsExecutionProvider.name, path)
         except OSError:
             continue
+        if not source_hashes:
+            continue
+        text = decode_reg_export(data)
         if not any(token.lower() in text.lower() for tokens in EXECUTION_KEYWORDS.values() for token in tokens):
             continue
-        yield from parse_execution_reg_export(path, text)
+        yield from parse_execution_reg_export(path, text, source_hashes)
 
 
-def parse_execution_reg_export(path: Path, text: str) -> Iterable[ArtifactRecord]:
+def parse_execution_reg_export(path: Path, text: str, source_hashes: Mapping[str, str]) -> Iterable[ArtifactRecord]:
+    """Rows of the decoded ``.reg`` export ``text`` of ``path``; ``source_hashes`` cover the bytes ``text`` came from."""
     current_key = ""
     values: dict[str, str] = {}
     pending = ""
@@ -355,7 +382,7 @@ def parse_execution_reg_export(path: Path, text: str) -> Iterable[ArtifactRecord
             continue
         if stripped.startswith("[") and stripped.endswith("]"):
             if current_key:
-                yield from build_execution_registry_key_records(path, current_key, values)
+                yield from build_execution_registry_key_records(path, current_key, values, source_hashes)
             current_key = stripped.strip("[]")
             values = {}
             continue
@@ -363,17 +390,18 @@ def parse_execution_reg_export(path: Path, text: str) -> Iterable[ArtifactRecord
         if current_key and name:
             values[name] = value
     if current_key:
-        yield from build_execution_registry_key_records(path, current_key, values)
+        yield from build_execution_registry_key_records(path, current_key, values, source_hashes)
 
 
-def build_execution_registry_key_records(path: Path, key: str, values: Mapping[str, str]) -> Iterable[ArtifactRecord]:
-    record = build_execution_registry_record(path, key, values)
+def build_execution_registry_key_records(
+    path: Path, key: str, values: Mapping[str, str], source_hashes: Mapping[str, str]
+) -> Iterable[ArtifactRecord]:
+    record = build_execution_registry_record(path, key, values, source_hashes)
     if record is not None:
         yield record
     parts = key.split("\\")
     if len(parts) < 3 or parts[-1].casefold() != "count" or parts[-3].casefold() != "userassist":
         return
-    source_hashes = file_hashes(path)
     for index, row in enumerate(userassist_reg_export_rows(parts[-2], values)):
         yield build_userassist_schema_entry_record(
             path,
@@ -411,7 +439,9 @@ def userassist_reg_export_rows(guid: str, values: Mapping[str, str]) -> list[dic
     return rows
 
 
-def build_execution_registry_record(path: Path, key: str, values: Mapping[str, str]) -> ArtifactRecord | None:
+def build_execution_registry_record(
+    path: Path, key: str, values: Mapping[str, str], source_hashes: Mapping[str, str]
+) -> ArtifactRecord | None:
     lowered_key = key.lower()
     artifact_type = ""
     parser = "windows-execution-reg-export"
@@ -448,7 +478,6 @@ def build_execution_registry_record(path: Path, key: str, values: Mapping[str, s
         gap_ids=execution_gap_ids(artifact_type),
         extra_blockers=[str(item) for item in execution_metadata.get("commercial_grade_blockers", [])],
     )
-    source_hashes = file_hashes(path)
     amcache_schema_version = {}
     amcache_manifest = {}
     shimcache_layout = {}
@@ -629,7 +658,7 @@ def build_execution_registry_record(path: Path, key: str, values: Mapping[str, s
             ) if artifact_type == "shimcache-entry" else {},
             "shimcache_report_citation_manifest": shimcache_report_citation_manifest(
                 source_path=str(path.resolve()),
-                source_hashes=file_hashes(path),
+                source_hashes=source_hashes,
                 source_format="reg",
                 source_key=key,
                 source_index=0,
@@ -661,7 +690,7 @@ def build_execution_registry_record(path: Path, key: str, values: Mapping[str, s
             "bam_dam_row_manifest_hash": bam_dam_manifest.get("manifest_sha256", ""),
             "bam_dam_report_citation_manifest": bam_dam_report_citation_manifest(
                 source_path=str(path.resolve()),
-                source_hashes=file_hashes(path),
+                source_hashes=source_hashes,
                 source_format="reg",
                 source_key=key,
                 source_index=0,
@@ -765,16 +794,11 @@ def collect_native_shimcache_system_hives(root: Path) -> Iterable[ArtifactRecord
         yield from with_hive_engine(path, build_native_shimcache_records)
 
 
-def build_native_shimcache_records(path: Path, *, hive: object = None) -> Iterable[ArtifactRecord]:
-    try:
-        stat_result = path.stat()
-        with path.open("rb") as handle:
-            blob = handle.read(min(stat_result.st_size, MAX_NATIVE_SHIMCACHE_SCAN_BYTES))
-    except OSError:
-        return
-
-    source_hashes = file_hashes(path)
-    schema_rows, schema_decode_profile = decode_shimcache_schema(path if hive is None else hive)
+def build_native_shimcache_records(path: Path, source: SourceRead, *, hive: object = None) -> Iterable[ArtifactRecord]:
+    source.stream.seek(0)
+    blob = source.stream.read(MAX_NATIVE_SHIMCACHE_SCAN_BYTES)
+    source_hashes = source.hashes()
+    schema_rows, schema_decode_profile = decode_shimcache_schema(hive)
     # String pivots are a fallback only: skipped when the structural decode produced rows.
     occurrences = [] if schema_rows else list(iter_registry_like_string_occurrences(blob))
     appcompat_markers = [
@@ -1056,15 +1080,10 @@ def decode_shimcache_value_data(data: bytes) -> tuple[list[dict[str, object]], d
     return entries, profile
 
 
-def decode_shimcache_schema(blob: object) -> tuple[list[dict[str, object]], dict[str, object]]:
-    hive = native_hive_from(blob)
+def decode_shimcache_schema(hive: object | None) -> tuple[list[dict[str, object]], dict[str, object]]:
     if hive is None:
         return [], {"decode_status": "not-regf"}
-    try:
-        return decode_shimcache_schema_native(hive)
-    finally:
-        if hive is not blob:
-            hive.close()  # type: ignore[attr-defined]
+    return decode_shimcache_schema_native(hive)
 
 def build_shimcache_schema_entry_record(
     path: Path,
@@ -1166,16 +1185,11 @@ def collect_native_bam_dam_system_hives(root: Path) -> Iterable[ArtifactRecord]:
         yield from with_hive_engine(path, build_native_bam_dam_records)
 
 
-def build_native_bam_dam_records(path: Path, *, hive: object = None) -> Iterable[ArtifactRecord]:
-    try:
-        stat_result = path.stat()
-        with path.open("rb") as handle:
-            blob = handle.read(min(stat_result.st_size, MAX_NATIVE_BAM_DAM_SCAN_BYTES))
-    except OSError:
-        return
-
-    source_hashes = file_hashes(path)
-    schema_rows, schema_decode_profile = decode_bam_dam_schema(path if hive is None else hive)
+def build_native_bam_dam_records(path: Path, source: SourceRead, *, hive: object = None) -> Iterable[ArtifactRecord]:
+    source.stream.seek(0)
+    blob = source.stream.read(MAX_NATIVE_BAM_DAM_SCAN_BYTES)
+    source_hashes = source.hashes()
+    schema_rows, schema_decode_profile = decode_bam_dam_schema(hive)
     # String pivots are a fallback only: skipped when the structural decode produced rows.
     occurrences = [] if schema_rows else list(iter_registry_like_string_occurrences(blob))
     markers = [
@@ -1365,15 +1379,10 @@ def build_native_bam_dam_records(path: Path, *, hive: object = None) -> Iterable
         )
 
 
-def decode_bam_dam_schema(blob: object) -> tuple[list[dict[str, object]], dict[str, object]]:
-    hive = native_hive_from(blob)
+def decode_bam_dam_schema(hive: object | None) -> tuple[list[dict[str, object]], dict[str, object]]:
     if hive is None:
         return [], {"decode_status": "not-regf"}
-    try:
-        return decode_bam_dam_schema_native(hive)
-    finally:
-        if hive is not blob:
-            hive.close()  # type: ignore[attr-defined]
+    return decode_bam_dam_schema_native(hive)
 
 def build_bam_dam_schema_entry_record(
     path: Path,
@@ -1479,24 +1488,17 @@ def collect_native_userassist_ntuser_hives(root: Path) -> Iterable[ArtifactRecor
         yield from with_hive_engine(path, build_native_userassist_records)
 
 
-def build_native_userassist_records(path: Path, *, hive: object = None) -> Iterable[ArtifactRecord]:
-    if not path.is_file():
-        return
-    source_hashes = file_hashes(path)
-    rows, profile = decode_userassist_schema(path if hive is None else hive)
+def build_native_userassist_records(path: Path, source: SourceRead, *, hive: object = None) -> Iterable[ArtifactRecord]:
+    source_hashes = source.hashes()
+    rows, profile = decode_userassist_schema(hive)
     for index, row in enumerate(rows):
         yield build_userassist_schema_entry_record(path, source_hashes, row, index)
 
 
-def decode_userassist_schema(blob: object) -> tuple[list[dict[str, object]], dict[str, object]]:
-    hive = native_hive_from(blob)
+def decode_userassist_schema(hive: object | None) -> tuple[list[dict[str, object]], dict[str, object]]:
     if hive is None:
         return [], {"decode_status": "not-regf"}
-    try:
-        return decode_userassist_schema_native(hive)
-    finally:
-        if hive is not blob:
-            hive.close()  # type: ignore[attr-defined]
+    return decode_userassist_schema_native(hive)
 
 def build_userassist_schema_entry_record(
     path: Path,
@@ -1597,15 +1599,10 @@ def build_userassist_schema_entry_record(
     )
 
 
-def decode_amcache_schema_rows(blob: object) -> tuple[list[dict[str, object]], dict[str, object]]:
-    hive = native_hive_from(blob)
+def decode_amcache_schema_rows(hive: object | None) -> tuple[list[dict[str, object]], dict[str, object]]:
     if hive is None:
         return [], {"decode_status": "not-regf"}
-    try:
-        return decode_amcache_schema_rows_native(hive)
-    finally:
-        if hive is not blob:
-            hive.close()  # type: ignore[attr-defined]
+    return decode_amcache_schema_rows_native(hive)
 
 def amcache_schema_row_fields(row: Mapping[str, object]) -> dict[str, str]:
     values = row.get("values") if isinstance(row.get("values"), Mapping) else {}
@@ -1875,15 +1872,11 @@ def build_amcache_inventory_record(
     )
 
 
-def build_native_amcache_records(path: Path, *, hive: object = None) -> Iterable[ArtifactRecord]:
-    try:
-        stat_result = path.stat()
-        with path.open("rb") as handle:
-            blob = handle.read(min(stat_result.st_size, MAX_NATIVE_AMCACHE_SCAN_BYTES))
-    except OSError:
-        return
-    source_hashes = file_hashes(path)
-    schema_rows, schema_decode_profile = decode_amcache_schema_rows(path if hive is None else hive)
+def build_native_amcache_records(path: Path, source: SourceRead, *, hive: object = None) -> Iterable[ArtifactRecord]:
+    source.stream.seek(0)
+    blob = source.stream.read(MAX_NATIVE_AMCACHE_SCAN_BYTES)
+    source_hashes = source.hashes()
+    schema_rows, schema_decode_profile = decode_amcache_schema_rows(hive)
     # Rows whose key, ancestor, value or data cell is free (positive cell size) are not current
     # inventory: they are disclosed on the hive record as recovery candidates only.
     free_cell_rows = [row for row in schema_rows if row.get("allocation_status") != "allocated"]
@@ -1992,7 +1985,7 @@ def build_native_amcache_records(path: Path, *, hive: object = None) -> Iterable
             "source_path": str(path.resolve()),
             "source_format": "amcache-hive",
             "source_hashes": source_hashes,
-            "size": stat_result.st_size,
+            "size": source.size,
             "extracted_string_count": len(strings),
             "path_candidates": path_candidates,
             "sha1_candidates": sha1_candidates,
@@ -2296,9 +2289,10 @@ def collect_powershell_history(root: Path) -> Iterable[ArtifactRecord]:
         if not path.is_file():
             continue
         try:
-            lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+            data, source_hashes = yield from read_or_refuse(WindowsExecutionProvider.name, path)
         except OSError:
             continue
+        lines = data.decode("utf-8", errors="replace").splitlines()
         modified_at = path_modified_at(path)
         for index, (first_line, last_line, command) in enumerate(powershell_history_entries(lines)):
             # A BitLocker recovery password typed on the command line (manage-bde -unlock
@@ -2319,7 +2313,7 @@ def collect_powershell_history(root: Path) -> Iterable[ArtifactRecord]:
                     "reportability": "triage",
                     "source_path": str(path.resolve()),
                     "source_format": "text",
-                    "source_hashes": file_hashes(path),
+                    "source_hashes": source_hashes,
                     "source_index": index,
                     "source_line_start": first_line,
                     "source_line_end": last_line,
@@ -2380,19 +2374,21 @@ def collect_srum_imports(root: Path) -> Iterable[ArtifactRecord]:
             continue
         if "srum" not in str(path).lower() and "srudb" not in str(path).lower():
             continue
-        rows = iter_csv_rows(path) if path.suffix.lower() == ".csv" else iter_json_rows(path)
+        try:
+            data, source_hashes = yield from read_or_refuse(WindowsExecutionProvider.name, path)
+        except OSError:
+            continue
+        rows = iter_csv_rows(data) if path.suffix.lower() == ".csv" else iter_json_rows(data, path.suffix.lower())
         for index, row in enumerate(rows):
             if isinstance(row, Mapping) and srum_export_row_has_required_columns(row):
-                yield build_srum_record(path, row, index)
+                yield build_srum_record(path, source_hashes, row, index)
 
 
 def collect_srum_dat_inventory(root: Path) -> Iterable[ArtifactRecord]:
     seen: set[Path] = set()
     canonical_path = root / "Windows" / "System32" / "sru" / "SRUDB.dat"
     if canonical_path.is_file():
-        inventory = build_srum_database_inventory_record(canonical_path)
-        yield inventory
-        yield from build_srum_database_pivot_records(canonical_path, inventory.details)
+        yield from collect_srum_database(canonical_path)
         seen.add(canonical_path.resolve())
     for path in sorted(iter_evidence_paths(root, "SRUDB.dat"), key=lambda item: str(item).lower()):
         if not path.is_file():
@@ -2400,17 +2396,62 @@ def collect_srum_dat_inventory(root: Path) -> Iterable[ArtifactRecord]:
         resolved = path.resolve()
         if resolved in seen:
             continue
-        inventory = build_srum_database_inventory_record(path)
-        yield inventory
-        yield from build_srum_database_pivot_records(path, inventory.details)
+        yield from collect_srum_database(path)
         seen.add(resolved)
 
 
-def build_srum_database_inventory_record(path: Path) -> ArtifactRecord:
-    stat_result = path.stat()
-    ese_header = probe_ese_database(path)
-    pivots = build_ese_string_pivots(path)
-    native_srudb = analyze_srudb_native(path, ese_header=ese_header)
+def collect_srum_database(path: Path) -> Iterable[ArtifactRecord]:
+    """Rows of one SRUDB.dat, all parsed from a private copy of one read whose digest they cite.
+
+    The ESE readers take a file name; they read the copy, never the evidence path. An unreadable
+    database (locked, no permission) is still inventoried, without content or digest; one whose copy
+    cannot be written is inventoried with its digest and size, beside the parser-error row naming the
+    scratch fault; one replaced during an indexed collection yields its ``collection-error`` row instead."""
+    try:
+        with source_copy_or_unreadable(path) as source:
+            inventory = build_srum_database_inventory_record(path, source)
+            yield inventory
+            yield from build_srum_database_pivot_records(path, inventory.details)
+            if source.copy is not None:
+                yield from build_srum_schema_row_records(path, source.copy, inventory.details)
+    except ChangedDuringCollectionError:
+        yield changed_source_record(WindowsExecutionProvider.name, path)
+        return
+    if source.scratch_error is not None:
+        yield scratch_failure_record(WindowsExecutionProvider.name, path, source.scratch_error)
+
+
+def undecoded_srudb_probes(path: Path, status: str) -> tuple[dict[str, object], dict[str, object], dict[str, object]]:
+    """Header, string-pivot and native-decode results of the SRUDB ``path`` with no copy to decode:
+    nothing decoded, catalog ``decode_status`` ``status`` ("unreadable": locked, no permission;
+    "scratch-unavailable": the copy could not be written). Only the file size comes from ``path``."""
+    ese_header = unread_ese_header()
+    pivots = unread_ese_string_pivots()
+    catalog: dict[str, object] = {"decode_status": status, "tables": [], "table_count": 0, "total_rows": 0}
+    native_srudb: dict[str, object] = {
+        "native_srudb_validation": build_srudb_validation(path, ese_header, b"", ese_decode=catalog),
+        "native_string_hit_count": 0,
+        "native_srum_table_candidates": [],
+        "native_srum_row_candidates": [],
+        "native_ese_catalog": catalog,
+    }
+    return ese_header, pivots, native_srudb
+
+
+def build_srum_database_inventory_record(path: Path, source: StagedSource) -> ArtifactRecord:
+    """Inventory of the SRUDB ``path`` decoded from ``source.copy``, the private copy of the read whose
+    digest is ``source.hashes`` (``{}`` when ``path`` was unreadable). Without a copy nothing is decoded."""
+    source_hashes = source.hashes
+    modified_at = path.stat().st_mtime
+    if source.copy is not None and source.size is not None:
+        size = source.size
+        ese_header = probe_ese_database(source.copy)
+        pivots = build_ese_string_pivots(source.copy)
+        native_srudb = analyze_srudb_native(source.copy, ese_header=ese_header)
+    else:
+        size = path.stat().st_size if source.size is None else source.size
+        status = "scratch-unavailable" if source.scratch_error is not None else "unreadable"
+        ese_header, pivots, native_srudb = undecoded_srudb_probes(path, status)
     native_validation = native_srudb["native_srudb_validation"]
     table_candidates = native_srudb["native_srum_table_candidates"]
     row_candidates = native_srudb["native_srum_row_candidates"]
@@ -2442,7 +2483,7 @@ def build_srum_database_inventory_record(path: Path) -> ArtifactRecord:
         "srum-database-file",
         {
             "source_path": str(path.resolve()),
-            "source_hashes": file_hashes(path),
+            "source_hashes": source_hashes,
             "source_format": "ese-srum",
             "ese_header": ese_header,
             "native_srudb_validation": native_validation,
@@ -2453,7 +2494,7 @@ def build_srum_database_inventory_record(path: Path) -> ArtifactRecord:
     )
     srum_manifest = srum_report_citation_manifest(
         source_path=str(path.resolve()),
-        source_hashes=file_hashes(path),
+        source_hashes=source_hashes,
         artifact_type="srum-database-file",
         artifact_scope="database",
         source_format="ese-srum",
@@ -2474,7 +2515,7 @@ def build_srum_database_inventory_record(path: Path) -> ArtifactRecord:
         "srum-database-file",
         {
             "source_path": str(path.resolve()),
-            "source_hashes": file_hashes(path),
+            "source_hashes": source_hashes,
             "source_format": "ese-srum",
             "ese_header": ese_header,
             "native_srudb_validation": native_validation,
@@ -2505,9 +2546,9 @@ def build_srum_database_inventory_record(path: Path) -> ArtifactRecord:
             "reportability": "inventory-only",
             "source_path": str(path.resolve()),
             "source_format": "ese-srum",
-            "source_hashes": file_hashes(path),
-            "size": stat_result.st_size,
-            "modified_at": stat_result.st_mtime,
+            "source_hashes": source_hashes,
+            "size": size,
+            "modified_at": modified_at,
             "ese_header": ese_header,
             "native_srudb_validation": native_validation,
             "native_srum_table_candidates": table_candidates,
@@ -2547,7 +2588,7 @@ def build_srum_database_inventory_record(path: Path) -> ArtifactRecord:
                 "srum-database-file",
                 {
                     "source_path": str(path.resolve()),
-                    "source_hashes": file_hashes(path),
+                    "source_hashes": source_hashes,
                     "source_format": "ese-srum",
                     "source_index": 0,
                     "execution_validation_matrix": execution_validation_matrix(validation_checks),
@@ -2592,7 +2633,7 @@ def build_srum_database_inventory_record(path: Path) -> ArtifactRecord:
 
 
 def build_srum_database_pivot_records(path: Path, inventory_details: Mapping[str, object]) -> Iterable[ArtifactRecord]:
-    source_hashes = file_hashes(path)
+    source_hashes = dict(inventory_details.get("source_hashes") or {})
     candidates: list[tuple[str, str]] = []
     for value in inventory_details.get("path_candidates") or []:
         candidates.append(("path", str(value)))
@@ -2748,10 +2789,10 @@ def build_srum_database_pivot_records(path: Path, inventory_details: Mapping[str
         )
     yield from build_srum_database_table_candidate_records(path, inventory_details)
     yield from build_srum_database_row_candidate_records(path, inventory_details)
-    yield from build_srum_schema_row_records(path, inventory_details)
 
 
-def build_srum_schema_row_records(path: Path, inventory_details: Mapping[str, object]) -> Iterable[ArtifactRecord]:
+def build_srum_schema_row_records(path: Path, staged: Path, inventory_details: Mapping[str, object]) -> Iterable[ArtifactRecord]:
+    """Schema rows of the SRUDB ``path`` decoded from ``staged`` (the copy its inventory's digest covers)."""
     catalog = inventory_details.get("native_ese_catalog")
     if not isinstance(catalog, Mapping) or catalog.get("decode_status") not in ("decoded", "partial"):
         return
@@ -2762,9 +2803,9 @@ def build_srum_schema_row_records(path: Path, inventory_details: Mapping[str, ob
         for table in catalog.get("tables") or []
         if isinstance(table, Mapping)
     }
-    source_hashes = file_hashes(path)
+    source_hashes = dict(inventory_details.get("source_hashes") or {})
     emitted = 0
-    for entry in iter_srudb_schema_rows(path):
+    for entry in iter_srudb_schema_rows(staged):
         if emitted >= MAX_NATIVE_SRUM_SCHEMA_ROWS:
             break
         entry = {**entry, "table_walk_status": walk_status.get(str(entry.get("table_name") or ""), "")}
@@ -2966,7 +3007,7 @@ def srum_schema_row_identity(row: Mapping[str, object]) -> str:
 
 
 def build_srum_database_table_candidate_records(path: Path, inventory_details: Mapping[str, object]) -> Iterable[ArtifactRecord]:
-    source_hashes = file_hashes(path)
+    source_hashes = dict(inventory_details.get("source_hashes") or {})
     table_candidates = [item for item in inventory_details.get("native_srum_table_candidates") or [] if isinstance(item, Mapping)]
     strings = [str(value) for value in inventory_details.get("extracted_strings") or []]
     for index, candidate in enumerate(table_candidates):
@@ -3111,7 +3152,7 @@ def build_srum_database_table_candidate_records(path: Path, inventory_details: M
 
 
 def build_srum_database_row_candidate_records(path: Path, inventory_details: Mapping[str, object]) -> Iterable[ArtifactRecord]:
-    source_hashes = file_hashes(path)
+    source_hashes = dict(inventory_details.get("source_hashes") or {})
     row_candidates = [item for item in inventory_details.get("native_srum_row_candidates") or [] if isinstance(item, Mapping)]
     for index, candidate in enumerate(row_candidates):
         app_id = str(candidate.get("app_id") or "")
@@ -3295,7 +3336,7 @@ def build_srum_database_row_candidate_records(path: Path, inventory_details: Map
         )
 
 
-def build_srum_record(path: Path, row: Mapping[str, object], index: int) -> ArtifactRecord:
+def build_srum_record(path: Path, source_hashes: Mapping[str, str], row: Mapping[str, object], index: int) -> ArtifactRecord:
     lowered = {normalize_key(key): value for key, value in row.items()}
     app_id = str(first_value(lowered, *SRUM_APP_COLUMNS) or "")
     user = str(first_value(lowered, "user", "username", "useraccount", "sid") or "")
@@ -3361,7 +3402,7 @@ def build_srum_record(path: Path, row: Mapping[str, object], index: int) -> Arti
         artifact_type,
         {
             "source_path": str(path.resolve()),
-            "source_hashes": file_hashes(path),
+            "source_hashes": source_hashes,
             "source_index": index,
             "source_format": path.suffix.lower().lstrip("."),
             "app_id": app_id,
@@ -3377,7 +3418,7 @@ def build_srum_record(path: Path, row: Mapping[str, object], index: int) -> Arti
     )
     srum_manifest = srum_report_citation_manifest(
         source_path=str(path.resolve()),
-        source_hashes=file_hashes(path),
+        source_hashes=source_hashes,
         artifact_type=artifact_type,
         artifact_scope="source-tool-export",
         source_format=path.suffix.lower().lstrip("."),
@@ -3408,7 +3449,7 @@ def build_srum_record(path: Path, row: Mapping[str, object], index: int) -> Arti
         artifact_type,
         {
             "source_path": str(path.resolve()),
-            "source_hashes": file_hashes(path),
+            "source_hashes": source_hashes,
             "source_index": index,
             "source_format": path.suffix.lower().lstrip("."),
             "app_id": app_id,
@@ -3431,7 +3472,7 @@ def build_srum_record(path: Path, row: Mapping[str, object], index: int) -> Arti
         "reportability": "triage",
         "source_path": str(path.resolve()),
         "source_format": path.suffix.lower().lstrip("."),
-        "source_hashes": file_hashes(path),
+        "source_hashes": source_hashes,
         "source_index": index,
         "app_id": app_id,
         "executable_path": app_id if looks_like_executable_path(app_id) else "",
@@ -6757,20 +6798,20 @@ def counter_items_from_sequence(values: Iterable[str]) -> list[dict[str, object]
     return counter_items_from_mapping(counts)
 
 
-def iter_csv_rows(path: Path) -> Iterable[Mapping[str, object]]:
+def iter_csv_rows(data: bytes) -> Iterable[Mapping[str, object]]:
+    """Rows of a UTF-8 CSV export, decoded incrementally: rows before an undecodable byte are kept."""
     try:
-        with path.open("r", encoding="utf-8-sig", newline="") as handle:
-            yield from csv.DictReader(handle)
-    except (OSError, UnicodeError, csv.Error):
+        yield from csv.DictReader(io.TextIOWrapper(io.BytesIO(data), encoding="utf-8-sig", newline=""))
+    except (UnicodeError, csv.Error):
         return
 
 
-def iter_json_rows(path: Path) -> Iterable[Mapping[str, object]]:
+def iter_json_rows(data: bytes, suffix: str) -> Iterable[Mapping[str, object]]:
     try:
-        text = path.read_text(encoding="utf-8-sig")
-    except (OSError, UnicodeError):
+        text = data.decode("utf-8-sig")
+    except UnicodeError:
         return
-    if path.suffix.lower() in {".jsonl", ".ndjson"}:
+    if suffix in {".jsonl", ".ndjson"}:
         for line in text.splitlines():
             line = line.strip()
             if not line:
@@ -7289,17 +7330,6 @@ def filetime_to_iso(value: int) -> str:
     return filetime_to_iso_ticks(value)
 
 
-def file_hashes(path: Path) -> dict[str, str]:
-    digest = hashlib.sha256()
-    try:
-        with path.open("rb") as handle:
-            for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-                digest.update(chunk)
-    except OSError:
-        return {}
-    return {"sha256": digest.hexdigest()}
-
-
 def path_modified_at(path: Path) -> str:
     try:
         modified = path.stat().st_mtime
@@ -7320,28 +7350,27 @@ USERASSIST_LAYOUT_LABELS = {
 }
 
 
-def native_hive_from(blob_or_path: object) -> object:
-    from .registry import NativeRegistryHive
-
-    if isinstance(blob_or_path, Path):
-        return NativeRegistryHive.open(blob_or_path)
-    if isinstance(blob_or_path, (bytes, bytearray)):
-        return NativeRegistryHive.from_bytes(bytes(blob_or_path))
-    return blob_or_path
-
-
 def with_hive_engine(path: Path, build: Callable[..., Iterable[ArtifactRecord]]) -> Iterator[ArtifactRecord]:
-    """``build(path, hive=...)`` over the hive file ``path`` opened once; each row carries the registry
+    """``build(path, source, hive=...)`` over one ``read_source`` read of the hive file ``path``: rows cite
+    ``source.hashes()``, the digest of the bytes the hive was decoded from. Each row carries the registry
     engine that read the hive (``native_registry_engine*``, none when Python runs as requested). A file
-    that is not a regf hive is built as before (``build(path)``: no engine read it)."""
-    hive = native_hive_from(path)
-    if hive is None:
-        yield from build(path)
-        return
-    try:
-        yield from with_registry_engine_fields(build(path, hive=hive), hive.engine_status)  # type: ignore[attr-defined]
-    finally:
-        hive.close()  # type: ignore[attr-defined]
+    that is not a regf hive is built without one (``build(path, source)``). A hive replaced during an
+    indexed collection yields its ``collection-error`` row instead."""
+    with ExitStack() as stack:
+        try:
+            source = yield from enter_source_or_refuse(WindowsExecutionProvider.name, path, stack)
+        except OSError:
+            return
+        if source is None:
+            return
+        hive = NativeRegistryHive.from_source(source, path=path)
+        if hive is None:
+            yield from build(path, source)
+            return
+        try:
+            yield from with_registry_engine_fields(build(path, source, hive=hive), hive.engine_status)  # type: ignore[attr-defined]
+        finally:
+            hive.close()  # type: ignore[attr-defined]
 
 
 def native_control_sets(hive: object) -> list[object]:

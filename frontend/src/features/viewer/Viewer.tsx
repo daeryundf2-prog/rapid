@@ -1,5 +1,6 @@
 import { type KeyboardEvent, useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { announce, DisabledReason } from "../../a11y";
+import { useRunOutputsPending } from "../../api/runsProgress";
 import {
   fetchSourceBlob,
   fetchSourceMetadata,
@@ -24,6 +25,7 @@ import {
   dispatchCommand,
   getCommand,
   registerCommand,
+  requestViewerFocus,
   setViewerTarget,
   useCommandContext,
   useCommandsVersion,
@@ -44,6 +46,13 @@ import {
   writeClipboard,
 } from "./commands";
 import { layoutFields } from "./fieldSheets";
+import {
+  isIndexedDocument,
+  LIVE_SOURCE_PENDING,
+  NO_SEARCH_BUILD,
+  viewerSource,
+  viewerSourceKey,
+} from "./fileSource";
 import { PARTIAL_COPY_REASON, useFullRecordStatus } from "./fullRecord";
 import { targetKey } from "./history";
 import { ModeTabs, panelId, tabId, tabModes, VIEWER_PANEL_ID } from "./ModeTabs";
@@ -77,6 +86,7 @@ export function targetTitle(
   preview: SourcePreview | null,
   row?: { title?: string; ref?: { locator: string } } | null,
 ): string {
+  if (isIndexedDocument(target) && target.sourcePath) return baseName(target.sourcePath);
   if (preview?.name) return preview.name;
   if (target.sourcePath) return baseName(target.sourcePath);
   const rowTitle = row && row.ref?.locator === target.ref.locator ? row.title?.trim() : "";
@@ -96,18 +106,29 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
   useCommandsVersion();
 
   const runId = target?.runId ?? "";
-  const path = target?.sourcePath ?? null;
-  // Directory rows have no content to preview: request nothing (older servers 404 on them).
-  const fileKey = target && path && !target.isDirectory ? `${runId}|${path}` : null;
+  const source = useMemo(() => viewerSource(target), [target]);
+  const indexed = isIndexedDocument(target);
+  const fileKey = viewerSourceKey(runId, source);
   const key = target ? targetKey(target) : null;
+  const livePending = useRunOutputsPending(target?.runId ?? null);
+  // WHY: a distinct key re-requests the evidence source once the run publishes its outputs.
+  const sourceKey = livePending && fileKey ? `${fileKey}#live` : fileKey;
+  const blocked = source === null ? NO_SEARCH_BUILD : livePending ? LIVE_SOURCE_PENDING : null;
 
-  const previewState = useAsync<SourcePreview>(fileKey, (signal) =>
-    fetchSourcePreview(runId, path as string, signal),
+  const previewState = useAsync<SourcePreview>(sourceKey, (signal) =>
+    source === null || blocked !== null
+      ? Promise.reject(new Error(blocked ?? NO_SEARCH_BUILD))
+      : fetchSourcePreview(runId, source, signal),
   );
-  const metaState = useAsync<SourceMetadata>(fileKey, (signal) =>
-    fetchSourceMetadata(runId, path as string, { signal }),
+  const metaState = useAsync<SourceMetadata>(sourceKey, (signal) =>
+    source === null || blocked !== null
+      ? Promise.reject(new Error(blocked ?? NO_SEARCH_BUILD))
+      : fetchSourceMetadata(runId, source, { signal }),
   );
   const preview = previewState.status === "ok" ? previewState.data : null;
+  const sourcePending = indexed && previewState.status === "loading";
+  const sourceError = indexed ? (previewState.error ?? (source === null ? NO_SEARCH_BUILD : null)) : null;
+  const availableSource = livePending || (indexed && !preview) ? null : source;
 
   // ---- hashes (on demand; automatic for small files) ----------------------
   const [hashed, setHashed] = useState<{
@@ -117,7 +138,9 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
     error?: string;
   }>({ key: "", data: null, busy: false });
   const hashedForFile = hashed.key === fileKey ? hashed : null;
-  const metadata = hashedForFile?.data ?? (metaState.status === "ok" ? metaState.data : null);
+  const metadata = sourceError
+    ? null
+    : (hashedForFile?.data ?? (metaState.status === "ok" ? metaState.data : null));
   const freeSha =
     preview?.image?.hashes?.sha256 ||
     preview?.media?.source_hashes?.sha256 ||
@@ -126,25 +149,28 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
   const hashPromise = useRef<{ key: string; promise: Promise<string | null> } | null>(null);
 
   const ensureSha256 = useCallback(async (): Promise<string | null> => {
-    if (!fileKey || !path) return null;
-    if (freeSha && !preview?.container_path) return freeSha;
-    if (hashedForFile?.data?.hashes?.sha256) return hashedForFile.data.hashes.sha256;
+    if (!fileKey || availableSource === null) return null;
+    if (!indexed && freeSha && !preview?.container_path) return freeSha;
+    if (!indexed && hashedForFile?.data?.hashes?.sha256) return hashedForFile.data.hashes.sha256;
     if (hashPromise.current?.key === fileKey) return hashPromise.current.promise;
     setHashed({ key: fileKey, data: null, busy: true });
-    const promise = fetchSourceMetadata(runId, path, { hash: true }).then(
-      (data) => {
-        setHashed({ key: fileKey, data, busy: false });
-        return data.hashes?.sha256 ?? null;
-      },
-      (error: unknown) => {
-        setHashed({ key: fileKey, data: null, busy: false, error: errorText(error) });
-        hashPromise.current = null;
-        throw error;
-      },
-    );
+    const promise = fetchSourceMetadata(runId, availableSource, { hash: true })
+      .then(
+        (data) => {
+          setHashed({ key: fileKey, data, busy: false });
+          return data.hashes?.sha256 ?? null;
+        },
+        (error: unknown) => {
+          setHashed({ key: fileKey, data: null, busy: false, error: errorText(error) });
+          throw error;
+        },
+      )
+      .finally(() => {
+        if (hashPromise.current?.promise === promise) hashPromise.current = null;
+      });
     hashPromise.current = { key: fileKey, promise };
     return promise;
-  }, [fileKey, path, runId, freeSha, preview?.container_path, hashedForFile]);
+  }, [fileKey, availableSource, runId, freeSha, preview?.container_path, hashedForFile, indexed]);
 
   const metaSize = metaState.status === "ok" ? metaState.data.size : null;
 
@@ -156,17 +182,19 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
 
   // ---- announcements (S5 singleton live region) ---------------------------
   useEffect(() => {
-    if (!target) return;
-    if (!path) {
+    if (!target || sourcePending) return;
+    if (sourceError) {
+      announce(`원본을 불러오지 못했습니다: ${sourceError}`);
+    } else if (!indexed && !target.sourcePath) {
       announce(`원본 파일이 없는 행입니다: ${target.ref.locator}`);
     } else if (target.isDirectory) {
-      announce(`디렉터리입니다: ${path}`);
+      announce(`디렉터리입니다: ${target.sourcePath}`);
     } else if (previewState.status === "ok") {
       announce(`원본 로드됨: ${previewState.data.name}`);
     } else if (previewState.status === "error") {
       announce(`원본을 불러오지 못했습니다: ${previewState.error}`);
     }
-  }, [target, path, previewState]);
+  }, [target, previewState, sourceError, sourcePending, indexed]);
 
   // ---- modes --------------------------------------------------------------
   const { modes, best } = useMemo(
@@ -174,10 +202,11 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
       resolveModes({
         target,
         preview,
-        previewError: previewState.status === "error" ? previewState.error : null,
+        previewError: indexed ? null : previewState.error,
         loading: previewState.status === "loading",
+        unavailableReason: livePending ? LIVE_SOURCE_PENDING : null,
       }),
-    [target, preview, previewState],
+    [target, preview, previewState, indexed, livePending],
   );
   const { mode: routeMode, setMode: setRouteMode } = useViewerRouteMode();
   // The chosen tab lives in the viewer session so a remount (stage switch) keeps it.
@@ -216,9 +245,9 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
   const metaShown = userChoice === "meta" || (userChoice === null && best === "meta" && previewSettled);
   // biome-ignore lint/correctness/useExhaustiveDependencies: hash once per file, when 메타 is shown
   useEffect(() => {
-    if (!metaShown) return;
+    if (!metaShown || sourcePending) return;
     if (metaSize !== null && metaSize <= AUTO_HASH_MAX_BYTES) ensureSha256().catch(() => undefined);
-  }, [fileKey, metaSize, metaShown]);
+  }, [fileKey, metaSize, metaShown, sourcePending]);
   const selectMode = useCallback(
     (mode: ViewerMode) => {
       if (key) setUserMode({ key, mode });
@@ -251,17 +280,22 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
   const controller = useRef<ViewerController | null>(null);
   controller.current = {
     getTarget: () => target,
+    /* WHY: a directory row has no bytes to preview, but its review marks are still evidence decisions,
+       so only source reads (commands.ts) add the directory reason; marks wait only on the source build. */
+    sourceReason: () =>
+      sourceError ??
+      (livePending ? LIVE_SOURCE_PENDING : sourcePending ? "원본을 불러오는 중입니다" : undefined),
     openOriginal: async () => {
-      if (!target?.sourcePath) return;
+      if (!target || availableSource === null) return;
       try {
-        const blob = await fetchSourceBlob(target.runId, target.sourcePath);
+        const blob = await fetchSourceBlob(target.runId, availableSource);
         // Bytes only: were the link ever navigated instead of downloaded, an evidence HTML/SVG
         // would otherwise run as a document in the console's origin (a blob: URL shares it).
         const url = URL.createObjectURL(blob.slice(0, blob.size, "application/octet-stream"));
         const anchor = document.createElement("a");
         anchor.href = url;
         // An archive member downloads as itself (source-file streams the member's bytes).
-        anchor.download = baseName(target.sourcePath);
+        anchor.download = baseName(target.sourcePath ?? preview?.name ?? target.ref.locator);
         document.body.appendChild(anchor);
         anchor.click();
         anchor.remove();
@@ -293,7 +327,7 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
     copyCitation: async () => {
       if (!target) return;
       try {
-        const sha = target.sourcePath ? await ensureSha256().catch(() => null) : null;
+        const sha = await ensureSha256().catch(() => null);
         // The case prefix (사건/증거) must be known first (the viewer window loads it on demand).
         await resolveCaseLink(target.runId);
         await writeClipboard(buildCitation({ ...target, highlight }, sha, row, currentTimezone()));
@@ -318,7 +352,7 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
       }
     },
     mark: async (action: MarkAction) => {
-      if (!target) return;
+      if (!target || sourceError || sourcePending) return;
       try {
         const result = await applyMark(target, action, row);
         const markKey = targetKey(target);
@@ -348,12 +382,14 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
     () =>
       buildViewerCommands({
         getTarget: () => controller.current?.getTarget() ?? null,
+        sourceReason: () => (controller.current ? controller.current.sourceReason() : NO_TARGET_REASON),
         openOriginal: () => controller.current?.openOriginal() ?? Promise.resolve(),
         copyHash: () => controller.current?.copyHash() ?? Promise.resolve(),
         copyPath: () => controller.current?.copyPath() ?? Promise.resolve(),
         copyCitation: () => controller.current?.copyCitation() ?? Promise.resolve(),
         copyRecordJson: () => controller.current?.copyRecordJson() ?? Promise.resolve(),
-        recordJsonReason: () => controller.current?.recordJsonReason() ?? NO_TARGET_REASON,
+        recordJsonReason: () =>
+          controller.current ? controller.current.recordJsonReason() : NO_TARGET_REASON,
         mark: (action) => controller.current?.mark(action) ?? Promise.resolve(),
         back: () => controller.current?.back(),
         forward: () => controller.current?.forward(),
@@ -394,7 +430,7 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
   const rowsForSource = getCommand(ROWS_FOR_SOURCE_COMMAND);
   const rowsForSourceReason = !target
     ? NO_TARGET_REASON
-    : !path
+    : !target.sourcePath
       ? "원본 파일 경로가 없는 행입니다."
       : !rowsForSource
         ? "같은 출처 행 목록을 처리할 화면이 연결되지 않았습니다."
@@ -403,12 +439,12 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
   // ---- focus on Enter-open ------------------------------------------------
   const regionRef = useRef<HTMLElement>(null);
   useEffect(() => {
-    if (!focusSeq || previewState.status === "loading") return;
+    if (!focusSeq || sourcePending || previewState.status === "loading") return;
     const tab = regionRef.current?.querySelector<HTMLElement>(`#${tabId(activeMode)}`);
     if (target && tab) tab.focus();
     else regionRef.current?.focus();
     acknowledgeViewerFocus(focusSeq);
-  }, [focusSeq, previewState.status, activeMode, target]);
+  }, [focusSeq, sourcePending, previewState.status, activeMode, target]);
 
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (!event.altKey || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return;
@@ -436,8 +472,6 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
       (error: unknown) => announce(`복사 실패: ${errorText(error)}`),
     );
   };
-
-  const busy = previewState.status === "loading";
 
   // 레코드 요약 (F18): decoded-record rows open on 대상 · 시각 의미 · 증거 · 원본 위치.
   const sourceRecord = useSourceRecord(row, target?.runId ?? null);
@@ -471,7 +505,7 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
       ref={regionRef}
       className="viewer"
       aria-label="원본 뷰어"
-      aria-busy={busy}
+      aria-busy={previewState.status === "loading"}
       tabIndex={-1}
       onKeyDown={onKeyDown}
     >
@@ -598,18 +632,25 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
         ) : (
           <ViewerBody
             target={target}
+            sourceAddress={availableSource}
             mode={activeMode}
-            resolving={previewState.status === "loading" && best === null && userChoice === null}
+            resolving={
+              sourcePending || (previewState.status === "loading" && best === null && userChoice === null)
+            }
             highlight={highlight}
             previewState={previewState}
             metadata={metadata}
-            metadataError={metaState.status === "error" ? metaState.error : (hashedForFile?.error ?? null)}
+            metadataError={sourceError ?? metaState.error ?? hashedForFile?.error ?? null}
             hashBusy={Boolean(hashedForFile?.busy)}
             row={row}
             sessionMarks={key ? marks[key] || [] : []}
             terms={terms}
             onComputeHash={() => {
               ensureSha256().catch((error: unknown) => announce(`해시 계산 실패: ${errorText(error)}`));
+            }}
+            onOpenHex={(offset) => {
+              openRecordLocation({ kind: "hex", offset, length: 1 });
+              requestViewerFocus();
             }}
             onOpenPath={openGalleryPath}
             onCopy={copyAndAnnounce}

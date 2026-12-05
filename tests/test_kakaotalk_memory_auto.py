@@ -182,6 +182,38 @@ class KakaoTalkMemoryDiscoveryTests(unittest.TestCase):
         self.assertEqual([Path(row["path"]).name for row in analysed], ["crash.dmp"])
         self.assertEqual([Path(row["path"]).name for row in limited], ["memo.bin"])
 
+    def test_dumps_replaced_during_analysis_cost_at_most_one_rerun(self) -> None:
+        # WHY: evidence memo.bin is replaced during the first pass, crash.dmp during the second: both are refused,
+        # neither has a published row, and the residue sources are scanned only twice.
+        real_analyses = kakaotalk_memory.run_kakaotalk_memory_analyses
+        passes: list[list[str]] = []
+
+        def counting_analyses(root, dumps, residue_sources):
+            passes.append(sorted(path.name for path in dumps))
+            return real_analyses(root, dumps, residue_sources)
+
+        def replaced(dump):
+            name = Path(str(dump["path"])).name
+            return (name == "memo.bin" and len(passes) >= 1) or (name == "crash.dmp" and len(passes) >= 2)
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir) / "kakao-case" / "evidence"
+            build_evidence_tree(root)
+            with (
+                mock.patch.object(kakaotalk_memory, "run_kakaotalk_memory_analyses", counting_analyses),
+                mock.patch.object(kakaotalk_memory, "changed_since_discovery", replaced),
+            ):
+                records = [record.to_dict() for record in KakaoTalkMemoryProvider().collect(root)]
+
+        self.assertEqual(passes, [["crash.dmp", "memo.bin"], ["crash.dmp"]])
+        refused = sorted(Path(row["path"]).name for row in records if row["artifact_type"] == "collection-error")
+        self.assertEqual(refused, ["crash.dmp", "memo.bin"])
+        published = {Path(row["path"]).name for row in records if row["artifact_type"] != "collection-error"}
+        self.assertFalse(published & {"crash.dmp", "memo.bin"}, published)
+        messages = [row["details"]["message"] for row in records
+                    if row["artifact_type"] == "kakaotalk-memory-message-residue"]
+        self.assertEqual(messages, ["residue message"])
+
 
 class KakaoTalkMemoryRunTests(unittest.TestCase):
     def test_main_run_reports_memory_rows_in_artifacts_and_timeline(self) -> None:

@@ -1,9 +1,11 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LiveRegion } from "../../a11y";
 import { resetAnnouncer } from "../../a11y/announcer";
 import type { GridRow } from "../../contracts/collection";
 import type { CommandContext } from "../../contracts/command";
+import { seedTarget } from "../../state/slices/route";
+import { resetAppStore, useAppStore } from "../../state/store";
 import {
   getCommand,
   getViewerTarget,
@@ -15,6 +17,8 @@ import {
   useViewerRouteMode,
 } from "./adapter";
 import { clearCaseDbCache } from "./citation";
+import { LIVE_SOURCE_PENDING } from "./fileSource";
+import { REASONS } from "./modes";
 import { type Handler, installFetch, jsonResponse, metadata, preview, target } from "./testSupport";
 import { Viewer } from "./Viewer";
 
@@ -114,6 +118,188 @@ async function show(
   await waitFor(() => expect(live()).toContain("원본 로드됨"));
   return calls;
 }
+
+describe("indexed document source", () => {
+  it("restores content, download and hash from a saved non-first document without a display path", async () => {
+    const build = "b".repeat(16);
+    const locator = "/candidates/17";
+    const serverPath = "/synthetic/output/backing.txt";
+    const isSavedAddress = (url: URL) =>
+      url.searchParams.get("search_build") === build &&
+      url.searchParams.get("locator") === locator &&
+      !url.searchParams.has("path");
+    const denied = () => jsonResponse({ detail: "Wrong source address" }, 403);
+    let release = () => {};
+    let requested = false;
+    const heldPreview = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const content = "Verified saved document";
+    installFetch({
+      "source-preview": async (url) => {
+        requested = true;
+        await heldPreview;
+        return isSavedAddress(url)
+          ? preview({
+              path: serverPath,
+              name: "backing.txt",
+              extension: ".txt",
+              preview_type: "text",
+              text: content,
+            })
+          : denied();
+      },
+      "source-metadata": (url) =>
+        isSavedAddress(url)
+          ? metadata(serverPath, 64, url.searchParams.has("hash") ? SHA : undefined)
+          : denied(),
+      "source-file": (url) => (isSavedAddress(url) ? new Response(content) : denied()),
+      "processing-snapshot": () => jsonResponse({}),
+    });
+    let downloaded: string | undefined;
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+      this: HTMLAnchorElement,
+    ) {
+      downloaded = this.download;
+    });
+    try {
+      render(<Viewer />);
+      act(() =>
+        setViewerTarget(
+          seedTarget({
+            runId: "run-1",
+            collection: "search",
+            row: { collection: "docs", source: "docs", locator },
+            indexBuildId: build,
+            mode: "hex",
+          }),
+        ),
+      );
+      await waitFor(() => expect(requested).toBe(true));
+      expect(region().getAttribute("aria-busy")).toBe("true");
+      expect(screen.queryByRole("tab", { name: "헥스" })).toBeNull();
+      const loadingTab = screen.getByRole("tab", { selected: true, name: "메타" });
+      expect(loadingTab.getAttribute("tabindex")).toBe("0");
+      expect(tool("viewer.open-original").getAttribute("aria-disabled")).toBe("true");
+      expect(tool("viewer.hash").getAttribute("aria-disabled")).toBe("true");
+
+      release();
+      await waitFor(() => expect(region().getAttribute("aria-busy")).toBe("false"));
+      expect(screen.getByRole("tab", { selected: true, name: "헥스" })).toBeTruthy();
+      fireEvent.click(tab("원본"));
+      await screen.findByText(content);
+      expect(tool("viewer.copy-path").getAttribute("aria-disabled")).toBe("true");
+      expect(screen.queryByText(serverPath)).toBeNull();
+
+      fireEvent.click(tool("viewer.open-original"));
+      await waitFor(() => expect(downloaded).toBe("backing.txt"));
+      fireEvent.click(tool("viewer.hash"));
+      await waitFor(() => expect(clipboard).toEqual([SHA]));
+      fireEvent.click(tool("viewer.cite"));
+      await waitFor(() => {
+        expect(clipboard[1]).toContain(`sha256=${SHA}`);
+        expect(clipboard[1]).not.toContain(serverPath);
+      });
+      fireEvent.click(tab("메타"));
+      await within(await screen.findByRole("region", { name: "파일 해시" })).findByText(SHA);
+    } finally {
+      release();
+      click.mockRestore();
+    }
+  });
+
+  it("keeps a legacy indexed link readable on Meta without fetching unverified bytes", async () => {
+    const calls = installFetch({});
+    render(<Viewer />);
+    act(() =>
+      setViewerTarget(
+        seedTarget({
+          runId: "run-1",
+          collection: "search",
+          row: { collection: "docs", source: "docs", locator: "/candidates/17" },
+        }),
+      ),
+    );
+    await screen.findByText(/검색 색인 정보를 확인할 수 없습니다/);
+    expect(tab("메타").getAttribute("aria-selected")).toBe("true");
+    expect(tool("viewer.open-original").getAttribute("aria-disabled")).toBe("true");
+    expect(tool("viewer.hash").getAttribute("aria-disabled")).toBe("true");
+    expect(calls).toHaveLength(0);
+  });
+
+  it("opens only the selected build's verified bytes and keeps the displayed path for copying", async () => {
+    const display = "/Users/same.txt";
+    const newSource = "/synthetic/evidence/backing.txt";
+    const oldBuild = "a".repeat(16);
+    const newBuild = "b".repeat(16);
+    let releaseOld = () => {};
+    const oldLookup = new Promise<void>((resolve) => {
+      releaseOld = resolve;
+    });
+    const calls = installFetch({
+      "source-preview": async (url) => {
+        const isOld = url.searchParams.get("search_build") === oldBuild;
+        if (isOld) await oldLookup;
+        return preview({
+          path: newSource,
+          name: "backing.txt",
+          extension: ".txt",
+          preview_type: "text",
+          text: isOld ? "Stale first document" : "Verified second document",
+        });
+      },
+      "source-metadata": () => metadata(newSource, 64, SHA),
+    });
+    render(<Viewer />);
+    const hit = target({
+      ref: { collection: "docs", source: "docs", locator: "/candidates/0" },
+      sourcePath: display,
+    });
+    act(() => setViewerTarget({ ...hit, indexBuildId: oldBuild }));
+    await waitFor(() =>
+      expect(calls.some(({ url }) => url.searchParams.get("search_build") === oldBuild)).toBe(true),
+    );
+    expect(region().getAttribute("aria-busy")).toBe("true");
+    expect(tool("viewer.open-original").getAttribute("aria-disabled")).toBe("true");
+    expect(calls.filter(({ url }) => url.searchParams.has("path"))).toHaveLength(0);
+
+    act(() => setViewerTarget({ ...hit, indexBuildId: newBuild }));
+    await screen.findByText("Verified second document");
+    await act(async () => {
+      releaseOld();
+      await oldLookup;
+    });
+    expect(screen.queryByText("Stale first document")).toBeNull();
+    expect(screen.getByRole("heading", { name: "same.txt" })).toBeTruthy();
+    expect(calls.filter(({ url }) => url.searchParams.has("path"))).toHaveLength(0);
+    expect(tool("viewer.open-original").getAttribute("aria-disabled")).not.toBe("true");
+    fireEvent.click(tool("viewer.copy-path"));
+    await waitFor(() => expect(clipboard).toEqual([display]));
+  });
+
+  it("shows a rejected index binding without requesting the displayed path as a file", async () => {
+    const calls = installFetch({
+      "source-preview": () => jsonResponse({ detail: "색인을 다시 만드세요." }, 409),
+      "source-metadata": () => jsonResponse({ detail: "색인을 다시 만드세요." }, 409),
+    });
+    render(<Viewer />);
+    act(() =>
+      setViewerTarget(
+        target({
+          sourcePath: "/Users/stale.txt",
+          indexBuildId: "c".repeat(16),
+          ref: { collection: "docs", source: "docs", locator: "/candidates/12" },
+        }),
+      ),
+    );
+    await screen.findByText(/메타데이터를 불러오지 못했습니다: 색인을 다시 만드세요/);
+    expect(calls.filter(({ url }) => url.searchParams.has("path"))).toHaveLength(0);
+    expect(tool("viewer.open-original").getAttribute("aria-disabled")).toBe("true");
+    expect(tab("메타").getAttribute("aria-selected")).toBe("true");
+    expect(tool("viewer.mark.bookmark").getAttribute("aria-disabled")).toBe("true");
+    expect(screen.queryByRole("button", { name: "지금 계산" })).toBeNull();
+  });
+});
 
 describe("Viewer — empty state and toolbar", () => {
   it("shows one sentence with the Enter hint and disables every toolbar command with a reason", () => {
@@ -386,6 +572,38 @@ describe("Viewer — loading, modes, focus", () => {
     expect(routeMode).toBeUndefined();
   });
 
+  it("opens the selected byte in hex from the evidence tail even after choosing Meta", async () => {
+    const selected = target();
+    const row: GridRow = {
+      rowKey: "files:/candidates/1",
+      ref: selected.ref,
+      title: "selected-text",
+      sourcePath: selected.sourcePath,
+      timestamp: null,
+      artifactType: null,
+      provider: null,
+      sha256: null,
+      reviewStatus: null,
+      tags: [],
+      fields: { sourceOffset: 37 },
+    };
+    await show({ preview_type: "text", extension: ".txt", text: "synthetic text" });
+    act(() => setViewerTarget(selected, row));
+    fireEvent.click(tab("메타"));
+    const offset = await screen.findByRole("button", { name: "0x25 (37)", hidden: true });
+    const details = offset.closest("details");
+    if (details) details.open = true;
+    offset.focus();
+    expect(document.activeElement).toBe(offset);
+
+    fireEvent.click(offset);
+
+    expect(tab("헥스").getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(tab("헥스"));
+    expect(getViewerTarget()?.highlight).toEqual({ offset: 37, length: 1 });
+    expect(getViewerTarget()?.ref).toEqual(selected.ref);
+  });
+
   it("does not steal focus on a plain selection change", async () => {
     await show({ preview_type: "text", extension: ".txt", text: "hi" });
     expect(document.activeElement).toBe(document.body);
@@ -415,6 +633,51 @@ describe("Viewer — loading, modes, focus", () => {
     expect(tab("메타").getAttribute("aria-selected")).toBe("true");
     await waitFor(() => expect(live()).toContain("원본 파일이 없는 행입니다"));
     expect(screen.getByText("원본 경로 없음(파생 항목)")).toBeTruthy();
+  });
+
+  it("waits for a live run to finish before reading its source, then loads it", async () => {
+    const calls = routes(preview({ name: "notes.txt", preview_type: "text", text: "x" }));
+    act(() => useAppStore.getState().setRuns([{ run_id: "run-1", status: "running" }]));
+    try {
+      render(
+        <>
+          <Viewer />
+          <LiveRegion />
+        </>,
+      );
+      act(() => setViewerTarget(target()));
+      await waitFor(() => expect(live()).toBe(`원본을 불러오지 못했습니다: ${LIVE_SOURCE_PENDING}`));
+      expect(calls.map(({ url }) => url.pathname.split("/").pop())).toEqual([]);
+      // WHY: only 메타 is offered for an unpublished evidence source, and the source actions say why instead of silently doing nothing.
+      expect(tab("메타").getAttribute("aria-selected")).toBe("true");
+      expect(screen.queryByRole("tab", { name: "헥스" })).toBeNull();
+      expect(getCommand("viewer.open-original")?.disabledReason?.(ctx(true))).toBe(LIVE_SOURCE_PENDING);
+
+      act(() => useAppStore.getState().setRuns([{ run_id: "run-1", status: "completed" }]));
+      await waitFor(() => expect(live()).toBe("원본 로드됨: notes.txt"));
+      expect(calls.map(({ url }) => url.pathname.split("/").pop())).toContain("source-preview");
+    } finally {
+      act(() => resetAppStore());
+    }
+  });
+
+  it("lets a directory row be marked while its source actions explain the directory", async () => {
+    routes(preview({ name: "Users", preview_type: "directory", is_directory: true }));
+    render(<Viewer />);
+    act(() =>
+      setViewerTarget(
+        target({
+          ref: { collection: "files", locator: "/candidates/7" },
+          sourcePath: "C:/e/Users",
+          isDirectory: true,
+        }),
+      ),
+    );
+    await waitFor(() => expect(tab("메타").getAttribute("aria-selected")).toBe("true"));
+    for (const action of ["relevant", "needs-review", "excluded", "bookmark"]) {
+      expect(getCommand(`viewer.mark.${action}`)?.disabledReason?.(ctx(true))).toBeUndefined();
+    }
+    expect(getCommand("viewer.open-original")?.disabledReason?.(ctx(true))).toBe(REASONS.directory);
   });
 });
 
@@ -640,6 +903,21 @@ const EVTX_ROW: GridRow = {
 
 describe("Viewer — decoded artifact rows (F2)", () => {
   const artifactTarget = () => target({ ref: EVTX_ROW.ref, sourcePath: "C:/evidence/Application.evtx" });
+
+  it("copies the displayed record through the registered JSON command only when a row exists", async () => {
+    routes(preview({ preview_type: "hex", extension: ".evtx", size: 13_000_000, name: "Application.evtx" }));
+    render(<Viewer />);
+    const command = getCommand("viewer.copyRecordJson");
+    expect(command?.disabledReason?.(ctx(false))).toContain("표시된");
+    await command?.run(ctx(false));
+    expect(clipboard).toEqual([]);
+
+    act(() => setViewerTarget(artifactTarget(), EVTX_ROW));
+    expect(command?.disabledReason?.(ctx(true))).toBeUndefined();
+    await command?.run(ctx(true));
+    expect(clipboard).toEqual([JSON.stringify(EVTX_ROW.fields.details, null, 2)]);
+    await waitFor(() => expect(tab("메타").getAttribute("aria-selected")).toBe("true"));
+  });
 
   it("prefers 메타 and renders the decoded record first, grouped", async () => {
     routes(preview({ preview_type: "hex", extension: ".evtx", size: 13_000_000, name: "Application.evtx" }));

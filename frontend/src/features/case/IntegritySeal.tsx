@@ -140,7 +140,6 @@ const DIGESTS: ReadonlyArray<["sha256" | "sha1" | "md5", string]> = [
  * forced or unresolved run link says why the evidence checks below are not this run's.
  */
 export function SealDetails({ caseId, seal }: { caseId: string; seal: Seal }) {
-  const rehash = useRehash(caseId);
   const { timezone } = useTimezone();
   if (seal.kind === "na") return null;
   const folders = unhashableSentence(seal);
@@ -217,15 +216,6 @@ export function SealDetails({ caseId, seal }: { caseId: string; seal: Seal }) {
           </li>
         ))}
       </ul>
-      {seal.rehashable.length > 1 ? (
-        <ReasonButton
-          className="button"
-          reason={rehash.isPending ? "요청 중입니다" : undefined}
-          onClick={() => rehash.mutate(seal.rehashable)}
-        >
-          {`다시 검증 (증거 ${seal.rehashable.length}건)`}
-        </ReasonButton>
-      ) : null}
     </div>
   );
 }

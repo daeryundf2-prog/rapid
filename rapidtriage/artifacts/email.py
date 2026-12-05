@@ -14,9 +14,11 @@ from email.utils import getaddresses, parseaddr, parsedate_to_datetime
 from pathlib import Path
 from xml.parsers.expat import ExpatError
 
+from ..core import collection_index
 from ..core.forensic_accuracy import build_accuracy_gate
+from ..core.hash_cache import hash_stream
 from ..core.models import ArtifactRecord
-from ..core.submission import compute_hashes
+from ..core.source_bytes import changed_source_record, read_or_refuse_hashes
 from ._walk import iter_evidence_paths
 from .email_clients import (
     THUNDERBIRD,
@@ -221,10 +223,10 @@ class EmailArtifactsProvider:
                 if os.path.normcase(os.path.normpath(str(path))) in consumed:
                     continue
             if path.is_file() and path.suffix.lower() in {".pst", ".ost"}:
-                # One hash of the container, shared by the string inventory and the pffexport/readpst run.
-                source_hashes = compute_hashes(path)
-                yield collect_mail_container(path, source_hashes=source_hashes)
-                yield from collect_outlook_rows(path, source_hashes=source_hashes)
+                # WHY: the inventory's digest is shared with the pffexport/readpst run (which reads the file itself).
+                container = collect_mail_container(path)
+                yield container
+                yield from collect_outlook_rows(path, source_hashes=container.details.get("source_hashes"))
             elif path.is_file() and path.suffix.lower() in EMAIL_SUFFIXES:
                 yield from collect_email_path(path)
             elif path.is_file() and path.suffix.lower() == ".ics":
@@ -292,21 +294,18 @@ def collect_email_path(path: Path) -> Iterable[ArtifactRecord]:
 
 
 def collect_eml(path: Path) -> Iterable[ArtifactRecord]:
-    source_hashes = compute_hashes(path)
-    try:
-        data = path.read_bytes()
-    except OSError:
+    data, source_hashes = yield from read_or_refuse_hashes(EmailArtifactsProvider.name, path)
+    if not source_hashes:
         return
     message = email.message_from_bytes(data, policy=policy.default)
     yield build_message_record(path, source_hashes, 0, message, source_format="eml", raw=data)
 
 
 def collect_emlx(path: Path) -> Iterable[ArtifactRecord]:
-    source_hashes = compute_hashes(path)
-    try:
-        data, container = split_emlx(path.read_bytes())
-    except OSError:
+    raw, source_hashes = yield from read_or_refuse_hashes(EmailArtifactsProvider.name, path)
+    if not source_hashes:
         return
+    data, container = split_emlx(raw)
     message = email.message_from_bytes(data, policy=policy.default)
     yield build_message_record(
         path,
@@ -321,20 +320,16 @@ def collect_emlx(path: Path) -> Iterable[ArtifactRecord]:
 
 
 def collect_maildir_message(path: Path) -> Iterable[ArtifactRecord]:
-    source_hashes = compute_hashes(path)
-    try:
-        data = path.read_bytes()
-    except OSError:
+    data, source_hashes = yield from read_or_refuse_hashes(EmailArtifactsProvider.name, path)
+    if not source_hashes:
         return
     message = email.message_from_bytes(data, policy=policy.default)
     yield build_message_record(path, source_hashes, 0, message, source_format="maildir", raw=data)
 
 
 def collect_mbox(path: Path) -> Iterable[ArtifactRecord]:
-    source_hashes = compute_hashes(path)
-    try:
-        data = path.read_bytes()
-    except OSError:
+    data, source_hashes = yield from read_or_refuse_hashes(EmailArtifactsProvider.name, path)
+    if not source_hashes:
         return
     chunks = re.split(rb"\n(?=From [^\n]+\n)", data)
     emitted = 0
@@ -378,9 +373,15 @@ def collect_extensionless_mbox(path: Path) -> Iterable[ArtifactRecord]:
     yield from collect_mbox(path)
 
 
-def collect_mail_container(path: Path, *, source_hashes: Mapping[str, str] | None = None) -> ArtifactRecord:
-    source_hashes = dict(source_hashes) if source_hashes and source_hashes.get("sha256") else compute_hashes(path)
-    blob = read_prefix(path, CONTAINER_SCAN_LIMIT)
+def collect_mail_container(path: Path) -> ArtifactRecord:
+    """Inventory row of a mailbox container; the scanned prefix and the digests come from one open."""
+    try:
+        with collection_index.open_content(path) as handle:
+            blob = handle.read(CONTAINER_SCAN_LIMIT)
+            handle.seek(0)
+            source_hashes = hash_stream(handle)
+    except collection_index.ChangedDuringCollectionError:
+        return changed_source_record(EmailArtifactsProvider.name, path)
     emails = sorted({item.decode("ascii", errors="ignore") for item in EMAIL_RE.findall(blob)})[:MAX_CONTAINER_CANDIDATES]
     subjects = sorted({decode_bytes(item) for item in SUBJECT_RE.findall(blob) if decode_bytes(item)})[:MAX_CONTAINER_CANDIDATES]
     strings = bounded_strings(blob)[:MAX_CONTAINER_CANDIDATES]

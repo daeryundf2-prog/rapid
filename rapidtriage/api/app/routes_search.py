@@ -24,6 +24,7 @@ from .helpers import (
     resolve_allowed_source_file,
     run_not_finished_message,
 )
+from .indexed_document import indexed_document_path
 from .query_filters import strict_query_filters
 from .runops import (
     attach_search_result_source_actions,
@@ -41,14 +42,27 @@ def build_search_router(
     @router.get("/api/runs/{run_id}/source-search")
     def search_source_file(
         run_id: str,
-        path: str = Query(..., min_length=1),
+        path: str | None = Query(default=None, min_length=1),
         row_ref: AnalysisRowRef = Depends(analysis_row_ref),
+        search_build: str | None = Query(default=None),
         keyword: list[str] = Query(..., min_length=1),
         limit: int = Query(100, ge=1, le=500),
         context: int = Query(120, ge=20, le=500),
         sqlite_resume_token: str | None = Query(default=None),
         file_resume_token: str | None = Query(default=None),
     ) -> dict[str, object]:
+        if search_build is not None:
+            source_path = indexed_document_path(store, run_id, search_build, row_ref["locator"])
+            return build_source_search(
+                source_path,
+                keyword,
+                limit=limit,
+                context=context,
+                sqlite_resume_token=sqlite_resume_token,
+                file_resume_token=file_resume_token,
+            )
+        if path is None:
+            raise HTTPException(status_code=422, detail="원본 경로가 필요합니다.")
         archive_request = parse_source_preview_archive_request(path)
         if archive_request:
             source_path = resolve_allowed_source_file(store, run_id, archive_request["archive_path"], **row_ref)
