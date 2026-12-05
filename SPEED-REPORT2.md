@@ -1,8 +1,12 @@
 # Rapid 수집 속도 2차 — 제공자 재순회와 파일 헤드 통합 (lane speed-th2)
 
-작성 2026-12-05. 워크트리 `/Users/shinyoohag/omp-dori-sandbox/work/speed-ds2`.
-코드 커밋 2개(`f0251c26`, `435ca297`)는 PR #257 head `435ca297`(`origin/speed/ds-io2`)이고,
-이 보고서는 그 위의 커밋 `f478d6e0`(`origin/speed/ds-io2-report`)에 담겼다.
+작성 2026-12-05, 같은 날 review 후속으로 갱신. 워크트리
+`/Users/shinyoohag/omp-dori-sandbox/work/speed-ds2`.
+PR #257(`speed/ds-io2`)의 코드 커밋은 `f0251c26`, `435ca297`, `f48f84d7`(§7-4 되돌림),
+`8d8f1c91`(리뷰 P2-2·P3-2·P3-3 수정), `5eb26785`(주석), `bdfbacb0`(리뷰 P1-1 수정)이고,
+푸시 전 로컬 head는 `bdfbacb0`이다(`origin/speed/ds-io2`는 아직 `5eb26785`).
+이 보고서는 그 위의 커밋 `f478d6e0`·`e37514d4`(`origin/speed/ds-io2-report` 계열)에 담겼고,
+이번 갱신 커밋도 같은 브랜치에 있다.
 코퍼스 `/Users/shinyoohag/omp-dori-sandbox/work/moonshot-corpus/tree`
 (100,023 파일, 243 디렉터리, 논리 645,893,272 B — 1차와 같은 트리).
 실행 조건: `--mode fraud`, Python 3.12.12(`work/codex/rvf-254/.venv`), Rust 모듈 없음,
@@ -15,44 +19,50 @@
 
 ## 1. 결과 요약
 
-두 항목을 각각 커밋했고, 각 커밋마다 **전/후 쌍 + 같은 코드 대조 쌍**을 전체 코퍼스에서 돌렸다.
-결정적 카운터:
+§7-1(`files` 단계 이중 open 통합)은 리뷰 수정 뒤에도 남아 PR의 성과다. §7-4(KakaoTalk finder
+재순회)는 리뷰 P2-1·P3-1 뒤 `f48f84d7`에서 되돌렸으므로(§2) 최종 코드의 성과가 아니다.
+아래는 base `cdf5acbe`와 최종 head `5eb26785`의 전체 코퍼스 결정적 카운터다(P1-1 수정
+`bdfbacb0`은 정상 경로의 open 수를 바꾸지 않는다 — §3).
 
-| 지표 | cdf5acbe (2차 시작) | f0251c26 (§7-4) | 435ca297 (§7-1) | 시작 대비 |
-|---|---|---|---|---|
-| open 시도 전체 | 419,008 | 419,010 | 334,998 | **−84,010 (−20.1%)** |
-| 그중 증거 경로 open | 417,370 | 417,370 | 333,363 | **−84,007 (−20.1%)** |
-| 반복 open(같은 경로 재open) | 318,280 | 318,282 | 234,270 | −84,010 |
-| `os.scandir` | 4,750 | 1,844 | 1,850 | **−2,900 (−61.1%)** |
-| `os.stat` | 358,424 | 358,354 | 358,350 | −74 |
-| `os.lstat` | 456,732 | 456,742 | 456,742 | +10 |
-| Python 읽기(바이트) | 5,195,940,788 | 5,195,932,737 | 5,200,142,910 | +4.2 MB (+0.08%) |
-| `files` 단계 증거 open | 192,228 | 192,228 | **108,221** | **−84,007 (−43.7%)** |
-| 벽 초 / CPU 초 | 595.2 / 490.4 | 525.0 / 482.5 | 516.1 / 479.9 | 참고용(아래) |
+| 지표 | cdf5acbe (2차 시작) | 최종 head `5eb26785` | 시작 대비 |
+|---|---|---|---|
+| open 시도 전체 | 418,958 | 326,956 | **−92,002 (−22.0%)** |
+| 그중 증거 경로 open | 417,370 | 325,365 | **−92,005 (−22.0%)** |
+| 반복 open(같은 경로 재open) | 318,230 | 226,228 | −92,002 |
+| `files` 단계 증거 open | 192,228 | **100,223** | **−92,005 (−47.9%)** |
+| `artifacts` 단계 증거 open | 217,143 | 217,143 | 0 |
+| `docs` / `fingerprint` 증거 open | 3,001 / 4,998 | 3,001 / 4,998 | 0 / 0 |
+| `open_paths_distinct` | 100,726 | 100,726 | 0 |
+| Python 읽기(바이트) | 5,192,909,106 | 5,191,446,056 | −1,463,050 (−0.03%) |
+| `os.scandir` | 4,750 | 4,782 | +32 |
+| `os.stat` | 358,252 | 358,254 | +2 |
+| `os.lstat` | 452,060 | 452,070 | +10 |
+| 벽 초 / CPU 초 | 419.2 / 386.6 | 393.0 / 369.9 | 참고용 |
 
-같은 코드 대조 쌍(각 쌍의 after를 같은 조건에서 다시 실행):
+- 증거에서 파생된 필드(카테고리·시그니처·해시·중복 그룹·후보/inventory 행)는 base와
+  최종 head가 하나도 다르지 않다(§2·§3 동등성, §5).
+- scandir가 base 수준(4,750 → 4,782)으로 돌아온 것은 §7-4 되돌림의 대가다. 공유 스냅샷의
+  −2,900 scandir은 `rglob`의 행 집합을 바꾸지 않고는 유지할 수 없다는 것이 리뷰 결론이다.
+- 읽기 바이트가 1.46 MB 줄어든다: 모호 확장자 파일마다 probe 16 B + signature 4 KiB 대신
+  한 번의 4 KiB read가 되기 때문이다(약 92,000 × 16 B).
+- HDD 추정(1차와 같은 모델: open 횟수 × 10 ms + 논리 입력 645,893,272 B / 150 MB/s):
+  4,194 s → 3,274 s **(−920 s, −22.0%)**.
 
-| 쌍 | open 전체 | 증거 open | scandir | stat | lstat |
-|---|---|---|---|---|---|
-| §7-4 after 재실행 | 419,010 → 418,983 | 417,370 → **417,370** | 1,844 → 1,822 | 358,354 → 358,281 | 456,742 → 456,732 |
-| §7-1 after 재실행 | 334,998 → 335,030 | 333,363 → **333,363** | 1,850 → 1,850 | 358,350 → 358,409 | 456,742 → 456,742 |
-
-`open_attempts_evidence`는 같은 코드의 두 실행에서 **정확히 재현**된다(±0). 전체 open과 stat은
-heartbeat 스레드·리포트 단계 재읽기 때문에 ±30~80회(=±0.02%) 흔들린다. §7-1의 −84,007은 그
-흔들림의 약 1,000배다. 벽 초는 이 장비에서 지표가 아니다(같은 코드가 437.8 s부터 595.2 s까지
-나왔고, 계측 중 다른 레인이 전체 테스트 스위트를 돌리고 있었다).
-
-HDD 추정(1차와 같은 모델: 논리 입력 645,893,272 B / 150 MB/s + open 횟수 × 10 ms):
-§7-1 전 4,178 s → 후 3,338 s **(−840 s, −20.1%)** (전체 open 기준으로는 4,194 s → 3,354 s).
-§7-4는 open이 그대로라 이 모델에서는 변화가 없고, stat/lstat/scandir도 seek로 세는 변형
-모델에서만 −29 s다.
+각 항목은 §7-1을 `f0251c26` → `435ca297`(전/후), §7-4를 `cdf5acbe` → `f0251c26`(전/후)로
+쟀고, 같은 코드 대조 쌍(각 쌍의 after를 같은 조건에서 다시 실행)에서 `open_attempts_evidence`가
+**정확히 재현**됐다(±0). 리뷰 수정(`8d8f1c91`) 뒤 base `cdf5acbe`를 두 번 다시 돌려
+`open_attempts_evidence` 417,370·`files` 단계 192,228·scandir 4,750이 정확히 재현됨도
+확인했다(§5). 벽 초는 이 장비에서 지표가 아니다(같은 코드가 437.8 s부터 595.2 s까지 나왔고,
+계측 중 다른 레인이 전체 테스트 스위트를 돌리고 있었다).
 
 **리뷰 후속(2026-12-05).** 독립 리뷰 rvf-257이 §7-4와 §7-1의 P2/P3를 지적했고, 수정 레인
 fix-257(`speed/ds-io2-fix1`, `FIX-REPORT.md`)이 반영했다. §7-4의 KakaoTalk finder 교체는
 `root.rglob`으로 되돌렸다 — 공유 스냅샷은 루트 밖 파일 링크, `rapidtriage-run*` 폴더 안 파일,
 walk 뒤 생긴 파일을 빼서 `rglob`과 다른 경로 집합을 돌려준다(P2-1, P3-1). §7-1은 매직 탐침이
 필요한 확장자에서만 walk 중 헤드를 읽고(P2-2), PE `e_lfanew` seek를 한 open 안에 유지하도록
-(P3-3) 좁혔다. 위 표의 값은 그 수정 전 `435ca297`의 계측이다.
+(P3-3) 좁혔다. 재리뷰 rvf-257b가 §7-1의 읽기 실패 경로(P1-1)와 리터럴 링크 회귀 테스트
+(P3-2)를 더 지적했고, `bdfbacb0`이 실패 경로를 base 의미로 되돌렸다 — 정상 경로의 open 수는
+그대로다(§3).
 
 **1차 표와 절대값을 비교하지 않는다.** 1차 계측은 `bd68f7bd`(리뷰 수정 커밋 2개 이전)와
 `uv run --no-project` 인터프리터였고, 이번은 `cdf5acbe`(리뷰 수정 포함)와 `rvf-254/.venv`다.
@@ -65,9 +75,15 @@ walk 뒤 생긴 파일을 빼서 `rglob`과 다른 경로 집합을 돌려준다
 
 ---
 
-## 2. §7-4 제공자 재순회 (커밋 `f0251c26`)
+## 2. §7-4 제공자 재순회 (커밋 `f0251c26`, 이후 `f48f84d7`에서 되돌림)
 
-### 변경
+**이 항목은 최종 PR 코드에 없다.** 리뷰 rvf-257의 P2-1·P3-1이 공유 스냅샷이 `rglob`과 다른 행
+집합을 준다는 것을 보였고(루트 밖 파일 링크, `rapidtriage-run*` 폴더 안 파일, walk 뒤 생긴
+파일이 빠진다), 수정 커밋 `f48f84d7`이 네 finder와 `profile.dat` 조회를 `root.rglob`으로
+되돌렸다. 최종 head의 `kakaotalk.py`는 base `cdf5acbe`와 diff가 0줄이고, scandir는 base
+수준(4,750 → 4,782)이다. 아래 값은 되돌림 전 `f0251c26`에서의 계측이다.
+
+### 변경 (되돌림 전)
 
 `kakaotalk-memory` 제공자가 패턴 6개에 대해 파일마다 `root.rglob(...)`로 근거 트리 전체를 다시
 순회했다(`find_kakaotalk_key_store_files` ×2, `find_chatlog_databases` ×2,
@@ -85,7 +101,7 @@ walk 뒤 생긴 파일을 빼서 `rglob`과 다른 경로 집합을 돌려준다
 그래서 같은 항목의 실측 비용인 rglob 재순회를 공유 스냅샷으로 바꿨다 — 브리프가 허용한
 "공유 스냅샷 walk" 경로다.
 
-### 카운터 (전/후, 전체 코퍼스)
+### 카운터 (되돌림 전 커밋의 전/후, 전체 코퍼스)
 
 | 단계 | open 전/후 | 증거 open 전/후 | scandir 전/후 | stat 전/후 | lstat 전/후 | 읽기 MB 전/후 |
 |---|---|---|---|---|---|---|
@@ -125,9 +141,14 @@ walk 뒤 생긴 파일을 빼서 `rglob`과 다른 경로 집합을 돌려준다
 폴더 안이나 근거 루트 밖으로 나가는 링크가 없어 `iter_evidence_paths`의 가지치기·링크 가드가
 매치 집합을 바꾸지 않는다(가지치기는 `test_run_output_directory_is_not_searched`가 고정한다).
 
+⇒ 이 동등성 쌍이 통과한 것은 이 코퍼스에 루트 밖 파일 링크·`rapidtriage-run*` 폴더 안 파일·
+walk 뒤 생긴 파일이 없어서다. 리뷰의 합성 fixture에서는 `rglob`과 행 집합이 달라졌고, 그래서
+`f48f84d7`이 되돌렸다. `tests/test_kakaotalk_rglob_finders.py`가 최종 `rglob` 행 집합을 고정한다
+(base `cdf5acbe`에서 3 passed, 되돌림 전 `435ca297`에서 3 failed).
+
 ---
 
-## 3. §7-1 `files` 단계 이중 open 통합 (커밋 `435ca297`)
+## 3. §7-1 `files` 단계 이중 open 통합 (커밋 `435ca297`, `8d8f1c91`·`bdfbacb0` 수정)
 
 ### 변경
 
@@ -151,37 +172,74 @@ walk 뒤 생긴 파일을 빼서 `rglob`과 다른 경로 집합을 돌려준다
 4 KiB 헤드를 파일별로 기억하는 방식은 코퍼스에서 377 MB이라 쓰지 않았다 — 남기는 것은 판정
 결과뿐이다.
 
+**리뷰 수정(P2-2, 커밋 `8d8f1c91`).** 처음 판은 `signature_sink`가 있으면 확장자와 무관하게
+모든 파일에 `scan_file_head`를 불렀다. 그래서 inventory가 꺼진 좁은 호출(CLI `files --category`,
+timeline, incremental delta)이 base가 열지 않던 파일을 4 KiB 읽었고(atime까지 옮긴다), 동일 크기
+중복 해시 대상은 walk와 해시용 결합 읽기에서 두 번 열렸다. 지금은 매직 탐침이 필요한 확장자
+(`MAGIC_PROBE_EXTENSIONS` 또는 미지 확장자)에서만 walk 중 헤드를 읽고, 알려진 확장자는
+sink에 넣지 않아 서명 패스가 base대로 읽는다.
+
+**리뷰 수정(P3-3, 같은 커밋).** `read_current_head` 재호출 대신 `open_content` 한 open으로
+읽고 그 handle을 `category_magic_from_head`에 넘겨, `e_lfanew`가 4 KiB 창 밖이어도 파일을 다시
+열지 않는다(리뷰의 P3-3).
+
+**재리뷰 수정(P1-1, 커밋 `bdfbacb0`).** 병합 read의 실패를 하나의 `try`로 묶으면서 읽기 실패의
+의미가 base와 달라졌다. base는 탐침(16 B)과 서명 헤드(4 KiB)를 서로 다른 open으로 읽었으므로
+(a) 16 B 뒤·4 KiB 안의 EIO는 탐침 매직을 남기고 서명만 read-error가 되며, (b) `e_lfanew`(4 KiB
+밖)의 EIO는 서명을 head 바이트 그대로 남긴다. 이제 `scan_file_head`가 (b)의 seek 실패는 매직만
+잃고(내부 `except OSError`), read 자체가 실패하면 open이 성공했을 때만 base처럼 탐침을 다시
+읽는다. open이 아예 실패하면 base의 탐침도 같은 이유로 실패하므로 재시도를 하지 않아 open 수가
+base를 넘지 않는다. 정상(읽기 성공) 경로의 open 수는 변하지 않는다.
+
+**리뷰 수정(P3-2, 같은 커밋).** Python <3.12의 리터럴 패턴 캐시 분기
+(`_literal_matches_like_pathlib`)가 `directory / pattern`마다 실행 산출물 가지치기와
+`RootLinkGuard`를 적용하도록 고쳐, 캐시 on/off가 같은 행 집합을 준다. base의 캐시 분기는 루트
+밖으로 나가는 파일 링크를 포함했다(3.10/3.11 한정, 3.12는 이 분기를 쓰지 않는다). 회귀 테스트
+`test_cached_literal_pattern_drops_an_out_of_root_link`는 fixture의 `Users/c`에 루트 안 파일을
+하나 두어야 base에서 실패한다(재리뷰 P3-2가 이 사실을 지적했다).
+
 **게이트**: 컬렉션 인덱스가 있으면(인덱스는 이미 메모리 스냅샷에서 헤드를 답한다) 또는
 known-good 피드 인자가 있으면(피드가 후보 전체를 해시한다) 통합 경로를 쓰지 않고 1차 코드
-그대로 돈다. 해시 대상(동일 크기 중복 그룹)은 walk 시점에 알 수 없으므로 그 파일들은 1차의 결합
-읽기(`hash_cache.read_head_and_hashes`)로 그대로 처리한다 — 1차의 해시 결합은 유지된다.
+그대로 돈다. 알려진 확장자의 동일 크기 중복 후보는 walk에서 헤드를 읽지 않으므로(P2-2)
+그 파일들은 1차의 결합 읽기(`hash_cache.read_head_and_hashes`)로 해시된다 — 1차의 해시 결합은
+유지된다.
 
 ### 카운터 (전/후, 전체 코퍼스)
 
-| 단계 | open 전/후 | 증거 open 전/후 | scandir 전/후 | stat 전/후 | lstat 전/후 | 읽기 MB 전/후 |
-|---|---|---|---|---|---|---|
-| files | **192,236/108,229** | **192,228/108,221** | 244/244 | 24,048/24,043 | 175,940/175,940 | 107.4/111.5 |
-| artifacts | 217,636/217,644 | 217,143/217,143 | 1,106/1,106 | 281,632/281,633 | 267,318/267,318 | 2,017.3/2,017.3 |
-| 합계 | **419,004/334,998** | **417,370/333,363** | 1,822/1,850 | 358,384/358,350 | 456,732/456,742 | 5,195.9/5,200.1 |
+| 지표 | cdf5acbe | 최종 head `5eb26785` | delta |
+|---|---|---|---|
+| `files` 단계 증거 open | 192,228 | **100,223** | **−92,005 (−47.9%)** |
+| `artifacts` 단계 증거 open | 217,143 | 217,143 | 0 |
+| 증거 경로 open 합계 | 417,370 | 325,365 | −92,005 (−22.0%) |
+| open 시도 합계 | 418,958 | 326,956 | −92,002 |
+| 반복 open(같은 경로 재open) | 318,230 | 226,228 | −92,002 |
+| Python 읽기(바이트) | 5,192,909,106 | 5,191,446,056 | −1,463,050 (−0.03%) |
 
-읽기 바이트가 4.2 MB 늘어난다: 중복 해시 대상(7,998개, 대부분 작은 파일)은 해시를 위해
-4 KiB 헤드를 한 번 더 읽는다(1차 결합 읽기 유지의 대가). open −84,007 대비 무시할 수 있는
-증가다(HDD 모델에서 4 MB ≈ 0.03 s vs open ≈ 840 s).
+읽기 바이트가 1.46 MB 줄어든다: 모호 확장자 파일마다 probe 16 B + signature 4 KiB 대신 한 번의
+4 KiB read가 되기 때문이다(약 92,000 × 16 B). 초기 판(`435ca297`)이 4.2 MB 늘렸던 것은 P2-2
+이전에 알려진 확장자의 중복 해시 대상까지 walk에서 읽었기 때문이고, P2-2가 그 open들을 없앴다.
 
-`files` 단계 단독 비교(계측기와 무관하게 `collection_index.open_content` 호출을 센 값,
-`run_files_scan` 한 번, fraud 카테고리, 100,023 파일): 헤드 open **192,228 → 108,221**
-(−84,007, −43.7%), 시그니처 프로파일·제외 사유·중복 해시 프로파일 동일, 후보 8,012행 +
-inventory 92,011행의 `file_signature` **100% 일치**, 지문/중복 통계 동일.
+`files` 단계 증거 open은 `tools/perf/run_io.py`의 단계별 카운터로 **192,228 → 100,223**
+(−92,005, −47.9%)이다. 합성 fixture에서 `run_files_scan`을 직접 비교하면(리뷰 재현
+`files_equivalence.py`·`perf_opens.py`) payload가 base와 `jq -S` 동일하고, 증거 open은
+755/546/347/539/519 → 750/541/347/444/449로 전부 base 이하다(§5). 즉 후보·inventory 행의
+카테고리와 `file_signature` 판정이 같다.
 
 ### 동등성
 
-(A) `f0251c26` vs `435ca297`, (B) `435ca297`를 두 번. §7-4와 같은 방법.
+(A) base `cdf5acbe` vs 최종 head, (B) base `cdf5acbe`를 같은 조건에서 두 번(대조군). 방법은
+§7-4와 같다(같은 절대 출력 경로, 같은 코퍼스, 실행 사이 atime 고정, `compare-trees.py`).
 
-두 쌍 모두 다른 파일은 **같은 9개**이고 파일 집합이 동일하다. (A)만의 추가 필드 경로는 §7-4와
-마찬가지로 `rapidtriage-run-audit.json`의 `tool_build.package_source_sha256` 1개뿐이고,
-그 밖의 필드 경로 집합은 (A)·(B)가 완전히 동일하다(§2 동등성 절의 목록과 같다).
+(A)에서 다른 파일은 6개다: `rapidtriage-files.json`, `rapidtriage-run-audit.json`,
+`rapidtriage-run-checkpoints.json`, `rapidtriage-run-progress.json`,
+`rapidtriage-run-summary.json`, `rapidtriage-sqlite-fts-optimization.json`.
+`rapidtriage-files.json`은 `SOURCE_FILE_ATIME`(직전 실행이 읽으면서 옮긴 호스트 시각)만 다르고,
+나머지는 `package_source_sha256`(코드가 다르므로), 출력 파일의 호스트 mtime, 그 sha/size를
+chain한 해시·`_owner.pid`만 다르다. 증거에서 파생된 필드(카테고리·시그니처·해시·중복 그룹·
+후보/inventory 행)는 하나도 다르지 않다.
 
-⇒ §7-1은 증거 산출물을 바꾸지 않는다.
+(B) 대조군도 digest 기준 **정확히 같은 6개** 파일에서만 달라진다. ⇒ §7-1은 증거 산출물을
+바꾸지 않는다.
 
 ---
 
@@ -199,26 +257,28 @@ inventory 92,011행의 `file_signature` **100% 일치**, 지문/중복 통계 �
 ## 5. 검증한 것 / 하지 않은 것
 
 한 것:
-- 전체 코퍼스 계측 **4회**(§7-4 전/후 + 대조, §7-1 전/후 + 대조). 각 쌍의 `compare-trees.py`로
-  129개 출력 파일의 전 필드 비교와 필드 경로 집합 비교(A vs B).
-- `run_files_scan` 직접 비교(100,023 파일, fraud 카테고리, `open_content` 호출 계수):
-  §3 참조.
-- 스코프 테스트 320개 통과: `test_collect_files_head_scan`(신규 6), `test_kakaotalk_tree_paths`
-  (신규 7), `test_parser_quality_core`, `test_parser_quality_prefetch_lnk`,
-  `test_rapidtriage_hash_cache_combined_read`, `test_rapidtriage_files*`,
-  `test_rapidtriage_recovery_kinds`, `test_rapidtriage_stage5_performance`,
-  `test_collect_changed_object`, `test_collect_inventory_metadata`, `test_collect_io_errors`,
-  `test_collect_paths`, `test_collect_sorted_paths`, `test_collect_hash_tasks`,
-  `test_r6_s2_backend_review`, `test_collect_parity`(legacy vs indexed),
-  `test_rapidtriage_windows_artifacts_collectors`, `test_rapidtriage_evidence_path_cache`,
-  `test_rapidtriage_incremental`, `test_d30_folder_feeds`, `test_d30_approved_files`,
-  `test_d14_artefacts`, `test_d16_run`, `test_run_stage_progress`, `test_rapidtriage_web_static`,
-  `test_kakaotalk_*`, `test_r2_m2_kakaotalk_outlook`.
-- 전체 파이썬 테스트 스위트 `python -m unittest discover -s tests`: **4345개, 실패 0**
-  (skipped 174, expected failures 40). 오류 2개는 `tests/test_garden_python.py`의 ruff 게이트
-  테스트로, `rvf-254/.venv`에 `ruff` 실행 파일이 없어(`python -m ruff` → `RuffNotFound`) 나는
-  환경 오류다. §7-4-only 워크트리(`/tmp/speed-ds2-io1`)에서 같은 2개가 같은 이유로 실패하는 것을
-  확인했다 — 변경과 무관.
+- 전체 코퍼스 계측: §7-4 전/후 + 대조(3회), §7-1 전/후 + 대조(3회), 리뷰 수정 뒤 base 2회 +
+  최종 head 1회(§3 동등성; base 두 번의 결정적 카운터가 정확히 재현됐다). 각 쌍의
+  `compare-trees.py`로 129개 출력 파일의 전 필드 비교와 필드 경로 집합 비교(A vs B).
+- 리뷰 재현: `rvf-257-repro` 5종(`kakao_finders.py`, `kakao_inspect.py`,
+  `literal_path_py311.py`, `files_equivalence.py`, `perf_opens.py`)과 `rvf-257b-repro` 2종
+  (`eio_partial_read.py`, `literal_guard_test_strength.py`)을 base·최종 head 트리에서 다시 돌렸다.
+  `kakao_finders`·`kakao_inspect` JSON은 바이트 동일, `perf_opens`는 양쪽 10/120,
+  `files_equivalence`는 5개 시나리오 payload가 `jq -S` 동일이고 증거 open은
+  755/546/347/539/519 → 750/541/347/444/449로 base 이하, `eio_partial_read`는 기본·카테고리
+  한정 호출 모두 base와 바이트 동일이다(§3). `literal_guard_test_strength`·`literal_path_py311`은
+  리터럴 캐시가 루트 밖 링크를 제외하는 의도된 차이 하나뿐이다(§3 P3-2, 3.10/3.11 한정).
+- 회귀 테스트가 수정 전 코드에서 실제로 실패하는지 확인: EIO 부분 읽기 테스트는
+  `5eb26785`에서 실패(1 failed), 리터럴 링크 테스트는 base `cdf5acbe`에서 실패(1 failed).
+- 스코프 테스트: `test_collect_files_head_scan`(10) + `test_kakaotalk_rglob_finders`(3) +
+  `test_rapidtriage_evidence_path_cache`(14) = 27 passed. 재리뷰 rvf-257b의 영향 모듈 75개
+  subset은 914 passed / 14 skipped / 34 xfailed(66.6 s), 이 레인이 같은 취지의 59개 파일 subset
+  + `tests/invariants`를 수정 뒤 다시 돌려 825 passed / 11 skipped / 34 xfailed(62.0 s).
+- 전체 파이썬 테스트 스위트 `python -m unittest discover -s tests`(리뷰 수정 전): **4345개,
+  실패 0**(skipped 174, expected failures 40). 오류 2개는 `tests/test_garden_python.py`의 ruff
+  게이트 테스트로, `rvf-254/.venv`에 `ruff` 실행 파일이 없어(`python -m ruff` → `RuffNotFound`)
+  나는 환경 오류다. §7-4-only 워크트리(`/tmp/speed-ds2-io1`)에서 같은 2개가 같은 이유로 실패하는
+  것을 확인했다 — 변경과 무관.
 - `ruff check rapidtriage tests scripts`(ruff 0.16.10), `scripts/check_comments.py --base cdf5acbe`,
   `git diff --check`.
 
@@ -235,13 +295,17 @@ inventory 92,011행의 `file_signature` **100% 일치**, 지문/중복 통계 �
 
 ## 6. 남은 병목과 다음 사람에게
 
-1. `files` 단계는 이제 파일당 1회 연다(192,228 → 108,221). 남은 것은 (a) 해시 대상 7,998건의
-   두 번째 open(1차 결합 읽기), (b) `windows-filesystem`이 같은 4 KiB 헤드를 다시 읽는 몫
-   (§7-3 컬렉션 인덱스가 푸는 문제), (c) `pagefile.sys` 다중 스캔(§7-2, 메이린).
-2. `artifacts` 단계 scandir는 4,034 → 1,106. 남은 1,106 중 488은 공유 스냅샷을 만드는 최초
-   호출(`windows-os-account`의 `iter_evidence_paths(root, "*.reg")`), 244는
-   `sorted_evidence_files` 최초 채우기, 나머지는 제공자별 자체 walk다(`recent-files` 195는
-   `rglob("*.lnk")` 2회를 부분 루트에서 직접 돌린 몫).
+1. `files` 단계는 이제 탐침이 필요한 파일당 1회 연다(192,228 → 100,223). 남은 것은
+   (a) 해시 대상의 두 번째 open(1차 결합 읽기), (b) `windows-filesystem`이 같은 4 KiB 헤드를
+   다시 읽는 몫(§7-3 컬렉션 인덱스가 푸는 문제), (c) `pagefile.sys` 다중 스캔(§7-2, 메이린).
+2. `artifacts` 단계 scandir는 §7-4 되돌림으로 base 수준(최종 4,782, base 4,750; +32는 실행
+   간 변동)으로 돌아왔다. base의 내역은 `kakaotalk-memory`의 `rglob` 재순회 2,929 +
+   제공자별 walk다: `windows-os-account` 732
+   = 488(공유 스냅샷을 만드는 최초 호출) + 244(`sorted_evidence_files` 최초 채우기),
+   `recent-files` 195, `macos-unified-log` 170. `recent-files`는 `rglob("*.lnk")`를 부분 루트에서
+   2회 직접 돌려 스냅샷을 우회한다(제공자 단독 실측). `iter_evidence_paths`로 바꾸면 줄지만 실행
+   산출물 가지치기·링크 가드라는 의미 변화가 붙고, 얻는 것은 이 단계 syscall의 0.3% 미만이라
+   "equally simple"에 해당하지 않는다고 보고 손대지 않았다 — 이 판단은 §7-4 되돌림 뒤에도 같다.
 3. `is_near_kakaotalk_evidence`의 파일별 `iterdir()` 메모이제이션은 이 코퍼스에서 실행되지
    않는다(원시 덤프 접미사 0개). 실제 코퍼스에 `.dmp`/`.raw`가 있으면 다시 볼 가치가 있다.
 4. 측정 원본과 비교 헬퍼는 이 워크트리에만 있고 저장소 트리에는 없다: `output/`은 `.gitignore`
@@ -257,12 +321,16 @@ inventory 92,011행의 `file_signature` **100% 일치**, 지문/중복 통계 �
 
 | SHA | 브랜치 | 내용 |
 |---|---|---|
-| `f0251c26` | `speed/ds-io2` (PR #257) | §7-4: KakaoTalk finder 4종을 `iter_evidence_paths` 공유 스냅샷으로 (fix-257에서 되돌림) |
-| `435ca297` | `speed/ds-io2` (PR #257 head) | §7-1: 카테고리 매직과 서명 헤드를 한 번의 open으로 |
+| `f0251c26` | `speed/ds-io2` (PR #257) | §7-4: KakaoTalk finder 4종을 `iter_evidence_paths` 공유 스냅샷으로 — `f48f84d7`에서 되돌림 |
+| `435ca297` | `speed/ds-io2` (PR #257) | §7-1: 카테고리 매직과 서명 헤드를 한 번의 open으로 |
 | `f478d6e0` | `speed/ds-io2-report` | 이 보고서(`SPEED-REPORT2.md`); `435ca297` 위에 있고 그 사본의 커밋 SHA 오류를 고친 판 |
+| `f48f84d7` | `speed/ds-io2` (PR #257) | 리뷰 P2-1·P3-1: KakaoTalk finder를 `root.rglob`으로 되돌림 + `test_kakaotalk_rglob_finders.py` |
+| `8d8f1c91` | `speed/ds-io2` (PR #257) | 리뷰 P2-2·P3-2·P3-3: walk 헤드 read 축소, `e_lfanew` 한 open, 리터럴 캐시 링크 가드 |
+| `5eb26785` | `speed/ds-io2` (PR #257) | 병합 read 주석 정정(동작 변화 없음) |
+| `e37514d4` | `speed/ds-io2-report` | 이 보고서의 사실 정정(커밋 수·브랜치·미추적 계측 도구) |
+| `bdfbacb0` | `speed/ds-io2` (PR #257, 로컬 head) | 재리뷰 P1-1·P3-2: 병합 read 실패 경로를 base 의미로, 리터럴 링크 회귀 테스트 강화 |
 
-위 코드 커밋 2개가 PR #257 head `435ca297`(`origin/speed/ds-io2`)를 이룬다. 이 보고서는 그 위의
-`f478d6e0`(`origin/speed/ds-io2-report`)에 담겼고, 같은 파일이 `435ca297`의 트리에도 들어 있다
-(리뷰가 지적한 커밋 SHA 오류를 담은 판). 저장소 루트에 속도 측정 보고서를 두는 관례가 없으면
-(1차 `SPEED-REPORT.md`는 트리에 없다) PR에서 빼는 결정은 리드 몫이다. 문서 자체의 SHA를 적으면
-자기참조가 되므로 적지 않는다.
+위 코드 커밋 6개가 PR #257을 이루고 로컬 head는 `bdfbacb0`이다(`origin/speed/ds-io2`는 아직
+`5eb26785`). 이 보고서는 `origin/speed/ds-io2-report` 계열(`f478d6e0`, `e37514d4` + 이번 갱신)에
+담겼고, 같은 파일의 오류판(`f478d6e0` 시점)이 PR 트리에도 들어 있다 — PR에서 보고서를 빼거나
+수정판으로 바꾸는 결정은 리드 몫이다. 문서 자체의 SHA를 적으면 자기참조가 되므로 적지 않는다.
