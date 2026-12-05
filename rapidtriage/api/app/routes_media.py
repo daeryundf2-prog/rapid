@@ -175,12 +175,8 @@ def build_media_router(
             source_path = resolve_allowed_source_file(store, run_id, raw, allow_directory=True, **row_ref)
         if source_path.is_dir():
             return build_directory_preview(run_id, source_path)
-        payload = build_source_preview(run_id, source_path)
-        if document is not None and search_build is not None:
-            address = indexed_document_query(search_build, locator)
-            payload["download_url"] = f"/api/runs/{run_id}/source-file?{address}"
-            payload["metadata_url"] = f"/api/runs/{run_id}/source-metadata?{address}"
-            payload["search_url"] = f"/api/runs/{run_id}/source-search?{address}"
+        address = indexed_document_query(search_build, locator) if document is not None and search_build else None
+        payload = build_source_preview(run_id, source_path, source_query=address)
         image = payload.get("image")
         sidecar = (image.get("ocr_sidecar") or {}) if isinstance(image, dict) else {}
         if isinstance(image, dict) and (not sidecar.get("text") or sidecar.get("match") == "stem"):

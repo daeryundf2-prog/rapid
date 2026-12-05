@@ -2,13 +2,11 @@
 
 from __future__ import annotations
 
-import os
 import sqlite3
 from collections.abc import Mapping
 from contextlib import closing
 from itertools import islice
 from pathlib import Path
-from stat import S_ISREG
 from typing import TypeVar
 
 from ..case_db.helpers import stable_payload_sha256
@@ -16,21 +14,6 @@ from ..json_stream import iter_array_items
 from .schema import open_read_only
 
 T = TypeVar("T")
-
-
-def document_file_revision(stat: os.stat_result) -> str | None:
-    if not S_ISREG(stat.st_mode):
-        return None
-    return ":".join(map(str, (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)))
-
-
-def candidate_file_revision(path: Path) -> str | None:
-    if not path.is_absolute():
-        return None
-    try:
-        return document_file_revision(path.stat())
-    except OSError:
-        return None
 
 
 def remember_document_source(

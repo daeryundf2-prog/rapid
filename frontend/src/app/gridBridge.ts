@@ -190,6 +190,8 @@ export function connectGridToShell(): () => void {
     const selectedNow = grid.selectionPulse !== prev.selectionPulse;
     if ((grid.target !== prev.target || grid.focusedRow !== prev.focusedRow || selectedNow) && grid.target) {
       const row = grid.focusedRow ?? null;
+      // WHY: Palette opens happen outside #main; the explicit selection pulse keeps the evidence URL in sync.
+      const syncUrl = selectedNow || userTouchedGrid;
       const savedBuild = app.route.indexBuildId;
       const differentBuild =
         app.route.collection === "search" &&
@@ -197,7 +199,7 @@ export function connectGridToShell(): () => void {
         app.route.row.source === "docs" &&
         savedBuild !== grid.target.indexBuildId;
       const pendingDeepLink =
-        !userTouchedGrid &&
+        !syncUrl &&
         app.route.row !== undefined &&
         // A search hit keeps its own collection in its ref (files, artifacts, …).
         (app.route.row.collection === app.route.collection || app.route.collection === "search") &&
@@ -205,9 +207,9 @@ export function connectGridToShell(): () => void {
       if (pendingDeepLink || (!selectedNow && differentBuild)) {
         // Auto-focus of row 0 before the grid restores the `row=` deep link: ignore it.
       } else if (targetKey(grid.target) !== targetKey(app.viewerTarget)) {
-        app.setViewerTarget(grid.target, { row, syncUrl: userTouchedGrid });
+        app.setViewerTarget(grid.target, { row, syncUrl });
       } else if (
-        userTouchedGrid &&
+        syncUrl &&
         (rowKey(app.route.row) !== rowKey(grid.target.ref) ||
           app.route.indexBuildId !== grid.target.indexBuildId)
       ) {

@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { DEFAULT_SEARCH_OPTIONS } from "../api/keywordPacks";
 import type { GridRow } from "../contracts/collection";
+import type { ViewerMode } from "../contracts/viewer";
 import { useSearchState } from "../features/case/searchState";
 import { useGridLocalStore } from "../features/grid/adapter";
+import { buildViewerTarget } from "../features/grid/gridCommands";
 import { parseHash } from "../router";
 import { resetAppStore, useAppStore } from "../state/store";
 import { connectGridToShell, searchSpec } from "./gridBridge";
@@ -25,14 +27,8 @@ function row(locator: string): GridRow {
   };
 }
 
-function publish(r: GridRow, selected = false) {
-  useGridLocalStore
-    .getState()
-    .publishFocusedRow(
-      r,
-      { ref: r.ref, runId: "r1", sourcePath: r.sourcePath, indexBuildId: r.indexBuildId },
-      selected,
-    );
+function publish(r: GridRow, selected = false, mode?: ViewerMode) {
+  useGridLocalStore.getState().publishFocusedRow(r, buildViewerTarget("r1", r, mode), selected);
 }
 
 let off: () => void;
@@ -88,34 +84,42 @@ describe("gridBridge automatic first row", () => {
     });
   });
 
-  it("keeps the saved document build when a new build reuses the same search locator", () => {
-    const ref = { collection: "docs", source: "docs", locator: "/candidates/0" } as const;
-    const saved = "a".repeat(16);
-    const replacement = "b".repeat(16);
-    s().navigate({ runId: "r1", collection: "search", row: ref, indexBuildId: saved });
-    s().syncRouteFromLocation(parseHash(window.location.hash));
-    const other = { ...row(ref.locator), ref, indexBuildId: replacement };
-    publish(other);
-    expect(s().viewerTarget?.indexBuildId).toBe(saved);
-    expect(s().viewerRow).toBeNull();
+  it.each([
+    { scenario: "the saved build at the same locator", locator: "/candidates/0", saved: "a".repeat(16) },
+    { scenario: "the saved build at a different locator", locator: "/candidates/9", saved: "a".repeat(16) },
+    { scenario: "a legacy link without a build", locator: "/candidates/0", saved: undefined },
+  ])(
+    "preserves $scenario on auto-focus, but writes an explicit Hex open outside #main",
+    ({ locator, saved }) => {
+      const ref = { collection: "docs", source: "docs", locator } as const;
+      const replacement = "b".repeat(16);
+      s().navigate({ runId: "r1", collection: "search", row: ref, indexBuildId: saved });
+      const selectedRef = { ...ref, locator: "/candidates/0" };
+      const other = { ...row(selectedRef.locator), ref: selectedRef, indexBuildId: replacement };
 
-    const main = document.createElement("main");
-    main.id = "main";
-    document.body.appendChild(main);
-    try {
-      main.dispatchEvent(new Event("pointerdown", { bubbles: true }));
-      publish(other, true);
-      expect(s().viewerRow?.sourcePath).toBe(other.sourcePath);
-      expect(parseHash(window.location.hash).indexBuildId).toBe(replacement);
+      publish(other);
+      expect(s().viewerTarget?.ref).toEqual(ref);
+      expect(s().viewerTarget?.indexBuildId).toBe(saved);
+      expect(s().viewerRow).toBeNull();
+      expect(parseHash(window.location.hash).row).toEqual(ref);
+      expect(parseHash(window.location.hash).indexBuildId).toBe(saved);
+
+      publish(other, true, "hex");
+      expect(s().viewerTarget).toMatchObject({
+        ref: selectedRef,
+        indexBuildId: replacement,
+        preferredMode: "hex",
+      });
+      expect(s().viewerRow).toEqual(other);
+      expect(parseHash(window.location.hash)).toMatchObject({ row: selectedRef, indexBuildId: replacement });
+
       publish({ ...other, indexBuildId: "c".repeat(16) });
-      expect(parseHash(window.location.hash).indexBuildId).toBe(replacement);
       expect(s().viewerTarget?.indexBuildId).toBe(replacement);
+      expect(parseHash(window.location.hash).indexBuildId).toBe(replacement);
       s().openCollection("search", { q: "invoice" });
       expect(parseHash(window.location.hash).indexBuildId).toBe(replacement);
-    } finally {
-      main.remove();
-    }
-  });
+    },
+  );
 
   it("keeps the viewer's new routed row when the grid refreshes its previously selected row", () => {
     s().navigate({ runId: "r1", collection: "files" });

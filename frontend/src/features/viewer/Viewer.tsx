@@ -115,6 +115,7 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
   const preview = previewState.status === "ok" ? previewState.data : null;
   const sourcePending = indexed && previewState.status === "loading";
   const sourceError = indexed ? (previewState.error ?? (source === null ? NO_SEARCH_BUILD : null)) : null;
+  const availableSource = indexed && !preview ? null : source;
 
   // ---- hashes (on demand; automatic for small files) ----------------------
   const [hashed, setHashed] = useState<{
@@ -135,12 +136,12 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
   const hashPromise = useRef<{ key: string; promise: Promise<string | null> } | null>(null);
 
   const ensureSha256 = useCallback(async (): Promise<string | null> => {
-    if (!fileKey || source === null || sourceError) return null;
+    if (!fileKey || availableSource === null) return null;
     if (!indexed && freeSha && !preview?.container_path) return freeSha;
     if (!indexed && hashedForFile?.data?.hashes?.sha256) return hashedForFile.data.hashes.sha256;
     if (hashPromise.current?.key === fileKey) return hashPromise.current.promise;
     setHashed({ key: fileKey, data: null, busy: true });
-    const promise = fetchSourceMetadata(runId, source, { hash: true })
+    const promise = fetchSourceMetadata(runId, availableSource, { hash: true })
       .then(
         (data) => {
           setHashed({ key: fileKey, data, busy: false });
@@ -156,7 +157,7 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
       });
     hashPromise.current = { key: fileKey, promise };
     return promise;
-  }, [fileKey, source, sourceError, runId, freeSha, preview?.container_path, hashedForFile, indexed]);
+  }, [fileKey, availableSource, runId, freeSha, preview?.container_path, hashedForFile, indexed]);
 
   const metaSize = metaState.status === "ok" ? metaState.data.size : null;
 
@@ -171,7 +172,7 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
     if (!target || sourcePending) return;
     if (sourceError) {
       announce(`원본을 불러오지 못했습니다: ${sourceError}`);
-    } else if (!target.sourcePath) {
+    } else if (!indexed && !target.sourcePath) {
       announce(`원본 파일이 없는 행입니다: ${target.ref.locator}`);
     } else if (target.isDirectory) {
       announce(`디렉터리입니다: ${target.sourcePath}`);
@@ -180,18 +181,18 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
     } else if (previewState.status === "error") {
       announce(`원본을 불러오지 못했습니다: ${previewState.error}`);
     }
-  }, [target, previewState, sourceError, sourcePending]);
+  }, [target, previewState, sourceError, sourcePending, indexed]);
 
   // ---- modes --------------------------------------------------------------
   const { modes, best } = useMemo(
     () =>
       resolveModes({
-        target: indexed && sourceError && target ? { ...target, sourcePath: null } : target,
+        target,
         preview,
         previewError: indexed ? null : previewState.error,
-        loading: sourcePending || previewState.status === "loading",
+        loading: previewState.status === "loading",
       }),
-    [target, preview, previewState, indexed, sourceError, sourcePending],
+    [target, preview, previewState, indexed],
   );
   const { mode: routeMode, setMode: setRouteMode } = useViewerRouteMode();
   // The chosen tab lives in the viewer session so a remount (stage switch) keeps it.
@@ -230,9 +231,9 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
   const metaShown = userChoice === "meta" || (userChoice === null && best === "meta" && previewSettled);
   // biome-ignore lint/correctness/useExhaustiveDependencies: hash once per file, when 메타 is shown
   useEffect(() => {
-    if (!metaShown) return;
+    if (!metaShown || sourcePending) return;
     if (metaSize !== null && metaSize <= AUTO_HASH_MAX_BYTES) ensureSha256().catch(() => undefined);
-  }, [fileKey, metaSize, metaShown]);
+  }, [fileKey, metaSize, metaShown, sourcePending]);
   const selectMode = useCallback(
     (mode: ViewerMode) => {
       if (key) setUserMode({ key, mode });
@@ -267,9 +268,9 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
     getTarget: () => target,
     sourceReason: () => sourceError ?? (sourcePending ? "원본을 불러오는 중입니다" : undefined),
     openOriginal: async () => {
-      if (!target || source === null || sourceError) return;
+      if (!target || availableSource === null) return;
       try {
-        const blob = await fetchSourceBlob(target.runId, source);
+        const blob = await fetchSourceBlob(target.runId, availableSource);
         // Bytes only: were the link ever navigated instead of downloaded, an evidence HTML/SVG
         // would otherwise run as a document in the console's origin (a blob: URL shares it).
         const url = URL.createObjectURL(blob.slice(0, blob.size, "application/octet-stream"));
@@ -308,7 +309,7 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
     copyCitation: async () => {
       if (!target) return;
       try {
-        const sha = target.sourcePath ? await ensureSha256().catch(() => null) : null;
+        const sha = await ensureSha256().catch(() => null);
         // The case prefix (사건/증거) must be known first (the viewer window loads it on demand).
         await resolveCaseLink(target.runId);
         await writeClipboard(buildCitation({ ...target, highlight }, sha, row, currentTimezone()));
@@ -453,8 +454,6 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
     );
   };
 
-  const busy = sourcePending || previewState.status === "loading";
-
   // 레코드 요약 (F18): decoded-record rows open on 대상 · 시각 의미 · 증거 · 원본 위치.
   const sourceRecord = useSourceRecord(row, target?.runId ?? null);
   const headModel =
@@ -487,7 +486,7 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
       ref={regionRef}
       className="viewer"
       aria-label="원본 뷰어"
-      aria-busy={busy}
+      aria-busy={previewState.status === "loading"}
       tabIndex={-1}
       onKeyDown={onKeyDown}
     >
@@ -614,7 +613,7 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
         ) : (
           <ViewerBody
             target={target}
-            sourceAddress={sourceError ? null : source}
+            sourceAddress={availableSource}
             mode={activeMode}
             resolving={
               sourcePending || (previewState.status === "loading" && best === null && userChoice === null)

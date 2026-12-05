@@ -52,8 +52,9 @@ from ..artifact_profiles import (
     read_artifact_output_head,
     resolve_records_path,
 )
+from ..document_snapshot import candidate_file_revision
 from ..json_stream import JsonStreamError, iter_array_items
-from .document_sources import candidate_file_revision, remember_document_source
+from .document_sources import remember_document_source
 from .schema import (
     BUILDING_SUFFIX,
     FLATTEN_VERSION,
@@ -960,9 +961,9 @@ def extract_document_body(path: str, kind: str) -> tuple[str, bool] | None:
         source = Path(path)
         if not source.is_file() or source.stat().st_size > DOC_BODY_MAX_FILE_BYTES:
             return None
-        from ..docs import extract_text
+        from ..docs import extract_document_text
 
-        text = extract_text(source, kind)
+        text = extract_document_text(source, kind).text
         return text[:TEXT_MAX_CHARS], len(text) > TEXT_MAX_CHARS
     except Exception:  # extraction failures never stop the build
         return None

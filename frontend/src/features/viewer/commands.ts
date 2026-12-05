@@ -7,6 +7,7 @@ import { type Command, KEY_MAP } from "../../contracts/command";
 import type { MarkAction, ViewerTarget } from "../../contracts/viewer";
 import { citationDisabledReason } from "../case/caseLink";
 import { MARK_LABELS, MARK_ORDER, markDisabledReason } from "./citation";
+import { isIndexedDocument } from "./fileSource";
 import { REASONS } from "./modes";
 
 export const NO_TARGET_REASON = "뷰어에 표시된 행이 없습니다.";
@@ -50,14 +51,18 @@ export function buildViewerCommands(controller: ViewerController): Command[] {
     if (!target) return NO_TARGET_REASON;
     return target.sourcePath ? undefined : REASONS.noPath;
   };
-  const needsAvailablePath = () => needsPath() ?? controller.sourceReason();
+  const needsAvailableSource = () => {
+    const target = controller.getTarget();
+    if (!target) return NO_TARGET_REASON;
+    return target.sourcePath || isIndexedDocument(target) ? controller.sourceReason() : REASONS.noPath;
+  };
   const commands: Command[] = [
     {
       id: VIEWER_COMMAND_IDS.openOriginal,
       label: "원본 열기",
       group: "viewer",
       icon: "external",
-      disabledReason: needsAvailablePath,
+      disabledReason: needsAvailableSource,
       run: () => controller.openOriginal(),
     },
     {
@@ -65,7 +70,7 @@ export function buildViewerCommands(controller: ViewerController): Command[] {
       label: "해시 복사 (SHA-256)",
       group: "viewer",
       icon: "hash",
-      disabledReason: needsAvailablePath,
+      disabledReason: needsAvailableSource,
       run: () => controller.copyHash(),
     },
     {

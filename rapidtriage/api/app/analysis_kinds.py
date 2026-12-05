@@ -2531,7 +2531,7 @@ def run_search_index(ctx: AnalysisContext) -> None:
             analysis_ids=options.analysis_ids,
             hooks=hooks,
             domain_of=artifact_type_domain,
-            source_allowed=run_source_filter(ctx.scope.summary),
+            source_allowed=run_source_filter(ctx.scope.summary, require_run_roots=True),
             load_state=ANALYSIS_RUNNER.load_state,
         )
     except IndexSwapFailed as exc:

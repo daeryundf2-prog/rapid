@@ -67,7 +67,9 @@ def first_email_attachment_count(source_path: Path) -> int:
     return 0
 
 
-def build_email_preview(source_path: Path, suffix: str, *, run_id: str | None = None) -> dict[str, object]:
+def build_email_preview(
+    source_path: Path, suffix: str, *, run_id: str | None = None, source_query: str | None = None
+) -> dict[str, object]:
     try:
         sources, diagnostics = read_email_messages_with_diagnostics(source_path, suffix)
     except OSError as exc:
@@ -86,6 +88,7 @@ def build_email_preview(source_path: Path, suffix: str, *, run_id: str | None = 
         run_id=run_id,
         source_path=source_path,
         messages=summaries,
+        source_query=source_query,
     )
     conversation_manifest = build_email_conversation_manifest(
         source_path=source_path,
@@ -664,8 +667,9 @@ def email_attachment_package_profile(
     run_id: str | None,
     source_path: Path,
     messages: Sequence[Mapping[str, object]],
+    source_query: str | None = None,
 ) -> dict[str, object]:
-    quoted_path = quote(str(source_path))
+    query = source_query if source_query is not None else f"path={quote(str(source_path))}"
     links = []
     for message in messages:
         message_index = optional_int_for_api(message.get("index")) or 0
@@ -682,7 +686,7 @@ def email_attachment_package_profile(
                     "size": optional_int_for_api(attachment.get("size")) or 0,
                     "sha256": str(attachment.get("sha256") or ""),
                     "package_url": (
-                        f"/api/runs/{run_id}/source-email-attachment?path={quoted_path}&message_index={message_index}&attachment_index={attachment_index}"
+                        f"/api/runs/{run_id}/source-email-attachment?{query}&message_index={message_index}&attachment_index={attachment_index}"
                         if run_id and message_index and attachment_index
                         else None
                     ),

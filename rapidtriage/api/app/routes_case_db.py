@@ -376,17 +376,31 @@ def build_case_db_router(
                 search_build = target.get("search_build")
                 if search_build is None:
                     continue
-                if row["collection"] != "docs":
+                if row["target_type"] != "indexed_document":
                     raise HTTPException(status_code=422, detail="검색 색인 위치는 문서만 지원합니다.")
                 evidence = indexed_document(store, run_id, search_build, row["locator"])
                 stored = connection.execute(
-                    "SELECT f.path FROM indexed_document d JOIN file_record f ON f.id = d.file_record_id "
+                    "SELECT f.path, d.source_revision "
+                    "FROM indexed_document d JOIN file_record f ON f.id = d.file_record_id "
                     "WHERE d.id = ? AND d.case_id = ? AND f.case_id = d.case_id "
                     "AND f.evidence_source_id = d.evidence_source_id",
                     (row["target_id"], case_id),
                 ).fetchone()
-                if stored is None or Path(stored[0]) != evidence.recorded_path:
-                    raise HTTPException(status_code=409, detail="케이스 DB의 문서와 검색 색인의 원본이 일치하지 않습니다.")
+                mismatch = "케이스 DB의 문서와 검색 색인의 원본이 일치하지 않습니다."
+                if stored is not None and not stored[1]:
+                    raise HTTPException(
+                        status_code=409,
+                        detail="기존 케이스 DB에 문서 원본 버전이 없어 검색 결과에서 판정할 수 없습니다. "
+                        "기존 케이스의 문서 목록에서 확인하거나 최신 수집 결과에서 다시 검색하세요.",
+                    )
+                if stored is None:
+                    raise HTTPException(status_code=409, detail=mismatch)
+                try:
+                    linked = Path(stored[0]).resolve(strict=True)
+                except (OSError, ValueError, RuntimeError) as exc:
+                    raise HTTPException(status_code=409, detail=mismatch) from exc
+                if linked != evidence.path or stored[1] != evidence.revision:
+                    raise HTTPException(status_code=409, detail=mismatch)
             return resolved
 
 

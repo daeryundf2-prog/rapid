@@ -23,6 +23,7 @@ from pathlib import Path
 from ..case_db.database import CaseDatabase, iter_output_member
 from ..case_db.run_attribution import RUN_IMPORTED_ACTION, attributed_evidence_source_id
 from ..docs import extract_document_text
+from ..document_snapshot import DocumentSnapshot, candidate_file_revision
 
 CASE_DB_FILE_NAME = "rapidtriage-case.db"
 DOCS_TEXT_SPOOL_NAME = "rapidtriage-docs-text.tmp.jsonl"
@@ -52,10 +53,10 @@ def case_db_import_reporter(on_progress: Callable[[int, str], None]) -> Callable
 
 
 class DocumentTextSpool:
-    """Append-only JSONL spool of ``(path, text, extraction_error)`` rows.
+    """Append-only JSONL spool with the text and its source file revision.
 
-    The docs stage writes one line per candidate (via ``run_docs_search``'s
-    ``text_sink``); the persist step streams it back in the same order.
+    The docs stage writes one snapshot per candidate (via ``snapshot_sink``);
+    the persist step streams them back in the same order.
     """
 
     def __init__(self, path: Path) -> None:
@@ -73,27 +74,27 @@ class DocumentTextSpool:
             self._handle.close()
             self._handle = None
 
-    def write(self, path: str, text: str, extraction_error: str) -> None:
+    def write(self, snapshot: DocumentSnapshot) -> None:
         if self._handle is None:
             return
-        self._handle.write(json.dumps([path, text, extraction_error], ensure_ascii=False))
+        self._handle.write(json.dumps(snapshot, ensure_ascii=False))
         self._handle.write("\n")
         self.count += 1
 
 
-def iter_document_text_spool(path: Path) -> Iterator[tuple[str, str, str | None]]:
+def iter_document_text_spool(path: Path) -> Iterator[DocumentSnapshot]:
     with path.open("r", encoding="utf-8") as handle:
         for line in handle:
             if not line.strip():
                 continue
-            doc_path, text, error = json.loads(line)
-            yield str(doc_path), str(text), (str(error) if error else None)
+            doc_path, text, error, *revision = json.loads(line)
+            yield DocumentSnapshot(str(doc_path), str(text), str(error) if error else None, revision[0] if revision else None)
 
 
 def _previous_document_texts(connection: sqlite3.Connection, case_id: str, source_id: int) -> sqlite3.Cursor:
     return connection.execute(
         """
-        SELECT f.path, d.field_name, d.body, COALESCE(e.error, '') AS error
+        SELECT f.path, d.field_name, d.body, d.source_revision, COALESCE(e.error, '') AS error
         FROM indexed_document AS d
         LEFT JOIN file_record AS f ON f.id = d.file_record_id AND f.evidence_source_id = d.evidence_source_id
         LEFT JOIN (
@@ -108,7 +109,7 @@ def _previous_document_texts(connection: sqlite3.Connection, case_id: str, sourc
 
 def _resume_document_texts(
     outputs: Mapping[str, object], stored: Iterator[sqlite3.Row] | None,
-) -> Iterator[tuple[str, str, str]]:
+) -> Iterator[DocumentSnapshot]:
     """Recover the prior indexed text of a reused document or extract its current candidate."""
     for row in iter_output_member(outputs, "docs", "candidates"):
         if not isinstance(row, Mapping):
@@ -117,15 +118,17 @@ def _resume_document_texts(
         kind = str(row.get("kind") or "")
         previous = next(stored, None) if stored is not None else None
         if previous is not None and previous["path"] == str(path) and previous["field_name"] == kind:
-            yield str(path), previous["body"], previous["error"]
+            yield DocumentSnapshot(str(path), previous["body"], previous["error"], previous["source_revision"])
             continue
         try:
+            revision = candidate_file_revision(path)
             result = extract_document_text(path, kind)
         except Exception as exc:
-            yield str(path), "", f"{type(exc).__name__}: {exc}"
+            yield DocumentSnapshot(str(path), "", f"{type(exc).__name__}: {exc}", None)
         else:
             error = f"{result.status}: {result.reason}" if result.status in {"encrypted", "binary-rejected", "unsupported"} else ""
-            yield str(path), result.text, error
+            stable = result.status != "error" and candidate_file_revision(path) == revision
+            yield DocumentSnapshot(str(path), result.text, error or None, revision if stable else None)
 
 
 def remove_case_db_files(db_path: Path) -> None:

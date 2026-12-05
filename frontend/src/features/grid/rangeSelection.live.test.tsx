@@ -3,18 +3,23 @@ import { StrictMode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { LiveRegion } from "../../a11y";
 import { ANNOUNCE_DEBOUNCE_MS, ANNOUNCE_HOLD_MS, resetAnnouncer } from "../../a11y/announcer";
+import type { CollectionQuery } from "../../contracts/collection";
 import { useAppStore } from "../../state/store";
+import { resetSearchCursors } from "../search/rows";
 import { openStage } from "../stages/stages";
 import { useGridLocalStore } from "./adapter";
+import { collectionQueryKey } from "./collectionQueryKey";
 import { DataGrid } from "./DataGrid";
 import {
   filesHandler,
   installFetch,
+  jsonResponse,
   mockLayout,
   renderWithClient,
   resetGridStore,
   WAIT_FOR,
 } from "./testSupport";
+import { PAGE_SIZE } from "./useCollectionQuery";
 
 let restoreLayout: () => void;
 beforeEach(() => {
@@ -159,3 +164,139 @@ it.each([0, 160])("keeps the stage first when Shift+End follows it by %ims", asy
     vi.useRealTimers();
   }
 });
+
+const search: NonNullable<CollectionQuery["search"]> = { keywords: ["range-fixture"], mode: "exact" };
+const searchPages = collectionQueryKey(
+  "run-1",
+  { ref: { id: "search" }, search, offset: 0, limit: PAGE_SIZE },
+  PAGE_SIZE,
+);
+
+function renderIndexedHits(total: number, buildAt: (offset: number) => string | Promise<string>) {
+  resetSearchCursors();
+  useGridLocalStore.getState().setRoute({ collection: { id: "search" }, search });
+  installFetch({
+    "/search/query": async (_url, init) => {
+      const body: { page: { limit: number; cursor?: string } } = JSON.parse(String(init?.body));
+      const start = Number(body.page.cursor ?? 0);
+      const build = await buildAt(start);
+      const end = Math.min(start + body.page.limit, total);
+      return jsonResponse({
+        index: { build_id: build },
+        rows: Array.from({ length: end - start }, (_, i) => ({
+          doc_id: start + i,
+          collection: "docs",
+          locator: `/candidates/${start + i}`,
+          title: `${build}-${start + i}`,
+        })),
+        page: { next_cursor: end < total ? String(end) : null },
+      });
+    },
+  });
+  return renderWithClient(<DataGrid />);
+}
+
+it.each([
+  { gesture: "Shift-click", build: "A", selected: [0, 1, 2, 3, 4] },
+  { gesture: "Shift-click", build: "B", selected: [] },
+  { gesture: "Shift+End", build: "A", selected: [0, 1, 2, 3, 4] },
+  { gesture: "Shift+End", build: "B", selected: [] },
+])(
+  "$gesture applies a checkbox anchor from build A to build $build only if still valid",
+  async ({ gesture, build, selected }) => {
+    let currentBuild = "A";
+    const { client } = renderIndexedHits(5, () => currentBuild);
+    fireEvent.click(await screen.findByRole("checkbox", { name: "A-0 선택" }, WAIT_FOR));
+    const grid = screen.getByRole("grid");
+    fireEvent.keyDown(grid, { key: "ArrowDown" });
+
+    if (build !== currentBuild) {
+      currentBuild = build;
+      await act(() => client.invalidateQueries({ queryKey: searchPages }));
+      await screen.findByRole("checkbox", { name: `${build}-0 선택`, checked: false }, WAIT_FOR);
+    }
+    if (gesture === "Shift-click") {
+      fireEvent.mouseDown(screen.getByRole("row", { name: new RegExp(`${build}-4 선택`) }), {
+        shiftKey: true,
+      });
+    } else {
+      fireEvent.keyDown(grid, { key: "End", shiftKey: true });
+    }
+
+    expect(
+      screen.queryAllByRole("checkbox", { checked: true }).map((box) => box.getAttribute("aria-label")),
+    ).toEqual(selected.map((i) => `${build}-${i} 선택`));
+  },
+);
+
+it("keeps both existing checks when an additive range's anchor has moved", async () => {
+  const { client } = renderIndexedHits(5, () => "A");
+  fireEvent.click(await screen.findByRole("checkbox", { name: "A-0 선택" }, WAIT_FOR));
+  fireEvent.click(screen.getByRole("checkbox", { name: "A-4 선택" }));
+  const query = [...searchPages, "page", 0];
+  await act(async () => {
+    client.setQueryData<{ rows: readonly { title?: string }[] }>(query, (previous) =>
+      previous ? { ...previous, rows: [...previous.rows].reverse() } : undefined,
+    );
+  });
+  await waitFor(() => {
+    expect(screen.getAllByRole("checkbox", { name: /^A-/ })[0]?.getAttribute("aria-label")).toBe("A-4 선택");
+  }, WAIT_FOR);
+  fireEvent.mouseDown(screen.getByRole("row", { name: /A-0 선택/ }), { ctrlKey: true, shiftKey: true });
+  expect(
+    screen.queryAllByRole("checkbox", { checked: true }).map((box) => box.getAttribute("aria-label")),
+  ).toEqual(["A-4 선택", "A-0 선택"]);
+});
+
+it.each(["A", "B"])(
+  "fills a pending indexed range only when the returning middle page (build %s) matches the anchor",
+  async (middleBuild) => {
+    const total = PAGE_SIZE * 2 + 1;
+    let holdMiddle = false;
+    let release: (() => void) | undefined;
+    const laterPage = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const { client } = renderIndexedHits(total, async (offset) => {
+      if (!holdMiddle || offset !== PAGE_SIZE) return "A";
+      await laterPage;
+      return middleBuild;
+    });
+    const middlePage = [...searchPages, "page", 1];
+    const grid = screen.getByRole("grid");
+    try {
+      fireEvent.click(await screen.findByRole("checkbox", { name: "A-0 선택" }, WAIT_FOR));
+      await waitFor(() => {
+        expect(client.getQueryState(middlePage)?.status).toBe("success");
+        expect(screen.queryByTestId("grid-footer-loading")).toBeNull();
+      }, WAIT_FOR);
+
+      fireEvent.keyDown(grid, { key: "End" });
+      await waitFor(() => expect(grid.getAttribute("aria-rowcount")).toBe(String(total + 1)), WAIT_FOR);
+      await screen.findByRole("checkbox", { name: `A-${total - 2} 선택` }, WAIT_FOR);
+
+      // WHY: The pending range must encounter evidence from a page rebuilt after the original selection.
+      holdMiddle = true;
+      await act(async () => {
+        void client.resetQueries({ queryKey: middlePage, exact: true });
+      });
+      await waitFor(
+        () => expect(screen.queryByRole("checkbox", { name: `A-${total - 2} 선택` })).toBeNull(),
+        WAIT_FOR,
+      );
+      fireEvent.keyDown(grid, { key: "End", shiftKey: true });
+      expect(useGridLocalStore.getState().selectedKeys.size).toBe(PAGE_SIZE + 1);
+
+      fireEvent.keyDown(grid, { key: "ArrowUp" });
+      await act(async () => release?.());
+      await screen.findByRole("checkbox", { name: `${middleBuild}-${total - 2} 선택` }, WAIT_FOR);
+
+      const expected = Array.from({ length: total }, (_, i) => i)
+        .filter((i) => middleBuild === "A" || i < PAGE_SIZE || i === total - 1)
+        .map((i) => `docs:/candidates/${i}@A`);
+      expect([...useGridLocalStore.getState().selectedKeys]).toEqual(expected);
+    } finally {
+      release?.();
+    }
+  },
+);

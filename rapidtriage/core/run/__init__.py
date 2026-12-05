@@ -1176,7 +1176,7 @@ def _run_triage_stages(
                 rule_set=rule_set,
                 index_output=docs_index_path,
                 manifest=manifest_payload,
-                text_sink=spool.write,
+                snapshot_sink=spool.write,
                 on_progress=report_docs,
             )
 

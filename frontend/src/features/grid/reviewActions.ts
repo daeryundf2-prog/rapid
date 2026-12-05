@@ -27,6 +27,7 @@ import {
   type WrittenMark,
 } from "../review/markVersions";
 import { type ConflictChoice, conflictSentence, useReviewConflict } from "../review/reviewConflict";
+import { isIndexedDocument } from "../viewer/fileSource";
 import { baseName, currentTimezone, str } from "./columns/common";
 
 export type BatchAction = MarkAction | "tag" | "extract" | UnmarkAction;
@@ -197,6 +198,7 @@ export function reviewLocatorTarget(
 }
 
 export function reviewTargetOf(row: GridRow): ReviewBatchTarget | null {
+  if (isIndexedDocument(row) && !row.indexBuildId) return null;
   if (isCaseDbRow(row))
     return { target_type: str(row.fields.targetType), target_id: String(row.ref.caseDbId) };
   const located = reviewLocatorTarget(row);

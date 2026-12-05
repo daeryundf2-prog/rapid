@@ -1149,7 +1149,7 @@ export function MetaView({
           <p className="viewer-error">메타데이터를 불러오지 못했습니다: {metadataError}</p>
         ) : null}
       </section>
-      {target.sourcePath ? (
+      {target.sourcePath || onComputeHash ? (
         <section aria-label={isArtifact ? "컨테이너 파일 해시" : "파일 해시"}>
           <h3 className="viewer-subtitle">{isArtifact ? "컨테이너 파일 해시" : "파일 해시"}</h3>
           {hashes.sha256 ? (

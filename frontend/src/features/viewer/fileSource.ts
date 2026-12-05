@@ -3,7 +3,7 @@ import type { ViewerTarget } from "../../contracts/viewer";
 
 export const NO_SEARCH_BUILD = "검색 색인 정보를 확인할 수 없습니다. 검색을 다시 실행하세요.";
 
-export function isIndexedDocument(target: ViewerTarget | null): boolean {
+export function isIndexedDocument(target: Pick<ViewerTarget, "ref"> | null): boolean {
   return target?.ref.collection === "docs" && target.ref.source === "docs";
 }
 

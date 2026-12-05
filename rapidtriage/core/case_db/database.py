@@ -13,6 +13,7 @@ from pathlib import Path
 
 from ..artifact_profiles import iter_artifact_output_row_views
 from ..artifact_store import read_jsonl_artifacts, validate_artifact_record
+from ..document_snapshot import DocumentSnapshot, candidate_file_revision
 from ..json_stream import JsonStreamError, iter_array_items
 from ..recovery import (
     is_deleted_candidate_kind,
@@ -139,6 +140,7 @@ from .schema import (
     artifact_fts_is_external,
     assert_supported_existing_schema_version,
     ensure_case_exists,
+    ensure_column,
     get_schema_version,
     insert_document_trigram_row,
     list_tables,
@@ -568,7 +570,7 @@ class CaseDatabase:
         *,
         case_id: str,
         case_name: str | None = None,
-        document_texts: Iterable[tuple[str, str, str | None]] | None = None,
+        document_texts: Iterable[DocumentSnapshot | tuple[str, str, str | None]] | None = None,
         hash_files: bool = True,
         on_progress: ImportProgress | None = None,
         source_allowed: Callable[[str], bool] | None = None,
@@ -1970,7 +1972,7 @@ class CaseDatabase:
         evidence_source_id: int,
         outputs: Mapping[str, object],
         *,
-        document_texts: Iterable[tuple[str, str, str | None]] | None = None,
+        document_texts: Iterable[DocumentSnapshot | tuple[str, str, str | None]] | None = None,
         source_allowed: Callable[[str], bool] | None = None,
     ) -> int:
         rows = iter_output_member(outputs, "docs", "candidates")
@@ -1983,16 +1985,22 @@ class CaseDatabase:
                     continue
                 path = Path(str(row.get("path") or ""))
                 kind = str(row.get("kind") or "")
+                revision = None
                 supplied = next(texts, None) if texts is not None else None
                 if supplied is not None and supplied[0] == str(path):
                     body, extraction_error = supplied[1], supplied[2]
+                    if isinstance(supplied, DocumentSnapshot):
+                        revision = supplied.revision
                 else:
                     if supplied is not None:
                         texts = None  # out of step: extract the rest directly
                     if source_allowed is not None and not source_allowed(str(path)):
                         body, extraction_error = "", "document outside the run's allowed roots was not read"
                     else:
+                        before = candidate_file_revision(path)
                         body, extraction_error = safe_extract_text(path, kind)
+                        if not extraction_error and candidate_file_revision(path) == before:
+                            revision = before
                 # indexed_document is the content table of indexed_document_fts
                 # (external content): store NFC so the index, snippet() and
                 # 'rebuild' all see the same composed text (NFD Korean names).
@@ -2002,9 +2010,9 @@ class CaseDatabase:
                     """
                     INSERT INTO indexed_document (
                         citation_id, case_id, evidence_source_id, file_record_id, source_type, field_name,
-                        title, body, language, indexed_at
+                        title, body, language, indexed_at, source_revision
                     )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         citations.next(),
@@ -2017,6 +2025,7 @@ class CaseDatabase:
                         body,
                         "",
                         now_iso(),
+                        revision,
                     ),
                 )
                 connection.execute(
@@ -2711,6 +2720,13 @@ def _live_tag_ids(connection: sqlite3.Connection, case_id: str, raw_tag_ids: obj
 
 
 register_schema_extension(ensure_unique_review_mark_targets)
+
+
+def ensure_document_source_revision(connection: sqlite3.Connection) -> None:
+    ensure_column(connection, "indexed_document", "source_revision", "TEXT")
+
+
+register_schema_extension(ensure_document_source_revision)
 
 
 _FILE_TIME_ORIGINS_WITH_EVIDENCE_TIMES = {"filesystem", "listing"}

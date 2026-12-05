@@ -1,9 +1,10 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LiveRegion } from "../../a11y";
 import { resetAnnouncer } from "../../a11y/announcer";
 import type { GridRow } from "../../contracts/collection";
 import type { CommandContext } from "../../contracts/command";
+import { seedTarget } from "../../state/slices/route";
 import {
   getCommand,
   getViewerTarget,
@@ -116,6 +117,113 @@ async function show(
 }
 
 describe("indexed document source", () => {
+  it("restores content, download and hash from a saved non-first document without a display path", async () => {
+    const build = "b".repeat(16);
+    const locator = "/candidates/17";
+    const serverPath = "/synthetic/output/backing.txt";
+    const isSavedAddress = (url: URL) =>
+      url.searchParams.get("search_build") === build &&
+      url.searchParams.get("locator") === locator &&
+      !url.searchParams.has("path");
+    const denied = () => jsonResponse({ detail: "Wrong source address" }, 403);
+    let release = () => {};
+    let requested = false;
+    const heldPreview = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const content = "Verified saved document";
+    installFetch({
+      "source-preview": async (url) => {
+        requested = true;
+        await heldPreview;
+        return isSavedAddress(url)
+          ? preview({
+              path: serverPath,
+              name: "backing.txt",
+              extension: ".txt",
+              preview_type: "text",
+              text: content,
+            })
+          : denied();
+      },
+      "source-metadata": (url) =>
+        isSavedAddress(url)
+          ? metadata(serverPath, 64, url.searchParams.has("hash") ? SHA : undefined)
+          : denied(),
+      "source-file": (url) => (isSavedAddress(url) ? new Response(content) : denied()),
+      "processing-snapshot": () => jsonResponse({}),
+    });
+    let downloaded: string | undefined;
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+      this: HTMLAnchorElement,
+    ) {
+      downloaded = this.download;
+    });
+    try {
+      render(<Viewer />);
+      act(() =>
+        setViewerTarget(
+          seedTarget({
+            runId: "run-1",
+            collection: "search",
+            row: { collection: "docs", source: "docs", locator },
+            indexBuildId: build,
+            mode: "hex",
+          }),
+        ),
+      );
+      await waitFor(() => expect(requested).toBe(true));
+      expect(region().getAttribute("aria-busy")).toBe("true");
+      expect(screen.queryByRole("tab", { name: "헥스" })).toBeNull();
+      const loadingTab = screen.getByRole("tab", { selected: true, name: "메타" });
+      expect(loadingTab.getAttribute("tabindex")).toBe("0");
+      expect(tool("viewer.open-original").getAttribute("aria-disabled")).toBe("true");
+      expect(tool("viewer.hash").getAttribute("aria-disabled")).toBe("true");
+
+      release();
+      await waitFor(() => expect(region().getAttribute("aria-busy")).toBe("false"));
+      expect(screen.getByRole("tab", { selected: true, name: "헥스" })).toBeTruthy();
+      fireEvent.click(tab("원본"));
+      await screen.findByText(content);
+      expect(tool("viewer.copy-path").getAttribute("aria-disabled")).toBe("true");
+      expect(screen.queryByText(serverPath)).toBeNull();
+
+      fireEvent.click(tool("viewer.open-original"));
+      await waitFor(() => expect(downloaded).toBe("backing.txt"));
+      fireEvent.click(tool("viewer.hash"));
+      await waitFor(() => expect(clipboard).toEqual([SHA]));
+      fireEvent.click(tool("viewer.cite"));
+      await waitFor(() => {
+        expect(clipboard[1]).toContain(`sha256=${SHA}`);
+        expect(clipboard[1]).not.toContain(serverPath);
+      });
+      fireEvent.click(tab("메타"));
+      await within(await screen.findByRole("region", { name: "파일 해시" })).findByText(SHA);
+    } finally {
+      release();
+      click.mockRestore();
+    }
+  });
+
+  it("keeps a legacy indexed link readable on Meta without fetching unverified bytes", async () => {
+    const calls = installFetch({});
+    render(<Viewer />);
+    act(() =>
+      setViewerTarget(
+        seedTarget({
+          runId: "run-1",
+          collection: "search",
+          row: { collection: "docs", source: "docs", locator: "/candidates/17" },
+        }),
+      ),
+    );
+    await screen.findByText(/검색 색인 정보를 확인할 수 없습니다/);
+    expect(tab("메타").getAttribute("aria-selected")).toBe("true");
+    expect(tool("viewer.open-original").getAttribute("aria-disabled")).toBe("true");
+    expect(tool("viewer.hash").getAttribute("aria-disabled")).toBe("true");
+    expect(calls).toHaveLength(0);
+  });
+
   it("opens only the selected build's verified bytes and keeps the displayed path for copying", async () => {
     const display = "/Users/same.txt";
     const newSource = "/synthetic/evidence/backing.txt";

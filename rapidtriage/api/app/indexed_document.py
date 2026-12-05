@@ -11,10 +11,10 @@ from urllib.parse import urlencode
 
 from fastapi import HTTPException
 
+from ...core.document_snapshot import candidate_file_revision
 from ...core.jobs import RunJobStore
 from ...core.json_stream import JsonStreamError
 from ...core.search_index.document_sources import (
-    candidate_file_revision,
     expected_document_source,
     verified_candidate_path,
 )
@@ -30,7 +30,7 @@ _STALE_SOURCE: Final = "색인과 원본 문서가 일치하지 않습니다. �
 @dataclass(frozen=True, slots=True)
 class IndexedDocument:
     path: Path
-    recorded_path: Path
+    revision: str
     row_hash: str
 
 
@@ -69,7 +69,7 @@ def indexed_document(store: RunJobStore, run_id: str, build_id: str, locator: st
         ) from exc
     except (OSError, RuntimeError, sqlite3.DatabaseError, JsonStreamError, UnicodeError) as exc:
         raise HTTPException(status_code=409, detail=_STALE_SOURCE) from exc
-    return IndexedDocument(resolved, Path(path), row_hash)
+    return IndexedDocument(resolved, revision, row_hash)
 
 
 def indexed_document_path(store: RunJobStore, run_id: str, build_id: str, locator: str | None) -> Path:

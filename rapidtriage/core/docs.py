@@ -43,6 +43,7 @@ from .doc_text import (
 from .doc_text import (
     finalize as finalize_document_text,
 )
+from .document_snapshot import DocumentSnapshot, candidate_file_revision
 from .files import file_time_origin_for_input_kind, is_tool_output_dir
 from .input_root import InputRoot, resolve_input_root
 from .json_safe import json_default
@@ -465,14 +466,15 @@ def run_docs_search(
     index_output: Path | None = None,
     manifest: Mapping[str, object] | None = None,
     text_sink: Callable[[str, str, str], None] | None = None,
+    snapshot_sink: Callable[[DocumentSnapshot], None] | None = None,
     on_progress: DocsProgress | None = None,
 ) -> dict[str, object]:
     """Search documents under ``root``; ``manifest`` reuses an already-built
     provider manifest (run pipeline) instead of collecting providers again.
 
-    ``text_sink(path, text, extraction_error)`` receives every candidate's
-    extracted text in candidate order (the run pipeline spools it for the
-    persist step's case DB so documents are not extracted twice).
+    ``text_sink(path, text, extraction_error)`` receives the extracted text in
+    candidate order. The run pipeline uses ``snapshot_sink`` for the same text
+    with its observed file revision, so persistence need not extract it twice.
     ``on_progress(documents_done, message)`` reports the candidate walk, the
     text extraction and the index build (minutes each on a full volume)."""
     input_root = resolve_input_root(root, kind=input_kind)
@@ -489,6 +491,7 @@ def run_docs_search(
         extraction_error = ""
         try:
             path = Path(candidate.path)
+            revision = candidate_file_revision(path) if snapshot_sink is not None else None
             if candidate.text_status == "error":
                 raise collection_index.ChangedDuringCollectionError(path)
             result = extract_document_text(path, candidate.kind)
@@ -519,6 +522,12 @@ def run_docs_search(
         text_by_path[candidate.path] = text
         if text_sink is not None:
             text_sink(candidate.path, text, extraction_error)
+        if snapshot_sink is not None:
+            current_revision = candidate_file_revision(path)
+            snapshot_sink(DocumentSnapshot(
+                candidate.path, text, extraction_error or None,
+                revision if current_revision == revision and result.status != "error" else None,
+            ))
         haystack = normalize_search_text(text) if normalized else ""
         matched = [keyword for keyword in normalized if keyword in haystack]
         candidate.matched = bool(matched)
