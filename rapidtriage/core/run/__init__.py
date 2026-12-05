@@ -117,6 +117,7 @@ from ..files import (
 )
 from ..filetime import parse_iso_utc
 from ..forensic_accuracy import build_accuracy_gate
+from ..hash_cache import invalidate_hash_cache_paths
 from ..incremental import (
     EVIDENCE_DELTA_MANIFEST_NAME,
     EVIDENCE_DELTA_SCOPE_DIR_NAME,
@@ -1012,6 +1013,14 @@ def _run_triage_stages(
     evidence_delta_context: EvidenceDeltaContext | None = None
     if resume and not live_fingerprint_listing and fingerprint_changed and previous_fingerprint:
         evidence_delta = build_evidence_delta(previous_fingerprint, current_fingerprint)
+        # WHY: The in-process digest cache keys on size/mtime/inode/device, which an in-place rewrite can
+        # keep; the content fingerprint proved these paths changed, so any source-tree recollection
+        # (media with sidecars, unusable deltas) must read their current bytes.
+        invalidate_hash_cache_paths(
+            fingerprint_root / str(path)
+            for key in ("added", "changed")
+            for path in evidence_delta.get(key) or []
+        )
         if evidence_delta.get("usable"):
             blockers = [str(item) for item in evidence_delta.get("blockers") or []]
             scope_manifest = materialize_delta_scope(

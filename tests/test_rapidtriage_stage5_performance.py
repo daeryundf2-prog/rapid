@@ -5,6 +5,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from typing import ClassVar
 from unittest.mock import patch
 
 from rapidtriage.artifacts.windows.filesystem import (
@@ -38,6 +39,28 @@ class _IterationCountingDict(dict):
     def __iter__(self):
         type(self).iterations += 1
         return super().__iter__()
+
+
+class _ConcurrentInsertDigests(dict):
+    """Digest map whose ``len`` inserts a cache entry the way another hashing thread can."""
+
+    cache: ClassVar[dict] = {}
+
+    def __len__(self) -> int:
+        type(self).cache[(f"/concurrent-writer/{dict.__len__(type(self).cache)}", 1, 1, 1, 1)] = {"sha256": "0" * 64}
+        return super().__len__()
+
+
+class _IndexGrowingKey(tuple):
+    """Cache key whose comparison adds a path-index key the way another hashing thread can."""
+
+    index: ClassVar[set] = set()
+
+    def __ne__(self, other: object) -> bool:
+        type(self).index.add(("/concurrent-writer", 1, 1, 1, 1))
+        return tuple.__ne__(self, other)
+
+    __hash__ = tuple.__hash__
 
 
 class Stage5SourceHashCallCountTests(unittest.TestCase):
@@ -160,6 +183,34 @@ class Stage5HashCacheIndexTests(unittest.TestCase):
         compute_hashes_cached(file_a)
         manifest = hash_cache.build_hash_cache_manifest()
         self.assertGreaterEqual(manifest["stats"]["invalidations"], 1)
+
+    def test_manifest_snapshots_entries_while_another_writer_inserts(self) -> None:
+        file_a = self.root / "a.bin"
+        file_b = self.root / "b.bin"
+        file_a.write_bytes(b"aaaa")
+        file_b.write_bytes(b"bbbb")
+        compute_hashes_cached(file_a)
+        compute_hashes_cached(file_b, algorithms=("md5", "sha256"))
+        cache = hash_cache._HASH_CACHE
+        _ConcurrentInsertDigests.cache = cache
+        first_key = next(iter(cache))
+        cache[first_key] = _ConcurrentInsertDigests(cache[first_key])
+
+        manifest = hash_cache.build_hash_cache_manifest()
+
+        self.assertEqual(manifest["algorithm_entry_counts"]["sha1"], 1)
+        self.assertEqual(manifest["algorithm_entry_counts"]["md5"], 2)
+
+    def test_cached_lookup_snapshots_path_index_while_another_writer_adds(self) -> None:
+        file_a = self.root / "a.bin"
+        file_a.write_bytes(b"aaaa")
+        expected = compute_hashes_cached(file_a)
+        index = hash_cache._HASH_CACHE_PATH_INDEX[str(file_a.resolve())]
+        key = index.pop()
+        index.add(_IndexGrowingKey(key))
+        _IndexGrowingKey.index = index
+
+        self.assertEqual(compute_hashes_cached(file_a), expected)
 
 
 class Stage5ColumnarPaginationTests(unittest.TestCase):

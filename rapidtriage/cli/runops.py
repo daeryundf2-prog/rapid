@@ -641,10 +641,12 @@ def handle_artifacts(args: argparse.Namespace, parser: argparse.ArgumentParser, 
                 "--eventlog-structure-rows/--eventlog-record-detail/--eventlog-evtx-engine can only be used with --kind eventlog"
             )
         collector_options.update(eventlog_options)
-        if args.media_hash_profile is not None:
-            if args.kind != "media-image":
-                parser.error("--media-hash-profile requires --kind media-image")
-            collector_options["media_hash_profile"] = args.media_hash_profile
+        if args.media_hash_profile is not None and args.kind != "media-image":
+            parser.error("--media-hash-profile requires --kind media-image")
+        if args.kind == "media-image":
+            # WHY: Record the default evidence digest profile in the artifact JSON; only the full profile is
+            # dropped (legacy payload format), so the JSON alone tells which digests each row carries.
+            collector_options["media_hash_profile"] = args.media_hash_profile or "evidence"
         if args.kind == "mobile-export":
             # R6 S2: adb backup inner databases are copied next to --output (never the evidence tree).
             inner_dir = output.parent / MOBILE_INNER_DIR_NAME

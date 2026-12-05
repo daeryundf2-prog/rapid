@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from concurrent.futures import Executor, Future
 from pathlib import Path
 
@@ -110,7 +110,7 @@ def compute_hashes_cached(
     stat_result = resolved.stat()
     key = hash_cache_key(resolved, stat_result)
     resolved_text = str(resolved)
-    indexed_keys = _HASH_CACHE_PATH_INDEX.get(resolved_text) or ()
+    indexed_keys = tuple(_HASH_CACHE_PATH_INDEX.get(resolved_text) or ())
     stale_keys = [existing for existing in indexed_keys if existing != key and existing in _HASH_CACHE]
     for stale_key in stale_keys:
         _HASH_CACHE.pop(stale_key, None)
@@ -149,6 +149,24 @@ def hash_cache_key(path: Path, stat_result) -> tuple[str, int, int, int, int]:
         int(getattr(stat_result, "st_ino", 0) or 0),
         int(getattr(stat_result, "st_dev", 0) or 0),
     )
+
+
+def invalidate_hash_cache_paths(paths: Iterable[Path]) -> int:
+    """Drop every cached digest of ``paths`` so the next read hashes the current bytes.
+
+    The cache key cannot see an in-place rewrite that keeps the size, mtime,
+    inode and device; a caller whose fresh content fingerprint proved such a
+    path changed must drop it here before re-reading the path.
+    """
+    dropped = 0
+    for path in paths:
+        resolved = path.expanduser().resolve()
+        for key in tuple(_HASH_CACHE_PATH_INDEX.pop(str(resolved), ())):
+            if _HASH_CACHE.pop(key, None) is not None:
+                dropped += 1
+                append_hash_cache_event("invalidated", resolved, key, cache_hit=False)
+    _HASH_CACHE_STATS["invalidations"] += dropped
+    return dropped
 
 
 def append_hash_cache_event(action: str, path: Path, key: tuple[str, int, int, int, int], *, cache_hit: bool) -> None:
@@ -227,8 +245,9 @@ def build_hash_cache_manifest(*, max_entries: int = 100, max_events: int = 100) 
         "commercial_gap_ids": [HASH_CACHE_GAP_ID],
         "commercial_claim_allowed": False,
     }
-    if any(len(hashes) < len(HASH_ALGORITHMS) for hashes in _HASH_CACHE.values()):
-        counts = Counter(name for hashes in _HASH_CACHE.values() for name in hashes)
+    cached_digests = list(_HASH_CACHE.values())
+    if any(len(hashes) < len(HASH_ALGORITHMS) for hashes in cached_digests):
+        counts = Counter(name for hashes in cached_digests for name in hashes)
         manifest_core.update(algorithms=sorted(counts), algorithm_entry_counts=dict(counts))
     manifest_hash = hashlib.sha256(json.dumps(manifest_core, sort_keys=True).encode("utf-8")).hexdigest()
     return {**manifest_core, "manifest_hash": manifest_hash}

@@ -115,8 +115,15 @@ class MediaHashPolicyTests(unittest.TestCase):
                 self.assertEqual(row["path"], str(clip.resolve()))
                 expected = ["md5", "sha1", "sha256"] if profile == "full" else ["md5", "sha256"]
                 self.assertEqual(row["algorithms"], expected)
-                artifact, = json.loads(output.read_bytes())["artifacts"]
+                payload = json.loads(output.read_bytes())
+                artifact, = payload["artifacts"]
                 self.assertEqual(sorted(artifact["details"]["hashes"]), expected)
+                # WHY: The default evidence digest profile must be readable from the JSON without its audit;
+                # the full profile keeps the legacy payload that carries no collector options.
+                self.assertEqual(
+                    payload.get("collector_options"),
+                    None if profile == "full" else {"media_hash_profile": "evidence"},
+                )
 
     def test_default_cli_hashes_audio_alias_even_when_the_target_has_no_extension(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

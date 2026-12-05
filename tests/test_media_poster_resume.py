@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -121,3 +122,33 @@ class PosterResumeTests(unittest.TestCase):
                 row, = iter_payload_records(json.loads(path.read_bytes()), payload_path=path, expand=True)
                 for field, sidecar in (("ocr_sidecar", ocr), ("translation_sidecar", translation)):
                     self.assertEqual(row["details"][field]["source_sha256"], hashlib.sha256(sidecar.read_bytes()).hexdigest())
+
+    def test_same_process_resume_rehashes_rewrites_that_keep_size_and_mtime(self) -> None:
+        # WHY: A resumed run in the web console process keeps the metadata-keyed digest cache, so an
+        # in-place rewrite with the same size, inode and mtime must not report the prior bytes' digests.
+        for changed in ("clip.mp4", "clip.png", "clip.srt"):
+            with self.subTest(changed=changed), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp).resolve() / "evidence"
+                root.mkdir()
+                (root / "clip.mp4").write_bytes(b"synthetic video")
+                (root / "clip.png").write_bytes(b"initial synthetic poster")
+                (root / "clip.srt").write_bytes(b"1\n00:00:01,000 --> 00:00:02,000\nfirst\n")
+                self.collect(root, "evidence", resume=False)
+
+                path = root / changed
+                before = path.stat()
+                data = bytearray(path.read_bytes())
+                data[-2] ^= 0x01
+                with path.open("r+b") as handle:
+                    handle.write(data)
+                os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+                videos, decisions = self.collect(root, "evidence", resume=True)
+
+                details = videos["clip"]
+                video = (root / "clip.mp4").read_bytes()
+                self.assertEqual(details["hashes"]["sha256"], hashlib.sha256(video).hexdigest())
+                self.assertEqual(details["hashes"]["md5"], hashlib.md5(video, usedforsecurity=False).hexdigest())
+                for field, name in (("preview_sidecars", "clip.png"), ("transcript_sidecars", "clip.srt")):
+                    row, = details[field]
+                    self.assertEqual(row["sidecar_hashes"]["sha256"], hashlib.sha256((root / name).read_bytes()).hexdigest())
+                self.assertEqual(decisions["clip.mp4"], "collected")
