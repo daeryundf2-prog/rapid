@@ -25,6 +25,7 @@ from ..artifacts.windows.registry import (
     registry_value_data_preview,
 )
 from .docs import write_result
+from .files import iter_evidence_paths
 from .kakaotalk_residue_memory import (
     RESIDUE_CONFIDENCE,
     RESIDUE_EVIDENCE_CLASS,
@@ -2069,8 +2070,12 @@ def run_kakaotalk_key_store_inspect(
 
 
 def find_kakaotalk_key_store_files(root: Path) -> list[Path]:
+    # WHY: these KakaoTalk finders used to run one rglob per pattern over the whole
+    # evidence tree; iter_evidence_paths answers the same matched paths from the walk
+    # the run's evidence cache already took, and prunes run-output folders like every
+    # other collector's traversal.
     candidates: list[Path] = []
-    for path in sorted(root.rglob("appstate.dat*"), key=lambda item: str(item).lower()):
+    for path in sorted(iter_evidence_paths(root, "appstate.dat*"), key=lambda item: str(item).lower()):
         if path.is_file() and path.name.lower() in {"appstate.dat", "appstate.dat.backup"}:
             candidates.append(path)
     return candidates
@@ -2093,7 +2098,7 @@ def extract_kakaotalk_postpatch_ikm_candidates(
 
     profiles = [
         path
-        for path in sorted(root.rglob("profile.dat"), key=lambda item: str(item).lower())
+        for path in sorted(iter_evidence_paths(root, "profile.dat"), key=lambda item: str(item).lower())
         if path.is_file() and path.stat().st_size >= 24 and path.stat().st_size % 8 == 0
     ]
     if not profiles or not memory_sources:
@@ -2483,7 +2488,7 @@ def collect_postpatch_v2_hmac_chain_materials(
 
     profiles = [
         path
-        for path in sorted(root.rglob("profile.dat"), key=lambda item: str(item).lower())
+        for path in sorted(iter_evidence_paths(root, "profile.dat"), key=lambda item: str(item).lower())
         if path.is_file() and path.stat().st_size >= 24 and path.stat().st_size % 8 == 0
     ]
     if not profiles:
@@ -3988,7 +3993,7 @@ def collect_sqlcipher_key_literals_from_memory(
 
 def find_kakaotalk_edb_databases(root: Path) -> list[Path]:
     return sorted(
-        (path for path in root.rglob("*.edb") if path.is_file()),
+        (path for path in iter_evidence_paths(root, "*.edb") if path.is_file()),
         key=lambda item: str(item).lower(),
     )
 
@@ -6098,7 +6103,7 @@ def classify_user_id_shape(value: str) -> str:
 def find_chatlog_databases(root: Path) -> list[Path]:
     return [
         path
-        for path in sorted(root.rglob("chatLogs_*.edb"), key=lambda item: str(item).lower())
+        for path in sorted(iter_evidence_paths(root, "chatLogs_*.edb"), key=lambda item: str(item).lower())
         if path.is_file() and CHATLOG_PATTERN.match(path.name)
     ]
 
