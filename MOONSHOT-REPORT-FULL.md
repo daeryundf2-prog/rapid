@@ -271,4 +271,20 @@
 - **엔진 출처 6개**: 재개 시 재사용된 산출물이 재개 시점에 설치된 빌드로 기록돼 재생 경고가 거꾸로 나던 문제(#213/#223/#220)는 산출물마다 실제 생산한 Rust 빌드를 `native_producers`로 기록해 고쳤다(스키마 7종에 선택 필드로 선언). 네이티브 JSON 인코더 예외가 수집 전체를 잃게 하던 #225는 그 행만 Python으로 인코딩하도록 고쳤다.
 - **커버리지 13개 추가**: 전체 파일 해시가 없는 10개와 KakaoTalk 3개에 `tests/invariants/test_collector_coverage.py`를 추가했다(표식·해시·크기·파일 시각을 한 판본과 대조, 첫 열기·색인 교체, 등록 키 44/44 인벤토리). 여기서 실제 결함 5개가 새로 나와 각 모듈에서 고쳤다.
 - **독립 리뷰 2건(Claude, 읽기 전용)**: 잠긴 Windows.edb/SRUDB.dat가 제공자 전체 행을 날리는 회귀, CSV 뒤쪽 잘못된 바이트로 행 0개, 메신저 저장소 하나 변경이 저장소 전체를 중단, 이미지 디코더 메시지의 임시 경로 노출, 새 출처 필드의 스키마 위반, Safari 행 해시 누락, WebCache 재열기, 메일 읽기 오류 삼킴, 무제한 임시 디스크 복사 등을 찾아 모두 수정하고 회귀 테스트를 추가했다.
-- **남은 것**: 린트 허용 목록의 분리 열기 37곳(미디어 영상·음성 레코드와 사이드카 11, PST/OST 외부 도구, 이벤트 로그, iOS plist, Windows.edb 카카오 후보 등). SQLite 스냅샷에서 읽는 행은 해시가 sha256만 남는다(소비처 검색 결과 md5/sha1을 읽는 곳 없음). 다중 GB Windows.edb/SRUDB.dat는 비공개 사본만큼 임시 공간이 필요하다. 실제 E01·Windows 증거와 신뢰 도구 대조는 하지 않았다.
+- **남은 것**: 린트 허용 목록의 분리 열기 37곳(미디어 영상·음성 레코드와 사이드카 11, PST/OST 외부 도구, 이벤트 로그, iOS plist, Windows.edb 카카오 후보 등). 다중 GB Windows.edb/SRUDB.dat는 비공개 사본만큼 임시 공간이 필요하다(이제 증거 루트 밖 임시 폴더만 쓴다). 실제 E01·Windows 증거와 신뢰 도구 대조는 하지 않았다.
+
+## main 반영과 PR 전 리뷰 (2026-12-05)
+
+- **main 반영**: `origin/main` `cdf5acbe`(14커밋: #256 속도/ds-io, #255 시간 필터, #254, #250, #249)를 병합 커밋 `36e3ce4b`로 합쳤다. 충돌은 생성 번들 `rapidtriage/web/static/v2`뿐이라 손으로 고르지 않고 `npm run build`로 다시 만들었다. 기능맵은 main이 추가한 3개를 포함해 **681개**(새 3개는 브라우저 조작 미검증). 속도(목표 3)는 손대지 않았다.
+- **독립 리뷰(Claude, 읽기 전용 4명: 프런트·코어·Windows·아티팩트/테스트)**: 차단 결함 없음. 지적 중 고친 것(`f87d3db3`, `a0a32193`):
+  - 실행 중 런 뷰어가 헥스 등 다른 보기를 열 수 있었음 → 출처 대기 중엔 메타만, 나머지와 원본 열기는 `LIVE_SOURCE_PENDING` 사유로 비활성(`resolveModes`의 `unavailableReason` 하나로). 죽은 `publish` 액션 제거.
+  - API로 들여온 암호화 문서가 오류로 기록되지 않던 회귀 → `DocumentText.failure` 하나로 문서 수집·런 저장·케이스 DB가 같은 규칙 사용.
+  - SQLite 스냅샷에서 읽은 행이 sha256만 싣던 것 → 사본 바이트의 md5·sha1·sha256을 `database_hashes`가 돌려줌(스키마 문서·검색 색인 계약과 일치, 골든 샘플 재생성: 브라우저 행 6곳에 `database_hashes` 추가).
+  - 비공개 사본·스풀이 기본 임시 폴더를 써서 라이브 C: 수집이면 증거 볼륨에 쓸 수 있었음 → `collection_index.scratch_for`가 증거 루트 밖 임시 폴더만 고르고, 없으면 증거 안에 쓰지 않고 거절.
+  - 잠긴 Windows.edb가 존재하지 않는 임시 경로·틀린 errno를 오류로 남김 → 내용 탐색을 하지 않고 고정 `source-unreadable` 상태.
+  - SetupAPI 로그: 한 번 읽기로 바꾸며 `scan_truncated`가 늘 거짓이 되고 중간 읽기 오류에 로그 전체를 잃던 것 → 줄 단위 스트리밍으로 부분 결과·절단 표시 복원(짧게 읽힌 경우 해시는 비움). SQLite 헤더도 해시한 같은 사본에서 읽음.
+  - KakaoTalk: 변경 거절된 메모리 덤프가 키 재료에 들어가던 것 제외, 교체된 덤프마다 잔여 스캔을 다시 돌던 것을 최대 2회로 제한.
+  - 깨진 `scripts/*-reference-diff.py` 5개를 새 API로 수정, 죽은 `parse_minidump(path)` 제거, 수집기 수 고정(44) 검사 제거, "임시 사본 없음" 테스트가 실제로 모든 임시 파일 생성을 잡도록 강화.
+  - `rangeSelection.live.test.tsx` 시간 초과: main에서도 7회 중 1회 실패하는 기존 문제. 한 케이스가 5초 대기를 여러 번 잇는데 테스트 제한이 5초라 전체 스위트 부하에서 넘었다. 이 파일만 테스트 제한 30초로.
+  - 미수정(낮음, 기록만): 검색 색인이 케이스 DB 문서 본문 대신 다시 추출함(`build.py`), 이미지 뷰가 색인 문서에 `preview.path`를 씀, 복사마다 다시 해시, 미디어 제공자 루프의 파일별 격리, 중첩 엔진 기록기, 문서 판본에 `st_dev`/`st_ctime_ns` 포함 등.
+- **최종 검증(`a0a32193`, 공용 잠금 아래 한 번씩)**: 전체 `npm test` **187파일 중 185 통과·2 건너뜀, 테스트 1971 통과·13 기대 실패·4 건너뜀, 실패 0**. Playwright 전체(설치된 Chrome 헤드리스) **64개 중 61 통과·3 건너뜀·실패 0**(건너뜀은 스펙 안의 조건부 `test.skip`이며 어느 3개인지는 따로 확인하지 않았다). 전체 Python **4405개 OK**(건너뜀 179, 기대 실패 7). 그 밖에 `npm run typecheck` 0·`npm run lint` 통과, `tests/invariants` 163 OK, vulture 0, `git diff --check` 통과. 이후 마지막 커밋에서 이 브랜치가 남긴 `routes_search_index.py`의 안 쓰는 `sqlite3` import와 빈 줄만 지웠다(ruff·`tests.test_search_api`·`tests.test_rapidtriage_search_index` 통과, 전체 스위트는 다시 돌리지 않음). ruff에 남은 것은 main에도 있는 `core/files.py` RUF100 2건뿐.
