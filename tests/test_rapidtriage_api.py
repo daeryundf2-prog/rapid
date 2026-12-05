@@ -483,6 +483,42 @@ class RapidTriageApiTests(unittest.TestCase):
                     self.assertNotIn("110011", json.dumps(preview))
                     self.assertNotIn("hunter2", json.dumps(preview))
 
+    def test_property_list_secret_check_reads_each_key_before_its_value(self) -> None:
+        def bplist(objects: list[bytes]) -> bytes:
+            out = bytearray(b"bplist00")
+            offsets = []
+            for item in objects:
+                offsets.append(len(out))
+                out += item
+            table = len(out)
+            for offset in offsets:
+                out += struct.pack(">I", offset)
+            return bytes(out + b"\x00" * 6 + bytes([4, 2]) + struct.pack(">QQQ", len(objects), 0, table))
+
+        def array(refs: list[int]) -> bytes:
+            return b"\xaf\x11" + struct.pack(">H", len(refs)) + b"".join(struct.pack(">H", ref) for ref in refs)
+
+        def string(text: str) -> bytes:
+            return b"\x5f\x10" + bytes([len(text)]) + text.encode("ascii")
+
+        pair = {"<Pass>": "QZJQZJ</Pass>"}
+        plists = {
+            "dictionary": plistlib.dumps(pair, fmt=plistlib.FMT_BINARY),
+            "dictionary after a fan-out": bplist(
+                [array([1, 3]), array([2] * 2300), array([6] * 2300), b"\xd1\x00\x04\x00\x05", string("<Pass>"), string("QZJQZJ</Pass>"), b"\x40"],
+            ),
+        }
+        with tempfile.TemporaryDirectory() as temp:
+            for name, data in plists.items():
+                with self.subTest(name):
+                    path = Path(temp) / f"{name}.plist"
+                    path.write_bytes(data)
+
+                    preview = build_source_preview("run-1", path)
+
+                    self.assertTrue(preview["redacted"])
+                    self.assertNotIn("QZJQZJ", json.dumps(preview))
+
     def test_jsonl_preview_keeps_physical_line_numbers_and_discloses_invalid_records(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "events.jsonl"

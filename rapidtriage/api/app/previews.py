@@ -44,7 +44,7 @@ def _plist_scalars_once(root: object) -> Iterator[str]:
             continue
         seen.add(id(value))
         if isinstance(value, (dict, list)):
-            pending.append(chain(value.values(), value) if isinstance(value, dict) else iter(value))
+            pending.append(chain.from_iterable(value.items()) if isinstance(value, dict) else iter(value))
         elif isinstance(value, str):
             yield value.strip()
         else:
@@ -102,8 +102,9 @@ def build_plist_preview(source_path: Path) -> dict[str, object]:
                 stopped = stopped or "Property list preview stopped at a cyclic reference."
                 continue
             active.add(identity)
-            # WHY: recheck shared evidence scalars in each context, without revisiting cycles.
-            nested = chain(value.values(), value) if isinstance(value, dict) else iter(value)
+            # WHY: recheck shared evidence scalars in each context, without revisiting cycles; each dictionary
+            # key is read before its value, the order the evidence is displayed in (``key: value``).
+            nested = chain.from_iterable(value.items()) if isinstance(value, dict) else iter(value)
             pending.append((identity, nested))
         elif isinstance(value, (str, int)):
             try:

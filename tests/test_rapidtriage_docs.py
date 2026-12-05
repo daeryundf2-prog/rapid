@@ -634,6 +634,79 @@ class RapidTriageDocsTests(unittest.TestCase):
                 )
             self.assert_keys_hidden_everywhere(path, "pptx", [one, two])
 
+    def test_password_masking_leaves_pass_tags_as_evidence_in_their_own_runs(self) -> None:
+        from rapidtriage.core.docs import tokenize_index_terms
+
+        def run(text: str) -> str:
+            return f'<w:r><w:t xml:space="preserve">{text}</w:t></w:r>'
+
+        def deleted(text: str, number: int) -> str:
+            return f'<w:del w:id="{number}" w:author="a"><w:r><w:delText xml:space="preserve">{text}</w:delText></w:r></w:del>'
+
+        half_one, half_two = RECOVERY_KEY[:27], RECOVERY_KEY[28:]
+        bodies = {
+            "tag split by a deletion": (
+                f'<w:p>{run("Site &lt;Pass en")}{deleted("coding=&quot;base64&quot;&gt;", 1)}{run("SECRETQZJ&lt;/Pass&gt; note")}</w:p>'
+                f'<w:p>{deleted("old&lt;/Pass&gt;", 2)}</w:p>',
+                ["SECRETQZJ"],
+            ),
+            "tag over half a key": (
+                f'<w:p>{deleted("&gt;QZJQZJQZJQZJQZJ&lt;/Pass&gt;", 1)}</w:p>'
+                f'<w:p>{run("&lt;Pass ")}{run(half_one)}{deleted(half_two, 2)}{run(" tail")}</w:p>',
+                ["QZJQZJ", *RECOVERY_GROUPS],
+            ),
+        }
+        for name, (body, hidden) in bodies.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as temp:
+                path = write_docx_body(Path(temp) / "pass.docx", body)
+                document = extract_document_text(path, "docx").text
+                outputs = [extract_redacted_text(path, "docx", include_layout=True)[0], extract_redacted_text(path, "docx")[0], document]
+                for output in outputs:
+                    for value in hidden:
+                        self.assertNotIn(value, output)
+                self.assertFalse([term for term in tokenize_index_terms(document) if "qzj" in term])
+        with tempfile.TemporaryDirectory() as temp:
+            path = write_docx_body(
+                Path(temp) / "attribute.docx",
+                f'<w:p>{run("Site &lt;Pass")}{deleted(" note=&quot;OLD-ACCOUNT-NAME&quot;", 1)}{run("&gt;QZJQZJ&lt;/Pass&gt; end")}</w:p>',
+            )
+            preview = extract_redacted_text(path, "docx", include_layout=True)[0]
+            search = extract_redacted_text(path, "docx")[0]
+        self.assertEqual(preview, 'Site <Pass[추적 삭제:  note="OLD-ACCOUNT-NAME"]>(비밀번호 값 — 저장하지 않음)</Pass> end')
+        self.assertEqual(search, 'Site <Pass>(비밀번호 값 — 저장하지 않음)</Pass> end\n\n note="OLD-ACCOUNT-NAME"')
+
+    def test_xlsx_preview_and_search_mask_secrets_found_in_either_reading_order(self) -> None:
+        half_one, half_two = RECOVERY_KEY[:27], RECOVERY_KEY[28:]
+        sheets = {
+            "repeated shared string": '<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>0</v></c><c r="C1" t="s"><v>1</v></c></row>',
+            "cached formula": f'<row r="1"><c r="A1" t="inlineStr"><is><t>{half_one}</t></is></c><c r="B1" t="str"><f>{half_two}</f><v>x</v></c></row>',
+            "formula without a value": f'<row r="1"><c r="A1" t="inlineStr"><is><t>{half_one}</t></is></c><c r="B1"><f>{half_two}</f></c></row>',
+        }
+        for name, rows in sheets.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as temp:
+                path = Path(temp) / "keys.xlsx"
+                write_xlsx_workbook(path, [half_one, half_two], [("Keys", "worksheets/data.xml", rows)])
+                for include_layout in (True, False):
+                    output, redacted = extract_redacted_text(path, "xlsx", include_layout=include_layout)
+                    self.assertTrue(redacted)
+                    for group in RECOVERY_GROUPS:
+                        self.assertNotIn(group, output, f"layout={include_layout}: {output!r}")
+
+    def test_strip_nodes_strips_across_text_runs(self) -> None:
+        from rapidtriage.core.docs import _strip_nodes
+
+        cases = {
+            (): (),
+            (" ", "\t"): (),
+            (" ", " a ", "b", " ", ""): ("a ", "b"),
+            ("x",): ("x",),
+            (" " * 3, *([" "] * 1000), "x", *([" "] * 1000)): ("x",),
+        }
+        for nodes, expected in cases.items():
+            with self.subTest(len(nodes)):
+                self.assertEqual(_strip_nodes(nodes), expected)
+                self.assertEqual("".join(_strip_nodes(nodes)), "".join(nodes).strip())
+
     def test_unreproducible_masking_withholds_the_whole_document(self) -> None:
         begin, end = "-----BEGIN RSA PRIVATE KEY-----", "-----END RSA PRIVATE KEY-----"
         text = f'{begin}\nQZJ&lt;Pass x="{end} {begin}"&gt;QZJQ&lt;/Pass&gt;tail'
