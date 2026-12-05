@@ -130,26 +130,40 @@ def compute_hashes_cached(path: Path, *, chunk_size: int = 8 * 1024 * 1024) -> d
     return dict(hashes)
 
 
+def _stat_identity(stat_result) -> tuple[int, int, int, int]:
+    """The (size, mtime_ns, ino, dev) part of a cache key, for change checks."""
+    return (
+        int(stat_result.st_size),
+        int(stat_result.st_mtime_ns),
+        int(getattr(stat_result, "st_ino", 0) or 0),
+        int(getattr(stat_result, "st_dev", 0) or 0),
+    )
+
+
 def store_hashes(
     path: Path,
     hashes: Mapping[str, str],
     *,
-    stat_result: os.stat_result | None = None,
-) -> dict[str, str]:
-    """Record hashes computed from an already-open stream.
+    stat_result,
+) -> dict[str, str] | None:
+    """Record hashes a caller computed from one stream it already had open.
 
-    Use only for a file read for another reason in the same process: the
-    bookkeeping (stale invalidation, hit/miss counters, cache event) is exactly
-    what :func:`compute_hashes_cached` would do, minus the second open. The
-    caller must have hashed the current bytes and must not be inside a
+    ``stat_result`` is the stat of that open descriptor, taken before the bytes
+    were read. The bookkeeping (stale invalidation, hit/miss counters, cache
+    event) is exactly what :func:`compute_hashes_cached` would produce for the
+    same path, minus the second open. Returns ``None`` without storing or
+    accounting when the file's current (size, mtime_ns, ino, dev) no longer
+    matches ``stat_result``, so a digest of replaced bytes can never be cached
+    under the new metadata; the caller must then re-hash. Use only outside a
     collection index, where :func:`compute_hashes_cached` prefers the index's
     verified snapshot over a caller-computed digest.
     """
     collection_index.validate_content(path)
     resolved = path.expanduser().resolve()
-    if stat_result is None:
-        stat_result = resolved.stat()
-    key = hash_cache_key(resolved, stat_result)
+    current_stat = resolved.stat()
+    if _stat_identity(stat_result) != _stat_identity(current_stat):
+        return None
+    key = hash_cache_key(resolved, current_stat)
     cached = _account_cache_lookup(resolved, key)
     if cached is not None:
         return cached
@@ -159,15 +173,27 @@ def store_hashes(
     return dict(stored)
 
 
-def read_head_and_hashes(path: Path, size: int, *, chunk_size: int = 8 * 1024 * 1024) -> tuple[bytes, dict[str, str] | None]:
+def read_head_and_hashes(
+    path: Path, size: int, *, chunk_size: int = 8 * 1024 * 1024
+) -> tuple[bytes, dict[str, str] | None, os.stat_result]:
     """One open for a file prefix and the whole-file md5/sha1/sha256.
 
-    A failure after the prefix was read returns it with ``None`` hashes, so the
-    caller keeps the read-error semantics of a prefix-only read and records the
-    hash failure on its own.
+    Returns the prefix, the digests (or ``None``), and the stat of the open
+    descriptor taken before any byte was read, so that stat keys exactly these
+    bytes. When that key is already cached the body is not read: the cached
+    digests come back with the same stat. No hit/miss is accounted here, so the
+    single lookup of the later :func:`store_hashes` still matches the counters
+    of :func:`compute_hashes_cached`. A read failure after the prefix returns it
+    with ``None`` hashes, and the caller leaves the file to the ordinary hashing
+    path, which records the failure itself.
     """
+    resolved = path.expanduser().resolve()
     with collection_index.open_content(path) as stream:
+        stat_result = os.fstat(stream.fileno())
         head = stream.read(size)
+        cached = _HASH_CACHE.get(hash_cache_key(resolved, stat_result))
+        if cached is not None:
+            return head, dict(cached), stat_result
         hashers = {
             "md5": hashlib.md5(usedforsecurity=False),
             "sha1": hashlib.sha1(usedforsecurity=False),
@@ -180,8 +206,8 @@ def read_head_and_hashes(path: Path, size: int, *, chunk_size: int = 8 * 1024 * 
                 for hasher in hashers.values():
                     hasher.update(chunk)
         except OSError:
-            return head, None
-    return head, {name: hasher.hexdigest() for name, hasher in hashers.items()}
+            return head, None, stat_result
+    return head, {name: hasher.hexdigest() for name, hasher in hashers.items()}, stat_result
 
 
 def hash_cache_key(path: Path, stat_result) -> tuple[str, int, int, int, int]:
