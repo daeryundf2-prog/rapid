@@ -83,6 +83,11 @@ def _buffered_then_lazy(
         for row in rows:
             selection["unreadable_dirs"] = stats.unreadable_dirs
             yield row
+    except OSError as exc:
+        # WHY: Rows were already published, so the evidence scan cannot restart on the walk;
+        # the listing records the native error that leaves this fingerprint truncated.
+        selection["reason"] = f"directory enumeration failed ({exc})"
+        raise
     finally:
         selection["unreadable_dirs"] = stats.unreadable_dirs
 
@@ -93,7 +98,7 @@ def fingerprint_metadata(
     """Restart a failed native enumeration from the root before publishing any rows.
 
     Rows past the first ``max_files + 1`` are listed only on demand; a native error there
-    reaches the caller, which records the scan as truncated.
+    is recorded as the listing reason and reaches the caller, which records the scan as truncated.
     """
     selection: dict[str, str | int] = {"backend": "walk", "reason": "default", "requested": "live" if live else "walk"}
     walk = _walk_paths(root)

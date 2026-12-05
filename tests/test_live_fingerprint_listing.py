@@ -239,6 +239,42 @@ class LiveFingerprintListingTests(unittest.TestCase):
                 self.assertTrue(live["summary"]["truncated"])
                 self.assertLessEqual(len(pulled), 2 + 1 + len(removed))
 
+    @unittest.skipIf(os.name == "nt", "portable link fixture requires unprivileged symlinks")
+    def test_native_error_after_the_buffered_rows_is_disclosed(self):
+        # WHY: A vanished alias makes the fingerprint read past the buffered rows; a directory
+        # read error there leaves the evidence scan incomplete, and the listing must say why.
+        root = self.root.parent / "late-error"
+        (root / "z").mkdir(parents=True)
+        (root / "y" / "sub").mkdir(parents=True)
+        for name in ("b.txt", "c.txt", "z/d.txt"):
+            (root / name).write_bytes(name.encode())
+        alias = root / "a-alias"
+        alias.symlink_to(root / "b.txt")
+        real_stat = Path.stat
+
+        def stat_without_alias_target(path, *args, **kwargs):
+            if path == alias and kwargs.get("follow_symlinks", True):
+                raise FileNotFoundError(2, "alias target removed", str(path))
+            return real_stat(path, *args, **kwargs)
+
+        def reader(directory):
+            if Path(directory).name == "y":
+                raise OSError(5, "I/O error", str(directory))
+            return directory_rows(directory)
+
+        with patch.object(Path, "stat", stat_without_alias_target), patch(
+            "rapidtriage.core.run.fingerprint_listing.sys.platform", "win32"
+        ), patch(
+            "rapidtriage.core.run.fingerprint_listing.load_extract_extension",
+            return_value=(Mock(list_windows_directory=reader), ""),
+        ):
+            live = build_run_input_fingerprint(root, live_listing=True, max_files=3)
+        self.assertEqual([row["relative_path"] for row in live["files"]], ["b.txt", "c.txt", "z/d.txt"])
+        self.assertTrue(live["summary"]["truncated"])
+        self.assertEqual(live["listing"]["backend"], "FindFirstFileExW")
+        self.assertIn("directory enumeration failed", live["listing"]["reason"])
+        self.assertIn("I/O error", live["listing"]["reason"])
+
     def test_run_audit_records_selection_and_disables_resume(self):
         output = self.root.parent / "output"
         with contextlib.redirect_stdout(io.StringIO()):
