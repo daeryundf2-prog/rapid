@@ -19,12 +19,10 @@ it("keeps the checked-in console feature map synchronized with routes, controls 
 
 it("routes feature-map actions to the screens that render them", () => {
   const { features } = generateMap(join(frontend, "src"));
-  const routeOf = (id: string) => {
+  const routeOf = (id: string, row = "timeline||/events/2|") => {
     const feature = features[id];
     if (!feature) throw new Error(`Missing feature-map action: ${id}`);
-    const path = feature.route
-      .replace("{runId}", "synthetic")
-      .replace("{row}", encodeURIComponent("timeline||/events/2|"));
+    const path = feature.route.replace("{runId}", "synthetic").replace("{row}", encodeURIComponent(row));
     const url = new URL(path, "http://localhost");
     return parseHash(url.hash);
   };
@@ -72,6 +70,15 @@ it("routes feature-map actions to the screens that render them", () => {
     collection: "timeline",
     row: { collection: "timeline", locator: "/events/2" },
     mode: "meta",
+  });
+  expect(routeOf("command.viewer.mark.relevant", "files||/files/2|")).toMatchObject({
+    runId: "synthetic",
+    collection: "files",
+    row: { collection: "files", locator: "/files/2" },
+  });
+  expect(routeOf("command.review.mark.relevant")).toEqual({
+    runId: "synthetic",
+    collection: "files",
   });
 });
 

@@ -13,7 +13,13 @@ import { buildReviewToolGridCommands } from "../src/features/review/gridTools";
 import { homeListCommand } from "../src/features/search/homeList";
 import { stageCommands } from "../src/features/stages/stages";
 import { buildTreeCommands } from "../src/features/tree/commands";
-import { buildViewerCommands, type ViewerController } from "../src/features/viewer/commands";
+import { MARK_LABELS, MARK_ORDER } from "../src/features/viewer/citation";
+import {
+  buildViewerCommands,
+  HEADER_VERDICTS,
+  VIEWER_COMMAND_IDS,
+  type ViewerController,
+} from "../src/features/viewer/commands";
 import { popoutCommands } from "../src/features/viewer/popout/host";
 import { viewCommands } from "../src/features/views/commands";
 import { useTimelineCommands } from "../src/features/views/timelineCommands";
@@ -72,6 +78,18 @@ function paletteRoute(id: string) {
   return `/v2/#/case/{runId}/explore/${view}`;
 }
 
+const markIds = new Set(MARK_ORDER.map(VIEWER_COMMAND_IDS.mark));
+
+type CommandFeature = {
+  readonly kind: "action";
+  readonly label: string;
+  readonly selector: { readonly testId: string } | { readonly role: string; readonly name: string };
+  readonly route: string;
+  readonly prerequisite: string;
+  readonly shortcut: string | null;
+  readonly api: string[];
+};
+
 export function commandFeatures() {
   const client = new QueryClient();
   const unregister = registerBuiltinCommands(client);
@@ -103,7 +121,7 @@ export function commandFeatures() {
       ...actionCommands(),
       ...buildGridCommands(grid),
       ...buildReviewToolGridCommands(grid),
-      ...buildViewerCommands(viewer),
+      ...buildViewerCommands(viewer).filter((command) => !markIds.has(command.id)),
       ...buildTreeCommands("{runId}", [
         { id: "{nodeId}", label: "{nodeLabel}", route: { collection: "files" } },
       ]),
@@ -115,20 +133,40 @@ export function commandFeatures() {
       { key: "search.query", label: "‘{query}’ 전체 검색", shortcut: undefined },
       { key: "timeline.jump", label: "입력한 날짜나 시각으로 타임라인 이동", shortcut: undefined },
     ];
-    return Object.fromEntries(
-      [...items, ...typedItems].map((item) => [
-        `command.${item.key}`,
+    const paletteEntries = [...items, ...typedItems].map(
+      (item) =>
+        [
+          `command.${item.key}`,
+          {
+            kind: "action" as const,
+            label: item.label,
+            selector: { testId: `palette-${item.key}` },
+            route: paletteRoute(item.key),
+            prerequisite: "command-palette",
+            shortcut: item.shortcut?.replace("Ctrl+", "Control+") ?? null,
+            api: apisFor(item.key),
+          },
+        ] as const,
+    );
+    const viewerMarks = MARK_ORDER.map((action) => {
+      const id = VIEWER_COMMAND_IDS.mark(action);
+      const inHeader = HEADER_VERDICTS.includes(action);
+      const shell = commands.find((command) => command.id === `review.mark.${action}`);
+      const label = MARK_LABELS[action];
+      return [
+        `command.${id}`,
         {
           kind: "action" as const,
-          label: item.label,
-          selector: { testId: `palette-${item.key}` },
-          route: paletteRoute(item.key),
-          prerequisite: "command-palette",
-          shortcut: item.shortcut?.replace("Ctrl+", "Control+") ?? null,
-          api: apisFor(item.key),
+          label,
+          selector: inHeader ? { role: "button", name: label } : { testId: `menu-item-${id}` },
+          route: "/v2/#/case/{runId}/explore/files?row={row}",
+          prerequisite: inHeader ? "viewer-region" : "viewer-actions-menu",
+          shortcut: shell?.shortcut?.replace("Ctrl+", "Control+") ?? null,
+          api: apisFor(id),
         },
-      ]),
-    );
+      ] as const;
+    });
+    return Object.fromEntries<CommandFeature>([...paletteEntries, ...viewerMarks]);
   } finally {
     timeline.unmount();
     unregister();

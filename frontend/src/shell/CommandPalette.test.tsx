@@ -208,7 +208,7 @@ describe("HelpOverlay", () => {
 it("exposes the mapped command selector after palette filtering", async () => {
   const { commandFeatures } = await import("../../scripts/feature-map-commands");
   const feature = commandFeatures()["command.app.theme.toggle"];
-  if (!feature) throw new Error("Theme command missing from the console feature map");
+  if (!feature || !("testId" in feature.selector)) throw new Error("Theme palette selector missing");
   const { theme } = setup();
   fireEvent.change(input(), { target: { value: "테마" } });
   const option = screen.getByTestId(feature.selector.testId);
@@ -225,7 +225,7 @@ it("resolves both data-dependent command selectors in a palette with a typed dat
   fireEvent.change(input(), { target: { value: "2026-04-18" } });
   for (const key of ["search.query", "timeline.jump"]) {
     const feature = features[`command.${key}`];
-    if (!feature) throw new Error(`Missing palette command feature: ${key}`);
+    if (!feature || !("testId" in feature.selector)) throw new Error(`Missing palette selector: ${key}`);
     expect(screen.getByTestId(feature.selector.testId).getAttribute("role")).toBe("option");
   }
 });

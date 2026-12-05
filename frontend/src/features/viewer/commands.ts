@@ -41,6 +41,9 @@ export const VIEWER_COMMAND_IDS = {
   mark: (action: MarkAction) => `viewer.mark.${action}`,
 } as const;
 
+/** WHY: The feature map and toolbar must agree on which verdicts are not in the viewer menu. */
+export const HEADER_VERDICTS: readonly string[] = ["relevant", "needs-review", "excluded", "bookmark"];
+
 /** Emitted by "같은 출처의 다른 행"; handled by the grid/tree streams. */
 export const ROWS_FOR_SOURCE_COMMAND = "navigate.rows-for-source";
 
