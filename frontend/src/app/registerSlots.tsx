@@ -4,9 +4,13 @@
  * viewer (S2, via viewerBridge).
  */
 
-import { useEffect } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { type ReactNode, useEffect } from "react";
+import { getRunTree } from "../api/runs";
+import { useRunOutputsReady, useRunsPoll } from "../api/runsProgress";
 import { CommandButton } from "../commands/CommandButton";
 import { lazyFeature } from "../components/lazyFeature";
+import { WaitPanel } from "../components/WaitPanel";
 import { AnalysisProgressChip } from "../features/analysis/AnalysisProgressChip";
 import { useCaseDialogs } from "../features/case/dialogs";
 import { IntegritySeal } from "../features/case/IntegritySeal";
@@ -14,6 +18,7 @@ import { fsExplorerOpen } from "../features/explorers/fsRoute";
 import { stageOf } from "../router";
 import { registerSlot, type SlotProps } from "../shell/slots";
 import { useRoute } from "../state/hooks";
+import { isRunActive } from "../state/slices/runs";
 import { connectGridToShell } from "./gridBridge";
 import { ViewSwitch } from "./ViewSwitch";
 import { connectViewerToShell } from "./viewerBridge";
@@ -73,6 +78,46 @@ function TreeSlot() {
   );
 }
 
+function FilesSlot({
+  runId,
+  explorer,
+  children,
+}: {
+  readonly runId: string;
+  readonly explorer: boolean;
+  readonly children: ReactNode;
+}) {
+  const run = useRunsPoll().data?.find((entry) => entry.run_id === runId);
+  const outputsReady = useRunOutputsReady(runId);
+  const active = isRunActive(run);
+  const incomplete =
+    !outputsReady && (active || run?.status === "interrupted" || run?.status === "cancelled");
+  const tree = useQuery({
+    queryKey: ["run-tree", runId],
+    queryFn: () => getRunTree(runId),
+    enabled: incomplete && !explorer,
+    retry: false,
+    refetchInterval: active && !explorer ? 3000 : false,
+  });
+  if (incomplete) {
+    // A failed readiness probe falls through to the grid, whose error card already offers a retry.
+    if (!explorer && tree.isPending) return <WaitPanel label="파일 목록의 준비 상태를 확인하는 중…" />;
+    if (explorer || tree.data?.live?.files_available === false) {
+      const message = !active
+        ? "런이 멈춰 이 목록을 열 수 없습니다. 처리 단계에서 이어서 실행할 수 있습니다."
+        : explorer
+          ? "파일 시스템은 런이 끝나면 열립니다."
+          : "파일 목록은 파일 인벤토리 단계가 끝나면 열립니다.";
+      return (
+        <p className="pane-empty live-files-wait" role="status">
+          {message}
+        </p>
+      );
+    }
+  }
+  return explorer ? <FsExplorerLayout>{children}</FsExplorerLayout> : children;
+}
+
 /** 접수 shows the case summary; every other collection is the one DataGrid. */
 function GridSlot() {
   const { route } = useRoute();
@@ -90,12 +135,18 @@ function GridSlot() {
       <DataGrid />
     </ViewSwitch>
   );
+  if (route.runId && route.collection === "files") {
+    return (
+      <FilesSlot runId={route.runId} explorer={fsExplorerOpen(route)}>
+        {grid}
+      </FilesSlot>
+    );
+  }
   // 검색 결과: the run's searches as chips, the status line and the compare table above the grid.
   if (route.runId && route.collection === "search") {
     return <SearchWorkspace runId={route.runId}>{grid}</SearchWorkspace>;
   }
-  // 파일 시스템 탐색기 (r4 §2.2): folder tree beside the grid of the selected folder.
-  return route.runId && fsExplorerOpen(route) ? <FsExplorerLayout>{grid}</FsExplorerLayout> : grid;
+  return grid;
 }
 
 /** "실행/불러오기" opens S4's run dialog (hosted by CaseFeature). */

@@ -93,3 +93,12 @@ export function useRunOutputsReady(runId: string | null): boolean {
     return run?.outputs !== undefined || run?.status === "completed";
   });
 }
+
+/** A listed run whose outputs are not published yet: run-output reads answer 409 until it finishes.
+ * A run missing from the list (not loaded yet, imported elsewhere) is not held back. */
+export function useRunOutputsPending(runId: string | null): boolean {
+  return useAppStore((state) => {
+    const run = state.runs.find((item) => item.run_id === runId);
+    return run !== undefined && run.outputs === undefined && run.status !== "completed";
+  });
+}

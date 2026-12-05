@@ -304,6 +304,7 @@ export interface RunTreeLive {
   partial?: boolean;
   available_kinds?: string[];
   pending_kinds?: string[];
+  readonly files_available?: boolean;
   /** Korean banner sentence ("런 진행 중 · 완료된 그룹만 표시 · 검색/타임라인은 마무리 후"). */
   message?: string;
 }

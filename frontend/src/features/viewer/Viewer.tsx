@@ -1,5 +1,6 @@
 import { type KeyboardEvent, useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { announce, DisabledReason } from "../../a11y";
+import { useRunOutputsPending } from "../../api/runsProgress";
 import {
   fetchSourceBlob,
   fetchSourceMetadata,
@@ -45,7 +46,13 @@ import {
   writeClipboard,
 } from "./commands";
 import { layoutFields } from "./fieldSheets";
-import { isIndexedDocument, NO_SEARCH_BUILD, viewerSource, viewerSourceKey } from "./fileSource";
+import {
+  isIndexedDocument,
+  LIVE_SOURCE_PENDING,
+  NO_SEARCH_BUILD,
+  viewerSource,
+  viewerSourceKey,
+} from "./fileSource";
 import { PARTIAL_COPY_REASON, useFullRecordStatus } from "./fullRecord";
 import { targetKey } from "./history";
 import { ModeTabs, panelId, tabId, tabModes, VIEWER_PANEL_ID } from "./ModeTabs";
@@ -103,19 +110,25 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
   const indexed = isIndexedDocument(target);
   const fileKey = viewerSourceKey(runId, source);
   const key = target ? targetKey(target) : null;
+  const livePending = useRunOutputsPending(target?.runId ?? null);
+  // A distinct key re-requests the source once the run publishes its outputs.
+  const sourceKey = livePending && fileKey ? `${fileKey}#live` : fileKey;
+  const blocked = source === null ? NO_SEARCH_BUILD : livePending ? LIVE_SOURCE_PENDING : null;
 
-  const previewState = useAsync<SourcePreview>(fileKey, (signal) =>
-    source === null ? Promise.reject(new Error(NO_SEARCH_BUILD)) : fetchSourcePreview(runId, source, signal),
+  const previewState = useAsync<SourcePreview>(sourceKey, (signal) =>
+    source === null || blocked !== null
+      ? Promise.reject(new Error(blocked ?? NO_SEARCH_BUILD))
+      : fetchSourcePreview(runId, source, signal),
   );
-  const metaState = useAsync<SourceMetadata>(fileKey, (signal) =>
-    source === null
-      ? Promise.reject(new Error(NO_SEARCH_BUILD))
+  const metaState = useAsync<SourceMetadata>(sourceKey, (signal) =>
+    source === null || blocked !== null
+      ? Promise.reject(new Error(blocked ?? NO_SEARCH_BUILD))
       : fetchSourceMetadata(runId, source, { signal }),
   );
   const preview = previewState.status === "ok" ? previewState.data : null;
   const sourcePending = indexed && previewState.status === "loading";
   const sourceError = indexed ? (previewState.error ?? (source === null ? NO_SEARCH_BUILD : null)) : null;
-  const availableSource = indexed && !preview ? null : source;
+  const availableSource = livePending || (indexed && !preview) ? null : source;
 
   // ---- hashes (on demand; automatic for small files) ----------------------
   const [hashed, setHashed] = useState<{
@@ -370,7 +383,8 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
         copyPath: () => controller.current?.copyPath() ?? Promise.resolve(),
         copyCitation: () => controller.current?.copyCitation() ?? Promise.resolve(),
         copyRecordJson: () => controller.current?.copyRecordJson() ?? Promise.resolve(),
-        recordJsonReason: () => (controller.current ? controller.current.recordJsonReason() : NO_TARGET_REASON),
+        recordJsonReason: () =>
+          controller.current ? controller.current.recordJsonReason() : NO_TARGET_REASON,
         mark: (action) => controller.current?.mark(action) ?? Promise.resolve(),
         back: () => controller.current?.back(),
         forward: () => controller.current?.forward(),

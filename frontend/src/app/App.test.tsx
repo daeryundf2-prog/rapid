@@ -145,6 +145,52 @@ describe("App shell", () => {
     expect(window.location.hash).toBe("#/case/sample-run/intake");
   });
 
+  it("opens files after the live inventory is ready without reading an unfinished review map", async () => {
+    const requests: string[] = [];
+    let inventoryReady = false;
+    const fallback = window.fetch;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+      const path = new URL(url, "http://localhost").pathname;
+      requests.push(path);
+      if (path === "/api/runs/run-aaaaaaaa/tree") {
+        return Promise.resolve(
+          Response.json({
+            run_id: "run-aaaaaaaa",
+            nodes: [],
+            live: { run_status: "running", files_available: inventoryReady },
+          }),
+        );
+      }
+      if (path === "/api/runs/run-aaaaaaaa/files") {
+        return Promise.resolve(
+          inventoryReady
+            ? Response.json({
+                candidates: [{ name: "quartz-proof.txt", path: "D:/evidence/quartz-proof.txt" }],
+                total: 1,
+              })
+            : Response.json({ detail: "pending inventory" }, { status: 409 }),
+        );
+      }
+      return fallback(url, init);
+    });
+    renderApp();
+
+    act(() => useAppStore.getState().navigate({ runId: "run-aaaaaaaa", collection: "files" }));
+    await waitFor(() => {
+      expect(document.querySelector(".live-files-wait, .grid-error-card")).not.toBeNull();
+    });
+    expect(requests).not.toContain("/api/runs/run-aaaaaaaa/files");
+    expect(requests).not.toContain("/api/runs/run-aaaaaaaa/review-map");
+
+    inventoryReady = true;
+    act(() => useAppStore.getState().navigate({ runId: "run-aaaaaaaa", collection: "process" }));
+    await screen.findByTestId("process-page");
+    act(() => useAppStore.getState().navigate({ runId: "run-aaaaaaaa", collection: "files" }));
+    await screen.findByRole("grid");
+    await waitFor(() => expect(requests).toContain("/api/runs/run-aaaaaaaa/files"));
+    expect(requests).not.toContain("/api/runs/run-aaaaaaaa/review-map");
+  });
+
   it("renders the landmarks, skip link and live status bar", async () => {
     renderApp();
     act(() => useAppStore.getState().navigate({ runId: "run-aaaaaaaa", collection: "files" }));

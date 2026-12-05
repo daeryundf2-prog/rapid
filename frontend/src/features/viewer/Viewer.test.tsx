@@ -5,6 +5,7 @@ import { resetAnnouncer } from "../../a11y/announcer";
 import type { GridRow } from "../../contracts/collection";
 import type { CommandContext } from "../../contracts/command";
 import { seedTarget } from "../../state/slices/route";
+import { resetAppStore, useAppStore } from "../../state/store";
 import {
   getCommand,
   getViewerTarget,
@@ -16,6 +17,7 @@ import {
   useViewerRouteMode,
 } from "./adapter";
 import { clearCaseDbCache } from "./citation";
+import { LIVE_SOURCE_PENDING } from "./fileSource";
 import { type Handler, installFetch, jsonResponse, metadata, preview, target } from "./testSupport";
 import { Viewer } from "./Viewer";
 
@@ -630,6 +632,28 @@ describe("Viewer — loading, modes, focus", () => {
     expect(tab("메타").getAttribute("aria-selected")).toBe("true");
     await waitFor(() => expect(live()).toContain("원본 파일이 없는 행입니다"));
     expect(screen.getByText("원본 경로 없음(파생 항목)")).toBeTruthy();
+  });
+
+  it("waits for a live run to finish before reading its source, then loads it", async () => {
+    const calls = routes(preview({ name: "notes.txt", preview_type: "text", text: "x" }));
+    act(() => useAppStore.getState().setRuns([{ run_id: "run-1", status: "running" }]));
+    try {
+      render(
+        <>
+          <Viewer />
+          <LiveRegion />
+        </>,
+      );
+      act(() => setViewerTarget(target()));
+      await waitFor(() => expect(live()).toBe(`원본을 불러오지 못했습니다: ${LIVE_SOURCE_PENDING}`));
+      expect(calls.map(({ url }) => url.pathname.split("/").pop())).toEqual([]);
+
+      act(() => useAppStore.getState().setRuns([{ run_id: "run-1", status: "completed" }]));
+      await waitFor(() => expect(live()).toBe("원본 로드됨: notes.txt"));
+      expect(calls.map(({ url }) => url.pathname.split("/").pop())).toContain("source-preview");
+    } finally {
+      act(() => resetAppStore());
+    }
   });
 });
 
