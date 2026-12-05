@@ -108,15 +108,18 @@ for (const width of [320, 390]) {
 for (const width of WIDTHS) {
   test(`${width}px: 조작할 수 있는 컨트롤이 화면 밖으로 나가지 않는다`, async ({ page }) => {
     await page.setViewportSize({ width, height: 844 });
-    const cut: string[] = [];
     for (const screen of SCREENS) {
       await open(page, `#/case/${runId}/${screen}`);
-      // 지연 로딩 청크가 붙고 레이아웃이 자리잡을 때까지 기다린다.
       await expect(page.locator("button, a[href]").first()).toBeVisible({ timeout: 15_000 });
-      for (const item of await controlsOutsideTheViewport(page, width)) {
-        cut.push(`${screen} ${item}`);
-      }
+      /* WHY: lazy chunks (the timeline's artifact columns) settle their widths after the first control
+         shows, so one measurement under load caught a half-laid-out table; the check waits, bounded,
+         for the settled layout and still fails with the off-screen controls if they never come back. */
+      await expect
+        .poll(() => controlsOutsideTheViewport(page, width), {
+          message: `${width}px ${screen} 에서 화면 밖으로 밀린 컨트롤`,
+          timeout: 10_000,
+        })
+        .toEqual([]);
     }
-    expect(cut, `${width}px 에서 화면 밖으로 밀린 컨트롤`).toEqual([]);
   });
 }
