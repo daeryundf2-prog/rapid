@@ -111,10 +111,16 @@ async function renderPendingRange() {
     if (!row) throw new Error("Waiting for the first file");
     return row;
   }, WAIT_FOR);
+  const region = screen.getByTestId("live-polite");
+  /* WHY: the first page's count sentence ("6,000건 · 파일 · …ms", an ordinary polite artifact count) is
+     debounced on real timers, so whether it was still queued or already shown when the range began
+     depended on suite load; the setup waits for it, then starts every case from an empty live region. */
+  await waitFor(() => expect(region.textContent).toContain("6,000건"), WAIT_FOR);
+  act(() => resetAnnouncer());
   vi.useFakeTimers();
   return {
     extend: () => fireEvent.keyDown(first, { key: "End", shiftKey: true }),
-    region: screen.getByTestId("live-polite"),
+    region,
     release,
   };
 }
