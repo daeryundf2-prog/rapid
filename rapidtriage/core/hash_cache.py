@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -82,11 +83,12 @@ def _hash_stream(handle, chunk_size: int) -> dict[str, str]:
     return {name: hasher.hexdigest() for name, hasher in hashers.items()}
 
 
-def compute_hashes_cached(path: Path, *, chunk_size: int = 8 * 1024 * 1024) -> dict[str, str]:
-    collection_index.validate_content(path)
-    resolved = path.expanduser().resolve()
-    stat_result = resolved.stat()
-    key = hash_cache_key(resolved, stat_result)
+def _account_cache_lookup(resolved: Path, key: tuple[str, int, int, int, int]) -> dict[str, str] | None:
+    """Drop stale keys of ``resolved`` and account the lookup as a hit or a miss.
+
+    Every cached read goes through here, so a caller that computed the bytes for
+    another reason and stores them (:func:`store_hashes`) leaves behind exactly
+    the counters and events a regular hashing call would."""
     resolved_text = str(resolved)
     indexed_keys = _HASH_CACHE_PATH_INDEX.get(resolved_text) or ()
     stale_keys = [existing for existing in indexed_keys if existing != key and existing in _HASH_CACHE]
@@ -105,6 +107,17 @@ def compute_hashes_cached(path: Path, *, chunk_size: int = 8 * 1024 * 1024) -> d
         return dict(cached)
     _HASH_CACHE_STATS["misses"] += 1
     append_hash_cache_event("miss", resolved, key, cache_hit=False)
+    return None
+
+
+def compute_hashes_cached(path: Path, *, chunk_size: int = 8 * 1024 * 1024) -> dict[str, str]:
+    collection_index.validate_content(path)
+    resolved = path.expanduser().resolve()
+    stat_result = resolved.stat()
+    key = hash_cache_key(resolved, stat_result)
+    cached = _account_cache_lookup(resolved, key)
+    if cached is not None:
+        return cached
     hashes = collection_index.indexed_hashes(path, stat_result)
     if hashes is None:
         if collection_index.index_for(path) is None:
@@ -113,8 +126,62 @@ def compute_hashes_cached(path: Path, *, chunk_size: int = 8 * 1024 * 1024) -> d
             with collection_index.open_content(path) as stream:
                 hashes = _hash_stream(stream, chunk_size)
     _HASH_CACHE[key] = hashes
-    _HASH_CACHE_PATH_INDEX.setdefault(resolved_text, set()).add(key)
+    _HASH_CACHE_PATH_INDEX.setdefault(str(resolved), set()).add(key)
     return dict(hashes)
+
+
+def store_hashes(
+    path: Path,
+    hashes: Mapping[str, str],
+    *,
+    stat_result: os.stat_result | None = None,
+) -> dict[str, str]:
+    """Record hashes computed from an already-open stream.
+
+    Use only for a file read for another reason in the same process: the
+    bookkeeping (stale invalidation, hit/miss counters, cache event) is exactly
+    what :func:`compute_hashes_cached` would do, minus the second open. The
+    caller must have hashed the current bytes and must not be inside a
+    collection index, where :func:`compute_hashes_cached` prefers the index's
+    verified snapshot over a caller-computed digest.
+    """
+    collection_index.validate_content(path)
+    resolved = path.expanduser().resolve()
+    if stat_result is None:
+        stat_result = resolved.stat()
+    key = hash_cache_key(resolved, stat_result)
+    cached = _account_cache_lookup(resolved, key)
+    if cached is not None:
+        return cached
+    stored = {name: str(hashes[name]) for name in HASH_ALGORITHMS if hashes.get(name)}
+    _HASH_CACHE[key] = stored
+    _HASH_CACHE_PATH_INDEX.setdefault(str(resolved), set()).add(key)
+    return dict(stored)
+
+
+def read_head_and_hashes(path: Path, size: int, *, chunk_size: int = 8 * 1024 * 1024) -> tuple[bytes, dict[str, str] | None]:
+    """One open for a file prefix and the whole-file md5/sha1/sha256.
+
+    A failure after the prefix was read returns it with ``None`` hashes, so the
+    caller keeps the read-error semantics of a prefix-only read and records the
+    hash failure on its own.
+    """
+    with collection_index.open_content(path) as stream:
+        head = stream.read(size)
+        hashers = {
+            "md5": hashlib.md5(usedforsecurity=False),
+            "sha1": hashlib.sha1(usedforsecurity=False),
+            "sha256": hashlib.sha256(),
+        }
+        for hasher in hashers.values():
+            hasher.update(head)
+        try:
+            for chunk in iter(lambda: stream.read(chunk_size), b""):
+                for hasher in hashers.values():
+                    hasher.update(chunk)
+        except OSError:
+            return head, None
+    return head, {name: hasher.hexdigest() for name, hasher in hashers.items()}
 
 
 def hash_cache_key(path: Path, stat_result) -> tuple[str, int, int, int, int]:
