@@ -253,6 +253,11 @@ class EvidencePathCacheTests(unittest.TestCase):
             outside.mkdir()
             (outside / "profile.dat").write_bytes(b"o" * 32)
             (root / "Users/c").mkdir(parents=True)
+            # WHY: a cached rglob literal probes only the directories the snapshot lists;
+            # without an ordinary in-root entry here the snapshot has no ``Users/c`` and base
+            # drops the link by accident, leaving the regression no evidence to fail on
+            # (re-review P3-2).
+            (root / "Users/c/notes.txt").write_bytes(b"n")
             try:
                 os.symlink(outside / "profile.dat", root / "Users/c/profile.dat")
             except (OSError, NotImplementedError):

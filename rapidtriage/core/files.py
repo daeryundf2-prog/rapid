@@ -2475,20 +2475,36 @@ def scan_file_head(path: Path, name: str, extension: str) -> tuple[str | None, S
     read_bytes = signature_bytes or (CATEGORY_MAGIC_HEADER_BYTES if magic_window else 0)
     if read_bytes == 0:
         return None, signature_scan_from_head(name, extension, b"")
+    opened = False
     try:
         # WHY: one open serves the category probe, its PE ``e_lfanew`` seek and the
         # signature head, so the seek never reopens the file for the same evidence bytes
         # (the review's P3-3: an ``e_lfanew`` past the read window must not add an open).
         with collection_index.open_content(path) as handle:
+            opened = True
             header = handle.read(read_bytes)
-            magic_id = category_magic_from_head(header, extension, handle=handle) if magic_window and header else None
+            magic_id = None
+            if magic_window and header:
+                try:
+                    magic_id = category_magic_from_head(header, extension, handle=handle)
+                except OSError:
+                    # WHY: the ``e_lfanew`` seek is the read step after the head bytes, so a
+                    # media error there leaves those bytes valid; the signature outcome stays
+                    # the one they give and only the magic is lost, exactly as base's probe
+                    # lost its own magic on that seek (re-review P1-1 case B).
+                    magic_id = None
     except OSError as exc:
+        # WHY: base read the probe's 16 bytes and the signature head in separate opens, so a
+        # media error in this merged read must not lose the probe's own magic (re-review P1-1
+        # case A); after an open that did succeed the probe re-reads the bytes here exactly as
+        # base's did, and the signature outcome is the read error base's signature open
+        # produced, with the profile counters base kept. An open that failed outright needs no
+        # probe re-read: base's probe would have failed the same way and returned its silent
+        # ``None``, so one failed attempt stays base's count instead of two (review P2-2).
+        magic_id = probe_category_magic(path, extension) if opened and magic_window else None
         if signature_bytes == 0:
-            # WHY: a probe-only read keeps the probe's own silent ``None`` magic for the
-            # bytes it could not read; only a file the signature pass would have read
-            # carries the read error, so the profile counts stay base's.
-            return None, signature_scan_from_head(name, extension, b"")
-        return None, signature_scan_from_head(name, extension, b"", read_error=exc.__class__.__name__)
+            return magic_id, signature_scan_from_head(name, extension, b"")
+        return magic_id, signature_scan_from_head(name, extension, b"", read_error=exc.__class__.__name__)
     return magic_id, signature_scan_from_head(name, extension, header if signature_bytes else b"")
 
 

@@ -9,11 +9,14 @@ skip/read-failure cases round 1's review called out.
 
 from __future__ import annotations
 
+import errno
+import io
 import os
 import stat
 import tempfile
 import unittest
 from collections import Counter
+from contextlib import contextmanager
 from pathlib import Path
 from unittest import mock
 
@@ -61,6 +64,43 @@ def build_matrix_tree(root: Path) -> None:
     for prefix in MATRIX_PREFIXES:
         for label in ("pe-40", "short-mz", "text"):
             (root / f"{prefix}{label}.bin").write_bytes(MATRIX_CONTENTS[label])
+
+
+class _FaultyRaw(io.FileIO):
+    """A file read on damaged media: a read reaching the bad sector returns only the
+    bytes before it, and a read starting at it raises EIO."""
+
+    def __init__(self, path: str, bad_offset: int) -> None:
+        super().__init__(path, "rb")
+        self._bad_offset = bad_offset
+
+    def readinto(self, buffer) -> int:  # type: ignore[override]
+        position = self.tell()
+        if position <= self._bad_offset < position + len(buffer):
+            if position == self._bad_offset:
+                raise OSError(errno.EIO, "Input/output error (injected)")
+            return super().readinto(memoryview(buffer)[: self._bad_offset - position])
+        return super().readinto(buffer)
+
+
+@contextmanager
+def faulty_media(bad_offsets: dict[Path, int]):
+    """Route every evidence open to a device whose reads fail at ``bad_offsets``."""
+    real_open_content = collection_index.open_content
+    by_real_path = {os.path.realpath(path): offset for path, offset in bad_offsets.items()}
+
+    @contextmanager
+    def open_content(path: Path):
+        offset = by_real_path.get(os.path.realpath(path))
+        if offset is None:
+            with real_open_content(path) as handle:
+                yield handle
+            return
+        with io.BufferedReader(_FaultyRaw(str(path), offset)) as handle:
+            yield handle
+
+    with mock.patch.object(collection_index, "open_content", open_content):
+        yield
 
 
 def count_open_content(work):
@@ -265,6 +305,57 @@ class MergedSignatureScanTests(unittest.TestCase):
         )
         self.assertEqual(with_feed["file_signature_profile"]["checked_count"], 0)
         self.assertEqual(without_feed["file_signature_profile"]["checked_count"], 0)
+
+
+class PartialReadFailureTests(unittest.TestCase):
+    """Re-review P1-1: a media error in the merged head read must keep base's result.
+
+    Base read the probe's 16 bytes and the signature head in separate opens, so an EIO
+    after the probe bytes still left the probe's magic, and an EIO at ``e_lfanew`` (past
+    the 4 KiB head) still left the signature read from the bytes it did read. The merged
+    read's single ``try`` lost both.
+    """
+
+    def test_a_media_error_keeps_the_read_per_file_category_signature_and_counters(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "case"
+            root.mkdir()
+            (root / "case-a-sqlite-magic.bin").write_bytes(b"SQLite format 3\x00" + b"s" * (8192 - 16))
+            (root / "case-b-pe-lfanew.bin").write_bytes(pe_bytes(0x8000, 0x9000))
+            (root / "control-known.pdf").write_bytes(b"%PDF-1.7\n" + b"p" * 8192)
+            faults = {
+                # WHY: case A puts the bad sector inside the 4 KiB head past the 16 probe
+                # bytes, so base's probe still classified the file from those bytes and only
+                # its signature read failed (re-review P1-1 case A).
+                root / "case-a-sqlite-magic.bin": 1024,
+                # WHY: case B puts it at e_lfanew past the head, where base's probe lost only
+                # its own magic on the seek while those head bytes still fixed the signature
+                # (re-review P1-1 case B).
+                root / "case-b-pe-lfanew.bin": 0x8000,
+                # WHY: a known extension is never probed, so both sides record the same
+                # failed read of its bytes (control for the two cases above).
+                root / "control-known.pdf": 1024,
+            }
+            with faulty_media(faults):
+                base_candidates, base_payloads, base_inventory, base_result = scan(root, merged=False)
+                merged_candidates, merged_payloads, merged_inventory, merged_result = scan(root, merged=True)
+
+        self.assertEqual(merged_payloads, base_payloads)
+        self.assertEqual(merged_inventory, base_inventory)
+        self.assertEqual(merged_result, base_result)
+        # WHY: the fixture must reach both failure cases, so the equality above is evidence
+        # for the probe magic the merged read used to lose and the PE signature it used to
+        # report as a read error (re-review P1-1 case A and case B).
+        self.assertEqual(base_result["profile"]["checked_count"], 1)
+        self.assertEqual(base_result["profile"]["read_error_count"], 2)
+        by_name = {candidate.name: candidate for candidate in merged_candidates}
+        self.assertIn("databases", by_name["case-a-sqlite-magic.bin"].categories)
+        self.assertIn("magic:sqlite", by_name["case-a-sqlite-magic.bin"].reasons["databases"])
+        by_payload = {Path(str(payload["path"])).name: payload for payload in merged_payloads}
+        self.assertEqual(
+            by_payload["case-b-pe-lfanew.bin"]["file_signature"]["status"],
+            "signature-matches-extension",
+        )
 
 
 FRAUD_CATEGORIES = ("documents", "archives", "databases", "emails", "mobile-images", "images")
