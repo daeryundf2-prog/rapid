@@ -11,27 +11,37 @@ the first 4 bytes are read to spot a minidump, a minidump is confirmed from
 its module list (process image ``KakaoTalk.exe``) and stream directory
 without reading memory ranges, and a header-less raw dump is accepted only
 next to KakaoTalk evidence or when a bounded sample holds KakaoTalk
-markers. Nothing is read in full before a dump is confirmed.
+markers. Nothing is read in full before a dump is confirmed. A dump's
+record (size, times, process) comes from the open that discovered it.
 
 The analyses hold a whole dump in memory, so a confirmed dump larger than
 ``MAX_IN_MEMORY_DUMP_BYTES`` is scanned like hiberfil/pagefile residue, as
 bounded overlapping segments; the analyses that need the dump's virtual
 address map are not applied to it, and its record says so.
+
+The analyses and the digest read an analysed dump again by its path. Its rows
+are published only when the file is still the version discovery opened after
+the last of those reads (``collection_index.check_version``: same file, size
+and modification time); otherwise the dump gets a ``collection-error`` row and
+the analyses run again without it.
 """
 
 from __future__ import annotations
 
 import datetime as dt
+import os
 import re
 import tempfile
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
+from ..core import collection_index
 from ..core.kakaotalk_residue_memory import RESIDUE_SOURCE_KINDS
 from ..core.models import ArtifactRecord
+from ..core.source_bytes import changed_source_record
 from ._walk import sorted_evidence_files
-from .memory import parse_minidump, safe_memory_source_hashes
+from .memory import parse_minidump_handle, safe_memory_source_hashes
 
 PARSER_VERSION = "kakaotalk-memory-auto-v1"
 COLLECTOR_KIND = "kakaotalk-memory"
@@ -67,7 +77,9 @@ class KakaoTalkMemoryProvider:
         return True
 
     def collect(self, root: Path) -> Iterable[ArtifactRecord]:
-        dumps, residue_sources = discover_kakaotalk_memory_sources(root)
+        dumps, residue_sources, changed = discover_kakaotalk_memory_sources(root)
+        for path in changed:
+            yield changed_source_record(self.name, path)
         confirmed = [dump for dump in dumps if dump["confirmed"]]
         analysed = confirmed[:MAX_ANALYSED_DUMPS]
         for dump in dumps:
@@ -75,59 +87,89 @@ class KakaoTalkMemoryProvider:
                 yield build_dump_record(dump, analysis_counts={})
         for dump in confirmed[MAX_ANALYSED_DUMPS:]:
             yield build_dump_record(dump, analysis_counts={}, skip_reason="analysis-limit")
-        if not analysed and not residue_sources:
-            return
-        whole = [Path(str(dump["path"])) for dump in analysed if not is_segmented(dump)]
-        segmented = [Path(str(dump["path"])) for dump in analysed if is_segmented(dump)]
-        analyses = run_kakaotalk_memory_analyses(root, whole, [*residue_sources, *segmented])
-        carve = analyses["carve"]
-        engine_fields = dict(analyses.get("memscan") or {})
-        for dump in analysed:
-            yield build_dump_record(
-                dump,
-                analysis_counts=count_hits_for_source(carve, str(dump["path"])),
-                engine_fields=engine_fields if is_segmented(dump) else {},
-            )
-        yield from build_analysis_rows(analyses)
+        while analysed or residue_sources:
+            whole = [Path(str(dump["path"])) for dump in analysed if not is_segmented(dump)]
+            segmented = [Path(str(dump["path"])) for dump in analysed if is_segmented(dump)]
+            analyses = run_kakaotalk_memory_analyses(root, whole, [*residue_sources, *segmented])
+            carve = analyses["carve"]
+            engine_fields = dict(analyses.get("memscan") or {})
+            records = [
+                build_dump_record(
+                    dump,
+                    analysis_counts=count_hits_for_source(carve, str(dump["path"])),
+                    engine_fields=engine_fields if is_segmented(dump) else {},
+                )
+                for dump in analysed
+            ]
+            replaced = [dump for dump in analysed if changed_since_discovery(dump)]
+            if not replaced:
+                yield from records
+                yield from build_analysis_rows(analyses)
+                return
+            for dump in replaced:
+                yield changed_source_record(self.name, Path(str(dump["path"])))
+            analysed = [dump for dump in analysed if dump not in replaced]
 
 
 def is_segmented(dump: Mapping[str, object]) -> bool:
     return int(dump.get("size") or 0) > MAX_IN_MEMORY_DUMP_BYTES
 
 
+def changed_since_discovery(dump: Mapping[str, object]) -> bool:
+    """Whether the dump's file is no longer the version its discovery opened (or is gone)."""
+    path = Path(str(dump["path"]))
+    try:
+        collection_index.check_version(path, os.lstat(path), dump["stat"])  # type: ignore[arg-type]
+    except OSError:
+        return True
+    return False
+
+
 def discover_kakaotalk_memory_sources(
     root: Path,
-) -> tuple[list[dict[str, object]], list[Path]]:
+) -> tuple[list[dict[str, object]], list[Path], list[Path]]:
+    """Candidate dumps, residue sources, and inputs that changed during an indexed collection."""
     dumps: list[dict[str, object]] = []
     residue: list[Path] = []
+    changed: list[Path] = []
     for path in sorted_evidence_files(root):
         if path.name.lower() in RESIDUE_SOURCE_KINDS:
             residue.append(path.resolve())
             continue
         try:
-            size = path.stat().st_size
-        except OSError:
-            continue
-        if size < DISCOVERY_MIN_BYTES:
-            continue
-        try:
+            if path.stat().st_size < DISCOVERY_MIN_BYTES:
+                continue
             with path.open("rb") as handle:
-                signature = handle.read(4)
+                dump = classify_dump(path, handle, root)
+        except collection_index.ChangedDuringCollectionError:
+            changed.append(path.resolve())
+            continue
         except OSError:
             continue
-        if signature == b"MDMP":
-            dumps.append(classify_minidump(path, size))
-        elif path.suffix.lower() in RAW_DUMP_SUFFIXES:
-            dumps.append(classify_raw_dump(path, size, root))
-    return dumps, residue
+        if dump is not None:
+            dumps.append(dump)
+    return dumps, residue, changed
+
+
+def classify_dump(path: Path, handle: BinaryIO, root: Path) -> dict[str, object] | None:
+    """A dump candidate described from one open: its size, signature and classification."""
+    info = os.fstat(handle.fileno())
+    if info.st_size < DISCOVERY_MIN_BYTES:
+        return None
+    signature = handle.read(4)
+    if signature == b"MDMP":
+        return classify_minidump(path, handle, info)
+    if path.suffix.lower() in RAW_DUMP_SUFFIXES:
+        return classify_raw_dump(path, handle, info, root)
+    return None
 
 
 def module_basename(name: str) -> str:
     return re.split(r"[\\/]", name)[-1]
 
 
-def classify_minidump(path: Path, size: int) -> dict[str, object]:
-    minidump = parse_minidump(path) or {}
+def classify_minidump(path: Path, handle: BinaryIO, info: os.stat_result) -> dict[str, object]:
+    minidump = parse_minidump_handle(handle) or {}
     modules = (
         minidump.get("modules") if isinstance(minidump.get("modules"), list) else []
     )
@@ -155,7 +197,8 @@ def classify_minidump(path: Path, size: int) -> dict[str, object]:
         confirmed = confirmed or not module_names
     return {
         "path": str(path.resolve()),
-        "size": size,
+        "size": info.st_size,
+        "stat": info,
         "dump_format": "minidump",
         "confirmed": confirmed,
         "process_name": process_image,
@@ -167,16 +210,13 @@ def classify_minidump(path: Path, size: int) -> dict[str, object]:
     }
 
 
-def classify_raw_dump(path: Path, size: int, root: Path) -> dict[str, object]:
+def classify_raw_dump(path: Path, handle: BinaryIO, info: os.stat_result, root: Path) -> dict[str, object]:
     reasons = [f"suffix:{path.suffix.lower()}"]
     if is_near_kakaotalk_evidence(path, root):
         reasons.append("next-to-kakaotalk-evidence")
     else:
-        try:
-            with path.open("rb") as handle:
-                sample = handle.read(RAW_SAMPLE_BYTES)
-        except OSError:
-            sample = b""
+        handle.seek(0)
+        sample = handle.read(RAW_SAMPLE_BYTES)
         markers = [
             marker.decode("utf-16le") if b"\x00" in marker else marker.decode()
             for marker in RAW_KAKAO_MARKERS
@@ -186,7 +226,8 @@ def classify_raw_dump(path: Path, size: int, root: Path) -> dict[str, object]:
             reasons.append("sample-markers:" + ",".join(sorted(set(markers))))
     return {
         "path": str(path.resolve()),
-        "size": size,
+        "size": info.st_size,
+        "stat": info,
         "dump_format": "raw",
         "confirmed": len(reasons) > 1,
         "process_name": "",
@@ -316,19 +357,14 @@ def count_hits_for_source(
     return counts
 
 
-def file_times(path: Path) -> dict[str, str]:
-    try:
-        stat = path.stat()
-    except OSError:
-        return {}
-
+def file_times(info: os.stat_result) -> dict[str, str]:
     def iso(value: float) -> str:
         return dt.datetime.fromtimestamp(value, tz=dt.timezone.utc).isoformat()
 
     return {
-        "modified_at": iso(stat.st_mtime),
-        "accessed_at": iso(stat.st_atime),
-        "changed_at": iso(stat.st_ctime),
+        "modified_at": iso(info.st_mtime),
+        "accessed_at": iso(info.st_atime),
+        "changed_at": iso(info.st_ctime),
     }
 
 
@@ -354,7 +390,7 @@ def build_dump_record(
         "process_create_time": dump.get("process_create_time", ""),
         "module_count": dump.get("module_count", 0),
         "identification_reasons": list(dump.get("identification_reasons") or []),
-        "file_times": file_times(path),
+        "file_times": file_times(dump["stat"]),  # type: ignore[arg-type]
         "file_times_source": "extracted-file-stat",
         "reportability": "triage",
     }

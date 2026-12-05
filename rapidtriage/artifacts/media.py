@@ -30,8 +30,10 @@ try:
 except ImportError:
     Image = None  # type: ignore[assignment]
 
+from ..core import collection_index
 from ..core.collection_index import read_current_head
 from ..core.forensic_accuracy import build_accuracy_gate
+from ..core.hash_cache import compute_hashes_fresh
 from ..core.image_io import (
     PILLOW_HEADER_ONLY_FORMATS,
     PILLOW_OPEN_FORMATS,
@@ -39,6 +41,7 @@ from ..core.image_io import (
     webp_size_from_prefix,
 )
 from ..core.models import ArtifactRecord
+from ..core.source_bytes import changed_source_record, named_as_source, source_copy
 from ..core.submission import compute_hashes
 
 
@@ -2391,15 +2394,28 @@ def build_waveform_preview(path: Path, container_profile: Mapping[str, object], 
 
 def build_image_record(path: Path) -> ArtifactRecord:
     resolved = path.resolve()
+    # Every content reader parses one private copy of a single read, so the hashes, the decoded
+    # pixels and the metadata describe the same bytes; sidecar lookups still use the evidence path.
+    try:
+        with source_copy(resolved) as (content, _digest):
+            record = image_record(resolved, content)
+            # Decoder messages about the private copy name the evidence file instead.
+            record.details = named_as_source(record.details, content, resolved)  # type: ignore[assignment]
+            return record
+    except collection_index.ChangedDuringCollectionError:
+        return changed_source_record(MediaImageProvider.name, resolved)
+
+
+def image_record(resolved: Path, content: Path) -> ArtifactRecord:
     stat_result = resolved.stat()
     details: dict[str, object] = {
         "parser": "media-image",
         "parser_version": PARSER_VERSION,
         "source_path": str(resolved),
         "source_format": resolved.suffix.lower().lstrip("."),
-        "source_size": stat_result.st_size,
+        "source_size": content.stat().st_size,
         "entry_name": resolved.name,
-        "hashes": compute_hashes(resolved),
+        "hashes": compute_hashes_fresh(content),
         # Host mtime of the acquired copy, not an artifact event (never a timeline time).
         "source_file_mtime": iso_utc_from_epoch(stat_result.st_mtime),
         "parser_confidence": 0.72,
@@ -2423,15 +2439,15 @@ def build_image_record(path: Path) -> ArtifactRecord:
     details["korean_ocr_translation_report_grade_validation_plan_hash"] = details[
         "korean_ocr_translation_report_grade_validation_plan"
     ]["validation_plan_sha256"]
-    structure = scan_image_structure(resolved)
+    structure = scan_image_structure(content)
     details.update(image_format_fields(resolved, structure))
     if isinstance(structure.get("psd"), Mapping):
         details.update(psd_detail_fields(structure["psd"]))  # type: ignore[arg-type]
     content_format = str(structure.get("content_format") or "")
     # Header-only size check first: a small file can hold a huge canvas (memory guard).
-    header_size = header_pixel_size(resolved) if content_format in DECODABLE_IMAGE_FORMATS else None
+    header_size = header_pixel_size(content) if content_format in DECODABLE_IMAGE_FORMATS else None
     pixel_limit = pixel_limit_reason(header_size)
-    image, decoder, decode_error = (None, "", "") if pixel_limit else decode_image(resolved, content_format)
+    image, decoder, decode_error = (None, "", "") if pixel_limit else decode_image(content, content_format)
     if image is None:
         decode_status, decode_reason = undecoded_reason(content_format, structure, decode_error, pixel_limit)
         details.update(
@@ -2497,13 +2513,13 @@ def build_image_record(path: Path) -> ArtifactRecord:
         artifact_type = "media-image"
     classification = details.get("visual_classification") if isinstance(details.get("visual_classification"), Mapping) else {}
     steganography_profile = steganography_suspicion_profile(
-        resolved,
+        content,
         width=parse_int(details.get("width")),
         height=parse_int(details.get("height")),
         structure=structure,
     )
-    authenticity_profile = media_authenticity_profile(resolved, classification=classification)
-    exif_gps_profile = extract_exif_gps_profile(resolved, structure)
+    authenticity_profile = media_authenticity_profile(content, classification=classification)
+    exif_gps_profile = extract_exif_gps_profile(content, structure)
     details.update(image_exif_top_level_fields(exif_gps_profile))
     details["steganography_suspicion_profile"] = steganography_profile
     details["media_authenticity_profile"] = authenticity_profile

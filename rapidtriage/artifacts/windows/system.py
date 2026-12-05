@@ -7,15 +7,24 @@ import re
 import shlex
 import sqlite3
 import xml.etree.ElementTree as ET
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Generator, Iterable, Mapping, Sequence
+from contextlib import ExitStack
 from pathlib import Path
+from typing import BinaryIO
 from urllib.parse import unquote_plus
 
 from ...core.audit import compute_sha256
+from ...core.collection_index import ChangedDuringCollectionError
 from ...core.forensic_accuracy import build_accuracy_gate
 from ...core.models import ArtifactRecord
-from ...core.safe_xml import UnsafeXmlError, safe_xml_parse
-from ...core.sqlite_snapshot import sqlite_snapshot_reference
+from ...core.safe_xml import UnsafeXmlError, safe_xml_fromstring
+from ...core.source_bytes import (
+    changed_source_record,
+    read_or_refuse,
+    source_bytes,
+    source_prefix,
+)
+from ...core.sqlite_snapshot import database_hashes, sqlite_snapshot_reference
 from ...core.wmi import WMI_COMMAND
 from .._walk import iter_evidence_paths, sorted_evidence_files
 from .antiforensics import collect_bitlocker_recovery_key_files
@@ -29,10 +38,11 @@ from .execution import (
     iter_utf16le_string_occurrences,
     occurrence_window_lookup,
 )
+from .registry import enter_source_or_refuse
 from .system_extras import collect_system_extras
 from .thumbcache import DAMAGED_ENTRY_STATUSES as THUMBCACHE_DAMAGED_STATUSES
 from .thumbcache import PARSER_VERSION as THUMBCACHE_PARSER_VERSION
-from .thumbcache import parse_thumbcache_file
+from .thumbcache import THUMBCACHE_SCAN_LIMIT, parse_thumbcache_file
 
 PARSER_VERSION = "windows-system-v8"
 TASKS_ROOT = ("Windows", "System32", "Tasks")
@@ -360,10 +370,13 @@ def collect_hosts_file(root: Path) -> Iterable[ArtifactRecord]:
             stat_result = path.stat()
         except OSError:
             continue
+        data, source_hashes = yield from read_or_refuse(WindowsSystemArtifactsProvider.name, path)
+        if not source_hashes:
+            continue
         entries: list[dict[str, object]] = []
         comment_lines = 0
         unparsed_lines = 0
-        for index, line in enumerate(read_lines(path, limit=HOSTS_MAX_LINES)):
+        for index, line in enumerate(decode_lines(data, limit=HOSTS_MAX_LINES)):
             stripped = line.strip()
             if not stripped:
                 continue
@@ -401,8 +414,8 @@ def collect_hosts_file(root: Path) -> Iterable[ArtifactRecord]:
                     "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
                     "timestamp_label": "modified",
                     "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
-                    "source_size": stat_result.st_size,
-                    "source_hashes": {"sha256": compute_sha256(path)},
+                    "source_size": len(data),
+                    "source_hashes": dict(source_hashes),
                     **entry,
                     "risk_flags": hosts_risk_flags(str(entry["address"]), entry["host_names"]),
                     "validation_guidance": (
@@ -423,8 +436,8 @@ def collect_hosts_file(root: Path) -> Iterable[ArtifactRecord]:
                 "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
                 "timestamp_label": "modified",
                 "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
-                "source_size": stat_result.st_size,
-                "source_hashes": {"sha256": compute_sha256(path)},
+                "source_size": len(data),
+                "source_hashes": dict(source_hashes),
                 "entry_count": len(entries),
                 "comment_line_count": comment_lines,
                 "unparsed_line_count": unparsed_lines,
@@ -474,11 +487,13 @@ def collect_print_spooler_artifacts(root: Path) -> Iterable[ArtifactRecord]:
         if "spool" not in lower and "printer" not in lower:
             continue
         stat_result = path.stat()
-        blob = read_prefix(path, SPOOLER_SCAN_LIMIT)
+        blob, source_hashes = yield from read_hashed_prefix(path, SPOOLER_SCAN_LIMIT)
+        if not source_hashes:
+            continue
         strings = unique_strings([*extract_ascii_strings(blob), *extract_utf16_strings(blob)])
         path_candidates = regex_candidates(strings, WINDOWS_PATH_RE)[:20]
         spooler_profile = print_spooler_job_profile(path, strings, path_candidates)
-        companion_profile = print_spooler_companion_profile(path)
+        companion_profile = print_spooler_companion_profile(path, source_hashes["sha256"])
         yield ArtifactRecord(
             provider=WindowsSystemArtifactsProvider.name,
             artifact_type="print-spooler-job",
@@ -486,7 +501,7 @@ def collect_print_spooler_artifacts(root: Path) -> Iterable[ArtifactRecord]:
             supported=True,
             details={
                 **source_details(path, "print-spooler-file"),
-                "source_hashes": {"sha256": compute_sha256(path)},
+                "source_hashes": dict(source_hashes),
                 "spooler_file_kind": path.suffix.lower().lstrip("."),
                 "job_name_hint": path.stem,
                 "size": stat_result.st_size,
@@ -556,7 +571,7 @@ def _find_sibling_file_case_insensitive(base: Path, suffix: str) -> Path | None:
     return None
 
 
-def print_spooler_companion_profile(path: Path) -> dict[str, object]:
+def print_spooler_companion_profile(path: Path, source_sha256: str) -> dict[str, object]:
     base = path.with_suffix("")
     sibling_exts = (".shd", ".spl")
     siblings = []
@@ -573,7 +588,7 @@ def print_spooler_companion_profile(path: Path) -> dict[str, object]:
                 "kind": suffix.lstrip("."),
                 "size": stat_result.st_size,
                 "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
-                "sha256": compute_sha256(sibling),
+                "sha256": source_sha256 if sibling.name == path.name else compute_sha256(sibling),
             }
         )
     if present_exts == {".shd", ".spl"}:
@@ -757,9 +772,13 @@ def collect_windows_recall_artifacts(root: Path) -> Iterable[ArtifactRecord]:
             continue
         emitted += 1
         if role == "database":
-            yield build_windows_recall_database_record(root, path)
+            _, source_hashes = yield from read_hashed_prefix(path, 0)
+            if source_hashes:
+                yield build_windows_recall_database_record(root, path, source_hashes)
         elif role == "snapshot":
-            yield build_windows_recall_snapshot_record(root, path)
+            blob, source_hashes = yield from read_hashed_prefix(path, RECALL_SCAN_LIMIT)
+            if source_hashes:
+                yield build_windows_recall_snapshot_record(root, path, blob, source_hashes)
 
 
 def windows_recall_path_role(path: Path) -> str:
@@ -781,13 +800,13 @@ def windows_recall_path_role(path: Path) -> str:
     return ""
 
 
-def build_windows_recall_database_record(root: Path, path: Path) -> ArtifactRecord:
+def build_windows_recall_database_record(root: Path, path: Path, source_hashes: Mapping[str, str]) -> ArtifactRecord:
     stat_result = path.stat()
-    schema_inventory = sqlite_schema_inventory(path, max_tables=60, max_columns=100)
+    schema_inventory = sqlite_schema_inventory(path, max_tables=60, max_columns=100, source_sha256=source_hashes["sha256"])
     semantic_candidates = recall_table_semantic_candidates(schema_inventory)
     details = {
         **source_details(path, "windows-recall-database-candidate"),
-        "source_hashes": {"sha256": compute_sha256(path)},
+        "source_hashes": dict(source_hashes),
         "profile_attribution": windows_user_profile_attribution(path, root=root),
         "size": stat_result.st_size,
         "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
@@ -841,13 +860,12 @@ def build_windows_recall_database_record(root: Path, path: Path) -> ArtifactReco
     )
 
 
-def build_windows_recall_snapshot_record(root: Path, path: Path) -> ArtifactRecord:
+def build_windows_recall_snapshot_record(root: Path, path: Path, blob: bytes, source_hashes: Mapping[str, str]) -> ArtifactRecord:
     stat_result = path.stat()
-    blob = read_prefix(path, RECALL_SCAN_LIMIT)
     strings = unique_strings([*extract_ascii_strings(blob), *extract_utf16_strings(blob)])
     details = {
         **source_details(path, "windows-recall-snapshot-candidate"),
-        "source_hashes": {"sha256": compute_sha256(path)},
+        "source_hashes": dict(source_hashes),
         "profile_attribution": windows_user_profile_attribution(path, root=root),
         "size": stat_result.st_size,
         "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
@@ -1000,11 +1018,13 @@ def collect_bits_qmgr_artifacts(root: Path) -> Iterable[ArtifactRecord]:
         ):
             continue
         stat_result = path.stat()
-        blob = read_prefix(path, BITS_QMGR_SCAN_LIMIT)
+        blob, source_hashes = yield from read_hashed_prefix(path, BITS_QMGR_SCAN_LIMIT)
+        if not source_hashes:
+            continue
         strings = unique_strings([*extract_ascii_strings(blob), *extract_utf16_strings(blob)])
         urls = regex_candidates(strings, URL_RE)[:30]
         paths = regex_candidates(strings, WINDOWS_PATH_RE)[:30]
-        sqlite_profile = bits_qmgr_sqlite_profile(path)
+        sqlite_profile = bits_qmgr_sqlite_profile(path, blob[:16], source_hashes["sha256"])
         yield ArtifactRecord(
             provider=WindowsSystemArtifactsProvider.name,
             artifact_type="bits-qmgr-transfer-candidate",
@@ -1012,7 +1032,7 @@ def collect_bits_qmgr_artifacts(root: Path) -> Iterable[ArtifactRecord]:
             supported=True,
             details={
                 **source_details(path, "bits-qmgr-file"),
-                "source_hashes": {"sha256": compute_sha256(path)},
+                "source_hashes": dict(source_hashes),
                 "size": stat_result.st_size,
                 "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
                 "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
@@ -1053,7 +1073,7 @@ def collect_bits_qmgr_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                 supported=True,
                 details={
                     **source_details(path, "bits-qmgr-sqlite-row"),
-                    "source_hashes": {"sha256": compute_sha256(path)},
+                    "source_hashes": dict(source_hashes),
                     "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
                     "timestamp_source": "qmgr_file_modified_at",
                     "bits_qmgr_sqlite_row": candidate,
@@ -1089,7 +1109,8 @@ def collect_bits_qmgr_artifacts(root: Path) -> Iterable[ArtifactRecord]:
             )
 
 
-def bits_qmgr_sqlite_profile(path: Path) -> dict[str, object]:
+def bits_qmgr_sqlite_profile(path: Path, header: bytes, source_sha256: str) -> dict[str, object]:
+    """SQLite rows of ``path`` read only from a snapshot of the bytes the caller hashed (``source_sha256``)."""
     profile: dict[str, object] = {
         "profile_version": "bits-qmgr-sqlite-profile-v1",
         "opened_readonly": False,
@@ -1101,10 +1122,14 @@ def bits_qmgr_sqlite_profile(path: Path) -> dict[str, object]:
         "table_limit": BITS_QMGR_SQLITE_TABLE_LIMIT,
         "values_are_candidates": True,
     }
-    if read_prefix(path, 16) != b"SQLite format 3\x00":
+    if header != b"SQLite format 3\x00":
         return profile
+    provenance: dict[str, object] = {}
     try:
-        with open_sqlite_snapshot(path) as connection:
+        with open_sqlite_snapshot(path, provenance=provenance) as connection:
+            if database_hashes(provenance).get("sha256") != source_sha256:
+                profile["open_status"] = "source-changed-during-read"
+                return profile
             table_names = [
                 str(row[0])
                 for row in connection.execute(
@@ -1276,7 +1301,15 @@ def collect_setupapi_usb_artifacts(root: Path) -> Iterable[ArtifactRecord]:
             continue
         stat_result = path.stat()
         scanned = [0]
-        entries = parse_setupapi_usb_entries(path, scanned)
+        with ExitStack() as stack:
+            try:
+                source = yield from enter_source_or_refuse(WindowsSystemArtifactsProvider.name, path, stack)
+            except OSError:
+                continue
+            if source is None:
+                continue
+            entries = parse_setupapi_usb_entries(source.stream, scanned)
+            source_hashes, source_size = source.hashes(), source.size
         scanned_bytes = scanned[0]
         if not entries:
             continue
@@ -1296,7 +1329,7 @@ def collect_setupapi_usb_artifacts(root: Path) -> Iterable[ArtifactRecord]:
             supported=True,
             details={
                 **source_details(path, "setupapi-dev-log"),
-                "source_hashes": {"sha256": compute_sha256(path)},
+                "source_hashes": dict(source_hashes),
                 "size": stat_result.st_size,
                 "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
                 "timestamp": entries[0].get("timestamp_hint") or isoformat_from_timestamp(stat_result.st_mtime),
@@ -1305,8 +1338,8 @@ def collect_setupapi_usb_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                 # The window is the whole log, read line by line; a short
                 # read (I/O error) is the only way bytes stay unscanned.
                 "scan_window_bytes": scanned_bytes,
-                "scan_truncated": scanned_bytes < stat_result.st_size,
-                "unscanned_bytes": max(0, stat_result.st_size - scanned_bytes),
+                "scan_truncated": scanned_bytes < source_size,
+                "unscanned_bytes": max(0, source_size - scanned_bytes),
                 "reportability": "triage",
                 "device_id_candidates": device_ids[:SETUPAPI_DEVICE_SAMPLE_LIMIT],
                 "device_id_count": len(device_ids),
@@ -1340,7 +1373,7 @@ def collect_setupapi_usb_artifacts(root: Path) -> Iterable[ArtifactRecord]:
         yield from setupapi_usb_device_rows(path, usb_review_profile)
 
 
-def parse_setupapi_usb_entries(path: Path, scanned: list[int] | None = None) -> list[dict[str, object]]:
+def parse_setupapi_usb_entries(handle: BinaryIO, scanned: list[int] | None = None) -> list[dict[str, object]]:
     """Return USB device mentions with the start time of their own SetupAPI section.
 
     A section runs from its ``>>>  [header]`` through ``<<<  Section end``. The
@@ -1370,7 +1403,7 @@ def parse_setupapi_usb_entries(path: Path, scanned: list[int] | None = None) -> 
             entry["timestamp_source"] = "setupapi-section-start" if section["start"] else "setupapi-section-start-missing"
         section = None
 
-    for line_number, line in enumerate(iter_setupapi_lines(path, scanned), start=1):
+    for line_number, line in enumerate(iter_setupapi_lines(handle, scanned), start=1):
         stripped = line.strip()
         timestamp_match = SETUPAPI_TIMESTAMP_RE.search(line)
         timestamp = (
@@ -1415,17 +1448,13 @@ def parse_setupapi_usb_entries(path: Path, scanned: list[int] | None = None) -> 
     return entries
 
 
-def iter_setupapi_lines(path: Path, scanned: list[int]) -> Iterable[str]:
-    """Decoded lines of a SetupAPI log; ``scanned[0]`` accumulates bytes read."""
-    try:
-        with path.open("rb") as handle:
-            for index, raw in enumerate(handle):
-                scanned[0] += len(raw)
-                if index == 0:
-                    raw = raw.removeprefix(b"\xef\xbb\xbf")
-                yield from raw.decode("utf-8", errors="ignore").splitlines()
-    except OSError:
-        return
+def iter_setupapi_lines(handle: BinaryIO, scanned: list[int]) -> Iterable[str]:
+    """Decoded lines of a SetupAPI log read from ``handle``; ``scanned[0]`` accumulates bytes read."""
+    for index, raw in enumerate(handle):
+        scanned[0] += len(raw)
+        if index == 0:
+            raw = raw.removeprefix(b"\xef\xbb\xbf")
+        yield from raw.decode("utf-8", errors="ignore").splitlines()
 
 
 def parse_usb_device_id(device_id: str) -> dict[str, object]:
@@ -1597,7 +1626,13 @@ def collect_wifi_profile_artifacts(root: Path) -> Iterable[ArtifactRecord]:
         normalized = str(path).lower().replace("\\", "/")
         if WIFI_PROFILE_ROOT_MARKER not in normalized and "wlan" not in path.name.lower():
             continue
-        profile = parse_wifi_profile(path)
+        try:
+            data, source_hashes = yield from read_or_refuse(WindowsSystemArtifactsProvider.name, path)
+        except OSError:
+            continue
+        if not source_hashes:
+            continue
+        profile = parse_wifi_profile(data)
         if not profile:
             continue
         stat_result = path.stat()
@@ -1616,7 +1651,7 @@ def collect_wifi_profile_artifacts(root: Path) -> Iterable[ArtifactRecord]:
             supported=True,
             details={
                 **source_details(path, "wlan-profile-xml"),
-                "source_hashes": {"sha256": compute_sha256(path)},
+                "source_hashes": dict(source_hashes),
                 "size": stat_result.st_size,
                 "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
                 "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
@@ -1645,12 +1680,11 @@ def collect_wifi_profile_artifacts(root: Path) -> Iterable[ArtifactRecord]:
         )
 
 
-def parse_wifi_profile(path: Path) -> dict[str, object]:
+def parse_wifi_profile(data: bytes) -> dict[str, object]:
     try:
-        tree = safe_xml_parse(path)
-    except (ET.ParseError, UnsafeXmlError, OSError):
+        root = safe_xml_fromstring(data)
+    except (ET.ParseError, UnsafeXmlError):
         return {}
-    root = tree.getroot()
     if local_name(root.tag).lower() != "wlanprofile" and not any(local_name(element.tag).lower() == "ssidconfig" for element in root.iter()):
         return {}
     profile_name = first_text(root, "name")
@@ -1761,9 +1795,12 @@ def collect_explorer_cache_artifacts(root: Path) -> Iterable[ArtifactRecord]:
             continue
         artifact_type = "thumbnail-cache-file" if name.startswith("thumbcache_") else "icon-cache-file"
         stat_result = path.stat()
-        source_sha256 = compute_sha256(path)
-        signature_profile = explorer_cache_signature_profile(path)
-        cache_profile = parse_thumbcache_file(path)
+        blob, source_hashes = yield from read_hashed_prefix(path, THUMBCACHE_SCAN_LIMIT)
+        if not source_hashes:
+            continue
+        source_sha256 = source_hashes["sha256"]
+        signature_profile = explorer_cache_signature_profile(blob)
+        cache_profile = parse_thumbcache_file(path.name, blob, stat_result.st_size)
         entry_summary = explorer_cache_entry_summary(cache_profile)
         decoded_entries = int(entry_summary["decoded_image_count"])
         yield ArtifactRecord(
@@ -2161,12 +2198,18 @@ def collect_activity_notification_uwp_artifacts(root: Path) -> Iterable[Artifact
     emitted_packages = 0
     for path in sorted(iter_evidence_paths(root, "*"), key=lambda item: str(item).lower()):
         name = path.name.lower()
-        if path.is_file() and name == "activitiescache.db":
-            record = build_activity_style_record(path, "activities-cache-db", "connected-devices-activities", root=root)
-            yield record
-            yield from build_activity_style_row_records(record)
-        elif path.is_file() and name in {"wpndatabase.db", "notifications.db"}:
-            record = build_activity_style_record(path, "notification-database", "windows-notifications", root=root)
+        if path.is_file() and name in {"activitiescache.db", "wpndatabase.db", "notifications.db"}:
+            _, source_hashes = yield from read_hashed_prefix(path, 0)
+            if not source_hashes:
+                continue
+            if name == "activitiescache.db":
+                record = build_activity_style_record(
+                    path, "activities-cache-db", "connected-devices-activities", source_hashes, root=root
+                )
+            else:
+                record = build_activity_style_record(
+                    path, "notification-database", "windows-notifications", source_hashes, root=root
+                )
             yield record
             yield from build_activity_style_row_records(record)
         elif path.is_dir() and path.parent.name.lower() == "packages" and "appdata" in str(path).lower():
@@ -2209,9 +2252,16 @@ def collect_activity_notification_uwp_artifacts(root: Path) -> Iterable[Artifact
             )
 
 
-def build_activity_style_record(path: Path, artifact_type: str, source_format: str, *, root: Path | None = None) -> ArtifactRecord:
+def build_activity_style_record(
+    path: Path,
+    artifact_type: str,
+    source_format: str,
+    source_hashes: Mapping[str, str],
+    *,
+    root: Path | None = None,
+) -> ArtifactRecord:
     stat_result = path.stat()
-    schema_inventory = sqlite_schema_inventory(path)
+    schema_inventory = sqlite_schema_inventory(path, source_sha256=source_hashes["sha256"])
     profile_attribution = windows_user_profile_attribution(path, root=root)
     package_index = uwp_package_index(root) if root else []
     apply_profile_attribution_to_schema_inventory(schema_inventory, profile_attribution)
@@ -2223,7 +2273,7 @@ def build_activity_style_record(path: Path, artifact_type: str, source_format: s
         supported=True,
         details={
             **source_details(path, source_format),
-            "source_hashes": {"sha256": compute_sha256(path)},
+            "source_hashes": dict(source_hashes),
             "profile_attribution": profile_attribution,
             "uwp_package_index_count": len(package_index),
             "sqlite_schema_inventory": schema_inventory,
@@ -2463,14 +2513,17 @@ def profile_sid_candidates(root: Path | None, profile_name: str, *, max_files: i
         except OSError:
             continue
         scanned += 1
+        try:
+            data, candidate_hashes = source_bytes(candidate)
+        except OSError:
+            continue
         if lowered_name in {"software", "software.dat"}:
-            sid_candidates.extend(profile_sid_candidates_from_native_blob(candidate, profile_token))
+            sid_candidates.extend(
+                profile_sid_candidates_from_native_blob(data, candidate, candidate_hashes["sha256"], profile_token)
+            )
         else:
-            try:
-                text = candidate.read_text(encoding="utf-8", errors="replace")
-            except OSError:
-                continue
-            sid_candidates.extend(profile_sid_candidates_from_text(text, candidate, profile_token))
+            text = data.decode("utf-8", errors="replace")
+            sid_candidates.extend(profile_sid_candidates_from_text(text, candidate, candidate_hashes["sha256"], profile_token))
     deduped: dict[str, dict[str, object]] = {}
     for item in sid_candidates:
         sid = str(item.get("sid") or "")
@@ -2479,7 +2532,9 @@ def profile_sid_candidates(root: Path | None, profile_name: str, *, max_files: i
     return list(deduped.values())[:10]
 
 
-def profile_sid_candidates_from_text(text: str, source_path: Path, profile_token: str) -> list[dict[str, object]]:
+def profile_sid_candidates_from_text(
+    text: str, source_path: Path, source_sha256: str, profile_token: str
+) -> list[dict[str, object]]:
     candidates: list[dict[str, object]] = []
     current_sid = ""
     for line_number, line in enumerate(text.splitlines(), start=1):
@@ -2496,7 +2551,7 @@ def profile_sid_candidates_from_text(text: str, source_path: Path, profile_token
                 "sid": current_sid,
                 "source_path": str(source_path.resolve()),
                 "line_number": line_number,
-                "source_sha256": compute_sha256(source_path),
+                "source_sha256": source_sha256,
                 "basis": "profilelist-profileimagepath-reg-export",
                 "validation_required": True,
             }
@@ -2504,11 +2559,9 @@ def profile_sid_candidates_from_text(text: str, source_path: Path, profile_token
     return candidates
 
 
-def profile_sid_candidates_from_native_blob(source_path: Path, profile_token: str) -> list[dict[str, object]]:
-    try:
-        blob = source_path.read_bytes()
-    except OSError:
-        return []
+def profile_sid_candidates_from_native_blob(
+    blob: bytes, source_path: Path, source_sha256: str, profile_token: str
+) -> list[dict[str, object]]:
     candidates: list[dict[str, object]] = []
     profile_fragment = profile_token.replace("\\\\", "\\")
     for encoding, text in (
@@ -2516,7 +2569,7 @@ def profile_sid_candidates_from_native_blob(source_path: Path, profile_token: st
         ("latin1", blob.decode("latin1", errors="ignore")),
     ):
         normalized_text = text.replace("\x00", "\n")
-        for candidate in profile_sid_candidates_from_text(normalized_text, source_path, profile_token):
+        for candidate in profile_sid_candidates_from_text(normalized_text, source_path, source_sha256, profile_token):
             candidate["basis"] = "profilelist-profileimagepath-native-string-scan"
             candidate["encoding"] = encoding
             annotate_native_profile_candidate_offsets(
@@ -2537,7 +2590,7 @@ def profile_sid_candidates_from_native_blob(source_path: Path, profile_token: st
                 "sid": match.group("sid"),
                 "source_path": str(source_path.resolve()),
                 "line_number": None,
-                "source_sha256": compute_sha256(source_path),
+                "source_sha256": source_sha256,
                 "basis": "profilelist-profileimagepath-native-string-scan",
                 "encoding": encoding,
                 "validation_required": True,
@@ -2694,8 +2747,8 @@ def correlate_app_preview_to_uwp_package(
     }
 
 
-def explorer_cache_signature_profile(path: Path) -> dict[str, object]:
-    blob = read_prefix(path, 2 * 1024 * 1024)
+def explorer_cache_signature_profile(blob: bytes) -> dict[str, object]:
+    blob = blob[: 2 * 1024 * 1024]
     embedded_media_candidates = extract_embedded_media_candidates(blob)
     cache_entry_candidates = explorer_cache_entry_candidates(blob, embedded_media_candidates)
     signatures = {
@@ -2833,7 +2886,13 @@ def find_signature_offsets(blob: bytes, signature: bytes, *, limit: int = 25) ->
     return offsets
 
 
-def sqlite_schema_inventory(path: Path, *, max_tables: int = 40, max_columns: int = 80) -> dict[str, object]:
+def sqlite_schema_inventory(
+    path: Path, *, max_tables: int = 40, max_columns: int = 80, source_sha256: str = ""
+) -> dict[str, object]:
+    """Bounded schema/row inventory read from a private snapshot of ``path``.
+
+    With ``source_sha256`` (the digest the caller cites for ``path``) a snapshot of other bytes is
+    not read: the file changed between the caller's read and the snapshot."""
     inventory: dict[str, object] = {
         "profile_version": "windows-system-sqlite-schema-inventory-v1",
         "opened_readonly": False,
@@ -2848,6 +2907,9 @@ def sqlite_schema_inventory(path: Path, *, max_tables: int = 40, max_columns: in
     provenance: dict[str, object] = {}
     try:
         with open_sqlite_snapshot(path, provenance=provenance) as connection:
+            if source_sha256 and database_hashes(provenance).get("sha256") != source_sha256:
+                inventory["open_status"] = "source-changed-during-read"
+                return inventory
             table_names = [
                 str(row[0])
                 for row in connection.execute(
@@ -3598,13 +3660,17 @@ def collect_webshell_and_server_log_artifacts(root: Path) -> Iterable[ArtifactRe
         lowered = str(path).lower()
         suffix = path.suffix.lower()
         if suffix in {".asp", ".aspx", ".ashx", ".asmx", ".php", ".jsp", ".jspx", ".cshtml"}:
-            yield build_webshell_candidate(path, root=root)
+            data, source_hashes = yield from read_or_refuse(WindowsSystemArtifactsProvider.name, path)
+            if source_hashes:
+                yield build_webshell_candidate(path, data, source_hashes["sha256"], root=root)
         elif suffix in {".log", ".txt"} and any(token in lowered for token in ("inetpub", "logfiles", "apache", "nginx")):
-            yield build_web_server_log_record(path, root)
+            data, source_hashes = yield from read_or_refuse(WindowsSystemArtifactsProvider.name, path)
+            if source_hashes:
+                yield build_web_server_log_record(path, data, source_hashes, root)
 
 
-def build_webshell_candidate(path: Path, *, root: Path | None = None) -> ArtifactRecord:
-    text = preview_text(path, limit=20_000)
+def build_webshell_candidate(path: Path, data: bytes, source_hash: str, *, root: Path | None = None) -> ArtifactRecord:
+    text = preview_text(data, limit=20_000)
     lowered = text.lower()
     semantic_profile = webshell_semantic_profile(path, text)
     suspicious_terms = [
@@ -3627,12 +3693,11 @@ def build_webshell_candidate(path: Path, *, root: Path | None = None) -> Artifac
     ]
     suspicious_terms = sorted(set(suspicious_terms + list(semantic_profile.get("execution_primitives", []))))
     evidence_spans = webshell_evidence_spans(text, suspicious_terms)
-    rule_sidecars = find_webshell_rule_sidecars(path)
+    rule_sidecars = find_webshell_rule_sidecars(path, source_hash)
     iis_site_correlation = correlate_webshell_to_iis_config(root, path) if root else {"status": "not-evaluated", "matches": []}
     web_log_correlation = correlate_webshell_to_web_logs(root, path) if root else {"status": "not-evaluated", "matches": []}
     stat_result = path.stat()
     timeline_correlation = webshell_timeline_correlation(stat_result, web_log_correlation)
-    source_hash = compute_sha256(path)
     risk_score = webshell_risk_score(suspicious_terms, semantic_profile, rule_sidecars=rule_sidecars)
     citation_package = webshell_report_citation_package(
         path=path,
@@ -3847,7 +3912,7 @@ def stable_windows_system_json_sha256(value: Mapping[str, object] | Sequence[obj
     return hashlib.sha256(payload.encode("utf-8", errors="replace")).hexdigest()
 
 
-def find_webshell_rule_sidecars(path: Path) -> list[dict[str, object]]:
+def find_webshell_rule_sidecars(path: Path, source_sha256: str) -> list[dict[str, object]]:
     candidates = [
         path.with_suffix(path.suffix + ".yara.json"),
         path.with_suffix(path.suffix + ".rulematch.json"),
@@ -3861,11 +3926,11 @@ def find_webshell_rule_sidecars(path: Path) -> list[dict[str, object]]:
         if candidate in seen or not candidate.is_file():
             continue
         seen.add(candidate)
-        payload, status, error = load_webshell_rule_sidecar(candidate)
+        payload, status, error, sidecar_hashes = load_webshell_rule_sidecar(candidate)
         sidecar: dict[str, object] = {
             "path": str(candidate.resolve()),
-            "sidecar_hashes": {"sha256": compute_sha256(candidate)},
-            "source_sha256": compute_sha256(path),
+            "sidecar_hashes": sidecar_hashes,
+            "source_sha256": source_sha256,
             "parse_status": status,
             "validation_status": "external-rule-sidecar-untrusted",
             "tool_hint": webshell_rule_tool_hint(candidate),
@@ -3879,14 +3944,21 @@ def find_webshell_rule_sidecars(path: Path) -> list[dict[str, object]]:
     return sidecars
 
 
-def load_webshell_rule_sidecar(path: Path, *, max_bytes: int = 2 * 1024 * 1024) -> tuple[object | None, str, str]:
+def load_webshell_rule_sidecar(
+    path: Path, *, max_bytes: int = 2 * 1024 * 1024
+) -> tuple[object | None, str, str, dict[str, str]]:
+    """The sidecar's JSON, its parse status and error, and the digest of the bytes it was decoded from."""
     try:
         if path.stat().st_size > max_bytes:
-            return None, "too-large", f"sidecar exceeds {max_bytes} bytes"
-        payload = json.loads(path.read_text(encoding="utf-8", errors="replace"))
-    except (OSError, json.JSONDecodeError) as exc:
-        return None, "parse-failed", str(exc)[:120]
-    return payload, "parsed" if isinstance(payload, Mapping) else "unsupported-json-root", ""
+            return None, "too-large", f"sidecar exceeds {max_bytes} bytes", {"sha256": compute_sha256(path)}
+        data, sidecar_hashes = source_bytes(path)
+    except OSError as exc:
+        return None, "parse-failed", str(exc)[:120], {}
+    try:
+        payload = json.loads(data.decode("utf-8", errors="replace"))
+    except json.JSONDecodeError as exc:
+        return None, "parse-failed", str(exc)[:120], sidecar_hashes
+    return payload, "parsed" if isinstance(payload, Mapping) else "unsupported-json-root", "", sidecar_hashes
 
 
 def webshell_rule_tool_hint(path: Path) -> str:
@@ -3990,7 +4062,11 @@ def correlate_webshell_to_web_logs(root: Path, path: Path, *, max_logs: int = 80
         if log_path.suffix.lower() not in {".log", ".txt"} or not any(token in lowered for token in ("inetpub", "logfiles", "apache", "nginx")):
             continue
         scanned_logs += 1
-        text = preview_text(log_path, limit=20_000)
+        try:
+            log_data, log_hashes = source_bytes(log_path)
+        except OSError:
+            continue
+        text = preview_text(log_data, limit=20_000)
         parsed_log = parse_web_server_log_lines([line for line in text.splitlines() if line.strip()])
         rows = parsed_log.get("row_samples") if isinstance(parsed_log.get("row_samples"), list) else []
         for row in rows:
@@ -4016,7 +4092,7 @@ def correlate_webshell_to_web_logs(root: Path, path: Path, *, max_logs: int = 80
             matches.append(
                 {
                     "log_path": str(log_path.resolve()),
-                    "log_sha256": compute_sha256(log_path),
+                    "log_sha256": log_hashes["sha256"],
                     "log_format": parsed_log.get("format", "unknown"),
                     "method": row.get("cs-method") or row.get("method") or "",
                     "status": row.get("sc-status") or row.get("status") or "",
@@ -4111,18 +4187,19 @@ def iis_application_host_profiles(root: Path, *, max_configs: int = 20) -> list[
 def parse_iis_application_host_config(root: Path, config_path: Path) -> dict[str, object]:
     profile: dict[str, object] = {
         "config_path": str(config_path.resolve()),
-        "config_sha256": compute_sha256(config_path),
+        "config_sha256": "",
         "parse_status": "not-parsed",
         "sites": [],
         "application_pools": {},
     }
     try:
-        tree = safe_xml_parse(config_path)
+        data, config_hashes = source_bytes(config_path)
+        profile["config_sha256"] = config_hashes["sha256"]
+        root_element = safe_xml_fromstring(data)
     except (OSError, ET.ParseError, UnsafeXmlError) as exc:
         profile["parse_status"] = "parse-failed"
         profile["error"] = str(exc)[:160]
         return profile
-    root_element = tree.getroot()
     application_pools: dict[str, dict[str, object]] = {}
     for pool in root_element.findall(".//applicationPools/add"):
         name = str(pool.attrib.get("name", ""))
@@ -4351,8 +4428,8 @@ def webshell_risk_score(
     return min(100, score)
 
 
-def build_web_server_log_record(path: Path, root: Path) -> ArtifactRecord:
-    text = preview_text(path, limit=20_000)
+def build_web_server_log_record(path: Path, data: bytes, source_hashes: Mapping[str, str], root: Path) -> ArtifactRecord:
+    text = preview_text(data, limit=20_000)
     lines = [line for line in text.splitlines() if line.strip()]
     parsed_log = parse_web_server_log_lines(lines)
     request_file_correlation = correlate_web_requests_to_files(root, parsed_log)
@@ -4369,7 +4446,7 @@ def build_web_server_log_record(path: Path, root: Path) -> ArtifactRecord:
         supported=True,
         details={
             **source_details(path, "web-server-log"),
-            "source_hashes": {"sha256": compute_sha256(path)},
+            "source_hashes": dict(source_hashes),
             "line_count_sampled": len(lines),
             "parsed_log": parsed_log,
             "parsed_row_count": parsed_log.get("parsed_row_count", 0),
@@ -4402,8 +4479,14 @@ def collect_task_scheduler(root: Path) -> Iterable[ArtifactRecord]:
         return
     for path in sorted_evidence_files(tasks_root):
         try:
-            xml_root = safe_xml_parse(path).getroot()
-        except (ET.ParseError, UnsafeXmlError, OSError):
+            data, source_hashes = yield from read_or_refuse(WindowsSystemArtifactsProvider.name, path)
+        except OSError:
+            continue
+        if not source_hashes:
+            continue
+        try:
+            xml_root = safe_xml_fromstring(data)
+        except (ET.ParseError, UnsafeXmlError):
             continue
         stat_result = path.stat()
         action_details = task_action_details(xml_root)
@@ -4471,7 +4554,7 @@ def collect_task_scheduler(root: Path) -> Iterable[ArtifactRecord]:
                     "task-scheduler",
                     {
                         "source_path": str(path.resolve()),
-                        "source_hashes": {"sha256": compute_sha256(path)},
+                        "source_hashes": dict(source_hashes),
                         "validation_checks": validation_checks,
                         "risk_flags": risk_flags,
                         "actions": action_details,
@@ -4487,7 +4570,7 @@ def collect_task_scheduler(root: Path) -> Iterable[ArtifactRecord]:
                     "task-scheduler",
                     {
                         "source_path": str(path.resolve()),
-                        "source_hashes": {"sha256": compute_sha256(path)},
+                        "source_hashes": dict(source_hashes),
                         "artifact_type": "task-scheduler-task",
                         "system_validation_matrix": system_validation_matrix("task-scheduler", validation_checks),
                         "system_report_grade_assessment": system_report_grade_assessment("task-scheduler", validation_checks),
@@ -4518,9 +4601,9 @@ def collect_task_scheduler(root: Path) -> Iterable[ArtifactRecord]:
                 "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
                 "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
                 "timestamp_source": "task_file_modified_at",
-                "source_hashes": {"sha256": compute_sha256(path)},
-                "raw_preview": preview_text(path),
-            }),
+                "source_hashes": dict(source_hashes),
+                "raw_preview": preview_text(data),
+            }, data),
         )
 
 
@@ -4531,7 +4614,13 @@ def collect_defender_policy_artifacts(root: Path) -> Iterable[ArtifactRecord]:
         lower_path = str(path).lower().replace("/", "\\")
         if not any(term in lower_path for term in DEFENDER_POLICY_PATH_TERMS):
             continue
-        text = read_bounded_text(path, limit=DEFENDER_POLICY_SCAN_LIMIT)
+        try:
+            data, source_hashes = yield from read_or_refuse(WindowsSystemArtifactsProvider.name, path)
+        except OSError:
+            continue
+        if not source_hashes:
+            continue
+        text = bounded_text(data, limit=DEFENDER_POLICY_SCAN_LIMIT)
         profile = defender_policy_profile(text)
         if not profile["policy_entries"]:
             continue
@@ -4574,7 +4663,7 @@ def collect_defender_policy_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                     "defender",
                     {
                         "source_path": str(path.resolve()),
-                        "source_hashes": {"sha256": compute_sha256(path)},
+                        "source_hashes": dict(source_hashes),
                         "validation_checks": validation_checks,
                         "interesting_entries": [
                             entry["name"] for entry in profile["policy_entries"][:25]
@@ -4602,9 +4691,9 @@ def collect_defender_policy_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                 "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
                 "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
                 "timestamp_source": "defender_policy_source_modified_at",
-                "source_hashes": {"sha256": compute_sha256(path)},
+                "source_hashes": dict(source_hashes),
                 "raw_preview": text[:600],
-            }),
+            }, data),
         )
 
 
@@ -4737,7 +4826,10 @@ def collect_defender_support(root: Path) -> Iterable[ArtifactRecord]:
             continue
         # Every line is counted: the summary counts cover the whole log. Only the
         # quoted excerpt list is bounded, and that bound is stated in the row.
-        lines = read_lines(path, limit=None)
+        data, source_hashes = yield from read_or_refuse(WindowsSystemArtifactsProvider.name, path)
+        if not source_hashes:
+            continue
+        lines = decode_lines(data, limit=None)
         all_interesting = [
             line
             for line in lines
@@ -4777,7 +4869,7 @@ def collect_defender_support(root: Path) -> Iterable[ArtifactRecord]:
                     "defender",
                     {
                         "source_path": str(path.resolve()),
-                        "source_hashes": {"sha256": compute_sha256(path)},
+                        "source_hashes": dict(source_hashes),
                         "validation_checks": validation_checks,
                         "interesting_entries": interesting,
                     },
@@ -4789,7 +4881,7 @@ def collect_defender_support(root: Path) -> Iterable[ArtifactRecord]:
                     "defender",
                     {
                         "source_path": str(path.resolve()),
-                        "source_hashes": {"sha256": compute_sha256(path)},
+                        "source_hashes": dict(source_hashes),
                         "artifact_type": "defender-support-log",
                         "system_validation_matrix": system_validation_matrix("defender", validation_checks),
                         "system_report_grade_assessment": system_report_grade_assessment("defender", validation_checks),
@@ -4805,9 +4897,9 @@ def collect_defender_support(root: Path) -> Iterable[ArtifactRecord]:
                 "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
                 "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
                 "timestamp_source": "defender_support_log_modified_at",
-                "source_hashes": {"sha256": compute_sha256(path)},
+                "source_hashes": dict(source_hashes),
                 "raw_preview": "\n".join(lines[:5]),
-            }),
+            }, data),
         )
 
 
@@ -4816,7 +4908,10 @@ def collect_firewall_logs(root: Path) -> Iterable[ArtifactRecord]:
         path = root.joinpath(*parts)
         if not path.is_file():
             continue
-        rows = parse_firewall_log(path)
+        data, source_hashes = yield from read_or_refuse(WindowsSystemArtifactsProvider.name, path)
+        if not source_hashes:
+            continue
+        rows = parse_firewall_log(data)
         stat_result = path.stat()
         validation_checks = {
             "w3c_fields_present": bool(rows),
@@ -4844,7 +4939,7 @@ def collect_firewall_logs(root: Path) -> Iterable[ArtifactRecord]:
                     "firewall",
                     {
                         "source_path": str(path.resolve()),
-                        "source_hashes": {"sha256": compute_sha256(path)},
+                        "source_hashes": dict(source_hashes),
                         "validation_checks": validation_checks,
                         "sample_entries": rows[:20],
                     },
@@ -4856,7 +4951,7 @@ def collect_firewall_logs(root: Path) -> Iterable[ArtifactRecord]:
                     "firewall",
                     {
                         "source_path": str(path.resolve()),
-                        "source_hashes": {"sha256": compute_sha256(path)},
+                        "source_hashes": dict(source_hashes),
                         "artifact_type": "firewall-log",
                         "system_validation_matrix": system_validation_matrix("firewall", validation_checks),
                         "system_report_grade_assessment": system_report_grade_assessment("firewall", validation_checks),
@@ -4875,9 +4970,9 @@ def collect_firewall_logs(root: Path) -> Iterable[ArtifactRecord]:
                 "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
                 "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
                 "timestamp_source": "firewall_log_modified_at",
-                "source_hashes": {"sha256": compute_sha256(path)},
-                "raw_preview": preview_text(path),
-            }),
+                "source_hashes": dict(source_hashes),
+                "raw_preview": preview_text(data),
+            }, data),
         )
 
 
@@ -4890,9 +4985,12 @@ def collect_wer_reports(root: Path) -> Iterable[ArtifactRecord]:
     if users.is_dir():
         candidates.extend(path for path in iter_evidence_paths(users, "Report.wer") if path.is_file() and "WER" in str(path))
     for path in sorted(set(candidates), key=lambda item: str(item).lower()):
-        fields = parse_key_value_file(path, limit=None)
+        data, source_hashes = yield from read_or_refuse(WindowsSystemArtifactsProvider.name, path)
+        if not source_hashes:
+            continue
+        fields = parse_key_values(data, limit=None)
         stat_result = path.stat()
-        normalized = normalized_wer_report(path, fields)
+        normalized = normalized_wer_report(path, fields, source_hashes)
         yield ArtifactRecord(
             provider=WindowsSystemArtifactsProvider.name,
             artifact_type="wer-report",
@@ -4908,9 +5006,9 @@ def collect_wer_reports(root: Path) -> Iterable[ArtifactRecord]:
                 "fields": fields,
                 # Host mtime of the acquired copy: provenance only, never an event.
                 "source_file_mtime": isoformat_from_timestamp(stat_result.st_mtime),
-                "source_hashes": {"sha256": compute_sha256(path)},
-                "raw_preview": preview_text(path),
-            }),
+                "source_hashes": dict(source_hashes),
+                "raw_preview": preview_text(data),
+            }, data),
         )
 
 
@@ -4922,9 +5020,10 @@ def collect_wmi_repository(root: Path) -> Iterable[ArtifactRecord]:
         if path.name.upper() not in WMI_REPOSITORY_NAMES and path.suffix.upper() not in WMI_REPOSITORY_SUFFIXES:
             continue
         stat_result = path.stat()
-        source_hashes = {"sha256": compute_sha256(path)}
+        blob, source_hashes = yield from read_hashed_prefix(path, WMI_SCAN_LIMIT)
+        if not source_hashes:
+            continue
         modified_at = isoformat_from_timestamp(stat_result.st_mtime)
-        blob = read_prefix(path, WMI_SCAN_LIMIT)
         occurrences = wmi_repository_string_occurrences(blob)
         scan_truncated = len(blob) < stat_result.st_size
         # 클래스 이름이 평문으로 남는 것은 레코드 본문(OBJECTS.DATA)뿐이다.
@@ -4932,7 +5031,7 @@ def collect_wmi_repository(root: Path) -> Iterable[ArtifactRecord]:
         candidates = (
             wmi_persistence_candidates(occurrences) if path.suffix.upper() == ".DATA" else []
         )
-        pivots = wmi_repository_pivots(path, blob, occurrences, candidates)
+        pivots = wmi_repository_pivots(path, blob, occurrences, candidates, source_hashes=source_hashes)
         shown = candidates[:WMI_PERSISTENCE_CANDIDATE_LIMIT]
         yield ArtifactRecord(
             provider=WindowsSystemArtifactsProvider.name,
@@ -4957,7 +5056,7 @@ def collect_wmi_repository(root: Path) -> Iterable[ArtifactRecord]:
                 "persistence_candidate_truncated": len(candidates) > WMI_PERSISTENCE_CANDIDATE_LIMIT,
                 "persistence_marker_kinds": unique_preserve_order([str(row["marker_kind"]) for row in candidates]),
                 "note": "WMI repository file inventoried with bounded string pivots for persistence review; validate findings with a dedicated WMI repository parser.",
-            }),
+            }, blob),
         )
         for index, candidate in enumerate(shown):
             yield ArtifactRecord(
@@ -5056,7 +5155,14 @@ def collect_zone_identifier_ads(root: Path) -> Iterable[ArtifactRecord]:
             continue
         match = ZONE_IDENTIFIER_PATTERN.match(path.name)
         target_name = match.group("target") if match else path.name
-        fields = parse_key_value_file(path)
+        try:
+            data, source_hashes = yield from read_or_refuse(WindowsSystemArtifactsProvider.name, path)
+        except OSError:
+            data = b""
+        else:
+            if not source_hashes:
+                continue
+        fields = parse_key_values(data)
         stat_result = path.stat()
         zone_id = fields.get("ZoneId", "")
         yield ArtifactRecord(
@@ -5079,7 +5185,7 @@ def collect_zone_identifier_ads(root: Path) -> Iterable[ArtifactRecord]:
                 "last_writer_package_family_name": fields.get("LastWriterPackageFamilyName", ""),
                 "fields": fields,
                 "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
-                "raw_preview": preview_text(path),
+                "raw_preview": preview_text(data),
             },
         )
 
@@ -5530,9 +5636,9 @@ def system_commercial_uplift_evidence(artifact_family: str, details: Mapping[str
     }
 
 
-def with_system_deep_parser_manifest(artifact_family: str, details: dict[str, object]) -> dict[str, object]:
+def with_system_deep_parser_manifest(artifact_family: str, details: dict[str, object], source: bytes) -> dict[str, object]:
     enriched = dict(details)
-    citation_profile = system_source_citation_profile(artifact_family, enriched)
+    citation_profile = system_source_citation_profile(artifact_family, enriched, source)
     enriched["system_source_citation_profile"] = citation_profile
     enriched["system_source_citation_profile_hash"] = citation_profile["profile_sha256"]
     enriched["commercial_uplift_evidence"] = system_commercial_uplift_evidence(artifact_family, enriched)
@@ -5901,13 +6007,13 @@ def system_reportability_decision(
     }
 
 
-def system_source_citation_profile(artifact_family: str, details: Mapping[str, object]) -> dict[str, object]:
+def system_source_citation_profile(artifact_family: str, details: Mapping[str, object], source: bytes) -> dict[str, object]:
+    """Field citations located in ``source``: the bytes the row was decoded from and its digest covers."""
     hashes = details.get("source_hashes") if isinstance(details.get("source_hashes"), Mapping) else {}
-    source_path = Path(str(details.get("source_path") or "")) if details.get("source_path") else None
     semantics = system_manifest_semantics(artifact_family, details)
     field_citations = system_field_citations(artifact_family, semantics, details)
-    line_references = source_line_references(source_path, field_citations)
-    binary_refs = source_binary_offset_references(source_path, field_citations, artifact_family)
+    line_references = source_line_references(source, field_citations)
+    binary_refs = source_binary_offset_references(source, field_citations, artifact_family)
     report_grade = (
         details.get("system_report_grade_assessment")
         if isinstance(details.get("system_report_grade_assessment"), Mapping)
@@ -6065,16 +6171,10 @@ def system_field_structure(artifact_family: str, field: str) -> str:
 
 
 def source_line_references(
-    source_path: Path | None,
+    source: bytes,
     field_citations: Sequence[Mapping[str, object]],
 ) -> list[dict[str, object]]:
-    if source_path is None or not source_path.is_file():
-        return []
-    try:
-        text = read_bounded_text(source_path, limit=512 * 1024)
-    except OSError:
-        return []
-    lines = text.splitlines()
+    lines = bounded_text(source, limit=512 * 1024).splitlines()
     refs: list[dict[str, object]] = []
     seen: set[tuple[str, int]] = set()
     for citation in field_citations:
@@ -6116,13 +6216,13 @@ def first_line_containing(lines: Sequence[str], value: str) -> tuple[int, str]:
 
 
 def source_binary_offset_references(
-    source_path: Path | None,
+    source: bytes,
     field_citations: Sequence[Mapping[str, object]],
     artifact_family: str,
 ) -> list[dict[str, object]]:
-    if artifact_family != "wmi" or source_path is None or not source_path.is_file():
+    if artifact_family != "wmi":
         return []
-    blob = read_prefix(source_path, WMI_SCAN_LIMIT)
+    blob = source[:WMI_SCAN_LIMIT]
     refs: list[dict[str, object]] = []
     seen: set[tuple[str, int, str]] = set()
     for citation in field_citations:
@@ -6549,7 +6649,7 @@ def wer_signature_fields(fields: Mapping[str, str]) -> dict[str, str]:
     return result
 
 
-def normalized_wer_report(path: Path, fields: dict[str, str]) -> dict[str, object]:
+def normalized_wer_report(path: Path, fields: dict[str, str], source_hashes: Mapping[str, str]) -> dict[str, object]:
     signature = wer_signature_fields(fields)
     app_name = first_field(fields, "AppName", "ApplicationName") or signature.get("application_name", "") or first_field(fields, "FriendlyEventName")
     module_name = first_field(fields, "FaultModuleName", "FaultingModule") or signature.get("fault_module_name", "")
@@ -6606,7 +6706,7 @@ def normalized_wer_report(path: Path, fields: dict[str, str]) -> dict[str, objec
             "wer",
             {
                 "source_path": str(path.resolve()),
-                "source_hashes": {"sha256": compute_sha256(path)},
+                "source_hashes": dict(source_hashes),
                 "validation_checks": validation_checks,
                 "report_id": report_id,
                 "problem_signature": wer_problem_signature(fields),
@@ -6619,7 +6719,7 @@ def normalized_wer_report(path: Path, fields: dict[str, str]) -> dict[str, objec
             "wer",
             {
                 "source_path": str(path.resolve()),
-                "source_hashes": {"sha256": compute_sha256(path)},
+                "source_hashes": dict(source_hashes),
                 "artifact_type": "wer-report",
                 "system_validation_matrix": system_validation_matrix("wer", validation_checks),
                 "system_report_grade_assessment": system_report_grade_assessment("wer", validation_checks),
@@ -6738,28 +6838,17 @@ def decode_text_auto(data: bytes) -> str:
     return data.decode("utf-8", errors="replace")
 
 
-def read_lines(path: Path, *, limit: int | None) -> list[str]:
-    try:
-        data = path.read_bytes()
-    except OSError:
-        return []
+def decode_lines(data: bytes, *, limit: int | None) -> list[str]:
     return decode_text_auto(data).splitlines()[:limit]
 
 
-def read_bounded_text(path: Path, *, limit: int) -> str:
-    try:
-        data = path.read_bytes()[:limit]
-    except OSError:
-        return ""
+def bounded_text(data: bytes, *, limit: int) -> str:
+    data = data[:limit]
     encoding = "utf-16" if data.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8"
     return data.decode(encoding, errors="replace")
 
 
-def preview_text(path: Path, *, limit: int = 600) -> str:
-    try:
-        data = path.read_bytes()
-    except OSError:
-        return ""
+def preview_text(data: bytes, *, limit: int = 600) -> str:
     # Decode a bounded prefix (UTF-16 needs twice the bytes per character).
     return decode_text_auto(data[: max(limit * 4, 4096)])[:limit]
 
@@ -6771,10 +6860,10 @@ def safe_child_names(path: Path, *, limit: int = 25) -> list[str]:
         return []
 
 
-def parse_firewall_log(path: Path) -> list[dict[str, str]]:
+def parse_firewall_log(data: bytes) -> list[dict[str, str]]:
     rows: list[dict[str, str]] = []
     fields: list[str] = []
-    for line in read_lines(path, limit=500):
+    for line in decode_lines(data, limit=500):
         if line.startswith("#Fields:"):
             fields = line.removeprefix("#Fields:").strip().split()
             continue
@@ -6785,7 +6874,7 @@ def parse_firewall_log(path: Path) -> list[dict[str, str]]:
     return rows
 
 
-def parse_key_value_file(path: Path, *, limit: int | None = 300) -> dict[str, str]:
+def parse_key_values(data: bytes, *, limit: int | None = 300) -> dict[str, str]:
     """``key=value`` 줄을 읽는다. 널 바이트는 떼어낸다.
 
     ``str.strip()`` 은 공백만 떼고 ``\\x00`` 은 남긴다. Zone.Identifier 같은 ADS 는 널로
@@ -6793,7 +6882,7 @@ def parse_key_value_file(path: Path, *, limit: int | None = 300) -> dict[str, st
     나왔다 — 화면에도 그대로 찍히고 ``"2"`` 와 비교해도 걸리지 않는다.
     """
     fields: dict[str, str] = {}
-    for line in read_lines(path, limit=limit):
+    for line in decode_lines(data, limit=limit):
         stripped = line.strip().strip("\x00").strip()
         if not stripped or stripped.startswith("[") or "=" not in stripped:
             continue
@@ -6911,6 +7000,8 @@ def wmi_repository_pivots(
     blob: bytes,
     occurrences: Sequence[Mapping[str, object]],
     candidates: Sequence[Mapping[str, object]] = (),
+    *,
+    source_hashes: Mapping[str, str],
 ) -> dict[str, object]:
     strings = unique_strings([str(item.get("text") or "") for item in occurrences])
     interesting = [
@@ -6949,7 +7040,7 @@ def wmi_repository_pivots(
             "wmi",
             {
                 "source_path": str(path.resolve()),
-                "source_hashes": {"sha256": compute_sha256(path)},
+                "source_hashes": dict(source_hashes),
                 "validation_checks": validation_checks,
                 "interesting_strings": interesting,
                 "path_candidates": path_candidates,
@@ -6963,7 +7054,7 @@ def wmi_repository_pivots(
             "wmi",
             {
                 "source_path": str(path.resolve()),
-                "source_hashes": {"sha256": compute_sha256(path)},
+                "source_hashes": dict(source_hashes),
                 "artifact_type": "wmi-repository-file",
                 "scan_bytes": len(blob),
                 "system_validation_matrix": system_validation_matrix("wmi", validation_checks),
@@ -6991,6 +7082,18 @@ def read_prefix(path: Path, limit: int) -> bytes:
             return handle.read(limit)
     except OSError:
         return b""
+
+
+def read_hashed_prefix(path: Path, limit: int) -> Generator[ArtifactRecord, None, tuple[bytes, dict[str, str]]]:
+    """The first ``limit`` bytes of one open of ``path`` and the digest of the whole file that open read.
+
+    An input replaced during an indexed collection yields its ``collection-error`` row and returns
+    ``(b"", {})``; other ``OSError`` propagate."""
+    try:
+        return source_prefix(path, limit)
+    except ChangedDuringCollectionError:
+        yield changed_source_record(WindowsSystemArtifactsProvider.name, path)
+        return b"", {}
 
 
 def extract_ascii_strings(blob: bytes, *, min_chars: int = 5) -> list[str]:

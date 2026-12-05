@@ -4,11 +4,11 @@ import re
 from collections.abc import Iterable
 from pathlib import Path
 
-from ...core.audit import compute_sha256
 from ...core.models import ArtifactRecord
+from ...core.source_bytes import prefix_or_refuse, read_or_refuse
 from .._walk import iter_evidence_paths, sorted_evidence_files
 from .common import isoformat_from_timestamp, iter_windows_user_homes
-from .prefetch import prefetch_header_hints
+from .prefetch import MAX_PREFETCH_FILE_BYTES, prefetch_header_hints
 from .recent_files import parse_lnk_metadata_from_bytes
 from .system import (
     IP_RE,
@@ -16,7 +16,6 @@ from .system import (
     URL_RE,
     extract_ascii_strings,
     extract_utf16_strings,
-    read_prefix,
     regex_candidates,
     remote_control_product_for_path,
     remote_control_risk_flags,
@@ -59,7 +58,10 @@ def collect_rdp_config_files(root: Path) -> Iterable[ArtifactRecord]:
         if default_rdp.is_file() and default_rdp not in candidates:
             candidates.append(default_rdp)
         for path in sorted((item for item in candidates if item.is_file()), key=lambda item: item.name.lower()):
-            fields = parse_rdp_file(path)
+            data, source_hashes = yield from read_or_refuse(WindowsRemoteAccessProvider.name, path)
+            if not source_hashes:
+                continue
+            fields = parse_rdp_text(decode_text(data))
             stat_result = path.stat()
             yield ArtifactRecord(
                 provider=WindowsRemoteAccessProvider.name,
@@ -67,7 +69,7 @@ def collect_rdp_config_files(root: Path) -> Iterable[ArtifactRecord]:
                 path=str(path.resolve()),
                 supported=True,
                 details={
-                    **source_details(path, "rdp"),
+                    **source_details(path, "rdp", source_hashes),
                     "user": user_root.name,
                     "destination": fields.get("full address", ""),
                     "username_hint": fields.get("username", ""),
@@ -88,14 +90,17 @@ def collect_rdp_cache_files(root: Path) -> Iterable[ArtifactRecord]:
             continue
         for path in sorted_evidence_files(cache_root):
             stat_result = path.stat()
-            thumbnail_candidates = scan_thumbnail_candidates(path)
+            blob, source_hashes = yield from prefix_or_refuse(WindowsRemoteAccessProvider.name, path, RDP_CACHE_SCAN_LIMIT)
+            if not source_hashes:
+                continue
+            thumbnail_candidates = scan_thumbnail_candidates(blob)
             yield ArtifactRecord(
                 provider=WindowsRemoteAccessProvider.name,
                 artifact_type="rdp-cache-file",
                 path=str(path.resolve()),
                 supported=True,
                 details={
-                    **source_details(path, "rdp-cache"),
+                    **source_details(path, "rdp-cache", source_hashes),
                     "user": user_root.name,
                     "entry_name": path.name,
                     "size": stat_result.st_size,
@@ -112,7 +117,11 @@ def collect_rdp_cache_files(root: Path) -> Iterable[ArtifactRecord]:
 
 def collect_rdp_registry_exports(root: Path) -> Iterable[ArtifactRecord]:
     for path in sorted(iter_evidence_paths(root, "*.reg"), key=lambda item: str(item).lower()):
-        text = read_text(path)
+        try:
+            data, source_hashes = yield from read_or_refuse(WindowsRemoteAccessProvider.name, path)
+        except OSError:
+            continue
+        text = decode_text(data)
         if "Terminal Server Client" not in text:
             continue
         destinations = sorted(set(match.group("destination") for match in RDP_DESTINATION_RE.finditer(text)))
@@ -123,7 +132,7 @@ def collect_rdp_registry_exports(root: Path) -> Iterable[ArtifactRecord]:
                 path=str(path.resolve()),
                 supported=True,
                 details={
-                    **source_details(path, "reg-export"),
+                    **source_details(path, "reg-export", source_hashes),
                     "destination": destination,
                     "evidence_strength": "remote-access-destination",
                     "raw_preview": text[:1000],
@@ -150,10 +159,16 @@ def collect_third_party_remote_control_artifacts(root: Path) -> Iterable[Artifac
             continue
         stat_result = path.stat()
         suffix = path.suffix.lower()
+        # One read per file: a ``.pf`` whole (up to one byte past the Prefetch size cap, so an
+        # oversized file is recognised), anything else its scan prefix; the digest covers the file.
+        scan_limit = MAX_PREFETCH_FILE_BYTES + 1 if suffix == ".pf" else REMOTE_CONTROL_SCAN_LIMIT
+        blob, source_hashes = yield from prefix_or_refuse(WindowsRemoteAccessProvider.name, path, scan_limit)
+        if not source_hashes:
+            continue
         lowered_parts = {part.lower() for part in path.parts}
         profile_template = bool(lowered_parts & TEMPLATE_PROFILE_PARTS) and "users" in lowered_parts
         details: dict[str, object] = {
-            **source_details(path, "third-party-remote-control"),
+            **source_details(path, "third-party-remote-control", source_hashes),
             "product": product,
             "size": stat_result.st_size,
             "source_file_mtime": isoformat_from_timestamp(stat_result.st_mtime),
@@ -170,7 +185,7 @@ def collect_third_party_remote_control_artifacts(root: Path) -> Iterable[Artifac
         risk_flags = [f"remote-control:{product}"]
         empty_profile = remote_control_session_profile(product, [], [], [])
         if suffix == ".pf":
-            header = prefetch_header_hints(path)
+            header = prefetch_header_hints(blob)
             if header.get("binary_format_detected"):
                 run_times = list(header.get("last_run_times") or [])
                 details.update(
@@ -199,7 +214,7 @@ def collect_third_party_remote_control_artifacts(root: Path) -> Iterable[Artifac
                 )
             session_profile = empty_profile
         elif suffix == ".lnk":
-            lnk = parse_lnk_metadata_from_bytes(read_prefix(path, REMOTE_CONTROL_SCAN_LIMIT))
+            lnk = parse_lnk_metadata_from_bytes(blob)
             times = {key: lnk.get(key, "") for key in ("target_created_at", "target_accessed_at", "target_modified_at")}
             stamp_key = next((key for key in ("target_accessed_at", "target_modified_at", "target_created_at") if times[key]), "")
             details.update(
@@ -220,7 +235,6 @@ def collect_third_party_remote_control_artifacts(root: Path) -> Iterable[Artifac
                 risk_flags.append("default-profile-template")
             session_profile = empty_profile
         else:
-            blob = read_prefix(path, REMOTE_CONTROL_SCAN_LIMIT)
             strings = unique_strings([*extract_ascii_strings(blob), *extract_utf16_strings(blob)])
             urls = regex_candidates(strings, URL_RE)[:20]
             ips = sorted(set(IP_RE.findall(" ".join(strings))))[:20]
@@ -268,9 +282,9 @@ def collect_third_party_remote_control_artifacts(root: Path) -> Iterable[Artifac
         )
 
 
-def parse_rdp_file(path: Path) -> dict[str, str]:
+def parse_rdp_text(text: str) -> dict[str, str]:
     fields: dict[str, str] = {}
-    for line in read_text(path).splitlines():
+    for line in text.splitlines():
         parts = line.strip().split(":", 2)
         if len(parts) != 3:
             continue
@@ -279,21 +293,13 @@ def parse_rdp_file(path: Path) -> dict[str, str]:
     return fields
 
 
-def read_text(path: Path) -> str:
-    try:
-        data = path.read_bytes()
-    except OSError:
-        return ""
+def decode_text(data: bytes) -> str:
     encoding = "utf-16" if data.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8"
     return data.decode(encoding, errors="replace")
 
 
-def scan_thumbnail_candidates(path: Path, *, scan_limit: int = RDP_CACHE_SCAN_LIMIT) -> list[dict[str, object]]:
-    try:
-        with path.open("rb") as handle:
-            blob = handle.read(scan_limit)
-    except OSError:
-        return []
+def scan_thumbnail_candidates(blob: bytes) -> list[dict[str, object]]:
+    """Image signature pivots in the scanned prefix ``blob`` of an RDP cache file."""
     candidates: list[dict[str, object]] = []
     for image_type, signature in IMAGE_SIGNATURES:
         start = 0
@@ -356,7 +362,7 @@ def scan_dib_candidates(blob: bytes, *, existing_offsets: set[int]) -> list[dict
     return candidates
 
 
-def source_details(path: Path, source_format: str) -> dict[str, object]:
+def source_details(path: Path, source_format: str, source_hashes: dict[str, str]) -> dict[str, object]:
     return {
         "parser": "windows-remote-access",
         "parser_version": PARSER_VERSION,
@@ -364,5 +370,5 @@ def source_details(path: Path, source_format: str) -> dict[str, object]:
         "reportability": "triage",
         "source_path": str(path.resolve()),
         "source_format": source_format,
-        "source_hashes": {"sha256": compute_sha256(path)},
+        "source_hashes": source_hashes,
     }

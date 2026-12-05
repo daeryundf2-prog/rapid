@@ -18,6 +18,7 @@ from ..files import iter_evidence_files
 from ..forensic_accuracy import build_accuracy_gate
 from ..incremental import fingerprint_file_index
 from ..link_safe_walk import info_is_link
+from ..native_engines import produce_with_native_producers
 from .constants import (
     DEFAULT_INCREMENTAL_HASH_MAX_BYTES,
     DEFAULT_REUSABLE_JSON_MAX_BYTES,
@@ -93,7 +94,9 @@ def load_or_build_json(
     With ``reuse_binding`` (``build_stage_reuse_binding``) a stored payload is
     reused only when it carries the same binding (same evidence, same
     content-hashed input fingerprint, same output-affecting options), and a
-    freshly built payload is stamped with it (``stage_reuse``).
+    freshly built payload is stamped with it (``stage_reuse``). A freshly built
+    payload also names the native builds that produced it (``native_producers``),
+    so a reused one keeps attributing its content to them.
     """
     if resume:
         payload = load_reusable_json(
@@ -105,7 +108,7 @@ def load_or_build_json(
         )
         if payload is not None:
             return payload, True
-    payload = producer()
+    payload = produce_with_native_producers(producer)
     if reuse_binding is not None:
         payload["stage_reuse"] = dict(reuse_binding)
     return payload, False

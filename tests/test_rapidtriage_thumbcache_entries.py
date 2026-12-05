@@ -22,11 +22,21 @@ from rapidtriage.artifacts.windows.system import collect_explorer_cache_artifact
 from rapidtriage.artifacts.windows.thumbcache import (
     ENTRY_HEADER_SIZES,
     FILE_HEADER_SIZE,
+    THUMBCACHE_ENTRY_LIMIT,
+    THUMBCACHE_SCAN_LIMIT,
     parse_thumbcache_file,
     parse_thumbcache_header,
 )
 
 CACHE_TYPE_256_V32 = 4
+
+
+def parse_cache(
+    path: Path, *, scan_limit: int = THUMBCACHE_SCAN_LIMIT, entry_limit: int = THUMBCACHE_ENTRY_LIMIT
+) -> dict[str, object]:
+    """Parse ``path`` as the collector does: its scanned prefix plus the full file size."""
+    data = path.read_bytes()
+    return parse_thumbcache_file(path.name, data[:scan_limit], len(data), entry_limit=entry_limit)
 
 
 def png_bytes(color: tuple[int, int, int], size: tuple[int, int]) -> bytes:
@@ -110,11 +120,11 @@ class ThumbcacheParserTests(unittest.TestCase):
                     with self.subTest(version=version, live=len(entries)):
                         allocated = build_cache_file(entries, format_version=version)
                         path.write_bytes(allocated + stale)
-                        profile = parse_thumbcache_file(path)
+                        profile = parse_cache(path)
                         self.assertEqual(profile["entry_count"], len(entries))
                         self.assertEqual(profile["decoded_image_count"], len(entries))
                         self.assertEqual([row["identifier_string"] for row in profile["entries"]], ["live"] if entries else [])
-                        capped = parse_thumbcache_file(path, scan_limit=len(allocated))
+                        capped = parse_cache(path, scan_limit=len(allocated))
                         self.assertTrue(capped["scan_truncated"])
                         self.assertFalse(capped["entries_truncated"])
 
@@ -129,10 +139,10 @@ class ThumbcacheParserTests(unittest.TestCase):
             path.write_bytes(header + stale + bytes(32) + live)
             for cap in (start - 1, start):
                 with self.subTest(cap=cap):
-                    profile = parse_thumbcache_file(path, scan_limit=cap)
+                    profile = parse_cache(path, scan_limit=cap)
                     self.assertEqual(profile["entries"], [])
                     self.assertTrue(profile["entries_truncated"])
-            self.assertEqual([row["identifier_string"] for row in parse_thumbcache_file(path)["entries"]], ["live"])
+            self.assertEqual([row["identifier_string"] for row in parse_cache(path)["entries"]], ["live"])
 
     def test_entry_straddling_free_space_is_diagnosed_without_decoding(self) -> None:
         entry = build_cache_entry(entry_hash=1, identifier="demo", data=png_bytes((1, 2, 3), (2, 2)))
@@ -141,7 +151,7 @@ class ThumbcacheParserTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "thumbcache_256.db"
             path.write_bytes(header + entry + bytes(16))
-            profile = parse_thumbcache_file(path, scan_limit=available + 1)
+            profile = parse_cache(path, scan_limit=available + 1)
             self.assertEqual(profile["decoded_image_count"], 0)
             self.assertEqual(profile["entries"][0]["decode_status"], "entry-size-out-of-range")
             self.assertNotIn("data_sha256", profile["entries"][0])
@@ -153,7 +163,7 @@ class ThumbcacheParserTests(unittest.TestCase):
             for start, end in ((0, FILE_HEADER_SIZE + len(entry)), (FILE_HEADER_SIZE, 0)):
                 with self.subTest(start=start, end=end):
                     path.write_bytes(b"CMMM" + struct.pack("<5I", 32, 4, 0, start, end) + entry)
-                    profile = parse_thumbcache_file(path)
+                    profile = parse_cache(path)
                     self.assertEqual(profile["header_status"], "invalid-entry-range")
                     self.assertEqual(profile["entries"], [])
 
@@ -186,7 +196,7 @@ class ThumbcacheParserTests(unittest.TestCase):
             path = Path(temp) / "thumbcache_256.db"
             path.write_bytes(build_cache_file([build_cache_entry(entry_hash=1, identifier="demo", data=data)]))
             with mock.patch("rapidtriage.artifacts.windows.thumbcache.decode_image_bytes", wraps=media.decode_image_bytes) as decoder:
-                entry = parse_thumbcache_file(path)["entries"][0]
+                entry = parse_cache(path)["entries"][0]
                 decoder.assert_not_called()
             self.assertEqual(entry["decode_status"], "decoder-pixel-limit")
             self.assertEqual((entry["width"], entry["height"]), (3, 3))
@@ -197,7 +207,7 @@ class ThumbcacheParserTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "thumbcache_256.db"
             path.write_bytes(sample_cache_bytes())
-            profile = parse_thumbcache_file(path)
+            profile = parse_cache(path)
             self.assertEqual(profile["header_status"], "parsed")
             self.assertEqual(profile["format_version"], 32)
             self.assertEqual(profile["format_version_label"], "Windows 10/11")
@@ -249,7 +259,7 @@ class ThumbcacheParserTests(unittest.TestCase):
                         cache_type=1,
                     )
                 )
-                profile = parse_thumbcache_file(path)
+                profile = parse_cache(path)
                 self.assertEqual(profile["format_version_label"], label)
                 self.assertEqual(profile["cache_type_name"], "thumbcache_96.db")
                 entry = profile["entries"][0]
@@ -275,7 +285,7 @@ class ThumbcacheParserTests(unittest.TestCase):
                     cache_type=5,
                 )
             )
-            profile = parse_thumbcache_file(path)
+            profile = parse_cache(path)
             truncated, mismatch = profile["entries"]
             self.assertEqual(truncated["decode_status"], "data-truncated")
             self.assertIn("벗어납니다", str(truncated["decode_reason"]))
@@ -288,7 +298,7 @@ class ThumbcacheParserTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "thumbcache_32.db"
             path.write_bytes(b"CMMM thumb cache fixture with no real header")
-            profile = parse_thumbcache_file(path)
+            profile = parse_cache(path)
             self.assertEqual(profile["header_status"], "unsupported-format-version")
             self.assertEqual(profile["entries"], [])
             self.assertEqual(profile["entry_count"], 0)
@@ -308,7 +318,7 @@ class ThumbcacheParserTests(unittest.TestCase):
                     ]
                 )
             )
-            profile = parse_thumbcache_file(path, entry_limit=2)
+            profile = parse_cache(path, entry_limit=2)
             self.assertEqual(profile["entry_count"], 2)
             self.assertTrue(profile["entries_truncated"])
 
@@ -318,7 +328,7 @@ class ThumbcacheParserTests(unittest.TestCase):
             cache = sample_cache_bytes()
             path.write_bytes(cache)
             # Stop reading inside the last entry's data: the cut is a read limit, not cache damage.
-            profile = parse_thumbcache_file(path, scan_limit=len(cache) - 40)
+            profile = parse_cache(path, scan_limit=len(cache) - 40)
             self.assertTrue(profile["scan_truncated"])
             self.assertTrue(profile["entries_truncated"])
             statuses = [entry["decode_status"] for entry in profile["entries"]]

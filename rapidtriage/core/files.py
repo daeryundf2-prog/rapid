@@ -2500,7 +2500,8 @@ def _sniff_signature_with_basis(header: bytes, sniff: object) -> tuple[str | Non
     if sniff is None:
         detected = detect_file_signature(header)
         return detected, "magic" if detected else "unknown"
-    result = sniff(header)  # type: ignore[operator]
+    # Only kind and basis are read: a magic match needs no byte statistics.
+    result = sniff(header, statistics=False)  # type: ignore[operator]
     if not isinstance(result, Mapping):
         return None, "unknown"
     return str(result.get("kind") or "") or None, str(result.get("basis") or "")

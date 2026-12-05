@@ -391,7 +391,6 @@ class ReusedProducerBuildTests(unittest.TestCase):
         self.assertEqual(self.signature_a[2], self.ntfs_a)
         self.assertNotIn("NTFS:", self.replay_a)
 
-    @unittest.expectedFailure  # #213: the MFT parser and signature stage have different producers.
     def test_signature_replay_warns_when_the_histogram_build_changed(self):
         warnings = [line for line in self.replay_b.splitlines() if "NTFS:" in line]
         self.assertEqual(len(warnings), 1)
@@ -408,12 +407,10 @@ class ReusedProducerBuildTests(unittest.TestCase):
         self.assertEqual(self.replayed_a, (self.a, self.fresh[1], False))
         self.assertEqual(self.replayed_b, (self.b, self.fresh[1], False))
 
-    @unittest.expectedFailure  # #213 / #223: a reused output needs its original producer build.
     def test_replaying_with_the_original_producer_does_not_warn(self):
         label = next(spec.label for spec in native_engines.ENGINES if spec.key == "registry")
         self.assertNotIn(f"{label}:", self.replay_a)
 
-    @unittest.expectedFailure  # #213 / #223: replay must disclose the changed producer build.
     def test_replaying_with_the_replacement_warns_about_both_builds(self):
         for fingerprint in (self.a[:12], self.b[:12]):
             self.assertIn(fingerprint, self.replay_b)

@@ -87,11 +87,11 @@ class MemscanThreadSettingsTests(unittest.TestCase):
             with self.subTest(setting_length=len(setting)), unittest.mock.patch.dict(
                 os.environ, {memscan.MEMSCAN_THREADS_ENV: setting}
             ), unittest.mock.patch.object(memscan.os, "cpu_count", return_value=12):
-                self.assertEqual(memscan.memscan_threads(), 8)
+                self.assertEqual(memscan.memscan_thread_settings(rust_selected=True)["applied"], 8)
 
     def test_positive_decimal_override_is_not_capped_by_the_default(self) -> None:
         with unittest.mock.patch.dict(os.environ, {memscan.MEMSCAN_THREADS_ENV: " ١٦ "}):
-            self.assertEqual(memscan.memscan_threads(), 16)
+            self.assertEqual(memscan.memscan_thread_settings(rust_selected=True)["applied"], 16)
 
 
 @unittest.skipUnless(REQUIRE or MODULE is not None, f"rapid_memscan_native not usable: {PROBLEM}")

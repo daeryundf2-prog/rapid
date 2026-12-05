@@ -462,6 +462,55 @@
       "additionalProperties": {
         "type": "string"
       }
+    },
+    "native_producers": {
+      "type": "object",
+      "description": "Per native engine key, each Rust build that produced part of this output (SHA-256 of the loaded build or worker binary, null when unknown) and the settings it ran with; a reused output keeps naming its producer in the run audit (tool_build output_producers)",
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": [
+            "sha256"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "sha256": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "threads": {
+              "type": "object",
+              "description": "Memory residue scan thread limit receipt the build ran with",
+              "additionalProperties": false,
+              "required": [
+                "requested",
+                "applied",
+                "reason"
+              ],
+              "properties": {
+                "requested": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "applied": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "reason": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   }
 }

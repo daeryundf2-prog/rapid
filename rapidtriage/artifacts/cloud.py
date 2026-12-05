@@ -9,13 +9,17 @@ import json
 import re
 import zipfile
 from collections.abc import Iterable, Mapping, Sequence
+from contextlib import ExitStack
 from dataclasses import dataclass
 from email import policy
 from pathlib import Path
+from typing import BinaryIO
 
+from ..core import collection_index
 from ..core.forensic_accuracy import build_accuracy_gate
+from ..core.hash_cache import hash_stream
 from ..core.models import ArtifactRecord
-from ..core.submission import compute_hashes
+from ..core.source_bytes import changed_source_record, read_or_refuse_hashes
 from ._walk import iter_evidence_paths
 from .review import build_forensic_review
 from .windows.browser import collect_ai_service_export_artifacts
@@ -357,8 +361,7 @@ def cloud_path_excluded(walk_root: Path, path: Path) -> bool:
 
 def _read_head_bytes(path: Path, size: int = CLOUD_SIGNATURE_HEAD_BYTES) -> bytes:
     try:
-        with path.open("rb") as handle:
-            return handle.read(size)
+        return collection_index.read_current_head(path, size)
     except OSError:
         return b""
 
@@ -535,45 +538,66 @@ def collect_cloud_archive(
 
     Unknown-provider ZIPs (payslips, scanned documents, certificate bundles)
     produce no row at all.
+
+    The signature, inventory, embedded rows and digest are all read through one open handle of the
+    archive (one file identity, checked by the collection index), streamed: no copy of the archive is
+    made, so memory and scratch disk stay bounded for multi-GB exports. A replaced indexed input
+    yields its collection-error row.
     """
 
-    archive_scope: CloudExportScope | None = None
+    with ExitStack() as stack:
+        try:
+            handle = stack.enter_context(collection_index.open_content(path))
+        except collection_index.ChangedDuringCollectionError:
+            yield changed_source_record(CloudExportProvider.name, path)
+            return
+        except OSError:
+            if scope is None:
+                return  # an unreadable ZIP shows no provider signature
+            raise  # an inherited-scope archive must be hashed; its read error is the provider's
+        archive_scope = zip_archive_scope(path, handle)
+        if archive_scope is None and scope is not None:
+            archive_scope = CloudExportScope(path, scope.family, scope.service, f"inherited:{scope.signature}")
+        if archive_scope is None:
+            return
+        handle.seek(0)
+        source_hashes = hash_stream(handle)
+        yield with_cloud_scope(
+            build_record(
+                path,
+                artifact_type="cloud-export-archive",
+                source_index=0,
+                source_hashes=source_hashes,
+                details=normalize_cloud_archive(path, handle, source_hashes=source_hashes, scope=archive_scope),
+            ),
+            archive_scope,
+            walk_root,
+        )
+        for record in collect_cloud_archive_embedded_rows(path, handle, source_hashes=source_hashes, scope=archive_scope):
+            yield with_cloud_scope(record, archive_scope, walk_root)
+
+
+def zip_archive_scope(path: Path, stream: BinaryIO) -> CloudExportScope | None:
+    """The provider export signature of the ZIP read from ``stream`` (``None`` when absent or unreadable)."""
     try:
-        with zipfile.ZipFile(path) as archive:
+        with zipfile.ZipFile(stream) as archive:
             names = [info.filename for info in archive.infolist() if not info.is_dir()]
-            archive_scope = cloud_archive_signature(path, archive, names)
+            return cloud_archive_signature(path, archive, names)
     except (OSError, RuntimeError, zipfile.BadZipFile, zipfile.LargeZipFile):
-        archive_scope = None
-    if archive_scope is None and scope is not None:
-        archive_scope = CloudExportScope(path, scope.family, scope.service, f"inherited:{scope.signature}")
-    if archive_scope is None:
-        return
-    source_hashes = compute_hashes(path)
-    yield with_cloud_scope(
-        build_record(
-            path,
-            artifact_type="cloud-export-archive",
-            source_index=0,
-            source_hashes=source_hashes,
-            details=normalize_cloud_archive(path, source_hashes=source_hashes, scope=archive_scope),
-        ),
-        archive_scope,
-        walk_root,
-    )
-    for record in collect_cloud_archive_embedded_rows(path, source_hashes=source_hashes, scope=archive_scope):
-        yield with_cloud_scope(record, archive_scope, walk_root)
+        return None
 
 
 def collect_cloud_archive_embedded_rows(
     path: Path,
+    stream: BinaryIO,
     *,
     source_hashes: Mapping[str, str],
     scope: CloudExportScope,
 ) -> Iterable[ArtifactRecord]:
-    """Parse small, reviewable provider-export rows without extracting the ZIP."""
+    """Parse small, reviewable provider-export rows of the ZIP read from ``stream`` without extracting it."""
 
     try:
-        with zipfile.ZipFile(path) as archive:
+        with zipfile.ZipFile(stream) as archive:
             entries = [info for info in sorted(archive.infolist(), key=lambda item: item.filename.lower()) if not info.is_dir()]
             parsed_entries = 0
             for archive_index, info in enumerate(entries):
@@ -873,7 +897,11 @@ def collect_cloud_json(
     scope: CloudExportScope | None = None,
     walk_root: Path | None = None,
 ) -> Iterable[ArtifactRecord]:
-    payload = load_json(path)
+    try:
+        data, source_hashes = yield from read_or_refuse_hashes(CloudExportProvider.name, path)
+    except OSError:
+        return
+    payload = load_json_bytes(data) if source_hashes else None
     if payload is None:
         return
     if scope is None:
@@ -887,7 +915,6 @@ def collect_cloud_json(
         source_path = hint
     else:
         source_path = scope.hint_for(path)
-    source_hashes = compute_hashes(path)
     for record in collect_cloud_json_payload(
         path, payload, source_hashes=source_hashes, source_path=source_path, scope=scope
     ):
@@ -900,19 +927,30 @@ def collect_cloud_csv(
     scope: CloudExportScope | None = None,
     walk_root: Path | None = None,
 ) -> Iterable[ArtifactRecord]:
-    rows = load_csv_rows(path, limit=CLOUD_CSV_ROW_LIMIT)
-    if not rows:
-        return
-    if scope is None:
-        hint = _relative_hint(path, walk_root)
-        detected = detect_row_export_type(hint.lower(), rows[0], family="")
-        if not detected:
+    # Rows and digest come from one open handle, streamed (bounded memory, no copy). As before, an
+    # unreadable CSV yields no rows and a read error while hashing parsed rows propagates.
+    with ExitStack() as stack:
+        try:
+            handle = stack.enter_context(collection_index.open_content(path))
+        except collection_index.ChangedDuringCollectionError:
+            yield changed_source_record(CloudExportProvider.name, path)
             return
-        scope = self_describing_cloud_scope(path, detected, rows[0], hint)
-        source_path = hint
-    else:
-        source_path = scope.hint_for(path)
-    source_hashes = compute_hashes(path)
+        except OSError:
+            return
+        rows = load_csv_rows(handle, limit=CLOUD_CSV_ROW_LIMIT)
+        if not rows:
+            return
+        if scope is None:
+            hint = _relative_hint(path, walk_root)
+            detected = detect_row_export_type(hint.lower(), rows[0], family="")
+            if not detected:
+                return
+            scope = self_describing_cloud_scope(path, detected, rows[0], hint)
+            source_path = hint
+        else:
+            source_path = scope.hint_for(path)
+        handle.seek(0)
+        source_hashes = hash_stream(handle)
     for record in collect_cloud_tabular_rows(
         path,
         rows,
@@ -927,6 +965,7 @@ def collect_cloud_csv(
 
 def normalize_cloud_archive(
     path: Path,
+    stream: BinaryIO,
     *,
     source_hashes: Mapping[str, str],
     scope: CloudExportScope,
@@ -943,7 +982,7 @@ def normalize_cloud_archive(
     archive_error = ""
 
     try:
-        with zipfile.ZipFile(path) as archive:
+        with zipfile.ZipFile(stream) as archive:
             archive_opened = True
             entries = [info for info in archive.infolist() if not info.is_dir()]
             for index, info in enumerate(sorted(entries, key=lambda item: item.filename.lower())):
@@ -1323,9 +1362,11 @@ def build_record(
 
 def load_json(path: Path) -> object | None:
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        with collection_index.open_content(path) as handle:
+            data = handle.read()
+    except OSError:
         return None
+    return load_json_bytes(data)
 
 
 def load_json_bytes(data: bytes) -> object | None:
@@ -1335,17 +1376,19 @@ def load_json_bytes(data: bytes) -> object | None:
         return None
 
 
-def load_csv_rows(path: Path, *, limit: int) -> list[Mapping[str, object]]:
+def load_csv_rows(stream: BinaryIO, *, limit: int) -> list[Mapping[str, object]]:
     rows: list[Mapping[str, object]] = []
+    handle = io.TextIOWrapper(stream, encoding="utf-8-sig", newline="")
     try:
-        with path.open("r", encoding="utf-8-sig", newline="") as handle:
-            reader = csv.DictReader(handle)
-            for index, row in enumerate(reader):
-                if index >= limit:
-                    break
-                rows.append({str(key): value for key, value in row.items() if key is not None})
+        reader = csv.DictReader(handle)
+        for index, row in enumerate(reader):
+            if index >= limit:
+                break
+            rows.append({str(key): value for key, value in row.items() if key is not None})
     except (OSError, UnicodeDecodeError, csv.Error):
         return []
+    finally:
+        handle.detach()  # the caller owns the byte stream
     return rows
 
 

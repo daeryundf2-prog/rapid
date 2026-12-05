@@ -332,10 +332,7 @@ class PrefetchFullDecodeTests(unittest.TestCase):
         self.assertEqual(status["status"], "unsupported-algorithm-3")
 
     def hint(self, blob: bytes) -> dict:
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            path = Path(tmp_dir) / "X.EXE-00000000.pf"
-            path.write_bytes(blob)
-            return prefetch_header_hints(path)
+        return prefetch_header_hints(blob)
 
 
 class PrefetchRulesReadDecodedFieldsTests(unittest.TestCase):

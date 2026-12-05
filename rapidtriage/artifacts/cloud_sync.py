@@ -53,6 +53,7 @@ from __future__ import annotations
 import base64
 import binascii
 import datetime as dt
+import io
 import json
 import math
 import re
@@ -60,11 +61,15 @@ import sqlite3
 import struct
 import zlib
 from collections.abc import Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ..core import collection_index
+from ..core.hash_cache import hash_stream
 from ..core.models import ArtifactRecord
-from ..core.sqlite_snapshot import open_sqlite_snapshot
+from ..core.source_bytes import changed_source_record, source_bytes
+from ..core.sqlite_snapshot import database_hashes, open_sqlite_snapshot
 from ..core.submission import compute_hashes
 from ._walk import iter_evidence_paths
 from .url_redaction import redact_text_urls, redact_url, redact_url_fields, url_sha256
@@ -507,18 +512,6 @@ def is_sqlite(path: Path) -> bool:
     return read_head(path) == SQLITE_MAGIC
 
 
-def read_bounded(path: Path, limit: int) -> bytes:
-    size = file_size(path)
-    if size < 0:
-        raise CloudSyncParseError("읽기 실패")
-    if size > limit:
-        raise CloudSyncParseError(f"크기 상한 초과({size} > {limit} bytes)")
-    try:
-        return path.read_bytes()
-    except OSError as exc:
-        raise CloudSyncParseError(f"읽기 실패: {exc}") from exc
-
-
 def decode_text(data: bytes) -> str:
     if data.startswith(b"\xff\xfe"):
         return data[2:].decode("utf-16-le", errors="replace")
@@ -774,7 +767,9 @@ class CloudSyncCollector:
         self.instances: dict[str, ClientInstance] = {}
         self.traces: dict[str, list[str]] = {}
         self.budget = RowBudget()
+        # Digest per source path, recorded from the very bytes (or SQLite snapshot) its rows were parsed from.
         self.hash_cache: dict[str, dict[str, str]] = {}
+        self.changed: list[Path] = []  # indexed inputs replaced before they were read
         self.log_files = 0
         self.log_bytes = 0
         self.google_stubs: list[Path] = []
@@ -842,6 +837,8 @@ class CloudSyncCollector:
             if any(instance.client == client for instance in self.instances.values()):
                 continue
             yield self.trace_row(client, paths)
+        for path in self.changed:
+            yield changed_source_record(PARSER, path)
 
     # -- Google Docs stubs (R5 L3) --
     def add_google_stub(self, path: Path) -> None:
@@ -872,7 +869,7 @@ class CloudSyncCollector:
             try:
                 if file_size(path) > MAX_GOOGLE_STUB_BYTES:
                     raise CloudSyncParseError("Google 문서 바로가기가 크기 상한을 넘습니다")
-                fields = parse_google_stub(read_bounded(path, MAX_GOOGLE_STUB_BYTES))
+                fields = parse_google_stub(self.read_bounded(path, MAX_GOOGLE_STUB_BYTES))
             except (CloudSyncParseError, OSError) as exc:
                 instance.error(path, exc)
                 continue
@@ -932,6 +929,32 @@ class CloudSyncCollector:
                 result = {}
         self.hash_cache[key] = result
         return result
+
+    def read_bounded(self, path: Path, limit: int) -> bytes:
+        """One open of ``path`` through the collection index; its rows cite the digest of exactly these bytes."""
+        size = file_size(path)
+        if size < 0:
+            raise CloudSyncParseError("읽기 실패")
+        if size > limit:
+            raise CloudSyncParseError(f"크기 상한 초과({size} > {limit} bytes)")
+        try:
+            data, _sha256 = source_bytes(path)
+        except collection_index.ChangedDuringCollectionError as exc:
+            if path not in self.changed:
+                self.changed.append(path)
+            raise CloudSyncParseError("changed during collection") from exc
+        except OSError as exc:
+            raise CloudSyncParseError(f"읽기 실패: {exc}") from exc
+        self.hash_cache[str(path)] = hash_stream(io.BytesIO(data))
+        return data
+
+    @contextmanager
+    def sqlite_snapshot(self, path: Path) -> Iterator[sqlite3.Connection]:
+        """``open_sqlite_snapshot``; rows of ``path`` cite the digest of the database file the snapshot copied."""
+        provenance: dict[str, object] = {}
+        with open_sqlite_snapshot(path, provenance=provenance) as connection:
+            self.hash_cache[str(path)] = database_hashes(provenance)
+            yield connection
 
     def record(
         self,
@@ -1054,7 +1077,7 @@ class CloudSyncCollector:
         locator = ""
         for path in ini_files:
             try:
-                text = decode_text(read_bounded(path, MAX_CONFIG_BYTES))
+                text = decode_text(self.read_bounded(path, MAX_CONFIG_BYTES))
             except CloudSyncParseError as exc:
                 instance.error(path, exc)
                 continue
@@ -1113,7 +1136,7 @@ class CloudSyncCollector:
     def onedrive_sync_db(self, instance: ClientInstance, path: Path) -> Iterator[ArtifactRecord]:
         if file_size(path) > MAX_SQLITE_BYTES:
             raise CloudSyncParseError(f"SQLite 크기 상한 초과({file_size(path)} bytes)")
-        with open_sqlite_snapshot(path) as connection:
+        with self.sqlite_snapshot(path) as connection:
             tables = sqlite_tables(connection)
             instance.sqlite_inventory.append({"source": str(path), "tables": table_inventory(connection, tables)})
             file_table = find_table(tables, "clientfile")
@@ -1253,7 +1276,7 @@ class CloudSyncCollector:
             if role != "obfuscation-map":
                 continue
             try:
-                text = decode_text(read_bounded(path, MAX_OBFUSCATION_MAP_BYTES))
+                text = decode_text(self.read_bounded(path, MAX_OBFUSCATION_MAP_BYTES))
             except CloudSyncParseError as exc:
                 instance.error(path, exc)
                 continue
@@ -1288,7 +1311,7 @@ class CloudSyncCollector:
             self.log_files += 1
             limit = min(MAX_LOG_INFLATED_BYTES, remaining)
             try:
-                data = read_bounded(path, MAX_LOG_FILE_BYTES)
+                data = self.read_bounded(path, MAX_LOG_FILE_BYTES)
                 # The run-wide budget bounds what this file may contribute (inflated or plain): no overshoot.
                 version, body, base_offset, inflated, truncated = load_odl_body(data, limit)
             except Exception as exc:  # isolation: one unreadable log never drops the others
@@ -1386,7 +1409,7 @@ class CloudSyncCollector:
                 if role == "info-json":
                     yield from self.dropbox_info(instance, path)
                 elif role == "host-db":
-                    root = dropbox_host_root(read_bounded(path, MAX_CONFIG_BYTES))
+                    root = dropbox_host_root(self.read_bounded(path, MAX_CONFIG_BYTES))
                     if root and root not in instance.sync_roots:
                         # Older clients without info.json: host.db is the only sync-root source.
                         row = self.account_row(
@@ -1417,7 +1440,7 @@ class CloudSyncCollector:
 
     def dropbox_info(self, instance: ClientInstance, path: Path) -> Iterator[ArtifactRecord]:
         try:
-            payload = json.loads(decode_text(read_bounded(path, MAX_CONFIG_BYTES)))
+            payload = json.loads(decode_text(self.read_bounded(path, MAX_CONFIG_BYTES)))
         except json.JSONDecodeError as exc:
             raise CloudSyncParseError(f"info.json JSON 오류: {exc}") from exc
         if not isinstance(payload, Mapping):
@@ -1446,7 +1469,7 @@ class CloudSyncCollector:
     def dropbox_sqlite(self, instance: ClientInstance, path: Path) -> Iterator[ArtifactRecord]:
         if file_size(path) > MAX_SQLITE_BYTES:
             raise CloudSyncParseError(f"SQLite 크기 상한 초과({file_size(path)} bytes)")
-        with open_sqlite_snapshot(path) as connection:
+        with self.sqlite_snapshot(path) as connection:
             tables = sqlite_tables(connection)
             instance.sqlite_inventory.append({"source": str(path), "tables": table_inventory(connection, tables)})
             table = find_table(tables, "sync_history", exact=("sync_history",))
@@ -1542,7 +1565,7 @@ class CloudSyncCollector:
                 instance.error(path, f"SQLite 크기 상한 초과({file_size(path)} bytes)")
                 continue
             try:
-                with open_sqlite_snapshot(path) as connection:
+                with self.sqlite_snapshot(path) as connection:
                     tables = sqlite_tables(connection)
                     instance.sqlite_inventory.append({"source": str(path), "tables": table_inventory(connection, tables)})
                     found_emails, found_roots = google_account_hints(connection, tables)
@@ -1824,7 +1847,7 @@ class CloudSyncCollector:
                 instance.error(path, f"SQLite 크기 상한 초과({file_size(path)} bytes)")
                 continue
             try:
-                with open_sqlite_snapshot(path) as connection:
+                with self.sqlite_snapshot(path) as connection:
                     tables = sqlite_tables(connection)
                     instance.sqlite_inventory.append({"source": str(path), "tables": table_inventory(connection, tables)})
             except Exception as exc:  # isolation: one source never drops the others

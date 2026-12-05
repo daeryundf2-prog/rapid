@@ -26,6 +26,7 @@ from rapidtriage.artifacts.kakaotalk_windows import (
     collect_registry_kakao_candidates,
     decode_registry_value_strings,
     inspect_sqlite_database,
+    read_registry_source,
 )
 from rapidtriage.artifacts.memory import (
     MemoryVolatilityProvider,
@@ -595,7 +596,7 @@ class KakaoRegistryTraceTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         path = Path(tmp.name) / "NTUSER.DAT"
         path.write_bytes(blob)
-        return collect_registry_kakao_candidates(path)
+        return collect_registry_kakao_candidates(read_registry_source(path))
 
     def test_cell_bounded_rows_with_cp949_decoding_and_korean_label(self) -> None:
         rows = self.collect(self.build_hive())

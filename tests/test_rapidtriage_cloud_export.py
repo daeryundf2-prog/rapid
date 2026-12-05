@@ -364,6 +364,39 @@ class RapidTriageCloudExportTests(unittest.TestCase):
             self.assertIn("provider-csv-row", details["risk_flags"])
             self.assertTrue(details["validation_checks"]["bounded_csv_row_parse"])
 
+    def test_archive_and_csv_rows_need_no_scratch_copy_of_the_input(self) -> None:
+        # A full scratch disk must not drop or fail provider exports: rows and digests are read
+        # through the input itself, and the digests cover exactly the input's bytes.
+        import errno
+        import hashlib
+        from unittest import mock
+
+        from rapidtriage.artifacts.cloud import CloudExportProvider
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            archive_path = root / "takeout-archive.zip"
+            with zipfile.ZipFile(archive_path, "w") as archive:
+                archive.writestr("Takeout/archive_browser.html", "<html>Takeout</html>")
+                archive.writestr("Takeout/Mail/messages.json", json.dumps([{"subject": "s", "messageId": "m-1"}]))
+            csv_path = root / "m365-audit.csv"
+            csv_path.write_text(
+                "CreationTime,Operation,UserId,ClientIP,ObjectId\n"
+                "2026-05-01T03:00:00Z,FileAccessed,bob@example.com,198.51.100.8,/sites/case/readme.txt\n",
+                encoding="utf-8",
+            )
+            no_space = OSError(errno.ENOSPC, "No space left on device")
+            with mock.patch("tempfile.SpooledTemporaryFile", side_effect=no_space):
+                records = list(CloudExportProvider().collect(root))
+
+            archive_row = next(record for record in records if record.artifact_type == "cloud-export-archive")
+            csv_row = next(record for record in records if record.artifact_type == "cloud-audit")
+            self.assertEqual(
+                archive_row.details["source_hashes"]["sha256"], hashlib.sha256(archive_path.read_bytes()).hexdigest()
+            )
+            self.assertEqual(csv_row.details["source_hashes"]["sha256"], hashlib.sha256(csv_path.read_bytes()).hexdigest())
+            self.assertEqual(csv_row.details["operation"], "FileAccessed")
+
     def test_cloud_export_collects_google_location_activity_and_account_rows(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)

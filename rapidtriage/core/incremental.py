@@ -32,6 +32,7 @@ from .files import (
     bind_fuzzy_comparison_coverage,
     duplicate_detection_assessment,
 )
+from .native_engines import NATIVE_PRODUCERS_KEY, merge_native_producers
 
 __all__ = [
     "EVIDENCE_DELTA_MANIFEST_NAME",
@@ -392,6 +393,10 @@ def merge_delta_artifact_payload(
     merged["artifacts"] = kept
     merged["root"] = str(source_root)
     merged["generated_at"] = dt.datetime.now(dt.timezone.utc).isoformat()
+    # Kept rows of the previous output and the recollected rows each keep their producer builds.
+    producers = merge_native_producers(previous, delta_payload or {})
+    if producers:
+        merged[NATIVE_PRODUCERS_KEY] = producers
 
     type_counts: Counter[str] = Counter()
     for row in kept:
@@ -553,6 +558,10 @@ def merge_delta_files_payload(
     merged["candidates"] = kept
     merged["root"] = str(source_root)
     merged["generated_at"] = dt.datetime.now(dt.timezone.utc).isoformat()
+    # Kept candidates of the previous output and the rescanned ones each keep their producer builds.
+    producers = merge_native_producers(previous, delta_payload or {})
+    if producers:
+        merged[NATIVE_PRODUCERS_KEY] = producers
 
     category_counts: Counter[str] = Counter()
     modified_values: list[str] = []

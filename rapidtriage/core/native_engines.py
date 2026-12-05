@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import collections.abc
 import contextlib
+import contextvars
 import hashlib
 import importlib.util
 import logging
@@ -99,6 +100,61 @@ _loaded_sha256: dict[ModuleType, str] = {}
 def loaded_build_sha256(module: ModuleType | None) -> str | None:
     """Digest captured when these module bytes were loaded, when available."""
     return _loaded_sha256.get(module) if isinstance(module, ModuleType) else None
+
+
+# Stage payload key: per engine, the builds that produced part of that output (see
+# :func:`record_native_producer`). It travels with the output, so a reused output keeps naming
+# the build that produced it while the audit's ``sha256`` names this run's installation.
+NATIVE_PRODUCERS_KEY = "native_producers"
+# The recorder of the output being written; a provider thread sets its output's recorder.
+native_producers: contextvars.ContextVar[dict[str, list[dict[str, object]]] | None] = contextvars.ContextVar(
+    "native_producers", default=None
+)
+
+
+def record_native_producer(engine: str, sha256: str | None, **settings: object) -> None:
+    """Note that this build of ``engine`` (and its ``settings``, e.g. memscan ``threads``) produced
+    part of the output being written. No-op outside :func:`recording_native_producers`."""
+    producers = native_producers.get()
+    if producers is None:
+        return
+    record = {"sha256": sha256, **settings}
+    builds = producers.setdefault(engine, [])
+    if record not in builds:
+        builds.append(record)
+
+
+@contextlib.contextmanager
+def recording_native_producers() -> collections.abc.Iterator[dict[str, list[dict[str, object]]]]:
+    """Collect the :func:`record_native_producer` calls made while one output is produced."""
+    recorded: dict[str, list[dict[str, object]]] = {}
+    token = native_producers.set(recorded)
+    try:
+        yield recorded
+    finally:
+        native_producers.reset(token)
+
+def produce_with_native_producers(
+    producer: collections.abc.Callable[[], dict[str, object]],
+) -> dict[str, object]:
+    """``producer()``'s payload, stamped with the native builds that produced it (:data:`NATIVE_PRODUCERS_KEY`)."""
+    with recording_native_producers() as producers:
+        payload = producer()
+    if producers:
+        payload[NATIVE_PRODUCERS_KEY] = producers
+    return payload
+
+
+def merge_native_producers(*payloads: collections.abc.Mapping[str, object]) -> dict[str, list[dict[str, object]]]:
+    """Union of the :data:`NATIVE_PRODUCERS_KEY` records of ``payloads`` (a delta merge keeps both)."""
+    merged: dict[str, list[dict[str, object]]] = {}
+    for payload in payloads:
+        for engine, records in (payload.get(NATIVE_PRODUCERS_KEY) or {}).items():
+            builds = merged.setdefault(engine, [])
+            for record in records:
+                if record not in builds:
+                    builds.append(record)
+    return merged
 
 
 def _file_identity(stat: os.stat_result) -> tuple[int, ...]:

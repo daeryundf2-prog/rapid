@@ -32,8 +32,8 @@ import re
 from collections.abc import Iterable
 from pathlib import Path
 
-from ...core.audit import compute_sha256
 from ...core.models import ArtifactRecord
+from ...core.source_bytes import prefix_or_refuse
 from .common import build_forensic_review, isoformat_from_timestamp
 
 PARSER = "windows-superfetch-candidate-scan"
@@ -126,8 +126,12 @@ def collect_superfetch_databases(root: Path) -> Iterable[ArtifactRecord]:
 
 def superfetch_records(path: Path) -> Iterable[ArtifactRecord]:
     stat_result = path.stat()
-    profile = superfetch_profile(path, stat_result.st_size)
-    source_hashes = {"sha256": compute_sha256(path)}
+    # One read: the scanned prefix (none for an oversized file) and the digest of the whole file.
+    scan_limit = 0 if stat_result.st_size > MAX_SUPERFETCH_FILE_BYTES else MAX_SUPERFETCH_SCAN_BYTES
+    raw, source_hashes = yield from prefix_or_refuse("windows-prefetch", path, scan_limit)
+    if not source_hashes:
+        return
+    profile = superfetch_profile(raw, stat_result.st_size)
     base = {
         "parser": PARSER,
         "parser_version": PARSER_VERSION,
@@ -217,8 +221,8 @@ def superfetch_records(path: Path) -> Iterable[ArtifactRecord]:
         )
 
 
-def superfetch_profile(path: Path, size: int) -> dict[str, object]:
-    """Container detection, bounded decompression and the candidate scan of one file."""
+def superfetch_profile(raw: bytes, size: int) -> dict[str, object]:
+    """Container detection, bounded decompression and the candidate scan of one file's scanned prefix ``raw``."""
     if size > MAX_SUPERFETCH_FILE_BYTES:
         return {
             "container_format": "not-scanned",
@@ -236,7 +240,6 @@ def superfetch_profile(path: Path, size: int) -> dict[str, object]:
             "executable_name_candidate_count": 0,
             "parser_confidence": "none",
         }
-    raw = read_prefix(path, MAX_SUPERFETCH_SCAN_BYTES)
     signature = raw[:4]
     container, decoded, status, detail = decode_superfetch_container(raw, size)
     scan_truncated = bool(detail.get("output_truncated")) or (
@@ -260,14 +263,6 @@ def superfetch_profile(path: Path, size: int) -> dict[str, object]:
         "executable_name_candidate_count": len(names),
         "parser_confidence": "low" if paths or names else "none",
     }
-
-
-def read_prefix(path: Path, limit: int) -> bytes:
-    try:
-        with path.open("rb") as handle:
-            return handle.read(limit)
-    except OSError:
-        return b""
 
 
 def decode_superfetch_container(raw: bytes, size: int) -> tuple[str, bytes, str, dict[str, object]]:

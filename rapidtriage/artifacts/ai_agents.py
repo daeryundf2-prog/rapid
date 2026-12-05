@@ -3,11 +3,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import sqlite3
 import sys
 from collections import Counter
 from collections.abc import Iterator
-from contextlib import closing
+from contextlib import closing, contextmanager
+from functools import partial
 from pathlib import Path
 
 if sys.version_info >= (3, 11):
@@ -231,36 +233,50 @@ def parse_record(src, doc, mode):
         yield from pi_log(src, doc)
 
 
-def line_records(path, text=False):
-    """JSON records, or with ``text`` the decoded lines (undecodable bytes replaced, line ending removed)."""
+@contextmanager
+def open_lines(path, text=False):
+    """One open of ``path`` as a factory of ``stream_records`` passes. Every pass reads that same open, so a pass
+    started while another is suspended (replay counts, the active branch) decodes the bytes the rows come from."""
     with path.open("rb") as stream:
-        size = path.stat().st_size
-        limit = min(size, STREAM_BYTES)
-        line = 0
-        while stream.tell() < limit:
-            start = stream.tell()
-            raw = stream.readline(min(limit - start, LINE_BYTES + 1))
-            if not raw:
-                break
-            line += 1
-            location = {"source_line": line, "source_offset": start}
-            if len(raw) > LINE_BYTES:
-                while not raw.endswith(b"\n") and stream.tell() < limit:
-                    raw = stream.readline(min(limit - stream.tell(), LINE_BYTES))
-                    if not raw:
-                        break
-                yield location, None, "line-size-limit"
-                continue
-            if stream.tell() == limit and limit < size and not raw.endswith(b"\n"):
-                break
-            try:
-                doc = raw.decode("utf-8", "replace").rstrip("\r\n") if text else json.loads(raw.decode("utf-8"))
-            except (ValueError, RecursionError):
-                yield location, None, "invalid-json-line"
-                continue
-            yield location, doc, ""
-        if size > limit:
-            yield {"source_offset": limit}, None, "stream-byte-limit"
+        yield partial(stream_records, stream, os.fstat(stream.fileno()).st_size, text)
+
+
+def line_records(path, text=False):
+    with open_lines(path, text) as passes:
+        yield from passes()
+
+
+def stream_records(stream, size, text=False):
+    """JSON records, or with ``text`` the decoded lines (undecodable bytes replaced, line ending removed). ``size``
+    is that of the open ``stream``; the pass keeps its own offset and seeks to it before each line."""
+    limit = min(size, STREAM_BYTES)
+    line = offset = 0
+    while offset < limit:
+        stream.seek(offset)
+        raw = stream.readline(min(limit - offset, LINE_BYTES + 1))
+        if not raw:
+            break
+        line += 1
+        location = {"source_line": line, "source_offset": offset}
+        offset += len(raw)
+        if len(raw) > LINE_BYTES:
+            while not raw.endswith(b"\n") and offset < limit:
+                raw = stream.readline(min(limit - offset, LINE_BYTES))
+                if not raw:
+                    break
+                offset += len(raw)
+            yield location, None, "line-size-limit"
+            continue
+        if offset == limit and limit < size and not raw.endswith(b"\n"):
+            break
+        try:
+            doc = raw.decode("utf-8", "replace").rstrip("\r\n") if text else json.loads(raw.decode("utf-8"))
+        except (ValueError, RecursionError):
+            yield location, None, "invalid-json-line"
+            continue
+        yield location, doc, ""
+    if size > limit:
+        yield {"source_offset": limit}, None, "stream-byte-limit"
 
 
 def message_key(role, text):
@@ -287,14 +303,14 @@ def progress_message(record):
     return None
 
 
-def replay_counts(path):
+def replay_counts(passes):
     """Count replay and progress messages per turn so duplicate progress events do not double the
     transcript. A replay only stands in for a progress message of the same turn."""
     replays = Counter()
     progress = Counter()
     progress_seen = replays_seen = 0
     turn = (("turn_context", 0), 0)
-    for _, obj, _reason in line_records(path):
+    for _, obj, _reason in passes():
         record = mapping(obj)
         turn = next_turn(record, turn)
         payload = mapping(record.get("payload"))
@@ -318,12 +334,12 @@ def line_note(src, reason):
     return src.note(reason, **({"damaged_count": 1} if reason != "stream-byte-limit" else {}))
 
 
-def pi_active_entries(path):
+def pi_active_entries(passes):
     """The active branch as the pi-family loaders rebuild it on load: the last entry in the file is the leaf, and its
     ``parentId`` chain leads back to the root. ``None`` when the leaf is unknown (no tree ids, or the file is longer
     than the read prefix, so the last entry was never read)."""
     parents, leaf = {}, None
-    for _, doc, reason in line_records(path):
+    for _, doc, reason in passes():
         if reason == "stream-byte-limit":
             return None
         record = mapping(doc)
@@ -347,60 +363,62 @@ def pi_session_lines(src, path):
     header = False
     active = None
     models = {}
-    for location, doc, reason in line_records(path):
-        src.location = location
-        if reason:
-            yield line_note(src, reason)
-            continue
-        record = mapping(doc)
-        if not header:
-            if record.get("type") == "title" and location["source_line"] == 1:
+    with open_lines(path) as passes:
+        for location, doc, reason in passes():
+            src.location = location
+            if reason:
+                yield line_note(src, reason)
                 continue
-            if record.get("type") != "session" or not isinstance(record.get("id"), str):
-                yield src.note("session-header-missing")
-                return
-            pi_header(src, record)
-            header = True
-            active = pi_active_entries(path)
-        elif not isinstance(doc, dict):
-            yield src.note("invalid-record-shape", damaged_count=1)
-        else:
-            ident = record.get("id")
-            off_branch = active is not None and isinstance(ident, str) and ident not in active
-            for row in pi_entry(src, record, models):
-                if off_branch:
-                    row.details["flags"].append("off-active-branch")
-                yield row
+            record = mapping(doc)
+            if not header:
+                if record.get("type") == "title" and location["source_line"] == 1:
+                    continue
+                if record.get("type") != "session" or not isinstance(record.get("id"), str):
+                    yield src.note("session-header-missing")
+                    return
+                pi_header(src, record)
+                header = True
+                active = pi_active_entries(passes)
+            elif not isinstance(doc, dict):
+                yield src.note("invalid-record-shape", damaged_count=1)
+            else:
+                ident = record.get("id")
+                off_branch = active is not None and isinstance(ident, str) and ident not in active
+                for row in pi_entry(src, record, models):
+                    if off_branch:
+                        row.details["flags"].append("off-active-branch")
+                    yield row
 
 
 def json_lines(src, path, mode):
     replay = None
     turn = (("turn_context", 0), 0)
-    for location, doc, reason in line_records(path):
-        src.location = location
-        if reason:
-            yield line_note(src, reason)
-            continue
-        if src.agent == "codex-cli" and mode == "session":
-            record = mapping(doc)
-            turn = next_turn(record, turn)
-            if record.get("type") == "event_msg":
-                message = progress_message(record)
-                if message is not None:
-                    if replay is None:
-                        replay = replay_counts(path)
-                    counts, ambiguous = replay
-                    key = turn[0], message_key(*message)
-                    if counts[key]:
-                        counts[key] -= 1
-                    else:
-                        row = src.row("message", role=message[0], timestamp=record.get("timestamp"), text=message[1],
-                                      record_format="event_msg")
-                        if key in ambiguous:
-                            row.details["flags"].append("replay-pairing-ambiguous")
-                        yield row
+    with open_lines(path) as passes:
+        for location, doc, reason in passes():
+            src.location = location
+            if reason:
+                yield line_note(src, reason)
                 continue
-        yield from parse_record(src, doc, mode)
+            if src.agent == "codex-cli" and mode == "session":
+                record = mapping(doc)
+                turn = next_turn(record, turn)
+                if record.get("type") == "event_msg":
+                    message = progress_message(record)
+                    if message is not None:
+                        if replay is None:
+                            replay = replay_counts(passes)
+                        counts, ambiguous = replay
+                        key = turn[0], message_key(*message)
+                        if counts[key]:
+                            counts[key] -= 1
+                        else:
+                            row = src.row("message", role=message[0], timestamp=record.get("timestamp"),
+                                          text=message[1], record_format="event_msg")
+                            if key in ambiguous:
+                                row.details["flags"].append("replay-pairing-ambiguous")
+                            yield row
+                    continue
+            yield from parse_record(src, doc, mode)
 
 
 def parse_document(suffix, text):

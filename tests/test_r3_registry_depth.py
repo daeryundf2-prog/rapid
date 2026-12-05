@@ -598,10 +598,12 @@ class RegistryDepthReviewTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "ansi.reg"
             path.write_bytes(cp949)
-            rows = list(export_depth_records(path, {"sha256": "x"}))
-            plain = list(collect_reg_export(path))
+            lines = decode_export_bytes(path.read_bytes()).splitlines()
+            rows = list(export_depth_records(path, lines, {"sha256": "x"}))
+            plain = list(collect_reg_export(path, lines, {"sha256": "x"}))
             path.write_bytes(fx.reg_export_text().encode("utf-16"))
-            utf16_rows = list(export_depth_records(path, {"sha256": "x"}))
+            utf16_lines = decode_export_bytes(path.read_bytes()).splitlines()
+            utf16_rows = list(export_depth_records(path, utf16_lines, {"sha256": "x"}))
         self.assertEqual(len(rows), len(utf16_rows))
         self.assertTrue(plain)
         names = {row.details.get("profile_name") for row in rows} - {None}

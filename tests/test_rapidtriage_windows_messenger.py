@@ -532,6 +532,31 @@ class HostileInputRegressionTests(unittest.TestCase):
             self.assertEqual([(Path(str(row["path"])).name, details(row)["error_type"]) for row in errors], [("000003.log", "RecursionError")])
             self.assertEqual([details(row)["message_text"] for row in by_app(rows, "slack", "chat-message")], ["survivor"])
 
+    def test_a_store_file_changed_during_collection_is_refused_and_its_siblings_are_read(self) -> None:
+        from rapidtriage.core import collection_index
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            store = root.joinpath("Users", "u", *fx.ROAMING, "Slack", "Local Storage", "leveldb")
+            replaced = json.dumps({"text": "replaced", "user": "U1", "ts": "1709251200.1", "channel": "C1"})
+            good = json.dumps({"text": "survivor", "user": "U2", "ts": "1709251300.1", "channel": "C1"})
+            fx.write(store / "000003.log", fx.leveldb_log([fx.write_batch(1, [(b"k1", b"\x01" + replaced.encode())])]))
+            fx.write(store / "000005.log", fx.leveldb_log([fx.write_batch(2, [(b"k2", b"\x01" + good.encode())])]))
+            original = collection_index.open_content
+
+            def replaced_after_indexing(path, *args, **kwargs):
+                if Path(path).name == "000003.log":
+                    raise collection_index.ChangedDuringCollectionError(path)
+                return original(path, *args, **kwargs)
+
+            with mock.patch.object(collection_index, "open_content", replaced_after_indexing):
+                rows = collect(root)
+        refusals = [row for row in rows if row["artifact_type"] == "collection-error"]
+        self.assertEqual([(Path(str(row["path"])).name, details(row)["reason"]) for row in refusals], [("000003.log", "changed during collection")])
+        app_rows = [row for row in rows if details(row).get("app_id") == "slack"]
+        self.assertEqual([details(row)["message_text"] for row in app_rows if row["artifact_type"] == "chat-message"], ["survivor"])
+        self.assertEqual([row for row in app_rows if row["artifact_type"] == "chat-parse-error"], [])
+
     # M10 -----------------------------------------------------------------------------------------
     def test_m10_v8_sender_never_leaks_between_neighbouring_objects(self) -> None:
         two_users = fx.v8_serialize([{"user": "U1", "text": "a", "ts": "1709251200.1"}, {"user": "U2", "text": "b", "ts": "1709251260.1"}])

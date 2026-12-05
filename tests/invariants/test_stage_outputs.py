@@ -194,7 +194,6 @@ class ImageAndScanContract(unittest.TestCase):
         engines = self.original[0]
         self.assertEqual((engines["memscan"].get("threads") or {}).get("applied"), self.original_threads)
 
-    @unittest.expectedFailure  # After #220, reuse records the resume setting even though no scanner ran.
     def test_audit_keeps_the_thread_limit_from_the_completed_scan(self):
         engines = self.reused[0]
         self.assertEqual((engines["memscan"].get("threads") or {}).get("applied"), self.original_threads)

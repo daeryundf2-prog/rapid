@@ -532,5 +532,27 @@ class MaildirDetectionTests(unittest.TestCase):
             self.assertFalse(is_maildir_message(empty))
 
 
+class EmailReadErrorTests(unittest.TestCase):
+    def test_an_unreadable_message_is_reported_not_silently_dropped(self) -> None:
+        from unittest import mock
+
+        from rapidtriage.core import artifacts, collection_index
+
+        real_open_content = collection_index.open_content
+
+        def deny_message(path: Path):
+            if Path(path).name == "locked.eml":
+                raise PermissionError(13, "Permission denied", str(path))
+            return real_open_content(path)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "locked.eml").write_bytes(b"Subject: locked\n\nbody\n")
+            with mock.patch.object(collection_index, "open_content", deny_message):
+                payload = artifacts.run_artifact_collection(root, kind="email", use_cache=False)
+        self.assertEqual(payload["summary"]["collection_status"], "failed-isolated")
+        self.assertEqual([error["error_type"] for error in payload["parser_errors"]], ["PermissionError"])
+
+
 if __name__ == "__main__":
     unittest.main()

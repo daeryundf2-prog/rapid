@@ -299,10 +299,7 @@ class PrefetchParserQualityTests(unittest.TestCase):
         self.assertEqual(rows[0].details["detected_content_kind"], "mam-decompression-failed")
 
     def hints(self, blob: bytes) -> dict:
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            path = Path(tmp_dir) / "TEST.EXE-00000000.pf"
-            path.write_bytes(blob)
-            return prefetch_header_hints(path)
+        return prefetch_header_hints(blob)
 
 
 # --------------------------------------------------------------------------

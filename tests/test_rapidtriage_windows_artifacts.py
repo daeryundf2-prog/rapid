@@ -37,6 +37,7 @@ from rapidtriage.artifacts.windows.recent_files import (
 )
 from rapidtriage.artifacts.windows.system import web_request_basename_sources
 from rapidtriage.cli import main
+from rapidtriage.core.source_bytes import source_copy
 from tests.windows_artifact_fixtures import (
     _minimal_ese_database_with_catalog,
     build_chunk_template_evtx,
@@ -3937,7 +3938,7 @@ class RapidTriageWindowsArtifactsTests(unittest.TestCase):
         )
         rows = [
             record.details
-            for record in parse_execution_reg_export(Path("export.reg"), text)
+            for record in parse_execution_reg_export(Path("export.reg"), text, {"sha256": "0" * 64})
             if record.artifact_type == "userassist-schema-entry"
         ]
         self.assertEqual(
@@ -4057,8 +4058,9 @@ class RapidTriageWindowsArtifactsTests(unittest.TestCase):
             path = Path(tmp_dir) / "SRUDB.dat"
             path.write_bytes(_minimal_ese_database_with_catalog())
 
-            inventory = build_srum_database_inventory_record(path)
-            rows = list(build_srum_schema_row_records(path, inventory.details))
+            with source_copy(path) as (staged, source_hashes):
+                inventory = build_srum_database_inventory_record(path, staged, source_hashes)
+                rows = list(build_srum_schema_row_records(path, staged, inventory.details))
 
             self.assertEqual(inventory.details["native_ese_catalog"]["decode_status"], "decoded")
             self.assertTrue(inventory.details["validation_checks"]["row_level_decoding_available"])
@@ -4298,10 +4300,7 @@ class RapidTriageWindowsArtifactsTests(unittest.TestCase):
             + bytes(target[: produced.value])
         )
 
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            pf = Path(tmp_dir) / "TESTAPP.EXE-12345678.pf"
-            pf.write_bytes(mam_blob)
-            hints = prefetch_header_hints(pf)
+        hints = prefetch_header_hints(mam_blob)
 
         self.assertEqual(hints["prefetch_decompression"]["status"], "decompressed")
         self.assertEqual(hints["prefetch_decompression"]["method"], "pure-python-xpress-huffman")

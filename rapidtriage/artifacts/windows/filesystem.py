@@ -24,7 +24,11 @@ from ...core.filetime import FILETIME_TICKS_PER_SECOND, filetime_to_iso_7
 from ...core.forensic_accuracy import build_accuracy_gate
 from ...core.models import ArtifactRecord
 from ...core.native_engines import PYTHON as PYTHON_ENGINE
-from ...core.native_engines import requested_engine
+from ...core.native_engines import (
+    loaded_build_sha256,
+    record_native_producer,
+    requested_engine,
+)
 from ...core.ntfs_indx import (
     ARTIFACT_TYPE_ALLOCATED as ARTIFACT_TYPE_INDX_ALLOCATED,
 )
@@ -1262,12 +1266,14 @@ SIGNATURE_TOLERATED_EXTENSIONS: dict[str, frozenset[str]] = {
 }
 
 
-def sniff_content_kind(blob: bytes) -> dict[str, object]:
+def sniff_content_kind(blob: bytes, *, statistics: bool = True) -> dict[str, object]:
     """Name the content kind of a file prefix (magic first, then heuristics).
 
     Shared by the signature scan, Prefetch (``prefetch-invalid-content``) and
     Recent LNK (``recent-shortcut-invalid-content``) so all three report the
-    same kind names.
+    same kind names. ``statistics=False`` is for a caller that reads only ``kind``/``basis``:
+    a magic match then leaves ``entropy`` ``None`` instead of computing it (the heuristics
+    still need it), so its output never depends on the engine that computes byte statistics.
     """
     sample = blob[:SIGNATURE_SCAN_LIMIT]
     length = len(sample)
@@ -1281,13 +1287,19 @@ def sniff_content_kind(blob: bytes) -> dict[str, object]:
                     "kind": kind,
                     "basis": "magic",
                     "signature_hex": magic.hex(),
-                    "entropy": byte_entropy(sample),
+                    "entropy": byte_entropy(sample) if statistics else None,
                     "zero_ratio": zero_ratio,
                 }
     pdf_offset = sample.find(b"%PDF-", 0, 1024)
     if pdf_offset > 0:
         # PDF readers accept the header anywhere in the first 1 KiB.
-        return {"kind": "pdf", "basis": "magic", "signature_hex": b"%PDF-".hex(), "entropy": byte_entropy(sample), "zero_ratio": zero_ratio}
+        return {
+            "kind": "pdf",
+            "basis": "magic",
+            "signature_hex": b"%PDF-".hex(),
+            "entropy": byte_entropy(sample) if statistics else None,
+            "zero_ratio": zero_ratio,
+        }
     entropy = byte_entropy(sample)
     if zero_ratio == 1.0:
         kind = "zero-filled"
@@ -1364,18 +1376,20 @@ def _looks_like_text_python(sample: bytes) -> bool:
 
 
 def _blob_stats_native() -> object | None:
-    """The rapid-ntfs build, or None when it is missing, stale, or turned off.
+    """The rapid-ntfs build that computes a byte statistic, or None when it is missing, stale, or turned off.
 
     Same switch and same staleness checks as the native $MFT/$UsnJrnl parsers:
     ``RAPIDTRIAGE_NTFS_ENGINE=python`` forces the interpreter, and a build of another crate
     version or source digest never loads. ``hasattr`` keeps a build from before 0.1.1 out even if
-    the version check were ever relaxed.
+    the version check were ever relaxed. The returned build is named as a producer of the output
+    being written: the MFT parser stays Python, so the audit's NTFS selection does not cover it.
     """
     if requested_engine(os.environ.get(NTFS_ENGINE_ENV)) == PYTHON_ENGINE:
         return None
     module, _problem = load_native_ntfs_parser()
     if module is None or not hasattr(module, "byte_histogram"):
         return None
+    record_native_producer("ntfs", loaded_build_sha256(module))
     return module
 
 

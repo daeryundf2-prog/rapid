@@ -7,11 +7,13 @@ real-data review can be reproduced without shipping evidence files.
 
 from __future__ import annotations
 
+import os
 import tempfile
 import unittest
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
+from unittest.mock import patch
 
 from rapidtriage.artifacts.windows.execution import WindowsExecutionProvider
 from rapidtriage.artifacts.windows.os_account import WindowsOsAccountProvider
@@ -28,6 +30,7 @@ from rapidtriage.artifacts.windows.shellbags import (
     collect_native_shellbag_hive,
     decode_shell_item_entry,
 )
+from rapidtriage.core import files
 
 REG_SZ = 1
 REG_BINARY = 3
@@ -470,6 +473,30 @@ class SystemHivePluginTests(unittest.TestCase):
         evidence = inventory.details["registry_transaction_log_evidence"]
         self.assertFalse(evidence["transaction_log_replay_applied"])
         self.assertEqual(evidence["present_logs"][0]["header"]["log_format"], "new-hvle")
+
+    def test_transaction_log_replaced_during_indexed_collection_gets_its_own_refusal(self) -> None:
+        for provider, collect in (
+            (WindowsRegistryProvider.name, lambda path, root: collect_registry_hive(path, context=RegistryCollectionContext(root))),
+            (WindowsShellbagsProvider.name, lambda path, root: collect_native_shellbag_hive(path, context=RegistryCollectionContext(root))),
+        ):
+            with self.subTest(provider=provider), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp).resolve()
+                hive_name = "SYSTEM" if provider == WindowsRegistryProvider.name else "NTUSER.DAT"
+                path = write_hive(root, f"Windows/System32/config/{hive_name}", build_system_hive())
+                log = path.parent / f"{hive_name}.LOG1"
+                log.write_bytes(b"regf" + bytes(508))
+                with patch.dict(os.environ, {"RAPIDTRIAGE_COLLECTION_INDEX": "1"}):
+                    files.enable_evidence_path_cache(root)
+                    try:
+                        log.write_bytes(b"HvLE" + bytes(1020))  # replaced after the index recorded it
+                        records = list(collect(path, root))
+                    finally:
+                        files.disable_evidence_path_cache(root)
+                refusals = [record for record in records if record.artifact_type == "collection-error"]
+                self.assertEqual([Path(record.path) for record in refusals], [log])
+                self.assertEqual(refusals[0].provider, provider)
+                self.assertEqual(refusals[0].details["reason"], "changed during collection")
+                self.assertNotIn("source_hashes", refusals[0].details)
 
 
 class UserHivePluginTests(unittest.TestCase):

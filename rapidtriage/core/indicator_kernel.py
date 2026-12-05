@@ -10,6 +10,7 @@ falls back to its own matcher on any worker failure.
 
 from __future__ import annotations
 
+import hashlib
 import os
 import queue
 import shutil
@@ -21,6 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .json_stream import iter_jsonl_lines, parse_jsonl_line
+from .native_engines import record_native_producer
 
 _MAGIC = b"RIND2\n"
 _JSONL_MAGIC = b"RINDJ1\n"
@@ -60,6 +62,17 @@ def worker_path() -> Path | None:
         return local
     installed = shutil.which(name)
     return Path(installed) if installed else None
+
+
+def worker_sha256() -> str | None:
+    """SHA-256 of the worker binary :func:`worker_path` runs; ``None`` without a readable one."""
+    worker = worker_path()
+    if worker is None:
+        return None
+    try:
+        return hashlib.sha256(worker.read_bytes()).hexdigest()
+    except OSError:
+        return None
 
 
 def failure_reason(error: BaseException) -> str:
@@ -359,6 +372,8 @@ class IndicatorBatch:
         self._native_rows = 0
         self._python_rows = 0
         self._fallback_reason: str | None = None
+        # The output being written names this worker build as a producer once it matched rows.
+        self._worker_sha256 = worker_sha256()
 
     @property
     def metadata(self) -> dict[str, object]:
@@ -392,6 +407,8 @@ class IndicatorBatch:
                 hits = scan_batch([rows[i][0] for i in indexes])
             except _WORKER_ERRORS as error:
                 self._fallback_reason = failure_reason(error)
+            else:
+                record_native_producer("indicators", self._worker_sha256)
         # A failed response has no committed prefix. Replay the entire batch
         # with Python, then route future rows directly there for this run.
         native_cursor = 0
@@ -473,6 +490,7 @@ class IndicatorBatch:
                         self._python_rows += on_row(*item)
                 self._native_rows += checkpoint.scalars
                 applied = checkpoint
+                record_native_producer("indicators", self._worker_sha256)
         finally:
             if reader is not None:
                 reader.close()

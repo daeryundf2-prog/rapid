@@ -29,7 +29,6 @@ from __future__ import annotations
 import hashlib
 import struct
 from collections.abc import Iterator
-from pathlib import Path
 
 from ..media import (
     DECODABLE_IMAGE_FORMATS,
@@ -129,31 +128,20 @@ def thumbcache_size_class(name: str) -> str:
     return ""
 
 
-def read_prefix(path: Path, limit: int) -> bytes:
-    try:
-        with path.open("rb") as handle:
-            return handle.read(limit)
-    except OSError:
-        return b""
-
-
 def parse_thumbcache_file(
-    path: Path,
+    name: str,
+    blob: bytes,
+    file_size: int,
     *,
-    scan_limit: int = THUMBCACHE_SCAN_LIMIT,
     entry_limit: int = THUMBCACHE_ENTRY_LIMIT,
 ) -> dict[str, object]:
-    """Header fields plus decoded cache entries for one thumbnail/icon cache file."""
-    try:
-        file_size = path.stat().st_size
-    except OSError:
-        file_size = 0
-    blob = read_prefix(path, scan_limit)
+    """Header fields plus decoded cache entries of ``blob``, the scanned prefix (at most
+    ``THUMBCACHE_SCAN_LIMIT`` bytes) of the ``file_size``-byte cache file ``name``."""
     header = parse_thumbcache_header(blob)
     header["file_size"] = file_size
     header["scan_bytes"] = len(blob)
     header["scan_truncated"] = file_size > len(blob)
-    header["size_class"] = thumbcache_size_class(path.name)
+    header["size_class"] = thumbcache_size_class(name)
     header["parser"] = PARSER_VERSION
     if header["header_status"] != "parsed":
         return {

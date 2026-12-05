@@ -12,6 +12,7 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import json
+import os
 import re
 import sys
 from dataclasses import replace
@@ -308,8 +309,8 @@ def log(src, path, session):
     A pane's ``pane_id`` is the key of the pane in the ``session.json`` of the same session."""
     # Discovery compares case-folded names, so does this (an exported copy may be named ``Herdr.log``).
     role = LOG_NAME.match(path.name.casefold())["role"] or "main"
-    size = path.stat().st_size
     with path.open("rb") as stream:
+        size = os.fstat(stream.fileno()).st_size
         offset, line = 0, 0
         limit = min(size, LOG_BYTES)
         while offset < limit:

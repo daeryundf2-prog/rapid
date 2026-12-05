@@ -272,7 +272,8 @@ class SetupApiTests(unittest.TestCase):
         for count in (499, 500, 501):
             with self.subTest(count=count):
                 self.log.write_bytes("".join(setupapi_section(i) for i in range(1, count + 1)).encode("ascii"))
-                entries = system.parse_setupapi_usb_entries(self.log)
+                with self.log.open("rb") as handle:
+                    entries = system.parse_setupapi_usb_entries(handle)
                 self.assertEqual(len(entries), count)
                 for index in (count - 1, count):
                     day = 1 + index % 20

@@ -18,7 +18,10 @@ from pathlib import Path
 from rapidtriage.artifacts import kakaotalk_windows as kakao
 from rapidtriage.artifacts import media, memory
 from rapidtriage.artifacts.windows import browser, eventlog, recent_files, system
-from rapidtriage.artifacts.windows.execution import build_native_amcache_records
+from rapidtriage.artifacts.windows.execution import (
+    build_native_amcache_records,
+    with_hive_engine,
+)
 from rapidtriage.artifacts.windows.registry import WindowsRegistryProvider
 from rapidtriage.core.models import ArtifactRecord
 from tests.test_parser_quality_registry import (
@@ -156,7 +159,7 @@ class AmcacheInventoryTests(unittest.TestCase):
     def test_extended_inventories_are_rows_with_labelled_timestamps(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             path = write_hive(Path(tmp), "Windows/appcompat/Programs/Amcache.hve", amcache_hive())
-            records = list(build_native_amcache_records(path))
+            records = list(with_hive_engine(path, build_native_amcache_records))
         by_type: dict[str, list[ArtifactRecord]] = {}
         for record in records:
             by_type.setdefault(record.artifact_type, []).append(record)
@@ -233,7 +236,7 @@ class KakaoRegistryNoiseTests(unittest.TestCase):
         root.path("Software\\Kakao\\KakaoTalk\\DeviceInfo\\20250101").value("hdd_model", REG_SZ, sz("X"))
         with tempfile.TemporaryDirectory() as tmp:
             path = write_hive(Path(tmp), "Users/u/NTUSER.DAT", HiveWriter().build(root))
-            records = kakao.collect_native_hive_kakao_traces(path, {}) or []
+            records = kakao.collect_native_hive_kakao_traces(kakao.read_registry_source(path)) or []
         values = [str(record.details.get("candidate_value") or "") for record in records]
         self.assertTrue([value for value in values if value.lower().endswith("kakaotalk\\deviceinfo")])
         self.assertFalse([value for value in values if "setupdi" in value.lower()])

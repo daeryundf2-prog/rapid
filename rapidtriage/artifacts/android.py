@@ -8,12 +8,15 @@ import xml.etree.ElementTree as ET
 import zipfile
 from collections.abc import Iterable, Mapping
 from pathlib import Path
+from typing import BinaryIO
 
+from ..core import collection_index
 from ..core.forensic_accuracy import build_accuracy_gate
+from ..core.hash_cache import hash_stream
 from ..core.models import ArtifactRecord
 from ..core.safe_xml import UnsafeXmlError, safe_xml_fromstring
-from ..core.sqlite_snapshot import open_sqlite_snapshot
-from ..core.submission import compute_hashes
+from ..core.source_bytes import changed_source_record
+from ..core.sqlite_snapshot import database_hashes, open_sqlite_snapshot
 from ._walk import iter_evidence_paths, sorted_evidence_files
 from .review import build_forensic_review
 
@@ -147,12 +150,24 @@ class AndroidApkProvider:
 
     def collect(self, root: Path) -> Iterable[ArtifactRecord]:
         for path in sorted(iter_evidence_paths(root, "*.apk"), key=lambda item: str(item).lower()):
-            if path.is_file():
-                yield build_apk_record(path)
+            if not path.is_file():
+                continue
+            try:
+                with collection_index.open_content(path) as handle:
+                    record = build_apk_record(path, handle)
+            except collection_index.ChangedDuringCollectionError:
+                yield changed_source_record(self.name, path)
+                continue
+            yield record
         yield from collect_android_app_data_exports(root)
 
 
-def build_apk_record(path: Path) -> ArtifactRecord:
+def build_apk_record(path: Path, handle: BinaryIO) -> ArtifactRecord:
+    """The APK row of ``path``: its digests and ZIP inventory are both read through the one open ``handle``.
+
+    Streamed (bounded memory, no copy); as before a read error while hashing propagates and an
+    unreadable ZIP is reported as ``valid_zip: False``.
+    """
     resolved = path.resolve()
     stat_result = resolved.stat()
     details: dict[str, object] = {
@@ -162,14 +177,15 @@ def build_apk_record(path: Path) -> ArtifactRecord:
         "source_format": "apk",
         "source_size": stat_result.st_size,
         "entry_name": resolved.name,
-        "hashes": compute_hashes(resolved),
+        "hashes": hash_stream(handle),
         "commercial_grade_ready": False,
         "commercial_gap_ids": ["#30"],
         "android_native_capabilities": dict(ANDROID_NATIVE_CAPABILITIES),
         "legal_warning": "APK triage is inventory/risk scoring only. Confirm malware or app-behavior conclusions with validated mobile/malware tooling.",
     }
     try:
-        with zipfile.ZipFile(resolved) as archive:
+        handle.seek(0)
+        with zipfile.ZipFile(handle) as archive:
             details.update(parse_apk_zip(archive))
     except (OSError, zipfile.BadZipFile):
         details.update(
@@ -443,14 +459,28 @@ def collect_android_app_data_exports(root: Path) -> Iterable[ArtifactRecord]:
         if not package:
             continue
         emitted += 1
-        yield build_android_app_data_record(path, package)
+        try:
+            record = build_android_app_data_record(path, package)
+        except collection_index.ChangedDuringCollectionError:
+            yield changed_source_record(AndroidApkProvider.name, path)
+            continue
+        yield record
 
 
 def build_android_app_data_record(path: Path, package: str) -> ArtifactRecord:
     resolved = path.resolve()
     stat_result = resolved.stat()
     category = android_app_data_category(path)
-    app_data_profile = build_android_app_data_profile(path, package, category)
+    # Header and digest through one open handle, streamed (bounded memory, no copy).
+    with collection_index.open_content(path) as handle:
+        sqlite_header = handle.read(16) == b"SQLite format 3\x00"
+        handle.seek(0)
+        hashes = hash_stream(handle)
+    app_data_profile = build_android_app_data_profile(path, package, category, sqlite_header=sqlite_header)
+    sqlite_inventory = app_data_profile.get("sqlite_schema_inventory", {})
+    if sqlite_inventory.get("opened_readonly"):
+        # The schema inventory was read from a SQLite snapshot: cite the database file it copied.
+        hashes = database_hashes(sqlite_inventory.get("sqlite_snapshot_provenance") or {})
     details = {
         "parser": "android-app-data-export",
         "parser_version": PARSER_VERSION,
@@ -458,7 +488,7 @@ def build_android_app_data_record(path: Path, package: str) -> ArtifactRecord:
         "source_format": "android-export-file",
         "source_size": stat_result.st_size,
         "source_mtime": stat_result.st_mtime,
-        "hashes": compute_hashes(resolved),
+        "hashes": hashes,
         "package": package,
         "data_category": category,
         "risk_flags": android_app_data_risk_flags(path, category),
@@ -559,7 +589,7 @@ def looks_like_android_package(value: str) -> bool:
     return "." in value and all(part and part.replace("_", "").isalnum() for part in value.split("."))
 
 
-def build_android_app_data_profile(path: Path, package: str, category: str) -> dict[str, object]:
+def build_android_app_data_profile(path: Path, package: str, category: str, *, sqlite_header: bool) -> dict[str, object]:
     lowered = str(path).lower()
     candidate_family = "other"
     if any(token in lowered for token in ("sms", "message", "chat", "conversation", "whatsapp", "kakao", "telegram", "line")):
@@ -568,11 +598,6 @@ def build_android_app_data_profile(path: Path, package: str, category: str) -> d
         candidate_family = "browser"
     elif any(token in lowered for token in ("media", "image", "video", "audio", "thumb")):
         candidate_family = "media"
-    sqlite_header = False
-    try:
-        sqlite_header = path.read_bytes()[:16] == b"SQLite format 3\x00"
-    except OSError:
-        sqlite_header = False
     sqlite_inventory = build_android_sqlite_schema_inventory(path) if sqlite_header else {
         "profile_version": "android-sqlite-schema-inventory-v1",
         "opened_readonly": False,

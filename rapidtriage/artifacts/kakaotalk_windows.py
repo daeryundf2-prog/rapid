@@ -2,12 +2,24 @@ from __future__ import annotations
 
 import datetime as dt
 import hashlib
+import io
+import os
 import re
 import sqlite3
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
+from typing import BinaryIO, NamedTuple
 
+from ..core.collection_index import ChangedDuringCollectionError, open_content
+from ..core.hash_cache import hash_stream
 from ..core.models import ArtifactRecord
+from ..core.source_bytes import (
+    changed_source_record,
+    read_source,
+    source_bytes,
+    source_copy,
+)
 from ..core.sqlite_snapshot import open_sqlite_snapshot
 from ..core.submission import compute_hashes
 from ._walk import iter_evidence_paths, sorted_evidence_files
@@ -128,35 +140,83 @@ class KakaoTalkWindowsProvider:
 
     def collect(self, root: Path) -> Iterable[ArtifactRecord]:
         records: list[ArtifactRecord] = []
-        app_databases = list(find_kakaotalk_app_databases(root))
-        for db_path in app_databases:
-            records.append(collect_kakaotalk_app_database(db_path))
-        for edb_path in find_windows_edb_files(root):
-            records.extend(collect_edb_kakao_candidates(edb_path))
-        registry_paths = list(find_registry_sources(root))
-        for registry_path in registry_paths:
-            records.extend(collect_registry_crypto_material(registry_path))
-            records.extend(collect_registry_user_id_candidates(registry_path))
-            records.extend(collect_registry_kakao_candidates(registry_path))
-        memory_paths = list(find_memory_sources(root))
-        for memory_path in memory_paths:
-            records.extend(collect_memory_kakao_candidates(memory_path))
-        yield from records
-        summary = build_kakaotalk_windows_summary(root, records)
-        if summary is not None:
-            yield summary
-        # r2 M2: message rows (decrypt only with recovered key material), app inventory with
-        # the Korean reason when that is not possible, and shared-picture rows. Imported here:
-        # core.kakaotalk -> core.docs -> artifacts would be circular at module import time.
-        from .kakaotalk_messages import collect_kakaotalk_message_rows
+        with ExitStack() as stack:
+            # Each application database is read once into a private copy: its inventory row and the
+            # messages decrypted from it describe the bytes its digest covers.
+            app_databases: dict[Path, StagedDatabase] = {}
+            for db_path in find_kakaotalk_app_databases(root):
+                try:
+                    staged = stack.enter_context(stage_database(db_path))
+                    record = collect_kakaotalk_app_database(db_path, staged)
+                except ChangedDuringCollectionError as error:
+                    # The database or one of its WAL/SHM/copy companions.
+                    yield changed_source_record(self.name, Path(error.filename).resolve())
+                    continue
+                app_databases[db_path] = staged
+                records.append(record)
+            for edb_path in find_windows_edb_files(root):
+                records.extend(collect_edb_kakao_candidates(edb_path))
+            registry_paths = []
+            for registry_path in find_registry_sources(root):
+                try:
+                    source = read_registry_source(registry_path)
+                except ChangedDuringCollectionError:
+                    yield changed_source_record(self.name, registry_path.resolve())
+                    continue
+                registry_paths.append(registry_path)
+                records.extend(collect_registry_crypto_material(source))
+                records.extend(collect_registry_user_id_candidates(source))
+                records.extend(collect_registry_kakao_candidates(source))
+            memory_paths = list(find_memory_sources(root))
+            for memory_path in memory_paths:
+                try:
+                    records.extend(collect_memory_kakao_candidates(memory_path))
+                except ChangedDuringCollectionError:
+                    yield changed_source_record(self.name, memory_path.resolve())
+            yield from records
+            summary = build_kakaotalk_windows_summary(root, records)
+            if summary is not None:
+                yield summary
+            # r2 M2: message rows (decrypt only with recovered key material), app inventory with
+            # the Korean reason when that is not possible, and shared-picture rows. Imported here:
+            # core.kakaotalk -> core.docs -> artifacts would be circular at module import time.
+            from .kakaotalk_messages import collect_kakaotalk_message_rows
 
-        yield from collect_kakaotalk_message_rows(
-            root,
-            app_databases=app_databases,
-            registry_paths=registry_paths,
-            memory_paths=memory_paths,
-            has_traces=bool(records),
-        )
+            yield from collect_kakaotalk_message_rows(
+                root,
+                app_databases=app_databases,
+                registry_paths=registry_paths,
+                memory_paths=memory_paths,
+                has_traces=bool(records),
+            )
+
+
+class StagedDatabase(NamedTuple):
+    """A private copy of one read of an application database and the digests of exactly those bytes."""
+
+    copy: Path
+    hashes: dict[str, str]
+
+
+@contextmanager
+def stage_database(path: Path) -> Iterator[StagedDatabase]:
+    with source_copy(path) as (copy, _sha256):
+        with copy.open("rb") as handle:
+            hashes = hash_stream(handle)
+        yield StagedDatabase(copy, hashes)
+
+
+class RegistrySource(NamedTuple):
+    """One read of a registry export or hive and the digests of exactly those bytes."""
+
+    path: Path
+    data: bytes
+    hashes: dict[str, str]
+
+
+def read_registry_source(path: Path) -> RegistrySource:
+    data, _sha256 = source_bytes(path)
+    return RegistrySource(path, data, hash_stream(io.BytesIO(data)))
 
 
 def find_windows_edb_files(root: Path) -> Iterable[Path]:
@@ -203,15 +263,12 @@ def find_memory_sources(root: Path) -> Iterable[Path]:
             yield path
 
 
-def collect_kakaotalk_app_database(path: Path) -> ArtifactRecord:
-    source_hashes = compute_hashes(path)
+def collect_kakaotalk_app_database(path: Path, staged: StagedDatabase) -> ArtifactRecord:
+    source_hashes = staged.hashes
     role = classify_kakaotalk_db_role(path)
-    sqlite_meta = inspect_sqlite_database(path)
+    sqlite_meta = inspect_sqlite_database(staged.copy)
     companions = companion_files(path)
-    try:
-        size = path.stat().st_size
-    except OSError:
-        size = 0
+    size = staged.copy.stat().st_size
     report_grade = {
         "report_grade_ready": False,
         "status": "database-inventory-validation-required",
@@ -354,11 +411,11 @@ def collect_edb_kakao_candidates(path: Path) -> list[ArtifactRecord]:
     return records
 
 
-def collect_registry_kakao_candidates(path: Path) -> list[ArtifactRecord]:
-    source_hashes = compute_hashes(path)
+def collect_registry_kakao_candidates(source: RegistrySource) -> list[ArtifactRecord]:
+    path, source_hashes = source.path, source.hashes
     records: list[ArtifactRecord] = []
     if path.suffix.lower() == ".reg":
-        lines = read_registry_export_lines(path)
+        lines = registry_export_lines(source.data)
         for index, line in enumerate(lines):
             matched = matched_kakao_terms(line)
             if not matched:
@@ -382,12 +439,12 @@ def collect_registry_kakao_candidates(path: Path) -> list[ArtifactRecord]:
         disclose_candidate_cap(records, total_hits=len(records))
         return records
 
-    traces = collect_native_hive_kakao_traces(path, source_hashes)
+    traces = collect_native_hive_kakao_traces(source)
     if traces is not None:
         return traces
     # Not a parseable regf hive (e.g. a damaged copy): fall back to a disclosed byte scan.
     scan_limit = min(KAKAO_SCAN_LIMIT, 32 * 1024 * 1024)
-    hits = scan_binary_kakao_hits(path, limit=scan_limit)
+    hits = scan_binary_kakao_hits(io.BytesIO(source.data), len(source.data), limit=scan_limit)
     for index, hit in enumerate(hits):
         records.append(
             build_kakao_candidate_record(
@@ -420,14 +477,14 @@ def disclose_candidate_cap(records: Sequence[ArtifactRecord], *, total_hits: int
         record.details["candidate_rows_emitted"] = len(records)
 
 
-def collect_registry_crypto_material(path: Path) -> list[ArtifactRecord]:
+def collect_registry_crypto_material(source: RegistrySource) -> list[ArtifactRecord]:
+    path = source.path
     if path.suffix.lower() != ".reg":
-        return collect_native_hive_crypto_material(path)
-    lines = read_registry_export_lines(path)
-    values = extract_deviceinfo_values(lines)
+        return collect_native_hive_crypto_material(source)
+    values = extract_deviceinfo_values(registry_export_lines(source.data))
     if not values:
         return []
-    source_hashes = compute_hashes(path)
+    source_hashes = source.hashes
     present = sorted(values)
     missing = [field for field in KAKAO_DEVICEINFO_FIELDS if field not in values]
     return [
@@ -510,22 +567,21 @@ def collect_registry_crypto_material(path: Path) -> list[ArtifactRecord]:
     ]
 
 
-def collect_registry_user_id_candidates(path: Path) -> list[ArtifactRecord]:
-    if path.suffix.lower() == ".reg":
-        return collect_reg_export_user_id_candidates(path)
-    return collect_native_hive_user_id_candidates(path)
+def collect_registry_user_id_candidates(source: RegistrySource) -> list[ArtifactRecord]:
+    if source.path.suffix.lower() == ".reg":
+        return collect_reg_export_user_id_candidates(source)
+    return collect_native_hive_user_id_candidates(source)
 
 
-def collect_reg_export_user_id_candidates(path: Path) -> list[ArtifactRecord]:
-    lines = read_registry_export_lines(path)
-    values = extract_user_id_values_from_reg_export(lines)
+def collect_reg_export_user_id_candidates(source: RegistrySource) -> list[ArtifactRecord]:
+    values = extract_user_id_values_from_reg_export(registry_export_lines(source.data))
     if not values:
         return []
-    return [build_user_id_candidate_record(path, "reg-export-user-id", values)]
+    return [build_user_id_candidate_record(source, "reg-export-user-id", values)]
 
 
-def collect_native_hive_user_id_candidates(path: Path) -> list[ArtifactRecord]:
-    values = extract_native_hive_user_id_values(path)
+def collect_native_hive_user_id_candidates(source: RegistrySource) -> list[ArtifactRecord]:
+    values = extract_native_hive_user_id_values(source.data)
     if not values:
         return []
     normalized = {
@@ -537,15 +593,15 @@ def collect_native_hive_user_id_candidates(path: Path) -> list[ArtifactRecord]:
         }
         for name, item in values.items()
     }
-    return [build_user_id_candidate_record(path, "native-hive-user-id-value", normalized)]
+    return [build_user_id_candidate_record(source, "native-hive-user-id-value", normalized)]
 
 
 def build_user_id_candidate_record(
-    path: Path,
+    source: RegistrySource,
     source_subtype: str,
     values: Mapping[str, Mapping[str, object]],
 ) -> ArtifactRecord:
-    source_hashes = compute_hashes(path)
+    path, source_hashes = source.path, source.hashes
     field_names = sorted(values)
     value_hashes = {
         field: hashlib.sha256(str(values[field].get("value") or "").encode("utf-8", errors="ignore")).hexdigest()
@@ -633,10 +689,10 @@ def build_user_id_candidate_record(
     )
 
 
-def collect_native_hive_crypto_material(path: Path) -> list[ArtifactRecord]:
-    values = extract_native_hive_deviceinfo_values(path)
+def collect_native_hive_crypto_material(source: RegistrySource) -> list[ArtifactRecord]:
+    path, source_hashes = source.path, source.hashes
+    values = extract_native_hive_deviceinfo_values(source.data)
     if values:
-        source_hashes = compute_hashes(path)
         present = sorted(values)
         missing = [field for field in KAKAO_DEVICEINFO_FIELDS if field not in values]
         return [
@@ -723,12 +779,13 @@ def collect_native_hive_crypto_material(path: Path) -> list[ArtifactRecord]:
         ]
     hits = [
         hit
-        for hit in scan_binary_kakao_hits(path, limit=min(KAKAO_SCAN_LIMIT, 32 * 1024 * 1024))
+        for hit in scan_binary_kakao_hits(
+            io.BytesIO(source.data), len(source.data), limit=min(KAKAO_SCAN_LIMIT, 32 * 1024 * 1024)
+        )
         if str(hit.get("matched_term") or "") in KAKAO_DEVICEINFO_FIELDS or str(hit.get("matched_term") or "") == "deviceinfo"
     ]
     if not hits:
         return []
-    source_hashes = compute_hashes(path)
     matched = sorted({str(hit.get("matched_term") or "") for hit in hits if hit.get("matched_term")})
     return [
         ArtifactRecord(
@@ -772,14 +829,15 @@ def collect_native_hive_crypto_material(path: Path) -> list[ArtifactRecord]:
 
 
 def collect_memory_kakao_candidates(path: Path) -> list[ArtifactRecord]:
-    source_hashes = compute_hashes(path)
+    """String hits of the bounded scan ranges and the digest of the whole dump, from one open."""
+    with open_content(path) as handle:
+        file_size = os.fstat(handle.fileno()).st_size
+        ranges = build_scan_ranges(file_size)
+        hits = scan_binary_kakao_hits(handle, file_size, ranges=ranges, limit=MEMORY_DUMP_SCAN_LIMIT)
+        handle.seek(0)
+        source_hashes = hash_stream(handle)
     records: list[ArtifactRecord] = []
-    try:
-        file_size = path.stat().st_size
-    except OSError:
-        file_size = 0
-    ranges = build_scan_ranges(file_size)
-    for index, hit in enumerate(scan_binary_kakao_hits(path, ranges=ranges, limit=MEMORY_DUMP_SCAN_LIMIT)):
+    for index, hit in enumerate(hits):
         value = str(hit.get("value") or "")
         records.append(
             build_kakao_candidate_record(
@@ -992,37 +1050,31 @@ def build_kakaotalk_windows_summary(root: Path, records: Sequence[ArtifactRecord
 
 
 def scan_binary_kakao_hits(
-    path: Path,
+    handle: BinaryIO,
+    file_size: int,
     *,
     ranges: Sequence[tuple[int, int]] | None = None,
     limit: int,
-) -> Iterable[dict[str, object]]:
-    try:
-        file_size = path.stat().st_size
-    except OSError:
-        return []
+) -> list[dict[str, object]]:
+    """Kakao string hits in ``ranges`` of the open ``handle`` (``file_size`` bytes long)."""
     scan_ranges = list(ranges or [(0, min(file_size, limit))])
     hits: list[dict[str, object]] = []
     seen: set[tuple[str, int, str]] = set()
-    try:
-        with path.open("rb") as handle:
-            for start, end in scan_ranges:
-                handle.seek(start)
-                previous_tail = b""
-                current_offset = start
-                remaining = max(0, end - start)
-                while remaining > 0 and len(hits) < KAKAO_CANDIDATE_LIMIT:
-                    chunk = handle.read(min(KAKAO_CHUNK_SIZE, remaining))
-                    if not chunk:
-                        break
-                    data = previous_tail + chunk
-                    data_offset = current_offset - len(previous_tail)
-                    hits.extend(binary_hits_from_chunk(data, data_offset, seen))
-                    previous_tail = data[-KAKAO_OVERLAP:]
-                    current_offset += len(chunk)
-                    remaining -= len(chunk)
-    except OSError:
-        return []
+    for start, end in scan_ranges:
+        handle.seek(start)
+        previous_tail = b""
+        current_offset = start
+        remaining = max(0, end - start)
+        while remaining > 0 and len(hits) < KAKAO_CANDIDATE_LIMIT:
+            chunk = handle.read(min(KAKAO_CHUNK_SIZE, remaining))
+            if not chunk:
+                break
+            data = previous_tail + chunk
+            data_offset = current_offset - len(previous_tail)
+            hits.extend(binary_hits_from_chunk(data, data_offset, seen))
+            previous_tail = data[-KAKAO_OVERLAP:]
+            current_offset += len(chunk)
+            remaining -= len(chunk)
     return hits[:KAKAO_CANDIDATE_LIMIT]
 
 
@@ -1127,11 +1179,7 @@ def build_decryption_readiness(
     }
 
 
-def extract_native_hive_deviceinfo_values(path: Path) -> dict[str, dict[str, object]]:
-    try:
-        blob = path.read_bytes()
-    except OSError:
-        return {}
+def extract_native_hive_deviceinfo_values(blob: bytes) -> dict[str, dict[str, object]]:
     values: dict[str, dict[str, object]] = {}
     for field in KAKAO_DEVICEINFO_FIELDS:
         field_bytes = field.encode("ascii")
@@ -1155,11 +1203,7 @@ def extract_native_hive_deviceinfo_values(path: Path) -> dict[str, dict[str, obj
     return values
 
 
-def extract_native_hive_user_id_values(path: Path) -> dict[str, dict[str, object]]:
-    try:
-        blob = path.read_bytes()
-    except OSError:
-        return {}
+def extract_native_hive_user_id_values(blob: bytes) -> dict[str, dict[str, object]]:
     values: dict[str, dict[str, object]] = {}
     for field in KAKAO_USER_ID_FIELD_NAMES:
         candidates = [field.encode("ascii", errors="ignore")]
@@ -1231,18 +1275,10 @@ def companion_files(path: Path) -> list[dict[str, object]]:
         candidate = path.with_name(suffix)
         if not candidate.is_file():
             continue
-        try:
-            size = candidate.stat().st_size
-        except OSError:
-            size = 0
-        companions.append(
-            {
-                "kind": kind,
-                "path": str(candidate.resolve()),
-                "size": size,
-                "sha256": compute_hashes(candidate).get("sha256", ""),
-            }
-        )
+        with read_source(candidate) as source:
+            companions.append(
+                {"kind": kind, "path": str(candidate.resolve()), "size": source.size, "sha256": source.sha256}
+            )
     return companions
 
 
@@ -1355,10 +1391,17 @@ def decode_binary_context(data: bytes, index: int, encoding: str) -> str:
 
 
 def read_registry_export_lines(path: Path) -> list[str]:
+    try:
+        return registry_export_lines(path.read_bytes())
+    except OSError:
+        return []
+
+
+def registry_export_lines(data: bytes) -> list[str]:
     for encoding in ("utf-16", "utf-8-sig", "utf-8"):
         try:
-            return path.read_text(encoding=encoding).splitlines()
-        except (OSError, UnicodeError):
+            return data.decode(encoding).splitlines()
+        except UnicodeError:
             continue
     return []
 
@@ -1810,12 +1853,12 @@ def walk_registry_hive_values(blob: bytes) -> dict[str, object]:
     return {"keys": key_rows, "values": values, "cell_count": cell_count}
 
 
-def collect_native_hive_kakao_traces(path: Path, source_hashes: Mapping[str, str]) -> list[ArtifactRecord] | None:
+def collect_native_hive_kakao_traces(source: RegistrySource) -> list[ArtifactRecord] | None:
     """KakaoTalk traces from a native hive, one row per registry key/value (cell boundaries respected)."""
+    path, source_hashes = source.path, source.hashes
     try:
-        blob = path.read_bytes()
-        walked = walk_registry_hive_values(blob)
-    except (OSError, RegistryHiveError):
+        walked = walk_registry_hive_values(source.data)
+    except RegistryHiveError:
         return None
     records: list[ArtifactRecord] = []
     seen: set[tuple[str, str, str]] = set()

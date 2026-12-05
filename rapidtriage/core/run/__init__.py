@@ -122,13 +122,22 @@ from ..incremental import (
     merge_delta_files_payload,
     qualify_legacy_delta_report,
 )
+from ..indicator_kernel import WORKER_ENV as INDICATOR_WORKER_ENV
+from ..indicator_kernel import worker_sha256 as indicator_worker_sha256
 from ..indicators import build_indicator_summary
 from ..input_root import (
     InputRoot,
     derive_child_input_root,
     resolve_input_root,
 )
-from ..native_engines import PYTHON, RUST, collection_index_enabled, engine_statuses
+from ..native_engines import (
+    NATIVE_PRODUCERS_KEY,
+    PYTHON,
+    RUST,
+    collection_index_enabled,
+    engine_statuses,
+    produce_with_native_producers,
+)
 from ..reporting import (
     build_run_report_context,
     render_run_markdown_report,
@@ -1237,13 +1246,15 @@ def _run_triage_stages(
         )
         if previous_files_payload is not None:
             delta_files_payload = (
-                run_files_scan(
-                    derive_child_input_root(input_root, evidence_delta_context.scope_root),
-                    duplicate_report_root=evidence_delta_context.source_root,
-                    categories=profile.file_scan_categories,
-                    path_contains=profile.file_scan_path_contains or None,
-                    limit=run_scan_limit,
-                    rule_set=rule_set,
+                produce_with_native_producers(
+                    lambda: run_files_scan(
+                        derive_child_input_root(input_root, evidence_delta_context.scope_root),
+                        duplicate_report_root=evidence_delta_context.source_root,
+                        categories=profile.file_scan_categories,
+                        path_contains=profile.file_scan_path_contains or None,
+                        limit=run_scan_limit,
+                        rule_set=rule_set,
+                    )
                 )
                 if evidence_delta_context.scope_file_count
                 else None
@@ -1866,6 +1877,18 @@ def _run_triage_stages(
                     files_payload=files_payload,
                     files_profile_reused=files_profile_reused,
                 ),
+                producers=native_output_producers(
+                    {
+                        **{f"artifacts-{kind}": payload for kind, payload in artifact_payloads.items()},
+                        "manifest": manifest_payload,
+                        "docs": docs_payload,
+                        "files": files_payload,
+                        "docs-extract": docs_extract_payload,
+                        "files-extract": files_extract_payload,
+                        "timeline": timeline_payload,
+                        "indicators": indicators_payload,
+                    }
+                ),
                 live_output=live_output,
             ),
         },
@@ -1963,8 +1986,32 @@ def native_engine_executions(
     return outcomes
 
 
+def native_output_producers(stage_payloads: Mapping[str, Mapping[str, object] | None]) -> dict[str, list[dict[str, object]]]:
+    """Per engine, each build that produced part of the run's outputs and which outputs (``outputs``).
+
+    Read from each output's ``native_producers`` (:func:`~rapidtriage.core.native_engines.record_native_producer`),
+    so a reused output names the build of the run that produced it, not this run's installation."""
+    producers: dict[str, list[dict[str, object]]] = {}
+    for label, payload in stage_payloads.items():
+        for engine, records in ((payload or {}).get(NATIVE_PRODUCERS_KEY) or {}).items():
+            builds = producers.setdefault(engine, [])
+            for record in records:
+                for build in builds:
+                    if {key: value for key, value in build.items() if key != "outputs"} == record:
+                        break
+                else:
+                    build = {**record, "outputs": []}
+                    builds.append(build)
+                build["outputs"].append(label)
+    return producers
+
+
 def run_tool_build_identity(
-    evtx_engine: object = None, *, live_output: bool = False, executed: Mapping[str, Mapping[str, str | None]] | None = None
+    evtx_engine: object = None,
+    *,
+    live_output: bool = False,
+    executed: Mapping[str, Mapping[str, str | None]] | None = None,
+    producers: Mapping[str, list[dict[str, object]]] | None = None,
 ) -> dict[str, object]:
     """Version and source digest of the rapidtriage package that ran, and its native engines.
 
@@ -1977,10 +2024,15 @@ def run_tool_build_identity(
     when the engine had no run-level input; its rows name the engine that decoded them.
     For Rust text comparisons, ``executed_sha256`` identifies the producer even on resume,
     while ``sha256`` still describes the installation at the time of this receipt.
+    ``output_producers`` (:func:`native_output_producers`) lists each Rust build that produced part
+    of the run's outputs, reused ones included; the memscan ``threads`` receipt is then the limit
+    those scans applied when they agree. ``indicator_worker`` is the same record for the indicator
+    worker binary, which is not a loaded engine.
     The legacy active selection is unambiguous when there was no runtime fallback.
     ``evtx_engine`` is the eventlog collector option (``collector_options``), which overrides the
     environment for EVTX, so the EVTX entry is the selection the rows got."""
     outcomes = executed or {}
+    built = producers or {}
     engines = []
     for status in engine_statuses(str(evtx_engine) if evtx_engine else None):
         entry = dict(status)
@@ -1997,8 +2049,21 @@ def run_tool_build_identity(
             entry["executed_sha256"] = outcome["executed_sha256"]
         if outcome and outcome["engine"] and outcome["engine"] != entry["selected"]:
             del entry["active"]
+        if output_producers := built.get(str(status["engine"])):
+            entry["output_producers"] = output_producers
+            threads = [producer["threads"] for producer in output_producers if "threads" in producer]
+            if threads and all(item == threads[0] for item in threads):
+                entry["threads"] = threads[0]
         engines.append(entry)
-    return {**package_source_identity(), "native_engines": engines}
+    worker: dict[str, object] = {
+        "engine": "indicators",
+        "label": "Indicators",
+        "requested": RUST if os.environ.get(INDICATOR_WORKER_ENV) == "1" else PYTHON,
+        "sha256": indicator_worker_sha256(),
+    }
+    if output_producers := built.get("indicators"):
+        worker["output_producers"] = output_producers
+    return {**package_source_identity(), "native_engines": engines, "indicator_worker": worker}
 
 
 @functools.cache

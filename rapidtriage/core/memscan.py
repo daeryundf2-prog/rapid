@@ -45,6 +45,8 @@ from .native_engines import (
     PYTHON,
     RUST,
     capture_native_import,
+    loaded_build_sha256,
+    record_native_producer,
     requested_engine,
     stale_build_problem,
     warn_auto_fallback,
@@ -148,13 +150,6 @@ def memscan_thread_settings(*, rust_selected: bool) -> MemscanThreadReceipt:
     return {"requested": requested, "applied": default, "reason": reason}
 
 
-def memscan_threads() -> int:
-    """Thread limit passed to Rust, not the number of workers a particular input needed."""
-    count = memscan_thread_settings(rust_selected=True)["applied"]
-    assert count is not None
-    return count
-
-
 @cache
 def _warn_once(message: str) -> None:
     LOGGER.warning(message)
@@ -168,6 +163,9 @@ class MemscanEngine:
     active: str
     module: Any = None
     threads: int = 1
+    # The audit receipt of ``threads`` when it came from RAPIDTRIAGE_MEMSCAN_THREADS (see
+    # :func:`resolve_memscan_engine`); the output the pass produced keeps it with its build.
+    thread_settings: MemscanThreadReceipt | None = None
     # Why the Rust engine stopped during the pass (the Python engine redid it).
     failure: str = ""
 
@@ -213,7 +211,9 @@ def resolve_memscan_engine() -> MemscanEngine:
         else:
             _warn_once(f"Rust 메모리 잔재 스캔 엔진({MEMSCAN_NATIVE_MODULE})을 쓸 수 없어 Python 엔진으로 처리합니다({problem}).")
         return MemscanEngine(requested, PYTHON)
-    return MemscanEngine(requested, RUST, module=module, threads=memscan_threads())
+    settings = memscan_thread_settings(rust_selected=True)
+    assert settings["applied"] is not None
+    return MemscanEngine(requested, RUST, module=module, threads=settings["applied"], thread_settings=settings)
 
 
 def is_engine_failure(exc: BaseException) -> bool:
@@ -391,6 +391,10 @@ def segment_scanner(engine: MemscanEngine, plan: PatternPlan) -> Callable[[bytes
             raise
         raise NativeMemscanError(f"PatternScanner: {exc!r}") from exc
 
+    # The output being written names this build and its thread limit as a producer.
+    build = loaded_build_sha256(engine.module)
+    settings = {"threads": engine.thread_settings} if engine.thread_settings is not None else {}
+
     def scan(data: bytes) -> SegmentHits:
         try:
             offsets, counts, literals = scanner.scan(data)
@@ -398,6 +402,7 @@ def segment_scanner(engine: MemscanEngine, plan: PatternPlan) -> Callable[[bytes
             if not is_engine_failure(exc):
                 raise
             raise NativeMemscanError(f"PatternScanner.scan: {exc!r}") from exc
+        record_native_producer("memscan", build, **settings)
         return RustSegmentHits(
             {pattern: offsets[index] for index, pattern in enumerate(found)},
             {pattern: counts[index] for index, pattern in enumerate(patterns) if pattern in plan.counted},

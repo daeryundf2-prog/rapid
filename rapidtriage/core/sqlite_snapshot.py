@@ -207,3 +207,11 @@ def sqlite_snapshot_reference(provenance: object) -> dict[str, object]:
         "wal_included": bool(provenance.get("wal_included")),
         "hash_scope": str(provenance.get("hash_scope") or ""),
     }
+
+
+def database_hashes(provenance: Mapping[str, object]) -> dict[str, str]:
+    """``{"sha256": ...}`` of the database file the snapshot copied (``{}`` before a snapshot)."""
+    for item in provenance.get("files") or []:  # type: ignore[union-attr]
+        if isinstance(item, Mapping) and item.get("exists") and item.get("path") == provenance.get("source_path"):
+            return {"sha256": str(item["sha256"])}
+    return {}
