@@ -4,6 +4,7 @@ import json
 import struct
 import tempfile
 import unittest
+import warnings
 import zipfile
 from collections.abc import Callable, Sequence
 from datetime import date, datetime, timezone
@@ -556,6 +557,38 @@ class RapidTriageDocsTests(unittest.TestCase):
                     archive.writestr("xl/worksheets/sheet2.xml", parts.get("xl/worksheets/data.xml", odd))
                 with self.assertRaises(TextExtractionTooLarge):
                     extract_redacted_text(path, "xlsx", include_layout=True, **limits)
+
+    def test_xlsx_damaged_part_only_the_layout_reads_does_not_tighten_the_preview_guard(self) -> None:
+        def worksheet(cells: str) -> str:
+            return f"<worksheet><sheetData><row>{cells}</row></sheetData></worksheet>"
+
+        shared = ("xl/sharedStrings.xml", f"<sst><si><t>{'A' * 240}</t></si></sst>")
+        ledger = worksheet('<c r="A1" t="inlineStr"><is><t>Wire ZEBRA9931</t></is></c>')
+        # WHY: main's flat extraction reads a ZIP entry listed twice and a nested worksheet path; the layout reads neither again.
+        cases = {
+            "worksheet listed twice in the ZIP": [
+                shared, ("xl/worksheets/sheet1.xml", worksheet('<c t="s"><v>0</v></c>' * 5)),
+                ("xl/worksheets/sheet1.xml", worksheet('<c t="s"><v>0</v></c>' * 5)), ("xl/worksheets/sheet2.xml", ledger),
+            ],
+            "nested worksheet path": [
+                shared, ("xl/worksheets/sheet1.xml", ledger), ("xl/worksheets/sheetx/big.xml", worksheet('<c t="s"><v>0</v></c>' * 10)),
+            ],
+        }
+        for name, parts in cases.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as temp, warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                path = Path(temp) / "ledger.xlsx"
+                with zipfile.ZipFile(path, "w") as archive:
+                    for part, data in parts:
+                        archive.writestr(part, data)
+                    archive.writestr("xl/worksheets/data.xml", "<worksheet/>")
+                preview, _ = extract_redacted_text(path, "xlsx", include_layout=True, max_archive_total_bytes=2000)
+                self.assertIn("ZEBRA9931", preview)
+                damage_local_header(path, "xl/worksheets/data.xml")
+
+                self.assertEqual(
+                    extract_redacted_text(path, "xlsx", include_layout=True, max_archive_total_bytes=2000), (pre_layout_text(path, "xlsx"), False),
+                )
 
     def test_xlsx_workbook_index_is_not_counted_with_the_text_parts(self) -> None:
         with tempfile.TemporaryDirectory() as temp:

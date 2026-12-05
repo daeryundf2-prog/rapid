@@ -1150,11 +1150,14 @@ def _extract_office_open_xml_text(
     with collection_index.open_content(path) as stream, zipfile.ZipFile(stream) as archive:
         flat = _office_flat_text(archive, kind, **limits)
         try:
-            office = _office_layout(archive, kind, include_layout=include_layout, **limits)
+            office: _OfficeText | None = _office_layout(archive, kind, include_layout=include_layout, **limits)
         except collection_index.ChangedDuringCollectionError:
             raise
         except Exception:
-            # WHY: rerunning the layout over the ZIP parts main reads raises only what those parts cause by themselves.
+            office = None
+        if office is None:
+            # WHY: rerunning the layout over the ZIP parts main reads raises only what those parts cause by themselves;
+            # it runs after the handler so the failed layout's parsed parts are freed first.
             _office_layout(archive, kind, include_layout=include_layout, main_parts_only=True, **limits)
             office = _OfficeText(flat, flat, [])
     readings = (flat, *office.readings)
@@ -1175,14 +1178,9 @@ def _reveals_secret(path: Path, text: str) -> bool:
     return any(candidate and redact_document_text(path, candidate) != candidate for candidate in (text, " ".join(text.split())))
 
 
-def _office_flat_parts(archive: zipfile.ZipFile, kind: str) -> list[str]:
-    """The document parts main's flat extraction reads, in archive order."""
-    return [name for name in archive.namelist() if name.endswith(".xml") and name.startswith(OFFICE_FLAT_TEXT_PARTS[kind])]
-
-
 def _office_flat_text(archive: zipfile.ZipFile, kind: str, *, max_member_bytes: int, max_total_bytes: int, max_member_count: int) -> str:
     """Every non-blank XML text node of the document parts, stripped and space-joined in archive order."""
-    names = _office_flat_parts(archive, kind)
+    names = [name for name in archive.namelist() if name.endswith(".xml") and name.startswith(OFFICE_FLAT_TEXT_PARTS[kind])]
     _check_zip_member_limits(
         archive, names, max_member_bytes=max_member_bytes, max_total_bytes=max_total_bytes, max_member_count=max_member_count,
     )
@@ -1199,11 +1197,12 @@ def _office_layout(
     max_member_count: int,
     main_parts_only: bool = False,
 ) -> _OfficeText:
-    """The labelled preview and search text; ``main_parts_only`` reads only the worksheets main's flat extraction
-    reads, labelled by part name, without the workbook index."""
+    """The labelled preview and search text. ``main_parts_only`` reads, once each and labelled by part name, only
+    the worksheets both main's flat extraction and the layout read, without the workbook index, so it charges the
+    preview's expansion guard no more than the intact layout does."""
     members = set(archive.namelist())
     if kind == "xlsx" and main_parts_only:
-        sheets = [(name, name) for name in _office_flat_parts(archive, kind) if name != XLSX_SHARED_STRINGS]
+        sheets = [(name, name) for name in sorted(members, key=_part_order) if re.fullmatch(r"xl/worksheets/sheet[^/]*\.xml", name)]
     elif kind == "xlsx":
         sheets = _xlsx_sheet_parts(
             archive, members, max_member_bytes=max_member_bytes, max_total_bytes=max_total_bytes, max_member_count=max_member_count,
