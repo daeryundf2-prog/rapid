@@ -425,6 +425,64 @@ class RapidTriageApiTests(unittest.TestCase):
         self.assertIn("bytes", str(preview["message"]))
         self.assertTrue(seen)
 
+    def test_property_list_guard_checks_each_repeated_string_object_once(self) -> None:
+        from rapidtriage.api.app import previews
+
+        def bplist(objects: list[bytes]) -> bytes:
+            out = bytearray(b"bplist00")
+            offsets = []
+            for item in objects:
+                offsets.append(len(out))
+                out += item
+            table = len(out)
+            for offset in offsets:
+                out += struct.pack(">I", offset)
+            return bytes(out + b"\x00" * 6 + bytes([4, 2]) + struct.pack(">QQQ", len(objects), 0, table))
+
+        redact = previews.redact_document_text
+        seen: list[int] = []
+
+        def bounded(path: Path, text: str) -> str:
+            seen.append(len(text))
+            if len(text) > 64 * 1024:
+                raise AssertionError(f"{len(text)} characters of repeated-reference text handed to the redactor")
+            return redact(path, text)
+
+        # WHY: 2,300 references to one 3,000-byte string trip the text guard; the once-per-object evidence
+        # check must not rebuild the 6.9 M characters those references expand to.
+        flat = b"\xaf\x11" + struct.pack(">H", 2300) + struct.pack(">H", 1) * 2300
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "repeated.plist"
+            path.write_bytes(bplist([flat, b"\x5f\x11" + struct.pack(">H", 3000) + b"y" * 3000]))
+            with patch.object(previews, "redact_document_text", bounded):
+                preview = previews.build_plist_preview(path)
+        self.assertEqual(preview["preview_type"], "binary")
+        self.assertIn("bytes", str(preview["message"]))
+        self.assertTrue(seen)
+
+    def test_property_list_parse_failure_message_never_quotes_decoded_evidence(self) -> None:
+        key = "-".join(["110011"] * 8)
+        head = '<?xml version="1.0"?><plist version="1.0">'
+        cases = {
+            "integer split by a comment": f"{head}<integer>{key[:27]}<!---->{key[27:]}</integer></plist>",
+            "real split by a comment": f"{head}<real>{key[:27]}<!---->{key[27:]}</real></plist>",
+            "dangling key split by a comment": f"{head}<dict><key>{key[:27]}<!---->{key[27:]}</key></dict></plist>",
+            "integer behind a character reference": f"{head}<integer>&#49;{key[1:]}</integer></plist>",
+            "escaped password element": f"{head}<dict><key>&lt;Pass&gt;hunter2&lt;/Pass&gt;</key></dict></plist>",
+        }
+        with tempfile.TemporaryDirectory() as temp:
+            for name, document in cases.items():
+                with self.subTest(name):
+                    path = Path(temp) / "settings.plist"
+                    path.write_text(document, encoding="utf-8")
+
+                    preview = build_source_preview("run-1", path)
+
+                    self.assertEqual(preview["preview_type"], "binary")
+                    self.assertIn("parse failed", str(preview["message"]))
+                    self.assertNotIn("110011", json.dumps(preview))
+                    self.assertNotIn("hunter2", json.dumps(preview))
+
     def test_jsonl_preview_keeps_physical_line_numbers_and_discloses_invalid_records(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "events.jsonl"

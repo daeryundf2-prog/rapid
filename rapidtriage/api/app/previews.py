@@ -29,7 +29,9 @@ def write_json_file(path: Path, payload: dict[str, object]) -> None:
 
 
 def _plist_scalars_once(root: object) -> Iterator[str]:
-    """Every string and integer scalar (and dictionary key) of a decoded property list in walk order, each container visited once."""
+    """Every string and integer scalar (and dictionary key) of a decoded property list in walk order, each object visited once."""
+    # WHY: a binary property list decodes a repeated object reference to the same Python object, so checking each
+    # object once bounds the evidence text by the file's own object table instead of its reference fan-out.
     seen: set[int] = set()
     pending: list[Iterator[object]] = [iter((root,))]
     while pending:
@@ -38,14 +40,14 @@ def _plist_scalars_once(root: object) -> Iterator[str]:
         except StopIteration:
             pending.pop()
             continue
+        if not isinstance(value, (dict, list, str, int)) or id(value) in seen:
+            continue
+        seen.add(id(value))
         if isinstance(value, (dict, list)):
-            if id(value) in seen:
-                continue
-            seen.add(id(value))
             pending.append(chain(value.values(), value) if isinstance(value, dict) else iter(value))
         elif isinstance(value, str):
             yield value.strip()
-        elif isinstance(value, int):
+        else:
             try:
                 yield str(value)
             except ValueError:
@@ -70,7 +72,9 @@ def build_plist_preview(source_path: Path) -> dict[str, object]:
                 return {"preview_type": "text", "text": WITHHELD_TEXT, "redacted": True}
         root = plistlib.loads(raw)
     except (OSError, ValueError, LookupError, AttributeError, TypeError, OverflowError, RecursionError, ExpatError) as exc:
-        return {"preview_type": "binary", "message": f"Property list parse failed: {exc}"}
+        # WHY: plistlib quotes decoded evidence (a dangling key, an unparsable integer or real) in its error text,
+        # after comments and character references were resolved, so only the exception type is disclosed.
+        return {"preview_type": "binary", "message": f"Property list parse failed ({type(exc).__name__})."}
 
     # WHY: Path labels can split a secret spanning multiple scalars in the property list evidence.
     pending: list[tuple[int | None, Iterator[object]]] = [(None, iter((root,)))]
