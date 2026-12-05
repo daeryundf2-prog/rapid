@@ -126,9 +126,8 @@ def _resume_document_texts(
         except Exception as exc:
             yield DocumentSnapshot(str(path), "", f"{type(exc).__name__}: {exc}", None)
         else:
-            error = f"{result.status}: {result.reason}" if result.status in {"encrypted", "binary-rejected", "unsupported"} else ""
             stable = result.status != "error" and candidate_file_revision(path) == revision
-            yield DocumentSnapshot(str(path), result.text, error or None, revision if stable else None)
+            yield DocumentSnapshot(str(path), result.text, result.failure or None, revision if stable else None)
 
 
 def remove_case_db_files(db_path: Path) -> None:

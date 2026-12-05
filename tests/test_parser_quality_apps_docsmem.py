@@ -293,6 +293,20 @@ class GenericOle2MetadataTests(unittest.TestCase):
         self.assertFalse(header["flags"]["password_encrypted"])
         self.assertEqual(records["locked.pdf"].details["encryption_reason"], "pdf-trailer-encrypt-dictionary")
 
+    def test_case_db_extraction_records_an_encrypted_document_as_an_error(self) -> None:
+        # The case-DB import API and the run pipeline must agree that this document was not indexed.
+        from rapidtriage.core.case_db.helpers import safe_extract_text
+
+        encrypted_ooxml = build_cfb(
+            {"EncryptionInfo": struct.pack("<HHI", 4, 4, 0x40) + b"<encryption/>", "EncryptedPackage": b"\x00" * 200}
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "secret.xlsx"
+            path.write_bytes(encrypted_ooxml)
+            text, error = safe_extract_text(path, "xlsx")
+        self.assertEqual(text, "")
+        self.assertTrue(error.startswith("encrypted: "), error)
+
     def test_hwp_summary_information(self) -> None:
         summary = build_property_set(
             [

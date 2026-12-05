@@ -21,6 +21,10 @@ import {
 } from "./testSupport";
 import { PAGE_SIZE } from "./useCollectionQuery";
 
+// Each case chains several WAIT_FOR-bounded waits (5 s each); the 5 s default test timeout was
+// shorter than their sum and failed these cases whenever the full suite loaded the machine.
+vi.setConfig({ testTimeout: 30_000 });
+
 let restoreLayout: () => void;
 beforeEach(() => {
   resetGridStore();

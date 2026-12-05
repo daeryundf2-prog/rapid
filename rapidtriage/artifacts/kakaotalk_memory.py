@@ -23,7 +23,9 @@ The analyses and the digest read an analysed dump again by its path. Its rows
 are published only when the file is still the version discovery opened after
 the last of those reads (``collection_index.check_version``: same file, size
 and modification time); otherwise the dump gets a ``collection-error`` row and
-the analyses run again without it.
+the analyses run once more without it. A dump replaced during that second run
+is refused too and every row citing it is dropped, so the residue sources are
+scanned at most twice.
 """
 
 from __future__ import annotations
@@ -87,28 +89,36 @@ class KakaoTalkMemoryProvider:
                 yield build_dump_record(dump, analysis_counts={})
         for dump in confirmed[MAX_ANALYSED_DUMPS:]:
             yield build_dump_record(dump, analysis_counts={}, skip_reason="analysis-limit")
-        while analysed or residue_sources:
+        # At most two passes over the residue sources: a dump replaced during the first pass is refused
+        # and the analyses run once more without it; one replaced during the second is refused and every
+        # row citing it is dropped instead of scanning again.
+        if not (analysed or residue_sources):
+            return
+        refused: set[str] = set()
+        for rerun in (False, True):
             whole = [Path(str(dump["path"])) for dump in analysed if not is_segmented(dump)]
             segmented = [Path(str(dump["path"])) for dump in analysed if is_segmented(dump)]
             analyses = run_kakaotalk_memory_analyses(root, whole, [*residue_sources, *segmented])
-            carve = analyses["carve"]
-            engine_fields = dict(analyses.get("memscan") or {})
-            records = [
-                build_dump_record(
-                    dump,
-                    analysis_counts=count_hits_for_source(carve, str(dump["path"])),
-                    engine_fields=engine_fields if is_segmented(dump) else {},
-                )
-                for dump in analysed
-            ]
             replaced = [dump for dump in analysed if changed_since_discovery(dump)]
-            if not replaced:
-                yield from records
-                yield from build_analysis_rows(analyses)
-                return
             for dump in replaced:
                 yield changed_source_record(self.name, Path(str(dump["path"])))
+            refused.update(str(dump["path"]) for dump in replaced)
             analysed = [dump for dump in analysed if dump not in replaced]
+            if not replaced or rerun or not (analysed or residue_sources):
+                break
+        if not (analysed or residue_sources):
+            return
+        carve = analyses["carve"]
+        engine_fields = dict(analyses.get("memscan") or {})
+        for dump in analysed:
+            yield build_dump_record(
+                dump,
+                analysis_counts=count_hits_for_source(carve, str(dump["path"])),
+                engine_fields=engine_fields if is_segmented(dump) else {},
+            )
+        for row in build_analysis_rows(analyses):
+            if row.path not in refused:
+                yield row
 
 
 def is_segmented(dump: Mapping[str, object]) -> bool:

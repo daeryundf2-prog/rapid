@@ -105,6 +105,8 @@ export interface ResolveInput {
   /** Preview request failed (message shown as the reason). */
   previewError?: string | null;
   loading?: boolean;
+  /** The source cannot be read yet (a live run): 메타 only, every other mode says why. */
+  unavailableReason?: string | null;
 }
 
 export interface ResolvedModes {
@@ -225,12 +227,18 @@ function hexState(preview: SourcePreview | null): ViewerModeState {
 }
 
 export function resolveModes(input: ResolveInput): ResolvedModes {
-  const { target, preview, previewError, loading } = input;
+  const { target, preview, previewError, loading, unavailableReason } = input;
   if (!target) {
     return { modes: MODE_ORDER.map((mode) => state(mode, "선택된 행이 없습니다.")), best: null };
   }
   const indexed = isIndexedDocument(target);
   const recordFirst = isRecordTarget(target);
+  if (unavailableReason) {
+    return {
+      modes: MODE_ORDER.map((mode) => (mode === "meta" ? state("meta") : state(mode, unavailableReason))),
+      best: "meta",
+    };
+  }
   const hasSource = indexed ? preview !== null || loading : Boolean(target.sourcePath);
   if (!hasSource) {
     return {

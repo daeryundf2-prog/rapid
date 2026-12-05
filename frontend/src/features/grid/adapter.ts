@@ -12,7 +12,7 @@
  *                        navigate = openCollection(id, {kind,status,q}).
  *   useSelection()    -> { selectedKeys: ReadonlySet<string>, focusedRowKey, select(keys), setFocused(key) }
  *                        from S1 useSelection(): selectedRowKeys / setSelectedRows / focusRow.
- *   useViewerTarget() -> { target, publish(t), requestFocus() }
+ *   useViewerTarget() -> { target, publishFocusedRow(row, t, selected?), focusedRow, requestFocus() }
  *                        from S1 useViewerTarget().setTarget; requestFocus = S1/S2 viewer-focus action.
  *   useDensity()      -> { density: "compact"|"default"|"comfortable", setDensity(d) } (same as S1).
  *   registerCommand(cmd) -> unregister()   (S1 commands/registry registerCommand; throws on duplicate ids)
@@ -70,7 +70,6 @@ interface LocalState {
   setRoute: (patch: Partial<RouteState>) => void;
   select: (keys: string[]) => void;
   setFocused: (key: string | null) => void;
-  publish: (target: ViewerTarget | null) => void;
   publishFocusedRow: (row: GridRow | null, target: ViewerTarget | null, selected?: boolean) => void;
   selectionPulse: number;
   requestViewerFocus: () => void;
@@ -104,7 +103,6 @@ export const useGridLocalStore = create<LocalState>((set) => ({
   setRoute: (patch) => set((s) => ({ route: { ...s.route, ...patch } })),
   select: (keys) => set({ selectedKeys: new Set(keys) }),
   setFocused: (key) => set({ focusedRowKey: key }),
-  publish: (target) => set({ target }),
   publishFocusedRow: (row, target, selected = false) =>
     set((state) => ({
       focusedRow: row,
@@ -156,11 +154,10 @@ export function useSelection() {
 
 export function useViewerTarget() {
   const target = useGridLocalStore((s) => s.target);
-  const publish = useGridLocalStore((s) => s.publish);
   const publishFocusedRow = useGridLocalStore((s) => s.publishFocusedRow);
   const focusedRow = useGridLocalStore((s) => s.focusedRow);
   const requestFocus = useGridLocalStore((s) => s.requestViewerFocus);
-  return { target, publish, publishFocusedRow, focusedRow, requestFocus };
+  return { target, publishFocusedRow, focusedRow, requestFocus };
 }
 
 export function useDensity() {

@@ -7,14 +7,13 @@ import re
 import shlex
 import sqlite3
 import xml.etree.ElementTree as ET
-from collections.abc import Generator, Iterable, Mapping, Sequence
-from contextlib import ExitStack
+from collections.abc import Generator, Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import BinaryIO
 from urllib.parse import unquote_plus
 
 from ...core.audit import compute_sha256
-from ...core.collection_index import ChangedDuringCollectionError
+from ...core.collection_index import ChangedDuringCollectionError, open_content
 from ...core.forensic_accuracy import build_accuracy_gate
 from ...core.models import ArtifactRecord
 from ...core.safe_xml import UnsafeXmlError, safe_xml_fromstring
@@ -38,7 +37,6 @@ from .execution import (
     iter_utf16le_string_occurrences,
     occurrence_window_lookup,
 )
-from .registry import enter_source_or_refuse
 from .system_extras import collect_system_extras
 from .thumbcache import DAMAGED_ENTRY_STATUSES as THUMBCACHE_DAMAGED_STATUSES
 from .thumbcache import PARSER_VERSION as THUMBCACHE_PARSER_VERSION
@@ -1300,17 +1298,19 @@ def collect_setupapi_usb_artifacts(root: Path) -> Iterable[ArtifactRecord]:
         if path.name.lower() != "setupapi.dev.log":
             continue
         stat_result = path.stat()
-        scanned = [0]
-        with ExitStack() as stack:
-            try:
-                source = yield from enter_source_or_refuse(WindowsSystemArtifactsProvider.name, path, stack)
-            except OSError:
-                continue
-            if source is None:
-                continue
-            entries = parse_setupapi_usb_entries(source.stream, scanned)
-            source_hashes, source_size = source.hashes(), source.size
-        scanned_bytes = scanned[0]
+        try:
+            with open_content(path) as handle:
+                log = SetupapiLogRead(handle)
+                entries = parse_setupapi_usb_entries(log.lines())
+        except ChangedDuringCollectionError:
+            yield changed_source_record(WindowsSystemArtifactsProvider.name, path)
+            continue
+        except OSError:
+            continue
+        # After a short read the entries before it are kept, but the digest of those bytes is
+        # not the file's: no file digest is cited then.
+        source_hashes = {} if log.read_error else {"sha256": log.digest.hexdigest()}
+        scanned_bytes = log.scanned
         if not entries:
             continue
         device_ids = sorted({str(entry["device_id"]) for entry in entries if entry.get("device_id")})
@@ -1338,8 +1338,8 @@ def collect_setupapi_usb_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                 # The window is the whole log, read line by line; a short
                 # read (I/O error) is the only way bytes stay unscanned.
                 "scan_window_bytes": scanned_bytes,
-                "scan_truncated": scanned_bytes < source_size,
-                "unscanned_bytes": max(0, source_size - scanned_bytes),
+                "scan_truncated": scanned_bytes < stat_result.st_size,
+                "unscanned_bytes": max(0, stat_result.st_size - scanned_bytes),
                 "reportability": "triage",
                 "device_id_candidates": device_ids[:SETUPAPI_DEVICE_SAMPLE_LIMIT],
                 "device_id_count": len(device_ids),
@@ -1373,7 +1373,7 @@ def collect_setupapi_usb_artifacts(root: Path) -> Iterable[ArtifactRecord]:
         yield from setupapi_usb_device_rows(path, usb_review_profile)
 
 
-def parse_setupapi_usb_entries(handle: BinaryIO, scanned: list[int] | None = None) -> list[dict[str, object]]:
+def parse_setupapi_usb_entries(lines: Iterable[str]) -> list[dict[str, object]]:
     """Return USB device mentions with the start time of their own SetupAPI section.
 
     A section runs from its ``>>>  [header]`` through ``<<<  Section end``. The
@@ -1381,12 +1381,9 @@ def parse_setupapi_usb_entries(handle: BinaryIO, scanned: list[int] | None = Non
     section closes; a timestamp never carries over into the next section, and a
     section without a start line leaves its entries undated.
 
-    The whole log is read line by line: a device installed after any fixed
-    prefix of a long-lived log is still found. ``scanned[0]``, when given,
-    receives the number of bytes read.
+    The caller streams the whole log (``SetupapiLogRead``): a device installed after any fixed
+    prefix of a long-lived log is still found.
     """
-    if scanned is None:
-        scanned = [0]
     entries: list[dict[str, object]] = []
     section: dict[str, object] | None = None
     pending_start = ""
@@ -1403,7 +1400,7 @@ def parse_setupapi_usb_entries(handle: BinaryIO, scanned: list[int] | None = Non
             entry["timestamp_source"] = "setupapi-section-start" if section["start"] else "setupapi-section-start-missing"
         section = None
 
-    for line_number, line in enumerate(iter_setupapi_lines(handle, scanned), start=1):
+    for line_number, line in enumerate(lines, start=1):
         stripped = line.strip()
         timestamp_match = SETUPAPI_TIMESTAMP_RE.search(line)
         timestamp = (
@@ -1448,13 +1445,30 @@ def parse_setupapi_usb_entries(handle: BinaryIO, scanned: list[int] | None = Non
     return entries
 
 
-def iter_setupapi_lines(handle: BinaryIO, scanned: list[int]) -> Iterable[str]:
-    """Decoded lines of a SetupAPI log read from ``handle``; ``scanned[0]`` accumulates bytes read."""
-    for index, raw in enumerate(handle):
-        scanned[0] += len(raw)
-        if index == 0:
-            raw = raw.removeprefix(b"\xef\xbb\xbf")
-        yield from raw.decode("utf-8", errors="ignore").splitlines()
+class SetupapiLogRead:
+    """One streamed read of a SetupAPI log: its decoded lines, the bytes read and their digest.
+
+    An I/O error mid-read ends the lines (the entries before it are kept) and is kept in
+    ``read_error``; a source changed during an indexed collection is not swallowed."""
+
+    def __init__(self, handle: BinaryIO) -> None:
+        self.handle = handle
+        self.digest = hashlib.sha256()
+        self.scanned = 0
+        self.read_error = ""
+
+    def lines(self) -> Iterator[str]:
+        try:
+            for index, raw in enumerate(self.handle):
+                self.scanned += len(raw)
+                self.digest.update(raw)
+                if index == 0:
+                    raw = raw.removeprefix(b"\xef\xbb\xbf")
+                yield from raw.decode("utf-8", errors="ignore").splitlines()
+        except ChangedDuringCollectionError:
+            raise
+        except OSError as exc:
+            self.read_error = str(exc)[:200]
 
 
 def parse_usb_device_id(device_id: str) -> dict[str, object]:
@@ -2887,12 +2901,12 @@ def find_signature_offsets(blob: bytes, signature: bytes, *, limit: int = 25) ->
 
 
 def sqlite_schema_inventory(
-    path: Path, *, max_tables: int = 40, max_columns: int = 80, source_sha256: str = ""
+    path: Path, *, source_sha256: str, max_tables: int = 40, max_columns: int = 80
 ) -> dict[str, object]:
     """Bounded schema/row inventory read from a private snapshot of ``path``.
 
-    With ``source_sha256`` (the digest the caller cites for ``path``) a snapshot of other bytes is
-    not read: the file changed between the caller's read and the snapshot."""
+    Only a snapshot of the bytes the caller cites (``source_sha256``) is read, and the SQLite header
+    is taken from that same snapshot: other bytes mean the file changed after the caller's read."""
     inventory: dict[str, object] = {
         "profile_version": "windows-system-sqlite-schema-inventory-v1",
         "opened_readonly": False,
@@ -2901,15 +2915,17 @@ def sqlite_schema_inventory(
         "tables": [],
         "values_redacted": True,
     }
-    if read_prefix(path, 16) != b"SQLite format 3\x00":
-        inventory["open_status"] = "not-sqlite-header"
-        return inventory
     provenance: dict[str, object] = {}
     try:
         with open_sqlite_snapshot(path, provenance=provenance) as connection:
-            if source_sha256 and database_hashes(provenance).get("sha256") != source_sha256:
+            if database_hashes(provenance).get("sha256") != source_sha256:
                 inventory["open_status"] = "source-changed-during-read"
                 return inventory
+            working_copy = Path(connection.execute("PRAGMA database_list").fetchone()[2])
+            with working_copy.open("rb") as handle:
+                if handle.read(16) != b"SQLite format 3\x00":
+                    inventory["open_status"] = "not-sqlite-header"
+                    return inventory
             table_names = [
                 str(row[0])
                 for row in connection.execute(
@@ -7074,14 +7090,6 @@ def wmi_repository_pivots(
         "commercial_grade_blockers": SYSTEM_REPORT_GRADE_BLOCKERS,
         "recommended_parsers": ["PyWMIPersistenceFinder", "python-cim", "Velociraptor WMI artifacts"],
     }
-
-
-def read_prefix(path: Path, limit: int) -> bytes:
-    try:
-        with path.open("rb") as handle:
-            return handle.read(limit)
-    except OSError:
-        return b""
 
 
 def read_hashed_prefix(path: Path, limit: int) -> Generator[ArtifactRecord, None, tuple[bytes, dict[str, str]]]:

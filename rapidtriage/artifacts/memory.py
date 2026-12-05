@@ -1323,17 +1323,9 @@ def fixed_file_version(ms: int, ls: int) -> str:
     return f"{ms >> 16}.{ms & 0xFFFF}.{ls >> 16}.{ls & 0xFFFF}"
 
 
-def parse_minidump(path: Path) -> dict[str, object] | None:
-    """Parse an MDMP header and its stream directory (no memory ranges are read)."""
-    try:
-        with path.open("rb") as handle:
-            return parse_minidump_handle(handle)
-    except OSError:
-        return None
-
-
 def parse_minidump_handle(handle: BinaryIO) -> dict[str, object] | None:
-    """``parse_minidump`` over an already open input (the caller's single read of the file)."""
+    """Parse an MDMP header and its stream directory (no memory ranges are read) from the caller's
+    already open input, so the parse and the cited hashes come from one read of the file."""
     try:
         handle.seek(0)
         head = handle.read(32)

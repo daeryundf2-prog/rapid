@@ -516,9 +516,9 @@ def run_docs_search(
         status_counts[result.status] += 1
         if result.method:
             method_counts[result.method] += 1
-        if result.status in {"encrypted", "binary-rejected", "unsupported"} and not extraction_error:
+        if result.failure and not extraction_error:
             # Not an exception, but the document was not (fully) indexed: say so.
-            extraction_error = f"{result.status}: {result.reason}"
+            extraction_error = result.failure
         text_by_path[candidate.path] = text
         if text_sink is not None:
             text_sink(candidate.path, text, extraction_error)

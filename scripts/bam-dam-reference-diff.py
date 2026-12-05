@@ -37,7 +37,10 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from rapidtriage.artifacts.windows.execution import build_native_bam_dam_records
+from rapidtriage.artifacts.windows.execution import (
+    build_native_bam_dam_records,
+    with_hive_engine,
+)
 
 
 def _canon_path(value: object) -> str:
@@ -64,7 +67,7 @@ def _canon_ts(value: object) -> str:
 
 def rapid_side(path: Path) -> dict[str, object]:
     rows: list[dict[str, object]] = []
-    for record in build_native_bam_dam_records(path):
+    for record in with_hive_engine(path, build_native_bam_dam_records):
         if record.artifact_type != "bam-schema-entry":
             continue
         details = record.details

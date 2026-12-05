@@ -50,6 +50,22 @@ def scratch_directory(root: Path, scratch_parent: Path | None) -> Path | None:
     return None
 
 
+def scratch_for(path: Path) -> str | None:
+    """Where a private copy of ``path`` may be written: a temporary directory outside the evidence root
+    of the collection that reads it (never a temporary directory on the evidence volume itself).
+
+    ``None`` outside a rooted collection (the platform default applies, as for any library caller).
+    """
+    scope = current_scope()
+    root = scope.root if scope is not None else None
+    if root is None or not Path(os.path.realpath(path)).is_relative_to(os.path.realpath(root)):
+        return None
+    scratch = scratch_directory(root, None)
+    if scratch is None:
+        raise OSError(errno.ENOSPC, "No temporary directory outside the evidence root", str(root))
+    return str(scratch)
+
+
 def _worker_count() -> int:
     try:
         count = int(os.environ.get("RAPIDTRIAGE_COLLECT_THREADS", "8"))

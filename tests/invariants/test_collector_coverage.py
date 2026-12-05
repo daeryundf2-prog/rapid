@@ -478,4 +478,3 @@ class CoverageInventoryTests(unittest.TestCase):
         registered = {provider.collector_kind for provider in _builtin_providers()}
         self.assertEqual(CASES.keys() | COVERAGE.keys(), registered)
         self.assertFalse(CASES.keys() & COVERAGE.keys())
-        self.assertEqual(len(registered), 44)

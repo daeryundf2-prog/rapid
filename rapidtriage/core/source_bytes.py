@@ -44,7 +44,7 @@ class SourceRead(NamedTuple):
 @contextmanager
 def read_source(path: Path) -> Iterator[SourceRead]:
     """Yield one open's bytes (rewound) with their SHA-256; the buffer closes on exit."""
-    with tempfile.SpooledTemporaryFile(max_size=SPOOL_MEMORY_BYTES) as spool:
+    with tempfile.SpooledTemporaryFile(max_size=SPOOL_MEMORY_BYTES, dir=collection_index.scratch_for(path)) as spool:
         digest = hashlib.sha256()
         size = 0
         with collection_index.open_content(path) as handle:
@@ -116,7 +116,7 @@ def source_copy(path: Path) -> Iterator[tuple[Path, dict[str, str]]]:
     directory outside the evidence root, removed on exit), never the evidence path again.
     ``ChangedDuringCollectionError`` propagates.
     """
-    with tempfile.TemporaryDirectory(prefix="rapidtriage-source-") as scratch:
+    with tempfile.TemporaryDirectory(prefix="rapidtriage-source-", dir=collection_index.scratch_for(path)) as scratch:
         staged = Path(scratch) / path.name
         digest = hashlib.sha256()
         with collection_index.open_content(path) as handle, staged.open("wb") as copy:
@@ -182,6 +182,8 @@ def source_copy_or_unreadable(path: Path) -> Iterator[tuple[Path, dict[str, str]
         except collection_index.ChangedDuringCollectionError:
             raise
         except OSError:
-            scratch = stack.enter_context(tempfile.TemporaryDirectory(prefix="rapidtriage-source-"))
+            scratch = stack.enter_context(
+                tempfile.TemporaryDirectory(prefix="rapidtriage-source-", dir=collection_index.scratch_for(path))
+            )
             staged, hashes = Path(scratch) / path.name, {}
         yield staged, hashes

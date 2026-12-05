@@ -4424,6 +4424,12 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
         self.assertEqual(edb["source_hashes"], {})
         self.assertEqual(edb["size"], 8192)
         self.assertFalse(edb["ese_header"]["header_readable"])
+        self.assertEqual(edb["ese_native_catalog"]["errors"], ["source-unreadable"])
+        self.assertEqual(edb["ese_page_map"]["analysis_status"], "source-unreadable")
+        # The unreadable input is reported by a fixed status: no errno text and no host scratch path.
+        dumped = json.dumps([record.details for record in records], default=str)
+        for leaked in ("Errno", "No such file", "rapidtriage-source"):
+            self.assertNotIn(leaked, dumped)
         database = by_type["windows-search-db"].details
         self.assertEqual(database["source_hashes"], {})
         self.assertFalse(database["sqlite_schema_inventory"]["opened_readonly"])

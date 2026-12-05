@@ -94,10 +94,12 @@ def read_json_path(path: Path) -> dict[str, object]:
 
 
 def safe_extract_text(path: Path, kind: str) -> tuple[str, str]:
+    """Text and an error: a raised exception, or a document that was not (fully) indexed."""
     try:
-        return extract_document_text(path, kind).text, ""
+        result = extract_document_text(path, kind)
     except Exception as exc:
         return "", f"{type(exc).__name__}: {exc}"
+    return result.text, result.failure
 
 
 def hash_existing_file(path: str) -> dict[str, str]:

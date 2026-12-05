@@ -647,6 +647,10 @@ describe("Viewer — loading, modes, focus", () => {
       act(() => setViewerTarget(target()));
       await waitFor(() => expect(live()).toBe(`원본을 불러오지 못했습니다: ${LIVE_SOURCE_PENDING}`));
       expect(calls.map(({ url }) => url.pathname.split("/").pop())).toEqual([]);
+      // Only 메타 is offered, and the source actions say why instead of silently doing nothing.
+      expect(tab("메타").getAttribute("aria-selected")).toBe("true");
+      expect(screen.queryByRole("tab", { name: "헥스" })).toBeNull();
+      expect(getCommand("viewer.open-original")?.disabledReason?.(ctx(true))).toBe(LIVE_SOURCE_PENDING);
 
       act(() => useAppStore.getState().setRuns([{ run_id: "run-1", status: "completed" }]));
       await waitFor(() => expect(live()).toBe("원본 로드됨: notes.txt"));

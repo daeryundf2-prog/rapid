@@ -56,7 +56,7 @@ import {
 import { PARTIAL_COPY_REASON, useFullRecordStatus } from "./fullRecord";
 import { targetKey } from "./history";
 import { ModeTabs, panelId, tabId, tabModes, VIEWER_PANEL_ID } from "./ModeTabs";
-import { resolveModes } from "./modes";
+import { REASONS, resolveModes } from "./modes";
 import { PivotStrip } from "./PivotStrip";
 import { POPOUT_COMMAND_ID } from "./popout/host";
 import { RecordHead } from "./RecordHead";
@@ -204,8 +204,9 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
         preview,
         previewError: indexed ? null : previewState.error,
         loading: previewState.status === "loading",
+        unavailableReason: livePending ? LIVE_SOURCE_PENDING : null,
       }),
-    [target, preview, previewState, indexed],
+    [target, preview, previewState, indexed, livePending],
   );
   const { mode: routeMode, setMode: setRouteMode } = useViewerRouteMode();
   // The chosen tab lives in the viewer session so a remount (stage switch) keeps it.
@@ -279,7 +280,15 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
   const controller = useRef<ViewerController | null>(null);
   controller.current = {
     getTarget: () => target,
-    sourceReason: () => sourceError ?? (sourcePending ? "원본을 불러오는 중입니다" : undefined),
+    sourceReason: () =>
+      sourceError ??
+      (livePending
+        ? LIVE_SOURCE_PENDING
+        : target?.isDirectory
+          ? REASONS.directory
+          : sourcePending
+            ? "원본을 불러오는 중입니다"
+            : undefined),
     openOriginal: async () => {
       if (!target || availableSource === null) return;
       try {

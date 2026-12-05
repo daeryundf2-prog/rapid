@@ -87,6 +87,11 @@ class DocumentText:
             meta["text_warnings"] = list(self.warnings[:10])
         return meta
 
+    @property
+    def failure(self) -> str:
+        """``"status: reason"`` when the document was not (fully) indexed, though nothing raised."""
+        return f"{self.status}: {self.reason}" if self.status in {"encrypted", "binary-rejected", "unsupported"} else ""
+
 
 # --- text hygiene -----------------------------------------------------------
 

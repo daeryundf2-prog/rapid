@@ -15,12 +15,16 @@
 
 from __future__ import annotations
 
+import contextlib
+import errno
 import hashlib
+import io
 import struct
 import tempfile
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
+from unittest.mock import patch
 
 from rapidtriage.artifacts.windows import registry, system
 from rapidtriage.artifacts.windows.filesystem import (
@@ -272,8 +276,7 @@ class SetupApiTests(unittest.TestCase):
         for count in (499, 500, 501):
             with self.subTest(count=count):
                 self.log.write_bytes("".join(setupapi_section(i) for i in range(1, count + 1)).encode("ascii"))
-                with self.log.open("rb") as handle:
-                    entries = system.parse_setupapi_usb_entries(handle)
+                entries = system.parse_setupapi_usb_entries(self.log.read_text(encoding="ascii").splitlines())
                 self.assertEqual(len(entries), count)
                 for index in (count - 1, count):
                     day = 1 + index % 20
@@ -300,6 +303,30 @@ class SetupApiTests(unittest.TestCase):
         self.assertEqual({entry["device_id"] for entry in first}, {"USB\\VID_1234&PID_0001\\UNIT1"})
         self.assertEqual(len({entry["line_number"] for entry in first}), 2)
         self.assertFalse(details["scan_truncated"])
+        self.assertEqual(details["source_hashes"], {"sha256": hashlib.sha256(self.log.read_bytes()).hexdigest()})
+
+    def test_mid_read_io_error_keeps_earlier_entries_and_discloses_the_unread_tail(self) -> None:
+        data = "".join(setupapi_section(i) for i in range(1, 5)).encode("ascii")
+        self.log.write_bytes(data)
+        cut = data.index(b">>>  [", 1)  # the error hits after section 1
+
+        class FailingRead:
+            def __iter__(self):
+                yield from io.BytesIO(data[:cut])
+                raise OSError(errno.EIO, "Input/output error")
+
+        @contextlib.contextmanager
+        def failing_open(_path):
+            yield FailingRead()
+
+        with patch.object(system, "open_content", failing_open):
+            details = next(system.collect_setupapi_usb_artifacts(self.log.parent)).details
+
+        self.assertEqual([entry["device_id"] for entry in details["install_entries"]], ["USB\\VID_1234&PID_0001\\UNIT1"])
+        self.assertTrue(details["scan_truncated"])
+        self.assertEqual(details["scan_window_bytes"], cut)
+        self.assertEqual(details["unscanned_bytes"], len(data) - cut)
+        self.assertEqual(details["source_hashes"], {})  # a prefix digest is not the file's digest
 
     def test_each_device_gets_its_own_row_in_the_usb_family_keys(self) -> None:
         """SetupAPI 의 장치가 레지스트리 USB 행 옆에 설 수 있어야 한다 (한 묶음)."""

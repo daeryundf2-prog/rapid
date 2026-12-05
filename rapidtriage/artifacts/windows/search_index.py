@@ -331,15 +331,64 @@ def probe_edb_native_catalog(path: Path, *, max_bytes: int = 256 * 1024 * 1024) 
     return profile
 
 
+def unreadable_edb_probes(size: int) -> tuple[dict[str, object], dict[str, object], dict[str, object], dict[str, object]]:
+    """Header, catalog, string-pivot and page-map results of a Windows.edb that could not be read
+    (locked, no permission): fixed "source-unreadable" values, nothing decoded and no read attempted."""
+    ese_header: dict[str, object] = {
+        "header_readable": False,
+        "signature_valid": False,
+        "signature_hex": "",
+        "header_sha256": "",
+        "format_version": 0,
+        "file_type": 0,
+        "page_size": 0,
+    }
+    native_catalog: dict[str, object] = {
+        "native_ese_decode_attempted": False,
+        "catalog_decoded": False,
+        "tables": [],
+        "limitations": [],
+        "errors": ["source-unreadable"],
+    }
+    pivots: dict[str, object] = {
+        "string_scan_bytes": 0,
+        "extracted_string_count": 0,
+        "extracted_strings": [],
+        "path_candidates": [],
+        "url_candidates": [],
+        "suspicious_strings": [],
+        "risk_flags": [],
+        "risk_score": 0,
+    }
+    page_map: dict[str, object] = {
+        "page_map_available": False,
+        "analysis_status": "source-unreadable",
+        "page_size": 0,
+        "file_size": size,
+        "page_count_total": 0,
+        "page_count_scanned": 0,
+        "page_samples": [],
+        "page_marker_family_counts": [],
+        "page_risk_flags": [],
+        "limitations": ["Windows.edb could not be read (locked or permission denied); no content was decoded."],
+    }
+    return ese_header, native_catalog, pivots, page_map
+
+
 def build_edb_inventory_record(path: Path, staged: Path, source_hashes: Mapping[str, str]) -> ArtifactRecord:
     """Inventory of the Windows.edb ``path`` decoded from ``staged``, its private copy whose digest is
-    ``source_hashes`` (``{}`` with a ``staged`` path that cannot be read when ``path`` was unreadable)."""
-    size = staged.stat().st_size if source_hashes else path.stat().st_size
+    ``source_hashes``. Without a digest (``path`` was unreadable) nothing is decoded: the row carries
+    fixed "source-unreadable" probe results."""
     modified_at = path.stat().st_mtime
-    ese_header = probe_ese_database(staged)
-    native_catalog = probe_edb_native_catalog(staged)
-    pivots = build_ese_string_pivots(staged)
-    page_map = build_ese_page_map(staged, table_markers=WINDOWS_SEARCH_TABLE_MARKERS)
+    if source_hashes:
+        size = staged.stat().st_size
+        ese_header = probe_ese_database(staged)
+        native_catalog = probe_edb_native_catalog(staged)
+        pivots = build_ese_string_pivots(staged)
+        page_map = build_ese_page_map(staged, table_markers=WINDOWS_SEARCH_TABLE_MARKERS)
+    else:
+        size = path.stat().st_size
+        ese_header, native_catalog, pivots, page_map = unreadable_edb_probes(size)
     content_candidates = build_search_content_candidates(pivots)
     table_families = detect_search_table_families(pivots)
     row_candidates = build_search_row_candidates({**pivots, "content_candidates": content_candidates, "ese_page_map": page_map})

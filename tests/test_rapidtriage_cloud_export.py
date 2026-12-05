@@ -365,8 +365,8 @@ class RapidTriageCloudExportTests(unittest.TestCase):
             self.assertTrue(details["validation_checks"]["bounded_csv_row_parse"])
 
     def test_archive_and_csv_rows_need_no_scratch_copy_of_the_input(self) -> None:
-        # A full scratch disk must not drop or fail provider exports: rows and digests are read
-        # through the input itself, and the digests cover exactly the input's bytes.
+        # Provider exports must not depend on scratch space: rows and digests are read through the
+        # input itself (no spool, no private copy), and the digests cover exactly the input's bytes.
         import errno
         import hashlib
         from unittest import mock
@@ -386,7 +386,11 @@ class RapidTriageCloudExportTests(unittest.TestCase):
                 encoding="utf-8",
             )
             no_space = OSError(errno.ENOSPC, "No space left on device")
-            with mock.patch("tempfile.SpooledTemporaryFile", side_effect=no_space):
+            scratch = {
+                name: mock.Mock(side_effect=no_space)
+                for name in ("TemporaryFile", "NamedTemporaryFile", "SpooledTemporaryFile", "TemporaryDirectory", "mkstemp", "mkdtemp")
+            }
+            with mock.patch.multiple("tempfile", tempdir=str(root / "no-scratch"), **scratch):
                 records = list(CloudExportProvider().collect(root))
 
             archive_row = next(record for record in records if record.artifact_type == "cloud-export-archive")

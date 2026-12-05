@@ -12,6 +12,7 @@ from __future__ import annotations
 import contextlib
 import csv
 import hashlib
+import json
 import tempfile
 import unittest
 from io import BytesIO
@@ -180,6 +181,9 @@ class SrumEsePageCompletenessTests(unittest.TestCase):
         self.assertFalse(info["ese_header"]["header_readable"])
         self.assertEqual(info["native_ese_catalog"]["decode_status"], "unreadable")
         self.assertEqual([record for record in records if record.artifact_type == "srum-schema-row"], [])
+        dumped = json.dumps([record.details for record in records], default=str)
+        for leaked in ("Errno", "No such file", "rapidtriage-source"):
+            self.assertNotIn(leaked, dumped)
 
     def test_missing_table_root_page_is_a_partial_decode_with_loss_location(self) -> None:
         original = _minimal_ese_database_with_catalog()

@@ -167,12 +167,15 @@ class KakaoTalkWindowsProvider:
                 records.extend(collect_registry_crypto_material(source))
                 records.extend(collect_registry_user_id_candidates(source))
                 records.extend(collect_registry_kakao_candidates(source))
-            memory_paths = list(find_memory_sources(root))
-            for memory_path in memory_paths:
+            # A dump refused as changed feeds nothing else, like a refused registry source.
+            memory_paths = []
+            for memory_path in find_memory_sources(root):
                 try:
                     records.extend(collect_memory_kakao_candidates(memory_path))
                 except ChangedDuringCollectionError:
                     yield changed_source_record(self.name, memory_path.resolve())
+                    continue
+                memory_paths.append(memory_path)
             yield from records
             summary = build_kakaotalk_windows_summary(root, records)
             if summary is not None:
