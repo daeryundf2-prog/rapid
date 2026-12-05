@@ -339,51 +339,17 @@ describe("처리 계획표 (RunPlanTable)", () => {
     expect(useAppStore.getState().notice?.text).toContain("거부");
   });
 
-  it("모두 취소 / 지금까지로 마치기 post cancel_all / finish and explain when they cannot", async () => {
+  it("a finished run's row × buttons say the run is not running and send nothing", () => {
     const calls = installFetch({
       "/plan/control": () => jsonResponse({ accepted: [], rejected: [], plan: fixture() }, 202),
     });
-    // 모두 취소 asks first: declining sends nothing.
-    const confirm = vi.fn(() => false);
-    vi.stubGlobal("confirm", confirm);
-    const { unmount } = renderWithClient(<RunPlanTable runId={RUN} plan={fixture()} />);
-    fireEvent.click(screen.getByRole("button", { name: "모두 취소" }));
-    expect(confirm).toHaveBeenCalledWith(expect.stringContaining("남은 처리를 모두 취소할까요"));
-    expect(calls).toHaveLength(0);
-    confirm.mockReturnValue(true);
-    fireEvent.click(screen.getByRole("button", { name: "모두 취소" }));
-    await waitFor(() => expect(calls[0]?.body).toEqual({ action: "cancel_all" }));
-    await waitFor(() =>
-      expect(
-        screen.getByRole("button", { name: "지금까지로 마치기" }).getAttribute("aria-disabled"),
-      ).toBeNull(),
-    );
-    fireEvent.click(screen.getByRole("button", { name: "지금까지로 마치기" }));
-    await waitFor(() => expect(calls[1]?.body).toEqual({ action: "finish" }));
-    unmount();
-
-    // Nothing queued: 마치기 has nothing to cancel.
-    const noQueue = fixture();
-    noQueue.counts.tasks.queued = 0;
-    const view = renderWithClient(<RunPlanTable runId={RUN} plan={noQueue} />);
-    expect(
-      screen.getByRole("button", { name: "지금까지로 마치기" }).getAttribute("data-disabled-reason"),
-    ).toBe("대기 중인 태스크가 없습니다");
-    view.unmount();
-
-    // A finished run: every control says the run is not running.
     renderWithClient(<RunPlanTable runId={RUN} plan={fixture({ run_status: "completed" })} />);
-    for (const name of [
-      "모두 취소",
-      "지금까지로 마치기",
-      "이벤트 로그 그룹 취소",
-      "웹 브라우저 그룹 건너뛰기",
-    ]) {
+    for (const name of ["이벤트 로그 그룹 취소", "웹 브라우저 그룹 건너뛰기"]) {
       expect(screen.getByRole("button", { name }).getAttribute("data-disabled-reason")).toBe(
         "실행 중인 런이 아닙니다",
       );
     }
-    expect(calls).toHaveLength(2);
+    expect(calls).toHaveLength(0);
   });
 
   it("announces a finished group once (polite) and refreshes the tree and artifact pages", () => {

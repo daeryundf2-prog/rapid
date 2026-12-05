@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { SourceMetadata, SourcePreview } from "../../../api/viewer";
 import type { GridRow } from "../../../contracts/collection";
 import { EMPTY_CATALOG_FOR_TESTS, setCatalog } from "../../flags/catalog";
 import { useGridLocalStore } from "../../grid/adapter";
@@ -104,6 +105,34 @@ describe("MetaView label collisions (review B2-8)", () => {
     const dts = Array.from(document.querySelectorAll("dt")).map((dt) => dt.textContent);
     expect(dts).toContain("앱 이름 (application_name)");
     expect(dts).toContain("앱 이름 (app_name)");
+  });
+});
+
+describe("MetaView directory source", () => {
+  it("renders a directory whose preview and metadata both carry size null without a size line", () => {
+    const fields = {
+      path: "C:/e/Users",
+      name: "Users",
+      extension: "",
+      size: null,
+      modified_at: "2026-01-01T00:00:00Z",
+      mime_type: "inode/directory",
+      is_directory: true,
+    };
+    render(
+      <MetaView
+        target={{ ref: row({}).ref, runId: "r1", sourcePath: "C:/e/Users" }}
+        preview={{ ...fields, preview_type: "directory" } as unknown as SourcePreview}
+        metadata={{ ...fields, created_at: fields.modified_at } as unknown as SourceMetadata}
+        metadataError={null}
+        hashBusy={false}
+        row={row({})}
+        sessionMarks={[]}
+        onComputeHash={() => {}}
+        onOpenHex={() => undefined}
+      />,
+    );
+    expect(screen.queryByText("크기")).toBeNull();
   });
 });
 

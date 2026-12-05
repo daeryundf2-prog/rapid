@@ -148,7 +148,6 @@ const apiById: Record<string, string[]> = {
   "case-memo-card.button.remove-mutate": [`DELETE ${caseApi}/notes/{noteId}`],
   "case-memo-card.button.button-primary": [`POST ${caseApi}/notes`],
   "evidence-hash-button.button.rehash-mutate": [`POST ${caseApi}/evidence/{citationId}/hash`],
-  "seal-details.button.rehash-mutate": [`POST ${caseApi}/evidence/{citationId}/hash`],
   "note-panel": get("review-history"),
   "integrity-seal": [`GET ${caseApi}`],
   "related-media": get("related-media"),

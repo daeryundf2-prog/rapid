@@ -611,7 +611,7 @@ export function ProcessPage() {
           </div>
         ) : null}
       </section>
-      {plan.data ? <RunPlanTable key={runId} runId={runId} plan={plan.data} controls={false} /> : null}
+      {plan.data ? <RunPlanTable key={runId} runId={runId} plan={plan.data} /> : null}
       {!plan.data && plan.error && !(plan.error instanceof ApiError && plan.error.status === 404) ? (
         // A run written before R4 has no plan (404 → the step list alone); any other failure is said.
         <p className="run-plan-stale" role="status" data-testid="run-plan-error">

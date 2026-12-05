@@ -3,8 +3,8 @@
  * Group rows: progress bar + "3/5 태스크", state, row counts, duration and one × button (건너뛰기
  * while every remaining task is queued, 취소 while one runs). Task rows: state, rows (live
  * `rows_so_far` and a ticking elapsed clock while running), duration, message, the reason of a
- * partial / cancelled / skipped task, and their own × button. "모두 취소" and "지금까지로 마치기"
- * sit above the table. Keyboard: ↑/↓ move, →/← expand / collapse (or go to child / parent),
+ * partial / cancelled / skipped task, and their own × button. Run-wide 모두 취소 / 지금까지로 마치기
+ * live on the 처리 run card. Keyboard: ↑/↓ move, →/← expand / collapse (or go to child / parent),
  * Enter / Space toggle, Home / End.
  */
 
@@ -25,8 +25,7 @@ import {
 } from "../../api/runPlan";
 import { normalizeRunStatus } from "../../api/runs";
 import { RUNS_QUERY_KEY } from "../../api/runsProgress";
-import { FINISHED_TASK_REASON, NO_QUEUED_REASON, NOT_RUNNING_REASON } from "../../commands/builtin";
-import { CANCEL_ALL_CONFIRM, confirmAction } from "../../commands/reasons";
+import { FINISHED_TASK_REASON, NOT_RUNNING_REASON } from "../../commands/builtin";
 import { StatusBadge, statusLabel } from "../../components/Badge";
 import { Icon } from "../../icons";
 import { formatElapsed } from "../../shell/StatusBar";
@@ -148,16 +147,7 @@ function errorText(error: unknown): string {
   return error instanceof ApiError || error instanceof Error ? error.message : String(error);
 }
 
-export function RunPlanTable({
-  runId,
-  plan,
-  controls = true,
-}: {
-  runId: string;
-  plan: RunPlan;
-  /** Show "모두 취소" / "지금까지로 마치기" above the table (the 처리 run card carries its own). */
-  controls?: boolean;
-}) {
+export function RunPlanTable({ runId, plan }: { runId: string; plan: RunPlan }) {
   const queryClient = useQueryClient();
   const { timezone } = useTimezone();
   const runStatus = normalizeRunStatus(plan.run_status);
@@ -189,10 +179,8 @@ export function RunPlanTable({
   const startMs = startedMs(plan.started_at);
   const elapsedMs = runActive && Number.isFinite(startMs) ? now - startMs : (plan.elapsed_ms ?? Number.NaN);
   const summary = planSummaryText(plan, { started, elapsed: durationText(elapsedMs) });
-  const queued = plan.counts.tasks.queued;
 
   const send = async (action: PlanControlAction, targets: PlanTarget[] | undefined, what: string) => {
-    if (action === "cancel_all" && !confirmAction(CANCEL_ALL_CONFIRM)) return;
     setBusy(true);
     try {
       // An in-flight plan poll that resolves after the reply would put the old plan back.
@@ -316,9 +304,6 @@ export function RunPlanTable({
     if (handled) event.preventDefault();
   };
 
-  const cancelAllReason = runActive ? undefined : NOT_RUNNING_REASON;
-  const finishReason = !runActive ? NOT_RUNNING_REASON : queued === 0 ? NO_QUEUED_REASON : undefined;
-
   return (
     <section className="stage-section process-plan run-plan" aria-labelledby="run-plan-title">
       <div className="process-plan-head">
@@ -331,32 +316,6 @@ export function RunPlanTable({
         <p className="run-plan-stale" data-testid="run-plan-stale">
           응답 없음 · 런 프로세스의 신호가 90초 넘게 없습니다
         </p>
-      ) : null}
-      {controls ? (
-        <div className="analysis-actions run-plan-controls">
-          <DisabledReason reason={busy ? "요청을 보내는 중입니다" : cancelAllReason}>
-            <button
-              type="button"
-              className="button"
-              data-testid="run-plan-cancel-all"
-              onClick={() => void send("cancel_all", undefined, "모두 취소")}
-            >
-              <Icon name="stop" />
-              <span>모두 취소</span>
-            </button>
-          </DisabledReason>
-          <DisabledReason reason={busy ? "요청을 보내는 중입니다" : finishReason}>
-            <button
-              type="button"
-              className="button"
-              data-testid="run-plan-finish"
-              onClick={() => void send("finish", undefined, "지금까지로 마치기")}
-            >
-              <Icon name="check" />
-              <span>지금까지로 마치기</span>
-            </button>
-          </DisabledReason>
-        </div>
       ) : null}
       <p id="run-plan-scroll-help" className="process-plan-tally">
         표를 가로로 이동하려면 Shift + ←/→

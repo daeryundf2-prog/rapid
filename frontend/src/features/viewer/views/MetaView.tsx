@@ -1120,7 +1120,8 @@ export function MetaView({
               <dd className="mono viewer-break">{preview.container_path}</dd>
             </>
           ) : null}
-          {fileSize !== undefined ? (
+          {/* A directory's metadata and preview carry `size: null` (runops directory metadata). */}
+          {fileSize != null ? (
             <>
               <dt>크기</dt>
               <dd>{`${fileSize.toLocaleString("ko-KR")}바이트`}</dd>

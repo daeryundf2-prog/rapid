@@ -61,7 +61,6 @@ describe("sealState (F8)", () => {
     for (const status of ["not-requested", "interrupted"]) {
       const seal = sealState([evidence({ hash_status: status })]);
       expect(seal.kind).toBe("unverified");
-      expect(seal.rehashable).toHaveLength(1);
       expect(seal.pending).toHaveLength(1);
     }
   });
@@ -73,7 +72,6 @@ describe("sealState (F8)", () => {
     ]);
     expect(seal.kind).toBe("hashing");
     expect(seal.pending).toEqual([]);
-    expect(seal.rehashable.map((item) => item.citation_id)).toEqual(["b"]);
   });
 
   it("is 대조 일치 only when every item matched, stamped with the SHA-256 prefix", () => {
@@ -110,7 +108,6 @@ describe("sealState (F8)", () => {
     const only = sealState([folder]);
     expect(only.kind).toBe("unverified");
     expect(only.unhashable).toEqual([folder]);
-    expect(only.rehashable).toEqual([]);
     expect(unhashableSentence(only)).toContain("폴더 증거 1건은 해시가 없습니다");
     // A folder next to a matched file keeps the seal at 미검증, with no stamp.
     const mixed = sealState([

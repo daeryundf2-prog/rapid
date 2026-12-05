@@ -8,7 +8,6 @@ import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useEffect } from "react";
 import { getRunTree } from "../api/runs";
 import { useRunOutputsReady, useRunsPoll } from "../api/runsProgress";
-import { CommandButton } from "../commands/CommandButton";
 import { lazyFeature } from "../components/lazyFeature";
 import { WaitPanel } from "../components/WaitPanel";
 import { AnalysisProgressChip } from "../features/analysis/AnalysisProgressChip";
@@ -52,30 +51,21 @@ const ReviewPanel = lazyFeature(() =>
 );
 const IntakePane = lazyFeature(() => import("./IntakePane").then((m) => m.IntakePane));
 
-/** S4 tree for the routed case; an explicit empty state otherwise. */
+/** S4 tree for the routed case (Layout mounts the tree column only while a case is open). */
 function TreeSlot() {
   const { route } = useRoute();
-  if (route.runId) {
-    switch (stageOf(route)) {
-      case "process":
-        return <ProcessPanel />;
-      case "review":
-        return <ReviewPanel />;
-      case "report":
-        return <ReportPanel />;
-      default:
-        // 접수 and 탐색: the domain tree (증거 소스 first).
-        return <EvidenceTree runId={route.runId} />;
-    }
+  if (!route.runId) return null;
+  switch (stageOf(route)) {
+    case "process":
+      return <ProcessPanel />;
+    case "review":
+      return <ReviewPanel />;
+    case "report":
+      return <ReportPanel />;
+    default:
+      // 접수 and 탐색: the domain tree (증거 소스 first).
+      return <EvidenceTree runId={route.runId} />;
   }
-  return (
-    <div className="pane-empty-block">
-      <p className="pane-empty">열린 케이스가 없습니다.</p>
-      <CommandButton command="case.create" label="케이스 만들기…" />
-      <CommandButton command="case.switch" label="케이스 열기…" />
-      <CommandButton command="case.run-dialog" />
-    </div>
-  );
 }
 
 function FilesSlot({
@@ -108,11 +98,7 @@ function FilesSlot({
         : explorer
           ? "파일 시스템은 런이 끝나면 열립니다."
           : "파일 목록은 파일 인벤토리 단계가 끝나면 열립니다.";
-      return (
-        <p className="pane-empty live-files-wait" role="status">
-          {message}
-        </p>
-      );
+      return <p className="pane-empty live-files-wait">{message}</p>;
     }
   }
   return explorer ? <FsExplorerLayout>{children}</FsExplorerLayout> : children;
