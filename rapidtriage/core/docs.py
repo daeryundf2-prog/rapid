@@ -4,6 +4,7 @@ import datetime as dt
 import email
 import hashlib
 import json
+import lzma
 import os
 import platform
 import posixpath
@@ -1106,6 +1107,18 @@ def _check_zip_member_limits(
 
 
 OFFICE_SECRET_NOTICE = "비밀값이 있어 추적 삭제·셀 위치를 구분해 표시하지 않습니다(삭제된 텍스트 포함)"
+OFFICE_UNMASKED_SECRET_NOTICE = (
+    "비밀값으로 보이는 값이 있어 추적 삭제·셀 위치를 구분해 표시하지 않습니다(삭제된 텍스트 포함). 그 값이 가려지지 않았을 수 있습니다"
+)
+# WHY: carved or partly recovered Office evidence often holds one unreadable ZIP member (malformed or DTD XML, an
+# unknown encoding, a bad CRC or LZMA stream, an unsupported compression method, an encryption flag); when only the
+# labelled layout reads it, the document keeps main's flat text instead of losing all of it. The size limit and a
+# file changing during collection still fail the extraction.
+OFFICE_UNREADABLE_PART_ERRORS = (
+    ET.ParseError, ValueError, LookupError, OSError, NotImplementedError, RuntimeError,
+    zipfile.BadZipFile, zlib.error, lzma.LZMAError, EOFError,
+)
+OFFICE_EXTRACTION_STOP_ERRORS = (TextExtractionTooLarge, collection_index.ChangedDuringCollectionError)
 OFFICE_FLAT_TEXT_PARTS = {
     "docx": ("word/document.xml",),
     "pptx": ("ppt/slides/slide",),
@@ -1139,13 +1152,22 @@ def _extract_office_open_xml_text(
     limits = {"max_member_bytes": max_member_bytes, "max_total_bytes": max_total_bytes, "max_member_count": max_member_count}
     with collection_index.open_content(path) as stream, zipfile.ZipFile(stream) as archive:
         flat = _office_flat_text(archive, kind, **limits)
-        office = _office_layout(archive, kind, include_layout=include_layout, **limits)
+        try:
+            office = _office_layout(archive, kind, include_layout=include_layout, **limits)
+        except OFFICE_EXTRACTION_STOP_ERRORS:
+            raise
+        except OFFICE_UNREADABLE_PART_ERRORS:
+            office = _OfficeText(flat, flat, [])
     readings = (flat, *office.readings)
     if not is_secret_store_path(path) and any(_reveals_secret(path, text) for text in readings):
         # WHY: run boundaries split or glue secret evidence differently in each reading order, so a document
         # holding a secret in any of them is shown as the flat text, redacted exactly as before the labels.
         masked = redact_document_text(path, flat)
-        return (f"{OFFICE_SECRET_NOTICE}\n\n{masked}" if include_layout else masked), masked != flat
+        if not include_layout:
+            return masked, masked != flat
+        # WHY: when only another reading order shows the secret, the flat redaction may leave that evidence visible.
+        notice = OFFICE_SECRET_NOTICE if masked != flat else OFFICE_UNMASKED_SECRET_NOTICE
+        return f"{notice}\n\n{masked}", masked != flat
     return (office.preview if include_layout else office.search), False
 
 
@@ -1440,7 +1462,6 @@ def _xlsx_sheet_parts(
     not). Worksheet parts the workbook does not list follow, labelled by part name.
     """
     sheets: list[tuple[str, str]] = []
-    listed: set[str] = set()
     if XLSX_WORKBOOK in members and XLSX_WORKBOOK_RELS in members:
         _check_zip_member_limits(
             archive,
@@ -1449,25 +1470,40 @@ def _xlsx_sheet_parts(
             max_total_bytes=max_total_bytes,
             max_member_count=max_member_count,
         )
-        targets: dict[str, str] = {}
-        for rel in safe_xml_fromstring(archive.read(XLSX_WORKBOOK_RELS)).iterfind("{*}Relationship"):
-            target = rel.get("Target") or ""
-            if rel.get("TargetMode") == "External" or not (rel.get("Type") or "").endswith("/worksheet") or not target:
-                continue
-            # WHY: The workbook format resolves relative worksheet targets from xl/ and absolute ones from the ZIP root.
-            part = posixpath.normpath(target[1:] if target.startswith("/") else posixpath.join("xl", target))
-            targets[rel.get("Id") or ""] = part
-        for sheet in safe_xml_fromstring(archive.read(XLSX_WORKBOOK)).iterfind("./{*}sheets/{*}sheet"):
-            rel_id = next((value for key, value in sheet.attrib.items() if key.startswith("{") and key.endswith("}id")), "")
-            part = targets.get(rel_id, "")
-            if part in members and part not in listed:
-                sheets.append((sheet.get("name") or part, part))
-                listed.add(part)
+        try:
+            sheets = _xlsx_listed_sheets(archive, members)
+        except OFFICE_EXTRACTION_STOP_ERRORS:
+            raise
+        except OFFICE_UNREADABLE_PART_ERRORS:
+            # WHY: a damaged workbook index in recovered evidence loses only sheet names and order; worksheets follow by part name.
+            sheets = []
+    listed = {part for _, part in sheets}
     extra = sorted(
         (name for name in members if re.fullmatch(r"xl/worksheets/[^/]+\.xml", name) and name not in listed),
         key=_part_order,
     )
     return [*sheets, *((name, name) for name in extra)]
+
+
+def _xlsx_listed_sheets(archive: zipfile.ZipFile, members: set[str]) -> list[tuple[str, str]]:
+    """``(sheet name, part)`` for each workbook sheet whose relationship names a part in the archive."""
+    targets: dict[str, str] = {}
+    for rel in safe_xml_fromstring(archive.read(XLSX_WORKBOOK_RELS)).iterfind("{*}Relationship"):
+        target = rel.get("Target") or ""
+        if rel.get("TargetMode") == "External" or not (rel.get("Type") or "").endswith("/worksheet") or not target:
+            continue
+        # WHY: The workbook format resolves relative worksheet targets from xl/ and absolute ones from the ZIP root.
+        part = posixpath.normpath(target[1:] if target.startswith("/") else posixpath.join("xl", target))
+        targets[rel.get("Id") or ""] = part
+    sheets: list[tuple[str, str]] = []
+    listed: set[str] = set()
+    for sheet in safe_xml_fromstring(archive.read(XLSX_WORKBOOK)).iterfind("./{*}sheets/{*}sheet"):
+        rel_id = next((value for key, value in sheet.attrib.items() if key.startswith("{") and key.endswith("}id")), "")
+        part = targets.get(rel_id, "")
+        if part in members and part not in listed:
+            sheets.append((sheet.get("name") or part, part))
+            listed.add(part)
+    return sheets
 
 
 def _extract_open_document_text(

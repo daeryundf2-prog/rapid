@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import json
+import struct
 import tempfile
 import unittest
 import zipfile
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import date, datetime, timezone
 from decimal import Decimal
 from pathlib import Path
@@ -72,6 +73,37 @@ def write_minimal_xlsx(path: Path, text: str) -> None:
 
 
 XLSX_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+XLSX_RELS_PART = "xl/_rels/workbook.xml.rels"
+
+
+def damage_zip_member(path: Path, member: str, *, method: int | None = None, flags: int | None = None) -> None:
+    """Rewrite ``member``'s compression method or flag bits in the ZIP central directory, where zipfile reads them."""
+    data = bytearray(path.read_bytes())
+    at = data.find(b"PK\x01\x02")
+    while at != -1:
+        name_length = struct.unpack_from("<H", data, at + 28)[0]
+        if data[at + 46 : at + 46 + name_length] == member.encode():
+            if method is not None:
+                struct.pack_into("<H", data, at + 10, method)
+            if flags is not None:
+                struct.pack_into("<H", data, at + 8, flags)
+        at = data.find(b"PK\x01\x02", at + 4)
+    path.write_bytes(bytes(data))
+
+
+def damage_lzma_member(path: Path, member: str) -> None:
+    """Rewrite ``path`` with ``member`` LZMA-compressed and its LZMA properties invalid, so inflating it fails."""
+    with zipfile.ZipFile(path) as archive:
+        members = {name: archive.read(name) for name in archive.namelist()}
+    with zipfile.ZipFile(path, "w") as archive:
+        for name, data in members.items():
+            archive.writestr(name, data, compress_type=zipfile.ZIP_LZMA if name == member else zipfile.ZIP_STORED)
+        info = archive.getinfo(member)
+    raw = bytearray(path.read_bytes())
+    # WHY: a ZIP LZMA member's data starts with a 2-byte version and 2-byte size before its 5-byte properties.
+    start = info.header_offset + 30 + len(info.filename.encode()) + len(info.extra) + 4
+    raw[start : start + 5] = b"\xff" * 5
+    path.write_bytes(bytes(raw))
 
 
 def write_xlsx_workbook(path: Path, shared: list[str], sheets: list[tuple[str, str, str]]) -> None:
@@ -116,6 +148,9 @@ def recovery_key(number: int) -> str:
 
 
 SECRET_NOTICE = "비밀값이 있어 추적 삭제·셀 위치를 구분해 표시하지 않습니다(삭제된 텍스트 포함)"
+UNMASKED_SECRET_NOTICE = (
+    "비밀값으로 보이는 값이 있어 추적 삭제·셀 위치를 구분해 표시하지 않습니다(삭제된 텍스트 포함). 그 값이 가려지지 않았을 수 있습니다"
+)
 # WHY: the evidence extraction before tracked-change and cell labels joined every non-blank XML text node of these parts with a space.
 PRE_LAYOUT_PARTS = {"docx": ("word/document.xml",), "pptx": ("ppt/slides/slide",), "xlsx": ("xl/sharedStrings.xml", "xl/worksheets/sheet")}
 
@@ -334,6 +369,102 @@ class RapidTriageDocsTests(unittest.TestCase):
             ],
         )
 
+    def test_xlsx_text_survives_a_damaged_workbook_index(self) -> None:
+        sheet = '<worksheet><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Wire ZEBRA9931</t></is></c></row></sheetData></worksheet>'
+        workbook = f'<workbook xmlns:r="{XLSX_REL}"><sheets><sheet name="Ledger" r:id="rId1"/></sheets></workbook>'
+        rels = f'<Relationships><Relationship Id="rId1" Type="{XLSX_REL}/worksheet" Target="worksheets/sheet1.xml"/></Relationships>'
+        dtd = '<?xml version="1.0"?><!DOCTYPE r [<!ENTITY a "b">]>'
+        cases: dict[str, tuple[str, str, Callable[[Path], None] | None]] = {
+            "malformed relationships": (workbook, "<Relationships><broken", None),
+            "malformed workbook": ("<workbook><nope", rels, None),
+            "DTD in relationships": (workbook, f"{dtd}<Relationships/>", None),
+            "DTD in workbook": (f"{dtd}{workbook}", rels, None),
+            "empty relationships": (workbook, "", None),
+            "workbook in an unknown encoding": (f'<?xml version="1.0" encoding="x-unknown"?>{workbook}', rels, None),
+            # WHY: the stored member is written as given; flipping its bytes after the CRC was recorded corrupts only it.
+            "relationships failing their CRC": (
+                workbook, rels.replace("rId1", "rIdX"), lambda path: path.write_bytes(path.read_bytes().replace(b"rIdX", b"rId1")),
+            ),
+            "relationships flagged as encrypted": (workbook, rels, lambda path: damage_zip_member(path, XLSX_RELS_PART, flags=1)),
+            "workbook with an unsupported compression method": (
+                workbook, rels, lambda path: damage_zip_member(path, "xl/workbook.xml", method=99),
+            ),
+            "workbook with damaged LZMA properties": (workbook, rels, lambda path: damage_lzma_member(path, "xl/workbook.xml")),
+        }
+        for name, (workbook_xml, rels_xml, damage) in cases.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as temp:
+                path = Path(temp) / "ledger.xlsx"
+                with zipfile.ZipFile(path, "w") as archive:
+                    archive.writestr("xl/workbook.xml", workbook_xml)
+                    archive.writestr(XLSX_RELS_PART, rels_xml)
+                    archive.writestr("xl/worksheets/sheet1.xml", sheet)
+                if damage is not None:
+                    damage(path)
+
+                self.assertEqual(extract_text(path, "xlsx"), "Wire ZEBRA9931")
+                self.assertEqual(
+                    extract_redacted_text(path, "xlsx", include_layout=True), ("xl/worksheets/sheet1.xml\nA1: Wire ZEBRA9931", False),
+                )
+                result = run_docs_search(Path(temp), ["zebra9931"])
+                self.assertEqual([candidate["text_status"] for candidate in result["candidates"]], ["ok"])
+                self.assertEqual([hit["matched_keywords"] for hit in result["results"]], [["zebra9931"]])
+
+    def test_xlsx_part_only_the_layout_reads_is_unreadable_keeps_the_flat_text(self) -> None:
+        sheet = '<worksheet><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>{}</t></is></c></row></sheetData></worksheet>'
+        workbook = f'<workbook xmlns:r="{XLSX_REL}"><sheets><sheet name="Odd" r:id="rId1"/></sheets></workbook>'
+        cases: dict[str, tuple[str, str, Callable[[Path], None] | None]] = {
+            "malformed worksheet without the sheet prefix": ("worksheets/data.xml", "<worksheet><broken", None),
+            "worksheet without the sheet prefix declaring a DTD": (
+                "worksheets/data.xml", '<?xml version="1.0"?><!DOCTYPE w [<!ENTITY a "b">]><worksheet/>', None,
+            ),
+            "worksheet without the sheet prefix in a multi-byte legacy encoding": (
+                "worksheets/data.xml", '<?xml version="1.0" encoding="euc-kr"?><worksheet/>', None,
+            ),
+            "worksheet without the sheet prefix flagged as encrypted": (
+                "worksheets/data.xml", "<worksheet/>", lambda path: damage_zip_member(path, "xl/worksheets/data.xml", flags=1),
+            ),
+            "worksheet without the sheet prefix with an unsupported compression method": (
+                "worksheets/data.xml", "<worksheet/>", lambda path: damage_zip_member(path, "xl/worksheets/data.xml", method=99),
+            ),
+            "worksheet without the sheet prefix with damaged LZMA properties": (
+                "worksheets/data.xml", "<worksheet/>", lambda path: damage_lzma_member(path, "xl/worksheets/data.xml"),
+            ),
+            "relationship naming a non-XML member": ("media/image1.png", "\x89PNG\r\n\x1a\n\x00\x00", None),
+        }
+        for name, (target, data, damage) in cases.items():
+            for text, masked in (("Wire ZEBRA9931", False), (f"Key {RECOVERY_KEY}", True)):
+                with self.subTest(name, masked=masked), tempfile.TemporaryDirectory() as temp:
+                    path = Path(temp) / "ledger.xlsx"
+                    with zipfile.ZipFile(path, "w") as archive:
+                        archive.writestr("xl/workbook.xml", workbook)
+                        archive.writestr(
+                            XLSX_RELS_PART,
+                            f'<Relationships><Relationship Id="rId1" Type="{XLSX_REL}/worksheet" Target="{target}"/></Relationships>',
+                        )
+                        archive.writestr(f"xl/{target}", data)
+                        archive.writestr("xl/worksheets/sheet1.xml", sheet.format(text))
+                    if damage is not None:
+                        damage(path)
+                    flat = redact_document_text(path, pre_layout_text(path, "xlsx"))
+
+                    self.assertEqual(extract_redacted_text(path, "xlsx"), (flat, masked))
+                    preview = f"{SECRET_NOTICE}\n\n{flat}" if masked else flat
+                    self.assertEqual(extract_redacted_text(path, "xlsx", include_layout=True), (preview, masked))
+                    self.assertEqual(extract_document_text(path, "xlsx").status, "ok")
+                    if masked:
+                        self.assertNotIn(RECOVERY_GROUPS[3], flat)
+
+    def test_office_file_changing_during_collection_is_not_hidden_by_the_layout_fallback(self) -> None:
+        from rapidtriage.core.collection_index import ChangedDuringCollectionError
+
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "ledger.xlsx"
+            write_xlsx_workbook(path, ["Payee"], [("Ledger", "worksheets/sheet1.xml", '<row><c r="A1" t="s"><v>0</v></c></row>')])
+            for target in ("_xlsx_listed_sheets", "_office_layout"):
+                with self.subTest(target), patch(f"rapidtriage.core.docs.{target}", side_effect=ChangedDuringCollectionError(path)):
+                    with self.assertRaises(ChangedDuringCollectionError):
+                        extract_text(path, "xlsx")
+
     def test_xlsx_extraction_without_worksheets_searches_shared_strings(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             path = Path(tmp_dir) / "strings.xlsx"
@@ -466,8 +597,12 @@ class RapidTriageDocsTests(unittest.TestCase):
                 flat = pre_layout_text(path, "docx")
                 expected = redact_document_text(path, flat)
                 # WHY: the flat evidence text and its redaction flag are exactly those of the extraction before
-                # the labels; the notice explains why the layout is not shown, it does not claim a masked value.
-                self.assertEqual(extract_redacted_text(path, "docx", include_layout=True), (f"{SECRET_NOTICE}\n\n{expected}", expected != flat))
+                # the labels; the notice explains why the layout is not shown and, when the flat redaction
+                # changed nothing, that the value it found may still be visible.
+                notice = SECRET_NOTICE if expected != flat else UNMASKED_SECRET_NOTICE
+                if name == "key split mid-group by a run boundary":
+                    self.assertEqual(expected, flat)
+                self.assertEqual(extract_redacted_text(path, "docx", include_layout=True), (f"{notice}\n\n{expected}", expected != flat))
                 self.assertEqual(extract_redacted_text(path, "docx"), (expected, expected != flat))
                 self.assertEqual(extract_document_text(path, "docx").text, expected)
 

@@ -665,6 +665,16 @@
   bounds stay inside the histogram's 1980–2100 window, and the media-image artifact JSON
   records the default hash profile.
 
+- Third integration review (rvf-215b) follow-ups: an XLSX whose workbook index
+  (`xl/workbook.xml` or `xl/_rels/workbook.xml.rels`) is malformed, declares a DTD, uses
+  an unknown encoding, fails its CRC, has a damaged LZMA stream, or carries an unsupported
+  compression method or encryption flag keeps its worksheet text, labelled by part name,
+  instead of failing the whole document; when another part only the labelled layout
+  reads is unreadable the same way, the document keeps main's flat text. When a secret
+  is found only in another reading order and the flat redaction masks nothing, the notice says
+  "비밀값으로 보이는 값이 있어 … 그 값이 가려지지 않았을 수 있습니다" instead of claiming a
+  secret was handled.
+
 - Integration review compatibility: preserve all three digests for in-root audio
   aliases, carry review decisions on the same partial EVTX record after the display
   time correction (including full-detail citation and analyst pivot fields), and
