@@ -14,7 +14,7 @@ import type { ReviewStatus } from "../../contracts/collection";
 import { Icon } from "../../icons";
 import { useTimezone } from "../../state/hooks";
 import { useAppStore } from "../../state/store";
-import { toZonedInput, zonedInputToBound, zoneShort } from "../../utils/time";
+import { zoneName } from "../../utils/time";
 import { type Grade, useCatalog } from "../flags/catalog";
 import { REVIEW_LABELS } from "../grid/columns/common";
 import { DEFAULT_PRESET, DENSITY_LABELS, type Density, type GridPreset, PRESET_LABELS } from "../grid/types";
@@ -30,6 +30,7 @@ import {
   type TimeRange,
 } from "./conditionMemory";
 import { useConditionPanel } from "./conditionPanel";
+import { FilterDateTime } from "./FilterDateTime";
 import { activeChips, type FilterChip, hasActiveFilters, removeChip, timeRangeText } from "./filterModel";
 import { type FilterReport, useFilterStore } from "./filterStore";
 import { orderedRange } from "./rowConditions";
@@ -39,6 +40,7 @@ import { typeOptionsFor } from "./typeLabels";
 const STATUS_ORDER: ReviewStatus[] = ["relevant", "needs-review", "excluded", "include-in-report"];
 const COMMIT_DEBOUNCE_MS = 250;
 const SEARCH_DEBOUNCE_MS = 200;
+const REVERSED_RANGE_MESSAGE = "시작이 종료보다 늦어 두 시각을 바꿔 적용합니다.";
 
 /** Toolbar of a stage (visual-polish S2): 탐색 = full filter popover, 검토 / 보고 = their own controls. */
 export type FilterBarVariant = "explore" | "review" | "report";
@@ -139,46 +141,42 @@ function FilterPopoverBody({ tagListId }: { tagListId: string }) {
   const typeCounts = useFilterStore((s) => s.typeCounts);
   const [typeQuery, setTypeQuery] = useState("");
   const { timezone } = useTimezone();
+  const { reversed } = orderedRange(filters.from, filters.to);
+  useEffect(() => {
+    if (reversed) announce(REVERSED_RANGE_MESSAGE);
+  }, [reversed]);
   const types = [...new Set([...typeOptions, ...filters.types])].sort((a, b) => a.localeCompare(b, "ko"));
   const shownTypes = typeOptionsFor(types, typeCounts, typeQuery);
   return (
     <>
       <fieldset className="popover-section" aria-label="시간 범위">
         {/* The inputs read and show the display zone, like the grid's 시각 column. */}
-        <legend className="popover-title">시간 범위 ({zoneShort(timezone, new Date())})</legend>
+        <legend className="popover-title">시간 범위 ({zoneName(timezone)})</legend>
         <CaseQuickRanges />
         <IncidentRange />
         <RecentRanges onPick={(range) => patch({ from: range.from, to: range.to })} />
         {/* One column (review #10): a datetime field needs the popover's full width. */}
         <div className="filter-range">
-          <label className="filter-field is-stacked">
-            <span className="filter-range-label">시작</span>
-            <input
-              data-testid="filter-popover-body.input.patch"
-              type="datetime-local"
-              aria-label="시작 시각"
-              value={toZonedInput(filters.from, timezone)}
-              max={toZonedInput(filters.to, timezone) || undefined}
-              onChange={(event) => patch({ from: zonedInputToBound(event.target.value, timezone) })}
-            />
-          </label>
-          <label className="filter-field is-stacked">
-            <span className="filter-range-label">종료</span>
-            <input
-              data-testid="filter-popover-body.input.patch-2"
-              type="datetime-local"
-              aria-label="종료 시각"
-              value={toZonedInput(filters.to, timezone)}
-              min={toZonedInput(filters.from, timezone) || undefined}
-              onChange={(event) => patch({ to: zonedInputToBound(event.target.value, timezone) })}
-            />
-          </label>
+          <FilterDateTime
+            caption="시작"
+            data-testid="filter-popover-body.input.patch"
+            label="시작 시각"
+            value={filters.from}
+            timezone={timezone}
+            max={filters.to}
+            onChange={(from) => patch({ from })}
+          />
+          <FilterDateTime
+            caption="종료"
+            data-testid="filter-popover-body.input.patch-2"
+            label="종료 시각"
+            value={filters.to}
+            timezone={timezone}
+            min={filters.from}
+            onChange={(to) => patch({ to })}
+          />
         </div>
-        {orderedRange(filters.from, filters.to).reversed ? (
-          <p className="filter-empty" role="status">
-            시작이 종료보다 늦어 두 시각을 바꿔 적용합니다(종료 시각은 그 분의 끝까지 포함).
-          </p>
-        ) : null}
+        {reversed ? <p className="filter-empty">{REVERSED_RANGE_MESSAGE}</p> : null}
       </fieldset>
 
       <ClockSection />

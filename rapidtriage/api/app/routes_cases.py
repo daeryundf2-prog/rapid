@@ -22,7 +22,7 @@ from starlette.concurrency import run_in_threadpool
 
 from ...core import telemetry
 from ...core.case_db.base import CaseDatabaseError
-from ...core.case_db.intake import CaseConflictError, CaseNotFoundError
+from ...core.case_db.intake import CaseConflictError, CaseNotFoundError, same_local_path
 from ...core.jobs import ACTIVE_JOB_STATUSES, RunJobStore, RunOutputDirBusy
 from ...core.run.profiles import RUN_PROFILES
 from ...core.telemetry.derive import evidence_input_kind
@@ -37,7 +37,7 @@ from .case_workspace import (
     raw_split_part_count,
     run_brief,
     run_readiness,
-    same_path,
+    same_output_path,
     validate_evidence_kind,
 )
 from .helpers import (
@@ -114,7 +114,7 @@ def _same_output_dir_job(store: RunJobStore, output_dir: str) -> str | None:
         if other.status not in ("queued", "running"):
             continue
         other_dir = job_output_dir(other)
-        if other_dir is not None and same_path(str(other_dir), output_dir):
+        if other_dir is not None and same_output_path(str(other_dir), output_dir):
             return other.run_id
     return None
 
@@ -351,7 +351,7 @@ def build_cases_router(store: RunJobStore, workspace: CaseWorkspace, run_waits: 
         if request.mode not in RUN_PROFILES:
             raise HTTPException(status_code=422, detail=f"알 수 없는 처리 모드입니다: {request.mode}")
         evidence_path = str(evidence["path"])
-        if request.root.strip() and not same_path(request.root.strip(), evidence_path):
+        if request.root.strip() and not same_local_path(request.root.strip(), evidence_path):
             raise HTTPException(status_code=422, detail="런 경로가 증거 경로와 다릅니다")
         root = checked_local_path(evidence_path, label="증거", confine_to_analysis_roots=True)
         if not Path(root).exists():
@@ -367,8 +367,11 @@ def build_cases_router(store: RunJobStore, workspace: CaseWorkspace, run_waits: 
                 / f"{evidence_slug(str(evidence['evidence_number']))}-rapidtriage-run-{request.mode}-{stamp}"
             )
         run_request = run_request_from_body(request, root=root, output_dir=output_dir)
+        processed_root = run_request.approved_root or root
+        if not same_local_path(processed_root, evidence_path):
+            raise HTTPException(status_code=422, detail="런 경로가 증거 경로와 다릅니다")
         try:
-            validate_run_evidence_source(run_request.approved_root or root, run_request.approved_inputs)
+            validate_run_evidence_source(processed_root, run_request.approved_inputs)
         except HTTPException as exc:
             raise HTTPException(status_code=422, detail=f"이 증거는 바로 처리할 수 없습니다: {exc.detail}") from exc
         with submit_lock:
@@ -427,21 +430,23 @@ def build_cases_router(store: RunJobStore, workspace: CaseWorkspace, run_waits: 
         if request.force and not force_reason:
             raise HTTPException(status_code=422, detail="강제 연결 사유를 입력하세요")
         forced = False
+        run_root = job.request.approved_root or job.request.root
         try:
             if (request.evidence_citation_id or "").strip():
                 evidence = intake().get_evidence(case_id, str(request.evidence_citation_id).strip())
                 # The citation's 증거 번호 must name the evidence the run actually processed.
-                run_root = str(job.request.root or "")
-                if not run_root or not same_path(run_root, str(evidence["path"])):
+                if not run_root or not same_local_path(run_root, str(evidence["path"])):
                     if not request.force:
                         raise HTTPException(status_code=422, detail="런 경로가 증거 경로와 다릅니다")
                     forced = True
             else:
                 root = (
-                    checked_local_path(job.request.root, label="런 증거", confine_to_analysis_roots=True)
-                    if job.request.root
+                    checked_local_path(run_root, label="런 증거", confine_to_analysis_roots=True)
+                    if run_root
                     else ""
                 )
+                if root != run_root and not same_local_path(root, run_root):
+                    raise HTTPException(status_code=422, detail="런 경로가 증거 경로와 다릅니다")
                 evidence = intake().find_evidence_by_path(case_id, root) if root else None
                 if evidence is None:
                     number = (request.evidence_number or "").strip()
@@ -467,7 +472,7 @@ def build_cases_router(store: RunJobStore, workspace: CaseWorkspace, run_waits: 
                 run_request=job.request, case=case, evidence=evidence, origin="linked-run", summary=job.summary
             )
             if forced:
-                snapshot["forced_link"] = {"reason": force_reason, "run_root": job.request.root,
+                snapshot["forced_link"] = {"reason": force_reason, "run_root": run_root,
                                            "evidence_path": evidence["path"]}
             # A finished run's output folder is not touched after the fact: the linked snapshot file
             # lives in the workspace (next to the cases DB) and its path is in the audit.
@@ -475,7 +480,7 @@ def build_cases_router(store: RunJobStore, workspace: CaseWorkspace, run_waits: 
             snapshot["file"] = file_path
             audit_params: dict[str, object] = {"snapshot_file": file_path, "snapshot_file_error": file_error}
             if forced:
-                audit_params.update(forced=True, force_reason=force_reason, run_root=job.request.root,
+                audit_params.update(forced=True, force_reason=force_reason, run_root=run_root,
                                     evidence_path=evidence["path"])
             saved = intake().save_snapshot(
                 run_id=job.run_id, case_id=case_id, evidence_citation_id=str(evidence["citation_id"]),

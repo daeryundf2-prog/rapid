@@ -8,11 +8,14 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from types import ModuleType
 from unittest.mock import patch
 
 from rapidtriage.api.app import artifact_filter
 from rapidtriage.api.app.row_conditions import parse_row_conditions
+from rapidtriage.core import native_engines
 from rapidtriage.core.native_accel import extension
+from rapidtriage.core.run import run_tool_build_identity
 from tests.test_console_api_review import (
     HAS_FASTAPI,
     KIND,
@@ -23,6 +26,51 @@ from tests.test_viewer_sort_scan import _PROFILES, fuzz_lines
 
 
 class FilterRetryTests(unittest.TestCase):
+    @unittest.skipUnless(HAS_FASTAPI, "fastapi is required for the artifacts route")
+    def test_old_wheel_filter_api_serves_python_rows_and_audits_fallback(self):
+        opened = []
+
+        class LegacyFilterScan:
+            def __init__(self, path, needle, time_keys, specs):
+                opened.append(path)
+
+            def next_batch(self):
+                return True, []
+
+        legacy = ModuleType("rapidcore_native")
+        legacy.SortKeyScan = object
+        legacy.FilterScan = LegacyFilterScan
+        self.addCleanup(native_engines.warn_fallback_notice.cache_clear)
+        with (
+            tempfile.TemporaryDirectory() as temp,
+            patch("rapidtriage.core.native_accel._EXTENSION", legacy),
+            # WHY: Installed wheels carry no checkout sources to compare with the build digest.
+            patch.object(native_engines, "checkout_source_digest", return_value=None),
+        ):
+            run = ReviewRun(Path(temp), timeline=b'{"events":[]}', files=b"{}", jsonl=b'{"path":"x"}\n{"path":"y"}\n')
+            self.addCleanup(run.client.close)
+            for requested in ("auto", "rust"):
+                with (
+                    self.subTest(requested=requested),
+                    patch.dict(os.environ, RAPIDTRIAGE_VIEWER_SCAN_ENGINE=requested),
+                    patch.dict(artifact_filter._KIND_MATCHES, clear=True),
+                ):
+                    native_engines.warn_fallback_notice.cache_clear()
+                    with self.assertLogs(native_engines.LOGGER, level="WARNING") as notices:
+                        for index, needle in enumerate(("x", "y")):
+                            status, body = run.get("artifacts", f"kind={KIND}&path_contains={needle}&limit=1")
+                            self.assertEqual(status, 200)
+                            rows = body["artifacts"][KIND]["artifacts"]
+                            self.assertEqual([(r["record_index"], r["path"]) for r in rows], [(index, needle)])
+                    self.assertEqual([match.engine for match in artifact_filter._KIND_MATCHES.values()], ["python"] * 2)
+                    engines = run_tool_build_identity()["native_engines"]
+                    audit = next(e for e in engines if e["engine"] == "evtx")["viewer_filter"]
+                    self.assertEqual((audit["requested"], audit["selected"]), (requested, "python"))
+                    self.assertIn("FilterScan", audit["fallback_reason"])
+                    self.assertEqual(len(notices.records), 1)
+                    self.assertIn(audit["fallback_reason"], notices.records[0].getMessage())
+        self.assertEqual(opened, [])
+
     def test_cached_engine_reflects_rows_delivered_before_read_error(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "rows.jsonl"

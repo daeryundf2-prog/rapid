@@ -23,6 +23,10 @@ classifiers = [
 # import site already guards them with try/except or function-local imports.
 dependencies = [
   "fastapi>=0.110",
+  # FastAPI 0.165's built-in telemetry calls opentelemetry._logs.get_logger with the
+  # pre-1.46 signature; opentelemetry-api 1.46.0 (2026-12-04) raises TypeError on every
+  # request. Lift the cap once FastAPI ships a release that supports 1.46.
+  "opentelemetry-api<1.46",
   "uvicorn[standard]>=0.27",
   # triage-flags catalog (rapidtriage/core/triage_rules/catalog/*.yaml) is YAML;
   # imported lazily so the CLI still imports without it.

@@ -611,10 +611,17 @@ export function minuteBound(ms: number): string {
 }
 
 /** A filter bound from a `datetime-local` value read in the display zone; unreadable → undefined. */
-export function zonedInputToBound(value: string, tz: TimezoneChoice): string | undefined {
+export function zonedInputToBound(value: string, tz: TimezoneChoice, current?: string): string | undefined {
   const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(value);
   if (!match) return undefined;
   const [y, mo, d, h, mi] = match.slice(1).map(Number) as [number, number, number, number, number];
+  const currentMs = current ? Date.parse(current) : NaN;
+  if (Number.isFinite(currentMs)) {
+    // WHY: A repeated minute has two readings. Keep the bound's offset if it still matches the wall clock.
+    const offset = tzOffsetMinutes(tz, new Date(currentMs));
+    const candidate = minuteBound(Date.UTC(y, mo - 1, d, h, mi) - offset * 60_000);
+    if (toZonedInput(candidate, tz) === value) return candidate;
+  }
   const ms = wallClockToMs(tz, y, mo, d, h, mi);
   return ms === null ? undefined : minuteBound(ms);
 }

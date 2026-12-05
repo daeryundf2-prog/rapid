@@ -67,6 +67,11 @@
   --focus-width: 2px;
   --focus-offset: 1px;
   --motion: 160ms;
+  --button-press: 80ms;
+  --button-progress: 900ms;
+  --button-edge: var(--line);
+  --button-delete-edge: var(--danger);
+  --button-review-edge: var(--status-excluded);
   --ease: ease-out;
 }
 

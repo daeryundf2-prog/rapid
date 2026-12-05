@@ -1,4 +1,4 @@
-import { mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
@@ -54,6 +54,19 @@ test("Q-F1: one 조건 line ≤32px; F opens the panel, Esc closes it and focus 
   await page.keyboard.press("Escape");
   await expect(panel).toHaveCount(0);
   await expect(page.getByTestId("filter-popover-button")).toBeFocused();
+});
+
+test("enter a case-local time by keyboard and reopen its UTC filter", async ({ page }) => {
+  await open(page, `#/case/${runId}/explore/files?tz=Asia%2FSeoul`);
+  const trigger = page.getByTestId("filter-popover-button");
+  await trigger.click();
+  const start = page.getByRole("textbox", { name: "시작 시각" });
+  await start.pressSequentially("2025-05-30 02:15");
+  await start.press("Tab");
+  await expect(page).toHaveURL(/from=2025-05-29T17%3A15Z/);
+  await page.keyboard.press("Escape");
+  await trigger.click();
+  await expect(start).toHaveValue("2025-05-30 02:15");
 });
 
 test("Q-F2: conditions survive a reload as chips (URL unchanged); chip × refetches at once", async ({
@@ -373,6 +386,58 @@ test("a cold viewer deep link restores the selected file and metadata panel", as
   await expect(viewer.getByRole("tab", { name: "메타" })).toHaveAttribute("aria-selected", "true");
   await expect(viewer.getByRole("tabpanel").locator(".meta-view")).toBeVisible();
   await expect(page).toHaveURL(/row=files%7C%7C%2Fcandidates%2F0%7C%7C(&|$)/i);
+});
+
+test("opening the same artifact index after re-import shows the replacement record", async ({
+  page,
+}, info) => {
+  const folder = info.outputPath("synthetic-run");
+  mkdirSync(folder, { recursive: true });
+  const artifacts = join(folder, "artifacts_browser.json");
+  const records = join(folder, "records.jsonl");
+  writeFileSync(
+    join(folder, "rapidtriage-run-summary.json"),
+    JSON.stringify({
+      profile_version: "rapidtriage-run-summary-v1",
+      output_dir: folder,
+      outputs: { artifacts_browser: artifacts },
+    }),
+  );
+
+  await page.goto(`/v2/#token=${TOKEN}`);
+  await expect(page).not.toHaveURL(/token=/);
+  for (const count of [1, 2]) {
+    if (count === 2) {
+      await page.getByRole("navigation", { name: "작업 단계" }).getByRole("button", { name: "접수" }).click();
+    }
+    const rows = Array.from({ length: count }, (_, index) => ({
+      artifact_type: "browser-visit",
+      details: { title: `visit-${count}-${index}`, profile: { marker: `full-detail-${count}-${index}` } },
+    }));
+    writeFileSync(records, rows.map((row) => JSON.stringify(row)).join("\n"));
+    writeFileSync(
+      artifacts,
+      JSON.stringify({ artifacts: [], records_file: "records.jsonl", record_count: count }),
+    );
+
+    await page.getByTestId("palette-button").click();
+    await page.getByRole("combobox", { name: "명령 또는 검색어" }).fill("불러오기");
+    await page.getByTestId("palette-case.import").click();
+    const dialog = page.getByRole("dialog", { name: "불러오기" });
+    await dialog.getByLabel("완료된 런의 출력 폴더").fill(folder);
+    await dialog.getByRole("button", { name: "불러오기" }).click();
+    await expect(dialog).toBeHidden();
+    if (count === 1) await page.getByRole("button", { name: "아티팩트 계열별 행 수", exact: true }).click();
+    await page.getByRole("button", { name: `브라우저 방문 ${count}행 열기` }).click();
+
+    const row = page.locator('[data-row-key="artifacts:browser:/artifacts/0"]');
+    await expect(row).toContainText(`visit-${count}-0`);
+    await row.click();
+    await row.press("Enter");
+    const viewer = page.getByRole("region", { name: "원본 뷰어" });
+    await viewer.getByRole("tab", { name: /메타/ }).click();
+    await expect(viewer.getByText(`full-detail-${count}-0`, { exact: true })).toBeVisible();
+  }
 });
 
 test("the view shortcut opens cards while their chunk is loading", async ({ page }) => {

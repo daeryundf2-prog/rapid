@@ -483,7 +483,10 @@ def checked_artifact_row(row: object, *, indexed: bool) -> object:
                 "supported": row.get("supported"),
                 # ChangedDuringCollectionError carries EIO. Keep that classification
                 # when a source change is reported as a row instead of raised.
-                "details": {"source_path": source, "parser_error": True, "reason": reason, "errno": errno.EIO},
+                "details": {
+                    "source_path": source, "parser_error": True, "reason": reason, "errno": errno.EIO,
+                    "collection_status": UNREADABLE_PARTIAL_STATUS,
+                },
             }
     return row
 

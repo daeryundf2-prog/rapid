@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import hashlib
 import re
+import sys
 from collections.abc import Iterable, Mapping, Sequence
+from itertools import islice
 from pathlib import Path
 
 ESE_HEADER_READ_SIZE = 8192
@@ -56,9 +58,9 @@ def probe_ese_database(path: Path) -> dict[str, object]:
 
 def build_ese_string_pivots(path: Path, *, max_strings: int = 250) -> dict[str, object]:
     blob = read_prefix(path, ESE_SCAN_READ_SIZE)
-    strings = list(unique_preserve_order(iter_printable_strings(blob)))[:max_strings]
-    path_candidates = list(unique_preserve_order(find_regex_candidates(strings, WINDOWS_PATH_RE)))[:50]
-    url_candidates = list(unique_preserve_order(find_regex_candidates(strings, URL_RE)))[:50]
+    strings = take_first(unique_preserve_order(iter_printable_strings(blob)), max_strings)
+    path_candidates = take_first(unique_preserve_order(find_regex_candidates(strings, WINDOWS_PATH_RE)), 50)
+    url_candidates = take_first(unique_preserve_order(find_regex_candidates(strings, URL_RE)), 50)
     suspicious_strings = [
         value
         for value in strings
@@ -176,10 +178,10 @@ def build_ese_page_sample(
     table_markers: Mapping[str, Sequence[str]] | None,
     max_strings: int,
 ) -> dict[str, object]:
-    strings = list(unique_preserve_order(iter_printable_strings(page)))[:max_strings]
+    strings = take_first(unique_preserve_order(iter_printable_strings(page)), max_strings)
     lowered_blob = "\n".join(strings).lower()
-    path_candidates = list(unique_preserve_order(find_regex_candidates(strings, WINDOWS_PATH_RE)))[:10]
-    url_candidates = list(unique_preserve_order(find_regex_candidates(strings, URL_RE)))[:10]
+    path_candidates = take_first(unique_preserve_order(find_regex_candidates(strings, WINDOWS_PATH_RE)), 10)
+    url_candidates = take_first(unique_preserve_order(find_regex_candidates(strings, URL_RE)), 10)
     suspicious_strings = [
         value
         for value in strings
@@ -291,6 +293,13 @@ def iter_utf16le_strings(blob: bytes, *, min_chars: int = 4) -> Iterable[str]:
         current.clear()
     if len(current) >= min_chars * 2:
         yield current.decode("utf-16le", errors="ignore").strip()
+
+
+def take_first(values: Iterable[str], limit: int) -> list[str]:
+    """Return ``list(values)[:limit]`` without draining the rest of a lazy scan."""
+    if limit < 0:
+        return list(values)[:limit]
+    return list(islice(values, min(limit, sys.maxsize)))
 
 
 def unique_preserve_order(values: Iterable[str]) -> Iterable[str]:

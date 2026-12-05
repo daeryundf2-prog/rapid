@@ -172,9 +172,6 @@ def snapshot_case(export, moment):
         def test_citations(self):
             self.assertEqual(self.mismatches, [])
 
-    if export is MOBILE or moment == "after_row":
-        # #212 review: mixed generations on unindexed collection.
-        ExportRace.test_citations = unittest.expectedFailure(ExportRace.test_citations)
     name = f"Test{export.name.replace('.', '_')}_{moment}"
     ExportRace.__name__ = ExportRace.__qualname__ = name
     return ExportRace

@@ -71,3 +71,23 @@ test("collection tree drives the grid and a row opens the viewer", async ({ page
   await expect(viewer).toBeVisible();
   await expect(viewer.getByRole("tablist")).toBeVisible();
 });
+
+test("a keyboard user can release the search that emptied the file list", async ({ page }) => {
+  await page.goto(`/v2/#token=${TOKEN}`);
+  await page.evaluate((run) => {
+    window.location.hash = `#/case/${run}/explore/files`;
+  }, runId);
+  const row = page.getByRole("grid").locator('[role="row"][data-index]').first();
+  await expect(row).toBeVisible();
+  const search = page.getByRole("searchbox", { name: "이 목록에서 찾기" });
+  await search.fill("synthetic-absent-file");
+  await search.press("Enter");
+  const empty = page.getByTestId("grid-empty");
+  const release = empty.getByRole("button", { name: "검색어 synthetic-absent-file 필터 해제" });
+  await expect(release).toBeVisible();
+  await release.focus();
+  await release.press("Enter");
+  await expect(search).toBeFocused();
+  await expect(search).toHaveValue("");
+  await expect(row).toBeVisible();
+});

@@ -474,7 +474,7 @@ def build_review_tools_router(
             payload["target_type"], payload["target_id"] = target_type, target_id
             payload["entries"] = review_mark_history_entries(connection, case_id, target_type, target_id)
         except sqlite3.Error as exc:
-            payload["error"] = str(exc)
+            raise HTTPException(status_code=500, detail="케이스 DB에서 검토 이력을 읽을 수 없습니다.") from exc
         finally:
             connection.close()
         return payload

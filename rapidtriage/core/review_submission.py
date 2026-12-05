@@ -54,6 +54,7 @@ def review_mark_bookmarks(
     output_root = output_dir.expanduser().resolve()
     try:
         connection = sqlite3.connect(f"{database.expanduser().resolve().as_uri()}?mode=ro", uri=True)
+        connection.row_factory = sqlite3.Row
     except sqlite3.Error:
         return []
     try:

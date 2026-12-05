@@ -11,9 +11,10 @@
  * record is never presented or copied as the whole one.
  */
 
-import { useEffect, useMemo, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { fetchArtifactRecord } from "../../api/collections";
 import type { GridRow } from "../../contracts/collection";
+import { useArtifactRunRevision } from "../../state/hooks";
 import { isRecord } from "../grid/columns/common";
 
 type Details = Record<string, unknown>;
@@ -57,13 +58,17 @@ function put(key: string, entry: Entry): void {
   for (const listener of listeners) listener();
 }
 
-/** Cache key `run · kind · record_index` of a list row that lacks part of its details, else null. */
-export function fullRecordKey(row: GridRow | null, runId: string | null): string | null {
+// WHY: a re-import can put a different artifact at the same kind and record index.
+export function fullRecordKey(
+  row: GridRow | null,
+  runId: string | null,
+  revision: string | null = null,
+): string | null {
   if (!row || !runId || row.ref.collection !== "artifacts" || !row.ref.kind) return null;
   const omitted = row.fields.detailsOmitted;
   if (!Array.isArray(omitted) || omitted.length === 0) return null;
   const match = /^\/artifacts\/(\d+)$/.exec(row.ref.locator);
-  return match ? [runId, row.ref.kind, match[1]].join(SEP) : null;
+  return match ? [runId, row.ref.kind, match[1], JSON.stringify(revision)].join(SEP) : null;
 }
 
 /** `row` with the record's full `details` (and no `detailsOmitted`). */
@@ -72,8 +77,10 @@ export function withFullDetails(row: GridRow, details: Details): GridRow {
   return { ...row, fields: { ...fields, details } };
 }
 
-export function resetFullRecordCache(): void {
-  entries.clear();
+export function resetFullRecordCache(runId?: string): void {
+  for (const key of entries.keys()) {
+    if (runId === undefined || key.startsWith(runId + SEP)) entries.delete(key);
+  }
   for (const listener of listeners) listener();
 }
 
@@ -81,11 +88,13 @@ export function resetFullRecordCache(): void {
 function load(key: string): void {
   const current = entries.get(key);
   if (current && current.status !== "failed") return;
-  put(key, { status: "loading" });
+  const pending: Entry = { status: "loading" };
+  put(key, pending);
   const [run, kind, index] = key.split(SEP) as [string, string, string];
   fetchArtifactRecord(run, kind, Number(index)).then(
     (full) => {
-      if (entries.get(key)?.status !== "loading") return; // reset meanwhile
+      // WHY: replacing only the JSONL can start a new request under this exact key.
+      if (entries.get(key) !== pending) return;
       put(
         key,
         full && isRecord(full.details)
@@ -94,18 +103,22 @@ function load(key: string): void {
       );
     },
     (error: unknown) => {
-      if (entries.get(key)?.status !== "loading") return;
+      if (entries.get(key) !== pending) return;
       put(key, { status: "failed", error: error instanceof Error ? error.message : String(error) });
     },
   );
 }
 
 function useEntry(row: GridRow | null, runId: string | null): [string | null, Entry | undefined] {
-  const key = fullRecordKey(row, runId);
+  const revision = useArtifactRunRevision(row?.ref.collection === "artifacts" ? runId : null);
+  const key = fullRecordKey(row, runId, revision);
   const entry = useSyncExternalStore(subscribe, () => (key ? entries.get(key) : undefined));
+  const previousKey = useRef<string | null>(null);
   useEffect(() => {
-    if (key) load(key);
-  }, [key]);
+    // WHY: a JSONL re-import can clear the entry while this row stays open with the same key.
+    if (key && (!entry || key !== previousKey.current)) load(key);
+    previousKey.current = key;
+  }, [key, entry]);
   return [key, entry];
 }
 

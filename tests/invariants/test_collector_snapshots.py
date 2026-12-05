@@ -415,21 +415,20 @@ class SnapshotInventoryTests(unittest.TestCase):
         self.assertFalse(CASES.keys() & NO_FILE_DIGEST)
 
 
-# #212 tracks the mobile/export generation issue. The other rows were independently
-# reproduced by this matrix on main and do not currently have a known fixing PR.
+# WHY: These unindexed collectors can pair a row from one file with the digest of its replacement.
 KNOWN_UNINDEXED_MIXES = {
     "android-apk", "browser", "cloud-sync", "email", "generic-documents", "linux-system",
-    "macos-system", "media-image", "memory-volatility", "mobile-export", "synthetic-media",
+    "macos-system", "media-image", "memory-volatility", "synthetic-media",
     "windows-messenger", "windows-os-account", "windows-prefetch",
     "windows-registry", "windows-remote-access", "windows-search-index", "windows-shellbags",
     "windows-system",
 }
 
 # These indexed collectors omit the replaced input without a file-specific refusal.
-# Cloud sync still emits its directory inventory. The other nine emit no rows.
+# WHY: A directory inventory alone provides no file-specific evidence of the refusal.
 KNOWN_INDEXED_OMISSIONS = {
     "browser", "cloud-export", "cloud-sync", "memory-volatility", "windows-execution",
-    "windows-filesystem", "windows-os-account", "windows-registry", "windows-search-index",
+    "windows-os-account", "windows-registry", "windows-search-index",
     "windows-shellbags",
 }
 

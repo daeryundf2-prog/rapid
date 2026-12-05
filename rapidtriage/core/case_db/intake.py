@@ -221,8 +221,13 @@ def ensure_intake_schema(connection: sqlite3.Connection) -> bool:
 
 
 def same_local_path(left: str, right: str) -> bool:
-    """Path equality as Windows sees it (``D:/x`` == ``d:\\X``), without touching the disk."""
-    return os.path.normcase(os.path.abspath(left)) == os.path.normcase(os.path.abspath(right))
+    """Evidence paths match only when the filesystem identifies the same object."""
+    try:
+        first = os.stat(left)
+        second = os.stat(right)
+    except (OSError, ValueError):
+        return False
+    return bool(first.st_ino) and os.path.samestat(first, second)
 
 
 def _begin_immediate(connection: sqlite3.Connection) -> None:

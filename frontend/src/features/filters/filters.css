@@ -156,7 +156,19 @@
   color: var(--accent);
 }
 
-.filter-range input {
+.filter-date-time {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-1);
+  align-items: center;
+}
+
+.filter-date-time > label,
+.filter-date-time > .filter-empty {
+  grid-column: 1 / -1;
+}
+
+.filter-date-time input {
   width: 100%;
   min-width: 0;
 }
@@ -430,7 +442,7 @@
   margin-top: var(--space-1);
 }
 
-.filter-incident input[type="datetime-local"] {
+.filter-incident .filter-date-time {
   flex: 1 1 160px;
   min-width: 0;
 }

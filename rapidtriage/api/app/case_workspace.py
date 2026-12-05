@@ -149,8 +149,8 @@ def run_output_write_problem(output_dir: str | Path) -> str | None:
     return None
 
 
-def same_path(left: str, right: str) -> bool:
-    """Compare two local paths by case/separators and through symlinks or 8.3 short names.
+def same_output_path(left: str, right: str) -> bool:
+    """Compare output folders even before a queued job creates them.
 
     CI runners spell the temp folder with an 8.3 short name on Windows or under /private on
     macOS; a resolved request path must still match a job's unresolved output folder.

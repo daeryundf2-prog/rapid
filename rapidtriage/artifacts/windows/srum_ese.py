@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import re
 from collections.abc import Iterable, Mapping
+from itertools import islice
 from pathlib import Path
 
 from .ese import ESE_SCAN_READ_SIZE, read_prefix
@@ -60,7 +61,7 @@ SRUM_TABLE_FAMILY_MARKERS: dict[str, tuple[str, ...]] = {
 
 def analyze_srudb_native(path: Path, *, ese_header: Mapping[str, object]) -> dict[str, object]:
     blob = read_prefix(path, ESE_SCAN_READ_SIZE)
-    string_hits = list(unique_string_hits(iter_printable_string_hits(blob)))[:400]
+    string_hits = list(islice(unique_string_hits(iter_printable_string_hits(blob)), 400))
     table_candidates = build_srum_table_candidates(string_hits)
     row_candidates = build_srum_row_candidates(string_hits)
     ese_decode = decode_srudb_ese_catalog(path)
