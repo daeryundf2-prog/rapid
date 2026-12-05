@@ -211,6 +211,7 @@ EVENTLOG_TRIAGE_IDENTITY_KEYS = (
     "timestamp_status",
     # WHY: The displayed timestamp can come from EVTX System/TimeCreated or the record header.
     "timestamp_source",
+    "record_header_filetime",
     "evtx_legacy_display_timestamp",
     "timestamp_filetime",
     "timestamp_100ns",
@@ -9684,6 +9685,9 @@ def build_builtin_detection_record(source_record: ArtifactRecord, rule: Mapping[
             details.get("evtx_channel_hint_source") or indicators.get("channel_hint_source") or "unknown"
         )
         detection_details["timestamp_source"] = str(details.get("timestamp_source") or "")
+        if detection_details["timestamp_source"] == "record-header" and details.get("record_header_filetime"):
+            detection_details["record_header_filetime"] = details.get("record_header_filetime")
+            detection_details["timestamp_filetime"] = details.get("timestamp_filetime")
         if legacy_timestamp := details.get("evtx_legacy_display_timestamp"):
             detection_details["evtx_legacy_display_timestamp"] = legacy_timestamp
     return event_record(Path(source_record.path), "eventlog-detection", detection_details)

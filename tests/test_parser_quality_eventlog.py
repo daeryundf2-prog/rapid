@@ -628,6 +628,34 @@ class NativeEvtxDecodeTests(unittest.TestCase):
         self.assertEqual(filetime_to_iso_100ns(raw), "2025-05-27T01:51:29.0004109Z")
         self.assertEqual(details["timestamp_status"], "ok")
 
+    def test_header_time_provenance_survives_triage_and_detection_rows(self) -> None:
+        from unittest import mock
+
+        from rapidtriage.artifacts.windows.eventlog import (
+            build_builtin_detection_record,
+            triage_eventlog_details,
+        )
+
+        def system_without_time_created(data: El | Sub) -> El:
+            tree = original_system_tree(data)
+            tree.children[0].children = [child for child in tree.children[0].children if child.name != "TimeCreated"]
+            return tree
+
+        original_system_tree = system_tree
+        raw = filetime(BASE_TIME)
+        with mock.patch(f"{__name__}.system_tree", system_without_time_created):
+            details = self._single(logon_event(83, raw, user="probe", logon_id=0x1234), record_detail="full")
+        self.assertEqual(details["timestamp_source"], "record-header")
+        self.assertEqual(details["record_header_filetime"], raw)
+        slim = triage_eventlog_details(details)
+        self.assertEqual(slim["record_header_filetime"], raw)
+        self.assertEqual(slim["timestamp_filetime"], raw)
+        detection = build_builtin_detection_record(_row(details), {"id": "probe-1", "title": "probe", "level": "low"})
+        for row in (detection.details, triage_eventlog_details(detection.details)):
+            self.assertEqual(row["timestamp_source"], "record-header")
+            self.assertEqual(row["record_header_filetime"], raw)
+            self.assertEqual(row["timestamp_filetime"], raw)
+
 
 class ProviderKeyedCategoryTests(unittest.TestCase):
     @unittest.expectedFailure  # PR #221 preserves the exported GUID and classifies by exact provider identity.

@@ -615,6 +615,23 @@ class ReplayHandOffTests(unittest.TestCase):
         other = {**before, "details": {**before["details"], "logon_type": "10"}}
         self.assertNotEqual(rows.identity(other, like=before), rows.identity(before))
 
+    def test_carry_match_tolerates_added_evtx_header_time_keys_for_triage_and_detection_rows(self) -> None:
+        rows = review_carryover._Rows(Path("/out"), "/out", "/root")
+        ticks = 133927842890000000
+        shared = {"timestamp": "2025-05-27T01:51:29+00:00", "timestamp_source": "record-header", "evtx_record_offset": 4096}
+        event_before = {"artifact_type": "eventlog-event", "details": {**shared, "timestamp_filetime": ticks}}
+        event_after = {**event_before, "details": {**event_before["details"], "record_header_filetime": ticks}}
+        detection_before = {"artifact_type": "eventlog-detection", "details": dict(shared)}
+        detection_after = {
+            **detection_before, "details": {**shared, "timestamp_filetime": ticks, "record_header_filetime": ticks},
+        }
+        for before, after in ((event_before, event_after), (detection_before, detection_after)):
+            self.assertEqual(rows.identity(after, like=before), rows.identity(before))
+            # WHY: A header timestamp recorded by both runs is row identity and must still agree.
+            recorded = {**before, "details": {**before["details"], "record_header_filetime": ticks}}
+            changed = {**after, "details": {**after["details"], "record_header_filetime": ticks + 1}}
+            self.assertNotEqual(rows.identity(changed, like=recorded), rows.identity(recorded))
+
     def test_replay_of_an_audit_written_before_the_event_provenance_keys_carries_review_decisions(self) -> None:
         # WHY: Recreate the pre-provenance audit schema to verify that adding EVTX System fields
         # does not invalidate earlier review decisions for unchanged evidence.
