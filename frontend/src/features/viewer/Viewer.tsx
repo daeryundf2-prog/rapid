@@ -370,7 +370,7 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
         copyPath: () => controller.current?.copyPath() ?? Promise.resolve(),
         copyCitation: () => controller.current?.copyCitation() ?? Promise.resolve(),
         copyRecordJson: () => controller.current?.copyRecordJson() ?? Promise.resolve(),
-        recordJsonReason: () => controller.current?.recordJsonReason() ?? NO_TARGET_REASON,
+        recordJsonReason: () => (controller.current ? controller.current.recordJsonReason() : NO_TARGET_REASON),
         mark: (action) => controller.current?.mark(action) ?? Promise.resolve(),
         back: () => controller.current?.back(),
         forward: () => controller.current?.forward(),

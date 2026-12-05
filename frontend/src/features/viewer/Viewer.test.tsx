@@ -856,6 +856,21 @@ const EVTX_ROW: GridRow = {
 describe("Viewer — decoded artifact rows (F2)", () => {
   const artifactTarget = () => target({ ref: EVTX_ROW.ref, sourcePath: "C:/evidence/Application.evtx" });
 
+  it("copies the displayed record through the registered JSON command only when a row exists", async () => {
+    routes(preview({ preview_type: "hex", extension: ".evtx", size: 13_000_000, name: "Application.evtx" }));
+    render(<Viewer />);
+    const command = getCommand("viewer.copyRecordJson");
+    expect(command?.disabledReason?.(ctx(false))).toContain("표시된");
+    await command?.run(ctx(false));
+    expect(clipboard).toEqual([]);
+
+    act(() => setViewerTarget(artifactTarget(), EVTX_ROW));
+    expect(command?.disabledReason?.(ctx(true))).toBeUndefined();
+    await command?.run(ctx(true));
+    expect(clipboard).toEqual([JSON.stringify(EVTX_ROW.fields.details, null, 2)]);
+    await waitFor(() => expect(tab("메타").getAttribute("aria-selected")).toBe("true"));
+  });
+
   it("prefers 메타 and renders the decoded record first, grouped", async () => {
     routes(preview({ preview_type: "hex", extension: ".evtx", size: 13_000_000, name: "Application.evtx" }));
     render(
