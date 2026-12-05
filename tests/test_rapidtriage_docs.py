@@ -446,6 +446,21 @@ class RapidTriageDocsTests(unittest.TestCase):
             "whole key and a run-split key": f"<w:p>{run(f'Old {recovery_key(1)}')}</w:p><w:p>{split}</w:p>",
             "password element split by a run boundary": f"<w:p>{run('&lt;Pa')}{run('ss&gt;QZJWX&lt;/Pass&gt;')}</w:p>",
         }
+        whole = f"<w:p>{run(f'Old key {recovery_key(1)}')}</w:p>"
+        bodies |= {
+            f"whole key and {name}": whole + body
+            for name, body in {
+                "private key armour split by a run boundary": f"<w:p>{run('-----BEGIN RSA PRI')}{run('VATE KEY-----')}</w:p>"
+                "<w:p>" + run("QZJQZJSECRETPEM") + "</w:p><w:p>" + run("-----END RSA PRIVATE KEY-----") + "</w:p>",
+                "password attribute split by a run boundary": f"<w:p>{run('Site &lt;Pass encoding=&quot;base64&quot;&gt;QZJWX&lt;/Pa')}{run('ss&gt;')}</w:p>",
+                "PuTTY private lines one per paragraph": "".join(
+                    f"<w:p>{run(line)}</w:p>" for line in ("Private-Lines: 1", "QZJWXLINE", "Private-MAC: ab")
+                ),
+                "run-split key between numbers": f"<w:p>{run('Row 1 ')}{run(RECOVERY_KEY[:32])}{run(RECOVERY_KEY[32:])}{run(' 2024')}</w:p>",
+                "key whose typo fix is a tracked deletion": f"<w:p>{run(RECOVERY_KEY[:20])}"
+                f'<w:del w:id="1" w:author="a"><w:r><w:delText>Z</w:delText></w:r></w:del>{run(RECOVERY_KEY[20:])}</w:p>',
+            }.items()
+        }
         for name, body in bodies.items():
             with self.subTest(name), tempfile.TemporaryDirectory() as temp:
                 path = write_docx_body(Path(temp) / "keys.docx", body)
@@ -468,6 +483,14 @@ class RapidTriageDocsTests(unittest.TestCase):
             write_xlsx_workbook(path, [RECOVERY_KEY, "Payee ZEBRA"], [("Assets", "worksheets/sheet1.xml", rows)])
             self.assert_flat_and_masked(path, "xlsx", list(RECOVERY_GROUPS))
             self.assertIn("Payee ZEBRA", extract_text(path, "xlsx"))
+
+    def test_office_numbers_that_only_glue_into_a_key_keep_the_flat_text(self) -> None:
+        amounts = " ".join(str(11 * value) for value in range(10, 26))
+        body = f'<w:p><w:r><w:t xml:space="preserve">Old key {recovery_key(1)}</w:t></w:r></w:p><w:p><w:r><w:t>Amounts: {amounts} total</w:t></w:r></w:p>'
+        with tempfile.TemporaryDirectory() as temp:
+            path = write_docx_body(Path(temp) / "ledger.docx", body)
+            self.assert_flat_and_masked(path, "docx", recovery_key(1).split("-"))
+            self.assertIn(f"Amounts: {amounts} total", extract_text(path, "docx"))
 
     def test_xlsx_and_pptx_with_a_secret_show_the_redacted_flat_text(self) -> None:
         one, two = recovery_key(1), recovery_key(2)
