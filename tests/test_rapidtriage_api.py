@@ -519,6 +519,20 @@ class RapidTriageApiTests(unittest.TestCase):
                     self.assertTrue(preview["redacted"])
                     self.assertNotIn("QZJQZJ", json.dumps(preview))
 
+    def test_property_list_secret_split_across_two_values_of_one_dictionary_is_withheld(self) -> None:
+        groups = ["000011", "000022", "000033", "000044", "000055", "000066", "000077", "000088"]
+        pair = {"a": "-".join(groups[:4]), "b": "-".join(groups[4:])}
+        with tempfile.TemporaryDirectory() as temp:
+            for fmt in (plistlib.FMT_XML, plistlib.FMT_BINARY):
+                with self.subTest(fmt.name):
+                    path = Path(temp) / f"{fmt.name}.plist"
+                    path.write_bytes(plistlib.dumps(pair, fmt=fmt))
+
+                    preview = build_source_preview("run-1", path)
+
+                    self.assertTrue(preview["redacted"])
+                    self.assertNotIn("000044", json.dumps(preview))
+
     def test_jsonl_preview_keeps_physical_line_numbers_and_discloses_invalid_records(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "events.jsonl"

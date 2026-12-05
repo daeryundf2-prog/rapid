@@ -454,6 +454,20 @@ class RapidTriageDocsTests(unittest.TestCase):
                     self.assertEqual(text, WITHHELD_TEXT)
                     self.assertTrue(redacted)
                 self.assertEqual(extract_document_text(path, "docx").text, WITHHELD_TEXT)
+        with self.subTest("run-split key next to a whole key in another part"), tempfile.TemporaryDirectory() as temp:
+            path = write_docx_body(Path(temp) / "memo.docx", f"<w:p>{run(f'Key {RECOVERY_KEY[:18]}')}{run(RECOVERY_KEY[18:])}</w:p>")
+            with zipfile.ZipFile(path, "a") as archive:
+                archive.writestr("word/document.xmlx.xml", f"<x>Ref: {recovery_key(1)}</x>")
+            for include_layout in (True, False):
+                self.assertEqual(extract_redacted_text(path, "docx", include_layout=include_layout), (WITHHELD_TEXT, True))
+
+    def test_xlsx_key_repeated_in_two_cells_keeps_the_other_cells(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "assets.xlsx"
+            rows = '<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c></row><row r="2"><c r="A2" t="s"><v>0</v></c></row>'
+            write_xlsx_workbook(path, [RECOVERY_KEY, "Payee ZEBRA"], [("Assets", "worksheets/sheet1.xml", rows)])
+            self.assert_flat_and_masked(path, "xlsx", list(RECOVERY_GROUPS))
+            self.assertIn("Payee ZEBRA", extract_text(path, "xlsx"))
 
     def test_xlsx_and_pptx_with_a_secret_show_the_redacted_flat_text(self) -> None:
         one, two = recovery_key(1), recovery_key(2)

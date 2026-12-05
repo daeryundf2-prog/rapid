@@ -28,8 +28,17 @@ def write_json_file(path: Path, payload: dict[str, object]) -> None:
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def _plist_scalars_once(root: object) -> Iterator[str]:
-    """Every string and integer scalar (and dictionary key) of a decoded property list in walk order, each object visited once."""
+def _plist_children(value: dict | list, *, keys_first: bool) -> Iterator[object]:
+    if isinstance(value, list):
+        return iter(value)
+    return chain.from_iterable(value.items()) if keys_first else chain(value.values(), value)
+
+
+def _plist_scalars(root: object, *, keys_first: bool, once: bool) -> Iterator[str]:
+    """Every string and integer scalar (and dictionary key) of a decoded property list in walk order.
+
+    ``keys_first`` reads each dictionary key before its value (the displayed ``key: value`` order),
+    otherwise a dictionary's values are read together, then its keys. ``once`` visits each object once."""
     # WHY: a binary property list decodes a repeated object reference to the same Python object, so checking each
     # object once bounds the evidence text by the file's own object table instead of its reference fan-out.
     seen: set[int] = set()
@@ -40,11 +49,11 @@ def _plist_scalars_once(root: object) -> Iterator[str]:
         except StopIteration:
             pending.pop()
             continue
-        if not isinstance(value, (dict, list, str, int)) or id(value) in seen:
+        if not isinstance(value, (dict, list, str, int)) or (once and id(value) in seen):
             continue
         seen.add(id(value))
         if isinstance(value, (dict, list)):
-            pending.append(chain.from_iterable(value.items()) if isinstance(value, dict) else iter(value))
+            pending.append(_plist_children(value, keys_first=keys_first))
         elif isinstance(value, str):
             yield value.strip()
         else:
@@ -104,8 +113,7 @@ def build_plist_preview(source_path: Path) -> dict[str, object]:
             active.add(identity)
             # WHY: recheck shared evidence scalars in each context, without revisiting cycles; each dictionary
             # key is read before its value, the order the evidence is displayed in (``key: value``).
-            nested = chain.from_iterable(value.items()) if isinstance(value, dict) else iter(value)
-            pending.append((identity, nested))
+            pending.append((identity, _plist_children(value, keys_first=True)))
         elif isinstance(value, (str, int)):
             try:
                 scalar = str(value).strip()
@@ -117,15 +125,17 @@ def build_plist_preview(source_path: Path) -> dict[str, object]:
                 stopped = f"Property list preview text expands beyond {STRUCTURED_PREVIEW_MAX_BYTES} bytes."
                 break
             scalars.append(scalar)
+    # WHY: a secret split across a key and its value, or across two values of one dictionary, is adjacent in
+    # only one of the two reading orders of the property list evidence, so both are checked.
     if stopped is not None:
         # WHY: shared containers repeat scalars far beyond the file's bytes, so after a guard trips each scalar object is checked once, in walk order, and the hex fallback is withheld if any holds a secret.
-        unique = " ".join(_plist_scalars_once(root))
-        if redact_document_text(source_path, unique) != unique:
-            return {"preview_type": "text", "text": WITHHELD_TEXT, "redacted": True}
-        return {"preview_type": "binary", "message": stopped}
-    decoded_text = " ".join(scalars)
-    if redact_document_text(source_path, decoded_text) != decoded_text:
+        checks = [" ".join(_plist_scalars(root, keys_first=keys_first, once=True)) for keys_first in (True, False)]
+    else:
+        checks = [" ".join(scalars), " ".join(_plist_scalars(root, keys_first=False, once=False))]
+    if any(redact_document_text(source_path, check) != check for check in checks):
         return {"preview_type": "text", "text": WITHHELD_TEXT, "redacted": True}
+    if stopped is not None:
+        return {"preview_type": "binary", "message": stopped}
 
     redacted = False
     truncated = False

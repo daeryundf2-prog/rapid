@@ -1144,12 +1144,12 @@ def _extract_office_open_xml_text(
     readings = (flat, *office.readings)
     if not is_secret_store_path(path) and any(_reveals_secret(path, text) for text in readings):
         # WHY: run boundaries split or glue secret evidence differently in each reading order; the flat text
-        # (every XML text node space-joined, as before the labels) is shown redacted only when its redaction
-        # masks as many secrets as any reading reveals, otherwise the whole evidence text is withheld.
-        found = max(_masked_secret_count(path, text) for text in readings)
-        if not found or _masked_secret_count(path, flat, collapse=False) < found:
-            return WITHHELD_TEXT, True
+        # (every XML text node space-joined, as before the labels) is shown redacted only when that redaction
+        # masks something and its result reveals no secret even with the run-boundary spaces removed,
+        # otherwise the whole evidence text is withheld.
         masked = redact_document_text(path, flat)
+        if masked == flat or _reveals_secret(path, _without_whitespace(masked)):
+            return WITHHELD_TEXT, True
         return (f"{OFFICE_SECRET_NOTICE}\n\n{masked}" if include_layout else masked), True
     return (office.preview if include_layout else office.search), False
 
@@ -1159,16 +1159,12 @@ def _reveals_secret(path: Path, text: str) -> bool:
     return any(candidate and redact_document_text(path, candidate) != candidate for candidate in (text, " ".join(text.split())))
 
 
-REDACTION_MARKERS = re.compile(r"X{4}\d{2}(?!\d)|\(비밀번호 값 — 저장하지 않음\)|본문 저장하지 않음")
+MASKED_PASS_ELEMENT = re.compile(r"<Pass\b[^>]*>\(비밀번호 값 — 저장하지 않음\)</Pass\s*>", re.IGNORECASE)
 
 
-def _masked_secret_count(path: Path, text: str, *, collapse: bool = True) -> int:
-    """How many secrets the redactor masks in ``text`` (and, with ``collapse``, its whitespace-collapsed form)."""
-    candidates = (text, " ".join(text.split())) if collapse else (text,)
-    return max(
-        len(REDACTION_MARKERS.findall(redact_document_text(path, candidate))) - len(REDACTION_MARKERS.findall(candidate))
-        for candidate in candidates
-    )
+def _without_whitespace(masked: str) -> str:
+    """``masked`` with every whitespace removed; an already masked ``<Pass>`` element stays masked."""
+    return "".join(MASKED_PASS_ELEMENT.sub("\N{SECTION SIGN}", masked).split())
 
 
 def _office_flat_text(archive: zipfile.ZipFile, kind: str, *, max_member_bytes: int, max_total_bytes: int, max_member_count: int) -> str:
