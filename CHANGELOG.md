@@ -675,6 +675,15 @@
   "비밀값으로 보이는 값이 있어 … 그 값이 가려지지 않았을 수 있습니다" instead of claiming a
   secret was handled.
 
+- Fourth integration review (rvf-215c) follow-up: an XLSX part only the labelled layout
+  reads (the workbook index, a worksheet part without the `sheet` prefix) that a damaged
+  central directory declares past the member size limit, or that pushes the parts past
+  the total size, the member count or the preview's expansion guard, no longer fails the
+  document as "too-large": a workbook index is dropped and worksheets follow by part name;
+  otherwise the document keeps main's flat text. The workbook index is no longer counted
+  with the text parts, so a workbook whose sheets fill the member count main allows keeps
+  its labelled layout. Limits tripped by the parts main reads still fail the document.
+
 - Integration review compatibility: preserve all three digests for in-root audio
   aliases, carry review decisions on the same partial EVTX record after the display
   time correction (including full-detail citation and analyst pivot fields), and

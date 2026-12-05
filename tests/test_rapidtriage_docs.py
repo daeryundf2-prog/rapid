@@ -15,6 +15,7 @@ from xml.etree import ElementTree as ET
 from rapidtriage.cli import main
 from rapidtriage.core.docs import (
     MAX_EXTRACT_TEXT_BYTES,
+    MAX_ZIP_TEXT_MEMBER_COUNT,
     TextExtractionTooLarge,
     extract_document_text,
     extract_redacted_text,
@@ -76,33 +77,45 @@ XLSX_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 XLSX_RELS_PART = "xl/_rels/workbook.xml.rels"
 
 
-def damage_zip_member(path: Path, member: str, *, method: int | None = None, flags: int | None = None) -> None:
-    """Rewrite ``member``'s compression method or flag bits in the ZIP central directory, where zipfile reads them."""
+def damage_zip_member(
+    path: Path, member: str, *, method: int | None = None, flags: int | None = None, size: int | None = None, offset: int | None = None,
+) -> None:
+    """Rewrite ``member``'s compression method, flag bits, uncompressed size or local header offset in the ZIP
+    central directory, where zipfile reads them."""
     data = bytearray(path.read_bytes())
     at = data.find(b"PK\x01\x02")
     while at != -1:
         name_length = struct.unpack_from("<H", data, at + 28)[0]
         if data[at + 46 : at + 46 + name_length] == member.encode():
-            if method is not None:
-                struct.pack_into("<H", data, at + 10, method)
-            if flags is not None:
-                struct.pack_into("<H", data, at + 8, flags)
+            for field, value, layout in ((10, method, "<H"), (8, flags, "<H"), (24, size, "<I"), (42, offset, "<I")):
+                if value is not None:
+                    struct.pack_into(layout, data, at + field, value)
         at = data.find(b"PK\x01\x02", at + 4)
     path.write_bytes(bytes(data))
 
 
-def damage_lzma_member(path: Path, member: str) -> None:
-    """Rewrite ``path`` with ``member`` LZMA-compressed and its LZMA properties invalid, so inflating it fails."""
+def damage_compressed_member(path: Path, member: str, compress_type: int) -> None:
+    """Rewrite ``path`` with ``member`` compressed by ``compress_type`` and the start of its stream invalid, so
+    inflating it fails."""
     with zipfile.ZipFile(path) as archive:
         members = {name: archive.read(name) for name in archive.namelist()}
     with zipfile.ZipFile(path, "w") as archive:
         for name, data in members.items():
-            archive.writestr(name, data, compress_type=zipfile.ZIP_LZMA if name == member else zipfile.ZIP_STORED)
+            archive.writestr(name, data, compress_type=compress_type if name == member else zipfile.ZIP_STORED)
         info = archive.getinfo(member)
     raw = bytearray(path.read_bytes())
     # WHY: a ZIP LZMA member's data starts with a 2-byte version and 2-byte size before its 5-byte properties.
-    start = info.header_offset + 30 + len(info.filename.encode()) + len(info.extra) + 4
+    start = info.header_offset + 30 + len(info.filename.encode()) + len(info.extra) + (4 if compress_type == zipfile.ZIP_LZMA else 0)
     raw[start : start + 5] = b"\xff" * 5
+    path.write_bytes(bytes(raw))
+
+
+def damage_local_header(path: Path, member: str) -> None:
+    """Overwrite the signature of ``member``'s local file header, which zipfile checks only when it reads the member."""
+    with zipfile.ZipFile(path) as archive:
+        offset = archive.getinfo(member).header_offset
+    raw = bytearray(path.read_bytes())
+    raw[offset : offset + 4] = b"XXXX"
     path.write_bytes(bytes(raw))
 
 
@@ -389,7 +402,25 @@ class RapidTriageDocsTests(unittest.TestCase):
             "workbook with an unsupported compression method": (
                 workbook, rels, lambda path: damage_zip_member(path, "xl/workbook.xml", method=99),
             ),
-            "workbook with damaged LZMA properties": (workbook, rels, lambda path: damage_lzma_member(path, "xl/workbook.xml")),
+            "workbook with damaged LZMA properties": (
+                workbook, rels, lambda path: damage_compressed_member(path, "xl/workbook.xml", zipfile.ZIP_LZMA),
+            ),
+            "workbook with a damaged deflate stream": (
+                workbook, rels, lambda path: damage_compressed_member(path, "xl/workbook.xml", zipfile.ZIP_DEFLATED),
+            ),
+            "relationships with a damaged bzip2 stream": (
+                workbook, rels, lambda path: damage_compressed_member(path, XLSX_RELS_PART, zipfile.ZIP_BZIP2),
+            ),
+            # WHY: the first member's local header is the file's ZIP signature, which the document scan checks.
+            "relationships with a damaged local header": (workbook, rels, lambda path: damage_local_header(path, XLSX_RELS_PART)),
+            "relationships placed past the end of the file": (
+                workbook, rels, lambda path: damage_zip_member(path, XLSX_RELS_PART, offset=0x7FFF_FFFF),
+            ),
+            # WHY: one damaged central-directory byte declares a member of a few hundred bytes past the member size limit.
+            "workbook overstating its size": (workbook, rels, lambda path: damage_zip_member(path, "xl/workbook.xml", size=0x0B00_0000)),
+            "relationships overstating their size": (
+                workbook, rels, lambda path: damage_zip_member(path, XLSX_RELS_PART, size=0x0B00_0000),
+            ),
         }
         for name, (workbook_xml, rels_xml, damage) in cases.items():
             with self.subTest(name), tempfile.TemporaryDirectory() as temp:
@@ -427,7 +458,31 @@ class RapidTriageDocsTests(unittest.TestCase):
                 "worksheets/data.xml", "<worksheet/>", lambda path: damage_zip_member(path, "xl/worksheets/data.xml", method=99),
             ),
             "worksheet without the sheet prefix with damaged LZMA properties": (
-                "worksheets/data.xml", "<worksheet/>", lambda path: damage_lzma_member(path, "xl/worksheets/data.xml"),
+                "worksheets/data.xml", "<worksheet/>", lambda path: damage_compressed_member(path, "xl/worksheets/data.xml", zipfile.ZIP_LZMA),
+            ),
+            "worksheet without the sheet prefix with a damaged deflate stream": (
+                "worksheets/data.xml",
+                "<worksheet/>",
+                lambda path: damage_compressed_member(path, "xl/worksheets/data.xml", zipfile.ZIP_DEFLATED),
+            ),
+            "worksheet without the sheet prefix with a damaged bzip2 stream": (
+                "worksheets/data.xml",
+                "<worksheet/>",
+                lambda path: damage_compressed_member(path, "xl/worksheets/data.xml", zipfile.ZIP_BZIP2),
+            ),
+            "worksheet without the sheet prefix failing its CRC": (
+                "worksheets/data.xml",
+                "<worksheet><x>QQQX</x></worksheet>",
+                lambda path: path.write_bytes(path.read_bytes().replace(b"QQQX", b"QQQY")),
+            ),
+            "worksheet without the sheet prefix with a damaged local header": (
+                "worksheets/data.xml", "<worksheet/>", lambda path: damage_local_header(path, "xl/worksheets/data.xml"),
+            ),
+            "worksheet without the sheet prefix placed past the end of the file": (
+                "worksheets/data.xml", "<worksheet/>", lambda path: damage_zip_member(path, "xl/worksheets/data.xml", offset=0x7FFF_FFFF),
+            ),
+            "worksheet without the sheet prefix overstating its size": (
+                "worksheets/data.xml", "<worksheet/>", lambda path: damage_zip_member(path, "xl/worksheets/data.xml", size=0x0B00_0000),
             ),
             "relationship naming a non-XML member": ("media/image1.png", "\x89PNG\r\n\x1a\n\x00\x00", None),
         }
@@ -453,6 +508,70 @@ class RapidTriageDocsTests(unittest.TestCase):
                     self.assertEqual(extract_document_text(path, "xlsx").status, "ok")
                     if masked:
                         self.assertNotIn(RECOVERY_GROUPS[3], flat)
+
+    def test_xlsx_part_only_the_layout_reads_past_a_limit_keeps_the_text(self) -> None:
+        def worksheet(cells: str) -> str:
+            return f"<worksheet><sheetData><row>{cells}</row></sheetData></worksheet>"
+
+        ledger = worksheet('<c r="A1" t="inlineStr"><is><t>Wire ZEBRA9931</t></is></c>')
+        odd = worksheet('<c r="A1" t="inlineStr"><is><t>odd part</t></is></c>' * 20)
+        rels = (
+            f'<Relationships><Relationship Id="rId1" Type="{XLSX_REL}/worksheet" Target="worksheets/sheet1.xml"/>'
+            f'<Relationship Id="rId2" Type="{XLSX_REL}/worksheet" Target="{{}}"/></Relationships>'
+        )
+        workbook = f'<workbook xmlns:r="{XLSX_REL}"><sheets><sheet name="Ledger" r:id="rId1"/><sheet name="Odd" r:id="rId2"/></sheets></workbook>'
+        total = len(ledger) + 10
+        repeated = {"xl/sharedStrings.xml": f"<sst><si><t>{'A' * 240}</t></si></sst>", "xl/worksheets/sheet1.xml": worksheet('<c t="s"><v>0</v></c>')}
+        # WHY: each case: the ZIP parts beside the workbook index, the limits, the part only the layout reads, the preview kept.
+        cases: dict[str, tuple[dict[str, str], dict[str, int], str, str | None]] = {
+            "worksheet without the sheet prefix past the member count": (
+                {"xl/worksheets/sheet1.xml": ledger, "xl/worksheets/data.xml": odd}, {"max_archive_member_count": 1}, "data.xml", None,
+            ),
+            "worksheet without the sheet prefix past the total size": (
+                {"xl/worksheets/sheet1.xml": ledger, "xl/worksheets/data.xml": odd}, {"max_archive_total_bytes": total}, "data.xml", None,
+            ),
+            "workbook index past the total size": (
+                {"xl/worksheets/sheet1.xml": ledger}, {"max_archive_total_bytes": total}, "data.xml", "xl/worksheets/sheet1.xml\nA1: Wire ZEBRA9931",
+            ),
+            # WHY: the ZIP part main reads alone stays inside the preview's expansion guard; the extra worksheet repeats past it.
+            "worksheet without the sheet prefix past the preview's expansion guard": (
+                {**repeated, "xl/worksheets/data.xml": worksheet('<c t="s"><v>0</v></c>' * 6)}, {"max_archive_total_bytes": 600}, "data.xml", None,
+            ),
+        }
+        for name, (parts, limits, target, kept) in cases.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as temp:
+                path = Path(temp) / "ledger.xlsx"
+                with zipfile.ZipFile(path, "w") as archive:
+                    archive.writestr("xl/workbook.xml", workbook)
+                    archive.writestr(XLSX_RELS_PART, rels.format(f"worksheets/{target}"))
+                    for part, data in parts.items():
+                        archive.writestr(part, data)
+                flat = pre_layout_text(path, "xlsx")
+
+                self.assertEqual(extract_redacted_text(path, "xlsx", include_layout=True, **limits), (kept or flat, False))
+                self.assertIn(flat.split()[0], extract_text(path, "xlsx", **limits))
+
+                # WHY: control: the same limit tripped by a ZIP part main reads still fails the document, as in main.
+                with zipfile.ZipFile(path, "a") as archive:
+                    archive.writestr("xl/worksheets/sheet2.xml", parts.get("xl/worksheets/data.xml", odd))
+                with self.assertRaises(TextExtractionTooLarge):
+                    extract_redacted_text(path, "xlsx", include_layout=True, **limits)
+
+    def test_xlsx_workbook_index_is_not_counted_with_the_text_parts(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "wide.xlsx"
+            # WHY: the shared strings and these worksheets are exactly the ZIP member count main's extraction reads.
+            sheets = [("S1", "worksheets/sheet1.xml", '<row><c r="A1" t="s"><v>0</v></c></row>')]
+            sheets += [(f"S{i}", f"worksheets/sheet{i}.xml", "") for i in range(2, MAX_ZIP_TEXT_MEMBER_COUNT)]
+            write_xlsx_workbook(path, ["Wire ZEBRA9931"], sheets)
+
+            self.assertEqual(extract_text(path, "xlsx"), "Wire ZEBRA9931")
+            preview, _ = extract_redacted_text(path, "xlsx", include_layout=True)
+            self.assertEqual(preview, "S1 (xl/worksheets/sheet1.xml)\nA1: Wire ZEBRA9931")
+            with zipfile.ZipFile(path, "a") as archive:
+                archive.writestr(f"xl/worksheets/sheet{MAX_ZIP_TEXT_MEMBER_COUNT}.xml", "<worksheet/>")
+            with self.assertRaisesRegex(TextExtractionTooLarge, "too many text extraction members"):
+                extract_text(path, "xlsx")
 
     def test_office_file_changing_during_collection_is_not_hidden_by_the_layout_fallback(self) -> None:
         from rapidtriage.core.collection_index import ChangedDuringCollectionError

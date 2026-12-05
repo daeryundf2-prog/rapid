@@ -4,7 +4,6 @@ import datetime as dt
 import email
 import hashlib
 import json
-import lzma
 import os
 import platform
 import posixpath
@@ -1110,15 +1109,13 @@ OFFICE_SECRET_NOTICE = "비밀값이 있어 추적 삭제·셀 위치를 구분�
 OFFICE_UNMASKED_SECRET_NOTICE = (
     "비밀값으로 보이는 값이 있어 추적 삭제·셀 위치를 구분해 표시하지 않습니다(삭제된 텍스트 포함). 그 값이 가려지지 않았을 수 있습니다"
 )
-# WHY: carved or partly recovered Office evidence often holds one unreadable ZIP member (malformed or DTD XML, an
-# unknown encoding, a bad CRC or LZMA stream, an unsupported compression method, an encryption flag); when only the
-# labelled layout reads it, the document keeps main's flat text instead of losing all of it. The size limit and a
-# file changing during collection still fail the extraction.
-OFFICE_UNREADABLE_PART_ERRORS = (
-    ET.ParseError, ValueError, LookupError, OSError, NotImplementedError, RuntimeError,
-    zipfile.BadZipFile, zlib.error, lzma.LZMAError, EOFError,
-)
-OFFICE_EXTRACTION_STOP_ERRORS = (TextExtractionTooLarge, collection_index.ChangedDuringCollectionError)
+# WHY: carved or partly recovered Office evidence often holds a ZIP member that only the labelled layout reads (the
+# XLSX workbook index, a worksheet part without the ``sheet`` prefix) and that cannot be read in some way: malformed
+# or DTD XML, an unknown encoding, a bad CRC or compressed stream, an unsupported compression method, an encryption
+# flag, or a damaged central directory that overstates its size or adds members past the count limit. Main's flat
+# extraction never reads such a member, so the document keeps main's flat text. The extraction still fails on what
+# the parts main reads cause by themselves (their size limits, the preview's expansion guard) and on a file changing
+# during collection.
 OFFICE_FLAT_TEXT_PARTS = {
     "docx": ("word/document.xml",),
     "pptx": ("ppt/slides/slide",),
@@ -1154,9 +1151,11 @@ def _extract_office_open_xml_text(
         flat = _office_flat_text(archive, kind, **limits)
         try:
             office = _office_layout(archive, kind, include_layout=include_layout, **limits)
-        except OFFICE_EXTRACTION_STOP_ERRORS:
+        except collection_index.ChangedDuringCollectionError:
             raise
-        except OFFICE_UNREADABLE_PART_ERRORS:
+        except Exception:
+            # WHY: rerunning the layout over the ZIP parts main reads raises only what those parts cause by themselves.
+            _office_layout(archive, kind, include_layout=include_layout, main_parts_only=True, **limits)
             office = _OfficeText(flat, flat, [])
     readings = (flat, *office.readings)
     if not is_secret_store_path(path) and any(_reveals_secret(path, text) for text in readings):
@@ -1176,9 +1175,14 @@ def _reveals_secret(path: Path, text: str) -> bool:
     return any(candidate and redact_document_text(path, candidate) != candidate for candidate in (text, " ".join(text.split())))
 
 
+def _office_flat_parts(archive: zipfile.ZipFile, kind: str) -> list[str]:
+    """The document parts main's flat extraction reads, in archive order."""
+    return [name for name in archive.namelist() if name.endswith(".xml") and name.startswith(OFFICE_FLAT_TEXT_PARTS[kind])]
+
+
 def _office_flat_text(archive: zipfile.ZipFile, kind: str, *, max_member_bytes: int, max_total_bytes: int, max_member_count: int) -> str:
     """Every non-blank XML text node of the document parts, stripped and space-joined in archive order."""
-    names = [name for name in archive.namelist() if name.endswith(".xml") and name.startswith(OFFICE_FLAT_TEXT_PARTS[kind])]
+    names = _office_flat_parts(archive, kind)
     _check_zip_member_limits(
         archive, names, max_member_bytes=max_member_bytes, max_total_bytes=max_total_bytes, max_member_count=max_member_count,
     )
@@ -1186,17 +1190,29 @@ def _office_flat_text(archive: zipfile.ZipFile, kind: str, *, max_member_bytes: 
 
 
 def _office_layout(
-    archive: zipfile.ZipFile, kind: str, *, include_layout: bool, max_member_bytes: int, max_total_bytes: int, max_member_count: int,
+    archive: zipfile.ZipFile,
+    kind: str,
+    *,
+    include_layout: bool,
+    max_member_bytes: int,
+    max_total_bytes: int,
+    max_member_count: int,
+    main_parts_only: bool = False,
 ) -> _OfficeText:
+    """The labelled preview and search text; ``main_parts_only`` reads only the worksheets main's flat extraction
+    reads, labelled by part name, without the workbook index."""
     members = set(archive.namelist())
-    if kind == "xlsx":
+    if kind == "xlsx" and main_parts_only:
+        sheets = [(name, name) for name in _office_flat_parts(archive, kind) if name != XLSX_SHARED_STRINGS]
+    elif kind == "xlsx":
         sheets = _xlsx_sheet_parts(
             archive, members, max_member_bytes=max_member_bytes, max_total_bytes=max_total_bytes, max_member_count=max_member_count,
         )
     else:
         part_pattern = r"word/document\.xml" if kind == "docx" else r"ppt/slides/slide[^/]*\.xml"
         sheets = [(name, name) for name in sorted(members, key=_part_order) if re.fullmatch(part_pattern, name)]
-    names = [*(part for _, part in sheets), *(name for name in XLSX_INDEX_PARTS if kind == "xlsx" and name in members)]
+    # WHY: like main's extraction, the count and total limits cover the ZIP text parts; the workbook index is checked alone.
+    names = [part for _, part in sheets]
     has_shared = kind == "xlsx" and XLSX_SHARED_STRINGS in members
     if has_shared:
         names.append(XLSX_SHARED_STRINGS)
@@ -1463,19 +1479,20 @@ def _xlsx_sheet_parts(
     """
     sheets: list[tuple[str, str]] = []
     if XLSX_WORKBOOK in members and XLSX_WORKBOOK_RELS in members:
-        _check_zip_member_limits(
-            archive,
-            list(XLSX_INDEX_PARTS),
-            max_member_bytes=max_member_bytes,
-            max_total_bytes=max_total_bytes,
-            max_member_count=max_member_count,
-        )
         try:
+            _check_zip_member_limits(
+                archive,
+                list(XLSX_INDEX_PARTS),
+                max_member_bytes=max_member_bytes,
+                max_total_bytes=max_total_bytes,
+                max_member_count=max_member_count,
+            )
             sheets = _xlsx_listed_sheets(archive, members)
-        except OFFICE_EXTRACTION_STOP_ERRORS:
+        except collection_index.ChangedDuringCollectionError:
             raise
-        except OFFICE_UNREADABLE_PART_ERRORS:
-            # WHY: a damaged workbook index in recovered evidence loses only sheet names and order; worksheets follow by part name.
+        except Exception:
+            # WHY: a workbook index damaged in recovered evidence in any way, its size limit included, loses only
+            # sheet names and order; worksheets follow by part name.
             sheets = []
     listed = {part for _, part in sheets}
     extra = sorted(
