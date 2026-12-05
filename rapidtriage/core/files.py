@@ -21,7 +21,7 @@ from itertools import chain
 from pathlib import Path, PurePosixPath
 from typing import BinaryIO, NamedTuple
 
-from . import collection_index, textdup_engine
+from . import collection_index, hash_cache, textdup_engine
 from .approved_inputs import approve_path, approved_parent_fd, open_in_directory
 from .collection_scope import CollectionScope, current_scope, scopes
 from .extraction_failures import (
@@ -45,6 +45,7 @@ from .hash_cache import (
     build_hash_cache_manifest,
     compute_hashes_cached,
     hash_cache_assessment,
+    store_hashes,
 )
 from .input_root import InputRoot, resolve_input_root
 from .link_safe_walk import RootLinkGuard, info_is_link, iter_files_no_links
@@ -1064,7 +1065,23 @@ def run_files_scan(
     visible_candidates = known_good_result["visible_candidates"]
     candidate_payloads = known_good_result["candidate_payloads"]
     known_good_profile = known_good_result["profile"]
-    signature_result = apply_file_signature_profile(visible_candidates, candidate_payloads, inventory=inventory or ())
+    # WHY: one open per file: with no collection index and no known-good feed already
+    # hashing every candidate, the signature pass reads each byte of the files duplicate
+    # detection would hash and records those digests, so the second open disappears.
+    combined_hashes = (
+        collection_index.index_for(input_root.root_path) is None
+        and not known_good_profile.get("configured")
+    )
+    computed_hashes: dict[str, dict[str, str]] = {}
+    computed_stats: dict[str, os.stat_result] = {}
+    signature_result = apply_file_signature_profile(
+        visible_candidates,
+        candidate_payloads,
+        inventory=inventory or (),
+        hash_targets=duplicate_hash_targets(visible_candidates) if combined_hashes else None,
+        hashes_out=computed_hashes if combined_hashes else None,
+        hash_stats_out=computed_stats if combined_hashes else None,
+    )
     signature_profile = signature_result["profile"]
 
     category_counts = {category: 0 for category in selected_categories}
@@ -1081,6 +1098,8 @@ def run_files_scan(
     hashes_by_path: dict[str, dict[str, str]] = {}
     duplicate_groups = build_duplicate_content_groups(
         visible_candidates, stats=duplicate_stats, hashes_by_path=hashes_by_path, report_root=duplicate_report_root,
+        precomputed_hashes=computed_hashes if combined_hashes else None,
+        precomputed_stats=computed_stats if combined_hashes else None,
     )
     # Hashes computed for duplicate detection are recorded on the candidate
     # (case DB file_record/hash_record use them; nothing is hashed twice).
@@ -2318,6 +2337,9 @@ def apply_file_signature_profile(
     candidate_payloads: Sequence[dict[str, object]],
     *,
     inventory: Sequence[dict[str, object]] = (),
+    hash_targets: set[str] | None = None,
+    hashes_out: dict[str, dict[str, str]] | None = None,
+    hash_stats_out: dict[str, os.stat_result] | None = None,
 ) -> dict[str, object]:
     """Extension/header signature check shared with ``windows-filesystem``.
 
@@ -2327,6 +2349,14 @@ def apply_file_signature_profile(
     signature missing, strong magic behind an extension without a rule), and
     inventory rows (non-candidate files) are checked too, so both counts
     agree on the same scan root. ``population`` discloses what was checked.
+
+    ``hash_targets`` names the paths a later :func:`build_duplicate_content_groups`
+    hashes. A file this pass opens anyway is read once instead of twice, and its
+    whole-file digests plus the stat of that same open are recorded in
+    ``hashes_out``/``hash_stats_out``. A path this pass never opens (a signature
+    skip, or an extension expected to have no signature) is left out of both, so
+    the duplicate pass hashes it through the ordinary cached path: the counts,
+    the cache events and the failure behaviour stay those of the base code.
     """
     checked_count = 0
     mismatch_candidates: list[dict[str, object]] = []
@@ -2354,10 +2384,18 @@ def apply_file_signature_profile(
             return signature
         if not expected and rules["sniff"] is None:
             return signature
+        head_bytes = SHARED_SIGNATURE_SCAN_BYTES if rules["sniff"] is not None else MAX_SIGNATURE_HEADER_BYTES
+        wants_hashes = hash_targets is not None and path_text in hash_targets
         try:
-            header = collection_index.read_current_head(
-                Path(path_text), SHARED_SIGNATURE_SCAN_BYTES if rules["sniff"] is not None else MAX_SIGNATURE_HEADER_BYTES
-            )
+            if wants_hashes:
+                header, file_hashes, read_stat = hash_cache.read_head_and_hashes(Path(path_text), head_bytes)
+                if file_hashes is not None:
+                    if hashes_out is not None:
+                        hashes_out[path_text] = file_hashes
+                    if hash_stats_out is not None:
+                        hash_stats_out[path_text] = read_stat
+            else:
+                header = collection_index.read_current_head(Path(path_text), head_bytes)
         except OSError as exc:
             read_error_count += 1
             return {**signature, "status": "read-error", "error": exc.__class__.__name__}
@@ -2904,6 +2942,33 @@ def _duplicate_report_path(candidate: FileCandidate, report_root: Path | None) -
     return str(report_root / candidate.relative_path)
 
 
+def duplicate_hash_targets(
+    candidates: Sequence[FileCandidate],
+    *,
+    max_hash_bytes: int = collection_index.DUPLICATE_HASH_LIMIT,
+) -> set[str]:
+    """Candidate paths :func:`build_duplicate_content_groups` hashes, without the size cap.
+
+    The same grouping rule as that function (same-size buckets of two or more
+    non-empty files within ``max_hash_bytes``) lets a caller that already opens
+    these files for another reason hash them from that stream. Only the
+    uncapped call is covered: a ``max_files_to_hash`` prefix counts successful
+    hashes, which is not known before reading.
+    """
+    size_buckets: dict[int, int] = {}
+    for candidate in candidates:
+        size = int(candidate.size)
+        if size > 0:
+            size_buckets[size] = size_buckets.get(size, 0) + 1
+    return {
+        candidate.path
+        for candidate in candidates
+        if int(candidate.size) > 0
+        and size_buckets[int(candidate.size)] >= 2
+        and int(candidate.size) <= max_hash_bytes
+    }
+
+
 def build_duplicate_content_groups(
     candidates: Sequence[FileCandidate],
     *,
@@ -2913,6 +2978,8 @@ def build_duplicate_content_groups(
     stats: dict[str, object] | None = None,
     hashes_by_path: dict[str, dict[str, str]] | None = None,
     report_root: Path | None = None,
+    precomputed_hashes: Mapping[str, dict[str, str]] | None = None,
+    precomputed_stats: Mapping[str, os.stat_result] | None = None,
 ) -> list[dict[str, object]]:
     """Hash-identical groups among same-size candidates.
 
@@ -2922,6 +2989,14 @@ def build_duplicate_content_groups(
     ``max_files_to_hash``/``max_groups`` default to 0 (no cap); files larger
     than ``max_hash_bytes`` are not hashed. Every skip is disclosed through
     ``stats`` (``truncated``, ``skipped_large_file_count``, ...).
+
+    ``precomputed_hashes`` holds digests a caller already read for these paths
+    (:func:`apply_file_signature_profile` with ``hash_targets``), keyed to
+    ``precomputed_stats``, the stat of the read that produced them. Each is
+    stored through :func:`store_hashes`, which accounts the one cache lookup and
+    drops the digest when the file changed since that read; a changed or absent
+    pair falls back to :func:`compute_hashes_cached`. The counters, the cache
+    events and the miss order therefore stay those of an ordinary hashing pass.
     """
     size_buckets: dict[int, list[FileCandidate]] = {}
     for candidate in candidates:
@@ -2944,14 +3019,28 @@ def build_duplicate_content_groups(
             if max_files_to_hash and hashed_count >= max_files_to_hash:
                 skipped_cap += 1
                 continue
+            precomputed = None if precomputed_hashes is None else precomputed_hashes.get(candidate.path)
+            read_stat = None if precomputed_stats is None else precomputed_stats.get(candidate.path)
+            if precomputed_hashes is not None:
+                # WHY: one-shot handoff: the digest is stored just below, so dropping the
+                # reader's copy here bounds peak memory instead of holding every file's.
+                precomputed_hashes.pop(candidate.path, None)
+            if precomputed_stats is not None:
+                precomputed_stats.pop(candidate.path, None)
             try:
-                computed = compute_hashes_cached(Path(candidate.path), algorithms=algorithms)
-                sha256 = computed["sha256"]
-                if hashes_by_path is not None:
-                    hashes_by_path[candidate.path] = computed
+                computed = (
+                    store_hashes(Path(candidate.path), precomputed, stat_result=read_stat)
+                    if precomputed is not None and read_stat is not None
+                    else None
+                )
+                if computed is None:
+                    computed = compute_hashes_cached(Path(candidate.path), algorithms=algorithms)
             except OSError:
                 hash_errors += 1
                 continue
+            sha256 = computed["sha256"]
+            if hashes_by_path is not None:
+                hashes_by_path[candidate.path] = {name: computed[name] for name in algorithms}
             hash_buckets.setdefault(sha256, []).append(candidate)
             hashed_count += 1
     groups = []
