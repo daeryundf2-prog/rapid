@@ -7,8 +7,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from rapidtriage.core.case import source_row_sha256
 from rapidtriage.core.case_db import CaseDatabase
-from rapidtriage.core.case_db.case_memory import MemoryDraft, list_entries, write_entries
+from rapidtriage.core.case_db.case_memory import UNRESOLVED_TARGET, MemoryDraft, MemorySource, list_entries, write_entries
+from rapidtriage.core.case_db.run_locator import RunLocatorIndex
 from rapidtriage.core.files import run_files_scan
 from rapidtriage.core.review_carryover import carry_review_decisions
 from rapidtriage.core.run.persist import CASE_DB_FILE_NAME, run_case_id
@@ -75,3 +77,29 @@ class CaseMemoryCarryoverTests(unittest.TestCase):
         recorded.rename(moved)
         _, entries = self.replay(moved, recorded, [self.row])
         self.assertEqual([entry["text"] for entry in entries], [legacy])
+
+    def sources(self, connection, output, summary, candidates):
+        index = RunLocatorIndex(connection, run_case_id(output), summary["outputs"], output_dir=output)
+        sources = []
+        for n, row in enumerate(candidates):
+            locator = f"/candidates/{n}"
+            target = index.resolve("files", locator)
+            self.assertIsNotNone(target)
+            sources.append(MemorySource("files", "", locator, *target, source_row_sha256(row)))
+        return sources
+
+    def test_surviving_duplicate_is_ambiguous_for_both_original_rows(self):
+        original = self.base / "original"
+        candidates = [self.row, self.row]
+        source, summary = self.make_run(original, candidates)
+        with source.write_transaction() as connection:
+            sources = self.sources(connection, original, summary, candidates)
+            self.assertEqual(len({s.target_id for s in sources}), 2)
+            write_entries(connection, run_case_id(original), [MemoryDraft("fact", "two rows", sources=sources)],
+                          author="operator")
+        result, (entry,) = self.replay(original, original, [self.row])
+        self.assertEqual([s["target_type"] for s in entry["sources"]], [UNRESOLVED_TARGET, UNRESOLVED_TARGET])
+        self.assertEqual([s["locator"] for s in entry["sources"]], [s.locator for s in sources])
+        self.assertEqual([s["row_sha256"] for s in entry["sources"]], [s.row_sha256 for s in sources])
+        (record,) = result["case_memory"]
+        self.assertEqual([r["reason"] for r in record["relinked"]], ["row-ambiguous", "row-ambiguous"])

@@ -82,7 +82,7 @@ class _Rows:
         self.payloads: dict[Path, dict[str, object]] = {}
         # WHY: a digest maps to row positions only, never row bodies, so a large JSONL output stays small.
         self.digest_indexes: dict[tuple[Path, str], dict[bytes, int | None]] = {}
-        self.identity_tallies: dict[tuple[Path, str], Counter[bytes]] = {}
+        self.identity_groups: dict[tuple[Path, str], dict[bytes, list[int]]] = {}
         self.candidate_indexes: dict[tuple[Path, str], dict[bytes, int | list[int]] | None] = {}
         # WHY: the provenance keys like= can drop, spelled as this run's normalized row identity spells them.
         self.added_detail_keys = frozenset(self._normalize(key) for key in _COMPARISON_DETAIL_KEYS)
@@ -92,7 +92,7 @@ class _Rows:
 
     def forget(self, path: Path | None = None) -> None:
         """Drop the row indexes of one source payload (of every payload without ``path``)."""
-        for cache in (self.digest_indexes, self.identity_tallies, self.candidate_indexes):
+        for cache in (self.digest_indexes, self.identity_groups, self.candidate_indexes):
             for key in [key for key in cache if path is None or key[0] == path]:
                 del cache[key]
 
@@ -110,13 +110,16 @@ class _Rows:
             self.digest_indexes[key] = index
         return self.digest_indexes[key]
 
-    def identity_copies(self, path: Path, collection: str, row: object) -> int:
-        """How many rows of one collection share ``row``'s comparable identity. The tally keeps one
-        fixed-size digest per row and is read once per collection."""
+    def identity_positions(self, path: Path, collection: str, row: object) -> list[int]:
+        """Positions of the rows of one collection that share ``row``'s whole-row comparable identity.
+        The index keeps one fixed-size digest per distinct row and is read once per collection."""
         key = (path, collection)
-        if key not in self.identity_tallies:
-            self.identity_tallies[key] = Counter(self._identity_digest(item) for _, item in self.iter_rows(path, collection))
-        return self.identity_tallies[key][self._identity_digest(row)]
+        if key not in self.identity_groups:
+            groups: dict[bytes, list[int]] = {}
+            for position, item in self.iter_rows(path, collection):
+                groups.setdefault(self._identity_digest(item), []).append(position)
+            self.identity_groups[key] = groups
+        return self.identity_groups[key].get(self._identity_digest(row), [])
 
     def _identity_digest(self, row: object) -> bytes:
         return hashlib.sha256(self.identity(row).encode("utf-8", "surrogatepass")).digest()
@@ -497,7 +500,9 @@ def _find_row(
 ) -> tuple[str | None, str]:
     """The replay pointer of the original row (same pointer first), or ``None`` and the reason.
 
-    ``unique`` (bookmarks): no same-pointer shortcut; exactly one replay row may match."""
+    ``unique`` (bookmarks): no same-pointer shortcut; exactly one replay row may match. Otherwise a row
+    keeps its pointer only when both runs hold the same group of whole-row copies. A moved row is followed
+    only when it was the one whole-row copy in the original."""
     try:
         suffix = split_json_pointer(pointer)[2:]
         row_pointer = "/".join(pointer.split("/")[:3])
@@ -515,25 +520,47 @@ def _find_row(
                 return reason
         return ""
 
-    if not unique:
+    parts = pointer.split("/")
+    try:
+        command = str(replay.payload(replay_path).get("command") or "")
+    except (OSError, CaseBookmarkError) as exc:
+        return None, f"replay-output-unreadable: {exc}"
+    indexed = len(parts) >= 3 and parts[1] in (CASE_SOURCE_ROWS.get(command), *CASE_SOURCE_EXTRA_ROWS.get(command, ()))
+    if not unique and not (indexed and parts[2].isascii() and parts[2].isdecimal()):
+        # WHY: outside the indexed row arrays no group of whole-row copies can be compared, so only an exact
+        # pointer match keeps the row identity.
         try:
             if how := match(replay.row(replay_path, row_pointer), same_pointer=True):
                 return pointer, how
         except (OSError, CaseBookmarkError):
             pass
-    parts = pointer.split("/")
-    try:
-        payload = replay.payload(replay_path)
-    except (OSError, CaseBookmarkError) as exc:
-        return None, f"replay-output-unreadable: {exc}"
-    command = str(payload.get("command") or "")
-    if len(parts) < 3 or parts[1] not in (CASE_SOURCE_ROWS.get(command), *CASE_SOURCE_EXTRA_ROWS.get(command, ())):
         return None, "row-changed"
+    if not indexed:
+        return None, "row-changed"
+    collection = parts[1]
+    if not unique:
+        try:
+            replay_row = replay.row(replay_path, row_pointer)
+            same = match(replay_row, same_pointer=True)
+        except (OSError, CaseBookmarkError):
+            same = ""
+        if same:
+            # WHY: a surviving duplicate at the same offset could be any of the original copies. Only keep
+            # the pointer when both runs hold the same group of whole-row copies, for nested pointers too.
+            try:
+                originals = original.identity_positions(original_path, collection, original_row)
+            except (OSError, ValueError) as exc:
+                return None, f"original-row-unreadable: {exc}"
+            try:
+                copies = replay.identity_positions(replay_path, collection, replay_row)
+            except (OSError, ValueError) as exc:
+                return None, f"replay-output-unreadable: {exc}"
+            return (pointer, same) if copies == originals else (None, "row-ambiguous")
     matches = []
     try:
-        index = replay.candidate_index(replay_path, parts[1])
+        index = replay.candidate_index(replay_path, collection)
         if index is None:
-            rows: Iterator[tuple[int, object]] = replay.iter_rows(replay_path, parts[1])
+            rows: Iterator[tuple[int, object]] = replay.iter_rows(replay_path, collection)
         else:
             held = index.get(replay.comparison_digest(original.normalized(original_row)), [])
             rows = ((position, None) for position in (held if isinstance(held, list) else [held]))
@@ -542,7 +569,7 @@ def _find_row(
                 break  # WHY: a second matching row already makes the replay row identity ambiguous.
             try:
                 if index is not None:
-                    row = replay.row(replay_path, f"/{parts[1]}/{position}")
+                    row = replay.row(replay_path, f"/{collection}/{position}")
                 if how := match(row, same_pointer=unique and position == int(parts[2])):
                     matches.append((position, how))
             except CaseBookmarkError:
@@ -551,22 +578,23 @@ def _find_row(
         return None, f"replay-output-unreadable: {exc}"
     if len(matches) != 1:
         return None, "row-ambiguous" if matches else "row-changed"
-    if suffix or unique:
-        try:
-            copies = original.identity_copies(original_path, parts[1], original_row)
-        except (OSError, ValueError) as exc:
-            return None, f"original-row-unreadable: {exc}"
-        if copies != 1:
-            return None, "row-ambiguous"
+    # WHY: a moved row is followed only when it was the one whole-row copy in the original; copies cannot
+    # be told apart, and a nested verdict belongs to its parent row.
+    try:
+        copies = len(original.identity_positions(original_path, collection, original_row))
+    except (OSError, ValueError) as exc:
+        return None, f"original-row-unreadable: {exc}"
+    if copies != 1:
+        return None, "row-ambiguous"
     position, how = matches[0]
     if unique and index is None:
         # WHY: iteration can skip malformed JSONL sidecar records, so the bookmark writer's resolver verifies the row.
         try:
-            if not match(replay.row(replay_path, f"/{parts[1]}/{position}"), same_pointer=how == "same-pointer"):
+            if not match(replay.row(replay_path, f"/{collection}/{position}"), same_pointer=how == "same-pointer"):
                 return None, "row-changed"
         except (OSError, CaseBookmarkError):
             return None, "row-changed"
-    return "/".join(["", parts[1], str(position), *parts[3:]]), how
+    return "/".join(["", collection, str(position), *parts[3:]]), how
 
 
 def _find_bookmark_row(
