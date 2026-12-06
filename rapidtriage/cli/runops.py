@@ -11,7 +11,12 @@ import threading
 from collections.abc import Mapping
 from pathlib import Path
 
-from ..core.artifacts import ArtifactCollectionError, run_artifact_collection
+from ..artifacts.media import MEDIA_HASH_PROFILES
+from ..core.artifacts import (
+    ArtifactCollectionError,
+    media_hash_audit_files,
+    run_artifact_collection,
+)
 from ..core.audit import audit_path_for, write_audit_record
 from ..core.docs import write_result
 from ..core.doctor import format_doctor_text, run_doctor
@@ -222,19 +227,38 @@ def apply_replay_audit(args: argparse.Namespace, parser: argparse.ArgumentParser
     for name in ("dry_run", "read_only", "extract", "overwrite", "hide_known_good", "columnar_store", "carve"):
         setattr(args, name, bool(options.get(name)))
     args.case_db = bool(options.get("case_db", True))
+    # WHY: Older audit receipts omit the profile but used the full digest set.
+    args.media_hash_profile = options.get("media_hash_profile", "full")
+    if args.media_hash_profile not in MEDIA_HASH_PROFILES:
+        parser.error(f"--replay-audit: unsupported media_hash_profile: {args.media_hash_profile}")
     for name in ("max_extract_size_bytes", "max_file_count", "known_good_max_hash_bytes"):
         setattr(args, name, int(options.get(name) or 0))
     args.memory_cap_bytes = int(options.get("memory_cap_bytes_requested", options.get("memory_cap_bytes")) or 0)
     args.e01_partition_start_sector = options.get("e01_partition_start_sector")
     args.skip_group = list(options.get("skip_groups") or [])
     args.skip_task = list(options.get("skip_tasks") or [])
+    args.live_fingerprint_listing = (options.get("fingerprint_listing") or {}).get("requested") == "live"
+    args.kakaotalk_memory = bool(options.get("memory_residue", True))  # WHY: Legacy receipts omit it; all modes ran it.
     args.resume = False
     collector_options = options.get("collector_options") or {}
     if not isinstance(collector_options, dict) or not all(isinstance(v, dict) for v in collector_options.values()):
         parser.error("--replay-audit: invalid collector_options")
+    # WHY: Replay must preserve the original run's chain of custody.
     # Other collectors may record run-specific output destinations. Replaying
-    # one verbatim could write into the original run's preserved outputs.
-    unsupported = sorted(kind for kind, value in collector_options.items() if value and kind != "eventlog")
+    # one verbatim could overwrite preserved outputs. The media digest profile
+    # can be restored only if it agrees with the top-level profile in the audit.
+    media_options = collector_options.get("media-image") or {}
+    if media_options:
+        if media_options.keys() != {"media_hash_profile"} or media_options["media_hash_profile"] not in MEDIA_HASH_PROFILES:
+            parser.error(f"--replay-audit: unsupported media-image options: {json.dumps(media_options, sort_keys=True)}")
+        if media_options["media_hash_profile"] != args.media_hash_profile:
+            parser.error(
+                f"--replay-audit: media-image media_hash_profile {media_options['media_hash_profile']} "
+                f"differs from the recorded media_hash_profile {args.media_hash_profile}"
+            )
+    unsupported = sorted(
+        kind for kind, value in collector_options.items() if value and kind not in ("eventlog", "media-image")
+    )
     if unsupported:
         parser.error(f"--replay-audit: cannot restore collector options for {', '.join(unsupported)}")
     eventlog_options = collector_options.get("eventlog") or {}
@@ -430,8 +454,6 @@ def handle_run(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_s
         )
         skip_groups = list(getattr(args, "skip_group", None) or [])
         skip_tasks = list(getattr(args, "skip_task", None) or [])
-        if not getattr(args, "kakaotalk_memory", True) and "kakaotalk-memory" not in skip_tasks:
-            skip_tasks.append("kakaotalk-memory")
         if getattr(args, "print_plan", None):
             try:
                 plan = build_run_plan(
@@ -441,6 +463,7 @@ def handle_run(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_s
                     case_db=getattr(args, "case_db", True),
                     skip_groups=skip_groups,
                     skip_tasks=skip_tasks,
+                    memory_residue=args.kakaotalk_memory,
                 )
             except PlanTargetError as exc:
                 parser.error(str(exc))
@@ -486,17 +509,20 @@ def handle_run(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_s
                 e01_partition_start_sector=getattr(args, "e01_partition_start_sector", None),
                 overwrite=args.overwrite,
                 resume=args.resume,
+                live_fingerprint_listing=getattr(args, "live_fingerprint_listing", False),
                 extract_enabled=getattr(args, "extract", False),
                 known_good_hash_feeds=args.known_good_hash_feed,
                 hide_known_good=args.hide_known_good,
                 known_good_max_hash_bytes=args.known_good_max_hash_bytes,
                 rule_set=rule_set,
                 columnar_store=args.columnar_store,
+                media_hash_profile=args.media_hash_profile,
                 carve=getattr(args, "carve", False),
                 collector_options=collector_options,
                 case_db=getattr(args, "case_db", True),
                 skip_groups=skip_groups,
                 skip_tasks=skip_tasks,
+                memory_residue=args.kakaotalk_memory,
                 actor="cli",
                 source_image=source_image,
                 replay_of=replay_of,
@@ -615,6 +641,12 @@ def handle_artifacts(args: argparse.Namespace, parser: argparse.ArgumentParser, 
                 "--eventlog-structure-rows/--eventlog-record-detail/--eventlog-evtx-engine can only be used with --kind eventlog"
             )
         collector_options.update(eventlog_options)
+        if args.media_hash_profile is not None and args.kind != "media-image":
+            parser.error("--media-hash-profile requires --kind media-image")
+        if args.kind == "media-image":
+            # WHY: Record the default evidence digest profile in the artifact JSON; only the full profile is
+            # dropped (legacy payload format), so the JSON alone tells which digests each row carries.
+            collector_options["media_hash_profile"] = args.media_hash_profile or "evidence"
         if args.kind == "mobile-export":
             # R6 S2: adb backup inner databases are copied next to --output (never the evidence tree).
             inner_dir = output.parent / MOBILE_INNER_DIR_NAME
@@ -642,8 +674,10 @@ def handle_artifacts(args: argparse.Namespace, parser: argparse.ArgumentParser, 
         write_audit_record(
             audit_output,
             command="artifacts",
+            media_hash_files=media_hash_audit_files(payload) if args.kind == "media-image" else None,
             options={
                 "kind": args.kind,
+                **({"media_hash_profile": args.media_hash_profile or "evidence"} if args.kind == "media-image" else {}),
                 "output": str(output),
                 "input_kind": args.input_kind,
                 "rules": args.rules,

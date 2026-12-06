@@ -417,7 +417,9 @@ class RapidTriageMediaImageTests(unittest.TestCase):
             self.assertEqual(load_ocr_sidecar(root / "sample.png")["match"], "stem")  # cached: an old folder
             (root / "sample.jpg").write_bytes(b"jpg")
             os.utime(root, (old, old))  # FAT on Windows may not update a folder's mtime at all
-            with patch("rapidtriage.artifacts.media.build_image_record", side_effect=load_ocr_sidecar):
+            with patch(
+                "rapidtriage.artifacts.media.build_image_record", side_effect=lambda path, **_: load_ocr_sidecar(path)
+            ):
                 sidecars = list(MediaImageProvider().collect(root))
             self.assertEqual(sidecars, [{}, {}])
 

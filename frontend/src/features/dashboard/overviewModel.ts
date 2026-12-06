@@ -19,6 +19,13 @@ import type { TimelineHistogramPayload } from "../views/histogram";
 
 const n = (value: number) => value.toLocaleString("ko-KR");
 
+/** WHY: A second-precision upper bound includes every fractional timestamp before a whole-second span end. */
+export function inclusiveTo(endMs: number): string {
+  return endMs % 1000 === 0
+    ? `${new Date(endMs - 1000).toISOString().slice(0, 19)}Z`
+    : `${new Date(endMs - 1).toISOString().slice(0, -1)}999Z`;
+}
+
 // --- 먼저 할 일 ---------------------------------------------------------------
 
 export type TodoId = "hash" | "problems" | "indicators" | "report-gap";
@@ -284,7 +291,7 @@ function dayLabel(ms: number, tz: TimezoneChoice): string {
   return `${formatTimestamp(new Date(ms), tz, { precision: "date" }).slice(5)} (${weekday})`;
 }
 
-function rangeLabel(startMs: number, endMs: number, tz: TimezoneChoice): string {
+export function rangeLabel(startMs: number, endMs: number, tz: TimezoneChoice): string {
   const start = formatTimestamp(new Date(startMs), tz, { precision: "minute" }).slice(5);
   const end = formatTimestamp(new Date(endMs), tz, { precision: "minute" }).slice(5);
   return `${start}–${start.slice(0, 5) === end.slice(0, 5) ? end.slice(6) : end}`;
@@ -329,7 +336,12 @@ export function activityBars(payload: TimelineHistogramPayload | undefined, tz: 
   let crosses = false;
   for (const event of events) {
     while (index < bars.length - 1 && event.at >= (bars[index] as ActivityBar).endMs) index += 1;
-    const bar = bars[index] as ActivityBar;
+    const bar = bars[index];
+    // WHY: At a repeated midnight the day resolves to the later instant; retain server buckets if any timestamp falls outside the day bins.
+    if (!bar || event.at < bar.startMs || event.at >= bar.endMs) {
+      crosses = true;
+      break;
+    }
     if (event.end > bar.endMs) crosses = true;
     bar.count += event.count;
   }

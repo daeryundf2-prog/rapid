@@ -182,7 +182,7 @@ class ThumbcacheParserTests(unittest.TestCase):
 
     def test_pixel_limit_preserves_metadata_without_decoding_embedded_image(self) -> None:
         data = png_bytes((1, 2, 3), (3, 3))
-        with tempfile.TemporaryDirectory() as temp, mock.patch.object(media, "IMAGE_DECODE_MAX_PIXELS", 4):
+        with tempfile.TemporaryDirectory() as temp, mock.patch.object(media, "IMAGE_MAX_PIXELS", 4):
             path = Path(temp) / "thumbcache_256.db"
             path.write_bytes(build_cache_file([build_cache_entry(entry_hash=1, identifier="demo", data=data)]))
             with mock.patch("rapidtriage.artifacts.windows.thumbcache.decode_image_bytes", wraps=media.decode_image_bytes) as decoder:

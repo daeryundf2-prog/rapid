@@ -56,6 +56,21 @@ afterEach(() => {
 });
 
 describe("TimelineStrip", () => {
+  it.each([
+    ["2026-10-01T12:59Z", "2026-10-01T12:59:59.999999Z"],
+    ["2026-10-01T12:59:59Z", "2026-10-01T12:59:59.999999Z"],
+    ["2026-10-01T12:59:59.250Z", "2026-10-01T12:59:59.250999Z"],
+    ["2026-10-01T12:59:59.2500000Z", "2026-10-01T12:59:59.2500000Z"],
+  ])("requests the grid's exact end for a route ending at %s", async (to, expected) => {
+    const calls = installFetch({ "/timeline-histogram": () => jsonResponse(THREE_HOURS) });
+    useFilterStore.getState().patchFilters({ from: "2026-10-01T10:00:00.000Z", to });
+    renderStrip();
+    const windows = () =>
+      calls.map(({ url }) => new URL(url, "http://localhost").searchParams.get("to")).filter(Boolean);
+    await waitFor(() => expect(windows()).toHaveLength(1));
+    expect(windows()).toEqual([expected]);
+  });
+
   it("closes a keyboard range with two activations instead of selecting one bar twice", async () => {
     installFetch({ "/timeline-histogram": () => jsonResponse(THREE_HOURS) });
     renderStrip();

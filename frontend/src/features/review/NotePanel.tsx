@@ -54,7 +54,7 @@ export function changedLabel(entry: ReviewHistoryEntry): string {
   return names.length ? names.join(", ") : "변경 없음";
 }
 
-function HistoryItem({ entry, timezone }: { entry: ReviewHistoryEntry; timezone: string }) {
+export function HistoryItem({ entry, timezone }: { entry: ReviewHistoryEntry; timezone: string }) {
   const when = formatTimestamp(entry.changed_at, timezone);
   const noteChanged = entry.changed_fields.includes("note");
   const tagsChanged = entry.changed_fields.includes("tags");

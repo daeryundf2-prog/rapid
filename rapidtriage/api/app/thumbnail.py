@@ -21,13 +21,18 @@ from typing import Any
 from fastapi import HTTPException
 
 from ...core.archive_entry import ArchiveEntry, SourceFile, open_source, source_size
-from ...core.image_io import PILLOW_HEADER_ONLY_FORMATS, webp_size_from_prefix
+from ...core.image_io import (
+    IMAGE_MAX_PIXELS,
+    IMAGE_MAX_SOURCE_BYTES,
+    PILLOW_HEADER_ONLY_FORMATS,
+    webp_size_from_prefix,
+)
 
 THUMBNAIL_DEFAULT_SIZE = 160
 THUMBNAIL_MAX_SIZE = 512
-THUMBNAIL_MAX_SOURCE_BYTES = 64 * 1024 * 1024
+THUMBNAIL_MAX_SOURCE_BYTES = IMAGE_MAX_SOURCE_BYTES
 # Decoded-pixel ceiling (decompression-bomb guard); tighter than Pillow's default.
-THUMBNAIL_MAX_PIXELS = 64_000_000
+THUMBNAIL_MAX_PIXELS = IMAGE_MAX_PIXELS
 THUMBNAIL_JPEG_QUALITY = 82
 THUMBNAIL_CACHE_DIRNAME = "thumbs"
 # A video's poster frame is taken this far in: the first frames are often black or a title card.

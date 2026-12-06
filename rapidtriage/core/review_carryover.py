@@ -97,7 +97,12 @@ class _Rows:
         rows = payload.get(collection)
         yield from enumerate(rows if isinstance(rows, list) else [])
 
-    def identity(self, row: object, suffix: list[str] | None = None) -> str:
+    def identity(
+        self, row: object, suffix: list[str] | None = None, *, like: object = None,
+    ) -> str:
+        """Comparable parent and optional nested row, with documented legacy differences."""
+        if like is not None:
+            row = _without_keys_added_since(row, like)
         normalized = self._normalize(_without_engine_provenance(row))
         if suffix:
             value = resolve_pointer_tokens(row, suffix)
@@ -144,6 +149,15 @@ class _Rows:
 # file times of the acquisition copy (icat/copy writes new ones).
 DERIVED_DIGEST_KEY_RE = re.compile(r"^(artifact_id|source_row_hashes|source_rows_head_hash)$|manifest_(hash|sha256)$")
 COPY_TIME_KEYS = frozenset({"source_file_atime", "source_file_ctime", "source_file_mtime"})
+# WHY: older EVTX rows omit these diagnostics. When both runs record them they must agree.
+_LEGACY_EVTX_TIME = "evtx_legacy_display_timestamp"
+ADDED_PROVENANCE_DETAIL_KEYS = frozenset(
+    {
+        "timestamp_source", "evtx_binxml_status", "evtx_channel_hint_source", _LEGACY_EVTX_TIME,
+        "record_header_filetime", "timestamp_filetime",
+    }
+)
+_SHA256 = re.compile(r"[0-9a-f]{64}")
 
 
 def _event_payload_field(key: str) -> bool:
@@ -156,6 +170,101 @@ def _location_bound(key: str, copy_times: bool) -> bool:
     if DERIVED_DIGEST_KEY_RE.search(key) or key in COPY_TIME_KEYS:
         return True
     return copy_times and key in ("modified_at", "modified_epoch")
+
+
+def _without_keys_added_since(row: object, original: object) -> object:
+    """Ignore only documented diagnostics that the original run did not record."""
+    if not isinstance(row, Mapping):
+        return row
+    details = row.get("details")
+    if not isinstance(details, Mapping):
+        return row
+    before = original.get("details") if isinstance(original, Mapping) else None
+    before = before if isinstance(before, Mapping) else {}
+    added = {key for key in ADDED_PROVENANCE_DETAIL_KEYS if key in details and key not in before}
+    if added:
+        details = {key: value for key, value in details.items() if key not in added}
+    if row.get("artifact_type") in ("media-video", "media-audio"):
+        details = _without_added_poster_reasons(details, before)
+    return row if details is row.get("details") else {**row, "details": details}
+
+
+def _legacy_evtx_comparison(
+    row: object, original: Mapping[str, object],
+) -> tuple[Mapping[str, object], str] | None:
+    """Reconstruct prior display or provenance fields for the same EVTX bytes."""
+    if not isinstance(row, Mapping) or row.get("artifact_type") != original.get("artifact_type"):
+        return None
+    details, before = row.get("details"), original.get("details")
+    if not isinstance(details, Mapping) or not isinstance(before, Mapping):
+        return None
+    if details.get("timestamp_source") != "record-header" or type(details.get("evtx_record_offset")) is not int:
+        return None
+    # WHY: old EVTX decoding labeled header fallback as System time without a typed TimeCreated.
+    source_only = details.get("evtx_binxml_status") == "decoded" and before.get("timestamp_source") == "System/TimeCreated"
+    legacy_time = details.get(_LEGACY_EVTX_TIME)
+    if not source_only and (
+        not isinstance(legacy_time, str) or not legacy_time
+        or _LEGACY_EVTX_TIME in before or before.get("timestamp") != legacy_time
+    ):
+        return None
+    if row["artifact_type"] == "eventlog-event":
+        digest = details.get("evtx_record_sha256")
+        if type(details.get("evtx_record_size")) is not int:
+            return None
+    elif row["artifact_type"] == "eventlog-detection":
+        # WHY: legacy EVTX detections pin bytes by source digest and offset, not record digest.
+        hashes = details.get("source_hashes")
+        digest = hashes.get("sha256") if isinstance(hashes, Mapping) else None
+    else:
+        return None
+    if not isinstance(digest, str) or not _SHA256.fullmatch(digest):
+        return None
+    if source_only:
+        legacy_details = {**details, "timestamp_source": "System/TimeCreated"}
+        return {**row, "details": legacy_details}, "same-evtx-record-provenance-corrected"
+    legacy_details = {key: value for key, value in details.items() if key != _LEGACY_EVTX_TIME}
+    legacy_details["timestamp"] = legacy_time
+    if "event_created_at" in details:
+        legacy_details["event_created_at"] = legacy_time
+        profile_key = "event_semantics_profile"
+        profile = details.get(profile_key)
+        fields = profile.get("source_field_values") if isinstance(profile, Mapping) else None
+        if (
+            isinstance(fields, Mapping) and "event_created_at" in fields
+            and fields["event_created_at"] == details["event_created_at"]
+        ):
+            # WHY: the analyst pivot repeats the normalized timestamp for some EVTX event types.
+            legacy_details[profile_key] = {
+                **profile, "source_field_values": {**fields, "event_created_at": legacy_time},
+            }
+    manifest_key = "evtx_report_citation_manifest"
+    manifest = details.get(manifest_key)
+    identity = manifest.get("row_identity") if isinstance(manifest, Mapping) else None
+    display_time = details.get("timestamp")
+    if isinstance(display_time, str) and isinstance(identity, Mapping) and identity.get("timestamp") == display_time:
+        # WHY: full-detail citations repeat the timestamp; only the comparison copy may change.
+        legacy_details[manifest_key] = {**manifest, "row_identity": {**identity, "timestamp": legacy_time}}
+    # WHY: whole-row equality still requires the digest and byte locator to agree.
+    return {**row, "details": legacy_details}, "same-evtx-record-display-time-corrected"
+
+
+def _without_added_poster_reasons(details: Mapping, before: Mapping) -> Mapping:
+    # WHY: older posters lack the limit diagnostic; existing paths, order and evidence digests must match.
+    sidecars = details.get("preview_sidecars")
+    previous = before.get("preview_sidecars")
+    if not isinstance(sidecars, list) or not isinstance(previous, list) or len(sidecars) != len(previous):
+        return details
+    normalized = None
+    for index, (current, old) in enumerate(zip(sidecars, previous, strict=True)):
+        if not isinstance(current, Mapping) or not isinstance(old, Mapping):
+            continue
+        profile, old_profile = current.get("image_profile"), old.get("image_profile")
+        if isinstance(profile, Mapping) and isinstance(old_profile, Mapping) and "reason" in profile and "reason" not in old_profile:
+            if normalized is None:
+                normalized = list(sidecars)
+            normalized[index] = {**current, "image_profile": {key: item for key, item in profile.items() if key != "reason"}}
+    return details if normalized is None else {**details, "preview_sidecars": normalized}
 
 
 def _without_engine_provenance(row: object) -> object:
@@ -227,9 +336,19 @@ def _find_row(
         wanted = original.identity(original_row, suffix)
     except (OSError, CaseBookmarkError) as exc:
         return None, f"original-row-unreadable: {exc}"
+
+    def match(row: object, same_pointer: bool) -> str:
+        if replay.identity(row, suffix, like=original_row) == wanted:
+            return "same-pointer" if same_pointer else "pointer-corrected"
+        if legacy := _legacy_evtx_comparison(row, original_row):
+            comparison, reason = legacy
+            if replay.identity(comparison, suffix, like=original_row) == wanted:
+                return reason
+        return ""
+
     try:
-        if replay.identity(replay.row(replay_path, row_pointer), suffix) == wanted:
-            return pointer, "same-pointer"
+        if how := match(replay.row(replay_path, row_pointer), same_pointer=True):
+            return pointer, how
     except (OSError, CaseBookmarkError):
         pass
     parts = pointer.split("/")
@@ -243,8 +362,8 @@ def _find_row(
     matches = []
     for index, row in replay.iter_rows(replay_path, parts[1]):
         try:
-            if replay.identity(row, suffix) == wanted:
-                matches.append(index)
+            if how := match(row, same_pointer=False):
+                matches.append((index, how))
         except CaseBookmarkError:
             continue
     if len(matches) != 1:
@@ -254,7 +373,8 @@ def _find_row(
         copies = sum(original.identity(row) == parent for _, row in original.iter_rows(original_path, parts[1]))
         if copies != 1:
             return None, "row-ambiguous"
-    return "/".join(["", parts[1], str(matches[0]), *parts[3:]]), "pointer-corrected"
+    index, how = matches[0]
+    return "/".join(["", parts[1], str(index), *parts[3:]]), how
 
 
 def _matches_indexed_artifact(

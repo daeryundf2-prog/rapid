@@ -36,6 +36,7 @@ from .plan import (
     REASON_EXAMINER,
     REASON_FINISH,
     REASON_INTERRUPTED,
+    REASON_OPTION_OFF,
     REASON_RUNNING_CANCEL,
     STAGE_TASKS,
     TERMINAL_TASK_STATUSES,
@@ -507,8 +508,11 @@ class RunProgress:
         with self._lock:
             providers = self._providers
             for kind in kinds:
-                entry = providers.setdefault(str(kind), self._new_entry())
                 task = find_task(self._plan, str(kind)) if self._plan is not None else None
+                if task is not None and task.get("reason") == REASON_OPTION_OFF:
+                    # WHY: The plan artifact records disabled options; listing them here would imply provider work was scheduled.
+                    continue
+                entry = providers.setdefault(str(kind), self._new_entry())
                 if task is not None and task.get("status") in {"skipped", "cancelled"} and entry["status"] == "queued":
                     # Left out by the run plan before the run: terminal in the v1 view too.
                     entry["status"] = task["status"]

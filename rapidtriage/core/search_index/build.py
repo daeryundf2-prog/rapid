@@ -52,6 +52,11 @@ from ..artifact_profiles import (
     read_artifact_output_head,
     resolve_records_path,
 )
+from ..docs import (
+    MAX_EXTRACT_TEXT_BYTES,
+    OFFICE_SEARCH_TEXT_KINDS,
+    OFFICE_SEARCH_TEXT_VERSION,
+)
 from ..json_stream import JsonStreamError, iter_array_items
 from .schema import (
     BUILDING_SUFFIX,
@@ -63,6 +68,7 @@ from .schema import (
     create_indexes,
     create_schema,
     detect_tokenizer,
+    media_missing_hash_counts,
     open_read_only,
     open_writable,
     read_meta,
@@ -105,7 +111,9 @@ LIST_MAX_ITEMS = 200
 # automatic destinations) keep up to the plan's 64 KB / 1,000 list items.
 SMALL_TYPE_TEXT_MAX_CHARS = 64 * 1024
 SMALL_TYPE_LIST_MAX_ITEMS = 1000
-DOC_BODY_MAX_FILE_BYTES = 32 * 1024 * 1024
+# WHY: the docs stage extracts document text up to the same file size, so every document whose
+# body the case DB holds can be re-extracted while its evidence file is on disk.
+DOC_BODY_MAX_FILE_BYTES = MAX_EXTRACT_TEXT_BYTES
 MAX_TIMES_PER_ROW = 2000
 ANALYSIS_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
@@ -953,9 +961,13 @@ def load_timeline_times(
     return times
 
 
-def load_document_bodies(case_db: Path | None) -> dict[str, tuple[str, bool]]:
-    """``normcase(path) -> (body, cut)`` from the run case DB ``indexed_document`` (read-only)."""
-    bodies: dict[str, tuple[str, bool]] = {}
+def load_document_bodies(case_db: Path | None) -> dict[str, tuple[str, bool, bool]]:
+    """``normcase(path) -> (body, cut, legacy)`` from the run case DB ``indexed_document`` (read-only).
+
+    ``legacy`` marks an Office body stored without the current ``office_text_revision`` (flat text
+    without deleted-revision labels or unreferenced shared strings).
+    """
+    bodies: dict[str, tuple[str, bool, bool]] = {}
     if case_db is None or not case_db.is_file():
         return bodies
     try:
@@ -964,18 +976,60 @@ def load_document_bodies(case_db: Path | None) -> dict[str, tuple[str, bool]]:
         return bodies
     try:
         rows = connection.execute(
-            "SELECT f.path, substr(d.body, 1, ?), length(d.body) > ? FROM indexed_document d JOIN file_record f ON f.id = d.file_record_id "
+            "SELECT f.path, substr(d.body, 1, ?), length(d.body) > ?, "
+            "d.field_name IN (?, ?, ?) AND s.value IS NOT ? "
+            "FROM indexed_document d JOIN file_record f ON f.id = d.file_record_id "
+            "LEFT JOIN schema_info s ON s.key = 'office_text_revision:' || d.evidence_source_id "
             "WHERE d.source_type = 'document'",
-            (TEXT_MAX_CHARS, TEXT_MAX_CHARS),
+            (TEXT_MAX_CHARS, TEXT_MAX_CHARS, *OFFICE_SEARCH_TEXT_KINDS, OFFICE_SEARCH_TEXT_VERSION),
         )
-        for path, body, cut in rows:
+        for path, body, cut, legacy in rows:
             if path and body:
-                bodies.setdefault(os.path.normcase(str(path)), (str(body), bool(cut)))
+                key = os.path.normcase(str(path))
+                known = bodies.get(key)
+                if known is None or (known[2] and not legacy):
+                    bodies[key] = (str(body), bool(cut), bool(legacy))
     except sqlite3.Error as exc:
         LOGGER.warning("search index: document bodies unavailable from %s: %s", case_db, exc)
     finally:
         connection.close()
     return bodies
+
+def _legacy_empty_office_source(path: str, kind: str, status: object, summary: Mapping[str, object]) -> bool:
+    if kind not in OFFICE_SEARCH_TEXT_KINDS or status != "no-text" or not path:
+        return False
+    source = summary.get("source")
+    analysis_root = source.get("analysis_root") if isinstance(source, Mapping) else None
+    try:
+        resolved = Path(path).resolve()
+        return any(
+            isinstance(root, str) and root and resolved.is_relative_to(Path(root).resolve())
+            for root in (summary.get("root"), summary.get("scan_scope_root"), analysis_root)
+        )
+    except (OSError, RuntimeError):
+        return False
+
+
+def _requires_office_text_rebuild(meta: Mapping[str, object], summary: Mapping[str, object]) -> bool:
+    return meta.get("office_text_revision") != OFFICE_SEARCH_TEXT_VERSION and "docs" in run_outputs(summary)
+
+
+LEGACY_OFFICE_BODY_SKIP = "doc-body-legacy-office-text"
+LEGACY_OFFICE_BODY_UNEXTRACTED_SKIP = "doc-body-legacy-office-text-unextracted"
+
+
+def _legacy_office_bodies(meta: Mapping[str, object], key: str) -> int:
+    summary = meta.get("summary") if isinstance(meta.get("summary"), Mapping) else {}
+    skipped = summary.get("skipped") if isinstance(summary.get("skipped"), Mapping) else {}
+    count = skipped.get(key)
+    return count if isinstance(count, int) else 0
+
+
+def _source_present(path: str) -> bool:
+    try:
+        return bool(path) and Path(path).is_file()
+    except OSError:
+        return False
 
 
 def extract_document_body(path: str, kind: str) -> tuple[str, bool] | None:
@@ -1296,8 +1350,9 @@ def build_search_index(
     output_dir = Path(output_dir)
     target = Path(index_path) if index_path is not None else output_dir / INDEX_FILE_NAME
     if mode == "incremental":
-        if not target.is_file() or (index_meta(target) or {}).get("index_version") != INDEX_VERSION:
-            mode = "full"  # nothing (or an older format) to update: build everything
+        meta = (index_meta(target) or {}) if target.is_file() else {}
+        if meta.get("index_version") != INDEX_VERSION or _requires_office_text_rebuild(meta, summary):
+            mode = "full"  # WHY: existing document evidence can't be refreshed by analysis-only updates.
         else:
             return _build_incremental(output_dir, summary, target, list(analysis_ids or []), hooks, domain_of or default_domain_of, started, load_state)
     if mode != "full":
@@ -1337,10 +1392,17 @@ def build_search_index(
                     ctx.skipped["invalid-record"] += 1
                     continue
                 path = str(row.get("path") or "")
-                loaded = bodies.get(os.path.normcase(path))
-                if loaded is None and row.get("text_status") == "ok":
-                    loaded = extract_document_body(path, str(row.get("kind") or ""))
-                    if loaded is None:
+                stored = bodies.get(os.path.normcase(path))
+                loaded = stored[:2] if stored is not None and not stored[2] else None
+                kind = str(row.get("kind") or "")
+                status = row.get("text_status")
+                if loaded is None and (stored is not None or status == "ok" or _legacy_empty_office_source(path, kind, status, summary)):
+                    loaded = extract_document_body(path, kind)
+                    if loaded is None and stored is not None:
+                        # WHY: the case DB still holds the pre-revision Office body of evidence that cannot be re-extracted; index it and disclose the legacy text through summary.skipped and stale_reasons.
+                        loaded = stored[:2]
+                        ctx.skipped[LEGACY_OFFICE_BODY_UNEXTRACTED_SKIP if _source_present(path) else LEGACY_OFFICE_BODY_SKIP] += 1
+                    elif loaded is None:
                         ctx.skipped["doc-body-unavailable"] += 1
                 body, body_cut = loaded if loaded is not None else (None, False)
                 writer.add(flatten_doc(ctx, index, row, body, body_cut=body_cut))
@@ -1383,6 +1445,7 @@ def build_search_index(
         built_at = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
         build_summary: dict[str, object] = {
             "doc_count": writer.doc_count,
+            "media_missing_hash_counts": media_missing_hash_counts(connection),
             "row_count": writer.row_count,
             "by_domain": dict(sorted(writer.by_domain.items())),
             "text_bytes": writer.text_bytes,
@@ -1396,6 +1459,7 @@ def build_search_index(
             {
                 "index_version": INDEX_VERSION,
                 "flatten_version": FLATTEN_VERSION,
+                "office_text_revision": OFFICE_SEARCH_TEXT_VERSION,
                 "build_id": build_id,
                 "built_at": built_at,
                 "run_id": run_id,
@@ -1651,6 +1715,18 @@ def stale_reasons(meta: Mapping[str, object], summary: Mapping[str, object], out
     reasons: list[str] = []
     if meta.get("index_version") != INDEX_VERSION or meta.get("flatten_version") != FLATTEN_VERSION:
         reasons.append("색인 형식이 바뀌었습니다. 다시 만드세요")
+    if _requires_office_text_rebuild(meta, summary):
+        reasons.append("Office 문서 검색 텍스트 형식이 바뀌었습니다. 색인을 다시 만드세요")
+    missing_bodies = _legacy_office_bodies(meta, LEGACY_OFFICE_BODY_SKIP)
+    if missing_bodies:
+        reasons.append(
+            f"원본을 찾지 못한 Office 문서 {missing_bodies:,}개는 이전 형식 본문(추적 삭제·공유 문자열 구분 없음)으로 색인했습니다. 원본을 다시 연결한 뒤 색인을 다시 만드세요"
+        )
+    unextracted_bodies = _legacy_office_bodies(meta, LEGACY_OFFICE_BODY_UNEXTRACTED_SKIP)
+    if unextracted_bodies:
+        reasons.append(
+            f"원본에서 다시 추출하지 못한 Office 문서 {unextracted_bodies:,}개는 이전 형식 본문(추적 삭제·공유 문자열 구분 없음)으로 색인했습니다(원본이 손상되었거나 런 뒤에 바뀌었을 수 있음)"
+        )
     if meta.get("source_summary_sha256") != summary_sha256(summary):
         reasons.append("런 출력 목록이 바뀌었습니다")
     sources = meta.get("sources") if isinstance(meta.get("sources"), Mapping) else {}

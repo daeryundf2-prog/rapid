@@ -16,6 +16,9 @@ from typing import Any
 # A renamed XBM/TGA/PCX/JPEG2000/WMF/EPS file never reaches a plugin Rapid does not need.
 PILLOW_HEADER_ONLY_FORMATS = ("JPEG", "PNG", "GIF", "BMP", "TIFF")
 PILLOW_OPEN_FORMATS = (*PILLOW_HEADER_ONLY_FORMATS, "WEBP")
+# WHY: Use the same source-byte and pixel bounds for artifact collection and thumbnail decoding.
+IMAGE_MAX_SOURCE_BYTES = 64 * 1024 * 1024
+IMAGE_MAX_PIXELS = 64_000_000
 
 
 def webp_header_size(path: str | Path) -> tuple[int, int] | None:

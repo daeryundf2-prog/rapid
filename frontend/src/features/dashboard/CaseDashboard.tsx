@@ -19,6 +19,7 @@ import { useRunCaseLink } from "../case/caseLink";
 import { runSeal } from "../case/integrity";
 import { useSearchState } from "../case/searchState";
 import { reviewMapKey } from "../grid/reviewMap";
+import { useTreeState } from "../tree/useTreeModel";
 import { ArtifactFamilyChart } from "./ArtifactFamilyChart";
 import { Card, CardEmpty, CardError, CardLoading, useCardLayout } from "./Card";
 import {
@@ -42,6 +43,8 @@ import {
   useCaseIntakeData,
 } from "./caseCards";
 import { disclosureItems, runWarnings } from "./disclosures";
+import { FamilyOverview } from "./FamilyOverview";
+import { emptyFamilies } from "./familyModel";
 import { categoryBars, keywordRows, reviewSummary, stageRows } from "./model";
 import { ActivityByDate, DashStatus, OverviewFigures, TodoList } from "./Overview";
 import { type FigureId, isEmptyRun, overviewFigures, type TodoItem, todoItems } from "./overviewModel";
@@ -125,6 +128,12 @@ export function CaseDashboard({ runId }: { runId: string }) {
     enabled: completed,
     retry: false,
   });
+  // WHY: The dashboard's empty family count must agree with the evidence tree's own model.
+  const treeState = useTreeState(runId);
+  const empty = useMemo(
+    () => (treeState.treeSettled ? emptyFamilies(treeState.model) : undefined),
+    [treeState.treeSettled, treeState.model],
+  );
 
   const counts = summary.data?.summary?.counts;
   const categories = useMemo(() => categoryBars(tree.data), [tree.data]);
@@ -280,6 +289,16 @@ export function CaseDashboard({ runId }: { runId: string }) {
         />
         <ActivityByDate runId={runId} completed={completed} events={counts?.timeline_events} />
       </div>
+
+      <FamilyOverview
+        runId={runId}
+        completed={completed}
+        events={counts?.timeline_events}
+        tree={tree.data}
+        review={marks.data}
+        reviewFailed={marks.isError}
+        empty={empty}
+      />
 
       <div className="dash-grid">
         {visible("case-info") ? (

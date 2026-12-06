@@ -19,6 +19,7 @@ import hashlib
 import json
 import os
 import shutil
+import unicodedata
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -32,6 +33,7 @@ from .files import (
     bind_fuzzy_comparison_coverage,
     duplicate_detection_assessment,
 )
+from .hash_cache import invalidate_hash_cache_paths
 
 __all__ = [
     "EVIDENCE_DELTA_MANIFEST_NAME",
@@ -44,6 +46,7 @@ __all__ = [
     "build_evidence_delta_manifest",
     "fingerprint_file_index",
     "materialize_delta_scope",
+    "media_delta_needs_source_tree",
     "merge_delta_artifact_payload",
     "merge_delta_files_payload",
     "qualify_legacy_delta_report",
@@ -73,6 +76,51 @@ class EvidenceDeltaContext:
     artifacts_delta_enabled: bool
     blockers: tuple[str, ...]
     scope_manifest: Mapping[str, object]
+
+
+def media_delta_needs_source_tree(delta: EvidenceDeltaContext) -> bool:
+    """Recollect media when the delta scope would separate a row from its sidecars."""
+    from ..artifacts.media import (
+        AV_EXTENSIONS,
+        IMAGE_EXTENSIONS,
+        MEDIA_EXTENSIONS,
+        media_sidecar_candidates,
+    )
+
+    modified = delta.added | delta.changed
+    if any(Path(name).suffix.lower() in AV_EXTENSIONS for name in modified):
+        return True
+
+    # WHY: A possible alias on a case- or normalization-insensitive volume only
+    # invalidates evidence reuse; the collector links the actual files in the source tree.
+    def lookup_key(path: Path) -> str:
+        return unicodedata.normalize("NFC", path.as_posix()).casefold()
+
+    changed_paths = [Path(name) for name in modified | delta.removed]
+    changed_keys = {lookup_key(path) for path in changed_paths}
+    changed_dirs = {lookup_key(path.parent) for path in changed_paths}
+    # WHY: A changed still image can still depend on unchanged OCR or translation artifacts.
+    required_sidecars = {
+        lookup_key(candidate)
+        for name in modified if (path := Path(name)).suffix.lower() in MEDIA_EXTENSIONS
+        for candidate in media_sidecar_candidates(path)
+    }
+    # WHY: A stem-only OCR artifact belongs to an image only if no other image shares
+    # the stem (media.load_ocr_sidecar); removing one image can reassign the artifact.
+    removed_image_stems = {
+        lookup_key(path.with_suffix(""))
+        for name in delta.removed if (path := Path(name)).suffix.lower() in IMAGE_EXTENSIONS
+    }
+    for name in delta.unchanged:
+        path = Path(name)
+        if lookup_key(path) in required_sidecars:
+            return True
+        if path.suffix.lower() in IMAGE_EXTENSIONS and lookup_key(path.with_suffix("")) in removed_image_stems:
+            return True
+        if path.suffix.lower() in MEDIA_EXTENSIONS and lookup_key(path.parent) in changed_dirs:
+            if any(lookup_key(candidate) in changed_keys for candidate in media_sidecar_candidates(path)):
+                return True
+    return False
 
 
 def fingerprint_file_index(payload: Mapping[str, object]) -> dict[str, Mapping[str, object]]:
@@ -222,6 +270,9 @@ def materialize_delta_scope(
             except OSError:
                 skipped.append({"relative_path": str(relative_path), "reason": "link-failed"})
                 continue
+        # WHY: The rebuilt scope path repeats the previous resume's path, inode, size and mtime (a hardlink
+        # or a copy2 of an mtime-preserving rewrite), so its cached digest may describe earlier bytes.
+        invalidate_hash_cache_paths((destination,))
         try:
             size_bytes = destination.stat().st_size
         except OSError:

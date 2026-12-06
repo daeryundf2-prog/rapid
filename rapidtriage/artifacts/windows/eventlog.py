@@ -209,6 +209,10 @@ EVENTLOG_TRIAGE_IDENTITY_KEYS = (
     "event_id_qualifiers",
     "provider_guid",
     "timestamp_status",
+    # WHY: The displayed timestamp can come from EVTX System/TimeCreated or the record header.
+    "timestamp_source",
+    "record_header_filetime",
+    "evtx_legacy_display_timestamp",
     "timestamp_filetime",
     "timestamp_100ns",
     "timestamp_utc_ticks",
@@ -2820,6 +2824,7 @@ def build_native_evtx_event_record(
     record_blob = candidate.record_blob
     record_id = read_u64(record_blob, 8)
     header_filetime = read_u64(record_blob, 16)
+    timestamp_source = "record-header"
     payload = record_blob[EVTX_RECORD_HEADER_SIZE:]
     if decoded is not None:
         parts = native_evtx_decoded_parts(decoded, render_xml=context.full_detail)
@@ -2854,7 +2859,11 @@ def build_native_evtx_event_record(
         raw_preview = str(parts["rendered"])[:2000]
         system_raw = decoded.get("system_raw") if isinstance(decoded.get("system_raw"), Mapping) else {}
         created_raw = system_raw.get("TimeCreated")
-        created_filetime = created_raw if isinstance(created_raw, int) and not isinstance(created_raw, bool) else header_filetime
+        if isinstance(created_raw, int) and not isinstance(created_raw, bool):
+            created_filetime = created_raw
+            timestamp_source = "System/TimeCreated"
+        else:
+            created_filetime = header_filetime
         counters["decoded_record_count"] = counters.get("decoded_record_count", 0) + 1
         event_data_source = str(parts["event_data_source"])
     else:
@@ -2935,9 +2944,9 @@ def build_native_evtx_event_record(
     if timestamp_status != "ok":
         validation_required = True
         validation_reasons = [*validation_reasons, f"timestamp-{timestamp_status}"]
+    # WHY: Display, precision, ordering, and validation must share one timestamp source.
+    # Legacy text tokens in binxml_system_fields remain separate evidence.
     timestamp_iso = filetime_to_iso(created_filetime)
-    if decoded is None and system_fields.get("TimeCreated"):
-        timestamp_iso = str(system_fields.get("TimeCreated"))
     event_created_at = timestamp_iso if timestamp_status == "ok" else ""
     data: dict[str, object] = {
         "evtx_parse_status": "native-binary-decoded" if decoded is not None else "native-binary-partial",
@@ -3004,7 +3013,7 @@ def build_native_evtx_event_record(
             "timestamp_utc_ticks": created_filetime,
             "timestamp_utc_basis": "filetime",
             "timestamp_status": timestamp_status,
-            "timestamp_source": "System/TimeCreated" if created_filetime != header_filetime or decoded is not None else "record-header",
+            "timestamp_source": timestamp_source,
             "record_header_filetime": header_filetime,
             "evtx_chunk_active": record_state in {EVTX_RECORD_STATE_LIVE, EVTX_RECORD_STATE_SLACK},
             "evtx_validation_required": validation_required,
@@ -3036,6 +3045,10 @@ def build_native_evtx_event_record(
             "parameter_candidates": parameter_candidates,
         }
     )
+    if decoded is None and event_created_at and system_fields.get("TimeCreated"):
+        legacy_timestamp = normalize_timestamp(system_fields["TimeCreated"])
+        if legacy_timestamp != details["timestamp"]:
+            details["evtx_legacy_display_timestamp"] = legacy_timestamp
     if timestamp_status != "ok":
         details["timestamp_raw_iso"] = timestamp_iso
         details["caution_labels"] = [*details["caution_labels"], f"timestamp-{timestamp_status}"]
@@ -9663,6 +9676,20 @@ def build_builtin_detection_record(source_record: ArtifactRecord, rule: Mapping[
             "source_hashes": dict(details.get("source_hashes") or {}),
         },
     }
+    if details.get("parser") == EVTX_NATIVE_PARSER:
+        # WHY: The viewer needs EVTX field and timestamp provenance to distinguish decoded
+        # System values from inferred values when explaining a detection.
+        indicators = details.get("native_indicators") if isinstance(details.get("native_indicators"), Mapping) else {}
+        detection_details["evtx_binxml_status"] = str(details.get("evtx_binxml_status") or "")
+        detection_details["evtx_channel_hint_source"] = str(
+            details.get("evtx_channel_hint_source") or indicators.get("channel_hint_source") or "unknown"
+        )
+        detection_details["timestamp_source"] = str(details.get("timestamp_source") or "")
+        if detection_details["timestamp_source"] == "record-header" and details.get("record_header_filetime"):
+            detection_details["record_header_filetime"] = details.get("record_header_filetime")
+            detection_details["timestamp_filetime"] = details.get("timestamp_filetime")
+        if legacy_timestamp := details.get("evtx_legacy_display_timestamp"):
+            detection_details["evtx_legacy_display_timestamp"] = legacy_timestamp
     return event_record(Path(source_record.path), "eventlog-detection", detection_details)
 
 

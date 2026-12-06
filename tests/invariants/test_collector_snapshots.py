@@ -418,7 +418,7 @@ class SnapshotInventoryTests(unittest.TestCase):
 # WHY: These unindexed collectors can pair a row from one file with the digest of its replacement.
 KNOWN_UNINDEXED_MIXES = {
     "android-apk", "browser", "cloud-sync", "email", "generic-documents", "linux-system",
-    "macos-system", "media-image", "memory-volatility", "synthetic-media",
+    "macos-system", "memory-volatility", "synthetic-media",
     "windows-messenger", "windows-os-account", "windows-prefetch",
     "windows-registry", "windows-remote-access", "windows-search-index", "windows-shellbags",
     "windows-system",

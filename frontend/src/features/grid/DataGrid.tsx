@@ -833,6 +833,18 @@ export function DataGrid(props: DataGridProps = {}) {
     }
     if (lastPublished.current !== focusedRow) publishNow(focusedRow);
   }, [focusedRow, runId, setFocused, publishNow, publishFocusedRow]);
+  // WHY: A count over only the loaded source records is a lower bound, not the full filtered total.
+  const positionMore = compactMode ? cq.canLoadMore : cq.total === null || cq.capped;
+  useEffect(() => {
+    useGridLocalStore
+      .getState()
+      .setListPosition(
+        focusedRow && runId
+          ? { runId, rowKey: focusedRow.rowKey, index: clampedFocus, count: displayCount, more: positionMore }
+          : null,
+      );
+  }, [focusedRow, runId, clampedFocus, displayCount, positionMore]);
+  useEffect(() => () => useGridLocalStore.getState().setListPosition(null), []);
 
   // Server-sorted deep link: the locator is the JSONL record_index, not the display position;
   // ask the server where that record sits in the sorted order (`locate=` → `sort.position`).
@@ -1611,6 +1623,9 @@ export function DataGrid(props: DataGridProps = {}) {
       {serverSorted ? (
         <p className="grid-sortstatus" data-testid="grid-sort-status" hidden={!sortStatusText}>
           {sortStatusText}
+          {sortBuilding && typeof sortState.progress === "number" ? (
+            <progress aria-label="전체 정렬 인덱스 생성 진행률" value={sortState.progress} max={1} />
+          ) : null}
         </p>
       ) : null}
 
@@ -1809,20 +1824,23 @@ export function DataGrid(props: DataGridProps = {}) {
                 );
               })}
             </div>
+            {displayCount === 0 && cq.isLoading && runId ? (
+              <div className="grid-skeleton-rows" data-testid="grid-loading" aria-hidden="true">
+                {SKELETON_ROWS.map((n) => (
+                  <div key={n} className="grid-skeleton-row" style={{ height: rowHeight }}>
+                    <span className="grid-cell grid-cell-select" style={{ width: SELECT_COL_WIDTH }}>
+                      <span className="grid-skeleton" />
+                    </span>
+                    {specs.map((spec, index) => (
+                      <span className="grid-cell" key={spec.id} style={{ width: widths[index] }}>
+                        <span className="grid-skeleton" />
+                      </span>
+                    ))}
+                  </div>
+                ))}
+              </div>
+            ) : null}
           </div>
-          {displayCount === 0 && cq.isLoading && runId ? (
-            // A typed / server-filtered page can scan for seconds: never a blank grid meanwhile —
-            // eight skeleton rows under the header; the sentence goes to the footer.
-            <div className="grid-skeleton-rows" data-testid="grid-loading" aria-hidden="true">
-              {SKELETON_ROWS.map((n) => (
-                <div key={n} className="grid-skeleton-row">
-                  <span className="grid-skeleton" style={{ width: "60%" }} />
-                  <span className="grid-skeleton" style={{ width: "30%" }} />
-                  <span className="grid-skeleton" style={{ width: "45%" }} />
-                </div>
-              ))}
-            </div>
-          ) : null}
           {cq.error && displayCount === 0 ? (
             <div className="grid-error-card" role="alert">
               <span className="grid-empty-icon" aria-hidden="true">

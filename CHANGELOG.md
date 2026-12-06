@@ -62,6 +62,40 @@
   before reading, retain partial directory results and report changed inputs. Reads
   and full-file hashes are deferred until needed. Resume can discover delta scopes
   added since the previous run (#130).
+- Console 계열 개요 (craft-study S1) on the 접수 dashboard, under 날짜별 활동: one small multiple
+  per artifact family (browser, EVTX …; files and documents as themselves) — name, timeline event
+  count, one mini bar per day (month / bucket past that) on the case's common axis (display zone;
+  neighbouring bars merge into spans when the column cannot hold one 2 px bar each — 390 px,
+  200 % zoom, 240 buckets), bar heights per family (said in the heading), verdict glyph counts of
+  its artifact / file / document marks ("n+" when the review map was truncated), the busiest
+  bucket ("가장 붐빈 시각 … · n건") whose first three events unfold (the largest family's open;
+  the rest load when opened), 이 계열만 (its tree node) and 타임라인에서 보기 (that family's events
+  in its busiest span — the timeline total equals the bar's count); 결과 없는 계열 is the evidence
+  tree's own empty set (the same count as its toggle), and families with records but no timed
+  event fold into the same line.
+  `GET /api/runs/{id}/timeline-histogram` takes `group=kind` (the default response is unchanged):
+  the same buckets with `sources` / `by_source` keyed by an artifact event's `details.kind`
+  (files / docs keep their source), up to 64 named families, plus `group` and `other_sources`
+  (the families folded into `__other__`). `GET /api/runs/{id}/timeline` takes the row condition
+  `family` (repeatable, at most 512; the same keys — `row_conditions.event_family`), which the
+  timeline route keeps as URL `family=` with a 계열 chip; the other listings answer it with the
+  strict-filter 422. 날짜별 활동 shares the `group=kind&instants=1` response with 계열 개요;
+  both count only events their time filters can select and show omitted wall-clock counts
+  (`rapidtriage/api/app/timeline_hist.py`,
+  `rapidtriage/api/app/row_conditions.py`, `frontend/src/features/dashboard/FamilyOverview.tsx`).
+- Console detail head (craft-study S3): under the viewer header, the row's place in the list on
+  screen under the current conditions ("5 / 720", "+" when the count is a lower bound — unloaded
+  pages, or filters run on the loaded pages; ↑ ↓ run K / J and keep the keyboard focus — the same
+  buttons stay while the grid lists rows, aria-disabled with the reason at an end) and one line
+  of its verdict — glyph · verdict · who set it · when (display zone) · 변경 n회; a verdict Z put
+  back names that verdict's author and time (when the record has them) and who pressed Z; a
+  bookmark or report flag says when the mark last changed (마지막 변경, no name) — that unfolds
+  into the mark's change history (GET /review-history by the mark's own case-DB target, or by a
+  run-output row's locator when it has no active mark; loaded only when unfolded). The verdict
+  facts are the case-DB mark the grid lays over the row (`fields.reviewMark`, from GET
+  /review-map; never listed as a record field); a verdict or bookmark this console wrote and the
+  map has not read back says "저장 확인 중" instead of naming anyone
+  (`frontend/src/features/viewer/DetailContext.tsx`).
 
 - Console verdict keys (design-viewer-keys F15–F26): R/I/X/B, the batch bar, the row menu and
   the viewer header act on one scope (`reviewScope`: two or more selected rows, else the
@@ -325,6 +359,32 @@
   rows and reports the actual selection. Changing the selection or listing, or a
   page failure, cancels the pending range. The grid command module also drops an
   unused import (#143, #144, #145).
+- Console time ranges follow the case, not the clock (craft-study S2): the 조건 panel's
+  오늘 / 최근 1 · 7 · 30일 ended now, so on a past case (events 2026-10-18 … 26 opened on
+  11-29) every one of them selected nothing. On the timeline listing they are replaced by 사건
+  전체 · 가장 붐빈 날 · 첫 활동 날 · 마지막 활동 날 with their event counts and one chip per
+  active day; every listing keeps 커서 ±5분 / ±1시간 / ±1일 around the grid's focused row (exact
+  instants like the viewer's ±5분 pivot, its zone named; none for a wall clock of undetermined
+  zone or a row the grid no longer shows). The other listings say why the case ranges are the
+  timeline's: their days are timeline events' days, and files / documents / artifacts filter on
+  their own row times. The days are the display zone's (when the server buckets cross local
+  midnight the panel says so and offers the buckets, with their exact edges), the range chip
+  keeps the zone ("시간 2026-10-22 00:00 ~ 23:59 KST"), and the counts come from
+  `GET /api/runs/{id}/timeline-histogram?instants=1` — new opt-in: only the events a time
+  condition can select, so with no other condition a range's count is the timeline list it opens
+  (the counts are the whole case's; other conditions still narrow the list); the zone-undetermined wall
+  clocks it leaves out are reported as `zone_undetermined_events` and named under the ranges (the
+  default response is unchanged). A pressed range clears on a second press; a cursor range stays
+  pressed on the instant it was applied to while the narrowed list moves the cursor
+  (`frontend/src/features/filters/caseRanges.ts`, `CaseQuickRanges.tsx`,
+  `rapidtriage/api/app/timeline_hist.py`).
+- Event-log rows (#154): default (triage) EVTX event rows keep `timestamp_source`, and
+  detection rows from native EVTX copy `evtx_binxml_status`, `evtx_channel_hint_source` and
+  `timestamp_source`, so the viewer can say whether the provider/channel/EventID and the time
+  came from the decoded System section. Those rows' `artifact_id` changes. `run --replay-audit`
+  of an audit written before this still carries review decisions: the carry match leaves these
+  three keys out when the original row lacks them (when both rows carry one, it still counts;
+  `rapidtriage/core/review_carryover.py` `ADDED_PROVENANCE_DETAIL_KEYS`).
 
 - Console colour modes: the top bar's 색상 모드 menu (keyboard: Tab, Enter or
   ↓, arrows, Enter) and a 화면 설정 dialog (radio group, also `app.settings`
@@ -560,6 +620,93 @@
   (`tests/test_remote_followup_paths.py`).
 
 ### Fixed
+
+- Unified Search marks old Office text indexes stale and rebuilds affected DOCX
+  and spreadsheet body text from available evidence without rewriting the case DB.
+- The default media profile uses native WebP dimensions to enforce pixel limits
+  and permits OpenCV decoding of in-limit WebP files even without Pillow.
+- Binary property-list previews show each path to a shared container while
+  keeping cycle, redaction and traversal limits in effect.
+
+- Integration of #122, #123, #125, #131, #150 and #154: `--replay-audit` restores
+  the media hash profile a run records (old audits replay the full profile;
+  other collector options are still refused); evidence rows carry one
+  `hash_compared_algorithm` (null without a comparison); the image header and
+  pixel guard applies in both media hash profiles; media checkpoints written
+  before the derived-media changes are recollected on resume; the native
+  Windows fingerprint listing keeps the same in-root file aliases as the walk;
+  the viewer's verdict history reloads when a hidden (assignment-only) mark
+  changes; the histogram's `instants=1` and `group=kind` combine.
+
+- Independent integration review follow-ups: indexed media digests read through the
+  collection's checked descriptor; replay preserves decisions on unchanged media when
+  only a legacy poster diagnostic was absent. Byte-capped media keeps header dimensions
+  without opening the pixel decoder. An explicit pre-run memory opt-out no longer prevents
+  resume reuse of completed file stages; coverage warnings still name the omission.
+  Intake pivots include fractions of the final second, full-detail EVTX rows verify
+  System time against the stored field, and XLSX phonetic annotations remain searchable
+  without being presented as cell values.
+
+- Second integration review (rvf-215) follow-ups: a same-process resume rehashes media,
+  posters and subtitles whose content fingerprint changed even when size and mtime were
+  kept (also across consecutive resumes and for names containing a backslash), and the
+  hash-cache manifest no longer fails while another job hashes. Default-mode and detection
+  EVTX rows keep `record_header_filetime`, so header-time provenance shows in the viewer.
+  An NTFS name with an unpaired UTF-16 surrogate is listed as `~ntfs~utf16le-<hex>` and
+  stays readable instead of failing the whole image; the live fingerprint listing keeps
+  its truncation marker when an alias vanishes, with a bounded buffer and a disclosed
+  reason on a later enumeration error. A DOCX, XLSX or PPTX whose text holds a secret in
+  any reading order is shown as main's redacted flat text with the notice "비밀값이 있어
+  추적 삭제·셀 위치를 구분해 표시하지 않습니다(삭제된 텍스트 포함)"; documents without a secret
+  keep tracked-deletion labels and cell addresses. A search rebuild that cannot re-extract
+  an older Office body indexes the case-DB body and says why. Plist previews stopped by a
+  size or cycle guard say so, still withhold a secret, and parse errors no longer quote
+  decoded values. Cursor ± ranges include the whole final millisecond again, quick-range
+  bounds stay inside the histogram's 1980–2100 window, and the media-image artifact JSON
+  records the default hash profile.
+
+- Third integration review (rvf-215b) follow-ups: an XLSX whose workbook index
+  (`xl/workbook.xml` or `xl/_rels/workbook.xml.rels`) is malformed, declares a DTD, uses
+  an unknown encoding, fails its CRC, has a damaged LZMA stream, or carries an unsupported
+  compression method or encryption flag keeps its worksheet text, labelled by part name,
+  instead of failing the whole document; when another part only the labelled layout
+  reads is unreadable the same way, the document keeps main's flat text. When a secret
+  is found only in another reading order and the flat redaction masks nothing, the notice says
+  "비밀값으로 보이는 값이 있어 … 그 값이 가려지지 않았을 수 있습니다" instead of claiming a
+  secret was handled.
+
+- Fourth integration review (rvf-215c) follow-up: an XLSX part only the labelled layout
+  reads (the workbook index, a worksheet part without the `sheet` prefix) that a damaged
+  central directory declares past the member size limit, or that pushes the parts past
+  the total size, the member count or the preview's expansion guard, no longer fails the
+  document as "too-large": a workbook index is dropped and worksheets follow by part name;
+  otherwise the document keeps main's flat text. The workbook index is no longer counted
+  with the text parts, so a workbook whose sheets fill the member count main allows keeps
+  its labelled layout. Limits tripped by the parts main reads still fail the document, and
+  the search text's size guard no longer charges sheet headings it does not contain, so
+  it does not depend on the order the worksheets are read in.
+
+- Integration review compatibility: preserve all three digests for in-root audio
+  aliases, carry review decisions on the same partial EVTX record after the display
+  time correction (including full-detail citation and analyst pivot fields), and
+  retain cached XLSX formulas in search. Quick ranges
+  now disclose case-wide counts without clearing the selected timeline family.
+  Full-profile AV collection retains the serial source and sidecar hash-cache
+  audit while resolving audio digests using the listed alias.
+
+- For historical partial EVTX rows, the viewer labels and pivots on the header
+  instant only when the stored timestamp ticks corroborate that source.
+  Replaying identical decoded records also retains review decisions when
+  a legacy source label called the header fallback a System time.
+
+- NTFS image inspection caps reads at the declared data area, even in a padded
+  capture. Viewer row controls only navigate the active run's grid. DOCX search
+  indexes current text, tracked deletions, and active or deleted field instructions separately.
+  Previews label deletions but omit instructions; resume refreshes older indexes.
+  Timeline zooms include the final minute or second covered by a coarse grid bound.
+
+- XLSX search indexes each referenced shared string once so repeated cells
+  cannot hide later values behind the search text cap. Preview still shows each cell.
 
 - ESE (`ese_native.py`): a column with a catalog DefaultValue that a record
   did not store raised `TypeError` (the parsed default was parsed again), so

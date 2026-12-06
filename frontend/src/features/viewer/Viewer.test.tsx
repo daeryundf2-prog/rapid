@@ -672,12 +672,17 @@ describe("Viewer — decoded artifact rows (F2)", () => {
     expect(terms.slice(0, 4).map((dt) => dt.textContent)).toEqual(["이벤트 ID", "제공자", "채널", "컴퓨터"]);
     expect(terms[0]?.getAttribute("title")).toContain("event_id");
     expect(core.textContent).toContain("application");
-    const source = screen.getByRole("region", { name: "레코드 출처" });
+    const source = screen.getByTestId("record-provenance");
+    expect(source.hasAttribute("open")).toBe(false);
+    fireEvent.click(source.querySelector("summary") as HTMLElement);
+    expect(source.hasAttribute("open")).toBe(true);
     expect(source.textContent).toContain("EVTX 레코드 오프셋4608");
     expect(source.textContent).toContain("EVTX 레코드 SHA-256");
-    // No "검증" group above the evidence any more; unknown keys are visible, not folded.
     expect(screen.queryByRole("region", { name: "레코드 검증" })).toBeNull();
-    const other = screen.getByRole("region", { name: "레코드 기타 필드" });
+    const other = screen.getByTestId("record-other");
+    expect(other.hasAttribute("open")).toBe(false);
+    fireEvent.click(other.querySelector("summary") as HTMLElement);
+    expect(other.hasAttribute("open")).toBe(true);
     expect(other.textContent).toContain("이벤트 데이터");
   });
 

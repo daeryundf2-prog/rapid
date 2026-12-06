@@ -297,6 +297,19 @@ def artifact_source_path(row: Mapping[str, object]) -> str:
     return ""
 
 
+def media_file_hashes(row: Mapping[str, object]) -> dict[str, str]:
+    """Whole-file hashes on a media artifact, excluding poster, record and perceptual hashes."""
+    if row.get("artifact_type") not in ("media-audio", "media-video", "media-image", "media-image-unreadable"):
+        return {}
+    hashes = artifact_details(row).get("hashes")
+    if not isinstance(hashes, Mapping):
+        return {}
+    return {
+        name: value for name in ("md5", "sha1", "sha256")
+        if isinstance(value := hashes.get(name), str) and value
+    }
+
+
 def artifact_search_metadata(row: Mapping[str, object]) -> dict[str, object]:
     details = artifact_details(row)
     keys = (
@@ -425,6 +438,8 @@ def artifact_search_metadata(row: Mapping[str, object]) -> dict[str, object]:
         "commercial_grade_ready",
     )
     metadata = {key: details[key] for key in keys if details.get(key) not in (None, "", [])}
+    if hashes := media_file_hashes(row):
+        metadata["source_hashes"] = hashes
     source_viewer_locator = artifact_source_viewer_locator(details)
     if source_viewer_locator:
         metadata["source_viewer_locator"] = source_viewer_locator

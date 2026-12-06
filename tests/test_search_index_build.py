@@ -10,8 +10,12 @@ import sys
 import tempfile
 import time
 import unittest
+import zipfile
+from contextlib import closing, suppress
 from pathlib import Path
+from unittest import mock
 
+from rapidtriage.core.case_db import CaseDatabase
 from rapidtriage.core.search_index.build import (
     BuildCancelled,
     BuildHooks,
@@ -28,6 +32,16 @@ from rapidtriage.core.search_index.schema import (
 from tests.search_index_fixture import EXPECTED_DOCS, build_fixture_run, write_analysis
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+
+
+class TrackedConnection(sqlite3.Connection):
+    """A connection that records whether ``close`` ran."""
+
+    closed = False
+
+    def close(self) -> None:
+        super().close()
+        self.closed = True
 
 
 class SearchIndexBuildTests(unittest.TestCase):
@@ -159,10 +173,38 @@ class SearchIndexMutationTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
+        self.track_connections()
         self.fixture = build_fixture_run(Path(self.temp.name))
         self.run_dir = self.fixture["run_dir"]
         self.summary = self.fixture["summary"]
         self.index = self.run_dir / INDEX_FILE_NAME
+
+    def track_connections(self) -> None:
+        """Fail a test that leaves any SQLite connection open, whether the build or the test opened it.
+
+        WHY: Windows cannot delete the run directory while a handle is open (WinError 32), and an
+        unclosed connection lives until the cyclic collector runs, so a leak passes on POSIX only.
+        """
+        connections: list[tuple[TrackedConnection, object]] = []
+        connect = sqlite3.connect
+
+        def tracked(*args: object, **kwargs: object) -> sqlite3.Connection:
+            connection = connect(*args, factory=TrackedConnection, **kwargs)  # type: ignore[call-overload]
+            connections.append((connection, args[0] if args else kwargs.get("database")))
+            return connection
+
+        def assert_closed() -> None:
+            leaked = [(connection, name) for connection, name in connections if not connection.closed]
+            for connection, _name in leaked:
+                # WHY: SQLite refuses close() from another thread; such a connection is still reported.
+                with suppress(sqlite3.ProgrammingError):
+                    connection.close()
+            self.assertEqual([str(name) for _connection, name in leaked], [], "SQLite connections left open")
+
+        patcher = mock.patch("sqlite3.connect", tracked)
+        patcher.start()
+        self.addCleanup(assert_closed)
+        self.addCleanup(patcher.stop)
 
     def count(self, sql: str, params: tuple[object, ...] = ()) -> int:
         connection = sqlite3.connect(self.index)
@@ -207,6 +249,110 @@ class SearchIndexMutationTests(unittest.TestCase):
         self.assertEqual(reasons, ["색인한 뒤 바뀐 출력 파일이 있습니다(1개)"])
         changed = {**self.summary, "outputs": {**self.summary["outputs"], "extra": "x"}}
         self.assertIn("런 출력 목록이 바뀌었습니다", stale_reasons(meta, changed, self.run_dir))
+
+    def test_legacy_office_body_requires_a_full_rebuild_under_current_extractor(self) -> None:
+        source = self.fixture["evidence"] / "revisions.docx"
+        with zipfile.ZipFile(source, "w") as archive:
+            archive.writestr(
+                "word/document.xml",
+                '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+                '<w:body><w:p><w:r><w:t>Current</w:t></w:r><w:r><w:t>Needle</w:t></w:r></w:p></w:body>'
+                '</w:document>',
+            )
+        outputs = self.summary["outputs"]
+        docs_path, files_path = Path(outputs["docs"]), Path(outputs["files"])
+        docs = json.loads(docs_path.read_text(encoding="utf-8"))
+        docs["candidates"].append({"path": str(source), "kind": "docx", "text_status": "ok"})
+        docs_path.write_text(json.dumps(docs), encoding="utf-8")
+        files = json.loads(files_path.read_text(encoding="utf-8"))
+        files["candidates"].append({"path": str(source), "extension": ".docx"})
+        files_path.write_text(json.dumps(files), encoding="utf-8")
+        db_path = self.run_dir / "rapidtriage-case.db"
+        CaseDatabase(db_path).import_run_output(
+            self.summary, case_id="legacy", hash_files=False,
+            document_texts=[(docs["candidates"][0]["path"], "Trusted text cache", None), (str(source), "Current Needle", None)],
+        )
+        with closing(sqlite3.connect(db_path)) as db, db:
+            db.execute("DELETE FROM schema_info WHERE key LIKE 'office_text_revision:%'")
+        build_search_index(self.run_dir, self.summary)
+        self.assertEqual(self.count(
+            "SELECT COUNT(*) FROM search_doc WHERE collection='docs' AND text LIKE '%CurrentNeedle%'",
+        ), 1)
+        self.assertEqual(self.count(
+            "SELECT COUNT(*) FROM search_doc WHERE collection='docs' AND text LIKE '%Trusted text cache%'",
+        ), 1)
+        with closing(sqlite3.connect(db_path)) as db:
+            self.assertEqual(db.execute(
+                "SELECT body FROM indexed_document WHERE field_name = 'docx'",
+            ).fetchone(), ("Current Needle",))
+        with closing(sqlite3.connect(self.index)) as db, db:
+            db.execute("DELETE FROM search_meta WHERE key='office_text_revision'")
+        self.assertTrue(stale_reasons(index_meta(self.index), self.summary, self.run_dir))
+        self.assertEqual(build_search_index(self.run_dir, self.summary, mode="incremental")["mode"], "full")
+
+    def add_legacy_docx(self, name: str, text: str, legacy_body: str, *, padding: int = 0) -> Path:
+        """A DOCX row whose case-DB body was stored before the current Office text revision."""
+        source = self.fixture["evidence"] / name
+        with zipfile.ZipFile(source, "w") as archive:
+            archive.writestr(
+                "word/document.xml",
+                '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+                f"<w:body><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:body></w:document>",
+            )
+            if padding:
+                archive.writestr("word/media/padding.bin", bytes(padding))
+        outputs = self.summary["outputs"]
+        docs_path, files_path = Path(outputs["docs"]), Path(outputs["files"])
+        docs = json.loads(docs_path.read_text(encoding="utf-8"))
+        docs["candidates"].append({"path": str(source), "kind": "docx", "text_status": "ok"})
+        docs_path.write_text(json.dumps(docs), encoding="utf-8")
+        files = json.loads(files_path.read_text(encoding="utf-8"))
+        files["candidates"].append({"path": str(source), "extension": ".docx"})
+        files_path.write_text(json.dumps(files), encoding="utf-8")
+        db_path = self.run_dir / "rapidtriage-case.db"
+        CaseDatabase(db_path).import_run_output(
+            self.summary, case_id="legacy", hash_files=False,
+            document_texts=[(docs["candidates"][0]["path"], "Trusted text cache", None), (str(source), legacy_body, None)],
+        )
+        with closing(sqlite3.connect(db_path)) as db, db:
+            db.execute("DELETE FROM schema_info WHERE key LIKE 'office_text_revision:%'")
+        return source
+
+    def test_legacy_office_body_falls_back_to_case_db_when_source_is_gone(self) -> None:
+        source = self.add_legacy_docx("ledger.docx", "Wire to account ZEBRA9931", "Wire to account ZEBRA9931")
+        source.unlink()
+        result = build_search_index(self.run_dir, self.summary)
+        self.assertEqual(self.count(
+            "SELECT COUNT(*) FROM search_doc WHERE collection='docs' AND text LIKE '%ZEBRA9931%'",
+        ), 1)
+        self.assertNotIn("doc-body-unavailable", result["skipped"])
+        self.assertEqual(result["skipped"].get("doc-body-legacy-office-text"), 1)
+        legacy_reason = "원본을 찾지 못한 Office 문서 1개는 이전 형식 본문(추적 삭제·공유 문자열 구분 없음)으로 색인했습니다. 원본을 다시 연결한 뒤 색인을 다시 만드세요"
+        self.assertEqual(stale_reasons(index_meta(self.index), self.summary, self.run_dir), [legacy_reason])
+        write_analysis(self.run_dir, "20251014T000000-bbbbbbbb", "ntfs-meta", [
+            {"artifact_type": "ntfs-meta-row", "path": "C:\\x\\gone.txt", "details": {"path": "\\x\\gone.txt", "in_use": False}},
+        ])
+        self.assertEqual(build_search_index(self.run_dir, self.summary, mode="incremental")["mode"], "incremental")
+        self.assertEqual(stale_reasons(index_meta(self.index), self.summary, self.run_dir), [legacy_reason])
+
+    def test_legacy_office_body_is_re_extracted_up_to_the_docs_stage_size_limit(self) -> None:
+        self.add_legacy_docx("large.docx", "Current ZEBRA9931", "Legacy ZEBRA9931", padding=40_000_000)
+        result = build_search_index(self.run_dir, self.summary)
+        self.assertEqual(self.count("SELECT COUNT(*) FROM search_doc WHERE collection='docs' AND text LIKE '%Current ZEBRA9931%'"), 1)
+        self.assertEqual(self.count("SELECT COUNT(*) FROM search_doc WHERE collection='docs' AND text LIKE '%Legacy ZEBRA9931%'"), 0)
+        self.assertNotIn("doc-body-legacy-office-text", result["skipped"])
+        self.assertEqual(stale_reasons(index_meta(self.index), self.summary, self.run_dir), [])
+
+    def test_legacy_office_body_of_an_unreadable_source_is_disclosed_as_not_re_extracted(self) -> None:
+        source = self.add_legacy_docx("broken.docx", "Current ZEBRA9931", "Legacy ZEBRA9931")
+        source.write_bytes(b"not a zip archive")
+        result = build_search_index(self.run_dir, self.summary)
+        self.assertEqual(self.count("SELECT COUNT(*) FROM search_doc WHERE collection='docs' AND text LIKE '%Legacy ZEBRA9931%'"), 1)
+        self.assertEqual(result["skipped"].get("doc-body-legacy-office-text-unextracted"), 1)
+        self.assertNotIn("doc-body-legacy-office-text", result["skipped"])
+        self.assertEqual(stale_reasons(index_meta(self.index), self.summary, self.run_dir), [
+            "원본에서 다시 추출하지 못한 Office 문서 1개는 이전 형식 본문(추적 삭제·공유 문자열 구분 없음)으로 색인했습니다(원본이 손상되었거나 런 뒤에 바뀌었을 수 있음)",
+        ])
 
     def test_cancel_removes_building_file_and_keeps_old_index(self) -> None:
         build_search_index(self.run_dir, self.summary)

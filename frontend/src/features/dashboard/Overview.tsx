@@ -22,6 +22,7 @@ import { fetchTimelineHistogram } from "../views/HistogramView";
 import {
   activityBars,
   type Figure,
+  inclusiveTo,
   type TodoItem,
   todoNoneSentence,
   todoRehashTargets,
@@ -283,22 +284,23 @@ export function ActivityByDate({
   const headingId = useId();
   const { route, navigate } = useRoute();
   const { timezone } = useTimezone();
-  // Same key as the histogram view: one request serves both.
+  // WHY: The chart and pivot must count the same population of timestamps with known zones.
   const histogram = useQuery({
-    queryKey: ["timeline-histogram", runId],
-    queryFn: ({ signal }) => fetchTimelineHistogram(runId, signal),
+    queryKey: ["timeline-histogram", runId, "kind", "instants"],
+    queryFn: ({ signal }) => fetchTimelineHistogram(runId, signal, undefined, "kind", true),
     enabled,
     staleTime: 60_000,
     retry: false,
   });
   const activity = activityBars(histogram.data, timezone);
+  const undetermined = histogram.data?.zone_undetermined_events ?? 0;
   const zone = zoneShort(timezone, new Date(activity.busiest?.startMs ?? Date.now()));
   const openRange = (fromMs: number, toMs: number) =>
     navigate({
       runId,
       collection: "timeline",
       from: new Date(fromMs).toISOString(),
-      to: new Date(toMs - 1).toISOString(),
+      to: inclusiveTo(toMs),
       ...(route.tz ? { tz: route.tz } : {}),
     });
   const clock = (ms: number) => formatTimestamp(new Date(ms), timezone, { precision: "minute" }).slice(11);
@@ -374,6 +376,11 @@ export function ActivityByDate({
         날짜별 활동 <span className="dash-section-meta">{zone} 기준</span>
       </h2>
       {body}
+      {undetermined ? (
+        <p className="dash-note">
+          시간대가 정해지지 않은 현지 시각 {n(undetermined)}건은 날짜별 활동에서 제외됩니다.
+        </p>
+      ) : null}
     </section>
   );
 }
