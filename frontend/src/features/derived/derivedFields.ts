@@ -56,18 +56,53 @@ type Get = (...names: string[]) => string;
 
 interface EventTemplate {
   id: string;
-  /** Lower-case substrings of the channel or provider the template belongs to. */
-  scope: readonly string[];
+  scope: { providers: readonly string[]; channels?: readonly string[] };
   text: (get: Get) => string;
 }
 
-const SECURITY = ["security"];
-const SYSTEM_SCM = ["service control manager"];
-const LSM = ["terminalservices-localsessionmanager"];
-const RCM = ["terminalservices-remoteconnectionmanager"];
-const PS_OPERATIONAL = ["powershell/operational", "microsoft-windows-powershell"];
-const PS_CLASSIC = ["windows powershell", "powershell"];
-const DEFENDER = ["windows defender"];
+// WHY: published manifest GUIDs identify the provider of an EVTX record that has no name.
+const PROVIDER_BY_GUID = new Map<string, string>([
+  ["54849625-5478-4994-a5ba-3e3b0328c30d", "microsoft-windows-security-auditing"],
+  ["fc65ddd8-d6ef-4962-83d5-6e5cfe9ce148", "microsoft-windows-eventlog"],
+  ["555908d1-a6d7-4695-8e1e-26931d2012f4", "service control manager"],
+  ["5d896912-022d-40aa-a3a8-4fa5515c76d7", "microsoft-windows-terminalservices-localsessionmanager"],
+  ["c76baa63-ae81-421c-b425-340b4b24157f", "microsoft-windows-terminalservices-remoteconnectionmanager"],
+  ["11cd958a-c507-4ef3-b3f2-5fd9dfbd2c78", "microsoft-windows-windows defender"],
+  ["a0c1853b-5c40-4b15-8766-3cf1c58f985a", "microsoft-windows-powershell"],
+  ["f90714a8-5509-434a-bf6d-b1624c8a19a2", "powershellcore"],
+  ["331c3b3a-2005-44c2-ac5e-77220c37d6b4", "microsoft-windows-kernel-power"],
+  ["a68ca8b7-004f-d7b6-a698-07e2de0f1f5d", "microsoft-windows-kernel-general"],
+  ["96f4a050-7e31-453c-88be-9634f4e02139", "microsoft-windows-userpnp"],
+  ["a0e9b465-b939-57d7-b27d-95d8e925ff57", "application error"],
+  ["0ead09bd-2157-539a-8d6d-c87f95b64d70", "windows error reporting"],
+]);
+
+const SECURITY = { providers: ["microsoft-windows-security-auditing"], channels: ["security"] };
+const SYSTEM_SCM = {
+  providers: ["service control manager", "microsoft-windows-service control manager"],
+};
+const LSM = {
+  providers: ["microsoft-windows-terminalservices-localsessionmanager"],
+  channels: ["microsoft-windows-terminalservices-localsessionmanager/operational"],
+};
+const RCM = {
+  providers: ["microsoft-windows-terminalservices-remoteconnectionmanager"],
+  channels: ["microsoft-windows-terminalservices-remoteconnectionmanager/operational"],
+};
+const PS_OPERATIONAL = {
+  providers: ["microsoft-windows-powershell", "powershellcore"],
+  channels: ["microsoft-windows-powershell/operational", "powershellcore/operational"],
+};
+const PS_CLASSIC = { providers: ["powershell"], channels: ["windows powershell"] };
+const DEFENDER = {
+  providers: ["microsoft-windows-windows defender"],
+  channels: ["microsoft-windows-windows defender/operational"],
+};
+const USER_PNP = {
+  providers: ["microsoft-windows-userpnp"],
+  channels: ["microsoft-windows-userpnp/deviceinstall"],
+};
+const SYSTEM_EVENTLOG = { providers: ["eventlog", "microsoft-windows-eventlog"], channels: ["system"] };
 
 const or = (value: string, fallback: string) => value || fallback;
 const part = (prefix: string, value: string, suffix = "") => (value ? `${prefix}${value}${suffix}` : "");
@@ -256,7 +291,7 @@ export const EVENT_TEMPLATES: readonly EventTemplate[] = [
   },
   // Security — log, services, shares, objects
   // 1102 is written by the event log service itself (Microsoft-Windows-Eventlog), on Security.
-  { id: "1102", scope: ["microsoft-windows-eventlog"], text: (g) => `보안 로그 지움${by(g)}` },
+  { id: "1102", scope: { providers: ["microsoft-windows-eventlog"] }, text: (g) => `보안 로그 지움${by(g)}` },
   {
     id: "4697",
     scope: SECURITY,
@@ -287,7 +322,7 @@ export const EVENT_TEMPLATES: readonly EventTemplate[] = [
   // System
   {
     id: "104",
-    scope: ["microsoft-windows-eventlog", "system"],
+    scope: { providers: ["microsoft-windows-eventlog"], channels: ["system"] },
     text: (g) => `이벤트 로그 지움${part(": ", g("Channel", "BackupPath"))}${by(g)}`,
   },
   {
@@ -307,25 +342,25 @@ export const EVENT_TEMPLATES: readonly EventTemplate[] = [
     text: (g) =>
       `서비스 ${or(g("service_name", "param1", "Param1"), "(서비스 미상)")} 상태 변경${part(": ", g("param2", "Param2"))}`,
   },
-  { id: "6005", scope: ["eventlog", "system"], text: () => "이벤트 로그 서비스 시작(부팅)" },
-  { id: "6006", scope: ["eventlog", "system"], text: () => "이벤트 로그 서비스 중지(정상 종료)" },
-  { id: "6008", scope: ["eventlog", "system"], text: () => "이전 시스템 종료가 예기치 않게 일어남" },
+  { id: "6005", scope: SYSTEM_EVENTLOG, text: () => "이벤트 로그 서비스 시작(부팅)" },
+  { id: "6006", scope: SYSTEM_EVENTLOG, text: () => "이벤트 로그 서비스 중지(정상 종료)" },
+  { id: "6008", scope: SYSTEM_EVENTLOG, text: () => "이전 시스템 종료가 예기치 않게 일어남" },
   {
     id: "41",
-    scope: ["kernel-power"],
+    scope: { providers: ["microsoft-windows-kernel-power"] },
     text: () => "시스템이 정상 종료 없이 다시 시작됨(전원 손실·강제 종료 가능)",
   },
-  { id: "12", scope: ["kernel-general"], text: () => "운영 체제 시작" },
-  { id: "13", scope: ["kernel-general"], text: () => "운영 체제 종료" },
+  { id: "12", scope: { providers: ["microsoft-windows-kernel-general"] }, text: () => "운영 체제 시작" },
+  { id: "13", scope: { providers: ["microsoft-windows-kernel-general"] }, text: () => "운영 체제 종료" },
   {
     id: "20001",
-    scope: ["userpnp"],
+    scope: USER_PNP,
     text: (g) =>
       `장치 드라이버 설치${part(": ", g("device_instance_id", "DeviceInstanceID", "DeviceInstanceId"))}`,
   },
   {
     id: "20003",
-    scope: ["userpnp"],
+    scope: USER_PNP,
     text: (g) => `장치 서비스 추가${part(": ", g("service_name", "ServiceName", "DriverName"))}`,
   },
   // Remote Desktop
@@ -383,13 +418,13 @@ export const EVENT_TEMPLATES: readonly EventTemplate[] = [
   // Application
   {
     id: "1000",
-    scope: ["application error", "application"],
+    scope: { providers: ["application error"], channels: ["application"] },
     text: (g) =>
       `응용 프로그램 오류: ${or(g("AppName", "param1", "Param1"), "(앱 미상)")}${part(" — 오류 모듈 ", g("ModuleName", "param4"))}`,
   },
   {
     id: "1001",
-    scope: ["windows error reporting", "application"],
+    scope: { providers: ["windows error reporting"], channels: ["application"] },
     text: (g) => `오류 보고(WER)${part(": ", g("EventName", "param1"))}`,
   },
 ];
@@ -430,9 +465,20 @@ export function eventSummaryKo(fields: Record<string, unknown>): string {
   // The provider decides which template applies (as the backend's event_category_for does): another
   // provider writing the same ID to the same channel is not that event (D30-8). Only a row without
   // a provider falls back to its channel.
-  const provider = fieldOf(fields, "provider_name", "ProviderName", "provider");
-  const where = (provider || fieldOf(fields, "channel", "Channel")).toLowerCase();
-  const template = BY_ID.get(id)?.find((candidate) => candidate.scope.some((scope) => where.includes(scope)));
+  const provider = (
+    scalar(fields.provider_name) ||
+    scalar(fields.ProviderName) ||
+    scalar(fields.provider)
+  ).toLowerCase();
+  const guid = (scalar(fields.provider_guid) || scalar(fields.ProviderGuid))
+    .toLowerCase()
+    .replace(/^\{(.+)\}$/, "$1");
+  const channel = (scalar(fields.channel) || scalar(fields.Channel)).toLowerCase();
+  const providerKey = provider || PROVIDER_BY_GUID.get(guid) || "";
+  const template = BY_ID.get(id)?.find(({ scope }) => {
+    if (provider || guid) return scope.providers.includes(providerKey);
+    return scope.channels?.includes(channel);
+  });
   if (!template) return eventLabelSummary(fields, id);
   const get: Get = (...names) => fieldOf(fields, ...names);
   return template.text(get);

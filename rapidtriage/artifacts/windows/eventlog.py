@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from ...core.artifact_profiles import cap_list_field
+from ...core.eventlog_channels import SCM_PROVIDERS
 from ...core.filetime import event_timestamp_utc_ticks
 from ...core.forensic_accuracy import build_accuracy_gate
 from ...core.json_safe import escape_lone_surrogates, json_default
@@ -414,6 +415,27 @@ PROVIDER_WMI_ACTIVITY = "Microsoft-Windows-WMI-Activity"
 PROVIDER_POWERSHELL = "Microsoft-Windows-PowerShell"
 PROVIDER_TASK_SCHEDULER = "Microsoft-Windows-TaskScheduler"
 
+# WHY: published manifest GUIDs identify the provider of an EVTX record that has no Name.
+EVENT_PROVIDER_BY_GUID = {
+    "54849625-5478-4994-a5ba-3e3b0328c30d": PROVIDER_SECURITY_AUDITING,
+    "fc65ddd8-d6ef-4962-83d5-6e5cfe9ce148": PROVIDER_EVENTLOG,
+    "555908d1-a6d7-4695-8e1e-26931d2012f4": PROVIDER_SERVICE_CONTROL_MANAGER,
+    "de7b24ea-73c8-4a09-985d-5bdadcfa9017": PROVIDER_TASK_SCHEDULER,
+    "5d896912-022d-40aa-a3a8-4fa5515c76d7": PROVIDER_TERMINAL_LSM,
+    "c76baa63-ae81-421c-b425-340b4b24157f": PROVIDER_TERMINAL_RCM,
+    "11cd958a-c507-4ef3-b3f2-5fd9dfbd2c78": PROVIDER_DEFENDER,
+    "d1bc9aff-2abf-4d71-9146-ecb2a986eb85": PROVIDER_FIREWALL,
+    "1418ef04-b0b4-4623-bf7e-d74ab47bbdaa": PROVIDER_WMI_ACTIVITY,
+    "a0c1853b-5c40-4b15-8766-3cf1c58f985a": PROVIDER_POWERSHELL,
+    "5770385f-c22a-43e0-bf4c-06f5698ffbd9": PROVIDER_SYSMON,
+    "9c205a39-1250-487d-abd7-e831c6290539": "Microsoft-Windows-Kernel-PnP",
+    "2e35aaeb-857f-4beb-a418-2e6c0e54d988": "Microsoft-Windows-DriverFrameworks-UserMode",
+    "412bdff2-a8c4-470d-8f33-63fe0d8c20e2": "Microsoft-Windows-Partition",
+    "9580d7dd-0379-4658-9870-d5be7d52d6de": "Microsoft-Windows-WLAN-AutoConfig",
+    "747ef6fd-e535-4d16-b510-42c90f6873a1": "Microsoft-Windows-PrintService",
+    "ef1cc15b-46c1-414e-bb95-e76b077bd51e": "Microsoft-Windows-Bits-Client",
+}
+
 EVENT_CATEGORY_TABLE: tuple[tuple[tuple[str, ...], tuple[str, ...], dict[str, tuple[str, str]]], ...] = (
     (
         (PROVIDER_SECURITY_AUDITING,),
@@ -472,7 +494,7 @@ EVENT_CATEGORY_TABLE: tuple[tuple[tuple[str, ...], tuple[str, ...], dict[str, tu
     ),
     ((PROVIDER_EVENTLOG,), ("System",), {"104": ("system-log-cleared", "Event log cleared")}),
     (
-        (PROVIDER_SERVICE_CONTROL_MANAGER,),
+        tuple(sorted(SCM_PROVIDERS)),
         ("System",),
         {
             "7045": ("service-installed", "Service installed"),
@@ -567,7 +589,7 @@ def _event_category_index(position: int) -> dict[tuple[str, str], tuple[str, str
     index: dict[tuple[str, str], tuple[str, str]] = {}
     for entry in EVENT_CATEGORY_TABLE:
         for key in entry[position]:
-            normalized = re.sub(r"[^a-z0-9]", "", key.lower())
+            normalized = key.casefold() if position == 0 else re.sub(r"[^a-z0-9]", "", key.lower())
             for event_id, value in entry[2].items():
                 index.setdefault((normalized, event_id), value)
     return index
@@ -1216,6 +1238,19 @@ EVENT_MESSAGE_TEMPLATES: dict[str, tuple[str, str]] = {
     "104": ("system-log-cleared", "An event log was cleared. Channel={Channel}; user={SubjectUserName|User}."),
 }
 
+PROVIDER_MESSAGE_FAMILIES = {
+    PROVIDER_SYSMON.casefold(): "sysmon",
+    PROVIDER_DEFENDER.casefold(): "defender",
+    PROVIDER_WMI_ACTIVITY.casefold(): "wmi",
+    PROVIDER_FIREWALL.casefold(): "firewall",
+    "microsoft-windows-kernel-pnp": "kernelpnp",
+    "microsoft-windows-driverframeworks-usermode": "driverframeworksusermode",
+    "microsoft-windows-partition": "partition",
+    "microsoft-windows-wlan-autoconfig": "wlanautoconfig",
+    "microsoft-windows-printservice": "printservice",
+    "microsoft-windows-bits-client": "bitsclient",
+}
+
 PROVIDER_EVENT_MESSAGE_TEMPLATES = {
     "sysmon": {
         "1": "Sysmon process creation. Image={Image|ProcessName}; command={CommandLine}; parent={ParentImage|ParentProcessName}.",
@@ -1523,7 +1558,9 @@ def load_event_message_catalog(path: Path, *, expected_sha256: str | None = None
     def add_entry(provider: object, event_id: object, entry: object) -> None:
         provider_key = normalize_provider_catalog_key(str(provider or ""))
         event_key = normalize_event_id(str(event_id or ""))
-        if not provider_key or not event_key:
+        # WHY: a key without letters or digits named no provider before exact matching either, so "*"
+        # in a catalog file is not a wildcard for every provider's EVTX message.
+        if not re.search(r"[0-9a-z]", provider_key) or not event_key:
             return
         if isinstance(entry, Mapping):
             message = str(entry.get("message") or entry.get("template") or "")
@@ -1534,6 +1571,7 @@ def load_event_message_catalog(path: Path, *, expected_sha256: str | None = None
         if not message:
             return
         metadata["message"] = message
+        metadata["catalog_provider"] = provider_key
         metadata.setdefault("source_type", "curated-message-catalog")
         metadata.setdefault("template_sha256", hashlib.sha256(message.encode("utf-8")).hexdigest())
         metadata.setdefault("catalog_path", str(path.resolve()))
@@ -1857,7 +1895,7 @@ def apply_manifest_insertions(message: str, fields: Sequence[str]) -> str:
 
 
 def normalize_provider_catalog_key(value: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "", value.lower())
+    return resolved_event_provider(value)
 
 
 class NativeEvtxRecordCandidate(NamedTuple):
@@ -2226,6 +2264,7 @@ def collect_xml_events(
             source_index=index,
             source_hashes=source_hashes,
             provider_name=attr_from_child(system, "Provider", "Name"),
+            provider_guid=attr_from_child(system, "Provider", "Guid"),
             event_id=text_from_child(system, "EventID"),
             record_id=text_from_child(system, "EventRecordID"),
             channel=text_from_child(system, "Channel"),
@@ -2986,6 +3025,7 @@ def build_native_evtx_event_record(
         source_index=source_index,
         source_hashes=context.source_hashes,
         provider_name=provider_name,
+        provider_guid=str(system_fields.get("ProviderGuid") or ""),
         event_id=str(system_fields.get("EventID") or ""),
         record_id=str(system_fields.get("EventRecordID") or record_id or ""),
         channel=channel,
@@ -7771,6 +7811,7 @@ def details_from_mapping(
         source_index=source_index,
         source_hashes=source_hashes,
         provider_name=str(first_value(lowered, "provider", "providername", "provider_name", "source") or ""),
+        provider_guid=str(first_value(lowered, "providerguid") or ""),
         event_id=str(event_id or ""),
         record_id=str(first_value(lowered, "recordid", "record_id", "eventrecordid") or ""),
         channel=str(first_value(lowered, "channel", "logname", "evtxchannel") or ""),
@@ -7799,6 +7840,7 @@ def details_from_mapping(
 def render_event_message(
     *,
     provider_name: str,
+    provider_guid: str = "",
     event_id: str,
     category: str,
     data: Mapping[str, object],
@@ -7844,7 +7886,8 @@ def render_event_message(
             rendering["source_xml_path"] = "Event/RenderingInfo/Message"
         return rendering
 
-    catalog_entry = event_message_catalog_entry(message_catalog or {}, provider_name, event_id)
+    provider = resolved_event_provider(provider_name, provider_guid)
+    catalog_entry = event_message_catalog_entry(message_catalog or {}, provider_name, event_id, provider_guid=provider_guid)
     if catalog_entry:
         message, missing_fields, used_fields = render_message_template(
             str(catalog_entry["message"]),
@@ -7906,7 +7949,7 @@ def render_event_message(
             ),
         }
 
-    template = event_message_template(provider_name, event_id, category)
+    template = event_message_template(provider, event_id, category)
     if template:
         message, missing_fields, used_fields = render_message_template(template, data)
         message_source = "rapidtriage-builtin-event-template"
@@ -8147,12 +8190,10 @@ def event_message_positional_values(data: Mapping[str, object]) -> list[str]:
 
 
 def event_message_template(provider_name: str, event_id: str, category: str) -> str:
-    provider_key = provider_name.lower()
-    provider_normalized = normalize_provider_catalog_key(provider_name)
-    for marker, templates in PROVIDER_EVENT_MESSAGE_TEMPLATES.items():
-        marker_normalized = normalize_provider_catalog_key(marker)
-        if (marker in provider_key or marker_normalized in provider_normalized) and event_id in templates:
-            return templates[event_id]
+    family = PROVIDER_MESSAGE_FAMILIES.get(provider_name.strip().casefold(), "")
+    family_template = PROVIDER_EVENT_MESSAGE_TEMPLATES.get(family, {}).get(event_id)
+    if family_template:
+        return family_template
     template_category, template = EVENT_MESSAGE_TEMPLATES.get(event_id, ("", ""))
     return template if template_category and template_category == category else ""
 
@@ -8161,17 +8202,26 @@ def event_message_catalog_entry(
     catalog: Mapping[str, Mapping[str, Mapping[str, object]]],
     provider_name: str,
     event_id: str,
+    *,
+    provider_guid: str = "",
 ) -> Mapping[str, object] | None:
     if not catalog:
         return None
-    provider_key = normalize_provider_catalog_key(provider_name)
     normalized_event_id = normalize_event_id(event_id)
-    for key in provider_catalog_keys(provider_key):
+    keys = provider_catalog_keys(resolved_event_provider(provider_name, provider_guid))
+    # WHY: older in-memory callers index explicit names by their compact spelling. A catalog loaded
+    # from a file records its declared provider, so a legacy index lookup cannot substitute another
+    # provider's EVTX message.
+    candidates = [*keys, normalize_key(provider_name)] if provider_name.strip() else keys
+    for key in candidates:
         provider_catalog = catalog.get(key)
-        if isinstance(provider_catalog, Mapping):
-            entry = provider_catalog.get(normalized_event_id)
-            if isinstance(entry, Mapping) and entry.get("message"):
-                return entry
+        if not isinstance(provider_catalog, Mapping):
+            continue
+        entry = provider_catalog.get(normalized_event_id)
+        if not isinstance(entry, Mapping) or not entry.get("message"):
+            continue
+        if "catalog_provider" not in entry or entry["catalog_provider"] in keys:
+            return entry
     wildcard = catalog.get("*") or catalog.get("any")
     if isinstance(wildcard, Mapping):
         entry = wildcard.get(normalized_event_id)
@@ -8180,12 +8230,12 @@ def event_message_catalog_entry(
     return None
 
 
-def provider_catalog_keys(provider_key: str) -> list[str]:
-    keys = [provider_key]
-    for marker in PROVIDER_EVENT_MESSAGE_TEMPLATES:
-        if marker in provider_key:
-            keys.append(marker)
-    return list(dict.fromkeys(key for key in keys if key))
+def provider_catalog_keys(provider_name: str) -> list[str]:
+    keys = [provider_name] if provider_name else []
+    family = PROVIDER_MESSAGE_FAMILIES.get(provider_name)
+    if family:
+        keys.append(family)
+    return keys
 
 
 def native_evtx_template_ids(data: Mapping[str, object]) -> list[str]:
@@ -8338,6 +8388,7 @@ def normalize_event_details(
     event_created_at: str,
     data: Mapping[str, object],
     raw_preview: str,
+    provider_guid: str = "",
     user_sid: str = "",
     user_name: str = "",
     process_id: str = "",
@@ -8356,7 +8407,9 @@ def normalize_event_details(
 ) -> dict[str, object]:
     normalized_event_id = normalize_event_id(event_id)
     pick_data_text = data_text_picker(data)
-    identity = resolve_event_identity(provider_name, channel, normalized_event_id, pick_data_text)
+    identity = resolve_event_identity(
+        provider_name, channel, normalized_event_id, pick_data_text, provider_guid=provider_guid
+    )
     target_user_name = identity["target_user_name"]
     subject_user_name = identity["subject_user_name"]
     target_domain_name = pick_data_text("TargetDomainName", "AccountDomain")
@@ -8403,7 +8456,7 @@ def normalize_event_details(
         process_name = new_process_name
     if not command_line:
         command_line = pick_data_text("CommandLine", "ProcessCommandLine") or script_block_text
-    category, description = event_category_for(normalized_event_id, channel, provider_name, data)
+    category, description = event_category_for(normalized_event_id, channel, provider_name, data, provider_guid=provider_guid)
     channel_family_value = channel_family(channel)
     logon_id = identity["logon_id"]
     event_family = inferred_event_family(category, channel_family_value)
@@ -8430,6 +8483,7 @@ def normalize_event_details(
             timestamp_fields["timestamp_100ns"] = filetime_to_iso_100ns(ticks)
     message_rendering = render_event_message(
         provider_name=provider_name,
+        provider_guid=provider_guid,
         event_id=normalized_event_id,
         category=category,
         data=data,
@@ -8520,6 +8574,8 @@ def normalize_event_details(
         "source_index": source_index,
         "source_hashes": dict(source_hashes),
         "provider_name": provider_name,
+        # WHY: native EVTX rows insert this field with their BinXML metadata, keeping the established JSONL order.
+        **({"provider_guid": provider_guid} if provider_guid and not is_native_evtx else {}),
         "event_id": normalized_event_id,
         "event_category": category,
         "event_family": event_family,
@@ -8619,9 +8675,12 @@ def _identity_value(value: str) -> str:
     return "" if text.lower() in _IDENTITY_PLACEHOLDERS else text
 
 
-def resolve_event_identity(provider_name: str, channel: str, event_id: str, pick) -> dict[str, str]:
+def resolve_event_identity(
+    provider_name: str, channel: str, event_id: str, pick, *, provider_guid: str = ""
+) -> dict[str, str]:
     """user_name / target / subject / logon_id by event semantics (no string guessing)."""
-    provider = normalize_key(provider_name)
+    provider = resolved_event_provider(provider_name, provider_guid)
+    channel_only = not provider and not recorded_provider_identity(provider_guid)
     channel_key = normalize_key(channel)
     target = _identity_value(pick("TargetUserName", "TargetUser"))
     subject = _identity_value(pick("SubjectUserName", "SubjectUser"))
@@ -8634,8 +8693,8 @@ def resolve_event_identity(provider_name: str, channel: str, event_id: str, pick
         "source_ip": "",
         "service_account_name": "",
     }
-    security = provider == normalize_key(PROVIDER_SECURITY_AUDITING) or (not provider and channel_key == "security")
-    eventlog = provider == normalize_key(PROVIDER_EVENTLOG)
+    security = provider == PROVIDER_SECURITY_AUDITING.casefold() or (channel_only and channel_key == "security")
+    eventlog = provider == PROVIDER_EVENTLOG.casefold()
     if security or eventlog:
         if event_id in {"4778", "4779"}:
             account = _identity_value(pick("AccountName"))
@@ -8651,24 +8710,26 @@ def resolve_event_identity(provider_name: str, channel: str, event_id: str, pick
             result.update(user_name=subject, user_name_source="SubjectUserName" if subject else "")
             result["logon_id"] = _identity_value(pick("SubjectLogonId"))
             return result
-    if provider == normalize_key(PROVIDER_SERVICE_CONTROL_MANAGER):
+    if provider == PROVIDER_SERVICE_CONTROL_MANAGER.casefold() or (
+        channel_only and channel_key == "system" and event_id == "7045"
+    ):
         # 7045 AccountName is the service run-as account, not the actor.
         result["service_account_name"] = _identity_value(pick("AccountName"))
         result["target_user_name"] = target
         return result
-    if provider == normalize_key(PROVIDER_TERMINAL_LSM):
+    if provider == PROVIDER_TERMINAL_LSM.casefold():
         user = _identity_value(pick("User", "UserData.User"))
         result.update(user_name=user, user_name_source="User" if user else "")
         address = _identity_value(pick("Address", "UserData.Address"))
         result["source_ip"] = "" if address.upper() == "LOCAL" else address
         return result
-    if provider == normalize_key(PROVIDER_TERMINAL_RCM):
+    if provider == PROVIDER_TERMINAL_RCM.casefold():
         user = _identity_value(pick("Param1", "UserData.Param1"))
         domain = _identity_value(pick("Param2", "UserData.Param2"))
         result.update(user_name=f"{domain}\\{user}" if user and domain else user, user_name_source="Param1" if user else "")
         result["source_ip"] = _identity_value(pick("Param3", "UserData.Param3"))
         return result
-    if provider == normalize_key(PROVIDER_SYSMON):
+    if provider == PROVIDER_SYSMON.casefold():
         user = _identity_value(pick("User"))
         result.update(user_name=user, user_name_source="User" if user else "")
         return result
@@ -9545,11 +9606,11 @@ def build_builtin_detection_records(records: Sequence[ArtifactRecord]) -> list[A
 def builtin_rule_matches(rule: Mapping[str, object], details: Mapping[str, object]) -> bool:
     event_id = str(details.get("event_id") or "")
     category = str(details.get("event_category") or "")
-    providers = {normalize_key(item) for item in rule.get("providers", set())}
-    provider = normalize_key(details.get("provider_name") or "")
-    # Provider-keyed: a known provider must be one of the rule's providers;
-    # exports without a provider rely on the (channel, EventID) category.
-    if providers and provider and provider not in providers:
+    providers = {str(item).casefold() for item in rule.get("providers", set())}
+    guid = recorded_provider_identity(str(details.get("provider_guid") or ""))
+    provider = resolved_event_provider(str(details.get("provider_name") or ""), guid)
+    # WHY: only EVTX exports without either identifier rely on their (channel, EventID) category.
+    if providers and (provider or guid) and provider not in providers:
         return False
     event_ids = {str(item) for item in rule.get("event_ids", set())}
     categories = {str(item) for item in rule.get("categories", set())}
@@ -10398,16 +10459,38 @@ def event_risk_score(category: str, terms: list[str], has_rule: bool) -> int:
     return min(100, score)
 
 
+def recorded_provider_identity(value: str) -> str:
+    """A provider name or GUID as recorded. Exports write ``-`` for a missing value (the console reads it
+    the same way); it identifies no provider."""
+    text = value.strip()
+    return "" if text == "-" else text
+
+
+def resolved_event_provider(provider_name: str, provider_guid: str = "") -> str:
+    """Prefer an explicit provider name. Resolve GUIDs only for nameless records."""
+    name = recorded_provider_identity(provider_name).casefold()
+    if name in SCM_PROVIDERS:
+        return PROVIDER_SERVICE_CONTROL_MANAGER.casefold()
+    if name:
+        return name
+    guid = recorded_provider_identity(provider_guid).casefold()
+    if guid.startswith("{") and guid.endswith("}"):
+        guid = guid[1:-1]
+    return EVENT_PROVIDER_BY_GUID.get(guid, "").casefold()
+
+
 def event_category_for(
     event_id: str,
     channel: str,
     provider_name: str = "",
     data: Mapping[str, object] | None = None,
+    *,
+    provider_guid: str = "",
 ) -> tuple[str, str]:
     """(category, description) keyed by (provider, EventID); (channel, EventID) only without a provider."""
-    provider_key = normalize_key(provider_name)
+    provider_key = resolved_event_provider(provider_name, provider_guid)
     channel_key = normalize_key(channel)
-    if provider_key:
+    if provider_key or recorded_provider_identity(provider_guid):
         found = EVENT_CATEGORY_BY_PROVIDER.get((provider_key, event_id))
     else:
         found = EVENT_CATEGORY_BY_CHANNEL.get((channel_key, event_id))
@@ -10425,19 +10508,24 @@ def event_category_for(
                 category = "terminal-" + category.removeprefix("rdp-")
                 description = description.replace("Terminal Services", "Terminal session (origin not recorded)")
         return category, description
-    provider_or_channel = f"{provider_key} {channel_key}"
+    # WHY: a provider-specific channel stands in for a missing EVTX provider identity only.
+    source = provider_key
+    if not source and not recorded_provider_identity(provider_guid):
+        source = channel.partition("/")[0].strip().casefold()
+    family = PROVIDER_MESSAGE_FAMILIES.get(source)
     # DriverFrameworks-UserMode and Partition/Diagnostic are the connect/disconnect record of a
     # USB device; without them the event log side of a USB question was missing entirely.
-    if any(
-        marker in provider_or_channel
-        for marker in ("kernelpnp", "usbstor", "driverframeworks", "partitiondiagnostic")
+    if (
+        family in ("kernelpnp", "driverframeworksusermode")
+        or source == "usbstor"
+        or (family == "partition" and channel_key == "microsoftwindowspartitiondiagnostic")
     ):
         return "usb-device-event", "USB or Plug-and-Play device event"
-    if "wlanautoconfig" in provider_or_channel:
+    if family == "wlanautoconfig":
         return "wlan-autoconfig-event", "WLAN AutoConfig wireless event"
-    if "printservice" in provider_or_channel:
+    if family == "printservice":
         return "print-service-event", "PrintService document or queue event"
-    if "bitsclient" in provider_or_channel:
+    if family == "bitsclient":
         return "bits-client-event", "BITS Client transfer event"
     return "event", "Windows event log record"
 

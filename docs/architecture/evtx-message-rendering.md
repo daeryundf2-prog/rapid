@@ -12,7 +12,7 @@ RapidTriage separates EVTX record recovery from report-grade provider message re
 - Recoverable `Event/System` and `EventData` fields are promoted into `extracted_fields` for search/review pivots.
 - TemplateInstance records preserve template IDs, template body object-model data, value specs, substitution values, and decoded substitution text where possible.
 - Message rendering emits built-in validation-required templates for selected high-value event IDs such as 4104, 4624, 4688, 7045, and 1102.
-- `rapidtriage artifacts --kind eventlog --eventlog-message-catalog catalog.json` can load a curated provider/event template catalog. Matching entries render before built-in fallbacks and record catalog path/source/locale provenance.
+- `rapidtriage artifacts --kind eventlog --eventlog-message-catalog catalog.json` can load a curated provider/event template catalog. Matching entries render before built-in fallbacks and record catalog path/source/locale provenance. Catalog provider keys must be the exact provider name (case-insensitive) or a family alias the event's provider is registered under; compact spellings and keys without letters or digits do not match.
 - Windows Event Manifest catalogs (`.man`/`.xml`) now preserve template field specs plus `valueMap`/`bitMap` entries, so manifest-based rendering can convert mapped numeric fields such as logon type values into analyst-readable labels while preserving the raw value in `used_fields`.
 - Native rows without an explicit catalog keep `provider_message_resource_resolved=false` until provider DLL/resource-table rendering is implemented and validated.
 

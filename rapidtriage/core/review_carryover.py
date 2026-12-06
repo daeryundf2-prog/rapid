@@ -15,10 +15,12 @@ cannot be told apart is not carried and is listed with the reason in
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import json
 import re
 import sqlite3
 import zlib
+from collections import Counter
 from collections.abc import Iterator, Mapping
 from pathlib import Path
 
@@ -27,6 +29,7 @@ from .artifact_profiles import (
     PROFILES_PAYLOAD_KEY,
     expand_profile,
     iter_payload_records,
+    resolve_records_path,
 )
 from .artifact_store import (
     ARTIFACT_ID_ENGINE_PROVENANCE_PREFIXES,
@@ -49,7 +52,9 @@ from .case_db.review_conflict import ACTIVE_MARK_SQL
 from .case_db.review_verdict import CarriedReviewOrigin, verdict_select_sql
 from .case_db.run_locator import ARTIFACT_LOCATOR_KEY, RunLocatorIndex, location_source
 from .case_db.schema import artifact_data_select_sql, artifact_row_data_json
+from .json_stream import iter_jsonl_lines
 from .run.persist import CASE_DB_FILE_NAME, run_case_id
+from .submission import iter_reference_rows
 
 CARRYOVER_FILE_NAME = "rapidtriage-review-carryover.json"
 CASE_JSON_FILE_NAME = "rapidtriage-case.json"
@@ -66,6 +71,103 @@ class _Rows:
         prefixes = ((recorded_output_dir, "<OUTPUT>"), (str(output_dir), "<OUTPUT>"), (root, "<ROOT>"))
         self.replacements = [(prefix, token) for prefix, token in prefixes if prefix]
         self.payloads: dict[Path, dict[str, object]] = {}
+        # WHY: a digest maps to row positions only, never row bodies, so a large JSONL output stays small.
+        self.digest_indexes: dict[tuple[Path, str], dict[bytes, int | None]] = {}
+        self.identity_tallies: dict[tuple[Path, str], Counter[bytes]] = {}
+        self.candidate_indexes: dict[tuple[Path, str], dict[bytes, int | list[int]] | None] = {}
+        # WHY: the provenance keys like= can drop, spelled as this run's normalized row identity spells them.
+        self.added_detail_keys = frozenset(self._normalize(key) for key in _COMPARISON_DETAIL_KEYS)
+        self.details_key, self.sidecars_key, self.profile_key, self.reason_key = (
+            self._normalize(key) for key in ("details", "preview_sidecars", "image_profile", "reason")
+        )
+
+    def forget(self, path: Path | None = None) -> None:
+        """Drop the row indexes of one source payload (of every payload without ``path``)."""
+        for cache in (self.digest_indexes, self.identity_tallies, self.candidate_indexes):
+            for key in [key for key in cache if path is None or key[0] == path]:
+                del cache[key]
+
+    def digest_index(self, path: Path, collection: str) -> dict[bytes, int | None]:
+        """Saved row digest -> whole-row position in one collection, read once.
+        A digest that occurs more than once has no unique position (``None``)."""
+        key = (path, collection)
+        if key not in self.digest_indexes:
+            payload = self.payload(path)
+            index: dict[bytes, int | None] = {}
+            command = str(payload.get("command") or "")
+            for location, row in iter_reference_rows(payload, command=command, pointer=f"/{collection}/0"):
+                digest = bytes.fromhex(source_row_sha256(row))
+                index[digest] = None if digest in index else int(location.rsplit("/", 1)[1])
+            self.digest_indexes[key] = index
+        return self.digest_indexes[key]
+
+    def identity_copies(self, path: Path, collection: str, row: object) -> int:
+        """How many rows of one collection share ``row``'s comparable identity. The tally keeps one
+        fixed-size digest per row and is read once per collection."""
+        key = (path, collection)
+        if key not in self.identity_tallies:
+            self.identity_tallies[key] = Counter(self._identity_digest(item) for _, item in self.iter_rows(path, collection))
+        return self.identity_tallies[key][self._identity_digest(row)]
+
+    def _identity_digest(self, row: object) -> bytes:
+        return hashlib.sha256(self.identity(row).encode("utf-8", "surrogatepass")).digest()
+
+    def candidate_index(self, path: Path, collection: str) -> dict[bytes, int | list[int]] | None:
+        """Comparison digest -> resolver positions of the rows of one collection, read once. Every row
+        that can match an original row is filed under that row's :meth:`comparison_digest`.
+        ``None``: the positions cannot be trusted, so the caller scans the rows."""
+        key = (path, collection)
+        if key not in self.candidate_indexes:
+            self.candidate_indexes[key] = self._candidate_index(path, collection)
+        return self.candidate_indexes[key]
+
+    def _candidate_index(self, path: Path, collection: str) -> dict[bytes, int | list[int]] | None:
+        index: dict[bytes, int | list[int]] = {}
+        rows = 0
+        for position, row in self.iter_rows(path, collection):
+            rows += 1
+            digests = {self.comparison_digest(self.normalized(row))}
+            if (display := _legacy_display_form(row)) is not None:
+                digests.add(self.comparison_digest(self.normalized(display)))
+            for digest in digests:
+                held = index.get(digest)
+                if held is None:
+                    index[digest] = position
+                elif isinstance(held, list):
+                    held.append(position)
+                else:
+                    index[digest] = [held, position]
+        payload = self.payload(path)
+        if payload.get("command") == "artifacts" and payload.get("records_path"):
+            records = resolve_records_path(payload)
+            # WHY: iteration skips JSONL records that are not rows, but the resolver counts them.
+            if records is None or rows != sum(1 for _, line in iter_jsonl_lines(records) if line.strip()):
+                return None
+        return index
+
+    def normalized(self, row: object) -> object:
+        """``row`` as this run compares it, before any nested pointer or ``like=`` original."""
+        return self._normalize(_without_engine_provenance(row))
+
+    def comparison_digest(self, normalized: object) -> bytes:
+        """Digest of a :meth:`normalized` row (of either run) without any key ``like=`` can drop from
+        this run's rows. When this run's row, compared ``like=`` an original, equals that original
+        (directly or as its legacy EVTX comparison), both rows have the same digest here."""
+        details = normalized.get(self.details_key) if isinstance(normalized, dict) else None
+        if isinstance(details, dict):
+            kept = {key: value for key, value in details.items() if key not in self.added_detail_keys}
+            sidecars = kept.get(self.sidecars_key)
+            if isinstance(sidecars, list):
+                kept[self.sidecars_key] = [
+                    {**item, self.profile_key: {
+                        key: value for key, value in item[self.profile_key].items() if key != self.reason_key
+                    }}
+                    if isinstance(item, dict) and isinstance(item.get(self.profile_key), dict)
+                    else item
+                    for item in sidecars
+                ]
+            normalized = {**normalized, self.details_key: kept}
+        return hashlib.sha256(_canonical_json(normalized).encode("utf-8", "surrogatepass")).digest()
 
     def local(self, raw: str) -> Path:
         """A path the run recorded, read under where its output folder is now."""
@@ -103,7 +205,7 @@ class _Rows:
         """Comparable parent and optional nested row, with documented legacy differences."""
         if like is not None:
             row = _without_keys_added_since(row, like)
-        normalized = self._normalize(_without_engine_provenance(row))
+        normalized = self.normalized(row)
         if suffix:
             value = resolve_pointer_tokens(row, suffix)
             if not isinstance(value, dict):
@@ -121,7 +223,7 @@ class _Rows:
                 nested = self._normalize(value, event_details=event_details and len(suffix) == 1)
             # WHY: Different events can contain identical EventData. A nested verdict belongs to its parent row.
             normalized = [normalized, nested]
-        return json.dumps(normalized, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str)
+        return _canonical_json(normalized)
 
     def _normalize(self, value: object, *, event_details: bool = False) -> object:
         if isinstance(value, str):
@@ -157,7 +259,21 @@ ADDED_PROVENANCE_DETAIL_KEYS = frozenset(
         "record_header_filetime", "timestamp_filetime",
     }
 )
+EVENT_ROW_TYPES = frozenset({"eventlog-event", "eventlog-detection"})
+EXPORT_SOURCE_FORMATS = frozenset({"json", "jsonl", "ndjson", "csv"})
+# WHY: the XML parser's raw_preview serializes the event element (Event, System, then Provider as its first
+# child), so the GUID proof reads only the source record's own Provider.
+_XML_SYSTEM_PROVIDER = re.compile(
+    r"\s*<(?:[\w.-]+:)?Event\b[^>]*>\s*<(?:[\w.-]+:)?System\b[^>]*>\s*<(?:[\w.-]+:)?Provider\b([^>]*)>"
+)
+_XML_GUID_ATTRIBUTE = re.compile(r'\sGuid="([^"]*)"')
 _SHA256 = re.compile(r"[0-9a-f]{64}")
+# WHY: every details key _without_keys_added_since can drop from a row identity (it also drops a poster's reason).
+_COMPARISON_DETAIL_KEYS = ADDED_PROVENANCE_DETAIL_KEYS | {"provider_guid"}
+
+
+def _canonical_json(value: object) -> str:
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str)
 
 
 def _event_payload_field(key: str) -> bool:
@@ -182,11 +298,48 @@ def _without_keys_added_since(row: object, original: object) -> object:
     before = original.get("details") if isinstance(original, Mapping) else None
     before = before if isinstance(before, Mapping) else {}
     added = {key for key in ADDED_PROVENANCE_DETAIL_KEYS if key in details and key not in before}
+    if "provider_guid" not in before and row.get("artifact_type") in EVENT_ROW_TYPES and _proven_export_guid(details):
+        added.add("provider_guid")
     if added:
         details = {key: value for key, value in details.items() if key not in added}
     if row.get("artifact_type") in ("media-video", "media-audio"):
         details = _without_added_poster_reasons(details, before)
     return row if details is row.get("details") else {**row, "details": details}
+
+
+def _legacy_display_form(row: object) -> object | None:
+    """The display-time comparison :func:`_legacy_evtx_comparison` builds from ``row`` for any original
+    that showed the legacy time: that branch reads only ``row``. Its other branch changes only
+    ``timestamp_source``, which :meth:`_Rows.comparison_digest` drops."""
+    if not isinstance(row, Mapping) or row.get("artifact_type") not in EVENT_ROW_TYPES:
+        return None
+    details = row.get("details")
+    legacy_time = details.get(_LEGACY_EVTX_TIME) if isinstance(details, Mapping) else None
+    if not isinstance(legacy_time, str) or not legacy_time:
+        return None
+    legacy = _legacy_evtx_comparison(row, {"artifact_type": row["artifact_type"], "details": {"timestamp": legacy_time}})
+    return legacy[0] if legacy else None
+
+
+def _proven_export_guid(details: Mapping) -> bool:
+    """Older export rows lacked the promoted ProviderGuid. For JSON/CSV the one retained source payload
+    (``data`` in full rows, ``event_data`` in triage rows), complete, must hold exactly that value; for XML
+    the serialized event in ``raw_preview`` (full rows only) must carry it on System/Provider."""
+    guid = details.get("provider_guid")
+    if not isinstance(guid, str) or not guid:
+        return False
+    if details.get("source_format") == "xml":
+        provider = _XML_SYSTEM_PROVIDER.match(str(details.get("raw_preview") or ""))
+        return bool(provider) and _XML_GUID_ATTRIBUTE.findall(provider.group(1)) == [guid]
+    if details.get("source_format") not in EXPORT_SOURCE_FORMATS:
+        return False
+    if any(details.get(flag) for flag in ("provider_guid_truncated", "event_data_truncated", "event_data_truncated_fields")):
+        return False
+    payloads = [details[key] for key in ("data", "event_data") if key in details]
+    if len(payloads) != 1 or not isinstance(payloads[0], Mapping):
+        return False
+    columns = [value for key, value in payloads[0].items() if re.sub(r"[^a-z0-9]", "", str(key).lower()) == "providerguid"]
+    return columns == [guid]
 
 
 def _legacy_evtx_comparison(
@@ -296,6 +449,8 @@ def carry_review_decisions(
     replay_outputs = replay_summary.get("outputs") if isinstance(replay_summary.get("outputs"), Mapping) else {}
     original_outputs = _original_outputs(original_output)
     marks = _carry_case_db_marks(original, replay, original_outputs, replay_outputs, replay_output)
+    original.forget()
+    replay.forget()
     bookmarks = _carry_case_bookmarks(original, replay, original_output, replay_output)
     record = {
         "command": "review-carryover",
@@ -326,9 +481,11 @@ def _original_outputs(original_output: Path) -> Mapping[str, object]:
 
 
 def _find_row(
-    original: _Rows, replay: _Rows, original_path: Path, replay_path: Path, pointer: str
+    original: _Rows, replay: _Rows, original_path: Path, replay_path: Path, pointer: str, *, unique: bool = False,
 ) -> tuple[str | None, str]:
-    """The replay pointer of the original row (same pointer first), or ``None`` and the reason."""
+    """The replay pointer of the original row (same pointer first), or ``None`` and the reason.
+
+    ``unique`` (bookmarks): no same-pointer shortcut; exactly one replay row may match."""
     try:
         suffix = split_json_pointer(pointer)[2:]
         row_pointer = "/".join(pointer.split("/")[:3])
@@ -346,11 +503,12 @@ def _find_row(
                 return reason
         return ""
 
-    try:
-        if how := match(replay.row(replay_path, row_pointer), same_pointer=True):
-            return pointer, how
-    except (OSError, CaseBookmarkError):
-        pass
+    if not unique:
+        try:
+            if how := match(replay.row(replay_path, row_pointer), same_pointer=True):
+                return pointer, how
+        except (OSError, CaseBookmarkError):
+            pass
     parts = pointer.split("/")
     try:
         payload = replay.payload(replay_path)
@@ -360,21 +518,83 @@ def _find_row(
     if len(parts) < 3 or parts[1] not in (CASE_SOURCE_ROWS.get(command), *CASE_SOURCE_EXTRA_ROWS.get(command, ())):
         return None, "row-changed"
     matches = []
-    for index, row in replay.iter_rows(replay_path, parts[1]):
-        try:
-            if how := match(row, same_pointer=False):
-                matches.append((index, how))
-        except CaseBookmarkError:
-            continue
+    try:
+        index = replay.candidate_index(replay_path, parts[1])
+        if index is None:
+            rows: Iterator[tuple[int, object]] = replay.iter_rows(replay_path, parts[1])
+        else:
+            held = index.get(replay.comparison_digest(original.normalized(original_row)), [])
+            rows = ((position, None) for position in (held if isinstance(held, list) else [held]))
+        for position, row in rows:
+            if index is not None and len(matches) == 2:
+                break  # WHY: a second matching row already makes the replay row identity ambiguous.
+            try:
+                if index is not None:
+                    row = replay.row(replay_path, f"/{parts[1]}/{position}")
+                if how := match(row, same_pointer=unique and position == int(parts[2])):
+                    matches.append((position, how))
+            except CaseBookmarkError:
+                continue
+    except (OSError, ValueError) as exc:
+        return None, f"replay-output-unreadable: {exc}"
     if len(matches) != 1:
         return None, "row-ambiguous" if matches else "row-changed"
-    if suffix:
-        parent = original.identity(original_row)
-        copies = sum(original.identity(row) == parent for _, row in original.iter_rows(original_path, parts[1]))
+    if suffix or unique:
+        try:
+            copies = original.identity_copies(original_path, parts[1], original_row)
+        except (OSError, ValueError) as exc:
+            return None, f"original-row-unreadable: {exc}"
         if copies != 1:
             return None, "row-ambiguous"
-    index, how = matches[0]
-    return "/".join(["", parts[1], str(index), *parts[3:]]), how
+    position, how = matches[0]
+    if unique and index is None:
+        # WHY: iteration can skip malformed JSONL sidecar records, so the bookmark writer's resolver verifies the row.
+        try:
+            if not match(replay.row(replay_path, f"/{parts[1]}/{position}"), same_pointer=how == "same-pointer"):
+                return None, "row-changed"
+        except (OSError, CaseBookmarkError):
+            return None, "row-changed"
+    return "/".join(["", parts[1], str(position), *parts[3:]]), how
+
+
+def _find_bookmark_row(
+    original: _Rows, replay: _Rows, original_path: Path, replay_path: Path, pointer: str, expected: str
+) -> tuple[str | None, str]:
+    """The reviewed original row: the saved pointer while it still has the saved digest; for a whole-row
+    bookmark, otherwise the one row of its collection that has it. Then find that row once in the replay."""
+    parts = pointer.split("/", 3)
+    if len(parts) < 3 or parts[0]:
+        return None, "original-row-stale"
+    try:
+        int(parts[2])  # WHY: only the array-index spellings a bookmark can be created with name a row identity.
+    except ValueError:
+        return None, "original-row-stale"
+    try:
+        try:
+            unmoved = source_row_sha256(original.row(original_path, pointer)) == expected
+        except CaseBookmarkError:
+            unmoved = False  # WHY: the original output lost the saved index; the row digest decides.
+        matched: str | None = pointer
+        if not unmoved:
+            if len(parts) == 4:
+                # WHY: a nested digest covers the sub-object only. Another event can hold the same payload,
+                # and a nested verdict belongs to its parent row.
+                return None, "original-row-stale"
+            located = original.digest_index(original_path, parts[1])
+            position = located.get(bytes.fromhex(expected), -1) if _SHA256.fullmatch(expected) else -1
+            if position == -1:
+                return None, "original-row-stale"
+            if position is None:
+                return None, "original-row-ambiguous"
+            matched = f"/{parts[1]}/{position}"
+            if source_row_sha256(original.row(original_path, matched)) != expected:
+                return None, "original-row-stale"
+    except (OSError, ValueError) as exc:
+        return None, f"original-row-unreadable: {exc}"
+    new_pointer, how = _find_row(original, replay, original_path, replay_path, matched, unique=True)
+    if how == "same-pointer" and matched != pointer:
+        how = "pointer-corrected"
+    return new_pointer, how
 
 
 def _matches_indexed_artifact(
@@ -546,10 +766,15 @@ def _carry_case_bookmarks(original: _Rows, replay: _Rows, original_output: Path,
         return []
     replay_case_path = replay_output / CASE_JSON_FILE_NAME
     entries: list[dict[str, object]] = []
-    for bookmark in case_payload.get("bookmarks") or []:
-        if not isinstance(bookmark, Mapping):
-            continue
-        reference = bookmark.get("reference") if isinstance(bookmark.get("reference"), Mapping) else {}
+    cited = [
+        (bookmark, bookmark.get("reference") if isinstance(bookmark.get("reference"), Mapping) else {})
+        for bookmark in case_payload.get("bookmarks") or []
+        if isinstance(bookmark, Mapping)
+    ]
+    # WHY: a source's row digest indexes are dropped after the last bookmark that cites that output.
+    remaining = Counter(str(reference.get("file") or "") for _, reference in cited)
+    searched: dict[str, tuple[Path, Path]] = {}
+    for bookmark, reference in cited:
         review = bookmark.get("review") if isinstance(bookmark.get("review"), Mapping) else {}
         entry: dict[str, object] = {
             "bookmark_id": str(bookmark.get("bookmark_id") or ""),
@@ -559,49 +784,50 @@ def _carry_case_bookmarks(original: _Rows, replay: _Rows, original_output: Path,
         }
         entries.append(entry)
         raw_file, pointer = str(reference.get("file") or ""), str(reference.get("pointer") or "")
-        if not raw_file or not pointer:
-            entry["reason"] = "original-reference-missing"
-            continue
-        original_path = original.local(raw_file)
+        remaining[raw_file] -= 1
         try:
-            relative = original_path.relative_to(original_output)
-        except ValueError:
-            entry["reason"] = "original-source-outside-output"
-            continue
-        replay_path = replay_output / relative
-        # A bookmark whose saved row digest no longer matches the row at its pointer (the output was
-        # rewritten after it was saved) names a row nobody reviewed: it is not carried.
-        expected = str(reference.get("row_sha256") or "")
-        if not expected:
-            entry["reason"] = "original-row-digest-missing"
-            continue
-        try:
-            stale = source_row_sha256(original.row(original_path, pointer)) != expected
-        except (OSError, CaseBookmarkError):
-            stale = False  # _find_row reports the unreadable row
-        if stale:
-            entry["reason"] = "original-row-stale"
-            continue
-        new_pointer, how = _find_row(original, replay, original_path, replay_path, pointer)
-        if new_pointer is None:
-            entry["reason"] = how
-            continue
-        try:
-            payload = create_or_update_case_payload(
-                replay_case_path,
-                case_id=str(case_payload.get("case_id") or "") or None,
-                title=str(case_payload.get("title") or "") or None,
-                source_path=replay_path,
-                source_pointer=new_pointer,
-                bookmark_id=str(bookmark.get("bookmark_id") or "") or None,
-                tags=[str(tag) for tag in bookmark.get("tags") or []],
-                note=str(bookmark.get("note") or ""),
-                review_status=str(review.get("status") or "unreviewed"),
-                include_in_report=bool(review.get("include_in_report")),
-            )
-        except (OSError, CaseBookmarkError) as exc:
-            entry["reason"] = f"replay-bookmark-failed: {exc}"
-            continue
-        save_case_payload(replay_case_path, payload)
-        entry.update(carried=True, match=how, replay_pointer=new_pointer)
+            if not raw_file or not pointer:
+                entry["reason"] = "original-reference-missing"
+                continue
+            original_path = original.local(raw_file)
+            try:
+                relative = original_path.relative_to(original_output)
+            except ValueError:
+                entry["reason"] = "original-source-outside-output"
+                continue
+            replay_path = replay_output / relative
+            # WHY: the saved row digest names the reviewed row. Without it, or when no single row of the
+            # original output still has it (the output was rewritten), nobody reviewed a known row.
+            expected = str(reference.get("row_sha256") or "")
+            if not expected:
+                entry["reason"] = "original-row-digest-missing"
+                continue
+            searched[raw_file] = (original_path, replay_path)
+            new_pointer, how = _find_bookmark_row(original, replay, original_path, replay_path, pointer, expected)
+            if new_pointer is None:
+                entry["reason"] = how
+                continue
+            try:
+                payload = create_or_update_case_payload(
+                    replay_case_path,
+                    case_id=str(case_payload.get("case_id") or "") or None,
+                    title=str(case_payload.get("title") or "") or None,
+                    source_path=replay_path,
+                    source_pointer=new_pointer,
+                    bookmark_id=str(bookmark.get("bookmark_id") or "") or None,
+                    tags=[str(tag) for tag in bookmark.get("tags") or []],
+                    note=str(bookmark.get("note") or ""),
+                    review_status=str(review.get("status") or "unreviewed"),
+                    include_in_report=bool(review.get("include_in_report")),
+                )
+            except (OSError, CaseBookmarkError) as exc:
+                entry["reason"] = f"replay-bookmark-failed: {exc}"
+                continue
+            save_case_payload(replay_case_path, payload)
+            entry.update(carried=True, match=how, replay_pointer=new_pointer)
+        finally:
+            if not remaining[raw_file] and raw_file in searched:
+                searched_original, searched_replay = searched.pop(raw_file)
+                original.forget(searched_original)
+                replay.forget(searched_replay)
     return entries
