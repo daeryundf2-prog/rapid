@@ -4,6 +4,7 @@ import json
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest import mock
 
 from rapidtriage.core import case
 from rapidtriage.core import review_carryover as carry
@@ -173,3 +174,77 @@ class ReplayBookmarkTests(unittest.TestCase):
 
     def test_replay_old_export_details_require_verifiable_promoted_guid(self):
         self.check_projected_export_guid("/artifacts/0/details")
+
+    def move_rows_to_sidecar(self, source, leading=""):
+        payload = json.loads(source.read_text(encoding="utf-8"))
+        sidecar = source.with_suffix(".jsonl")
+        sidecar.write_text(leading + "".join(json.dumps(row) + "\n" for row in payload["artifacts"]), encoding="utf-8")
+        payload.update(artifacts=[], records_file=sidecar.name, records_path=str(sidecar))
+        source.write_text(json.dumps(payload), encoding="utf-8")
+
+    def test_many_bookmarks_read_each_run_once(self):
+        rows = [{"record_id": index} for index in range(40)]
+        source = self.write_events(self.original, rows)
+        self.move_rows_to_sidecar(source)
+        self.move_rows_to_sidecar(self.write_events(self.replay, rows))
+        case_file = self.original / carry.CASE_JSON_FILE_NAME
+        selected = range(0, 40, 5)
+        for index in selected:
+            case.save_case_payload(case_file, case.create_or_update_case_payload(
+                case_file, source_path=source, source_pointer=f"/artifacts/{index}", note=str(index),
+            ))
+        scans, identities = [], []
+        iter_rows, identity = carry._Rows.iter_rows, carry._Rows.identity
+
+        def counted_iter_rows(rows_of_run, *args):
+            scans.append(rows_of_run.output_dir)
+            return iter_rows(rows_of_run, *args)
+
+        def counted_identity(rows_of_run, *args, **kwargs):
+            identities.append(rows_of_run.output_dir)
+            return identity(rows_of_run, *args, **kwargs)
+
+        with mock.patch.object(carry._Rows, "iter_rows", counted_iter_rows), \
+                mock.patch.object(carry._Rows, "identity", counted_identity):
+            record = carry.carry_review_decisions(
+                original_output=self.original, recorded_output_dir=str(self.original), recorded_root="selection",
+                replay_output=self.replay, replay_summary={"root": "selection"},
+            )
+        self.assertEqual(
+            [(decision["carried"], decision.get("replay_pointer")) for decision in record["case_bookmarks"]],
+            [(True, f"/artifacts/{index}") for index in selected],
+        )
+        self.assertEqual(sorted(map(str, scans)), sorted(map(str, (self.original, self.replay))))
+        # WHY: one row identity per original row for the copy tally, then a few per bookmark, never rows x bookmarks.
+        self.assertLessEqual(len(identities), len(rows) + 3 * len(selected))
+
+    def test_non_row_sidecar_record_does_not_hide_a_duplicate_replay_row(self):
+        source = self.write_events(self.original, [{"record_id": 1}])
+        case_file = self.original / carry.CASE_JSON_FILE_NAME
+        case.save_case_payload(case_file, case.create_or_update_case_payload(
+            case_file, source_path=source, source_pointer="/artifacts/0", note="selected",
+        ))
+        self.move_rows_to_sidecar(self.write_events(self.replay, [{"record_id": 1}, {"record_id": 1}]), leading="null\n")
+        record = carry.carry_review_decisions(
+            original_output=self.original, recorded_output_dir=str(self.original), recorded_root="selection",
+            replay_output=self.replay, replay_summary={"root": "selection"},
+        )
+        (decision,) = record["case_bookmarks"]
+        self.assert_unmatched(decision, "row-ambiguous")
+
+    def test_legacy_evtx_display_row_counts_toward_replay_uniqueness(self):
+        record = {"record_id": 7, "evtx_record_offset": 4096, "evtx_record_size": 512, "evtx_record_sha256": "a" * 64}
+        legacy_time = "2026-01-01T00:00:01+00:00"
+        reviewed = {**record, "timestamp": legacy_time}
+        corrected = {
+            **record, "timestamp": "2026-01-01T00:00:02+00:00", "timestamp_source": "record-header",
+            "evtx_legacy_display_timestamp": legacy_time,
+        }
+        for replay, expected in [
+            ([corrected], "same-evtx-record-display-time-corrected"),
+            ([reviewed, corrected], "row-ambiguous"),
+        ]:
+            with self.subTest(expected=expected):
+                (self.replay / carry.CASE_JSON_FILE_NAME).unlink(missing_ok=True)
+                decision = self.replay_bookmark([reviewed], [reviewed], replay)
+                self.assertEqual(decision.get("match") or decision.get("reason"), expected, decision)
