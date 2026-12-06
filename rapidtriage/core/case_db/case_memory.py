@@ -38,6 +38,7 @@ import datetime as dt
 import hashlib
 import json
 import math
+import re
 import sqlite3
 import unicodedata
 from collections.abc import Callable, Iterator, Mapping, Sequence
@@ -182,6 +183,7 @@ _SCHEMA_STATEMENTS = (
     )
     """,
     "CREATE INDEX IF NOT EXISTS idx_case_memory_event_case ON case_memory_event(case_id, id)",
+    "CREATE INDEX IF NOT EXISTS idx_case_memory_event_entry ON case_memory_event(entry_id)",
     f"""
     CREATE TRIGGER IF NOT EXISTS case_memory_entry_immutable
     BEFORE UPDATE ON case_memory_entry
@@ -191,11 +193,41 @@ _SCHEMA_STATEMENTS = (
     END
     """,
     """
-    CREATE TRIGGER IF NOT EXISTS case_memory_entry_closed_is_final
-    BEFORE UPDATE OF state ON case_memory_entry
-    WHEN OLD.state IN ('superseded', 'withdrawn') AND NEW.state IS NOT OLD.state
+    CREATE TRIGGER IF NOT EXISTS case_memory_entry_closed_is_frozen
+    BEFORE UPDATE ON case_memory_entry
+    WHEN OLD.state IN ('superseded', 'withdrawn')
     BEGIN
         SELECT RAISE(ABORT, 'case_memory_entry is closed');
+    END
+    """,
+    # WHY: INSERT OR REPLACE deletes the conflicting row without firing the delete triggers
+    # (SQLite recursive_triggers is off), so a replacing insert is refused before it can rewrite
+    # a note, its cited row digests or its history.
+    """
+    CREATE TRIGGER IF NOT EXISTS case_memory_entry_no_replace
+    BEFORE INSERT ON case_memory_entry
+    WHEN EXISTS (SELECT 1 FROM case_memory_entry WHERE id = NEW.id OR citation_id = NEW.citation_id)
+    BEGIN
+        SELECT RAISE(ABORT, 'case_memory_entry is append-only');
+    END
+    """,
+    # WHY: a note cites only the evidence rows written with it; write_entries inserts the sources
+    # before the created event, so a source added after that event is refused.
+    """
+    CREATE TRIGGER IF NOT EXISTS case_memory_source_no_replace
+    BEFORE INSERT ON case_memory_source
+    WHEN EXISTS (SELECT 1 FROM case_memory_source WHERE entry_id = NEW.entry_id AND ordinal = NEW.ordinal)
+        OR EXISTS (SELECT 1 FROM case_memory_event WHERE entry_id = NEW.entry_id)
+    BEGIN
+        SELECT RAISE(ABORT, 'case_memory_source is append-only');
+    END
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS case_memory_event_no_replace
+    BEFORE INSERT ON case_memory_event
+    WHEN EXISTS (SELECT 1 FROM case_memory_event WHERE id = NEW.id)
+    BEGIN
+        SELECT RAISE(ABORT, 'case_memory_event is append-only');
     END
     """,
     """
@@ -263,24 +295,46 @@ def memory_tables_present(connection: sqlite3.Connection) -> bool:
     return names >= set(MEMORY_TABLES)
 
 
+_SCHEMA_OBJECTS = (
+    *(re.search(r"IF NOT EXISTS (\w+)", statement).group(1) for statement in _SCHEMA_STATEMENTS),  # type: ignore[union-attr]
+    FTS_TABLE,
+    "case_memory_entry_fts_insert",
+)
+
+
 def apply_case_memory_schema(connection: sqlite3.Connection) -> None:
     """Create the case-memory tables, triggers and index (cheap when already applied).
 
     Statement by statement (no ``executescript``: it commits, and the base schema's DDL-replay
     accounting counts executescript calls), like ``review_schema.apply_review_schema``.
     """
-    if memory_tables_present(connection):
+    present = {
+        str(row[0])
+        for row in connection.execute(
+            f"SELECT name FROM sqlite_master WHERE name IN ({', '.join('?' for _ in _SCHEMA_OBJECTS)})", _SCHEMA_OBJECTS
+        )
+    }
+    if present >= set(_SCHEMA_OBJECTS):
         return
     if connection.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'case_record'").fetchone() is None:
         return
-    for statement in _SCHEMA_STATEMENTS:
-        connection.execute(statement)
-    tokenizer = "trigram" if sqlite_supports_trigram() else "unicode61"
-    connection.execute(
-        f"CREATE VIRTUAL TABLE IF NOT EXISTS {FTS_TABLE} USING fts5("
-        f"text, content='case_memory_entry', content_rowid='id', tokenize='{tokenizer}')"
-    )
-    connection.execute(_FTS_TRIGGER)
+    # WHY: one SQLite savepoint, so an interrupted first open cannot leave the tables without
+    # their append-only or search-index triggers; a later open adds any trigger still missing.
+    connection.execute("SAVEPOINT case_memory_schema")
+    try:
+        for statement in _SCHEMA_STATEMENTS:
+            connection.execute(statement)
+        tokenizer = "trigram" if sqlite_supports_trigram() else "unicode61"
+        connection.execute(
+            f"CREATE VIRTUAL TABLE IF NOT EXISTS {FTS_TABLE} USING fts5("
+            f"text, content='case_memory_entry', content_rowid='id', tokenize='{tokenizer}')"
+        )
+        connection.execute(_FTS_TRIGGER)
+    except BaseException:
+        connection.execute("ROLLBACK TO case_memory_schema")
+        connection.execute("RELEASE case_memory_schema")
+        raise
+    connection.execute("RELEASE case_memory_schema")
 
 
 register_schema_extension(apply_case_memory_schema)

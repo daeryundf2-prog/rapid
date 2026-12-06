@@ -135,6 +135,33 @@ class CaseMemorySchemaTests(unittest.TestCase):
                     with self.subTest(sql=sql), self.assertRaisesRegex(sqlite3.IntegrityError, "append-only"):
                         connection.execute(sql)
 
+    def test_replacing_inserts_late_sources_and_closed_edits_are_refused(self) -> None:
+        (entry,) = self.write(MemoryDraft(kind="fact", text="근거 있는 사실", claim_level="observed", sources=[_source()]))
+        with closing(sqlite3.connect(self.path)) as connection:
+            entry_id = connection.execute("SELECT id FROM case_memory_entry").fetchone()[0]
+            for sql, args in (
+                ("INSERT OR REPLACE INTO case_memory_entry (id, case_id, citation_id, kind, text, author, author_kind,"
+                 " created_at) SELECT id, case_id, citation_id, kind, 'rewritten', author, author_kind, created_at"
+                 " FROM case_memory_entry", ()),
+                ("INSERT OR REPLACE INTO case_memory_source (entry_id, ordinal, collection, locator, target_type,"
+                 " target_id, row_sha256) VALUES (?, 0, 'timeline', '/events/9', 'event', '9', ?)", (entry_id, "b" * 64)),
+                ("INSERT INTO case_memory_source (entry_id, ordinal, collection, locator, target_type, target_id,"
+                 " row_sha256) VALUES (?, 1, 'timeline', '/events/9', 'event', '9', ?)", (entry_id, "b" * 64)),
+                ("INSERT OR REPLACE INTO case_memory_event (id, entry_id, case_id, action, actor, at)"
+                 " SELECT id, entry_id, case_id, action, 'lee', at FROM case_memory_event", ()),
+            ):
+                with self.subTest(sql=sql), self.assertRaisesRegex(sqlite3.IntegrityError, "append-only"):
+                    connection.execute(sql, args)
+            connection.execute("UPDATE case_memory_entry SET state = 'withdrawn', close_reason = 'wrong row'")
+            for sql in ("UPDATE case_memory_entry SET close_reason = 'other'", "UPDATE case_memory_entry SET closed_by = 'lee'"):
+                with self.subTest(sql=sql), self.assertRaisesRegex(sqlite3.IntegrityError, "closed"):
+                    connection.execute(sql)
+        with closing(sqlite3.connect(self.path)) as connection:
+            (stored,) = list_entries(connection, "c1")
+        self.assertEqual(stored["citation_id"], entry["citation_id"])
+        self.assertEqual(stored["text"], "근거 있는 사실")
+        self.assertEqual([source["row_sha256"] for source in stored["sources"]], ["a" * 64])
+
     def test_trigram_finds_words_with_particles_and_short_terms_scan_the_text(self) -> None:
         self.write(
             MemoryDraft(kind="decision", text="E: 드라이브로 설계도면을 반출함", claim_level="analyst-judgement"),

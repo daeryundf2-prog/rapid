@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from rapidtriage.core import review_carryover
 from rapidtriage.core.case import source_row_sha256
 from rapidtriage.core.case_db import CaseDatabase
 from rapidtriage.core.case_db.case_memory import (
@@ -290,3 +291,34 @@ class CaseMemoryReplayApiTests(unittest.TestCase):
         record = carry_review_decisions(original_output=self.original, recorded_output_dir=str(self.original),
                                         recorded_root=str(self.selection), replay_output=self.replay, replay_summary=summary)
         self.assert_carried(record, citation_id)
+
+
+class ReplayRowGroupTests(unittest.TestCase):
+    """A cited or marked row keeps its pointer only when both runs hold the same group of copies."""
+
+    @staticmethod
+    def rows(name: str, artifacts: list[dict]) -> tuple[review_carryover._Rows, Path]:
+        rows = review_carryover._Rows(Path(f"/out-{name}"), f"/out-{name}", "/root")
+        path = Path(f"/out-{name}/artifacts.json")
+        rows.payloads[path] = {"command": "artifacts", "artifacts": artifacts}
+        return rows, path
+
+    @staticmethod
+    def event(n: int, data: dict, **extra: str) -> dict:
+        return {"artifact_type": "eventlog-event", "path": "/root/x.evtx", "details": {"data": data, "n": n, **extra}}
+
+    def find(self, original: list[dict], replay: list[dict], pointer: str) -> tuple[str | None, str]:
+        (old, old_path), (new, new_path) = self.rows("o", original), self.rows("r", replay)
+        return review_carryover._find_row(old, new, old_path, new_path, pointer)
+
+    def test_identical_replay_keeps_nested_pointers_of_copied_events(self):
+        copied = [self.event(1, {"a": 1}), self.event(1, {"a": 1}), self.event(2, {"a": 2})]
+        self.assertEqual(self.find(copied, copied, "/artifacts/1/details"), ("/artifacts/1/details", "same-pointer"))
+
+    def test_a_copy_gained_in_the_replay_is_ambiguous_with_or_without_new_diagnostics(self):
+        original = [self.event(1, {"a": 1}), self.event(2, {"a": 2})]
+        for extra in ({}, {"timestamp_source": "record-header"}):
+            replay = [self.event(1, {"a": 1}, **extra), self.event(2, {"a": 2}, **extra), self.event(1, {"a": 1}, **extra)]
+            for pointer in ("/artifacts/0", "/artifacts/0/details/data"):
+                with self.subTest(extra=extra, pointer=pointer):
+                    self.assertEqual(self.find(original, replay, pointer), (None, "row-ambiguous"))

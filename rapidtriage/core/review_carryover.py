@@ -906,6 +906,7 @@ def _carry_case_memory(
         return []
     source.row_factory = sqlite3.Row
     entries: list[dict[str, object]] = []
+    found = None
     try:
         if not memory_tables_present(source):
             return []
@@ -975,8 +976,12 @@ def _carry_case_memory(
                     continue
                 connection.execute("RELEASE SAVEPOINT carry_case_memory")
                 entry.update(carried=True, replay_citation_id=written["citation_id"], relinked=relinked)
-    except sqlite3.Error:
-        return entries
+    except (sqlite3.Error, CaseDatabaseError) as exc:
+        # WHY: the replay's SQLite transaction rolled back, so no note was carried; each one is
+        # reported so the replay exit status cannot hide withheld case-memory evidence notes.
+        if found is None:
+            return [{"citation_id": "", "carried": False, "reason": f"case-memory-unreadable: {exc}"}]
+        return [{"citation_id": note["citation_id"], "carried": False, "reason": f"replay-memory-failed: {exc}"} for note in found]
     finally:
         source.close()
     return entries

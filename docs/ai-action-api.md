@@ -129,7 +129,7 @@ curl -s -H "X-RapidTriage-Token: $TOKEN" -H "Content-Type: application/json" \
 
 - 케이스 보고서(`POST /api/runs/{run_id}/case-report`)에 `"include_case_memory": true`를 보내면 끝에 **"부록. 분석 메모(참고)"**가 붙는다. 기본은 빠진다. 부록은 A. 메모상 사실(근거 행 n건), B·C. 분석관 해석(결정, 가설=의심 후보), D. 남은 일로 사실과 해석을 나눈다. 항목마다 작성자(기록된 그대로, 에이전트는 `agent:<이름>[@사람]`), 작성 시각(UTC), 주장 수준, 근거 행(로케이터, 이벤트 유형, 시각, 행 해시 앞 16자, 재확인 결과, 판정)을 적는다. 대체·철회된 항목은 싣지 않고 개수만 적는다. 재확인에서 해시 불일치·행 없음·판정 변경이 나오면 "경고"에 적는다.
 - 케이스 DB 보고 반출(`POST /api/case-db/report-export`)도 `include_case_memory: true`면 `case_memory`(항목, 닫힌 항목 수, 판정 변경 경고, 같은 부록 markdown)를 준다. 이 경로는 런 출력을 읽지 않으므로 행 해시 재확인은 하지 않는다. 메모의 `memory.*` 감사 행은 옵션과 상관없이 `audit_integrity` 해시체인에 들어간다.
-- 재처리(`run --replay-audit`)는 표시처럼 활성 메모를 새 런의 케이스 DB로 옮긴다. 근거 행은 내용으로 다시 찾아 새 로케이터에 잇고(`source-relinked` 이벤트), 못 찾은 행은 `unresolved`로 남긴다(원래 로케이터·해시 유지). 결과는 `rapidtriage-review-carryover.json`의 `case_memory`에 있다.
+- 재처리(`run --replay-audit`)는 표시처럼 활성 메모를 새 런의 케이스 DB로 옮긴다. 근거 행은 내용으로 다시 찾아 새 로케이터에 잇고(`source-relinked` 이벤트), 못 찾은 행은 `unresolved`로 남긴다(원래 로케이터·해시 유지). 같은 내용의 행이 여러 개면 두 런의 복사본 위치가 같을 때만 그 로케이터를 유지하고, 아니면 `row-ambiguous`로 `unresolved`가 된다. 결과는 `rapidtriage-review-carryover.json`의 `case_memory`에 있다. 옮기지 못한 활성 메모가 하나라도 있으면(케이스 DB 없음, 원본 케이스 모호, 기록 실패) 종료 코드는 1이다.
 
 ### MCP
 

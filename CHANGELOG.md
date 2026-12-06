@@ -40,7 +40,9 @@
   its decision in the same transaction (`memory`). Review history lists the notes citing
   each verdict. `/api/cases/{id}/memory` merges the notes of a workspace case's linked runs.
   `run --replay-audit` carries active notes and re-links their rows by content, or leaves
-  them `unresolved`. The case report and the case-DB report export add an opt-in
+  them `unresolved`; a duplicated row keeps its pointer only when both runs hold the same
+  copies. The replay exits 1 when an active note cannot be carried (the carryover record
+  gives the reason). The case report and the case-DB report export add an opt-in
   "분석 메모(참고)" appendix that keeps facts apart from analyst interpretation. Local only:
   no LLM summaries or embeddings. See `docs/ai-action-api.md` (#211).
 - The `herdr-sessions` collector reads terminal layouts, named sessions and recovery
