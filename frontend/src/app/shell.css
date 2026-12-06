@@ -772,6 +772,45 @@ kbd {
   padding: 0 var(--space-2);
 }
 
+/* The bar's menus and the 기록 이름 popover open above the tree and viewer drawers (z-index 700,
+   #121 review round 1): under them the zone menu that replaced the select below 1280 was hidden. */
+.statusbar .popover,
+.statusbar .menu {
+  z-index: 750;
+}
+
+/* A running analysis chip (status-extra slot) yields like the plan line (#121 review round 1): its
+   text ("분석: 카빙 · 40% · …") ends in "…" (분석 보기 opens the job) while its buttons stay whole;
+   its progress bar, the run's progress bar and the key hint step aside (the texts name the
+   progress), so 기록 이름, the zone and the connection state stay on the bar. Block text, not flex,
+   so the ellipsis draws. */
+.statusbar .status-analysis {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.statusbar .status-analysis > * {
+  flex: none;
+}
+
+.statusbar .status-analysis-text {
+  display: block;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.statusbar .status-analysis-text > svg {
+  margin-right: 4px;
+}
+
+.statusbar .status-analysis .status-progress,
+.statusbar:has(.status-analysis) .status-run .status-progress,
+.statusbar:has(.status-analysis) .status-hint {
+  display: none;
+}
+
 /* The run cell shrinks only by its plan line (F22, #121 review): id, status, 오류 n and the run's
    action never clip, and the box holds them, so nothing after it (ContextHint's divider, 기록
    이름) draws over "오류 n". Narrower bars fold the lower-priority facts (media blocks below). */
@@ -1016,6 +1055,27 @@ kbd {
 
   .statusbar .status-tz-menu {
     display: inline-flex;
+  }
+
+  /* Below 1280 a running analysis (#121 review round 1) keeps its spinner on screen (its text stays
+     the accessible name) and 분석 취소 its stop icon, like the run actions on phones. */
+  .statusbar .status-analysis-text {
+    max-width: 16px;
+    text-overflow: clip;
+  }
+
+  .statusbar [data-testid="analysis-chip-cancel"] {
+    width: 22px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .statusbar [data-testid="analysis-chip-cancel"] > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
 }
 

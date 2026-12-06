@@ -651,10 +651,15 @@
   run id, elapsed time and 진행 상세… step aside; on phones "서버 재시작" steps
   aside and 취소 / 이어서 실행 / 재시도 show as icon buttons with their names.
   A stalled run shows "응답 없음" instead of a progress bar that no longer
-  moves. The run's status, "오류 n", its action, "기록 이름" (at least "기록
-  이름 k…"), the zone and a written "연결 끊김" stay on the bar at every width
-  (`frontend/e2e/workbench.spec.ts`, running, stalled, interrupted,
-  cancelled, failed, completed and offline at 360–1440 px).
+  moves. A running analysis's chip ("분석: 카빙 · 40% · …") yields the same
+  way: its text ends in "…", its progress bar, the run's progress bar and the
+  key hint step aside, and below 1280 px it keeps its spinner and 분석 취소 as
+  a stop icon. The run's status, "오류 n", its action, "기록 이름" (at least
+  "기록 이름 k…"), the zone and a written "연결 끊김" stay on the bar at every
+  width, and the zone menu and the 기록 이름 popover open above an open tree
+  or viewer drawer (`frontend/e2e/workbench.spec.ts`, running, stalled,
+  interrupted, cancelled, failed, completed, offline and with a running
+  analysis at 360–1440 px; menus over an open viewer drawer at 390 and 768).
 - Console status badges (정상·경고·오류·정보) on a hovered table row or a
   selected row fell under the mode's text minimum: their 12 % tint was
   transparent, so a hovered row (surface-2) darkened or lightened it — light

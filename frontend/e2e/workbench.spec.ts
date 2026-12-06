@@ -166,6 +166,8 @@ const RUN_STATES = [
   "failed",
   "completed",
   "offline",
+  "analysis",
+  "running-analysis",
 ] as const;
 const RUN_WIDTHS = [360, 390, 430, 480, 481, 600, 720, 721, 768, 800, 1023, 1024, 1279, 1280, 1440];
 
@@ -177,6 +179,7 @@ function mockRun(run: Record<string, unknown>, state: (typeof RUN_STATES)[number
   };
   switch (state) {
     case "running":
+    case "running-analysis":
     case "stale":
       return {
         ...run,
@@ -220,18 +223,41 @@ for (const state of RUN_STATES) {
       body.runs = body.runs.map((run) => (run.run_id === runId ? mockRun(run, state) : run));
       return route.fulfill({ response, json: body });
     });
+    // WHY: a running analysis (carve, mocked) adds its chip to the bar; it must yield before 기록 이름 (who records each verdict) and the connection state (#121 review round 1).
+    if (state.endsWith("analysis")) {
+      await page.route(/\/api\/runs\/[^/]+\/analyses$/, (route) =>
+        route.fulfill({
+          json: {
+            analyses: [
+              {
+                analysis_id: "a1",
+                kind: "carve",
+                status: "running",
+                created_at: new Date().toISOString(),
+                progress: { done: 40, total: 100, unit: "MB", message: "unallocated 스캔", percent: 40 },
+              },
+            ],
+          },
+        }),
+      );
+    }
     const bar = await openTimeline(page, "kim.minsu-analyst");
     const action = {
       running: "run-cancel",
+      "running-analysis": "run-cancel",
       stale: "run-cancel",
       interrupted: "run-resume",
       offline: "run-resume",
       cancelled: "run-resume",
       failed: "run-retry",
     }[state as string];
-    const errors = { running: "오류 12", stale: "오류 12", failed: "오류 3" }[state as string] ?? "오류 0";
+    const errors =
+      { running: "오류 12", "running-analysis": "오류 12", stale: "오류 12", failed: "오류 3" }[
+        state as string
+      ] ?? "오류 0";
     const badge = {
       running: "실행 중",
+      "running-analysis": "실행 중",
       stale: "실행 중",
       interrupted: "중단됨",
       offline: "중단됨",
@@ -239,6 +265,7 @@ for (const state of RUN_STATES) {
       failed: "실패",
     }[state as string];
     await expect(bar.getByText(errors, { exact: true })).toBeVisible();
+    if (state.endsWith("analysis")) await expect(bar.getByTestId("analysis-progress-chip")).toBeVisible();
     if (state === "offline") {
       offline = true;
       await expect(bar.getByTestId("status-connection")).toHaveText("연결 끊김", { timeout: 20_000 });
@@ -250,6 +277,7 @@ for (const state of RUN_STATES) {
       if (badge) await expect(bar.getByTestId("status-run")).toContainText(badge);
       if (state === "stale") await expect(bar.getByTestId("status-stale")).toBeVisible();
       await expect(bar.getByText(errors, { exact: true })).toBeVisible();
+      if (state.endsWith("analysis")) await expect(bar.getByTestId("analysis-chip-cancel")).toBeVisible();
       const problems = await barProblems(bar, width);
       // WHY: 기록 이름 names who records each verdict, so it yields with "…" but never to a bare label.
       if (width > 720) {
@@ -312,6 +340,44 @@ for (const actor of ACTORS) {
     await expect(popover).toBeHidden();
 
     // WHY: the 시간대 menu next to it opens above the bar too.
+    await bar.getByTestId("status-tz-menu").getByRole("button").click();
+    await expect(page.getByRole("menu")).toBeVisible();
+    expect(await painted('[data-testid="status-tz-menu"] [role="menu"]')).toBe(true);
+    await page.keyboard.press("Escape");
+  });
+}
+
+for (const width of [390, 768]) {
+  test(`at ${width} the status bar's menus open above an open viewer drawer (#121 review round 1)`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 844 });
+    const bar = await openTimeline(page, "kim.minsu-analyst");
+    await expect(bar.getByTestId("status-connection")).toHaveText("연결됨");
+    await page.locator('[role="row"][aria-rowindex]').nth(1).click();
+    if (!(await page.locator(".viewer-drawer.open").isVisible()))
+      await page.getByTestId("viewer-drawer-open").click();
+    await expect(page.locator(".viewer-drawer.open")).toBeVisible();
+    // WHY: a menu under the drawer looks unopened while focus moves into it (https://www.w3.org/TR/WCAG22/#focus-not-obscured-minimum).
+    const painted = (selector: string) =>
+      page.locator(selector).evaluate((n) => {
+        const b = n.getBoundingClientRect();
+        return [
+          [b.left + 10, b.top + 10],
+          [b.left + b.width / 2, b.top + b.height / 2],
+          [b.right - 10, b.bottom - 10],
+        ].every(([x = 0, y = 0]) => {
+          const hit = document.elementFromPoint(x, y);
+          return hit !== null && n.contains(hit);
+        });
+      });
+    if (width <= 720) {
+      await bar.getByTestId("status-actor-trigger").click();
+      await expect(page.getByRole("dialog", { name: /^기록 이름/ })).toBeVisible();
+      expect(await painted(".status-actor-popover")).toBe(true);
+      await page.keyboard.press("Escape");
+      await expect(page.locator(".viewer-drawer.open")).toBeVisible();
+    }
     await bar.getByTestId("status-tz-menu").getByRole("button").click();
     await expect(page.getByRole("menu")).toBeVisible();
     expect(await painted('[data-testid="status-tz-menu"] [role="menu"]')).toBe(true);
