@@ -884,6 +884,24 @@ def _memory_case_ids(
     return owners, uncertain - owners
 
 
+def _open_read_only(database_path: Path) -> sqlite3.Connection:
+    """The original case DB for reading, also from a folder the replay cannot write."""
+    uri = database_path.resolve().as_uri()
+    connection = sqlite3.connect(f"{uri}?mode=ro", uri=True)
+    try:
+        connection.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchall()
+        return connection
+    except sqlite3.OperationalError:
+        connection.close()
+        # WHY: a WAL-mode SQLite DB in a read-only folder cannot create its -shm file. With no
+        # pending -wal content the main file holds every note, so it is read as immutable;
+        # otherwise the notes are reported as unreadable instead of being skipped.
+        wal = database_path.with_name(database_path.name + "-wal")
+        if wal.exists() and wal.stat().st_size:
+            raise
+        return sqlite3.connect(f"{uri}?mode=ro&immutable=1", uri=True)
+
+
 def _carry_case_memory(
     original: _Rows,
     replay: _Rows,
@@ -901,9 +919,9 @@ def _carry_case_memory(
     if not database_path.is_file():
         return []
     try:
-        source = sqlite3.connect(f"{database_path.resolve().as_uri()}?mode=ro", uri=True)
-    except sqlite3.Error:
-        return []
+        source = _open_read_only(database_path)
+    except sqlite3.Error as exc:
+        return [{"citation_id": "", "carried": False, "reason": f"case-memory-unreadable: {exc}"}]
     source.row_factory = sqlite3.Row
     entries: list[dict[str, object]] = []
     found = None

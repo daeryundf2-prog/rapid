@@ -322,3 +322,20 @@ class ReplayRowGroupTests(unittest.TestCase):
             for pointer in ("/artifacts/0", "/artifacts/0/details/data"):
                 with self.subTest(extra=extra, pointer=pointer):
                     self.assertEqual(self.find(original, replay, pointer), (None, "row-ambiguous"))
+
+
+class ReadOnlyOriginalTests(unittest.TestCase):
+    def test_a_read_only_original_folder_without_notes_withholds_nothing(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            original, replay = Path(temporary) / "original", Path(temporary) / "replay"
+            original.mkdir()
+            replay.mkdir()
+            database = CaseDatabase(original / CASE_DB_FILE_NAME)
+            database.initialize()
+            original.chmod(0o555)
+            try:
+                rows = review_carryover._Rows(original, str(original), "/root")
+                replay_rows = review_carryover._Rows(replay, str(replay), "/root")
+                self.assertEqual(review_carryover._carry_case_memory(rows, replay_rows, {}, {}, replay), [])
+            finally:
+                original.chmod(0o755)
