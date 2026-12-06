@@ -676,6 +676,9 @@
   all four surfaces and selected rows. Printing in 저조도 no longer carries its
   lighter 20 % search-hit and selection tints onto paper: the print block sets
   every token a mode block sets (`frontend/src/tokens/tokens.test.ts`).
+- The filesystem tree's `후보 외 파일(인벤토리)` badge now matches its list of
+  scanned non-candidates. An empty inventory is shown with a reason when empty
+  nodes are revealed. The default `전체 파일` candidate list and scan totals are unchanged.
 - Unified Search marks old Office text indexes stale and rebuilds affected DOCX
   and spreadsheet body text from available evidence without rewriting the case DB.
 - The default media profile uses native WebP dimensions to enforce pixel limits
