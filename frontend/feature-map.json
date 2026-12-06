@@ -10993,6 +10993,28 @@
       "api": [],
       "context": "shell/ServerActor.tsx#ServerActor"
     },
+    "status-actor-name": {
+      "label": "status-actor-name",
+      "kind": "panel",
+      "selector": {
+        "testId": "status-actor-name"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "shell/ServerActor.tsx#ServerActor"
+    },
+    "status-actor-trigger": {
+      "label": "status-actor-trigger",
+      "kind": "action",
+      "selector": {
+        "testId": "status-actor-trigger"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "shell/ServerActor.tsx#ServerActor"
+    },
     "status-connection": {
       "label": "status-connection",
       "kind": "panel",
