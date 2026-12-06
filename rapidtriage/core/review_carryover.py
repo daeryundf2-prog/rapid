@@ -15,6 +15,7 @@ cannot be told apart is not carried and is listed with the reason in
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import json
 import re
 import sqlite3
@@ -69,7 +70,7 @@ class _Rows:
         self.replacements = [(prefix, token) for prefix, token in prefixes if prefix]
         self.payloads: dict[Path, dict[str, object]] = {}
         self.digest_indexes: dict[tuple[Path, str], dict[str, str | None]] = {}
-        self.identity_tallies: dict[tuple[Path, str], Counter[str]] = {}
+        self.identity_tallies: dict[tuple[Path, str], Counter[bytes]] = {}
 
     def digest_index(self, path: Path, collection: str) -> dict[str, str | None]:
         """Saved row digest -> whole-row pointer in one collection, read once.
@@ -85,12 +86,16 @@ class _Rows:
             self.digest_indexes[key] = index
         return self.digest_indexes[key]
 
-    def identity_counts(self, path: Path, collection: str) -> Counter[str]:
-        """How many rows of one collection share each comparable identity, read once."""
+    def identity_copies(self, path: Path, collection: str, row: object) -> int:
+        """How many rows of one collection share ``row``'s comparable identity. The tally keeps one
+        fixed-size digest per row and is read once per collection."""
         key = (path, collection)
         if key not in self.identity_tallies:
-            self.identity_tallies[key] = Counter(self.identity(row) for _, row in self.iter_rows(path, collection))
-        return self.identity_tallies[key]
+            self.identity_tallies[key] = Counter(self._identity_digest(item) for _, item in self.iter_rows(path, collection))
+        return self.identity_tallies[key][self._identity_digest(row)]
+
+    def _identity_digest(self, row: object) -> bytes:
+        return hashlib.sha256(self.identity(row).encode("utf-8", "surrogatepass")).digest()
 
     def local(self, raw: str) -> Path:
         """A path the run recorded, read under where its output folder is now."""
@@ -184,8 +189,10 @@ ADDED_PROVENANCE_DETAIL_KEYS = frozenset(
 )
 EVENT_ROW_TYPES = frozenset({"eventlog-event", "eventlog-detection"})
 EXPORT_SOURCE_FORMATS = frozenset({"json", "jsonl", "ndjson", "csv"})
-# The XML parser's raw_preview serializes the event element; Provider is the first child of System.
-_XML_SYSTEM_PROVIDER = re.compile(r"<(?:[\w.-]+:)?System\b[^>]*>\s*<(?:[\w.-]+:)?Provider\b([^>]*)>")
+# The XML parser's raw_preview serializes the event element: Event, then System, then Provider as its first child.
+_XML_SYSTEM_PROVIDER = re.compile(
+    r"\s*<(?:[\w.-]+:)?Event\b[^>]*>\s*<(?:[\w.-]+:)?System\b[^>]*>\s*<(?:[\w.-]+:)?Provider\b([^>]*)>"
+)
 _XML_GUID_ATTRIBUTE = re.compile(r'\sGuid="([^"]*)"')
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 
@@ -229,7 +236,7 @@ def _proven_export_guid(details: Mapping) -> bool:
     if not isinstance(guid, str) or not guid:
         return False
     if details.get("source_format") == "xml":
-        provider = _XML_SYSTEM_PROVIDER.search(str(details.get("raw_preview") or ""))
+        provider = _XML_SYSTEM_PROVIDER.match(str(details.get("raw_preview") or ""))
         return bool(provider) and _XML_GUID_ATTRIBUTE.findall(provider.group(1)) == [guid]
     if details.get("source_format") not in EXPORT_SOURCE_FORMATS:
         return False
@@ -429,7 +436,7 @@ def _find_row(
         return None, "row-ambiguous" if matches else "row-changed"
     if suffix or unique:
         try:
-            copies = original.identity_counts(original_path, parts[1])[original.identity(original_row)]
+            copies = original.identity_copies(original_path, parts[1], original_row)
         except (OSError, ValueError) as exc:
             return None, f"original-row-unreadable: {exc}"
         if copies != 1:
