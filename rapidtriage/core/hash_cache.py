@@ -142,13 +142,21 @@ def compute_hashes_cached(
 ) -> dict[str, str]:
     collection_index.validate_content(path)
     resolved = path.expanduser().resolve()
+    # WHY: A prefetched digest describes the file only if the stat that keys it follows the read;
+    # a stat taken before the worker opened the file would accept the digest of the file it replaced.
+    prefetched_hashes: dict[str, str] = {}
+    if prefetched:
+        try:
+            prefetched_hashes = prefetched[1].result()
+        except OSError:
+            pass  # WHY: the stat or the fresh read below reports the failure at its evidence position.
     stat_result = resolved.stat()
     key = hash_cache_key(resolved, stat_result)
     hit = _account_cache_lookup(resolved, key, algorithms=algorithms, accept_cached_subset=accept_cached_subset)
     if hit is not None:
         return hit
     cached = _HASH_CACHE.get(key)
-    hashes = prefetched[1].result() if prefetched and prefetched[0] == key else {}
+    hashes = prefetched_hashes if prefetched and prefetched[0] == key else {}
     if not all(name in hashes for name in algorithms):
         hashes = collection_index.indexed_hashes(path, stat_result) or {}
     if not all(name in hashes for name in algorithms):
