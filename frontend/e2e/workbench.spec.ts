@@ -70,10 +70,12 @@ async function openTimeline(page: Page, actor: string | null, mode = "dark") {
 
 /**
  * WHY: the run's collection facts (수집 상태, 오류 n) drew past their box at 721 and under 기록 이름
- * at 390 (#121 review). Measures the bar's items (run cell, ContextHint with its divider, 기록 이름,
- * zone, connection) and every visible leaf fact cut to its clipping ancestors: no two items overlap,
- * no fact spills out of its item, and nothing — items, facts, buttons, icons, the connection dot —
- * leaves the bar, which clips sideways.
+ * at 390 (#121 review), and a squeezed analysis chip drew 분석 보기 / 분석 취소 under 기록 이름 and
+ * the zone button (#121 review round 2 N1). Measures the bar's items (run cell, ContextHint with its
+ * divider, 기록 이름, zone, connection) and every visible leaf fact cut to its clipping ancestors: no
+ * two items overlap, no fact spills out of its item, no button, link or icon overlaps one in another
+ * item, and nothing — items, facts, buttons, icons, the connection dot — leaves the bar, which clips
+ * sideways.
  */
 async function barProblems(bar: Locator, width: number): Promise<string[]> {
   const found = await bar.evaluate((el) => {
@@ -110,7 +112,11 @@ async function barProblems(bar: Locator, width: number): Promise<string[]> {
       .filter((b) => b.right - b.left > 0 && b.height > 0);
     const marks = [...el.querySelectorAll(".status-dot, svg, button, a, select")]
       .filter((n) => !hidden(n))
-      .map((n) => ({ text: label(n), ...n.getBoundingClientRect().toJSON() }))
+      .map((n) => ({
+        item: [...el.children].findIndex((child) => child.contains(n)),
+        text: label(n),
+        ...n.getBoundingClientRect().toJSON(),
+      }))
       .filter((b) => b.width > 0 && b.height > 0);
     const { left, right } = el.getBoundingClientRect();
     return { bar: { left, right }, items, leaves, marks };
@@ -137,6 +143,12 @@ async function barProblems(bar: Locator, width: number): Promise<string[]> {
       }
     });
   }
+  found.marks.forEach((a, i) => {
+    for (const b of found.marks.slice(i + 1)) {
+      if (a.item !== b.item && a.left < b.right - 0.5 && b.left < a.right - 0.5)
+        problems.push(`${width}: control ${a.text} × ${b.text}`);
+    }
+  });
   return problems;
 }
 
@@ -168,6 +180,8 @@ const RUN_STATES = [
   "offline",
   "analysis",
   "running-analysis",
+  "stale-analysis",
+  "offline-analysis",
 ] as const;
 const RUN_WIDTHS = [360, 390, 430, 480, 481, 600, 720, 721, 768, 800, 1023, 1024, 1279, 1280, 1440];
 
@@ -177,9 +191,10 @@ function mockRun(run: Record<string, unknown>, state: (typeof RUN_STATES)[number
     plan_counts: { groups: 23, groups_done: 7, tasks: 36, completed: 19, running: 1 },
     current: [{ task: "evtx", label: "이벤트 로그", rows_so_far: 12340 }],
   };
-  switch (state) {
+  // WHY: "<state>-analysis" is the same run, with its 수집 facts, and a running analysis chip beside it (#121 review round 2 N1).
+  const base = state.replace(/-analysis$/, "");
+  switch (base) {
     case "running":
-    case "running-analysis":
     case "stale":
       return {
         ...run,
@@ -190,8 +205,8 @@ function mockRun(run: Record<string, unknown>, state: (typeof RUN_STATES)[number
           stage: "수집",
           error_count: 12,
           ...plan,
-          heartbeat_at: new Date(state === "stale" ? now - 180_000 : now).toISOString(),
-          stale: state === "stale",
+          heartbeat_at: new Date(base === "stale" ? now - 180_000 : now).toISOString(),
+          stale: base === "stale",
         },
       };
     case "interrupted":
@@ -242,31 +257,27 @@ for (const state of RUN_STATES) {
       );
     }
     const bar = await openTimeline(page, "kim.minsu-analyst");
+    const base = state.replace(/-analysis$/, "");
     const action = {
       running: "run-cancel",
-      "running-analysis": "run-cancel",
       stale: "run-cancel",
       interrupted: "run-resume",
       offline: "run-resume",
       cancelled: "run-resume",
       failed: "run-retry",
-    }[state as string];
-    const errors =
-      { running: "오류 12", "running-analysis": "오류 12", stale: "오류 12", failed: "오류 3" }[
-        state as string
-      ] ?? "오류 0";
+    }[base];
+    const errors = { running: "오류 12", stale: "오류 12", failed: "오류 3" }[base] ?? "오류 0";
     const badge = {
       running: "실행 중",
-      "running-analysis": "실행 중",
       stale: "실행 중",
       interrupted: "중단됨",
       offline: "중단됨",
       cancelled: "취소됨",
       failed: "실패",
-    }[state as string];
+    }[base];
     await expect(bar.getByText(errors, { exact: true })).toBeVisible();
     if (state.endsWith("analysis")) await expect(bar.getByTestId("analysis-progress-chip")).toBeVisible();
-    if (state === "offline") {
+    if (base === "offline") {
       offline = true;
       await expect(bar.getByTestId("status-connection")).toHaveText("연결 끊김", { timeout: 20_000 });
     }
@@ -275,9 +286,13 @@ for (const state of RUN_STATES) {
       await expect(bar.getByTestId(width > 720 ? "status-actor" : "status-actor-trigger")).toBeVisible();
       if (action) await expect(bar.getByTestId(action)).toBeVisible();
       if (badge) await expect(bar.getByTestId("status-run")).toContainText(badge);
-      if (state === "stale") await expect(bar.getByTestId("status-stale")).toBeVisible();
+      if (base === "stale") await expect(bar.getByTestId("status-stale")).toBeVisible();
       await expect(bar.getByText(errors, { exact: true })).toBeVisible();
-      if (state.endsWith("analysis")) await expect(bar.getByTestId("analysis-chip-cancel")).toBeVisible();
+      if (state.endsWith("analysis")) {
+        await expect(bar.getByTestId("analysis-chip-open")).toBeVisible();
+        // WHY: phones keep only 분석 보기's spinner so the run's 수집 facts keep their room; 분석 취소 stays in the palette and the 처리 card (#121 review round 2 N1).
+        await expect(bar.getByTestId("analysis-chip-cancel")).toBeVisible({ visible: width > 720 });
+      }
       const problems = await barProblems(bar, width);
       // WHY: 기록 이름 names who records each verdict, so it yields with "…" but never to a bare label.
       if (width > 720) {
@@ -287,7 +302,7 @@ for (const state of RUN_STATES) {
         if (!(label > 40 && name >= 12)) problems.push(`${width}: 기록 이름 squeezed to ${label}+${name}px`);
       }
       // WHY: a red dot alone would carry the state by colour only (https://www.w3.org/TR/WCAG21/#use-of-color).
-      if (state === "offline") {
+      if (base === "offline") {
         const written = await bar
           .getByTestId("status-connection")
           .evaluate((n) => getComputedStyle(n).clipPath === "none" && n.getBoundingClientRect().width > 20);

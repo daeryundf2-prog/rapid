@@ -779,14 +779,14 @@ kbd {
   z-index: 750;
 }
 
-/* A running analysis chip (status-extra slot) yields like the plan line (#121 review round 1): its
-   text ("분석: 카빙 · 40% · …") ends in "…" (분석 보기 opens the job) while its buttons stay whole;
-   its progress bar, the run's progress bar and the key hint step aside (the texts name the
-   progress), so 기록 이름, the zone and the connection state stay on the bar. Block text, not flex,
-   so the ellipsis draws. */
+/* A running analysis chip (status-extra slot) yields like the plan line (#121 review rounds 1–2):
+   only its text ("분석: 카빙 · 40% · …") yields, to "…" and down to nothing (분석 보기 opens the
+   job), through a minmax(0, max-content) track; its spinner and buttons never shrink, and the chip
+   holds them, so they never draw under 기록 이름 or the zone (round 2 N1). Its progress bar, the
+   run's progress bar and the key hint step aside (the texts name the progress), so 기록 이름, the
+   zone and the connection state stay on the bar. */
 .statusbar .status-analysis {
   flex: 0 1 auto;
-  min-width: 0;
 }
 
 .statusbar .status-analysis > * {
@@ -794,15 +794,14 @@ kbd {
 }
 
 .statusbar .status-analysis-text {
-  display: block;
+  display: grid;
+  grid-template-columns: minmax(0, max-content);
   flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
-.statusbar .status-analysis-text > svg {
-  margin-right: 4px;
+.statusbar .status-analysis-text > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .statusbar .status-analysis .status-progress,
@@ -1046,7 +1045,18 @@ kbd {
    any width), then below 1280 the zone select and the heartbeat age (its tooltip keeps it), below
    1024 the run id (the case picker names the case), the elapsed time and 진행 상세, and on phones
    the plan line, "서버 재시작", 기록 이름 as text and the action labels. The run's status, 오류 n,
-   its action (취소 / 이어서 실행 / 재시도), 기록 이름, the zone and the connection state stay. */
+   its action (취소 / 이어서 실행 / 재시도), 기록 이름, the zone and the connection state stay. A
+   running analysis chip folds the bar one step earlier (round 2 N1): its buttons need the room. */
+@media (max-width: 1439.98px) {
+  .statusbar:has(.status-analysis) .status-tz {
+    display: none;
+  }
+
+  .statusbar:has(.status-analysis) .status-tz-menu {
+    display: inline-flex;
+  }
+}
+
 @media (max-width: 1279.98px) {
   .statusbar .status-tz,
   .status-run .status-stale-age {
@@ -1057,25 +1067,25 @@ kbd {
     display: inline-flex;
   }
 
-  /* Below 1280 a running analysis (#121 review round 1) keeps its spinner on screen (its text stays
-     the accessible name) and 분석 취소 its stop icon, like the run actions on phones. */
-  .statusbar .status-analysis-text {
-    max-width: 16px;
-    text-overflow: clip;
-  }
-
-  .statusbar [data-testid="analysis-chip-cancel"] {
-    width: 22px;
-    padding: 0;
-    justify-content: center;
-  }
-
-  .statusbar [data-testid="analysis-chip-cancel"] > span {
+  /* Below 1280 a running analysis (#121 review rounds 1–2) folds into its two icons: 분석 보기's
+     spinner and 분석 취소's stop, like the run actions on phones; the chip text, the labels, the
+     zone's offset and "연결됨" stay for screen readers and leave the bar to them (the dot and the
+     clock stay). */
+  .statusbar .status-analysis-text,
+  .statusbar .status-analysis .button > span,
+  .statusbar:has(.status-analysis) .status-connection.ok,
+  .statusbar:has(.status-analysis) .status-tz-trigger > span {
     position: absolute;
     width: 1px;
     height: 1px;
     overflow: hidden;
     clip-path: inset(50%);
+  }
+
+  .statusbar .status-analysis .button {
+    width: 22px;
+    padding: 0;
+    justify-content: center;
   }
 }
 
@@ -1091,10 +1101,13 @@ kbd {
 @media (max-width: 720px) {
   /* Phones (F22): 기록 이름 (ServerActor) folds into its person button and the run's action into
      its icon (the name stays its accessible name and tooltip); as text they drew over "완료 ·
-     오류 n" at 390 or were pushed off the bar. */
+     오류 n" at 390 or were pushed off the bar. A running analysis keeps only 분석 보기's spinner:
+     a stalled run's facts leave its chip 22 px at 360 (#121 review round 2 N1), and 분석 취소
+     stays in the palette and the job's 처리 card. */
   .statusbar .status-hint,
   .statusbar .status-actor,
   .statusbar .status-actor-sep,
+  .statusbar [data-testid="analysis-chip-cancel"],
   .status-progress,
   .status-run .status-plan,
   .status-run .status-restart,
@@ -1133,7 +1146,7 @@ kbd {
 @media (max-width: 480px) {
   /* Narrowest phones (F22): "연결됨" leaves its dot on screen and the zone menu its clock (named
      "표시 시간대: UTC+09:00"); screen readers still read both, and 연결 중… / 연결 끊김 stay written.
-     The run cell tightens its gaps. */
+     The run cell tightens its gaps, and so does the bar beside a running analysis chip. */
   .statusbar .status-connection.ok,
   .statusbar .status-tz-trigger > span {
     position: absolute;
@@ -1144,7 +1157,8 @@ kbd {
   }
 
   .status-run,
-  .status-group {
+  .status-group,
+  .statusbar:has(.status-analysis) {
     gap: var(--space-1);
   }
 

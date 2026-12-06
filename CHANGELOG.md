@@ -652,14 +652,21 @@
   aside and 취소 / 이어서 실행 / 재시도 show as icon buttons with their names.
   A stalled run shows "응답 없음" instead of a progress bar that no longer
   moves. A running analysis's chip ("분석: 카빙 · 40% · …") yields the same
-  way: its text ends in "…", its progress bar, the run's progress bar and the
-  key hint step aside, and below 1280 px it keeps its spinner and 분석 취소 as
-  a stop icon. The run's status, "오류 n", its action, "기록 이름" (at least
-  "기록 이름 k…"), the zone and a written "연결 끊김" stay on the bar at every
-  width, and the zone menu and the 기록 이름 popover open above an open tree
-  or viewer drawer (`frontend/e2e/workbench.spec.ts`, running, stalled,
-  interrupted, cancelled, failed, completed, offline and with a running
-  analysis at 360–1440 px; menus over an open viewer drawer at 390 and 768).
+  way: only its text ends in "…" (its 분석 보기 / 분석 취소 buttons never
+  shrink, so they no longer draw under 기록 이름 or the zone), its progress
+  bar, the run's progress bar and the key hint step aside, and the bar folds
+  one step earlier beside it: below 1440 px the zone select becomes the zone
+  menu; below 1280 px the chip shows 분석 보기 as its spinner and 분석 취소 as
+  a stop icon, and the zone and "연결됨" keep their clock and dot; on phones
+  only 분석 보기's spinner stays (분석 취소 is in the command palette and the
+  job's 처리 card). The run's status, "오류 n", its action, "기록 이름" (at
+  least "기록 이름 k…"), the zone and a written "연결 끊김" stay on the bar at
+  every width, no two of its buttons or icons overlap, and the zone menu and
+  the 기록 이름 popover open above an open tree or viewer drawer
+  (`frontend/e2e/workbench.spec.ts`, running, stalled, interrupted,
+  cancelled, failed, completed, offline, and with a running analysis beside
+  a completed, running, stalled or offline run at 360–1440 px; menus over an
+  open viewer drawer at 390 and 768).
 - Console status badges (정상·경고·오류·정보) on a hovered table row or a
   selected row fell under the mode's text minimum: their 12 % tint was
   transparent, so a hovered row (surface-2) darkened or lightened it — light
