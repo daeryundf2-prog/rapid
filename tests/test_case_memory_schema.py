@@ -125,7 +125,8 @@ class CaseMemorySchemaTests(unittest.TestCase):
             with self.assertRaisesRegex(sqlite3.IntegrityError, "closed"):
                 connection.execute("UPDATE case_memory_entry SET state = 'active'")
             connection.commit()
-        self.assertEqual(list_entries(sqlite3.connect(self.path), "c1")[0]["citation_id"], entry["citation_id"])
+        with closing(sqlite3.connect(self.path)) as connection:
+            self.assertEqual(list_entries(connection, "c1")[0]["citation_id"], entry["citation_id"])
 
     def test_sources_and_events_cannot_change(self) -> None:
         self.write(MemoryDraft(kind="fact", text="근거 있는 사실", claim_level="observed", sources=[_source()]))
