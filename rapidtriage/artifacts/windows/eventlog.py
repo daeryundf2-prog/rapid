@@ -415,7 +415,7 @@ PROVIDER_WMI_ACTIVITY = "Microsoft-Windows-WMI-Activity"
 PROVIDER_POWERSHELL = "Microsoft-Windows-PowerShell"
 PROVIDER_TASK_SCHEDULER = "Microsoft-Windows-TaskScheduler"
 
-# Manifest provider identifiers used by the category and message tables.
+# WHY: published manifest GUIDs identify the provider of an EVTX record that has no Name.
 EVENT_PROVIDER_BY_GUID = {
     "54849625-5478-4994-a5ba-3e3b0328c30d": PROVIDER_SECURITY_AUDITING,
     "fc65ddd8-d6ef-4962-83d5-6e5cfe9ce148": PROVIDER_EVENTLOG,
@@ -1558,8 +1558,8 @@ def load_event_message_catalog(path: Path, *, expected_sha256: str | None = None
     def add_entry(provider: object, event_id: object, entry: object) -> None:
         provider_key = normalize_provider_catalog_key(str(provider or ""))
         event_key = normalize_event_id(str(event_id or ""))
-        # A key without letters or digits named no provider before exact matching either: "*" in a
-        # file is not a wildcard for every provider.
+        # WHY: a key without letters or digits named no provider before exact matching either, so "*"
+        # in a catalog file is not a wildcard for every provider's EVTX message.
         if not re.search(r"[0-9a-z]", provider_key) or not event_key:
             return
         if isinstance(entry, Mapping):
@@ -8209,9 +8209,9 @@ def event_message_catalog_entry(
         return None
     normalized_event_id = normalize_event_id(event_id)
     keys = provider_catalog_keys(resolved_event_provider(provider_name, provider_guid))
-    # Older in-memory callers index explicit names by their compact spelling.
-    # A catalog loaded from a file always records its declared provider, so a
-    # legacy index lookup cannot substitute another provider's message.
+    # WHY: older in-memory callers index explicit names by their compact spelling. A catalog loaded
+    # from a file records its declared provider, so a legacy index lookup cannot substitute another
+    # provider's EVTX message.
     candidates = [*keys, normalize_key(provider_name)] if provider_name.strip() else keys
     for key in candidates:
         provider_catalog = catalog.get(key)
@@ -8574,7 +8574,7 @@ def normalize_event_details(
         "source_index": source_index,
         "source_hashes": dict(source_hashes),
         "provider_name": provider_name,
-        # Native rows insert this field with their BinXML metadata in the established JSONL order.
+        # WHY: native EVTX rows insert this field with their BinXML metadata, keeping the established JSONL order.
         **({"provider_guid": provider_guid} if provider_guid and not is_native_evtx else {}),
         "event_id": normalized_event_id,
         "event_category": category,
@@ -9609,7 +9609,7 @@ def builtin_rule_matches(rule: Mapping[str, object], details: Mapping[str, objec
     providers = {str(item).casefold() for item in rule.get("providers", set())}
     guid = recorded_provider_identity(str(details.get("provider_guid") or ""))
     provider = resolved_event_provider(str(details.get("provider_name") or ""), guid)
-    # Only exports without either identifier rely on their (channel, EventID) category.
+    # WHY: only EVTX exports without either identifier rely on their (channel, EventID) category.
     if providers and (provider or guid) and provider not in providers:
         return False
     event_ids = {str(item) for item in rule.get("event_ids", set())}
@@ -10508,7 +10508,7 @@ def event_category_for(
                 category = "terminal-" + category.removeprefix("rdp-")
                 description = description.replace("Terminal Services", "Terminal session (origin not recorded)")
         return category, description
-    # A provider-specific channel can stand in for a missing identity only.
+    # WHY: a provider-specific channel stands in for a missing EVTX provider identity only.
     source = provider_key
     if not source and not recorded_provider_identity(provider_guid):
         source = channel.partition("/")[0].strip().casefold()

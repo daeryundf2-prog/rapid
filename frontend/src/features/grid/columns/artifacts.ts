@@ -109,7 +109,7 @@ const messageColumn = col.field(
   },
 );
 
-/** A verified native preview may omit its generated header in the cell. Sorting uses the source field. */
+/** WHY: a verified native preview may omit its generated header in the cell; sorting uses the source evidence field. */
 export function messageSortHint(key: string): string {
   return key === "event_message" ? "메시지 정렬 (원문 event_message 기준)" : `메시지 정렬 (${key} 기준)`;
 }

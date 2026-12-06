@@ -189,7 +189,8 @@ ADDED_PROVENANCE_DETAIL_KEYS = frozenset(
 )
 EVENT_ROW_TYPES = frozenset({"eventlog-event", "eventlog-detection"})
 EXPORT_SOURCE_FORMATS = frozenset({"json", "jsonl", "ndjson", "csv"})
-# The XML parser's raw_preview serializes the event element: Event, then System, then Provider as its first child.
+# WHY: the XML parser's raw_preview serializes the event element (Event, System, then Provider as its first
+# child), so the GUID proof reads only the source record's own Provider.
 _XML_SYSTEM_PROVIDER = re.compile(
     r"\s*<(?:[\w.-]+:)?Event\b[^>]*>\s*<(?:[\w.-]+:)?System\b[^>]*>\s*<(?:[\w.-]+:)?Provider\b([^>]*)>"
 )
@@ -443,7 +444,7 @@ def _find_row(
             return None, "row-ambiguous"
     index, how = matches[0]
     if unique:
-        # Iteration can skip malformed sidecar records. Verify through the bookmark writer's resolver.
+        # WHY: iteration can skip malformed JSONL sidecar records, so the bookmark writer's resolver verifies the row.
         try:
             if not match(replay.row(replay_path, f"/{parts[1]}/{index}"), same_pointer=how == "same-pointer"):
                 return None, "row-changed"
@@ -461,14 +462,14 @@ def _find_bookmark_row(
     if len(parts) < 3 or parts[0]:
         return None, "original-row-stale"
     try:
-        int(parts[2])  # Match the array-index spellings accepted when creating a bookmark.
+        int(parts[2])  # WHY: only the array-index spellings a bookmark can be created with name a row identity.
     except ValueError:
         return None, "original-row-stale"
     try:
         try:
             unmoved = source_row_sha256(original.row(original_path, pointer)) == expected
         except CaseBookmarkError:
-            unmoved = False  # The original output lost the saved index.
+            unmoved = False  # WHY: the original output lost the saved index; the row digest decides.
         matched: str | None = pointer
         if not unmoved:
             if len(parts) == 4:
@@ -683,7 +684,7 @@ def _carry_case_bookmarks(original: _Rows, replay: _Rows, original_output: Path,
             entry["reason"] = "original-source-outside-output"
             continue
         replay_path = replay_output / relative
-        # The saved row digest names the reviewed row. Without it, or when no single row of the
+        # WHY: the saved row digest names the reviewed row. Without it, or when no single row of the
         # original output still has it (the output was rewritten), nobody reviewed a known row.
         expected = str(reference.get("row_sha256") or "")
         if not expected:

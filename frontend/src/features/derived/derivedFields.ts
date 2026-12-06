@@ -60,7 +60,7 @@ interface EventTemplate {
   text: (get: Get) => string;
 }
 
-// Published manifest identifiers for providers with a console template.
+// WHY: published manifest GUIDs identify the provider of an EVTX record that has no name.
 const PROVIDER_BY_GUID = new Map<string, string>([
   ["54849625-5478-4994-a5ba-3e3b0328c30d", "microsoft-windows-security-auditing"],
   ["fc65ddd8-d6ef-4962-83d5-6e5cfe9ce148", "microsoft-windows-eventlog"],

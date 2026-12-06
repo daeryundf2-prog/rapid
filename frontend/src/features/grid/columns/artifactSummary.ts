@@ -61,7 +61,7 @@ function eventChannel(details: Details): string {
   return fromMessage?.[1]?.trim() ?? "";
 }
 
-// native_evtx_message_preview writes these prefixes in this order, using the indicator values.
+// WHY: native_evtx_message_preview writes these tool prefixes (not evidence) in this order from indicators.
 const PREVIEW_LABELS = [
   ["provider", "provider_name"],
   ["channel", "channel"],
@@ -72,7 +72,7 @@ const PREVIEW_LABELS = [
   ["user", "user_name"],
 ] as const;
 
-// Compact summaries historically abbreviate this flattened header. The message column needs provenance.
+// WHY: summaries abbreviate this legacy header; the message column keeps the source record (provenance).
 const LEGACY_PREVIEW_HEADER =
   /^provider=[^|]* \| channel=[^|]* \| (?:computer=[^|]* \| )?(?:command=[^|]* \| )?(?:process=[^|]* \| )?(?:source_ip=[^|]* \| )?(?:user=[^|]* \| )?/;
 
