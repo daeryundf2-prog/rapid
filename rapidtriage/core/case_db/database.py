@@ -578,6 +578,7 @@ class CaseDatabase:
         hash_files: bool = True,
         on_progress: ImportProgress | None = None,
         source_allowed: Callable[[str], bool] | None = None,
+        api_run_id: str | None = None,
         actor: str = "local-user",
         input_fingerprint: str | None = None,
     ) -> dict[str, object]:
@@ -641,6 +642,9 @@ class CaseDatabase:
         counts.update(getattr(self, "_indicator_disclosure", {}) or {})
         counts["artifact_table_row_count"] = int(counts["artifact_count"]) + int(counts["indicator_count"])
         counts.update(self._link_counts(evidence_source_id))
+        attribution = run_import_attribution(evidence_source_id, outputs)
+        if api_run_id is not None:
+            attribution["api_run_id"] = api_run_id
         audit_id = self.add_audit_event(
             case_id=case_id,
             action=RUN_IMPORTED_ACTION,
@@ -650,7 +654,7 @@ class CaseDatabase:
             params_json=json.dumps(
                 {
                     "counts": counts,
-                    **run_import_attribution(evidence_source_id, outputs),
+                    **attribution,
                     **({"input_fingerprint": input_fingerprint} if input_fingerprint is not None else {}),
                 },
                 ensure_ascii=False,

@@ -273,7 +273,8 @@ def build_case_db_router(
             import_result = None
             if not already_imported:
                 import_result = database.import_run_output(
-                    output_dir, case_id=case_id, case_name=case_name, source_allowed=run_source_filter(job.summary),
+                    output_dir, case_id=case_id, case_name=case_name, api_run_id=run_id,
+                    source_allowed=run_source_filter(job.summary),
                     actor=resolve_request_reviewer(None) or "local-user",
                 )
                 storage = database.case_storage_summary(case_id)
