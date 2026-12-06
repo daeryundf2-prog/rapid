@@ -760,7 +760,7 @@ export function inventoryReason(
 export const NO_CHANNEL_COUNTS_REASON =
   "이 런의 이벤트 로그 출력에는 채널별 건수가 없습니다 — 이벤트 로그를 다시 수집하면 나타납니다";
 
-/** Why the inventory node is empty when the run did not record an inventory. */
+/** WHY: shown when the run's files output recorded no inventory (docs/rapidtriage-output-schemas.md). */
 export const NO_INVENTORY_REASON =
   "이 런의 파일 출력에는 인벤토리가 없습니다 — 선택한 범주의 후보만 기록되었습니다";
 
@@ -1025,8 +1025,7 @@ function domainNodes(input: TreeModelInput): TreeModelNode[] {
       flat.map((entry) => entry.count),
     );
     let count = total === undefined ? undefined : domainBadgeCount(total, children);
-    // Without filesystem artifacts, keep the parent badge's combined file count separate
-    // from the inventory-only child.
+    // WHY: without filesystem artifacts the parent badge keeps the combined file count; only the inventory child counts inventory-only rows.
     if (domain.id === "filesystem" && total === 0) {
       const files = findServerNode(input.tree, "files");
       if (typeof files?.inventory_count === "number") {
