@@ -950,7 +950,7 @@ export const DOMAINS: readonly DomainDef[] = [
         note: "볼륨 → 폴더 계층으로 내려가며 폴더의 파일을 목록에 표시합니다(←/→ 펼침, Enter 열기)",
       },
       { id: "fs-all", label: "전체 파일", target: { collection: "files" } },
-      { id: "fs-inventory", label: "전체 파일(인벤토리)", target: inventory() },
+      { id: "fs-inventory", label: "후보 외 파일(인벤토리)", target: inventory() },
       { id: "fs-documents", label: "문서", target: files("documents") },
       { id: "fs-images", label: "이미지", target: files("images") },
       { id: "fs-archives", label: "압축", target: files("archives") },
