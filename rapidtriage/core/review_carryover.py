@@ -22,6 +22,7 @@ import sqlite3
 import zlib
 from collections import Counter
 from collections.abc import Iterator, Mapping
+from dataclasses import replace
 from pathlib import Path
 
 from .artifact_profiles import (
@@ -48,12 +49,23 @@ from .case import (
     split_json_pointer,
 )
 from .case_db import CaseDatabase, CaseDatabaseError
-from .case_db.review_conflict import ACTIVE_MARK_SQL
+from .case_db.case_memory import (
+    UNRESOLVED_TARGET,
+    MemoryDraft,
+    MemorySource,
+    list_entries,
+    memory_tables_present,
+    relink_event,
+    write_entries,
+)
+from .case_db.review_conflict import ACTIVE_MARK_SQL, mark_version
 from .case_db.review_verdict import CarriedReviewOrigin, verdict_select_sql
+from .case_db.run_attribution import RUN_IMPORTED_ACTION
 from .case_db.run_locator import ARTIFACT_LOCATOR_KEY, RunLocatorIndex, location_source
 from .case_db.schema import artifact_data_select_sql, artifact_row_data_json
 from .json_stream import iter_jsonl_lines
-from .run.persist import CASE_DB_FILE_NAME, run_case_id
+from .run.persist import CASE_DB_FILE_NAME, legacy_run_case_ids, run_case_id
+from .run_summary_file import imported_run_id
 from .submission import iter_reference_rows
 
 CARRYOVER_FILE_NAME = "rapidtriage-review-carryover.json"
@@ -73,7 +85,7 @@ class _Rows:
         self.payloads: dict[Path, dict[str, object]] = {}
         # WHY: a digest maps to row positions only, never row bodies, so a large JSONL output stays small.
         self.digest_indexes: dict[tuple[Path, str], dict[bytes, int | None]] = {}
-        self.identity_tallies: dict[tuple[Path, str], Counter[bytes]] = {}
+        self.identity_groups: dict[tuple[Path, str], dict[bytes, list[int]]] = {}
         self.candidate_indexes: dict[tuple[Path, str], dict[bytes, int | list[int]] | None] = {}
         # WHY: the provenance keys like= can drop, spelled as this run's normalized row identity spells them.
         self.added_detail_keys = frozenset(self._normalize(key) for key in _COMPARISON_DETAIL_KEYS)
@@ -83,7 +95,7 @@ class _Rows:
 
     def forget(self, path: Path | None = None) -> None:
         """Drop the row indexes of one source payload (of every payload without ``path``)."""
-        for cache in (self.digest_indexes, self.identity_tallies, self.candidate_indexes):
+        for cache in (self.digest_indexes, self.identity_groups, self.candidate_indexes):
             for key in [key for key in cache if path is None or key[0] == path]:
                 del cache[key]
 
@@ -101,13 +113,16 @@ class _Rows:
             self.digest_indexes[key] = index
         return self.digest_indexes[key]
 
-    def identity_copies(self, path: Path, collection: str, row: object) -> int:
-        """How many rows of one collection share ``row``'s comparable identity. The tally keeps one
-        fixed-size digest per row and is read once per collection."""
+    def identity_positions(self, path: Path, collection: str, row: object) -> list[int]:
+        """Positions of the rows of one collection that share ``row``'s whole-row comparable identity.
+        The index keeps one fixed-size digest per distinct row and is read once per collection."""
         key = (path, collection)
-        if key not in self.identity_tallies:
-            self.identity_tallies[key] = Counter(self._identity_digest(item) for _, item in self.iter_rows(path, collection))
-        return self.identity_tallies[key][self._identity_digest(row)]
+        if key not in self.identity_groups:
+            groups: dict[bytes, list[int]] = {}
+            for position, item in self.iter_rows(path, collection):
+                groups.setdefault(self._identity_digest(item), []).append(position)
+            self.identity_groups[key] = groups
+        return self.identity_groups[key].get(self._identity_digest(row), [])
 
     def _identity_digest(self, row: object) -> bytes:
         return hashlib.sha256(self.identity(row).encode("utf-8", "surrogatepass")).digest()
@@ -452,15 +467,18 @@ def carry_review_decisions(
     original.forget()
     replay.forget()
     bookmarks = _carry_case_bookmarks(original, replay, original_output, replay_output)
+    # WHY: carry marks first so the memory events can also identify the replay's starting verdict versions.
+    memory = _carry_case_memory(original, replay, original_outputs, replay_outputs, replay_output)
     record = {
         "command": "review-carryover",
         "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
         "original_output_dir": str(original_output),
         "recorded_output_dir": recorded_output_dir,
         "replay_output_dir": str(replay_output),
-        "summary": {"case_db_marks": _counts(marks), "case_bookmarks": _counts(bookmarks)},
+        "summary": {"case_db_marks": _counts(marks), "case_bookmarks": _counts(bookmarks), "case_memory": _counts(memory)},
         "case_db_marks": marks,
         "case_bookmarks": bookmarks,
+        "case_memory": memory,
     }
     (replay_output / CARRYOVER_FILE_NAME).write_text(json.dumps(record, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return record
@@ -485,7 +503,9 @@ def _find_row(
 ) -> tuple[str | None, str]:
     """The replay pointer of the original row (same pointer first), or ``None`` and the reason.
 
-    ``unique`` (bookmarks): no same-pointer shortcut; exactly one replay row may match."""
+    ``unique`` (bookmarks): no same-pointer shortcut; exactly one replay row may match. Otherwise a row
+    keeps its pointer only when both runs hold the same group of whole-row copies. A moved row is followed
+    only when it was the one whole-row copy in the original."""
     try:
         suffix = split_json_pointer(pointer)[2:]
         row_pointer = "/".join(pointer.split("/")[:3])
@@ -503,25 +523,47 @@ def _find_row(
                 return reason
         return ""
 
-    if not unique:
+    parts = pointer.split("/")
+    try:
+        command = str(replay.payload(replay_path).get("command") or "")
+    except (OSError, CaseBookmarkError) as exc:
+        return None, f"replay-output-unreadable: {exc}"
+    indexed = len(parts) >= 3 and parts[1] in (CASE_SOURCE_ROWS.get(command), *CASE_SOURCE_EXTRA_ROWS.get(command, ()))
+    if not unique and not (indexed and parts[2].isascii() and parts[2].isdecimal()):
+        # WHY: outside the indexed row arrays no group of whole-row copies can be compared, so only an exact
+        # pointer match keeps the row identity.
         try:
             if how := match(replay.row(replay_path, row_pointer), same_pointer=True):
                 return pointer, how
         except (OSError, CaseBookmarkError):
             pass
-    parts = pointer.split("/")
-    try:
-        payload = replay.payload(replay_path)
-    except (OSError, CaseBookmarkError) as exc:
-        return None, f"replay-output-unreadable: {exc}"
-    command = str(payload.get("command") or "")
-    if len(parts) < 3 or parts[1] not in (CASE_SOURCE_ROWS.get(command), *CASE_SOURCE_EXTRA_ROWS.get(command, ())):
         return None, "row-changed"
+    if not indexed:
+        return None, "row-changed"
+    collection = parts[1]
+    if not unique:
+        try:
+            replay_row = replay.row(replay_path, row_pointer)
+            same = match(replay_row, same_pointer=True)
+        except (OSError, CaseBookmarkError):
+            same = ""
+        if same:
+            # WHY: a surviving duplicate at the same offset could be any of the original copies. Only keep
+            # the pointer when both runs hold the same group of whole-row copies, for nested pointers too.
+            try:
+                originals = original.identity_positions(original_path, collection, original_row)
+            except (OSError, ValueError) as exc:
+                return None, f"original-row-unreadable: {exc}"
+            try:
+                copies = replay.identity_positions(replay_path, collection, replay_row)
+            except (OSError, ValueError) as exc:
+                return None, f"replay-output-unreadable: {exc}"
+            return (pointer, same) if copies == originals else (None, "row-ambiguous")
     matches = []
     try:
-        index = replay.candidate_index(replay_path, parts[1])
+        index = replay.candidate_index(replay_path, collection)
         if index is None:
-            rows: Iterator[tuple[int, object]] = replay.iter_rows(replay_path, parts[1])
+            rows: Iterator[tuple[int, object]] = replay.iter_rows(replay_path, collection)
         else:
             held = index.get(replay.comparison_digest(original.normalized(original_row)), [])
             rows = ((position, None) for position in (held if isinstance(held, list) else [held]))
@@ -530,7 +572,7 @@ def _find_row(
                 break  # WHY: a second matching row already makes the replay row identity ambiguous.
             try:
                 if index is not None:
-                    row = replay.row(replay_path, f"/{parts[1]}/{position}")
+                    row = replay.row(replay_path, f"/{collection}/{position}")
                 if how := match(row, same_pointer=unique and position == int(parts[2])):
                     matches.append((position, how))
             except CaseBookmarkError:
@@ -539,22 +581,23 @@ def _find_row(
         return None, f"replay-output-unreadable: {exc}"
     if len(matches) != 1:
         return None, "row-ambiguous" if matches else "row-changed"
-    if suffix or unique:
-        try:
-            copies = original.identity_copies(original_path, parts[1], original_row)
-        except (OSError, ValueError) as exc:
-            return None, f"original-row-unreadable: {exc}"
-        if copies != 1:
-            return None, "row-ambiguous"
+    # WHY: a moved row is followed only when it was the one whole-row copy in the original; copies cannot
+    # be told apart, and a nested verdict belongs to its parent row.
+    try:
+        copies = len(original.identity_positions(original_path, collection, original_row))
+    except (OSError, ValueError) as exc:
+        return None, f"original-row-unreadable: {exc}"
+    if copies != 1:
+        return None, "row-ambiguous"
     position, how = matches[0]
     if unique and index is None:
         # WHY: iteration can skip malformed JSONL sidecar records, so the bookmark writer's resolver verifies the row.
         try:
-            if not match(replay.row(replay_path, f"/{parts[1]}/{position}"), same_pointer=how == "same-pointer"):
+            if not match(replay.row(replay_path, f"/{collection}/{position}"), same_pointer=how == "same-pointer"):
                 return None, "row-changed"
         except (OSError, CaseBookmarkError):
             return None, "row-changed"
-    return "/".join(["", parts[1], str(position), *parts[3:]]), how
+    return "/".join(["", collection, str(position), *parts[3:]]), how
 
 
 def _find_bookmark_row(
@@ -751,6 +794,212 @@ def _carry_case_db_marks(
         finally:
             if replay_connection is not None:
                 replay_connection.close()
+    finally:
+        source.close()
+    return entries
+
+
+def _relink_source(
+    original: _Rows,
+    replay: _Rows,
+    translated: Mapping[str, str],
+    replay_outputs: Mapping[str, object],
+    replay_index: RunLocatorIndex,
+    source: Mapping[str, object],
+) -> tuple[MemorySource | None, str]:
+    """The replay's source for an original note's cited row (same content), or ``None`` and why."""
+    if source.get("target_type") == UNRESOLVED_TARGET:
+        return None, "unresolved-before"
+    location = {key: str(source.get(key) or "") for key in ("collection", "kind", "locator")}
+    cited = location_source(location)
+    if cited is None:
+        return None, "row-not-citable"
+    output_name, pointer = cited
+    if output_name not in translated or output_name not in replay_outputs:
+        return None, f"output-missing: {output_name}"
+    original_path, replay_path = Path(translated[output_name]), Path(str(replay_outputs[output_name]))
+    # WHY: the note's own digest names the row it was written on: a rewritten original row is not followed.
+    try:
+        if source_row_sha256(original.row(original_path, pointer)) != source.get("row_sha256"):
+            return None, "original-row-stale"
+    except (OSError, CaseBookmarkError) as exc:
+        return None, f"original-row-unreadable: {exc}"
+    new_pointer, how = _find_row(original, replay, original_path, replay_path, pointer)
+    if new_pointer is None:
+        return None, how
+    resolved = replay_index.resolve(location["collection"], new_pointer, location["kind"])
+    if resolved is None:
+        return None, "replay-row-not-in-case-db"
+    try:
+        row = replay.row(replay_path, new_pointer)
+    except (OSError, CaseBookmarkError) as exc:
+        return None, f"replay-row-unreadable: {exc}"
+    return (
+        MemorySource(
+            collection=location["collection"],
+            kind=location["kind"],
+            locator=new_pointer,
+            target_type=resolved[0],
+            target_id=resolved[1],
+            row_sha256=source_row_sha256(row),
+            event_type=str(source.get("event_type") or ""),
+            row_time=str(source.get("row_time") or ""),
+        ),
+        how,
+    )
+
+
+def _memory_case_ids(
+    source: sqlite3.Connection, original: _Rows, outputs: Mapping[str, object]
+) -> tuple[set[str], set[str]]:
+    """Owners identified by the recorded run, and legacy imports with no provable API job id."""
+    recorded = Path(original.recorded_output_dir.replace("\\", "/") or original.output_dir)
+    owners: set[str] = set()
+    for case_id in (run_case_id(recorded), *legacy_run_case_ids(recorded)):
+        if source.execute("SELECT 1 FROM case_record WHERE case_id = ?", (case_id,)).fetchone():
+            owners.add(case_id)
+            break
+
+    summary_path = str(outputs.get("summary") or "")
+    uncertain: set[str] = set()
+    if Path(summary_path.replace("\\", "/")) == recorded / RUN_SUMMARY_FILE_NAME:
+        # WHY: use the original path spelling (the import provenance), even when replay runs on another OS or from a copy.
+        owners.add(f"run-{imported_run_id(summary_path)}")
+        for case_id, params_json in source.execute(
+            "SELECT case_id, params_json FROM audit_event "
+            "WHERE action = ? AND target_type = 'run-summary' AND target_id = ?",
+            (RUN_IMPORTED_ACTION, summary_path),
+        ):
+            try:
+                params = json.loads(params_json or "{}")
+            except json.JSONDecodeError:
+                params = {}
+            job_id = params.get("api_run_id") if isinstance(params, Mapping) else None
+            if job_id and case_id == f"run-{job_id}":
+                owners.add(case_id)
+            elif not job_id and re.fullmatch(r"run-[0-9a-f]{12}", case_id):
+                # WHY: older imports record what was imported, but an independent case can
+                # import the same summary. A generated-looking id alone cannot prove provenance.
+                uncertain.add(case_id)
+    return owners, uncertain - owners
+
+
+def _open_read_only(database_path: Path) -> sqlite3.Connection:
+    """The original case DB for reading, also from a folder the replay cannot write."""
+    uri = database_path.resolve().as_uri()
+    connection = sqlite3.connect(f"{uri}?mode=ro", uri=True)
+    try:
+        connection.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchall()
+        return connection
+    except sqlite3.OperationalError:
+        connection.close()
+        # WHY: a WAL-mode SQLite DB in a read-only folder cannot create its -shm file. With no
+        # pending -wal content the main file holds every note, so it is read as immutable;
+        # otherwise the notes are reported as unreadable instead of being skipped.
+        wal = database_path.with_name(database_path.name + "-wal")
+        if wal.exists() and wal.stat().st_size:
+            raise
+        return sqlite3.connect(f"{uri}?mode=ro&immutable=1", uri=True)
+
+
+def _carry_case_memory(
+    original: _Rows,
+    replay: _Rows,
+    original_outputs: Mapping[str, object],
+    replay_outputs: Mapping[str, object],
+    replay_output: Path,
+) -> list[dict[str, object]]:
+    """Active case-memory notes into the replay's case DB, their cited rows re-linked by content.
+
+    A note keeps its author, kind, text and claim level; the created event names the note it was
+    carried from. A cited row found at another locator is re-linked there, one not found stays
+    cited as ``unresolved`` (its original locator and digest kept); either way the carried note
+    gets a ``source-relinked`` event listing each such row. Closed notes are not carried."""
+    database_path = original.output_dir / CASE_DB_FILE_NAME
+    if not database_path.is_file():
+        return []
+    try:
+        source = _open_read_only(database_path)
+    except sqlite3.Error as exc:
+        return [{"citation_id": "", "carried": False, "reason": f"case-memory-unreadable: {exc}"}]
+    source.row_factory = sqlite3.Row
+    entries: list[dict[str, object]] = []
+    found = None
+    try:
+        if not memory_tables_present(source):
+            return []
+        owners, uncertain = _memory_case_ids(source, original, original_outputs)
+        by_case = {}
+        for case_id in sorted(owners | uncertain):
+            notes = list_entries(source, case_id, states=("active",))
+            if notes:
+                by_case[case_id] = notes
+        if not by_case:
+            return []
+        if len(by_case) > 1 or uncertain.intersection(by_case):
+            return [
+                {"case_id": case_id, "citation_id": note["citation_id"], "carried": False, "reason": "source-case-ambiguous"}
+                for case_id, notes in by_case.items() for note in notes
+            ]
+        # WHY: oldest first, so the replay numbers the carried notes in their original order and their citation provenance stays readable.
+        found = next(iter(by_case.values()))
+        found.reverse()
+        replay_db = replay_output / CASE_DB_FILE_NAME
+        if not replay_db.is_file():
+            return [{"citation_id": note["citation_id"], "carried": False, "reason": "replay-case-db-missing"} for note in found]
+        replay_case = run_case_id(replay_output)
+        translated = {name: str(original.local(str(raw))) for name, raw in original_outputs.items() if raw}
+        target_db = CaseDatabase(replay_db)
+        with target_db.write_transaction() as connection:
+            replay_index = RunLocatorIndex(connection, replay_case, replay_outputs, output_dir=replay_output)
+            for note in found:
+                entry: dict[str, object] = {"citation_id": note["citation_id"], "carried": False}
+                entries.append(entry)
+                sources: list[MemorySource] = []
+                relinked: list[dict[str, object]] = []
+                for cited in note["sources"]:  # type: ignore[union-attr]
+                    carried, how = _relink_source(original, replay, translated, replay_outputs, replay_index, cited)
+                    if carried is None:
+                        carried = MemorySource(
+                            collection=str(cited["collection"]), kind=str(cited["kind"]), locator=str(cited["locator"]),
+                            target_type=UNRESOLVED_TARGET, target_id="", row_sha256=str(cited["row_sha256"]),
+                            event_type=str(cited["event_type"]), row_time=str(cited["row_time"]),
+                        )
+                        relinked.append({"ordinal": cited["ordinal"], "from": cited["locator"], "status": "unresolved", "reason": how})
+                    elif carried.locator != cited["locator"]:
+                        relinked.append({"ordinal": cited["ordinal"], "from": cited["locator"], "to": carried.locator, "status": "relinked"})
+                    sources.append(replace(carried, original_verdict=(str(cited["verdict_status"]), int(cited["verdict_version"]))))
+                draft = MemoryDraft(
+                    kind=str(note["kind"]), text=str(note["text"]), claim_level=str(note["claim_level"]), sources=sources,
+                    valid_from=str(note["valid_from"]), valid_to=str(note["valid_to"]),
+                )
+                origin = {
+                    "carried_from": {
+                        "citation_id": note["citation_id"], "created_at": note["created_at"], "database": str(database_path),
+                        "replay_verdict_versions": [mark_version(connection, replay_case, s.target_type, s.target_id) for s in sources],
+                    },
+                }
+                connection.execute("SAVEPOINT carry_case_memory")
+                try:
+                    written = write_entries(
+                        connection, replay_case, [draft], author=str(note["author"]),
+                        session_ref=str(note["session_ref"]), payloads=[origin],
+                    )[0]
+                    if relinked:
+                        relink_event(connection, replay_case, str(written["citation_id"]), actor="carryover", relinked=relinked)
+                except CaseDatabaseError as exc:
+                    connection.execute("ROLLBACK TO SAVEPOINT carry_case_memory")
+                    connection.execute("RELEASE SAVEPOINT carry_case_memory")
+                    entry["reason"] = f"replay-memory-failed: {exc}"
+                    continue
+                connection.execute("RELEASE SAVEPOINT carry_case_memory")
+                entry.update(carried=True, replay_citation_id=written["citation_id"], relinked=relinked)
+    except (sqlite3.Error, CaseDatabaseError) as exc:
+        # WHY: the replay's SQLite transaction rolled back, so no note was carried; each one is
+        # reported so the replay exit status cannot hide withheld case-memory evidence notes.
+        if found is None:
+            return [{"citation_id": "", "carried": False, "reason": f"case-memory-unreadable: {exc}"}]
+        return [{"citation_id": note["citation_id"], "carried": False, "reason": f"replay-memory-failed: {exc}"} for note in found]
     finally:
         source.close()
     return entries

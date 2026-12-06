@@ -31,7 +31,7 @@ from .run.plan import (
     report_started,
 )
 from .run.progress import active_run_progress, load_run_progress_view
-from .run_summary_file import RUN_SUMMARY_NAME, read_run_summary_bytes
+from .run_summary_file import RUN_SUMMARY_NAME, imported_run_id, read_run_summary_bytes
 
 # ``cancelled`` is the only spelling written; ``canceled`` from older state
 # files is normalized on load (plan P2 §3.3). ``interrupted`` = the server
@@ -723,7 +723,7 @@ class RunJobStore:
             raise ValueError("run summary does not include outputs")
         digest = hashlib.sha256(data).hexdigest()
 
-        run_id = uuid.uuid5(uuid.NAMESPACE_URL, str(summary_path.resolve())).hex[:12]
+        run_id = imported_run_id(str(summary_path.resolve()))
         safety = summary.get("safety")
         safety_options = safety if isinstance(safety, Mapping) else {}
         request = RunRequest(

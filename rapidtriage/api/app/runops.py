@@ -29,6 +29,7 @@ from ...core.case import (
     build_empty_case_payload,
     load_case_payload,
 )
+from ...core.case_db.case_memory import case_memory_markdown, case_memory_report
 from ...core.case_db.run_locator import canonical_run_case
 from ...core.case_report import (
     build_case_report_markdown,
@@ -112,6 +113,7 @@ from .media import (
     build_media_preview,
     collect_media_transcript_sidecars,
 )
+from .memory_sources import RunRows, check_source
 from .models import (
     CaseReportCreateRequest,
 )
@@ -724,8 +726,33 @@ def build_run_case_report(
         submission_manifest=manifest,
         metadata=metadata,
     )
+    if request.include_case_memory:
+        markdown = markdown.rstrip("\n") + "\n\n" + run_case_memory_appendix(store, run_id, job.summary) + "\n"
     bookmarks = case_payload.get("bookmarks")
     return CaseReportDraft(markdown, len(bookmarks) if isinstance(bookmarks, list) else 0)
+
+
+def run_case_memory_appendix(store: RunJobStore, run_id: str, summary: Mapping[str, object]) -> str:
+    """The report's "분석 메모(참고)" appendix: who noted what when, facts apart from interpretation.
+
+    Every cited row is read again from the run output (digest and current verdict); a changed
+    row or verdict is listed as a warning. Read-only: no case DB yet means no notes."""
+    database_path, case_id = canonical_run_case(summary, run_id)
+    report: dict[str, object] = {"entries": [], "closed_counts": {}, "warnings": [], "rows_rechecked": True}
+    if database_path.is_file():
+        try:
+            output_dir: Path | None = run_output_dir(dict(summary))
+        except RuntimeError:
+            output_dir = None
+        rows = RunRows(store, run_id, output_dir)
+        connection = sqlite3.connect(f"{database_path.as_uri()}?mode=ro", uri=True)
+        try:
+            report = case_memory_report(connection, case_id, check_row=lambda source: check_source(rows, source))
+        except sqlite3.Error as exc:
+            raise HTTPException(status_code=400, detail=f"케이스 DB를 읽을 수 없습니다: {exc}") from exc
+        finally:
+            connection.close()
+    return case_memory_markdown(report)
 
 
 def build_run_validation_package(store: RunJobStore, run_id: str) -> dict[str, object]:

@@ -101,6 +101,8 @@ class CaseReportCreateRequest(BaseModel):
     conclusion: str | None = None
     include_all: bool = False
     max_items: int = Field(500, ge=1, le=5000)
+    # WHY: appendix "분석 메모(참고)" of the run's case memory is off by default (docs/ai-action-api.md).
+    include_case_memory: bool = False
 
 
 class ReviewerBundleCreateRequest(BaseModel):
@@ -192,6 +194,7 @@ class CaseDbReportExportRequest(BaseModel):
     case_id: str = Field(..., min_length=1)
     include_all: bool = False
     max_items: int = Field(500, ge=1, le=5000)
+    include_case_memory: bool = False
 
 
 class CaseDbSavedSearchRequest(BaseModel):
