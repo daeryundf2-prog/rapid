@@ -174,8 +174,6 @@ class ReplayCarryProperties(unittest.TestCase):
             save_case_payload(case, create_or_update_case_payload(
                 case, source_path=source, source_pointer="/artifacts/0/details", note="reviewed",
             ))
-            sidecar = source.with_suffix(".jsonl")
-            sidecar.write_text("".join(reversed(sidecar.read_text(encoding="utf-8").splitlines(True))), encoding="utf-8")
             record = carry.carry_review_decisions(
                 original_output=original, recorded_output_dir=str(original), recorded_root=old["root"],
                 replay_output=replay, replay_summary=new,
@@ -187,6 +185,37 @@ class ReplayCarryProperties(unittest.TestCase):
             self.assertEqual(bookmark["reference"]["row_sha256"], carry.source_row_sha256(
                 {"record_id": 0, "native_evtx_engine": "python"},
             ))
+
+    def test_a_truncated_sidecar_line_is_reported_not_raised(self):
+        for damaged, reason in (("replay", "replay-output-unreadable"), ("original", "original-row-unreadable")):
+            with self.subTest(damaged=damaged), tempfile.TemporaryDirectory() as tmp:
+                base = Path(tmp).resolve()
+                original, replay = base / "original", base / "replay"
+                old, _ = write_run(original, [0, 1], "python", {})
+                new, _ = write_run(replay, [0, 1], "python", {})
+                for summary in (old, new):
+                    source = Path(summary["outputs"]["artifacts_eventlog"])
+                    payload = json.loads(source.read_text(encoding="utf-8"))
+                    sidecar = source.with_suffix(".jsonl")
+                    sidecar.write_text("".join(json.dumps(row) + "\n" for row in payload["artifacts"]), encoding="utf-8")
+                    payload.update(artifacts=[], records_file=sidecar.name, records_path=str(sidecar))
+                    source.write_text(json.dumps(payload), encoding="utf-8")
+                source = Path(old["outputs"]["artifacts_eventlog"])
+                case = original / carry.CASE_JSON_FILE_NAME
+                save_case_payload(case, create_or_update_case_payload(
+                    case, source_path=source, source_pointer="/artifacts/0", note="reviewed",
+                ))
+                summary = new if damaged == "replay" else old
+                with Path(summary["outputs"]["artifacts_eventlog"]).with_suffix(".jsonl").open("a", encoding="utf-8") as handle:
+                    handle.write('{"artifact_type": "eventlog-ev')
+                record = carry.carry_review_decisions(
+                    original_output=original, recorded_output_dir=str(original), recorded_root=old["root"],
+                    replay_output=replay, replay_summary=new,
+                )
+                (decision,) = record["case_bookmarks"]
+                self.assertFalse(decision["carried"])
+                self.assertTrue(decision["reason"].startswith(reason), decision)
+                self.assertTrue((replay / carry.CASE_JSON_FILE_NAME).exists() is False)
 
     def test_duplicate_digest_in_either_run_leaves_bookmark_unmatched(self):
         for original_order, replay_order, reason in [

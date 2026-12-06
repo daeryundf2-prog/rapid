@@ -53,3 +53,9 @@ class EventlogCatalogIdentityTests(unittest.TestCase):
             with self.subTest(provider=provider):
                 result = self.collect({provider: "Selected text"}, ProviderName="  ", ProviderGuid=self.guid)
                 self.assertEqual(result, ("provider-message-catalog", "Selected text"))
+
+    def test_punctuation_only_catalog_key_is_not_a_provider(self):
+        for key in ("*", "-"):
+            with self.subTest(key=key):
+                source, _ = self.collect({key: "Any provider"}, ProviderName="Fixture-Other")
+                self.assertNotEqual(source, "provider-message-catalog")

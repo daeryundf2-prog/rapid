@@ -621,9 +621,10 @@
 
 ### Fixed
 
-- Replay carries bookmarks across reordered source rows when the saved digest identifies one row. Ambiguous matches stay in the carryover report.
+- Replay carries a whole-row bookmark across reordered source rows when the saved digest identifies one row. A nested bookmark follows only while its saved pointer still holds the digest, because the digest covers the sub-object and not its event. Ambiguous matches and unreadable outputs stay in the carryover report.
 - Rendered EVTX messages preserve literal pipes and leading field names in grid previews.
-- EVTX summaries match exact provider names. Service Control Manager events also recognize its provider GUID, so similarly named providers keep their own descriptions.
+- EVTX categories, summaries, message templates, catalog messages, identity fields and built-in detections match exact provider names (case-insensitive; an export's `-` placeholder counts as no provider). Known manifest GUIDs identify nameless records, and the channel stands in only when neither is recorded, so similarly named providers keep their own descriptions. Message catalog files must key each provider by its exact name: compact spellings and keys without letters or digits (such as `*`) no longer match.
+- Replay keeps review decisions on older JSON/CSV/XML export rows after the provider GUID is recorded, only when the retained source column (or, for full-detail XML rows, the serialized System/Provider element) holds the same GUID. Triage-mode XML rows cannot prove it and are reported as changed.
 
 - Unified Search marks old Office text indexes stale and rebuilds affected DOCX
   and spreadsheet body text from available evidence without rewriting the case DB.

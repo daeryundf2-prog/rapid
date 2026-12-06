@@ -1558,7 +1558,9 @@ def load_event_message_catalog(path: Path, *, expected_sha256: str | None = None
     def add_entry(provider: object, event_id: object, entry: object) -> None:
         provider_key = normalize_provider_catalog_key(str(provider or ""))
         event_key = normalize_event_id(str(event_id or ""))
-        if not provider_key or not event_key:
+        # A key without letters or digits named no provider before exact matching either: "*" in a
+        # file is not a wildcard for every provider.
+        if not re.search(r"[0-9a-z]", provider_key) or not event_key:
             return
         if isinstance(entry, Mapping):
             message = str(entry.get("message") or entry.get("template") or "")
@@ -8678,7 +8680,7 @@ def resolve_event_identity(
 ) -> dict[str, str]:
     """user_name / target / subject / logon_id by event semantics (no string guessing)."""
     provider = resolved_event_provider(provider_name, provider_guid)
-    channel_only = not provider and not provider_guid.strip()
+    channel_only = not provider and not recorded_provider_identity(provider_guid)
     channel_key = normalize_key(channel)
     target = _identity_value(pick("TargetUserName", "TargetUser"))
     subject = _identity_value(pick("SubjectUserName", "SubjectUser"))
@@ -9605,7 +9607,7 @@ def builtin_rule_matches(rule: Mapping[str, object], details: Mapping[str, objec
     event_id = str(details.get("event_id") or "")
     category = str(details.get("event_category") or "")
     providers = {str(item).casefold() for item in rule.get("providers", set())}
-    guid = str(details.get("provider_guid") or "").strip()
+    guid = recorded_provider_identity(str(details.get("provider_guid") or ""))
     provider = resolved_event_provider(str(details.get("provider_name") or ""), guid)
     # Only exports without either identifier rely on their (channel, EventID) category.
     if providers and (provider or guid) and provider not in providers:
@@ -10457,14 +10459,21 @@ def event_risk_score(category: str, terms: list[str], has_rule: bool) -> int:
     return min(100, score)
 
 
+def recorded_provider_identity(value: str) -> str:
+    """A provider name or GUID as recorded. Exports write ``-`` for a missing value (the console reads it
+    the same way); it identifies no provider."""
+    text = value.strip()
+    return "" if text == "-" else text
+
+
 def resolved_event_provider(provider_name: str, provider_guid: str = "") -> str:
     """Prefer an explicit provider name. Resolve GUIDs only for nameless records."""
-    name = provider_name.strip().casefold()
+    name = recorded_provider_identity(provider_name).casefold()
     if name in SCM_PROVIDERS:
         return PROVIDER_SERVICE_CONTROL_MANAGER.casefold()
     if name:
         return name
-    guid = provider_guid.strip().casefold()
+    guid = recorded_provider_identity(provider_guid).casefold()
     if guid.startswith("{") and guid.endswith("}"):
         guid = guid[1:-1]
     return EVENT_PROVIDER_BY_GUID.get(guid, "").casefold()
@@ -10481,7 +10490,7 @@ def event_category_for(
     """(category, description) keyed by (provider, EventID); (channel, EventID) only without a provider."""
     provider_key = resolved_event_provider(provider_name, provider_guid)
     channel_key = normalize_key(channel)
-    if provider_key or provider_guid.strip():
+    if provider_key or recorded_provider_identity(provider_guid):
         found = EVENT_CATEGORY_BY_PROVIDER.get((provider_key, event_id))
     else:
         found = EVENT_CATEGORY_BY_CHANNEL.get((channel_key, event_id))
@@ -10501,7 +10510,7 @@ def event_category_for(
         return category, description
     # A provider-specific channel can stand in for a missing identity only.
     source = provider_key
-    if not source and not provider_guid.strip():
+    if not source and not recorded_provider_identity(provider_guid):
         source = channel.partition("/")[0].strip().casefold()
     family = PROVIDER_MESSAGE_FAMILIES.get(source)
     # DriverFrameworks-UserMode and Partition/Diagnostic are the connect/disconnect record of a

@@ -19,6 +19,7 @@ import json
 import re
 import sqlite3
 import zlib
+from collections import Counter
 from collections.abc import Iterator, Mapping
 from pathlib import Path
 
@@ -67,21 +68,29 @@ class _Rows:
         prefixes = ((recorded_output_dir, "<OUTPUT>"), (str(output_dir), "<OUTPUT>"), (root, "<ROOT>"))
         self.replacements = [(prefix, token) for prefix, token in prefixes if prefix]
         self.payloads: dict[Path, dict[str, object]] = {}
-        self.digest_indexes: dict[tuple[Path, str, str | None], dict[str, str | None]] = {}
+        self.digest_indexes: dict[tuple[Path, str], dict[str, str | None]] = {}
+        self.identity_tallies: dict[tuple[Path, str], Counter[str]] = {}
 
-    def digest_index(self, path: Path, pointer: str) -> dict[str, str | None]:
-        """Saved row digest -> pointer in the pointer's collection and nested path, read once.
+    def digest_index(self, path: Path, collection: str) -> dict[str, str | None]:
+        """Saved row digest -> whole-row pointer in one collection, read once.
         A digest that occurs more than once has no unique pointer (``None``)."""
-        parts = pointer.split("/", 3)
-        key = (path, parts[1], parts[3] if len(parts) == 4 else None)
+        key = (path, collection)
         if key not in self.digest_indexes:
             payload = self.payload(path)
             index: dict[str, str | None] = {}
-            for location, row in iter_reference_rows(payload, command=str(payload.get("command") or ""), pointer=pointer):
+            command = str(payload.get("command") or "")
+            for location, row in iter_reference_rows(payload, command=command, pointer=f"/{collection}/0"):
                 digest = source_row_sha256(row)
                 index[digest] = None if digest in index else location
             self.digest_indexes[key] = index
         return self.digest_indexes[key]
+
+    def identity_counts(self, path: Path, collection: str) -> Counter[str]:
+        """How many rows of one collection share each comparable identity, read once."""
+        key = (path, collection)
+        if key not in self.identity_tallies:
+            self.identity_tallies[key] = Counter(self.identity(row) for _, row in self.iter_rows(path, collection))
+        return self.identity_tallies[key]
 
     def local(self, raw: str) -> Path:
         """A path the run recorded, read under where its output folder is now."""
@@ -175,6 +184,9 @@ ADDED_PROVENANCE_DETAIL_KEYS = frozenset(
 )
 EVENT_ROW_TYPES = frozenset({"eventlog-event", "eventlog-detection"})
 EXPORT_SOURCE_FORMATS = frozenset({"json", "jsonl", "ndjson", "csv"})
+# The XML parser's raw_preview serializes the event element; Provider is the first child of System.
+_XML_SYSTEM_PROVIDER = re.compile(r"<(?:[\w.-]+:)?System\b[^>]*>\s*<(?:[\w.-]+:)?Provider\b([^>]*)>")
+_XML_GUID_ATTRIBUTE = re.compile(r'\sGuid="([^"]*)"')
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 
 
@@ -210,10 +222,16 @@ def _without_keys_added_since(row: object, original: object) -> object:
 
 
 def _proven_export_guid(details: Mapping) -> bool:
-    """Older JSON/CSV export rows lacked the promoted ProviderGuid. The one retained source payload
-    (``data`` in full rows, ``event_data`` in triage rows), complete, must hold exactly that value."""
+    """Older export rows lacked the promoted ProviderGuid. For JSON/CSV the one retained source payload
+    (``data`` in full rows, ``event_data`` in triage rows), complete, must hold exactly that value; for XML
+    the serialized event in ``raw_preview`` (full rows only) must carry it on System/Provider."""
     guid = details.get("provider_guid")
-    if not isinstance(guid, str) or not guid or details.get("source_format") not in EXPORT_SOURCE_FORMATS:
+    if not isinstance(guid, str) or not guid:
+        return False
+    if details.get("source_format") == "xml":
+        provider = _XML_SYSTEM_PROVIDER.search(str(details.get("raw_preview") or ""))
+        return bool(provider) and _XML_GUID_ATTRIBUTE.findall(provider.group(1)) == [guid]
+    if details.get("source_format") not in EXPORT_SOURCE_FORMATS:
         return False
     if any(details.get(flag) for flag in ("provider_guid_truncated", "event_data_truncated", "event_data_truncated_fields")):
         return False
@@ -398,17 +416,22 @@ def _find_row(
     if len(parts) < 3 or parts[1] not in (CASE_SOURCE_ROWS.get(command), *CASE_SOURCE_EXTRA_ROWS.get(command, ())):
         return None, "row-changed"
     matches = []
-    for index, row in replay.iter_rows(replay_path, parts[1]):
-        try:
-            if how := match(row, same_pointer=unique and index == int(parts[2])):
-                matches.append((index, how))
-        except CaseBookmarkError:
-            continue
+    try:
+        for index, row in replay.iter_rows(replay_path, parts[1]):
+            try:
+                if how := match(row, same_pointer=unique and index == int(parts[2])):
+                    matches.append((index, how))
+            except CaseBookmarkError:
+                continue
+    except (OSError, ValueError) as exc:
+        return None, f"replay-output-unreadable: {exc}"
     if len(matches) != 1:
         return None, "row-ambiguous" if matches else "row-changed"
     if suffix or unique:
-        parent = original.identity(original_row)
-        copies = sum(original.identity(row) == parent for _, row in original.iter_rows(original_path, parts[1]))
+        try:
+            copies = original.identity_counts(original_path, parts[1])[original.identity(original_row)]
+        except (OSError, ValueError) as exc:
+            return None, f"original-row-unreadable: {exc}"
         if copies != 1:
             return None, "row-ambiguous"
     index, how = matches[0]
@@ -425,8 +448,8 @@ def _find_row(
 def _find_bookmark_row(
     original: _Rows, replay: _Rows, original_path: Path, replay_path: Path, pointer: str, expected: str
 ) -> tuple[str | None, str]:
-    """The reviewed original row: the saved pointer while it still has the saved digest, otherwise the one
-    row of its collection and nested path that has it. Then find that row once in the replay."""
+    """The reviewed original row: the saved pointer while it still has the saved digest; for a whole-row
+    bookmark, otherwise the one row of its collection that has it. Then find that row once in the replay."""
     parts = pointer.split("/", 3)
     if len(parts) < 3 or parts[0]:
         return None, "original-row-stale"
@@ -441,7 +464,11 @@ def _find_bookmark_row(
             unmoved = False  # The original output lost the saved index.
         matched: str | None = pointer
         if not unmoved:
-            located = original.digest_index(original_path, pointer)
+            if len(parts) == 4:
+                # WHY: a nested digest covers the sub-object only. Another event can hold the same payload,
+                # and a nested verdict belongs to its parent row.
+                return None, "original-row-stale"
+            located = original.digest_index(original_path, parts[1])
             if expected not in located:
                 return None, "original-row-stale"
             matched = located[expected]

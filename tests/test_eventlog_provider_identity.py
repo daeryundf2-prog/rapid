@@ -54,6 +54,7 @@ class ProviderIdentityTests(unittest.TestCase):
             ("MICROSOFT-WINDOWS-SERVICE CONTROL MANAGER", "", True),
             ("", scm, True),
             ("", "", True),
+            ("-", "-", True),
             ("Fixture", scm, False),
             ("", other_guid, False),
         ):
@@ -70,3 +71,10 @@ class ProviderIdentityTests(unittest.TestCase):
                     ("service-installed", "", "run-as", ["RT-EVTX-SERVICE-INSTALLED"])
                     if is_scm else ("event", "run-as", "", []),
                 )
+
+    def test_placeholder_provider_keeps_the_channel_meaning(self):
+        details = self.export(EventID=104, Channel="System", Provider="-", ProviderGuid="-", SubjectUserName="mallory")
+        row = eventlog.event_record(Path("sample.json"), "eventlog-event", details)
+        self.assertEqual(details["event_category"], "system-log-cleared")
+        self.assertIn("user=mallory", details["event_message"])
+        self.assertTrue(eventlog.build_builtin_detection_records([row]))

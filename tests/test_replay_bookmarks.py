@@ -5,7 +5,8 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from rapidtriage.core import case, review_carryover as carry
+from rapidtriage.core import case
+from rapidtriage.core import review_carryover as carry
 
 
 class ReplayBookmarkTests(unittest.TestCase):
@@ -64,11 +65,48 @@ class ReplayBookmarkTests(unittest.TestCase):
         decision = self.replay_bookmark([a, b], [b, a], [b])
         self.assert_unmatched(decision, "row-ambiguous")
 
-    def test_nested_payload_id_survives_reordering(self):
+    def test_nested_payload_id_follows_a_reordered_replay(self):
         a, b = ({"data": {"artifact_id": key}} for key in ("a", "b"))
-        decision = self.replay_bookmark([a, b], [b, a], [b, a], "/artifacts/0/details/data")
+        decision = self.replay_bookmark([a, b], [a, b], [b, a], "/artifacts/0/details/data")
         self.assertTrue(decision["carried"], decision)
         self.assertEqual(decision["replay_pointer"], "/artifacts/1/details/data")
+
+    def test_nested_bookmark_does_not_move_to_another_event_with_the_same_payload(self):
+        data = {"param1": "Windows Update", "param2": "running"}
+        reviewed, later = ({"record_id": record_id, "data": data} for record_id in (1, 2))
+        other = {"record_id": 3, "data": {"param1": "Spooler"}}
+        decision = self.replay_bookmark([reviewed, other], [other, later], [other, later], "/artifacts/0/details/data")
+        self.assert_unmatched(decision, "original-row-stale")
+
+    def test_old_xml_export_row_accepts_only_the_guid_of_its_serialized_provider(self):
+        import tempfile
+
+        from rapidtriage.artifacts.windows.eventlog import collect_xml_events
+
+        guid = "{54849625-5478-4994-A5BA-3E3B0328C30D}"
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "export.xml"
+            path.write_text(
+                '<Events><Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System>'
+                f'<Provider Name="Microsoft-Windows-Security-Auditing" Guid="{guid}"/><EventID>4624</EventID>'
+                '<Channel>Security</Channel></System><EventData><Data Name="TargetUserName">alice</Data>'
+                "</EventData></Event></Events>",
+                encoding="utf-8",
+            )
+            (record,) = collect_xml_events(path)
+        current = dict(record.details)
+        self.assertEqual(current["provider_guid"], guid)
+        legacy = {key: value for key, value in current.items() if key != "provider_guid"}
+        for label, candidate, expected in (
+            ("same", current, "same-pointer"),
+            ("other", {**current, "provider_guid": guid.replace("5484", "5485")}, "row-changed"),
+        ):
+            with self.subTest(candidate=label):
+                self.original, self.replay = self.original.parent / f"original-{label}", self.replay.parent / f"replay-{label}"
+                self.original.mkdir()
+                self.replay.mkdir()
+                decision = self.replay_bookmark([legacy], [legacy], [candidate])
+                self.assertEqual(decision.get("match") or decision.get("reason"), expected)
 
     def test_old_export_bookmark_accepts_only_the_same_source_guid(self):
         from rapidtriage.artifacts.windows.eventlog import details_from_mapping
