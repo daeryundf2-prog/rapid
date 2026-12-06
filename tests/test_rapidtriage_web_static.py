@@ -39,7 +39,6 @@ class RapidTriageConsoleTests(unittest.TestCase):
                 page = client.get(path)
                 self.assertEqual(page.status_code, 200)
                 self.assertIn('<div id="root"></div>', page.text)
-        # The legacy v1 console and its /legacy and /assets mounts are gone.
         self.assertEqual(client.get("/legacy/").status_code, 404)
         self.assertEqual(client.get("/assets/favicon.svg").status_code, 404)
         favicon = client.get("/favicon.ico")

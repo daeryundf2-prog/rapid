@@ -217,7 +217,7 @@ class CoreHelperGoldenTests(unittest.TestCase):
                 self.assertEqual(
                     stable_payload_sha256(payload), "dd3e60ca6091b69dd9da7a3973d0d010daa60c4b95e206b2d1b9fc66f3e5063f"
                 )
-                # A lone surrogate cannot be UTF-8 encoded: the helper raises instead of hashing a substitute.
+                # WHY: a lone surrogate has no UTF-8 encoding; the digest helper raises instead of hashing a substitute.
                 with self.assertRaises(UnicodeEncodeError):
                     stable_payload_sha256({"z": UNICODE_TEXT})
 

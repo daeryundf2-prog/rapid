@@ -17,9 +17,9 @@ function toggle(list: string[], value: string, on: boolean): string[] {
 }
 
 /**
- * Compact search-options popover for S1's top-bar search. Mount it next to the
- * search input: `<SearchOptionsButton runId={runId} />`. Options live in
- * `useSearchState` and are turned into query parameters with `searchQueryString()`.
+ * WHY: S1's top-bar search keeps its options in `useSearchState`, and the grid's search request is
+ * built from that state (`app/gridBridge.ts`); this popover only edits it, so the request format has
+ * one owner. Mount it next to the search input: `<SearchOptionsButton runId={runId} />`.
  */
 export function SearchOptionsButton({ runId }: { runId: string | null }) {
   const open = useSearchState((s) => s.popoverOpen);

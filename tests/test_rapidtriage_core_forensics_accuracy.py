@@ -427,7 +427,7 @@ class RapidTriageCoreForensicsAccuracyTests(unittest.TestCase):
             self.assertEqual(matrix["external_evidence_required_count"], 12)
 
     def test_core_forensics_manifests_promote_validated_maturity_when_attached(self) -> None:
-        # Items 31-40 have their own test below (it also checks the evidence matrices).
+        # WHY: items 31-40 have their own test below, which also checks the evidence matrices.
         item_ranges = [(1, 5), (6, 10), (11, 15), (16, 20), (21, 25), (26, 30)]
         item_ranges += [(first, first + 9) for first in range(41, 100, 10)]
         item_ranges.append((101, 120))
