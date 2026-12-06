@@ -51,7 +51,7 @@ class CaseMemoryBriefTests(unittest.TestCase):
     def test_same_named_run_briefs_distinguish_content_and_attribution(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
             previous = None
-            # Each independent DB uses the same case ID, citation ID, timestamp and watermarks.
+            # WHY: each independent DB uses the same case ID, citation ID, timestamp and watermarks.
             for index, (text, author) in enumerate((
                 ("first note", "operator"), ("second note", "operator"), ("second note", "reviewer"),
             )):
@@ -86,5 +86,5 @@ class CaseMemoryBriefTests(unittest.TestCase):
                 reader.set_trace_callback(None)
             self.assertTrue(delta["unchanged"])
             self.assertEqual(delta["text"], "")
-            # Fixed case metadata reads and one batch of sources and verdicts.
+            # WHY: fixed case metadata reads and one batch of sources and verdicts (no per-row SQLite query).
             self.assertLessEqual(queries["SELECT"] + queries["PRAGMA"], 12, queries)

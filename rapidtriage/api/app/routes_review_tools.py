@@ -167,7 +167,7 @@ def apply_review_tag_batch(database: CaseDatabase, request: Any, targets: list[d
                 }
                 for target, before in zip(targets, previous, strict=True)
             ]
-            # The action API's mark decision note, in the same transaction as the tags (case_memory).
+            # WHY: the action API's mark decision note shares the tags' SQLite transaction (case_memory).
             write_pending_mark_memory(connection, case_id, targets)
     except ReviewConflictError as exc:
         raise review_conflict_http_error(exc) from exc
@@ -477,7 +477,7 @@ def build_review_tools_router(
                 target_type, target_id = hit
             payload["target_type"], payload["target_id"] = target_type, target_id
             entries = review_mark_history_entries(connection, case_id, target_type, target_id)
-            # The case-memory notes that cite the row at a version: "이 표시의 근거 결정 MEM-n".
+            # WHY: the case-memory notes that cite the row at a verdict version: "이 표시의 근거 결정 MEM-n".
             refs = memory_refs_for_target(connection, case_id, target_type, target_id)
             for entry in entries:
                 entry["memory_refs"] = refs.get(int(entry["version"]), [])  # type: ignore[call-overload]

@@ -338,7 +338,7 @@ def build_actions_router(store: RunJobStore, case_db_router: APIRouter) -> APIRo
             payload={
                 "origin": "actions.mark",
                 "mark": mark,
-                # Above SOURCES_MAX rows only the first ones are cited; the selection and its size say what was marked.
+                # WHY: above SOURCES_MAX rows only the first ones are cited; the selection and its size are the provenance of what was marked.
                 "selection": request.selection.model_dump(by_alias=True, exclude_none=True),
                 "selected_count": len(targets),
                 "sources_truncated": len(targets) > SOURCES_MAX,
@@ -375,7 +375,7 @@ def build_actions_router(store: RunJobStore, case_db_router: APIRouter) -> APIRo
                 detail=f"선택한 행이 {len(resolved.targets):,}건으로 한 번에 표시할 수 있는 {MAX_TARGETS:,}건을 넘습니다. 범위를 좁히세요.",
             )
         if request.memory is not None:
-            # A preview refuses a note an apply would refuse; it never writes one.
+            # WHY: a preview refuses a note an apply would refuse (same verdict); it never writes one.
             try:
                 validate_draft(kind="decision", text=request.memory.text, claim_level=request.memory.claim_level)
                 clean_session_ref(request.memory.session_ref)
@@ -397,7 +397,7 @@ def build_actions_router(store: RunJobStore, case_db_router: APIRouter) -> APIRo
             **mark,
         )
         # The author is decided above (agent:<name>[@<person>]); the batch must not resolve it again.
-        # The decision note (if any) is written inside the batch's transaction (case_memory).
+        # WHY: the decision note (if any) is written inside the batch's SQLite transaction (case_memory).
         with decided_author(reviewer), (mark_memory_scope(memory) if memory is not None else nullcontext()):
             result = review_batch(batch)
         payload["case_id"] = handle["case_id"]

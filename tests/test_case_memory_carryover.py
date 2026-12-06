@@ -66,7 +66,7 @@ class CaseMemoryCarryoverTests(unittest.TestCase):
         recorded = self.base / "recorded"
         source, _ = self.make_run(recorded, [self.row])
         moved = self.base / "renamed"
-        # The unrelated case even matches the current folder name.
+        # WHY: the unrelated case even matches the current folder name, so ownership must come from import provenance.
         unrelated = run_case_id(moved)
         source.create_case(case_id=unrelated, name="independent")
         with source.write_transaction() as connection:
@@ -150,7 +150,7 @@ class CaseMemoryCarryoverTests(unittest.TestCase):
         local_version = entry["sources"][0]["verdict_now"]["version"]
         self.assertNotEqual(local_version, original_review["version"])
         self.assertEqual(entry["events"][0]["payload"]["carried_from"]["replay_verdict_versions"], [local_version])
-        # Both notes cite original history versions. A new note in the replay cites local history.
+        # WHY: both notes cite original history versions, not this DB's verdict versions. A new note in the replay cites local history.
         self.assertEqual(refs, {})
         destination = CaseDatabase(replay / CASE_DB_FILE_NAME)
         with destination.write_transaction() as connection:
@@ -229,7 +229,7 @@ class CaseMemoryReplayApiTests(unittest.TestCase):
     def test_older_import_uses_recorded_summary_after_folder_is_moved(self):
         run_id = self.import_cli_run()
         database = CaseDatabase(self.original / CASE_DB_FILE_NAME)
-        # The original API wrote a run.imported event without the API job id.
+        # WHY: the original API wrote a run.imported event without the API job id (legacy provenance).
         database.import_run_output(self.original, case_id=f"run-{run_id}")
         citation_id = self.write_note(run_id)
         separate = "run-0123456789ab"

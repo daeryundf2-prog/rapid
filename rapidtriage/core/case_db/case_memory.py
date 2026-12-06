@@ -85,8 +85,8 @@ MEMORY_KINDS = ("fact", "decision", "open_item", "hypothesis")
 KIND_LABELS = {"fact": "메모상 사실", "decision": "결정", "open_item": "남은 일", "hypothesis": "가설"}
 CLAIM_LEVELS = ("observed", "heuristic", "analyst-judgement")
 CLAIM_LABELS = {"observed": "관찰(observed)", "heuristic": "추정(heuristic)", "analyst-judgement": "분석관 판단"}
-# A fact is an observation (CHARTER: claims allowed are observed / heuristic); an analyst's
-# interpretation is a decision or a hypothesis, never a fact.
+# WHY: a fact is an observation (CHARTER: claims allowed are observed / heuristic) of the evidence;
+# an analyst's interpretation is a decision or a hypothesis, never a fact.
 FACT_CLAIM_LEVELS = ("observed", "heuristic")
 DEFAULT_CLAIM_LEVEL = {
     "fact": "observed",
@@ -102,8 +102,8 @@ SOURCES_MAX = 200
 SEARCH_LIMIT_MAX = 100
 VALID_TIME_MAX = 64
 SESSION_REF_MAX = 200
-# Brief size (rapid-case-memory-study §3.3, §5.5): default 2,000 tokens, at most 4,000 (below the
-# ~6k break-even where re-reading the brief every turn eats what it saves); 0.85 tokens per
+# WHY: brief size (rapid-case-memory-study §3.3, §5.5): default 2,000 tokens, at most 4,000 (below the
+# ~6k break-even where re-reading the evidence brief every turn eats what it saves); 0.85 tokens per
 # character is the measured 0.73-0.80 (Korean + locators) rounded up.
 BRIEF_DEFAULT_TOKENS = 2000
 BRIEF_MIN_TOKENS = 500
@@ -112,7 +112,6 @@ TOKENS_PER_CHAR = 0.85
 ONE_LINE_CHARS = 60
 BRIEF_STALE_LINES = 5
 BRIEF_SOURCE_LINES = 3
-# Order of the brief: what is left first, then decisions, facts, hypotheses.
 BRIEF_ORDER = ("open_item", "decision", "fact", "hypothesis")
 UNRESOLVED_TARGET = "unresolved"
 AUDIT_TARGET_TYPE = "case_memory_entry"
@@ -235,7 +234,8 @@ _SCHEMA_STATEMENTS = (
     END
     """,
 )
-# The entry text is written NFC by write_entries (the one writer), so the index trigger copies it.
+# WHY: the entry text is written NFC by write_entries (the one writer), so the index trigger copies
+# it without a second encoding normalization.
 _FTS_TRIGGER = f"""
     CREATE TRIGGER IF NOT EXISTS case_memory_entry_fts_insert
     AFTER INSERT ON case_memory_entry
@@ -251,9 +251,6 @@ class CaseMemoryError(CaseDatabaseError):
     def __init__(self, message: str, *, status: int = 422) -> None:
         super().__init__(message)
         self.status = status
-
-
-# --- schema -----------------------------------------------------------------------------
 
 
 def memory_tables_present(connection: sqlite3.Connection) -> bool:
@@ -294,9 +291,6 @@ def _fts_tokenizer(connection: sqlite3.Connection) -> str:
     return "trigram" if row is not None and "trigram" in str(row[0] or "") else "unicode61"
 
 
-# --- drafts and validation ---------------------------------------------------------------
-
-
 @dataclass(frozen=True)
 class MemorySource:
     """One cited row: its run locator, the case DB target it resolved to and what it held."""
@@ -309,7 +303,7 @@ class MemorySource:
     row_sha256: str
     event_type: str = ""
     row_time: str = ""
-    # Only set when copying an immutable source from an earlier run.
+    # WHY: only set when copying an immutable source from an earlier run, to keep its original verdict provenance.
     original_verdict: tuple[str, int] | None = None
 
 
@@ -396,11 +390,8 @@ def author_kind_of(author: str) -> str:
     return "agent" if author.casefold().startswith("agent:") else "human"
 
 
-# --- writes (inside the caller's write transaction) ----------------------------------------
-
-
 def _next_citation(connection: sqlite3.Connection, case_id: str, kind: str) -> str:
-    # Function-local: database.py imports this module (mark hook), so a module-level import cycles.
+    # WHY: function-local because database.py (the case SQLite schema owner) imports this module (mark hook), so a module-level import cycles.
     from .database import next_citation_id_for_connection
 
     return next_citation_id_for_connection(connection, case_id, kind)
@@ -693,9 +684,6 @@ def relink_event(
     _audit(connection, case_id, actor=actor, action="memory.source-relinked", citation_id=citation_id, timestamp=timestamp, params=payload)
 
 
-# --- the mark action's decision (same transaction as the marks) ----------------------------
-
-
 @dataclass
 class MarkMemory:
     """A ``decision`` the action API's ``mark`` writes with its marks (one transaction).
@@ -758,7 +746,7 @@ def write_pending_mark_memory(connection: sqlite3.Connection, case_id: str, targ
         if len(sources) >= SOURCES_MAX:
             break
     draft = MemoryDraft(kind="decision", text=memory.text, claim_level=memory.claim_level, sources=sources)
-    # Tags by id (a rename keeps the link): the mark's tag_ids, or the ids its add_tags names got.
+    # WHY: tags by id keep row identity across a rename: the mark's tag_ids, or the ids its add_tags names got.
     mark = memory.payload.get("mark")
     mark = mark if isinstance(mark, Mapping) else {}
     tag_ids = [int(item) for item in mark.get("tag_ids") or []]
@@ -773,9 +761,6 @@ def write_pending_mark_memory(connection: sqlite3.Connection, case_id: str, targ
     memory.written = write_entries(
         connection, case_id, [draft], author=memory.author, session_ref=memory.session_ref, payloads=[payload]
     )[0]
-
-
-# --- reads --------------------------------------------------------------------------------
 
 
 def _entry_payload(row: sqlite3.Row, sources: list[dict[str, object]]) -> dict[str, object]:
@@ -929,8 +914,8 @@ def search_entries(
     mode = "list"
     if text:
         if len(text) <= SUBSTRING_QUERY_MAX_CHARS:
-            # trigram cannot match 1-2 characters and unicode61 misses them inside words
-            # (the document search rule, case_db/search.py): scan the note text.
+            # WHY: trigram cannot match 1-2 characters and unicode61 misses them inside words
+            # (the document search rule, case_db/search.py), so the byte-exact note text is scanned.
             mode = "substring"
             where += " AND instr(lower(text), lower(?)) > 0"
             params.append(text)
@@ -948,8 +933,8 @@ def memory_refs_for_target(connection: sqlite3.Connection, case_id: str, target_
     refs: dict[int, list[str]] = {}
     for row in connection.execute(
         "SELECT s.verdict_version, e.citation_id FROM case_memory_source s JOIN case_memory_entry e ON e.id = s.entry_id "
-        # A carried note cites a version of the original database's history. A matching
-        # version number in this database refers to a different write.
+        # WHY: a carried note cites a version of the original database's history. A matching
+        # version number in this database refers to a different write, not the same row identity.
         "WHERE e.case_id = ? AND s.target_type = ? AND s.target_id = ? AND e.id NOT IN ("
         "SELECT ev.entry_id FROM case_memory_event ev WHERE ev.case_id = ? AND ev.action = 'created' "
         "AND json_type(ev.payload_json, '$.carried_from.replay_verdict_versions') = 'array') ORDER BY e.id",
@@ -959,9 +944,6 @@ def memory_refs_for_target(connection: sqlite3.Connection, case_id: str, target_
         if str(row[1]) not in citations:
             citations.append(str(row[1]))
     return refs
-
-
-# --- stale notes and the brief --------------------------------------------------------------
 
 
 _Verdicts = Mapping[tuple[str, str], Mapping[str, object]]
@@ -1059,7 +1041,7 @@ def _brief_digest(
     """``(digest, event watermark, verdict-history watermark)`` the brief is a pure function of."""
     digest = hashlib.sha256(_json({"case_id": case_id, "budget": budget}).encode("utf-8"))
     for entry in entries:
-        # Citation IDs and version counters start over in another DB with the same case ID.
+        # WHY: citation IDs and version counters start over in another DB with the same case ID.
         # Bind the cursor to the note contents, its sources and the verdicts being displayed.
         cited_verdicts = [
             verdicts[str(source["target_type"]), str(source["target_id"])]
@@ -1067,7 +1049,7 @@ def _brief_digest(
         ] if entry["state"] == "active" else []
         digest.update(_json([entry, cited_verdicts]).encode("utf-8"))
     event_mark = connection.execute("SELECT COALESCE(MAX(id), 0) FROM case_memory_event WHERE case_id = ?", (case_id,)).fetchone()[0]
-    # Only re-marks of cited rows move the id: a mark elsewhere in the case leaves the brief as it is.
+    # WHY: only re-marks of cited rows move the id: a verdict elsewhere in the case leaves the brief as it is.
     history_mark = connection.execute(
         "SELECT COALESCE(MAX(h.id), 0) FROM review_mark_history h WHERE h.case_id = ? AND EXISTS ("
         "SELECT 1 FROM case_memory_source s JOIN case_memory_entry e ON e.id = s.entry_id "
@@ -1109,8 +1091,8 @@ def _changes_since(
                 "line": _one_line({"citation_id": row["citation_id"], "kind": row["kind"], "text": row["text"]}),
             }
         )
-    # The first write after both the reader's watermark and the note's creation
-    # records the status at that boundary. Later writes may edit just a tag or note.
+    # WHY: the first write after both the reader's watermark and the note's creation
+    # records the verdict at that boundary. Later writes may edit just a tag or note.
     for row in connection.execute(
         f"""
         WITH first_edit AS (
@@ -1195,7 +1177,7 @@ def build_brief(
     prompt cache holds. With ``since`` (an earlier ``brief_id``) only what changed after it is
     returned (``changes_since``; empty when nothing did).
     """
-    # A savepoint also works in a caller's write transaction without committing it.
+    # WHY: a SQLite savepoint also works in a caller's write transaction without committing it.
     connection.execute("SAVEPOINT case_memory_brief")
     try:
         return _build_brief_snapshot(connection, case_id, budget, since)
@@ -1242,7 +1224,6 @@ def _build_brief_snapshot(
         f"완료 {counts['done']}",
         "보고서에 쓸 사실은 memory-get?verify=true로 근거 행(해시·현재 판정)을 다시 확인한다.",
     ]
-    # Reserve both omission notices before spending space on optional warning details.
     reserve = estimate_tokens(f"\n생략 {len(active)}건: memory-search(q·kind)로 찾는다.") if active else 0
     if stale:
         header.append(f"⚠ 근거 행 판정 변경 {len(stale)}건:")
@@ -1250,7 +1231,7 @@ def _build_brief_snapshot(
     header_chars = len("\n".join(header))
     over = header_chars - int((budget - reserve - warning_reserve) / TOKENS_PER_CHAR)
     if over > 0:
-        # Imported case identifiers may be longer than the entire brief.
+        # WHY: imported case identifiers (source record names) may be longer than the entire brief.
         short_id = case_id[:max(0, len(case_id) - over - 1)] + "…"
         header[1] = f"케이스 {short_id}" + header[1].removeprefix(f"케이스 {case_id}")
 
@@ -1308,8 +1289,6 @@ def _build_brief_snapshot(
         "stale": stale,
     }
 
-
-# --- report appendix ------------------------------------------------------------------------
 
 REPORT_SECTIONS = (
     ("fact", "A. 메모상 사실(근거 행과 주장 수준)"),

@@ -153,7 +153,7 @@ def build_memory_router(store: RunJobStore, case_db_router: APIRouter, workspace
         database_path, case_id = canonical_run_case(summary, run_id)
         with _read_only(database_path) as connection:
             try:
-                # No case DB yet: the brief of an empty case (same shape, nothing written).
+                # WHY: no case DB yet: the brief of an empty case (same schema shape, nothing written).
                 with closing(sqlite3.connect(":memory:")) if connection is None else nullcontext(connection) as source:
                     brief = build_brief(source, case_id, budget=budget_tokens, since=since or "")
             except CaseMemoryError as exc:
@@ -232,7 +232,7 @@ def build_memory_router(store: RunJobStore, case_db_router: APIRouter, workspace
         except CaseMemoryError as exc:
             raise memory_http_error(exc) from exc
         located = [[source.model_dump() for source in item.sources] for item in request.entries]
-        # The rows a mark would refuse are refused here too (same status and wording), before the case DB exists.
+        # WHY: the rows a mark would refuse are refused here too (same status and wording), before the case DB schema exists.
         check_run_targets(store, run_id, [source for sources in located for source in sources])
         summary = finished(run_id)
         handle = ensure_case_db(run_id, RunCaseDbEnsureRequest())

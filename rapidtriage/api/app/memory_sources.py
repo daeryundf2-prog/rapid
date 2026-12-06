@@ -38,7 +38,7 @@ class RunRows:
         self.store = store
         self.run_id = run_id
         self.output_dir = output_dir
-        # A new memory request must check the bytes even when the grid has a warm cache.
+        # WHY: a new memory request must check the bytes even when the grid has a warm cache.
         self._outputs = OutputJsonCache()
         self._cache: dict[tuple[str, str, str], Mapping[str, object] | None] = {}
 

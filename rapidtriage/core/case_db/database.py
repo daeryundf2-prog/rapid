@@ -1462,7 +1462,7 @@ class CaseDatabase:
                 priority=priority,
                 due_at=due_at,
             )
-            # The action API's mark may carry a decision note: written in this transaction, so a
+            # WHY: the action API's mark may carry a decision note: written in this SQLite transaction, so a
             # failed mark leaves no note and a failed note leaves no mark.
             write_pending_mark_memory(connection, normalized_case_id, checked)
         return {
@@ -1661,7 +1661,7 @@ class CaseDatabase:
             clock_skew_analysis = build_clock_skew_analysis(connection, normalized_case_id)
             contamination_warnings = build_evidence_contamination_warnings(connection, normalized_case_id)
             synthetic_media_summary = build_synthetic_media_summary(connection, normalized_case_id)
-            # Opt-in appendix "분석 메모(참고)": the notes and their verdict checks (the run report
+            # WHY: opt-in appendix "분석 메모(참고)": the notes and their verdict checks (the run report
             # also re-reads the cited rows from the run output; the case DB alone cannot).
             case_memory = case_memory_report(connection, normalized_case_id) if include_case_memory else None
         status_counts: dict[str, int] = {}

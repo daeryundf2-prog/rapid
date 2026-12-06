@@ -467,7 +467,7 @@ def carry_review_decisions(
     original.forget()
     replay.forget()
     bookmarks = _carry_case_bookmarks(original, replay, original_output, replay_output)
-    # Carry marks first so the memory events can also identify the replay's starting versions.
+    # WHY: carry marks first so the memory events can also identify the replay's starting verdict versions.
     memory = _carry_case_memory(original, replay, original_outputs, replay_outputs, replay_output)
     record = {
         "command": "review-carryover",
@@ -818,7 +818,7 @@ def _relink_source(
     if output_name not in translated or output_name not in replay_outputs:
         return None, f"output-missing: {output_name}"
     original_path, replay_path = Path(translated[output_name]), Path(str(replay_outputs[output_name]))
-    # The note's own digest names the row it was written on: a rewritten original row is not followed.
+    # WHY: the note's own digest names the row it was written on: a rewritten original row is not followed.
     try:
         if source_row_sha256(original.row(original_path, pointer)) != source.get("row_sha256"):
             return None, "original-row-stale"
@@ -863,7 +863,7 @@ def _memory_case_ids(
     summary_path = str(outputs.get("summary") or "")
     uncertain: set[str] = set()
     if Path(summary_path.replace("\\", "/")) == recorded / RUN_SUMMARY_FILE_NAME:
-        # Use the original path spelling, even when replay runs on another OS or from a copy.
+        # WHY: use the original path spelling (the import provenance), even when replay runs on another OS or from a copy.
         owners.add(f"run-{imported_run_id(summary_path)}")
         for case_id, params_json in source.execute(
             "SELECT case_id, params_json FROM audit_event "
@@ -878,8 +878,8 @@ def _memory_case_ids(
             if job_id and case_id == f"run-{job_id}":
                 owners.add(case_id)
             elif not job_id and re.fullmatch(r"run-[0-9a-f]{12}", case_id):
-                # Older imports record what was imported, but an independent case can
-                # import the same summary. A generated-looking id alone cannot prove ownership.
+                # WHY: older imports record what was imported, but an independent case can
+                # import the same summary. A generated-looking id alone cannot prove provenance.
                 uncertain.add(case_id)
     return owners, uncertain - owners
 
@@ -922,7 +922,7 @@ def _carry_case_memory(
                 {"case_id": case_id, "citation_id": note["citation_id"], "carried": False, "reason": "source-case-ambiguous"}
                 for case_id, notes in by_case.items() for note in notes
             ]
-        # Oldest first, so the replay numbers the carried notes in their original order.
+        # WHY: oldest first, so the replay numbers the carried notes in their original order and their citation provenance stays readable.
         found = next(iter(by_case.values()))
         found.reverse()
         replay_db = replay_output / CASE_DB_FILE_NAME

@@ -70,8 +70,6 @@ class CaseMemoryApiTests(unittest.TestCase):
         cls.client.close()
         cls.temp.cleanup()
 
-    # -- helpers -------------------------------------------------------------------------
-
     def row(self, index: int) -> dict[str, str]:
         return {"collection": "timeline", "locator": f"/events/{index}"}
 
@@ -91,8 +89,6 @@ class CaseMemoryApiTests(unittest.TestCase):
         path, _ = self.database(run_id)
         with closing(sqlite3.connect(path)) as connection:
             return [tuple(row) for row in connection.execute(sql, params)]
-
-    # -- 2. writes, refusals, supersede, withdraw, actors, limits -----------------------------
 
     def test_fact_records_locator_digest_event_type_and_verdict(self) -> None:
         (entry,) = self.written(
@@ -119,7 +115,6 @@ class CaseMemoryApiTests(unittest.TestCase):
         judged = self.write({"kind": "fact", "text": "해석", "claim_level": "analyst-judgement", "sources": [self.row(2)]})
         self.assertEqual(judged.status_code, 422)
         self.assertIn("observed 또는 heuristic", judged.json()["detail"])
-        # A locator the run does not have: the mark's status and wording.
         missing = self.row(999999)
         memory = self.write({"kind": "fact", "text": "없는 행", "sources": [missing]})
         mark = self.client.post(
@@ -214,8 +209,6 @@ class CaseMemoryApiTests(unittest.TestCase):
         self.assertEqual(self.write({"kind": "fact", "text": "x", "sources": rows}).status_code, 422)
         self.assertEqual(self.query("SELECT COUNT(*) FROM case_memory_entry WHERE text = ?", ("가" * 1001,)), [(0,)])
 
-    # -- 3. the brief ----------------------------------------------------------------------
-
     def test_brief_fits_the_budget_and_orders_open_items_first(self) -> None:
         run_id = _start_run(self.client, self.base, "brief")
         kinds = ("fact", "decision", "open_item", "hypothesis")
@@ -258,8 +251,6 @@ class CaseMemoryApiTests(unittest.TestCase):
         self.assertIn("변경 알림", changes["text"])
         self.assertEqual(self.client.get(f"/api/runs/{run_id}/memory/brief?since=nope").status_code, 422)
 
-    # -- 4. stale verdicts -----------------------------------------------------------------
-
     def test_brief_flags_a_cited_row_re_marked_after_the_note(self) -> None:
         run_id = _start_run(self.client, self.base, "stale")
         mark = {"selection": {"rows": [self.row(6)]}, "dry_run": False}
@@ -281,8 +272,6 @@ class CaseMemoryApiTests(unittest.TestCase):
         verdicts = self.client.get(f"/api/runs/{run_id}/memory/brief?since={before}").json()["changes_since"]
         self.assertEqual([(c["type"], c["now"]) for c in verdicts], [("verdict", "excluded")])
 
-    # -- 5. the mark's decision note -------------------------------------------------------
-
     def test_mark_writes_its_decision_in_the_same_transaction(self) -> None:
         run_id = _start_run(self.client, self.base, "mark")
         url = f"/api/runs/{run_id}/actions/mark"
@@ -298,14 +287,12 @@ class CaseMemoryApiTests(unittest.TestCase):
         self.assertEqual(self.client.get(f"/api/runs/{run_id}/memory?state=all").json()["count"], 0, "a preview writes no note")
         bad = self.client.post(url, json={**body, "memory": {"text": " "}})
         self.assertEqual(bad.status_code, 422)
-        # The note fails: the marks roll back with it.
         with mock.patch(
             "rapidtriage.core.case_db.database.write_pending_mark_memory", side_effect=CaseDatabaseError("memory failed")
         ):
             failed = self.client.post(url, json={**body, "dry_run": False})
         self.assertEqual(failed.status_code, 400, failed.text)
         self.assertEqual(self.query("SELECT COUNT(*) FROM review_mark", run_id=run_id), [(0,)])
-        # The marks fail: no note.
         with mock.patch.object(CaseDatabase, "_write_review_marks", side_effect=CaseDatabaseError("marks failed")):
             self.assertEqual(self.client.post(url, json={**body, "dry_run": False}).status_code, 400)
         self.assertEqual(self.query("SELECT COUNT(*) FROM case_memory_entry", run_id=run_id), [(0,)])
@@ -325,8 +312,6 @@ class CaseMemoryApiTests(unittest.TestCase):
         payload = json.loads(payload[0])
         tag_ids = [row[0] for row in self.query("SELECT id FROM case_tag WHERE name = 'USB 반출'", run_id=run_id)]
         self.assertEqual((payload["tag_ids"], payload["selected_count"], payload["sources_truncated"]), (tag_ids, 2, False))
-
-    # -- 6. verify -------------------------------------------------------------------------
 
     def test_verification_reads_warm_timeline_output_in_each_request(self) -> None:
         run_id = _start_run(self.client, self.base, "verify-warm")
@@ -359,7 +344,7 @@ class CaseMemoryApiTests(unittest.TestCase):
         self.assertEqual(got["verify"]["ok"], True)
         self.assertEqual(got["sources"][0]["row_check"]["status"], "ok")
         self.assertEqual(got["sources"][0]["row_check"]["current"]["row_sha256"], entry["sources"][0]["row_sha256"])
-        # A note whose digest is not the row's (written on another version of the output).
+        # WHY: a note whose digest is not the row's (written on another version of the output).
         path, case_id = self.database()
         source = MemorySource(**{key: entry["sources"][0][key] for key in ("collection", "kind", "locator", "target_type", "target_id")},
                               row_sha256="0" * 64)
@@ -369,8 +354,6 @@ class CaseMemoryApiTests(unittest.TestCase):
         mismatch = self.client.get(f"/api/runs/{self.run_id}/memory/{other['citation_id']}").json()
         self.assertEqual(mismatch["verify"]["ok"], False)
         self.assertEqual(mismatch["verify"]["warnings"], [{"locator": "/events/9", "type": "hash-mismatch"}])
-
-    # -- 7. the report appendix ------------------------------------------------------------
 
     def test_report_appendix_is_opt_in_and_names_authors_and_levels(self) -> None:
         run_id = _start_run(self.client, self.base, "report")
@@ -408,8 +391,6 @@ class CaseMemoryApiTests(unittest.TestCase):
         without = self.client.post("/api/case-db/report-export", json={"database": str(path), "case_id": case_id})
         self.assertNotIn("case_memory", without.json())
 
-    # -- search ----------------------------------------------------------------------------
-
     def test_search_uses_trigram_and_substring(self) -> None:
         self.written({"kind": "decision", "text": "E: 드라이브로 설계도면을 반출함"})
         trigram = self.client.get(f"/api/runs/{self.run_id}/memory", params={"q": "설계도면"}).json()
@@ -420,15 +401,11 @@ class CaseMemoryApiTests(unittest.TestCase):
         self.assertTrue(short["entries"])
         self.assertEqual(self.client.get(f"/api/runs/{self.run_id}/memory?state=gone").status_code, 422)
 
-    # -- 8. catalog ------------------------------------------------------------------------
-
     def test_catalog_lists_the_memory_actions(self) -> None:
         ids = {action["id"] for action in self.client.get("/api/actions").json()["actions"]}
         self.assertGreaterEqual(
             ids, {"memory-brief", "memory-search", "memory-get", "memory-write", "memory-withdraw", "memory-done", "memory-case"}
         )
-
-    # -- 9. workspace case -----------------------------------------------------------------
 
     def test_workspace_case_merges_linked_runs_read_only(self) -> None:
         with tempfile.TemporaryDirectory() as temp:

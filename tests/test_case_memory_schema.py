@@ -64,7 +64,7 @@ class CaseMemorySchemaTests(unittest.TestCase):
     def test_an_older_case_db_gains_the_tables_twice_safely_and_keeps_its_data(self) -> None:
         self.database.mark_review(case_id="c1", target_type="analysis_row", target_id="a1/0", status="relevant", reviewer="kim")
         with closing(sqlite3.connect(self.path)) as connection:
-            # The DB as it was before this extension existed.
+            # WHY: the DB as it was before this schema extension existed.
             for name in ("case_memory_fts", "case_memory_event", "case_memory_source", "case_memory_entry"):
                 connection.execute(f"DROP TABLE {name}")
             connection.commit()
@@ -239,7 +239,6 @@ class CaseMemoryReplayTests(unittest.TestCase):
                               author="kim")
                 withdrawn = list_entries(connection, case_id, kinds=("hypothesis",))[0]
                 close_entry(connection, case_id, str(withdrawn["citation_id"]), action="withdraw", actor="kim", reason="x")
-            # The replay lists the rows in reverse and lost the first one.
             moved = list(reversed(files["candidates"]))[:-1]
             replay = base / "replay"
             target_db, replay_summary = make_run(replay, moved)
