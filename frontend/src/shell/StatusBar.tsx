@@ -153,9 +153,7 @@ function RunProgress({ run }: { run: RunWithProgress }) {
   const [staleHead, ...staleAge] = stale.split(" · ");
 
   // "런 682636ce… · 완료 · 오류 0", then the run actions as their own group (visual-polish §0).
-  // The bar folds the lower-priority facts first as it narrows (#121 review, shell.css): the plan
-  // line yields with "…" (진행 상세 has it all), then the elapsed time, the heartbeat age, "서버
-  // 재시작" and the run id step aside, so the status, 오류 n and the run's action stay on the bar.
+  // WHY: the bar folds lower-priority facts first (shell.css) so the run's 수집 status, 오류 n and its action stay on it at every width.
   return (
     <div className="status-run" data-testid="status-run">
       <span className="status-group">
@@ -165,7 +163,6 @@ function RunProgress({ run }: { run: RunWithProgress }) {
         <StatusSep className="status-run-id" />
         <StatusBadge status={String(run.status)} />
         {text ? (
-          // The divider rides inside the line, so a line squeezed to nothing leaves no double rule.
           <span className="status-text status-plan" title={text}>
             <span>
               <StatusSep />
@@ -173,7 +170,7 @@ function RunProgress({ run }: { run: RunWithProgress }) {
             </span>
           </span>
         ) : null}
-        {/* A run whose heartbeat stopped is not moving: 응답 없음 replaces its progress bar. */}
+        {/* WHY: a stalled run's frozen progress bar would misstate collection (수집) progress, so 응답 없음 replaces it. */}
         {active && total > 0 && !stale ? (
           <progress
             className="status-progress"

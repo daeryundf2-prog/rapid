@@ -51,8 +51,7 @@ test("workbench shell renders the tree, grid and viewer regions and switches the
   await page.getByRole("menuitemradio", { name: /시스템 설정 따르기/ }).click();
 });
 
-// The status bar (F22, #121 review): with the server's 기록 이름 unset ("미지정") and set to a long
-// name (RAPIDTRIAGE_REVIEWER, mocked through /api/whoami), in every colour mode.
+// WHY: the 기록 이름 every verdict mark records, unset ("미지정") and long (RAPIDTRIAGE_REVIEWER via /api/whoami), in every colour mode (F22).
 const MODES = ["dark", "light", "hc-dark", "hc-light", "cvd", "dim"] as const;
 const ACTORS = [null, "kim.minsu-analyst"] as const;
 
@@ -70,10 +69,11 @@ async function openTimeline(page: Page, actor: string | null, mode = "dark") {
 }
 
 /**
- * The bar's items (the run cell, ContextHint with its divider, 기록 이름, zone, connection) as
- * boxes, and every visible leaf fact cut to its clipping ancestors: no two items overlap, no fact
- * spills out of its item (the run facts drew past their box at 721), and nothing — items, facts,
- * buttons, icons, the connection dot — leaves the bar, which clips sideways (#121 review).
+ * WHY: the run's collection facts (수집 상태, 오류 n) drew past their box at 721 and under 기록 이름
+ * at 390 (#121 review). Measures the bar's items (run cell, ContextHint with its divider, 기록 이름,
+ * zone, connection) and every visible leaf fact cut to its clipping ancestors: no two items overlap,
+ * no fact spills out of its item, and nothing — items, facts, buttons, icons, the connection dot —
+ * leaves the bar, which clips sideways.
  */
 async function barProblems(bar: Locator, width: number): Promise<string[]> {
   const found = await bar.evaluate((el) => {
@@ -89,7 +89,7 @@ async function barProblems(bar: Locator, width: number): Promise<string[]> {
     };
     const hidden = (n: Element) => {
       for (let p: Element | null = n; p && p !== el; p = p.parentElement) {
-        if (getComputedStyle(p).clipPath !== "none") return true; // .visually-hidden text
+        if (getComputedStyle(p).clipPath !== "none") return true;
       }
       return false;
     };
@@ -108,7 +108,6 @@ async function barProblems(bar: Locator, width: number): Promise<string[]> {
         return { item, text: label(n), ...visible(n) };
       })
       .filter((b) => b.right - b.left > 0 && b.height > 0);
-    // Text-less marks (the connection dot, icons) and whole controls must stay on the bar too.
     const marks = [...el.querySelectorAll(".status-dot, svg, button, a, select")]
       .filter((n) => !hidden(n))
       .map((n) => ({ text: label(n), ...n.getBoundingClientRect().toJSON() }))
@@ -151,7 +150,6 @@ for (const actor of ACTORS) {
         await page.setViewportSize({ width, height: 844 });
         await expect(bar.getByTestId("status-connection")).toHaveText("연결됨");
         await expect(bar.getByText("오류 0")).toBeVisible();
-        // Measure with 기록 이름 drawn: the text on wide bars, the person button on phones.
         await expect(bar.getByTestId(width > 720 ? "status-actor" : "status-actor-trigger")).toBeVisible();
         expect(await barProblems(bar, width)).toEqual([]);
       }
@@ -159,10 +157,7 @@ for (const actor of ACTORS) {
   }
 }
 
-// Every run state widens the run cell differently (elapsed time and 취소 while running, "서버
-// 재시작" and 이어서 실행 after a restart, 재시도 after a failure, a written "연결 끊김"): the run's
-// action, its status, 오류 n, 기록 이름, the zone and the connection state stay on the bar at every
-// width; the lower-priority facts step aside first (#121 review P2).
+// WHY: every run state widens the run cell differently, yet its action, 수집 status, 오류 n, 기록 이름, zone and connection stay on the bar at every width (#121 review P2).
 const RUN_STATES = [
   "running",
   "stale",
@@ -172,7 +167,6 @@ const RUN_STATES = [
   "completed",
   "offline",
 ] as const;
-// The review's widths plus each fold step's narrowest and widest bar (481, 720/721, 1023/1024, 1279/1280).
 const RUN_WIDTHS = [360, 390, 430, 480, 481, 600, 720, 721, 768, 800, 1023, 1024, 1279, 1280, 1440];
 
 function mockRun(run: Record<string, unknown>, state: (typeof RUN_STATES)[number]): Record<string, unknown> {
@@ -257,15 +251,14 @@ for (const state of RUN_STATES) {
       if (state === "stale") await expect(bar.getByTestId("status-stale")).toBeVisible();
       await expect(bar.getByText(errors, { exact: true })).toBeVisible();
       const problems = await barProblems(bar, width);
-      // 기록 이름 keeps its label and the start of the name on wide bars (it yields with "…", never
-      // to a bare label).
+      // WHY: 기록 이름 names who records each verdict, so it yields with "…" but never to a bare label.
       if (width > 720) {
         const [label = 0, name = 0] = await bar
           .getByTestId("status-actor")
           .evaluate((n) => [...n.children].map((child) => child.getBoundingClientRect().width));
         if (!(label > 40 && name >= 12)) problems.push(`${width}: 기록 이름 squeezed to ${label}+${name}px`);
       }
-      // "연결 끊김" is written, not a bare red dot, even on the narrowest phone.
+      // WHY: a red dot alone would carry the state by colour only (https://www.w3.org/TR/WCAG21/#use-of-color).
       if (state === "offline") {
         const written = await bar
           .getByTestId("status-connection")
@@ -295,7 +288,6 @@ for (const actor of ACTORS) {
     await expect(trigger).toHaveAttribute("title", new RegExp(`^${text}\\n`));
     await expect(trigger).toHaveAttribute("aria-expanded", "false");
 
-    // Painted, not cut off by the 28px bar: the point at the panel's centre belongs to it.
     const painted = (selector: string) =>
       page.locator(selector).evaluate((n) => {
         const b = n.getBoundingClientRect();
@@ -303,7 +295,6 @@ for (const actor of ACTORS) {
         return hit !== null && n.contains(hit);
       });
 
-    // Keyboard: Enter on the focused button opens the popover, Esc closes it and returns focus.
     await trigger.focus();
     await page.keyboard.press("Enter");
     const popover = page.getByRole("dialog", { name: text });
@@ -320,7 +311,7 @@ for (const actor of ACTORS) {
     await page.keyboard.press("Escape");
     await expect(popover).toBeHidden();
 
-    // The zone menu next to it opens above the bar too.
+    // WHY: the 시간대 menu next to it opens above the bar too.
     await bar.getByTestId("status-tz-menu").getByRole("button").click();
     await expect(page.getByRole("menu")).toBeVisible();
     expect(await painted('[data-testid="status-tz-menu"] [role="menu"]')).toBe(true);

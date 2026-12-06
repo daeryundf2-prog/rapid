@@ -33,9 +33,10 @@ export function serverActorText(who: Whoami | undefined): { text: string; title:
 }
 
 /**
- * Asked once per mount; a failed request (401, offline) shows nothing. Wide bars show the text
- * (it yields with an ellipsis, the tooltip keeps the whole name); on phones (≤720 px, F22) it
- * folds into a person button named "기록 이름 …" whose popover shows the name and what it means.
+ * WHY: the name every verdict mark, note and report records (its provenance) must stay findable at
+ * every width. Asked once per mount; a failed request (401, offline) shows nothing. Wide bars show
+ * the text (it yields with an ellipsis, the tooltip keeps the whole name); on phones (≤720 px, F22)
+ * it folds into a person button named "기록 이름 …" whose popover shows the name and what it means.
  */
 export function ServerActor() {
   const [who, setWho] = useState<Whoami>();
@@ -58,7 +59,7 @@ export function ServerActor() {
   const tooltip = `${label.text}\n${label.title}`;
   return (
     <>
-      {/* "기록 이름" stays whole; only the name yields with "…" (#121 review), the tooltip keeps it. */}
+      {/* WHY: "기록 이름" stays whole and only the recorded name of each verdict yields with "…"; the tooltip keeps it. */}
       <span className="status-actor" data-testid="status-actor" title={tooltip}>
         <span>기록 이름 </span>
         <span className="status-actor-value">

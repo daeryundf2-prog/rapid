@@ -78,7 +78,7 @@ export const ICON_PATHS = {
   ],
   more: ["M5 12h.01M12 12h.01M19 12h.01"],
   keyboard: ["M2 6h20v12H2z", "M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"],
-  /** Lucide user: the recorded name folded into the status bar on phones (F22). */
+  /** WHY: Lucide user stands for the name each verdict records, folded into the status bar on phones (F22). */
   user: [circle(12, 7, 4), "M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"],
   /** Lucide panel-right-open: the collapsed viewer rail (review #19). */
   "panel-right-open": [

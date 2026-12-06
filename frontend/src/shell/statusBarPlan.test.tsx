@@ -109,7 +109,6 @@ describe("status bar plan progress (R4 V1)", () => {
     const stale = screen.getByTestId("status-stale");
     expect(stale.textContent).toBe("응답 없음 · 마지막 신호 2분 전");
     expect(stale.getAttribute("title")).toBe("응답 없음 · 마지막 신호 2분 전");
-    // The age is the part that folds away below 1280 px (shell.css .status-stale-age).
     expect(stale.querySelector(".status-stale-age")?.textContent).toBe(" · 마지막 신호 2분 전");
     expect(screen.queryByRole("progressbar")).toBeNull();
     expect(screen.getByTestId("run-plan-open")).toBeTruthy();

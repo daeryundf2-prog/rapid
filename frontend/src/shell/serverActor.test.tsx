@@ -28,7 +28,7 @@ describe("server actor in the status bar", () => {
     const fetchMock = renderWith({ actor: "kim", source: "token", per_user_tokens: true });
     const label = await screen.findByTestId("status-actor");
     expect(label.textContent).toBe("기록 이름 kim");
-    // Only the name yields with "…" on a tight bar; "기록 이름" stays whole (#121 review P2).
+    // WHY: only the name each verdict records yields with "…" on a tight bar; "기록 이름" stays whole (#121 review P2).
     expect(label.querySelector(".status-actor-value")?.textContent).toBe("kim");
     expect(label.getAttribute("title")).toBe(
       "기록 이름 kim\n내 토큰의 이름입니다. 검토 표시·메모·북마크·보고서에 이 이름이 남습니다.",

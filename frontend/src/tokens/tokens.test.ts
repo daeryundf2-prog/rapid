@@ -97,8 +97,7 @@ describe("colour modes", () => {
     expect([...new Set(failing(print16, "print"))]).toEqual(["badge info text"]);
     const hit = (contrastChecks(themes.dim, "dim") as Check[]).find((c) => c.label.startsWith("search hit"));
     expect(hit?.ratio).toBeGreaterThan(5);
-    // Review #109 follow-up: a transparent 12% badge tint over a hovered row (surface-2) or a
-    // selected row fell under the minimum in light, 저조도 and both high-contrast modes.
+    // WHY: a transparent 12% badge tint over a hovered (surface-2) or selected row fell under the text minimum (https://www.w3.org/TR/WCAG21/#contrast-minimum) in light, 저조도 and both high-contrast modes (review #109 follow-up).
     const transparent = (vars: Record<string, string> = {}) => ({
       ...vars,
       ...Object.fromEntries(
