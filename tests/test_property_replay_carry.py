@@ -78,7 +78,12 @@ class ReplayCarryProperties(unittest.TestCase):
             )
             count = len(decisions)
             expected = {"found": count, "carried": count, "not_carried": 0}
-            self.assertEqual(record["summary"], {"case_db_marks": expected, "case_bookmarks": expected}, record)
+            no_memory = {"found": 0, "carried": 0, "not_carried": 0}
+            self.assertEqual(
+                record["summary"],
+                {"case_db_marks": expected, "case_bookmarks": expected, "case_memory": no_memory},
+                record,
+            )
 
             with closing(sqlite3.connect(replay / CASE_DB_FILE_NAME)) as connection:
                 stored = connection.execute("SELECT target_id, status, include_in_report, note, tags_json FROM review_mark").fetchall()
