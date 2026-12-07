@@ -90,6 +90,14 @@ export async function cancelAnalysisJob(
   await queryClient.invalidateQueries({ queryKey: analysesQueryKey(runId) });
 }
 
+/**
+ * WHY: a finished image run builds its search index as an analysis job too; it has no results page
+ * here, so the newest job opened "알 수 없는 분석 작업" on real evidence.
+ */
+function shownAnalyses(runId: string | null) {
+  return analysesFor(runId).filter((job) => nodeOfKind(job.kind));
+}
+
 /** Open a node's results on one job in 탐색 (`#/case/{run}/explore/analysis/{node}?id=`). */
 export function openAnalysis(runId: string, kind: string, analysisId?: string): void {
   const node = nodeOfKind(kind)?.id ?? kind;
@@ -146,11 +154,11 @@ export function analysisCommands(queryClient: QueryClient): Command[] {
       icon: "list",
       disabledReason: (ctx) => {
         if (!ctx.runId) return NO_RUN_REASON;
-        return analysesFor(ctx.runId).length ? undefined : NO_ANALYSIS_REASON;
+        return shownAnalyses(ctx.runId).length ? undefined : NO_ANALYSIS_REASON;
       },
       run: (ctx) => {
         // The newest COMPLETED job (its rows are final); else the running one; else the newest.
-        const jobs = analysesFor(ctx.runId);
+        const jobs = shownAnalyses(ctx.runId);
         const last = jobs.find((job) => job.status === "completed") ?? jobs.find(isAnalysisActive) ?? jobs[0];
         if (!ctx.runId || !last) return;
         openAnalysis(ctx.runId, last.kind, last.analysis_id);
