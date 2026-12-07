@@ -1,4 +1,4 @@
-"""``view=list``: the lean listing pages the console grid reads (``/artifacts``, ``/files``, ``/timeline``).
+"""``view=list``: the lean listing pages the console grid reads (``/artifacts``, ``/files``, ``/timeline``, ``/indicators``).
 
 A default listing page carries every row's whole ``details`` and the output's page-level
 blocks: on a case with about a million artifacts one ``GET /artifacts?limit=100`` was many MB, mostly

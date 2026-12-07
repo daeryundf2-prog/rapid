@@ -1232,13 +1232,14 @@ def build_runs_router(
         offset: int = Query(0, ge=0),
         limit: int = Query(0, ge=0, le=1000),
         cursor: str | None = Query(default=None),
+        view: str | None = Query(default=None),
         applied_filters: dict[str, list[str]] = Depends(strict_query_filters),
     ) -> dict[str, object]:
         """Paged indicators; no row filters (an undeclared query parameter is a Korean 422)."""
+        list_view = parse_view(view)
         payload = get_named_output(store, run_id, "indicators")
-        return with_applied_filters(
-            paginate_payload(payload, "indicators", offset=offset, limit=limit, cursor=cursor), applied_filters
-        )
+        page = paginate_payload(payload, "indicators", offset=offset, limit=limit, cursor=cursor)
+        return with_applied_filters(project_page(page, "indicators") if list_view else page, applied_filters)
 
 
     @router.get("/api/runs/{run_id}/indicators/ti-enrichment")

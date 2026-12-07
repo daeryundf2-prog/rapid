@@ -173,12 +173,17 @@ def replace_keeping_size_and_mtime(path: Path, data: bytes) -> None:
 class ReviewRun:
     """One imported run: timeline, files and one JSONL-backed artifact kind, written as given."""
 
-    def __init__(self, base: Path, *, timeline: bytes, files: bytes, jsonl: bytes | None = None) -> None:
+    def __init__(
+        self, base: Path, *, timeline: bytes, files: bytes, jsonl: bytes | None = None, indicators: bytes | None = None
+    ) -> None:
         self.dir = base / "run"
         self.dir.mkdir()
         self.paths = {"timeline": self.dir / "rapidtriage-timeline.json", "files": self.dir / "rapidtriage-files.json"}
         self.paths["timeline"].write_bytes(timeline)
         self.paths["files"].write_bytes(files)
+        if indicators is not None:
+            self.paths["indicators"] = self.dir / "rapidtriage-indicators.json"
+            self.paths["indicators"].write_bytes(indicators)
         self.records = self.dir / f"{KIND}.jsonl"
         self.records.write_bytes(jsonl if jsonl is not None else b"".join(json.dumps(make_artifact(i)).encode() + b"\n" for i in range(9)))
         kind_path = self.dir / f"artifacts_{KIND}.json"
@@ -673,6 +678,34 @@ class ListViewDisclosureTests(unittest.TestCase):
                     self.assertTrue(key in lean or key in omitted, (endpoint, key))
                 for name in full["pagination"]:  # type: ignore[index]
                     self.assertTrue(name in lean["pagination"] or f"pagination.{name}" in omitted, (endpoint, name))  # type: ignore[index]
+
+    def test_indicator_pages_keep_every_row_and_name_the_page_blocks_left_out(self) -> None:
+        clear_caches()
+        self.addCleanup(clear_caches)
+        indicators = {
+            "command": "indicators",
+            "indicators": [
+                {"value": f"198.51.100.{index}", "sources": [{"output": "docs", "pointer": f"/documents/{index}"}]}
+                for index in range(5)
+            ],
+            "ioc_ti_enrichment_manifest": {"entries": [{"value": "198.51.100.0", "feeds": []}]},
+        }
+        with tempfile.TemporaryDirectory() as temp:
+            run = ReviewRun(
+                Path(temp),
+                timeline=encode({"command": "timeline", "events": make_events(6)}),
+                files=encode(make_files(4)),
+                indicators=encode(indicators),
+            )
+            full = run.get("indicators", "limit=3")[1]
+            lean = run.get("indicators", "limit=3&view=list")[1]
+            self.assertEqual(lean["indicators"], full["indicators"])  # type: ignore[index]
+            self.assertEqual(len(lean["indicators"]), 3)  # type: ignore[index]
+            self.assertEqual(lean["pagination"]["total"], 5)  # type: ignore[index]
+            self.assertIn("ioc_ti_enrichment_manifest", full)  # type: ignore[operator]
+            self.assertNotIn("ioc_ti_enrichment_manifest", lean)  # type: ignore[operator]
+            self.assertIn("ioc_ti_enrichment_manifest", lean["view_omitted"])  # type: ignore[index]
+            self.assertEqual(run.get("indicators", "limit=3&view=grid")[0], 422)
 
 
 @unittest.skipUnless(HAS_FASTAPI, "fastapi is required for API tests")
