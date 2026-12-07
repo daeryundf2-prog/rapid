@@ -421,7 +421,9 @@ def replay_engine_differences(
             recorded_sha = entry.get("executed_sha256", None if reused else entry.get("sha256"))
             if recorded_engine == "rust" and source in ("files-profile", "reused-files-profile") and not recorded_sha:
                 parts.append("결과 생성 빌드 확인 불가 (기록 SHA-256 없음)")
-            elif recorded_sha != present.get("sha256") and (recorded_engine == "rust" or (current_engine == "rust" and not reused)):
+            elif recorded_sha != present.get("sha256") and (
+                recorded_engine in ("rust", "mixed") or (current_engine in ("rust", "mixed") and not reused)
+            ):
                 parts.append(f"빌드 SHA-256 기록 {_short_sha256(recorded_sha)}, 현재 {_short_sha256(present.get('sha256'))}")
         if current_package is not None and isinstance(entry.get("row_builds"), list):
             for key, label in (("package_source_sha256", "패키지 SHA-256"), ("python_version", "Python")):

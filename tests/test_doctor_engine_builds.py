@@ -45,7 +45,7 @@ class DoctorEngineBuildTests(unittest.TestCase):
         self.assertEqual((ntfs["path"], ntfs["built"], ntfs["loaded"]), (str(foreign), True, False))
         self.assertIsNone(ntfs["build_commit"])
         self.assertIsNone(ntfs["commit_matches"])
-        self.assertEqual(len(audit), 7)
+        self.assertEqual(len(audit), 8)
         self.assertNotIn("build_commit", audit[0])
 
     def test_indicator_worker_probe_matches_opt_in_and_supports_legacy_builds(self):
