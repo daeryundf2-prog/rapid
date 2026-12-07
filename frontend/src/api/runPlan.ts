@@ -136,7 +136,7 @@ export interface PreviewGroup {
   label: string;
   default_on: boolean;
   skippable: boolean;
-  tasks: Array<{ id: string; label: string }>;
+  tasks: Array<{ id: string; label: string; default_on?: boolean }>;
 }
 
 export interface RunPlanPreview {

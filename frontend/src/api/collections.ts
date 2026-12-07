@@ -158,7 +158,7 @@ async function jsonPaged(
   const meta: Record<string, unknown> = {};
   // Files rows are joined with the newest NTFS-meta analysis; `null` = never ran (absent = old server).
   if ("ntfs_join" in payload) meta.ntfs_join = payload.ntfs_join;
-  // Files pages (parser-quality r2): candidates vs. every scanned file (`scope=inventory`).
+  // WHY: files pages count candidates and scanned non-candidates (`scope=inventory`) separately (docs/rapidtriage-output-schemas.md).
   for (const key of ["scope", "inventory_count", "candidate_count"] as const) {
     if (key in payload) meta[key] = payload[key];
   }
@@ -258,9 +258,9 @@ export const fetchFilesPage = (
 };
 
 /**
- * Route `category=` value of the files inventory (parser-quality r2): `inventory` = every scanned
- * file (`GET /files?scope=inventory`), `inventory:<id>` = one category of it (`other` = files
- * outside the selected scan categories). Any other value is a candidates category.
+ * WHY: the files inventory route value follows the API's `scope=inventory` list
+ * (docs/rapidtriage-output-schemas.md): `inventory` = scanned non-candidates, `inventory:<id>` =
+ * one category of those rows. Any other value is a candidates category.
  */
 export const FILES_INVENTORY = "inventory";
 

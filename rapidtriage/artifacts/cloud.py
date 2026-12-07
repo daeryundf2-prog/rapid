@@ -1570,12 +1570,6 @@ def extract_google_location_rows(payload: object) -> list[Mapping[str, object]]:
     return []
 
 
-def extract_list_rows(payload: object) -> list[Mapping[str, object]]:
-    if isinstance(payload, list):
-        return [item for item in payload if isinstance(item, Mapping)]
-    return []
-
-
 def extract_list_or_single_rows(payload: object) -> list[Mapping[str, object]]:
     if isinstance(payload, list):
         return [item for item in payload if isinstance(item, Mapping)]

@@ -51,6 +51,7 @@ from ...core.ntfs_volume import (  # noqa: F401 - re-exported (moved to core in 
     parse_volume_record,
     read_volume_information,
 )
+from .._shared import read_prefix
 from .._walk import iter_evidence_paths
 from .common import isoformat_from_timestamp, iter_windows_user_homes
 
@@ -292,14 +293,6 @@ class _Counter:
 # ---------------------------------------------------------------------------
 # Shared helpers
 # ---------------------------------------------------------------------------
-
-
-def read_prefix(path: Path, limit: int) -> bytes:
-    try:
-        with path.open("rb") as handle:
-            return handle.read(limit)
-    except OSError:
-        return b""
 
 
 def file_size(path: Path) -> int | None:

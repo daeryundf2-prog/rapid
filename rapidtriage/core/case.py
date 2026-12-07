@@ -673,20 +673,6 @@ def normalize_tags(tags: object) -> list[str]:
     return normalized
 
 
-def next_bookmark_id(bookmarks: list[object]) -> str:
-    existing = {
-        str(item.get("bookmark_id"))
-        for item in bookmarks
-        if isinstance(item, dict) and item.get("bookmark_id")
-    }
-    index = 1
-    while True:
-        candidate = f"bookmark-{index:04d}"
-        if candidate not in existing:
-            return candidate
-        index += 1
-
-
 def build_bookmark_reference(
     *,
     source_command: str,

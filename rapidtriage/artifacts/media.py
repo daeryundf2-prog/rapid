@@ -15,8 +15,13 @@ import sys
 import threading
 import time
 from collections import Counter, OrderedDict
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from functools import cache
+from itertools import islice
 from pathlib import Path
+from types import ModuleType
 
 from ._walk import sorted_evidence_files
 
@@ -30,17 +35,26 @@ try:
 except ImportError:
     Image = None  # type: ignore[assignment]
 
-from ..core import collection_index
-from ..core.collection_index import read_current_head
+from ..core import collection_index, mediascan_engine
+from ..core.collection_index import native_file_handle, read_current_head
 from ..core.forensic_accuracy import build_accuracy_gate
-from ..core.hash_cache import compute_hashes_fresh
+from ..core.hash_cache import (
+    HASH_ALGORITHMS,
+    PrefetchedHashes,
+    compute_hashes_cached,
+    compute_hashes_fresh,
+    prefetch_hashes,
+)
 from ..core.image_io import (
+    IMAGE_MAX_PIXELS,
+    IMAGE_MAX_SOURCE_BYTES,
     PILLOW_HEADER_ONLY_FORMATS,
     PILLOW_OPEN_FORMATS,
     imread_unicode_safe,
     webp_size_from_prefix,
 )
 from ..core.models import ArtifactRecord
+from ..core.native_engines import warn_auto_fallback
 from ..core.source_bytes import changed_source_record, named_as_source, source_copy
 from ..core.submission import compute_hashes
 
@@ -69,8 +83,10 @@ def open_evidence_image(image_module, path):
 
 
 def decode_pixel_limit(image_module) -> int:
-    """IMAGE_DECODE_MAX_PIXELS, or Pillow's own MAX_IMAGE_PIXELS when lower (as thumbnail.py)."""
-    limit = IMAGE_DECODE_MAX_PIXELS
+    """IMAGE_MAX_PIXELS (image_io, shared with the thumbnail endpoint), or Pillow's own
+    MAX_IMAGE_PIXELS when lower: a 160 KB palette PNG of 15000×11000 otherwise costs ~1.5 GB
+    per decode."""
+    limit = IMAGE_MAX_PIXELS
     if image_module.MAX_IMAGE_PIXELS:
         limit = min(limit, int(image_module.MAX_IMAGE_PIXELS))
     return limit
@@ -121,7 +137,7 @@ def pixel_limit_reason(size: tuple[int, int] | None) -> str:
     if size is None:
         return ""
     width, height = size
-    limit = decode_pixel_limit(image_module) if image_module is not None else IMAGE_DECODE_MAX_PIXELS
+    limit = decode_pixel_limit(image_module) if image_module is not None else IMAGE_MAX_PIXELS
     if width * height <= limit:
         return ""
     return (
@@ -131,6 +147,8 @@ def pixel_limit_reason(size: tuple[int, int] | None) -> str:
 
 
 PARSER_VERSION = "media-image-v6"  # v6: derived color_signature (rgb-mean-2x2)
+# WHY: media checkpoints must refresh WebP evidence decoded without Pillow.
+DERIVED_SEMANTICS_VERSION = "media-derived-v3"
 IMAGE_EXTENSIONS = {
     ".jpg",
     ".jpeg",
@@ -171,9 +189,6 @@ EXTENSION_FORMATS = {
 FORMAT_FAMILIES = {"heic": "heif", "heif": "heif"}
 # Formats the bundled decoders (OpenCV, Pillow fallback) can turn into pixels.
 DECODABLE_IMAGE_FORMATS = {"jpeg", "png", "bmp", "gif", "tiff", "webp"}
-# Decoded-pixel ceiling for records and previews (memory guard; thumbnail.THUMBNAIL_MAX_PIXELS):
-# a 160 KB palette PNG of 15000×11000 otherwise costs ~1.5 GB per decode.
-IMAGE_DECODE_MAX_PIXELS = 64_000_000
 PIXEL_INTEGRITY_NOT_CHECKED = "픽셀 무결성(손상 여부)은 검사하지 않았습니다."
 # Images read where neither OpenCV nor Pillow is installed (web-only install before Pillow was in
 # the [web] extra): metadata only — and pixel integrity unknown, not "undamaged".
@@ -327,7 +342,8 @@ class PillowMatrix:
 
     def tolist(self) -> list[object]:
         width, height = self.image.size
-        pixels = list(self.image.getdata())
+        flattened = getattr(self.image, "get_flattened_data", None)
+        pixels = list(flattened() if flattened is not None else self.image.getdata())
         rows: list[object] = []
         for y in range(height):
             start = y * width
@@ -401,35 +417,130 @@ if cv2 is None:
     cv2 = PillowCv2Compat()  # type: ignore[assignment]
 
 
+EVIDENCE_MEDIA_HASH_ALGORITHMS = ("md5", "sha256")
+MEDIA_HASH_ALGORITHMS_BY_PROFILE = {"evidence": EVIDENCE_MEDIA_HASH_ALGORITHMS, "full": HASH_ALGORITHMS}
+MEDIA_HASH_PROFILES = tuple(MEDIA_HASH_ALGORITHMS_BY_PROFILE)
+MEDIA_HASH_WORKERS = 4
+AV_EXTENSIONS = VIDEO_EXTENSIONS | AUDIO_EXTENSIONS
+MEDIA_EXTENSIONS = IMAGE_EXTENSIONS | PSD_EXTENSIONS | AV_EXTENSIONS
+
+
+def media_hash_algorithms(path: Path, profile: str) -> tuple[str, ...]:
+    if path.suffix.lower() in AUDIO_EXTENSIONS:
+        return HASH_ALGORITHMS
+    return MEDIA_HASH_ALGORITHMS_BY_PROFILE[profile]
+
+
+class _MediaHashQueue:
+    def __init__(self, pool: ThreadPoolExecutor, profile: str) -> None:
+        if profile not in MEDIA_HASH_PROFILES:
+            raise ValueError(f"Unknown media hash profile: {profile}")
+        self.pool = pool
+        self.profile = profile
+        # WHY: Windows Path equality folds case even where differently cased evidence files coexist.
+        self.jobs: dict[str, PrefetchedHashes | None] = {}
+
+    def hashes(self, path: Path, *, sidecar: bool = False) -> dict[str, str]:
+        algorithms = HASH_ALGORITHMS if sidecar else media_hash_algorithms(path, self.profile)
+        return compute_hashes_cached(path, algorithms=algorithms, prefetched=self.jobs.get(str(path)))
+
+    def ordered(self, paths: Iterable[Path], posters: set[Path]) -> Iterator[tuple[Path, dict[str, str]]]:
+        for path in self.ordered_paths(paths, {str(poster) for poster in posters}):
+            yield path, self.hashes(path)
+
+    def ordered_paths(self, paths: Iterable[Path], posters: set[str]) -> Iterator[Path]:
+        sources = iter(paths)
+        while batch := list(islice(sources, MEDIA_HASH_WORKERS * 8)):
+            for path in batch:
+                algorithms = HASH_ALGORITHMS if str(path) in posters else media_hash_algorithms(path, self.profile)
+                self.jobs[str(path)] = prefetch_hashes(path, self.pool, algorithms)
+            yield from batch
+            self.jobs.clear()
+
+
+@contextlib.contextmanager
+def _media_hash_queue(profile: str) -> Iterator[_MediaHashQueue]:
+    pool = ThreadPoolExecutor(max_workers=MEDIA_HASH_WORKERS)
+    try:
+        yield _MediaHashQueue(pool, profile)
+    finally:
+        # WHY: On early close, queued evidence reads would compute digests no caller will consume.
+        pool.shutdown(cancel_futures=True)
+
+
+def iter_media_hashes(
+    paths: Iterable[Path], *, media_hash_profile: str = "evidence"
+) -> Iterator[tuple[Path, dict[str, str]]]:
+    """Read each source once for its digests, yielding in caller order."""
+    with _media_hash_queue(media_hash_profile) as queue:
+        yield from queue.ordered(paths, set())
+
+
 class MediaImageProvider:
     collector_kind = "media-image"
     name = "media-image-artifacts"
     description = "Image inventory with dimensions, hashes, perceptual hash, OCR queue hints, and similarity buckets"
     target_platform = "any"
 
+    def __init__(self, media_hash_profile: str = "evidence") -> None:
+        if media_hash_profile not in MEDIA_HASH_PROFILES:
+            raise ValueError(f"Unknown media hash profile: {media_hash_profile}")
+        self.media_hash_profile = media_hash_profile
+        self.options_key = f"media-hash-profile={media_hash_profile}"
+
+    def with_options(self, *, media_hash_profile: str) -> MediaImageProvider:
+        return MediaImageProvider(media_hash_profile)
+
     def supported(self) -> bool:
         return True
 
     def collect(self, root: Path) -> Iterable[ArtifactRecord]:
         clear_sibling_stems_cache()  # folder listings never outlive one collection run
-        for path in sorted_evidence_files(root):
-            suffix = path.suffix.lower()
-            if suffix in IMAGE_EXTENSIONS or suffix in PSD_EXTENSIONS:
-                yield build_image_record(path)
-            elif suffix in VIDEO_EXTENSIONS:
-                yield build_media_av_record(path, media_kind="video")
-            elif suffix in AUDIO_EXTENSIONS:
-                yield build_media_av_record(path, media_kind="audio")
+        paths = [path for path in sorted_evidence_files(root.absolute()) if path.suffix.lower() in MEDIA_EXTENSIONS]
+        if self.media_hash_profile != "full":
+            paths.sort(key=lambda path: (str(path).lower(), str(path)))
+        # WHY: A poster that also has an image row needs both digest sets from a single read.
+        images = {str(path) for path in paths if path.suffix.lower() in IMAGE_EXTENSIONS}
+        posters = {
+            str(candidate)
+            for path in paths if path.suffix.lower() in AV_EXTENSIONS
+            for candidate in media_preview_candidates(path) if str(candidate) in images
+        }
+        with _media_hash_queue(self.media_hash_profile) as queue:
+            for path in queue.ordered_paths(paths, posters):
+                suffix = path.suffix.lower()
+                if suffix in AV_EXTENSIONS:
+                    kind = "video" if suffix in VIDEO_EXTENSIONS else "audio"
+                    yield build_media_av_record(
+                        path,
+                        media_kind=kind,
+                        # WHY: The listed alias determines digest policy; cache accesses must stay serial.
+                        source_hashes=lambda _, source=path: queue.hashes(source),
+                        preview_hashes=lambda poster: queue.hashes(poster, sidecar=True),
+                        media_hash_profile=self.media_hash_profile,
+                    )
+                else:
+                    yield build_image_record(path, hashes=queue.hashes(path), media_hash_profile=self.media_hash_profile)
 
 
-def build_media_av_record(path: Path, *, media_kind: str) -> ArtifactRecord:
+def build_media_av_record(
+    path: Path, *, media_kind: str, hashes: dict[str, str] | None = None,
+    preview_hashes: Callable[[Path], dict[str, str]] | None = None,
+    source_hashes: Callable[[Path], dict[str, str]] = compute_hashes,
+    media_hash_profile: str = "full",
+) -> ArtifactRecord:
     resolved = path.resolve()
     stat_result = resolved.stat()
-    transcript_sidecars = find_transcript_sidecars(resolved)
+
+    source_sha256 = hashes["sha256"] if hashes is not None else None
+    transcript_sidecars = find_transcript_sidecars(resolved, source_sha256=source_sha256, source_hashes=source_hashes)
     transcript_cues = [cue for sidecar in transcript_sidecars for cue in sidecar.get("cue_samples", [])]
     container_profile = media_container_profile(resolved, media_kind=media_kind)
-    preview_sidecars = find_media_preview_sidecars(resolved)
-    codec_metadata_sidecars = find_codec_metadata_sidecars(resolved)
+    preview_sidecars = find_media_preview_sidecars(
+        resolved, source_sha256=source_sha256, source_hashes=source_hashes,
+        preview_hashes=preview_hashes, media_hash_profile=media_hash_profile,
+    )
+    codec_metadata_sidecars = find_codec_metadata_sidecars(resolved, source_sha256=source_sha256, source_hashes=source_hashes)
     waveform_preview = build_waveform_preview(resolved, container_profile) if media_kind == "audio" else {"status": "not-applicable"}
     details: dict[str, object] = {
         "parser": "media-image",
@@ -439,7 +550,7 @@ def build_media_av_record(path: Path, *, media_kind: str) -> ArtifactRecord:
         "source_size": stat_result.st_size,
         "entry_name": resolved.name,
         "media_kind": media_kind,
-        "hashes": compute_hashes(resolved),
+        "hashes": hashes if hashes is not None else source_hashes(resolved),
         # Host mtime of the acquired copy, not an artifact event (never a timeline time).
         "source_file_mtime": iso_utc_from_epoch(stat_result.st_mtime),
         "parser_confidence": 0.62,
@@ -573,25 +684,31 @@ def read_prefix(path: Path, limit: int) -> bytes:
         return b""
 
 
-def find_media_preview_sidecars(path: Path) -> list[dict[str, object]]:
-    candidates: list[Path] = []
+def media_preview_candidates(path: Path) -> Iterator[Path]:
     for suffix in (".jpg", ".jpeg", ".png", ".webp"):
-        candidates.append(path.with_suffix(path.suffix + suffix))
-        candidates.append(path.with_suffix(suffix))
-        candidates.append(path.parent / f"{path.stem}.thumbnail{suffix}")
-        candidates.append(path.parent / f"{path.stem}.poster{suffix}")
+        yield path.with_suffix(path.suffix + suffix)
+        yield path.with_suffix(suffix)
+        yield path.parent / f"{path.stem}.thumbnail{suffix}"
+        yield path.parent / f"{path.stem}.poster{suffix}"
+
+
+def find_media_preview_sidecars(
+    path: Path, *, source_sha256: str | None = None, source_hashes: Callable[[Path], dict[str, str]] = compute_hashes,
+    preview_hashes: Callable[[Path], dict[str, str]] | None = None,
+    media_hash_profile: str = "full",
+) -> list[dict[str, object]]:
     sidecars: list[dict[str, object]] = []
-    seen: set[Path] = set()
-    for candidate in candidates:
-        if candidate in seen or not candidate.is_file():
+    seen: set[str] = set()
+    for candidate in media_preview_candidates(path):
+        if str(candidate) in seen or not candidate.is_file():
             continue
-        seen.add(candidate)
-        image_profile = preview_image_profile(candidate)
+        seen.add(str(candidate))
+        image_profile = preview_image_profile(candidate, capped=media_hash_profile == "evidence")
         sidecars.append(
             {
                 "path": str(candidate.resolve()),
-                "source_sha256": compute_hashes(path).get("sha256", ""),
-                "sidecar_hashes": compute_hashes(candidate),
+                "source_sha256": source_sha256 or source_hashes(path)["sha256"],
+                "sidecar_hashes": (preview_hashes or compute_hashes)(candidate),
                 "format": candidate.suffix.lower().lstrip("."),
                 "size": candidate.stat().st_size,
                 "image_profile": image_profile,
@@ -601,53 +718,95 @@ def find_media_preview_sidecars(path: Path) -> list[dict[str, object]]:
     return sidecars
 
 
-def preview_image_profile(path: Path) -> dict[str, object]:
+def image_header_profile(path: Path, *, source_size: int, capped: bool, load_pixels: bool) -> dict[str, object]:
+    """Dimensions (and, with ``load_pixels``, a full decode) of an image within the memory guard.
+
+    Every profile checks the header's pixel count before Pillow opens the file (a small file can
+    hold a huge canvas; Pillow's WebP opener commits it on open) and opens only the formats Rapid
+    decodes. ``capped`` (the evidence media hash profile) adds the source byte cap and reports
+    either limit as ``skipped-too-large``; uncapped (full) keeps ``pixel-limit`` /
+    ``pillow-unavailable``.
+    """
     profile: dict[str, object] = {
-        "decoded": False,
-        "width": None,
-        "height": None,
-        "parse_status": "not-decoded",
+        "decoded": False, "width": None, "height": None, "parse_status": "skipped-dimensions-unverified",
     }
-    image_module = pillow_image()
-    if image_module is None:
-        profile["parse_status"] = "pillow-unavailable"
+    if capped and source_size > IMAGE_MAX_SOURCE_BYTES:
+        profile.update(parse_status="skipped-too-large", reason=f"Source exceeds the {IMAGE_MAX_SOURCE_BYTES} byte limit")
+        if size := header_pixel_size(path):
+            profile.update(width=size[0], height=size[1])
         return profile
-    if pixels_over_ceiling(path, image_module):
-        profile["parse_status"] = "pixel-limit"
-        profile["width"], profile["height"] = header_pixel_size(path) or (None, None)
+    image_module = pillow_image()
+    header_size = header_pixel_size(path)
+    pixel_limit = decode_pixel_limit(image_module) if image_module is not None else IMAGE_MAX_PIXELS
+    over_limit = "skipped-too-large" if capped else "pixel-limit"
+    if header_size is not None:
+        width, height = header_size
+        profile.update(width=width, height=height)
+        if width * height > pixel_limit:
+            profile.update(parse_status=over_limit, reason=f"Image header exceeds the {pixel_limit} pixel limit")
+            return profile
+    if image_module is None:
+        if header_size is not None and not load_pixels and image_decoder_available():
+            profile["parse_status"] = "header-read"
+            return profile
+        if not capped:
+            profile["parse_status"] = "pillow-unavailable"
+        profile.setdefault("reason", "Cannot verify image dimensions because Pillow is not installed")
         return profile
     try:
         with open_evidence_image(image_module, path) as image:
-            profile.update(
-                {
-                    "decoded": True,
-                    "width": int(image.width),
-                    "height": int(image.height),
-                    "mode": image.mode,
-                    "parse_status": "decoded",
-                }
-            )
-    except Exception as exc:  # incl. DecompressionBombError: one sidecar never stops the video record
-        profile["parse_status"] = "decode-failed"
-        profile["error"] = str(exc)[:120]
+            profile.update(width=int(image.width), height=int(image.height), mode=image.mode)
+            if image.width * image.height > pixel_limit:
+                profile.update(parse_status=over_limit, reason=f"Image header exceeds the {pixel_limit} pixel limit")
+            elif load_pixels:
+                image.load()
+                profile.update(decoded=True, parse_status="decoded")
+            else:
+                profile["parse_status"] = "header-read"
+    except (image_module.DecompressionBombError, image_module.DecompressionBombWarning):
+        profile.update(parse_status=over_limit, reason="Image exceeds the header reader's pixel limit")
+    except Exception as exc:  # WHY: An unreadable sidecar does not invalidate the primary video evidence.
+        profile.update(parse_status="decode-failed", error=str(exc)[:120])
     return profile
 
 
-def find_codec_metadata_sidecars(path: Path) -> list[dict[str, object]]:
-    candidates: list[Path] = []
-    for suffix in (".ffprobe.json", ".mediainfo.json", ".media.json", ".codec.json"):
-        candidates.append(path.with_suffix(path.suffix + suffix))
-        candidates.append(path.with_suffix(suffix))
+def preview_image_profile(path: Path, *, capped: bool = True) -> dict[str, object]:
+    return image_header_profile(path, source_size=path.stat().st_size, capped=capped, load_pixels=True)
+
+
+TRANSCRIPT_SUFFIXES = (".srt", ".vtt", ".txt", ".transcript.txt")
+CODEC_METADATA_SUFFIXES = (".ffprobe.json", ".mediainfo.json", ".media.json", ".codec.json")
+
+
+def av_metadata_candidates(path: Path, suffixes: tuple[str, ...]) -> Iterator[Path]:
+    for suffix in suffixes:
+        yield path.with_suffix(path.suffix + suffix)
+        yield path.with_suffix(suffix)
+
+
+def media_sidecar_candidates(path: Path) -> Iterator[Path]:
+    if path.suffix.lower() in AV_EXTENSIONS:
+        yield from media_preview_candidates(path)
+        yield from av_metadata_candidates(path, TRANSCRIPT_SUFFIXES)
+        yield from av_metadata_candidates(path, CODEC_METADATA_SUFFIXES)
+    else:
+        yield from ocr_sidecar_candidates(path)
+        yield from translation_sidecar_candidates(path)
+
+
+def find_codec_metadata_sidecars(
+    path: Path, *, source_sha256: str | None = None, source_hashes: Callable[[Path], dict[str, str]] = compute_hashes,
+) -> list[dict[str, object]]:
     sidecars: list[dict[str, object]] = []
     seen: set[Path] = set()
-    for candidate in candidates:
+    for candidate in av_metadata_candidates(path, CODEC_METADATA_SUFFIXES):
         if candidate in seen or not candidate.is_file():
             continue
         seen.add(candidate)
         payload, parse_status, error = read_codec_metadata_payload(candidate)
         sidecar: dict[str, object] = {
             "path": str(candidate.resolve()),
-            "source_sha256": compute_hashes(path).get("sha256", ""),
+            "source_sha256": source_sha256 or source_hashes(path)["sha256"],
             "sidecar_hashes": compute_hashes(candidate),
             "format": candidate.suffix.lower().lstrip("."),
             "size": candidate.stat().st_size,
@@ -1981,7 +2140,9 @@ def gps_timestamp_to_text(value: object) -> str:
     return f"{int(hour):02d}:{int(minute):02d}:{second:06.3f}".rstrip("0").rstrip(".")
 
 
-def extract_exif_gps_profile(path: Path, structure: Mapping[str, object] | None = None) -> dict[str, object]:
+def extract_exif_gps_profile(
+    path: Path, structure: Mapping[str, object] | None = None, *, pillow_fallback: bool = True
+) -> dict[str, object]:
     """EXIF/GPS profile parsed natively (JPEG APP1, PNG eXIf, WebP EXIF, TIFF, HEIF).
 
     Pillow is only a fallback for containers the native locator did not find an
@@ -1992,6 +2153,10 @@ def extract_exif_gps_profile(path: Path, structure: Mapping[str, object] | None 
     native = build_native_exif_profile(structure, label=path.name)
     if native is not None:
         return native
+    if not pillow_fallback:
+        profile = base_exif_profile()
+        profile.update({"parser": "native-tiff-exif", "status": "no-native-exif-pillow-skipped-size-limit"})
+        return profile
     fallback = pillow_exif_gps_profile(path)
     if fallback is not None and fallback.get("has_exif"):
         return fallback
@@ -2107,7 +2272,9 @@ def exif_gps_map_review_profile(profile: Mapping[str, object], *, source_path: P
     }
 
 
-def read_prefix_tail(path: Path, *, prefix_limit: int, tail_limit: int) -> tuple[int, bytes, bytes, int]:
+def read_prefix_tail(
+    path: Path, *, prefix_limit: int, tail_limit: int, raise_on_error: bool = False,
+) -> tuple[int, bytes, bytes, int]:
     try:
         size = path.stat().st_size
         with path.open("rb") as handle:
@@ -2120,17 +2287,26 @@ def read_prefix_tail(path: Path, *, prefix_limit: int, tail_limit: int) -> tuple
                 tail = handle.read(tail_limit)
             return size, prefix, tail, tail_offset
     except OSError:
+        if raise_on_error:
+            raise
         return 0, b"", b"", 0
 
 
-def shannon_entropy(blob: bytes) -> float:
-    """Byte entropy (bits/byte, 4 decimals). Counting runs in C (``Counter``); the sum keeps
-    ascending byte-value order so results equal the former per-byte loop exactly."""
-    if not blob:
+def entropy_from_counts(counts: Sequence[int]) -> float:
+    """Unrounded Shannon entropy, in byte order, using this interpreter's float sum."""
+    length = sum(counts)
+    if not length:
         return 0.0
+    return -sum((n / length) * math.log2(n / length) for n in counts if n)
+
+
+def shannon_entropy(blob: bytes) -> float:
     counts = Counter(blob)
-    length = len(blob)
-    return round(-sum((counts[byte] / length) * math.log2(counts[byte] / length) for byte in sorted(counts)), 4)
+    return round(entropy_from_counts([counts[byte] for byte in sorted(counts)]), 4)
+
+
+def _signature_candidate(label: str, offset: int, window: str) -> dict[str, object]:
+    return {"signature": label, "absolute_offset": offset, "scan_window": window, "after_image_end": True}
 
 
 def embedded_payload_signature_candidates(
@@ -2161,14 +2337,7 @@ def embedded_payload_signature_candidates(
                 else:
                     after_image_end = absolute_offset >= image_end_offset
                 if after_image_end:
-                    candidates.append(
-                        {
-                            "signature": label,
-                            "absolute_offset": absolute_offset,
-                            "scan_window": scan_window,
-                            "after_image_end": after_image_end,
-                        }
-                    )
+                    candidates.append(_signature_candidate(label, absolute_offset, scan_window))
                 start = index + 1
             if len(candidates) >= limit:
                 break
@@ -2184,6 +2353,117 @@ def looks_like_pe_header(blob: bytes, index: int) -> bool:
     return 0 < pe_offset - index < 4096 and blob[pe_offset : pe_offset + 4] == b"PE\x00\x00"
 
 
+@dataclass
+class _MediaScan:
+    size: int
+    scan_bytes: int
+    prefix_entropy: float
+    tail_entropy: float
+    signatures: list[dict[str, object]]
+    hints: list[tuple[int, int, str]]
+    read_failed: bool = False
+
+
+@cache
+def _media_scanner(module: ModuleType):
+    patterns = [pattern for pattern, _ in EMBEDDED_PAYLOAD_SIGNATURES]
+    return module.MediaScanner(patterns, patterns.index(b"MZ"), [hint[0] for hint in MEDIA_AUTHENTICITY_TEXT_HINTS])
+
+
+def _native_media_scan(path: Path, module: ModuleType, image_end_offset: int | None, stego: bool) -> _MediaScan:
+    scanner = _media_scanner(module)
+    size = path.stat().st_size
+    min_offset = 32 if image_end_offset is None else max(0, image_end_offset)
+    # WHY: The snapshot's open/close identity checks must cover every byte the native scan reads.
+    # The scan shares the descriptor's byte offset, so nothing may read this stream after it.
+    with path.open("rb") as stream:
+        size, prefix, tail, signatures, hints = scanner.scan(
+            native_file_handle(stream), size, min(size, min_offset),
+            MEDIA_SUSPICION_PREFIX_BYTES, MEDIA_SUSPICION_TAIL_BYTES,
+        )
+    prefix_entropy = round(entropy_from_counts(prefix), 4) if stego else 0.0
+    tail_entropy = round(entropy_from_counts(tail), 4) if stego and tail is not None else prefix_entropy
+    scan_bytes = sum(prefix) + (sum(tail) if tail is not None else 0)
+    candidates = [
+        _signature_candidate(EMBEDDED_PAYLOAD_SIGNATURES[i][1], offset, window)
+        for i, offset, window in signatures
+    ]
+    return _MediaScan(size, scan_bytes, prefix_entropy, tail_entropy, candidates, hints)
+
+
+def _scan_media_windows(
+    path: Path, image_end_offset: int | None, *, stego: bool = True, authenticity: bool = True,
+    provenance: dict[str, object] | None = None,
+) -> _MediaScan:
+    module, reason = mediascan_engine.select_module()
+    if module is not None:
+        try:
+            result = _native_media_scan(path, module, image_end_offset, stego)
+        except BaseException as exc:
+            # WHY: PyO3 reports a Rust panic as a BaseException; the Python retry keeps the evidence row,
+            # while interrupts and exits still propagate.
+            if not isinstance(exc, Exception) and type(exc).__name__ != "PanicException":
+                raise
+            if isinstance(exc, OSError):
+                # WHY: An evidence file that cannot be stat'ed or read (locked, removed, changed) is not an
+                # engine fault, so the run audit's provenance must not send the analyst to rebuild the engine.
+                reason = f"read-error: {type(exc).__name__}"
+            else:
+                reason = f"engine-error: {type(exc).__name__}"
+                warn_auto_fallback(mediascan_engine.LABEL, reason)
+        else:
+            mediascan_engine.record_execution("rust", provenance=provenance, module=module)
+            return result
+
+    result = _python_media_scan(path, image_end_offset, stego=stego, authenticity=authenticity)
+    mediascan_engine.record_execution("python", reason, provenance=provenance, module=module)
+    return result
+
+
+def _python_media_scan(
+    path: Path, image_end_offset: int | None, *, stego: bool, authenticity: bool,
+) -> _MediaScan:
+    try:
+        size, prefix, tail, tail_offset = read_prefix_tail(
+            path, prefix_limit=MEDIA_SUSPICION_PREFIX_BYTES, tail_limit=MEDIA_SUSPICION_TAIL_BYTES, raise_on_error=True,
+        )
+    except OSError:
+        return _MediaScan(0, 0, 0.0, 0.0, [], [], read_failed=True)
+    prefix_entropy = shannon_entropy(prefix) if stego else 0.0
+    tail_entropy = shannon_entropy(tail) if stego and tail_offset else prefix_entropy
+    signatures = embedded_payload_signature_candidates(
+        prefix=prefix, tail=tail, tail_offset=tail_offset, image_end_offset=image_end_offset,
+    ) if stego else []
+    hints = []
+    if authenticity:
+        windows = [(prefix, 0, "prefix")]
+        if tail_offset:
+            windows.append((tail, tail_offset, "tail"))
+        for blob, base, window in windows:
+            lower = blob.lower()
+            for i, (needle, _, _) in enumerate(MEDIA_AUTHENTICITY_TEXT_HINTS):
+                index = lower.find(needle)
+                if index >= 0:
+                    hints.append((i, base + index, window))
+    return _MediaScan(size, len(prefix) + (len(tail) if tail_offset else 0), prefix_entropy, tail_entropy, signatures, hints)
+
+
+def _image_end_offset(structure: Mapping[str, object]) -> int | None:
+    value = structure.get("image_end_offset")
+    return value if isinstance(value, int) else None
+
+
+def image_byte_profiles(
+    path: Path, *, width: int | None, height: int | None, structure: Mapping[str, object],
+    classification: Mapping[str, object], provenance: dict[str, object] | None = None,
+) -> tuple[dict[str, object], dict[str, object]]:
+    """Build both review profiles from the same bounded read."""
+    scan = _scan_media_windows(path, _image_end_offset(structure), provenance=provenance)
+    # WHY: After a failed shared read, the authenticity profile keeps its original independent byte read.
+    authenticity_scan = _python_media_scan(path, None, stego=False, authenticity=True) if scan.read_failed else scan
+    return _steganography_profile(path, width, height, structure, scan), _authenticity_profile(classification, authenticity_scan)
+
+
 def steganography_suspicion_profile(
     path: Path,
     *,
@@ -2193,12 +2473,15 @@ def steganography_suspicion_profile(
 ) -> dict[str, object]:
     if structure is None:
         structure = scan_image_structure(path)
-    file_size, prefix, tail, tail_offset = read_prefix_tail(
-        path,
-        prefix_limit=MEDIA_SUSPICION_PREFIX_BYTES,
-        tail_limit=MEDIA_SUSPICION_TAIL_BYTES,
-    )
-    if not prefix and file_size == 0:
+    scan = _scan_media_windows(path, _image_end_offset(structure), authenticity=False)
+    return _steganography_profile(path, width, height, structure, scan)
+
+
+def _steganography_profile(
+    path: Path, width: int | None, height: int | None, structure: Mapping[str, object], scan: _MediaScan,
+) -> dict[str, object]:
+    file_size = scan.size
+    if not file_size:
         return {
             "profile_version": "steganography-suspicion-profile-v1",
             "status": "scan-failed-or-empty",
@@ -2206,24 +2489,16 @@ def steganography_suspicion_profile(
             "validation_status": "not-run",
             "candidate_only": True,
         }
-    end_value = structure.get("image_end_offset")
-    image_end_offset = end_value if isinstance(end_value, int) else None
+    image_end_offset = _image_end_offset(structure)
     trailing_data_bytes = max(0, file_size - image_end_offset) if image_end_offset is not None else 0
     trailer_signature = str(structure.get("trailer_signature") or "")
-    signature_candidates = embedded_payload_signature_candidates(
-        prefix=prefix,
-        tail=tail,
-        tail_offset=tail_offset,
-        image_end_offset=image_end_offset,
-    )
+    signature_candidates = scan.signatures
     reasons: list[str] = []
     if trailing_data_bytes:
         reasons.append("trailing-data-after-image-end")
     if signature_candidates:
         reasons.append("embedded-signature-after-image-end")
-    prefix_entropy = shannon_entropy(prefix)
-    # Files within the tail window share one buffer (``tail is prefix``): computed once.
-    tail_entropy = prefix_entropy if tail is prefix else shannon_entropy(tail)
+    prefix_entropy, tail_entropy = scan.prefix_entropy, scan.tail_entropy
     if trailing_data_bytes and tail_entropy >= 7.85:
         reasons.append("high-entropy-trailing-window")
     if signature_candidates:
@@ -2243,7 +2518,7 @@ def steganography_suspicion_profile(
         "file_size": file_size,
         "width": width,
         "height": height,
-        "scan_bytes": len(prefix) + (0 if tail_offset == 0 else len(tail)),
+        "scan_bytes": scan.scan_bytes,
         "prefix_entropy": prefix_entropy,
         "tail_entropy": tail_entropy,
         "image_end_offset": image_end_offset,
@@ -2269,31 +2544,19 @@ def steganography_suspicion_profile(
 
 
 def media_authenticity_profile(path: Path, *, classification: Mapping[str, object]) -> dict[str, object]:
-    file_size, prefix, tail, tail_offset = read_prefix_tail(
-        path,
-        prefix_limit=MEDIA_SUSPICION_PREFIX_BYTES,
-        tail_limit=MEDIA_SUSPICION_TAIL_BYTES,
-    )
-    scan_windows: list[tuple[bytes, int, str]] = [(prefix.lower(), 0, "prefix")]
-    if tail_offset:
-        scan_windows.append((tail.lower(), tail_offset, "tail"))
+    return _authenticity_profile(classification, _scan_media_windows(path, None, stego=False))
+
+
+def _authenticity_profile(classification: Mapping[str, object], scan: _MediaScan) -> dict[str, object]:
     ai_candidates: list[dict[str, object]] = []
     editing_candidates: list[dict[str, object]] = []
-    for blob, base_offset, scan_window in scan_windows:
-        for needle, label, category in MEDIA_AUTHENTICITY_TEXT_HINTS:
-            index = blob.find(needle)
-            if index < 0:
-                continue
-            row = {
-                "hint": label,
-                "absolute_offset": base_offset + index,
-                "scan_window": scan_window,
-                "category": category,
-            }
-            if category == "ai-generation":
-                ai_candidates.append(row)
-            else:
-                editing_candidates.append(row)
+    for index, offset, window in scan.hints:
+        _, label, category = MEDIA_AUTHENTICITY_TEXT_HINTS[index]
+        row = {"hint": label, "absolute_offset": offset, "scan_window": window, "category": category}
+        if category == "ai-generation":
+            ai_candidates.append(row)
+        else:
+            editing_candidates.append(row)
     indicators: list[str] = []
     if ai_candidates:
         indicators.append("ai-generation-metadata-candidate")
@@ -2302,7 +2565,7 @@ def media_authenticity_profile(path: Path, *, classification: Mapping[str, objec
     suspicion_level = "medium" if ai_candidates else ("low" if editing_candidates else "none")
     return {
         "profile_version": "media-authenticity-profile-v1",
-        "status": "completed" if file_size else "scan-failed-or-empty",
+        "status": "completed" if scan.size else "scan-failed-or-empty",
         "scan_strategy": "bounded-metadata-string-hint-scan",
         "classifier_status": "heuristic-metadata-only",
         "deepfake_detection_status": "not-run",
@@ -2392,13 +2655,22 @@ def build_waveform_preview(path: Path, container_profile: Mapping[str, object], 
     }
 
 
-def build_image_record(path: Path) -> ArtifactRecord:
+def build_image_record(
+    path: Path, *, hashes: dict[str, str] | None = None, media_hash_profile: str = "full"
+) -> ArtifactRecord:
+    if media_hash_profile not in MEDIA_HASH_PROFILES:
+        raise ValueError(f"Unknown media hash profile: {media_hash_profile}")
     resolved = path.resolve()
     # WHY: every content reader parses one private copy of a single read, so the hashes, the decoded
     # pixels and the metadata describe the same bytes; sidecar lookups still use the evidence path.
     try:
-        with source_copy(resolved) as (content, _digest):
-            record = image_record(resolved, content)
+        with source_copy(resolved) as (content, digest):
+            algorithms = media_hash_algorithms(resolved, media_hash_profile)
+            # WHY: a queued digest of the evidence path is cited only when its SHA-256 matches the
+            # copy's, which proves it covers the parsed bytes; otherwise the copy itself is hashed.
+            if hashes is None or hashes.get("sha256") != digest["sha256"]:
+                hashes = compute_hashes_fresh(content, algorithms=algorithms)
+            record = image_record(resolved, content, hashes=hashes, media_hash_profile=media_hash_profile)
             # WHY: decoder messages about the private copy name the evidence file instead.
             record.details = named_as_source(record.details, content, resolved)  # type: ignore[assignment]
             return record
@@ -2406,16 +2678,17 @@ def build_image_record(path: Path) -> ArtifactRecord:
         return changed_source_record(MediaImageProvider.name, resolved)
 
 
-def image_record(resolved: Path, content: Path) -> ArtifactRecord:
+def image_record(resolved: Path, content: Path, *, hashes: dict[str, str], media_hash_profile: str) -> ArtifactRecord:
     stat_result = resolved.stat()
+    source_size = content.stat().st_size
     details: dict[str, object] = {
         "parser": "media-image",
         "parser_version": PARSER_VERSION,
         "source_path": str(resolved),
         "source_format": resolved.suffix.lower().lstrip("."),
-        "source_size": content.stat().st_size,
+        "source_size": source_size,
         "entry_name": resolved.name,
-        "hashes": compute_hashes_fresh(content),
+        "hashes": hashes,
         # Host mtime of the acquired copy, not an artifact event (never a timeline time).
         "source_file_mtime": iso_utc_from_epoch(stat_result.st_mtime),
         "parser_confidence": 0.72,
@@ -2444,11 +2717,46 @@ def image_record(resolved: Path, content: Path) -> ArtifactRecord:
     if isinstance(structure.get("psd"), Mapping):
         details.update(psd_detail_fields(structure["psd"]))  # type: ignore[arg-type]
     content_format = str(structure.get("content_format") or "")
-    # Header-only size check first: a small file can hold a huge canvas (memory guard).
-    header_size = header_pixel_size(content) if content_format in DECODABLE_IMAGE_FORMATS else None
+    header = {}
+    if media_hash_profile == "evidence" and (
+        content_format in DECODABLE_IMAGE_FORMATS or source_size > IMAGE_MAX_SOURCE_BYTES
+    ):
+        header = image_header_profile(content, source_size=source_size, capped=True, load_pixels=False)
+    header_status = header.get("parse_status")
+    if (
+        header_status == "skipped-too-large" and not header.get("width")
+        and content_format in DECODABLE_IMAGE_FORMATS and pillow_image() is not None
+    ):
+        # WHY: A recognized format with unreadable header dimensions cannot be classified
+        # safely by decoding pixels before the size check.
+        header_status = "decode-failed"
+        header["error"] = "Image dimensions could not be read from the header"
+    # WHY: A small artifact can declare a huge pixel canvas, so every profile checks the
+    # header before decoding. The evidence profile already applied the guard above.
+    header_size = (
+        header_pixel_size(content) if header_status is None and content_format in DECODABLE_IMAGE_FORMATS else None
+    )
     pixel_limit = pixel_limit_reason(header_size)
-    image, decoder, decode_error = (None, "", "") if pixel_limit else decode_image(content, content_format)
-    if image is None:
+    if header_status in (None, "header-read") and not pixel_limit:
+        image, decoder, decode_error = decode_image(content, content_format)
+    else:
+        image, decoder, decode_error = None, "", str(header.get("error", ""))
+    if header_status in ("skipped-too-large", "skipped-dimensions-unverified"):
+        details.update({
+            "decoded": False,
+            "decode_status": header_status,
+            "decode_reason": header.get("reason"),
+            "perceptual_hash_status": (
+                "skipped: too large" if header_status == "skipped-too-large" else "unavailable: Pillow is not installed"
+            ),
+            "coverage_status": "container-metadata-only",
+        })
+        if header.get("width") and header.get("height"):
+            details.update(width=header["width"], height=header["height"], dimension_source="image-header")
+        elif structure.get("ispe_width") and structure.get("ispe_height"):
+            details.update(width=structure["ispe_width"], height=structure["ispe_height"], dimension_source="heif-ispe")
+        artifact_type = "media-image"
+    elif image is None:
         decode_status, decode_reason = undecoded_reason(content_format, structure, decode_error, pixel_limit)
         details.update(
             {
@@ -2512,14 +2820,16 @@ def image_record(resolved: Path, content: Path) -> ArtifactRecord:
         )
         artifact_type = "media-image"
     classification = details.get("visual_classification") if isinstance(details.get("visual_classification"), Mapping) else {}
-    steganography_profile = steganography_suspicion_profile(
+    scan_provenance: dict[str, object] = {}
+    steganography_profile, authenticity_profile = image_byte_profiles(
         content,
         width=parse_int(details.get("width")),
         height=parse_int(details.get("height")),
         structure=structure,
+        classification=classification,
+        provenance=scan_provenance,
     )
-    authenticity_profile = media_authenticity_profile(content, classification=classification)
-    exif_gps_profile = extract_exif_gps_profile(content, structure)
+    exif_gps_profile = extract_exif_gps_profile(content, structure, pillow_fallback=header_status in (None, "header-read"))
     details.update(image_exif_top_level_fields(exif_gps_profile))
     details["steganography_suspicion_profile"] = steganography_profile
     details["media_authenticity_profile"] = authenticity_profile
@@ -2535,7 +2845,8 @@ def image_record(resolved: Path, content: Path) -> ArtifactRecord:
     details["image_gallery_manifest_hash"] = details["image_gallery_manifest"]["manifest_hash"]
     details["core_accuracy_gates"] = media_core_accuracy_gates(details=details, source_path=resolved)
     details["commercial_uplift_evidence"] = media_image_commercial_uplift_evidence(details=details, source_path=resolved)
-    return ArtifactRecord(
+    return mediascan_engine.ScannedImageRecord(
+        scan_build=scan_provenance,
         provider=MediaImageProvider.name,
         artifact_type=artifact_type,
         path=str(resolved),
@@ -2719,14 +3030,12 @@ def image_exif_top_level_fields(profile: Mapping[str, object]) -> dict[str, obje
     return fields
 
 
-def find_transcript_sidecars(path: Path) -> list[dict[str, object]]:
-    candidates: list[Path] = []
-    for suffix in (".srt", ".vtt", ".txt", ".transcript.txt"):
-        candidates.append(path.with_suffix(path.suffix + suffix))
-        candidates.append(path.with_suffix(suffix))
+def find_transcript_sidecars(
+    path: Path, *, source_sha256: str | None = None, source_hashes: Callable[[Path], dict[str, str]] = compute_hashes,
+) -> list[dict[str, object]]:
     sidecars: list[dict[str, object]] = []
     seen: set[Path] = set()
-    for candidate in candidates:
+    for candidate in av_metadata_candidates(path, TRANSCRIPT_SUFFIXES):
         if candidate in seen or not candidate.is_file():
             continue
         seen.add(candidate)
@@ -2737,7 +3046,7 @@ def find_transcript_sidecars(path: Path) -> list[dict[str, object]]:
         sidecars.append(
             {
                 "path": str(candidate.resolve()),
-                "source_sha256": compute_hashes(path).get("sha256", ""),
+                "source_sha256": source_sha256 or source_hashes(path)["sha256"],
                 "sidecar_hashes": compute_hashes(candidate),
                 "format": candidate.suffix.lower().lstrip("."),
                 "size": candidate.stat().st_size,
@@ -3540,6 +3849,16 @@ def stem_shared_with_sibling(path: Path) -> bool:
     return stems[path.stem.casefold()] > own
 
 
+def ocr_sidecar_candidates(path: Path) -> Iterator[Path]:
+    """Every name :func:`load_ocr_sidecar` may read for ``path`` (no file system access).
+
+    The stem-only names are listed even while another image shares the stem: a resume
+    delta treats a change to any of them as a change to this image's row."""
+    yield path.with_name(f"{path.name}.ocr.txt")
+    yield path.with_name(f"{path.stem}.ocr.txt")
+    yield path.with_suffix(".txt")
+
+
 def load_ocr_sidecar(path: Path) -> dict[str, object]:
     """OCR text kept next to ``path``.
 
@@ -3578,16 +3897,15 @@ def load_ocr_sidecar(path: Path) -> dict[str, object]:
     return {}
 
 
+def translation_sidecar_candidates(path: Path) -> Iterator[Path]:
+    yield path.with_name(f"{path.name}.translation.txt")
+    yield path.with_name(f"{path.name}.en.txt")
+    yield path.with_name(f"{path.stem}.translation.txt")
+    yield path.with_name(f"{path.stem}.en.txt")
+
+
 def load_translation_sidecar(path: Path) -> dict[str, object]:
-    candidates = [
-        path.with_name(f"{path.name}.translation.txt"),
-        path.with_name(f"{path.name}.en.txt"),
-        path.with_name(f"{path.stem}.translation.txt"),
-        path.with_name(f"{path.stem}.en.txt"),
-        path.with_suffix(".translation.txt"),
-        path.with_suffix(".en.txt"),
-    ]
-    for candidate in candidates:
+    for candidate in translation_sidecar_candidates(path):
         if not candidate.is_file():
             continue
         try:

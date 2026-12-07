@@ -115,6 +115,7 @@ export function resetGridStore(): void {
     selectionScope: null,
     commands: new Map(),
     visibleColumnIds: null,
+    listPosition: null,
   });
 }
 

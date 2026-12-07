@@ -75,7 +75,7 @@ class ActionApiTests(unittest.TestCase):
         self.assertEqual(catalog.status_code, 200, catalog.text)
         body = catalog.json()
         self.assertEqual(body["version"], "1")
-        self.assertEqual({action["id"] for action in body["actions"]} >= {"select", "mark"}, True)
+        self.assertEqual({action["id"] for action in body["actions"]} >= {"select", "mark", "memory-brief", "memory-write"}, True)
         self.assertEqual(set(body["selection_forms"]), {"rows", "timeline", "related"})
 
     def test_time_window_around_an_anchor_matches_the_timeline_rows(self) -> None:
@@ -288,6 +288,40 @@ class ActionApiTests(unittest.TestCase):
         bad = self.client.get(f"/api/runs/{self.run_id}/timeline-histogram", params={"from": "어제"})
         self.assertEqual(bad.status_code, 422)
         self.assertIn("범위 시각", bad.json()["detail"])
+        # WHY: The reported instant and zone-undetermined counts together account for every legacy timestamp.
+        instants = self.client.get(f"/api/runs/{self.run_id}/timeline-histogram", params={"instants": "1"})
+        self.assertEqual(instants.status_code, 200, instants.text)
+        body = instants.json()
+        self.assertEqual(body["parsed_events"] + body["zone_undetermined_events"], whole["parsed_events"])
+        self.assertNotIn("zone_undetermined_events", whole)
+        refused = self.client.get(f"/api/runs/{self.run_id}/timeline-histogram", params={"instants": "yes"})
+        self.assertEqual(refused.status_code, 422)
+
+    def test_histogram_group_kind_counts_each_artifact_family(self) -> None:
+        # WHY: Derive the expected family totals from the original artifact events, not the histogram response.
+        expected: dict[str, int] = {}
+        for index, _ in self.timed:
+            event = self.events[index]
+            source = event.get("source") or event.get("event_type") or "unknown"
+            details = event.get("details") if isinstance(event.get("details"), dict) else {}
+            key = (details.get("kind") if source == "artifacts" else None) or source
+            expected[key] = expected.get(key, 0) + 1
+        url = f"/api/runs/{self.run_id}/timeline-histogram"
+        by_kind = self.client.get(url, params={"group": "kind"})
+        self.assertEqual(by_kind.status_code, 200, by_kind.text)
+        body = by_kind.json()
+        self.assertEqual(body["group"], "kind")
+        self.assertEqual({item["name"]: item["count"] for item in body["sources"]}, expected)
+        per_bucket: dict[str, int] = {}
+        for bucket in body["buckets"]:
+            for key, count in bucket["by_source"].items():
+                per_bucket[key] = per_bucket.get(key, 0) + count
+        self.assertEqual(per_bucket, expected)
+        whole = self.client.get(url).json()
+        self.assertNotIn("group", whole)
+        self.assertEqual([b["count"] for b in whole["buckets"]], [b["count"] for b in body["buckets"]])
+        bad = self.client.get(url, params={"group": "path"})
+        self.assertEqual(bad.status_code, 422)
 
     def test_mark_refusals(self) -> None:
         selection = {"timeline": {}}

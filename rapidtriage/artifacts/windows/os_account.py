@@ -15,6 +15,7 @@ from ...core import collection_index
 from ...core.forensic_accuracy import build_accuracy_gate
 from ...core.models import ArtifactRecord
 from ...core.source_bytes import SourceRead, read_or_refuse
+from .._shared import parse_hex_bytes
 from .._walk import iter_evidence_paths, sorted_evidence_files
 from .common import build_forensic_review
 from .registry import (
@@ -3184,10 +3185,6 @@ def user_account_control_flags(value: int) -> list[str]:
     return [label for bit, label in flags.items() if value & bit]
 
 
-def reg_binary_byte_count(value: str) -> int:
-    return len(parse_reg_binary(value))
-
-
 def parse_reg_binary(value: str) -> bytes:
     text = value.strip()
     if ":" in text:
@@ -3300,19 +3297,6 @@ def parse_int(value: str) -> int | None:
         return int(text, base)
     except ValueError:
         return None
-
-
-def parse_hex_bytes(value: str) -> bytes:
-    items = []
-    for item in value.replace("\\", "").replace("\n", "").split(","):
-        item = item.strip()
-        if not item:
-            continue
-        try:
-            items.append(int(item, 16))
-        except ValueError:
-            return b""
-    return bytes(items)
 
 
 def filetime_to_iso(value: int) -> str:

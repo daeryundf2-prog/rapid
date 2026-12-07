@@ -49,6 +49,18 @@ export interface Toast {
   tone: "error" | "info";
 }
 
+/**
+ * WHY: The viewer checks row identity and run before using the grid position. `index` is zero-based;
+ * `more` means `count` is a lower bound because additional source records may match.
+ */
+export interface ListPosition {
+  runId: string;
+  rowKey: string;
+  index: number;
+  count: number;
+  more: boolean;
+}
+
 interface LocalState {
   route: RouteState;
   selectedKeys: ReadonlySet<string>;
@@ -67,6 +79,8 @@ interface LocalState {
   /** Column ids the mounted grid currently shows (preset + visibility); null when no grid is mounted. */
   visibleColumnIds: string[] | null;
   setVisibleColumnIds: (ids: string[] | null) => void;
+  listPosition: ListPosition | null;
+  setListPosition: (position: ListPosition | null) => void;
   setRoute: (patch: Partial<RouteState>) => void;
   select: (keys: string[]) => void;
   setFocused: (key: string | null) => void;
@@ -100,6 +114,21 @@ export const useGridLocalStore = create<LocalState>((set) => ({
   commands: new Map(),
   visibleColumnIds: null,
   setVisibleColumnIds: (ids) => set({ visibleColumnIds: ids }),
+  listPosition: null,
+  setListPosition: (position) =>
+    set((s) => {
+      const prev = s.listPosition;
+      const same =
+        prev === position ||
+        (prev !== null &&
+          position !== null &&
+          prev.runId === position.runId &&
+          prev.rowKey === position.rowKey &&
+          prev.index === position.index &&
+          prev.count === position.count &&
+          prev.more === position.more);
+      return same ? s : { listPosition: position };
+    }),
   setRoute: (patch) => set((s) => ({ route: { ...s.route, ...patch } })),
   select: (keys) => set({ selectedKeys: new Set(keys) }),
   setFocused: (key) => set({ focusedRowKey: key }),

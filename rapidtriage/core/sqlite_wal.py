@@ -13,6 +13,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from .artifact_store import sha256_file as file_sha256
 from .docs import write_result
 
 SQLITE_WAL_PREVIEW_VERSION = "sqlite-wal-recovery-mvp-preview-v1"
@@ -1356,14 +1357,6 @@ def missing_file_row(path: Path) -> dict[str, object]:
 def file_row(path: Path) -> dict[str, object]:
     stat = path.stat()
     return {"path": str(path), "exists": True, "size_bytes": stat.st_size, "sha256": file_sha256(path)}
-
-
-def file_sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def stable_sqlite_wal_hash(payload: object) -> str:

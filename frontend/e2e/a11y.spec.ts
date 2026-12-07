@@ -38,9 +38,12 @@ test.beforeAll(async ({ request }) => {
     data: { output_dir: outputDir, overwrite: true, read_only: true },
   });
   expect(created.status()).toBe(201);
-  const list = await request.get("/api/runs", { headers: HEADERS });
-  const body = (await list.json()) as { runs: Array<{ run_id: string }> };
-  runId = body.runs[0]?.run_id ?? "";
+  /*
+   * WHY: GET /api/runs lists the newest run first, which may be another worker's; Q-A1 and Q-A3 write
+   * verdicts and bookmarks, so each worker works on the run it created.
+   */
+  const body = (await created.json()) as { run?: { run_id?: string } };
+  runId = body.run?.run_id ?? "";
   expect(runId).not.toBe("");
 });
 

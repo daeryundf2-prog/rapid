@@ -67,38 +67,6 @@
     2,
     "The native extraction result supplies the active label after the extractor returns."
   ],
-  "split-open|rapidtriage/artifacts/media.py|build_media_av_record|21cc307f1958edfe2441": [
-    1,
-    "The bounded waveform scan opens the media separately from the source digest used for the sidecar citation."
-  ],
-  "split-open|rapidtriage/artifacts/media.py|build_media_av_record|31662fcbda30b8ea6ad3": [
-    1,
-    "The container header scan opens the media separately from the source digest used for the sidecar citation."
-  ],
-  "split-open|rapidtriage/artifacts/media.py|build_media_av_record|345e031a614c6a82b317": [
-    1,
-    "The container header scan opens the media separately from the source digest used for the media record."
-  ],
-  "split-open|rapidtriage/artifacts/media.py|build_media_av_record|ab51e7e0c074d96e5bbd": [
-    1,
-    "The container header scan opens the media separately from the source digest used for the sidecar citation."
-  ],
-  "split-open|rapidtriage/artifacts/media.py|build_media_av_record|d06ec268254260ab3cfd": [
-    1,
-    "The container header scan opens the media separately from the source digest used for the sidecar citation."
-  ],
-  "split-open|rapidtriage/artifacts/media.py|build_media_av_record|df1d544ce1f09e34c57a": [
-    1,
-    "The bounded waveform scan opens the media separately from the source digest used for the sidecar citation."
-  ],
-  "split-open|rapidtriage/artifacts/media.py|build_media_av_record|f1c5520cdaa36ffa3952": [
-    1,
-    "The bounded waveform scan opens the media separately from the source digest used for the media record."
-  ],
-  "split-open|rapidtriage/artifacts/media.py|build_media_av_record|fdd6591064ba96204507": [
-    1,
-    "The bounded waveform scan opens the media separately from the source digest used for the sidecar citation."
-  ],
   "split-open|rapidtriage/artifacts/media.py|find_transcript_sidecars|6adfd71c4fa4923fddb3": [
     1,
     "Legacy text sidecar decoding has its own error and newline semantics; migrate with parity cases."

@@ -4,7 +4,6 @@ import datetime as dt
 import hashlib
 import html
 import json
-import shutil
 import zipfile
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -1567,11 +1566,6 @@ def tamper_evident_bundle_core_accuracy_gates(
             ],
         )
     ]
-
-
-def copy_if_requested(source: Path, destination: Path) -> None:
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(source, destination)
 
 
 def count_review_statuses(items: object) -> dict[str, int]:

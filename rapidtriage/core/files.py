@@ -40,6 +40,7 @@ from .extraction_failures import (
 from .filetime import unix_ns_to_iso
 from .forensic_accuracy import build_accuracy_gate
 from .hash_cache import (
+    HASH_ALGORITHMS,
     HASH_CACHE_GAP_ID,
     build_hash_cache_manifest,
     compute_hashes_cached,
@@ -274,29 +275,18 @@ def iter_evidence_paths(root: Path, pattern: str = "*") -> Iterable[Path]:
         yield path
 
 
-def iter_evidence_files(root: Path) -> Iterable[Path]:
-    """Files below ``root`` (run-output folders pruned) **without a stat per path**.
+def evidence_file_link_filter(root: Path) -> Callable[[Path], bool]:
+    """The in-root file-alias policy of :func:`iter_evidence_files`, for any listing of ``root``.
 
-    ``iter_evidence_paths(root, "*")`` yields every path and callers then ask each one
-    ``is_file()``. On a mounted volume that is one stat per entry: over WSL's drvfs the same
-    subtree took 2.56 s that way and 0.16 s through a directory walk (16x), and a C: drive has
-    millions of entries. ``iter_files_no_links`` already knows which names are files.
-
-    A file link (``sample.zip`` -> ``bytes.bin``) is listed under its own name when its target
-    is a regular file inside ``root`` and outside the pruned run-output folders, as the
-    ``rglob`` + :class:`RootLinkGuard` walk did; links that lead out of ``root``, to a
-    directory, or nowhere are skipped.
+    True for a file link (``sample.zip`` -> ``bytes.bin``) whose target is a regular file inside
+    ``root`` and outside the pruned run-output folders, as the ``rglob`` + :class:`RootLinkGuard`
+    walk did; false for links that lead out of ``root``, to a directory, or nowhere. The run
+    fingerprint's native Windows listing applies the same rule, so both backends list the same
+    aliases (with their target's metadata).
     """
     root_path = Path(root)
     guard = RootLinkGuard(root_path)
     real_root = Path(os.path.realpath(root_path))
-
-    def prune(path: Path) -> bool:
-        try:
-            relative_parts = path.relative_to(root_path).parts
-        except ValueError:
-            relative_parts = path.parts
-        return _relative_has_tool_output_dir(root_path, relative_parts)
 
     def keep_file_link(path: Path) -> bool:
         if not guard.allows(path):
@@ -309,11 +299,34 @@ def iter_evidence_files(root: Path) -> Iterable[Path]:
         except (OSError, ValueError):
             return False
 
+    return keep_file_link
+
+
+def iter_evidence_files(root: Path) -> Iterable[Path]:
+    """Files below ``root`` (run-output folders pruned) **without a stat per path**.
+
+    ``iter_evidence_paths(root, "*")`` yields every path and callers then ask each one
+    ``is_file()``. On a mounted volume that is one stat per entry: over WSL's drvfs the same
+    subtree took 2.56 s that way and 0.16 s through a directory walk (16x), and a C: drive has
+    millions of entries. ``iter_files_no_links`` already knows which names are files.
+
+    A file link is listed under its own name when :func:`evidence_file_link_filter` keeps it
+    (target a regular file inside ``root``, outside the pruned run-output folders).
+    """
+    root_path = Path(root)
+
+    def prune(path: Path) -> bool:
+        try:
+            relative_parts = path.relative_to(root_path).parts
+        except ValueError:
+            relative_parts = path.parts
+        return _relative_has_tool_output_dir(root_path, relative_parts)
+
     indexed = collection_index.index_for(root_path) is not None
     paths = iter_files_no_links(
         root_path,
         prune_dir=prune,
-        keep_file_link=keep_file_link,
+        keep_file_link=evidence_file_link_filter(root_path),
         scandir=collection_index.scandir if indexed else None,
     )
     if indexed:
@@ -1832,11 +1845,6 @@ def build_known_good_index_payload(paths: Sequence[str | Path]) -> dict[str, obj
     return {**core, "manifest_hash": hashlib.sha256(json.dumps(core, sort_keys=True).encode("utf-8")).hexdigest()}
 
 
-def extract_hash_feed_tokens(path: Path) -> list[str]:
-    parsed = parse_known_good_hash_feed(path)
-    return [str(record.get("token") or "") for record in parsed["records"] if isinstance(record, Mapping)]
-
-
 def parse_known_good_hash_feed(path: Path) -> dict[str, object]:
     with path.open("rb") as stream:
         return _parse_known_good_stream(path, stream)
@@ -2085,19 +2093,6 @@ def parse_known_good_csv_text(path: Path, text: str, *, archive_member: str | No
     }
 
 
-def collect_hash_tokens_from_json(value: object, tokens: list[str]) -> None:
-    if isinstance(value, str):
-        tokens.extend(HASH_TOKEN_RE.findall(value))
-        return
-    if isinstance(value, Mapping):
-        for item in value.values():
-            collect_hash_tokens_from_json(item, tokens)
-        return
-    if isinstance(value, list):
-        for item in value:
-            collect_hash_tokens_from_json(item, tokens)
-
-
 def collect_hash_records_from_json(value: object, records: list[dict[str, object]], *, source: Mapping[str, object]) -> None:
     if isinstance(value, str):
         for token in HASH_TOKEN_RE.findall(value):
@@ -2110,21 +2105,6 @@ def collect_hash_records_from_json(value: object, records: list[dict[str, object
     if isinstance(value, list):
         for item in value:
             collect_hash_records_from_json(item, records, source=source)
-
-
-def guess_known_good_feed_format(path: Path) -> str:
-    if path.suffix.lower() == ".csv":
-        try:
-            text = path.read_text(encoding="utf-8-sig", errors="replace")
-            header = next(csv.reader(text.splitlines()), [])
-        except (OSError, StopIteration, csv.Error):
-            header = []
-        if is_nsrl_rds_csv_headers(header):
-            return "nsrl-rds-csv"
-    suffix = path.suffix.lower()
-    if suffix in {".json", ".csv"}:
-        return suffix[1:]
-    return "text"
 
 
 def normalize_known_good_csv_header(value: object) -> str:
@@ -3108,18 +3088,6 @@ def normalized_path_mismatch(path: str, filters: Sequence[str]) -> bool:
     return any(fragment not in lowered for fragment in filters)
 
 
-def first_contains(text: str, values: Iterable[str]) -> str | None:
-    """Return the first of ``values`` found in ``text``.
-
-    ``text`` is ``normalize_search_text`` output; ``values`` must already be in
-    that form (CATEGORY_RULES keywords are lowercase ASCII).
-    """
-    for value in values:
-        if value in text:
-            return value
-    return None
-
-
 def _duplicate_report_path(candidate: FileCandidate, report_root: Path | None) -> str:
     """Identify a delta-scope file by its path in the evidence for reporting and hashing group membership."""
     if report_root is None:
@@ -3168,8 +3136,8 @@ def build_duplicate_content_groups(
 ) -> list[dict[str, object]]:
     """Hash-identical groups among same-size candidates.
 
-    ``hashes_by_path`` (optional) receives ``{md5, sha1, sha256}`` of every
-    file hashed here.
+    ``hashes_by_path`` receives the file scan's full digest set when requested.
+    Grouping alone requires only SHA-256.
 
     ``max_files_to_hash``/``max_groups`` default to 0 (no cap); files larger
     than ``max_hash_bytes`` are not hashed. Every skip is disclosed through
@@ -3188,6 +3156,7 @@ def build_duplicate_content_groups(
         if int(candidate.size) <= 0:
             continue  # empty files are all "identical"; not a useful group
         size_buckets.setdefault(int(candidate.size), []).append(candidate)
+    algorithms = HASH_ALGORITHMS if hashes_by_path is not None else ("sha256",)
     hash_buckets: dict[str, list[FileCandidate]] = {}
     hashed_count = 0
     skipped_large = 0
@@ -3218,17 +3187,13 @@ def build_duplicate_content_groups(
                     else None
                 )
                 if computed is None:
-                    computed = compute_hashes_cached(Path(candidate.path))
+                    computed = compute_hashes_cached(Path(candidate.path), algorithms=algorithms)
             except OSError:
                 hash_errors += 1
                 continue
             sha256 = computed["sha256"]
             if hashes_by_path is not None:
-                hashes_by_path[candidate.path] = {
-                    algorithm: str(computed[algorithm])
-                    for algorithm in ("md5", "sha1", "sha256")
-                    if computed.get(algorithm)
-                }
+                hashes_by_path[candidate.path] = {name: computed[name] for name in algorithms}
             hash_buckets.setdefault(sha256, []).append(candidate)
             hashed_count += 1
     groups = []

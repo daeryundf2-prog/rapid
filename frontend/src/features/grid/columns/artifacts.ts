@@ -8,7 +8,13 @@ import { parseFlags } from "../../flags/flags";
 import { kindsForCategory } from "../../tree/categories";
 import { serverPathFilter } from "../gridUtils";
 import type { CollectionDef, ColumnSpec } from "../types";
-import { AGENT_ROLE_KO, recordHighlight, registryCellKindLabel, summarizeArtifact } from "./artifactSummary";
+import {
+  AGENT_ROLE_KO,
+  eventMessage,
+  recordHighlight,
+  registryCellKindLabel,
+  summarizeArtifact,
+} from "./artifactSummary";
 import {
   col,
   currentTimezone,
@@ -86,16 +92,24 @@ const eventColumns = [
   }),
   col.field("channel", "채널", 120, ["analysis", "compact"], (r) => fieldStr(r, "channel")),
 ];
-const messageColumn = col.field("detail", "메시지", 420, ["analysis"], (r) => fieldStr(r, "detail"), {
-  fieldKeys: EVENT_MESSAGE_KEYS,
-  // The grid picks the first of these present in the loaded rows (the key the cells show first).
-  sortCandidates: EVENT_MESSAGE_KEYS,
-  sortHintFor: messageSortHint,
-  sortKey: "details.event_message",
-  sortHint: messageSortHint("event_message"),
-});
+const messageColumn = col.field(
+  "detail",
+  "메시지",
+  420,
+  ["analysis"],
+  (r) =>
+    r.artifactType === "eventlog-event" ? eventMessage(detailsOf(r), "message") : fieldStr(r, "detail"),
+  {
+    fieldKeys: EVENT_MESSAGE_KEYS,
+    // The grid picks the first of these present in the loaded rows (the key the cells show first).
+    sortCandidates: EVENT_MESSAGE_KEYS,
+    sortHintFor: messageSortHint,
+    sortKey: "details.event_message",
+    sortHint: messageSortHint("event_message"),
+  },
+);
 
-/** The cells strip the leading "provider=… | channel=…" segments of event_message: say "원문". */
+/** WHY: a verified native preview may omit its generated header in the cell; sorting uses the source evidence field. */
 export function messageSortHint(key: string): string {
   return key === "event_message" ? "메시지 정렬 (원문 event_message 기준)" : `메시지 정렬 (${key} 기준)`;
 }

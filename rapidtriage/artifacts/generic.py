@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import contextlib
 import datetime as dt
-import hashlib
 import io
 import json
 import mmap
@@ -22,6 +21,7 @@ from ..core.models import ArtifactRecord
 from ..core.safe_xml import UnsafeXmlError, safe_xml_fromstring
 from ..core.source_bytes import read_or_refuse_hashes, scratch_failure_record
 from ..core.sqlite_snapshot import database_hashes, open_sqlite_snapshot
+from ._shared import read_prefix, sha256_text
 from ._walk import sorted_evidence_files
 
 PARSER_VERSION = "generic-documents-v5"
@@ -3073,14 +3073,6 @@ def safe_stat(path: Path) -> dict[str, object]:
     }
 
 
-def read_prefix(path: Path, limit: int) -> bytes:
-    try:
-        with path.open("rb") as handle:
-            return handle.read(limit)
-    except OSError:
-        return b""
-
-
 def first_regex_match(value: str, pattern: re.Pattern[str]) -> str:
     match = pattern.search(value)
     return match.group(0) if match else ""
@@ -3151,10 +3143,6 @@ def normalize_sqlite_time(value: object) -> str:
 def redact_note_preview(text: str) -> str:
     preview = " ".join(text.split())[:1200]
     return preview
-
-
-def sha256_text(value: str) -> str:
-    return hashlib.sha256(value.encode("utf-8", errors="replace")).hexdigest()
 
 
 def sticky_note_risk_flags(text: str, is_deleted: bool, *, account_hint: str = "") -> list[str]:

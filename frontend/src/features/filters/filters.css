@@ -492,3 +492,94 @@
   outline: var(--focus-width) solid var(--focus);
   outline-offset: var(--focus-offset);
 }
+
+/* craft-study S2: 사건 기간 빠른 범위 — one line per range (name · what it covers · count), the
+   cursor ± segment, then one chip per active day. Pressed = the applied range. */
+.filter-quick {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.filter-quick-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.filter-quick-item {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: baseline;
+  gap: var(--space-2);
+  min-height: 28px;
+  padding: 2px var(--space-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-table-aux);
+  text-align: left;
+  cursor: pointer;
+}
+
+.filter-quick-item:hover {
+  background: var(--surface-2);
+}
+
+.filter-quick-item[aria-pressed="true"],
+.filter-day[aria-pressed="true"] {
+  border-color: var(--line);
+  background: var(--surface-3);
+  font-weight: 600;
+}
+
+.filter-quick-detail {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.filter-quick-count,
+.filter-day-count {
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.filter-cursor {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+}
+
+.filter-days {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  max-height: 96px;
+  overflow-y: auto;
+}
+
+.filter-day {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-1);
+  padding: 1px var(--space-2);
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-table-aux);
+  cursor: pointer;
+}
+
+.filter-quick-item:focus-visible,
+.filter-day:focus-visible {
+  outline: var(--focus-width) solid var(--focus);
+  outline-offset: var(--focus-offset);
+}

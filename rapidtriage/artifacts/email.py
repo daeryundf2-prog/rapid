@@ -19,6 +19,7 @@ from ..core.forensic_accuracy import build_accuracy_gate
 from ..core.hash_cache import hash_stream
 from ..core.models import ArtifactRecord
 from ..core.source_bytes import changed_source_record, read_or_refuse_hashes
+from ._shared import read_prefix, sha256_text
 from ._walk import iter_evidence_paths
 from .email_clients import (
     THUNDERBIRD,
@@ -1904,14 +1905,6 @@ def has_rfc5322_headers(blob: bytes) -> bool:
     return len(found) >= 2
 
 
-def read_prefix(path: Path, limit: int) -> bytes:
-    try:
-        with path.open("rb") as handle:
-            return handle.read(limit)
-    except OSError:
-        return b""
-
-
 def bounded_strings(blob: bytes) -> list[str]:
     ascii_strings = [item.decode("latin-1", errors="ignore") for item in re.findall(rb"[\x20-\x7e]{6,240}", blob)]
     utf16_strings = [
@@ -2008,10 +2001,6 @@ def decode_bytes(value: bytes) -> str:
         except UnicodeDecodeError:
             continue
     return ""
-
-
-def sha256_text(value: str) -> str:
-    return hashlib.sha256(value.encode("utf-8", errors="replace")).hexdigest()
 
 
 def email_risk_flags(subject: str, body: str, attachments: list[dict[str, object]]) -> list[str]:

@@ -6,6 +6,7 @@
   flex-direction: column;
   height: 100%;
   min-width: 0;
+  min-height: 0;
   background: var(--bg-panel);
   color: var(--text);
   font-size: var(--fs-body);
@@ -986,13 +987,25 @@
 /* Image ------------------------------------------------------------------- */
 
 .image-main {
-  display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(12em, 1fr);
+  display: flex;
+  flex-wrap: wrap;
   gap: var(--space-3);
 }
 
 .image-figure {
+  flex: 2 1 18rem;
+  min-width: 0;
   margin: 0;
+}
+
+.image-figure figcaption {
+  overflow-wrap: anywhere;
+}
+
+.image-ocr {
+  flex: 1 1 13rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .image-original {
@@ -1585,4 +1598,111 @@ dd:focus-within .meta-colbtn,
 .meta-missing {
   color: var(--text-muted);
   font-style: italic;
+}
+
+/* 상세 머리 (craft-study S3): the verdict history line and the list position, one row under the
+   header (wraps on a narrow pane); the unfolded history below it. */
+.detail-context {
+  padding: var(--space-1) var(--space-3);
+  border-bottom: 1px solid var(--line-subtle);
+  font-size: var(--fs-table-aux);
+}
+
+.detail-context-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+}
+
+.detail-verdict {
+  display: inline-flex;
+  flex: 1 1 200px;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.detail-history-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.detail-position {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+}
+
+.detail-position-text {
+  padding-right: var(--space-1);
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.detail-position .viewer-icon-button[aria-disabled="true"] {
+  color: var(--disabled-text);
+  cursor: not-allowed;
+}
+
+.detail-history {
+  max-height: 240px;
+  margin-top: var(--space-2);
+  overflow-y: auto;
+}
+
+.detail-history-note {
+  margin: 0;
+  color: var(--text-muted);
+}
+
+.viewer-loading {
+  display: block;
+  width: 100%;
+}
+
+.viewer-skeleton {
+  display: grid;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
+.viewer-skeleton-line {
+  display: grid;
+  grid-template-columns: 2rem minmax(0, 1fr);
+  gap: var(--space-2);
+  align-items: center;
+  min-height: 1.5rem;
+}
+
+.viewer-skeleton[data-shape="table"] .viewer-skeleton-line {
+  grid-template-columns: 2fr 1fr 1fr;
+  border-bottom: 1px solid var(--line-subtle);
+}
+
+.viewer-skeleton-line:nth-child(even) .skeleton:last-child {
+  width: 75%;
+}
+
+.viewer-skeleton .viewer-skeleton-surface {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  max-height: 50vh;
+}
+
+.viewer-skeleton[data-shape="page"] .viewer-skeleton-surface {
+  aspect-ratio: 7 / 10;
+  max-height: 60vh;
+}
+
+.viewer-skeleton[data-shape="audio"] .viewer-skeleton-surface {
+  height: 3rem;
+  aspect-ratio: auto;
 }

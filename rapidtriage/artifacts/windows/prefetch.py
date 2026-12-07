@@ -18,7 +18,7 @@ from .common import build_forensic_review, isoformat_from_timestamp
 from .filesystem import CONTENT_KIND_LABELS_KO, sniff_content_kind
 from .superfetch import collect_superfetch_databases
 from .xpress_huffman import MAX_OUTPUT_BYTES, XpressHuffmanError
-from .xpress_huffman import decompress as xpress_huffman_decompress
+from .xpress_huffman import decompress as python_xpress_huffman_decompress
 
 PREFETCH_ROOT = ("Windows", "Prefetch")
 PARSER_VERSION = "prefetch-inventory-v10"
@@ -146,7 +146,7 @@ PREFETCH_TRUSTED_TOOLS = {"pecmd", "winprefetchview", "velociraptor", "prefetchp
 
 
 class MamRunBudget:
-    """Output bytes the pure-Python XPRESS decoder may still produce in this provider run."""
+    """Output bytes the XPRESS decoder may still produce in this provider run."""
 
     def __init__(self) -> None:
         self.used = 0
@@ -938,12 +938,39 @@ def filetime_to_iso(value: int) -> str:
 FILETIME_EPOCH = datetime(1601, 1, 1, tzinfo=timezone.utc)
 
 
+def xpress_huffman_decompress(compressed: bytes, declared_size: int) -> bytes:
+    """Decode a bounded MAM payload with the selected memscan kernel."""
+    from ...core.collection_scope import record_decoder_execution
+    from ...core.memscan import is_engine_failure, resolve_memscan_engine
+    from ...core.native_engines import RUST, warn_fallback_notice
+
+    engine = resolve_memscan_engine()
+    reason = ""
+    if engine.active == RUST:
+        try:
+            decoded = engine.module.xpress_huffman_decompress(compressed, declared_size)
+        except ValueError as exc:
+            # WHY: the Rust kernel raises ValueError with the reference message for corrupt input,
+            # so the artifact keeps the reference error classification.
+            record_decoder_execution("memscan", RUST, operation="prefetch_xpress")
+            raise XpressHuffmanError(str(exc)) from exc
+        except BaseException as exc:
+            if not is_engine_failure(exc):
+                raise
+            reason = f"xpress_huffman_decompress: {type(exc).__name__}"
+            warn_fallback_notice(f"Prefetch XPRESS Rust 엔진 오류로 Python 엔진을 사용합니다({exc}).")
+        else:
+            record_decoder_execution("memscan", RUST, operation="prefetch_xpress")
+            return decoded
+    record_decoder_execution("memscan", "python", reason, operation="prefetch_xpress")
+    return python_xpress_huffman_decompress(compressed, declared_size)
+
+
 def decompress_mam_prefetch(blob: bytes) -> tuple[bytes, dict[str, object]]:
-    # MAM container: u32 signature ("MAM" + compression-algorithm nibble +
-    # CRC flag), u32 declared uncompressed size, optional u32 CRC32, then
-    # the compressed stream. Algorithm 4 (XPRESS Huffman, the Windows 8+
-    # Prefetch format) is decompressed by the bounded pure-Python decoder in
-    # ``xpress_huffman`` on every host; other algorithm ids are reported.
+    """MAM container: u32 signature ("MAM" + compression-algorithm nibble + CRC flag), u32
+    declared uncompressed size, optional u32 CRC32, then the compressed stream. Algorithm 4
+    (XPRESS Huffman, the Windows 8+ Prefetch format) uses the bounded XPRESS decoder; other
+    ids are reported."""
     status: dict[str, object] = {"attempted": bool(blob[:3] == b"MAM" and len(blob) >= 8)}
     if not status["attempted"]:
         status["status"] = "not-mam"
@@ -991,6 +1018,8 @@ def decompress_mam_prefetch(blob: bytes) -> tuple[bytes, dict[str, object]]:
     status.update(
         {
             "status": "decompressed",
+            # WHY: legacy artifact row contract. Engine selection and build provenance are in
+            # tool_build.native_engines.
             "method": "pure-python-xpress-huffman",
             "compressed_size": len(compressed),
         }
@@ -2118,12 +2147,6 @@ def normalize_prefetch_list_item(value: object) -> str:
             or ""
         ).strip()
     return str(value).strip()
-
-
-def read_prefetch_executable_name(blob: bytes) -> str:
-    if len(blob) < 0x12:
-        return ""
-    return blob[0x10:0x4C].decode("utf-16le", errors="replace").split("\x00", 1)[0].strip()
 
 
 def extract_utf16le_strings(blob: bytes, *, min_chars: int = 4) -> list[str]:

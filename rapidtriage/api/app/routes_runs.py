@@ -10,6 +10,7 @@ import re
 import stat
 import time
 import zipfile
+from array import array
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -140,10 +141,12 @@ from .query_filters import strict_query_filters, with_applied_filters
 from .row_conditions import (
     MATCH_CACHE,
     RowConditions,
+    event_family,
     matched_indices,
     needs_ntfs_time,
     output_stamp,
     parse_row_conditions,
+    rows_at,
     rows_page,
 )
 from .run_wait import RunWaits
@@ -152,7 +155,12 @@ from .runops import (
     build_run_viewer_workflow_validation,
 )
 from .search_index_service import search_index_available
-from .timeline_hist import build_timeline_histogram, histogram_page_rows
+from .timeline_hist import (
+    MAX_FAMILY_ROWS,
+    MAX_SOURCE_ROWS,
+    build_timeline_histogram,
+    histogram_page_rows,
+)
 from .tree import build_run_issues, build_run_tree, live_run_block
 from .triage_flags import (
     FlagQuery,
@@ -198,9 +206,10 @@ def row_conditions_or_422(
     partial: str | None,
     content: list[str],
     geo: str | None = None,
+    family: list[str] | None = None,
     error_prefix: str = "",
 ) -> RowConditions | None:
-    """``from``/``to``/``weekday``/``hours``/``offhours``/``tz``/``partial``/``content``/``geo`` -> conditions (Korean 422)."""
+    """``from``/``to``/``weekday``/``hours``/``offhours``/``tz``/``partial``/``content``/``geo``/``family`` -> conditions (Korean 422)."""
     try:
         return parse_row_conditions(
             time_from=time_from,
@@ -212,6 +221,7 @@ def row_conditions_or_422(
             partial=_flag_param("partial", partial),
             content=content,
             geo=geo,
+            family=family or (),
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=f"{error_prefix}{exc}")
@@ -574,10 +584,12 @@ def run_request_from_body(request: RunCreateRequest, *, root: str | None = None,
         resume=request.resume,
         extract=request.extract,
         known_good_hash_feeds=known_good_hash_feeds,
+        media_hash_profile=request.media_hash_profile,
         hide_known_good=request.hide_known_good,
         known_good_max_hash_bytes=request.known_good_max_hash_bytes,
         skip_groups=skip_groups,
         skip_tasks=skip_tasks,
+        memory_residue=request.memory_residue,
     )
 
 
@@ -917,6 +929,7 @@ def build_runs_router(
         partial: str | None = Query(default=None),
         content: list[str] = Query(default=[]),
         geo: str | None = Query(default=None),
+        family: list[str] = Query(default=[]),
         histogram_rows: bool = Query(default=False),
         applied_filters: dict[str, list[str]] = Depends(strict_query_filters),
         view: str | None = Query(default=None),
@@ -943,8 +956,11 @@ def build_runs_router(
         With any of them (``limit > 0``) ``offset``/``limit`` count matches, every event carries
         ``record_index`` (its position in ``events``) and the page reports ``matched``,
         ``record_count`` and ``pagination.conditions``. A bad value is a Korean 422; so is ``geo``
-        (events carry no coordinates). The matching positions are cached per (timeline revision,
-        conditions) so later pages do not rescan the events (``row_conditions.MATCH_CACHE``).
+        (events carry no coordinates). ``family`` (repeatable; timeline only) keeps the events of
+        those families (``row_conditions.event_family``, the ``group=kind`` histogram keys: the
+        console's 계열 개요 opens its busiest span with it). The matching positions are cached per
+        (timeline revision, conditions) so later pages do not rescan the events
+        (``row_conditions.MATCH_CACHE``).
 
         With ``histogram_rows=1`` (paged requests), a parallel list gives each row's UTC epoch
         second or exclusion reason and partial flag for charting grid-only predicates.
@@ -965,6 +981,7 @@ def build_runs_router(
             tz=tz,
             partial=partial,
             content=content,
+            family=family,
         )
         sort_order = _timeline_sort_order(sort, order)
 
@@ -1033,11 +1050,25 @@ def build_runs_router(
         def cache_key(*parts: object) -> tuple[object, ...] | None:
             return (*scope, *parts) if scope is not None else None
 
-        matched = (
-            matched_indices(events, conditions.predicate("timeline"), cache_key(conditions.cache_key()))
-            if conditions is not None
-            else None
-        )
+        def match(conds: RowConditions) -> array:
+            # WHY: Drilldowns into different artifact families share the same timestamp scan.
+            # The cached span is read in contiguous runs so indexed rows aren't decoded one at a time.
+            base = conds.without_family()
+            if conds.family is None or base is None:
+                return matched_indices(events, conds.predicate("timeline"), cache_key(conds.cache_key()))
+            family = conds.family
+            # WHY: Paging one family keeps its timestamp span available for the next drilldown.
+            MATCH_CACHE.touch(cache_key(base.cache_key()))
+            return MATCH_CACHE.get_or_compute(
+                cache_key(conds.cache_key()),
+                lambda: (
+                    index
+                    for index, row in rows_at(events, match(base))
+                    if isinstance(row, Mapping) and event_family(row) in family
+                ),
+            )
+
+        matched = match(conditions) if conditions is not None else None
         if sort_order is None:
             positions: Sequence[int] = matched if matched is not None else range(len(events))
         else:
@@ -1132,6 +1163,8 @@ def build_runs_router(
         run_id: str,
         time_from: str | None = Query(default=None, alias="from"),
         time_to: str | None = Query(default=None, alias="to"),
+        instants: str | None = Query(default=None, pattern="^1$"),
+        group: str = Query(default="source", pattern="^(source|kind)$"),
         weekday: list[str] = Query(default=[]),
         hours: str | None = Query(default=None),
         offhours: str | None = Query(default=None),
@@ -1139,9 +1172,14 @@ def build_runs_router(
         partial: str | None = Query(default=None),
         content: list[str] = Query(default=[]),
         geo: str | None = Query(default=None),
+        family: list[str] = Query(default=[]),
         view: str | None = Query(default=None),
     ) -> dict[str, object]:
-        """Time × source counts over the same row conditions as the timeline listing."""
+        """Time buckets over timeline row conditions, grouped by source or event family.
+
+        ``instants=1`` also reports excluded wall clocks as ``zone_undetermined_events``
+        for the console's quick ranges and family overview.
+        """
         parse_view(view)  # The histogram is already compact for view=list callers.
         reject_geo(geo)
         conditions = row_conditions_or_422(
@@ -1153,10 +1191,18 @@ def build_runs_router(
             tz=tz,
             partial=partial,
             content=content,
+            family=family,
             error_prefix="히스토그램 범위 시각 또는 행 조건 오류: ",
         )
         payload = get_named_output(store, run_id, "timeline")
-        return build_timeline_histogram(payload, conditions=conditions)
+        return build_timeline_histogram(
+            payload,
+            conditions=conditions,
+            grid_scope=True,
+            instants_only=instants == "1",
+            group=group,
+            max_source_rows=MAX_FAMILY_ROWS if group == "kind" else MAX_SOURCE_ROWS,
+        )
 
 
     @router.get("/api/runs/{run_id}/indicators")
@@ -1442,7 +1488,7 @@ def build_runs_router(
             geo=geo,
         )
         if catalog_family:
-            conditions = replace(conditions or RowConditions(), family=FamilySelection.parse(catalog_family))
+            conditions = replace(conditions or RowConditions(), catalog_family=FamilySelection.parse(catalog_family))
         row_filter = conditions.predicate("artifacts") if conditions is not None else None
         sort_key = sort.strip() if sort and sort.strip() else None
         flag_sort = is_flags_sort(sort_key)

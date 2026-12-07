@@ -52,6 +52,7 @@ from .routes_explorers import build_explorers_router
 from .routes_flags import build_flags_router
 from .routes_ioc import build_ioc_router
 from .routes_media import build_media_router
+from .routes_memory import build_memory_router
 from .routes_meta import build_meta_router
 from .routes_reports import build_reports_router
 from .routes_review_tools import build_review_tools_router
@@ -320,7 +321,7 @@ def create_app(
             if request.url.path.startswith("/api"):
                 host = request_host(request.headers.get("host"))
                 allowed_hosts = allowed_api_hosts()
-                if host and host not in allowed_hosts:
+                if host not in allowed_hosts:
                     return JSONResponse(status_code=403, content={"detail": "RapidTriage API host is not allowed"})
                 origin = request.headers.get("origin")
                 if origin and request.method.upper() in MUTATING_METHODS:
@@ -367,7 +368,6 @@ def create_app(
                 content={
                     "detail": "internal RapidTriage error; local crash report written",
                     "crash_id": report["crash_id"],
-                    "crash_report": report["path"],
                 },
             )
 
@@ -379,6 +379,7 @@ def create_app(
     case_db_router = build_case_db_router(store, open_request_case_database, resolve_request_catalog_path)
     api.include_router(case_db_router)
     api.include_router(build_actions_router(store, case_db_router))
+    api.include_router(build_memory_router(store, case_db_router, case_workspace))
     api.include_router(build_runs_router(store, run_waits))
     api.include_router(build_run_plan_router(store))
     api.include_router(build_cases_router(store, case_workspace, run_waits))
@@ -411,27 +412,13 @@ def create_app(
         source = "token" if token_actor() else "env" if actor else None
         return {"actor": actor, "source": source, "per_user_tokens": user_tokens is not None}
 
-    if static_dir.is_dir():
-        api.mount("/assets", ConsoleStaticFiles(directory=static_dir), name="rapidtriage-assets")
-
-        v2_dir = static_dir / "v2"
-        if v2_dir.is_dir():
-            api.mount("/v2", ConsoleStaticFiles(directory=v2_dir, html=True), name="rapidtriage-v2")
-
-        # RAPIDTRIAGE_CONSOLE=v2 (default): v2 bundle at "/", v1 console kept at "/legacy" for one release.
-        # RAPIDTRIAGE_CONSOLE=v1: legacy v1 console at "/", v2 bundle at "/v2".
-        console_mode = (os.environ.get("RAPIDTRIAGE_CONSOLE") or "v2").strip().lower()
-        if console_mode not in {"v1", "v2"}:
-            raise RuntimeError(f"RAPIDTRIAGE_CONSOLE must be 'v1' or 'v2', got {console_mode!r}")
-        if console_mode == "v2" and v2_dir.is_dir():
-            api.mount("/legacy", ConsoleStaticFiles(directory=static_dir, html=True), name="rapidtriage-legacy")
-            root_index = v2_dir / "index.html"
-        else:
-            root_index = static_dir / "index.html"
+    v2_dir = static_dir / "v2"
+    if v2_dir.is_dir():
+        api.mount("/v2", ConsoleStaticFiles(directory=v2_dir, html=True), name="rapidtriage-v2")
 
         @api.get("/", include_in_schema=False)
         def index() -> FileResponse:
-            return FileResponse(root_index, headers={"Cache-Control": HTML_CACHE_CONTROL})
+            return FileResponse(v2_dir / "index.html", headers={"Cache-Control": HTML_CACHE_CONTROL})
 
         @api.get("/favicon.ico", include_in_schema=False)
         def favicon() -> FileResponse:

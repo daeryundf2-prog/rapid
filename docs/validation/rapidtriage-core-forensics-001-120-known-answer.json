@@ -1853,7 +1853,7 @@
     {
       "id": "core-forensics-079-ui-virtualization-fixture",
       "name": "#79 UI virtualization fixture assertions",
-      "source": "tests.test_rapidtriage_api.RapidTriageApiTests; rapidtriage.web.static.app",
+      "source": "tests.test_rapidtriage_api.RapidTriageApiTests; frontend/src/features/grid/DataGrid.tsx",
       "corpus_family": "core-forensics",
       "status": "pass",
       "backlog_items": [
@@ -1862,7 +1862,7 @@
       "evidence_paths": [
         "docs/validation/core-forensics-071-080-fixture-evidence.json",
         "tests/test_rapidtriage_api.py",
-        "rapidtriage/web/static/app.js"
+        "frontend/src/features/grid/DataGrid.tsx"
       ],
       "expected": {
         "required_assertions": [
@@ -2420,7 +2420,6 @@
         "tests/test_rapidtriage_api.py",
         "rapidtriage/core/crash.py",
         "rapidtriage/api/app/__init__.py",
-        "rapidtriage/web/static/app.js",
         "scripts/crash-export-smoke.py",
         "scripts/crash-redaction-review.py",
         "rapidtriage/core/enterprise.py"

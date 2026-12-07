@@ -459,6 +459,8 @@ CITATION_KIND_PREFIXES = {
     "hash": "HASH",
     "indexed_document": "IDX",
     "acquisition": "ACQ",
+    # WHY: case memory entries (case_memory.py) are analysis notes, not evidence, so they get their own prefix.
+    "memory": "MEM",
 }
 
 

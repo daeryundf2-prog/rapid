@@ -530,6 +530,7 @@ export function CaseWizard({
           <RunPlanGroupsField
             form={runForm}
             onChange={(skipGroups) => setRun("skipGroups", skipGroups)}
+            onMemoryResidueChange={(enabled) => setRun("memoryResidue", enabled)}
             idPrefix={`${baseId}-run`}
             active={step === 2}
           />

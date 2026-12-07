@@ -104,11 +104,6 @@ jobs:
           python scripts/normalize-trusted-export.py --tool synthetic-tsv --input tests/fixtures/known_answer/tier0-basic/synthetic-trusted-export.tsv --json
           python scripts/build-evidence-bundle.py --root tests/fixtures/known_answer/tier0-basic --json
 
-      - name: Check web JavaScript syntax
-        if: matrix.os != 'windows-latest'
-        run: |
-          for f in rapidtriage/web/static/*.js; do node --check "$f"; done
-
       - name: Build release package
         run: python scripts/build-release.py --output-dir release-ci --skip-build
 
@@ -301,6 +296,11 @@ jobs:
           RAPIDTRIAGE_REQUIRE_NATIVE_EVTX: "1"
         run: python -m unittest -v tests.test_evtx_engine_diff tests.test_evtx_engine_rows_diff tests.test_rapidtriage_native_accel
 
+      - name: Python/Rust streaming row-writer differential
+        env:
+          RAPIDTRIAGE_REQUIRE_NATIVE_ENGINES: "1"
+        run: python -m unittest -v tests.test_artifact_row_kernels
+
       - name: EVTX engine benchmark smoke
         run: python scripts/evtx-engine-bench.py --records 20000
 
@@ -451,7 +451,7 @@ jobs:
       - name: Parity tests (Python vs Rust engine)
         env:
           RAPIDTRIAGE_REQUIRE_RUST_E01_EXTRACT: "1"
-        run: python -m unittest -v tests.test_e01_extract_rust_parity
+        run: python -m unittest -v tests.test_e01_extract_rust_parity tests.test_ntfs_image_media tests.test_live_fingerprint_listing
 
       - name: E01 suite on the Rust engine
         env:
@@ -515,6 +515,11 @@ jobs:
           RAPIDTRIAGE_REQUIRE_RUST_MEMSCAN: "1"
           RAPIDTRIAGE_MEMSCAN_FUZZ_CASES: "5000"
         run: python -m unittest -v tests.test_memscan_rust_parity
+
+      - name: Prefetch XPRESS differential (Python vs Rust engine)
+        env:
+          RAPIDTRIAGE_REQUIRE_NATIVE_ENGINES: "1"
+        run: python -m unittest -v tests.test_prefetch_engine tests.test_r3_prefetch_decoding
 
       - name: Residue suites on the Rust engine
         env:
@@ -626,7 +631,7 @@ jobs:
         shell: bash
         run: |
           python -m build --wheel --outdir native-dist
-          python -c "import glob, sysconfig, zipfile; from rapidtriage.core.native_engines import ENGINES; wheels = glob.glob('native-dist/*.whl'); assert len(wheels) == 1 and not wheels[0].endswith('-py3-none-any.whl'), wheels; engines = [n for n in zipfile.ZipFile(wheels[0]).namelist() if n.startswith('rapidtriage/native/')]; expected = ['rapidtriage/native/' + spec.module + sysconfig.get_config_var('EXT_SUFFIX') for spec in ENGINES]; print(wheels[0], engines); assert sorted(engines) == sorted(expected), engines"
+          python -c "import glob, sysconfig, zipfile; from rapidtriage.core.native_engines import ENGINES; wheels = glob.glob('native-dist/*.whl'); assert len(wheels) == 1 and not wheels[0].endswith('-py3-none-any.whl'), wheels; engines = [n for n in zipfile.ZipFile(wheels[0]).namelist() if n.startswith('rapidtriage/native/')]; expected = {'rapidtriage/native/' + spec.module + sysconfig.get_config_var('EXT_SUFFIX') for spec in ENGINES}; print(wheels[0], engines); assert sorted(engines) == sorted(expected), engines"
           # macOS: tagged for the deployment target, not the runner's OS version.
           if [ "$RUNNER_OS" = "macOS" ]; then ls native-dist/*-macosx_11_0_arm64.whl; fi
 
@@ -641,6 +646,7 @@ jobs:
           # The installed package, not the checkout, must be the one imported.
           "$venv_python" -c "import os, sys, rapidtriage; package = os.path.realpath(rapidtriage.__file__); print(package); sys.exit(package.startswith(os.path.realpath(os.environ['GITHUB_WORKSPACE'])))"
           RAPIDTRIAGE_REQUIRE_NATIVE_ENGINES=1 "$venv_python" "$GITHUB_WORKSPACE/tests/test_native_engines.py" -v
+          RAPIDTRIAGE_REQUIRE_NATIVE_ENGINES=1 "$venv_python" "$GITHUB_WORKSPACE/tests/test_media_scan_parity.py" -v
           if [ "$RUNNER_OS" = "Windows" ]; then
             RAPIDTRIAGE_REQUIRE_NATIVE_ENGINES=1 "$venv_python" -m unittest discover -s "$GITHUB_WORKSPACE/tests" -p test_viewer_sort_scan.py
           fi

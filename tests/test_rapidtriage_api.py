@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import os
+import plistlib
 import sqlite3
 import struct
 import tempfile
@@ -11,6 +12,7 @@ import unittest
 import wave
 import zipfile
 import zlib
+from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlparse
@@ -70,19 +72,6 @@ from tests.test_rapidtriage_run import build_run_fixture
 from tests.windows_artifact_fixtures import build_windows_artifact_fixture
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-
-# R3-2: console bundle = app.js + extracted screen/feature modules.
-_STATIC_DIR = REPO_ROOT / "rapidtriage" / "web" / "static"
-APP_JS_BUNDLE = "\n".join(
-    path.read_text(encoding="utf-8")
-    for path in sorted(_STATIC_DIR.glob("app*.js"))
-)
-
-# R3-3: screen styles live in per-screen stylesheets loaded after styles.css.
-STYLES_BUNDLE = "\n".join(
-    path.read_text(encoding="utf-8")
-    for path in sorted(_STATIC_DIR.glob("*.css"))
-)
 TEST_API_TOKEN = "rapidtriage-test-token"
 
 
@@ -274,6 +263,294 @@ class RapidTriageApiTests(unittest.TestCase):
         self.assertTrue(resumed_payload["summary"]["sqlite_resume_requested"])
         self.assertEqual(resumed_payload["matches"][0]["row_number"], 100_001)
         self.assertEqual(resumed_payload["matches"][0]["source_viewer_locator"]["offset"], 100_000)
+
+    def test_property_list_preview_decodes_xml_and_binary_key_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "settings.plist"
+            for encoding in (plistlib.FMT_XML, plistlib.FMT_BINARY):
+                with self.subTest(encoding=encoding):
+                    path.write_bytes(plistlib.dumps({"Nested": {"Enabled": True}, "Data": b"\x00\x01"}, fmt=encoding))
+
+                    preview = build_source_preview("run-1", path)
+
+                    self.assertEqual(preview["viewer_metadata"]["source_format"], "plist")
+                    self.assertIn('$["Nested"]["Enabled"]: True', preview["text"])
+                    self.assertIn('$["Data"]: 이진 데이터 (2바이트)', preview["text"])
+
+    def test_property_list_preview_keeps_shared_binary_container_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "settings.plist"
+            shared = [{"Enabled": True}]
+            path.write_bytes(plistlib.dumps({"Home": shared, "Work": shared}, fmt=plistlib.FMT_BINARY))
+
+            preview = build_source_preview("run-1", path)
+
+            self.assertFalse(preview["redacted"])
+            self.assertIn('$["Home"][0]["Enabled"]: True', preview["text"])
+            self.assertIn('$["Work"][0]["Enabled"]: True', preview["text"])
+
+    def test_property_list_preview_labels_dates_as_utc(self) -> None:
+        # WHY: plistlib returns naive datetimes that represent UTC; without a label they read as local time.
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "settings.plist"
+            for encoding in (plistlib.FMT_XML, plistlib.FMT_BINARY):
+                with self.subTest(encoding=encoding):
+                    path.write_bytes(plistlib.dumps({"LastLogin": datetime(2025, 5, 27, 1, 51, 29)}, fmt=encoding))
+
+                    preview = build_source_preview("run-1", path)
+
+                    self.assertIn('$["LastLogin"]: 날짜 2025-05-27T01:51:29Z (UTC)', preview["text"])
+
+    def test_property_list_preview_withholds_protected_store_contents(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "Microsoft" / "Credentials" / "settings.plist"
+            path.parent.mkdir(parents=True)
+            path.write_bytes(plistlib.dumps({"Fixture": 123}, fmt=plistlib.FMT_BINARY))
+
+            preview = build_source_preview("run-1", path)
+
+        self.assertTrue(preview["redacted"])
+        self.assertNotIn("Fixture", str(preview["text"]))
+        self.assertNotIn("123", str(preview["text"]))
+
+    def test_property_list_preview_handles_invalid_dates_as_unavailable(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "settings.plist"
+            path.write_text('<plist version="1.0"><date>unknown</date></plist>', encoding="utf-8")
+
+            preview = build_source_preview("run-1", path)
+
+        self.assertEqual(preview["preview_type"], "binary")
+
+    def test_property_list_preview_guards_report_limits_and_still_withhold_secrets(self) -> None:
+        def bplist(objects: list[bytes], ref_size: int) -> bytes:
+            out = bytearray(b"bplist00")
+            offsets = []
+            for item in objects:
+                offsets.append(len(out))
+                out += item
+            table = len(out)
+            for offset in offsets:
+                out += struct.pack(">I", offset)
+            return bytes(out + b"\x00" * 6 + bytes([4, ref_size]) + struct.pack(">QQQ", len(objects), 0, table))
+
+        def array(refs: list[int]) -> bytes:
+            return b"\xaf\x11" + struct.pack(">H", len(refs)) + b"".join(struct.pack(">H", ref) for ref in refs)
+
+        def string(text: str) -> bytes:
+            return b"\x5f\x10" + bytes([len(text)]) + text.encode("ascii")
+
+        key = "000011-000022-000033-000044-000055-000066-000077-000088"
+        harmless = {
+            "cycle": (bplist([b"\xa1\x00"], 1), "cyclic"),
+            "shared fan-out": (bplist([array([1] * 2300), array([2] * 2300), b"\x40"], 2), "values"),
+            "shared text fan-out": (bplist([array([1] * 2300), array([2] * 2300), string("y" * 55)], 2), "bytes"),
+        }
+        secret = {
+            "cycle holding a key": bplist([b"\xa2\x00\x01", string(key)], 1),
+            "shared fan-out of a key": bplist([array([1] * 2300), array([2] * 2300), string(key)], 2),
+            "key after a text fan-out": bplist([array([1, 3]), array([2] * 2300), array([4] * 2300), string(key), string("y" * 55)], 2),
+            "password split after a fan-out": bplist(
+                [array([1, 3]), array([2] * 2300), array([7] * 2300), array([4, 5, 6]), string("<Pass>"), string("QZJQZJ"), string("</Pass>"), b"\x40"], 2,
+            ),
+        }
+        with tempfile.TemporaryDirectory() as temp:
+            for name, (data, message) in harmless.items():
+                with self.subTest(name):
+                    path = Path(temp) / f"{name}.plist"
+                    path.write_bytes(data)
+
+                    preview = build_source_preview("run-1", path)
+
+                    self.assertEqual(preview["preview_type"], "binary")
+                    self.assertFalse(preview.get("redacted"))
+                    self.assertIn(message, str(preview["message"]))
+            for name, data in secret.items():
+                with self.subTest(name):
+                    path = Path(temp) / f"{name}.plist"
+                    path.write_bytes(data)
+
+                    preview = build_source_preview("run-1", path)
+
+                    self.assertEqual(preview["preview_type"], "text")
+                    self.assertTrue(preview["redacted"])
+                    self.assertNotIn("000033", json.dumps(preview))
+                    self.assertNotIn("QZJQZJ", json.dumps(preview))
+
+    def test_property_list_guard_never_hands_the_expanded_text_to_the_redactor(self) -> None:
+        from rapidtriage.api.app import previews
+
+        def bplist(objects: list[bytes]) -> bytes:
+            out = bytearray(b"bplist00")
+            offsets = []
+            for item in objects:
+                offsets.append(len(out))
+                out += item
+            table = len(out)
+            for offset in offsets:
+                out += struct.pack(">I", offset)
+            return bytes(out + b"\x00" * 6 + bytes([4, 2]) + struct.pack(">QQQ", len(objects), 0, table))
+
+        def array(refs: list[int]) -> bytes:
+            return b"\xaf\x11" + struct.pack(">H", len(refs)) + b"".join(struct.pack(">H", ref) for ref in refs)
+
+        redact = previews.redact_document_text
+        seen: list[int] = []
+
+        def bounded(path: Path, text: str) -> str:
+            seen.append(len(text))
+            if len(text) > 64 * 1024:
+                raise AssertionError(f"{len(text)} characters of fan-out text handed to the redactor")
+            return redact(path, text)
+
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "open-pass.plist"
+            path.write_bytes(bplist([array([1] * 2300), array([2] * 2300), b"\x56<Pass>"]))
+            with patch.object(previews, "redact_document_text", bounded):
+                preview = previews.build_plist_preview(path)
+        self.assertEqual(preview["preview_type"], "binary")
+        self.assertIn("bytes", str(preview["message"]))
+        self.assertTrue(seen)
+
+    def test_property_list_guard_checks_each_repeated_string_object_once(self) -> None:
+        from rapidtriage.api.app import previews
+
+        def bplist(objects: list[bytes]) -> bytes:
+            out = bytearray(b"bplist00")
+            offsets = []
+            for item in objects:
+                offsets.append(len(out))
+                out += item
+            table = len(out)
+            for offset in offsets:
+                out += struct.pack(">I", offset)
+            return bytes(out + b"\x00" * 6 + bytes([4, 2]) + struct.pack(">QQQ", len(objects), 0, table))
+
+        redact = previews.redact_document_text
+        seen: list[int] = []
+
+        def bounded(path: Path, text: str) -> str:
+            seen.append(len(text))
+            if len(text) > 64 * 1024:
+                raise AssertionError(f"{len(text)} characters of repeated-reference text handed to the redactor")
+            return redact(path, text)
+
+        # WHY: 2,300 references to one 3,000-byte string trip the text guard; the once-per-object evidence
+        # check must not rebuild the 6.9 M characters those references expand to.
+        flat = b"\xaf\x11" + struct.pack(">H", 2300) + struct.pack(">H", 1) * 2300
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "repeated.plist"
+            path.write_bytes(bplist([flat, b"\x5f\x11" + struct.pack(">H", 3000) + b"y" * 3000]))
+            with patch.object(previews, "redact_document_text", bounded):
+                preview = previews.build_plist_preview(path)
+        self.assertEqual(preview["preview_type"], "binary")
+        self.assertIn("bytes", str(preview["message"]))
+        self.assertTrue(seen)
+
+    def test_property_list_parse_failure_message_never_quotes_decoded_evidence(self) -> None:
+        key = "-".join(["110011"] * 8)
+        head = '<?xml version="1.0"?><plist version="1.0">'
+        cases = {
+            "integer split by a comment": f"{head}<integer>{key[:27]}<!---->{key[27:]}</integer></plist>",
+            "real split by a comment": f"{head}<real>{key[:27]}<!---->{key[27:]}</real></plist>",
+            "dangling key split by a comment": f"{head}<dict><key>{key[:27]}<!---->{key[27:]}</key></dict></plist>",
+            "integer behind a character reference": f"{head}<integer>&#49;{key[1:]}</integer></plist>",
+            "escaped password element": f"{head}<dict><key>&lt;Pass&gt;hunter2&lt;/Pass&gt;</key></dict></plist>",
+        }
+        with tempfile.TemporaryDirectory() as temp:
+            for name, document in cases.items():
+                with self.subTest(name):
+                    path = Path(temp) / "settings.plist"
+                    path.write_text(document, encoding="utf-8")
+
+                    preview = build_source_preview("run-1", path)
+
+                    self.assertEqual(preview["preview_type"], "binary")
+                    self.assertIn("parse failed", str(preview["message"]))
+                    self.assertNotIn("110011", json.dumps(preview))
+                    self.assertNotIn("hunter2", json.dumps(preview))
+
+    def test_property_list_secret_check_reads_each_key_before_its_value(self) -> None:
+        def bplist(objects: list[bytes]) -> bytes:
+            out = bytearray(b"bplist00")
+            offsets = []
+            for item in objects:
+                offsets.append(len(out))
+                out += item
+            table = len(out)
+            for offset in offsets:
+                out += struct.pack(">I", offset)
+            return bytes(out + b"\x00" * 6 + bytes([4, 2]) + struct.pack(">QQQ", len(objects), 0, table))
+
+        def array(refs: list[int]) -> bytes:
+            return b"\xaf\x11" + struct.pack(">H", len(refs)) + b"".join(struct.pack(">H", ref) for ref in refs)
+
+        def string(text: str) -> bytes:
+            return b"\x5f\x10" + bytes([len(text)]) + text.encode("ascii")
+
+        pair = {"<Pass>": "QZJQZJ</Pass>"}
+        plists = {
+            "dictionary": plistlib.dumps(pair, fmt=plistlib.FMT_BINARY),
+            "dictionary after a fan-out": bplist(
+                [array([1, 3]), array([2] * 2300), array([6] * 2300), b"\xd1\x00\x04\x00\x05", string("<Pass>"), string("QZJQZJ</Pass>"), b"\x40"],
+            ),
+        }
+        with tempfile.TemporaryDirectory() as temp:
+            for name, data in plists.items():
+                with self.subTest(name):
+                    path = Path(temp) / f"{name}.plist"
+                    path.write_bytes(data)
+
+                    preview = build_source_preview("run-1", path)
+
+                    self.assertTrue(preview["redacted"])
+                    self.assertNotIn("QZJQZJ", json.dumps(preview))
+
+    def test_property_list_secret_split_across_two_values_of_one_dictionary_is_withheld(self) -> None:
+        groups = ["000011", "000022", "000033", "000044", "000055", "000066", "000077", "000088"]
+        pair = {"a": "-".join(groups[:4]), "b": "-".join(groups[4:])}
+        with tempfile.TemporaryDirectory() as temp:
+            for fmt in (plistlib.FMT_XML, plistlib.FMT_BINARY):
+                with self.subTest(fmt.name):
+                    path = Path(temp) / f"{fmt.name}.plist"
+                    path.write_bytes(plistlib.dumps(pair, fmt=fmt))
+
+                    preview = build_source_preview("run-1", path)
+
+                    self.assertTrue(preview["redacted"])
+                    self.assertNotIn("000044", json.dumps(preview))
+
+    def test_jsonl_preview_keeps_physical_line_numbers_and_discloses_invalid_records(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "events.jsonl"
+            path.write_text('{"event":"ok\u2028still one line"}\nnot-json\n\n{"duration":3}\n', encoding="utf-8")
+
+            preview = build_source_preview("run-1", path)
+
+        self.assertEqual(preview["json"]["line_info"], {
+            "records": [{"line": 1, "keys": ["event"]}, {"line": 4, "keys": ["duration"]}],
+            "invalid_count": 1,
+            "invalid_lines": [2],
+        })
+
+    def test_redacted_jsonl_preview_stays_structured_without_source_line_numbers(self) -> None:
+        # WHY: Masking a multiline PEM block shifts JSONL line numbers away from those of the source records.
+        pem = "-----BEGIN RSA PRIVATE KEY-----\n" + "QUJD" * 20 + "\n-----END RSA PRIVATE KEY-----"
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "events.jsonl"
+            path.write_text(f'{{"event":"ok"}}\n{pem}\nnot-json\n{{"duration":3}}\n', encoding="utf-8")
+
+            preview = build_source_preview("run-1", path)
+
+        self.assertEqual(preview["preview_type"], "json")
+        self.assertTrue(preview["redacted"])
+        self.assertEqual(preview["viewer_metadata"]["strategy"], "redacted-jsonl-text")
+        self.assertNotIn("QUJD" * 20, json.dumps(preview))
+        self.assertEqual(preview["json"]["line_info"], {"invalid_count": preview["json"]["summary"]["error_count"]})
+        summary = preview["json"]["summary"]
+        self.assertTrue(summary["rows"])
+        self.assertTrue(all(set(item) == {"value"} for item in summary["rows"]))
+        self.assertTrue(all("line" not in item for item in summary["errors"]))
 
     def test_source_preview_opens_zip_entry_locator_without_extraction(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
@@ -726,10 +1003,6 @@ class RapidTriageApiTests(unittest.TestCase):
         favicon_response = client.get("/favicon.ico")
         self.assertEqual(favicon_response.status_code, 200)
         self.assertEqual(favicon_response.headers["content-type"].split(";")[0], "image/svg+xml")
-        for asset_name in ("app_workbench_config.js", "app_state.js", "app.js"):
-            asset_response = client.get(f"/assets/{asset_name}")
-            self.assertEqual(asset_response.status_code, 200)
-            self.assertIn("javascript", asset_response.headers["content-type"])
 
     def test_visible_forensic_capabilities_api_exposes_hidden_feature_status_and_run_signals(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -827,236 +1100,6 @@ class RapidTriageApiTests(unittest.TestCase):
         self.assertIn("yara-ioc-scanner", capabilities)
         self.assertTrue(capabilities["browser-ai-usage"]["has_signals"])
         self.assertTrue(run_payload["summary"]["run_bound"])
-
-    def test_web_console_exposes_maestro_style_artifact_workbench(self) -> None:
-        app_js = APP_JS_BUNDLE
-        config_js = (REPO_ROOT / "rapidtriage" / "web" / "static" / "app_workbench_config.js").read_text(encoding="utf-8")
-        state_js = (REPO_ROOT / "rapidtriage" / "web" / "static" / "app_state.js").read_text(encoding="utf-8")
-        index_html = (REPO_ROOT / "rapidtriage" / "web" / "static" / "index.html").read_text(encoding="utf-8")
-        styles = STYLES_BUNDLE
-
-        self.assertIn('/assets/app_workbench_config.js', index_html)
-        self.assertIn('/assets/app_state.js', index_html)
-        self.assertLess(index_html.index('/assets/app_workbench_config.js'), index_html.index('/assets/app.js'))
-        self.assertLess(index_html.index('/assets/app_workbench_config.js'), index_html.index('/assets/app_state.js'))
-        self.assertLess(index_html.index('/assets/app_state.js'), index_html.index('/assets/app.js'))
-        self.assertIn("FORENSIC_RIBBON_GROUPS", config_js)
-        self.assertIn("FORENSIC_ARTIFACT_TAXONOMY", config_js)
-        self.assertIn("renderForensicRibbon(run)", app_js)
-        self.assertIn("renderCaseHero(run)", app_js)
-        self.assertIn("renderCaseReadinessDashboard(payload)", app_js)
-        self.assertIn("case-readiness-dashboard", app_js)
-        self.assertIn("loadCommercialReadinessSummary", app_js)
-        self.assertIn("new URLSearchParams", app_js)
-        self.assertIn("next_gate: \"commercial_grade\"", app_js)
-        self.assertIn("include_internal_validation: \"true\"", app_js)
-        self.assertIn("MAC_FIRST_EVIDENCE_STORAGE_KEY", app_js)
-        self.assertIn("mac_first_evidence", app_js)
-        self.assertIn("bindMacFirstEvidenceControls", app_js)
-        self.assertIn("Validation package", app_js)
-        self.assertIn("Mapped evidence", app_js)
-        self.assertIn("Mac evidence", app_js)
-        self.assertIn("Mac-first evidence is attached as preparatory proof only", app_js)
-        self.assertIn("renderMacFirstEvidenceRows", app_js)
-        self.assertIn("data-testid=\"mac-first-evidence-rows\"", app_js)
-        self.assertIn("Attached Mac evidence", app_js)
-        self.assertIn("trusted diff", app_js)
-        self.assertIn("commercial-readiness-panel", app_js)
-        self.assertIn("Commercial readiness gate", app_js)
-        self.assertIn("globalCaseSearchForm", app_js)
-        self.assertIn("runGlobalCommandSearch", app_js)
-        self.assertIn("bindCaseDbCursorButtons", app_js)
-        self.assertIn("data-testid=\"case-db-cursor-pagination\"", app_js)
-        self.assertIn("Next results", app_js)
-        self.assertIn("renderE01IngestWorkflow", app_js)
-        self.assertIn("renderE01HandoffContract", app_js)
-        self.assertIn("renderE01PartitionBrowser", app_js)
-        self.assertIn("renderVscWorkflowHandoff", app_js)
-        self.assertIn("renderImageStageControlStatus", app_js)
-        self.assertIn("bindE01PartitionControls", app_js)
-        self.assertIn("renderE01RunWorkflowStatus", app_js)
-        self.assertIn("renderRunPlanE01Readiness", app_js)
-        self.assertIn("IMAGE_EVIDENCE_FORMATS", app_js)
-        self.assertIn("detectEvidenceImageKind", app_js)
-        self.assertIn("isLikelyImageEvidencePath", app_js)
-        self.assertIn("applyEvidenceCheckRecommendation", app_js)
-        self.assertIn("bindEvidenceCheckActions", app_js)
-        self.assertIn("E01_PRE_RUN_STEPS", app_js)
-        self.assertIn("updateRunSubmissionCta", app_js)
-        self.assertIn("e01WorkflowLabel", app_js)
-        self.assertIn("e01-workflow-panel", app_js)
-        self.assertIn("data-testid=\"e01-end-to-end-handoff\"", app_js)
-        self.assertIn("data-testid=\"e01-partition-browser\"", app_js)
-        self.assertIn("data-testid=\"vsc-workflow-handoff\"", app_js)
-        self.assertIn("data-testid=\"image-stage-control-contract\"", app_js)
-        self.assertIn("data-start-configured-e01-run", app_js)
-        self.assertIn("data-e01-partition-sector", app_js)
-        self.assertIn("renderViewerEvidenceTrail", app_js)
-        self.assertIn("source-verification", app_js)
-        self.assertIn("renderCompareCitationBundle", app_js)
-        self.assertIn("report-citation-bundle", app_js)
-        self.assertIn("renderEvtxReadinessArtifactCard", app_js)
-        self.assertIn("evtx_commercial_readiness_profile", app_js)
-        self.assertIn("renderNtfsDepthArtifactCard", app_js)
-        self.assertIn("ntfs_native_depth_readiness_profile", app_js)
-        self.assertIn("ntfsArtifactPreviewText", app_js)
-        self.assertIn("renderNtfsReplayPreviewArtifactCard", app_js)
-        self.assertIn("bounded_mft_replay_preview", app_js)
-        self.assertIn("rename_pair_preview", app_js)
-        self.assertIn("delete_lifecycle_preview", app_js)
-        self.assertIn("Delete lifecycle", app_js)
-        self.assertIn("bounded MFT path correlation", app_js)
-        self.assertIn("renderNtfsSourceLocatorLinks", app_js)
-        self.assertIn("Source locators", app_js)
-        self.assertIn("source-hex-range", app_js)
-        self.assertIn("renderSourceResolutionDiagnostics", app_js)
-        self.assertIn("Source path resolution diagnostics", app_js)
-        self.assertIn("renderRegistryDepthArtifactCard", app_js)
-        self.assertIn("registryArtifactPreviewText", app_js)
-        self.assertIn("registry_native_depth_readiness_profile", app_js)
-        self.assertIn("renderWindowsCoreReadinessArtifactCard", app_js)
-        self.assertIn("windowsCoreReadinessProfile", app_js)
-        self.assertIn("account_privilege_deep_parse_profile", app_js)
-        self.assertIn("execution_artifact_validation_profile", app_js)
-        self.assertIn("srum_ese_validation_profile", app_js)
-        self.assertIn("renderCoreAccuracyGateCard", app_js)
-        self.assertIn("core_accuracy_gates", app_js)
-        self.assertIn("missing_required_checks", app_js)
-        self.assertIn("renderArtifactValidationBadges", app_js)
-        self.assertIn("artifact-validation-badges", app_js)
-        self.assertIn("renderArtifactValidationSummary", app_js)
-        self.assertIn("summarizeArtifactValidation", app_js)
-        self.assertIn("artifactCommercialBlockers", app_js)
-        self.assertIn("renderVirtualWindowJumpControl", state_js)
-        self.assertIn("VIRTUAL_WINDOW_STORAGE_PREFIX", app_js)
-        self.assertIn("renderForensicArtifactNavigator(payload)", app_js)
-        self.assertIn("virtualWindowOffsets", app_js)
-        self.assertIn("data-virtual-window-key", app_js)
-        self.assertIn("function bindVirtualWindowButtons", state_js)
-        self.assertIn("WORKBENCH_SMOKE_CHECKPOINTS", config_js)
-        self.assertIn("START_CHOICE_CONTRACT", config_js)
-        self.assertIn("applyStartChoice", app_js)
-        self.assertIn("WORKBENCH_LAYOUT_CONTRACT", config_js)
-        self.assertIn("WORKBENCH_ARTIFACT_TREE_GROUPS", config_js)
-        self.assertIn("TABLE_CONTROL_CONTRACT", config_js)
-        self.assertIn("PREVIEW_DETAIL_CONTRACT", config_js)
-        self.assertIn("VIEWER_NAVIGATION_CONTRACT", config_js)
-        self.assertIn("WORKBENCH_SESSION_CONTRACT", config_js)
-        self.assertIn("FORENSIC_WORKFLOW_LANES", config_js)
-        self.assertIn("SEARCH_SOURCE_VERIFICATION_CONTRACT", config_js)
-        self.assertIn("SEARCH_RESULT_SOURCE_ACTION_CONTRACT", config_js)
-        self.assertIn("CURRENT_FILE_SEARCH_CONTRACT", config_js)
-        self.assertIn("renderWorkbenchLayoutFrame", app_js)
-        self.assertIn("renderWorkflowLaneBoard", app_js)
-        self.assertIn("renderEvidenceSourceNavigator", app_js)
-        self.assertIn("renderAdaptiveViewerHeader", app_js)
-        self.assertIn("renderIntelligencePanel", app_js)
-        self.assertIn("renderTableControlBar", app_js)
-        self.assertIn("renderPreviewRail", app_js)
-        self.assertIn("renderPreviewDetailCard", app_js)
-        self.assertIn("recordViewerNavigation", app_js)
-        self.assertIn("renderViewerNavigationControls", app_js)
-        self.assertIn("goViewerNavigation", app_js)
-        self.assertIn("function persistWorkbenchSession", state_js)
-        self.assertIn("function restoreWorkbenchSession", state_js)
-        self.assertIn("function restoreWorkbenchControls", state_js)
-        self.assertIn("renderSearchSourceVerification", app_js)
-        self.assertIn("renderSearchResultLocator", app_js)
-        self.assertIn("renderSearchResultSourceActionStrip", app_js)
-        self.assertIn("renderCurrentFileSearchProfile", app_js)
-        self.assertIn("applyWorkbenchFilters", app_js)
-        self.assertIn("applyColumnPreset", app_js)
-        self.assertIn("data-testid=\"case-workbench-layout\"", app_js)
-        self.assertIn("data-testid=\"forensic-workflow-lanes\"", app_js)
-        self.assertIn("data-testid=\"evidence-source-stack\"", app_js)
-        self.assertIn("data-testid=\"adaptive-evidence-viewer\"", app_js)
-        self.assertIn("data-testid=\"intelligence-panel\"", app_js)
-        self.assertIn("data-testid=\"table-control-bar\"", app_js)
-        self.assertIn("data-testid=\"workbench-artifact-tree\"", app_js)
-        self.assertIn("data-testid=\"workbench-result-table\"", app_js)
-        self.assertIn("data-testid=\"workbench-preview-detail\"", app_js)
-        self.assertIn("data-testid=\"preview-analyst-summary\"", app_js)
-        self.assertIn("data-testid=\"preview-source-locator\"", app_js)
-        self.assertIn("data-testid=\"preview-metadata-disclosure\"", app_js)
-        self.assertIn("data-testid=\"preview-hash-card\"", app_js)
-        self.assertIn("data-testid=\"preview-limitation-warning\"", app_js)
-        self.assertIn("data-testid=\"preview-review-actions\"", app_js)
-        self.assertIn("data-testid=\"viewer-navigation-bar\"", app_js)
-        self.assertIn("data-viewer-history-delta", app_js)
-        self.assertIn("data-testid=\"search-source-verification\"", app_js)
-        self.assertIn("data-testid=\"search-result-locator\"", app_js)
-        self.assertIn("data-testid=\"search-result-source-actions\"", app_js)
-        self.assertIn("data-testid=\"current-file-search-profile\"", app_js)
-        self.assertIn("data-testid=\"evidence-tray\"", app_js)
-        self.assertIn("data-testid=\"report-tray\"", app_js)
-        workbench_sources = app_js + config_js
-        self.assertIn("Browser/AI", workbench_sources)
-        self.assertIn("Messenger", workbench_sources)
-        self.assertIn("Validation", workbench_sources)
-        self.assertIn("data-testid=\"start-choice-grid\"", index_html)
-        self.assertIn("data-testid=\"start-choice-e01\"", index_html)
-        self.assertIn("data-testid=\"start-choice-folder\"", index_html)
-        self.assertIn("data-testid=\"start-choice-recent\"", index_html)
-        self.assertIn("data-testid=\"start-choice-sample\"", index_html)
-        self.assertIn("data-testid=\"start-choice-qc\"", index_html)
-        self.assertIn("disk-image-derived", index_html)
-        self.assertIn("archive-image-derived", index_html)
-        self.assertIn("intake-choice-card", styles)
-        self.assertIn("case-workbench-layout", styles)
-        self.assertIn("table-control-bar", styles)
-        self.assertIn("table-columns-compact", styles)
-        self.assertIn("table-columns-source", styles)
-        self.assertIn("workbench-artifact-tree", styles)
-        self.assertIn("workbench-preview-rail", styles)
-        self.assertIn("analyst-preview-card", styles)
-        self.assertIn("preview-metadata-list", styles)
-        self.assertIn("limitation-warning-card.warning", styles)
-        self.assertIn("viewer-navigation-bar", styles)
-        self.assertIn("search-verification-card", styles)
-        self.assertIn("search-result-locator", styles)
-        self.assertIn("search-result-source-actions", styles)
-        self.assertIn("current-file-search-profile", styles)
-        self.assertIn("renderWorkbenchSmokePanel(run)", app_js)
-        self.assertIn("renderRunValidationPackageSummary", app_js)
-        self.assertIn("run-validation-diff-panel", app_js)
-        self.assertIn("usn_state_replay_diff_attached", app_js)
-        self.assertIn("renderCrashReportsPanel", app_js)
-        self.assertIn("crash-dashboard", app_js)
-        self.assertIn("data-testid=\"case-hero\"", app_js)
-        self.assertIn("data-testid=\"global-case-search\"", app_js)
-        self.assertIn("data-testid=\"source-viewer\"", app_js)
-        self.assertIn("data-testid=\"source-verification-trail\"", app_js)
-        self.assertIn("data-testid=\"viewer-review-form\"", app_js)
-        self.assertIn("data-testid=\"artifact-validation-summary\"", app_js)
-        self.assertIn("/api/workbench/smoke-contract", app_js)
-        self.assertIn("/api/workbench/large-result-evidence?record_count=100000", app_js)
-        self.assertIn("e2e performance contract", app_js)
-        self.assertIn("/validation-package", app_js)
-        self.assertIn("data-testid=\"crash-reports-button\"", index_html)
-        self.assertIn("forensic-ribbon", styles)
-        self.assertIn("case-hero", styles)
-        self.assertIn("crash-dashboard", styles)
-        self.assertIn("workbench-smoke-panel", styles)
-        self.assertIn("smoke-checkpoint-row", styles)
-        self.assertIn("smoke-link-row", styles)
-        self.assertIn("validation-diff-card", styles)
-        self.assertIn("validation-diff-list", styles)
-        self.assertIn("case-readiness-dashboard", styles)
-        self.assertIn("readiness-grid", styles)
-        self.assertIn("case-command-search", styles)
-        self.assertIn("e01-workflow-panel", styles)
-        self.assertIn("e01-handoff-card", styles)
-        self.assertIn("e01-partition-browser", styles)
-        self.assertIn("e01-partition-table", styles)
-        self.assertIn("vsc-handoff-card", styles)
-        self.assertIn("vsc-step-grid", styles)
-        self.assertIn("image-stage-control-card", styles)
-        self.assertIn("stage-control-grid", styles)
-        self.assertIn("e01-stage-grid", styles)
-        self.assertIn("run-plan-e01-readiness", styles)
-        self.assertIn("e01-pre-run-grid", styles)
-        self.assertIn("commercial-readiness-card", styles)
-        self.assertIn("not-commercial-ready", styles)
 
     def test_commercial_readiness_api_returns_compact_gui_gate(self) -> None:
         client = api_test_client(RunJobStore())
@@ -1194,9 +1237,6 @@ class RapidTriageApiTests(unittest.TestCase):
 
     def test_workbench_smoke_contract_exposes_browser_test_flow(self) -> None:
         client = api_test_client(RunJobStore())
-        app_js = APP_JS_BUNDLE
-        index_html = (REPO_ROOT / "rapidtriage" / "web" / "static" / "index.html").read_text(encoding="utf-8")
-        styles = STYLES_BUNDLE
 
         response = client.get("/api/workbench/smoke-contract")
 
@@ -1221,21 +1261,6 @@ class RapidTriageApiTests(unittest.TestCase):
         self.assertIn("smoke-test-rapidtriage.sh", platforms["macos"]["script"])
         self.assertIn("source_viewer", payload["selectors"])
         self.assertIn("viewer_review", payload["selectors"])
-        static_markup = index_html + app_js
-        for selector in payload["selectors"].values():
-            if selector.startswith("[data-testid='"):
-                test_id = selector.removeprefix("[data-testid='").removesuffix("']")
-                if f'data-testid="{test_id}"' in static_markup:
-                    continue
-                if test_id.startswith("tab-"):
-                    self.assertIn('data-testid="tab-${escapeHtml(item)}"', app_js)
-                    self.assertIn(test_id.removeprefix("tab-"), app_js)
-                    continue
-                self.fail(f"Smoke selector {selector} is not present in static markup")
-            elif "data-tab='" in selector:
-                tab = selector.split("data-tab='", 1)[1].split("'", 1)[0]
-                self.assertIn('data-tab="${escapeHtml(mode.tab)}"', app_js)
-                self.assertIn(f'tab: "{tab}"', (REPO_ROOT / "rapidtriage" / "web" / "static" / "app_workbench_config.js").read_text(encoding="utf-8"))
         self.assertIn("case_report", payload["api_routes"])
         step_ids = {step["id"] for step in payload["required_steps"]}
         self.assertEqual(
@@ -1250,23 +1275,6 @@ class RapidTriageApiTests(unittest.TestCase):
                 "export-report",
             },
         )
-        for step_id in step_ids:
-            self.assertIn(f'id: "{step_id}"', (REPO_ROOT / "rapidtriage" / "web" / "static" / "app_workbench_config.js").read_text(encoding="utf-8"))
-        self.assertIn("viewer-evidence-trail", styles)
-        self.assertIn("viewer-evidence-card", styles)
-        self.assertIn("compare-citation-bundle", styles)
-        self.assertIn("evtx-readiness-card", styles)
-        self.assertIn("ntfs-depth-card", styles)
-        self.assertIn("registry-depth-card", styles)
-        self.assertIn("windows-core-readiness-card", styles)
-        self.assertIn("core-accuracy-card", styles)
-        self.assertIn("accuracy-gate-row", styles)
-        self.assertIn("artifact-validation-badges", styles)
-        self.assertIn("artifact-validation-summary", styles)
-        self.assertIn("artifact-validation-summary-grid", styles)
-        self.assertIn("forensic-artifact-navigator", styles)
-        self.assertIn("virtual-window-card", styles)
-        self.assertIn("virtual-window-jump", styles)
 
     def test_workbench_large_result_evidence_profiles_100k_ui_windowing(self) -> None:
         client = api_test_client(RunJobStore())

@@ -45,6 +45,7 @@ import {
   type ViewerController,
   writeClipboard,
 } from "./commands";
+import { DetailContext } from "./DetailContext";
 import { layoutFields } from "./fieldSheets";
 import {
   isIndexedDocument,
@@ -585,6 +586,7 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
           </DisabledReason>
         )}
       </div>
+      {target && row ? <DetailContext row={row} runId={target.runId} /> : null}
       {/* 특이사항 (U-F4): the row's flags with their evidence, above the tabs (every mode). */}
       {/* Keyed by row: each row starts with its own default (open for A), never the last row's toggle. */}
       <FlagBanner key={row?.rowKey ?? key ?? "none"} row={row} />

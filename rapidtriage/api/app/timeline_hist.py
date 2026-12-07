@@ -11,7 +11,7 @@ import datetime as dt
 from collections.abc import Mapping, Sequence
 
 from ...core.filetime import LOCAL_TIMEZONE_LABELS
-from .row_conditions import RowConditions, parse_moment, row_is_partial
+from .row_conditions import RowConditions, event_family, parse_moment, row_is_partial
 
 HISTOGRAM_VERSION = "timeline-histogram-v1"
 MIN_BUCKETS = 24
@@ -21,6 +21,8 @@ EPOCH = dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc)
 DEFAULT_WINDOW_START = dt.datetime(1980, 1, 1, tzinfo=dt.timezone.utc)
 DEFAULT_WINDOW_END = dt.datetime(2100, 1, 1, tzinfo=dt.timezone.utc)
 MAX_SOURCE_ROWS = 12
+# WHY: The run tree's named artifact families should fit before any are folded into ``__other__``.
+MAX_FAMILY_ROWS = 64
 SECOND = dt.timedelta(seconds=1)
 FIRST_SECOND = (dt.datetime.min.replace(tzinfo=dt.timezone.utc) - EPOCH) // SECOND
 PAST_LAST_SECOND = (dt.datetime.max.replace(tzinfo=dt.timezone.utc) - EPOCH) // SECOND + 1
@@ -84,11 +86,16 @@ def _plot_bounds(
 
 
 def _time_exclusion(
-    event: Mapping[str, object], timestamp: dt.datetime | None, start: dt.datetime, end: dt.datetime | None
+    event: Mapping[str, object],
+    timestamp: dt.datetime | None,
+    start: dt.datetime,
+    end: dt.datetime | None,
+    *,
+    exclude_unconfirmed: bool = True,
 ) -> str | None:
     if timestamp is None:
         return "unparsed"
-    if str(event.get("timezone") or "") in LOCAL_TIMEZONE_LABELS:
+    if exclude_unconfirmed and str(event.get("timezone") or "") in LOCAL_TIMEZONE_LABELS:
         return "unconfirmed"
     if timestamp < start or (end is not None and timestamp >= end):
         return "out_of_range"
@@ -114,11 +121,22 @@ def build_timeline_histogram(
     payload: Mapping[str, object],
     *,
     conditions: RowConditions | None = None,
+    grid_scope: bool = False,
     max_source_rows: int = MAX_SOURCE_ROWS,
     window_start: dt.datetime = DEFAULT_WINDOW_START,
     window_end: dt.datetime = DEFAULT_WINDOW_END,
+    instants_only: bool = False,
+    group: str = "source",
 ) -> dict[str, object]:
-    """Aggregate timeline events into time x source density buckets."""
+    """Aggregate timeline events into time x source density buckets.
+
+    ``grid_scope`` classifies zone-undetermined wall clocks apart from the buckets, even
+    when the grid has no row conditions. Unscoped calls keep the legacy UTC interpretation.
+    ``instants_only`` also excludes these wall clocks and supplies ``zone_undetermined_events``.
+
+    ``group="kind"`` keys ``sources`` / ``by_source`` by artifact family (:func:`event_family`)
+    instead of the event source; the buckets, counts and window are the same either way.
+    """
     events = payload.get("events")
     if not isinstance(events, Sequence) or isinstance(events, (str, bytes)):
         events = []
@@ -126,6 +144,7 @@ def build_timeline_histogram(
     # A supplied bound replaces that side of the default plausibility window. The grid's
     # parsed upper bound is exclusive; None for a specified to means it covers the last year.
     plot_start, plot_end = _plot_bounds(conditions, window_start, window_end)
+    exclude_unconfirmed = grid_scope or conditions is not None or instants_only
     parsed_events: list[tuple[dt.datetime, str]] = []
     matched = 0
     unparsed = 0
@@ -143,10 +162,10 @@ def build_timeline_histogram(
         if not isinstance(event, Mapping):
             unparsed += 1
             continue
-        if row_is_partial(event):
+        if (conditions is not None and conditions.partial) or row_is_partial(event):
             partial += 1
         timestamp = parse_event_timestamp(event.get("timestamp"))
-        exclusion = _time_exclusion(event, timestamp, plot_start, plot_end)
+        exclusion = _time_exclusion(event, timestamp, plot_start, plot_end, exclude_unconfirmed=exclude_unconfirmed)
         if timestamp is None:
             unparsed += 1
             continue
@@ -158,7 +177,11 @@ def build_timeline_histogram(
             oor_min = timestamp if oor_min is None else min(oor_min, timestamp)
             oor_max = timestamp if oor_max is None else max(oor_max, timestamp)
             continue
-        source = str(event.get("source") or event.get("event_type") or "unknown")
+        source = (
+            event_family(event)
+            if group == "kind"
+            else str(event.get("source") or event.get("event_type") or "unknown")
+        )
         parsed_events.append((timestamp, source))
 
     # Buckets are epoch-aligned and can straddle the guard or a requested window.
@@ -176,12 +199,14 @@ def build_timeline_histogram(
         "out_of_range_count": out_of_range,
         "out_of_range_min": oor_min.isoformat() if oor_min else None,
         "out_of_range_max": oor_max.isoformat() if oor_max else None,
+        **({"zone_undetermined_events": unconfirmed} if instants_only else {}),
     }
 
     if not parsed_events:
         return {
             **totals,
             "profile_version": HISTOGRAM_VERSION,
+            **({"group": group} if group != "source" else {}),
             "parsed_events": 0,
             "bucket_seconds": None,
             "bucket_count": 0,
@@ -247,6 +272,12 @@ def build_timeline_histogram(
     return {
         **totals,
         "profile_version": HISTOGRAM_VERSION,
+        # WHY: The drilldown needs the artifact keys folded into ``__other__`` to filter its rows.
+        **(
+            {"group": group, "other_sources": sorted(set(source_totals) - set(source_names))}
+            if group != "source"
+            else {}
+        ),
         "parsed_events": len(parsed_events),
         "bucket_seconds": bucket_seconds,
         "bucket_count": bucket_count,

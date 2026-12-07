@@ -1,5 +1,4 @@
 // biome-ignore-all lint/a11y: tests drive the condition panel through its DOM roles
-/** r4 §2.3 V3 필터: relative dates, 요일·업무 외 시간, 부분 결과, 콘텐츠 유형 — model, URL, server params, panel. */
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { artifactsQueryString } from "../../api/runs";
@@ -13,7 +12,6 @@ import { normalizeFilters, saveCondition, savedConditions } from "./conditionMem
 import { pathExtension, rowContentTypes } from "./contentTypes";
 import {
   activeChips,
-  activePreset,
   applyFiltersToQuery,
   clientOnlyFilters,
   EMPTY_FILTERS,
@@ -22,10 +20,8 @@ import {
   filtersFromRoute,
   filtersToRoutePatch,
   partitionFilters,
-  presetRange,
   removeChip,
   rowMatchesFilters,
-  TIME_PRESET_LABELS,
   timeRangeText,
 } from "./filterModel";
 import { useFilterStore } from "./filterStore";
@@ -131,19 +127,8 @@ describe("URL round-trip", () => {
   });
 });
 
-describe("relative ranges", () => {
-  it("offers 최근 1 / 7 / 30일 and incident ± n hours", () => {
-    expect(TIME_PRESET_LABELS["1d"]).toBe("최근 1일");
-    const now = new Date(Date.UTC(2026, 9, 18, 3, 0));
-    const day = presetRange("1d", "Asia/Seoul", now);
-    expect(Date.parse(day.to) - Date.parse(day.from)).toBe(86_400_000);
-    // 오늘 starts at the display zone's midnight (12:00 KST → 00:00 KST = 15:00Z the day before).
-    expect(presetRange("today", "Asia/Seoul", now)).toEqual({
-      from: "2026-10-17T15:00Z",
-      to: "2026-10-18T03:00Z",
-    });
-    expect(presetRange("today", "utc", now).from).toBe("2026-10-18T00:00Z");
-    expect(activePreset({ ...EMPTY_FILTERS, ...presetRange("7d", "utc", now) }, "utc", now)).toBe("7d");
+describe("incident ranges", () => {
+  it("offers incident ± n hours", () => {
     // Bounds are UTC minutes, the zone written, so the server and the panel read them alike.
     expect(incidentRange("2025-05-30T12:00Z", 6)).toEqual({
       from: "2025-05-30T06:00Z",
@@ -406,6 +391,11 @@ describe("chips and saved condition sets", () => {
       content: ["image"],
     });
     expect(normalizeFilters({ hours: "bad" }).hours).toBeUndefined();
+    saveCondition("계열 EVTX", { ...filters, family: ["eventlog"] });
+    expect(savedConditions().find((entry) => entry.name === "계열 EVTX")?.filters.family).toEqual([
+      "eventlog",
+    ]);
+    expect(normalizeFilters({ family: ["eventlog", 3, ""] }).family).toEqual(["eventlog"]);
   });
 });
 

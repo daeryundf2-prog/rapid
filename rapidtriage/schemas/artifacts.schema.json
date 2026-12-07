@@ -86,6 +86,9 @@
         "collection_status": {
           "type": "string"
         },
+        "row_kernel_fallback_reason": {
+          "type": "string"
+        },
         "matched_rule_count": {
           "type": "integer"
         },
@@ -513,6 +516,24 @@
         }
       }
     },
+    "media_scan_builds": {
+      "type": ["object", "array"],
+      "description": "WHY: Resume and replay attribute each image artifact to its producer. Maps image artifact IDs to producer digests resolved from the run audit; legacy checkpoints stored aggregate arrays.",
+      "additionalProperties": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["engine", "fallback_reason", "sha256", "package_source_sha256", "python_version", "row_count"],
+        "properties": {
+          "engine": { "enum": ["python", "rust"] },
+          "fallback_reason": { "type": "string" },
+          "sha256": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+          "package_source_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "python_version": { "type": "string" },
+          "row_count": { "type": "integer", "minimum": 1 }
+        }
+      }
+    },
     "artifact_type_profiles": {
       "type": "object",
       "description": "Per artifact_type templates of constant (parts of) details blocks and the ArtifactRecordV1 envelope; rows with profile_ref deep-merge their residue over them",
@@ -576,6 +597,14 @@
       "type": "object",
       "additionalProperties": true
     },
+    "decoder_history": {
+      "type": "array",
+      "items": { "type": "object", "$ref": "#/$defs/decoderObservation" }
+    },
+    "reused_decoder_history": {
+      "type": "array",
+      "items": { "type": "object", "$ref": "#/$defs/decoderObservation" }
+    },
     "stage_reuse": {
       "type": "object",
       "description": "Run stage reuse binding a --resume run must match: evidence identity digest, input fingerprint, stage options digest",
@@ -634,6 +663,23 @@
     }
   },
   "$defs": {
+    "decoderObservation": {
+      "type": "object",
+      "required": ["executed"],
+      "additionalProperties": false,
+      "properties": {
+        "engine": { "type": "string" },
+        "collected_at": { "type": "string", "format": "date-time" },
+        "package_source_sha256": { "type": "string" },
+        "selected": { "enum": ["python", "rust"] },
+        "sha256": { "type": ["string", "null"] },
+        "executed": { "enum": ["python", "rust", "mixed", "unknown"] },
+        "executed_fallback_count": { "type": "integer", "minimum": 0 },
+        "executed_fallback_reason": { "type": "string" },
+        "executed_fallback_reasons": { "type": "object", "additionalProperties": { "type": "integer", "minimum": 1 } },
+        "operations": { "type": "object", "additionalProperties": { "type": "object" } }
+      }
+    },
     "agentDetails": {
       "description": "Expanded AI coding-agent details. Streamed rows may hoist shared fields into profiles.",
       "type": "object",

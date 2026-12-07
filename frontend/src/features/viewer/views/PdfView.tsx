@@ -7,6 +7,7 @@ import {
 import { bytesLabel } from "../fieldFormat";
 import { viewerSourceKey } from "../fileSource";
 import { type BlobUrlState, useBlobUrl } from "../useAsync";
+import { ViewerSkeleton } from "../ViewerSkeleton";
 import { Unavailable } from "./Unavailable";
 
 /** The PDF is loaded whole as a blob (auth header) for the browser's own viewer; larger files open externally. */
@@ -102,6 +103,6 @@ export function PdfView({ preview, document: { inline, embeddable, pdf }, onOpen
       </Unavailable>
     );
   }
-  if (!pdf.url) return <p className="viewer-note">PDF 불러오는 중…</p>;
+  if (!pdf.url) return <ViewerSkeleton label="PDF 불러오는 중…" shape="page" />;
   return <iframe className="pdf-frame" src={pdf.url} title={`${preview.name} PDF 보기`} />;
 }

@@ -757,7 +757,10 @@ kbd {
   color: var(--text-muted);
   flex: none;
   white-space: nowrap;
-  overflow: hidden;
+  /* Clip sideways only: the zone menu and the 기록 이름 popover open upwards out of the bar. */
+  position: relative;
+  overflow-x: clip;
+  overflow-y: visible;
 }
 
 .statusbar .mono {
@@ -769,13 +772,52 @@ kbd {
   padding: 0 var(--space-2);
 }
 
-/* The run facts never clip (F22): id, status and 오류 n stay whole; only the plan text yields. */
+/* The bar's menus and the 기록 이름 popover open above the tree and viewer drawers (z-index 700,
+   #121 review round 1): under them the zone menu that replaced the select below 1280 was hidden. */
+.statusbar .popover,
+.statusbar .menu {
+  z-index: 750;
+}
+
+/* A running analysis chip (status-extra slot) yields like the plan line (#121 review rounds 1–2):
+   only its text ("분석: 카빙 · 40% · …") yields, to "…" and down to nothing (분석 보기 opens the
+   job), through a minmax(0, max-content) track; its spinner and buttons never shrink, and the chip
+   holds them, so they never draw under 기록 이름 or the zone (round 2 N1). Its progress bar, the
+   run's progress bar and the key hint step aside (the texts name the progress), so 기록 이름, the
+   zone and the connection state stay on the bar. */
+.statusbar .status-analysis {
+  flex: 0 1 auto;
+}
+
+.statusbar .status-analysis > * {
+  flex: none;
+}
+
+.statusbar .status-analysis-text {
+  display: grid;
+  grid-template-columns: minmax(0, max-content);
+  flex: 0 1 auto;
+}
+
+.statusbar .status-analysis-text > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.statusbar .status-analysis .status-progress,
+.statusbar:has(.status-analysis) .status-run .status-progress,
+.statusbar:has(.status-analysis) .status-hint {
+  display: none;
+}
+
+/* The run cell shrinks only by its plan line (F22, #121 review): id, status, 오류 n and the run's
+   action never clip, and the box holds them, so nothing after it (ContextHint's divider, 기록
+   이름) draws over "오류 n". Narrower bars fold the lower-priority facts (media blocks below). */
 .status-run {
   display: flex;
   align-items: center;
   gap: var(--space-3);
   flex: 0 1 auto;
-  min-width: 0;
 }
 
 /* One run fact group ("런 … · 완료 · 오류 0"), then the run actions behind a divider. */
@@ -783,16 +825,33 @@ kbd {
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
-  min-width: 0;
 }
 
 .status-group > * {
   flex: none;
 }
 
+/* The plan text ("그룹 7/23 · 태스크 19/36 · 실행 중: …") is the one run fact that clips; 진행 상세 has
+   it all. A minmax(0, max-content) track gives it no minimum width, so the run cell's own minimum
+   is its whole facts and it yields only this line, down to nothing with its divider. */
 .status-group > .status-text {
+  display: grid;
+  grid-template-columns: minmax(0, max-content);
   flex: 0 1 auto;
+  max-width: 40ch;
+}
+
+.status-text > span {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  overflow: hidden;
+}
+
+.status-text > span > span:last-child {
   min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .status-sep {
@@ -811,11 +870,6 @@ kbd {
 .status-connection-wrap > .status-dot {
   width: 6px;
   height: 6px;
-}
-
-.status-text {
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .status-actions {
@@ -849,6 +903,64 @@ kbd {
 
 .status-connection.error {
   color: var(--danger);
+}
+
+/* 기록 이름 yields after the plan line (#121 review): "기록 이름" stays whole, a long name ends in
+   "…" (the tooltip keeps it), and the label never shrinks to nothing. */
+.status-actor {
+  display: inline-flex;
+  flex: 0 1 auto;
+}
+
+.status-actor > * {
+  flex: none;
+  white-space: pre;
+}
+
+.status-actor > .status-actor-value {
+  display: grid;
+  grid-template-columns: minmax(2ch, max-content);
+  flex: 0 1 auto;
+}
+
+.status-actor-value > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Phones fold 기록 이름 into a person button (#121 review P3); the popover opens above the bar's end. */
+.status-actor-compact {
+  display: none;
+  flex: none;
+}
+
+.statusbar .button.status-actor-trigger {
+  width: 22px;
+  padding: 0;
+  justify-content: center;
+  color: var(--text);
+}
+
+.statusbar .status-actor-popover {
+  left: auto;
+  right: var(--space-2);
+  gap: var(--space-1);
+  min-width: 220px;
+  max-width: min(360px, calc(100vw - 2 * var(--space-2)));
+  font-family: var(--font-ui);
+  white-space: normal;
+}
+
+.status-actor-name {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: var(--fs-body);
+  overflow-wrap: anywhere;
+}
+
+.status-actor-note {
+  margin: 0;
+  color: var(--text-muted);
 }
 
 .status-connection-wrap,
@@ -914,7 +1026,9 @@ kbd {
   font-size: var(--fs-aux);
 }
 
-/* The timezone menu only replaces the inline select on narrow bars (F22). */
+/* The timezone menu replaces the inline select below 1280 px (F22, #121 review): the select and
+   its "시간대 UTC+09:00" label took 274 px a running run's facts need; the trigger still names the
+   zone ("+09:00"). */
 .status-tz-menu {
   display: none;
 }
@@ -927,27 +1041,86 @@ kbd {
   font: inherit;
 }
 
+/* The status bar folds by priority as it narrows (#121 review P2): the plan line yields first (at
+   any width), then below 1280 the zone select and the heartbeat age (its tooltip keeps it), below
+   1024 the run id (the case picker names the case), the elapsed time and 진행 상세, and on phones
+   the plan line, "서버 재시작", 기록 이름 as text and the action labels. The run's status, 오류 n,
+   its action (취소 / 이어서 실행 / 재시도), 기록 이름, the zone and the connection state stay. A
+   running analysis chip folds the bar one step earlier (round 2 N1): its buttons need the room. */
+@media (max-width: 1439.98px) {
+  .statusbar:has(.status-analysis) .status-tz {
+    display: none;
+  }
+
+  .statusbar:has(.status-analysis) .status-tz-menu {
+    display: inline-flex;
+  }
+}
+
+@media (max-width: 1279.98px) {
+  .statusbar .status-tz,
+  .status-run .status-stale-age {
+    display: none;
+  }
+
+  .statusbar .status-tz-menu {
+    display: inline-flex;
+  }
+
+  /* Below 1280 a running analysis (#121 review rounds 1–2) folds into its two icons: 분석 보기's
+     spinner and 분석 취소's stop, like the run actions on phones; the chip text, the labels, the
+     zone's offset and "연결됨" stay for screen readers and leave the bar to them (the dot and the
+     clock stay). */
+  .statusbar .status-analysis-text,
+  .statusbar .status-analysis .button > span,
+  .statusbar:has(.status-analysis) .status-connection.ok,
+  .statusbar:has(.status-analysis) .status-tz-trigger > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .statusbar .status-analysis .button {
+    width: 22px;
+    padding: 0;
+    justify-content: center;
+  }
+}
+
 @media (max-width: 1023.98px) {
-  .status-hint-keys {
+  .status-hint-keys,
+  .status-run .status-run-id,
+  .status-run .status-elapsed,
+  .status-run [data-testid="run-plan-open"] {
     display: none;
   }
 }
 
 @media (max-width: 720px) {
+  /* Phones (F22): 기록 이름 (ServerActor) folds into its person button and the run's action into
+     its icon (the name stays its accessible name and tooltip); as text they drew over "완료 ·
+     오류 n" at 390 or were pushed off the bar. A running analysis keeps only 분석 보기's spinner:
+     a stalled run's facts leave its chip 22 px at 360 (#121 review round 2 N1), and 분석 취소
+     stays in the palette and the job's 처리 card. */
   .statusbar .status-hint,
-  .statusbar .status-tz,
+  .statusbar .status-actor,
+  .statusbar .status-actor-sep,
+  .statusbar [data-testid="analysis-chip-cancel"],
   .status-progress,
-  .status-run .status-text,
-  .status-run [data-testid="run-plan-open"] {
+  .status-run .status-plan,
+  .status-run .status-restart,
+  .status-actions .keycap {
     display: none;
+  }
+
+  .statusbar .status-actor-compact {
+    display: inline-flex;
   }
 
   .status-hint + .statusbar-spacer {
     flex: 1;
-  }
-
-  .statusbar .status-tz-menu {
-    display: inline-flex;
   }
 
   .status-tz-menu .menu-anchor {
@@ -957,6 +1130,20 @@ kbd {
   .status-tz-menu .popover {
     left: var(--space-2);
     right: auto;
+  }
+
+  .statusbar .status-actions .button {
+    width: 22px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .status-actions .button > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
 
   .statusbar {
@@ -979,6 +1166,30 @@ kbd {
     white-space: normal;
     overflow-wrap: anywhere;
     max-width: 100%;
+  }
+}
+
+@media (max-width: 480px) {
+  /* Narrowest phones (F22): "연결됨" leaves its dot on screen and the zone menu its clock (named
+     "표시 시간대: UTC+09:00"); screen readers still read both, and 연결 중… / 연결 끊김 stay written.
+     The run cell tightens its gaps, and so does the bar beside a running analysis chip. */
+  .statusbar .status-connection.ok,
+  .statusbar .status-tz-trigger > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .status-run,
+  .status-group,
+  .statusbar:has(.status-analysis) {
+    gap: var(--space-1);
+  }
+
+  .status-actions {
+    padding-left: var(--space-1);
   }
 }
 
@@ -1381,34 +1592,7 @@ kbd {
   }
 }
 
-/* --- shared pane bits (legacy panes + feature fallbacks) ------------------ */
-
-.pane {
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  min-height: 0;
-}
-
-.pane-title {
-  padding: var(--space-2) var(--space-3);
-  font-size: var(--fs-panel-title);
-  font-weight: 600;
-  border-bottom: 1px solid var(--line-subtle);
-  background: var(--bg-panel);
-  flex: none;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-}
-
-.pane-body {
-  flex: 1;
-  overflow: auto;
-  min-height: 0;
-}
+/* --- shared pane bits (feature fallbacks) --------------------------------- */
 
 .pane-empty {
   padding: var(--space-5) var(--space-3);
@@ -1529,32 +1713,6 @@ kbd {
   display: contents;
 }
 
-.count-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  padding: var(--space-3);
-}
-
-.count-chip {
-  display: flex;
-  flex-direction: column;
-  min-width: 72px;
-  padding: var(--space-2);
-  border: 1px solid var(--line-subtle);
-  border-radius: var(--radius);
-  background: var(--bg-panel);
-}
-
-.count-chip b {
-  font-size: var(--fs-screen-title);
-}
-
-.count-chip span {
-  font-size: var(--fs-aux);
-  color: var(--text-muted);
-}
-
 .provenance-block {
   border-bottom: 1px solid var(--line-subtle);
   background: var(--bg-panel);
@@ -1568,134 +1726,6 @@ kbd {
    table past its card: the cell's nowrap + ellipsis would otherwise beat .break-all. */
 .data-table td.break-all {
   white-space: normal;
-}
-
-.data-table.dash-table th,
-.data-table.dash-table td {
-  block-size: auto;
-  min-block-size: var(--row-h);
-  padding-block: var(--space-1);
-  overflow: visible;
-  white-space: normal;
-  overflow-wrap: anywhere;
-  vertical-align: top;
-}
-
-.vtable {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  font-size: var(--fs-table-aux);
-}
-
-.vtable-header,
-.vtable-row {
-  display: grid;
-  align-items: stretch;
-}
-
-.vtable-header {
-  flex: none;
-  background: var(--bg-panel);
-  border-bottom: 1px solid var(--line-subtle);
-  font-weight: 600;
-  color: var(--text-muted);
-}
-
-.vtable-scroll {
-  flex: 1;
-  overflow: auto;
-  min-height: 0;
-}
-
-.vtable-cell {
-  padding: 0 var(--space-2);
-  display: flex;
-  align-items: center;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  border-bottom: 1px solid var(--line-subtle);
-  min-width: 0;
-}
-
-.vtable-cell > * {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.vtable-head {
-  height: var(--row-h);
-}
-
-.vtable-row {
-  cursor: pointer;
-  border: none;
-  background: transparent;
-  color: var(--text);
-  font: inherit;
-  text-align: left;
-  padding: 0;
-}
-
-.vtable-row:hover {
-  background: var(--bg-raised);
-}
-
-.vtable-row.selected {
-  background: var(--bg-selected);
-}
-
-/* --- 접수 (intake) summary ------------------------------------------------- */
-
-.intake {
-  height: 100%;
-  overflow: auto;
-  padding: var(--space-3) var(--space-4) var(--space-5);
-}
-
-.intake-head {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.intake-head h1 {
-  margin: 0;
-  font-size: var(--fs-case);
-}
-
-.intake-section {
-  margin-top: var(--space-4);
-}
-
-.intake-section h2 {
-  margin: 0 0 var(--space-2);
-  font-size: var(--fs-panel-title);
-}
-
-.intake-stages {
-  margin: 0 0 var(--space-2);
-  padding-left: var(--space-5);
-  font-size: var(--fs-table-aux);
-}
-
-.intake-note {
-  color: var(--text-muted);
-  font-size: var(--fs-table-aux);
-  margin: var(--space-1) 0;
-}
-
-button.count-chip {
-  font: inherit;
-  color: var(--text);
-  text-align: left;
-  cursor: pointer;
-}
-
-button.count-chip:hover {
-  border-color: var(--accent);
 }
 
 /* Search options (S4) open as a dropdown under their trigger (inside the search field, S7). */

@@ -41,7 +41,7 @@ The launcher will:
 ### Rust acceleration engines
 
 The EVTX decoder, registry hive reader, $MFT/$UsnJrnl parser, E01 extraction, memory residue scan
-(hiberfil.sys/pagefile.sys/swapfile.sys) and collection scan have Rust builds
+(hiberfil.sys/pagefile.sys/swapfile.sys), media image scan and collection scan have Rust builds
 built from this checkout's Rust sources and staged in the package's gitignored `native` folder.
 Collection uses the original Python walk by default pending Windows field parity approval.
 Providers take a lazy path snapshot, and the files and documents stages read live directory listings.
@@ -58,7 +58,7 @@ uses Python (it reads fields the Rust records do not have); the Rust NTFS engine
 console's NTFS metadata analysis:
 
 ```text
-- [OK] native-engines: Rust 엔진 4/6 사용 중: EVTX 0.1.0, 레지스트리 ABI 1, E01 추출 0.1.0, 메모리 잔재 스캔 0.1.0. NTFS: 런의 $MFT·$UsnJrnl 수집기는 …
+- [OK] native-engines: Rust 엔진 5/7 사용 중: EVTX 0.1.0, 레지스트리 ABI 1, E01 추출 0.1.0, 메모리 잔재 스캔 0.1.0, 미디어 바이트 스캔 0.1.0. NTFS: 런의 $MFT·$UsnJrnl 수집기는 …
   EVTX (rapidcore_native): rust — C:\rapid\rapidtriage\native\rapidcore_native.cp312-win_amd64.pyd
   ...
 ```
@@ -74,8 +74,11 @@ Rust sources than the checkout's (for example the latest run of another branch) 
 
 To pin an engine, set `RAPIDTRIAGE_EVTX_ENGINE`, `RAPIDTRIAGE_REGISTRY_ENGINE`,
 `RAPIDTRIAGE_NTFS_ENGINE`, `RAPIDTRIAGE_E01_EXTRACT_ENGINE`, `RAPIDTRIAGE_MEMSCAN_ENGINE`,
-`RAPIDTRIAGE_COLLECT_ENGINE` or `RAPIDTRIAGE_TEXTDUP_ENGINE` (near-duplicate text grouping of the
-files stage) to `python`, `rust` or `auto`.
+`RAPIDTRIAGE_MEDIASCAN_ENGINE`, `RAPIDTRIAGE_COLLECT_ENGINE` or `RAPIDTRIAGE_TEXTDUP_ENGINE`
+(near-duplicate text grouping of the files stage) to `python`, `rust` or `auto`.
+The media scanner uses the same extension as collection and can run with the index disabled.
+The `mediascan` entry in the run audit records its execution and fallback reason.
+See the [media scan engine notes](architecture/media-scan-rust-engine.md).
 To opt into the collection index with its Rust backend for a parity run, use:
 
 ```powershell
@@ -172,6 +175,41 @@ Direct E01 input is supported only when the required external tools are availabl
 Image thumbnails and image previews (size, perceptual hash) need Pillow, which ships in the `web` extra (Pillow 13, so the web console needs Python 3.11+). If `rapidtriage doctor` shows `web:thumbnails` as `썸네일 꺼짐(Pillow 없음)`, rerun `python -m pip install -e ".[web]"` (the start scripts do this on every start). Until then the console's thumbnail grid loads the originals and says 썸네일 꺼짐.
 
 When sharing results from Windows, prefer the Review board's reviewer bundle export. The ZIP contains static reviewer HTML, selected evidence JSON, report exports, hash manifests, and a bundle manifest, but it does not include the original image. Verify the ZIP SHA256 from `rapidtriage-bundle-manifest.json` before external handoff.
+
+### Use directory metadata for the run fingerprint
+
+```powershell
+rapidtriage run D:\samples --mode fraud --output-dir E:\results --live-fingerprint-listing
+```
+
+The default walk hashes eligible files for resume. With this switch, the fingerprint records relative paths, logical sizes in bytes and last-write times in Unix nanoseconds. Each content hash is empty and has status `disabled`. Resume rebuilds stages because metadata alone cannot establish content identity. The switch applies only to the fingerprint stage.
+
+On Windows, the staged rapid-extract engine calls `FindFirstFileExW` with `FIND_FIRST_EX_LARGE_FETCH`. It uses directory permissions for ordinary and elevated accounts. This preserves the operator’s visible namespace and needs no raw volume handle. The listing follows the default walk’s sorted, depth-first order, skips file links and reparse directories, and prunes the same output directories. Both paths use one file of lookahead to detect truncation. The native listing skips child directories that deny access or disappear before enumeration and records their count in `listing.unreadable_dirs`. If the root cannot be enumerated or another native query fails, the fingerprint restarts with the metadata-only walk. The fingerprint’s `listing` object and the run audit’s `provenance.options.fingerprint_listing` record the request, backend and selection reason.
+
+Windows directory entries report a 64-bit logical size and a last-write FILETIME in 100-nanosecond ticks. A concurrent rename can change which paths each traversal sees. Directory information can also lag a write, especially through another hard link, so size and last-write time can differ from a later stat on a live tree. For a repeatable comparison, use a stable test tree or an acquired snapshot. [Directory enumeration semantics](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-findfirstfileexw)
+
+### Inspect an acquired NTFS volume image
+
+Use the image inspector to list allocated files or verify a byte range in one file without mounting or extracting the volume. Supply a regular file whose first sector is the NTFS boot sector. On Windows, use a local drive path without reparse points, such as `D:\images\volume.raw`. For a BitLocker source, use a decrypted volume image from the authorized acquisition. The inspector needs read permission on that file and runs as an ordinary user. A VSS snapshot, if used, belongs to the acquisition workflow. Keep its identifier and acquisition hash with the image.
+
+From a checkout with the virtual environment active, build the reader and inspect the image.
+
+```powershell
+python scripts/build-native-accel.py --crate rapid-extract
+python scripts/inspect-ntfs-image.py volume.raw
+python scripts/inspect-ntfs-image.py volume.raw --file samples/notes.txt --offset 0 --length 4096
+python scripts/inspect-ntfs-image.py volume.raw --query samples/notes.txt 0 4096 --query samples/report.bin 512 128
+```
+
+Python callers can use `index.list_metadata()` for `(relative_path, size_bytes, mtime_ns)` tuples from the open index. Size comes from the unnamed data stream and last-write time from `$STANDARD_INFORMATION`. This avoids stale size and time copies in `$FILE_NAME`. Missing last-write times or unresolved extent sizes cause the metadata query to fail. The image index sorts all allocated file paths. A bounded live fingerprint retains the walk’s order and selected subtree, so compare corresponding paths when checking an image against a stable directory tree.
+
+Files with a known, non-name-surrogate reparse tag appear in both listings. The CLI listing records their numeric tags by path in `reparse_tags`, also available from `index.list_reparse_tags()`. Reading these files requires interpreting their provider data, so a selected read returns an error identifying the tag. Reparse directories, name-surrogate files and files marked as reparse points with an unknown tag are excluded under the walk’s link policy.
+
+Use the exact slash-separated spelling from the listing. Each long-name hard link has its own path. The listing includes allocated user files reachable from the root through matching parent record and sequence numbers. It omits directories, reserved NTFS metadata, DOS aliases, reparse subtrees and alternate streams. Reads select the unnamed data stream. Each request accepts up to 8 MiB and stops at logical EOF.
+
+A record named only in the DOS namespace keeps its DOS paths. For an empty component, `.`, `..`, or a component containing a colon, slash, backslash or NUL, the listing uses `~ntfs~` followed by the lowercase hexadecimal UTF-8 bytes of the entire component. Literal names beginning with `~ntfs~` use the same encoding. For example, a file named `a:b` appears as `~ntfs~613a62`. A name containing an unpaired UTF-16 surrogate has no UTF-8 form, so it appears as `~ntfs~utf16le-` followed by the lowercase hexadecimal of its raw UTF-16LE bytes. Pass the displayed spelling to the reader.
+
+Save stdout alongside the image's acquisition record. JSON records identify the image path, engine build and reason. `image_byte_ranges` contains coalesced `[offset, length]` pairs in bytes from the start of the image, including metadata reads completed before a lookup failure. Metadata read-ahead can cover more bytes than the selected file occupies. A successful selected-file record also gives the logical offset, requested and returned lengths, and SHA-256 of the returned bytes. For repeated checks, pass one `--query FILE OFFSET LENGTH` per range. The batch holds the image open and indexes its MFT once. Keep the acquired file immutable for the session. The batch reports the build reads in `index_byte_ranges` and the additional physical reads for each query in `queries[].image_byte_ranges`. A cached lookup can have an empty read list. Failed queries are recorded separately and the process returns a nonzero status if any query failed. Python callers can retain the index returned by `index, build_ranges = engine.open_ntfs_image(path)` and call `index.list_files()` or `data, read_ranges = index.read_file(name, offset, length)`.
 
 ## Try The Synthetic Sample
 

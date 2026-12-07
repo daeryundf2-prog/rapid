@@ -30,6 +30,7 @@ import hashlib
 import struct
 from collections.abc import Iterator
 
+from .._shared import read_prefix
 from ..media import (
     DECODABLE_IMAGE_FORMATS,
     decode_image_bytes,

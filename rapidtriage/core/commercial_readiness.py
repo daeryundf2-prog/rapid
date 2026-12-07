@@ -7,6 +7,7 @@ import re
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
+from .artifact_store import sha256_file
 from .docs import write_result
 
 COMMERCIAL_READINESS_JSON_NAME = "rapidtriage-commercial-readiness.json"
@@ -437,14 +438,6 @@ class CommercialReadinessError(ValueError):
 
 def default_backlog_path() -> Path:
     return Path(__file__).resolve().parents[2] / "docs" / "rapidtriage-commercial-parity-backlog.md"
-
-
-def sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def sha256_json(value: object) -> str:
@@ -2550,11 +2543,6 @@ def commercial_blocker_text(item: dict[str, object]) -> str:
         " ".join(str(blocker) for blocker in item.get("commercial_blockers", [])),
     ]
     return " | ".join(part for part in parts if part).strip()
-
-
-def classify_commercial_blocker_lane(text: str) -> str:
-    lanes = classify_commercial_blocker_lanes(text)
-    return lanes[0] if lanes else "known-answer-validation"
 
 
 def classify_commercial_blocker_lanes(text: str) -> list[str]:

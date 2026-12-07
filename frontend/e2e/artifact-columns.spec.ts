@@ -36,8 +36,8 @@ test.beforeAll(async ({ request }) => {
     data: { output_dir: outputDir, overwrite: true, read_only: true },
   });
   if (created.status() !== 201) return;
-  const list = await request.get("/api/runs", { headers: HEADERS });
-  runId = ((await list.json()) as { runs: Array<{ run_id: string }> }).runs[0]?.run_id ?? "";
+  const body = (await created.json()) as { run?: { run_id?: string } };
+  runId = body.run?.run_id ?? "";
   if (!runId) return;
   const all = (await artifacts(request, runId, "limit=20")) ?? {};
   const kinds = Object.keys(all).filter((k) => (all[k]?.artifacts?.length ?? 0) >= 2);

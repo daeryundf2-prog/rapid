@@ -1,0 +1,255 @@
+"""Golden outputs for helpers that several modules used to define as byte-identical copies.
+
+Every former copy location is still checked: after the copies were merged into one
+definition each module re-exports it, and these values must not move.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import hashlib
+import importlib
+import importlib.util
+import re
+import tempfile
+import unittest
+from collections import Counter
+from pathlib import Path, PurePosixPath
+
+HAS_FASTAPI = importlib.util.find_spec("fastapi") is not None
+
+UNICODE_TEXT = "증거 é \u00e9\u0301 \U0001f600 \ud800 end"
+BINARY = bytes(range(256)) + "증거".encode("utf-16le") + b"\x00\x00ASCIIrun\x01ab\x7fLONGER-ASCII"
+
+
+def helpers(name: str, modules: list[str]) -> list[tuple[str, object]]:
+    return [(module, getattr(importlib.import_module(module), name)) for module in modules]
+
+
+class ArtifactHelperGoldenTests(unittest.TestCase):
+    def test_file_hashes(self) -> None:
+        modules = [
+            "rapidtriage.artifacts.windows.recent_files",
+            "rapidtriage.artifacts.windows.eventlog",
+            "rapidtriage.artifacts.windows.os_account",
+        ]
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            path = Path(tmp_dir) / "evidence.bin"
+            path.write_bytes(BINARY * 5000)
+            for module, file_hashes in helpers("file_hashes", modules):
+                with self.subTest(module):
+                    self.assertEqual(
+                        file_hashes(path),
+                        {"sha256": "1c17f7246007c61b85a0ec2c74974c8bebf6eacac58da1f88e7307e6e8048c47"},
+                    )
+                    self.assertEqual(file_hashes(Path(tmp_dir) / "missing"), {})
+
+    def test_read_prefix(self) -> None:
+        modules = [
+            "rapidtriage.artifacts.generic",
+            "rapidtriage.artifacts.email",
+            "rapidtriage.artifacts.windows.thumbcache",
+            "rapidtriage.artifacts.windows.eventlog",
+            "rapidtriage.artifacts.windows.ese",
+            "rapidtriage.artifacts.windows.system_extras",
+        ]
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            path = Path(tmp_dir) / "evidence.bin"
+            path.write_bytes(BINARY)
+            for module, read_prefix in helpers("read_prefix", modules):
+                with self.subTest(module):
+                    self.assertEqual(read_prefix(path, 4), b"\x00\x01\x02\x03")
+                    self.assertEqual(read_prefix(path, 10_000), BINARY)
+                    self.assertEqual(read_prefix(path, 0), b"")
+                    self.assertEqual(read_prefix(Path(tmp_dir) / "missing", 4), b"")
+
+    def test_sha256_text_replaces_lone_surrogates(self) -> None:
+        modules = [
+            "rapidtriage.artifacts.generic",
+            "rapidtriage.artifacts.email",
+            "rapidtriage.artifacts.mobile.helpers",
+            "rapidtriage.artifacts.windows.registry",
+            "rapidtriage.artifacts.windows.eventlog",
+        ]
+        for module, sha256_text in helpers("sha256_text", modules):
+            with self.subTest(module):
+                self.assertEqual(
+                    sha256_text(UNICODE_TEXT),
+                    hashlib.sha256(UNICODE_TEXT.encode("utf-8", errors="replace")).hexdigest(),
+                )
+                self.assertEqual(
+                    sha256_text(UNICODE_TEXT), "82b35a44c9c0ee7a663444bfce0dcecb420a28cee6fdc3d3d97ca152413fc2be"
+                )
+
+    def test_little_endian_readers_and_counter_items(self) -> None:
+        modules = ["rapidtriage.artifacts.windows.registry", "rapidtriage.artifacts.windows.eventlog"]
+        blob = bytes(range(1, 17))
+        for module in modules:
+            with self.subTest(module):
+                loaded = importlib.import_module(module)
+                self.assertEqual(loaded.read_u16(blob, 0), 0x0201)
+                self.assertEqual(loaded.read_u32(blob, 12), 0x100F0E0D)
+                self.assertEqual(loaded.read_u64(blob, 8), 0x100F0E0D0C0B0A09)
+                for reader, width in ((loaded.read_u16, 2), (loaded.read_u32, 4), (loaded.read_u64, 8)):
+                    self.assertEqual(reader(blob, len(blob) - width + 1), 0)
+                    self.assertEqual(reader(blob, -1), 0)
+                self.assertEqual(loaded.decode_utf16le_string("\x00 증거\r\n".encode("utf-16le") + b"\xff"), "증거")
+                counter = Counter({"b": 2, "a": 2, "c": 5, "": 1})
+                self.assertEqual(
+                    loaded.counter_items(counter, limit=3),
+                    [{"value": "c", "count": 5}, {"value": "b", "count": 2}, {"value": "a", "count": 2}],
+                )
+
+    def test_parse_hex_bytes(self) -> None:
+        modules = ["rapidtriage.artifacts.windows.execution", "rapidtriage.artifacts.windows.os_account"]
+        for module, parse_hex_bytes in helpers("parse_hex_bytes", modules):
+            with self.subTest(module):
+                self.assertEqual(parse_hex_bytes("01,ff,\\\n 0a,,"), b"\x01\xff\x0a")
+                self.assertEqual(parse_hex_bytes("01,zz"), b"")
+                self.assertEqual(parse_hex_bytes(""), b"")
+
+
+class KakaoTalkHelperGoldenTests(unittest.TestCase):
+    MODULES = ("rapidtriage.core.kakaotalk", "rapidtriage.artifacts.kakaotalk_windows")
+
+    def test_user_id_shapes(self) -> None:
+        values = [
+            "123",
+            '"12345678901234567890"',
+            "123456789012345678901",
+            "hex:00112233",
+            "abcdEFGH",
+            "abc.def:ghi",
+            "0123456789abcdef0123456789abcdef",
+            "550e8400-e29b-41d4-a716-446655440000",
+            "short",
+            "a" * 161,
+            "증거증거증거증거",
+            "",
+        ]
+        for module in self.MODULES:
+            with self.subTest(module):
+                loaded = importlib.import_module(module)
+                self.assertEqual(
+                    [loaded.looks_like_kakaotalk_user_id(value) for value in values],
+                    [True, True, True, False, True, True, True, True, False, False, False, False],
+                )
+                self.assertEqual(
+                    [loaded.classify_user_id_shape(value) for value in values],
+                    [
+                        "numeric-id",
+                        "numeric-id",
+                        "opaque-token",
+                        "structured-token",
+                        "opaque-token",
+                        "structured-token",
+                        "uuid-like",
+                        "uuid-like",
+                        "unknown",
+                        "unknown",
+                        "unknown",
+                        "unknown",
+                    ],
+                )
+
+    def test_decode_vk_value_at_name_offset_rejects_bad_cells(self) -> None:
+        blob = b"\x00" * 8 + (-0x2000).to_bytes(4, "little", signed=True) + b"vk" + b"\x00" * 40
+        for module in self.MODULES:
+            with self.subTest(module):
+                decode = importlib.import_module(module).decode_vk_value_at_name_offset
+                self.assertIsNone(decode(blob, 2))
+                self.assertIsNone(decode(blob, 32))
+                self.assertIsNone(decode(blob, 12 + 20))
+
+    def test_read_registry_export_lines(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            utf16 = Path(tmp_dir) / "utf16.reg"
+            utf16.write_text("Windows Registry Editor\r\n증거\r\n", encoding="utf-16", newline="")
+            utf8 = Path(tmp_dir) / "utf8.reg"
+            utf8.write_bytes(b"\xef\xbb\xbfplain\nline")
+            for module in self.MODULES:
+                with self.subTest(module):
+                    read_lines = importlib.import_module(module).read_registry_export_lines
+                    self.assertEqual(read_lines(utf16), ["Windows Registry Editor", "증거"])
+                    self.assertEqual(read_lines(utf8), ["plain", "line"])
+                    self.assertEqual(read_lines(Path(tmp_dir) / "missing.reg"), [])
+
+
+class CoreHelperGoldenTests(unittest.TestCase):
+    def test_iter_jsonl_rows(self) -> None:
+        modules = ["rapidtriage.core.search_index.build", "rapidtriage.core.triage_rules.records"]
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            path = Path(tmp_dir) / "rows.jsonl"
+            path.write_bytes(b'{"a": 1}\n\n  {"b": "\xec\xa6\x9d"}\n[1]\n{bad\n{"c": [1]}\n')
+            for module, iter_jsonl_rows in helpers("iter_jsonl_rows", modules):
+                with self.subTest(module):
+                    self.assertEqual(
+                        list(iter_jsonl_rows(path)), [(0, {"a": 1}), (1, {"b": "증"}), (2, None), (3, {"c": [1]})]
+                    )
+                    self.assertEqual(list(iter_jsonl_rows(path, limit=2)), [(0, {"a": 1}), (1, {"b": "증"})])
+
+    def test_extract_pdf_literal_strings(self) -> None:
+        blob = b"BT (Hello\\) \\(world\\)) Tj (  ) (line\\nnext\\\\end) (\xe9\xff) ET"
+        for module, extract in helpers("_extract_pdf_literal_strings", ["rapidtriage.core.docs", "rapidtriage.core.rules"]):
+            with self.subTest(module):
+                self.assertEqual(extract(blob), ["Hello) (world)", "line\nnext\\end", "\xe9\xff"])
+
+    def test_stable_payload_sha256(self) -> None:
+        modules = ["rapidtriage.core.compare", "rapidtriage.core.case_db.helpers"]
+        if HAS_FASTAPI:
+            modules.append("rapidtriage.api.app.helpers")
+        payload = {
+            "a": [1, 2.5, None, True],
+            "when": dt.datetime(2024, 1, 2, 3, 4, 5, tzinfo=dt.timezone.utc),
+            "path": PurePosixPath("/evidence/증거"),
+            "nested": {"b": set(), "a": b"bytes", "text": "é \u00e9\u0301 \U0001f600"},
+        }
+        for module, stable_payload_sha256 in helpers("stable_payload_sha256", modules):
+            with self.subTest(module):
+                self.assertEqual(
+                    stable_payload_sha256(payload), "dd3e60ca6091b69dd9da7a3973d0d010daa60c4b95e206b2d1b9fc66f3e5063f"
+                )
+                # WHY: a lone surrogate has no UTF-8 encoding; the digest helper raises instead of hashing a substitute.
+                with self.assertRaises(UnicodeEncodeError):
+                    stable_payload_sha256({"z": UNICODE_TEXT})
+
+    def test_sha256_file_copies_match_artifact_store(self) -> None:
+        locations = [
+            ("rapidtriage.core.commercial_readiness", "sha256_file"),
+            ("rapidtriage.core.macos_live_smoke", "sha256_file"),
+            ("rapidtriage.core.forensic_validation_plan", "file_sha256"),
+            ("rapidtriage.core.sqlite_wal", "file_sha256"),
+            ("rapidtriage.core.artifact_store", "sha256_file"),
+        ]
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            path = Path(tmp_dir) / "evidence.bin"
+            path.write_bytes(BINARY * 5000)
+            for module, name in locations:
+                with self.subTest(module):
+                    function = getattr(importlib.import_module(module), name)
+                    self.assertEqual(function(path), "1c17f7246007c61b85a0ec2c74974c8bebf6eacac58da1f88e7307e6e8048c47")
+                    with self.assertRaises(OSError):
+                        function(Path(tmp_dir) / "missing")
+
+
+@unittest.skipUnless(HAS_FASTAPI, "fastapi is required for the analysis API module")
+class OwnerRecordGoldenTests(unittest.TestCase):
+    def test_run_plan_and_analyses_share_owner_helpers(self) -> None:
+        import os
+
+        for module in ["rapidtriage.core.run.plan", "rapidtriage.api.app.analyses"]:
+            with self.subTest(module):
+                loaded = importlib.import_module(module)
+                self.assertRegex(loaded.utc_now(), r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?\+00:00$")
+                self.assertTrue(loaded.pid_alive(os.getpid()))
+                self.assertFalse(loaded.pid_alive(0))
+                self.assertFalse(loaded.pid_alive(-5))
+                record = loaded.owner_record()
+                self.assertEqual(sorted(record), ["boot_id", "heartbeat_at", "pid"])
+                self.assertEqual(record["pid"], os.getpid())
+                self.assertLessEqual(abs(record["boot_id"] - loaded.boot_id()), 2)
+                self.assertTrue(re.fullmatch(r"\d+", str(loaded.boot_id())))
+
+
+if __name__ == "__main__":
+    unittest.main()

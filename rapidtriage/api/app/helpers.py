@@ -23,6 +23,7 @@ from ...core.case import (
     load_case_payload,
 )
 from ...core.case_catalog import default_case_catalog_path
+from ...core.compare import stable_payload_sha256  # noqa: F401 - re-exported
 from ...core.disk_image import is_raw_image_path, missing_raw_image_tools
 from ...core.e01 import (
     is_e01_path,
@@ -57,11 +58,6 @@ from .constants import (
     SQLITE_HEADER,
     SQLITE_PREVIEW_EXTS,
 )
-
-
-def stable_payload_sha256(payload: Mapping[str, object] | Sequence[Mapping[str, object]]) -> str:
-    encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
-    return hashlib.sha256(encoded).hexdigest()
 
 
 def truthy_env(name: str) -> bool:

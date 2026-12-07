@@ -113,6 +113,8 @@ export interface CollectionQueryResult {
    * null while unknown (more pages / scan cap), undefined when the server did not filter.
    */
   serverMatched: number | null | undefined;
+  /** WHY: With unloaded source records, the client-filtered total is only a lower bound. */
+  capped: boolean;
 }
 
 /** Grid column by id for column filters: the collection's columns, else a promoted `f:<key>` column. */
@@ -521,5 +523,6 @@ export function useCollectionQuery(
     clientColumnFilters: plan.clientColumns.length > 0,
     serverColumnFilters: plan.serverColumns.length > 0,
     serverMatched,
+    capped,
   };
 }

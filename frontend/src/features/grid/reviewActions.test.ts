@@ -91,6 +91,27 @@ describe("applyReviewAction", () => {
     expect(calls).toHaveLength(0);
   });
 
+  it("a document hit outside the run's keyword results posts its docs candidate, never a files row", async () => {
+    const calls = installFetch({ "/case-db/ensure": ENSURE, "/review-batch": () => jsonResponse({}) });
+    const doc = COLLECTIONS.search.mapRow(
+      { source: "documents", kind: "log", pointer: "/candidates/5", path: "C:/ev/notes.log" },
+      0,
+      { ref: { id: "search" } },
+    );
+    const file = COLLECTIONS.search.mapRow(
+      { source: "files", pointer: "/candidates/2", path: "C:/ev/tool.ps1" },
+      1,
+      { ref: { id: "search" } },
+    );
+    await applyReviewAction("r1", [doc, file], "relevant");
+    expect(calls[1]?.body).toMatchObject({
+      targets: [
+        { collection: "docs", locator: "/candidates/5" },
+        { collection: "files", locator: "/candidates/2" },
+      ],
+    });
+  });
+
   it("rows with a case-db id post the row id directly", async () => {
     const calls = installFetch({
       "/case-db/ensure": ENSURE,

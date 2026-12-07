@@ -1890,11 +1890,6 @@ def normalize_ai_export_role(value: Mapping[str, object]) -> str:
     return ""
 
 
-def first_ai_export_text(value: Mapping[str, object], keys: Sequence[str]) -> str:
-    text, _key = first_ai_export_text_with_key(value, keys)
-    return text
-
-
 def first_ai_export_text_with_key(value: Mapping[str, object], keys: Sequence[str]) -> tuple[str, str]:
     for key in keys:
         if key not in value:

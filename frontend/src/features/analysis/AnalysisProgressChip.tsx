@@ -30,10 +30,11 @@ export function AnalysisProgressChip() {
   return (
     <span className="status-analysis" data-testid="analysis-progress-chip">
       <span className="status-analysis-text">
-        <Icon name="spinner" className="spin" />
-        분석: {kindLabel(job.kind)}
-        {more}
-        {text ? ` · ${text}` : ""}
+        <span>
+          분석: {kindLabel(job.kind)}
+          {more}
+          {text ? ` · ${text}` : ""}
+        </span>
       </span>
       {typeof percent === "number" ? (
         <progress
@@ -44,15 +45,18 @@ export function AnalysisProgressChip() {
         />
       ) : null}
       {/* Opens the job this chip names (not analysis.openLast, which prefers the newest completed). */}
+      {/* WHY: its spinner is the chip's running sign when the narrow bar folds the text away beside the run's 수집 facts (#121 review round 2 N1). */}
       <button
         type="button"
         className="button ghost"
         data-testid="analysis-chip-open"
+        title="분석 보기"
         onClick={() => {
           openAnalysis(runId, job.kind, job.analysis_id);
           focusGridWhenReady();
         }}
       >
+        <Icon name="spinner" className="spin" />
         <span>분석 보기</span>
       </button>
       <CommandButton

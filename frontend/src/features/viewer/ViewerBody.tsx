@@ -6,6 +6,7 @@ import type { useViewerRowContext } from "./adapter";
 import { viewerSourceKey } from "./fileSource";
 import { isRecordTarget, naturalMode, selectedEmailMessage } from "./modes";
 import type { AsyncState } from "./useAsync";
+import { ViewerSkeleton } from "./ViewerSkeleton";
 import { FallbackView } from "./views/FallbackView";
 import { HexView } from "./views/HexView";
 
@@ -69,7 +70,7 @@ export function ViewerBody(props: ViewerBodyProps) {
       sourceAddress &&
       (previewState.status === "loading" || previewState.status === "idle"))
   ) {
-    return <p className="viewer-note">원본을 불러오는 중…</p>;
+    return <ViewerSkeleton label="원본을 불러오는 중…" />;
   }
   if (mode === "meta" || sourceAddress === null) {
     return (
@@ -97,7 +98,7 @@ export function ViewerBody(props: ViewerBodyProps) {
           </p>
         );
       }
-      return <p className="viewer-note">파일 크기를 확인하는 중…</p>;
+      return <ViewerSkeleton label="파일 크기를 확인하는 중…" shape="table" />;
     }
     return (
       <HexView

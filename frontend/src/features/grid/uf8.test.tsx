@@ -26,6 +26,7 @@ import {
 import { EvidenceTail, TAIL_REASONS } from "../viewer/views/MetaView";
 import { artifactColumnsForKind, isMixedGrid } from "./columns/artifacts";
 import { rowMark } from "./columns/common";
+import { renderWithClient } from "./testSupport";
 
 // viewer-families U-F8 (AXIOM observations): review stripe, mixed-family summary cells, the
 // fixed evidence tail, and the condition line's applied label / save / recent ranges.
@@ -157,7 +158,9 @@ describe("evidence tail (Q-F15)", () => {
 
 describe("condition line (U-F8)", () => {
   const bar = () =>
-    render(<FilterBar filterRef={{ current: null }} query="" onQuery={() => {}} onReturnToGrid={() => {}} />);
+    renderWithClient(
+      <FilterBar filterRef={{ current: null }} query="" onQuery={() => {}} onReturnToGrid={() => {}} />,
+    );
 
   it("an applied condition becomes the bold button label; 조건 저장 keeps it for the panel", () => {
     bar();
@@ -177,6 +180,18 @@ describe("condition line (U-F8)", () => {
     expect(useFilterStore.getState().filters.statuses).toEqual(["needs-review"]);
     fireEvent.click(within(panel).getByRole("button", { name: "상태 재검토 저장한 조건 삭제" }));
     expect(savedConditions()).toEqual([]);
+  });
+
+  it("a saved 계열 set applied outside the timeline leaves its family out (no chip a request ignores)", () => {
+    saveCondition("계열 EVTX", { ...EMPTY_FILTERS, from: "2026-01-01T00:00", family: ["eventlog"] });
+    bar();
+    fireEvent.click(screen.getByTestId("filter-popover-button"));
+    const panel = screen.getByRole("dialog", { name: "조건" });
+    expect(within(panel).getByText("계열 조건은 타임라인에서만 적용됩니다")).toBeTruthy();
+    fireEvent.click(within(panel).getByRole("button", { name: "계열 EVTX" }));
+    expect(useFilterStore.getState().filters.from).toBe("2026-01-01T00:00");
+    expect(useFilterStore.getState().filters.family).toBeUndefined();
+    removeSavedCondition("계열 EVTX");
   });
 
   it("keeps the three most recent time ranges; storage failures are harmless", () => {
@@ -204,7 +219,7 @@ describe("condition line (U-F8)", () => {
 
 describe("adversarial review round 1", () => {
   const bar = (props: Partial<Parameters<typeof FilterBar>[0]> = {}) =>
-    render(
+    renderWithClient(
       <FilterBar
         filterRef={{ current: null }}
         query=""

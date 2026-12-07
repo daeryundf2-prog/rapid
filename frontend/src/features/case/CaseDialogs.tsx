@@ -19,6 +19,7 @@ import {
   patchCase,
 } from "../../api/cases";
 import { ApiError } from "../../api/client";
+import { pushToast } from "../../components/toastStore";
 import { navigate } from "../tree/adapter";
 import { caseRunBody, caseRunFormReason } from "./CaseWizard";
 import { snapshotQueryKey } from "./caseLink";
@@ -283,6 +284,7 @@ export function CaseEditDialog({
       onNotice?.("사건 정보를 저장했습니다.");
       onClose();
     },
+    onError: (error) => pushToast(`사건 정보 저장 실패: ${messageOf(error)}`, "error"),
   });
   const set = (key: keyof CaseInfoForm, value: string) =>
     setForm({ ...(current as CaseInfoForm), [key]: value });

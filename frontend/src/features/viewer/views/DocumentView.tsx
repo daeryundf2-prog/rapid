@@ -64,6 +64,14 @@ function ExtractedText({ preview, terms }: { preview: SourcePreview; terms: stri
   const text = preview.text ?? "";
   // "binary": the extractor failed and the API message says why. "hex": it ran and found no text.
   const failure = preview.preview_type === "binary" ? preview.message : "";
+  const extension = preview.extension.toLowerCase();
+  const format = extension.replace(".", "").toUpperCase();
+  const layoutNote =
+    extension === ".xlsx" || extension === ".cell"
+      ? "시트 XML 경로와 셀 주소 순으로 표시합니다. 수식은 계산하지 않고 파일에 저장된 결과를 우선 표시합니다."
+      : extension === ".pptx" || extension === ".show"
+        ? "슬라이드 XML 파일 번호별로 표시합니다. 번호는 실제 발표 순서와 다를 수 있습니다."
+        : "";
   if (!text) {
     return (
       <p className="viewer-empty">
@@ -74,8 +82,8 @@ function ExtractedText({ preview, terms }: { preview: SourcePreview; terms: stri
   return (
     <>
       <p className="viewer-note">
-        {(preview.extension || "").replace(".", "").toUpperCase()} 문서에서 추출한 텍스트입니다. 서식·이미지는
-        포함되지 않으며, 인용 전에 원본을 확인하세요.
+        {format}에서 추출한 본문입니다. {layoutNote && !preview.redacted ? `${layoutNote} ` : ""}
+        서식·이미지는 포함되지 않으므로 인용 전에 원본을 확인하세요.
       </p>
       {preview.redacted ? <RedactionNote /> : null}
       <TextLines text={text} terms={terms} label={`${preview.name} 추출 텍스트`} />

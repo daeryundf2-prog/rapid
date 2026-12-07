@@ -56,6 +56,9 @@
       "get": "list_baselines_api_cases__case_id__histogram_baselines_get",
       "post": "create_baseline_api_cases__case_id__histogram_baselines_post"
     },
+    "/api/cases/{case_id}/memory": {
+      "get": "case_memory_api_cases__case_id__memory_get"
+    },
     "/api/cases/{case_id}/notes": {
       "get": "list_notes_api_cases__case_id__notes_get",
       "post": "add_note_api_cases__case_id__notes_post"
@@ -263,6 +266,25 @@
     },
     "/api/runs/{run_id}/media/similar": {
       "get": "get_media_similar_api_runs__run_id__media_similar_get"
+    },
+    "/api/runs/{run_id}/memory": {
+      "get": "memory_search_api_runs__run_id__memory_get",
+      "post": "memory_write_api_runs__run_id__memory_post"
+    },
+    "/api/runs/{run_id}/memory/brief": {
+      "get": "memory_brief_api_runs__run_id__memory_brief_get"
+    },
+    "/api/runs/{run_id}/memory/{citation_id}": {
+      "get": "memory_get_api_runs__run_id__memory__citation_id__get"
+    },
+    "/api/runs/{run_id}/memory/{citation_id}/done": {
+      "post": "memory_done_api_runs__run_id__memory__citation_id__done_post"
+    },
+    "/api/runs/{run_id}/memory/{citation_id}/reopen": {
+      "post": "memory_reopen_api_runs__run_id__memory__citation_id__reopen_post"
+    },
+    "/api/runs/{run_id}/memory/{citation_id}/withdraw": {
+      "post": "memory_withdraw_api_runs__run_id__memory__citation_id__withdraw_post"
     },
     "/api/runs/{run_id}/output-files": {
       "get": "get_run_output_files_api_runs__run_id__output_files_get"

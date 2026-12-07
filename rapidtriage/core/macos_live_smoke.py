@@ -16,6 +16,7 @@ from ..artifacts.macos import (
     collect_quarantine_events,
     collect_tcc_permissions,
 )
+from .artifact_store import sha256_file
 from .benchmark import DEFAULT_BENCHMARK_KEYWORD, run_benchmark
 from .benchmark_fts import run_sqlite_fts_benchmark
 from .collect_plan import build_collect_plan
@@ -426,14 +427,6 @@ def environment_profile() -> dict[str, object]:
         "machine": platform.machine(),
         "python": sys.version.split()[0],
     }
-
-
-def sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def hash_text(value: str) -> str:

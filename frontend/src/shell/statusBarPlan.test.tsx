@@ -92,15 +92,26 @@ describe("status bar plan progress (R4 V1)", () => {
     expect(staleText(run({ status: "completed" }), now)).toBe("");
   });
 
-  it("renders the plan line, the 응답 없음 warning and 진행 상세… while running", () => {
+  it("renders the plan line, its progress bar and 진행 상세… while running", () => {
+    renderBar(run());
+    const bar = screen.getByTestId("status-run");
+    expect(bar.textContent).toContain("그룹 23 · 태스크 19/36 · 실행 중: 이벤트 로그(12,340행)");
+    expect(screen.queryByTestId("status-stale")).toBeNull();
+    expect(screen.getByRole("progressbar", { name: "태스크 진행률" }).getAttribute("value")).toBe("19");
+    expect(screen.getByTestId("run-plan-open").getAttribute("href")).toBe(`#/case/${RUN}/process`);
+    expect(screen.getByTestId("run-cancel")).toBeTruthy();
+  });
+
+  it("a stale run says 응답 없음 instead of a progress bar; narrow bars keep the age in its tooltip (#121 P2)", () => {
     const item = run();
     if (item.progress) item.progress.heartbeat_at = new Date(Date.now() - 120_000).toISOString();
     renderBar(item);
-    const bar = screen.getByTestId("status-run");
-    expect(bar.textContent).toContain("그룹 23 · 태스크 19/36 · 실행 중: 이벤트 로그(12,340행)");
-    expect(screen.getByTestId("status-stale").textContent).toBe("응답 없음 · 마지막 신호 2분 전");
-    expect(screen.getByRole("progressbar", { name: "태스크 진행률" }).getAttribute("value")).toBe("19");
-    expect(screen.getByTestId("run-plan-open").getAttribute("href")).toBe(`#/case/${RUN}/process`);
+    const stale = screen.getByTestId("status-stale");
+    expect(stale.textContent).toBe("응답 없음 · 마지막 신호 2분 전");
+    expect(stale.getAttribute("title")).toBe("응답 없음 · 마지막 신호 2분 전");
+    expect(stale.querySelector(".status-stale-age")?.textContent).toBe(" · 마지막 신호 2분 전");
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    expect(screen.getByTestId("run-plan-open")).toBeTruthy();
     expect(screen.getByTestId("run-cancel")).toBeTruthy();
   });
 

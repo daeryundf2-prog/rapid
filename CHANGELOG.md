@@ -27,6 +27,27 @@
   `RAPIDTRIAGE_VIEWER_SCAN_ENGINE=python` to use the reference scanner. Ready
   sort responses identify the engine that built the index.
   [Viewer scan behavior and benchmarks](docs/architecture/viewer-jsonl-scan.md)
+- Case memory for multi-session work: examiners and agents keep notes in the run's case
+  DB. A note is a fact, a decision, an open item or a hypothesis. A fact cites at least one
+  run row, recorded with its locator, row SHA-256 and the row's verdict and verdict version
+  at that moment. Notes are append-only: a correction supersedes the old note and a
+  withdrawal needs a reason; nothing is deleted. Every write leaves a `memory.*` audit row in
+  the report's hash chain. `GET /api/runs/{id}/memory/brief` gives a session-start summary
+  (default 2,000, at most 4,000 estimated tokens). The same `brief_id` returns byte-identical
+  text, `since` lists only what changed, and a cited row whose verdict is no longer the one it
+  had when the note was written is flagged (a row re-marked back to that verdict is not).
+  `memory/{id}?verify=true` re-reads the cited rows (digest and current verdict). Search uses
+  trigram FTS, or a substring scan for 1-2 characters. An applied `actions/mark` can write
+  its decision in the same transaction (`memory`). Review history lists the notes citing
+  each verdict. `/api/cases/{id}/memory` merges the notes of a workspace case's linked runs.
+  `run --replay-audit` carries active notes and re-links their rows by content, or leaves
+  them `unresolved`; a duplicated row keeps its pointer only when both runs hold the same
+  copies. The replay exits 1 when an active note cannot be carried (the carryover record
+  gives the reason). The case report and the case-DB report export add an opt-in
+  "분석 메모(참고)" appendix that keeps facts apart from analyst interpretation. Local only:
+  no LLM summaries or embeddings. See `docs/ai-action-api.md` (#211).
+- Prefetch uses the staged rapid-memscan XPRESS Huffman decoder for bounded MAM streams. The Python decoder remains available through `RAPIDTRIAGE_MEMSCAN_ENGINE=python`. The run audit's `memscan` entry reports `segment_scan` and `prefetch_xpress` separately; a residue pass the Rust engine fails partway is recorded only as its Python redo, with the failure as fallback reason, as its rows say.
+- The streaming Prefetch, registry, recent-files and shellbags collectors can use rapidcore for JSONL encoding and profile folding. Select the Python writer with `RAPIDTRIAGE_ROW_ENGINE=python`. A kernel that fails at run time hands the rest of the collection to the Python writer; the artifact summary (`row_kernel_fallback_reason`) and the run audit's `row-pipeline` entry (`executed`, fallback counts) record it. A value a kernel declines (outside the exact JSON shapes it reproduces) is written by the Python reference within the Rust writer and is not counted as a fallback.
 - The `herdr-sessions` collector reads terminal layouts, named sessions and recovery
   copies. Each pane identifies its workspace, tab, working directory, worktree and
   detected agent from `session.json`, its `session-snapshots/` and `session-backups/`
@@ -54,6 +75,12 @@
   service credential files. Worker arguments, environment and
   credential contents stay private. Both agent collectors include their text opt-ins
   in the collection cache key. See `docs/ai-agent-artifacts.md` (#88).
+- The media-image collector reads the steganography and authenticity windows once per
+  image. The optional Rust scanner in `rapid-collect` counts byte frequencies and
+  searches for embedded signatures and metadata hints. `RAPIDTRIAGE_MEDIASCAN_ENGINE`
+  accepts `auto` (default), `python` or `rust`. Doctor reports the build, and the run
+  receipt records which backend processed the images. See the
+  [media scan engine notes](docs/architecture/media-scan-rust-engine.md).
 - Collection can share one file index among a run's stages and providers. Set
   `RAPIDTRIAGE_COLLECTION_INDEX=1` to opt in. Its default scanner is Python,
   and `RAPIDTRIAGE_COLLECT_ENGINE=rust` selects the optional native scanner.
@@ -62,6 +89,40 @@
   before reading, retain partial directory results and report changed inputs. Reads
   and full-file hashes are deferred until needed. Resume can discover delta scopes
   added since the previous run (#130).
+- Console 계열 개요 (craft-study S1) on the 접수 dashboard, under 날짜별 활동: one small multiple
+  per artifact family (browser, EVTX …; files and documents as themselves) — name, timeline event
+  count, one mini bar per day (month / bucket past that) on the case's common axis (display zone;
+  neighbouring bars merge into spans when the column cannot hold one 2 px bar each — 390 px,
+  200 % zoom, 240 buckets), bar heights per family (said in the heading), verdict glyph counts of
+  its artifact / file / document marks ("n+" when the review map was truncated), the busiest
+  bucket ("가장 붐빈 시각 … · n건") whose first three events unfold (the largest family's open;
+  the rest load when opened), 이 계열만 (its tree node) and 타임라인에서 보기 (that family's events
+  in its busiest span — the timeline total equals the bar's count); 결과 없는 계열 is the evidence
+  tree's own empty set (the same count as its toggle), and families with records but no timed
+  event fold into the same line.
+  `GET /api/runs/{id}/timeline-histogram` takes `group=kind` (the default response is unchanged):
+  the same buckets with `sources` / `by_source` keyed by an artifact event's `details.kind`
+  (files / docs keep their source), up to 64 named families, plus `group` and `other_sources`
+  (the families folded into `__other__`). `GET /api/runs/{id}/timeline` takes the row condition
+  `family` (repeatable, at most 512; the same keys — `row_conditions.event_family`), which the
+  timeline route keeps as URL `family=` with a 계열 chip; the other listings answer it with the
+  strict-filter 422. 날짜별 활동 shares the `group=kind&instants=1` response with 계열 개요;
+  both count only events their time filters can select and show omitted wall-clock counts
+  (`rapidtriage/api/app/timeline_hist.py`,
+  `rapidtriage/api/app/row_conditions.py`, `frontend/src/features/dashboard/FamilyOverview.tsx`).
+- Console detail head (craft-study S3): under the viewer header, the row's place in the list on
+  screen under the current conditions ("5 / 720", "+" when the count is a lower bound — unloaded
+  pages, or filters run on the loaded pages; ↑ ↓ run K / J and keep the keyboard focus — the same
+  buttons stay while the grid lists rows, aria-disabled with the reason at an end) and one line
+  of its verdict — glyph · verdict · who set it · when (display zone) · 변경 n회; a verdict Z put
+  back names that verdict's author and time (when the record has them) and who pressed Z; a
+  bookmark or report flag says when the mark last changed (마지막 변경, no name) — that unfolds
+  into the mark's change history (GET /review-history by the mark's own case-DB target, or by a
+  run-output row's locator when it has no active mark; loaded only when unfolded). The verdict
+  facts are the case-DB mark the grid lays over the row (`fields.reviewMark`, from GET
+  /review-map; never listed as a record field); a verdict or bookmark this console wrote and the
+  map has not read back says "저장 확인 중" instead of naming anyone
+  (`frontend/src/features/viewer/DetailContext.tsx`).
 
 - Console verdict keys (design-viewer-keys F15–F26): R/I/X/B, the batch bar, the row menu and
   the viewer header act on one scope (`reviewScope`: two or more selected rows, else the
@@ -289,6 +350,14 @@
 
 ### Changed
 
+- The API refuses a request with no `Host` header (403), the same as a host outside
+  `RAPIDTRIAGE_ALLOWED_HOSTS`. A 500 response gives the `crash_id` only; the crash
+  report's local path is no longer sent to the client (read it through
+  `/api/crash-reports/{crash_id}`).
+- `qc-runs/` (May 2026 macOS QC records) and `SPEED-REPORT2.md` are removed; they held
+  local machine paths. `PROJECT_STATUS.md` now describes the current state only.
+- Image arrays read pixels through Pillow's `get_flattened_data` when it exists
+  (`getdata` is deprecated for removal in Pillow 14).
 - Several Python parsers avoid repeated work; output is byte-identical (old-vs-new
   parity tests `tests/test_perf_parity_*.py`). ESE string scans stop at their cap
   instead of decoding the whole 8 MiB window (1.19 s → 0.002 s per scan). MFTECmd
@@ -325,6 +394,32 @@
   rows and reports the actual selection. Changing the selection or listing, or a
   page failure, cancels the pending range. The grid command module also drops an
   unused import (#143, #144, #145).
+- Console time ranges follow the case, not the clock (craft-study S2): the 조건 panel's
+  오늘 / 최근 1 · 7 · 30일 ended now, so on a past case (events 2026-10-18 … 26 opened on
+  11-29) every one of them selected nothing. On the timeline listing they are replaced by 사건
+  전체 · 가장 붐빈 날 · 첫 활동 날 · 마지막 활동 날 with their event counts and one chip per
+  active day; every listing keeps 커서 ±5분 / ±1시간 / ±1일 around the grid's focused row (exact
+  instants like the viewer's ±5분 pivot, its zone named; none for a wall clock of undetermined
+  zone or a row the grid no longer shows). The other listings say why the case ranges are the
+  timeline's: their days are timeline events' days, and files / documents / artifacts filter on
+  their own row times. The days are the display zone's (when the server buckets cross local
+  midnight the panel says so and offers the buckets, with their exact edges), the range chip
+  keeps the zone ("시간 2026-10-22 00:00 ~ 23:59 KST"), and the counts come from
+  `GET /api/runs/{id}/timeline-histogram?instants=1` — new opt-in: only the events a time
+  condition can select, so with no other condition a range's count is the timeline list it opens
+  (the counts are the whole case's; other conditions still narrow the list); the zone-undetermined wall
+  clocks it leaves out are reported as `zone_undetermined_events` and named under the ranges (the
+  default response is unchanged). A pressed range clears on a second press; a cursor range stays
+  pressed on the instant it was applied to while the narrowed list moves the cursor
+  (`frontend/src/features/filters/caseRanges.ts`, `CaseQuickRanges.tsx`,
+  `rapidtriage/api/app/timeline_hist.py`).
+- Event-log rows (#154): default (triage) EVTX event rows keep `timestamp_source`, and
+  detection rows from native EVTX copy `evtx_binxml_status`, `evtx_channel_hint_source` and
+  `timestamp_source`, so the viewer can say whether the provider/channel/EventID and the time
+  came from the decoded System section. Those rows' `artifact_id` changes. `run --replay-audit`
+  of an audit written before this still carries review decisions: the carry match leaves these
+  three keys out when the original row lacks them (when both rows carry one, it still counts;
+  `rapidtriage/core/review_carryover.py` `ADDED_PROVENANCE_DETAIL_KEYS`).
 
 - Console colour modes: the top bar's 색상 모드 menu (keyboard: Tab, Enter or
   ↓, arrows, Enter) and a 화면 설정 dialog (radio group, also `app.settings`
@@ -559,7 +654,207 @@
   resolved forms (#91 re-review B2)
   (`tests/test_remote_followup_paths.py`).
 
+### Removed
+
+- Root-level legacy scripts outside the package: the old dashcam renamer and
+  ingester (`dashcam-rename` and `dashcam-ingest` replace them), `hash_videos.py`,
+  `requirements-rename-dashcam.txt` (the `[dashcam]` extra replaces it) and the
+  unrelated macOS cleaner (`mac-clean.sh`, its plan and README). Also the one-off
+  screenshot scripts `frontend/rt-shot*.mjs` (they carried a hard-coded, no longer
+  valid session token) and `frontend/e2e/shots.mjs`, and the unused compatibility
+  constants `EVENT_ID_CATEGORIES` and `TIMESTAMP_EVENT_NAMES`.
+- 44 helper functions that no code, test, script or string lookup referenced,
+  including the unused ShellItem name decoders in `shellitem.py` (ShellBags
+  decodes names with `shellbags.decode_shell_item_entry`; Taskband keeps
+  `iter_shellitems`). No parser output changes.
+- The legacy v1 console (`rapidtriage/web/static/*.js`, `*.css`, `index.html`), its
+  `/legacy` and `/assets` mounts and the `RAPIDTRIAGE_CONSOLE` switch. It was kept at
+  `/legacy` for one release after the redesigned console became the default; the
+  console at `/` (and `/v2`) is unchanged. `rapidtriage doctor` now checks the
+  committed console bundle (`v2/index.html`), and the validation package's
+  recommended commands build the console instead of syntax-checking `app.js`.
+  Known-answer evidence for #79 now points at the console's virtualized grid
+  (`frontend/src/features/grid/DataGrid.tsx`); #105 no longer lists the v1 file.
+
 ### Fixed
+
+- A run search (`GET /api/runs/{id}/search`, scan and case-DB FTS backends) gave a
+  document hit `pointer: ""` when the run's own keywords had not matched that
+  document (listed in `rapidtriage-docs.json` `candidates` but not `results`). The
+  console refused to mark it ("출처 위치를 알 수 없는 행은 표시할 수 없습니다") and the hit
+  carried the `source-pointer-required` blocker, though the case DB can locate it.
+  Such a hit now points at its docs candidate (`/candidates/<n>`); hits the run's
+  keywords matched keep `/results/<n>`. The console sends a document hit's
+  `/candidates/<n>` as a docs locator, never as the files row with the same
+  ordinal. In the sample case the fourth "powershell" hit is one of these documents
+  only where the file system lists `incident-notes.log` last (APFS), so the
+  keyboard-loop E2E (Q-A1) failed on macOS but not on Linux CI; it now also waits
+  for the search rows before pressing J, so J x3 always reaches the fourth hit.
+- Replay carries a whole-row bookmark across reordered source rows when the saved digest identifies one row. A nested bookmark follows only while its saved pointer still holds the digest, because the digest covers the sub-object and not its event. Ambiguous matches and unreadable outputs stay in the carryover report. Each output is indexed once per collection, so checking that exactly one replay row matches costs one pass over the rows rather than one pass per bookmark.
+- Rendered EVTX messages preserve literal pipes and leading field names in grid previews.
+- EVTX categories, summaries, message templates, catalog messages, identity fields and built-in detections match exact provider names (case-insensitive; an export's `-` placeholder counts as no provider). Known manifest GUIDs identify nameless records, and the channel stands in only when neither is recorded, so similarly named providers keep their own descriptions. Message catalog files must key each provider by its exact name: compact spellings and keys without letters or digits (such as `*`) no longer match.
+- Replay keeps review decisions on older JSON/CSV/XML export rows after the provider GUID is recorded, only when the retained source column (or, for full-detail XML rows, the serialized System/Provider element) holds the same GUID. Triage-mode XML rows cannot prove it and are reported as changed.
+- Case memory follow-ups (#211 review). `memory/brief?since=` answers 422 instead of 500 to an
+  id whose numbers are not ASCII digits or exceed 18 digits. Note text, reasons and
+  `session_ref` keep CRLF as LF instead of refusing it, refuse bidirectional override and
+  isolate characters, and count text of only zero-width characters as empty; `valid_from` after
+  `valid_to` and a control character in the search `q` are 422. `write_entries` validates its
+  drafts itself and audits the text it stores, so a replay no longer carries an older note that
+  breaks these rules (it is reported `replay-memory-failed` with the reason). `audit_event`
+  refuses a replacing insert. The case report and `memory/{id}?verify=true` warn when a note no
+  longer matches its `memory.created` audit row (`audit-mismatch`: text, author, creation time,
+  claimed range, superseded note or cited rows), its state has no event (`state-unrecorded`) or
+  an audited note is gone (`entry-missing`): an edit of the case DB file that leaves the audit row
+  alone shows; one that rewrites both does not. `/api/cases/{id}/memory` reports a run whose case
+  DB cannot be read on that run and still lists the other runs' notes. Replay reads review marks
+  from a read-only original folder (they were silently skipped) and reports
+  `case-db-marks-unreadable` when the database cannot be read.
+- The inventory list has one name, 후보 외 파일(인벤토리), in the tree, the folder explorer's
+  scope select and empty-list note, the `fs-tree` scope error and the 통합 보기 table (it was also
+  기타 파일(인벤토리), 기타 파일 and 파일(인벤토리)). A run
+  without files whose output recorded an empty inventory says "이 런에 기록된 후보 외 파일이
+  없습니다" instead of "no inventory in this output": `/tree` keeps the `files` node whenever
+  `inventory_count` is recorded (#224 review).
+
+- The console status bar drew "기록 이름 …" (the server's recording name) and
+  the status hint's divider over the run facts "완료 · 오류 n": at 390 px once
+  the verdict-key status hint and zone menu sat in the same bar, and from 721
+  to about 840 px whenever the server names someone (a token owner or
+  `RAPIDTRIAGE_REVIEWER`). The run facts never shrink below their status,
+  "오류 n" and action, so nothing draws over them (F22); the recording name
+  yields instead and ends in "…", its
+  tooltip naming it in full. On phones (≤ 720 px) it folds into a person
+  button named "기록 이름 …" whose popover shows the name and what it means;
+  below 480 px "연결됨" keeps only its dot on screen to make room (screen
+  readers still read it). The zone menu and that popover now open above the
+  bar instead of being cut off by it
+  (`frontend/e2e/workbench.spec.ts`, status bar at 390, 721, 768 and 1280
+  with and without a recording name, all six colour modes).
+- While a run was running, stopped (중단됨/취소됨), failed or the server was
+  unreachable, the console status bar's wider run facts pushed the zone,
+  "기록 이름", the connection state — and at 360–430 px even 취소 / 이어서
+  실행 — off the bar's right edge, where it cut them away; at 390 px "연결
+  끊김" read as "연결". The bar now folds lower-priority facts first as it
+  narrows: the plan line ("그룹 · 태스크 · 실행 중: …") yields with "…" at any
+  width; below 1280 px the zone select becomes the zone menu and a stalled
+  run's heartbeat age moves into the "응답 없음" tooltip; below 1024 px the
+  run id, elapsed time and 진행 상세… step aside; on phones "서버 재시작" steps
+  aside and 취소 / 이어서 실행 / 재시도 show as icon buttons with their names.
+  A stalled run shows "응답 없음" instead of a progress bar that no longer
+  moves. A running analysis's chip ("분석: 카빙 · 40% · …") yields the same
+  way: only its text ends in "…" (its 분석 보기 / 분석 취소 buttons never
+  shrink, so they no longer draw under 기록 이름 or the zone), its progress
+  bar, the run's progress bar and the key hint step aside, and the bar folds
+  one step earlier beside it: below 1440 px the zone select becomes the zone
+  menu; below 1280 px the chip shows 분석 보기 as its spinner and 분석 취소 as
+  a stop icon, and the zone and "연결됨" keep their clock and dot; on phones
+  only 분석 보기's spinner stays (분석 취소 is in the command palette and the
+  job's 처리 card). The run's status, "오류 n", its action, "기록 이름" (at
+  least "기록 이름 k…"), the zone and a written "연결 끊김" stay on the bar at
+  every width, no two of its buttons or icons overlap, and the zone menu and
+  the 기록 이름 popover open above an open tree or viewer drawer
+  (`frontend/e2e/workbench.spec.ts`, running, stalled, interrupted,
+  cancelled, failed, completed, offline, and with a running analysis beside
+  a completed, running, stalled or offline run at 360–1440 px; menus over an
+  open viewer drawer at 390 and 768).
+- Console status badges (정상·경고·오류·정보) on a hovered table row or a
+  selected row fell under the mode's text minimum: their 12 % tint was
+  transparent, so a hovered row (surface-2) darkened or lightened it — light
+  정보 4.03:1, 저조도 정보 4.30:1, 고대비 다크 6.15–6.83:1, 고대비 라이트
+  5.98–6.69:1. The tint is now mixed over the panel surface, so a badge reads
+  the same on every background, and `npm run check:contrast` checks badges on
+  all four surfaces and selected rows. Printing in 저조도 no longer carries its
+  lighter 20 % search-hit and selection tints onto paper: the print block sets
+  every token a mode block sets (`frontend/src/tokens/tokens.test.ts`).
+- The filesystem tree's `후보 외 파일(인벤토리)` badge now matches its list of
+  scanned non-candidates. An empty inventory is shown with a reason when empty
+  nodes are revealed. The default `전체 파일` candidate list and scan totals are unchanged.
+- Unified Search marks old Office text indexes stale and rebuilds affected DOCX
+  and spreadsheet body text from available evidence without rewriting the case DB.
+- The default media profile uses native WebP dimensions to enforce pixel limits
+  and permits OpenCV decoding of in-limit WebP files even without Pillow.
+- Binary property-list previews show each path to a shared container while
+  keeping cycle, redaction and traversal limits in effect.
+
+- Integration of #122, #123, #125, #131, #150 and #154: `--replay-audit` restores
+  the media hash profile a run records (old audits replay the full profile;
+  other collector options are still refused); evidence rows carry one
+  `hash_compared_algorithm` (null without a comparison); the image header and
+  pixel guard applies in both media hash profiles; media checkpoints written
+  before the derived-media changes are recollected on resume; the native
+  Windows fingerprint listing keeps the same in-root file aliases as the walk;
+  the viewer's verdict history reloads when a hidden (assignment-only) mark
+  changes; the histogram's `instants=1` and `group=kind` combine.
+
+- Independent integration review follow-ups: indexed media digests read through the
+  collection's checked descriptor; replay preserves decisions on unchanged media when
+  only a legacy poster diagnostic was absent. Byte-capped media keeps header dimensions
+  without opening the pixel decoder. An explicit pre-run memory opt-out no longer prevents
+  resume reuse of completed file stages; coverage warnings still name the omission.
+  Intake pivots include fractions of the final second, full-detail EVTX rows verify
+  System time against the stored field, and XLSX phonetic annotations remain searchable
+  without being presented as cell values.
+
+- Second integration review (rvf-215) follow-ups: a same-process resume rehashes media,
+  posters and subtitles whose content fingerprint changed even when size and mtime were
+  kept (also across consecutive resumes and for names containing a backslash), and the
+  hash-cache manifest no longer fails while another job hashes. Default-mode and detection
+  EVTX rows keep `record_header_filetime`, so header-time provenance shows in the viewer.
+  An NTFS name with an unpaired UTF-16 surrogate is listed as `~ntfs~utf16le-<hex>` and
+  stays readable instead of failing the whole image; the live fingerprint listing keeps
+  its truncation marker when an alias vanishes, with a bounded buffer and a disclosed
+  reason on a later enumeration error. A DOCX, XLSX or PPTX whose text holds a secret in
+  any reading order is shown as main's redacted flat text with the notice "비밀값이 있어
+  추적 삭제·셀 위치를 구분해 표시하지 않습니다(삭제된 텍스트 포함)"; documents without a secret
+  keep tracked-deletion labels and cell addresses. A search rebuild that cannot re-extract
+  an older Office body indexes the case-DB body and says why. Plist previews stopped by a
+  size or cycle guard say so, still withhold a secret, and parse errors no longer quote
+  decoded values. Cursor ± ranges include the whole final millisecond again, quick-range
+  bounds stay inside the histogram's 1980–2100 window, and the media-image artifact JSON
+  records the default hash profile.
+
+- Third integration review (rvf-215b) follow-ups: an XLSX whose workbook index
+  (`xl/workbook.xml` or `xl/_rels/workbook.xml.rels`) is malformed, declares a DTD, uses
+  an unknown encoding, fails its CRC, has a damaged LZMA stream, or carries an unsupported
+  compression method or encryption flag keeps its worksheet text, labelled by part name,
+  instead of failing the whole document; when another part only the labelled layout
+  reads is unreadable the same way, the document keeps main's flat text. When a secret
+  is found only in another reading order and the flat redaction masks nothing, the notice says
+  "비밀값으로 보이는 값이 있어 … 그 값이 가려지지 않았을 수 있습니다" instead of claiming a
+  secret was handled.
+
+- Fourth integration review (rvf-215c) follow-up: an XLSX part only the labelled layout
+  reads (the workbook index, a worksheet part without the `sheet` prefix) that a damaged
+  central directory declares past the member size limit, or that pushes the parts past
+  the total size, the member count or the preview's expansion guard, no longer fails the
+  document as "too-large": a workbook index is dropped and worksheets follow by part name;
+  otherwise the document keeps main's flat text. The workbook index is no longer counted
+  with the text parts, so a workbook whose sheets fill the member count main allows keeps
+  its labelled layout. Limits tripped by the parts main reads still fail the document, and
+  the search text's size guard no longer charges sheet headings it does not contain, so
+  it does not depend on the order the worksheets are read in.
+
+- Integration review compatibility: preserve all three digests for in-root audio
+  aliases, carry review decisions on the same partial EVTX record after the display
+  time correction (including full-detail citation and analyst pivot fields), and
+  retain cached XLSX formulas in search. Quick ranges
+  now disclose case-wide counts without clearing the selected timeline family.
+  Full-profile AV collection retains the serial source and sidecar hash-cache
+  audit while resolving audio digests using the listed alias.
+
+- For historical partial EVTX rows, the viewer labels and pivots on the header
+  instant only when the stored timestamp ticks corroborate that source.
+  Replaying identical decoded records also retains review decisions when
+  a legacy source label called the header fallback a System time.
+
+- NTFS image inspection caps reads at the declared data area, even in a padded
+  capture. Viewer row controls only navigate the active run's grid. DOCX search
+  indexes current text, tracked deletions, and active or deleted field instructions separately.
+  Previews label deletions but omit instructions; resume refreshes older indexes.
+  Timeline zooms include the final minute or second covered by a coarse grid bound.
+
+- XLSX search indexes each referenced shared string once so repeated cells
+  cannot hide later values behind the search text cap. Preview still shows each cell.
 
 - ESE (`ese_native.py`): a column with a catalog DefaultValue that a record
   did not store raised `TypeError` (the parsed default was parsed again), so

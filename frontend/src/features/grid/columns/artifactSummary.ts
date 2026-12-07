@@ -61,17 +61,44 @@ function eventChannel(details: Details): string {
   return fromMessage?.[1]?.trim() ?? "";
 }
 
-/**
- * The native-EVTX preview prefixes event_message with the tool's own "provider=… | channel=… |
- * computer=… | …" segments (eventlog.py native_evtx_message_preview): drop those labels only. A
- * rendered message's own `key=value` text (decision=denied …) is the evidence and stays (D30-9).
- */
-const TOOL_MESSAGE_PREFIX =
-  /^(?:\s*(?:provider|channel|computer|command|process|source_ip|user)=[^|]*\|)+\s*/;
+// WHY: native_evtx_message_preview writes these tool prefixes (not evidence) in this order from indicators.
+const PREVIEW_LABELS = [
+  ["provider", "provider_name"],
+  ["channel", "channel"],
+  ["computer", "computer"],
+  ["command", "command_line"],
+  ["process", "process_name"],
+  ["source_ip", "source_ip"],
+  ["user", "user_name"],
+] as const;
 
-function eventMessage(details: Details): string {
-  const raw = firstStr(details, ["message", "rendered_message", "event_message"]) ?? "";
-  return clip(raw.replace(TOOL_MESSAGE_PREFIX, ""));
+// WHY: summaries abbreviate this legacy header; the message column keeps the source record (provenance).
+const LEGACY_PREVIEW_HEADER =
+  /^provider=[^|]* \| channel=[^|]* \| (?:computer=[^|]* \| )?(?:command=[^|]* \| )?(?:process=[^|]* \| )?(?:source_ip=[^|]* \| )?(?:user=[^|]* \| )?/;
+
+export function eventMessage(details: Details, view: "message" | "summary"): string {
+  const rendered = firstStr(details, ["message", "rendered_message"]);
+  if (rendered) return rendered;
+
+  const raw = str(details.event_message);
+  const source = isRecord(details.message_rendering) ? details.message_rendering.message_source : null;
+  if (details.evtx_binxml_status === "decoded" || (source && source !== "binxml-rendered-preview")) {
+    return raw;
+  }
+  if (source === "binxml-rendered-preview" || details.parser === "windows-eventlog-evtx-native") {
+    const indicators = isRecord(details.native_indicators) ? details.native_indicators : details;
+    let body = raw;
+    for (const [label, key] of PREVIEW_LABELS) {
+      const value = strOrNull(indicators[key]);
+      const prefix = `${label}=${value} | `;
+      if (value && body.startsWith(prefix)) body = body.slice(prefix.length);
+    }
+    return body;
+  }
+  if (view === "summary" && !details.parser && !details.source_format) {
+    return raw.replace(LEGACY_PREVIEW_HEADER, "");
+  }
+  return raw;
 }
 
 /**
@@ -143,7 +170,7 @@ export function summarizeArtifact(
     const channel = eventChannel(details);
     const provider = str(details.provider_name);
     const title = [eventId, channel, provider].filter(Boolean).join(" ") || name;
-    return { title, detail: eventMessage(details), eventId, channel };
+    return { title, detail: clip(eventMessage(details, "summary")), eventId, channel };
   }
   if (type.startsWith("agent-")) return agentSummary(details, name);
   if (type === "prefetch-file") {
