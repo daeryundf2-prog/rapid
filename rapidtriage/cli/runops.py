@@ -424,7 +424,8 @@ def replay_engine_differences(
             # currently installed build, so only executed_sha256 can identify the producer.
             reused = source == "reused-files-profile"
             recorded_sha = entry.get("executed_sha256", None if reused else entry.get("sha256"))
-            # A mixed decoder run executed Rust on part of its input, so its build identifies those rows.
+            # WHY: a mixed decoder run executed Rust on part of its input, so its build hash is
+            # provenance for those rows.
             recorded_rust = recorded_engine in ("rust", "mixed")
             if recorded_rust and source in ("files-profile", "reused-files-profile") and not recorded_sha:
                 parts.append("결과 생성 빌드 확인 불가 (기록 SHA-256 없음)")

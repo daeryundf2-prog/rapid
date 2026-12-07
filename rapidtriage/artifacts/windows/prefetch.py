@@ -942,7 +942,8 @@ def xpress_huffman_decompress(compressed: bytes, declared_size: int) -> bytes:
         try:
             decoded = engine.module.xpress_huffman_decompress(compressed, declared_size)
         except ValueError as exc:
-            # The Rust kernel uses ValueError for the reference decoder's input errors.
+            # WHY: the Rust kernel raises ValueError with the reference message for corrupt input,
+            # so the artifact keeps the reference error classification.
             record_decoder_execution("memscan", RUST, operation="prefetch_xpress")
             raise XpressHuffmanError(str(exc)) from exc
         except BaseException as exc:
@@ -958,10 +959,10 @@ def xpress_huffman_decompress(compressed: bytes, declared_size: int) -> bytes:
 
 
 def decompress_mam_prefetch(blob: bytes) -> tuple[bytes, dict[str, object]]:
-    # MAM container: u32 signature ("MAM" + compression-algorithm nibble +
-    # CRC flag), u32 declared uncompressed size, optional u32 CRC32, then
-    # the compressed stream. Algorithm 4 (XPRESS Huffman, the Windows 8+
-    # Prefetch format) uses the bounded XPRESS decoder; other ids are reported.
+    """MAM container: u32 signature ("MAM" + compression-algorithm nibble + CRC flag), u32
+    declared uncompressed size, optional u32 CRC32, then the compressed stream. Algorithm 4
+    (XPRESS Huffman, the Windows 8+ Prefetch format) uses the bounded XPRESS decoder; other
+    ids are reported."""
     status: dict[str, object] = {"attempted": bool(blob[:3] == b"MAM" and len(blob) >= 8)}
     if not status["attempted"]:
         status["status"] = "not-mam"
@@ -1009,7 +1010,8 @@ def decompress_mam_prefetch(blob: bytes) -> tuple[bytes, dict[str, object]]:
     status.update(
         {
             "status": "decompressed",
-            # Legacy row contract. Engine selection/build are in tool_build.native_engines.
+            # WHY: legacy artifact row contract. Engine selection and build provenance are in
+            # tool_build.native_engines.
             "method": "pure-python-xpress-huffman",
             "compressed_size": len(compressed),
         }

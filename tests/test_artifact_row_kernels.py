@@ -104,7 +104,7 @@ class RowWriterParityTests(unittest.TestCase):
             rows, profiles, _ = collect(None)
             for kernel in native_accel.ROW_KERNEL_FUNCTIONS:
                 with self.subTest(kernel=kernel):
-                    # Other kernels decline and use their Python reference.
+                    # WHY: the other kernels decline, so the Python reference writes those bytes.
                     module = SimpleNamespace(**dict.fromkeys(native_accel.ROW_KERNEL_FUNCTIONS, lambda *_: None))
                     calls = 0
 
@@ -112,7 +112,7 @@ class RowWriterParityTests(unittest.TestCase):
                         nonlocal calls
                         calls += 1
                         if calls == 1 and kernel == "dump_json_row":
-                            return  # An earlier row is already on disk.
+                            return  # WHY: an earlier row's bytes are already on disk.
                         if kernel == "profile_observe_details":
                             args[0].clear()
                         elif kernel == "profile_strip_level":

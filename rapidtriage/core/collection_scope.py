@@ -17,7 +17,8 @@ if TYPE_CHECKING:
 
 
 DecoderCounts = Counter[tuple[str, str, str, str]]
-# One collection's counter follows its worker into the streaming provider thread.
+# WHY: one collection's counter follows its worker into the streaming provider thread, so the
+# provenance stored with that output is its own.
 provider_decoders: ContextVar[DecoderCounts | None] = ContextVar("provider_decoders", default=None)
 
 
