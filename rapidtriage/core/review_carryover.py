@@ -904,6 +904,11 @@ def _open_read_only(database_path: Path) -> sqlite3.Connection:
         if wal.exists() and wal.stat().st_size:
             raise
         return sqlite3.connect(f"{uri}?mode=ro&immutable=1", uri=True)
+    except BaseException:
+        # WHY: a file that is not a SQLite DB raises DatabaseError here; an open handle would keep the
+        # original evidence folder's case DB locked on Windows after it is reported unreadable.
+        connection.close()
+        raise
 
 
 def _carry_case_memory(
