@@ -2067,8 +2067,8 @@ def run_tool_build_identity(
     Media scans that used both backends report ``mixed``.
     For Rust text comparisons, ``executed_sha256`` identifies the producer even on resume,
     while ``sha256`` still describes the installation at the time of this receipt.
-    The Prefetch XPRESS decoder reports its observed engine (mixed when both ran) and runtime
-    retry counts from the run scope.
+    The Prefetch XPRESS decoder and the streaming row writer report their observed engines
+    (mixed when both ran) and runtime retry counts from the run scope.
     The legacy active selection is unambiguous when there was no runtime fallback.
     ``evtx_engine`` is the eventlog collector option (``collector_options``), which overrides the
     environment for EVTX, so the EVTX entry is the selection the rows got."""
@@ -2355,7 +2355,8 @@ def run_stage_reuse_bindings(
 
 def output_decoder_history(payload: Mapping[str, object]) -> list[object]:
     """Collection-level observations for the output, including any contributing delta inputs."""
-    # Older outputs have no per-provider record. Never infer an engine from today's selection.
+    # WHY: older outputs have no per-provider record. Never infer their provenance from today's
+    # engine selection.
     current = payload.get("decoder_history")
     if not isinstance(current, list):
         current = [{"executed": "unknown"}]
@@ -2832,7 +2833,8 @@ def timed_artifact_collection(
             on_message=on_message,
         )
     fields = decoder_audit_fields(counts)
-    # Store the observations with the provider output before its checkpoint can be reused.
+    # WHY: store the observations with the provider output before its checkpoint can be reused,
+    # so a resumed run keeps their provenance.
     history = []
     if fields:
         for status in engine_statuses():

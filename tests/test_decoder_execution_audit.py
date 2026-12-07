@@ -1,6 +1,7 @@
 """Per-run decoder provenance from the provider thread, independent of artifact row identity."""
 
 import argparse
+import datetime as dt
 import io
 import json
 import os
@@ -8,10 +9,12 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from rapidtriage.artifacts.windows.recent_files import RECENT_ROOT
 from rapidtriage.cli.runops import apply_replay_audit
-from rapidtriage.core import files, memscan
+from rapidtriage.core import artifacts, files, memscan, native_accel
 from rapidtriage.core.artifacts import run_artifact_collection
 from rapidtriage.core.run import (
     all_providers,
@@ -19,7 +22,7 @@ from rapidtriage.core.run import (
     run_tool_build_identity,
     run_triage_mode,
 )
-from tests.windows_artifact_fixtures import _write_prefetch_fixture
+from tests.windows_artifact_fixtures import _write_prefetch_fixture, build_minimal_lnk
 from tests.xpress_huffman_encoder import mam
 
 
@@ -38,6 +41,35 @@ class DecoderExecutionAuditTests(unittest.TestCase):
             return path.read_bytes(), audit()
         finally:
             files.disable_evidence_path_cache()
+
+    def test_row_writer_failure_is_in_the_run_audit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "tree"
+            recent = (root / "Users/test").joinpath(*RECENT_ROOT)
+            recent.mkdir(parents=True)
+            for name in ("one", "two", "three"):
+                (recent / f"{name}.lnk").write_bytes(build_minimal_lnk(rf"C:\data\{name}.txt", dt.datetime(2024, 1, 1, tzinfo=dt.timezone.utc)))
+            with patch.dict(os.environ, {native_accel.ROW_ENGINE_ENV: "python"}):
+                rows, reference = self.collect(root, "recent-files", "row-pipeline")
+            self.assertEqual((reference["executed"], reference["executed_fallback_count"]), ("python", 0))
+
+            calls = 0
+
+            def dump_json_row(row, default):
+                nonlocal calls
+                calls += 1
+                if calls == 2:
+                    raise RuntimeError("synthetic")
+                return artifacts._dump_row(row)
+
+            # WHY: the profile kernels decline, so Python folds; "Rust" encodes the first row's bytes.
+            module = SimpleNamespace(**dict.fromkeys(native_accel.ROW_KERNEL_FUNCTIONS, lambda *_: None))
+            module.dump_json_row = dump_json_row
+            with patch.object(native_accel, "selected_row_kernels", return_value=module):
+                retry, entry = self.collect(root, "recent-files", "row-pipeline")
+        self.assertEqual(retry, rows)
+        self.assertEqual((entry["executed"], entry["executed_fallback_count"]), ("mixed", 1))
+        self.assertEqual(entry["executed_fallback_reasons"], {"dump_json_row: RuntimeError": 1})
 
     def test_prefetch_distinguishes_native_and_mixed_execution(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -132,8 +164,10 @@ class DecoderExecutionAuditTests(unittest.TestCase):
                     self.assertEqual(rows(kind), originals[kind])
                     self.assertIsNone(live[role]["executed"])
                     self.assertEqual(live[role].get("executed_fallback_count", 0), 0)
-                    receipt, = resumed["reused_decoder_history"][output]
-                    self.assertEqual(receipt["engine"], role)
+                    history = resumed["reused_decoder_history"][output]
+                    # WHY: the Prefetch output also names its row writer; each receipt keeps its own provenance.
+                    self.assertEqual(sorted(r["engine"] for r in history), ["memscan", "row-pipeline"])
+                    receipt, = (r for r in history if r["engine"] == role)
                     self.assertTrue(receipt["collected_at"])
                     self.assertEqual(receipt["package_source_sha256"], fresh["tool_build"]["package_source_sha256"])
                     for field in ("executed", "selected", "sha256", "executed_fallback_count", "executed_fallback_reasons"):
@@ -144,7 +178,7 @@ class DecoderExecutionAuditTests(unittest.TestCase):
                     self.assertIn(f"artifacts-{kind}", warnings.getvalue())
                 self.assertEqual(warnings.getvalue().count("사용 엔진 기록 python, 현재 rust"), 1)
 
-            # A legacy checkpoint can still keep its rows, without claiming the current engine ran.
+            # WHY: a legacy checkpoint keeps its rows without claiming the current engine produced the artifact.
             path = out / "artifacts/rapidtriage-artifacts-windows-prefetch.json"
             legacy = json.loads(path.read_bytes())
             del legacy["decoder_history"]

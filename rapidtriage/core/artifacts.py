@@ -30,7 +30,7 @@ from .artifact_store import (
     artifact_record_contract_summary,
     attach_artifact_record_contracts,
 )
-from .collection_scope import current_scope, provider_decoders
+from .collection_scope import current_scope, provider_decoders, record_decoder_execution
 from .collection_scope import scopes as collection_scopes
 from .collector_errors import (
     NEXT_ACTIONS_KO,
@@ -517,9 +517,14 @@ def _shallow_row(item: object) -> object:
     return item.to_dict() if hasattr(item, "to_dict") else item
 
 
+# WHY: only these collectors have byte-identical JSONL and profiles on both row writers
+# (tests/test_artifact_row_kernels.py).
+ROW_KERNEL_KINDS = frozenset({"windows-prefetch", "windows-registry", "recent-files", "windows-shellbags"})
+
+
 def _native_row_kernels(collector: object, collector_kind: str) -> object:
     """Select the row writer independently for the kinds covered by byte-parity tests."""
-    if collector_kind in {"windows-prefetch", "windows-registry", "recent-files", "windows-shellbags"}:
+    if collector_kind in ROW_KERNEL_KINDS:
         from .native_accel import selected_row_kernels
 
         return selected_row_kernels()
@@ -536,19 +541,35 @@ class _CollectionRowKernels:
     def __init__(self, module: Any) -> None:
         self.module = module
         self.fallback_reason = ""
+        self.used_rust = self.used_python = False
 
     def _call(self, name: str, *args: object) -> Any:
         if self.module is None:
             return None
         try:
-            return getattr(self.module, name)(*args)
+            result = getattr(self.module, name)(*args)
         except BaseException as exc:
-            # PyO3 panics bypass Exception. Leave process-control exceptions alone.
+            # WHY: PyO3 panics bypass Exception yet must not cost artifact rows. Leave
+            # process-control exceptions alone.
             if not isinstance(exc, Exception) and type(exc).__name__ != "PanicException":
                 raise
             self.fallback_reason = f"{name}: {type(exc).__name__}"
             self.module = None
             return None
+        # WHY: None and False are declines. The Python reference writes that row or envelope,
+        # so the run receipt counts it as Python.
+        if result is None or result is False:
+            self.used_python = True
+        else:
+            self.used_rust = True
+        return result
+
+    def record_execution(self) -> None:
+        """Name the writers of this collection's rows in the run audit (``row-pipeline``)."""
+        if self.used_rust:
+            record_decoder_execution("row-pipeline", "rust")
+        if self.fallback_reason or self.used_python or not self.used_rust:
+            record_decoder_execution("row-pipeline", "python", self.fallback_reason)
 
     def dump_json_row(self, row, default):
         return self._call("dump_json_row", row, default)
@@ -559,7 +580,8 @@ class _CollectionRowKernels:
     def profile_observe_details(self, templates, details, missing):
         if self.module is None:
             return False
-        # Rust replaces/deletes template entries. Keep the pre-fold state for a retry.
+        # WHY: Rust replaces/deletes template entries. Keeping the pre-fold state lets the
+        # Python retry produce the same profile bytes.
         previous = templates.copy()
         if self._call("profile_observe_details", templates, details, missing):
             return True
@@ -570,8 +592,9 @@ class _CollectionRowKernels:
     def profile_strip_level(self, row, level):
         if self.module is None:
             return False
-        # The kernel edits the details mapping in place and replaces the envelope.
-        # Keep the details object itself: the context encoder retains a reference.
+        # WHY: the kernel edits the details mapping in place and replaces the envelope. Keep the
+        # details object itself: the context encoder retains a reference, and the retry must
+        # write the same row bytes.
         previous = row.copy()
         details = row.get("details")
         previous_details = details.copy() if type(details) is dict else None
@@ -800,6 +823,11 @@ def stream_artifact_collection(
     except BaseException:
         _remove_temp_files(raw_path, final_tmp)
         raise
+    if collector_kind in ROW_KERNEL_KINDS and record_count:
+        if native is not None:
+            native.record_execution()
+        else:
+            record_decoder_execution("row-pipeline", "python")
     # The output files are final and closed; now wait (bounded) for the
     # provider thread of a cancelled collection.
     provider_stop: dict[str, object] = {}
