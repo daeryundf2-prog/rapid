@@ -296,6 +296,11 @@ jobs:
           RAPIDTRIAGE_REQUIRE_NATIVE_EVTX: "1"
         run: python -m unittest -v tests.test_evtx_engine_diff tests.test_evtx_engine_rows_diff tests.test_rapidtriage_native_accel
 
+      - name: Python/Rust streaming row-writer differential
+        env:
+          RAPIDTRIAGE_REQUIRE_NATIVE_ENGINES: "1"
+        run: python -m unittest -v tests.test_artifact_row_kernels
+
       - name: EVTX engine benchmark smoke
         run: python scripts/evtx-engine-bench.py --records 20000
 
@@ -510,6 +515,11 @@ jobs:
           RAPIDTRIAGE_REQUIRE_RUST_MEMSCAN: "1"
           RAPIDTRIAGE_MEMSCAN_FUZZ_CASES: "5000"
         run: python -m unittest -v tests.test_memscan_rust_parity
+
+      - name: Prefetch XPRESS differential (Python vs Rust engine)
+        env:
+          RAPIDTRIAGE_REQUIRE_NATIVE_ENGINES: "1"
+        run: python -m unittest -v tests.test_prefetch_engine tests.test_r3_prefetch_decoding
 
       - name: Residue suites on the Rust engine
         env:
