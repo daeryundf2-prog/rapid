@@ -669,6 +669,18 @@
 
 ### Fixed
 
+- A run search (`GET /api/runs/{id}/search`, scan and case-DB FTS backends) gave a
+  document hit `pointer: ""` when the run's own keywords had not matched that
+  document (listed in `rapidtriage-docs.json` `candidates` but not `results`). The
+  console refused to mark it ("출처 위치를 알 수 없는 행은 표시할 수 없습니다") and the hit
+  carried the `source-pointer-required` blocker, though the case DB can locate it.
+  Such a hit now points at its docs candidate (`/candidates/<n>`); hits the run's
+  keywords matched keep `/results/<n>`. The console sends a document hit's
+  `/candidates/<n>` as a docs locator, never as the files row with the same
+  ordinal. In the sample case the fourth "powershell" hit is one of these documents
+  only where the file system lists `incident-notes.log` last (APFS), so the
+  keyboard-loop E2E (Q-A1) failed on macOS but not on Linux CI; it now also waits
+  for the search rows before pressing J, so J x3 always reaches the fourth hit.
 - Replay carries a whole-row bookmark across reordered source rows when the saved digest identifies one row. A nested bookmark follows only while its saved pointer still holds the digest, because the digest covers the sub-object and not its event. Ambiguous matches and unreadable outputs stay in the carryover report. Each output is indexed once per collection, so checking that exactly one replay row matches costs one pass over the rows rather than one pass per bookmark.
 - Rendered EVTX messages preserve literal pipes and leading field names in grid previews.
 - EVTX categories, summaries, message templates, catalog messages, identity fields and built-in detections match exact provider names (case-insensitive; an export's `-` placeholder counts as no provider). Known manifest GUIDs identify nameless records, and the channel stands in only when neither is recorded, so similarly named providers keep their own descriptions. Message catalog files must key each provider by its exact name: compact spellings and keys without letters or digits (such as `*`) no longer match.

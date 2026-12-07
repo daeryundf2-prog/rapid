@@ -1134,7 +1134,9 @@ def search_docs(
                 "matched_keywords": matched,
                 "preview": build_preview(text, matched[0]),
                 "search_match": build_search_match_metadata(text, keywords, search_options=search_options),
-                "pointer": f"/results/{result_index_by_path[str(path)]}" if str(path) in result_index_by_path else "",
+                # WHY: A document outside the run's keyword hits (docs.json ``results``) is still a docs.json
+                # candidate; its candidates ordinal names the source record the case DB resolves for a verdict.
+                "pointer": f"/results/{result_index_by_path[str(path)]}" if str(path) in result_index_by_path else f"/candidates/{index}",
                 "metadata": dict(candidate),
             }
         )

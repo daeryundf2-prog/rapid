@@ -18,9 +18,8 @@ test.beforeAll(async ({ request }) => {
     data: { output_dir: outputDir, overwrite: true, read_only: true },
   });
   expect(response.status()).toBe(201);
-  const list = await request.get("/api/runs", { headers: HEADERS });
-  const body = (await list.json()) as { runs: Array<{ run_id: string }> };
-  runId = body.runs[0]?.run_id ?? "";
+  const body = (await response.json()) as { run?: { run_id?: string } };
+  runId = body.run?.run_id ?? "";
   expect(runId).not.toBe("");
 });
 
