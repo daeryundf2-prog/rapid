@@ -247,6 +247,16 @@ class CaseIntakeApiTests(unittest.TestCase):
         self.assertEqual(listed[0]["citation_id"], evidence["citation_id"])
         self.assertEqual(listed[0]["hash_status"], "interrupted")
 
+    def test_split_e01_evidence_size_counts_every_segment(self) -> None:
+        # A 12-segment set showed only the .E01 file's size (2.9 GB of about 37 GB) in 증거 목록.
+        (self.temp / "disk.E02").write_bytes(b"\x00" * 100)
+        (self.temp / "disk.E03").write_bytes(b"\x00" * 30)
+        case = self.create_case()
+        added = self.client.post(f"/api/cases/{case['case_id']}/evidence", json={
+            "evidence_number": "E-01", "source_type": "e01", "path": str(self.image)})
+        self.assertEqual(added.status_code, 201, added.text)
+        self.assertEqual(added.json()["evidence"]["size_bytes"], self.image.stat().st_size + 130)
+
     def test_case_run_saves_snapshot_to_db_and_output_dir(self) -> None:
         case = self.create_case(case_root=str(self.temp / "case-folder"))
         evidence = self.client.post(f"/api/cases/{case['case_id']}/evidence", json={

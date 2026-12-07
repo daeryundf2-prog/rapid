@@ -31,6 +31,7 @@ from .case_workspace import (
     CaseWorkspace,
     build_processing_snapshot,
     checked_local_path,
+    evidence_size_bytes,
     evidence_slug,
     expected_hash_algorithm,
     infer_source_type,
@@ -248,7 +249,7 @@ def build_cases_router(store: RunJobStore, workspace: CaseWorkspace, run_waits: 
         else:
             status, message = "hashing", f"기대값 {algorithm.upper()}" if algorithm else ""
         try:
-            size = path.stat().st_size if hashable else None
+            size = evidence_size_bytes(path) if hashable else None
         except OSError:
             size = None
         try:
