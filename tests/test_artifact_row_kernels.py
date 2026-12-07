@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 from rapidtriage.artifacts.windows.recent_files import RECENT_ROOT
 from rapidtriage.core import artifacts, native_accel
+from rapidtriage.core.schema_validation import load_schema, validate
 from tests.windows_artifact_fixtures import (
     _write_prefetch_fixture,
     build_minimal_lnk,
@@ -99,6 +100,8 @@ class RowWriterParityTests(unittest.TestCase):
                     result = artifacts.run_artifact_collection(root, kind="recent-files", records_path=records)
                 self.assertEqual(result["summary"]["collection_status"], "completed")
                 self.assertGreaterEqual(result["record_count"], 3)
+                # WHY: a case bookmark accepts the artifact output only when it matches its schema.
+                validate(result, load_schema("artifacts.schema.json"))
                 return records.read_bytes(), result[artifacts.PROFILES_PAYLOAD_KEY], result["summary"]
 
             rows, profiles, _ = collect(None)

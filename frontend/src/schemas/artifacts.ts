@@ -28,6 +28,7 @@ parser_error_reasons?: {
  */
 parser_error_next_actions?: string[]
 collection_status?: string
+row_kernel_fallback_reason?: string
 matched_rule_count?: number
 ioc_hit_count?: number
 artifact_record_contract_valid_count?: number
@@ -194,13 +195,7 @@ records_format?: "jsonl"
 incremental_delta?: {
 [k: string]: unknown | undefined
 }
-/**
- * Decoder observations made while collecting this output.
- */
 decoder_history?: DecoderObservation[]
-/**
- * Observations from collections that contributed retained rows to a delta merge.
- */
 reused_decoder_history?: DecoderObservation1[]
 /**
  * Run stage reuse binding a --resume run must match: evidence identity digest, input fingerprint, stage options digest

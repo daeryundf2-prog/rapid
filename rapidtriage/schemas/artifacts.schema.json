@@ -86,6 +86,9 @@
         "collection_status": {
           "type": "string"
         },
+        "row_kernel_fallback_reason": {
+          "type": "string"
+        },
         "matched_rule_count": {
           "type": "integer"
         },
@@ -596,12 +599,10 @@
     },
     "decoder_history": {
       "type": "array",
-      "description": "Decoder observations made while collecting this output.",
       "items": { "type": "object", "$ref": "#/$defs/decoderObservation" }
     },
     "reused_decoder_history": {
       "type": "array",
-      "description": "Observations from collections that contributed retained rows to a delta merge.",
       "items": { "type": "object", "$ref": "#/$defs/decoderObservation" }
     },
     "stage_reuse": {
