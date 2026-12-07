@@ -407,7 +407,7 @@ def replay_engine_differences(
         if recorded_engine != current_engine:
             parts.append(f"사용 엔진 기록 {recorded_engine}, 현재 {current_engine}")
         if "row_builds" in entry:
-            # WHY: Media rows carry their producing build, so compare every Rust producer that survived.
+            # WHY: Media rows record their producing build digest, so compare every surviving Rust producer.
             if recorded_engine in ("rust", "mixed") or current_engine in ("rust", "mixed"):
                 before, after = _rust_build_hashes(entry), _rust_build_hashes(present)
                 if before != after:

@@ -86,7 +86,7 @@ class PythonMediaReferenceTests(unittest.TestCase):
         self.check_python_tail_reads(0, 1, "completed")
 
     def test_profile_bytes_match_original_public_functions(self) -> None:
-        # Digest of the two original public functions at 720a1ce, including key order.
+        # WHY: Pins the digest of the two original public functions at 720a1ce, including key order.
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {ENGINE: "python"}):
             path = Path(tmp) / "sample.jpg"
             path.write_bytes(b"\xff\xd8\xff\xd9PK\x03\x04gImP")
@@ -120,7 +120,7 @@ class MediaScanParityTests(unittest.TestCase):
         with patch.dict(os.environ, {ENGINE: "rust"}):
             with patch.object(media, "read_prefix_tail", side_effect=AssertionError("fell back to Python")):
                 actual = media.image_byte_profiles(path, **options)
-        # Preserve key order, float representation and Unicode as they appear in the JSON.
+        # WHY: Compare the JSON bytes so key order, float representation and Unicode all count.
         self.assertEqual(json.dumps(actual, ensure_ascii=False).encode(), json.dumps(expected, ensure_ascii=False).encode())
         return actual
 
@@ -229,7 +229,7 @@ class MediaScanParityTests(unittest.TestCase):
         self.assertEqual((surviving["selected"], surviving["executed"], surviving["executed_fallback_reason"]),
                          ("python", "rust", ""))
         self.assertEqual(surviving["row_builds"], [rust_build])
-        # Replay compares the producing binary even if the resume host loaded a different build.
+        # WHY: Replay compares the producing binary digest even if the resume host loaded a different build.
         resumed = dict(surviving, sha256="a" * 64)
         current = {"engine": "mediascan", "selected": "rust", "sha256": rust_build["sha256"]}
         self.assertEqual(replay_engine_differences([resumed], [current]), [])
@@ -247,7 +247,7 @@ class MediaScanParityTests(unittest.TestCase):
         source.mkdir()
         path = source / "first.jpg"
         path.write_bytes(b"\xff\xd8\xff\xd9")
-        # Use the real scanner with synthetic import receipts for two binary revisions.
+        # WHY: The real scanner runs with synthetic import receipts for two binary revisions.
         with patch.object(mediascan_engine, "loaded_build_sha256", return_value="a" * 64):
             self.run_image_stage("rust")
         with patch.object(mediascan_engine, "loaded_build_sha256", return_value="b" * 64):
@@ -285,7 +285,7 @@ class MediaScanParityTests(unittest.TestCase):
         self.run_image_stage("python")
         checkpoint = self.root / "output/artifacts/rapidtriage-artifacts-media-image.json"
         records = checkpoint.with_suffix(".jsonl")
-        # A writer that knows nothing of producer references can rewrite rows while copying the map.
+        # WHY: A writer unaware of producer references can rewrite artifact rows while copying the map.
         records.write_bytes(records.read_bytes().splitlines(keepends=True)[0])
         for damage in ("short-stream", "missing-reference", "legacy-array", "malformed-array"):
             with self.subTest(damage=damage):
@@ -358,7 +358,7 @@ class MediaScanParityTests(unittest.TestCase):
         self.assertEqual(outcome, {"engine": "python", "fallback_reason": "engine-error: ChangedDuringCollectionError"})
 
     def test_overlap_and_window_thresholds(self) -> None:
-        # A hint/signature inside both physical windows is reported once per window.
+        # WHY: A hint/signature inside both physical windows is reported once per window, at its byte offset.
         path = self.root / "windows"
         marker = ZIP_HEADER + b"gImP"
         for size in (TAIL, TAIL + 1, PREFIX, PREFIX + 1, PREFIX + TAIL):
@@ -384,7 +384,7 @@ class MediaScanParityTests(unittest.TestCase):
         with path.open("wb") as stream:
             stream.truncate(size)
             stream.seek(PREFIX - 2)
-            stream.write(ZIP_HEADER)  # cut off at the prefix boundary
+            stream.write(ZIP_HEADER)  # WHY: cut off at the prefix byte boundary
             stream.seek(size // 2)
             stream.write(ZIP_HEADER + b"gImP")
             stream.seek(size - 17)
@@ -403,7 +403,7 @@ class MediaScanParityTests(unittest.TestCase):
 
     def test_first_hint_offsets_follow_catalog_order_within_each_category(self) -> None:
         needles = [needle for needle, _, _ in reversed(media.MEDIA_AUTHENTICITY_TEXT_HINTS)]
-        # Multiple appearances with distinct casing, and a non-ASCII boundary byte.
+        # WHY: Multiple appearances with distinct casing, and a non-ASCII boundary byte.
         data = b"\xff".join(needle.upper() + b"|" + needle for needle in needles)
         path = self.root / "hints"
         path.write_bytes(data)
@@ -420,12 +420,12 @@ class MediaScanParityTests(unittest.TestCase):
     def test_pe_pointer_and_unknown_image_end(self) -> None:
         path = self.root / "candidates"
         data = bytearray(320)
-        data[31:35] = ZIP_HEADER  # below the unknown-end cutoff
-        data[48:50] = b"MZ"       # missing PE pointer
+        data[31:35] = ZIP_HEADER  # WHY: below the unknown-end byte cutoff
+        data[48:50] = b"MZ"       # WHY: no PE pointer offset
         data[128:130] = b"MZ"
         data[188:192] = (64).to_bytes(4, "little")
         data[192:196] = b"PE\0\0"
-        data[-2:] = b"MZ"         # pointer truncated
+        data[-2:] = b"MZ"         # WHY: PE pointer offset truncated at EOF
         path.write_bytes(data)
         for end, offsets in ((None, [128]), (31, [31, 128]), (129, [])):
             with self.subTest(end=end):

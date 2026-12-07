@@ -442,7 +442,7 @@ def merge_delta_artifact_payload(
 
     merged = dict(delta_payload) if isinstance(delta_payload, Mapping) else dict(previous)
     if merged.get("kind") == "media-image":
-        # Artifact IDs survive delta-scope path translation. Retain only producers of emitted rows.
+        # WHY: Artifact IDs survive delta-scope path translation; retain only producers of emitted rows.
         references = {**previous.get("media_scan_builds", {}), **(delta_payload or {}).get("media_scan_builds", {})}
         merged["media_scan_builds"] = {
             row_id: references[row_id] for row in kept

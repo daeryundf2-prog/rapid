@@ -24,7 +24,7 @@ from pathlib import Path
 
 SCRIPT = Path(__file__).resolve()
 ROOT = SCRIPT.parents[2]
-# Group, count, width, height, image format
+# WHY: Fixture groups (count, width, height, image format) match the published measurements.
 GROUPS = (
     ("icons", 1900, 64, 64, "png"),
     ("screenshots", 80, 1024, 768, "png"),
@@ -59,7 +59,7 @@ def make_images(root: Path) -> None:
 
 
 def measure(root: Path, engine: str) -> dict:
-    # A subprocess with cwd set to the selected checkout also works with editable installs.
+    # WHY: Import from the selected checkout (cwd) so an editable install cannot mix profile formats.
     sys.path.insert(0, str(Path.cwd()))
     from rapidtriage.artifacts import media
     from rapidtriage.core import files
@@ -81,7 +81,7 @@ def measure(root: Path, engine: str) -> dict:
         def profiles(path, width, height, structure):
             return media.image_byte_profiles(path, width=width, height=height, structure=structure, classification={})
 
-    # Run-scoped provenance verifies what executed, including any per-file fallback.
+    # WHY: Run-scoped provenance verifies what executed, including any per-file fallback.
     files.enable_evidence_path_cache()
     measurements = {}
     with (root / f"{engine}.jsonl").open("wb") as rows:

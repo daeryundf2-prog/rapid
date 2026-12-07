@@ -2372,7 +2372,7 @@ def _native_media_scan(path: Path, module: ModuleType, image_end_offset: int | N
     scanner = _media_scanner(module)
     size = path.stat().st_size
     min_offset = 32 if image_end_offset is None else max(0, image_end_offset)
-    # Keep the snapshot's open/close checks around the entire native read.
+    # WHY: The snapshot's open/close identity checks must cover every byte the native scan reads.
     with path.open("rb") as stream:
         size, prefix, tail, signatures, hints = scanner.scan(
             native_file_handle(stream), size, min(size, min_offset),
@@ -2397,7 +2397,8 @@ def _scan_media_windows(
         try:
             result = _native_media_scan(path, module, image_end_offset, stego)
         except BaseException as exc:
-            # PyO3 reports a Rust panic as a BaseException. Preserve interrupts and exits.
+            # WHY: PyO3 reports a Rust panic as a BaseException; the Python retry keeps the evidence row,
+            # while interrupts and exits still propagate.
             if not isinstance(exc, Exception) and type(exc).__name__ != "PanicException":
                 raise
             reason = f"engine-error: {type(exc).__name__}"
@@ -2450,7 +2451,7 @@ def image_byte_profiles(
 ) -> tuple[dict[str, object], dict[str, object]]:
     """Build both review profiles from the same bounded read."""
     scan = _scan_media_windows(path, _image_end_offset(structure), provenance=provenance)
-    # On a failed shared read the authenticity profile still gets its original independent attempt.
+    # WHY: After a failed shared read, the authenticity profile keeps its original independent byte read.
     authenticity_scan = _python_media_scan(path, None, stego=False, authenticity=True) if scan.read_failed else scan
     return _steganography_profile(path, width, height, structure, scan), _authenticity_profile(classification, authenticity_scan)
 
