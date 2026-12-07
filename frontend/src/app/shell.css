@@ -1510,10 +1510,11 @@ kbd {
   display: none;
 }
 
-/* Rows fit the drawer: left to its content the tree's grid grows to its longest row and the
-   counts fall off the right edge. */
-.tree-drawer .case-tree,
-.tree-drawer .case-tree ul {
+/* Rows fit the pane and the drawer: left to its content the tree's grid grows to its longest row
+   (a long label beside a 처리 중 marker), the pane scrolls sideways and the counts fall off the
+   right edge. */
+.case-tree,
+.case-tree ul {
   grid-template-columns: minmax(0, 1fr);
 }
 
