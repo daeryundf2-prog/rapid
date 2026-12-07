@@ -64,6 +64,50 @@ describe("MetaView record values", () => {
   });
 });
 
+describe("MetaView file section", () => {
+  it("shows a folder target, whose size the server reports as null, without a 크기 line", () => {
+    const folder = row({});
+    render(
+      <MetaView
+        target={{ ref: folder.ref, runId: "r1", sourcePath: "C:/e/App" }}
+        preview={
+          {
+            path: "C:/e/App",
+            name: "App",
+            extension: "",
+            size: null,
+            mime_type: "inode/directory",
+            preview_type: "directory",
+            is_directory: true,
+          } as unknown as Parameters<typeof MetaView>[0]["preview"]
+        }
+        metadata={
+          {
+            path: "C:/e/App",
+            name: "App",
+            extension: "",
+            size: null,
+            modified_at: "2026-01-01T00:00:00+00:00",
+            created_at: "2026-01-01T00:00:00+00:00",
+            mime_type: "inode/directory",
+            hashes: {},
+            hash_status: "not-requested",
+            is_directory: true,
+          } as unknown as Parameters<typeof MetaView>[0]["metadata"]
+        }
+        metadataError={null}
+        hashBusy={false}
+        row={folder}
+        sessionMarks={[]}
+        onComputeHash={() => {}}
+      />,
+    );
+    expect(screen.getAllByText("C:/e/App").length).toBeGreaterThan(0);
+    expect(screen.queryByText("크기")).toBeNull();
+    expect(screen.getByText("inode/directory")).toBeTruthy();
+  });
+});
+
 describe("MetaView nested labels and value readings (visual-polish B2 #5)", () => {
   it("labels keys inside expanded groups and reads booleans / enums in Korean, recursively", () => {
     show({
