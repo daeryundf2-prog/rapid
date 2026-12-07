@@ -136,10 +136,7 @@ def prefetch(value: int) -> None:
         volumes=[(VOLUME, value, EPOCH, [])],
         trace_chains=1,
     )
-    with TemporaryDirectory() as folder:
-        path = Path(folder) / f"{executable}-1A2B3C4D.pf"
-        path.write_bytes(data)
-        row = prefetch_header_hints(path)
+    row = prefetch_header_hints(data)
     check.assertIsInstance(row, Mapping, "prefetch header")
     check.assertEqual(row.get("header_executable_name"), executable)
     check.assertEqual(row.get("run_count"), value + 1)
@@ -163,7 +160,8 @@ def thumbcache(value: int) -> None:
     with TemporaryDirectory() as folder:
         path = Path(folder) / "thumbcache_256.db"
         path.write_bytes(build_cache_file([data], format_version=version))
-        result = parse_thumbcache_file(path)
+        blob = path.read_bytes()
+        result = parse_thumbcache_file(path.name, blob, len(blob))
     check.assertIsInstance(result, Mapping, "thumbnail cache")
     rows = result.get("entries")
     check.assertIsInstance(rows, list, "thumbnail entries")

@@ -21,8 +21,10 @@ import re
 from collections.abc import Iterable
 from pathlib import Path
 
+from ...core.collection_index import ChangedDuringCollectionError
 from ...core.hash_cache import read_hashed_bytes
 from ...core.models import ArtifactRecord
+from ...core.source_bytes import changed_source_record
 from .._walk import sorted_evidence_files
 
 PCA_PARSER = "windows-pca-text"
@@ -123,6 +125,9 @@ def collect_pca_text_files(root: Path, provider: str) -> Iterable[ArtifactRecord
                 continue
             data, sha256 = read_hashed_bytes(path, max_bytes=MAX_PCA_FILE_BYTES)
             entries, malformed, truncated = _parse_pca_bytes(path.name, data)
+        except ChangedDuringCollectionError:
+            yield changed_source_record(provider, path)
+            continue
         except (OSError, ValueError, UnicodeError):
             continue
         resolved = str(path.resolve())

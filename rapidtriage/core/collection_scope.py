@@ -65,6 +65,11 @@ class CollectionScope:
     resolves: dict[tuple[str, bool], str] = field(default_factory=dict)
     lock: threading.Lock = field(default_factory=threading.Lock)
     index: CollectionIndex | None = None
+    # WHY: Private copies of evidence go where the run chose at enable time, outside the evidence root
+    # and honouring its scratch parent (the output drive), else into a private directory in the run's
+    # output folder (``scratch_owned``: removed when the run releases its scope); None when neither exists.
+    scratch: Path | None = None
+    scratch_owned: bool = False
     active: bool = True
     # WHY: The run receipt collects outcomes from scheduler and provider threads, including non-indexed runs.
     media_scan_builds: dict[str, dict[str, object]] = field(default_factory=dict)
@@ -75,6 +80,11 @@ class CollectionScope:
 # Some library callers nest enable/disable. A rootless scope masks an outer
 # indexed one; releasing it restores the caller's previous view.
 scopes: ContextVar[tuple[CollectionScope, ...]] = ContextVar("collection_scopes", default=())
+
+# WHY: a collection outside a rooted scope (library ``run_artifact_collection``, the CLI, a timeline)
+# still knows its evidence root: (root, directory chosen outside it or None), set by
+# ``collection_index.scratch_outside``, keeps its private evidence copies off that root.
+evidence_scratch: ContextVar[tuple[Path, Path | None] | None] = ContextVar("evidence_scratch", default=None)
 
 
 def current_scope() -> CollectionScope | None:

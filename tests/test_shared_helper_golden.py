@@ -29,11 +29,6 @@ def helpers(name: str, modules: list[str]) -> list[tuple[str, object]]:
 class ArtifactHelperGoldenTests(unittest.TestCase):
     def test_file_hashes(self) -> None:
         modules = [
-            "rapidtriage.artifacts.macos",
-            "rapidtriage.artifacts.linux",
-            "rapidtriage.artifacts.windows.execution",
-            "rapidtriage.artifacts.windows.registry",
-            "rapidtriage.artifacts.windows.search_index",
             "rapidtriage.artifacts.windows.recent_files",
             "rapidtriage.artifacts.windows.eventlog",
             "rapidtriage.artifacts.windows.os_account",
@@ -51,15 +46,11 @@ class ArtifactHelperGoldenTests(unittest.TestCase):
 
     def test_read_prefix(self) -> None:
         modules = [
-            "rapidtriage.artifacts.macos",
             "rapidtriage.artifacts.generic",
             "rapidtriage.artifacts.email",
-            "rapidtriage.artifacts.windows.system",
-            "rapidtriage.artifacts.windows.thumbcache",
             "rapidtriage.artifacts.windows.eventlog",
             "rapidtriage.artifacts.windows.ese",
             "rapidtriage.artifacts.windows.system_extras",
-            "rapidtriage.artifacts.windows.superfetch",
         ]
         with tempfile.TemporaryDirectory() as tmp_dir:
             path = Path(tmp_dir) / "evidence.bin"

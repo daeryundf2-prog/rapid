@@ -553,7 +553,12 @@
                   "shm_policy": "rebuilt only in private working directory",
                   "journal_status": "absent",
                   "journal_reason": "",
-                  "journal_policy": "hot only when magic d9d505f920a163d7 and page records present; otherwise ignored, never copied"
+                  "journal_policy": "hot only when magic d9d505f920a163d7 and page records present; otherwise ignored, never copied",
+                  "database_hashes": {
+                    "md5": "220306cae6f1c00bb9852539e0738ac6",
+                    "sha1": "fa1f60b336407af7b82b7501738d607a80a2236f",
+                    "sha256": "a500ca837ddabfd418bd3103fb020923eb2d21ca85e4bfa38e2af8159573c99a"
+                  }
                 }
               }
             ],
@@ -1698,7 +1703,12 @@
                   "shm_policy": "rebuilt only in private working directory",
                   "journal_status": "absent",
                   "journal_reason": "",
-                  "journal_policy": "hot only when magic d9d505f920a163d7 and page records present; otherwise ignored, never copied"
+                  "journal_policy": "hot only when magic d9d505f920a163d7 and page records present; otherwise ignored, never copied",
+                  "database_hashes": {
+                    "md5": "512e2bc96d901588756f1b1ddfe60685",
+                    "sha1": "f76080b4212e3878e4502f562b9df48d0a2e4a6f",
+                    "sha256": "779f16740b6777f0df5007d78f4f412772a50aaa4d746ccee92293b94510aa6c"
+                  }
                 }
               },
               {
@@ -1752,7 +1762,12 @@
                   "shm_policy": "rebuilt only in private working directory",
                   "journal_status": "absent",
                   "journal_reason": "",
-                  "journal_policy": "hot only when magic d9d505f920a163d7 and page records present; otherwise ignored, never copied"
+                  "journal_policy": "hot only when magic d9d505f920a163d7 and page records present; otherwise ignored, never copied",
+                  "database_hashes": {
+                    "md5": "512e2bc96d901588756f1b1ddfe60685",
+                    "sha1": "f76080b4212e3878e4502f562b9df48d0a2e4a6f",
+                    "sha256": "779f16740b6777f0df5007d78f4f412772a50aaa4d746ccee92293b94510aa6c"
+                  }
                 }
               }
             ],
@@ -1826,7 +1841,12 @@
                   "shm_policy": "rebuilt only in private working directory",
                   "journal_status": "absent",
                   "journal_reason": "",
-                  "journal_policy": "hot only when magic d9d505f920a163d7 and page records present; otherwise ignored, never copied"
+                  "journal_policy": "hot only when magic d9d505f920a163d7 and page records present; otherwise ignored, never copied",
+                  "database_hashes": {
+                    "md5": "512e2bc96d901588756f1b1ddfe60685",
+                    "sha1": "f76080b4212e3878e4502f562b9df48d0a2e4a6f",
+                    "sha256": "779f16740b6777f0df5007d78f4f412772a50aaa4d746ccee92293b94510aa6c"
+                  }
                 }
               }
             ],
@@ -3064,7 +3084,12 @@
                   "shm_policy": "rebuilt only in private working directory",
                   "journal_status": "absent",
                   "journal_reason": "",
-                  "journal_policy": "hot only when magic d9d505f920a163d7 and page records present; otherwise ignored, never copied"
+                  "journal_policy": "hot only when magic d9d505f920a163d7 and page records present; otherwise ignored, never copied",
+                  "database_hashes": {
+                    "md5": "7fbcd3ae3d9f3a910bed54850656e78b",
+                    "sha1": "b39f4e8f409d2902d5567bc64d03ae2bc99f48ef",
+                    "sha256": "da647054cafa048475860030861135cdd6222712c1befd0f4e851677e6533639"
+                  }
                 }
               }
             ],
@@ -3136,7 +3161,12 @@
                   "shm_policy": "rebuilt only in private working directory",
                   "journal_status": "absent",
                   "journal_reason": "",
-                  "journal_policy": "hot only when magic d9d505f920a163d7 and page records present; otherwise ignored, never copied"
+                  "journal_policy": "hot only when magic d9d505f920a163d7 and page records present; otherwise ignored, never copied",
+                  "database_hashes": {
+                    "md5": "7fbcd3ae3d9f3a910bed54850656e78b",
+                    "sha1": "b39f4e8f409d2902d5567bc64d03ae2bc99f48ef",
+                    "sha256": "da647054cafa048475860030861135cdd6222712c1befd0f4e851677e6533639"
+                  }
                 }
               }
             ],

@@ -38,6 +38,7 @@ export interface RawPage {
   scanned?: number;
   /** Artifact kinds the page was drawn from when a category restricted them (category nodes). */
   kinds?: string[];
+  artifactKindStarts?: ReadonlyMap<string, number>;
   /** Server sort state of a sorted artifacts page (building pages have no rows yet). */
   sort?: ServerSortState;
   /** Page-level facts beyond paging (files: `ntfs_join`, plan analysis-workbench-p1 §3.3). */
@@ -862,8 +863,16 @@ export async function fetchArtifactsPage(
     };
   }
   const counts = await artifactKindCounts(runId, signal);
-  const { rows, total } = await pageAcrossKinds(runId, counts, offset, limit, signal);
-  return { rows, total, offset, backend: "file", truncated: false, elapsedMs: Math.round(now() - started) };
+  const { rows, total, artifactKindStarts } = await pageAcrossKinds(runId, counts, offset, limit, signal);
+  return {
+    rows,
+    total,
+    offset,
+    backend: "file",
+    truncated: false,
+    elapsedMs: Math.round(now() - started),
+    artifactKindStarts,
+  };
 }
 
 /** Concatenate kinds in `counts` order and fetch the [offset, offset+limit) window (one `kind=` request per kind touched). */
@@ -873,24 +882,25 @@ async function pageAcrossKinds(
   offset: number,
   limit: number,
   signal?: AbortSignal,
-): Promise<{ rows: RawRow[]; total: number }> {
-  const total = counts.reduce((sum, [, n]) => sum + n, 0);
+): Promise<{ rows: RawRow[]; total: number; artifactKindStarts: ReadonlyMap<string, number> }> {
+  const artifactKindStarts = new Map<string, number>();
   const rows: RawRow[] = [];
-  let base = 0;
-  for (const [k, n] of counts) {
+  let total = 0;
+  for (const [kind, count] of counts) {
+    const base = total;
+    artifactKindStarts.set(kind, base);
+    total += count;
     const start = Math.max(offset, base);
-    const end = Math.min(offset + limit, base + n);
+    const end = Math.min(offset + limit, total);
     if (end > start) {
       const local = start - base;
-      const window = await artifactWindow(runId, { kind: [k], offset: local, limit: end - start }, signal);
-      for (const [i, row] of asRows(window[k]?.artifacts).entries()) {
-        rows.push(withLocator(row, k, local + i));
+      const window = await artifactWindow(runId, { kind: [kind], offset: local, limit: end - start }, signal);
+      for (const [i, row] of asRows(window[kind]?.artifacts).entries()) {
+        rows.push(withLocator(row, kind, local + i));
       }
     }
-    base += n;
-    if (base >= offset + limit) break;
   }
-  return { rows, total };
+  return { rows, total, artifactKindStarts };
 }
 
 /** Category window: page across the kinds `restrict` keeps (one `kind=` per kind, or repeated `kind=` with a path filter). */
@@ -951,7 +961,7 @@ async function fetchArtifactKindsPage(
       kinds,
     };
   }
-  const { rows, total } = await pageAcrossKinds(runId, counts, offset, limit, signal);
+  const { rows, total, artifactKindStarts } = await pageAcrossKinds(runId, counts, offset, limit, signal);
   return {
     rows,
     total,
@@ -960,6 +970,7 @@ async function fetchArtifactKindsPage(
     truncated: false,
     elapsedMs: Math.round(now() - started),
     kinds,
+    artifactKindStarts,
   };
 }
 
@@ -1104,6 +1115,7 @@ export type ReviewBatchTarget =
       collection: string;
       kind?: string;
       locator: string;
+      search_build?: string;
       expected_version?: number;
       undo_of_version?: number;
     };
@@ -1140,6 +1152,7 @@ export interface BookmarkBody {
   source: string;
   /** JSON pointer inside that output, e.g. /candidates/894. */
   pointer: string;
+  search_build?: string;
   tags?: string[];
   note?: string;
   review_status?: string;

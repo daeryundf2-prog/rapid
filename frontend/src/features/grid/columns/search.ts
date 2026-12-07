@@ -215,7 +215,14 @@ export const searchCollection: CollectionDef = {
   emptyText: "표시할 검색 결과가 없습니다.",
   source: "paged",
   fetch: fetchSearchPage,
-  mapRow: (raw, index) => (typeof raw.doc_id === "number" ? indexRow(raw) : scanRow(raw, index)),
+  mapRow: (raw, index, ctx) => {
+    if (typeof raw.doc_id !== "number") return scanRow(raw, index);
+    const row = indexRow(raw);
+    const buildId = ctx?.page?.meta?.indexBuildId;
+    return row.ref.collection === "docs" && typeof buildId === "string"
+      ? { ...row, indexBuildId: buildId, rowKey: `${row.rowKey}@${buildId}` }
+      : row;
+  },
   columns: [
     { ...col.title("항목", 260), render: targetCell, tooltip: (r) => fieldStr(r, "serverTitle") || r.title },
     col.review(),

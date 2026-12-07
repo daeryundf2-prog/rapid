@@ -459,7 +459,9 @@ def live_run_block(store: RunJobStore, run_id: str, job: Any | None = None) -> d
 def build_live_run_tree(store: RunJobStore, run_id: str, job: Any) -> dict[str, Any]:
     """Evidence tree of a run without a summary: finished provider kinds open, the rest dimmed with a reason."""
     live = live_run_block(store, run_id, job)
-    if not live["available_kinds"] and not live["kind_states"] and job.status not in {"queued", "running"}:
+    if not live["available_kinds"] and not live["kind_states"] and job.status not in {
+        "queued", "running", "interrupted", "cancelled"
+    }:
         raise HTTPException(status_code=409, detail=run_not_finished_message(job))
     states: dict[str, dict[str, Any]] = live.pop("kind_states")
     kind_summaries: dict[str, dict[str, Any]] = {}

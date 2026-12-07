@@ -38,7 +38,10 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from rapidtriage.artifacts.windows.execution import build_native_amcache_records
+from rapidtriage.artifacts.windows.execution import (
+    build_native_amcache_records,
+    with_hive_engine,
+)
 
 EXE_ARG_RE = re.compile(r"(\.[a-z0-9]{2,5})\s+[-/].*$", re.IGNORECASE)
 
@@ -58,7 +61,7 @@ def rapid_side(path: Path) -> dict[str, object]:
     sha1s: set[str] = set()
     entries = 0
     schema_rows = 0
-    for record in build_native_amcache_records(path):
+    for record in with_hive_engine(path, build_native_amcache_records):
         if record.artifact_type == "amcache-hive":
             for candidate in record.details.get("path_candidates") or []:
                 canon = _canon_path(candidate)

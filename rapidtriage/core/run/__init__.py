@@ -133,6 +133,8 @@ from ..incremental import (
     merge_delta_files_payload,
     qualify_legacy_delta_report,
 )
+from ..indicator_kernel import WORKER_ENV as INDICATOR_WORKER_ENV
+from ..indicator_kernel import worker_sha256 as indicator_worker_sha256
 from ..indicators import build_indicator_summary
 from ..input_root import (
     InputRoot,
@@ -142,11 +144,13 @@ from ..input_root import (
 from ..mediascan_engine import build_ref, receipt_builds, summarize_builds
 from ..mediascan_engine import execution_outcome as mediascan_execution_outcome
 from ..native_engines import (
+    NATIVE_PRODUCERS_KEY,
     PYTHON,
     RUST,
     collection_index_enabled,
     engine_statuses,
     package_source_identity,
+    produce_with_native_producers,
 )
 from ..reporting import (
     build_run_report_context,
@@ -700,7 +704,12 @@ def run_triage_mode(
         cache_enabled = False
         try:
             if not use_index:
-                enable_evidence_path_cache()
+                # WHY: the plain collection has no index, but its private copies of evidence still go
+                # outside the evidence root, to the scratch space chosen with the output drive (or,
+                # when nothing lies outside the evidence, to a private folder in the run's own output).
+                enable_evidence_path_cache(
+                    input_root.root_path, scratch_parent=output_dir.parent, output_dir=output_dir, indexed=False
+                )
             else:
                 enable_evidence_path_cache(
                     input_root.root_path, scan_root=resolve_scan_root(input_root.root_path, profile),
@@ -709,6 +718,7 @@ def run_triage_mode(
                     prefetch_hashes=False,
                     files_enabled=progress.task_should_run("files"),
                     scratch_parent=output_dir.parent,
+                    output_dir=output_dir,
                     signature_scan=progress.task_should_run("windows-filesystem"),
                 )
             cache_enabled = True
@@ -755,7 +765,7 @@ def run_triage_mode(
             unregister_tool_output_dir(own_inner_dir)
             unregister_run_output_dir(output_dir)
             if cache_enabled:
-                disable_evidence_path_cache(input_root.root_path if use_index else None)
+                disable_evidence_path_cache(input_root.root_path)
     except BaseException as exc:
         control_watcher.stop()
         progress.fail(exc)
@@ -1246,7 +1256,7 @@ def _run_triage_stages(
                 rule_set=rule_set,
                 index_output=docs_index_path,
                 manifest=manifest_payload,
-                text_sink=spool.write,
+                snapshot_sink=spool.write,
                 on_progress=report_docs,
             )
 
@@ -1307,13 +1317,15 @@ def _run_triage_stages(
         )
         if previous_files_payload is not None:
             delta_files_payload = (
-                run_files_scan(
-                    derive_child_input_root(input_root, evidence_delta_context.scope_root),
-                    duplicate_report_root=evidence_delta_context.source_root,
-                    categories=profile.file_scan_categories,
-                    path_contains=profile.file_scan_path_contains or None,
-                    limit=run_scan_limit,
-                    rule_set=rule_set,
+                produce_with_native_producers(
+                    lambda: run_files_scan(
+                        derive_child_input_root(input_root, evidence_delta_context.scope_root),
+                        duplicate_report_root=evidence_delta_context.source_root,
+                        categories=profile.file_scan_categories,
+                        path_contains=profile.file_scan_path_contains or None,
+                        limit=run_scan_limit,
+                        rule_set=rule_set,
+                    )
                 )
                 if evidence_delta_context.scope_file_count
                 else None
@@ -1952,6 +1964,18 @@ def _run_triage_stages(
                     ),
                     **mediascan_execution_outcome(),
                 },
+                producers=native_output_producers(
+                    {
+                        **{f"artifacts-{kind}": payload for kind, payload in artifact_payloads.items()},
+                        "manifest": manifest_payload,
+                        "docs": docs_payload,
+                        "files": files_payload,
+                        "docs-extract": docs_extract_payload,
+                        "files-extract": files_extract_payload,
+                        "timeline": timeline_payload,
+                        "indicators": indicators_payload,
+                    }
+                ),
                 media_scan_builds=receipt_builds(artifact_payloads.get("media-image", {}).get("media_scan_builds", {})),
                 live_output=live_output,
             ),
@@ -2051,8 +2075,32 @@ def native_engine_executions(
     return outcomes
 
 
+def native_output_producers(stage_payloads: Mapping[str, Mapping[str, object] | None]) -> dict[str, list[dict[str, object]]]:
+    """Per engine, each build that produced part of the run's outputs and which outputs (``outputs``).
+
+    Read from each output's ``native_producers`` (:func:`~rapidtriage.core.native_engines.record_native_producer`),
+    so a reused output names the build of the run that produced it, not this run's installation."""
+    producers: dict[str, list[dict[str, object]]] = {}
+    for label, payload in stage_payloads.items():
+        for engine, records in ((payload or {}).get(NATIVE_PRODUCERS_KEY) or {}).items():
+            builds = producers.setdefault(engine, [])
+            for record in records:
+                for build in builds:
+                    if {key: value for key, value in build.items() if key != "outputs"} == record:
+                        break
+                else:
+                    build = {**record, "outputs": []}
+                    builds.append(build)
+                build["outputs"].append(label)
+    return producers
+
+
 def run_tool_build_identity(
-    evtx_engine: object = None, *, live_output: bool = False, executed: Mapping[str, Mapping[str, str | None]] | None = None,
+    evtx_engine: object = None,
+    *,
+    live_output: bool = False,
+    executed: Mapping[str, Mapping[str, str | None]] | None = None,
+    producers: Mapping[str, list[dict[str, object]]] | None = None,
     media_scan_builds: list[dict[str, object]] | None = None,
 ) -> dict[str, object]:
     """Version and source digest of the rapidtriage package that ran, and its native engines.
@@ -2067,12 +2115,17 @@ def run_tool_build_identity(
     Media scans that used both backends report ``mixed``.
     For Rust text comparisons, ``executed_sha256`` identifies the producer even on resume,
     while ``sha256`` still describes the installation at the time of this receipt.
+    ``output_producers`` (:func:`native_output_producers`) lists each Rust build that produced part
+    of the run's outputs, reused ones included; the memscan ``threads`` receipt is then the limit
+    those scans applied when they agree. ``indicator_worker`` is the same record for the indicator
+    worker binary, which is not a loaded engine.
     The Prefetch XPRESS decoder and the streaming row writer report their observed engines
     (mixed when both ran) and runtime retry counts from the run scope.
     The legacy active selection is unambiguous when there was no runtime fallback.
     ``evtx_engine`` is the eventlog collector option (``collector_options``), which overrides the
     environment for EVTX, so the EVTX entry is the selection the rows got."""
     outcomes = executed or {}
+    built = producers or {}
     decoder_fields = decoder_audit_fields()
     engines = []
     for status in engine_statuses(str(evtx_engine) if evtx_engine else None):
@@ -2095,8 +2148,21 @@ def run_tool_build_identity(
         entry.update(decoder_fields.get(str(status["engine"]), {}))
         if entry["executed"] and entry["executed"] != entry["selected"]:
             del entry["active"]
+        if output_producers := built.get(str(status["engine"])):
+            entry["output_producers"] = output_producers
+            threads = [producer["threads"] for producer in output_producers if "threads" in producer]
+            if threads and all(item == threads[0] for item in threads):
+                entry["threads"] = threads[0]
         engines.append(entry)
-    return {**package_source_identity(), "native_engines": engines}
+    worker: dict[str, object] = {
+        "engine": "indicators",
+        "label": "Indicators",
+        "requested": RUST if os.environ.get(INDICATOR_WORKER_ENV) == "1" else PYTHON,
+        "sha256": indicator_worker_sha256(),
+    }
+    if output_producers := built.get("indicators"):
+        worker["output_producers"] = output_producers
+    return {**package_source_identity(), "native_engines": engines, "indicator_worker": worker}
 
 
 def plan_control_requests(plan: Mapping[str, object] | None) -> list[dict[str, object]]:

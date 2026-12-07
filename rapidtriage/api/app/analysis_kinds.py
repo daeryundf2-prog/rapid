@@ -84,7 +84,7 @@ from .analyses import (
     extra_analysis_roots,
     run_scope,
 )
-from .helpers import allowed_source_roots
+from .helpers import allowed_source_roots, run_source_filter
 from .jsonl_records import iter_artifact_records, iter_jsonl_records
 
 GIB = 1024 * 1024 * 1024
@@ -2531,6 +2531,7 @@ def run_search_index(ctx: AnalysisContext) -> None:
             analysis_ids=options.analysis_ids,
             hooks=hooks,
             domain_of=artifact_type_domain,
+            source_allowed=run_source_filter(ctx.scope.summary, require_run_roots=True),
             load_state=ANALYSIS_RUNNER.load_state,
         )
     except IndexSwapFailed as exc:

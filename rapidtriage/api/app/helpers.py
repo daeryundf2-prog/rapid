@@ -422,17 +422,20 @@ def allowed_source_roots(summary: dict[str, object]) -> list[Path]:
     return deduped
 
 
-def run_source_filter(summary: Mapping[str, object]) -> Callable[[str], bool] | None:
-    """With server roots set: whether a path a run summary names lies under the run's allowed roots.
+def run_source_filter(
+    summary: Mapping[str, object], *, require_run_roots: bool = False
+) -> Callable[[str], bool] | None:
+    """Whether a path named by a run lies under that run's allowed roots.
 
     Guards what a case-DB import opens on the summary's word (output files, docs
     candidates it extracts, files and the evidence source it hashes): a summary
     planted in an output folder must not pull server files outside the roots into
-    the index. ``None`` (no filter) when neither server root list is set.
+    the index. With neither server root list set, callers receive no filter
+    unless they require the run boundary in local mode too.
     """
     from .analyses import ANALYSIS_OUTPUT_ROOTS_ENV, extra_analysis_roots
 
-    if not (extra_analysis_roots() or extra_analysis_roots(ANALYSIS_OUTPUT_ROOTS_ENV)):
+    if not require_run_roots and not (extra_analysis_roots() or extra_analysis_roots(ANALYSIS_OUTPUT_ROOTS_ENV)):
         return None
     roots = allowed_source_roots(dict(summary))
 

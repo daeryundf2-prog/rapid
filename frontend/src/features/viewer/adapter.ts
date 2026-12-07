@@ -107,6 +107,7 @@ function rowMatches(row: GridRow | null, target: ViewerTarget | null): boolean {
       target &&
       row.ref.collection === target.ref.collection &&
       row.ref.locator === target.ref.locator &&
+      row.indexBuildId === target.indexBuildId &&
       (row.ref.kind ?? "") === (target.ref.kind ?? ""),
   );
 }
@@ -153,6 +154,10 @@ export function getViewerRouteMode(): ViewerMode | undefined {
 
 export function setViewerRouteMode(mode: ViewerMode | undefined): void {
   if (state.routeMode !== mode) setState({ routeMode: mode });
+}
+
+export function getViewerRowContext(): GridRow | null {
+  return rowMatches(state.row, state.target) ? state.row : null;
 }
 
 /**

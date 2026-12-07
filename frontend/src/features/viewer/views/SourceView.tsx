@@ -1,6 +1,12 @@
 import { useMemo, useState } from "react";
-import { fetchSourceText, type SourcePreview, type SourceText } from "../../../api/viewer";
+import {
+  fetchSourceText,
+  type SourceAddress,
+  type SourcePreview,
+  type SourceText,
+} from "../../../api/viewer";
 import { bytesLabel } from "../fieldFormat";
+import { viewerSourceKey } from "../fileSource";
 import { isTextPrefixPreview } from "../modes";
 import { errorText, useAsync } from "../useAsync";
 import { ViewerSkeleton } from "../ViewerSkeleton";
@@ -60,11 +66,12 @@ export function TextLines({ text, terms, label }: TextLinesProps) {
 
 interface SourceViewProps {
   runId: string;
+  readonly source?: SourceAddress;
   preview: SourcePreview;
   terms: string[];
 }
 
-export function SourceView({ runId, preview, terms }: SourceViewProps) {
+export function SourceView({ runId, preview, source = preview.path, terms }: SourceViewProps) {
   const [full, setFull] = useState<SourceText | null>(null);
   const [loadState, setLoadState] = useState<{ busy: boolean; error: string | null }>({
     busy: false,
@@ -72,8 +79,8 @@ export function SourceView({ runId, preview, terms }: SourceViewProps) {
   });
   // A text file the server answered as bytes (over its size limit): read the capped prefix at once.
   // Both reads go through source-text, so the server masks secrets as in its preview.
-  const prefix = useAsync(isTextPrefixPreview(preview) ? `${runId}|${preview.path}` : null, (signal) =>
-    fetchSourceText(runId, preview.path, FULL_TEXT_MAX_BYTES, signal),
+  const prefix = useAsync(isTextPrefixPreview(preview) ? viewerSourceKey(runId, source) : null, (signal) =>
+    fetchSourceText(runId, source, FULL_TEXT_MAX_BYTES, signal),
   );
   const head = prefix.status === "ok" ? prefix.data : null;
   const text = full?.text ?? head?.text ?? preview.text ?? "";
@@ -86,7 +93,7 @@ export function SourceView({ runId, preview, terms }: SourceViewProps) {
   const loadMore = async () => {
     setLoadState({ busy: true, error: null });
     try {
-      setFull(await fetchSourceText(runId, preview.path, FULL_TEXT_MAX_BYTES));
+      setFull(await fetchSourceText(runId, source, FULL_TEXT_MAX_BYTES));
       setLoadState({ busy: false, error: null });
     } catch (error) {
       setLoadState({ busy: false, error: errorText(error) });

@@ -90,6 +90,28 @@ function renderApp() {
 }
 
 describe("App shell", () => {
+  it("waits for the initial runs response before loading the workbench", async () => {
+    const requests: string[] = [];
+    const originalFetch = window.fetch;
+    let resolveRuns: (response: Response) => void = () => {
+      throw new Error("The runs request was not registered");
+    };
+    const runs = new Promise<Response>((resolve) => {
+      resolveRuns = resolve;
+    });
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+      requests.push(url);
+      return url === "/api/runs" ? runs : originalFetch(url, init);
+    });
+    renderApp();
+    await waitFor(() => expect(requests).toContain("/api/runs"));
+    expect(requests).toEqual(["/api/runs"]);
+    expect(screen.queryByTestId("landing")).toBeNull();
+    resolveRuns(Response.json({ runs: [] }));
+    await screen.findByTestId("landing");
+    await waitFor(() => expect(requests).toContain("/api/whoami"));
+  });
+
   it.each(["landing", "palette"])("submits one sample run when started from the %s first", async (first) => {
     let finish!: (response: Response) => void;
     const reply = new Promise<Response>((resolve) => {
@@ -101,7 +123,7 @@ describe("App shell", () => {
       url === "/api/sample-case/run" && init?.method === "POST" ? sampleRequest() : otherRequests(url, init),
     );
     renderApp();
-    const landingButton = screen.getByRole("button", { name: "샘플" });
+    const landingButton = await screen.findByRole("button", { name: "샘플" });
     const chooseFromPalette = () => {
       fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
       const input = screen.getByRole("combobox", { name: "명령 또는 검색어" });
@@ -123,11 +145,58 @@ describe("App shell", () => {
     expect(window.location.hash).toBe("#/case/sample-run/intake");
   });
 
+  it("opens files after the live inventory is ready without reading an unfinished review map", async () => {
+    const requests: string[] = [];
+    let inventoryReady = false;
+    const fallback = window.fetch;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+      const path = new URL(url, "http://localhost").pathname;
+      requests.push(path);
+      if (path === "/api/runs/run-aaaaaaaa/tree") {
+        return Promise.resolve(
+          Response.json({
+            run_id: "run-aaaaaaaa",
+            nodes: [],
+            live: { run_status: "running", files_available: inventoryReady },
+          }),
+        );
+      }
+      if (path === "/api/runs/run-aaaaaaaa/files") {
+        return Promise.resolve(
+          inventoryReady
+            ? Response.json({
+                candidates: [{ name: "quartz-proof.txt", path: "D:/evidence/quartz-proof.txt" }],
+                total: 1,
+              })
+            : Response.json({ detail: "pending inventory" }, { status: 409 }),
+        );
+      }
+      return fallback(url, init);
+    });
+    renderApp();
+
+    act(() => useAppStore.getState().navigate({ runId: "run-aaaaaaaa", collection: "files" }));
+    const loaded = { timeout: 5000 };
+    await waitFor(() => {
+      expect(document.querySelector(".live-files-wait, .grid-error-card")).not.toBeNull();
+    }, loaded);
+    expect(requests).not.toContain("/api/runs/run-aaaaaaaa/files");
+    expect(requests).not.toContain("/api/runs/run-aaaaaaaa/review-map");
+
+    inventoryReady = true;
+    act(() => useAppStore.getState().navigate({ runId: "run-aaaaaaaa", collection: "process" }));
+    await screen.findByTestId("process-page", {}, loaded);
+    act(() => useAppStore.getState().navigate({ runId: "run-aaaaaaaa", collection: "files" }));
+    await screen.findByRole("grid", {}, loaded);
+    await waitFor(() => expect(requests).toContain("/api/runs/run-aaaaaaaa/files"), loaded);
+    expect(requests).not.toContain("/api/runs/run-aaaaaaaa/review-map");
+  }, 30_000);
+
   it("renders the landmarks, skip link and live status bar", async () => {
     renderApp();
     act(() => useAppStore.getState().navigate({ runId: "run-aaaaaaaa", collection: "files" }));
     // The top bar is the page banner (feature <header>s live inside sectioning elements).
-    const topbar = screen.getByTestId("topbar");
+    const topbar = await screen.findByTestId("topbar");
     expect(topbar.tagName).toBe("HEADER");
     expect(topbar.closest("article, aside, main, nav, section")).toBeNull();
     expect(screen.getByRole("navigation", { name: "탐색 트리" })).toBeTruthy();
@@ -140,10 +209,10 @@ describe("App shell", () => {
     await waitFor(() => expect(screen.getByTestId("status-connection").textContent).toBe("연결됨"));
   });
 
-  it("top bar: brand mark, case, search with its options inside, ⌘K, then only colour mode + help (S7)", () => {
+  it("top bar: brand mark, case, search with its options inside, ⌘K, then only colour mode + help (S7)", async () => {
     renderApp();
     // The global search is offered once a case is open (review #14).
-    expect(screen.getByTestId("topbar").querySelector(".global-search")).toBeNull();
+    expect((await screen.findByTestId("topbar")).querySelector(".global-search")).toBeNull();
     act(() => useAppStore.getState().navigate({ runId: "run-aaaaaaaa", collection: "files" }));
     const topbar = screen.getByTestId("topbar");
     expect(topbar.querySelector(".brand .brand-mark")).toBeTruthy();
@@ -164,7 +233,7 @@ describe("App shell", () => {
 
   it("without a case the body is the landing card: start actions and recent cases (S10)", async () => {
     renderApp();
-    const landing = screen.getByTestId("landing");
+    const landing = await screen.findByTestId("landing");
     expect(screen.getByRole("main").contains(landing)).toBe(true);
     expect(screen.queryByRole("navigation", { name: "탐색 트리" })).toBeNull();
     expect(screen.queryByRole("complementary", { name: "뷰어 패널" })).toBeNull();
@@ -175,8 +244,9 @@ describe("App shell", () => {
     expect(recent.getAttribute("href")).toBe("#/case/run-aaaaaaaa/intake");
   });
 
-  it("접수 · 처리 · 보고 are two columns; the viewer appears on 탐색 · 검토 only (S9)", () => {
+  it("접수 · 처리 · 보고 are two columns; the viewer appears on 탐색 · 검토 only (S9)", async () => {
     renderApp();
+    await screen.findByTestId("topbar");
     const shell = screen.getByTestId("workbench-shell");
     for (const [collection, columns] of [
       ["intake", "two"],
@@ -222,6 +292,7 @@ describe("App shell", () => {
 
   it("Ctrl K opens the palette and ? opens help through the single key map", async () => {
     renderApp();
+    await screen.findByTestId("topbar");
     await act(async () => {
       fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
     });
@@ -238,7 +309,7 @@ describe("App shell", () => {
   it("global search routes to the search collection", async () => {
     renderApp();
     act(() => useAppStore.getState().navigate({ runId: "run-aaaaaaaa", collection: "files" }));
-    const input = screen.getByLabelText("이 런 전체에서 검색");
+    const input = await screen.findByLabelText("이 런 전체에서 검색");
     fireEvent.change(input, { target: { value: "powershell" } });
     fireEvent.submit(input);
     expect(window.location.hash).toBe("#/case/run-aaaaaaaa/explore/search?q=powershell");

@@ -100,6 +100,12 @@ test("Q-X1: 케이스 만들기 3단계 → 실행 → 접수 5 cards, kept afte
     .getByTestId("wizard-summary")
     .locator("tr[data-key]")
     .evaluateAll((rows) => rows.map((row) => row.getAttribute("data-key")));
+  const earlyReads: string[] = [];
+  page.on("response", (response) => {
+    if (response.status() !== 409) return;
+    const path = new URL(response.url()).pathname;
+    if (/\/api\/runs\/[^/]+\/(summary|review-counts|analyses)$/.test(path)) earlyReads.push(path);
+  });
   const runRequest = page.waitForRequest(
     (req) => /\/api\/cases\/[^/]+\/runs$/.test(req.url()) && req.method() === "POST",
   );
@@ -153,6 +159,7 @@ test("Q-X1: 케이스 만들기 3단계 → 실행 → 접수 5 cards, kept afte
     await expect(page.getByTestId("case-crumb")).toContainText(`${caseNumber} › E-01`);
   };
   await checkCards();
+  expect(earlyReads).toEqual([]);
 
   // Q-X4: memo with author and time; soft delete keeps history.
   const memo = await cardOf(page, "케이스 메모");

@@ -474,17 +474,28 @@ def enable_evidence_path_cache(
     path_contains: Sequence[str] = (),
     signature_scan: bool = True,
     prefetch_hashes: bool = True,
+    indexed: bool = True,
+    output_dir: Path | None = None,
 ) -> None:
-    """Start a collection for a run root. Rootless callers retain the lazy path-only cache."""
+    """Start a collection for a run root. Rootless callers, and a root with ``indexed=False`` (a run whose
+    output lies in its evidence), retain the lazy path-only cache; a root still keeps private copies
+    of its evidence outside it (``collection_index.scratch_for``), or, when nothing lies outside it,
+    in a private directory in the run's ``output_dir`` (``collection_index.private_scratch``)."""
     root = root.absolute() if root is not None and root.is_dir() else None
-    scope = CollectionScope(root, legacy=not collection_index_enabled())
+    scratch = collection_index.scratch_directory(root, scratch_parent) if root is not None else None
+    owned = collection_index.private_scratch(output_dir) if root is not None and scratch is None else None
+    scope = CollectionScope(
+        root,
+        legacy=not (indexed and collection_index_enabled()),
+        scratch=scratch or owned,
+        scratch_owned=owned is not None,
+    )
     scopes.set((*scopes.get(), scope))
     if root is None or scope.legacy:
         return
     index = None
     try:
         index = collection_index.CollectionIndex(root)
-        scratch = collection_index.scratch_directory(root, scratch_parent)
         path_filters = normalize_text_filters(path_contains)
         selected = set(categories)
         selected_extensions = {ext for cat in selected for ext in CATEGORY_RULES[cat]["extensions"]}
@@ -505,7 +516,7 @@ def enable_evidence_path_cache(
 
         index.build(
             is_tool_output_dir, scan_root=scan_root or root, known_good_limit=known_good_limit,
-            media_hashes=media_hashes, files_enabled=files_enabled, scratch_dir=scratch,
+            media_hashes=media_hashes, files_enabled=files_enabled, scratch_dir=scope.scratch,
             hash_candidate=hash_candidate if categories or path_filters else None,
             signature_candidate=signature_candidate, prefetch_hashes=prefetch_hashes,
         )
@@ -535,6 +546,8 @@ def disable_evidence_path_cache(root: Path | None = None) -> None:
     scope.sorted_files.clear()
     scope.stats.clear()
     scope.resolves.clear()
+    if scope.scratch_owned and scope.scratch is not None:
+        collection_index.remove_private_scratch(scope.scratch)
 
 
 class _StatError(NamedTuple):
@@ -2702,7 +2715,8 @@ def _sniff_signature_with_basis(header: bytes, sniff: object) -> tuple[str | Non
     if sniff is None:
         detected = detect_file_signature(header)
         return detected, "magic" if detected else "unknown"
-    result = sniff(header)  # type: ignore[operator]
+    # WHY: Only kind and basis are read: a magic match needs no byte statistics.
+    result = sniff(header, statistics=False)  # type: ignore[operator]
     if not isinstance(result, Mapping):
         return None, "unknown"
     return str(result.get("kind") or "") or None, str(result.get("basis") or "")

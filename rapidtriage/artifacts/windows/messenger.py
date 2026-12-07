@@ -59,7 +59,10 @@ from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ...core import collection_index
+from ...core.collection_index import ChangedDuringCollectionError
 from ...core.models import ArtifactRecord
+from ...core.source_bytes import changed_source_record, source_prefix
 from ..mobile.helpers import (
     chat_table_is_message_candidate,
     safe_sqlite_identifier,
@@ -1111,9 +1114,15 @@ class WindowsMessengerProvider:
             self.collection_notes.append(f"{spec.label_ko}({run.user}): 상한 도달 — {', '.join(run.capped)}")
 
     def _guarded(self, run: _AppRun, path: Path, store_kind: str, action) -> None:
-        """Run one store reader; any exception becomes a ``chat-parse-error`` row (the collect continues)."""
+        """Run one store reader; any exception becomes a ``chat-parse-error`` row (the collect continues).
+
+        A single-file store (SQLite, encrypted database) replaced during an indexed collection gets that
+        file's ``collection-error`` row instead."""
         try:
             action()
+        except ChangedDuringCollectionError as exc:
+            run.stores.append({"path": str(path), "kind": store_kind, "status": "changed-during-collection"})
+            run.add(changed_source_record(self.name, Path(exc.filename)))
         except Exception as exc:
             run.parse_errors += 1
             run.stores.append({"path": str(path), "kind": store_kind, "status": "parse-error"})
@@ -1615,11 +1624,11 @@ class WindowsMessengerProvider:
                 }
             )
             return
-        header = _read_head(path, 16)
         try:
             size = path.stat().st_size
         except OSError:
             size = None
+        header, sha256 = self._head_and_charged_sha256(run, path, size) if size is not None else (_read_head(path, 16), "")
         state = "plaintext-sqlite" if header == SQLITE_HEADER else (
             "encrypted-sqlcipher" if run.spec.encryption_state == "encrypted-sqlcipher" else "encrypted-or-unknown"
         )
@@ -1632,7 +1641,7 @@ class WindowsMessengerProvider:
                 "encryption_state": state,
                 "bytes": size,
                 "header_hex": header[:16].hex(),
-                "sha256": self._charged_sha256(run, path),
+                "sha256": sha256,
                 "status": "inventory-only",
             }
         )
@@ -1649,10 +1658,20 @@ class WindowsMessengerProvider:
                 stat_result = path.stat()
             except OSError:
                 continue
-            signature = _signature(_read_head(path, 16))
             cache_entry = "user_data" in {part.lower() for part in path.parts}
+            try:
+                if cache_entry and _signature(_read_head(path, 16)) == "unknown":
+                    # WHY: Telegram cache entries are encrypted and are counted on the store, not listed as
+                    # attachments; classifying from the head before hashing keeps them from spending the app
+                    # byte budget that saved attachments need for their digests. Nothing from this read is cited.
+                    continue
+                head, sha256 = self._head_and_charged_sha256(run, path, stat_result.st_size)
+            except ChangedDuringCollectionError:
+                run.add(changed_source_record(self.name, path))
+                continue
+            signature = _signature(head)
             if cache_entry and signature == "unknown":
-                # Telegram cache entries are encrypted: counted on the store, not listed as attachments.
+                # WHY: the cited digest's own read decides; an entry rewritten between the two reads is skipped too.
                 continue
             candidate = Candidate(
                 "chat-attachment",
@@ -1664,7 +1683,7 @@ class WindowsMessengerProvider:
                     "url": "",
                     "mime_type": "",
                     "signature_type": signature,
-                    "sha256": self._charged_sha256(run, path),
+                    "sha256": sha256,
                     "direction": "incoming" if saved_by_user else "unknown",
                     "direction_basis": "saved-to-downloads-by-app" if saved_by_user else "app-file-store-mixed-sent-and-received",
                     "sender": "",
@@ -1737,6 +1756,9 @@ class WindowsMessengerProvider:
     # -- helpers ------------------------------------------------------------------------------------
 
     def _read_bounded(self, run: _AppRun, path: Path) -> bytes | None:
+        """Up to ``max_file_bytes`` of ``path`` within the app byte budget (``None`` when skipped). A file
+        replaced during an indexed collection gets its own ``collection-error`` row and is skipped; the
+        store's other files are still read."""
         try:
             size = path.stat().st_size
         except OSError:
@@ -1746,21 +1768,31 @@ class WindowsMessengerProvider:
             run.cap("file-byte-cap")
         if not run.can_read(to_read):
             return None
-        with path.open("rb") as handle:
-            data = handle.read(to_read)
+        try:
+            with collection_index.open_content(path) as handle:
+                data = handle.read(to_read)
+        except ChangedDuringCollectionError:
+            run.add(changed_source_record(self.name, path))
+            return None
         run.bytes_read += len(data)
         return data
 
-    def _charged_sha256(self, run: _AppRun, path: Path) -> str:
-        """sha256 within ``max_hash_bytes``; hashed bytes are charged to the app byte budget ("" when over)."""
-        try:
-            size = path.stat().st_size
-        except OSError:
-            return ""
+    def _head_and_charged_sha256(self, run: _AppRun, path: Path, size: int) -> tuple[bytes, str]:
+        """The first 16 bytes and the sha256 of the same read of ``path``.
+
+        The digest is taken only within ``max_hash_bytes`` and the app byte budget (hashed bytes are
+        charged); otherwise only the head is read and the digest is "". An unreadable file gives
+        ``(b"", "")``; a file replaced during an indexed collection raises ``ChangedDuringCollectionError``."""
         if size > self.limits.max_hash_bytes or not run.can_read(size):
-            return ""
+            return _read_head(path, 16), ""
+        try:
+            head, hashes = source_prefix(path, 16)
+        except ChangedDuringCollectionError:
+            raise
+        except OSError:
+            return b"", ""
         run.bytes_read += size
-        return _bounded_sha256(path, self.limits.max_hash_bytes)
+        return head, hashes["sha256"]
 
     def _parse_error(self, run: _AppRun, path: Path, source_format: str, exc: BaseException, *,
                      reason_ko: str = "LevelDB 구조가 손상되어 레코드 단위로 읽지 못함 — 원시 바이트에서 문자열 후보만 복구") -> None:
@@ -1973,24 +2005,14 @@ def _app_versions(user_home: Path, spec: AppSpec) -> list[str]:
 
 
 def _read_head(path: Path, size: int) -> bytes:
+    """The first ``size`` bytes (b"" when unreadable; a file replaced during an indexed collection raises)."""
     try:
-        with path.open("rb") as handle:
+        with collection_index.open_content(path) as handle:
             return handle.read(size)
+    except ChangedDuringCollectionError:
+        raise
     except OSError:
         return b""
-
-
-def _bounded_sha256(path: Path, limit: int) -> str:
-    try:
-        if path.stat().st_size > limit:
-            return ""
-        digest = hashlib.sha256()
-        with path.open("rb") as handle:
-            for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-                digest.update(chunk)
-        return digest.hexdigest()
-    except OSError:
-        return ""
 
 
 _SIGNATURES = (

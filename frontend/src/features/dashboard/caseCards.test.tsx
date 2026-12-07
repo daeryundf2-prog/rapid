@@ -283,6 +283,36 @@ describe("접수 case cards (Q-X1/Q-X3/Q-X4)", () => {
     ).toBe("true");
   });
 
+  it.each([
+    { linked: false, title: "사건 정보", refreshed: ["/api/runs/r1/processing-snapshot"] },
+    { linked: false, title: "증거 목록", refreshed: ["/api/runs/r1/processing-snapshot"] },
+    {
+      linked: true,
+      title: "사건 정보",
+      refreshed: ["/api/cases/case-1", "/api/runs/r1/processing-snapshot"],
+    },
+    { linked: true, title: "증거 목록", refreshed: ["/api/cases/case-1"] },
+  ])("refreshes $title using the available target (linked=$linked)", async ({ linked, title, refreshed }) => {
+    const { calls } = mockFetch(routes(linked));
+    renderWithQuery(<CaseDashboard runId="r1" />);
+    await screen.findByTestId(linked ? "case-info" : "no-case");
+    const start = calls.length;
+
+    fireEvent.click(within(cardOf(title)).getByRole("button", { name: `${title} 카드 메뉴` }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "새로고침" }));
+
+    await waitFor(
+      () => {
+        const refreshes = calls
+          .slice(start)
+          .map((call) => call.url)
+          .filter((url) => /^\/api\/cases\/[^/]+$/.test(url) || url === "/api/runs/r1/processing-snapshot");
+        expect(refreshes.sort()).toEqual(refreshed);
+      },
+      { timeout: 500 },
+    );
+  });
+
   it("does not flag a sibling evidence item's mismatch on this run's 먼저 할 일 (review #101 P1-1 scope)", async () => {
     window.localStorage.clear();
     mockFetch(routes(true));

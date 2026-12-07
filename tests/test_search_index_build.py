@@ -12,10 +12,13 @@ import time
 import unittest
 import zipfile
 from contextlib import closing, suppress
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
 from rapidtriage.core.case_db import CaseDatabase
+from rapidtriage.core.docs import run_docs_search
+from rapidtriage.core.run.persist import DocumentTextSpool, build_run_case_db
 from rapidtriage.core.search_index.build import (
     BuildCancelled,
     BuildHooks,
@@ -32,6 +35,13 @@ from rapidtriage.core.search_index.schema import (
 from tests.search_index_fixture import EXPECTED_DOCS, build_fixture_run, write_analysis
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+
+
+def docs_stage_row(source: Path) -> dict[str, object]:
+    """A docs candidate row carrying the size and mtime the docs stage records for ``source``."""
+    info = source.stat()
+    modified_at = datetime.fromtimestamp(info.st_mtime, tz=timezone.utc).isoformat()
+    return {"path": str(source), "kind": "docx", "size": info.st_size, "modified_at": modified_at, "text_status": "ok"}
 
 
 class TrackedConnection(sqlite3.Connection):
@@ -239,6 +249,46 @@ class SearchIndexMutationTests(unittest.TestCase):
         self.assertEqual(result["mode"], "full")
         self.assertEqual(result["doc_count"], EXPECTED_DOCS)
 
+    def persist_docs_run(self) -> Path:
+        """Run the docs stage and case DB import as a real run does, so each body records its source revision."""
+        root = self.fixture["evidence"]
+        outputs = self.summary["outputs"]
+        spool_path = self.run_dir / "docs-test-spool.jsonl"
+        files = json.loads(Path(outputs["files"]).read_text(encoding="utf-8"))
+        for row in files["candidates"]:
+            row["path"] = str(Path(row["path"]).resolve())
+        Path(outputs["files"]).write_text(json.dumps(files), encoding="utf-8")
+        with DocumentTextSpool(spool_path) as spool:
+            docs = run_docs_search(root, ["급여대장"], manifest={}, snapshot_sink=spool.write)
+        Path(outputs["docs"]).write_text(json.dumps(docs), encoding="utf-8")
+        persisted = build_run_case_db(self.run_dir, outputs, root=str(root), run_id="fixture", docs_text_spool=spool_path)
+        self.assertEqual(persisted["status"], "completed", persisted)
+        return Path(docs["candidates"][0]["path"])
+
+    DOC_BODY_SQL = "SELECT COUNT(*) FROM search_doc WHERE collection = 'docs' AND text LIKE ? AND json_extract(fields_json, '$.body_source') = ?"
+
+    def test_detached_evidence_keeps_the_case_db_document_body(self) -> None:
+        root = self.fixture["evidence"]
+        self.persist_docs_run()
+
+        build_search_index(self.run_dir, self.summary)
+        self.assertEqual(self.count(self.DOC_BODY_SQL, ("%공제 내역%", "evidence")), 1)
+        self.assertEqual(self.count("SELECT COUNT(*) FROM search_document_source"), 1)
+
+        root.rename(root.with_name(root.name + "-detached"))
+        build_search_index(self.run_dir, self.summary)
+        self.assertEqual(self.count(self.DOC_BODY_SQL, ("%공제 내역%", "case-db")), 1)
+        self.assertEqual(self.count("SELECT COUNT(*) FROM search_document_source"), 0)
+
+    def test_evidence_rewritten_after_the_run_keeps_the_collected_document_body(self) -> None:
+        source = self.persist_docs_run()
+        source.write_text("tampered text otterpenguin only\n", encoding="utf-8")
+
+        build_search_index(self.run_dir, self.summary)
+        self.assertEqual(self.count(self.DOC_BODY_SQL, ("%공제 내역%", "case-db")), 1)
+        self.assertEqual(self.count("SELECT COUNT(*) FROM search_doc WHERE collection = 'docs' AND text LIKE '%otterpenguin%'"), 0)
+        self.assertEqual(self.count("SELECT COUNT(*) FROM search_document_source"), 0)
+
     def test_stale_when_an_output_changes(self) -> None:
         build_search_index(self.run_dir, self.summary)
         meta = index_meta(self.index)
@@ -262,7 +312,7 @@ class SearchIndexMutationTests(unittest.TestCase):
         outputs = self.summary["outputs"]
         docs_path, files_path = Path(outputs["docs"]), Path(outputs["files"])
         docs = json.loads(docs_path.read_text(encoding="utf-8"))
-        docs["candidates"].append({"path": str(source), "kind": "docx", "text_status": "ok"})
+        docs["candidates"].append(docs_stage_row(source))
         docs_path.write_text(json.dumps(docs), encoding="utf-8")
         files = json.loads(files_path.read_text(encoding="utf-8"))
         files["candidates"].append({"path": str(source), "extension": ".docx"})
@@ -274,10 +324,15 @@ class SearchIndexMutationTests(unittest.TestCase):
         )
         with closing(sqlite3.connect(db_path)) as db, db:
             db.execute("DELETE FROM schema_info WHERE key LIKE 'office_text_revision:%'")
-        build_search_index(self.run_dir, self.summary)
+        result = build_search_index(self.run_dir, self.summary)
         self.assertEqual(self.count(
             "SELECT COUNT(*) FROM search_doc WHERE collection='docs' AND text LIKE '%CurrentNeedle%'",
         ), 1)
+        self.assertNotIn("doc-body-legacy-office-text", result["skipped"])
+        self.assertNotIn("doc-body-legacy-office-text-unextracted", result["skipped"])
+        # WHY: the fixture's text body was imported without a source revision, so nothing proves the evidence is
+        # still the collected file and the case DB body stays; the legacy DOCX still matches its docs row and is
+        # re-extracted under the current Office extractor.
         self.assertEqual(self.count(
             "SELECT COUNT(*) FROM search_doc WHERE collection='docs' AND text LIKE '%Trusted text cache%'",
         ), 1)
@@ -304,7 +359,7 @@ class SearchIndexMutationTests(unittest.TestCase):
         outputs = self.summary["outputs"]
         docs_path, files_path = Path(outputs["docs"]), Path(outputs["files"])
         docs = json.loads(docs_path.read_text(encoding="utf-8"))
-        docs["candidates"].append({"path": str(source), "kind": "docx", "text_status": "ok"})
+        docs["candidates"].append(docs_stage_row(source))
         docs_path.write_text(json.dumps(docs), encoding="utf-8")
         files = json.loads(files_path.read_text(encoding="utf-8"))
         files["candidates"].append({"path": str(source), "extension": ".docx"})
@@ -353,6 +408,21 @@ class SearchIndexMutationTests(unittest.TestCase):
         self.assertEqual(stale_reasons(index_meta(self.index), self.summary, self.run_dir), [
             "원본에서 다시 추출하지 못한 Office 문서 1개는 이전 형식 본문(추적 삭제·공유 문자열 구분 없음)으로 색인했습니다(원본이 손상되었거나 런 뒤에 바뀌었을 수 있음)",
         ])
+
+    def test_legacy_office_body_of_a_source_rewritten_after_the_run_is_not_replaced(self) -> None:
+        source = self.add_legacy_docx("rewritten.docx", "Current ZEBRA9931", "Legacy ZEBRA9931")
+        recorded = source.stat()
+        with zipfile.ZipFile(source, "w") as archive:
+            archive.writestr(
+                "word/document.xml",
+                '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+                "<w:body><w:p><w:r><w:t>Tampered OTTER4471</w:t></w:r></w:p></w:body></w:document>",
+            )
+        os.utime(source, ns=(recorded.st_atime_ns, recorded.st_mtime_ns + 1_000_000_000))
+        result = build_search_index(self.run_dir, self.summary)
+        self.assertEqual(self.count("SELECT COUNT(*) FROM search_doc WHERE collection='docs' AND text LIKE '%Legacy ZEBRA9931%'"), 1)
+        self.assertEqual(self.count("SELECT COUNT(*) FROM search_doc WHERE collection='docs' AND text LIKE '%OTTER4471%'"), 0)
+        self.assertEqual(result["skipped"].get("doc-body-legacy-office-text-unextracted"), 1)
 
     def test_cancel_removes_building_file_and_keeps_old_index(self) -> None:
         build_search_index(self.run_dir, self.summary)

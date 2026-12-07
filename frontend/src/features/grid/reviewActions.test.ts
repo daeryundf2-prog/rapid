@@ -80,6 +80,17 @@ describe("applyReviewAction", () => {
     });
   });
 
+  it("does not write verdicts from a legacy indexed document without a build", async () => {
+    const calls = installFetch({ "/case-db/ensure": ENSURE, "/review-batch": () => jsonResponse({}) });
+    const hit = COLLECTIONS.search.mapRow(
+      { doc_id: 1, collection: "docs", locator: "/candidates/0", path: "/a.docx" },
+      0,
+      { ref: { id: "search" } },
+    );
+    await expect(applyReviewAction("r1", [hit], "include-in-report")).rejects.toThrow();
+    expect(calls).toHaveLength(0);
+  });
+
   it("a document hit outside the run's keyword results posts its docs candidate, never a files row", async () => {
     const calls = installFetch({ "/case-db/ensure": ENSURE, "/review-batch": () => jsonResponse({}) });
     const doc = COLLECTIONS.search.mapRow(

@@ -8,15 +8,19 @@ import math
 import re
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
+from contextlib import ExitStack
 from pathlib import Path
 
+from ...core import collection_index
 from ...core.forensic_accuracy import build_accuracy_gate
 from ...core.models import ArtifactRecord
-from .._shared import file_hashes, parse_hex_bytes
+from ...core.source_bytes import SourceRead, read_or_refuse
+from .._shared import parse_hex_bytes
 from .._walk import iter_evidence_paths, sorted_evidence_files
 from .common import build_forensic_review
 from .registry import (
     MAX_HIVE_CELL_SCAN_BYTES,
+    enter_source_or_refuse,
     filetime_to_iso_ticks,
     iter_registry_cell_candidates,
     parse_registry_hive_header,
@@ -203,7 +207,7 @@ def collect_user_profiles(root: Path) -> Iterable[ArtifactRecord]:
 def collect_registry_export_hints(root: Path) -> Iterable[ArtifactRecord]:
     for path in sorted(iter_evidence_paths(root, f"*{REGISTRY_EXPORT_EXT}"), key=lambda item: str(item).lower()):
         try:
-            raw = path.read_bytes()
+            raw, source_hashes = yield from read_or_refuse(WindowsOsAccountProvider.name, path)
         except OSError:
             continue
         text = decode_reg_export(raw)
@@ -212,7 +216,6 @@ def collect_registry_export_hints(root: Path) -> Iterable[ArtifactRecord]:
         hints = parse_registry_hints(text)
         if not any(hints.values()):
             continue
-        source_hashes = file_hashes(path)
         details = {
             "parser": "windows-os-account-reg-export",
             "parser_version": PARSER_VERSION,
@@ -258,20 +261,24 @@ def collect_registry_export_hints(root: Path) -> Iterable[ArtifactRecord]:
 
 def collect_sam_hive_candidates(root: Path) -> Iterable[ArtifactRecord]:
     for path in candidate_sam_hive_paths(root):
-        native_records, structure_found = collect_native_sam_records(path)
-        if structure_found:
-            # The decoded F/V/C rows replace the name-pattern cell candidates (which
-            # duplicated every key name and picked up unrelated cells as "accounts").
-            yield from native_records
-            continue
-        try:
-            stat_result = path.stat()
-            with path.open("rb") as handle:
-                header = handle.read(4096)
-                handle.seek(0)
-                scan_blob = handle.read(min(stat_result.st_size, MAX_HIVE_CELL_SCAN_BYTES))
-        except OSError:
-            continue
+        with ExitStack() as stack:
+            try:
+                source = yield from enter_source_or_refuse(WindowsOsAccountProvider.name, path, stack)
+            except OSError:
+                continue
+            if source is None:
+                continue
+            native_records, structure_found = collect_native_sam_records(path, source)
+            if structure_found:
+                # The decoded F/V/C rows replace the name-pattern cell candidates (which
+                # duplicated every key name and picked up unrelated cells as "accounts").
+                yield from native_records
+                continue
+            source.stream.seek(0)
+            header = source.stream.read(4096)
+            source.stream.seek(0)
+            scan_blob = source.stream.read(min(source.size, MAX_HIVE_CELL_SCAN_BYTES))
+            source_hashes = source.hashes()
         metadata = parse_registry_hive_header(header)
         if not metadata.get("regf_valid"):
             continue
@@ -280,7 +287,6 @@ def collect_sam_hive_candidates(root: Path) -> Iterable[ArtifactRecord]:
         rid_candidates = [item for item in cell_candidates if is_rid_key_name(str(item.get("name") or ""))]
         group_candidates = [item for item in key_candidates if is_sam_group_key_name(str(item.get("name") or ""))]
         group_rid_candidates = [item for item in group_candidates if is_builtin_group_rid_key_name(str(item.get("name") or ""))]
-        source_hashes = file_hashes(path)
         for candidate in cell_candidates:
             details = sam_account_candidate_details(path, candidate, rid_candidates, metadata, source_hashes)
             yield ArtifactRecord(
@@ -3324,6 +3330,18 @@ def account_type_hint(user_name: str) -> str:
     return "user-profile"
 
 
+def file_hashes(path: Path) -> dict[str, str]:
+    """Digest cited beside a profile row (the hive itself is not parsed here); {} when unreadable."""
+    digest = hashlib.sha256()
+    try:
+        with collection_index.open_content(path) as handle:
+            for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                digest.update(chunk)
+    except OSError:
+        return {}
+    return {"sha256": digest.hexdigest()}
+
+
 # ---------------------------------------------------------------------------
 # Native SAM decode over the full hive walk (F/V/C values, Names mapping).
 # ---------------------------------------------------------------------------
@@ -3518,19 +3536,19 @@ def sam_domain_sid(hive: object) -> str:
     return decode_sid(raw[marker : marker + 24]) if marker >= 0 else ""
 
 
-def collect_native_sam_records(path: Path) -> tuple[list[ArtifactRecord], bool]:
-    """Decode SAM accounts and groups natively; returns (records, structure_found)."""
+def collect_native_sam_records(path: Path, source: SourceRead) -> tuple[list[ArtifactRecord], bool]:
+    """Decode SAM accounts and groups natively from one read of ``path``; returns (records, structure_found)."""
     from .registry import NativeRegistryHive
     from .registry_engine import with_registry_engine_fields
 
-    hive = NativeRegistryHive.open(path)
+    hive = NativeRegistryHive.from_source(source, path=path)
     if hive is None:
         return [], False
     try:
         users_key = hive.open_key(r"SAM\Domains\Account\Users")
         if users_key is None:
             return [], False
-        source_hashes = file_hashes(path)
+        source_hashes = source.hashes()
         source_path = str(path.resolve())
         domain_sid = sam_domain_sid(hive)
         names_by_rid: dict[int, tuple[str, str]] = {}

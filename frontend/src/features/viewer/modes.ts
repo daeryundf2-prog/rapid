@@ -6,6 +6,7 @@
 
 import type { EmailMessage, SourcePreview } from "../../api/viewer";
 import type { ViewerMode, ViewerModeState, ViewerTarget } from "../../contracts/viewer";
+import { isIndexedDocument } from "./fileSource";
 
 export const MODE_ORDER: ViewerMode[] = [
   "source",
@@ -108,6 +109,8 @@ export interface ResolveInput {
   /** Preview request failed (message shown as the reason). */
   previewError?: string | null;
   loading?: boolean;
+  /** WHY: the evidence source cannot be read yet (a live run): 메타 only, every other mode says why. */
+  unavailableReason?: string | null;
 }
 
 export interface ResolvedModes {
@@ -222,19 +225,26 @@ export function naturalMode(preview: SourcePreview): ViewerMode {
   }
 }
 
-function hexState(preview: SourcePreview | null, target: ViewerTarget): ViewerModeState {
-  if (!target.sourcePath) return state("hex", REASONS.noPath);
+function hexState(preview: SourcePreview | null): ViewerModeState {
   if (preview && preview.size === 0) return state("hex", REASONS.emptyFile);
   return state("hex");
 }
 
 export function resolveModes(input: ResolveInput): ResolvedModes {
-  const { target, preview, previewError, loading } = input;
+  const { target, preview, previewError, loading, unavailableReason } = input;
   if (!target) {
     return { modes: MODE_ORDER.map((mode) => state(mode, "선택된 행이 없습니다.")), best: null };
   }
+  const indexed = isIndexedDocument(target);
   const recordFirst = isRecordTarget(target);
-  if (!target.sourcePath) {
+  if (unavailableReason) {
+    return {
+      modes: MODE_ORDER.map((mode) => (mode === "meta" ? state("meta") : state(mode, unavailableReason))),
+      best: "meta",
+    };
+  }
+  const hasSource = indexed ? preview !== null || loading : Boolean(target.sourcePath);
+  if (!hasSource) {
     return {
       modes: MODE_ORDER.map((mode) => (mode === "meta" ? state("meta") : state(mode, REASONS.noPath))),
       best: "meta",
@@ -250,16 +260,12 @@ export function resolveModes(input: ResolveInput): ResolvedModes {
     const reason = previewError ? `미리보기를 불러오지 못했습니다: ${previewError}` : REASONS.loading;
     const modes = MODE_ORDER.map((mode) => {
       if (mode === "meta") return state("meta");
-      if (mode === "hex" && (previewError || !loading)) return hexState(null, target);
+      if (mode === "hex" && (previewError || !loading)) return hexState(null);
       return state(mode, reason);
     });
-    const best = recordFirst
-      ? "meta"
-      : previewError
-        ? modes.find((m) => m.mode === "hex")?.available
-          ? "hex"
-          : "meta"
-        : null;
+    let best: ViewerMode | null = null;
+    if (recordFirst || indexed) best = "meta";
+    else if (previewError) best = modes.find((m) => m.mode === "hex")?.available ? "hex" : "meta";
     return { modes, best };
   }
 
@@ -273,7 +279,7 @@ export function resolveModes(input: ResolveInput): ResolvedModes {
         if (type === "email") return state("source", REASONS.emailHere);
         return state("source", REASONS.notText);
       case "hex":
-        return hexState(preview, target);
+        return hexState(preview);
       case "sqlite":
         return type === "sqlite" ? state("sqlite") : state("sqlite", REASONS.notSqlite);
       case "image":

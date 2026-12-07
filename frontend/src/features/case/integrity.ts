@@ -152,8 +152,6 @@ export interface Seal {
   unhashable: CaseEvidence[];
   /** Hashable items that need an examiner: broken or unverified. */
   pending: CaseEvidence[];
-  /** Hashable items a hash can start for now (everything but a running hash). */
-  rehashable: CaseEvidence[];
   /** Matched only: prefix of the compared digest of the first item. */
   stamp?: string;
   /** Matched only: that digest's algorithm and prefix ("MD5 9d5ed678"). */
@@ -199,7 +197,6 @@ export function sealState(evidence: readonly CaseEvidence[]): Seal {
     items,
     unhashable,
     pending,
-    rehashable: items.filter(canRehash),
     ...(kind === "matched" && first ? { stamp: sealStamp(first), stampText: sealStampText(first) } : {}),
     ...(checkedAt ? { checkedAt } : {}),
     counts,

@@ -6,6 +6,7 @@ import datetime as dt
 import functools
 import hashlib
 import html
+import io
 import itertools
 import json
 import mmap
@@ -18,8 +19,9 @@ from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
-from typing import NamedTuple
+from typing import NamedTuple, TextIO
 
+from ...core import collection_index
 from ...core.artifact_profiles import cap_list_field
 from ...core.eventlog_channels import SCM_PROVIDERS
 from ...core.filetime import event_timestamp_utc_ticks
@@ -1905,6 +1907,18 @@ class NativeEvtxRecordCandidate(NamedTuple):
     available_size: int
 
 
+def open_detection_spool(root: Path) -> TextIO:
+    """The spool of the detection rows derived from the events under ``root``: a temporary file in the
+    collection's scratch space, never a temporary directory inside the evidence root."""
+    try:
+        directory = collection_index.scratch_for(root)
+    except collection_index.ScratchSpaceError:
+        # WHY: no directory lies outside the evidence root and the caller has no output folder (a
+        # library caller on a live volume): the derived rows stay in memory rather than be dropped.
+        return io.StringIO()
+    return tempfile.TemporaryFile("w+", encoding="utf-8", dir=directory)
+
+
 class WindowsEventLogProvider:
     name = "windows-eventlog"
     collector_kind = "eventlog"
@@ -2000,7 +2014,7 @@ class WindowsEventLogProvider:
             # Why a requested engine fell back: the console's, never a row's (the audit keeps why).
             warn_fallback_notice(engine.notice_ko)
         triage_projector = native_triage_projector(engine.native_module) if triage else None
-        with tempfile.TemporaryFile("w+", encoding="utf-8") as detection_spool:
+        with open_detection_spool(root) as detection_spool:
 
             def emit(record: ArtifactRecord) -> ArtifactRecord:
                 if record.artifact_type in {"eventlog-event", "eventlog-detection"}:

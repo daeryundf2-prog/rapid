@@ -8,6 +8,7 @@
 import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { getReviewMap, type MarkVersionEntry, type ReviewMapMark } from "../../api/caseDb";
+import { useRunOutputsPending } from "../../api/runsProgress";
 import type { GridRow } from "../../contracts/collection";
 import { markWriteSeq, rememberReviewMarks, reviewKey } from "../review/markVersions";
 import { toReviewStatus } from "./columns/common";
@@ -84,6 +85,7 @@ export function overlayReview(row: GridRow, map: ReviewMap | undefined): GridRow
 /** The run's review map (cached; invalidated after every applied mark). Each load also records the
  * marks' versions, which the next write sends back (F14). */
 export function useReviewMap(runId: string | null, enabled = true): ReviewMap | undefined {
+  const pending = useRunOutputsPending(runId);
   const query = useQuery({
     queryKey: reviewMapKey(runId),
     queryFn: async ({ signal }) => {
@@ -95,7 +97,7 @@ export function useReviewMap(runId: string | null, enabled = true): ReviewMap | 
       rememberReviewMarks(runId as string, [...marks, ...hidden], !complete, since);
       return buildReviewMap(marks, complete, hidden);
     },
-    enabled: enabled && runId !== null,
+    enabled: enabled && runId !== null && !pending,
     staleTime: 30_000,
     retry: false,
   });

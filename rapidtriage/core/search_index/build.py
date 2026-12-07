@@ -57,7 +57,9 @@ from ..docs import (
     OFFICE_SEARCH_TEXT_KINDS,
     OFFICE_SEARCH_TEXT_VERSION,
 )
+from ..document_snapshot import candidate_file_revision
 from ..json_stream import JsonStreamError, iter_array_items
+from .document_sources import remember_document_source
 from .schema import (
     BUILDING_SUFFIX,
     FLATTEN_VERSION,
@@ -784,7 +786,9 @@ def flatten_file(ctx: BuildContext, scope: str, index: int, row: Mapping[str, ob
     return doc
 
 
-def flatten_doc(ctx: BuildContext, index: int, row: Mapping[str, object], body: str | None, *, body_cut: bool = False) -> Doc:
+def flatten_doc(
+    ctx: BuildContext, index: int, row: Mapping[str, object], body: str | None, *, body_cut: bool = False, body_source: str | None = None
+) -> Doc:
     """Document candidate: title + body (<= 64 KB) + metadata (author, last saved by, template, company)."""
     raw_path = str(row.get("path") or "")
     doc = Doc(collection="docs", locator=f"/candidates/{index}", domain="media", artifact_type=f"document-{row.get('kind') or 'file'}", path=raw_path)
@@ -801,6 +805,8 @@ def flatten_doc(ctx: BuildContext, index: int, row: Mapping[str, object], body: 
     doc.fields.update(meta)
     if row.get("text_status") not in (None, "ok"):
         doc.fields["text_reason"] = str(row.get("text_reason") or "")[:256]
+    if body_source is not None:
+        doc.fields["body_source"] = body_source
     return doc
 
 
@@ -961,39 +967,57 @@ def load_timeline_times(
     return times
 
 
-def load_document_bodies(case_db: Path | None) -> dict[str, tuple[str, bool, bool]]:
-    """``normcase(path) -> (body, cut, legacy)`` from the run case DB ``indexed_document`` (read-only).
+def load_document_bodies(case_db: Path) -> dict[str, tuple[str, bool, bool, str | None]]:
+    """``normcase(path) -> (body, cut, legacy, source_revision)`` from the run case DB ``indexed_document`` (read-only).
 
     ``legacy`` marks an Office body stored without the current ``office_text_revision`` (flat text
-    without deleted-revision labels or unreferenced shared strings).
+    without deleted-revision labels or unreferenced shared strings). ``source_revision`` is the
+    ``candidate_file_revision`` the run read the body from, or ``None`` when the run recorded none.
     """
-    bodies: dict[str, tuple[str, bool, bool]] = {}
-    if case_db is None or not case_db.is_file():
+    bodies: dict[str, tuple[str, bool, bool, str | None]] = {}
+    if not case_db.is_file():
         return bodies
     try:
         connection = sqlite3.connect(f"{case_db.resolve().as_uri()}?mode=ro", uri=True)
     except sqlite3.Error:
         return bodies
     try:
+        columns = {str(row[1]) for row in connection.execute("PRAGMA table_info(indexed_document)")}
+        revision = "d.source_revision" if "source_revision" in columns else "NULL"
         rows = connection.execute(
-            "SELECT f.path, substr(d.body, 1, ?), length(d.body) > ?, "
-            "d.field_name IN (?, ?, ?) AND s.value IS NOT ? "
+            f"SELECT f.path, substr(d.body, 1, ?), length(d.body) > ?, "
+            f"d.field_name IN (?, ?, ?) AND s.value IS NOT ?, {revision} "
             "FROM indexed_document d JOIN file_record f ON f.id = d.file_record_id "
             "LEFT JOIN schema_info s ON s.key = 'office_text_revision:' || d.evidence_source_id "
             "WHERE d.source_type = 'document'",
             (TEXT_MAX_CHARS, TEXT_MAX_CHARS, *OFFICE_SEARCH_TEXT_KINDS, OFFICE_SEARCH_TEXT_VERSION),
         )
-        for path, body, cut, legacy in rows:
+        for path, body, cut, legacy, source_revision in rows:
             if path and body:
                 key = os.path.normcase(str(path))
                 known = bodies.get(key)
                 if known is None or (known[2] and not legacy):
-                    bodies[key] = (str(body), bool(cut), bool(legacy))
+                    bodies[key] = (str(body), bool(cut), bool(legacy), str(source_revision) if source_revision else None)
     except sqlite3.Error as exc:
         LOGGER.warning("search index: document bodies unavailable from %s: %s", case_db, exc)
     finally:
         connection.close()
     return bodies
+
+
+def _matches_docs_row(path: Path, row: Mapping[str, object]) -> bool:
+    """Whether the candidate still has the size and mtime the run's docs stage recorded for it."""
+    try:
+        info = path.stat()
+    except (OSError, ValueError):
+        return False
+    recorded = row.get("modified_at")
+    return (
+        row.get("size") == info.st_size
+        and isinstance(recorded, str)
+        and recorded == dt.datetime.fromtimestamp(info.st_mtime, tz=dt.timezone.utc).isoformat()
+    )
+
 
 def _legacy_empty_office_source(path: str, kind: str, status: object, summary: Mapping[str, object]) -> bool:
     if kind not in OFFICE_SEARCH_TEXT_KINDS or status != "no-text" or not path:
@@ -1025,22 +1049,20 @@ def _legacy_office_bodies(meta: Mapping[str, object], key: str) -> int:
     return count if isinstance(count, int) else 0
 
 
-def _source_present(path: str) -> bool:
-    try:
-        return bool(path) and Path(path).is_file()
-    except OSError:
-        return False
-
-
 def extract_document_body(path: str, kind: str) -> tuple[str, bool] | None:
-    """Fallback without a case DB: re-extract the text (bounded); ``(body, cut)``."""
+    """Re-extract bounded text from the candidate itself; return ``(body, cut)``."""
     try:
         source = Path(path)
         if not source.is_file() or source.stat().st_size > DOC_BODY_MAX_FILE_BYTES:
             return None
-        from ..docs import extract_text
+        from ..docs import extract_document_text
 
-        text = extract_text(source, kind)
+        result = extract_document_text(source, kind)
+        # WHY: an unsupported, encrypted or rejected status means these bytes yielded no document text,
+        # so evidence that read as text before has changed; the case DB copy is the better body.
+        if result.status not in ("ok", "no-text"):
+            return None
+        text = result.text
         return text[:TEXT_MAX_CHARS], len(text) > TEXT_MAX_CHARS
     except Exception:  # extraction failures never stop the build
         return None
@@ -1335,8 +1357,8 @@ def build_search_index(
     analysis_ids: Iterable[str] | None = None,
     hooks: BuildHooks | None = None,
     domain_of: Callable[[str, str], str] | None = None,
-    case_db: Path | None = None,
     load_state: Callable[[Path, str], Mapping[str, object] | None] | None = None,
+    source_allowed: Callable[[str], bool] | None = None,
 ) -> dict[str, object]:
     """Build (``full``) or update (``incremental``) the index; return the build summary.
 
@@ -1351,7 +1373,11 @@ def build_search_index(
     target = Path(index_path) if index_path is not None else output_dir / INDEX_FILE_NAME
     if mode == "incremental":
         meta = (index_meta(target) or {}) if target.is_file() else {}
-        if meta.get("index_version") != INDEX_VERSION or _requires_office_text_rebuild(meta, summary):
+        if (
+            meta.get("index_version") != INDEX_VERSION
+            or meta.get("flatten_version") != FLATTEN_VERSION
+            or _requires_office_text_rebuild(meta, summary)
+        ):
             mode = "full"  # WHY: existing document evidence can't be refreshed by analysis-only updates.
         else:
             return _build_incremental(output_dir, summary, target, list(analysis_ids or []), hooks, domain_of or default_domain_of, started, load_state)
@@ -1379,12 +1405,15 @@ def build_search_index(
         create_schema(connection, tokenizer, with_indexes=False)
         writer = IndexWriter(connection, ctx)
         connection.execute("BEGIN")
-        # documents first (index order = relevance order): bodies from the case DB.
         _collect_doc_meta(ctx, outputs.get("artifacts_generic-documents"), hooks)
         docs_path = outputs.get("docs")
         if docs_path is not None and docs_path.is_file():
             sources[str(docs_path)] = source_signature(docs_path)
-            bodies = load_document_bodies(case_db if case_db is not None else output_dir / "rapidtriage-case.db")
+            # WHY: run.persist imports the run package, whose triage_rules import this module, so a
+            # module-level import fails with a circular ImportError (evidence: `import ...search_index.build`).
+            from ..run.persist import CASE_DB_FILE_NAME
+
+            bodies = load_document_bodies(output_dir / CASE_DB_FILE_NAME)
             for index, row in enumerate(iter_array_items(docs_path, "candidates")):
                 if index % CANCEL_EVERY_ROWS == 0:
                     hooks.check_cancel()
@@ -1392,20 +1421,42 @@ def build_search_index(
                     ctx.skipped["invalid-record"] += 1
                     continue
                 path = str(row.get("path") or "")
-                stored = bodies.get(os.path.normcase(path))
-                loaded = stored[:2] if stored is not None and not stored[2] else None
                 kind = str(row.get("kind") or "")
                 status = row.get("text_status")
-                if loaded is None and (stored is not None or status == "ok" or _legacy_empty_office_source(path, kind, status, summary)):
+                stored = bodies.get(os.path.normcase(path))
+                legacy_stored = stored is not None and stored[2]
+                wanted = status == "ok" or legacy_stored or _legacy_empty_office_source(path, kind, status, summary)
+                admitted = source_allowed is None or source_allowed(path)
+                candidate = Path(path)
+                revision = candidate_file_revision(candidate) if admitted else None
+                # WHY: a case DB body is what the run collected, so evidence text replaces it only while the file is
+                # still at the revision the run recorded for it (source_revision; a pre-revision legacy Office body
+                # has only the docs row's size and mtime). Evidence rewritten, detached or moved after the run, or a
+                # body with no recorded revision, keeps the collected case DB body. Without a case DB body the
+                # evidence is the only text source.
+                if stored is None:
+                    at_run_revision = True
+                elif stored[3] is not None:
+                    at_run_revision = revision == stored[3]
+                else:
+                    at_run_revision = legacy_stored and _matches_docs_row(candidate, row)
+                loaded = None
+                if revision is not None and wanted and at_run_revision:
                     loaded = extract_document_body(path, kind)
-                    if loaded is None and stored is not None:
+                unchanged = at_run_revision and revision is not None and candidate_file_revision(candidate) == revision
+                body_source = "evidence" if loaded is not None and unchanged else None
+                if body_source is None:
+                    loaded = stored[:2] if stored is not None else None
+                    body_source = "case-db" if loaded is not None else None
+                    if legacy_stored:
                         # WHY: the case DB still holds the pre-revision Office body of evidence that cannot be re-extracted; index it and disclose the legacy text through summary.skipped and stale_reasons.
-                        loaded = stored[:2]
-                        ctx.skipped[LEGACY_OFFICE_BODY_UNEXTRACTED_SKIP if _source_present(path) else LEGACY_OFFICE_BODY_SKIP] += 1
-                    elif loaded is None:
-                        ctx.skipped["doc-body-unavailable"] += 1
-                body, body_cut = loaded if loaded is not None else (None, False)
-                writer.add(flatten_doc(ctx, index, row, body, body_cut=body_cut))
+                        ctx.skipped[LEGACY_OFFICE_BODY_UNEXTRACTED_SKIP if revision is not None else LEGACY_OFFICE_BODY_SKIP] += 1
+                if loaded is None and wanted:
+                    ctx.skipped["doc-body-unavailable"] += 1
+                body, body_cut = loaded or (None, False)
+                writer.add(flatten_doc(ctx, index, row, body, body_cut=body_cut, body_source=body_source))
+                if unchanged and revision is not None:
+                    remember_document_source(connection, index, row, revision)
         hooks.advance("문서를 색인했습니다")
         files_path = outputs.get("files")
         if files_path is not None and files_path.is_file():

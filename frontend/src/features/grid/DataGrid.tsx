@@ -33,8 +33,10 @@ import { WaitPanel } from "../../components/WaitPanel";
 import { ZoneTime } from "../../components/ZoneTime";
 import type { CollectionRef, GridRow } from "../../contracts/collection";
 import type { CommandContext } from "../../contracts/command";
+import type { ViewerMode } from "../../contracts/viewer";
 import { Icon } from "../../icons";
 import { useTimezone } from "../../state/hooks";
+import { rowKeyOf } from "../../state/slices/selection";
 import { emit, gridSorted, surfaceOf } from "../../telemetry/telemetry";
 import { headerZone } from "../../utils/time";
 import { runCommandId } from "../analysis/commands";
@@ -150,6 +152,12 @@ export interface DataGridProps {
 }
 
 type Anchor = { x: number; y: number } | null;
+
+type RangeAnchor = {
+  readonly index: number;
+  readonly indexBuildId: string | undefined;
+  readonly rowKey: string | undefined;
+};
 
 function readPreset(fallback: GridPreset): GridPreset {
   try {
@@ -458,7 +466,7 @@ export function DataGrid(props: DataGridProps = {}) {
   /** Ids of the hidden sort-key hints ("실행 파일 정렬 (executable_hint 기준)"), referenced by aria-describedby. */
   const hintPrefix = useId();
   const filterRef = useRef<HTMLInputElement>(null);
-  const anchorRef = useRef<number | null>(null);
+  const anchorRef = useRef<RangeAnchor | null>(null);
   const wantDomFocus = useRef(false);
   const userNavigated = useRef(false);
   const restoredRow = useRef(false);
@@ -468,10 +476,10 @@ export function DataGrid(props: DataGridProps = {}) {
    * a batch command) means the analyst moved on, and the late pages must not overwrite it.
    */
   const pendingRange = useRef<{
-    anchor: number;
-    target: number;
+    readonly anchor: RangeAnchor;
+    readonly target: number;
     applied: ReadonlySet<string>;
-    owner: symbol;
+    readonly owner: symbol;
     complete: boolean;
   } | null>(null);
   const cancelRange = useCallback(() => {
@@ -808,31 +816,26 @@ export function DataGrid(props: DataGridProps = {}) {
   // Focused row -> store and viewer. Identity is published SYNCHRONOUSLY (never debounced) so a
   // mark pressed right after J/K applies to the new row; only the viewer's load may be debounced.
   const { setFocused } = selection;
-  const { publish, publishFocusedRow } = viewer;
+  const { publishFocusedRow } = viewer;
   const { setRow } = route;
   const lastPublished = useRef<GridRow | null>(null);
   const publishNow = useCallback(
     (row: GridRow) => {
       if (!runId) return;
       lastPublished.current = row;
-      publishFocusedRow(row, buildViewerTarget(runId, row));
+      publishFocusedRow(row, buildViewerTarget(runId, row), true);
       setRow(row.ref);
     },
     [runId, publishFocusedRow, setRow],
   );
   useEffect(() => {
-    if (!focusedRow || !userNavigated.current || !runId) {
-      setFocused(focusedRow?.rowKey ?? null);
-      // Automatic focus (first loaded row, deep-link restore): the viewer loads the row too.
-      // No setRow here — the shell keeps the URL canonical until the analyst moves/selects.
-      if (focusedRow && runId && lastPublished.current !== focusedRow) {
-        lastPublished.current = focusedRow;
-        publishFocusedRow(focusedRow, buildViewerTarget(runId, focusedRow));
-      }
-      return;
+    if (!focusedRow || !userNavigated.current || !runId) setFocused(focusedRow?.rowKey ?? null);
+    if (!focusedRow || !runId) return;
+    if (lastPublished.current !== focusedRow) {
+      lastPublished.current = focusedRow;
+      publishFocusedRow(focusedRow, buildViewerTarget(runId, focusedRow));
     }
-    if (lastPublished.current !== focusedRow) publishNow(focusedRow);
-  }, [focusedRow, runId, setFocused, publishNow, publishFocusedRow]);
+  }, [focusedRow, runId, setFocused, publishFocusedRow]);
   // WHY: A count over only the loaded source records is a lower bound, not the full filtered total.
   const positionMore = compactMode ? cq.canLoadMore : cq.total === null || cq.capped;
   useEffect(() => {
@@ -898,12 +901,22 @@ export function DataGrid(props: DataGridProps = {}) {
       restoredRow.current = true;
       return;
     }
+    const targetKey = rowKeyOf(target);
     let idx: number | null;
     if (locateKey) {
       if (located?.key !== locateKey) return; // waiting for the sorted position
       idx = located.position;
     } else {
       idx = indexFromRef(target);
+      if (idx !== null && ref.id === "artifacts" && !ref.kind) {
+        if (cq.isLoading) return;
+        const start = target.kind ? cq.artifactKindStarts?.get(target.kind) : undefined;
+        if (start !== undefined) idx += start;
+        else {
+          const loaded = cq.loadedRows.findIndex((row) => row.rowKey === targetKey);
+          idx = loaded < 0 ? null : loaded;
+        }
+      }
     }
     if (idx === null) {
       restoredRow.current = true;
@@ -911,7 +924,7 @@ export function DataGrid(props: DataGridProps = {}) {
     }
     ensureRange(idx, idx);
     const row = cq.getRow(idx);
-    if (row && row.ref.locator !== target.locator) {
+    if (row && rowKeyOf(row.ref) !== targetKey) {
       // Path-filtered (unsorted) pages: the locator index is not the display position; leave focus alone.
       restoredRow.current = true;
       return;
@@ -924,6 +937,11 @@ export function DataGrid(props: DataGridProps = {}) {
   }, [
     route.rowRef,
     compactMode,
+    ref.id,
+    ref.kind,
+    cq.isLoading,
+    cq.artifactKindStarts,
+    cq.loadedRows,
     ensureRange,
     cq.getRow,
     virtualizer,
@@ -954,16 +972,83 @@ export function DataGrid(props: DataGridProps = {}) {
     },
     [selectRaw, cancelRange],
   );
-  const rangeKeys = useCallback(
-    (from: number, to: number): string[] => {
-      const keys: string[] = [];
+  const rangeRows = useCallback(
+    (from: number, to: number): GridRow[] => {
+      const rows: GridRow[] = [];
       for (let i = Math.min(from, to); i <= Math.max(from, to); i += 1) {
         const row = getDisplayRow(i);
-        if (row) keys.push(row.rowKey);
+        if (row) rows.push(row);
       }
-      return keys;
+      return rows;
     },
     [getDisplayRow],
+  );
+  const indexBuildId = typeof cq.pageMeta?.indexBuildId === "string" ? cq.pageMeta.indexBuildId : undefined;
+  const anchorAt = useCallback(
+    (index: number, row: GridRow | undefined): RangeAnchor => {
+      const build = row?.indexBuildId ?? indexBuildId;
+      return { index, indexBuildId: build, rowKey: build === undefined ? undefined : row?.rowKey };
+    },
+    [indexBuildId],
+  );
+  const rangeSelectionKeys = useCallback(
+    (anchor: RangeAnchor, target: number): string[] | null => {
+      if (anchor.indexBuildId !== indexBuildId) return null;
+      if (anchor.rowKey !== undefined && getDisplayRow(anchor.index)?.rowKey !== anchor.rowKey) return null;
+      const rows = rangeRows(anchor.index, target);
+      // WHY: A refresh may return different evidence while neighboring search pages still show the old build.
+      if (
+        ref.id === "search" &&
+        rows.some((row) => row.ref.collection === "docs" && row.indexBuildId !== indexBuildId)
+      ) {
+        return null;
+      }
+      return rows.map((row) => row.rowKey);
+    },
+    [getDisplayRow, indexBuildId, rangeRows, ref.id],
+  );
+
+  const extendRange = useCallback(
+    (end: number) => {
+      const focus = focusIdxRef.current;
+      const anchor = anchorRef.current ?? anchorAt(focus, getDisplayRow(focus));
+      const span = Math.abs(end - anchor.index) + 1;
+      // Load what the range covers, up to a cap: Shift+End on a million rows must not queue
+      // hundreds of page requests. The selection follows as the pages arrive.
+      const loadable = Math.min(span, RANGE_LOAD_CAP_ROWS);
+      const target = anchor.index + Math.sign(end - anchor.index) * (loadable - 1);
+      const keys = rangeSelectionKeys(anchor, target);
+      if (keys === null) {
+        // WHY: Navigation still moves focus; restarting the range would silently change the anchor's row identity.
+        anchorRef.current = null;
+        cancelRange();
+        return;
+      }
+      anchorRef.current = anchor;
+      setSelectionKeys(keys);
+      const owner = Symbol("range selection");
+      pendingRange.current = {
+        anchor,
+        target,
+        applied: useGridLocalStore.getState().selectedKeys,
+        owner,
+        complete: keys.length >= loadable,
+      };
+      ensureRange(Math.min(anchor.index, target), Math.max(anchor.index, target));
+      // Keep the range explanation audible before BatchBar reports the loaded selection.
+      if (loadable < span) {
+        announce(`범위가 커서 ${loadable.toLocaleString("ko-KR")}행까지 불러와 선택합니다`, {
+          hold: "range",
+          politeOwner: owner,
+        });
+      } else if (keys.length < loadable) {
+        announce(`범위 ${loadable.toLocaleString("ko-KR")}행의 목록을 불러오는 중입니다`, {
+          hold: "range",
+          politeOwner: owner,
+        });
+      }
+    },
+    [anchorAt, getDisplayRow, rangeSelectionKeys, cancelRange, setSelectionKeys, ensureRange],
   );
 
   const moveFocus = useCallback(
@@ -972,54 +1057,14 @@ export function DataGrid(props: DataGridProps = {}) {
       const clamped = Math.max(0, Math.min(displayCount - 1, next));
       userNavigated.current = true;
       wantDomFocus.current = true;
-      if (extend) {
-        const anchor = anchorRef.current ?? focusIdxRef.current;
-        anchorRef.current = anchor;
-        const span = Math.abs(clamped - anchor) + 1;
-        // Load what the range covers, up to a cap: Shift+End on a million rows must not queue
-        // hundreds of page requests. The selection follows as the pages arrive.
-        const loadable = Math.min(span, RANGE_LOAD_CAP_ROWS);
-        const target = anchor + Math.sign(clamped - anchor) * (loadable - 1);
-        const keys = rangeKeys(anchor, target);
-        setSelectionKeys(keys);
-        const owner = Symbol("range selection");
-        pendingRange.current = {
-          anchor,
-          target,
-          applied: useGridLocalStore.getState().selectedKeys,
-          owner,
-          complete: keys.length >= loadable,
-        };
-        ensureRange(Math.min(anchor, target), Math.max(anchor, target));
-        // Keep the range explanation audible before BatchBar reports the loaded selection.
-        if (loadable < span) {
-          announce(`범위가 커서 ${loadable.toLocaleString("ko-KR")}행까지 불러와 선택합니다`, {
-            hold: "range",
-            politeOwner: owner,
-          });
-        } else if (keys.length < loadable) {
-          announce(`범위 ${loadable.toLocaleString("ko-KR")}행의 목록을 불러오는 중입니다`, {
-            hold: "range",
-            politeOwner: owner,
-          });
-        }
-      }
+      if (extend) extendRange(clamped);
       setFocusIdx(clamped);
       const nextRow = getDisplayRow(clamped);
       if (nextRow) publishNow(nextRow);
       if (!compactMode) ensureRange(clamped, clamped);
       virtualizer.scrollToIndex(clamped, { align: "auto" });
     },
-    [
-      displayCount,
-      compactMode,
-      ensureRange,
-      rangeKeys,
-      setSelectionKeys,
-      virtualizer,
-      getDisplayRow,
-      publishNow,
-    ],
+    [displayCount, extendRange, compactMode, ensureRange, virtualizer, getDisplayRow, publishNow],
   );
 
   // WHY: batch verdict commands can replace the selection outside the grid, even after the last page arrives.
@@ -1037,13 +1082,17 @@ export function DataGrid(props: DataGridProps = {}) {
       cancelRange();
       return;
     }
-    const span = Math.abs(pending.target - pending.anchor) + 1;
-    const keys = rangeKeys(pending.anchor, pending.target);
+    const span = Math.abs(pending.target - pending.anchor.index) + 1;
+    const keys = rangeSelectionKeys(pending.anchor, pending.target);
+    if (keys === null) {
+      cancelRange();
+      return;
+    }
     if (keys.length === 0) return;
     selectRaw(keys);
     pending.applied = useGridLocalStore.getState().selectedKeys;
     pending.complete = keys.length >= span;
-  }, [rangeKeys, selectRaw, cq.error, cancelRange]);
+  }, [rangeSelectionKeys, selectRaw, cq.error, cancelRange]);
 
   const toggleAt = useCallback(
     (index: number, on?: boolean) => {
@@ -1053,20 +1102,21 @@ export function DataGrid(props: DataGridProps = {}) {
       const shouldSelect = on ?? !next.has(row.rowKey);
       if (shouldSelect) next.add(row.rowKey);
       else next.delete(row.rowKey);
-      anchorRef.current = index;
+      anchorRef.current = anchorAt(index, row);
       setSelectionKeys([...next]);
     },
-    [getDisplayRow, selectedKeys, setSelectionKeys],
+    [getDisplayRow, selectedKeys, anchorAt, setSelectionKeys],
   );
 
   const openRow = useCallback(
-    (row: GridRow, mode?: import("../../contracts/viewer").ViewerMode) => {
+    (row: GridRow, mode?: ViewerMode) => {
       if (!runId) return;
-      publish(buildViewerTarget(runId, row, mode));
+      lastPublished.current = row;
+      publishFocusedRow(row, buildViewerTarget(runId, row, mode), true);
       setRow(row.ref);
       viewer.requestFocus();
     },
-    [runId, publish, setRow, viewer],
+    [runId, publishFocusedRow, setRow, viewer],
   );
 
   const pageRows = Math.max(1, virtualItems.length > 4 ? lastVisible - firstVisible - 12 : 10);
@@ -1104,11 +1154,16 @@ export function DataGrid(props: DataGridProps = {}) {
     }
     if (key === "Enter") {
       const row = getDisplayRow(index);
-      if (row) handled(() => openRow(row));
+      if (row)
+        handled(() => {
+          userNavigated.current = true;
+          setFocusIdx(index);
+          openRow(row);
+        });
       return;
     }
     if (mod && lower === "a") {
-      return handled(() => setSelectionKeys(rangeKeys(0, displayCount - 1)));
+      return handled(() => setSelectionKeys(rangeRows(0, displayCount - 1).map((row) => row.rowKey)));
     }
     if (key === "Escape" && selectedKeys.size > 0) {
       return handled(() => setSelectionKeys([]));
@@ -1133,15 +1188,17 @@ export function DataGrid(props: DataGridProps = {}) {
     userNavigated.current = true;
     setFocusIdx(index);
     publishNow(row);
-    if (event.shiftKey && anchorRef.current !== null) {
-      const keys = rangeKeys(anchorRef.current, index);
+    const anchor = event.shiftKey ? anchorRef.current : null;
+    const keys = anchor ? rangeSelectionKeys(anchor, index) : null;
+    if (keys !== null) {
       setSelectionKeys(event.ctrlKey || event.metaKey ? [...new Set([...selectedKeys, ...keys])] : keys);
-    } else if (event.ctrlKey || event.metaKey) {
+    } else if (!anchor && (event.ctrlKey || event.metaKey)) {
       toggleAt(index);
     } else {
       // A plain click moves the cursor (and the viewer) only (F3): the checkbox, Space, Ctrl-click
       // and Shift-click are the selection gestures, so focusing a row never ticks its box.
-      anchorRef.current = index;
+      if (anchor) cancelRange();
+      anchorRef.current = anchorAt(index, row);
     }
   };
 
@@ -1156,7 +1213,7 @@ export function DataGrid(props: DataGridProps = {}) {
     setFocusIdx(index);
     // The menu acts on the selection when it holds this row, else on this row alone
     // (gridCommands menuRows): opening it never ticks the row's checkbox (F3).
-    if (!selectedKeys.has(row.rowKey)) anchorRef.current = index;
+    if (!selectedKeys.has(row.rowKey)) anchorRef.current = anchorAt(index, row);
     setMenuRow(index);
     setMenuAnchor({ x: event.clientX, y: event.clientY });
   };
@@ -1175,11 +1232,6 @@ export function DataGrid(props: DataGridProps = {}) {
     const rect = target.getBoundingClientRect();
     setMenuAnchor({ x: rect.left, y: rect.bottom });
   }, []);
-
-  const onToggleCheckbox = useCallback(
-    (index: number, checked: boolean) => toggleAt(index, checked),
-    [toggleAt],
-  );
 
   // `/` focuses the filter (not while typing somewhere else).
   useEffect(() => {
@@ -1817,7 +1869,7 @@ export function DataGrid(props: DataGridProps = {}) {
                     onMenuButton={onMenuButton}
                     menuOpen={menuAnchor !== null && menuRow === item.index}
                     menuId={menuId}
-                    onToggle={onToggleCheckbox}
+                    onToggle={toggleAt}
                     ariaRowOffset={headRows + 1}
                     headerZone={timeHeaderZone}
                   />

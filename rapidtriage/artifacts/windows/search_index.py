@@ -2,19 +2,34 @@ from __future__ import annotations
 
 import csv
 import hashlib
+import io
 import json
 import re
 import struct
 from collections import Counter
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
+from functools import partial
 from pathlib import Path, PureWindowsPath
 
+from ...core.collection_index import ChangedDuringCollectionError
 from ...core.forensic_accuracy import build_accuracy_gate
 from ...core.models import ArtifactRecord
-from .._shared import file_hashes
+from ...core.source_bytes import (
+    StagedSource,
+    changed_source_record,
+    read_or_refuse,
+    scratch_failure_record,
+    source_copy_or_unreadable,
+    source_prefix,
+)
 from .._walk import iter_evidence_paths
 from .common import build_forensic_review, isoformat_from_timestamp
-from .ese import build_ese_page_map, build_ese_string_pivots, probe_ese_database
+from .ese import (
+    build_ese_page_map,
+    build_ese_string_pivots,
+    probe_ese_database,
+    undecoded_ese_probes,
+)
 from .ese_native import EseDatabase
 from .system import (
     build_activity_style_row_records,
@@ -23,6 +38,9 @@ from .system import (
 )
 
 PARSER_VERSION = "windows-search-index-import-v8"
+# WHY: The most bytes of Windows.edb any probe reads (the native catalog's prefix; the header, string
+# and page-map probes read far less), so the private copy of a multi-GB index holds only these.
+EDB_PROBE_BYTES = 256 * 1024 * 1024
 SEARCH_EDB_PATH = ("ProgramData", "Microsoft", "Search", "Data", "Applications", "Windows", "Windows.edb")
 SEARCH_DB_PATH = ("ProgramData", "Microsoft", "Search", "Data", "Applications", "Windows", "Windows.db")
 SUPPORTED_EXPORT_SUFFIXES = {".csv", ".json", ".jsonl", ".ndjson"}
@@ -164,19 +182,12 @@ class WindowsSearchIndexProvider:
         seen: set[Path] = set()
         edb_path = root.joinpath(*SEARCH_EDB_PATH)
         if edb_path.is_file():
-            inventory = build_edb_inventory_record(edb_path)
-            records.append(inventory)
-            records.extend(build_edb_pivot_records(edb_path, inventory.details))
-            records.extend(build_edb_page_candidate_records(edb_path, inventory.details))
-            records.extend(build_edb_table_candidate_records(edb_path, inventory.details))
-            records.extend(build_edb_row_candidate_records(edb_path, inventory.details))
+            records.extend((yield from refuse_changed(self.name, edb_path, build_edb_records)))
             seen.add(edb_path.resolve())
 
         db_path = root.joinpath(*SEARCH_DB_PATH)
         if db_path.is_file():
-            inventory = build_windows_db_inventory_record(db_path, root=root)
-            records.append(inventory)
-            records.extend(build_activity_style_row_records(inventory))
+            records.extend((yield from refuse_changed(self.name, db_path, partial(build_windows_db_records, root=root))))
             seen.add(db_path.resolve())
 
         for path in sorted(iter_search_index_candidates(root), key=lambda item: str(item).lower()):
@@ -187,24 +198,20 @@ class WindowsSearchIndexProvider:
                 continue
             lowered = str(path.relative_to(root)).lower()
             if path.name.lower() == "windows.edb":
-                inventory = build_edb_inventory_record(path)
-                records.append(inventory)
-                records.extend(build_edb_pivot_records(path, inventory.details))
-                records.extend(build_edb_page_candidate_records(path, inventory.details))
-                records.extend(build_edb_table_candidate_records(path, inventory.details))
-                records.extend(build_edb_row_candidate_records(path, inventory.details))
+                records.extend((yield from refuse_changed(self.name, path, build_edb_records)))
                 seen.add(resolved)
                 continue
             if path.name.lower() == "windows.db":
-                inventory = build_windows_db_inventory_record(path, root=root)
-                records.append(inventory)
-                records.extend(build_activity_style_row_records(inventory))
+                records.extend((yield from refuse_changed(self.name, path, partial(build_windows_db_records, root=root))))
                 seen.add(resolved)
                 continue
             if path.suffix.lower() not in SUPPORTED_EXPORT_SUFFIXES or not any(hint in lowered for hint in EXPORT_HINTS):
                 continue
-            rows = iter_csv_rows(path) if path.suffix.lower() == ".csv" else iter_json_rows(path)
-            source_hashes = file_hashes(path)
+            try:
+                data, source_hashes = yield from read_or_refuse(self.name, path)
+            except OSError:
+                continue
+            rows = iter_csv_rows(data) if path.suffix.lower() == ".csv" else iter_json_rows(data, path.suffix.lower())
             for index, row in enumerate(rows):
                 records.append(build_search_index_entry(path, row, index, source_hashes))
 
@@ -212,6 +219,54 @@ class WindowsSearchIndexProvider:
         summary = build_search_index_summary(root, records)
         if summary is not None:
             yield summary
+
+
+def refuse_changed(
+    provider: str, path: Path, build: Callable[[Path], list[ArtifactRecord]]
+) -> Generator[ArtifactRecord, None, list[ArtifactRecord]]:
+    """``rows = yield from refuse_changed(...)``: ``build(path)``, or (an input replaced during an
+    indexed collection) no rows and ``path``'s ``collection-error`` row yielded instead."""
+    try:
+        return build(path)
+    except ChangedDuringCollectionError:
+        yield changed_source_record(provider, path)
+        return []
+
+
+def build_edb_records(path: Path) -> list[ArtifactRecord]:
+    """Rows of one Windows.edb, all decoded from a private copy of one read whose digest they cite.
+
+    The ESE readers take a file name; they read the copy, never the evidence path. The copy holds the
+    first ``EDB_PROBE_BYTES`` (no probe reads further) while the digest covers the whole file. An
+    unreadable database (locked by SearchIndexer, no permission) is still inventoried, without content
+    or digest; one whose copy cannot be written is inventoried with its digest and size, beside the
+    parser-error row naming the scratch fault."""
+    with source_copy_or_unreadable(path, limit=EDB_PROBE_BYTES) as source:
+        inventory = build_edb_inventory_record(path, source)
+        rows = [
+            inventory,
+            *build_edb_pivot_records(path, inventory.details),
+            *build_edb_page_candidate_records(path, inventory.details),
+            *build_edb_table_candidate_records(path, inventory.details),
+            *build_edb_row_candidate_records(path, inventory.details),
+        ]
+    if source.scratch_error is not None:
+        rows.append(scratch_failure_record(WindowsSearchIndexProvider.name, path, source.scratch_error))
+    return rows
+
+
+def build_windows_db_records(path: Path, *, root: Path) -> list[ArtifactRecord]:
+    """Inventory and activity rows of one Windows.db; the schema snapshot must match the cited digest.
+
+    An unreadable database (locked, no permission) is still inventoried, without schema or digest."""
+    try:
+        _, source_hashes = source_prefix(path, 0)
+    except ChangedDuringCollectionError:
+        raise
+    except OSError:
+        source_hashes = {}
+    inventory = build_windows_db_inventory_record(path, source_hashes, root=root)
+    return [inventory, *build_activity_style_row_records(inventory)]
 
 
 def iter_search_index_candidates(root: Path) -> Iterable[Path]:
@@ -246,8 +301,8 @@ def iter_search_index_candidates(root: Path) -> Iterable[Path]:
             yield path
 
 
-def probe_edb_native_catalog(path: Path, *, max_bytes: int = 256 * 1024 * 1024) -> dict[str, object]:
-    """Bounded native ESE catalog/table probe for Windows.edb."""
+def probe_edb_native_catalog(path: Path, *, max_bytes: int = EDB_PROBE_BYTES) -> dict[str, object]:
+    """Bounded native ESE catalog/table probe for Windows.edb (``path``: the private copy being decoded)."""
     profile: dict[str, object] = {
         "native_ese_decode_attempted": False,
         "catalog_decoded": False,
@@ -257,7 +312,7 @@ def probe_edb_native_catalog(path: Path, *, max_bytes: int = 256 * 1024 * 1024) 
     }
     try:
         with path.open("rb") as handle:
-            blob = handle.read(min(path.stat().st_size, max_bytes))
+            blob = handle.read(max_bytes)
     except OSError as exc:
         profile["errors"] = [f"read-error:{exc}"]
         return profile
@@ -292,12 +347,54 @@ def probe_edb_native_catalog(path: Path, *, max_bytes: int = 256 * 1024 * 1024) 
     return profile
 
 
-def build_edb_inventory_record(path: Path) -> ArtifactRecord:
-    stat_result = path.stat()
-    ese_header = probe_ese_database(path)
-    native_catalog = probe_edb_native_catalog(path)
-    pivots = build_ese_string_pivots(path)
-    page_map = build_ese_page_map(path, table_markers=WINDOWS_SEARCH_TABLE_MARKERS)
+EDB_UNDECODED_LIMITATIONS = {
+    "source-unreadable": "Windows.edb could not be read (locked or permission denied); no content was decoded.",
+    "scratch-unavailable": (
+        "The private copy of Windows.edb could not be written to scratch space; the file was read and hashed "
+        "whole but no content was decoded."
+    ),
+}
+
+
+def undecoded_edb_probes(
+    size: int, status: str
+) -> tuple[dict[str, object], dict[str, object], dict[str, object], dict[str, object]]:
+    """Header, catalog, string-pivot and page-map results of a Windows.edb with no copy to decode:
+    fixed ``status`` values ("source-unreadable": locked, no permission; "scratch-unavailable": the
+    copy could not be written), nothing decoded."""
+    ese_header, pivots, page_map = undecoded_ese_probes(size, status, EDB_UNDECODED_LIMITATIONS[status])
+    native_catalog: dict[str, object] = {
+        "native_ese_decode_attempted": False,
+        "catalog_decoded": False,
+        "tables": [],
+        "limitations": [],
+        "errors": [status],
+    }
+    return ese_header, native_catalog, pivots, page_map
+
+
+def build_edb_inventory_record(path: Path, source: StagedSource) -> ArtifactRecord:
+    """Inventory of the Windows.edb ``path`` decoded from ``source.copy``, the private copy of the first
+    ``source.copied`` bytes of the read whose digest is ``source.hashes``. Without a copy nothing is
+    decoded: the row carries fixed "source-unreadable" (no digest) or "scratch-unavailable" probe results."""
+    modified_at = path.stat().st_mtime
+    source_hashes = source.hashes
+    if source.copy is not None and source.size is not None:
+        size = source.size
+        ese_header = probe_ese_database(source.copy)
+        native_catalog = probe_edb_native_catalog(source.copy)
+        pivots = build_ese_string_pivots(source.copy)
+        page_map = build_ese_page_map(source.copy, table_markers=WINDOWS_SEARCH_TABLE_MARKERS)
+        if source.copied < size:
+            # WHY: The copy holds only the probed prefix of the evidence; the page map counts the pages
+            # of the whole file, as reading Windows.edb in place did.
+            page_map["file_size"] = size
+            if page_map.get("page_size"):
+                page_map["page_count_total"] = -(-size // int(page_map["page_size"]))
+    else:
+        size = path.stat().st_size if source.size is None else source.size
+        status = "scratch-unavailable" if source.scratch_error is not None else "source-unreadable"
+        ese_header, native_catalog, pivots, page_map = undecoded_edb_probes(size, status)
     content_candidates = build_search_content_candidates(pivots)
     table_families = detect_search_table_families(pivots)
     row_candidates = build_search_row_candidates({**pivots, "content_candidates": content_candidates, "ese_page_map": page_map})
@@ -337,9 +434,9 @@ def build_edb_inventory_record(path: Path) -> ArtifactRecord:
             "reportability": "inventory-only",
             "source_path": str(path.resolve()),
             "source_format": "ese-edb",
-            "source_hashes": file_hashes(path),
-            "size": stat_result.st_size,
-            "modified_at": stat_result.st_mtime,
+            "source_hashes": dict(source_hashes),
+            "size": size,
+            "modified_at": modified_at,
             "ese_header": ese_header,
             "ese_native_catalog": native_catalog,
             "parser_confidence": 0.65 if ese_header.get("signature_valid") else 0.35,
@@ -389,7 +486,7 @@ def build_edb_inventory_record(path: Path) -> ArtifactRecord:
             },
             "windows_edb_report_citation_manifest": windows_edb_report_citation_manifest(
                 source_path=str(path.resolve()),
-                source_hashes=file_hashes(path),
+                source_hashes=dict(source_hashes),
                 artifact_type="windows-search-edb-file",
                 artifact_scope="database",
                 source_format="ese-edb",
@@ -420,7 +517,7 @@ def build_edb_inventory_record(path: Path) -> ArtifactRecord:
                 "windows-search-edb-file",
                 {
                     "source_path": str(path.resolve()),
-                    "source_hashes": file_hashes(path),
+                    "source_hashes": dict(source_hashes),
                     "ese_page_map": page_map,
                     "table_families": table_families,
                     "row_candidates": row_candidates,
@@ -452,7 +549,7 @@ def build_edb_inventory_record(path: Path) -> ArtifactRecord:
             "commercial_uplift_evidence": windows_search_commercial_uplift_evidence(
                 {
                     "source_path": str(path.resolve()),
-                    "source_hashes": file_hashes(path),
+                    "source_hashes": dict(source_hashes),
                     "artifact_type": "windows-search-edb-file",
                     "search_index_validation_matrix": search_index_validation_matrix(validation_checks),
                     "search_index_report_grade_assessment": report_grade,
@@ -488,9 +585,14 @@ def build_edb_inventory_record(path: Path) -> ArtifactRecord:
     )
 
 
-def build_windows_db_inventory_record(path: Path, *, root: Path | None = None) -> ArtifactRecord:
+def build_windows_db_inventory_record(path: Path, source_hashes: Mapping[str, str], *, root: Path | None = None) -> ArtifactRecord:
     stat_result = path.stat()
-    schema_inventory = sqlite_schema_inventory(path)
+    # WHY: Without a digest (unreadable input) the database is not opened: a later open could read other bytes.
+    schema_inventory = (
+        sqlite_schema_inventory(path, source_sha256=source_hashes["sha256"])
+        if source_hashes
+        else {"opened_readonly": False, "open_status": "source-unreadable"}
+    )
     profile_attribution = windows_user_profile_attribution(path, root=root)
     opened = bool(schema_inventory.get("opened_readonly"))
     return ArtifactRecord(
@@ -505,7 +607,7 @@ def build_windows_db_inventory_record(path: Path, *, root: Path | None = None) -
             "reportability": "triage",
             "source_path": str(path.resolve()),
             "source_format": "windows-search-sqlite-db",
-            "source_hashes": file_hashes(path),
+            "source_hashes": dict(source_hashes),
             "size": stat_result.st_size,
             "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
             "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
@@ -528,7 +630,7 @@ def build_windows_db_inventory_record(path: Path, *, root: Path | None = None) -
 
 
 def build_edb_pivot_records(path: Path, inventory_details: Mapping[str, object]) -> list[ArtifactRecord]:
-    source_hashes = file_hashes(path)
+    source_hashes = dict(inventory_details.get("source_hashes") or {})
     candidates: list[tuple[str, str]] = []
     for value in inventory_details.get("path_candidates") or []:
         candidates.append(("path", str(value)))
@@ -686,7 +788,7 @@ def build_edb_page_candidate_records(path: Path, inventory_details: Mapping[str,
     if not page_samples:
         return []
 
-    source_hashes = file_hashes(path)
+    source_hashes = dict(inventory_details.get("source_hashes") or {})
     records: list[ArtifactRecord] = []
     for index, sample in enumerate(page_samples):
         path_candidates = [str(value) for value in sample.get("path_candidates") or [] if str(value)]
@@ -862,7 +964,7 @@ def build_edb_page_candidate_records(path: Path, inventory_details: Mapping[str,
 def build_edb_table_candidate_records(path: Path, inventory_details: Mapping[str, object]) -> list[ArtifactRecord]:
     strings = [str(value) for value in inventory_details.get("extracted_strings") or []]
     lowered_blob = "\n".join(strings).lower()
-    source_hashes = file_hashes(path)
+    source_hashes = dict(inventory_details.get("source_hashes") or {})
     records: list[ArtifactRecord] = []
     ese_header = dict(inventory_details.get("ese_header") or {})
     native_metadata = dict(inventory_details.get("native_candidate_metadata") or {})
@@ -987,7 +1089,7 @@ def build_edb_table_candidate_records(path: Path, inventory_details: Mapping[str
 
 
 def build_edb_row_candidate_records(path: Path, inventory_details: Mapping[str, object]) -> list[ArtifactRecord]:
-    source_hashes = file_hashes(path)
+    source_hashes = dict(inventory_details.get("source_hashes") or {})
     row_candidates = build_search_row_candidates(inventory_details)
     table_families = list(dict.fromkeys(str(value) for value in detect_search_table_families(inventory_details)))
     has_deleted_markers = "deleted-state" in table_families
@@ -2356,20 +2458,20 @@ def detect_search_table_families(pivots: Mapping[str, object]) -> list[str]:
     ]
 
 
-def iter_csv_rows(path: Path) -> Iterable[Mapping[str, object]]:
+def iter_csv_rows(data: bytes) -> Iterable[Mapping[str, object]]:
+    """Rows of a UTF-8 CSV export, decoded incrementally: rows before an undecodable byte are kept."""
     try:
-        with path.open("r", encoding="utf-8-sig", newline="") as handle:
-            yield from csv.DictReader(handle)
-    except (OSError, UnicodeError, csv.Error):
+        yield from csv.DictReader(io.TextIOWrapper(io.BytesIO(data), encoding="utf-8-sig", newline=""))
+    except (UnicodeError, csv.Error):
         return
 
 
-def iter_json_rows(path: Path) -> Iterable[Mapping[str, object]]:
+def iter_json_rows(data: bytes, suffix: str) -> Iterable[Mapping[str, object]]:
     try:
-        text = path.read_text(encoding="utf-8-sig")
-    except (OSError, UnicodeError):
+        text = data.decode("utf-8-sig")
+    except UnicodeError:
         return
-    if path.suffix.lower() in {".jsonl", ".ndjson"}:
+    if suffix in {".jsonl", ".ndjson"}:
         for line in text.splitlines():
             line = line.strip()
             if not line:

@@ -111,6 +111,22 @@ describe("Layout below 900px", () => {
     expect(document.activeElement).toBe(toggle);
   });
 
+  it("returns keyboard focus to the narrow tree toggle when the palette closes the drawer", () => {
+    stubWindowWidth(500);
+    render(<Layout />);
+    const toggle = screen.getByTestId("tree-drawer-toggle");
+    fireEvent.click(toggle);
+    act(flushFrames);
+    expect(document.activeElement).toBe(screen.getByTestId("tree-drawer").querySelector("h1"));
+    act(() => s().setOverlay("palette", true));
+
+    fireEvent.click(screen.getByTestId("palette-tree.panel"));
+    act(flushFrames);
+
+    expect(screen.getByTestId("tree-drawer").hidden).toBe(true);
+    expect(document.activeElement).toBe(toggle);
+  });
+
   it("closes on a destination picked inside it, not on a stage switch", () => {
     stubWindowWidth(720);
     render(<Layout />);

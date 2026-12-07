@@ -1146,11 +1146,13 @@ def build_archived_source_api_preview(run_id: str, archive_path: Path, entry_nam
     return payload
 
 
-def build_source_preview(run_id: str, source_path: Path, *, max_chars: int = 20000) -> dict[str, object]:
+def build_source_preview(
+    run_id: str, source_path: Path, *, max_chars: int = 20000, source_query: str | None = None
+) -> dict[str, object]:
     stat = source_path.stat()
     suffix = source_path.suffix.lower()
     mime_type = mimetypes.guess_type(source_path.name)[0] or "application/octet-stream"
-    quoted_path = quote(str(source_path))
+    query = source_query if source_query is not None else f"path={quote(str(source_path))}"
     payload: dict[str, object] = {
         "path": str(source_path),
         "name": source_path.name,
@@ -1159,10 +1161,10 @@ def build_source_preview(run_id: str, source_path: Path, *, max_chars: int = 200
         "size": stat.st_size,
         "modified_at": source_path.stat().st_mtime,
         "mime_type": mime_type,
-        "download_url": f"/api/runs/{run_id}/source-file?path={quoted_path}",
-        "metadata_url": f"/api/runs/{run_id}/source-metadata?path={quoted_path}",
-        "search_url": f"/api/runs/{run_id}/source-search?path={quoted_path}",
-        "viewer_actions": source_viewer_actions(run_id, source_path),
+        "download_url": f"/api/runs/{run_id}/source-file?{query}",
+        "metadata_url": f"/api/runs/{run_id}/source-metadata?{query}",
+        "search_url": f"/api/runs/{run_id}/source-search?{query}",
+        "viewer_actions": source_viewer_actions(run_id, source_path, source_query=query),
         "viewer_limitations": source_viewer_limitations(source_path, suffix=suffix, mime_type=mime_type, max_chars=max_chars),
         "viewer_sandbox": source_viewer_sandbox(source_path, suffix=suffix, mime_type=mime_type, max_chars=max_chars),
         "source_viewer_specialization_profile": source_viewer_specialization_profile(
@@ -1171,17 +1173,27 @@ def build_source_preview(run_id: str, source_path: Path, *, max_chars: int = 200
             suffix=suffix,
             mime_type=mime_type,
             max_chars=max_chars,
+            source_query=source_query,
         ),
-        "review_evidence_tray_profile": source_review_evidence_tray_profile(run_id=run_id, source_path=source_path),
+        "review_evidence_tray_profile": source_review_evidence_tray_profile(
+            run_id=run_id,
+            source_path=source_path,
+            source_query=source_query,
+        ),
         "review_workflow": source_review_workflow_metadata(),
         "compare_workflow": source_compare_workflow_metadata(),
-        "compare_pin_profile": source_compare_pin_profile(run_id=run_id, source_path=source_path),
+        "compare_pin_profile": source_compare_pin_profile(
+            run_id=run_id,
+            source_path=source_path,
+            source_query=source_query,
+        ),
         "analyst_workbench_profile": source_analyst_workbench_profile(
             run_id=run_id,
             source_path=source_path,
             suffix=suffix,
             mime_type=mime_type,
             max_chars=max_chars,
+            source_query=source_query,
         ),
         "preview_type": "binary",
         "text": "",
@@ -1213,7 +1225,7 @@ def build_source_preview(run_id: str, source_path: Path, *, max_chars: int = 200
         payload.update(build_xml_preview(source_path))
         return payload
     if suffix in {".eml", ".mbox"}:
-        payload.update(build_email_preview(source_path, suffix, run_id=run_id))
+        payload.update(build_email_preview(source_path, suffix, run_id=run_id, source_query=query))
         return payload
     if mime_type.startswith(("audio/", "video/")):
         payload.update(build_media_preview(source_path, mime_type=mime_type, run_id=run_id))
@@ -1258,7 +1270,7 @@ def build_source_preview(run_id: str, source_path: Path, *, max_chars: int = 200
             "max_chars": max_chars,
         }
         return payload
-    payload.update(build_hex_preview(source_path, run_id=run_id))
+    payload.update(build_hex_preview(source_path, run_id=run_id, source_query=query))
     return payload
 
 

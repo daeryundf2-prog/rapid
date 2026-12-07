@@ -5068,6 +5068,31 @@ class RapidTriageApiTests(unittest.TestCase):
         job = store.import_completed_run(run_dir)
         return run_dir, job.run_id, api_test_client(store)
 
+    def test_interrupted_run_without_outputs_has_a_partial_tree(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "synthetic-evidence"
+            root.mkdir()
+            state = Path(temp) / "runs.json"
+            state.write_text(
+                json.dumps({"runs": [{
+                    "run_id": "interrupted-tree",
+                    "status": "running",
+                    "request": {"root": str(root), "mode": "fraud", "read_only": True},
+                }]}),
+                encoding="utf-8",
+            )
+            with api_test_client(RunJobStore(state_path=state)) as client:
+                response = client.get("/api/runs/interrupted-tree/tree")
+                self.assertEqual(response.status_code, 200, response.text)
+                tree = response.json()
+                self.assertEqual(tree["live"]["run_status"], "interrupted")
+                self.assertTrue(tree["live"]["partial"])
+                self.assertEqual(tree["live"]["available_kinds"], [])
+                files = next(node for node in tree["nodes"] if node["id"] == "files")
+                self.assertTrue(files["disabled"])
+                self.assertEqual(client.get("/api/runs/interrupted-tree/summary").status_code, 409)
+                self.assertEqual(client.get("/api/runs/missing/tree").status_code, 404)
+
     def test_run_dashboard_reports_profile_evidence_source_and_exports(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             run_dir, run_id, client = self._dashboard_run_fixture(temp)

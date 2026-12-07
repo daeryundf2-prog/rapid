@@ -532,6 +532,31 @@ class HostileInputRegressionTests(unittest.TestCase):
             self.assertEqual([(Path(str(row["path"])).name, details(row)["error_type"]) for row in errors], [("000003.log", "RecursionError")])
             self.assertEqual([details(row)["message_text"] for row in by_app(rows, "slack", "chat-message")], ["survivor"])
 
+    def test_a_store_file_changed_during_collection_is_refused_and_its_siblings_are_read(self) -> None:
+        from rapidtriage.core import collection_index
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            store = root.joinpath("Users", "u", *fx.ROAMING, "Slack", "Local Storage", "leveldb")
+            replaced = json.dumps({"text": "replaced", "user": "U1", "ts": "1709251200.1", "channel": "C1"})
+            good = json.dumps({"text": "survivor", "user": "U2", "ts": "1709251300.1", "channel": "C1"})
+            fx.write(store / "000003.log", fx.leveldb_log([fx.write_batch(1, [(b"k1", b"\x01" + replaced.encode())])]))
+            fx.write(store / "000005.log", fx.leveldb_log([fx.write_batch(2, [(b"k2", b"\x01" + good.encode())])]))
+            original = collection_index.open_content
+
+            def replaced_after_indexing(path, *args, **kwargs):
+                if Path(path).name == "000003.log":
+                    raise collection_index.ChangedDuringCollectionError(path)
+                return original(path, *args, **kwargs)
+
+            with mock.patch.object(collection_index, "open_content", replaced_after_indexing):
+                rows = collect(root)
+        refusals = [row for row in rows if row["artifact_type"] == "collection-error"]
+        self.assertEqual([(Path(str(row["path"])).name, details(row)["reason"]) for row in refusals], [("000003.log", "changed during collection")])
+        app_rows = [row for row in rows if details(row).get("app_id") == "slack"]
+        self.assertEqual([details(row)["message_text"] for row in app_rows if row["artifact_type"] == "chat-message"], ["survivor"])
+        self.assertEqual([row for row in app_rows if row["artifact_type"] == "chat-parse-error"], [])
+
     # M10 -----------------------------------------------------------------------------------------
     def test_m10_v8_sender_never_leaks_between_neighbouring_objects(self) -> None:
         two_users = fx.v8_serialize([{"user": "U1", "text": "a", "ts": "1709251200.1"}, {"user": "U2", "text": "b", "ts": "1709251260.1"}])
@@ -623,6 +648,21 @@ class HostileInputRegressionTests(unittest.TestCase):
             cache_file = home.joinpath(*fx.ROAMING, "discord", "Cache", "Cache_Data", "f_000001")
             log_file = home.joinpath(*fx.ROAMING, "discord", "Local Storage", "leveldb", "000003.log")
             self.assertGreater(int(discord["bytes_read"]), cache_file.stat().st_size + log_file.stat().st_size)
+
+    def test_encrypted_telegram_cache_does_not_spend_the_budget_saved_attachments_need(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            home = Path(temp) / "Users" / "u"
+            app = home.joinpath(*fx.ROAMING, "Telegram Desktop")
+            fx.write(app / "Telegram.exe", b"MZ")
+            fx.write(app / "tdata" / "key_datas", b"\x07" * 100)
+            for index in range(4):
+                fx.write(app / "tdata" / "user_data" / "cache" / "0" / f"E{index}", b"\x01\x02" + bytes([index]) * 4094)
+            pdf = b"%PDF-1.4 synthetic\n"
+            fx.write(home / "Downloads" / "Telegram Desktop" / "invoice.pdf", pdf)
+            rows = collect(Path(temp), MessengerLimits(max_app_bytes=16384))
+        attachments = [details(row) for row in by_app(rows, "telegram-desktop", "chat-attachment")]
+        self.assertEqual([item["sha256"] for item in attachments], [hashlib.sha256(pdf).hexdigest()])
+        self.assertLess(int(details(by_app(rows, "telegram-desktop", "chat-app-inventory")[0])["bytes_read"]), 4096)
 
     def test_multi_member_gzip_body_is_read_whole_or_marked_truncated(self) -> None:
         text = json.dumps([{"id": "1", "channel_id": "9", "content": "두 조각 본문", "timestamp": "2024-03-01T02:10:00+00:00",

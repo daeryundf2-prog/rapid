@@ -35,13 +35,14 @@ try:
 except ImportError:
     Image = None  # type: ignore[assignment]
 
-from ..core import mediascan_engine
+from ..core import collection_index, mediascan_engine
 from ..core.collection_index import native_file_handle, read_current_head
 from ..core.forensic_accuracy import build_accuracy_gate
 from ..core.hash_cache import (
     HASH_ALGORITHMS,
     PrefetchedHashes,
     compute_hashes_cached,
+    compute_hashes_fresh,
     prefetch_hashes,
 )
 from ..core.image_io import (
@@ -54,6 +55,7 @@ from ..core.image_io import (
 )
 from ..core.models import ArtifactRecord
 from ..core.native_engines import warn_auto_fallback
+from ..core.source_bytes import changed_source_record, named_as_source, source_copy
 from ..core.submission import compute_hashes
 
 
@@ -2656,18 +2658,35 @@ def build_waveform_preview(path: Path, container_profile: Mapping[str, object], 
 def build_image_record(
     path: Path, *, hashes: dict[str, str] | None = None, media_hash_profile: str = "full"
 ) -> ArtifactRecord:
-    resolved = path.resolve()
-    stat_result = resolved.stat()
     if media_hash_profile not in MEDIA_HASH_PROFILES:
         raise ValueError(f"Unknown media hash profile: {media_hash_profile}")
-    if hashes is None:
-        hashes = compute_hashes_cached(resolved, algorithms=media_hash_algorithms(resolved, media_hash_profile))
+    resolved = path.resolve()
+    # WHY: every content reader parses one private copy of a single read, so the hashes, the decoded
+    # pixels and the metadata describe the same bytes; sidecar lookups still use the evidence path.
+    try:
+        with source_copy(resolved) as (content, digest):
+            algorithms = media_hash_algorithms(resolved, media_hash_profile)
+            # WHY: a queued digest of the evidence path is cited only when its SHA-256 matches the
+            # copy's, which proves it covers the parsed bytes; otherwise the copy itself is hashed.
+            if hashes is None or hashes.get("sha256") != digest["sha256"]:
+                hashes = compute_hashes_fresh(content, algorithms=algorithms)
+            record = image_record(resolved, content, hashes=hashes, media_hash_profile=media_hash_profile)
+            # WHY: decoder messages about the private copy name the evidence file instead.
+            record.details = named_as_source(record.details, content, resolved)  # type: ignore[assignment]
+            return record
+    except collection_index.ChangedDuringCollectionError:
+        return changed_source_record(MediaImageProvider.name, resolved)
+
+
+def image_record(resolved: Path, content: Path, *, hashes: dict[str, str], media_hash_profile: str) -> ArtifactRecord:
+    stat_result = resolved.stat()
+    source_size = content.stat().st_size
     details: dict[str, object] = {
         "parser": "media-image",
         "parser_version": PARSER_VERSION,
         "source_path": str(resolved),
         "source_format": resolved.suffix.lower().lstrip("."),
-        "source_size": stat_result.st_size,
+        "source_size": source_size,
         "entry_name": resolved.name,
         "hashes": hashes,
         # Host mtime of the acquired copy, not an artifact event (never a timeline time).
@@ -2693,16 +2712,16 @@ def build_image_record(
     details["korean_ocr_translation_report_grade_validation_plan_hash"] = details[
         "korean_ocr_translation_report_grade_validation_plan"
     ]["validation_plan_sha256"]
-    structure = scan_image_structure(resolved)
+    structure = scan_image_structure(content)
     details.update(image_format_fields(resolved, structure))
     if isinstance(structure.get("psd"), Mapping):
         details.update(psd_detail_fields(structure["psd"]))  # type: ignore[arg-type]
     content_format = str(structure.get("content_format") or "")
     header = {}
     if media_hash_profile == "evidence" and (
-        content_format in DECODABLE_IMAGE_FORMATS or stat_result.st_size > IMAGE_MAX_SOURCE_BYTES
+        content_format in DECODABLE_IMAGE_FORMATS or source_size > IMAGE_MAX_SOURCE_BYTES
     ):
-        header = image_header_profile(resolved, source_size=stat_result.st_size, capped=True, load_pixels=False)
+        header = image_header_profile(content, source_size=source_size, capped=True, load_pixels=False)
     header_status = header.get("parse_status")
     if (
         header_status == "skipped-too-large" and not header.get("width")
@@ -2715,11 +2734,11 @@ def build_image_record(
     # WHY: A small artifact can declare a huge pixel canvas, so every profile checks the
     # header before decoding. The evidence profile already applied the guard above.
     header_size = (
-        header_pixel_size(resolved) if header_status is None and content_format in DECODABLE_IMAGE_FORMATS else None
+        header_pixel_size(content) if header_status is None and content_format in DECODABLE_IMAGE_FORMATS else None
     )
     pixel_limit = pixel_limit_reason(header_size)
     if header_status in (None, "header-read") and not pixel_limit:
-        image, decoder, decode_error = decode_image(resolved, content_format)
+        image, decoder, decode_error = decode_image(content, content_format)
     else:
         image, decoder, decode_error = None, "", str(header.get("error", ""))
     if header_status in ("skipped-too-large", "skipped-dimensions-unverified"):
@@ -2803,14 +2822,14 @@ def build_image_record(
     classification = details.get("visual_classification") if isinstance(details.get("visual_classification"), Mapping) else {}
     scan_provenance: dict[str, object] = {}
     steganography_profile, authenticity_profile = image_byte_profiles(
-        resolved,
+        content,
         width=parse_int(details.get("width")),
         height=parse_int(details.get("height")),
         structure=structure,
         classification=classification,
         provenance=scan_provenance,
     )
-    exif_gps_profile = extract_exif_gps_profile(resolved, structure, pillow_fallback=header_status in (None, "header-read"))
+    exif_gps_profile = extract_exif_gps_profile(content, structure, pillow_fallback=header_status in (None, "header-read"))
     details.update(image_exif_top_level_fields(exif_gps_profile))
     details["steganography_suspicion_profile"] = steganography_profile
     details["media_authenticity_profile"] = authenticity_profile

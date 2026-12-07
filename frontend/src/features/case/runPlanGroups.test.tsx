@@ -309,7 +309,7 @@ describe("RunDialog 처리 그룹", () => {
 });
 
 describe("CaseWizard step 3 처리 그룹", () => {
-  it("lists the groups for the run options and posts skip_groups with the case run", async () => {
+  it("keeps unchecked processing groups in the case run when the wizard goes back to evidence", async () => {
     const { calls } = mockFetch({
       "GET /api/run-plan/preview": previewRoute,
       "POST /api/cases": (call: RecordedCall) => ({
@@ -330,9 +330,7 @@ describe("CaseWizard step 3 처리 그룹", () => {
       target: { value: "D:\\ev\\a.E01" },
     });
     fireEvent.click(screen.getByTestId("wizard-next"));
-    const step3 = await screen.findByTestId("wizard-step-options");
-    const fieldset = within(step3).getByRole("group", { name: "처리 그룹" });
-    await waitFor(() => expect(within(fieldset).getAllByRole("checkbox")).toHaveLength(4));
+    await screen.findByRole("group", { name: "처리 그룹" });
     await waitFor(() => expect(checkbox("메일").checked).toBe(false));
     fireEvent.click(checkbox("문서"));
     // The summary lists the choice exactly as the request carries it.
@@ -340,6 +338,13 @@ describe("CaseWizard step 3 처리 그룹", () => {
     await waitFor(() =>
       expect(summary.querySelector('tr[data-key="skip_groups"]')?.textContent).toContain("email, docs"),
     );
+    fireEvent.click(screen.getByRole("button", { name: "이전" }));
+    expect(screen.getByTestId("wizard-step-evidence")).toBeTruthy();
+    expect(screen.queryByRole("group", { name: "처리 그룹" })).toBeNull();
+    fireEvent.click(screen.getByTestId("wizard-next"));
+    await screen.findByRole("group", { name: "처리 그룹" });
+    expect(checkbox("문서").checked).toBe(false);
+    expect(summary.querySelector('tr[data-key="skip_groups"]')?.textContent).toContain("email, docs");
     fireEvent.click(screen.getByTestId("wizard-submit"));
     await waitFor(() => expect(onClose).toHaveBeenCalled());
     const run = calls.find((c) => c.url === "/api/cases/case-1/runs");

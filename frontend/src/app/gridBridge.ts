@@ -26,7 +26,7 @@ function rowKey(ref: RowRef | null | undefined): string {
 
 function targetKey(target: ViewerTarget | null): string {
   return target
-    ? `${target.runId}|${rowKey(target.ref)}|${target.sourcePath ?? ""}|${target.preferredMode ?? ""}`
+    ? `${target.runId}|${rowKey(target.ref)}|${target.sourcePath ?? ""}|${target.preferredMode ?? ""}|${target.indexBuildId ?? ""}`
     : "";
 }
 
@@ -121,10 +121,16 @@ export function connectGridToShell(): () => void {
   const offApp = useAppStore.subscribe((state, prev) => {
     // Another run: the previous run's search draft must not reach this run's request (D30-6).
     if (state.route.runId !== prev.route.runId) useSearchState.getState().enterRun(state.route.runId);
-    // A new collection, server order or filter re-resolves the focused row from `row=`:
-    // until the analyst moves again, automatic focus must not rewrite the URL row.
+    const gridTarget = useGridLocalStore.getState().target;
+    const routeRowChangedOutsideGrid =
+      (rowKey(state.route.row) !== rowKey(prev.route.row) ||
+        state.route.indexBuildId !== prev.route.indexBuildId) &&
+      (rowKey(state.route.row) !== rowKey(gridTarget?.ref) ||
+        state.route.indexBuildId !== gridTarget?.indexBuildId);
+    // WHY: Preserve forensic row identity when the viewer's history changes the route before the grid updates.
     if (
       collectionChanged(prev.route, state.route) ||
+      routeRowChangedOutsideGrid ||
       JSON.stringify(prev.route.sort ?? null) !== JSON.stringify(state.route.sort ?? null) ||
       (prev.route.q ?? "") !== (state.route.q ?? "") ||
       (prev.route.path ?? "") !== (state.route.path ?? "")
@@ -181,19 +187,32 @@ export function connectGridToShell(): () => void {
 
     // Focused row → viewer (with the full GridRow for the viewer's 레코드 section and the
     // review keys). Automatic focus (first row on open) loads the viewer without writing `row=`.
-    if ((grid.target !== prev.target || grid.focusedRow !== prev.focusedRow) && grid.target) {
+    const selectedNow = grid.selectionPulse !== prev.selectionPulse;
+    if ((grid.target !== prev.target || grid.focusedRow !== prev.focusedRow || selectedNow) && grid.target) {
       const row = grid.focusedRow ?? null;
+      // WHY: Palette opens happen outside #main; the explicit selection pulse keeps the evidence URL in sync.
+      const syncUrl = selectedNow || userTouchedGrid;
+      const savedBuild = app.route.indexBuildId;
+      const differentBuild =
+        app.route.collection === "search" &&
+        app.route.row?.collection === "docs" &&
+        app.route.row.source === "docs" &&
+        savedBuild !== grid.target.indexBuildId;
       const pendingDeepLink =
-        !userTouchedGrid &&
+        !syncUrl &&
         app.route.row !== undefined &&
         // A search hit keeps its own collection in its ref (files, artifacts, …).
         (app.route.row.collection === app.route.collection || app.route.collection === "search") &&
         rowKey(app.route.row) !== rowKey(grid.target.ref);
-      if (pendingDeepLink) {
+      if (pendingDeepLink || (!selectedNow && differentBuild)) {
         // Auto-focus of row 0 before the grid restores the `row=` deep link: ignore it.
       } else if (targetKey(grid.target) !== targetKey(app.viewerTarget)) {
-        app.setViewerTarget(grid.target, { row, syncUrl: userTouchedGrid });
-      } else if (userTouchedGrid && rowKey(app.route.row) !== rowKey(grid.target.ref)) {
+        app.setViewerTarget(grid.target, { row, syncUrl });
+      } else if (
+        syncUrl &&
+        (rowKey(app.route.row) !== rowKey(grid.target.ref) ||
+          app.route.indexBuildId !== grid.target.indexBuildId)
+      ) {
         // A click / key on the row the viewer already shows (the auto-focused first row) is the
         // analyst's choice: mirror it into `row=` now.
         app.setViewerTarget(app.viewerTarget, { row: row ?? app.viewerRow, syncUrl: true });

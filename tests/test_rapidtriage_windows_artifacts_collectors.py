@@ -99,6 +99,7 @@ from rapidtriage.artifacts.windows.registry import (
     registry_analyst_review_profile,
     stable_registry_json_sha256,
 )
+from rapidtriage.artifacts.windows.registry_depth import decode_export_bytes
 from rapidtriage.artifacts.windows.search_index import (
     WindowsSearchIndexProvider,
     build_search_row_candidates,
@@ -1579,7 +1580,7 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
             blob[4:8] = (4096).to_bytes(4, "little")
             pf.write_bytes(bytes(blob))
 
-            hints = prefetch_header_hints(pf)
+            hints = prefetch_header_hints(bytes(blob))
 
             self.assertFalse(hints["binary_format_detected"])
             self.assertEqual(hints["prefetch_compression"]["format"], "windows-prefetch-mam")
@@ -4397,6 +4398,65 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
             self.assertTrue(rows)
             self.assertEqual(rows[0].details["parent_artifact_type"], "windows-search-db")
 
+    def test_locked_search_databases_are_inventoried_and_exports_still_collected(self) -> None:
+        from rapidtriage.core import collection_index
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            folder = root.joinpath("ProgramData", "Microsoft", "Search", "Data", "Applications", "Windows")
+            folder.mkdir(parents=True)
+            (folder / "Windows.edb").write_bytes(bytes(8192))
+            (folder / "Windows.db").write_bytes(b"SQLite format 3\x00" + bytes(84))
+            export = root / "windows-search-index.csv"
+            export.write_bytes(b"DocID,System.ItemPathDisplay\n1,C:\\Users\\u\\a.txt\n")
+            original = collection_index.open_content
+
+            def locked(path, *args, **kwargs):
+                if Path(path).name in {"Windows.edb", "Windows.db"}:
+                    raise PermissionError(13, "locked by SearchIndexer", str(path))
+                return original(path, *args, **kwargs)
+
+            with mock.patch.object(collection_index, "open_content", locked):
+                records = list(WindowsSearchIndexProvider().collect(root))
+
+        by_type = {record.artifact_type: record for record in records}
+        edb = by_type["windows-search-edb-file"].details
+        self.assertEqual(edb["source_hashes"], {})
+        self.assertEqual(edb["size"], 8192)
+        self.assertFalse(edb["ese_header"]["header_readable"])
+        self.assertEqual(edb["ese_native_catalog"]["errors"], ["source-unreadable"])
+        self.assertEqual(edb["ese_page_map"]["analysis_status"], "source-unreadable")
+        # WHY: the unreadable input is reported by a fixed status: no errno text and no host scratch path leaks into the artifact.
+        dumped = json.dumps([record.details for record in records], default=str)
+        for leaked in ("Errno", "No such file", "rapidtriage-source"):
+            self.assertNotIn(leaked, dumped)
+        database = by_type["windows-search-db"].details
+        self.assertEqual(database["source_hashes"], {})
+        self.assertFalse(database["sqlite_schema_inventory"]["opened_readonly"])
+        exported = [record for record in records if Path(record.path).name == export.name]
+        self.assertEqual(len(exported), 1)
+        self.assertEqual(exported[0].details["source_hashes"]["sha256"], hashlib.sha256(b"DocID,System.ItemPathDisplay\n1,C:\\Users\\u\\a.txt\n").hexdigest())
+
+    def test_search_export_keeps_rows_before_an_undecodable_byte(self) -> None:
+        import csv
+
+        lines = ["DocID,System.ItemPathDisplay", *(f"{index},C:\\Users\\u\\file{index}.txt" for index in range(3000))]
+        data = ("\n".join(lines) + "\n").encode("utf-8") + b"3000,C:\\Users\\u\\\xb0\xa1.txt\n"
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            export = root / "windows-search-index.csv"
+            export.write_bytes(data)
+            # WHY: expected rows are those a streaming UTF-8 reader of the file yields before the CP949 byte.
+            expected = []
+            with export.open("r", encoding="utf-8-sig", newline="") as handle:
+                with contextlib.suppress(UnicodeError):
+                    expected.extend(csv.DictReader(handle))
+            records = list(WindowsSearchIndexProvider().collect(root))
+        exported = [record for record in records if Path(record.path).name == export.name]
+        self.assertGreater(len(expected), 2000)
+        self.assertEqual(len(exported), len(expected))
+        self.assertEqual(exported[0].details["source_hashes"]["sha256"], hashlib.sha256(data).hexdigest())
+
     def test_registry_hive_reconstructs_native_key_and_value_links(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             hive_path = Path(tmp_dir) / "NTUSER.DAT"
@@ -4966,7 +5026,12 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
                 encoding="utf-16",
             )
 
-            records = [record for record in collect_reg_export(reg_path) if record.artifact_type == "registry-user-activity"]
+            lines = decode_export_bytes(reg_path.read_bytes()).splitlines()
+            records = [
+                record
+                for record in collect_reg_export(reg_path, lines, {"sha256": "0"})
+                if record.artifact_type == "registry-user-activity"
+            ]
 
             categories = {record.details["user_activity_category"] for record in records}
             self.assertIn("run-dialog-mru", categories)

@@ -6,10 +6,12 @@ import errno
 import hashlib
 import io
 import os
+import shutil
 import stat
 import sys
 import tempfile
 import threading
+import warnings
 import weakref
 from collections import Counter, deque
 from collections.abc import Callable, Iterator
@@ -21,7 +23,7 @@ from pathlib import Path
 from typing import BinaryIO, NamedTuple
 
 from .collect_engine import ENGINE_ENV, selected_module
-from .collection_scope import current_scope
+from .collection_scope import current_scope, evidence_scratch
 from .link_safe_walk import REPARSE_TAG_NAME_SURROGATE, info_is_link
 
 HEAD_BYTES = 4096
@@ -45,9 +47,104 @@ def scratch_directory(root: Path, scratch_parent: Path | None) -> Path | None:
         if candidate is None:
             continue
         path = Path(os.fsdecode(candidate)).resolve()
-        if not path.is_relative_to(real_root) and path.is_dir() and os.access(path, os.W_OK):
+        # WHY: os.path.isdir, not Path.is_dir: a candidate the analyst cannot traverse (EACCES) is
+        # skipped as unusable scratch space instead of failing the evidence collection at its start.
+        if not path.is_relative_to(real_root) and os.path.isdir(path) and os.access(path, os.W_OK):
             return path
     return None
+
+
+class ScratchSpaceError(OSError):
+    """A private copy or spool of evidence could not be written: no temporary directory outside the
+    evidence root, a full scratch disk, a file-size limit. A fault of the analyst's scratch space,
+    never of the evidence being read, which a collector must not record as unreadable or invalid."""
+
+    @classmethod
+    def of(cls, exc: OSError) -> ScratchSpaceError:
+        """``exc`` (raised writing scratch space) as a ``ScratchSpaceError`` keeping its errno; the
+        scratch file name stays on the cause, so the error's text names no host path."""
+        if isinstance(exc, cls):
+            return exc
+        error = cls(exc.errno or errno.EIO, exc.strerror or "private copy could not be written")
+        error.__cause__ = exc
+        return error
+
+
+def scratch_for(path: Path) -> str | None:
+    """Where a private copy of ``path`` may be written: the temporary directory the collection that
+    reads it chose outside its evidence root (``scratch_directory`` with the run's scratch parent, at
+    ``files.enable_evidence_path_cache`` or ``scratch_outside``), or, with nothing outside that root,
+    a ``private_scratch`` folder in the run's own output; never a temporary directory elsewhere on
+    the evidence volume.
+
+    ``None`` for a library caller that registered no evidence root at all (the platform default
+    applies). Raises ``ScratchSpaceError`` when the collection found neither for a path under its root.
+    """
+    scope = current_scope()
+    if scope is not None and scope.root is not None:
+        root, scratch = scope.root, scope.scratch
+    elif (registered := evidence_scratch.get()) is not None:
+        root, scratch = registered
+    else:
+        return None
+    # WHY: a copy of a private copy (a staged database opened as a SQLite snapshot) lies outside the
+    # root but is still evidence; it follows the same choice, never the platform default on the root.
+    if scratch is not None:
+        return str(scratch)
+    if Path(os.path.realpath(path)).is_relative_to(os.path.realpath(root)):
+        raise ScratchSpaceError(errno.ENOSPC, "No temporary directory outside the evidence root")
+    return None
+
+
+# WHY: evidence walks prune folders named like a run's output (``files.RUN_OUTPUT_DIR_PREFIX``), so
+# private copies kept in a run's output folder are never collected as evidence themselves.
+PRIVATE_SCRATCH_PREFIX = "rapidtriage-run-scratch-"
+
+
+def private_scratch(output_dir: Path | None) -> Path | None:
+    """A new private directory in a run's own output folder, for a collection with no temporary
+    directory outside its evidence root (a live ``/``, below which every volume is mounted). The run
+    writes its outputs there already, so this adds no new location on the evidence volume. ``None``
+    without an output folder or when it cannot be created (the collection then reports scratch
+    faults). The caller removes it with ``remove_private_scratch``."""
+    if output_dir is None:
+        return None
+    try:
+        return Path(tempfile.mkdtemp(prefix=PRIVATE_SCRATCH_PREFIX, dir=output_dir))
+    except OSError:
+        return None
+
+
+def remove_private_scratch(directory: Path) -> None:
+    """Delete a ``private_scratch`` directory; one that cannot be removed is reported by path."""
+    try:
+        shutil.rmtree(directory)
+    except OSError as exc:
+        warnings.warn(
+            f"Private scratch directory could not be removed: {directory}: {exc}", RuntimeWarning, stacklevel=2
+        )
+
+
+@contextmanager
+def scratch_outside(
+    root: Path, scratch_parent: Path | None = None, output_dir: Path | None = None
+) -> Iterator[None]:
+    """Keep the enclosed collection's private copies of evidence under ``root`` off that root, as a
+    rooted run scope does: a run that already chose its scratch space keeps that choice. A caller
+    with its own ``output_dir`` falls back to a ``private_scratch`` directory there."""
+    scope = current_scope()
+    if scope is not None and scope.root is not None:
+        yield
+        return
+    scratch = scratch_directory(root, scratch_parent)
+    owned = private_scratch(output_dir) if scratch is None else None
+    token = evidence_scratch.set((root, scratch or owned))
+    try:
+        yield
+    finally:
+        evidence_scratch.reset(token)
+        if owned is not None:
+            remove_private_scratch(owned)
 
 
 def _worker_count() -> int:

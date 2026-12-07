@@ -7,12 +7,14 @@ import { type Command, KEY_MAP } from "../../contracts/command";
 import type { MarkAction, ViewerTarget } from "../../contracts/viewer";
 import { citationDisabledReason } from "../case/caseLink";
 import { MARK_LABELS, MARK_ORDER, markDisabledReason } from "./citation";
+import { isIndexedDocument } from "./fileSource";
 import { REASONS } from "./modes";
 
 export const NO_TARGET_REASON = "뷰어에 표시된 행이 없습니다.";
 
 export interface ViewerController {
   getTarget(): ViewerTarget | null;
+  sourceReason(): string | undefined;
   openOriginal(): Promise<void>;
   copyHash(): Promise<void>;
   copyPath(): Promise<void>;
@@ -39,6 +41,9 @@ export const VIEWER_COMMAND_IDS = {
   mark: (action: MarkAction) => `viewer.mark.${action}`,
 } as const;
 
+/** WHY: The feature map and toolbar must agree on which verdicts are not in the viewer menu. */
+export const HEADER_VERDICTS: readonly string[] = ["relevant", "needs-review", "excluded", "bookmark"];
+
 /** Emitted by "같은 출처의 다른 행"; handled by the grid/tree streams. */
 export const ROWS_FOR_SOURCE_COMMAND = "navigate.rows-for-source";
 
@@ -49,13 +54,19 @@ export function buildViewerCommands(controller: ViewerController): Command[] {
     if (!target) return NO_TARGET_REASON;
     return target.sourcePath ? undefined : REASONS.noPath;
   };
+  const needsAvailableSource = () => {
+    const target = controller.getTarget();
+    if (!target) return NO_TARGET_REASON;
+    if (!target.sourcePath && !isIndexedDocument(target)) return REASONS.noPath;
+    return target.isDirectory ? REASONS.directory : controller.sourceReason();
+  };
   const commands: Command[] = [
     {
       id: VIEWER_COMMAND_IDS.openOriginal,
       label: "원본 열기",
       group: "viewer",
       icon: "external",
-      disabledReason: needsPath,
+      disabledReason: needsAvailableSource,
       run: () => controller.openOriginal(),
     },
     {
@@ -63,7 +74,7 @@ export function buildViewerCommands(controller: ViewerController): Command[] {
       label: "해시 복사 (SHA-256)",
       group: "viewer",
       icon: "hash",
-      disabledReason: needsPath,
+      disabledReason: needsAvailableSource,
       run: () => controller.copyHash(),
     },
     {
@@ -118,7 +129,7 @@ export function buildViewerCommands(controller: ViewerController): Command[] {
       label: `표시: ${MARK_LABELS[action]}`,
       group: "review",
       icon: action === "bookmark" ? "bookmark" : "flag",
-      disabledReason: () => markDisabledReason(controller.getTarget(), action),
+      disabledReason: () => markDisabledReason(controller.getTarget(), action) ?? controller.sourceReason(),
       run: () => controller.mark(action),
     });
   }

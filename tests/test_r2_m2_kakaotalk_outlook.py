@@ -28,7 +28,10 @@ from rapidtriage.artifacts.kakaotalk_messages import (
     derive_deviceinfo_pragmas,
     gather_key_material,
 )
-from rapidtriage.artifacts.kakaotalk_windows import KakaoTalkWindowsProvider
+from rapidtriage.artifacts.kakaotalk_windows import (
+    KakaoTalkWindowsProvider,
+    StagedDatabase,
+)
 from rapidtriage.cli import main
 from rapidtriage.core.aes_cbc import aes_cbc_decrypt, aes_cbc_encrypt
 from rapidtriage.core.doc_text import _aes_cbc_decrypt
@@ -383,12 +386,12 @@ class R2FixKakaoTests(unittest.TestCase):
             memory = root / "memory.raw"
             memory.write_bytes(b"RAM")
             with (
-                mock.patch.object(kakaotalk_messages, "compute_hashes", side_effect=PermissionError(13, "locked")),
+                mock.patch.object(kakaotalk_messages, "hash_stream", side_effect=PermissionError(13, "locked")),
                 mock.patch.object(kakaotalk_messages, "scan_pk_candidates_from_file", side_effect=OSError("locked")),
             ):
                 rows = [record.to_dict() for record in kakaotalk_messages.collect_kakaotalk_message_rows(
                     root,
-                    app_databases=list(root.rglob("chatLogs_*.edb")),
+                    app_databases={path: StagedDatabase(path, {}) for path in root.rglob("chatLogs_*.edb")},
                     registry_paths=list(root.rglob("*.reg")),
                     memory_paths=[memory],
                     has_traces=True,
@@ -714,7 +717,6 @@ class R2FixEmailTests(unittest.TestCase):
         self.assertEqual(len(calls), 1)  # the tool never ran without free space
 
     def test_m9_container_is_hashed_once(self) -> None:
-        from rapidtriage.artifacts import email as email_module
         from rapidtriage.artifacts import email_external, email_pst
         from rapidtriage.core.hash_cache import compute_hashes_fresh
 
@@ -728,7 +730,6 @@ class R2FixEmailTests(unittest.TestCase):
             root = Path(tmp)
             (root / "alice.pst").write_bytes(PST_HEADER)
             with (
-                mock.patch.object(email_module, "compute_hashes", counting),
                 mock.patch.object(email_pst, "compute_hashes", counting),
                 mock.patch.object(email_external, "compute_hashes", counting),
                 mock.patch.object(email_pst.shutil, "which", no_tools),

@@ -53,7 +53,10 @@ export function buildTreeCommands(runId: string | null, model: TreeModelNode[]):
     group: "navigate",
     disabledReason: (ctx) => (ctx.runId ? undefined : NO_CASE),
     run: () => {
-      document.querySelector<HTMLElement>("[role='tree'] [role='treeitem'][tabindex='0']")?.focus();
+      // WHY: The palette restores focus as it closes; focus the evidence tree after that cleanup.
+      window.requestAnimationFrame(() => {
+        document.querySelector<HTMLElement>("[role='tree'] [role='treeitem'][tabindex='0']")?.focus();
+      });
     },
   });
   return commands;

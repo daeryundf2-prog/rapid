@@ -16,9 +16,11 @@ import subprocess
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 
+from ..core.collection_index import ChangedDuringCollectionError, ScratchSpaceError
 from ..core.models import ArtifactRecord
+from ..core.source_bytes import changed_source_record, scratch_failure_record
 from ..core.submission import compute_hashes
-from .kakaotalk_windows import companion_files, inspect_sqlite_database
+from .kakaotalk_windows import companion_files, inspect_sqlite_database, stage_database
 from .windows.common import build_forensic_review, open_sqlite_snapshot
 
 PARSER_VERSION = "kakaotalk-macos-db-inventory-v2"
@@ -84,7 +86,15 @@ class KakaoTalkMacOsProvider:
         candidate_roots = list(iter_kakaotalk_macos_candidate_roots(root))
         records: list[ArtifactRecord] = []
         for db_path in iter_kakaotalk_macos_databases(candidate_roots):
-            records.append(collect_kakaotalk_macos_database(db_path, root=root))
+            try:
+                records.append(collect_kakaotalk_macos_database(db_path, root=root))
+            except ChangedDuringCollectionError as error:
+                # WHY: the changed evidence file may be the database or one of its WAL/SHM companions.
+                yield changed_source_record(self.name, Path(error.filename).resolve())
+            except ScratchSpaceError as error:
+                # WHY: only this database's rows are lost to the scratch fault; the other databases'
+                # rows and digests are still exact.
+                yield scratch_failure_record(self.name, db_path, error)
         yield from records
         summary = build_kakaotalk_macos_summary(root, candidate_roots, records)
         if summary is not None:
@@ -234,16 +244,17 @@ def is_kakaotalk_macos_database_path(path: Path) -> bool:
 
 
 def collect_kakaotalk_macos_database(path: Path, *, root: Path) -> ArtifactRecord:
-    sqlite_meta = inspect_sqlite_database(path)
-    identity_context = build_kakaotalk_macos_identity_context(path)
-    sqlite_analysis = analyze_kakaotalk_macos_sqlite(path, sqlite_meta, identity_context=identity_context)
+    # WHY: one read into a private copy: the digest, size and every analysis describe the same bytes.
+    with stage_database(path) as staged:
+        sqlite_meta = inspect_sqlite_database(staged.copy)
+        identity_context = build_kakaotalk_macos_identity_context(path)
+        sqlite_analysis = analyze_kakaotalk_macos_sqlite(
+            path, sqlite_meta, identity_context=identity_context, database=staged.copy
+        )
+        size = staged.copy.stat().st_size
     role = classify_kakaotalk_macos_db_role(path, sqlite_analysis)
     companions = companion_files(path)
-    source_hashes = compute_hashes(path)
-    try:
-        size = path.stat().st_size
-    except OSError:
-        size = 0
+    source_hashes = staged.hashes
     report_grade = {
         "report_grade_ready": False,
         "status": "macos-kakaotalk-db-inventory-validation-required",
@@ -325,7 +336,10 @@ def analyze_kakaotalk_macos_sqlite(
     sqlite_meta: Mapping[str, object],
     *,
     identity_context: Mapping[str, object] | None = None,
+    database: Path,
 ) -> dict[str, object]:
+    """Openability and schema of the database at ``path``, read from ``database`` (its private copy, or
+    ``path`` itself)."""
     analysis: dict[str, object] = {
         "db_opened": sqlite_meta.get("open_status") == "opened-read-only",
         "db_access_status": sqlite_meta.get("open_status") or "unknown",
@@ -341,7 +355,7 @@ def analyze_kakaotalk_macos_sqlite(
     if sqlite_meta.get("open_status") != "opened-read-only":
         if not sqlite_meta.get("sqlite_header"):
             analysis["db_access_status"] = "encrypted-or-custom-store-validation-required"
-            probe = probe_kakaotalk_macos_sqlcipher(path, identity_context or {})
+            probe = probe_kakaotalk_macos_sqlcipher(path, identity_context or {}, database=database)
             analysis["sqlcipher_probe"] = build_sqlcipher_probe_summary(probe)
             if probe.get("opened"):
                 analysis["db_opened"] = True
@@ -352,7 +366,7 @@ def analyze_kakaotalk_macos_sqlite(
                 analysis["schema_samples"] = probe.get("schema_samples") or []
         return analysis
     try:
-        with open_sqlite_snapshot(path) as connection:
+        with open_sqlite_snapshot(database) as connection:
             table_names = [
                 str(row[0])
                 for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").fetchall()
@@ -745,7 +759,10 @@ def derive_kakaotalk_macos_secure_key(user_id: int, uuid: str) -> str:
     return derived.hex()
 
 
-def probe_kakaotalk_macos_sqlcipher(path: Path, identity_context: Mapping[str, object]) -> dict[str, object]:
+def probe_kakaotalk_macos_sqlcipher(
+    path: Path, identity_context: Mapping[str, object], *, database: Path
+) -> dict[str, object]:
+    """Key candidates come from the location of ``path``; the tables are read from ``database``."""
     tool = shutil.which("sqlcipher") or ""
     candidates = sqlcipher_key_candidates(path, identity_context)
     match_count = int(identity_context.get("derived_database_name_match_count") or 0)
@@ -767,12 +784,12 @@ def probe_kakaotalk_macos_sqlcipher(path: Path, identity_context: Mapping[str, o
         return probe
     for candidate in candidates:
         for compatibility in (3, 4):
-            table_names = sqlcipher_table_names(tool, path, candidate["key"], compatibility)
+            table_names = sqlcipher_table_names(tool, database, candidate["key"], compatibility)
             if table_names is None:
                 continue
             schema_samples, message_candidates, row_total = sqlcipher_schema_and_message_counts(
                 tool,
-                path,
+                database,
                 candidate["key"],
                 compatibility,
                 table_names,
@@ -1104,7 +1121,9 @@ def run_kakaotalk_macos_report(
     for db_path in database_paths:
         sqlite_meta = inspect_sqlite_database(db_path)
         identity_context = build_kakaotalk_macos_identity_context(db_path)
-        analysis = analyze_kakaotalk_macos_sqlite(db_path, sqlite_meta, identity_context=identity_context)
+        analysis = analyze_kakaotalk_macos_sqlite(
+            db_path, sqlite_meta, identity_context=identity_context, database=db_path
+        )
         source_hashes = compute_hashes(db_path)
         db_entry: dict[str, object] = {
             "source_path": str(db_path.resolve()),

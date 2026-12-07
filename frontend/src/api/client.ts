@@ -108,7 +108,9 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
     throw new ApiError(errorMessageFromDetail(raw), response.status, raw);
   }
   const contentType = response.headers.get("content-type") || "";
-  return (contentType.includes("application/json") ? response.json() : response.text()) as Promise<T>;
+  return (
+    response.status !== 204 && contentType.includes("application/json") ? response.json() : response.text()
+  ) as Promise<T>;
 }
 
 /**

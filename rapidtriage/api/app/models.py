@@ -79,6 +79,7 @@ class SampleCaseRunRequest(BaseModel):
 class BookmarkCreateRequest(BaseModel):
     source: str = Field(..., min_length=1)
     pointer: str = Field(..., min_length=1)
+    search_build: str | None = Field(default=None, pattern=r"^[0-9a-f]{16}$")
     bookmark_id: str | None = None
     tag: str | None = None
     tags: list[str] | None = None

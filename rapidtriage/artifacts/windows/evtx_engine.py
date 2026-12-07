@@ -28,6 +28,8 @@ from typing import Any
 
 from ...core.native_engines import (
     AUTO,
+    loaded_build_sha256,
+    record_native_producer,
     requested_engine,
     stale_build_problem,
     warn_auto_fallback,
@@ -156,7 +158,8 @@ class EvtxEngineSelection:
 
     def file_row_fields(self, native_stats: Mapping[str, int]) -> dict[str, object]:
         """eventlog-file provenance; empty when the Python engine runs as requested (rows unchanged).
-        A fallback's notice is logged, not recorded here (rows do not depend on the installed builds)."""
+        A fallback's notice is logged, not recorded here (rows do not depend on the installed builds).
+        A file the Rust engine decoded names its build as a producer of the output being written."""
         if self.native_module is None and not self.notice_ko:
             return {}
         fields: dict[str, object] = {
@@ -164,6 +167,7 @@ class EvtxEngineSelection:
             "native_evtx_engine_requested": self.requested,
         }
         if self.native_module is not None:
+            record_native_producer("evtx", loaded_build_sha256(self.native_module))
             fields.update(python_fallback_fields(native_stats))
         return fields
 

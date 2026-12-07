@@ -9,6 +9,7 @@ import { CommandButton } from "../commands/CommandButton";
 import { registerCommand, resetCommandRegistry } from "../commands/registry";
 import { KEY_MAP } from "../contracts/command";
 import { registerCaseCommands } from "../features/case/commands";
+import { buildTreeCommands } from "../features/tree/commands";
 import { resetAppStore, useAppStore } from "../state/store";
 import { CommandPalette } from "./CommandPalette";
 import { HelpOverlay } from "./HelpOverlay";
@@ -123,6 +124,27 @@ describe("CommandPalette", () => {
     expect(document.activeElement).toBe(opener);
   });
 
+  it.each(["keyboard", "pointer"])("focuses the active tree item via palette %s", async (method) => {
+    useAppStore.getState().navigate({ runId: "r1", collection: "files" });
+    setup();
+    const tree = document.createElement("ul");
+    tree.setAttribute("role", "tree");
+    const item = document.createElement("li");
+    item.setAttribute("role", "treeitem");
+    item.tabIndex = 0;
+    tree.append(item);
+    document.body.append(tree);
+    act(() => {
+      for (const command of buildTreeCommands("r1", [])) registerCommand(command);
+    });
+    fireEvent.change(input(), { target: { value: "tree.focus" } });
+    if (method === "keyboard") fireEvent.keyDown(input(), { key: "Enter" });
+    else fireEvent.click(screen.getByRole("option", { name: "탐색 트리로 포커스 이동" }));
+
+    await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
+    expect(document.activeElement).toBe(item);
+  });
+
   it("keeps disabled commands visible with their reason and does not run them", () => {
     setup();
     fireEvent.change(input(), { target: { value: "런 취소" } });
@@ -186,7 +208,7 @@ describe("HelpOverlay", () => {
 it("exposes the mapped command selector after palette filtering", async () => {
   const { commandFeatures } = await import("../../scripts/feature-map-commands");
   const feature = commandFeatures()["command.app.theme.toggle"];
-  if (!feature) throw new Error("Theme command missing from the console feature map");
+  if (!feature || !("testId" in feature.selector)) throw new Error("Theme palette selector missing");
   const { theme } = setup();
   fireEvent.change(input(), { target: { value: "테마" } });
   const option = screen.getByTestId(feature.selector.testId);
@@ -203,7 +225,7 @@ it("resolves both data-dependent command selectors in a palette with a typed dat
   fireEvent.change(input(), { target: { value: "2026-04-18" } });
   for (const key of ["search.query", "timeline.jump"]) {
     const feature = features[`command.${key}`];
-    if (!feature) throw new Error(`Missing palette command feature: ${key}`);
+    if (!feature || !("testId" in feature.selector)) throw new Error(`Missing palette selector: ${key}`);
     expect(screen.getByTestId(feature.selector.testId).getAttribute("role")).toBe("option");
   }
 });

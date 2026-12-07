@@ -43,7 +43,9 @@ from .viewer_core import (
 )
 
 
-def build_hex_preview(source_path: Path, *, run_id: str | None = None) -> dict[str, object]:
+def build_hex_preview(
+    source_path: Path, *, run_id: str | None = None, source_query: str | None = None
+) -> dict[str, object]:
     try:
         with source_path.open("rb") as handle:
             data = handle.read(HEX_PREVIEW_MAX_BYTES + 1)
@@ -57,7 +59,9 @@ def build_hex_preview(source_path: Path, *, run_id: str | None = None) -> dict[s
     preview = data[:HEX_PREVIEW_MAX_BYTES]
     preview_hashes = compute_hashes_for_bytes(preview)
     rows = build_hex_rows(preview)
-    range_profile = hex_range_citation_profile(run_id=run_id, source_path=source_path, preview=preview)
+    range_profile = hex_range_citation_profile(
+        run_id=run_id, source_path=source_path, preview=preview, source_query=source_query,
+    )
     preview_manifest = build_hex_preview_manifest(
         source_path=source_path,
         rows=rows,
@@ -191,11 +195,13 @@ def build_hex_rows(data: bytes, *, base_offset: int = 0) -> list[dict[str, objec
     return rows
 
 
-def hex_range_citation_profile(*, run_id: str | None, source_path: Path, preview: bytes) -> dict[str, object]:
+def hex_range_citation_profile(
+    *, run_id: str | None, source_path: Path, preview: bytes, source_query: str | None = None
+) -> dict[str, object]:
     default_length = min(len(preview), 256)
-    quoted_path = quote(str(source_path))
+    query = source_query if source_query is not None else f"path={quote(str(source_path))}"
     default_export_url = (
-        f"/api/runs/{run_id}/source-hex-range?path={quoted_path}&offset=0&length={default_length}"
+        f"/api/runs/{run_id}/source-hex-range?{query}&offset=0&length={default_length}"
         if run_id and default_length
         else None
     )

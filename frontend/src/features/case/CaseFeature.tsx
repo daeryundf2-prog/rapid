@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { announce } from "../../a11y";
 import { getReviewCounts } from "../../api/caseDb";
+import { useRunOutputsReady } from "../../api/runsProgress";
 import { useRunLive } from "../tree/adapter";
 import { useTreeCommands } from "../tree/commands";
 import { useCaseLinks, useRunCaseLink } from "./caseLink";
@@ -30,6 +31,7 @@ const ReportDialog = lazyFeature(() => import("./ReportDialog").then((m) => m.Re
  */
 export function CaseFeature({ runId }: { runId: string | null }) {
   const live = useRunLive(runId);
+  const outputsReady = useRunOutputsReady(runId);
   const open = useCaseDialogs((s) => s.open);
   const deleteRunId = useCaseDialogs((s) => s.deleteRunId);
   const notice = useCaseDialogs((s) => s.notice);
@@ -39,7 +41,7 @@ export function CaseFeature({ runId }: { runId: string | null }) {
   const review = useQuery({
     queryKey: ["review-counts", runId],
     queryFn: () => getReviewCounts(runId as string),
-    enabled: Boolean(runId),
+    enabled: outputsReady,
     retry: false,
   });
   const reportCandidates = review.data?.report_candidates;

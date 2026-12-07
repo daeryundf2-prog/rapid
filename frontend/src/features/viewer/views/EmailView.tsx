@@ -3,6 +3,7 @@ import {
   type EmailAttachmentPackage,
   type EmailMessage,
   fetchEmailAttachment,
+  type SourceAddress,
   type SourcePreview,
 } from "../../../api/viewer";
 import { errorText } from "../useAsync";
@@ -18,6 +19,7 @@ function formatBytes(value: number | undefined): string {
 
 interface EmailViewProps {
   runId: string;
+  readonly source?: SourceAddress;
   preview: SourcePreview;
   terms: string[];
   onCopy: (text: string, sentence: string) => void;
@@ -29,7 +31,14 @@ interface EmailViewProps {
   selection?: { message: EmailMessage } | { reason: string };
 }
 
-export function EmailView({ runId, preview, terms, onCopy, selection }: EmailViewProps) {
+export function EmailView({
+  runId,
+  preview,
+  source = preview.path,
+  terms,
+  onCopy,
+  selection,
+}: EmailViewProps) {
   const email = preview.email || {};
   const messages = email.messages || [];
   const diagnostics = email.parse_diagnostics || {};
@@ -52,7 +61,7 @@ export function EmailView({ runId, preview, terms, onCopy, selection }: EmailVie
   const loadPackage = async (messageIndex: number, attachmentIndex: number) => {
     const key = `${messageIndex}:${attachmentIndex}`;
     try {
-      const pkg = await fetchEmailAttachment(runId, preview.path, messageIndex, attachmentIndex);
+      const pkg = await fetchEmailAttachment(runId, source, messageIndex, attachmentIndex);
       setPackages((current) => ({ ...current, [key]: pkg }));
       const citation = pkg.copy_safe_citation?.text;
       if (citation) onCopy(citation, "첨부 인용을 복사했습니다.");

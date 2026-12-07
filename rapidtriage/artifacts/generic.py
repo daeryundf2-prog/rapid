@@ -2,22 +2,25 @@ from __future__ import annotations
 
 import contextlib
 import datetime as dt
+import io
 import json
 import mmap
 import re
 import sqlite3
 import struct
+import tempfile
 import zipfile
 import zlib
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Generator, Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 from xml.etree import ElementTree as ET
 from zipfile import ZipInfo
 
+from ..core import collection_index
 from ..core.models import ArtifactRecord
 from ..core.safe_xml import UnsafeXmlError, safe_xml_fromstring
-from ..core.sqlite_snapshot import open_sqlite_snapshot
-from ..core.submission import compute_hashes
+from ..core.source_bytes import read_or_refuse_hashes, scratch_failure_record
+from ..core.sqlite_snapshot import database_hashes, open_sqlite_snapshot
 from ._shared import read_prefix, sha256_text
 from ._walk import sorted_evidence_files
 
@@ -27,6 +30,7 @@ STICKY_NOTE_RECOVERY_SCAN_BYTES = 8 * 1024 * 1024
 STICKY_NOTE_RECOVERY_LIMIT = 40
 LARGE_FILE_HASH_DEFER_BYTES = 64 * 1024 * 1024
 DESKTOP_AI_TABLE_LIMIT = 20
+DESKTOP_AI_SQLITE_SUFFIXES = {".sqlite", ".sqlite3", ".db"}
 DESKTOP_AI_MESSAGE_ROW_LIMIT = 200
 DESKTOP_AI_MESSAGE_TABLE_LIMIT = 5
 EMAIL_RE = re.compile(r"(?i)\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b")
@@ -185,7 +189,14 @@ def collect_archive_inventory(root: Path) -> Iterable[ArtifactRecord]:
         if path.suffix.lower() not in ARCHIVE_SUFFIXES:
             continue
         stat_result = safe_stat(path)
-        profile = archive_inventory_profile(path)
+        data, source_hashes = yield from read_document_source(path)
+        if not source_hashes:
+            continue
+        scratch_error = None
+        try:
+            profile = archive_inventory_profile(path, path if data is None else data)
+        except collection_index.ScratchSpaceError as exc:
+            profile, scratch_error = scratch_unavailable_archive_profile(path), exc
         risk_flags = archive_risk_flags(profile)
         yield ArtifactRecord(
             provider=GenericDocumentArtifactProvider.name,
@@ -196,7 +207,7 @@ def collect_archive_inventory(root: Path) -> Iterable[ArtifactRecord]:
                 "parser": "archive-file-inventory",
                 "parser_version": PARSER_VERSION,
                 "source_path": str(path.resolve()),
-                "source_hashes": safe_source_hashes(path),
+                "source_hashes": source_hashes,
                 "source_size": stat_result.get("size", 0),
                 "source_file_mtime": stat_result.get("modified_at", ""),
                 "archive_format": archive_format_hint(path),
@@ -219,15 +230,34 @@ def collect_archive_inventory(root: Path) -> Iterable[ArtifactRecord]:
                 "risk_flags": risk_flags,
             },
         )
+        if scratch_error is not None:
+            yield scratch_failure_record(GenericDocumentArtifactProvider.name, path, scratch_error)
 
 
-def archive_inventory_profile(path: Path) -> dict[str, object]:
+def scratch_unavailable_archive_profile(path: Path) -> dict[str, object]:
+    """Inventory profile of an archive whose private copy for its lister could not be written: nothing
+    listed, the fault named as the analyst's scratch space, never as a damaged archive header."""
+    return {
+        "profile_version": "archive-inventory-profile-v1",
+        "analysis_status": "scratch-unavailable",
+        "format_hint": archive_format_hint(path),
+        "entry_count": 0,
+        "sample_entries": [],
+        "validation_guidance": (
+            "증거 루트 밖 임시 공간에 사본을 쓰지 못해 목록을 만들지 못했습니다(증거 파일 결함 아님). "
+            "출력 드라이브의 여유 공간을 확보한 뒤 다시 수집하세요."
+        ),
+    }
+
+
+def archive_inventory_profile(path: Path, source: Path | bytes) -> dict[str, object]:
+    """Inventory of the archive ``path`` parsed from ``source`` (its already-read bytes, or ``path`` itself)."""
     if path.suffix.lower() in EXTENDED_ARCHIVE_FORMATS:
-        return extended_archive_profile(path, EXTENDED_ARCHIVE_FORMATS[path.suffix.lower()])
+        return extended_archive_profile(path, source, EXTENDED_ARCHIVE_FORMATS[path.suffix.lower()])
     if path.suffix.lower() != ".zip":
-        return archive_metadata_only_profile(path)
+        return archive_metadata_only_profile(path, source)
     try:
-        with zipfile.ZipFile(path) as archive:
+        with zipfile.ZipFile(io.BytesIO(source) if isinstance(source, bytes) else source) as archive:
             entries = archive.infolist()
     except (OSError, zipfile.BadZipFile):
         return {
@@ -296,14 +326,20 @@ EXTENDED_ARCHIVE_NOTES = {
 }
 
 
-def extended_archive_profile(path: Path, fmt: str) -> dict[str, object]:
-    """Archive inventory profile of an EGG / ALZ / ISO 9660 file (R5 L3); a corrupt file is isolated."""
+def extended_archive_profile(path: Path, source: Path | bytes, fmt: str) -> dict[str, object]:
+    """Archive inventory profile of an EGG / ALZ / ISO 9660 file (R5 L3); a corrupt file is isolated.
+
+    ``ScratchSpaceError`` (the lister's private copy could not be written) propagates: it is no
+    fact about the archive, and the caller reports it as a scratch fault."""
     from ..core.egg_archive import list_alz, list_egg
     from ..core.iso9660 import list_iso
 
     readers = {"egg": list_egg, "alz": list_alz, "iso9660": list_iso}
     try:
-        listing = readers[fmt](path)
+        with source_file(path, source) as listed:
+            listing = readers[fmt](listed)
+    except collection_index.ScratchSpaceError:
+        raise
     except (ValueError, OSError, EOFError, struct.error) as exc:
         return {
             "profile_version": "archive-inventory-profile-v1",
@@ -382,8 +418,8 @@ def extended_archive_profile(path: Path, fmt: str) -> dict[str, object]:
     return profile
 
 
-def archive_metadata_only_profile(path: Path) -> dict[str, object]:
-    signature = read_prefix(path, 8).hex()
+def archive_metadata_only_profile(path: Path, source: Path | bytes) -> dict[str, object]:
+    signature = source_head(source, 8).hex()
     return {
         "profile_version": "archive-inventory-profile-v1",
         "analysis_status": "archive-metadata-only",
@@ -551,14 +587,21 @@ def zip_datetime_to_iso(value: Sequence[int]) -> str:
 def collect_document_metadata_risk(root: Path) -> Iterable[ArtifactRecord]:
     for path in sorted_evidence_files(root):
         suffix = path.suffix.lower()
-        if path.name.startswith("~$") and suffix in OFFICE_LOCK_SUFFIXES:
-            lock_record = document_lock_owner_record(path)
+        lock_file = path.name.startswith("~$") and suffix in OFFICE_LOCK_SUFFIXES
+        if not lock_file and suffix not in DOCUMENT_METADATA_SUFFIXES:
+            continue
+        data, source_hashes = yield from read_document_source(path)
+        if not source_hashes:
+            continue
+        source = path if data is None else data
+        if lock_file:
+            lock_record = document_lock_owner_record(path, source, source_hashes)
             if lock_record is not None:
                 yield lock_record
                 continue
         if suffix not in DOCUMENT_METADATA_SUFFIXES:
             continue
-        profile = document_metadata_profile(path)
+        profile = document_metadata_profile(path, source)
         if profile.get("analysis_status") in {"not-a-zip-document", "unrecognized-document-container"}:
             continue
         yield ArtifactRecord(
@@ -570,7 +613,7 @@ def collect_document_metadata_risk(root: Path) -> Iterable[ArtifactRecord]:
                 "parser": "document-metadata-risk",
                 "parser_version": PARSER_VERSION,
                 "source_path": str(path.resolve()),
-                "source_hashes": safe_source_hashes(path),
+                "source_hashes": source_hashes,
                 "document_family": profile.get("document_family", ""),
                 "container_format": profile.get("container_format", ""),
                 **document_top_level_fields(profile),
@@ -599,15 +642,16 @@ def collect_sticky_notes(root: Path) -> Iterable[ArtifactRecord]:
         yield from collect_sticky_notes_sqlite(path)
 
 
-def document_metadata_profile(path: Path) -> dict[str, object]:
+def document_metadata_profile(path: Path, source: Path | bytes) -> dict[str, object]:
+    """Metadata and risk profile of the document ``path`` parsed from ``source`` (its read bytes, or ``path``)."""
     suffix = path.suffix.lower()
-    head = read_prefix(path, 1024)
+    head = source_head(source, 1024)
     if head.startswith(CFB_MAGIC):
-        return ole_document_profile(path, suffix)
+        return ole_document_profile(source, suffix)
     if b"%PDF-" in head:
-        return pdf_document_profile(path)
+        return pdf_document_profile(source)
     if head.startswith(b"PK"):
-        return zip_document_profile(path, suffix)
+        return zip_document_profile(source, suffix)
     if head.startswith(b"HWP Document File V3"):
         return {
             "profile_version": "document-metadata-risk-profile-v2",
@@ -625,10 +669,10 @@ def document_metadata_profile(path: Path) -> dict[str, object]:
     return {"analysis_status": "not-a-zip-document", "document_family": suffix.lstrip(".")}
 
 
-def zip_document_profile(path: Path, suffix: str) -> dict[str, object]:
+def zip_document_profile(source: Path | bytes, suffix: str) -> dict[str, object]:
     encryption: dict[str, object] = {}
     try:
-        with zipfile.ZipFile(path) as archive:
+        with zipfile.ZipFile(io.BytesIO(source) if isinstance(source, bytes) else source) as archive:
             names = set(archive.namelist())
             if suffix in {".docx", ".xlsx", ".pptx", ".docm", ".xlsm", ".pptm"} or "[Content_Types].xml" in names:
                 props = extract_ooxml_properties(archive, names)
@@ -1189,10 +1233,10 @@ def property_set_metadata(sections: Sequence[Mapping[int, object]], pid_map: Map
     return metadata
 
 
-def ole_document_profile(path: Path, suffix: str) -> dict[str, object]:
+def ole_document_profile(source: Path | bytes, suffix: str) -> dict[str, object]:
     family = suffix.lstrip(".")
     try:
-        with path.open("rb") as handle, mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ) as data:
+        with mapped_source(source) as data:
             compound = CompoundFile(data)
             return ole_profile_from_compound(compound, family)
     except (OSError, ValueError, struct.error) as exc:
@@ -1392,9 +1436,9 @@ PDF_OBJSTM_MAX_BYTES = 64 * 1024 * 1024
 PDF_XREF_ROW_RE = re.compile(rb"\d{10} \d{5} [nf]")
 
 
-def pdf_document_profile(path: Path) -> dict[str, object]:
+def pdf_document_profile(source: Path | bytes) -> dict[str, object]:
     try:
-        with path.open("rb") as handle, mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ) as data:
+        with mapped_source(source) as data:
             return pdf_profile_from_bytes(data)
     except (OSError, ValueError) as exc:
         return {
@@ -1758,8 +1802,8 @@ def pdf_date_to_iso(value: str) -> str:
     return moment.isoformat()
 
 
-def document_lock_owner_record(path: Path) -> ArtifactRecord | None:
-    data = read_prefix(path, 4096)
+def document_lock_owner_record(path: Path, source: Path | bytes, source_hashes: Mapping[str, str]) -> ArtifactRecord | None:
+    data = source_head(source, 4096)
     owner = parse_office_lock_owner(data)
     if not owner:
         return None
@@ -1774,7 +1818,7 @@ def document_lock_owner_record(path: Path) -> ArtifactRecord | None:
             "parser": "office-owner-lock-file",
             "parser_version": PARSER_VERSION,
             "source_path": str(path.resolve()),
-            "source_hashes": safe_source_hashes(path),
+            "source_hashes": dict(source_hashes),
             "source_size": stat_result.get("size", 0),
             "source_file_mtime": stat_result.get("modified_at", ""),
             "lock_format": owner["lock_format"],
@@ -1901,15 +1945,22 @@ def document_metadata_risk_flags(
 
 
 def collect_sticky_notes_sqlite(path: Path) -> Iterable[ArtifactRecord]:
-    source_hashes = safe_source_hashes(path)
-    # Evidence SQLite is only ever read from a private snapshot copy
-    # (immutable working copy), never opened in place.
+    # WHY: Evidence SQLite is only ever read from a private snapshot copy
+    # (immutable working copy), never opened in place. Rows cite that copy's digest.
+    provenance: dict[str, object] = {}
     snapshot_stack = contextlib.ExitStack()
     try:
-        connection = snapshot_stack.enter_context(open_sqlite_snapshot(path.resolve()))
+        connection = snapshot_stack.enter_context(open_sqlite_snapshot(path.resolve(), provenance=provenance))
         connection.row_factory = sqlite3.Row
+    except collection_index.ScratchSpaceError as exc:
+        snapshot_stack.close()
+        yield scratch_failure_record(GenericDocumentArtifactProvider.name, path, exc)
+        return
     except sqlite3.Error as exc:
         snapshot_stack.close()
+        _data, source_hashes = yield from read_document_source(path)
+        if not source_hashes:
+            return
         yield ArtifactRecord(
             provider=GenericDocumentArtifactProvider.name,
             artifact_type="sticky-note-db-unreadable",
@@ -1928,6 +1979,7 @@ def collect_sticky_notes_sqlite(path: Path) -> Iterable[ArtifactRecord]:
             },
         )
         return
+    source_hashes = database_hashes(provenance)
     with snapshot_stack:
         tables = sticky_note_candidate_tables(connection)
         schema_profile = sticky_notes_schema_profile(connection, tables)
@@ -1994,7 +2046,8 @@ def collect_sticky_notes_sqlite(path: Path) -> Iterable[ArtifactRecord]:
                         "risk_flags": sticky_note_risk_flags(text, is_deleted, account_hint=account_hint),
                     },
                 )
-        for candidate_index, candidate in enumerate(sticky_note_recovery_candidates(path, live_note_hashes)):
+        working_copy = Path(connection.execute("PRAGMA database_list").fetchone()["file"])
+        for candidate_index, candidate in enumerate(sticky_note_recovery_candidates(working_copy, live_note_hashes)):
             yield ArtifactRecord(
                 provider=GenericDocumentArtifactProvider.name,
                 artifact_type="sticky-note-recovery-candidate",
@@ -2239,15 +2292,21 @@ def collect_local_llm_inventory(root: Path) -> Iterable[ArtifactRecord]:
         suffix = path.suffix.lower()
         if not product and suffix not in LOCAL_LLM_MODEL_SUFFIXES:
             continue
-        model_magic = local_llm_model_magic(path) if suffix in LOCAL_LLM_MODEL_SUFFIXES else ""
-        if suffix in LOCAL_LLM_MAGIC_REQUIRED_SUFFIXES and not model_magic:
+        # WHY: Cheap content pre-check; the published magic is re-read from the bytes the digest covers.
+        if suffix in LOCAL_LLM_MAGIC_REQUIRED_SUFFIXES and not local_llm_model_magic(read_prefix(path, 64)):
             continue
         if not product and suffix in LOCAL_LLM_MODEL_SUFFIXES:
             product = "Local LLM model file"
         if suffix not in LOCAL_LLM_MODEL_SUFFIXES and suffix not in LOCAL_LLM_CONFIG_SUFFIXES:
             continue
         stat_result = safe_stat(path)
-        source_hashes = safe_source_hashes(path)
+        data, source_hashes = yield from read_document_source(path)
+        if not source_hashes:
+            continue
+        source = path if data is None else data
+        model_magic = local_llm_model_magic(source_head(source, 64)) if suffix in LOCAL_LLM_MODEL_SUFFIXES else ""
+        if suffix in LOCAL_LLM_MAGIC_REQUIRED_SUFFIXES and not model_magic:
+            continue
         yield ArtifactRecord(
             provider=GenericDocumentArtifactProvider.name,
             artifact_type="local-llm-artifact",
@@ -2275,12 +2334,13 @@ def collect_local_llm_inventory(root: Path) -> Iterable[ArtifactRecord]:
                 "risk_flags": local_llm_risk_flags(path),
             },
         )
-        yield from collect_local_llm_prompt_candidates(path=path, product=product, source_hashes=source_hashes)
+        yield from collect_local_llm_prompt_candidates(path=path, source=source, product=product, source_hashes=source_hashes)
 
 
 def collect_local_llm_prompt_candidates(
     *,
     path: Path,
+    source: Path | bytes,
     product: str,
     source_hashes: Mapping[str, str],
 ) -> Iterable[ArtifactRecord]:
@@ -2288,11 +2348,11 @@ def collect_local_llm_prompt_candidates(
     if suffix in LOCAL_LLM_MODEL_SUFFIXES:
         return
     if suffix in {".sqlite", ".db"}:
-        yield from collect_local_llm_sqlite_prompt_candidates(path=path, product=product, source_hashes=source_hashes)
+        yield from collect_local_llm_sqlite_prompt_candidates(path=path, product=product)
         return
     if suffix not in {".json", ".jsonl", ".yaml", ".yml", ".toml", ".log", ".txt"}:
         return
-    data = read_prefix(path, LOCAL_LLM_PROMPT_SCAN_BYTES)
+    data = source_head(source, LOCAL_LLM_PROMPT_SCAN_BYTES)
     if not data:
         return
     text = data.decode("utf-8", errors="replace")
@@ -2344,18 +2404,23 @@ def collect_local_llm_sqlite_prompt_candidates(
     *,
     path: Path,
     product: str,
-    source_hashes: Mapping[str, str],
 ) -> Iterable[ArtifactRecord]:
-    # Evidence SQLite is only ever read from a private snapshot copy
-    # (immutable working copy), never opened in place.
+    # WHY: Evidence SQLite is only ever read from a private snapshot copy
+    # (immutable working copy), never opened in place. Rows cite that copy's digest.
+    provenance: dict[str, object] = {}
     snapshot_stack = contextlib.ExitStack()
     try:
-        connection = snapshot_stack.enter_context(open_sqlite_snapshot(path.resolve()))
+        connection = snapshot_stack.enter_context(open_sqlite_snapshot(path.resolve(), provenance=provenance))
         connection.row_factory = sqlite3.Row
+    except collection_index.ScratchSpaceError as exc:
+        snapshot_stack.close()
+        yield scratch_failure_record(GenericDocumentArtifactProvider.name, path, exc)
+        return
     except sqlite3.Error:
         snapshot_stack.close()
         return
     emitted = 0
+    source_hashes = database_hashes(provenance)
     with snapshot_stack:
         try:
             table_rows = connection.execute(
@@ -2453,151 +2518,178 @@ def collect_desktop_ai_app_inventory(root: Path) -> Iterable[ArtifactRecord]:
         if not product:
             continue
         stat_result = safe_stat(path)
-        sqlite_profile = desktop_ai_sqlite_profile(path)
-        message_tables = sqlite_profile.get("message_table_candidates", []) if isinstance(sqlite_profile, Mapping) else []
-        yield ArtifactRecord(
-            provider=GenericDocumentArtifactProvider.name,
-            artifact_type="desktop-ai-app-artifact",
-            path=str(path.resolve()),
-            supported=True,
-            details={
-                "parser": "desktop-ai-app-inventory",
-                "parser_version": PARSER_VERSION,
-                "source_path": str(path.resolve()),
-                "source_hashes": safe_source_hashes(path),
-                "product_hint": product,
-                "artifact_role": desktop_ai_app_role(path),
-                "source_size": stat_result.get("size", 0),
-                "source_file_mtime": stat_result.get("modified_at", ""),
-                "database_profile": sqlite_profile,
-                "message_table_candidates": message_tables,
-                "coverage_status": "desktop-ai-app-file-inventory",
-                "validation_required": True,
-                "commercial_grade_ready": False,
-                "commercial_grade_blockers": [
-                    "desktop-ai-app-schema-version-not-validated",
-                    "prompt-history-db-parser-not-complete",
-                    "service-export-diff-required",
-                ],
-                "risk_flags": desktop_ai_app_risk_flags(path, sqlite_profile),
-            },
-        )
-        yield from collect_desktop_ai_conversation_candidates(
-            path=path,
-            product=product,
-            sqlite_profile=sqlite_profile,
-            source_hashes=safe_source_hashes(path),
-        )
+        if path.suffix.lower() not in DESKTOP_AI_SQLITE_SUFFIXES:
+            _data, source_hashes = yield from read_document_source(path)
+            if source_hashes:
+                yield desktop_ai_app_record(path, product, stat_result, {"database_open_status": "not-sqlite-extension"}, source_hashes)
+            continue
+        # WHY: Evidence SQLite is only ever read from a private snapshot copy (immutable working copy),
+        # never opened in place: the profile and the message rows come from one snapshot and cite its digest.
+        provenance: dict[str, object] = {}
+        snapshot_stack = contextlib.ExitStack()
+        try:
+            connection = snapshot_stack.enter_context(open_sqlite_snapshot(path.resolve(), provenance=provenance))
+            connection.row_factory = sqlite3.Row
+        except sqlite3.Error as exc:
+            snapshot_stack.close()
+            _data, source_hashes = yield from read_document_source(path)
+            scratch_fault = isinstance(exc, collection_index.ScratchSpaceError)
+            if source_hashes:
+                profile = (
+                    {"database_open_status": "scratch-unavailable"} if scratch_fault
+                    else {"database_open_status": "open-failed", "error": str(exc)}
+                )
+                yield desktop_ai_app_record(path, product, stat_result, profile, source_hashes)
+            if scratch_fault:
+                yield scratch_failure_record(GenericDocumentArtifactProvider.name, path, exc)
+            continue
+        with snapshot_stack:
+            sqlite_profile = desktop_ai_sqlite_profile(connection)
+            source_hashes = database_hashes(provenance)
+            yield desktop_ai_app_record(path, product, stat_result, sqlite_profile, source_hashes)
+            yield from collect_desktop_ai_conversation_candidates(
+                connection=connection,
+                path=path,
+                product=product,
+                sqlite_profile=sqlite_profile,
+                source_hashes=source_hashes,
+            )
+
+
+def desktop_ai_app_record(
+    path: Path,
+    product: str,
+    stat_result: Mapping[str, object],
+    sqlite_profile: Mapping[str, object],
+    source_hashes: Mapping[str, str],
+) -> ArtifactRecord:
+    message_tables = sqlite_profile.get("message_table_candidates", [])
+    return ArtifactRecord(
+        provider=GenericDocumentArtifactProvider.name,
+        artifact_type="desktop-ai-app-artifact",
+        path=str(path.resolve()),
+        supported=True,
+        details={
+            "parser": "desktop-ai-app-inventory",
+            "parser_version": PARSER_VERSION,
+            "source_path": str(path.resolve()),
+            "source_hashes": dict(source_hashes),
+            "product_hint": product,
+            "artifact_role": desktop_ai_app_role(path),
+            "source_size": stat_result.get("size", 0),
+            "source_file_mtime": stat_result.get("modified_at", ""),
+            "database_profile": sqlite_profile,
+            "message_table_candidates": message_tables,
+            "coverage_status": "desktop-ai-app-file-inventory",
+            "validation_required": True,
+            "commercial_grade_ready": False,
+            "commercial_grade_blockers": [
+                "desktop-ai-app-schema-version-not-validated",
+                "prompt-history-db-parser-not-complete",
+                "service-export-diff-required",
+            ],
+            "risk_flags": desktop_ai_app_risk_flags(path, sqlite_profile),
+        },
+    )
 
 
 def collect_desktop_ai_conversation_candidates(
     *,
+    connection: sqlite3.Connection,
     path: Path,
     product: str,
     sqlite_profile: Mapping[str, object],
     source_hashes: Mapping[str, str],
 ) -> Iterable[ArtifactRecord]:
-    if path.suffix.lower() not in {".sqlite", ".sqlite3", ".db"}:
-        return
     message_tables = sqlite_profile.get("message_table_candidates")
     if not isinstance(message_tables, list) or not message_tables:
         return
-    # Evidence SQLite is only ever read from a private snapshot copy
-    # (immutable working copy), never opened in place.
-    snapshot_stack = contextlib.ExitStack()
-    try:
-        connection = snapshot_stack.enter_context(open_sqlite_snapshot(path.resolve()))
-        connection.row_factory = sqlite3.Row
-    except sqlite3.Error:
-        snapshot_stack.close()
-        return
     emitted = 0
-    with snapshot_stack:
-        for table_profile in message_tables[:DESKTOP_AI_MESSAGE_TABLE_LIMIT]:
-            if emitted >= DESKTOP_AI_MESSAGE_ROW_LIMIT or not isinstance(table_profile, Mapping):
-                break
-            table_name = str(table_profile.get("name") or "")
-            columns = [str(column) for column in table_profile.get("columns") or []]
-            if not table_name or not columns:
+    for table_profile in message_tables[:DESKTOP_AI_MESSAGE_TABLE_LIMIT]:
+        if emitted >= DESKTOP_AI_MESSAGE_ROW_LIMIT or not isinstance(table_profile, Mapping):
+            break
+        table_name = str(table_profile.get("name") or "")
+        columns = [str(column) for column in table_profile.get("columns") or []]
+        if not table_name or not columns:
+            continue
+        content_column = first_matching_column(
+            columns,
+            ("content", "text", "message", "body", "prompt", "answer", "response", "completion"),
+        )
+        if not content_column:
+            continue
+        role_column = first_matching_column(columns, ("role", "author", "sender", "speaker", "type"))
+        created_column = first_matching_column(
+            columns,
+            ("createdat", "created_at", "created", "timestamp", "time", "date", "updatedat", "updated_at"),
+        )
+        conversation_column = first_matching_column(
+            columns,
+            ("conversationid", "conversation_id", "chatid", "chat_id", "threadid", "thread_id", "sessionid"),
+        )
+        selected_columns = ["rowid", content_column]
+        for optional_column in (role_column, created_column, conversation_column):
+            if optional_column and optional_column not in selected_columns:
+                selected_columns.append(optional_column)
+        sql = (
+            "SELECT "
+            + ", ".join("rowid" if column == "rowid" else quote_sqlite_identifier(column) for column in selected_columns)
+            + f" FROM {quote_sqlite_identifier(table_name)} LIMIT ?"
+        )
+        try:
+            rows = connection.execute(sql, (DESKTOP_AI_MESSAGE_ROW_LIMIT - emitted,)).fetchall()
+        except sqlite3.Error:
+            continue
+        for row in rows:
+            content = optional_text(row[content_column])
+            if not content.strip():
                 continue
-            content_column = first_matching_column(
-                columns,
-                ("content", "text", "message", "body", "prompt", "answer", "response", "completion"),
+            role_hint = optional_text(row[role_column]) if role_column else ""
+            conversation_hint = optional_text(row[conversation_column]) if conversation_column else ""
+            created_at = normalize_sqlite_time(row[created_column]) if created_column else ""
+            direction = desktop_ai_message_direction(role_hint, content_column)
+            emitted += 1
+            yield ArtifactRecord(
+                provider=GenericDocumentArtifactProvider.name,
+                artifact_type="desktop-ai-conversation-candidate",
+                path=str(path.resolve()),
+                supported=True,
+                details={
+                    "parser": "desktop-ai-app-inventory",
+                    "parser_version": PARSER_VERSION,
+                    "source_path": str(path.resolve()),
+                    "source_hashes": dict(source_hashes),
+                    "product_hint": product,
+                    "source_table": table_name,
+                    "source_index": emitted - 1,
+                    "rowid": row["rowid"],
+                    "role_hint": role_hint,
+                    "direction": direction,
+                    "conversation_id_hint": conversation_hint,
+                    "created_at": created_at,
+                    "content_preview": redact_note_preview(content),
+                    "content_sha256": sha256_text(content),
+                    "content_length": len(content),
+                    "desktop_ai_conversation_review_profile": desktop_ai_conversation_review_profile(
+                        product=product,
+                        table_name=table_name,
+                        direction=direction,
+                        role_hint=role_hint,
+                        created_at=created_at,
+                        conversation_hint=conversation_hint,
+                        content=content,
+                    ),
+                    "coverage_status": "desktop-ai-sqlite-message-row-candidate",
+                    "validation_required": True,
+                    "commercial_grade_ready": False,
+                    "commercial_grade_blockers": [
+                        "desktop-ai-app-schema-version-not-validated",
+                        "service-export-diff-required",
+                        "conversation-thread-pairing-not-complete",
+                    ],
+                    "risk_flags": desktop_ai_conversation_risk_flags(direction, content),
+                },
             )
-            if not content_column:
-                continue
-            role_column = first_matching_column(columns, ("role", "author", "sender", "speaker", "type"))
-            created_column = first_matching_column(
-                columns,
-                ("createdat", "created_at", "created", "timestamp", "time", "date", "updatedat", "updated_at"),
-            )
-            conversation_column = first_matching_column(
-                columns,
-                ("conversationid", "conversation_id", "chatid", "chat_id", "threadid", "thread_id", "sessionid"),
-            )
-            selected_columns = ["rowid", content_column]
-            for optional_column in (role_column, created_column, conversation_column):
-                if optional_column and optional_column not in selected_columns:
-                    selected_columns.append(optional_column)
-            sql = (
-                "SELECT "
-                + ", ".join("rowid" if column == "rowid" else quote_sqlite_identifier(column) for column in selected_columns)
-                + f" FROM {quote_sqlite_identifier(table_name)} LIMIT ?"
-            )
-            try:
-                rows = connection.execute(sql, (DESKTOP_AI_MESSAGE_ROW_LIMIT - emitted,)).fetchall()
-            except sqlite3.Error:
-                continue
-            for row in rows:
-                content = optional_text(row[content_column])
-                if not content.strip():
-                    continue
-                role_hint = optional_text(row[role_column]) if role_column else ""
-                conversation_hint = optional_text(row[conversation_column]) if conversation_column else ""
-                created_at = normalize_sqlite_time(row[created_column]) if created_column else ""
-                direction = desktop_ai_message_direction(role_hint, content_column)
-                emitted += 1
-                yield ArtifactRecord(
-                    provider=GenericDocumentArtifactProvider.name,
-                    artifact_type="desktop-ai-conversation-candidate",
-                    path=str(path.resolve()),
-                    supported=True,
-                    details={
-                        "parser": "desktop-ai-app-inventory",
-                        "parser_version": PARSER_VERSION,
-                        "source_path": str(path.resolve()),
-                        "source_hashes": dict(source_hashes),
-                        "product_hint": product,
-                        "source_table": table_name,
-                        "source_index": emitted - 1,
-                        "rowid": row["rowid"],
-                        "role_hint": role_hint,
-                        "direction": direction,
-                        "conversation_id_hint": conversation_hint,
-                        "created_at": created_at,
-                        "content_preview": redact_note_preview(content),
-                        "content_sha256": sha256_text(content),
-                        "content_length": len(content),
-                        "desktop_ai_conversation_review_profile": desktop_ai_conversation_review_profile(
-                            product=product,
-                            table_name=table_name,
-                            direction=direction,
-                            role_hint=role_hint,
-                            created_at=created_at,
-                            conversation_hint=conversation_hint,
-                            content=content,
-                        ),
-                        "coverage_status": "desktop-ai-sqlite-message-row-candidate",
-                        "validation_required": True,
-                        "commercial_grade_ready": False,
-                        "commercial_grade_blockers": [
-                            "desktop-ai-app-schema-version-not-validated",
-                            "service-export-diff-required",
-                            "conversation-thread-pairing-not-complete",
-                        ],
-                        "risk_flags": desktop_ai_conversation_risk_flags(direction, content),
-                    },
-                )
 
 
 def infer_desktop_ai_product(path: Path) -> str:
@@ -2626,42 +2718,30 @@ def desktop_ai_app_role(path: Path) -> str:
     return "application-cache-or-metadata"
 
 
-def desktop_ai_sqlite_profile(path: Path) -> dict[str, object]:
-    if path.suffix.lower() not in {".sqlite", ".sqlite3", ".db"}:
-        return {"database_open_status": "not-sqlite-extension"}
-    # Evidence SQLite is only ever read from a private snapshot copy
-    # (immutable working copy), never opened in place.
-    snapshot_stack = contextlib.ExitStack()
-    try:
-        connection = snapshot_stack.enter_context(open_sqlite_snapshot(path.resolve()))
-        connection.row_factory = sqlite3.Row
-    except sqlite3.Error as exc:
-        snapshot_stack.close()
-        return {"database_open_status": "open-failed", "error": str(exc)}
+def desktop_ai_sqlite_profile(connection: sqlite3.Connection) -> dict[str, object]:
     tables: list[dict[str, object]] = []
     message_candidates: list[dict[str, object]] = []
-    with snapshot_stack:
+    try:
+        table_rows = connection.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
+        ).fetchall()
+    except sqlite3.Error as exc:
+        return {"database_open_status": "schema-read-failed", "error": str(exc)}
+    for table_row in table_rows[:DESKTOP_AI_TABLE_LIMIT]:
+        table_name = str(table_row["name"])
         try:
-            table_rows = connection.execute(
-                "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
-            ).fetchall()
-        except sqlite3.Error as exc:
-            return {"database_open_status": "schema-read-failed", "error": str(exc)}
-        for table_row in table_rows[:DESKTOP_AI_TABLE_LIMIT]:
-            table_name = str(table_row["name"])
-            try:
-                columns = [
-                    str(row["name"])
-                    for row in connection.execute(f"PRAGMA table_info({quote_sqlite_identifier(table_name)})").fetchall()
-                ]
-            except sqlite3.Error:
-                columns = []
-            row_count = sqlite_count_rows(connection, table_name)
-            table_profile = {"name": table_name, "columns": columns, "row_count": row_count}
-            tables.append(table_profile)
-            normalized_columns = {normalize_column(column) for column in columns}
-            if normalized_columns.intersection({"role", "author", "sender", "content", "text", "message", "prompt", "answer", "response"}):
-                message_candidates.append(table_profile)
+            columns = [
+                str(row["name"])
+                for row in connection.execute(f"PRAGMA table_info({quote_sqlite_identifier(table_name)})").fetchall()
+            ]
+        except sqlite3.Error:
+            columns = []
+        row_count = sqlite_count_rows(connection, table_name)
+        table_profile = {"name": table_name, "columns": columns, "row_count": row_count}
+        tables.append(table_profile)
+        normalized_columns = {normalize_column(column) for column in columns}
+        if normalized_columns.intersection({"role", "author", "sender", "content", "text", "message", "prompt", "answer", "response"}):
+            message_candidates.append(table_profile)
     return {
         "database_open_status": "opened",
         "table_count": len(table_rows),
@@ -2765,9 +2845,8 @@ def desktop_ai_conversation_risk_flags(direction: str, content: str) -> list[str
     return flags
 
 
-def local_llm_model_magic(path: Path) -> str:
-    """Content signature of a local model file: GGUF/GGML magic or a safetensors JSON header."""
-    head = read_prefix(path, 64)
+def local_llm_model_magic(head: bytes) -> str:
+    """Content signature of a local model file from its first 64 bytes: GGUF/GGML magic or a safetensors JSON header."""
     if head.startswith(b"GGUF"):
         return "gguf"
     if head[:4] in (b"ggml", b"ggmf", b"ggjt", b"lmgg", b"fmgg", b"tjgg"):
@@ -2934,23 +3013,67 @@ def local_llm_prompt_risk_flags(direction: str, content: str) -> list[str]:
     return flags
 
 
-def safe_source_hashes(path: Path) -> dict[str, str]:
-    stat_result = safe_stat(path)
-    size = int(stat_result.get("size", 0) or 0)
-    if size and size <= LARGE_FILE_HASH_DEFER_BYTES:
-        try:
-            hashes = compute_hashes(path)
-        except OSError:
-            hashes = {}
-        if hashes:
-            return hashes
+def read_document_source(path: Path) -> Generator[ArtifactRecord, None, tuple[bytes | None, dict[str, str]]]:
+    """The input and the digests of exactly those bytes when it is small enough to hash.
+
+    Larger (or unreadable) inputs return ``(None, <deferred/unavailable marker>)``: the caller parses them
+    in place and cites no content digest. An input replaced during an indexed collection yields its
+    collection-error row and returns ``(None, {})``.
+    """
+    size = int(safe_stat(path).get("size", 0) or 0)
+    if not size or size > LARGE_FILE_HASH_DEFER_BYTES:
+        return None, unhashed_source(path, "deferred-large-file" if size > LARGE_FILE_HASH_DEFER_BYTES else "unavailable")
+    try:
+        data, hashes = yield from read_or_refuse_hashes(GenericDocumentArtifactProvider.name, path)
+    except OSError:
+        return None, unhashed_source(path, "unavailable")
+    return (data, hashes) if hashes else (None, {})
+
+
+def unhashed_source(path: Path, status: str) -> dict[str, str]:
     return {
         "md5": "",
         "sha1": "",
         "sha256": "",
-        "hash_status": "deferred-large-file" if size > LARGE_FILE_HASH_DEFER_BYTES else "unavailable",
+        "hash_status": status,
         "path_sha256": sha256_text(str(path.resolve())),
     }
+
+
+def source_head(source: Path | bytes, limit: int) -> bytes:
+    """The first ``limit`` bytes of already-read input bytes, or of an input parsed in place."""
+    return source[:limit] if isinstance(source, bytes) else read_prefix(source, limit)
+
+
+@contextlib.contextmanager
+def mapped_source(source: Path | bytes) -> Iterator[bytes | mmap.mmap]:
+    """Already-read input bytes, or a read-only map of an input parsed in place."""
+    if isinstance(source, bytes):
+        yield source
+        return
+    with source.open("rb") as handle, mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ) as data:
+        yield data
+
+
+@contextlib.contextmanager
+def source_file(path: Path, source: Path | bytes) -> Iterator[Path]:
+    """A file name for parsers that need one: a private copy of already-read bytes, else the input itself.
+
+    The copy goes to the collection's scratch space outside the evidence root (``scratch_for``); one
+    that cannot be written raises ``ScratchSpaceError``, naming the scratch fault, not the input."""
+    if not isinstance(source, bytes):
+        yield source
+        return
+    with contextlib.ExitStack() as stack:
+        try:
+            scratch = stack.enter_context(
+                tempfile.TemporaryDirectory(prefix="rapidtriage-document-", dir=collection_index.scratch_for(path))
+            )
+            staged = Path(scratch) / path.name
+            staged.write_bytes(source)
+        except OSError as exc:
+            raise collection_index.ScratchSpaceError.of(exc)
+        yield staged
 
 
 def safe_stat(path: Path) -> dict[str, object]:

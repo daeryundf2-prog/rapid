@@ -44,7 +44,7 @@ class SqliteSnapshotTests(unittest.TestCase):
         self.original_temporary_directory = tempfile.TemporaryDirectory
         self.patch = mock.patch.object(
             sqlite_snapshot.tempfile, "TemporaryDirectory",
-            side_effect=lambda **kwargs: self.original_temporary_directory(dir=self.working, **kwargs),
+            side_effect=lambda **kwargs: self.original_temporary_directory(**{**kwargs, "dir": self.working}),
         )
         self.patch.start()
         self.addCleanup(self.patch.stop)
@@ -145,6 +145,17 @@ class SqliteSnapshotTests(unittest.TestCase):
             self.assertEqual(1, len(search_sqlite_file(self.path, ["marker"], limit=1, context=20)[0]))
         self.assert_clean(before)
 
+    def test_rows_cite_md5_sha1_and_sha256_of_the_copied_database(self) -> None:
+        self.make_database(wal=False)
+        data = self.path.read_bytes()
+        provenance: dict[str, object] = {}
+        with open_sqlite_snapshot(self.path, provenance=provenance):
+            pass
+        self.assertEqual(
+            {name: hashlib.new(name, data).hexdigest() for name in ("md5", "sha1", "sha256")},
+            sqlite_snapshot.database_hashes(provenance),
+        )
+
     def test_exception_closes_connection_and_cleans_sidecars(self) -> None:
         self.make_database()
         before = self.inventory()
@@ -161,14 +172,14 @@ class SqliteSnapshotTests(unittest.TestCase):
     def test_copy_error_fails_closed(self) -> None:
         self.make_database()
         before = self.inventory()
-        copyfile = shutil.copyfile
+        copyfile = sqlite_snapshot._copy_to_scratch
 
         def fail_wal(source, destination):
             if str(source).endswith("-wal"):
                 raise OSError("copy denied")
             return copyfile(source, destination)
 
-        with mock.patch.object(sqlite_snapshot.shutil, "copyfile", side_effect=fail_wal), mock.patch.object(sqlite_snapshot.sqlite3, "connect") as connect:
+        with mock.patch.object(sqlite_snapshot, "_copy_to_scratch", side_effect=fail_wal), mock.patch.object(sqlite_snapshot.sqlite3, "connect") as connect:
             with self.assertRaisesRegex(sqlite_snapshot.SqliteSnapshotError, "copy denied"):
                 with open_sqlite_snapshot(self.path):
                     self.fail("snapshot yielded")
@@ -177,7 +188,7 @@ class SqliteSnapshotTests(unittest.TestCase):
 
     def test_source_set_changes_fail_closed(self) -> None:
         self.make_database()
-        copyfile = shutil.copyfile
+        copyfile = sqlite_snapshot._copy_to_scratch
         for suffix in ("-wal", "-shm", "-journal"):
             with self.subTest(suffix=suffix):
                 target = Path(str(self.path) + suffix)
@@ -189,7 +200,7 @@ class SqliteSnapshotTests(unittest.TestCase):
                         target.write_bytes(b"changed")
                     return result
 
-                with mock.patch.object(sqlite_snapshot.shutil, "copyfile", side_effect=change_source), mock.patch.object(sqlite_snapshot.sqlite3, "connect") as connect:
+                with mock.patch.object(sqlite_snapshot, "_copy_to_scratch", side_effect=change_source), mock.patch.object(sqlite_snapshot.sqlite3, "connect") as connect:
                     with self.assertRaises(sqlite_snapshot.SqliteSnapshotError):
                         with open_sqlite_snapshot(self.path):
                             self.fail("snapshot yielded")
@@ -202,7 +213,7 @@ class SqliteSnapshotTests(unittest.TestCase):
 
     def test_changed_database_and_corrupt_copy_fail_closed(self) -> None:
         self.make_database()
-        copyfile = shutil.copyfile
+        copyfile = sqlite_snapshot._copy_to_scratch
         for change_source in (True, False):
             with self.subTest(change_source=change_source):
                 original = self.path.read_bytes()
@@ -214,7 +225,7 @@ class SqliteSnapshotTests(unittest.TestCase):
                         target.write_bytes(b"X" + target.read_bytes()[1:])
                     return result
 
-                with mock.patch.object(sqlite_snapshot.shutil, "copyfile", side_effect=change_copy), mock.patch.object(sqlite_snapshot.sqlite3, "connect") as connect:
+                with mock.patch.object(sqlite_snapshot, "_copy_to_scratch", side_effect=change_copy), mock.patch.object(sqlite_snapshot.sqlite3, "connect") as connect:
                     with self.assertRaises(sqlite_snapshot.SqliteSnapshotError):
                         with open_sqlite_snapshot(self.path):
                             self.fail("snapshot yielded")
@@ -268,7 +279,7 @@ class SqliteSnapshotTests(unittest.TestCase):
 
     def test_wal_creation_and_removal_during_copy_fail_closed(self) -> None:
         self.make_database(wal=False)
-        copyfile = shutil.copyfile
+        copyfile = sqlite_snapshot._copy_to_scratch
         wal = Path(str(self.path) + "-wal")
         for create in (True, False):
             with self.subTest(create=create):
@@ -281,7 +292,7 @@ class SqliteSnapshotTests(unittest.TestCase):
                             wal.unlink()
                     return result
 
-                with mock.patch.object(sqlite_snapshot.shutil, "copyfile", side_effect=change_membership), mock.patch.object(sqlite_snapshot.sqlite3, "connect") as connect:
+                with mock.patch.object(sqlite_snapshot, "_copy_to_scratch", side_effect=change_membership), mock.patch.object(sqlite_snapshot.sqlite3, "connect") as connect:
                     with self.assertRaises(sqlite_snapshot.SqliteSnapshotError):
                         with open_sqlite_snapshot(self.path):
                             self.fail("snapshot yielded")

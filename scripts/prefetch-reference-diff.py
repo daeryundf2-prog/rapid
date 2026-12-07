@@ -35,6 +35,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from rapidtriage.artifacts.windows.prefetch import prefetch_header_hints
+from rapidtriage.core.source_bytes import source_bytes
 
 COMPARE_FIELDS = ("prefetch_version", "executable_name", "run_count")
 
@@ -58,7 +59,7 @@ def _canon_name(value: object) -> str:
 
 
 def rapid_fields(path: Path) -> dict[str, object]:
-    hints = prefetch_header_hints(path)
+    hints = prefetch_header_hints(source_bytes(path)[0])
     return {
         "prefetch_version": str(hints.get("prefetch_version") or ""),
         "executable_name": _canon_name(hints.get("header_executable_name")),

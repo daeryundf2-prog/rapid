@@ -72,10 +72,13 @@ def compute_hashes_fresh(
     """
     resolved = path.expanduser().resolve()
     with resolved.open("rb") as handle:
-        return _hash_stream(handle, chunk_size, algorithms)
+        return hash_stream(handle, chunk_size, algorithms)
 
 
-def _hash_stream(handle, chunk_size: int, algorithms: tuple[str, ...] = HASH_ALGORITHMS) -> dict[str, str]:
+def hash_stream(
+    handle, chunk_size: int = 8 * 1024 * 1024, algorithms: tuple[str, ...] = HASH_ALGORITHMS
+) -> dict[str, str]:
+    """``algorithms`` digests (default MD5, SHA-1 and SHA-256) of the rest of ``handle`` (one pass)."""
     hashers = {name: hashlib.new(name, usedforsecurity=name == "sha256") for name in algorithms}
     for chunk in iter(lambda: handle.read(chunk_size), b""):
         for hasher in hashers.values():
@@ -164,7 +167,7 @@ def compute_hashes_cached(
             hashes = compute_hashes_fresh(resolved, chunk_size=chunk_size, algorithms=algorithms)
         else:
             with collection_index.open_content(path) as stream:
-                hashes = _hash_stream(stream, chunk_size, algorithms)
+                hashes = hash_stream(stream, chunk_size, algorithms)
     _HASH_CACHE[key] = {**(cached or {}), **hashes}
     _HASH_CACHE_PATH_INDEX.setdefault(str(resolved), set()).add(key)
     return {name: hashes[name] for name in algorithms}

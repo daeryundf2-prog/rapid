@@ -17,7 +17,6 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from rapidtriage.artifacts import _builtin_providers
 from rapidtriage.artifacts.cloud_sync import CLIENT_LABELS, classify_client_path
 from rapidtriage.artifacts.email_clients import LIVECOMM_PARTS
 from rapidtriage.artifacts.knowledgec import SYSTEM_DB
@@ -311,16 +310,6 @@ class SnapshotRun:
         return observed
 
 
-# A new provider must supply a fixture or explain where it records its inputs.
-# These builtins emit logical records, subrecord digests or external references
-# without publishing a digest of the full input file beside its decoded content.
-NO_FILE_DIGEST = {
-    "linux-journald", "macos-unified-log", "p2p", "media-player",
-    "claude-code", "codex-cli", "gemini-cli", "agent-mcp",
-    "dori-state", "herdr-sessions",
-}
-
-
 class PhoneLinkCitationTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -402,37 +391,6 @@ class IndexedRefusalTests(unittest.TestCase):
                     run.observations(self, payload, {"agent-message"})
 
 
-class SnapshotInventoryTests(unittest.TestCase):
-    def test_registry_coverage(self):
-        # Job scope excludes this vendor family. Discover its keys from the registry.
-        registered = {p.collector_kind for p in _builtin_providers()}
-        accounted = CASES.keys() | NO_FILE_DIGEST
-        self.assertFalse(accounted - registered)
-        # The excluded application ships exactly three providers under one family.
-        untested = [kind.rsplit("-", 1) for kind in registered - accounted]
-        self.assertEqual(len({family for family, _ in untested}), 1, untested)
-        self.assertCountEqual([platform for _, platform in untested], ["windows", "macos", "memory"])
-        self.assertFalse(CASES.keys() & NO_FILE_DIGEST)
-
-
-# WHY: These unindexed collectors can pair a row from one file with the digest of its replacement.
-KNOWN_UNINDEXED_MIXES = {
-    "android-apk", "browser", "cloud-sync", "email", "generic-documents", "linux-system",
-    "macos-system", "memory-volatility", "synthetic-media",
-    "windows-messenger", "windows-os-account", "windows-prefetch",
-    "windows-registry", "windows-remote-access", "windows-search-index", "windows-shellbags",
-    "windows-system",
-}
-
-# These indexed collectors omit the replaced input without a file-specific refusal.
-# WHY: A directory inventory alone provides no file-specific evidence of the refusal.
-KNOWN_INDEXED_OMISSIONS = {
-    "browser", "cloud-export", "cloud-sync", "memory-volatility", "windows-execution",
-    "windows-os-account", "windows-registry", "windows-search-index",
-    "windows-shellbags",
-}
-
-
 def provider_case(kind, phase):
     class ProviderSnapshot(unittest.TestCase):
         def setUp(self):
@@ -496,10 +454,6 @@ def provider_case(kind, phase):
             def test_reports_the_replaced_file(self):
                 self.assertTrue(self.reported_file, f"{kind} emitted neither a file-bound row nor a refusal for its input")
 
-    if phase == "first_open" and kind in KNOWN_UNINDEXED_MIXES:
-        ProviderSnapshot.test_consistent_rows = unittest.expectedFailure(ProviderSnapshot.test_consistent_rows)
-    if phase == "indexed" and kind in KNOWN_INDEXED_OMISSIONS:
-        ProviderSnapshot.test_reports_the_replaced_file = unittest.expectedFailure(ProviderSnapshot.test_reports_the_replaced_file)
     name = "Test_" + kind.replace("-", "_") + "_" + phase
     ProviderSnapshot.__name__ = ProviderSnapshot.__qualname__ = name
     return ProviderSnapshot

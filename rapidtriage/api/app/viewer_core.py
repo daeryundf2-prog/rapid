@@ -1048,27 +1048,27 @@ def build_run_validation_limitations(
     return limitations
 
 
-def source_viewer_actions(run_id: str, source_path: Path) -> list[dict[str, object]]:
-    quoted_path = quote(str(source_path))
+def source_viewer_actions(run_id: str, source_path: Path, *, source_query: str | None = None) -> list[dict[str, object]]:
+    query = source_query if source_query is not None else f"path={quote(str(source_path))}"
     return [
         {
             "id": "download",
             "label": "Open original source",
-            "url": f"/api/runs/{run_id}/source-file?path={quoted_path}",
+            "url": f"/api/runs/{run_id}/source-file?{query}",
             "purpose": "Open or download the authoritative file for manual verification.",
             "heavy": False,
         },
         {
             "id": "hash",
             "label": "Compute MD5/SHA1/SHA256",
-            "url": f"/api/runs/{run_id}/source-metadata?path={quoted_path}&hash=true",
+            "url": f"/api/runs/{run_id}/source-metadata?{query}&hash=true",
             "purpose": "Calculate submission-friendly hashes only when the analyst requests them.",
             "heavy": True,
         },
         {
             "id": "search-current-file",
             "label": "Search inside this file",
-            "url": f"/api/runs/{run_id}/source-search?path={quoted_path}",
+            "url": f"/api/runs/{run_id}/source-search?{query}",
             "purpose": "Run keyword search against the current file without re-searching the whole case.",
             "heavy": False,
         },
@@ -1195,9 +1195,15 @@ def source_review_workflow_metadata() -> dict[str, object]:
     }
 
 
-def source_review_evidence_tray_profile(*, run_id: str, source_path: Path) -> dict[str, object]:
-    quoted_path = quote(str(source_path))
-    sidecar_contract = source_evidence_tray_sidecar_contract(run_id=run_id, source_path=source_path)
+def source_review_evidence_tray_profile(
+    *, run_id: str, source_path: Path, source_query: str | None = None
+) -> dict[str, object]:
+    query = source_query if source_query is not None else f"path={quote(str(source_path))}"
+    sidecar_contract = source_evidence_tray_sidecar_contract(
+        run_id=run_id,
+        source_path=source_path,
+        source_query=source_query,
+    )
     return {
         "profile_version": "review-evidence-tray-profile-v1",
         "commercial_batch_id": "commercial-uplift-016-020",
@@ -1221,8 +1227,8 @@ def source_review_evidence_tray_profile(*, run_id: str, source_path: Path) -> di
         "default_verification_states": ["unverified", "source_opened", "hash_verified", "cross_tool_verified"],
         "source_actions": {
             "save_review": "POST /api/runs/{run_id}/bookmarks",
-            "hash_source": f"/api/runs/{run_id}/source-metadata?path={quoted_path}&hash=true",
-            "search_current_file": f"/api/runs/{run_id}/source-search?path={quoted_path}",
+            "hash_source": f"/api/runs/{run_id}/source-metadata?{query}&hash=true",
+            "search_current_file": f"/api/runs/{run_id}/source-search?{query}",
         },
         "reportability_decision": {
             "decision": "do-not-export-review-tray-as-final-report-without-hash-and-citation",
@@ -1242,12 +1248,15 @@ def source_review_evidence_tray_profile(*, run_id: str, source_path: Path) -> di
     }
 
 
-def source_evidence_tray_sidecar_contract(*, run_id: str, source_path: Path) -> dict[str, object]:
+def source_evidence_tray_sidecar_contract(
+    *, run_id: str, source_path: Path, source_query: str | None = None
+) -> dict[str, object]:
     suffix = source_path.suffix.lower()
     mime_type = mimetypes.guess_type(source_path.name)[0] or "application/octet-stream"
     quoted_path = quote(str(source_path))
+    query = source_query if source_query is not None else f"path={quoted_path}"
     links: list[dict[str, object]] = []
-    if mime_type.startswith("image/"):
+    if source_query is None and mime_type.startswith("image/"):
         links.extend(
             [
                 {
@@ -1273,7 +1282,7 @@ def source_evidence_tray_sidecar_contract(*, run_id: str, source_path: Path) -> 
                 },
             ]
         )
-    if mime_type.startswith(("audio/", "video/")):
+    if source_query is None and mime_type.startswith(("audio/", "video/")):
         links.append(
             {
                 "id": "media-cue",
@@ -1289,7 +1298,7 @@ def source_evidence_tray_sidecar_contract(*, run_id: str, source_path: Path) -> 
                 "id": "email-attachment",
                 "label": "Email attachment package",
                 "viewer": "source-email-attachment",
-                "url": f"/api/runs/{run_id}/source-email-attachment?path={quoted_path}&message_index=1&attachment_index=1",
+                "url": f"/api/runs/{run_id}/source-email-attachment?{query}&message_index=1&attachment_index=1",
                 "sidecar_type": "email-attachment",
             }
         )
@@ -1359,8 +1368,10 @@ def source_compare_workflow_metadata() -> dict[str, object]:
     }
 
 
-def source_compare_pin_profile(*, run_id: str, source_path: Path) -> dict[str, object]:
-    quoted_path = quote(str(source_path))
+def source_compare_pin_profile(
+    *, run_id: str, source_path: Path, source_query: str | None = None
+) -> dict[str, object]:
+    query = source_query if source_query is not None else f"path={quote(str(source_path))}"
     return {
         "profile_version": "source-compare-pin-profile-v1",
         "commercial_batch_id": "commercial-uplift-016-020",
@@ -1377,9 +1388,9 @@ def source_compare_pin_profile(*, run_id: str, source_path: Path) -> dict[str, o
             "analyst_note_required_before_report": True,
         },
         "compare_actions": {
-            "open_source": f"/api/runs/{run_id}/source-file?path={quoted_path}",
-            "preview_source": f"/api/runs/{run_id}/source-preview?path={quoted_path}",
-            "hash_source": f"/api/runs/{run_id}/source-metadata?path={quoted_path}&hash=true",
+            "open_source": f"/api/runs/{run_id}/source-file?{query}",
+            "preview_source": f"/api/runs/{run_id}/source-preview?{query}",
+            "hash_source": f"/api/runs/{run_id}/source-metadata?{query}&hash=true",
         },
         "supported_comparison_modes": [
             "metadata-side-by-side",
@@ -1418,14 +1429,17 @@ def source_analyst_workbench_profile(
     suffix: str,
     mime_type: str,
     max_chars: int,
+    source_query: str | None = None,
 ) -> dict[str, object]:
     quoted_path = quote(str(source_path))
+    query = source_query if source_query is not None else f"path={quoted_path}"
     viewer_family = source_viewer_family(source_path, suffix=suffix, mime_type=mime_type)
     stage10_matrix = source_stage10_capability_matrix(
         run_id=run_id,
         source_path=source_path,
         quoted_path=quoted_path,
         viewer_family=viewer_family,
+        source_query=source_query,
     )
     return {
         "profile_version": "analyst-workbench-source-review-v1",
@@ -1437,7 +1451,7 @@ def source_analyst_workbench_profile(
             "current_file_search": {
                 "implemented": True,
                 "supporting_capability": "current-file-verification-search",
-                "url": f"/api/runs/{run_id}/source-search?path={quoted_path}",
+                "url": f"/api/runs/{run_id}/source-search?{query}",
                 "bounded": True,
             },
             "specialized_viewer": {
@@ -1539,6 +1553,7 @@ def source_stage10_capability_matrix(
     source_path: Path,
     quoted_path: str,
     viewer_family: str,
+    source_query: str | None = None,
 ) -> dict[str, object]:
     """Expose the #51-#60 review/viewer workbench as one UI contract."""
     entries = [
@@ -1547,6 +1562,7 @@ def source_stage10_capability_matrix(
             run_id=run_id,
             quoted_path=quoted_path,
             viewer_family=viewer_family,
+            source_query=source_query,
         )
         for spec in STAGE10_CAPABILITY_SPECS
     ]
@@ -1581,13 +1597,18 @@ def stage10_capability_entry_from_spec(
     run_id: str,
     quoted_path: str,
     viewer_family: str,
+    source_query: str | None = None,
 ) -> dict[str, object]:
     route_template = spec.get("route_template")
-    route = (
-        str(route_template).format(run_id=run_id, quoted_path=quoted_path)
-        if isinstance(route_template, str)
-        else None
-    )
+    route = None
+    if isinstance(route_template, str):
+        template = str(route_template)
+        if source_query is None:
+            route = template.format(run_id=run_id, quoted_path=quoted_path)
+        else:
+            endpoint = template.partition("?")[0]
+            if endpoint.endswith(("/source-preview", "/source-email-attachment")):
+                route = f"{endpoint.format(run_id=run_id)}?{source_query}"
     primary_families = spec.get("primary_families")
     primary = isinstance(primary_families, tuple) and viewer_family in primary_families
     return stage10_capability_entry(
@@ -2042,9 +2063,10 @@ def source_viewer_specialization_profile(
     suffix: str,
     mime_type: str,
     max_chars: int,
+    source_query: str | None = None,
 ) -> dict[str, object]:
     viewer_family = source_viewer_family(source_path, suffix=suffix, mime_type=mime_type)
-    quoted_path = quote(str(source_path))
+    query = source_query if source_query is not None else f"path={quote(str(source_path))}"
     return {
         "profile_version": "source-viewer-specialization-v1",
         "commercial_batch_id": "commercial-uplift-016-020",
@@ -2063,9 +2085,9 @@ def source_viewer_specialization_profile(
             "source_path": True,
             "source_name": True,
             "viewer_family": True,
-            "search_inside_file_url": f"/api/runs/{run_id}/source-search?path={quoted_path}",
-            "metadata_hash_url": f"/api/runs/{run_id}/source-metadata?path={quoted_path}&hash=true",
-            "download_url": f"/api/runs/{run_id}/source-file?path={quoted_path}",
+            "search_inside_file_url": f"/api/runs/{run_id}/source-search?{query}",
+            "metadata_hash_url": f"/api/runs/{run_id}/source-metadata?{query}&hash=true",
+            "download_url": f"/api/runs/{run_id}/source-file?{query}",
         },
         "large_data_controls": {
             "inline_text_limit": max_chars,

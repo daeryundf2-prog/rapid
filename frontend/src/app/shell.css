@@ -1123,6 +1123,15 @@ kbd {
     flex: 1;
   }
 
+  .status-tz-menu .menu-anchor {
+    position: static;
+  }
+
+  .status-tz-menu .popover {
+    left: var(--space-2);
+    right: auto;
+  }
+
   .statusbar .status-actions .button {
     width: 22px;
     padding: 0;
@@ -1139,7 +1148,24 @@ kbd {
 
   .statusbar {
     gap: var(--space-2);
+    height: auto;
+    min-height: 28px;
+    flex-wrap: wrap;
+    position: relative;
+    overflow: visible;
     padding: 0 var(--space-2);
+  }
+
+  .status-run,
+  .status-run .status-group {
+    flex-wrap: wrap;
+  }
+
+  .status-actor {
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    max-width: 100%;
   }
 }
 

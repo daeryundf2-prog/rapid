@@ -513,101 +513,103 @@ export function CaseWizard({
           </section>
         ) : null}
 
-        {step === 2 ? (
-          <section aria-labelledby={stepTitleId} className="wizard-panel" data-testid="wizard-step-options">
-            <RunOptionsFields
-              form={runForm}
-              errors={runErrors}
-              onChange={setRun}
-              advanced={advanced}
-              onAdvancedChange={setAdvanced}
-              idPrefix={`${baseId}-run`}
-            />
-            <RunPlanGroupsField
-              form={runForm}
-              onChange={(skipGroups) => setRun("skipGroups", skipGroups)}
-              onMemoryResidueChange={(enabled) => setRun("memoryResidue", enabled)}
-              idPrefix={`${baseId}-run`}
-            />
-            {outputDirReason(runForm.outputDir, toRun.length) ? (
-              <p className="case-error" data-testid="wizard-output-dir-problem">
-                {outputDirReason(runForm.outputDir, toRun.length)}
-              </p>
+        <section
+          aria-labelledby={stepTitleId}
+          className="wizard-panel"
+          data-testid="wizard-step-options"
+          hidden={step !== 2}
+        >
+          <RunOptionsFields
+            form={runForm}
+            errors={runErrors}
+            onChange={setRun}
+            advanced={advanced}
+            onAdvancedChange={setAdvanced}
+            idPrefix={`${baseId}-run`}
+          />
+          <RunPlanGroupsField
+            form={runForm}
+            onChange={(skipGroups) => setRun("skipGroups", skipGroups)}
+            onMemoryResidueChange={(enabled) => setRun("memoryResidue", enabled)}
+            idPrefix={`${baseId}-run`}
+            active={step === 2}
+          />
+          {outputDirReason(runForm.outputDir, toRun.length) ? (
+            <p className="case-error" data-testid="wizard-output-dir-problem">
+              {outputDirReason(runForm.outputDir, toRun.length)}
+            </p>
+          ) : null}
+          {registerOnly.length ? (
+            <p className="case-reason" data-testid="wizard-skipped">
+              등록만 하는 증거 {registerOnly.length}개 (
+              {registerOnly.map((draft) => draft.evidenceNumber.trim()).join(", ")}) — 케이스에 저장하지만
+              런은 시작하지 않습니다.
+            </p>
+          ) : null}
+          <h4 className="wizard-summary-title">요약</h4>
+          <dl className="detail-grid" aria-label="사건 정보 요약">
+            <dt>사건 번호</dt>
+            <dd>{info.caseNumber.trim()}</dd>
+            <dt>사건명</dt>
+            <dd>{info.name.trim() || info.caseNumber.trim()}</dd>
+            {info.caseType.trim() ? (
+              <>
+                <dt>사건 유형</dt>
+                <dd>{info.caseType.trim()}</dd>
+              </>
             ) : null}
-            {registerOnly.length ? (
-              <p className="case-reason" data-testid="wizard-skipped">
-                등록만 하는 증거 {registerOnly.length}개 (
-                {registerOnly.map((draft) => draft.evidenceNumber.trim()).join(", ")}) — 케이스에 저장하지만
-                런은 시작하지 않습니다.
-              </p>
+            {info.examiner.trim() ? (
+              <>
+                <dt>검사관</dt>
+                <dd>{info.examiner.trim()}</dd>
+              </>
             ) : null}
-            <h4 className="wizard-summary-title">요약</h4>
-            <dl className="detail-grid" aria-label="사건 정보 요약">
-              <dt>사건 번호</dt>
-              <dd>{info.caseNumber.trim()}</dd>
-              <dt>사건명</dt>
-              <dd>{info.name.trim() || info.caseNumber.trim()}</dd>
-              {info.caseType.trim() ? (
-                <>
-                  <dt>사건 유형</dt>
-                  <dd>{info.caseType.trim()}</dd>
-                </>
-              ) : null}
-              {info.examiner.trim() ? (
-                <>
-                  <dt>검사관</dt>
-                  <dd>{info.examiner.trim()}</dd>
-                </>
-              ) : null}
-            </dl>
-            <table className="data-table dash-table" aria-label="증거 요약">
-              <thead>
-                <tr>
-                  <th scope="col">증거 번호</th>
-                  <th scope="col">종류</th>
-                  <th scope="col">경로</th>
-                  <th scope="col">해시 검증</th>
-                  <th scope="col">런</th>
+          </dl>
+          <table className="data-table dash-table" aria-label="증거 요약">
+            <thead>
+              <tr>
+                <th scope="col">증거 번호</th>
+                <th scope="col">종류</th>
+                <th scope="col">경로</th>
+                <th scope="col">해시 검증</th>
+                <th scope="col">런</th>
+              </tr>
+            </thead>
+            <tbody>
+              {sortedDrafts.map((draft) => (
+                <tr key={draft.key}>
+                  <td>{draft.evidenceNumber.trim()}</td>
+                  <td>{EVIDENCE_TYPE_LABEL[draft.sourceType]}</td>
+                  <td className="mono break-all">{draft.path.trim()}</td>
+                  <td>{draft.verifyHash ? (draft.expectedHash.trim() ? "기대값 비교" : "계산") : "안 함"}</td>
+                  <td>
+                    {freshChecks[draft.key]?.runnable === false
+                      ? `등록만 — ${freshChecks[draft.key]?.reason ?? ""}`
+                      : freshChecks[draft.key]?.unverified
+                        ? "시작 (서버에서 확인)"
+                        : "시작"}
+                  </td>
                 </tr>
-              </thead>
-              <tbody>
-                {sortedDrafts.map((draft) => (
-                  <tr key={draft.key}>
-                    <td>{draft.evidenceNumber.trim()}</td>
-                    <td>{EVIDENCE_TYPE_LABEL[draft.sourceType]}</td>
-                    <td className="mono break-all">{draft.path.trim()}</td>
-                    <td>
-                      {draft.verifyHash ? (draft.expectedHash.trim() ? "기대값 비교" : "계산") : "안 함"}
-                    </td>
-                    <td>
-                      {freshChecks[draft.key]?.runnable === false
-                        ? `등록만 — ${freshChecks[draft.key]?.reason ?? ""}`
-                        : freshChecks[draft.key]?.unverified
-                          ? "시작 (서버에서 확인)"
-                          : "시작"}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            <table className="data-table dash-table" aria-label="처리 옵션 요약" data-testid="wizard-summary">
-              <thead>
-                <tr>
-                  <th scope="col">처리 옵션</th>
-                  <th scope="col">값</th>
+              ))}
+            </tbody>
+          </table>
+          <table className="data-table dash-table" aria-label="처리 옵션 요약" data-testid="wizard-summary">
+            <thead>
+              <tr>
+                <th scope="col">처리 옵션</th>
+                <th scope="col">값</th>
+              </tr>
+            </thead>
+            <tbody>
+              {summary.map((row) => (
+                <tr key={row.key} data-key={row.key}>
+                  <th scope="row">{row.label}</th>
+                  <td>{row.value}</td>
                 </tr>
-              </thead>
-              <tbody>
-                {summary.map((row) => (
-                  <tr key={row.key} data-key={row.key}>
-                    <th scope="row">{row.label}</th>
-                    <td>{row.value}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </section>
-        ) : null}
+              ))}
+            </tbody>
+          </table>
+        </section>
       </form>
     </Modal>
   );

@@ -1,5 +1,5 @@
 /**
- * Adapter between the grid and the S1 shell (app/state/router/commands).
+ * WHY: the grid's only entry to the S1 shell (app/state/router/commands); the hook list below is the interface specification both sides implement.
  *
  * The grid only imports hooks from THIS file. It currently ships a local
  * zustand-backed implementation so the grid and its tests run standalone; to
@@ -12,7 +12,7 @@
  *                        navigate = openCollection(id, {kind,status,q}).
  *   useSelection()    -> { selectedKeys: ReadonlySet<string>, focusedRowKey, select(keys), setFocused(key) }
  *                        from S1 useSelection(): selectedRowKeys / setSelectedRows / focusRow.
- *   useViewerTarget() -> { target, publish(t), requestFocus() }
+ *   useViewerTarget() -> { target, publishFocusedRow(row, t, selected?), focusedRow, requestFocus() }
  *                        from S1 useViewerTarget().setTarget; requestFocus = S1/S2 viewer-focus action.
  *   useDensity()      -> { density: "compact"|"default"|"comfortable", setDensity(d) } (same as S1).
  *   registerCommand(cmd) -> unregister()   (S1 commands/registry registerCommand; throws on duplicate ids)
@@ -84,8 +84,8 @@ interface LocalState {
   setRoute: (patch: Partial<RouteState>) => void;
   select: (keys: string[]) => void;
   setFocused: (key: string | null) => void;
-  publish: (target: ViewerTarget | null) => void;
-  publishFocusedRow: (row: GridRow | null, target: ViewerTarget | null) => void;
+  publishFocusedRow: (row: GridRow | null, target: ViewerTarget | null, selected?: boolean) => void;
+  selectionPulse: number;
   requestViewerFocus: () => void;
   setDensity: (density: Density) => void;
   pushToast: (message: string, tone: Toast["tone"]) => void;
@@ -101,6 +101,7 @@ export const useGridLocalStore = create<LocalState>((set) => ({
   target: null,
   focusedRow: null,
   viewerFocusRequests: 0,
+  selectionPulse: 0,
   density: "default",
   toasts: [],
   selectionScope: null,
@@ -131,8 +132,13 @@ export const useGridLocalStore = create<LocalState>((set) => ({
   setRoute: (patch) => set((s) => ({ route: { ...s.route, ...patch } })),
   select: (keys) => set({ selectedKeys: new Set(keys) }),
   setFocused: (key) => set({ focusedRowKey: key }),
-  publish: (target) => set({ target }),
-  publishFocusedRow: (row, target) => set({ focusedRow: row, target, focusedRowKey: row?.rowKey ?? null }),
+  publishFocusedRow: (row, target, selected = false) =>
+    set((state) => ({
+      focusedRow: row,
+      target,
+      focusedRowKey: row?.rowKey ?? null,
+      selectionPulse: state.selectionPulse + Number(selected),
+    })),
   requestViewerFocus: () => set((s) => ({ viewerFocusRequests: s.viewerFocusRequests + 1 })),
   setDensity: (density) => set({ density }),
   // Grid feedback shows in the shell's one toast stack (U-V7); the local list keeps the last few
@@ -177,11 +183,10 @@ export function useSelection() {
 
 export function useViewerTarget() {
   const target = useGridLocalStore((s) => s.target);
-  const publish = useGridLocalStore((s) => s.publish);
   const publishFocusedRow = useGridLocalStore((s) => s.publishFocusedRow);
   const focusedRow = useGridLocalStore((s) => s.focusedRow);
   const requestFocus = useGridLocalStore((s) => s.requestViewerFocus);
-  return { target, publish, publishFocusedRow, focusedRow, requestFocus };
+  return { target, publishFocusedRow, focusedRow, requestFocus };
 }
 
 export function useDensity() {

@@ -40,8 +40,10 @@ import time
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from ..core.aes_cbc import aes_cbc_decrypt, aes_cbc_encrypt, decrypt_round_keys
+from ..core.hash_cache import hash_stream
 from ..core.kakaotalk import (
     CHATLOG_PATTERN,
     DEVICEINFO_FIELDS,
@@ -63,8 +65,10 @@ from ..core.kakaotalk import (
     scan_pk_candidates_from_file,
 )
 from ..core.models import ArtifactRecord
-from ..core.submission import compute_hashes
 from ._walk import iter_evidence_paths
+
+if TYPE_CHECKING:
+    from .kakaotalk_windows import StagedDatabase
 
 PARSER_VERSION = "kakaotalk-windows-messages-v1"
 PROVIDER_NAME = "kakaotalk-windows-correlation"
@@ -576,12 +580,8 @@ def find_picture_paths(root: Path) -> Iterable[tuple[Path, str]]:
         yield path, kind
 
 
-def sniff_mime(path: Path) -> str:
-    try:
-        with path.open("rb") as handle:
-            header = handle.read(16)
-    except OSError:
-        return ""
+def sniff_mime(header: bytes, path: Path) -> str:
+    """The type named by the first 16 bytes of ``path`` (``header``)."""
     for magic, mime in MAGIC_MIME:
         if header.startswith(magic):
             return mime
@@ -609,23 +609,25 @@ def saved_name_time(name: str) -> str:
 
 
 def build_picture_entry(path: Path, kind: str) -> dict[str, object]:
-    try:
-        size = path.stat().st_size
-    except OSError:
-        size = 0
+    """Size, type and digests of one open of the picture (an unreadable rest leaves the digests empty)."""
+    size, header = 0, b""
     hashes: Mapping[str, object] = {}
-    if 0 < size <= PICTURE_HASH_LIMIT:
-        try:
-            hashes = compute_hashes(path)
-        except OSError:
-            hashes = {}
+    try:
+        with path.open("rb") as handle:
+            size = os.fstat(handle.fileno()).st_size
+            header = handle.read(16)
+            if 0 < size <= PICTURE_HASH_LIMIT:
+                handle.seek(0)
+                hashes = hash_stream(handle)
+    except OSError:
+        hashes = {}
     lowered = str(path).lower()
     return {
         "path": path,
         "kind": kind,
         "size": size,
         "hashes": {key: str(value).lower() for key, value in hashes.items()},
-        "mime": sniff_mime(path),
+        "mime": sniff_mime(header, path),
         "is_thumbnail": "thumb" in lowered or path.suffix.lower() == ".cng",
         "download_time": saved_name_time(path.name),
         "link": None,
@@ -875,12 +877,14 @@ def picture_record(picture: Mapping[str, object]) -> ArtifactRecord:
 def collect_kakaotalk_message_rows(
     root: Path,
     *,
-    app_databases: Sequence[Path],
+    app_databases: Mapping[Path, StagedDatabase],
     registry_paths: Sequence[Path],
     memory_paths: Sequence[Path],
     has_traces: bool,
 ) -> list[ArtifactRecord]:
-    """Message, app-inventory and shared-picture rows for one evidence root."""
+    """Message, app-inventory and shared-picture rows for one evidence root. ``app_databases`` maps each
+    application database to the private copy of the one read its inventory row hashed; a chat database is
+    decrypted from that copy, so its messages and ``source_sha256`` describe the same bytes."""
     chat_dbs = [path for path in app_databases if CHATLOG_PATTERN.match(path.name)]
     pictures = [build_picture_entry(path, kind) for path, kind in find_picture_paths(root)]
     if not chat_dbs and not has_traces and not pictures:
@@ -891,11 +895,10 @@ def collect_kakaotalk_message_rows(
     remaining = MESSAGE_ROW_LIMIT
     budget = DecryptBudget.start()
     for db_path in chat_dbs:
-        try:
-            db_hashes[db_path] = str(compute_hashes(db_path).get("sha256", ""))
-        except OSError:
-            db_hashes[db_path] = ""
-        result = decrypt_chat_database(db_path, material, remaining_rows=remaining, budget=budget)
+        staged = app_databases[db_path]
+        db_hashes[db_path] = staged.hashes.get("sha256", "")
+        result = decrypt_chat_database(staged.copy, material, remaining_rows=remaining, budget=budget)
+        result.path = db_path
         remaining -= len(result.messages)
         results.append(result)
     message_rows: list[dict[str, object]] = []

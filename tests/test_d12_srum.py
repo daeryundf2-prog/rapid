@@ -9,10 +9,15 @@
 
 from __future__ import annotations
 
+import contextlib
+import csv
+import hashlib
+import json
 import tempfile
 import unittest
 from io import BytesIO
 from pathlib import Path
+from unittest import mock
 
 from rapidtriage.artifacts.windows.ese_native import EseDatabase
 from rapidtriage.artifacts.windows.execution import (
@@ -21,6 +26,7 @@ from rapidtriage.artifacts.windows.execution import (
     number_value,
     numeric_total,
 )
+from rapidtriage.core import collection_index
 from tests.windows_artifact_fixtures import _minimal_ese_database_with_catalog
 
 ESE_PAGE = 4096
@@ -101,6 +107,23 @@ class SrumExportCountersTests(unittest.TestCase):
             with self.subTest(folder=name):
                 self.assertEqual(list(collect_srum_imports(folder)), [])
 
+    def test_export_keeps_rows_before_an_undecodable_byte(self) -> None:
+        lines = ["AppId,BytesSent,BytesReceived", *(f"app{index}.exe,{index},1" for index in range(3000))]
+        data = ("\n".join(lines) + "\n").encode("utf-8") + b"\xb0\xa1.exe,1,1\n"
+        folder = self.root / "exports"
+        folder.mkdir()
+        export = folder / "srum-network.csv"
+        export.write_bytes(data)
+        # WHY: expected rows are those a streaming UTF-8 reader of the file yields before the CP949 byte.
+        expected = []
+        with export.open("r", encoding="utf-8-sig", newline="") as handle:
+            with contextlib.suppress(UnicodeError):
+                expected.extend(csv.DictReader(handle))
+        rows = import_rows(self.root)
+        self.assertGreater(len(expected), 2000)
+        self.assertEqual(len(rows), len(expected))
+        self.assertEqual(rows["app0.exe"]["source_hashes"]["sha256"], hashlib.sha256(data).hexdigest())
+
     def test_number_helpers(self) -> None:
         self.assertEqual(number_value(""), "")
         self.assertEqual(number_value(None), "")
@@ -140,6 +163,27 @@ class SrumEsePageCompletenessTests(unittest.TestCase):
         rows = [record.details for record in records if record.artifact_type == "srum-schema-row"]
         self.assertEqual([row["row_fields"] for row in rows], [{"Counter": 42, "Label": "hello"}])
         self.assertEqual(rows[0]["table_walk_status"], "complete")
+
+    def test_locked_database_is_inventoried_without_content_or_digest(self) -> None:
+        blob = _minimal_ese_database_with_catalog()
+        original = collection_index.open_content
+
+        def locked(path, *args, **kwargs):
+            if Path(path).name == "SRUDB.dat":
+                raise PermissionError(13, "locked by the SRUM service", str(path))
+            return original(path, *args, **kwargs)
+
+        with mock.patch.object(collection_index, "open_content", locked):
+            records = self.collect(blob)
+        info = self.inventory(records)
+        self.assertEqual(info["source_hashes"], {})
+        self.assertEqual(info["size"], len(blob))
+        self.assertFalse(info["ese_header"]["header_readable"])
+        self.assertEqual(info["native_ese_catalog"]["decode_status"], "unreadable")
+        self.assertEqual([record for record in records if record.artifact_type == "srum-schema-row"], [])
+        dumped = json.dumps([record.details for record in records], default=str)
+        for leaked in ("Errno", "No such file", "rapidtriage-source"):
+            self.assertNotIn(leaked, dumped)
 
     def test_missing_table_root_page_is_a_partial_decode_with_loss_location(self) -> None:
         original = _minimal_ese_database_with_catalog()

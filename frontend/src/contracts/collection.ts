@@ -198,6 +198,7 @@ export interface GridRow {
   title: string;
   /** Evidence path shown in the path column and sent to the viewer. */
   sourcePath: string | null;
+  readonly indexBuildId?: string;
   timestamp: string | null;
   artifactType: string | null;
   provider: string | null;

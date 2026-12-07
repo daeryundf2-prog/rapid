@@ -4,6 +4,7 @@ import datetime as dt
 import re
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
+from contextlib import ExitStack
 from pathlib import Path
 
 from ...core.forensic_accuracy import build_accuracy_gate
@@ -14,8 +15,9 @@ from .registry import (
     RegistryValueMap,
     candidate_registry_hive_paths,
     collect_reg_export,
-    file_hashes,
+    enter_source_or_refuse,
     hive_hint_from_path,
+    read_reg_export,
     registry_transaction_log_evidence,
 )
 
@@ -59,7 +61,8 @@ class WindowsShellbagsProvider:
         for path in sorted(iter_evidence_paths(root, "*.reg"), key=lambda item: str(item).lower()):
             if not path.is_file():
                 continue
-            for record in collect_reg_export(path):
+            lines, source_hashes = yield from read_reg_export(self.name, path)
+            for record in collect_reg_export(path, lines, source_hashes):
                 key = str(record.details.get("key") or "").lower()
                 if "shell\\bagmru" not in key and "shellnoroam\\bagmru" not in key:
                     continue
@@ -784,12 +787,21 @@ def collect_native_shellbag_hive(path: Path, *, context: object = None) -> Itera
     )
     from .registry_engine import registry_engine_row_fields, with_registry_engine_fields
 
-    hive = NativeRegistryHive.open(path)
-    if hive is None:
-        return
-    try:
-        source_hashes = file_hashes(path)
-        transaction_log_evidence = registry_transaction_log_evidence(path, hive_metadata=hive.header)
+    with ExitStack() as stack:
+        try:
+            source = yield from enter_source_or_refuse(WindowsShellbagsProvider.name, path, stack)
+        except OSError:
+            return
+        if source is None:
+            return
+        hive = NativeRegistryHive.from_source(source, path=path)
+        if hive is None:
+            return
+        stack.callback(hive.close)
+        source_hashes = source.hashes()
+        transaction_log_evidence = yield from registry_transaction_log_evidence(
+            WindowsShellbagsProvider.name, path, hive_metadata=hive.header
+        )
         disclosure = registry_transaction_disclosure(transaction_log_evidence)
         mount = registry_hive_mount(
             path,
@@ -868,8 +880,6 @@ def collect_native_shellbag_hive(path: Path, *, context: object = None) -> Itera
                 **registry_engine_row_fields(hive.engine_status),
             },
         )
-    finally:
-        hive.close()
 
 
 def iter_bagmru_entries(

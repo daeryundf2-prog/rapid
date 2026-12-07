@@ -10,10 +10,10 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path, PureWindowsPath
 
 from ...core.artifact_profiles import cap_list_field
-from ...core.audit import compute_sha256
 from ...core.filetime import filetime_to_iso_7
 from ...core.forensic_accuracy import build_accuracy_gate
 from ...core.models import ArtifactRecord
+from ...core.source_bytes import prefix_or_refuse, read_or_refuse
 from .common import build_forensic_review, isoformat_from_timestamp
 from .filesystem import CONTENT_KIND_LABELS_KO, sniff_content_kind
 from .superfetch import collect_superfetch_databases
@@ -59,7 +59,9 @@ MAX_PREFETCH_VOLUMES = 64
 MAM_RUN_OUTPUT_BUDGET = 256 * 1024 * 1024
 # A ``.pf`` larger than this is not parsed (row ``prefetch-invalid-content`` / ``size-exceeded``).
 MAX_PREFETCH_FILE_BYTES = 64 * 1024 * 1024
-# Reference rows (``prefetch-referenced-file``) one ``.pf`` may emit; the rest is disclosed.
+# WHY: bytes of an unusable ``.pf`` sniffed for its content kind (and kept as ``header_hex``).
+INVALID_CONTENT_PREFIX_BYTES = 4096
+# WHY: cap on reference rows (``prefetch-referenced-file``) one ``.pf`` artifact may emit; the rest is disclosed.
 MAX_PREFETCH_REFERENCE_ROWS = 65_536
 MAX_PREFETCH_DIRECTORY_STRINGS = 4_096
 MAM_ALGORITHM_XPRESS_HUFFMAN = 4
@@ -185,17 +187,23 @@ class WindowsPrefetchProvider:
             stat_result = path.stat()
             if stat_result.st_size > MAX_PREFETCH_FILE_BYTES:
                 # Real Prefetch files are a few hundred KiB: never load a huge ``.pf`` whole.
-                yield build_prefetch_invalid_content_record(path, {"prefetch_size_exceeded": True}, stat_result)
+                prefix, source_hashes = yield from prefix_or_refuse(self.name, path, INVALID_CONTENT_PREFIX_BYTES)
+                if source_hashes:
+                    yield build_prefetch_invalid_content_record(
+                        path, {"prefetch_size_exceeded": True}, stat_result, prefix, source_hashes
+                    )
                 continue
-            header = prefetch_header_hints(path)
+            blob, source_hashes = yield from read_or_refuse(self.name, path)
+            if not source_hashes:
+                continue
+            header = prefetch_header_hints(blob)
             if not header.get("binary_format_detected"):
-                yield build_prefetch_invalid_content_record(path, header, stat_result)
+                yield build_prefetch_invalid_content_record(path, header, stat_result, blob, source_hashes)
                 continue
             all_referenced_paths = list(header.pop("referenced_paths_all", None) or header.get("referenced_paths") or [])
             reference_offsets = list(header.pop("referenced_source_offsets_all", None) or [])
             filename_executable_hint = executable_hint(path.name)
             header_executable_name = str(header.get("header_executable_name") or "")
-            source_hashes = {"sha256": compute_sha256(path)}
             validation_checks = header.get("prefetch_validation_checks") or {}
             report_grade = prefetch_report_grade_assessment(validation_checks)
             core_accuracy_gates = prefetch_core_accuracy_gates(
@@ -293,7 +301,13 @@ class WindowsPrefetchProvider:
         yield from collect_superfetch_databases(root)
 
 
-def build_prefetch_invalid_content_record(path: Path, header: Mapping[str, object], stat_result: os.stat_result) -> ArtifactRecord:
+def build_prefetch_invalid_content_record(
+    path: Path,
+    header: Mapping[str, object],
+    stat_result: os.stat_result,
+    data: bytes,
+    source_hashes: Mapping[str, str],
+) -> ArtifactRecord:
     """A ``.pf`` file whose content is not usable Prefetch (SCCA/valid MAM).
 
     Typical on acquired images where the Prefetch directory entry survives but
@@ -301,13 +315,10 @@ def build_prefetch_invalid_content_record(path: Path, header: Mapping[str, objec
     stream is cut before its header and file information end (incomplete input,
     flagged ``parser_error`` so the collection counts it). The row is kept for
     provenance but carries no executable hint, run count or run time and is
-    excluded from execution summaries.
+    excluded from execution summaries. ``data`` (the file or at least its first
+    ``INVALID_CONTENT_PREFIX_BYTES``) comes from the read ``source_hashes`` covers.
     """
-    try:
-        with path.open("rb") as handle:
-            prefix = handle.read(4096)
-    except OSError:
-        prefix = b""
+    prefix = data[:INVALID_CONTENT_PREFIX_BYTES]
     content = sniff_content_kind(prefix)
     decompression = header.get("prefetch_decompression") if isinstance(header.get("prefetch_decompression"), Mapping) else {}
     content_kind = str(content["kind"])
@@ -372,7 +383,7 @@ def build_prefetch_invalid_content_record(path: Path, header: Mapping[str, objec
             "parser_confidence": "high",
             "source_path": source_path,
             "source_format": "pf",
-            "source_hashes": {"sha256": compute_sha256(path)},
+            "source_hashes": dict(source_hashes),
             "entry_name": path.name,
             "size": stat_result.st_size,
             "source_file_mtime": isoformat_from_timestamp(stat_result.st_mtime),
@@ -433,13 +444,10 @@ def prefetch_hash_hint(name: str) -> str:
     return stem.rsplit("-", 1)[1]
 
 
-def prefetch_header_hints(path: Path) -> dict[str, object]:
-    try:
-        if path.stat().st_size > MAX_PREFETCH_FILE_BYTES:
-            return {"binary_format_detected": False, "prefetch_size_exceeded": True}
-        blob = path.read_bytes()
-    except OSError:
-        return {"binary_format_detected": False}
+def prefetch_header_hints(blob: bytes) -> dict[str, object]:
+    """Header, version, run and reference hints decoded from the bytes of one ``.pf`` file."""
+    if len(blob) > MAX_PREFETCH_FILE_BYTES:
+        return {"binary_format_detected": False, "prefetch_size_exceeded": True}
     compression_probe = prefetch_compression_probe(blob)
     decompressed, decompression = decompress_mam_prefetch(blob)
     if decompressed:

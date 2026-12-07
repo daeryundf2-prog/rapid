@@ -181,8 +181,7 @@ describe("CaseWizard (Q-X1)", () => {
     fireEvent.click(screen.getByTestId("wizard-next"));
 
     // Step 3: options + summary that matches the request 1:1.
-    await screen.findByTestId("wizard-step-options");
-    expect(screen.getByRole("checkbox", { name: /^읽기 전용/ })).toBeTruthy();
+    await screen.findByRole("checkbox", { name: /^읽기 전용/ });
     const summary = screen.getByTestId("wizard-summary");
     const summaryKeys = [...summary.querySelectorAll("tr[data-key]")].map((row) =>
       row.getAttribute("data-key"),
@@ -228,7 +227,7 @@ describe("CaseWizard (Q-X1)", () => {
     await screen.findByTestId("wizard-step-evidence");
     fill("증거 경로", "D:\\x.E01");
     fireEvent.click(screen.getByTestId("wizard-next"));
-    await screen.findByTestId("wizard-step-options");
+    await screen.findByRole("button", { name: /^실행 \(런 1개\)$/ });
     fireEvent.click(screen.getByTestId("wizard-submit"));
     await screen.findByText(/증거 E-01 추가 실패: 증거 경로가 없습니다/);
     fail = false;
@@ -245,7 +244,7 @@ describe("CaseWizard (Q-X1)", () => {
     await screen.findByTestId("wizard-step-evidence");
     fill("증거 경로", "D:\\x.E01");
     fireEvent.click(screen.getByTestId("wizard-next"));
-    await screen.findByTestId("wizard-step-options");
+    await screen.findByRole("button", { name: /^실행 \(런 1개\)$/ });
     expect(screen.getByTestId("wizard-submit").getAttribute("aria-disabled")).toBe("true");
     expect(screen.getAllByText("실행 중 런이 있습니다").length).toBeGreaterThan(0);
   });

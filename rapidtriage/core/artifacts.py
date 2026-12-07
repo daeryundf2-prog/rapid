@@ -30,7 +30,12 @@ from .artifact_store import (
     artifact_record_contract_summary,
     attach_artifact_record_contracts,
 )
-from .collection_scope import current_scope, provider_decoders, record_decoder_execution
+from .collection_scope import (
+    current_scope,
+    evidence_scratch,
+    provider_decoders,
+    record_decoder_execution,
+)
 from .collection_scope import scopes as collection_scopes
 from .collector_errors import (
     NEXT_ACTIONS_KO,
@@ -43,6 +48,11 @@ from .input_root import InputRoot, resolve_input_root
 from .json_safe import json_default
 from .mediascan_engine import ScannedImageRecord, image_row_id, register_build
 from .models import ArtifactRecord
+from .native_engines import (
+    NATIVE_PRODUCERS_KEY,
+    native_producers,
+    recording_native_producers,
+)
 from .provider_progress import ProviderMessageSink, provider_progress_sink
 from .rules import RuleSet, StreamingArtifactAnnotator, annotate_artifacts_payload
 
@@ -119,6 +129,7 @@ def run_artifact_collection(
     check_cancel: Callable[[], bool] | None = None,
     on_rows: Callable[[int], None] | None = None,
     on_message: ProviderMessageSink | None = None,
+    output_dir: Path | None = None,
 ) -> dict[str, object]:
     """Collect one artifact kind into a per-kind payload.
 
@@ -135,6 +146,10 @@ def run_artifact_collection(
     payload keeps only the first ``preview_limit`` rows plus
     ``records_path``/``record_count``. Otherwise complete rows stay inline
     (``use_cache`` then shares the per-process collect memo).
+
+    Private copies of evidence go outside ``root`` (``collection_index.scratch_outside``), into
+    ``output_dir`` (the folder the caller writes to) when it lies outside, else into a private folder
+    made there, unless the calling run already chose its scratch space.
     """
     input_root = resolve_input_root(root, kind=input_kind)
     try:
@@ -149,18 +164,19 @@ def run_artifact_collection(
         # binding record the selected digest profile separately.
         options = {}
     if records_path is not None:
-        return stream_artifact_collection(
-            collector,
-            input_root,
-            kind=kind,
-            options=options,
-            rule_set=rule_set,
-            records_path=records_path,
-            preview_limit=preview_limit,
-            check_cancel=check_cancel,
-            on_rows=on_rows,
-            on_message=on_message,
-        )
+        with collection_index.scratch_outside(input_root.root_path, output_dir, output_dir):
+            return stream_artifact_collection(
+                collector,
+                input_root,
+                kind=kind,
+                options=options,
+                rule_set=rule_set,
+                records_path=records_path,
+                preview_limit=preview_limit,
+                check_cancel=check_cancel,
+                on_rows=on_rows,
+                on_message=on_message,
+            )
 
     parser_errors: list[dict[str, str]] = []
     collection_status = "completed"
@@ -173,10 +189,12 @@ def run_artifact_collection(
             media_refs[len(artifacts) - 1] = reference
 
     try:
-        items = collect_cached(collector, input_root.root_path) if use_cache else collector.collect(input_root.root_path)
-        for item in items:
-            append_item(item)
-        del items
+        with recording_native_producers() as producers, \
+                collection_index.scratch_outside(input_root.root_path, output_dir, output_dir):
+            items = collect_cached(collector, input_root.root_path) if use_cache else collector.collect(input_root.root_path)
+            for item in items:
+                append_item(item)
+            del items
     except Exception as exc:
         if not artifacts:
             kept = getattr(exc, PARTIAL_ROWS_ATTR, None)
@@ -185,6 +203,7 @@ def run_artifact_collection(
         collection_status = UNREADABLE_PARTIAL_STATUS if isinstance(exc, OSError) and artifacts else "failed-isolated"
         if collection_status == "failed-isolated":
             artifacts = []
+            producers = {}
             media_refs.clear()
         parser_errors.append(
             collector_error_entry(exc, kind=kind, collector_name=str(getattr(collector, "name", kind)))
@@ -233,6 +252,8 @@ def run_artifact_collection(
     }
     if options:
         payload["collector_options"] = {key: options[key] for key in sorted(options)}
+    if producers:
+        payload[NATIVE_PRODUCERS_KEY] = producers
     payload = attach_artifact_record_contracts(
         payload,
         kind=collector_kind,
@@ -376,7 +397,9 @@ class _ProviderPump:
         self._error: BaseException | None = None
         self.cancelled = False
         self._collection_scopes = collection_scopes.get()
+        self._native_producers = native_producers.get()
         self._decoder_counts = provider_decoders.get()
+        self._evidence_scratch = evidence_scratch.get()
         self.thread = threading.Thread(target=self._produce, name=f"{PROVIDER_THREAD_PREFIX}{kind}", daemon=True)
 
     def start(self) -> None:
@@ -384,7 +407,9 @@ class _ProviderPump:
 
     def _produce(self) -> None:
         collection_scopes.set(self._collection_scopes)
+        native_producers.set(self._native_producers)
         provider_decoders.set(self._decoder_counts)
+        evidence_scratch.set(self._evidence_scratch)
         with provider_progress_sink(self._on_message):
             self._produce_rows()
 
@@ -616,14 +641,19 @@ def _row_dumper(native: object) -> Callable[[object], str]:
     """``_dump_row``; encoded by rapidcore when available, with the same text.
 
     ``dump_json_row`` returns ``None`` for anything it cannot encode exactly
-    (subclasses, non-str keys, lone surrogates, errors); Python encodes those.
+    (subclasses, non-str keys, lone surrogates); Python encodes those. The
+    native encoder is an optional accelerator: if it raises, that row is
+    encoded by Python too, so an encoder fault never costs the run a row.
     """
     if native is None:
         return _dump_row
     dump_json_row = native.dump_json_row  # type: ignore[attr-defined]
 
     def dump(row: object) -> str:
-        text = dump_json_row(row, json_default)
+        try:
+            text = dump_json_row(row, json_default)
+        except Exception:
+            text = None
         return _dump_row(row) if text is None else text
 
     return dump
@@ -697,11 +727,13 @@ def stream_artifact_collection(
     next_check = time.monotonic() + CANCEL_CHECK_SECONDS
     generator = None
     pump: _ProviderPump | None = None
+    producers: dict[str, list[dict[str, object]]] = {}
     try:
         with (
             raw_path.open("w", encoding="utf-8", newline="\n", buffering=_STREAM_BUFFER_BYTES) as raw,
             # Without a pump the provider generator runs on this thread.
             provider_progress_sink(on_message),
+            recording_native_producers() as producers,
         ):
             source: Iterator[object] | tuple[()]
             if check_cancel is None:
@@ -787,6 +819,7 @@ def stream_artifact_collection(
             channels = ChannelCounter() if collector_kind == EVENTLOG_KIND else None
             builder = StreamingProfileBuilder(native=native)
             annotator = StreamingArtifactAnnotator(rule_set) if rule_set is not None else None
+            producers = {}
             raw_path.write_text("", encoding="utf-8")
     except BaseException:
         # Not an isolated provider failure (e.g. interpreter shutdown): stop
@@ -872,6 +905,8 @@ def stream_artifact_collection(
         payload["media_scan_builds"] = media_refs
     if options:
         payload["collector_options"] = {key: options[key] for key in sorted(options)}
+    if producers:
+        payload[NATIVE_PRODUCERS_KEY] = {engine: list(builds) for engine, builds in producers.items()}
     payload["artifact_record_contract"] = artifact_record_contract_summary(
         record_count=record_count,
         valid_count=valid_count,

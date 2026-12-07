@@ -27,7 +27,7 @@ import { NTFS_EMPTY_HINT, NTFS_RUN_COMMAND } from "../../grid/columns/files";
 import { EmptyHintLink } from "../../grid/EmptyHintLink";
 import { noteKey, useSessionNote } from "../../grid/sessionNotes";
 import { usePromotedFields } from "../../grid/usePromotedFields";
-import { dispatchCommand, setViewerTarget, useCommandContext, useViewerRouteMode } from "../adapter";
+import { dispatchCommand, useCommandContext } from "../adapter";
 import { recordBanners } from "../banners";
 import { bytesOfHex, filterUtf16Strings, hexDump, utf16Strings } from "../binaryValue";
 import { locatorText } from "../citation";
@@ -997,7 +997,8 @@ interface MetaViewProps {
   hashBusy: boolean;
   row: GridRow | null;
   sessionMarks: string[];
-  onComputeHash: () => void;
+  onComputeHash?: () => void;
+  onOpenHex: (offset: number) => void;
 }
 
 /** Cross-case result row: every case (run) the indicator occurs in, each a link to open it there. */
@@ -1057,9 +1058,9 @@ export function MetaView({
   row,
   sessionMarks,
   onComputeHash,
+  onOpenHex,
 }: MetaViewProps) {
   const { timezone } = useTimezone();
-  const { setMode } = useViewerRouteMode();
   const sessionNote = useSessionNote(noteKey(target.runId, target.ref));
   const note = sessionNote ?? (typeof row?.fields.note === "string" ? row.fields.note : "");
   const formatTime = (value: number | string | undefined) => {
@@ -1068,10 +1069,6 @@ export function MetaView({
   };
   const directory = isDirectoryTarget(target, preview) || metadata?.is_directory === true;
   const sourceMissing = !directory && Boolean(target.sourcePath) && isSourceMissing(metadataError);
-  const openHex = (offset: number) => {
-    setViewerTarget({ ...target, highlight: { offset, length: 1 } }, row);
-    setMode("hex");
-  };
   /** A time of the record/file: the evidence format + kind chip + "타임라인 ±5분". */
   const time = (label: string, value: number | string | undefined | null, kind?: string) =>
     value === undefined || value === null || value === "" ? (
@@ -1189,7 +1186,8 @@ export function MetaView({
               <dd className="mono viewer-break">{preview.container_path}</dd>
             </>
           ) : null}
-          {fileSize !== undefined ? (
+          {/* WHY: a directory's metadata and preview carry `size: null` (runops directory metadata schema). */}
+          {fileSize != null ? (
             <>
               <dt>크기</dt>
               <dd>{`${fileSize.toLocaleString("ko-KR")}바이트`}</dd>
@@ -1218,7 +1216,7 @@ export function MetaView({
           <p className="viewer-error">메타데이터를 불러오지 못했습니다: {metadataError}</p>
         ) : null}
       </section>
-      {target.sourcePath ? (
+      {target.sourcePath || onComputeHash ? (
         <section aria-label={isArtifact ? "컨테이너 파일 해시" : "파일 해시"}>
           <h3 className="viewer-subtitle">{isArtifact ? "컨테이너 파일 해시" : "파일 해시"}</h3>
           {hashes.sha256 ? (
@@ -1239,7 +1237,7 @@ export function MetaView({
           ) : (
             <p className="viewer-note">
               {hashBusy ? "해시 계산 중…" : "아직 해시를 계산하지 않았습니다."}{" "}
-              {!hashBusy ? (
+              {!hashBusy && onComputeHash ? (
                 <button type="button" className="viewer-button" onClick={onComputeHash}>
                   지금 계산
                 </button>
@@ -1309,7 +1307,7 @@ export function MetaView({
         </dl>
       </section>
       {/* U-F8 fixed tail: the same seven evidence facts on every row, "없음" with a reason. */}
-      <EvidenceTail target={target} row={row} onOpenHex={openHex} />
+      <EvidenceTail target={target} row={row} onOpenHex={onOpenHex} />
       <GovernanceSection layout={layout} row={row} runId={target.runId} />
     </div>
   );

@@ -137,10 +137,11 @@ function useSnapshotChoices(runId: string, enabled: boolean) {
   const query = useQuery({
     queryKey: ["analysis-snapshots", runId, discover?.analysis_id ?? ""],
     queryFn: async ({ signal }) => {
+      // WHY: Discovery persists evidence rows in score order; a cold sort index returns no rows.
       const page = await fetchAnalysisRowsPage(
         runId,
         discover?.analysis_id as string,
-        { offset: 0, limit: 200, sort: { key: "details.score", order: "desc" } },
+        { offset: 0, limit: 200 },
         signal,
       );
       const roots: Array<{ root: string; score: string }> = [];

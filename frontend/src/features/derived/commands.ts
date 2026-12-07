@@ -78,7 +78,9 @@ export function derivedCommands(queryClient: QueryClient): Command[] {
         if (app().route.collection !== "derived") return NOT_IN_DERIVED_REASON;
         return selectedHere() ? undefined : NO_VALUE_REASON;
       },
-      run: () => derived().focusRows?.(),
+      run: () => {
+        window.requestAnimationFrame(() => derived().focusRows?.());
+      },
     },
     {
       id: "derived.load-more",

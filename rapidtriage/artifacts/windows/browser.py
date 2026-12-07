@@ -2,22 +2,32 @@ from __future__ import annotations
 
 import datetime as dt
 import hashlib
+import io
 import json
+import os
 import re
 import sqlite3
 import zipfile
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, unquote, unquote_plus, urlparse
 
+from ...core import collection_index
 from ...core.ai_service_domains import AI_CHAT_SERVICE_DOMAINS
 from ...core.collector_errors import classify_collector_error
 from ...core.forensic_accuracy import build_accuracy_gate
+from ...core.hash_cache import hash_stream
 from ...core.link_safe_walk import RootLinkGuard
 from ...core.models import ArtifactRecord
-from ...core.sqlite_snapshot import sqlite_snapshot_reference
+from ...core.source_bytes import (
+    changed_source_record,
+    read_or_refuse_hashes,
+    scratch_failure_record,
+    source_copy_or_unreadable,
+)
+from ...core.sqlite_snapshot import database_hashes, sqlite_snapshot_reference
 from .._walk import iter_evidence_paths, sorted_evidence_files
 from ..ai_agent_records import clean as redact_secret_text
 from .browser_analytics import (
@@ -36,7 +46,7 @@ from .browser_cache import (
     chromium_cache_directories,
     decode_cache_directory,
 )
-from .browser_webcache import WEBCACHE_PARSER, decode_webcache
+from .browser_webcache import WEBCACHE_PARSER, WebCacheDecode, decode_webcache
 from .browser_webstorage import (
     MAX_WEB_STORAGE_ENTRIES,
     MAX_WEB_STORAGE_VALUE_CHARS,
@@ -55,7 +65,12 @@ from .common import (
     iter_windows_user_homes,
     open_sqlite_snapshot,
 )
-from .ese import build_ese_page_map, build_ese_string_pivots, probe_ese_database
+from .ese import (
+    build_ese_page_map,
+    build_ese_string_pivots,
+    probe_ese_database,
+    undecoded_ese_probes,
+)
 from .location_urls import LocationUrlScanner
 from .web_upload import WebUploadScanner
 
@@ -424,7 +439,12 @@ class WindowsBrowserArtifactsProvider:
                 places_path = profile_dir / "places.sqlite"
                 if not places_path.is_file():
                     continue
-                history_rows = extract_firefox_history(places_path)
+                try:
+                    history_rows = extract_firefox_history(places_path)
+                except collection_index.ScratchSpaceError:
+                    # WHY: collect_firefox_profile_rows below reads this same SQLite file and emits
+                    # its one scratch-fault row; a second row here would count the fault twice.
+                    history_rows = []
                 if history_rows:
                     yield from build_browser_artifacts(
                         provider=self.name,
@@ -458,9 +478,12 @@ class WindowsBrowserArtifactsProvider:
         history_rows: list[dict[str, object]] = []
         download_rows: list[dict[str, object]] = []
         if history_path.is_file():
-            # Snapshot/SQLite failures are reported as browser-parse-error
-            # rows by collect_chromium_profile_rows below.
-            history_rows, download_rows = extract_chromium_history_and_downloads(history_path)
+            # WHY: collect_chromium_profile_rows below reads this same SQLite file and emits its one
+            # parse-error or scratch-fault row; a second row here would count the failure twice.
+            try:
+                history_rows, download_rows = extract_chromium_history_and_downloads(history_path)
+            except collection_index.ScratchSpaceError:
+                pass
         if not history_rows and not download_rows:
             # An unreadable or empty History must not hide the rest of
             # the profile: keep the storage-only inventory.
@@ -741,89 +764,134 @@ def collect_webcachev01_artifacts(root: Path) -> Iterable[ArtifactRecord]:
         if path.name.lower() not in WEBCACHE_NAMES:
             continue
         stat_result = path.stat()
-        ese_probe = probe_ese_database(path)
-        string_pivots = build_ese_string_pivots(path, max_strings=180)
+        if not 0 < stat_result.st_size <= MAX_BROWSER_DEEP_FILE_HASH_BYTES:
+            # WHY: empty or too large to hash: parsed in place; a large file cites no content digest.
+            yield from webcachev01_records(root, path, path, stat_result, safe_browser_file_hashes(path))
+            continue
+        try:
+            with source_copy_or_unreadable(path) as source:
+                if source.copy is not None:
+                    # WHY: the ESE probes and the decoder read one private copy; the digest covers exactly that copy.
+                    with source.copy.open("rb") as handle:
+                        source_hashes = hash_stream(handle)
+                    records = list(webcachev01_records(root, path, source.copy, stat_result, source_hashes))
+        except collection_index.ChangedDuringCollectionError:
+            yield changed_source_record(WindowsBrowserArtifactsProvider.name, path)
+            continue
+        if source.scratch_error is not None:
+            # WHY: the evidence was read and hashed once but its copy could not be written: the row cites
+            # that digest, nothing is decoded in place, and the scratch fault is reported as its own row.
+            yield from webcachev01_records(root, path, None, stat_result, source.hashes)
+            yield scratch_failure_record(WindowsBrowserArtifactsProvider.name, path, source.scratch_error)
+        elif source.copy is None:
+            # WHY: unreadable evidence: the in-place probes record their own read failures, and no digest
+            # from a second open is cited for bytes that were never parsed.
+            yield from webcachev01_records(root, path, path, stat_result, unhashed_browser_file(path, "unavailable"))
+        else:
+            yield from records
+
+
+WEBCACHE_SCRATCH_LIMITATION = (
+    "The private copy of WebCacheV01.dat could not be written to scratch space; the file was read and hashed "
+    "whole but no content was decoded."
+)
+
+
+def webcachev01_records(
+    root: Path, path: Path, source: Path | None, stat_result: os.stat_result, source_hashes: Mapping[str, str]
+) -> Iterable[ArtifactRecord]:
+    """Rows of the WebCache file ``path`` decoded from ``source`` (``path`` itself or a private copy of it);
+    ``None`` when its copy could not be written: fixed "scratch-unavailable" probe results, nothing decoded."""
+    if source is None:
+        ese_probe, string_pivots, page_map = undecoded_ese_probes(
+            stat_result.st_size, "scratch-unavailable", WEBCACHE_SCRATCH_LIMITATION
+        )
+        decoded = WebCacheDecode()
+    else:
+        ese_probe = probe_ese_database(source)
+        string_pivots = build_ese_string_pivots(source, max_strings=180)
         page_map = build_ese_page_map(
-            path,
+            source,
             table_markers=WEBCACHE_TABLE_MARKERS,
             max_pages=512,
             max_strings_per_page=24,
         )
-        review_profile = webcachev01_review_profile(string_pivots, page_map)
-        profile = windows_browser_user_profile(path, root=root)
-        decoded = decode_webcache(path)
-        decode_summary = decoded.summary()
-        yield ArtifactRecord(
-            provider=WindowsBrowserArtifactsProvider.name,
-            artifact_type="webcachev01-ese-file",
-            path=str(path.resolve()),
-            supported=True,
-            details={
-                "parser": "windows-webcachev01-ese",
-                "parser_version": PARSER_VERSION,
-                "source_path": str(path.resolve()),
-                "source_format": "ese-webcachev01",
-                "source_hashes": safe_browser_file_hashes(path),
-                "source_profile": profile,
-                "size": stat_result.st_size,
-                "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
-                "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
-                "timestamp_source": "webcache_file_modified_at",
-                "ese_header": ese_probe,
-                "ese_string_pivots": string_pivots,
-                "ese_page_map": page_map,
-                "webcachev01_review_profile": review_profile,
-                "url_candidates": string_pivots.get("url_candidates", []),
-                "path_candidates": string_pivots.get("path_candidates", []),
-                "domain_candidates": review_profile["domain_candidates"],
-                "webcache_family_candidates": review_profile["family_candidates"],
-                "coverage_status": "ese-header-string-and-page-map-inventory"
-                if page_map.get("page_map_available")
-                else "ese-header-and-string-pivot-inventory",
-                "reportability": "triage",
-                "parser_confidence": "medium" if ese_probe.get("header_readable") else "low",
-                "risk_flags": webcachev01_risk_flags(string_pivots, page_map),
-                "validation_required": True,
-                "validation_guidance": (
-                    "WebCacheV01.dat is an ESE database. This row preserves ESE header, bounded strings, page-local "
-                    "marker families, URLs, domains, and paths; validate containers/records, timestamps, and deleted "
-                    "state with a WebCache ESE decoder before reporting."
-                ),
-                "commercial_grade_ready": False,
-                "commercial_grade_blockers": [
-                    "wininet-container-schema-fixture-required",
-                    "trusted-webcache-parser-diff-required",
-                ]
-                if decoded.rows
-                else [
-                    "webcachev01-ese-catalog-row-decoder-required",
-                    "wininet-container-schema-fixture-required",
-                    "trusted-webcache-parser-diff-required",
-                ],
-                "webcache_decode": decode_summary,
-            },
+        # WHY: the ESE rows decode the same bytes; only the INetCache body lookup is anchored at the evidence path.
+        decoded = decode_webcache(path, source=source)
+    review_profile = webcachev01_review_profile(string_pivots, page_map)
+    profile = windows_browser_user_profile(path, root=root)
+    decode_summary = decoded.summary()
+    yield ArtifactRecord(
+        provider=WindowsBrowserArtifactsProvider.name,
+        artifact_type="webcachev01-ese-file",
+        path=str(path.resolve()),
+        supported=True,
+        details={
+            "parser": "windows-webcachev01-ese",
+            "parser_version": PARSER_VERSION,
+            "source_path": str(path.resolve()),
+            "source_format": "ese-webcachev01",
+            "source_hashes": dict(source_hashes),
+            "source_profile": profile,
+            "size": stat_result.st_size,
+            "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
+            "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
+            "timestamp_source": "webcache_file_modified_at",
+            "ese_header": ese_probe,
+            "ese_string_pivots": string_pivots,
+            "ese_page_map": page_map,
+            "webcachev01_review_profile": review_profile,
+            "url_candidates": string_pivots.get("url_candidates", []),
+            "path_candidates": string_pivots.get("path_candidates", []),
+            "domain_candidates": review_profile["domain_candidates"],
+            "webcache_family_candidates": review_profile["family_candidates"],
+            "coverage_status": "ese-header-string-and-page-map-inventory"
+            if page_map.get("page_map_available")
+            else "ese-header-and-string-pivot-inventory",
+            "reportability": "triage",
+            "parser_confidence": "medium" if ese_probe.get("header_readable") else "low",
+            "risk_flags": webcachev01_risk_flags(string_pivots, page_map),
+            "validation_required": True,
+            "validation_guidance": (
+                "WebCacheV01.dat is an ESE database. This row preserves ESE header, bounded strings, page-local "
+                "marker families, URLs, domains, and paths; validate containers/records, timestamps, and deleted "
+                "state with a WebCache ESE decoder before reporting."
+            ),
+            "commercial_grade_ready": False,
+            "commercial_grade_blockers": [
+                "wininet-container-schema-fixture-required",
+                "trusted-webcache-parser-diff-required",
+            ]
+            if decoded.rows
+            else [
+                "webcachev01-ese-catalog-row-decoder-required",
+                "wininet-container-schema-fixture-required",
+                "trusted-webcache-parser-diff-required",
+            ],
+            "webcache_decode": decode_summary,
+        },
+    )
+    context = BrowserRowContext(
+        provider=WindowsBrowserArtifactsProvider.name,
+        user=evidence_user_name(path, root) or str(profile.get("profile_name") or ""),
+        browser="ie-edge-legacy",
+        profile="WebCacheV01",
+    )
+    for artifact_type, timestamp, timestamp_kind, fields, table, row_id in decoded.rows:
+        yield browser_row_record(
+            context,
+            artifact_type,
+            path,
+            timestamp=timestamp,
+            timestamp_kind=timestamp_kind,
+            fields=fields,
+            source_table=table,
+            source_row_id=row_id,
         )
-        context = BrowserRowContext(
-            provider=WindowsBrowserArtifactsProvider.name,
-            user=evidence_user_name(path, root) or str(profile.get("profile_name") or ""),
-            browser="ie-edge-legacy",
-            profile="WebCacheV01",
-        )
-        for artifact_type, timestamp, timestamp_kind, fields, table, row_id in decoded.rows:
-            yield browser_row_record(
-                context,
-                artifact_type,
-                path,
-                timestamp=timestamp,
-                timestamp_kind=timestamp_kind,
-                fields=fields,
-                source_table=table,
-                source_row_id=row_id,
-            )
-        if decoded.errors and not decoded.rows:
-            record = browser_parse_error_record(context, path, reason="webcache-ese-rows-not-decoded")
-            record.details.update({"parser": WEBCACHE_PARSER, "webcache_decode": decode_summary})
-            yield record
+    if decoded.errors and not decoded.rows:
+        record = browser_parse_error_record(context, path, reason="webcache-ese-rows-not-decoded")
+        record.details.update({"parser": WEBCACHE_PARSER, "webcache_decode": decode_summary})
+        yield record
 
 
 def evidence_user_name(path: Path, root: Path) -> str:
@@ -915,9 +983,11 @@ def collect_desktop_cloud_sync_db_artifacts(root: Path) -> Iterable[ArtifactReco
         if not is_cloud_sync_db_candidate(path):
             continue
         stat_result = path.stat()
-        schema_inventory = sqlite_sync_schema_inventory(path)
+        provenance: dict[str, object] = {}
+        schema_inventory = sqlite_sync_schema_inventory(path, provenance=provenance)
         profile = windows_browser_user_profile(path, root=root)
-        source_hashes = safe_browser_file_hashes(path)
+        # WHY: a parsed schema cites the database file its snapshot copied; an unparsed file only its own digest.
+        source_hashes = database_hashes(provenance) or safe_browser_file_hashes(path)
         sync_provider = infer_cloud_sync_provider(path)
         yield ArtifactRecord(
             provider=WindowsBrowserArtifactsProvider.name,
@@ -960,7 +1030,6 @@ def collect_desktop_cloud_sync_db_artifacts(root: Path) -> Iterable[ArtifactReco
         yield from collect_desktop_cloud_sync_row_candidates(
             path=path,
             schema_inventory=schema_inventory,
-            source_hashes=source_hashes,
             profile=profile,
             sync_provider=sync_provider,
         )
@@ -989,7 +1058,7 @@ def collect_ai_service_export_artifacts(
                 parser_version=parser_version or PARSER_VERSION,
             )
             continue
-        record = build_ai_service_export_artifact(
+        record = yield from build_ai_service_export_artifact(
             path,
             root=root,
             provider=provider or WindowsBrowserArtifactsProvider.name,
@@ -1018,7 +1087,13 @@ def collect_ai_service_export_archive_artifacts(
     if archive_stat.st_size <= 0 or archive_stat.st_size > MAX_AI_EXPORT_FILE_BYTES:
         return
     try:
-        with zipfile.ZipFile(archive_path) as archive:
+        archive_bytes, archive_hashes = yield from read_or_refuse_hashes(provider, archive_path)
+    except OSError:
+        return
+    if not archive_hashes:
+        return
+    try:
+        with zipfile.ZipFile(io.BytesIO(archive_bytes)) as archive:
             entries = [
                 info
                 for info in sorted(archive.infolist(), key=lambda item: item.filename.lower())
@@ -1038,6 +1113,7 @@ def collect_ai_service_export_archive_artifacts(
                     root=root,
                     provider=provider,
                     parser_version=parser_version,
+                    source_hashes=archive_hashes,
                     source_suffix=Path(info.filename).suffix.lower(),
                     source_size=int(info.file_size),
                     modified_at=zip_info_modified_at(info) or isoformat_from_timestamp(archive_stat.st_mtime),
@@ -1066,7 +1142,7 @@ def build_ai_service_export_artifact(
     root: Path,
     provider: str = WindowsBrowserArtifactsProvider.name,
     parser_version: str = PARSER_VERSION,
-) -> ArtifactRecord | None:
+) -> Generator[ArtifactRecord, None, ArtifactRecord | None]:
     try:
         stat_result = path.stat()
     except OSError:
@@ -1074,8 +1150,10 @@ def build_ai_service_export_artifact(
     if stat_result.st_size <= 0 or stat_result.st_size > MAX_AI_EXPORT_FILE_BYTES:
         return None
     try:
-        data = path.read_bytes()
+        data, source_hashes = yield from read_or_refuse_hashes(provider, path)
     except OSError:
+        return None
+    if not source_hashes:
         return None
     return build_ai_service_export_artifact_from_bytes(
         path,
@@ -1083,8 +1161,9 @@ def build_ai_service_export_artifact(
         root=root,
         provider=provider,
         parser_version=parser_version,
+        source_hashes=source_hashes,
         source_suffix=path.suffix.lower(),
-        source_size=stat_result.st_size,
+        source_size=len(data),
         modified_at=isoformat_from_timestamp(stat_result.st_mtime),
     )
 
@@ -1096,6 +1175,7 @@ def build_ai_service_export_artifact_from_bytes(
     root: Path,
     provider: str = WindowsBrowserArtifactsProvider.name,
     parser_version: str = PARSER_VERSION,
+    source_hashes: Mapping[str, str],
     source_suffix: str,
     source_size: int,
     modified_at: str | None,
@@ -1140,6 +1220,7 @@ def build_ai_service_export_artifact_from_bytes(
         root=root,
         conversation_rows=rows,
         parser_version=parser_version,
+        source_hashes=source_hashes,
         source_size=source_size,
         modified_at=modified_at,
         source_format_override="zip-json-entry" if archive_context else None,
@@ -1582,6 +1663,7 @@ def build_ai_service_export_record(
     root: Path,
     conversation_rows: list[dict[str, object]],
     parser_version: str,
+    source_hashes: Mapping[str, str],
     source_size: int,
     modified_at: str | None,
     source_format_override: str | None = None,
@@ -1642,7 +1724,7 @@ def build_ai_service_export_record(
         "reportability": "review",
         "source_path": str(source.resolve()),
         "source_format": source_format_override or source.suffix.lower().lstrip(".") or "json",
-        "source_hashes": safe_browser_file_hashes(source),
+        "source_hashes": dict(source_hashes),
         "source_profile": profile,
         "size": source_size,
         "modified_at": modified_at,
@@ -1888,7 +1970,6 @@ def collect_desktop_cloud_sync_row_candidates(
     *,
     path: Path,
     schema_inventory: Mapping[str, object],
-    source_hashes: Mapping[str, str],
     profile: Mapping[str, object],
     sync_provider: str,
 ) -> Iterable[ArtifactRecord]:
@@ -1896,8 +1977,11 @@ def collect_desktop_cloud_sync_row_candidates(
     if not schema_inventory.get("opened_readonly") or not isinstance(tables, list):
         return
     emitted = 0
+    provenance: dict[str, object] = {}
     try:
-        with open_sqlite_snapshot(path) as connection:
+        with open_sqlite_snapshot(path, provenance=provenance) as connection:
+            # WHY: candidate rows cite the digest of the database file this snapshot copied.
+            source_hashes = database_hashes(provenance)
             for table_profile in tables[:DESKTOP_CLOUD_SYNC_TABLE_LIMIT]:
                 if emitted >= DESKTOP_CLOUD_SYNC_ROW_LIMIT or not isinstance(table_profile, Mapping):
                     break
@@ -2016,7 +2100,10 @@ def cloud_sync_risk_flags(path: Path, schema_inventory: Mapping[str, object]) ->
     return flags
 
 
-def sqlite_sync_schema_inventory(path: Path, *, max_tables: int = 30, max_columns: int = 80) -> dict[str, object]:
+def sqlite_sync_schema_inventory(
+    path: Path, *, provenance: dict[str, object], max_tables: int = 30, max_columns: int = 80
+) -> dict[str, object]:
+    """Schema inventory read from a SQLite snapshot of ``path``; ``provenance`` receives that snapshot's identity."""
     inventory: dict[str, object] = {
         "profile_version": "desktop-cloud-sync-schema-inventory-v1",
         "opened_readonly": False,
@@ -2034,7 +2121,7 @@ def sqlite_sync_schema_inventory(path: Path, *, max_tables: int = 30, max_column
         inventory["open_status"] = "read-failed"
         return inventory
     try:
-        with open_sqlite_snapshot(path) as connection:
+        with open_sqlite_snapshot(path, provenance=provenance) as connection:
             table_names = [
                 str(row[0])
                 for row in connection.execute(
@@ -2278,11 +2365,18 @@ def safe_browser_file_hashes(path: Path) -> dict[str, str]:
             return file_hashes(path)
         except OSError:
             pass
+    return unhashed_browser_file(
+        path, "deferred-large-browser-file" if size > MAX_BROWSER_DEEP_FILE_HASH_BYTES else "unavailable"
+    )
+
+
+def unhashed_browser_file(path: Path, status: str) -> dict[str, str]:
+    """Hash fields of a browser file whose content digest is not published (``hash_status``: why)."""
     return {
         "md5": "",
         "sha1": "",
         "sha256": "",
-        "hash_status": "deferred-large-browser-file" if size > MAX_BROWSER_DEEP_FILE_HASH_BYTES else "unavailable",
+        "hash_status": status,
         "path_sha256": hashlib.sha256(str(path.resolve()).encode("utf-8")).hexdigest(),
     }
 
@@ -2340,6 +2434,7 @@ def build_browser_artifacts(
     source_path: Path,
     history_rows: list[dict[str, object]],
     download_rows: list[dict[str, object]],
+    source_snapshot: Mapping[str, object] | None = None,
     parser: str | None = None,
     parser_version: str = PARSER_VERSION,
     ai_artifact_type: str = "browser-ai-usage",
@@ -2349,7 +2444,20 @@ def build_browser_artifacts(
     usage_rows = summarize_internet_usage(history_rows)
     ai_rows = extract_ai_usage(history_rows)
     profile_dir = source_path.parent
-    source_hashes = file_hashes(source_path)
+    # WHY: cite the database file copied by the SQLite snapshot of source_path the rows were read from:
+    # ``source_snapshot``, else the one the rows carry. A snapshot of another database (e.g. the
+    # quarantine DB behind Safari download rows) never stands for source_path.
+    if source_snapshot is None:
+        source_snapshot = next(
+            (
+                row["sqlite_snapshot"]
+                for row in (*history_rows, *download_rows)
+                if isinstance(row.get("sqlite_snapshot"), Mapping)
+                and row["sqlite_snapshot"].get("source_path") == str(source_path)
+            ),
+            {},
+        )
+    source_hashes = database_hashes(source_snapshot) if source_snapshot.get("source_path") == str(source_path) else {}
     conversation_rows = extract_ai_conversation_candidates(profile_dir)
     storage_inventory = inventory_browser_storage_artifacts(profile_dir)
     unified_timeline = build_unified_browser_timeline(
@@ -7115,6 +7223,8 @@ def extract_chromium_history_and_downloads(
             for row in [*history_rows, *download_rows]:
                 row["sqlite_snapshot"] = provenance
             return history_rows, download_rows
+    except collection_index.ScratchSpaceError:
+        raise
     except (sqlite3.DatabaseError, OSError) as exc:
         if errors is not None:
             errors.append(
@@ -7252,6 +7362,8 @@ def extract_firefox_history(
                     }
                 )
             return history_rows
+    except collection_index.ScratchSpaceError:
+        raise
     except (sqlite3.DatabaseError, OSError) as exc:
         if errors is not None:
             errors.append(
@@ -7804,6 +7916,9 @@ def browser_sqlite_rows(
                 record.details.setdefault("source_snapshot_id", snapshot["snapshot_id"])
                 record.details.setdefault("source_snapshot_files", snapshot["files"])
         return records
+    except collection_index.ScratchSpaceError as exc:
+        errors.append(scratch_failure_record(context.provider, resolved, exc))
+        return []
     except (sqlite3.DatabaseError, OSError) as exc:
         errors.append(
             browser_parse_error_record(context, resolved, reason="SQLite 스냅숏/질의 실패", error=exc)

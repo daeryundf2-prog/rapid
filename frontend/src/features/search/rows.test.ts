@@ -145,8 +145,11 @@ describe("fetchSearchPage on the index", () => {
 });
 
 describe("fetchSearchPage on the scan", () => {
-  it("scans once when the run has no index and cuts the grid pages from that response", async () => {
-    const calls = installFetch({ "/search/query": noIndex, "/search": scanOf(300) });
+  it.each([
+    ["an opt-in server signaling the missing index", () => jsonResponse({ status: "index-unavailable" })],
+    ["an older server returning a missing-index error", noIndex],
+  ])("scans once and pages the scan with %s", async (_case, unavailable) => {
+    const calls = installFetch({ "/search/query": unavailable, "/search": scanOf(300) });
     const scanning = pendingBackend("scan");
     const first = await fetchSearchPage("r1", { search: SPEC, offset: 0, limit: PAGE });
     await scanning;

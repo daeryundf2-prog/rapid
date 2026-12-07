@@ -679,10 +679,6 @@
 }
 
 /* 처리 계획표 (R4 V1): group rows with a bar + "3/5 태스크", indented task rows, row × buttons. */
-.run-plan-controls {
-  margin-bottom: var(--space-2);
-}
-
 .run-plan-stale,
 .process-run-note.is-warn {
   color: var(--warn);
