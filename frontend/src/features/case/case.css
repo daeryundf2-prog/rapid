@@ -554,7 +554,7 @@
   list-style: none;
 }
 /* A group's sub-option (메모리 > 카카오톡 메모리 분석) goes on its own indented line under it. */
-.run-plan-groups-list > li {
+ul.run-plan-groups-list > li {
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
