@@ -321,7 +321,7 @@ def create_app(
             if request.url.path.startswith("/api"):
                 host = request_host(request.headers.get("host"))
                 allowed_hosts = allowed_api_hosts()
-                if host and host not in allowed_hosts:
+                if host not in allowed_hosts:
                     return JSONResponse(status_code=403, content={"detail": "RapidTriage API host is not allowed"})
                 origin = request.headers.get("origin")
                 if origin and request.method.upper() in MUTATING_METHODS:
@@ -368,7 +368,6 @@ def create_app(
                 content={
                     "detail": "internal RapidTriage error; local crash report written",
                     "crash_id": report["crash_id"],
-                    "crash_report": report["path"],
                 },
             )
 
