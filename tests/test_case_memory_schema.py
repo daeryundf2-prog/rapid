@@ -9,6 +9,7 @@ note's rows by content (``source-relinked``) or leaves them ``unresolved``.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 import tempfile
@@ -23,11 +24,13 @@ from rapidtriage.core.case_db import CaseDatabase
 from rapidtriage.core.case_db.case_memory import (
     SOURCES_MAX,
     UNRESOLVED_TARGET,
+    CaseMemoryError,
     MarkMemory,
     MemoryDraft,
     MemorySource,
     close_entry,
     get_entry,
+    integrity_warnings,
     list_entries,
     mark_memory_scope,
     memory_tables_present,
@@ -150,6 +153,9 @@ class CaseMemorySchemaTests(unittest.TestCase):
                  " row_sha256) VALUES (?, 1, 'timeline', '/events/9', 'event', '9', ?)", (entry_id, "b" * 64)),
                 ("INSERT OR REPLACE INTO case_memory_event (id, entry_id, case_id, action, actor, at)"
                  " SELECT id, entry_id, case_id, action, 'lee', at FROM case_memory_event", ()),
+                ("INSERT OR REPLACE INTO audit_event (id, citation_id, case_id, actor, action, timestamp, params_json)"
+                 " SELECT id, citation_id, case_id, 'lee', action, timestamp, '{}' FROM audit_event"
+                 " WHERE action = 'memory.created'", ()),
             ):
                 with self.subTest(sql=sql), self.assertRaisesRegex(sqlite3.IntegrityError, "append-only"):
                     connection.execute(sql, args)
@@ -185,8 +191,67 @@ class CaseMemorySchemaTests(unittest.TestCase):
         with closing(sqlite3.connect(self.path)) as connection:
             stored = connection.execute("SELECT text FROM case_memory_entry").fetchone()[0]
             self.assertTrue(unicodedata.is_normalized("NFC", stored))
+            audited = json.loads(connection.execute("SELECT params_json FROM audit_event WHERE action = 'memory.created'").fetchone()[0])
+            self.assertEqual((audited["text"], audited["text_sha256"]), (stored, hashlib.sha256(stored.encode()).hexdigest()))
             found, _ = search_entries(connection, "c1", query=unicodedata.normalize("NFD", "고객명단"), states=())
             self.assertEqual(len(found), 1)
+
+    def test_the_writer_refuses_drafts_the_api_would_refuse(self) -> None:
+        for draft, detail in (
+            (MemoryDraft("fact", "근거 없는 사실"), "근거 행이 하나 이상"),
+            (MemoryDraft("fact", "해석", claim_level="analyst-judgement", sources=[_source()]), "observed 또는 heuristic"),
+            (MemoryDraft("verdict", "종류 없음"), "kind는"),
+        ):
+            with self.subTest(draft=draft), self.assertRaisesRegex(CaseMemoryError, detail):
+                self.write(draft)
+        with closing(sqlite3.connect(self.path)) as connection:
+            self.assertEqual(connection.execute("SELECT COUNT(*) FROM case_memory_entry").fetchone()[0], 0)
+
+    def test_a_direct_edit_of_the_db_file_shows_in_the_report(self) -> None:
+        fact, decision, cited_late, backdated = (
+            self.write(MemoryDraft("fact", "kim original", sources=[_source()]))[0],
+            self.write(MemoryDraft("decision", "보류"))[0],
+            self.write(MemoryDraft("open_item", "남은 일"))[0],
+            self.write(MemoryDraft("hypothesis", "반출 의심"))[0],
+        )
+        with closing(sqlite3.connect(self.path)) as connection:
+            # WHY: whoever can write the SQLite file can drop the append-only triggers first.
+            connection.execute("DROP TRIGGER case_memory_entry_immutable")
+            connection.execute("UPDATE case_memory_entry SET text = 'lee FORGED' WHERE citation_id = ?", (fact["citation_id"],))
+            connection.execute("UPDATE case_memory_entry SET state = 'withdrawn' WHERE citation_id = ?", (decision["citation_id"],))
+            connection.execute("UPDATE case_memory_entry SET created_at = '2020-01-01T00:00:00Z' WHERE citation_id = ?",
+                               (backdated["citation_id"],))
+            connection.execute("DROP TRIGGER case_memory_source_no_replace")
+            entry_id = connection.execute("SELECT id FROM case_memory_entry WHERE citation_id = ?", (cited_late["citation_id"],)).fetchone()[0]
+            connection.execute(
+                "INSERT INTO case_memory_source (entry_id, ordinal, collection, locator, target_type, target_id, row_sha256)"
+                " VALUES (?, 0, 'timeline', '/events/9', 'event', '9', ?)", (entry_id, "b" * 64),
+            )
+            connection.commit()
+            warnings = integrity_warnings(connection, "c1")
+            self.assertEqual(integrity_warnings(connection, "c1", str(fact["citation_id"])),
+                             [{"citation_id": fact["citation_id"], "type": "audit-mismatch"}])
+        expected = [
+            {"citation_id": fact["citation_id"], "type": "audit-mismatch"},
+            {"citation_id": decision["citation_id"], "type": "state-unrecorded"},
+            {"citation_id": cited_late["citation_id"], "type": "audit-mismatch"},
+            {"citation_id": backdated["citation_id"], "type": "audit-mismatch"},
+        ]
+        self.assertEqual(warnings, expected)
+        report = self.database.export_reviewed_items(case_id="c1", include_case_memory=True)["case_memory"]
+        self.assertEqual(report["warnings"], expected)
+        self.assertIn("감사 기록과 다름", report["markdown"])
+        self.assertIn("변경 이력과 맞지 않음", report["markdown"])
+
+    def test_a_note_dropped_with_its_table_is_reported_missing(self) -> None:
+        (entry,) = self.write(MemoryDraft("decision", "보류"))
+        with closing(sqlite3.connect(self.path)) as connection:
+            for name in ("case_memory_fts", "case_memory_event", "case_memory_source", "case_memory_entry"):
+                connection.execute(f"DROP TABLE {name}")
+            connection.commit()
+        self.database.initialize()
+        with closing(sqlite3.connect(self.path)) as connection:
+            self.assertEqual(integrity_warnings(connection, "c1"), [{"citation_id": entry["citation_id"], "type": "entry-missing"}])
 
     def test_close_rules_and_history(self) -> None:
         (item,) = self.write(MemoryDraft(kind="open_item", text="확인할 것", claim_level="analyst-judgement"))
