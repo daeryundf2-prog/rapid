@@ -90,7 +90,7 @@ def list_roots() -> list[str]:
 
 def _is_evidence_candidate(path: Path) -> bool:
     suffix = path.suffix.lower()
-    # Every segment of a split EWF set (.E02 .. .E99, .Ex02 ..) is marked like its .E01.
+    # WHY: every segment of a split EWF set (.E02 .. .E99, .Ex02 ..) is evidence like its .E01.
     return suffix in EVIDENCE_FILE_SUFFIXES or ewf_segment_number(path) is not None
 
 

@@ -248,7 +248,7 @@ class CaseIntakeApiTests(unittest.TestCase):
         self.assertEqual(listed[0]["hash_status"], "interrupted")
 
     def test_split_e01_evidence_size_counts_every_segment(self) -> None:
-        # A 12-segment set showed only the .E01 file's size (2.9 GB of about 37 GB) in 증거 목록.
+        # WHY: a 12-segment EWF set showed only the .E01 file's byte size (one twelfth) in 증거 목록.
         (self.temp / "disk.E02").write_bytes(b"\x00" * 100)
         (self.temp / "disk.E03").write_bytes(b"\x00" * 30)
         case = self.create_case()
@@ -931,7 +931,7 @@ class CaseIntakeApiTests(unittest.TestCase):
         if not evidence["runnable"]:
             self.skipTest(f"E01 reader unavailable here: {evidence['run_blocked_reason']}")
         def execute_default(request, *, run_id=None, **_kwargs):
-            # Like the real run: the request's output folder, else the default next to the evidence file.
+            # WHY: like the real run: the request's output folder, else the default next to the evidence file.
             output_dir = (
                 Path(request.output_dir)
                 if request.output_dir
@@ -947,13 +947,13 @@ class CaseIntakeApiTests(unittest.TestCase):
         run = response.json()["run"]
         self.assertEqual(run["status"], "completed")
         self.assertEqual(run["request"]["root"], str(self.image))
-        # No case folder: one case folder is made in the image's folder and the run goes inside it.
+        # WHY: no case folder: one case folder is made beside the evidence image and the run goes inside it.
         snapshot_file = Path(response.json()["snapshot_file"])
         case_folder = snapshot_file.parent.parent
         self.assertTrue(os.path.samefile(case_folder.parent, self.image.parent))
         self.assertEqual(case_folder.name, "rapidtriage-case-2026-고단-1234")
         self.assertTrue(snapshot_file.parent.name.startswith("E-01-rapidtriage-run-fraud-"))
-        # A second run of the same case lands in the same case folder.
+        # WHY: a second run of the same case and evidence lands in the same case folder.
         with patch("rapidtriage.core.jobs.execute_run_request", side_effect=execute_default):
             again = self.client.post(f"/api/cases/{case['case_id']}/runs", json={
                 "evidence_citation_id": evidence["citation_id"], "mode": "fraud", "wait": True})

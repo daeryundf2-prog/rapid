@@ -15,9 +15,9 @@ export interface SummaryRow {
 const yesNo = (value: unknown) => (value ? "예" : "아니오");
 
 /**
- * Where an automatic case-run output goes (api/app/routes_cases.queue_case_run): under the case
+ * WHY: where an automatic case-run output goes (api/app/routes_cases.queue_case_run): under the case
  * folder, else under a rapidtriage-case-<number> folder made beside the evidence. Every caller
- * summarizes a case run. The summary table does not wrap, so the text stays short.
+ * summarizes a case run.
  */
 export const AUTO_OUTPUT_TEXT = "자동 (케이스 폴더 아래 · 없으면 증거 옆 rapidtriage-case-<사건 번호> 폴더)";
 const n = (value: number) => value.toLocaleString("ko-KR");

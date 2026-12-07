@@ -29,7 +29,7 @@ class BrowseDirectoryTest(unittest.TestCase):
             self.assertEqual(result["path"], str(root.resolve()))
 
     def test_every_segment_of_a_split_ewf_set_is_flagged(self) -> None:
-        # A 12-segment set listed .E02-.E05 as evidence and .E06-.E12 as plain files.
+        # WHY: a 12-segment EWF set listed .E02-.E05 as evidence and .E06-.E12 as plain files.
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             names = [f"disk.E{number:02d}" for number in range(1, 13)] + ["disk.Ex07", "disk.E01.txt"]

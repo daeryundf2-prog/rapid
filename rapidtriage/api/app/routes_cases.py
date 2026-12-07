@@ -362,8 +362,8 @@ def build_cases_router(store: RunJobStore, workspace: CaseWorkspace, run_waits: 
         if explicit_output:
             output_dir = checked_local_path(str(request.output_dir), label="출력 폴더")
         else:
-            # No output folder: the run goes under the case folder. Without one, a case folder is made
-            # beside the evidence (in the E01's own folder), so a case's runs stay together instead of
+            # WHY: no output folder given: the run goes under the case folder, else under one case folder
+            # made beside the evidence (in the E01's own folder), so a case's runs stay together instead of
             # each landing next to the image or inside an evidence folder.
             case_folder = (
                 Path(str(case["case_root"]))
