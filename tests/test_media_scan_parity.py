@@ -212,14 +212,14 @@ class MediaScanParityTests(unittest.TestCase):
             reused = self.run_image_stage("rust")
             scan.assert_not_called()
         self.assertEqual((reused["selected"], reused["executed"]), ("rust", "python"))
-        self.assertEqual(reused["executed_fallback_reason"], "engine-error: OSError")
+        self.assertEqual(reused["executed_fallback_reason"], "read-error: OSError")
         self.assertEqual(reused["row_builds"], first["row_builds"])
         self.assertIsNone(reused["executed_this_run"])
 
         (source / "second.jpg").write_bytes(b"\xff\xd8\xff\xd9gimp")
         mixed = self.run_image_stage("rust")
         self.assertEqual((mixed["executed"], mixed["executed_this_run"]), ("mixed", "rust"))
-        self.assertEqual(mixed["executed_fallback_reason"], "engine-error: OSError")
+        self.assertEqual(mixed["executed_fallback_reason"], "read-error: OSError")
         self.assertCountEqual([(b["engine"], b["row_count"]) for b in mixed["row_builds"]], [("python", 1), ("rust", 1)])
         rust_build = next(b for b in mixed["row_builds"] if b["engine"] == "rust")
         self.assertEqual(rust_build["sha256"], hashlib.sha256(Path(self.module.__file__).read_bytes()).hexdigest())
@@ -313,7 +313,7 @@ class MediaScanParityTests(unittest.TestCase):
             factory.return_value.scan.assert_called_once()
             outcome = mediascan_engine.execution_outcome()["mediascan"]
         self.assertEqual(json.dumps(actual), json.dumps(expected))
-        self.assertEqual(outcome, {"engine": "python", "fallback_reason": "engine-error: OSError"})
+        self.assertEqual(outcome, {"engine": "python", "fallback_reason": "read-error: OSError"})
 
     def test_native_panic_retries_python_and_keyboard_interrupt_propagates(self) -> None:
         class PanicException(BaseException):
@@ -355,7 +355,7 @@ class MediaScanParityTests(unittest.TestCase):
         self.assertEqual(stego["status"], "scan-failed-or-empty")
         self.assertEqual(authenticity["status"], "scan-failed-or-empty")
         self.assertEqual(authenticity["editing_tool_metadata_candidates"], [])
-        self.assertEqual(outcome, {"engine": "python", "fallback_reason": "engine-error: ChangedDuringCollectionError"})
+        self.assertEqual(outcome, {"engine": "python", "fallback_reason": "read-error: ChangedDuringCollectionError"})
 
     def test_overlap_and_window_thresholds(self) -> None:
         # WHY: A hint/signature inside both physical windows is reported once per window, at its byte offset.

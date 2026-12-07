@@ -51,6 +51,7 @@ impl Scanner {
         let mut signatures = Vec::new();
         let mut hints = Vec::new();
         let mut buffer = Vec::new();
+        reader.seek(SeekFrom::Start(0))?;
         reader
             .take(size.min(prefix_limit as u64))
             .read_to_end(&mut buffer)?;
@@ -140,13 +141,13 @@ fn is_pe(header: &[u8]) -> bool {
 fn histogram(bytes: &[u8]) -> Vec<u64> {
     // Four independent counters per byte avoid a serial dependency on long uniform runs.
     let mut tables = [[0_u64; 256]; 4];
-    let mut chunks = bytes.chunks_exact(4);
-    for chunk in &mut chunks {
+    let (chunks, remainder) = bytes.as_chunks::<4>();
+    for chunk in chunks {
         for (table, &byte) in tables.iter_mut().zip(chunk) {
             table[byte as usize] += 1;
         }
     }
-    for &byte in chunks.remainder() {
+    for &byte in remainder {
         tables[0][byte as usize] += 1;
     }
     (0..256)

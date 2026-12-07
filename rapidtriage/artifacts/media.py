@@ -2402,8 +2402,13 @@ def _scan_media_windows(
             # while interrupts and exits still propagate.
             if not isinstance(exc, Exception) and type(exc).__name__ != "PanicException":
                 raise
-            reason = f"engine-error: {type(exc).__name__}"
-            warn_auto_fallback(mediascan_engine.LABEL, reason)
+            if isinstance(exc, OSError):
+                # WHY: An evidence file that cannot be stat'ed or read (locked, removed, changed) is not an
+                # engine fault, so the run audit's provenance must not send the analyst to rebuild the engine.
+                reason = f"read-error: {type(exc).__name__}"
+            else:
+                reason = f"engine-error: {type(exc).__name__}"
+                warn_auto_fallback(mediascan_engine.LABEL, reason)
         else:
             mediascan_engine.record_execution("rust", provenance=provenance, module=module)
             return result

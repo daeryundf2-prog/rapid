@@ -28,7 +28,10 @@ records the selection and `executed` records what actually processed the
 images. It can be `rust`, `python`, `mixed` (both ran), or `null` (no scan
 recorded). A failed native scan is retried on Python. The entry records
 `executed_fallback_reason` for a runtime fallback and `sha256` for the
-loaded build. The media stage checkpoint maps each image artifact ID to the digest
+loaded build. The reason is `read-error: <type>` when the file itself could not be
+stat'ed or read (locked, removed, changed during collection) and
+`engine-error: <type>` when the engine failed; only the second logs the hint to
+rebuild or reinstall the Rust engine. The media stage checkpoint maps each image artifact ID to the digest
 of its producer record in the run audit. Evidence rows contain only the scan results.
 The receipt's `row_builds` groups the surviving rows by engine, fallback reason,
 native binary SHA-256 when attempted, Python version and package source digest.
