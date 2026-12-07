@@ -715,8 +715,12 @@ describe("ThumbnailView", () => {
   it("a picture whose original will not decode says 미리 보기 없음 instead of an empty tile", async () => {
     installFetch({
       "/files": () =>
-        jsonResponse({ candidates: [{ path: "C:/case/log.png", name: "log.png", extension: "png" }], total: 1 }),
-      "/source-thumbnail": () => jsonResponse({ detail: "source file could not be decoded as an image" }, 415),
+        jsonResponse({
+          candidates: [{ path: "C:/case/log.png", name: "log.png", extension: "png" }],
+          total: 1,
+        }),
+      "/source-thumbnail": () =>
+        jsonResponse({ detail: "source file could not be decoded as an image" }, 415),
       "/source-file": () => new Response("[Tick:1] plain text", { status: 200 }),
     });
     vi.spyOn(URL, "createObjectURL").mockImplementation(() => "blob:original");

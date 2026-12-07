@@ -162,8 +162,7 @@ function Thumb({ runId, path, size, video }: { runId: string; path: string; size
   const image = useBlobUrl(archive ? null : `thumb|${runId}|${size}|${path}`, (signal) =>
     video ? loadPosterBlob(runId, path, signal, size) : loadThumbBlob(runId, path, signal, size),
   );
-  // WHY: a file named .jpg or .png is not always an image (text logs carry such names on real evidence);
-  // its original then fails to decode, and an empty tile looked like a picture that was still loading.
+  // WHY: on real evidence a text log can be named .jpg; its original fails to decode and left an empty tile.
   const [undecodable, setUndecodable] = useState<string | null>(null);
   if (image.url && image.url !== undecodable) {
     const url = image.url;
@@ -361,7 +360,7 @@ export function ThumbnailView() {
   const mediaCapped = useAutoLoad(media, wantMore, scanCeiling);
   const capped = filesCapped || mediaCapped;
   const scanned = cq.loadedCount + (withArtifacts ? media.loadedCount : 0);
-  // WHY: past the first screens the scan waits for a scroll; saying 불러오는 중 then read as a stall.
+  // WHY: on real evidence the scan waits for a scroll once the screen is full, and 불러오는 중 read as a stall.
   const fetching = cq.isFetching || (withArtifacts && media.isFetching);
   const paging =
     cq.isFetching ||

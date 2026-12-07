@@ -365,8 +365,7 @@ describe("analysis commands: run / cancel / openLast", () => {
     expect(announceMock).toHaveBeenCalledWith("카빙 분석 취소를 요청했습니다");
 
     expect((await runCommand("analysis.openLast")).ok).toBe(true);
-    // openLast = the newest COMPLETED job with a results page (d1): not the queued c3, nor the
-    // search index the run built (s1), which has no page here.
+    // openLast = the newest COMPLETED job (d1), not the queued c3.
     expect(window.location.hash).toBe(`#/case/${RUN}/explore/analysis/vsc?id=d1`);
 
     expect((await runCommand("analysis.run.ntfs-meta")).ok).toBe(true);
