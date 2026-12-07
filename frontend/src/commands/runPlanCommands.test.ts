@@ -158,6 +158,23 @@ describe("run plan commands", () => {
     expect(order).toEqual(expected);
   });
 
+  it("런 취소 asks first and posts cancel only after a yes", async () => {
+    setRun({ progress: { plan_counts: { tasks: 5, completed: 2, running: 2 } } });
+    vi.stubGlobal(
+      "confirm",
+      vi.fn(() => false),
+    );
+    expect(await runCommand("case.cancel")).toEqual({ ok: true });
+    expect(window.confirm).toHaveBeenCalledTimes(1);
+    expect(calls).toHaveLength(0);
+    vi.stubGlobal(
+      "confirm",
+      vi.fn(() => true),
+    );
+    expect(await runCommand("case.cancel")).toEqual({ ok: true });
+    expect(calls.map((call) => `${call.method} ${call.url}`)).toEqual(["POST /api/runs/r1/cancel"]);
+  });
+
   it("이어서 실행 moves to the new run and stays disabled while the request or the retry runs", async () => {
     setRun({ status: "interrupted" });
     let answer: (response: Response) => void = () => undefined;

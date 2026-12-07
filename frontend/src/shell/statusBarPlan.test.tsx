@@ -119,6 +119,10 @@ describe("status bar plan progress (R4 V1)", () => {
     const second = "run-second";
     const replies = new Map<string, (response: Response) => void>();
     const post = vi.fn((url: string) => new Promise<Response>((resolve) => replies.set(url, resolve)));
+    vi.stubGlobal(
+      "confirm",
+      vi.fn(() => true),
+    );
     vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
       init?.method === "POST" ? post(url) : Promise.resolve(Response.json({})),
     );
