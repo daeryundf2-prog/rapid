@@ -32,10 +32,6 @@ export const ANALYSIS_KINDS: readonly AnalysisKind[] = [
   "url-carve",
 ];
 
-export function isAnalysisKind(value: unknown): value is AnalysisKind {
-  return typeof value === "string" && (ANALYSIS_KINDS as readonly string[]).includes(value);
-}
-
 export type AnalysisStatus = "queued" | "running" | "completed" | "failed" | "cancelled";
 
 export interface AnalysisProgress {
@@ -109,13 +105,6 @@ export async function listAnalyses(runId: string, signal?: AbortSignal): Promise
   const payload = await api<{ analyses?: unknown }>(`/api/runs/${enc(runId)}/analyses`, { signal });
   const list = Array.isArray(payload.analyses) ? payload.analyses : [];
   return list.map(normalizeAnalysis).filter((a): a is AnalysisState => a !== null);
-}
-
-export async function getAnalysis(runId: string, id: string, signal?: AbortSignal): Promise<AnalysisState> {
-  const raw = await api<unknown>(`/api/runs/${enc(runId)}/analyses/${enc(id)}`, { signal });
-  const state = normalizeAnalysis(raw);
-  if (!state) throw new Error("분석 상태를 읽을 수 없습니다");
-  return state;
 }
 
 export interface AnalysisCreated {

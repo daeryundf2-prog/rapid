@@ -1508,11 +1508,6 @@ def sha256_file(path: Path) -> str:
     return hasher.hexdigest()
 
 
-def read_ti_json(path: Path) -> list[dict[str, object]]:
-    rows, _metadata = read_ti_json_with_metadata(path)
-    return rows
-
-
 def read_ti_json_with_metadata(path: Path) -> tuple[list[dict[str, object]], dict[str, object]]:
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))

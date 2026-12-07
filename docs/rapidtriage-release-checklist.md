@@ -10,7 +10,7 @@
 - Run `python scripts/trusted-diff.py --manifest tests/fixtures/known_answer/tier0-basic/manifest.json --rapid-results tests/fixtures/known_answer/tier0-basic/rapid-results.json --trusted-results tests/fixtures/known_answer/tier0-basic/trusted-results.json --json`.
 - Run `python scripts/normalize-trusted-export.py --tool synthetic-tsv --input tests/fixtures/known_answer/tier0-basic/synthetic-trusted-export.tsv --json`.
 - Run `python scripts/build-evidence-bundle.py --root tests/fixtures/known_answer/tier0-basic --json`.
-- Run `node --check rapidtriage/web/static/app.js`.
+- Run `cd frontend && npm ci && npm run build` and confirm `rapidtriage/web/static/v2` has no diff.
 - Run `python -m build --wheel --sdist`.
 - Run `rapidtriage sample --run --overwrite`.
 - Run `rapidtriage benchmark --output-dir ./release-benchmark --file-count 1000 --overwrite`.

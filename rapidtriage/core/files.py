@@ -1842,11 +1842,6 @@ def build_known_good_index_payload(paths: Sequence[str | Path]) -> dict[str, obj
     return {**core, "manifest_hash": hashlib.sha256(json.dumps(core, sort_keys=True).encode("utf-8")).hexdigest()}
 
 
-def extract_hash_feed_tokens(path: Path) -> list[str]:
-    parsed = parse_known_good_hash_feed(path)
-    return [str(record.get("token") or "") for record in parsed["records"] if isinstance(record, Mapping)]
-
-
 def parse_known_good_hash_feed(path: Path) -> dict[str, object]:
     with path.open("rb") as stream:
         return _parse_known_good_stream(path, stream)
@@ -2095,19 +2090,6 @@ def parse_known_good_csv_text(path: Path, text: str, *, archive_member: str | No
     }
 
 
-def collect_hash_tokens_from_json(value: object, tokens: list[str]) -> None:
-    if isinstance(value, str):
-        tokens.extend(HASH_TOKEN_RE.findall(value))
-        return
-    if isinstance(value, Mapping):
-        for item in value.values():
-            collect_hash_tokens_from_json(item, tokens)
-        return
-    if isinstance(value, list):
-        for item in value:
-            collect_hash_tokens_from_json(item, tokens)
-
-
 def collect_hash_records_from_json(value: object, records: list[dict[str, object]], *, source: Mapping[str, object]) -> None:
     if isinstance(value, str):
         for token in HASH_TOKEN_RE.findall(value):
@@ -2120,21 +2102,6 @@ def collect_hash_records_from_json(value: object, records: list[dict[str, object
     if isinstance(value, list):
         for item in value:
             collect_hash_records_from_json(item, records, source=source)
-
-
-def guess_known_good_feed_format(path: Path) -> str:
-    if path.suffix.lower() == ".csv":
-        try:
-            text = path.read_text(encoding="utf-8-sig", errors="replace")
-            header = next(csv.reader(text.splitlines()), [])
-        except (OSError, StopIteration, csv.Error):
-            header = []
-        if is_nsrl_rds_csv_headers(header):
-            return "nsrl-rds-csv"
-    suffix = path.suffix.lower()
-    if suffix in {".json", ".csv"}:
-        return suffix[1:]
-    return "text"
 
 
 def normalize_known_good_csv_header(value: object) -> str:
@@ -3115,18 +3082,6 @@ def normalized_name_mismatch(name: str, filters: Sequence[str]) -> bool:
 def normalized_path_mismatch(path: str, filters: Sequence[str]) -> bool:
     lowered = normalize_search_text(path)
     return any(fragment not in lowered for fragment in filters)
-
-
-def first_contains(text: str, values: Iterable[str]) -> str | None:
-    """Return the first of ``values`` found in ``text``.
-
-    ``text`` is ``normalize_search_text`` output; ``values`` must already be in
-    that form (CATEGORY_RULES keywords are lowercase ASCII).
-    """
-    for value in values:
-        if value in text:
-            return value
-    return None
 
 
 def _duplicate_report_path(candidate: FileCandidate, report_root: Path | None) -> str:

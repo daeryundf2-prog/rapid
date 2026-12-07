@@ -213,7 +213,7 @@ def check_thumbnail_support() -> DoctorCheck:
 
 
 def check_static_assets(static_dir: Path) -> DoctorCheck:
-    required = ("index.html", "app_workbench_config.js", "app_state.js", "app.js", "styles.css")
+    required = ("v2/index.html", "favicon.svg")
     missing = [name for name in required if not (static_dir / name).is_file()]
     if missing:
         return DoctorCheck(

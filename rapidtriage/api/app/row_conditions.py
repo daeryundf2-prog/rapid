@@ -930,22 +930,6 @@ def rows_at(rows: Sequence[object], positions: Iterable[int]) -> Iterator[tuple[
         yield from flush()
 
 
-def filter_rows_page(
-    rows: Sequence[object],
-    predicate: Callable[[Mapping[str, object]], bool],
-    *,
-    collection: str,
-    offset: int,
-    limit: int,
-    cache_key: tuple[object, ...] | None = None,
-) -> tuple[list[object], dict[str, object]]:
-    """Rows of an in-memory list passing ``predicate`` -> ``(page rows with record_index, pagination)``.
-
-    ``record_index`` is the row's position in ``rows``; ``matched`` is exact (the list is scanned
-    to the end once per ``cache_key``: later pages reuse the matched positions, :data:`MATCH_CACHE`)."""
-    return rows_page(rows, matched_indices(rows, predicate, cache_key), collection=collection, offset=offset, limit=limit)
-
-
 def rows_page(
     rows: Sequence[object],
     indices: Sequence[int],

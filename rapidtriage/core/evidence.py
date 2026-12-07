@@ -2073,16 +2073,6 @@ def discover_raw_parts_for_guidance(source: Path) -> list[Path]:
         return [source]
 
 
-def recommended_virtual_disk_tools(suffix: str) -> list[str]:
-    if sys.platform.startswith("win"):
-        if suffix in (".vhd", ".vhdx"):
-            return ["powershell"]
-        return ["qemu-img"]
-    if suffix in (".vmdk", ".vdi", ".qcow", ".qcow2", ".xva"):
-        return ["qemu-img"]
-    return []
-
-
 def virtual_disk_next_actions(suffix: str) -> list[str]:
     if sys.platform.startswith("win") and suffix in (".vhd", ".vhdx"):
         return [
