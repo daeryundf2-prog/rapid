@@ -18,7 +18,7 @@ from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from itertools import islice
 from pathlib import Path
-from typing import NamedTuple
+from typing import BinaryIO, NamedTuple
 
 from .collect_engine import ENGINE_ENV, selected_module
 from .collection_scope import current_scope
@@ -209,6 +209,15 @@ def checked_open(path, expected, mode="rb", buffering=-1, encoding=None, errors=
     return stream
 
 
+def native_file_handle(stream: BinaryIO) -> int:
+    descriptor = stream.fileno()
+    if os.name == "nt":
+        import msvcrt
+
+        return msvcrt.get_osfhandle(descriptor)
+    return descriptor
+
+
 def _scan_file(job, native_reader=None):
     path, hash_full, *stats = job
     head = b""
@@ -219,12 +228,7 @@ def _scan_file(job, native_reader=None):
         expected = stats[0] if stats else os.lstat(path)
         with checked_open(path, expected) as handle:
             if native_reader is not None:
-                descriptor = handle.fileno()
-                if os.name == "nt":
-                    import msvcrt
-
-                    descriptor = msvcrt.get_osfhandle(descriptor)
-                return native_reader(descriptor, hash_full)
+                return native_reader(native_file_handle(handle), hash_full)
             head = handle.read(HEAD_BYTES)
             if head.startswith(b"MZ"):
                 end = int.from_bytes(head[60:64], "little") + 4

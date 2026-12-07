@@ -13,6 +13,8 @@ use rayon::{ThreadPool, ThreadPoolBuilder};
 use sha1::Sha1;
 use sha2::{Digest, Sha256};
 
+#[cfg(any(feature = "python", test))]
+mod media;
 #[cfg(feature = "python")]
 mod py;
 #[cfg(feature = "python")]

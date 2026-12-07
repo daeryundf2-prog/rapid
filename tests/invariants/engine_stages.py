@@ -29,7 +29,7 @@ FOLDER_ROWS = {
 }
 # The index has no artifact rows. The image extractor and the scanner have
 # separate execution entry points, exercised in test_stage_outputs.
-ENGINE_STAGES = {*FOLDER_ROWS, "collect", "e01-extract", "memscan", "textdup"}
+ENGINE_STAGES = {*FOLDER_ROWS, "collect", "e01-extract", "memscan", "textdup", "mediascan"}
 
 
 def populate_input(root: Path) -> None:

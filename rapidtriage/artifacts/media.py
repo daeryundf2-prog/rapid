@@ -17,8 +17,11 @@ import time
 from collections import Counter, OrderedDict
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from functools import cache
 from itertools import islice
 from pathlib import Path
+from types import ModuleType
 
 from ._walk import sorted_evidence_files
 
@@ -32,7 +35,8 @@ try:
 except ImportError:
     Image = None  # type: ignore[assignment]
 
-from ..core.collection_index import read_current_head
+from ..core import mediascan_engine
+from ..core.collection_index import native_file_handle, read_current_head
 from ..core.forensic_accuracy import build_accuracy_gate
 from ..core.hash_cache import (
     HASH_ALGORITHMS,
@@ -49,6 +53,7 @@ from ..core.image_io import (
     webp_size_from_prefix,
 )
 from ..core.models import ArtifactRecord
+from ..core.native_engines import warn_auto_fallback
 from ..core.submission import compute_hashes
 
 
@@ -2265,7 +2270,9 @@ def exif_gps_map_review_profile(profile: Mapping[str, object], *, source_path: P
     }
 
 
-def read_prefix_tail(path: Path, *, prefix_limit: int, tail_limit: int) -> tuple[int, bytes, bytes, int]:
+def read_prefix_tail(
+    path: Path, *, prefix_limit: int, tail_limit: int, raise_on_error: bool = False,
+) -> tuple[int, bytes, bytes, int]:
     try:
         size = path.stat().st_size
         with path.open("rb") as handle:
@@ -2278,17 +2285,26 @@ def read_prefix_tail(path: Path, *, prefix_limit: int, tail_limit: int) -> tuple
                 tail = handle.read(tail_limit)
             return size, prefix, tail, tail_offset
     except OSError:
+        if raise_on_error:
+            raise
         return 0, b"", b"", 0
 
 
-def shannon_entropy(blob: bytes) -> float:
-    """Byte entropy (bits/byte, 4 decimals). Counting runs in C (``Counter``); the sum keeps
-    ascending byte-value order so results equal the former per-byte loop exactly."""
-    if not blob:
+def entropy_from_counts(counts: Sequence[int]) -> float:
+    """Unrounded Shannon entropy, in byte order, using this interpreter's float sum."""
+    length = sum(counts)
+    if not length:
         return 0.0
+    return -sum((n / length) * math.log2(n / length) for n in counts if n)
+
+
+def shannon_entropy(blob: bytes) -> float:
     counts = Counter(blob)
-    length = len(blob)
-    return round(-sum((counts[byte] / length) * math.log2(counts[byte] / length) for byte in sorted(counts)), 4)
+    return round(entropy_from_counts([counts[byte] for byte in sorted(counts)]), 4)
+
+
+def _signature_candidate(label: str, offset: int, window: str) -> dict[str, object]:
+    return {"signature": label, "absolute_offset": offset, "scan_window": window, "after_image_end": True}
 
 
 def embedded_payload_signature_candidates(
@@ -2319,14 +2335,7 @@ def embedded_payload_signature_candidates(
                 else:
                     after_image_end = absolute_offset >= image_end_offset
                 if after_image_end:
-                    candidates.append(
-                        {
-                            "signature": label,
-                            "absolute_offset": absolute_offset,
-                            "scan_window": scan_window,
-                            "after_image_end": after_image_end,
-                        }
-                    )
+                    candidates.append(_signature_candidate(label, absolute_offset, scan_window))
                 start = index + 1
             if len(candidates) >= limit:
                 break
@@ -2342,6 +2351,117 @@ def looks_like_pe_header(blob: bytes, index: int) -> bool:
     return 0 < pe_offset - index < 4096 and blob[pe_offset : pe_offset + 4] == b"PE\x00\x00"
 
 
+@dataclass
+class _MediaScan:
+    size: int
+    scan_bytes: int
+    prefix_entropy: float
+    tail_entropy: float
+    signatures: list[dict[str, object]]
+    hints: list[tuple[int, int, str]]
+    read_failed: bool = False
+
+
+@cache
+def _media_scanner(module: ModuleType):
+    patterns = [pattern for pattern, _ in EMBEDDED_PAYLOAD_SIGNATURES]
+    return module.MediaScanner(patterns, patterns.index(b"MZ"), [hint[0] for hint in MEDIA_AUTHENTICITY_TEXT_HINTS])
+
+
+def _native_media_scan(path: Path, module: ModuleType, image_end_offset: int | None, stego: bool) -> _MediaScan:
+    scanner = _media_scanner(module)
+    size = path.stat().st_size
+    min_offset = 32 if image_end_offset is None else max(0, image_end_offset)
+    # WHY: The snapshot's open/close identity checks must cover every byte the native scan reads.
+    # The scan shares the descriptor's byte offset, so nothing may read this stream after it.
+    with path.open("rb") as stream:
+        size, prefix, tail, signatures, hints = scanner.scan(
+            native_file_handle(stream), size, min(size, min_offset),
+            MEDIA_SUSPICION_PREFIX_BYTES, MEDIA_SUSPICION_TAIL_BYTES,
+        )
+    prefix_entropy = round(entropy_from_counts(prefix), 4) if stego else 0.0
+    tail_entropy = round(entropy_from_counts(tail), 4) if stego and tail is not None else prefix_entropy
+    scan_bytes = sum(prefix) + (sum(tail) if tail is not None else 0)
+    candidates = [
+        _signature_candidate(EMBEDDED_PAYLOAD_SIGNATURES[i][1], offset, window)
+        for i, offset, window in signatures
+    ]
+    return _MediaScan(size, scan_bytes, prefix_entropy, tail_entropy, candidates, hints)
+
+
+def _scan_media_windows(
+    path: Path, image_end_offset: int | None, *, stego: bool = True, authenticity: bool = True,
+    provenance: dict[str, object] | None = None,
+) -> _MediaScan:
+    module, reason = mediascan_engine.select_module()
+    if module is not None:
+        try:
+            result = _native_media_scan(path, module, image_end_offset, stego)
+        except BaseException as exc:
+            # WHY: PyO3 reports a Rust panic as a BaseException; the Python retry keeps the evidence row,
+            # while interrupts and exits still propagate.
+            if not isinstance(exc, Exception) and type(exc).__name__ != "PanicException":
+                raise
+            if isinstance(exc, OSError):
+                # WHY: An evidence file that cannot be stat'ed or read (locked, removed, changed) is not an
+                # engine fault, so the run audit's provenance must not send the analyst to rebuild the engine.
+                reason = f"read-error: {type(exc).__name__}"
+            else:
+                reason = f"engine-error: {type(exc).__name__}"
+                warn_auto_fallback(mediascan_engine.LABEL, reason)
+        else:
+            mediascan_engine.record_execution("rust", provenance=provenance, module=module)
+            return result
+
+    result = _python_media_scan(path, image_end_offset, stego=stego, authenticity=authenticity)
+    mediascan_engine.record_execution("python", reason, provenance=provenance, module=module)
+    return result
+
+
+def _python_media_scan(
+    path: Path, image_end_offset: int | None, *, stego: bool, authenticity: bool,
+) -> _MediaScan:
+    try:
+        size, prefix, tail, tail_offset = read_prefix_tail(
+            path, prefix_limit=MEDIA_SUSPICION_PREFIX_BYTES, tail_limit=MEDIA_SUSPICION_TAIL_BYTES, raise_on_error=True,
+        )
+    except OSError:
+        return _MediaScan(0, 0, 0.0, 0.0, [], [], read_failed=True)
+    prefix_entropy = shannon_entropy(prefix) if stego else 0.0
+    tail_entropy = shannon_entropy(tail) if stego and tail_offset else prefix_entropy
+    signatures = embedded_payload_signature_candidates(
+        prefix=prefix, tail=tail, tail_offset=tail_offset, image_end_offset=image_end_offset,
+    ) if stego else []
+    hints = []
+    if authenticity:
+        windows = [(prefix, 0, "prefix")]
+        if tail_offset:
+            windows.append((tail, tail_offset, "tail"))
+        for blob, base, window in windows:
+            lower = blob.lower()
+            for i, (needle, _, _) in enumerate(MEDIA_AUTHENTICITY_TEXT_HINTS):
+                index = lower.find(needle)
+                if index >= 0:
+                    hints.append((i, base + index, window))
+    return _MediaScan(size, len(prefix) + (len(tail) if tail_offset else 0), prefix_entropy, tail_entropy, signatures, hints)
+
+
+def _image_end_offset(structure: Mapping[str, object]) -> int | None:
+    value = structure.get("image_end_offset")
+    return value if isinstance(value, int) else None
+
+
+def image_byte_profiles(
+    path: Path, *, width: int | None, height: int | None, structure: Mapping[str, object],
+    classification: Mapping[str, object], provenance: dict[str, object] | None = None,
+) -> tuple[dict[str, object], dict[str, object]]:
+    """Build both review profiles from the same bounded read."""
+    scan = _scan_media_windows(path, _image_end_offset(structure), provenance=provenance)
+    # WHY: After a failed shared read, the authenticity profile keeps its original independent byte read.
+    authenticity_scan = _python_media_scan(path, None, stego=False, authenticity=True) if scan.read_failed else scan
+    return _steganography_profile(path, width, height, structure, scan), _authenticity_profile(classification, authenticity_scan)
+
+
 def steganography_suspicion_profile(
     path: Path,
     *,
@@ -2351,12 +2471,15 @@ def steganography_suspicion_profile(
 ) -> dict[str, object]:
     if structure is None:
         structure = scan_image_structure(path)
-    file_size, prefix, tail, tail_offset = read_prefix_tail(
-        path,
-        prefix_limit=MEDIA_SUSPICION_PREFIX_BYTES,
-        tail_limit=MEDIA_SUSPICION_TAIL_BYTES,
-    )
-    if not prefix and file_size == 0:
+    scan = _scan_media_windows(path, _image_end_offset(structure), authenticity=False)
+    return _steganography_profile(path, width, height, structure, scan)
+
+
+def _steganography_profile(
+    path: Path, width: int | None, height: int | None, structure: Mapping[str, object], scan: _MediaScan,
+) -> dict[str, object]:
+    file_size = scan.size
+    if not file_size:
         return {
             "profile_version": "steganography-suspicion-profile-v1",
             "status": "scan-failed-or-empty",
@@ -2364,24 +2487,16 @@ def steganography_suspicion_profile(
             "validation_status": "not-run",
             "candidate_only": True,
         }
-    end_value = structure.get("image_end_offset")
-    image_end_offset = end_value if isinstance(end_value, int) else None
+    image_end_offset = _image_end_offset(structure)
     trailing_data_bytes = max(0, file_size - image_end_offset) if image_end_offset is not None else 0
     trailer_signature = str(structure.get("trailer_signature") or "")
-    signature_candidates = embedded_payload_signature_candidates(
-        prefix=prefix,
-        tail=tail,
-        tail_offset=tail_offset,
-        image_end_offset=image_end_offset,
-    )
+    signature_candidates = scan.signatures
     reasons: list[str] = []
     if trailing_data_bytes:
         reasons.append("trailing-data-after-image-end")
     if signature_candidates:
         reasons.append("embedded-signature-after-image-end")
-    prefix_entropy = shannon_entropy(prefix)
-    # Files within the tail window share one buffer (``tail is prefix``): computed once.
-    tail_entropy = prefix_entropy if tail is prefix else shannon_entropy(tail)
+    prefix_entropy, tail_entropy = scan.prefix_entropy, scan.tail_entropy
     if trailing_data_bytes and tail_entropy >= 7.85:
         reasons.append("high-entropy-trailing-window")
     if signature_candidates:
@@ -2401,7 +2516,7 @@ def steganography_suspicion_profile(
         "file_size": file_size,
         "width": width,
         "height": height,
-        "scan_bytes": len(prefix) + (0 if tail_offset == 0 else len(tail)),
+        "scan_bytes": scan.scan_bytes,
         "prefix_entropy": prefix_entropy,
         "tail_entropy": tail_entropy,
         "image_end_offset": image_end_offset,
@@ -2427,31 +2542,19 @@ def steganography_suspicion_profile(
 
 
 def media_authenticity_profile(path: Path, *, classification: Mapping[str, object]) -> dict[str, object]:
-    file_size, prefix, tail, tail_offset = read_prefix_tail(
-        path,
-        prefix_limit=MEDIA_SUSPICION_PREFIX_BYTES,
-        tail_limit=MEDIA_SUSPICION_TAIL_BYTES,
-    )
-    scan_windows: list[tuple[bytes, int, str]] = [(prefix.lower(), 0, "prefix")]
-    if tail_offset:
-        scan_windows.append((tail.lower(), tail_offset, "tail"))
+    return _authenticity_profile(classification, _scan_media_windows(path, None, stego=False))
+
+
+def _authenticity_profile(classification: Mapping[str, object], scan: _MediaScan) -> dict[str, object]:
     ai_candidates: list[dict[str, object]] = []
     editing_candidates: list[dict[str, object]] = []
-    for blob, base_offset, scan_window in scan_windows:
-        for needle, label, category in MEDIA_AUTHENTICITY_TEXT_HINTS:
-            index = blob.find(needle)
-            if index < 0:
-                continue
-            row = {
-                "hint": label,
-                "absolute_offset": base_offset + index,
-                "scan_window": scan_window,
-                "category": category,
-            }
-            if category == "ai-generation":
-                ai_candidates.append(row)
-            else:
-                editing_candidates.append(row)
+    for index, offset, window in scan.hints:
+        _, label, category = MEDIA_AUTHENTICITY_TEXT_HINTS[index]
+        row = {"hint": label, "absolute_offset": offset, "scan_window": window, "category": category}
+        if category == "ai-generation":
+            ai_candidates.append(row)
+        else:
+            editing_candidates.append(row)
     indicators: list[str] = []
     if ai_candidates:
         indicators.append("ai-generation-metadata-candidate")
@@ -2460,7 +2563,7 @@ def media_authenticity_profile(path: Path, *, classification: Mapping[str, objec
     suspicion_level = "medium" if ai_candidates else ("low" if editing_candidates else "none")
     return {
         "profile_version": "media-authenticity-profile-v1",
-        "status": "completed" if file_size else "scan-failed-or-empty",
+        "status": "completed" if scan.size else "scan-failed-or-empty",
         "scan_strategy": "bounded-metadata-string-hint-scan",
         "classifier_status": "heuristic-metadata-only",
         "deepfake_detection_status": "not-run",
@@ -2698,13 +2801,15 @@ def build_image_record(
         )
         artifact_type = "media-image"
     classification = details.get("visual_classification") if isinstance(details.get("visual_classification"), Mapping) else {}
-    steganography_profile = steganography_suspicion_profile(
+    scan_provenance: dict[str, object] = {}
+    steganography_profile, authenticity_profile = image_byte_profiles(
         resolved,
         width=parse_int(details.get("width")),
         height=parse_int(details.get("height")),
         structure=structure,
+        classification=classification,
+        provenance=scan_provenance,
     )
-    authenticity_profile = media_authenticity_profile(resolved, classification=classification)
     exif_gps_profile = extract_exif_gps_profile(resolved, structure, pillow_fallback=header_status in (None, "header-read"))
     details.update(image_exif_top_level_fields(exif_gps_profile))
     details["steganography_suspicion_profile"] = steganography_profile
@@ -2721,7 +2826,8 @@ def build_image_record(
     details["image_gallery_manifest_hash"] = details["image_gallery_manifest"]["manifest_hash"]
     details["core_accuracy_gates"] = media_core_accuracy_gates(details=details, source_path=resolved)
     details["commercial_uplift_evidence"] = media_image_commercial_uplift_evidence(details=details, source_path=resolved)
-    return ArtifactRecord(
+    return mediascan_engine.ScannedImageRecord(
+        scan_build=scan_provenance,
         provider=MediaImageProvider.name,
         artifact_type=artifact_type,
         path=str(resolved),

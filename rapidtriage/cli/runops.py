@@ -346,7 +346,9 @@ def apply_replay_audit(args: argparse.Namespace, parser: argparse.ArgumentParser
             f"현재 {current_build['version']} {str(current_build['package_source_sha256'])[:12]}).",
             file=sys.stderr,
         )
-    for difference in replay_engine_differences(recorded_build.get("native_engines"), current_build["native_engines"]):
+    for difference in replay_engine_differences(
+        recorded_build.get("native_engines"), current_build["native_engines"], current_package=current_build,
+    ):
         print(f"경고: 감사 기록과 다른 네이티브 엔진으로 재생합니다 ({difference}).", file=sys.stderr)
     return rule_set
 
@@ -366,13 +368,24 @@ def _short_sha256(value: object) -> str:
 def _engine_of_rows(entry: Mapping[str, object]) -> object:
     """The engine an audit entry says processed the run: ``executed`` when the run had an input
     for it, else ``selected`` (``active`` in audits written before the two were split)."""
+    if "row_builds" in entry:
+        return entry.get("executed")
     return entry.get("executed") or entry.get("selected") or entry.get("active")
 
 
-def replay_engine_differences(recorded: object, current: object) -> list[str]:
+def _rust_build_hashes(entry: Mapping[str, object]) -> set[str]:
+    builds = entry.get("row_builds")
+    if isinstance(builds, list):
+        return {str(build.get("sha256") or "") for build in builds if build.get("engine") == "rust"}
+    return {str(entry.get("sha256") or "")}
+
+
+def replay_engine_differences(
+    recorded: object, current: object, *, current_package: Mapping[str, object] | None = None,
+) -> list[str]:
     """Per engine recorded in the audit (``tool_build.native_engines``), how the current engine
     differs: the engine that processed the recorded run (``executed``, else ``selected``) against
-    the current selection. Compare build hashes only when Rust is the engine on either side.
+    the current selection, plus the builds that produced surviving media rows.
     An audit that predates the record, or an engine it does not name, is not compared."""
     if not isinstance(recorded, list) or not isinstance(current, list):
         return []
@@ -389,16 +402,39 @@ def replay_engine_differences(recorded: object, current: object) -> list[str]:
         parts = []
         recorded_engine = _engine_of_rows(entry)
         current_engine = _engine_of_rows(present)
+        if recorded_engine is None and entry.get("row_builds") == []:
+            continue
         if recorded_engine != current_engine:
             parts.append(f"사용 엔진 기록 {recorded_engine}, 현재 {current_engine}")
-        # WHY: In legacy fresh receipts, sha256 identifies the producer. On resume it identifies the
-        # currently installed build, so only executed_sha256 can identify the producer.
-        reused = source == "reused-files-profile"
-        recorded_sha = entry.get("executed_sha256", None if reused else entry.get("sha256"))
-        if recorded_engine == "rust" and source in ("files-profile", "reused-files-profile") and not recorded_sha:
-            parts.append("결과 생성 빌드 확인 불가 (기록 SHA-256 없음)")
-        elif recorded_sha != present.get("sha256") and (recorded_engine == "rust" or (current_engine == "rust" and not reused)):
-            parts.append(f"빌드 SHA-256 기록 {_short_sha256(recorded_sha)}, 현재 {_short_sha256(present.get('sha256'))}")
+        if "row_builds" in entry:
+            # WHY: Media rows record their producing build digest, so compare every surviving Rust producer.
+            if recorded_engine in ("rust", "mixed") or current_engine in ("rust", "mixed"):
+                before, after = _rust_build_hashes(entry), _rust_build_hashes(present)
+                if before != after:
+                    before_text = ", ".join(_short_sha256(h) for h in sorted(before)) or "없음"
+                    after_text = ", ".join(_short_sha256(h) for h in sorted(after)) or "없음"
+                    parts.append(f"빌드 SHA-256 기록 {before_text}, 현재 {after_text}")
+        else:
+            # WHY: In legacy fresh receipts, sha256 identifies the producer. On resume it identifies the
+            # currently installed build, so only executed_sha256 can identify the producer.
+            reused = source == "reused-files-profile"
+            recorded_sha = entry.get("executed_sha256", None if reused else entry.get("sha256"))
+            if recorded_engine == "rust" and source in ("files-profile", "reused-files-profile") and not recorded_sha:
+                parts.append("결과 생성 빌드 확인 불가 (기록 SHA-256 없음)")
+            elif recorded_sha != present.get("sha256") and (
+                recorded_engine in ("rust", "mixed") or (current_engine in ("rust", "mixed") and not reused)
+            ):
+                parts.append(f"빌드 SHA-256 기록 {_short_sha256(recorded_sha)}, 현재 {_short_sha256(present.get('sha256'))}")
+        if current_package is not None and isinstance(entry.get("row_builds"), list):
+            for key, label in (("package_source_sha256", "패키지 SHA-256"), ("python_version", "Python")):
+                present_value = current_package.get(key)
+                values = {
+                    build[key] for build in entry["row_builds"]
+                    if isinstance(build, Mapping) and isinstance(build.get(key), str) and build[key] != present_value
+                }
+                if values and present_value:
+                    display = _short_sha256 if key == "package_source_sha256" else str
+                    parts.append(f"{label} 기록 {', '.join(display(v) for v in sorted(values))}, 현재 {display(present_value)}")
         if parts:
             differences.append(f"{entry.get('label') or entry.get('engine')}: {'; '.join(parts)}")
     return differences

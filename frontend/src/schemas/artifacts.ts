@@ -132,6 +132,19 @@ value: string
 count?: number
 }[]
 /**
+ * WHY: Resume and replay attribute each image artifact to its producer. Maps image artifact IDs to producer digests resolved from the run audit; legacy checkpoints stored aggregate arrays.
+ */
+media_scan_builds?: ({
+[k: string]: string | undefined
+} | {
+engine: ("python" | "rust")
+fallback_reason: string
+sha256: (string | null)
+package_source_sha256: string
+python_version: string
+row_count: number
+}[])
+/**
  * Per artifact_type templates of constant (parts of) details blocks and the ArtifactRecordV1 envelope; rows with profile_ref deep-merge their residue over them
  */
 artifact_type_profiles?: {

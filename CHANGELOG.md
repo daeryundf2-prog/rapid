@@ -72,6 +72,12 @@
   service credential files. Worker arguments, environment and
   credential contents stay private. Both agent collectors include their text opt-ins
   in the collection cache key. See `docs/ai-agent-artifacts.md` (#88).
+- The media-image collector reads the steganography and authenticity windows once per
+  image. The optional Rust scanner in `rapid-collect` counts byte frequencies and
+  searches for embedded signatures and metadata hints. `RAPIDTRIAGE_MEDIASCAN_ENGINE`
+  accepts `auto` (default), `python` or `rust`. Doctor reports the build, and the run
+  receipt records which backend processed the images. See the
+  [media scan engine notes](docs/architecture/media-scan-rust-engine.md).
 - Collection can share one file index among a run's stages and providers. Set
   `RAPIDTRIAGE_COLLECTION_INDEX=1` to opt in. Its default scanner is Python,
   and `RAPIDTRIAGE_COLLECT_ENGINE=rust` selects the optional native scanner.

@@ -34,6 +34,7 @@ from .artifact_profiles import (
 )
 from .artifact_store import (
     ARTIFACT_ID_ENGINE_PROVENANCE_PREFIXES,
+    evidence_details,
 )
 from .case import (
     CASE_SOURCE_EXTRA_ROWS,
@@ -234,7 +235,8 @@ class _Rows:
                 nested = value
             else:
                 if suffix == ["details"]:
-                    value = _without_engine_provenance({"details": value})["details"]
+                    artifact_type = row.get("artifact_type") if isinstance(row, Mapping) else None
+                    value = _without_engine_provenance({"artifact_type": artifact_type, "details": value})["details"]
                 nested = self._normalize(value, event_details=event_details and len(suffix) == 1)
             # WHY: Different events can contain identical EventData. A nested verdict belongs to its parent row.
             normalized = [normalized, nested]
@@ -439,7 +441,7 @@ def _without_engine_provenance(row: object) -> object:
     """``row`` without the keys of its ``details`` naming the engine that decoded it (another
     installation may run the other engine): provenance, not content, left out where artifact ids
     leave it out. Evidence values nested deeper (EventData names) keep counting."""
-    details = row.get("details") if isinstance(row, Mapping) else None
+    details = evidence_details(row) if isinstance(row, Mapping) and "details" in row else None
     if not isinstance(details, Mapping):
         return row
     kept = {key: value for key, value in details.items() if not str(key).startswith(ARTIFACT_ID_ENGINE_PROVENANCE_PREFIXES)}

@@ -35,6 +35,7 @@ import importlib.util
 import inspect
 import logging
 import os
+import platform
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -43,6 +44,8 @@ from pathlib import Path
 from sys import modules
 from threading import RLock
 from types import ModuleType
+
+from .. import __version__
 
 AUTO = "auto"
 PYTHON = "python"
@@ -90,11 +93,40 @@ ENGINES = (
     EngineSpec("memscan", "메모리 잔재 스캔", "rapid-memscan", "rapid_memscan_native", "RAPIDTRIAGE_MEMSCAN_ENGINE"),
     EngineSpec("collect", "파일 수집", "rapid-collect", "rapid_collect_native", "RAPIDTRIAGE_COLLECT_ENGINE"),
     EngineSpec("textdup", "근사 중복 텍스트", "rapid-textdup", "rapid_textdup_native", "RAPIDTRIAGE_TEXTDUP_ENGINE"),
+    EngineSpec("mediascan", "미디어 바이트 스캔", "rapid-collect", "rapid_collect_native", "RAPIDTRIAGE_MEDIASCAN_ENGINE"),
 )
 
 
 _IMPORT_LOCK = RLock()
 _loaded_sha256: dict[ModuleType, str] = {}
+
+
+@cache
+def package_source_identity() -> dict[str, object]:
+    """Version and source digest of the rapidtriage package.
+
+    The digest covers every ``.py``/``.yaml``/``.yml`` file of the package
+    (relative path and bytes), so two runs with the same version string but
+    different code are told apart."""
+    package_root = Path(__file__).resolve().parents[1]
+    digest = hashlib.sha256()
+    count = 0
+    for path in sorted(package_root.rglob("*")):
+        if path.suffix not in {".py", ".yaml", ".yml"} or not path.is_file():
+            continue
+        digest.update(path.relative_to(package_root).as_posix().encode("utf-8"))
+        digest.update(b"\0")
+        digest.update(path.read_bytes())
+        digest.update(b"\0")
+        count += 1
+    return {
+        "name": "rapidtriage",
+        "version": __version__,
+        "python_version": platform.python_version(),
+        "package_source_sha256": digest.hexdigest(),
+        "package_source_file_count": count,
+        "hash_scope": "relative path + bytes of every .py/.yaml/.yml file in the rapidtriage package",
+    }
 
 
 def loaded_build_sha256(module: ModuleType | None) -> str | None:
@@ -301,6 +333,10 @@ def load_engine(key: str) -> tuple[ModuleType | None, str]:
         from .textdup_engine import load_textdup_extension
 
         return load_textdup_extension()
+    if key == "mediascan":
+        from .mediascan_engine import load_mediascan_extension
+
+        return load_mediascan_extension()
     raise ValueError(f"unknown native engine: {key}")
 
 
@@ -328,7 +364,7 @@ def _describe_build(
 ) -> None:
     # A loader can reject an imported module (stale sources or ABI). Keep its metadata
     # visible in doctor while preserving the loader's verdict and the audit schema.
-    import_name = f"rapidtriage.native.{spec.module}" if spec.key in ("textdup", "collect") else spec.module
+    import_name = f"rapidtriage.native.{spec.module}" if spec.key in ("textdup", "collect", "mediascan") else spec.module
     candidate = module or sys.modules.get(import_name)
     path = getattr(candidate, "__file__", None)
     if candidate is not None:
