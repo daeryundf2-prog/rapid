@@ -33,8 +33,11 @@ of its producer record in the run audit. Evidence rows contain only the scan res
 The receipt's `row_builds` groups the surviving rows by engine, fallback reason,
 native binary SHA-256 when attempted, Python version and package source digest.
 On resume, `executed` includes reused rows and `executed_this_run` covers scans
-during this invocation. A checkpoint written before row provenance was recorded
-requires one fresh media collection. The two profiles retain their existing JSON format.
+during this invocation. Resume reuses the media checkpoint only when the run audit
+that recorded its producers exists and its output hashes match the checkpoint and row
+file. A run interrupted before its audit was written therefore scans its images again
+on resume. A checkpoint written before row provenance was recorded also requires one
+fresh media collection. The two profiles retain their existing JSON format.
 
 ## How results stay comparable
 

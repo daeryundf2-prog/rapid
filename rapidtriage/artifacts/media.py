@@ -2373,6 +2373,7 @@ def _native_media_scan(path: Path, module: ModuleType, image_end_offset: int | N
     size = path.stat().st_size
     min_offset = 32 if image_end_offset is None else max(0, image_end_offset)
     # WHY: The snapshot's open/close identity checks must cover every byte the native scan reads.
+    # The scan shares the descriptor's byte offset, so nothing may read this stream after it.
     with path.open("rb") as stream:
         size, prefix, tail, signatures, hints = scanner.scan(
             native_file_handle(stream), size, min(size, min_offset),
