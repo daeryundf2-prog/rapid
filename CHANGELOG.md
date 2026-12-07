@@ -341,6 +341,14 @@
 
 ### Changed
 
+- The API refuses a request with no `Host` header (403), the same as a host outside
+  `RAPIDTRIAGE_ALLOWED_HOSTS`. A 500 response gives the `crash_id` only; the crash
+  report's local path is no longer sent to the client (read it through
+  `/api/crash-reports/{crash_id}`).
+- `qc-runs/` (May 2026 macOS QC records) and `SPEED-REPORT2.md` are removed; they held
+  local machine paths. `PROJECT_STATUS.md` now describes the current state only.
+- Image arrays read pixels through Pillow's `get_flattened_data` when it exists
+  (`getdata` is deprecated for removal in Pillow 14).
 - Several Python parsers avoid repeated work; output is byte-identical (old-vs-new
   parity tests `tests/test_perf_parity_*.py`). ESE string scans stop at their cap
   instead of decoding the whole 8 MiB window (1.19 s → 0.002 s per scan). MFTECmd

@@ -335,7 +335,8 @@ class PillowMatrix:
 
     def tolist(self) -> list[object]:
         width, height = self.image.size
-        pixels = list(self.image.getdata())
+        flattened = getattr(self.image, "get_flattened_data", None)
+        pixels = list(flattened() if flattened is not None else self.image.getdata())
         rows: list[object] = []
         for y in range(height):
             start = y * width
