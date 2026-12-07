@@ -744,6 +744,7 @@ def handle_artifacts(args: argparse.Namespace, parser: argparse.ArgumentParser, 
                 input_kind=args.input_kind,
                 rule_set=rule_set,
                 collector_options=collector_options,
+                output_dir=output.parent,
             )
         except ArtifactCollectionError as exc:
             parser.error(str(exc))

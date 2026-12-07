@@ -281,7 +281,7 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
   const controller = useRef<ViewerController | null>(null);
   controller.current = {
     getTarget: () => target,
-    /* WHY: a directory row has no bytes to preview, but its review marks are still evidence decisions,
+    /* WHY: a directory row has no bytes to preview, but marking it still records a verdict on that path,
        so only source reads (commands.ts) add the directory reason; marks wait only on the source build. */
     sourceReason: () =>
       sourceError ??

@@ -16,9 +16,9 @@ import subprocess
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 
-from ..core.collection_index import ChangedDuringCollectionError
+from ..core.collection_index import ChangedDuringCollectionError, ScratchSpaceError
 from ..core.models import ArtifactRecord
-from ..core.source_bytes import changed_source_record
+from ..core.source_bytes import changed_source_record, scratch_failure_record
 from ..core.submission import compute_hashes
 from .kakaotalk_windows import companion_files, inspect_sqlite_database, stage_database
 from .windows.common import build_forensic_review, open_sqlite_snapshot
@@ -91,6 +91,10 @@ class KakaoTalkMacOsProvider:
             except ChangedDuringCollectionError as error:
                 # WHY: the changed evidence file may be the database or one of its WAL/SHM companions.
                 yield changed_source_record(self.name, Path(error.filename).resolve())
+            except ScratchSpaceError as error:
+                # WHY: only this database's rows are lost to the scratch fault; the other databases'
+                # rows and digests are still exact.
+                yield scratch_failure_record(self.name, db_path, error)
         yield from records
         summary = build_kakaotalk_macos_summary(root, candidate_roots, records)
         if summary is not None:

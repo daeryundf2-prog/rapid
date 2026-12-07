@@ -3,7 +3,6 @@ from __future__ import annotations
 import gc
 import hashlib
 import json
-import shutil
 import sqlite3
 import stat
 import tempfile
@@ -15,10 +14,38 @@ from pathlib import Path
 from . import collection_index
 from .audit import compute_sha256
 from .hash_cache import hash_stream
+from .source_bytes import write_all
 
 
 class SqliteSnapshotError(sqlite3.OperationalError):
     pass
+
+
+class SqliteScratchError(SqliteSnapshotError, collection_index.ScratchSpaceError):
+    """The snapshot's private copy could not be written outside the evidence root: a scratch fault,
+    never unreadable evidence. Callers that only know ``SqliteSnapshotError`` still catch it."""
+
+
+_COPY_CHUNK = 1024 * 1024
+
+
+def _copy_to_scratch(source: Path, destination: Path) -> None:
+    """Copy one SQLite evidence file into the snapshot's private directory. A failed read of the
+    evidence raises its own ``OSError``; a failed write (a full scratch disk, a file-size limit) is a
+    ``SqliteScratchError``."""
+    with source.open("rb") as reader:
+        try:
+            # WHY: Unbuffered, so a failed write of the copied evidence bytes surfaces in this loop as a
+            # scratch fault, never later at close() as a plain OSError.
+            writer = destination.open("wb", buffering=0)
+        except OSError as exc:
+            raise SqliteScratchError.of(exc) from exc
+        with writer:
+            for chunk in iter(lambda: reader.read(_COPY_CHUNK), b""):
+                try:
+                    write_all(writer, chunk)
+                except OSError as exc:
+                    raise SqliteScratchError.of(exc) from exc
 
 
 JOURNAL_MAGIC = bytes.fromhex("d9d505f920a163d7")
@@ -125,7 +152,10 @@ def open_sqlite_snapshot(
         ("database", ""), ("wal", "-wal"), ("shm", "-shm"), ("journal", "-journal")
     )}
     try:
-        holder = tempfile.TemporaryDirectory(prefix="rapidtriage-sqlite-", dir=collection_index.scratch_for(path))
+        try:
+            holder = tempfile.TemporaryDirectory(prefix="rapidtriage-sqlite-", dir=collection_index.scratch_for(path))
+        except OSError as exc:
+            raise SqliteScratchError.of(exc) from exc
         try:
             directory = holder.name
             before = {kind: _fingerprint(source) for kind, source in paths.items()}
@@ -139,7 +169,7 @@ def open_sqlite_snapshot(
             working = Path(directory) / "snapshot.sqlite"
             for kind, destination in (("database", working), ("wal", working.with_name(working.name + "-wal"))):
                 if before[kind]["exists"]:
-                    shutil.copyfile(paths[kind], destination)
+                    _copy_to_scratch(paths[kind], destination)
                     if compute_sha256(destination) != before[kind]["sha256"]:
                         raise SqliteSnapshotError(f"SQLite working copy hash mismatch: {paths[kind]}")
             after = {kind: _fingerprint(source) for kind, source in paths.items()}
@@ -175,6 +205,10 @@ def open_sqlite_snapshot(
                 connection.close()
         finally:
             _remove_working_copy(holder)
+    except SqliteScratchError:
+        raise
+    except collection_index.ScratchSpaceError as exc:
+        raise SqliteScratchError.of(exc) from exc
     except OSError as exc:
         raise SqliteSnapshotError(f"SQLite snapshot filesystem failure: {exc}") from exc
 

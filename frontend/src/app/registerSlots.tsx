@@ -51,7 +51,6 @@ const ReviewPanel = lazyFeature(() =>
 );
 const IntakePane = lazyFeature(() => import("./IntakePane").then((m) => m.IntakePane));
 
-/** WHY: S4 evidence tree for the routed case (Layout mounts the tree column only while a case is open). */
 function TreeSlot() {
   const { route } = useRoute();
   if (!route.runId) return null;
@@ -90,7 +89,6 @@ function FilesSlot({
     refetchInterval: active && !explorer ? 3000 : false,
   });
   if (incomplete) {
-    // WHY: a failed readiness probe falls through to the evidence grid, whose error card already offers a retry.
     if (!explorer && tree.isPending) return <WaitPanel label="파일 목록의 준비 상태를 확인하는 중…" />;
     if (explorer || tree.data?.live?.files_available === false) {
       const message = !active

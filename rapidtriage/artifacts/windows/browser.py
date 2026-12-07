@@ -439,7 +439,12 @@ class WindowsBrowserArtifactsProvider:
                 places_path = profile_dir / "places.sqlite"
                 if not places_path.is_file():
                     continue
-                history_rows = extract_firefox_history(places_path)
+                try:
+                    history_rows = extract_firefox_history(places_path)
+                except collection_index.ScratchSpaceError:
+                    # WHY: collect_firefox_profile_rows below reads this same SQLite file and emits
+                    # its one scratch-fault row; a second row here would count the fault twice.
+                    history_rows = []
                 if history_rows:
                     yield from build_browser_artifacts(
                         provider=self.name,
@@ -473,9 +478,12 @@ class WindowsBrowserArtifactsProvider:
         history_rows: list[dict[str, object]] = []
         download_rows: list[dict[str, object]] = []
         if history_path.is_file():
-            # Snapshot/SQLite failures are reported as browser-parse-error
-            # rows by collect_chromium_profile_rows below.
-            history_rows, download_rows = extract_chromium_history_and_downloads(history_path)
+            # WHY: collect_chromium_profile_rows below reads this same SQLite file and emits its one
+            # parse-error or scratch-fault row; a second row here would count the failure twice.
+            try:
+                history_rows, download_rows = extract_chromium_history_and_downloads(history_path)
+            except collection_index.ScratchSpaceError:
+                pass
         if not history_rows and not download_rows:
             # An unreadable or empty History must not hide the rest of
             # the profile: keep the storage-only inventory.
@@ -7215,6 +7223,8 @@ def extract_chromium_history_and_downloads(
             for row in [*history_rows, *download_rows]:
                 row["sqlite_snapshot"] = provenance
             return history_rows, download_rows
+    except collection_index.ScratchSpaceError:
+        raise
     except (sqlite3.DatabaseError, OSError) as exc:
         if errors is not None:
             errors.append(
@@ -7352,6 +7362,8 @@ def extract_firefox_history(
                     }
                 )
             return history_rows
+    except collection_index.ScratchSpaceError:
+        raise
     except (sqlite3.DatabaseError, OSError) as exc:
         if errors is not None:
             errors.append(
@@ -7904,6 +7916,9 @@ def browser_sqlite_rows(
                 record.details.setdefault("source_snapshot_id", snapshot["snapshot_id"])
                 record.details.setdefault("source_snapshot_files", snapshot["files"])
         return records
+    except collection_index.ScratchSpaceError as exc:
+        errors.append(scratch_failure_record(context.provider, resolved, exc))
+        return []
     except (sqlite3.DatabaseError, OSError) as exc:
         errors.append(
             browser_parse_error_record(context, resolved, reason="SQLite 스냅숏/질의 실패", error=exc)

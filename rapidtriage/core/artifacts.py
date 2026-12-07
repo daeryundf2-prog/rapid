@@ -30,7 +30,12 @@ from .artifact_store import (
     artifact_record_contract_summary,
     attach_artifact_record_contracts,
 )
-from .collection_scope import current_scope, provider_decoders, record_decoder_execution
+from .collection_scope import (
+    current_scope,
+    evidence_scratch,
+    provider_decoders,
+    record_decoder_execution,
+)
 from .collection_scope import scopes as collection_scopes
 from .collector_errors import (
     NEXT_ACTIONS_KO,
@@ -124,6 +129,7 @@ def run_artifact_collection(
     check_cancel: Callable[[], bool] | None = None,
     on_rows: Callable[[int], None] | None = None,
     on_message: ProviderMessageSink | None = None,
+    output_dir: Path | None = None,
 ) -> dict[str, object]:
     """Collect one artifact kind into a per-kind payload.
 
@@ -140,6 +146,10 @@ def run_artifact_collection(
     payload keeps only the first ``preview_limit`` rows plus
     ``records_path``/``record_count``. Otherwise complete rows stay inline
     (``use_cache`` then shares the per-process collect memo).
+
+    Private copies of evidence go outside ``root`` (``collection_index.scratch_outside``), into
+    ``output_dir`` (the folder the caller writes to) when it lies outside, else into a private folder
+    made there, unless the calling run already chose its scratch space.
     """
     input_root = resolve_input_root(root, kind=input_kind)
     try:
@@ -154,18 +164,19 @@ def run_artifact_collection(
         # binding record the selected digest profile separately.
         options = {}
     if records_path is not None:
-        return stream_artifact_collection(
-            collector,
-            input_root,
-            kind=kind,
-            options=options,
-            rule_set=rule_set,
-            records_path=records_path,
-            preview_limit=preview_limit,
-            check_cancel=check_cancel,
-            on_rows=on_rows,
-            on_message=on_message,
-        )
+        with collection_index.scratch_outside(input_root.root_path, output_dir, output_dir):
+            return stream_artifact_collection(
+                collector,
+                input_root,
+                kind=kind,
+                options=options,
+                rule_set=rule_set,
+                records_path=records_path,
+                preview_limit=preview_limit,
+                check_cancel=check_cancel,
+                on_rows=on_rows,
+                on_message=on_message,
+            )
 
     parser_errors: list[dict[str, str]] = []
     collection_status = "completed"
@@ -178,7 +189,8 @@ def run_artifact_collection(
             media_refs[len(artifacts) - 1] = reference
 
     try:
-        with recording_native_producers() as producers:
+        with recording_native_producers() as producers, \
+                collection_index.scratch_outside(input_root.root_path, output_dir, output_dir):
             items = collect_cached(collector, input_root.root_path) if use_cache else collector.collect(input_root.root_path)
             for item in items:
                 append_item(item)
@@ -387,6 +399,7 @@ class _ProviderPump:
         self._collection_scopes = collection_scopes.get()
         self._native_producers = native_producers.get()
         self._decoder_counts = provider_decoders.get()
+        self._evidence_scratch = evidence_scratch.get()
         self.thread = threading.Thread(target=self._produce, name=f"{PROVIDER_THREAD_PREFIX}{kind}", daemon=True)
 
     def start(self) -> None:
@@ -396,6 +409,7 @@ class _ProviderPump:
         collection_scopes.set(self._collection_scopes)
         native_producers.set(self._native_producers)
         provider_decoders.set(self._decoder_counts)
+        evidence_scratch.set(self._evidence_scratch)
         with provider_progress_sink(self._on_message):
             self._produce_rows()
 

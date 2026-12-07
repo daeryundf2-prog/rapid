@@ -967,13 +967,14 @@ def load_timeline_times(
     return times
 
 
-def load_document_bodies(case_db: Path) -> dict[str, tuple[str, bool, bool]]:
-    """``normcase(path) -> (body, cut, legacy)`` from the run case DB ``indexed_document`` (read-only).
+def load_document_bodies(case_db: Path) -> dict[str, tuple[str, bool, bool, str | None]]:
+    """``normcase(path) -> (body, cut, legacy, source_revision)`` from the run case DB ``indexed_document`` (read-only).
 
     ``legacy`` marks an Office body stored without the current ``office_text_revision`` (flat text
-    without deleted-revision labels or unreferenced shared strings).
+    without deleted-revision labels or unreferenced shared strings). ``source_revision`` is the
+    ``candidate_file_revision`` the run read the body from, or ``None`` when the run recorded none.
     """
-    bodies: dict[str, tuple[str, bool, bool]] = {}
+    bodies: dict[str, tuple[str, bool, bool, str | None]] = {}
     if not case_db.is_file():
         return bodies
     try:
@@ -981,25 +982,42 @@ def load_document_bodies(case_db: Path) -> dict[str, tuple[str, bool, bool]]:
     except sqlite3.Error:
         return bodies
     try:
+        columns = {str(row[1]) for row in connection.execute("PRAGMA table_info(indexed_document)")}
+        revision = "d.source_revision" if "source_revision" in columns else "NULL"
         rows = connection.execute(
-            "SELECT f.path, substr(d.body, 1, ?), length(d.body) > ?, "
-            "d.field_name IN (?, ?, ?) AND s.value IS NOT ? "
+            f"SELECT f.path, substr(d.body, 1, ?), length(d.body) > ?, "
+            f"d.field_name IN (?, ?, ?) AND s.value IS NOT ?, {revision} "
             "FROM indexed_document d JOIN file_record f ON f.id = d.file_record_id "
             "LEFT JOIN schema_info s ON s.key = 'office_text_revision:' || d.evidence_source_id "
             "WHERE d.source_type = 'document'",
             (TEXT_MAX_CHARS, TEXT_MAX_CHARS, *OFFICE_SEARCH_TEXT_KINDS, OFFICE_SEARCH_TEXT_VERSION),
         )
-        for path, body, cut, legacy in rows:
+        for path, body, cut, legacy, source_revision in rows:
             if path and body:
                 key = os.path.normcase(str(path))
                 known = bodies.get(key)
                 if known is None or (known[2] and not legacy):
-                    bodies[key] = (str(body), bool(cut), bool(legacy))
+                    bodies[key] = (str(body), bool(cut), bool(legacy), str(source_revision) if source_revision else None)
     except sqlite3.Error as exc:
         LOGGER.warning("search index: document bodies unavailable from %s: %s", case_db, exc)
     finally:
         connection.close()
     return bodies
+
+
+def _matches_docs_row(path: Path, row: Mapping[str, object]) -> bool:
+    """Whether the candidate still has the size and mtime the run's docs stage recorded for it."""
+    try:
+        info = path.stat()
+    except (OSError, ValueError):
+        return False
+    recorded = row.get("modified_at")
+    return (
+        row.get("size") == info.st_size
+        and isinstance(recorded, str)
+        and recorded == dt.datetime.fromtimestamp(info.st_mtime, tz=dt.timezone.utc).isoformat()
+    )
+
 
 def _legacy_empty_office_source(path: str, kind: str, status: object, summary: Mapping[str, object]) -> bool:
     if kind not in OFFICE_SEARCH_TEXT_KINDS or status != "no-text" or not path:
@@ -1387,8 +1405,6 @@ def build_search_index(
         create_schema(connection, tokenizer, with_indexes=False)
         writer = IndexWriter(connection, ctx)
         connection.execute("BEGIN")
-        # WHY: The evidence at its recorded revision is the bytes the viewer opens, so its text wins; the case DB
-        # copy keeps the body searchable when the evidence is detached or moved (no revision proof is recorded then).
         _collect_doc_meta(ctx, outputs.get("artifacts_generic-documents"), hooks)
         docs_path = outputs.get("docs")
         if docs_path is not None and docs_path.is_file():
@@ -1413,10 +1429,21 @@ def build_search_index(
                 admitted = source_allowed is None or source_allowed(path)
                 candidate = Path(path)
                 revision = candidate_file_revision(candidate) if admitted else None
+                # WHY: a case DB body is what the run collected, so evidence text replaces it only while the file is
+                # still at the revision the run recorded for it (source_revision; a pre-revision legacy Office body
+                # has only the docs row's size and mtime). Evidence rewritten, detached or moved after the run, or a
+                # body with no recorded revision, keeps the collected case DB body. Without a case DB body the
+                # evidence is the only text source.
+                if stored is None:
+                    at_run_revision = True
+                elif stored[3] is not None:
+                    at_run_revision = revision == stored[3]
+                else:
+                    at_run_revision = legacy_stored and _matches_docs_row(candidate, row)
                 loaded = None
-                if revision is not None and wanted:
+                if revision is not None and wanted and at_run_revision:
                     loaded = extract_document_body(path, kind)
-                unchanged = revision is not None and candidate_file_revision(candidate) == revision
+                unchanged = at_run_revision and revision is not None and candidate_file_revision(candidate) == revision
                 body_source = "evidence" if loaded is not None and unchanged else None
                 if body_source is None:
                     loaded = stored[:2] if stored is not None else None

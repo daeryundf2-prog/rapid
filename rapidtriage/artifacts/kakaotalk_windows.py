@@ -11,12 +11,17 @@ from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import BinaryIO, NamedTuple
 
-from ..core.collection_index import ChangedDuringCollectionError, open_content
+from ..core.collection_index import (
+    ChangedDuringCollectionError,
+    ScratchSpaceError,
+    open_content,
+)
 from ..core.hash_cache import hash_stream
 from ..core.models import ArtifactRecord
 from ..core.source_bytes import (
     changed_source_record,
     read_source,
+    scratch_failure_record,
     source_bytes,
     source_copy,
 )
@@ -152,6 +157,11 @@ class KakaoTalkWindowsProvider:
                     # WHY: the changed evidence file may be the database or one of its WAL/SHM/copy companions.
                     yield changed_source_record(self.name, Path(error.filename).resolve())
                     continue
+                except ScratchSpaceError as error:
+                    # WHY: only this database's rows are lost to the scratch fault; the other databases'
+                    # rows and digests are still exact.
+                    yield scratch_failure_record(self.name, db_path, error)
+                    continue
                 app_databases[db_path] = staged
                 records.append(record)
             for edb_path in find_windows_edb_files(root):
@@ -211,10 +221,28 @@ def stage_database(path: Path) -> Iterator[StagedDatabase]:
             # WHY: tables and messages committed only to the WAL are part of the database a reader sees;
             # the copy gets its own one-read WAL beside it so every probe of the copy sees them, while
             # the cited digest stays that of the main database bytes.
-            with open_content(wal) as source, copy.with_name(copy.name + "-wal").open("wb") as target:
-                for chunk in iter(lambda: source.read(1 << 20), b""):
-                    target.write(chunk)
+            # WHY: a failed read of the evidence WAL stays an evidence error; only a failed write of its
+            # private copy is a scratch-space fault.
+            with open_content(wal) as source:
+                try:
+                    target = copy.with_name(copy.name + "-wal").open("wb", buffering=0)
+                except OSError as error:
+                    raise ScratchSpaceError.of(error) from error
+                with target:
+                    for chunk in iter(lambda: source.read(1 << 20), b""):
+                        write_scratch(target, chunk)
         yield StagedDatabase(copy, hashes)
+
+
+def write_scratch(target: BinaryIO, data: bytes) -> None:
+    """Write all of ``data`` to an unbuffered private copy, resuming short writes; a failed write is a
+    ``ScratchSpaceError``."""
+    view = memoryview(data)
+    try:
+        while view:
+            view = view[target.write(view) :]
+    except OSError as error:
+        raise ScratchSpaceError.of(error) from error
 
 
 class RegistrySource(NamedTuple):

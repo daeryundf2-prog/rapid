@@ -243,7 +243,8 @@ class SearchApiTests(unittest.TestCase):
 
         source.write_text("moonshotsamepath fresh document", encoding="utf-8")
         self.build_index()
-        rebuilt = self.query("moonshotsamepath")
+        self.assertFalse([row for row in self.query("moonshotsamepath")["rows"] if row["collection"] == "docs"])
+        rebuilt = self.query("급여대장")
         self.assertTrue(any(row["locator"] == locator for row in rebuilt["rows"] if row["collection"] == "docs"))
         body["targets"] = [{"collection": "docs", "locator": locator, "search_build": rebuilt["index"]["build_id"]}]
         body["include_in_report"] = True

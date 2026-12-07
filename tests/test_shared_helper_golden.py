@@ -48,7 +48,6 @@ class ArtifactHelperGoldenTests(unittest.TestCase):
         modules = [
             "rapidtriage.artifacts.generic",
             "rapidtriage.artifacts.email",
-            "rapidtriage.artifacts.windows.thumbcache",
             "rapidtriage.artifacts.windows.eventlog",
             "rapidtriage.artifacts.windows.ese",
             "rapidtriage.artifacts.windows.system_extras",

@@ -94,8 +94,6 @@ export function useRunOutputsReady(runId: string | null): boolean {
   });
 }
 
-/** WHY: a listed run whose outputs (the evidence rows) are not published yet: run-output reads answer 409 until it finishes.
- * A run missing from the list (not loaded yet, imported elsewhere) is not held back. */
 export function useRunOutputsPending(runId: string | null): boolean {
   return useAppStore((state) => {
     const run = state.runs.find((item) => item.run_id === runId);

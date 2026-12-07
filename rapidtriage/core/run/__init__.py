@@ -704,7 +704,12 @@ def run_triage_mode(
         cache_enabled = False
         try:
             if not use_index:
-                enable_evidence_path_cache()
+                # WHY: the plain collection has no index, but its private copies of evidence still go
+                # outside the evidence root, to the scratch space chosen with the output drive (or,
+                # when nothing lies outside the evidence, to a private folder in the run's own output).
+                enable_evidence_path_cache(
+                    input_root.root_path, scratch_parent=output_dir.parent, output_dir=output_dir, indexed=False
+                )
             else:
                 enable_evidence_path_cache(
                     input_root.root_path, scan_root=resolve_scan_root(input_root.root_path, profile),
@@ -713,6 +718,7 @@ def run_triage_mode(
                     prefetch_hashes=False,
                     files_enabled=progress.task_should_run("files"),
                     scratch_parent=output_dir.parent,
+                    output_dir=output_dir,
                     signature_scan=progress.task_should_run("windows-filesystem"),
                 )
             cache_enabled = True
@@ -759,7 +765,7 @@ def run_triage_mode(
             unregister_tool_output_dir(own_inner_dir)
             unregister_run_output_dir(output_dir)
             if cache_enabled:
-                disable_evidence_path_cache(input_root.root_path if use_index else None)
+                disable_evidence_path_cache(input_root.root_path)
     except BaseException as exc:
         control_watcher.stop()
         progress.fail(exc)

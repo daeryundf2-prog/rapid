@@ -474,13 +474,21 @@ def enable_evidence_path_cache(
     path_contains: Sequence[str] = (),
     signature_scan: bool = True,
     prefetch_hashes: bool = True,
+    indexed: bool = True,
+    output_dir: Path | None = None,
 ) -> None:
-    """Start a collection for a run root. Rootless callers retain the lazy path-only cache."""
+    """Start a collection for a run root. Rootless callers, and a root with ``indexed=False`` (a run whose
+    output lies in its evidence), retain the lazy path-only cache; a root still keeps private copies
+    of its evidence outside it (``collection_index.scratch_for``), or, when nothing lies outside it,
+    in a private directory in the run's ``output_dir`` (``collection_index.private_scratch``)."""
     root = root.absolute() if root is not None and root.is_dir() else None
+    scratch = collection_index.scratch_directory(root, scratch_parent) if root is not None else None
+    owned = collection_index.private_scratch(output_dir) if root is not None and scratch is None else None
     scope = CollectionScope(
         root,
-        legacy=not collection_index_enabled(),
-        scratch=collection_index.scratch_directory(root, scratch_parent) if root is not None else None,
+        legacy=not (indexed and collection_index_enabled()),
+        scratch=scratch or owned,
+        scratch_owned=owned is not None,
     )
     scopes.set((*scopes.get(), scope))
     if root is None or scope.legacy:
@@ -538,6 +546,8 @@ def disable_evidence_path_cache(root: Path | None = None) -> None:
     scope.sorted_files.clear()
     scope.stats.clear()
     scope.resolves.clear()
+    if scope.scratch_owned and scope.scratch is not None:
+        collection_index.remove_private_scratch(scope.scratch)
 
 
 class _StatError(NamedTuple):

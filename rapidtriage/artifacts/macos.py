@@ -9,7 +9,12 @@ from pathlib import Path
 
 from ..core import collection_index
 from ..core.models import ArtifactRecord
-from ..core.source_bytes import changed_source_record, read_or_refuse, source_prefix
+from ..core.source_bytes import (
+    changed_source_record,
+    read_or_refuse,
+    scratch_failure_record,
+    source_prefix,
+)
 from ..core.sqlite_snapshot import database_hashes
 from ._walk import iter_evidence_paths, sorted_evidence_files
 from .windows.browser import (
@@ -163,7 +168,11 @@ def collect_macos_browsers(user_root: Path) -> Iterable[ArtifactRecord]:
                     storage_inventory_artifact_type="macos-browser-storage-inventory",
                 )
                 continue
-            history_rows, download_rows = extract_chromium_history_and_downloads(history_path)
+            try:
+                history_rows, download_rows = extract_chromium_history_and_downloads(history_path)
+            except collection_index.ScratchSpaceError as error:
+                yield scratch_failure_record(MacOsSystemArtifactsProvider.name, history_path, error)
+                continue
             if history_rows or download_rows:
                 yield from browser_records(user_root, browser_name, profile_dir.name, history_path, history_rows, download_rows)
 
@@ -173,14 +182,22 @@ def collect_macos_browsers(user_root: Path) -> Iterable[ArtifactRecord]:
             places_path = profile_dir / "places.sqlite"
             if not places_path.is_file():
                 continue
-            history_rows = extract_firefox_history(places_path)
+            try:
+                history_rows = extract_firefox_history(places_path)
+            except collection_index.ScratchSpaceError as error:
+                yield scratch_failure_record(MacOsSystemArtifactsProvider.name, places_path, error)
+                continue
             if history_rows:
                 yield from browser_records(user_root, "firefox", profile_dir.name, places_path, history_rows, [])
 
     safari_path = user_root.joinpath(*SAFARI_HISTORY)
     if safari_path.is_file():
         safari_snapshot: dict[str, object] = {}
-        history_rows = extract_safari_history(safari_path, safari_snapshot)
+        try:
+            history_rows = extract_safari_history(safari_path, safari_snapshot)
+        except collection_index.ScratchSpaceError as error:
+            yield scratch_failure_record(MacOsSystemArtifactsProvider.name, safari_path, error)
+            history_rows = []
         download_rows = extract_safari_download_rows_from_quarantine(user_root.joinpath(*QUARANTINE_DB))
         if history_rows or download_rows:
             yield from browser_records(
@@ -246,6 +263,8 @@ def extract_safari_history(history_db: Path, provenance: dict[str, object]) -> l
                     }
                 )
             return rows
+    except collection_index.ScratchSpaceError:
+        raise
     except (sqlite3.DatabaseError, OSError):
         return []
 
@@ -254,7 +273,12 @@ def extract_safari_download_rows_from_quarantine(path: Path) -> list[dict[str, o
     if not path.is_file():
         return []
     provenance: dict[str, object] = {}
-    quarantine_rows = extract_quarantine_rows(path, provenance)
+    try:
+        quarantine_rows = extract_quarantine_rows(path, provenance)
+    except collection_index.ScratchSpaceError:
+        # WHY: collect_quarantine_events reads this same SQLite file and emits its one scratch-fault
+        # row; a second row here would count the fault twice.
+        return []
     source_hashes = database_hashes(provenance)
     rows: list[dict[str, object]] = []
     for index, row in enumerate(quarantine_rows):
@@ -304,7 +328,11 @@ def collect_quarantine_events(user_root: Path) -> Iterable[ArtifactRecord]:
     if not path.is_file():
         return
     provenance: dict[str, object] = {}
-    rows = extract_quarantine_rows(path, provenance)
+    try:
+        rows = extract_quarantine_rows(path, provenance)
+    except collection_index.ScratchSpaceError as error:
+        yield scratch_failure_record(MacOsSystemArtifactsProvider.name, path, error)
+        return
     source_hashes = database_hashes(provenance)
     for index, row in enumerate(rows):
         yield ArtifactRecord(
@@ -357,6 +385,8 @@ def extract_quarantine_rows(path: Path, provenance: dict[str, object]) -> list[d
                     }
                 )
             return rows
+    except collection_index.ScratchSpaceError:
+        raise
     except (sqlite3.DatabaseError, OSError):
         return []
 
@@ -365,7 +395,11 @@ def collect_tcc_permissions(path: Path, *, owner: str, scope: str) -> Iterable[A
     if not path.is_file():
         return
     provenance: dict[str, object] = {}
-    rows = extract_tcc_rows(path, provenance)
+    try:
+        rows = extract_tcc_rows(path, provenance)
+    except collection_index.ScratchSpaceError as error:
+        yield scratch_failure_record(MacOsSystemArtifactsProvider.name, path, error)
+        return
     source_hashes = database_hashes(provenance)
     for index, row in enumerate(rows):
         flags = tcc_risk_flags(row)
@@ -439,6 +473,8 @@ def extract_tcc_rows(path: Path, provenance: dict[str, object]) -> list[dict[str
                     }
                 )
             return rows
+    except collection_index.ScratchSpaceError:
+        raise
     except (sqlite3.DatabaseError, OSError):
         return []
 

@@ -21,8 +21,6 @@ import {
 } from "./testSupport";
 import { PAGE_SIZE } from "./useCollectionQuery";
 
-/* WHY: each case chains several WAIT_FOR-bounded waits (5 s each); the 5 s default test bound was
-   shorter than their sum, and full-suite run evidence showed these cases failing under load. */
 vi.setConfig({ testTimeout: 30_000 });
 
 let restoreLayout: () => void;
@@ -112,9 +110,6 @@ async function renderPendingRange() {
     return row;
   }, WAIT_FOR);
   const region = screen.getByTestId("live-polite");
-  /* WHY: the first page's count sentence ("6,000건 · 파일 · …ms", an ordinary polite artifact count) is
-     debounced on real timers, so whether it was still queued or already shown when the range began
-     depended on suite load; the setup waits for it, then starts every case from an empty live region. */
   await waitFor(() => expect(region.textContent).toContain("6,000건"), WAIT_FOR);
   act(() => resetAnnouncer());
   vi.useFakeTimers();
@@ -285,7 +280,6 @@ it.each(["A", "B"])(
       await waitFor(() => expect(grid.getAttribute("aria-rowcount")).toBe(String(total + 1)), WAIT_FOR);
       await screen.findByRole("checkbox", { name: `A-${total - 2} 선택` }, WAIT_FOR);
 
-      // WHY: The pending range must encounter evidence from a page rebuilt after the original selection.
       holdMiddle = true;
       await act(async () => {
         void client.resetQueries({ queryKey: middlePage, exact: true });

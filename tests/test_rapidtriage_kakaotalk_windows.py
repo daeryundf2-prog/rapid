@@ -1,7 +1,12 @@
 from __future__ import annotations
 
+import errno
 import json
+import os
+import subprocess
+import sys
 import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -12,7 +17,10 @@ from rapidtriage.artifacts.kakaotalk_windows import (
     decode_vk_value_at_name_offset,
 )
 from rapidtriage.cli import build_parser, main
-from rapidtriage.core.collection_index import ChangedDuringCollectionError
+from rapidtriage.core.collection_index import (
+    ChangedDuringCollectionError,
+    ScratchSpaceError,
+)
 
 
 class RapidTriageKakaoTalkWindowsTests(unittest.TestCase):
@@ -125,6 +133,111 @@ class RapidTriageKakaoTalkWindowsTests(unittest.TestCase):
         refused = [row for row in rows if row.artifact_type == "collection-error"]
         self.assertEqual([Path(row.path) for row in refused], [memory.resolve()])
         self.assertEqual(list(spy.call_args.args[1]), [])
+
+    @unittest.skipUnless(os.name == "posix", "RLIMIT_FSIZE is POSIX")
+    def test_scratch_fault_of_one_database_keeps_the_other_database_rows(self) -> None:
+        """Per provider, a WAL-mode database whose private WAL copy hits the file-size limit becomes one
+        scratch-fault row; the plain database beside it keeps its row and digest."""
+        script = textwrap.dedent(
+            """
+            import json, os, resource, shutil, signal, sqlite3, sys
+            from pathlib import Path
+            from rapidtriage.core import artifacts
+
+            def plain(db):
+                db.parent.mkdir(parents=True, exist_ok=True)
+                with sqlite3.connect(db) as c:
+                    c.execute("CREATE TABLE chatLogs (id INTEGER PRIMARY KEY, message TEXT)")
+                    c.execute("INSERT INTO chatLogs(message) VALUES ('x')")
+                c.close()
+
+            def walmode(db):
+                db.parent.mkdir(parents=True, exist_ok=True)
+                c = sqlite3.connect(db)
+                c.execute("PRAGMA journal_mode=WAL")
+                c.execute("PRAGMA wal_autocheckpoint=0")
+                c.execute("CREATE TABLE base (id INTEGER PRIMARY KEY)")
+                c.commit()
+                c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                c.execute("CREATE TABLE chatLogs (id INTEGER PRIMARY KEY, message TEXT)")
+                for i in range(3):
+                    c.execute("INSERT INTO chatLogs(message) VALUES (?)", (f"m{i}",))
+                c.commit()
+                kept = db.parent / "kept"
+                kept.mkdir()
+                shutil.copy(db, kept / "db")
+                shutil.copy(str(db) + "-wal", kept / "wal")
+                c.close()
+                os.replace(kept / "db", db)
+                os.replace(kept / "wal", str(db) + "-wal")
+                for shm in db.parent.glob(db.name + "-shm"):
+                    shm.unlink()
+                kept.rmdir()
+
+            root = Path(sys.argv[1])
+            win = root / "win/Users/alice/AppData/Local/Kakao/KakaoTalk/users/abc123/chat_data"
+            plain(win / "chatLogs_2.db")
+            walmode(win / "chatLogs_1.db")
+            mac = root / ("mac/Users/sample/Library/Containers/com.kakao.KakaoTalkMac/Data/Library/"
+                          "Application Support/com.kakao.KakaoTalkMac")
+            plain(mac / "aaa.db")
+            walmode(mac / "talk.db")
+            signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+            resource.setrlimit(resource.RLIMIT_FSIZE, (10000, resource.RLIM_INFINITY))
+            result = {}
+            for kind, folder in (("kakaotalk-windows", "win"), ("kakaotalk-macos", "mac")):
+                rows = artifacts.run_artifact_collection(root / folder, kind=kind, use_cache=False)["artifacts"]
+                result[kind] = [(Path(row["path"]).name, row["artifact_type"], row["details"].get("errno"),
+                                 row["details"].get("scratch_error"),
+                                 len((row["details"].get("source_hashes") or {}).get("sha256", "")))
+                                for row in rows if row["artifact_type"].endswith(("database", "collection-error"))]
+            print(json.dumps(result))
+            """
+        )
+        repo = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            completed = subprocess.run(
+                [sys.executable, "-c", script, tmp_dir], cwd=repo,
+                env={**os.environ, "PYTHONPATH": str(repo), "PYTHONDONTWRITEBYTECODE": "1"},
+                capture_output=True, text=True, timeout=300, check=False,
+            )
+        self.assertEqual(completed.returncode, 0, completed.stderr[-2000:])
+        result = json.loads(completed.stdout.strip().splitlines()[-1])
+        self.assertEqual(
+            sorted(map(tuple, result["kakaotalk-windows"])),
+            [("chatLogs_1.db", "collection-error", errno.EFBIG, True, 0),
+             ("chatLogs_2.db", "kakaotalk-windows-app-database", None, None, 64)],
+        )
+        self.assertEqual(
+            sorted(map(tuple, result["kakaotalk-macos"])),
+            [("aaa.db", "kakaotalk-macos-database", None, None, 64),
+             ("talk.db", "collection-error", errno.EFBIG, True, 0)],
+        )
+
+    def test_unreadable_evidence_wal_is_not_a_scratch_fault(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            database = Path(tmp_dir) / "chatLogs_1.db"
+            database.write_bytes(b"SQLite format 3\x00" + bytes(4080))
+            database.with_name(database.name + "-wal").write_bytes(b"wal")
+
+            class UnreadableWal:
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *_exc):
+                    return False
+
+                def read(self, _size):
+                    raise OSError(errno.EIO, "Input/output error")
+
+            with (
+                mock.patch.object(kakaotalk_windows, "open_content", return_value=UnreadableWal()),
+                self.assertRaises(OSError) as raised,
+                kakaotalk_windows.stage_database(database),
+            ):
+                pass
+        self.assertNotIsInstance(raised.exception, ScratchSpaceError)
+        self.assertEqual(raised.exception.errno, errno.EIO)
 
     def test_native_hive_vk_deviceinfo_value_decoder(self) -> None:
         blob = bytearray(8192)

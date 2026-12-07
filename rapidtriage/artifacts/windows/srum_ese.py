@@ -59,14 +59,20 @@ SRUM_TABLE_FAMILY_MARKERS: dict[str, tuple[str, ...]] = {
 }
 
 
-def analyze_srudb_native(path: Path, *, ese_header: Mapping[str, object]) -> dict[str, object]:
+def analyze_srudb_native(
+    path: Path, *, ese_header: Mapping[str, object], file_size: int | None = None
+) -> dict[str, object]:
+    """``file_size``: the size of the SRUDB ``path`` stands for when ``path`` is a bounded private copy
+    of it (``None``: ``path`` is the database itself)."""
     blob = read_prefix(path, ESE_SCAN_READ_SIZE)
     string_hits = list(islice(unique_string_hits(iter_printable_string_hits(blob)), 400))
     table_candidates = build_srum_table_candidates(string_hits)
     row_candidates = build_srum_row_candidates(string_hits)
-    ese_decode = decode_srudb_ese_catalog(path)
+    ese_decode = decode_srudb_ese_catalog(path, file_size=file_size)
     return {
-        "native_srudb_validation": build_srudb_validation(path, ese_header, blob, ese_decode=ese_decode),
+        "native_srudb_validation": build_srudb_validation(
+            path, ese_header, blob, ese_decode=ese_decode, file_size=file_size
+        ),
         "native_string_hit_count": len(string_hits),
         "native_srum_table_candidates": table_candidates,
         "native_srum_row_candidates": row_candidates,
@@ -74,23 +80,32 @@ def analyze_srudb_native(path: Path, *, ese_header: Mapping[str, object]) -> dic
     }
 
 
-def decode_srudb_ese_catalog(path: Path, *, max_bytes: int = SRUM_NATIVE_DECODE_MAX_BYTES) -> dict[str, object]:
+def _whole_database(path: Path, file_size: int | None, max_bytes: int) -> tuple[int, bytes | None]:
+    """The size of the SRUDB ``path`` stands for (``file_size``, or its own) and all its bytes, or
+    ``None`` for the bytes past ``max_bytes`` or when ``path`` holds fewer (a copy bounded at the
+    scanned prefix). ``OSError`` propagates."""
+    size = path.stat().st_size if file_size is None else file_size
+    if size > max_bytes:
+        return size, None
+    blob = path.read_bytes()
+    return size, blob if len(blob) >= size else None
+
+
+def decode_srudb_ese_catalog(
+    path: Path, *, max_bytes: int = SRUM_NATIVE_DECODE_MAX_BYTES, file_size: int | None = None
+) -> dict[str, object]:
     try:
-        stat_result = path.stat()
+        size, blob = _whole_database(path, file_size, max_bytes)
     except OSError:
         return {"decode_status": "unreadable", "tables": [], "table_count": 0, "total_rows": 0}
-    if stat_result.st_size > max_bytes:
+    if blob is None:
         return {
             "decode_status": "size-bound-skipped",
             "tables": [],
             "table_count": 0,
             "total_rows": 0,
-            "file_size": stat_result.st_size,
+            "file_size": size,
         }
-    try:
-        blob = path.read_bytes()
-    except OSError:
-        return {"decode_status": "unreadable", "tables": [], "table_count": 0, "total_rows": 0}
     db = EseDatabase(blob)
     # Page references the catalog bootstrap itself could not read.
     loss_locations: list[dict[str, object]] = [
@@ -179,13 +194,14 @@ def decode_srudb_ese_catalog(path: Path, *, max_bytes: int = SRUM_NATIVE_DECODE_
     }
 
 
-def iter_srudb_schema_rows(path: Path, *, max_bytes: int = SRUM_NATIVE_DECODE_MAX_BYTES) -> Iterable[dict[str, object]]:
+def iter_srudb_schema_rows(
+    path: Path, *, max_bytes: int = SRUM_NATIVE_DECODE_MAX_BYTES, file_size: int | None = None
+) -> Iterable[dict[str, object]]:
     try:
-        stat_result = path.stat()
-        if stat_result.st_size > max_bytes:
-            return
-        blob = path.read_bytes()
+        _size, blob = _whole_database(path, file_size, max_bytes)
     except OSError:
+        return
+    if blob is None:
         return
     db = EseDatabase(blob)
     for table in db.tables:
@@ -207,11 +223,19 @@ def iter_srudb_schema_rows(path: Path, *, max_bytes: int = SRUM_NATIVE_DECODE_MA
             }
 
 
-def build_srudb_validation(path: Path, ese_header: Mapping[str, object], blob: bytes, *, ese_decode: Mapping[str, object] | None = None) -> dict[str, object]:
-    try:
-        file_size = path.stat().st_size
-    except OSError:
-        file_size = 0
+def build_srudb_validation(
+    path: Path,
+    ese_header: Mapping[str, object],
+    blob: bytes,
+    *,
+    ese_decode: Mapping[str, object] | None = None,
+    file_size: int | None = None,
+) -> dict[str, object]:
+    if file_size is None:
+        try:
+            file_size = path.stat().st_size
+        except OSError:
+            file_size = 0
     page_size = int(ese_header.get("page_size") or 0)
     file_page_count = file_size // page_size if page_size else 0
     trailing_bytes = file_size % page_size if page_size else file_size

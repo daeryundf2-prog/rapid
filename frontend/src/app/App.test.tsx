@@ -176,8 +176,6 @@ describe("App shell", () => {
     renderApp();
 
     act(() => useAppStore.getState().navigate({ runId: "run-aaaaaaaa", collection: "files" }));
-    /* WHY: the files and process stages are lazy chunks that a loaded full suite took over 1 s to load,
-       so each check of these artifact views gets a 5 s bound instead of the default. */
     const loaded = { timeout: 5000 };
     await waitFor(() => {
       expect(document.querySelector(".live-files-wait, .grid-error-card")).not.toBeNull();

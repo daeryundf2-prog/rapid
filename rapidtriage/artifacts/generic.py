@@ -1952,6 +1952,10 @@ def collect_sticky_notes_sqlite(path: Path) -> Iterable[ArtifactRecord]:
     try:
         connection = snapshot_stack.enter_context(open_sqlite_snapshot(path.resolve(), provenance=provenance))
         connection.row_factory = sqlite3.Row
+    except collection_index.ScratchSpaceError as exc:
+        snapshot_stack.close()
+        yield scratch_failure_record(GenericDocumentArtifactProvider.name, path, exc)
+        return
     except sqlite3.Error as exc:
         snapshot_stack.close()
         _data, source_hashes = yield from read_document_source(path)
@@ -2408,6 +2412,10 @@ def collect_local_llm_sqlite_prompt_candidates(
     try:
         connection = snapshot_stack.enter_context(open_sqlite_snapshot(path.resolve(), provenance=provenance))
         connection.row_factory = sqlite3.Row
+    except collection_index.ScratchSpaceError as exc:
+        snapshot_stack.close()
+        yield scratch_failure_record(GenericDocumentArtifactProvider.name, path, exc)
+        return
     except sqlite3.Error:
         snapshot_stack.close()
         return
@@ -2525,9 +2533,15 @@ def collect_desktop_ai_app_inventory(root: Path) -> Iterable[ArtifactRecord]:
         except sqlite3.Error as exc:
             snapshot_stack.close()
             _data, source_hashes = yield from read_document_source(path)
+            scratch_fault = isinstance(exc, collection_index.ScratchSpaceError)
             if source_hashes:
-                profile = {"database_open_status": "open-failed", "error": str(exc)}
+                profile = (
+                    {"database_open_status": "scratch-unavailable"} if scratch_fault
+                    else {"database_open_status": "open-failed", "error": str(exc)}
+                )
                 yield desktop_ai_app_record(path, product, stat_result, profile, source_hashes)
+            if scratch_fault:
+                yield scratch_failure_record(GenericDocumentArtifactProvider.name, path, exc)
             continue
         with snapshot_stack:
             sqlite_profile = desktop_ai_sqlite_profile(connection)

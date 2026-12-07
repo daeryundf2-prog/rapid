@@ -172,14 +172,14 @@ class SqliteSnapshotTests(unittest.TestCase):
     def test_copy_error_fails_closed(self) -> None:
         self.make_database()
         before = self.inventory()
-        copyfile = shutil.copyfile
+        copyfile = sqlite_snapshot._copy_to_scratch
 
         def fail_wal(source, destination):
             if str(source).endswith("-wal"):
                 raise OSError("copy denied")
             return copyfile(source, destination)
 
-        with mock.patch.object(sqlite_snapshot.shutil, "copyfile", side_effect=fail_wal), mock.patch.object(sqlite_snapshot.sqlite3, "connect") as connect:
+        with mock.patch.object(sqlite_snapshot, "_copy_to_scratch", side_effect=fail_wal), mock.patch.object(sqlite_snapshot.sqlite3, "connect") as connect:
             with self.assertRaisesRegex(sqlite_snapshot.SqliteSnapshotError, "copy denied"):
                 with open_sqlite_snapshot(self.path):
                     self.fail("snapshot yielded")
@@ -188,7 +188,7 @@ class SqliteSnapshotTests(unittest.TestCase):
 
     def test_source_set_changes_fail_closed(self) -> None:
         self.make_database()
-        copyfile = shutil.copyfile
+        copyfile = sqlite_snapshot._copy_to_scratch
         for suffix in ("-wal", "-shm", "-journal"):
             with self.subTest(suffix=suffix):
                 target = Path(str(self.path) + suffix)
@@ -200,7 +200,7 @@ class SqliteSnapshotTests(unittest.TestCase):
                         target.write_bytes(b"changed")
                     return result
 
-                with mock.patch.object(sqlite_snapshot.shutil, "copyfile", side_effect=change_source), mock.patch.object(sqlite_snapshot.sqlite3, "connect") as connect:
+                with mock.patch.object(sqlite_snapshot, "_copy_to_scratch", side_effect=change_source), mock.patch.object(sqlite_snapshot.sqlite3, "connect") as connect:
                     with self.assertRaises(sqlite_snapshot.SqliteSnapshotError):
                         with open_sqlite_snapshot(self.path):
                             self.fail("snapshot yielded")
@@ -213,7 +213,7 @@ class SqliteSnapshotTests(unittest.TestCase):
 
     def test_changed_database_and_corrupt_copy_fail_closed(self) -> None:
         self.make_database()
-        copyfile = shutil.copyfile
+        copyfile = sqlite_snapshot._copy_to_scratch
         for change_source in (True, False):
             with self.subTest(change_source=change_source):
                 original = self.path.read_bytes()
@@ -225,7 +225,7 @@ class SqliteSnapshotTests(unittest.TestCase):
                         target.write_bytes(b"X" + target.read_bytes()[1:])
                     return result
 
-                with mock.patch.object(sqlite_snapshot.shutil, "copyfile", side_effect=change_copy), mock.patch.object(sqlite_snapshot.sqlite3, "connect") as connect:
+                with mock.patch.object(sqlite_snapshot, "_copy_to_scratch", side_effect=change_copy), mock.patch.object(sqlite_snapshot.sqlite3, "connect") as connect:
                     with self.assertRaises(sqlite_snapshot.SqliteSnapshotError):
                         with open_sqlite_snapshot(self.path):
                             self.fail("snapshot yielded")
@@ -279,7 +279,7 @@ class SqliteSnapshotTests(unittest.TestCase):
 
     def test_wal_creation_and_removal_during_copy_fail_closed(self) -> None:
         self.make_database(wal=False)
-        copyfile = shutil.copyfile
+        copyfile = sqlite_snapshot._copy_to_scratch
         wal = Path(str(self.path) + "-wal")
         for create in (True, False):
             with self.subTest(create=create):
@@ -292,7 +292,7 @@ class SqliteSnapshotTests(unittest.TestCase):
                             wal.unlink()
                     return result
 
-                with mock.patch.object(sqlite_snapshot.shutil, "copyfile", side_effect=change_membership), mock.patch.object(sqlite_snapshot.sqlite3, "connect") as connect:
+                with mock.patch.object(sqlite_snapshot, "_copy_to_scratch", side_effect=change_membership), mock.patch.object(sqlite_snapshot.sqlite3, "connect") as connect:
                     with self.assertRaises(sqlite_snapshot.SqliteSnapshotError):
                         with open_sqlite_snapshot(self.path):
                             self.fail("snapshot yielded")

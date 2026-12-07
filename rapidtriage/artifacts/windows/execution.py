@@ -46,6 +46,7 @@ from .registry import (
 )
 from .registry_engine import with_registry_engine_fields
 from .srum_ese import (
+    SRUM_NATIVE_DECODE_MAX_BYTES,
     analyze_srudb_native,
     build_srudb_validation,
     iter_srudb_schema_rows,
@@ -2407,9 +2408,10 @@ def collect_srum_database(path: Path) -> Iterable[ArtifactRecord]:
     The ESE readers take a file name; they read the copy, never the evidence path. An unreadable
     database (locked, no permission) is still inventoried, without content or digest; one whose copy
     cannot be written is inventoried with its digest and size, beside the parser-error row naming the
-    scratch fault; one replaced during an indexed collection yields its ``collection-error`` row instead."""
+    scratch fault; one replaced during an indexed collection yields its ``collection-error`` row instead.
+    The copy holds only the bytes the readers use (``srum_copy_limit``); the digest covers the whole read."""
     try:
-        with source_copy_or_unreadable(path) as source:
+        with source_copy_or_unreadable(path, limit=srum_copy_limit(path)) as source:
             inventory = build_srum_database_inventory_record(path, source)
             yield inventory
             yield from build_srum_database_pivot_records(path, inventory.details)
@@ -2420,6 +2422,17 @@ def collect_srum_database(path: Path) -> Iterable[ArtifactRecord]:
         return
     if source.scratch_error is not None:
         yield scratch_failure_record(WindowsExecutionProvider.name, path, source.scratch_error)
+
+
+def srum_copy_limit(path: Path) -> int | None:
+    """How much of the SRUDB ``path`` its private copy needs: all of a database within the decode
+    bound (``SRUM_NATIVE_DECODE_MAX_BYTES``); of a larger one only the scanned prefix, since the
+    header probe and string scans read no further and nothing past the bound is decoded."""
+    try:
+        size = path.stat().st_size
+    except OSError:
+        return None
+    return ESE_SCAN_READ_SIZE if size > SRUM_NATIVE_DECODE_MAX_BYTES else None
 
 
 def undecoded_srudb_probes(path: Path, status: str) -> tuple[dict[str, object], dict[str, object], dict[str, object]]:
@@ -2448,7 +2461,7 @@ def build_srum_database_inventory_record(path: Path, source: StagedSource) -> Ar
         size = source.size
         ese_header = probe_ese_database(source.copy)
         pivots = build_ese_string_pivots(source.copy)
-        native_srudb = analyze_srudb_native(source.copy, ese_header=ese_header)
+        native_srudb = analyze_srudb_native(source.copy, ese_header=ese_header, file_size=size)
     else:
         size = path.stat().st_size if source.size is None else source.size
         status = "scratch-unavailable" if source.scratch_error is not None else "unreadable"
@@ -2806,7 +2819,7 @@ def build_srum_schema_row_records(path: Path, staged: Path, inventory_details: M
     }
     source_hashes = dict(inventory_details.get("source_hashes") or {})
     emitted = 0
-    for entry in iter_srudb_schema_rows(staged):
+    for entry in iter_srudb_schema_rows(staged, file_size=inventory_details.get("size")):
         if emitted >= MAX_NATIVE_SRUM_SCHEMA_ROWS:
             break
         entry = {**entry, "table_walk_status": walk_status.get(str(entry.get("table_name") or ""), "")}

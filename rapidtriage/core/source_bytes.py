@@ -46,7 +46,7 @@ class SourceRead(NamedTuple):
         return self.stream.read()
 
 
-def _write_all(sink: BinaryIO, data: bytes) -> None:
+def write_all(sink: BinaryIO, data: bytes) -> None:
     """Write all of ``data`` to an unbuffered private file (a short write is resumed)."""
     view = memoryview(data)
     while view:
@@ -72,7 +72,7 @@ class _Spool:
             self._spill()
         if self.spilled:
             try:
-                _write_all(self.stream, chunk)
+                write_all(self.stream, chunk)
             except OSError as exc:
                 self._recall(exc)
             else:
@@ -88,7 +88,7 @@ class _Spool:
         try:
             # WHY: Unbuffered, so a failed write of the evidence bytes leaves nothing for close() to flush.
             spill = tempfile.TemporaryFile(dir=collection_index.scratch_for(self.path), buffering=0)
-            _write_all(spill, self.stream.getvalue())
+            write_all(spill, self.stream.getvalue())
         except OSError as exc:
             if spill is not None:
                 spill.close()
@@ -256,7 +256,7 @@ def _staged(path: Path, *, limit: int | None, keep_digest: bool) -> Iterator[Sta
                     continue
                 part = chunk if limit is None else chunk[: limit - copied]
                 try:
-                    _write_all(sink, part)
+                    write_all(sink, part)
                 except OSError as exc:
                     if not keep_digest:
                         raise collection_index.ScratchSpaceError.of(exc)

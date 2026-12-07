@@ -554,7 +554,9 @@ def collect_cloud_archive(
         except OSError:
             if scope is None:
                 return  # WHY: an unreadable ZIP shows no provider signature
-            raise  # WHY: an inherited-scope archive must be hashed (digest); its read error is the provider's
+            # WHY: an archive inside a recognised export folder is part of that export's evidence even
+            # without its own signature, so a failed read surfaces as the provider's error, not a skip.
+            raise
         archive_scope = zip_archive_scope(path, handle)
         if archive_scope is None and scope is not None:
             archive_scope = CloudExportScope(path, scope.family, scope.service, f"inherited:{scope.signature}")

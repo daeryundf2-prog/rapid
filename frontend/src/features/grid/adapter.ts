@@ -1,5 +1,5 @@
 /**
- * WHY: adapter between the grid and the S1 shell (app/state/router/commands); the export schema below is the contract.
+ * WHY: the grid's only entry to the S1 shell (app/state/router/commands); the hook list below is the interface specification both sides implement.
  *
  * The grid only imports hooks from THIS file. It currently ships a local
  * zustand-backed implementation so the grid and its tests run standalone; to
