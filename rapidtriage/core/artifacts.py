@@ -541,7 +541,7 @@ class _CollectionRowKernels:
     def __init__(self, module: Any) -> None:
         self.module = module
         self.fallback_reason = ""
-        self.used_rust = self.used_python = False
+        self.used_rust = False
 
     def _call(self, name: str, *args: object) -> Any:
         if self.module is None:
@@ -556,19 +556,19 @@ class _CollectionRowKernels:
             self.fallback_reason = f"{name}: {type(exc).__name__}"
             self.module = None
             return None
-        # WHY: None and False are declines. The Python reference writes that row or envelope,
-        # so the run receipt counts it as Python.
-        if result is None or result is False:
-            self.used_python = True
-        else:
+        # WHY: None and False are declines, part of the kernel contract: a value outside the exact
+        # shapes the kernel reproduces goes to the Python reference, which writes the same bytes.
+        if result is not None and result is not False:
             self.used_rust = True
         return result
 
     def record_execution(self) -> None:
-        """Name the writers of this collection's rows in the run audit (``row-pipeline``)."""
-        if self.used_rust:
+        """Name the writers of this collection's rows in the run audit (``row-pipeline``). Declines
+        stay with the selected Rust engine; only a kernel failure hands the rest to Python, with
+        its reason (``mixed`` when Rust wrote rows before it)."""
+        if self.used_rust or not self.fallback_reason:
             record_decoder_execution("row-pipeline", "rust")
-        if self.fallback_reason or self.used_python or not self.used_rust:
+        if self.fallback_reason:
             record_decoder_execution("row-pipeline", "python", self.fallback_reason)
 
     def dump_json_row(self, row, default):

@@ -42,7 +42,7 @@ class DecoderExecutionAuditTests(unittest.TestCase):
         finally:
             files.disable_evidence_path_cache()
 
-    def test_row_writer_failure_is_in_the_run_audit(self):
+    def test_row_writer_failures_not_declines_are_in_the_run_audit(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "tree"
             recent = (root / "Users/test").joinpath(*RECENT_ROOT)
@@ -52,6 +52,19 @@ class DecoderExecutionAuditTests(unittest.TestCase):
             with patch.dict(os.environ, {native_accel.ROW_ENGINE_ENV: "python"}):
                 rows, reference = self.collect(root, "recent-files", "row-pipeline")
             self.assertEqual((reference["executed"], reference["executed_fallback_count"]), ("python", 0))
+
+            declines = iter([None, "rust", None])
+
+            def declining_dump(row, default):
+                # WHY: the Python reference writes a declined row's bytes, as the kernel contract allows.
+                return artifacts._dump_row(row) if next(declines, "rust") else None
+
+            module = SimpleNamespace(**dict.fromkeys(native_accel.ROW_KERNEL_FUNCTIONS, lambda *_: None))
+            module.dump_json_row = declining_dump
+            with patch.object(native_accel, "selected_row_kernels", return_value=module):
+                declined, entry = self.collect(root, "recent-files", "row-pipeline")
+            self.assertEqual(declined, rows)
+            self.assertEqual((entry["executed"], entry["executed_fallback_count"]), ("rust", 0))
 
             calls = 0
 
@@ -92,6 +105,57 @@ class DecoderExecutionAuditTests(unittest.TestCase):
             self.assertEqual(retry, rows)
             self.assertEqual((mixed["executed"], mixed["executed_fallback_count"]), ("mixed", 1))
             self.assertIn("xpress_huffman_decompress: RuntimeError", mixed["executed_fallback_reason"])
+
+    def test_a_redone_memory_pass_records_only_the_python_pass_and_why(self):
+        from rapidtriage.core.kakaotalk_residue_memory import (
+            iter_raw_page_segments,
+            run_residue_pass,
+        )
+
+        class Analysis:
+            wants_pass = True
+
+            def plan(self, plan):
+                plan.caps[b"sample"] = 4
+
+            def feed(self, segment):
+                pass
+
+            def reset(self):
+                pass
+
+        def native_segments(engine, source, status, segment_bytes):
+            # WHY: the Rust reader yields the Python reader's segment bytes; only the scanner fails here.
+            return iter_raw_page_segments(source, status, segment_bytes)
+
+        self.addCleanup(memscan._warn_once.cache_clear)
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "pagefile.sys"
+            source.write_bytes(b"sample".ljust(64 * 1024, b"\0"))
+            for failing_scan in (1, 3):
+                with self.subTest(failing_scan=failing_scan):
+                    module = Mock()
+                    results = [([[0]], [], [])] * (failing_scan - 1) + [RuntimeError("rapid-memscan panicked: boom")]
+                    module.PatternScanner.return_value.scan.side_effect = results
+                    engine = memscan.MemscanEngine("rust", memscan.RUST, module=module)
+                    memscan._warn_once.cache_clear()
+                    files.enable_evidence_path_cache()
+                    try:
+                        with (
+                            patch("rapidtriage.core.kakaotalk_residue_memory.iter_native_segments", native_segments),
+                            self.assertLogs(memscan.LOGGER.name, "WARNING"),
+                        ):
+                            returned = run_residue_pass([source], [Analysis()], segment_bytes=16 * 1024, engine=engine)
+                        entry = next(e for e in run_tool_build_identity()["native_engines"] if e["engine"] == "memscan")
+                    finally:
+                        files.disable_evidence_path_cache()
+                    self.assertEqual(module.PatternScanner.return_value.scan.call_count, failing_scan)
+                    reason = returned.row_fields()["native_memscan_engine_fallback_reason"]
+                    self.assertIn("panicked: boom", reason)
+                    scan_entry = entry["operations"]["segment_scan"]
+                    for audit in (entry, scan_entry):
+                        self.assertEqual(audit["executed"], "python")
+                        self.assertEqual(audit["executed_fallback_reasons"], {reason: 1})
 
     def test_memory_scan_and_prefetch_report_their_own_execution(self):
         from rapidtriage.artifacts.windows.prefetch import decompress_mam_prefetch
