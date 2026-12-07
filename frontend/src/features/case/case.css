@@ -553,6 +553,19 @@
   padding: 0;
   list-style: none;
 }
+/* A group's sub-option (메모리 > 카카오톡 메모리 분석) goes on its own indented line under it. */
+.run-plan-groups-list > li {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.run-plan-groups-list > li > label + label {
+  padding-inline-start: 1.5em;
+}
+/* (태스크 N) and · 필수 stay beside the group name instead of dropping to a line of their own. */
+.run-plan-groups-list label > .case-reason {
+  display: inline;
+}
 .run-plan-groups-actions {
   justify-content: flex-start;
   align-items: center;
