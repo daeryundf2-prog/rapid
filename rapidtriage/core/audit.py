@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from .approved_inputs import FileIdentity, input_record, open_approved
@@ -14,6 +15,10 @@ from .json_safe import json_default
 
 DEFAULT_AUDIT_ROOT_FILE_LIMIT = 5_000
 DEFAULT_AUDIT_ROOT_DIR_LIMIT = 2_000
+# WHY: an image run keeps the whole extracted evidence tree in its output folder, and the receipt
+# hashes every file of it. Most of that time is spent waiting for each file to open, so a few
+# threads shorten it without changing which bytes are hashed.
+AUDIT_HASH_WORKERS = 8
 
 
 def compute_sha256(path: Path) -> str:
@@ -117,6 +122,16 @@ def describe_file(path: Path, *, label: str | None = None, expected: FileIdentit
     }
 
 
+def describe_files(records: Sequence[tuple[str, Path]]) -> list[dict[str, object]]:
+    present = [(label, path) for label, path in dedupe_records(records) if path.exists() and path.is_file()]
+    if len(present) < 2:
+        return [describe_file(path, label=label) for label, path in present]
+    with ThreadPoolExecutor(
+        max_workers=min(AUDIT_HASH_WORKERS, len(present)), thread_name_prefix="rapidtriage-audit-hash"
+    ) as pool:
+        return list(pool.map(lambda record: describe_file(record[1], label=record[0]), present))
+
+
 def write_audit_record(
     audit_path: Path,
     *,
@@ -147,19 +162,11 @@ def write_audit_record(
                 if input_root is not None
                 else None
             ),
-            "input_files": list(input_records) + [
-                describe_file(path, label=label)
-                for label, path in dedupe_records(input_files or [])
-                if path.exists() and path.is_file()
-            ],
+            "input_files": list(input_records) + describe_files(input_files or []),
             "notes": list(notes or []),
         },
         "integrity": {
-            "generated_outputs": [
-                describe_file(path, label=label)
-                for label, path in dedupe_records(output_files or [])
-                if path.exists() and path.is_file()
-            ]
+            "generated_outputs": describe_files(output_files or []),
         },
     }
     if verify_outputs is not None:

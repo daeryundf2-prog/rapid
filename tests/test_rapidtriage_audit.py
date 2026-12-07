@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import tempfile
 import unittest
@@ -33,6 +34,25 @@ class RapidTriageAuditTests(unittest.TestCase):
             self.assertEqual(input_root["inventory_scope"], "bounded")
             self.assertTrue(input_root["inventory_truncated"])
             self.assertEqual(input_root["inventory_limits"]["max_files"], 3)
+
+    def test_audit_lists_many_outputs_in_order_with_each_file_hash(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            records = []
+            for index in range(40):
+                path = root / f"out-{index:02d}.bin"
+                path.write_bytes(bytes([index]) * (index + 1))
+                records.append((f"output-{index:02d}", path))
+            records.insert(7, ("missing", root / "absent.bin"))
+
+            payload = write_audit_record(root / "many.audit.json", command="run", output_files=records)
+
+            outputs = payload["integrity"]["generated_outputs"]
+            self.assertEqual([row["label"] for row in outputs], [f"output-{index:02d}" for index in range(40)])
+            self.assertEqual(
+                [row["sha256"] for row in outputs],
+                [hashlib.sha256(bytes([index]) * (index + 1)).hexdigest() for index in range(40)],
+            )
 
     def test_standalone_commands_write_audit_sidecars(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
