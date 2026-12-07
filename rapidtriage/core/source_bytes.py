@@ -285,13 +285,21 @@ def source_copy(path: Path) -> Iterator[tuple[Path, dict[str, str]]]:
 
 def named_as_source(value: object, staged: Path, source: Path) -> object:
     """``value`` (nested dicts, lists, strings) with every mention of a ``source_copy`` path
-    replaced by the evidence path, so messages from a parser of the copy name the evidence."""
-    names = {str(staged), str(staged.resolve())}
+    replaced by the evidence path, so messages from a parser of the copy name the evidence.
+
+    The copy keeps the evidence file name in its own private directory, so a message cut short
+    inside the file name (a decoder's truncated error) still names the evidence once that directory
+    is renamed."""
+    renames = [
+        (name, str(target))
+        for copy, target in ((staged, source), (staged.parent, source.parent))
+        for name in dict.fromkeys((str(copy), str(copy.resolve())))
+    ]
 
     def rename(item: object) -> object:
         if isinstance(item, str):
-            for name in names:
-                item = item.replace(name, str(source))
+            for name, target in renames:
+                item = item.replace(name, target)
             return item
         if isinstance(item, dict):
             return {key: rename(child) for key, child in item.items()}
