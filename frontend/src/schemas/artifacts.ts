@@ -28,6 +28,7 @@ parser_error_reasons?: {
  */
 parser_error_next_actions?: string[]
 collection_status?: string
+row_kernel_fallback_reason?: string
 matched_rule_count?: number
 ioc_hit_count?: number
 artifact_record_contract_valid_count?: number
@@ -194,10 +195,48 @@ records_format?: "jsonl"
 incremental_delta?: {
 [k: string]: unknown | undefined
 }
+decoder_history?: DecoderObservation[]
+reused_decoder_history?: DecoderObservation1[]
 /**
  * Run stage reuse binding a --resume run must match: evidence identity digest, input fingerprint, stage options digest
  */
 stage_reuse?: {
 [k: string]: string | undefined
+}
+}
+export interface DecoderObservation {
+engine?: string
+collected_at?: string
+package_source_sha256?: string
+selected?: ("python" | "rust")
+sha256?: (string | null)
+executed: ("python" | "rust" | "mixed" | "unknown")
+executed_fallback_count?: number
+executed_fallback_reason?: string
+executed_fallback_reasons?: {
+[k: string]: number | undefined
+}
+operations?: {
+[k: string]: {
+[k: string]: unknown | undefined
+} | undefined
+}
+}
+export interface DecoderObservation1 {
+engine?: string
+collected_at?: string
+package_source_sha256?: string
+selected?: ("python" | "rust")
+sha256?: (string | null)
+executed: ("python" | "rust" | "mixed" | "unknown")
+executed_fallback_count?: number
+executed_fallback_reason?: string
+executed_fallback_reasons?: {
+[k: string]: number | undefined
+}
+operations?: {
+[k: string]: {
+[k: string]: unknown | undefined
+} | undefined
 }
 }

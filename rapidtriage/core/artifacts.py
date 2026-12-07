@@ -9,6 +9,7 @@ import time
 from collections import Counter, deque
 from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
+from typing import Any
 
 from ..artifacts import (
     PARTIAL_ROWS_ATTR,
@@ -29,7 +30,7 @@ from .artifact_store import (
     artifact_record_contract_summary,
     attach_artifact_record_contracts,
 )
-from .collection_scope import current_scope
+from .collection_scope import current_scope, provider_decoders, record_decoder_execution
 from .collection_scope import scopes as collection_scopes
 from .collector_errors import (
     NEXT_ACTIONS_KO,
@@ -375,6 +376,7 @@ class _ProviderPump:
         self._error: BaseException | None = None
         self.cancelled = False
         self._collection_scopes = collection_scopes.get()
+        self._decoder_counts = provider_decoders.get()
         self.thread = threading.Thread(target=self._produce, name=f"{PROVIDER_THREAD_PREFIX}{kind}", daemon=True)
 
     def start(self) -> None:
@@ -382,6 +384,7 @@ class _ProviderPump:
 
     def _produce(self) -> None:
         collection_scopes.set(self._collection_scopes)
+        provider_decoders.set(self._decoder_counts)
         with provider_progress_sink(self._on_message):
             self._produce_rows()
 
@@ -514,11 +517,17 @@ def _shallow_row(item: object) -> object:
     return item.to_dict() if hasattr(item, "to_dict") else item
 
 
-def _native_row_kernels(collector: object, collector_kind: str) -> object:
-    """``rapidcore_native`` for an eventlog collection on the Rust EVTX engine, else ``None``.
+# WHY: only these collectors have byte-identical JSONL and profiles on both row writers
+# (tests/test_artifact_row_kernels.py).
+ROW_KERNEL_KINDS = frozenset({"windows-prefetch", "windows-registry", "recent-files", "windows-shellbags"})
 
-    Its row kernels give the same profiles and rows as the Python code.
-    """
+
+def _native_row_kernels(collector: object, collector_kind: str) -> object:
+    """Select the row writer independently for the kinds covered by byte-parity tests."""
+    if collector_kind in ROW_KERNEL_KINDS:
+        from .native_accel import selected_row_kernels
+
+        return selected_row_kernels()
     if collector_kind != EVENTLOG_KIND:
         return None
     from ..artifacts.windows.evtx_engine import native_row_kernels
@@ -526,12 +535,85 @@ def _native_row_kernels(collector: object, collector_kind: str) -> object:
     return native_row_kernels(getattr(collector, "evtx_engine", None))
 
 
+class _CollectionRowKernels:
+    """Use the reference path for the rest of this collection after a kernel fails."""
+
+    def __init__(self, module: Any) -> None:
+        self.module = module
+        self.fallback_reason = ""
+        self.used_rust = self.used_python = False
+
+    def _call(self, name: str, *args: object) -> Any:
+        if self.module is None:
+            return None
+        try:
+            result = getattr(self.module, name)(*args)
+        except BaseException as exc:
+            # WHY: PyO3 panics bypass Exception yet must not cost artifact rows. Leave
+            # process-control exceptions alone.
+            if not isinstance(exc, Exception) and type(exc).__name__ != "PanicException":
+                raise
+            self.fallback_reason = f"{name}: {type(exc).__name__}"
+            self.module = None
+            return None
+        # WHY: None and False are declines. The Python reference writes that row or envelope,
+        # so the run receipt counts it as Python.
+        if result is None or result is False:
+            self.used_python = True
+        else:
+            self.used_rust = True
+        return result
+
+    def record_execution(self) -> None:
+        """Name the writers of this collection's rows in the run audit (``row-pipeline``)."""
+        if self.used_rust:
+            record_decoder_execution("row-pipeline", "rust")
+        if self.fallback_reason or self.used_python or not self.used_rust:
+            record_decoder_execution("row-pipeline", "python", self.fallback_reason)
+
+    def dump_json_row(self, row, default):
+        return self._call("dump_json_row", row, default)
+
+    def profile_common(self, left, right):
+        return self._call("profile_common", left, right)
+
+    def profile_observe_details(self, templates, details, missing):
+        if self.module is None:
+            return False
+        # WHY: Rust replaces/deletes template entries. Keeping the pre-fold state lets the
+        # Python retry produce the same profile bytes.
+        previous = templates.copy()
+        if self._call("profile_observe_details", templates, details, missing):
+            return True
+        templates.clear()
+        templates.update(previous)
+        return False
+
+    def profile_strip_level(self, row, level):
+        if self.module is None:
+            return False
+        # WHY: the kernel edits the details mapping in place and replaces the envelope. Keep the
+        # details object itself: the context encoder retains a reference, and the retry must
+        # write the same row bytes.
+        previous = row.copy()
+        details = row.get("details")
+        previous_details = details.copy() if type(details) is dict else None
+        if self._call("profile_strip_level", row, level):
+            return True
+        if previous_details is not None:
+            details.clear()
+            details.update(previous_details)
+        row.clear()
+        row.update(previous)
+        return False
+
+
 def _dump_row(row: object) -> str:
     return json.dumps(row, ensure_ascii=False, separators=(",", ":"), default=json_default)
 
 
 def _row_dumper(native: object) -> Callable[[object], str]:
-    """``_dump_row``; with ``native`` (Rust EVTX engine) encoded in Rust, same text.
+    """``_dump_row``; encoded by rapidcore when available, with the same text.
 
     ``dump_json_row`` returns ``None`` for anything it cannot encode exactly
     (subclasses, non-str keys, lone surrogates, errors); Python encodes those.
@@ -594,7 +676,8 @@ def stream_artifact_collection(
     records_path.parent.mkdir(parents=True, exist_ok=True)
     raw_path = records_path.with_name(records_path.name + ".raw.tmp")
     final_tmp = records_path.with_name(records_path.name + ".tmp")
-    native = _native_row_kernels(collector, collector_kind)
+    module = _native_row_kernels(collector, collector_kind)
+    native = _CollectionRowKernels(module) if module is not None else None
     builder = StreamingProfileBuilder(native=native)
     dump_row = _row_dumper(native)
     annotator = StreamingArtifactAnnotator(rule_set) if rule_set is not None else None
@@ -740,6 +823,11 @@ def stream_artifact_collection(
     except BaseException:
         _remove_temp_files(raw_path, final_tmp)
         raise
+    if collector_kind in ROW_KERNEL_KINDS and record_count:
+        if native is not None:
+            native.record_execution()
+        else:
+            record_decoder_execution("row-pipeline", "python")
     # The output files are final and closed; now wait (bounded) for the
     # provider thread of a cancelled collection.
     provider_stop: dict[str, object] = {}
@@ -770,6 +858,7 @@ def stream_artifact_collection(
             ),
             **({"rows_before_cancel": record_count} if cancelled else {}),
             **provider_stop,
+            **({"row_kernel_fallback_reason": native.fallback_reason} if native and native.fallback_reason else {}),
             **collector_disclosure(collector),
             **skipped_row_summary(skip_reasons),
             "artifact_record_contract_valid_count": valid_count,

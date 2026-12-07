@@ -350,6 +350,11 @@ def apply_replay_audit(args: argparse.Namespace, parser: argparse.ArgumentParser
         recorded_build.get("native_engines"), current_build["native_engines"], current_package=current_build,
     ):
         print(f"경고: 감사 기록과 다른 네이티브 엔진으로 재생합니다 ({difference}).", file=sys.stderr)
+    reused = options.get("reused_decoder_history")
+    if isinstance(reused, Mapping):
+        for output, history in sorted(reused.items()):
+            for difference in replay_engine_differences(history, current_build["native_engines"]):
+                print(f"경고: 재사용 산출물 {output}의 네이티브 엔진과 다르게 재생합니다 ({difference}).", file=sys.stderr)
     return rule_set
 
 
@@ -419,10 +424,13 @@ def replay_engine_differences(
             # currently installed build, so only executed_sha256 can identify the producer.
             reused = source == "reused-files-profile"
             recorded_sha = entry.get("executed_sha256", None if reused else entry.get("sha256"))
-            if recorded_engine == "rust" and source in ("files-profile", "reused-files-profile") and not recorded_sha:
+            # WHY: a mixed decoder run executed Rust on part of its input, so its build hash is
+            # provenance for those rows.
+            recorded_rust = recorded_engine in ("rust", "mixed")
+            if recorded_rust and source in ("files-profile", "reused-files-profile") and not recorded_sha:
                 parts.append("결과 생성 빌드 확인 불가 (기록 SHA-256 없음)")
             elif recorded_sha != present.get("sha256") and (
-                recorded_engine in ("rust", "mixed") or (current_engine in ("rust", "mixed") and not reused)
+                recorded_rust or (current_engine in ("rust", "mixed") and not reused)
             ):
                 parts.append(f"빌드 SHA-256 기록 {_short_sha256(recorded_sha)}, 현재 {_short_sha256(present.get('sha256'))}")
         if current_package is not None and isinstance(entry.get("row_builds"), list):
