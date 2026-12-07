@@ -688,8 +688,8 @@ def _carry_case_db_marks(
     database_path = original.output_dir / CASE_DB_FILE_NAME
     if not database_path.is_file():
         return []
-    # WHY: like the notes, the marks are read from a folder the replay cannot write (_open_read_only), and
-    # a database that still cannot be read is reported, not taken for a run without marks.
+    # WHY: like the notes, the review verdicts are read from a folder the replay cannot write
+    # (_open_read_only), and a SQLite DB that still cannot be read is reported, not taken for a run without marks.
     try:
         source = _open_read_only(database_path)
     except sqlite3.Error as exc:

@@ -199,7 +199,7 @@ def build_memory_router(store: RunJobStore, case_db_router: APIRouter, workspace
                 raise HTTPException(status_code=404, detail=f"메모 항목을 찾을 수 없습니다: {citation_id}")
             try:
                 entry = get_entry(connection, case_id, citation_id)
-                tampered = [item for item in integrity_warnings(connection, case_id) if item["citation_id"] == citation_id] if verify else []
+                tampered = integrity_warnings(connection, case_id, citation_id) if verify else []
             except CaseMemoryError as exc:
                 raise memory_http_error(exc) from exc
         payload: dict[str, object] = {"command": "memory.get", "run_id": run_id, "case_id": case_id, **entry}
@@ -321,7 +321,7 @@ def build_memory_router(store: RunJobStore, case_db_router: APIRouter, workspace
                         else []
                     )
             except HTTPException as exc:
-                # WHY: one run's unreadable case DB is reported on that run, like a run that cannot be found; the other runs' notes still show.
+                # WHY: one run's unreadable SQLite case DB is reported on that run, like a run that cannot be found; the other runs' notes still show.
                 run["error"] = str(exc.detail)
                 continue
             run["entry_count"] = len(found)

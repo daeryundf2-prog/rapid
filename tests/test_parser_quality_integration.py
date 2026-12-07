@@ -444,7 +444,7 @@ class FilesInventoryScopeTests(unittest.TestCase):
         self.assertNotIn("scope", children["files:documents"])  # candidate nodes keep the default scope
 
     def test_tree_keeps_the_files_node_of_a_run_that_recorded_an_empty_inventory(self) -> None:
-        # WHY: without the node the console cannot tell "inventory recorded, 0 files" from "no inventory recorded".
+        # WHY: without the node the console cannot tell "inventory recorded, 0 files" from "no inventory recorded" (files output schema).
         for name, files, expected in (
             ("empty", {"summary": {"category_counts": {}, "inventory_count": 0}, "candidates": [], "inventory": []}, 0),
             ("legacy-empty", {"candidates": []}, None),

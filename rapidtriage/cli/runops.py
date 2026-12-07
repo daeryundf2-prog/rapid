@@ -472,7 +472,12 @@ def carry_replay_review_decisions(replay_of: Mapping[str, object], output_dir: P
         f"검토 결정 인계: 검토 표시 {marks['carried']}/{marks['found']}건, "
         f"북마크 {bookmarks['carried']}/{bookmarks['found']}건, 케이스 메모 {memory['carried']}/{memory['found']}건 ({record_path})"
     )
-    missing = marks["not_carried"] + bookmarks["not_carried"]
+    unreadable = sum(
+        1 for entry in record["case_db_marks"] if str(entry.get("reason") or "").startswith("case-db-marks-unreadable")
+    )
+    if unreadable:
+        line += "\n경고: 원본 케이스 DB의 검토 표시를 읽지 못했습니다 — 위 파일의 case_db_marks reason을 확인하세요."
+    missing = marks["not_carried"] - unreadable + bookmarks["not_carried"]
     if missing:
         line += f"\n경고: 원본 행이 달라 인계하지 못한 검토 결정 {missing}건 — 위 파일의 reason을 확인하세요."
     if memory["not_carried"]:

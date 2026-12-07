@@ -208,16 +208,19 @@ class CaseMemorySchemaTests(unittest.TestCase):
             self.assertEqual(connection.execute("SELECT COUNT(*) FROM case_memory_entry").fetchone()[0], 0)
 
     def test_a_direct_edit_of_the_db_file_shows_in_the_report(self) -> None:
-        fact, decision, cited_late = (
+        fact, decision, cited_late, backdated = (
             self.write(MemoryDraft("fact", "kim original", sources=[_source()]))[0],
             self.write(MemoryDraft("decision", "보류"))[0],
             self.write(MemoryDraft("open_item", "남은 일"))[0],
+            self.write(MemoryDraft("hypothesis", "반출 의심"))[0],
         )
         with closing(sqlite3.connect(self.path)) as connection:
-            # WHY: whoever can write the file can drop the append-only triggers first.
+            # WHY: whoever can write the SQLite file can drop the append-only triggers first.
             connection.execute("DROP TRIGGER case_memory_entry_immutable")
             connection.execute("UPDATE case_memory_entry SET text = 'lee FORGED' WHERE citation_id = ?", (fact["citation_id"],))
             connection.execute("UPDATE case_memory_entry SET state = 'withdrawn' WHERE citation_id = ?", (decision["citation_id"],))
+            connection.execute("UPDATE case_memory_entry SET created_at = '2020-01-01T00:00:00Z' WHERE citation_id = ?",
+                               (backdated["citation_id"],))
             connection.execute("DROP TRIGGER case_memory_source_no_replace")
             entry_id = connection.execute("SELECT id FROM case_memory_entry WHERE citation_id = ?", (cited_late["citation_id"],)).fetchone()[0]
             connection.execute(
@@ -226,10 +229,13 @@ class CaseMemorySchemaTests(unittest.TestCase):
             )
             connection.commit()
             warnings = integrity_warnings(connection, "c1")
+            self.assertEqual(integrity_warnings(connection, "c1", str(fact["citation_id"])),
+                             [{"citation_id": fact["citation_id"], "type": "audit-mismatch"}])
         expected = [
             {"citation_id": fact["citation_id"], "type": "audit-mismatch"},
             {"citation_id": decision["citation_id"], "type": "state-unrecorded"},
             {"citation_id": cited_late["citation_id"], "type": "audit-mismatch"},
+            {"citation_id": backdated["citation_id"], "type": "audit-mismatch"},
         ]
         self.assertEqual(warnings, expected)
         report = self.database.export_reviewed_items(case_id="c1", include_case_memory=True)["case_memory"]

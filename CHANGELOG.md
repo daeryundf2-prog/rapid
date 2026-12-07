@@ -697,15 +697,19 @@
   `session_ref` keep CRLF as LF instead of refusing it, refuse bidirectional override and
   isolate characters, and count text of only zero-width characters as empty; `valid_from` after
   `valid_to` and a control character in the search `q` are 422. `write_entries` validates its
-  drafts itself and audits the text it stores. `audit_event` refuses a replacing insert. The case
-  report and `memory/{id}?verify=true` warn when a note no longer matches its `memory.created`
-  audit row (`audit-mismatch`), its state has no event (`state-unrecorded`) or an audited note is
-  gone (`entry-missing`), which shows a direct edit of the case DB file. `/api/cases/{id}/memory`
-  reports a run whose case DB cannot be read on that run and still lists the other runs' notes.
-  Replay reads review marks from a read-only original folder (they were silently skipped) and
-  reports `case-db-marks-unreadable` when the database cannot be read.
+  drafts itself and audits the text it stores, so a replay no longer carries an older note that
+  breaks these rules (it is reported `replay-memory-failed` with the reason). `audit_event`
+  refuses a replacing insert. The case report and `memory/{id}?verify=true` warn when a note no
+  longer matches its `memory.created` audit row (`audit-mismatch`: text, author, creation time,
+  claimed range, superseded note or cited rows), its state has no event (`state-unrecorded`) or
+  an audited note is gone (`entry-missing`): an edit of the case DB file that leaves the audit row
+  alone shows; one that rewrites both does not. `/api/cases/{id}/memory` reports a run whose case
+  DB cannot be read on that run and still lists the other runs' notes. Replay reads review marks
+  from a read-only original folder (they were silently skipped) and reports
+  `case-db-marks-unreadable` when the database cannot be read.
 - The inventory list has one name, 후보 외 파일(인벤토리), in the tree, the folder explorer's
-  scope select and the 통합 보기 table (it was also 기타 파일(인벤토리) and 파일(인벤토리)). A run
+  scope select and empty-list note, the `fs-tree` scope error and the 통합 보기 table (it was also
+  기타 파일(인벤토리), 기타 파일 and 파일(인벤토리)). A run
   without files whose output recorded an empty inventory says "이 런에 기록된 후보 외 파일이
   없습니다" instead of "no inventory in this output": `/tree` keeps the `files` node whenever
   `inventory_count` is recorded (#224 review).

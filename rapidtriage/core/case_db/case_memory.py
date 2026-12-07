@@ -385,12 +385,12 @@ class MemoryDraft:
 
 
 # WHY: embedding, override and isolate controls reorder how the rest of a line displays, so a note
-# could read differently in the brief and the report than it was written (U+202E RLO).
+# could name an evidence file differently in the brief and the report than it was written (U+202E RLO).
 _BIDI_CONTROLS = frozenset("\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069")
 
 
 def _clean_text(value: object, *, label: str, limit: int) -> str:
-    # WHY: Windows clients send CRLF; LF is the one line end the brief and the report render.
+    # WHY: Windows clients send CRLF; LF is the one line end the brief and the report formats render.
     text = unicodedata.normalize("NFC", str(value or "")).replace("\r\n", "\n").strip()
     if any(unicodedata.category(ch) == "Cc" and ch not in "\n\t" for ch in text):
         raise CaseMemoryError(f"{label}에 제어 문자를 쓸 수 없습니다.")
@@ -399,7 +399,7 @@ def _clean_text(value: object, *, label: str, limit: int) -> str:
     if len(text) > limit:
         raise CaseMemoryError(f"{label}은(는) {limit:,}자 이하여야 합니다(지금 {len(text):,}자).")
     # WHY: zero-width characters (format category) display as nothing, so a text of only those and
-    # spaces is empty to a reader.
+    # spaces is empty to a reader of the report formats.
     if all(ch.isspace() or unicodedata.category(ch) == "Cf" for ch in text):
         return ""
     return text
@@ -601,7 +601,7 @@ def write_entries(
     apply_case_memory_schema(connection)
     # WHY: the API and the replay carry validate first, but this is the one writer: a draft that skipped
     # validation (a fact without cited rows, a fact as analyst judgement) is refused here too, and the
-    # audit row records the same normalised text the table stores.
+    # audit row records the same normalised text and SHA-256 the table stores.
     checked = [
         validate_draft(
             kind=draft.kind, text=draft.text, claim_level=draft.claim_level, source_count=len(draft.sources),
@@ -691,7 +691,10 @@ def write_entries(
             action="memory.created",
             citation_id=citation_id,
             timestamp=timestamp,
+            # WHY: the payload goes first so it can never overwrite what integrity_warnings compares
+            # the stored note with (text digest, sources, provenance of the write).
             params={
+                **extra,
                 "kind": kind,
                 "claim_level": claim_level,
                 "text": text,
@@ -702,7 +705,6 @@ def write_entries(
                 "session_ref": session_ref,
                 "supersedes": draft.supersedes,
                 "sources": sources,
-                **extra,
             },
         )
         if superseded is not None:
@@ -981,59 +983,77 @@ def get_entry(connection: sqlite3.Connection, case_id: str, citation_id: str) ->
 
 
 _EVENT_STATES = {"created": "active", "superseded": "superseded", "withdrawn": "withdrawn", "done": "done", "reopened": "active"}
-_AUDITED_ENTRY_FIELDS = ("kind", "claim_level", "text", "valid_from", "valid_to", "session_ref")
+_AUDITED_ENTRY_FIELDS = ("kind", "claim_level", "text", "valid_from", "valid_to", "author_kind", "session_ref")
 _AUDITED_SOURCE_FIELDS = (
     "collection", "kind", "locator", "target_type", "target_id", "row_sha256", "event_type", "row_time",
     "verdict_status", "verdict_version",
 )
 
 
-def integrity_warnings(connection: sqlite3.Connection, case_id: str) -> list[dict[str, object]]:
+def integrity_warnings(connection: sqlite3.Connection, case_id: str, citation_id: str = "") -> list[dict[str, object]]:
     """Notes the case DB file was changed under, outside this module: ``{citation_id, type}``.
 
     The triggers hold on every API path, but a direct write to the file can drop them first. Each
     note is checked against what it was written with: ``audit-mismatch`` when its text, author,
-    kind, claim level, times or cited rows differ from its ``memory.created`` audit row (or it has
-    none), ``state-unrecorded`` when its state is not the one its events lead to, ``entry-missing``
-    when an audit row names a note the table no longer holds.
+    kind, claim level, creation time, claimed time range, session, superseded note or cited rows
+    differ from its ``memory.created`` audit row (or it has none), ``state-unrecorded`` when its
+    state is not the one its events lead to, ``entry-missing`` when an audit row names a note the
+    table no longer holds. An edit that rewrites the audit row to match is not seen here.
+    ``citation_id`` checks that one note only.
     """
     _with_row_factory(connection)
     if not memory_tables_present(connection):
         return []
+    one = " AND target_id = ?" if citation_id else ""
     audited: dict[str, list[dict[str, object]]] = {}
     for row in connection.execute(
-        "SELECT target_id, actor, params_json FROM audit_event WHERE case_id = ? AND action = 'memory.created' "
-        "AND target_type = ? ORDER BY id",
-        (case_id, AUDIT_TARGET_TYPE),
+        "SELECT target_id, actor, timestamp, params_json FROM audit_event WHERE case_id = ? AND action = 'memory.created' "
+        f"AND target_type = ?{one} ORDER BY id",
+        (case_id, AUDIT_TARGET_TYPE, *([citation_id] if citation_id else [])),
     ):
         try:
             params = json.loads(str(row["params_json"] or "{}"))
         except ValueError:
             params = {}
         audited.setdefault(str(row["target_id"]), []).append(
-            {**(params if isinstance(params, dict) else {}), "author": str(row["actor"])}
+            {**(params if isinstance(params, dict) else {}), "author": str(row["actor"]), "created_at": str(row["timestamp"])}
         )
+    rows = connection.execute(
+        "SELECT e.*, p.citation_id AS supersedes_citation FROM case_memory_entry e "
+        "LEFT JOIN case_memory_entry p ON p.id = e.supersedes_id "
+        f"WHERE e.case_id = ?{' AND e.citation_id = ?' if citation_id else ''} ORDER BY e.id",
+        (case_id, *([citation_id] if citation_id else [])),
+    ).fetchall()
+    entry_ids = [int(row["id"]) for row in rows]
     states: dict[int, str] = {}
-    for row in connection.execute("SELECT entry_id, action FROM case_memory_event WHERE case_id = ? ORDER BY id", (case_id,)):
-        if (state := _EVENT_STATES.get(str(row["action"]))) is not None:
-            states[int(row["entry_id"])] = state
-    rows = connection.execute("SELECT * FROM case_memory_entry WHERE case_id = ? ORDER BY id", (case_id,)).fetchall()
-    sources = _sources_by_entry(connection, [int(row["id"]) for row in rows])
+    for start in range(0, len(entry_ids), 500):
+        chunk = entry_ids[start : start + 500]
+        for row in connection.execute(
+            f"SELECT entry_id, action FROM case_memory_event WHERE entry_id IN ({', '.join('?' for _ in chunk)}) ORDER BY id",
+            chunk,
+        ):
+            if (state := _EVENT_STATES.get(str(row["action"]))) is not None:
+                states[int(row["entry_id"])] = state
+    sources = _sources_by_entry(connection, entry_ids)
     warnings: list[dict[str, object]] = []
     for row in rows:
-        citation_id = str(row["citation_id"])
-        records = audited.pop(citation_id, [])
+        cited = str(row["citation_id"])
+        records = audited.pop(cited, [])
         if len(records) != 1 or not _matches_audit(row, sources[int(row["id"])], records[0]):
-            warnings.append({"citation_id": citation_id, "type": "audit-mismatch"})
+            warnings.append({"citation_id": cited, "type": "audit-mismatch"})
         if states.get(int(row["id"])) != str(row["state"]):
-            warnings.append({"citation_id": citation_id, "type": "state-unrecorded"})
-    warnings.extend({"citation_id": citation_id, "type": "entry-missing"} for citation_id in audited)
+            warnings.append({"citation_id": cited, "type": "state-unrecorded"})
+    warnings.extend({"citation_id": cited, "type": "entry-missing"} for cited in audited)
     return warnings
 
 
 def _matches_audit(row: sqlite3.Row, sources: Sequence[Mapping[str, object]], audit: Mapping[str, object]) -> bool:
     text = str(audit.get("text") or "")
-    if audit.get("text_sha256") != hashlib.sha256(text.encode("utf-8")).hexdigest() or audit["author"] != str(row["author"]):
+    if audit.get("text_sha256") != hashlib.sha256(text.encode("utf-8")).hexdigest():
+        return False
+    if (audit["author"], audit["created_at"], str(audit.get("supersedes") or "")) != (
+        str(row["author"]), str(row["created_at"]), str(row["supersedes_citation"] or "")
+    ):
         return False
     if any(str(audit.get(name) or "") != str(row[name] or "") for name in _AUDITED_ENTRY_FIELDS):
         return False

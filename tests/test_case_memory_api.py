@@ -250,7 +250,7 @@ class CaseMemoryApiTests(unittest.TestCase):
         self.assertEqual([(c["citation_id"], c["action"]) for c in changes["changes_since"]], [(added["citation_id"], "created")])
         self.assertIn("변경 알림", changes["text"])
         self.assertEqual(self.client.get(f"/api/runs/{run_id}/memory/brief?since=nope").status_code, 422)
-        # WHY: superscript, Arabic-Indic and over-long numbers pass str.isdigit(); they once crashed (500) or read as another watermark.
+        # WHY: superscript, Arabic-Indic and over-long numbers pass str.isdigit(); they once crashed (500) or read as another SQLite watermark.
         for since in ("mb-²-1-zz", "mb-٣-1-zz", "mb-99999999999999999999999-1-zz"):
             with self.subTest(since=since):
                 response = self.client.get(f"/api/runs/{run_id}/memory/brief", params={"since": since})
