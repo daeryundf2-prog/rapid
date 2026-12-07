@@ -225,6 +225,7 @@ describe("review 6: automatic output location text", () => {
     const row = summarizeRunRequest({ output_dir: null }).find((r) => r.key === "output_dir");
     expect(row?.value).toContain("폴더 증거는 그 폴더 안에");
     expect(row?.value).toContain("파일 증거는 파일 옆에");
+    expect(row?.value).toContain("rapidtriage-case-<사건 번호>");
   });
 });
 

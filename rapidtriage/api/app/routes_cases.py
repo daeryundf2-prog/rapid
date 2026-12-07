@@ -361,11 +361,18 @@ def build_cases_router(store: RunJobStore, workspace: CaseWorkspace, run_waits: 
         explicit_output = bool(request.output_dir and request.output_dir.strip())
         if explicit_output:
             output_dir = checked_local_path(str(request.output_dir), label="출력 폴더")
-        elif case.get("case_root"):
+        else:
+            # No output folder: the run goes under the case folder. Without one, a case folder is made
+            # beside the evidence (in the E01's own folder), so a case's runs stay together instead of
+            # each landing next to the image or inside an evidence folder.
+            case_folder = (
+                Path(str(case["case_root"]))
+                if case.get("case_root")
+                else Path(root).parent / f"rapidtriage-case-{evidence_slug(str(case.get('case_number') or case_id))}"
+            )
             stamp = uuid.uuid4().hex[:8]
             output_dir = str(
-                Path(str(case["case_root"]))
-                / f"{evidence_slug(str(evidence['evidence_number']))}-rapidtriage-run-{request.mode}-{stamp}"
+                case_folder / f"{evidence_slug(str(evidence['evidence_number']))}-rapidtriage-run-{request.mode}-{stamp}"
             )
         run_request = run_request_from_body(request, root=root, output_dir=output_dir)
         processed_root = run_request.approved_root or root
