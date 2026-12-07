@@ -34,7 +34,8 @@
   withdrawal needs a reason; nothing is deleted. Every write leaves a `memory.*` audit row in
   the report's hash chain. `GET /api/runs/{id}/memory/brief` gives a session-start summary
   (default 2,000, at most 4,000 estimated tokens). The same `brief_id` returns byte-identical
-  text, `since` lists only what changed, and a cited row re-marked after the note is flagged.
+  text, `since` lists only what changed, and a cited row whose verdict is no longer the one it
+  had when the note was written is flagged (a row re-marked back to that verdict is not).
   `memory/{id}?verify=true` re-reads the cited rows (digest and current verdict). Search uses
   trigram FTS, or a substring scan for 1-2 characters. An applied `actions/mark` can write
   its decision in the same transaction (`memory`). Review history lists the notes citing
@@ -691,6 +692,18 @@
 - Rendered EVTX messages preserve literal pipes and leading field names in grid previews.
 - EVTX categories, summaries, message templates, catalog messages, identity fields and built-in detections match exact provider names (case-insensitive; an export's `-` placeholder counts as no provider). Known manifest GUIDs identify nameless records, and the channel stands in only when neither is recorded, so similarly named providers keep their own descriptions. Message catalog files must key each provider by its exact name: compact spellings and keys without letters or digits (such as `*`) no longer match.
 - Replay keeps review decisions on older JSON/CSV/XML export rows after the provider GUID is recorded, only when the retained source column (or, for full-detail XML rows, the serialized System/Provider element) holds the same GUID. Triage-mode XML rows cannot prove it and are reported as changed.
+- Case memory follow-ups (#211 review). `memory/brief?since=` answers 422 instead of 500 to an
+  id whose numbers are not ASCII digits or exceed 18 digits. Note text, reasons and
+  `session_ref` keep CRLF as LF instead of refusing it, refuse bidirectional override and
+  isolate characters, and count text of only zero-width characters as empty; `valid_from` after
+  `valid_to` and a control character in the search `q` are 422. `write_entries` validates its
+  drafts itself and audits the text it stores. `audit_event` refuses a replacing insert. The case
+  report and `memory/{id}?verify=true` warn when a note no longer matches its `memory.created`
+  audit row (`audit-mismatch`), its state has no event (`state-unrecorded`) or an audited note is
+  gone (`entry-missing`), which shows a direct edit of the case DB file. `/api/cases/{id}/memory`
+  reports a run whose case DB cannot be read on that run and still lists the other runs' notes.
+  Replay reads review marks from a read-only original folder (they were silently skipped) and
+  reports `case-db-marks-unreadable` when the database cannot be read.
 
 - The console status bar drew "기록 이름 …" (the server's recording name) and
   the status hint's divider over the run facts "완료 · 오류 n": at 390 px once

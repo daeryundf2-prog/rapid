@@ -72,6 +72,7 @@ __all__ = [
     "close_entry",
     "estimate_tokens",
     "get_entry",
+    "integrity_warnings",
     "list_entries",
     "mark_memory_scope",
     "memory_refs_for_target",
@@ -265,6 +266,17 @@ _SCHEMA_STATEMENTS = (
         SELECT RAISE(ABORT, 'case_memory_event is append-only');
     END
     """,
+    # WHY: the base schema's audit_event triggers refuse UPDATE and DELETE only; a replacing insert
+    # deletes the conflicting row without its delete trigger and could rewrite who wrote a note and
+    # what it said. This extension runs on every writable open, so existing case DBs gain it too.
+    """
+    CREATE TRIGGER IF NOT EXISTS audit_event_no_replace
+    BEFORE INSERT ON audit_event
+    WHEN EXISTS (SELECT 1 FROM audit_event WHERE id = NEW.id OR citation_id = NEW.citation_id)
+    BEGIN
+        SELECT RAISE(ABORT, 'audit_event is append-only');
+    END
+    """,
 )
 # WHY: the entry text is written NFC by write_entries (the one writer), so the index trigger copies
 # it without a second encoding normalization.
@@ -372,12 +384,24 @@ class MemoryDraft:
     supersedes: str = ""
 
 
+# WHY: embedding, override and isolate controls reorder how the rest of a line displays, so a note
+# could read differently in the brief and the report than it was written (U+202E RLO).
+_BIDI_CONTROLS = frozenset("\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069")
+
+
 def _clean_text(value: object, *, label: str, limit: int) -> str:
-    text = unicodedata.normalize("NFC", str(value or "")).strip()
+    # WHY: Windows clients send CRLF; LF is the one line end the brief and the report render.
+    text = unicodedata.normalize("NFC", str(value or "")).replace("\r\n", "\n").strip()
     if any(unicodedata.category(ch) == "Cc" and ch not in "\n\t" for ch in text):
         raise CaseMemoryError(f"{label}에 제어 문자를 쓸 수 없습니다.")
+    if any(ch in _BIDI_CONTROLS for ch in text):
+        raise CaseMemoryError(f"{label}에 글자 방향 제어 문자(U+202A–U+202E, U+2066–U+2069)를 쓸 수 없습니다.")
     if len(text) > limit:
         raise CaseMemoryError(f"{label}은(는) {limit:,}자 이하여야 합니다(지금 {len(text):,}자).")
+    # WHY: zero-width characters (format category) display as nothing, so a text of only those and
+    # spaces is empty to a reader.
+    if all(ch.isspace() or unicodedata.category(ch) == "Cf" for ch in text):
+        return ""
     return text
 
 
@@ -388,10 +412,16 @@ def _valid_time(value: object, label: str) -> str:
     if len(text) > VALID_TIME_MAX:
         raise CaseMemoryError(f"{label}은(는) ISO 8601 시각이어야 합니다.")
     try:
-        dt.datetime.fromisoformat(text.replace("Z", "+00:00"))
+        _instant(text)
     except ValueError:
         raise CaseMemoryError(f"{label}은(는) ISO 8601 시각이어야 합니다: {text[:40]}") from None
     return text
+
+
+def _instant(text: str) -> dt.datetime:
+    moment = dt.datetime.fromisoformat(text.replace("Z", "+00:00"))
+    # WHY: memory times are UTC (the report says so), so a time without an offset is read as UTC.
+    return moment if moment.tzinfo is not None else moment.replace(tzinfo=dt.timezone.utc)
 
 
 def validate_draft(
@@ -422,7 +452,10 @@ def validate_draft(
             raise CaseMemoryError("사실(fact)에는 근거 행이 하나 이상 필요합니다.")
     if source_count > SOURCES_MAX:
         raise CaseMemoryError(f"한 항목의 근거 행은 최대 {SOURCES_MAX}개입니다(지금 {source_count:,}개).")
-    return kind_text, body, level, _valid_time(valid_from, "valid_from"), _valid_time(valid_to, "valid_to")
+    start, end = _valid_time(valid_from, "valid_from"), _valid_time(valid_to, "valid_to")
+    if start and end and _instant(start) > _instant(end):
+        raise CaseMemoryError("valid_from은 valid_to보다 늦을 수 없습니다.")
+    return kind_text, body, level, start, end
 
 
 def check_entry_count(count: int) -> None:
@@ -556,7 +589,7 @@ def write_entries(
     created_at: str | None = None,
     payloads: Sequence[Mapping[str, object]] | None = None,
 ) -> list[dict[str, object]]:
-    """Insert ``drafts`` (already validated) in the caller's write transaction; all or nothing.
+    """Insert ``drafts`` in the caller's write transaction; all or nothing.
 
     A draft that ``supersedes`` an entry closes it as ``superseded`` in the same transaction
     (409 when it is not active). Each entry gets a ``created`` event and a ``memory.created``
@@ -566,10 +599,21 @@ def write_entries(
     if connection.execute("SELECT 1 FROM case_record WHERE case_id = ?", (case_id,)).fetchone() is None:
         raise CaseMemoryError(f"케이스를 찾을 수 없습니다: {case_id}", status=404)
     apply_case_memory_schema(connection)
+    # WHY: the API and the replay carry validate first, but this is the one writer: a draft that skipped
+    # validation (a fact without cited rows, a fact as analyst judgement) is refused here too, and the
+    # audit row records the same normalised text the table stores.
+    checked = [
+        validate_draft(
+            kind=draft.kind, text=draft.text, claim_level=draft.claim_level, source_count=len(draft.sources),
+            valid_from=draft.valid_from, valid_to=draft.valid_to,
+        )
+        for draft in drafts
+    ]
     _with_row_factory(connection)
     author_kind = author_kind_of(author)
     written: list[dict[str, object]] = []
     for index, draft in enumerate(drafts):
+        kind, text, claim_level, valid_from, valid_to = checked[index]
         timestamp = created_at or now_iso()
         superseded: sqlite3.Row | None = None
         if draft.supersedes:
@@ -590,12 +634,12 @@ def write_entries(
             (
                 case_id,
                 citation_id,
-                draft.kind,
-                draft.claim_level or DEFAULT_CLAIM_LEVEL[draft.kind],
-                normalize_nfc(draft.text),
+                kind,
+                claim_level,
+                text,
                 int(superseded["id"]) if superseded is not None else None,
-                draft.valid_from,
-                draft.valid_to,
+                valid_from,
+                valid_to,
                 author,
                 author_kind,
                 session_ref,
@@ -648,12 +692,12 @@ def write_entries(
             citation_id=citation_id,
             timestamp=timestamp,
             params={
-                "kind": draft.kind,
-                "claim_level": draft.claim_level or DEFAULT_CLAIM_LEVEL[draft.kind],
-                "text": draft.text,
-                "text_sha256": hashlib.sha256(draft.text.encode("utf-8")).hexdigest(),
-                "valid_from": draft.valid_from,
-                "valid_to": draft.valid_to,
+                "kind": kind,
+                "claim_level": claim_level,
+                "text": text,
+                "text_sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
+                "valid_from": valid_from,
+                "valid_to": valid_to,
                 "author_kind": author_kind,
                 "session_ref": session_ref,
                 "supersedes": draft.supersedes,
@@ -936,6 +980,72 @@ def get_entry(connection: sqlite3.Connection, case_id: str, citation_id: str) ->
     return payload
 
 
+_EVENT_STATES = {"created": "active", "superseded": "superseded", "withdrawn": "withdrawn", "done": "done", "reopened": "active"}
+_AUDITED_ENTRY_FIELDS = ("kind", "claim_level", "text", "valid_from", "valid_to", "session_ref")
+_AUDITED_SOURCE_FIELDS = (
+    "collection", "kind", "locator", "target_type", "target_id", "row_sha256", "event_type", "row_time",
+    "verdict_status", "verdict_version",
+)
+
+
+def integrity_warnings(connection: sqlite3.Connection, case_id: str) -> list[dict[str, object]]:
+    """Notes the case DB file was changed under, outside this module: ``{citation_id, type}``.
+
+    The triggers hold on every API path, but a direct write to the file can drop them first. Each
+    note is checked against what it was written with: ``audit-mismatch`` when its text, author,
+    kind, claim level, times or cited rows differ from its ``memory.created`` audit row (or it has
+    none), ``state-unrecorded`` when its state is not the one its events lead to, ``entry-missing``
+    when an audit row names a note the table no longer holds.
+    """
+    _with_row_factory(connection)
+    if not memory_tables_present(connection):
+        return []
+    audited: dict[str, list[dict[str, object]]] = {}
+    for row in connection.execute(
+        "SELECT target_id, actor, params_json FROM audit_event WHERE case_id = ? AND action = 'memory.created' "
+        "AND target_type = ? ORDER BY id",
+        (case_id, AUDIT_TARGET_TYPE),
+    ):
+        try:
+            params = json.loads(str(row["params_json"] or "{}"))
+        except ValueError:
+            params = {}
+        audited.setdefault(str(row["target_id"]), []).append(
+            {**(params if isinstance(params, dict) else {}), "author": str(row["actor"])}
+        )
+    states: dict[int, str] = {}
+    for row in connection.execute("SELECT entry_id, action FROM case_memory_event WHERE case_id = ? ORDER BY id", (case_id,)):
+        if (state := _EVENT_STATES.get(str(row["action"]))) is not None:
+            states[int(row["entry_id"])] = state
+    rows = connection.execute("SELECT * FROM case_memory_entry WHERE case_id = ? ORDER BY id", (case_id,)).fetchall()
+    sources = _sources_by_entry(connection, [int(row["id"]) for row in rows])
+    warnings: list[dict[str, object]] = []
+    for row in rows:
+        citation_id = str(row["citation_id"])
+        records = audited.pop(citation_id, [])
+        if len(records) != 1 or not _matches_audit(row, sources[int(row["id"])], records[0]):
+            warnings.append({"citation_id": citation_id, "type": "audit-mismatch"})
+        if states.get(int(row["id"])) != str(row["state"]):
+            warnings.append({"citation_id": citation_id, "type": "state-unrecorded"})
+    warnings.extend({"citation_id": citation_id, "type": "entry-missing"} for citation_id in audited)
+    return warnings
+
+
+def _matches_audit(row: sqlite3.Row, sources: Sequence[Mapping[str, object]], audit: Mapping[str, object]) -> bool:
+    text = str(audit.get("text") or "")
+    if audit.get("text_sha256") != hashlib.sha256(text.encode("utf-8")).hexdigest() or audit["author"] != str(row["author"]):
+        return False
+    if any(str(audit.get(name) or "") != str(row[name] or "") for name in _AUDITED_ENTRY_FIELDS):
+        return False
+    cited = audit.get("sources")
+    if not isinstance(cited, list) or len(cited) != len(sources):
+        return False
+    return all(
+        isinstance(written, Mapping) and all(written.get(name) == stored[name] for name in _AUDITED_SOURCE_FIELDS)
+        for written, stored in zip(cited, sources, strict=True)
+    )
+
+
 def _verdict_changed(source: Mapping[str, object], verdict: Mapping[str, object]) -> bool:
     """True when the cited row's verdict status is not the one it had when the note was written."""
     if source.get("target_type") == UNRESOLVED_TARGET:
@@ -964,7 +1074,7 @@ def search_entries(
     if states:
         where += f" AND state IN ({', '.join('?' for _ in states)})"
         params.extend(states)
-    text = normalize_nfc(query.strip())
+    text = _clean_text(query, label="검색어(q)", limit=TEXT_MAX)
     mode = "list"
     if text:
         if len(text) <= SUBSTRING_QUERY_MAX_CHARS:
@@ -1117,11 +1227,16 @@ def _brief_id(digest: str, event_mark: int, history_mark: int) -> str:
     return f"mb-{event_mark}-{history_mark}-{digest[:24]}"
 
 
+# WHY: ASCII digits only, at most 18 (below SQLite's 64-bit integers): str.isdigit() also passes
+# superscripts and other scripts' digits, which int() refuses or reads as a different number.
+_BRIEF_ID = re.compile(r"mb-([0-9]{1,18})-([0-9]{1,18})-([^-]+)")
+
+
 def _parse_brief_id(value: str) -> tuple[int, int, str] | None:
-    parts = value.split("-")
-    if len(parts) != 4 or parts[0] != "mb" or not parts[1].isdigit() or not parts[2].isdigit():
+    match = _BRIEF_ID.fullmatch(value)
+    if match is None:
         return None
-    return int(parts[1]), int(parts[2]), parts[3]
+    return int(match[1]), int(match[2]), match[3]
 
 
 def _changes_since(
@@ -1390,7 +1505,7 @@ def case_memory_report(
             "superseded": sum(1 for entry in entries if entry["state"] == "superseded"),
             "withdrawn": sum(1 for entry in entries if entry["state"] == "withdrawn"),
         },
-        "warnings": warnings,
+        "warnings": warnings + integrity_warnings(connection, case_id),
         "rows_rechecked": check_row is not None,
     }
 
@@ -1400,6 +1515,9 @@ _WARNING_TEXT = {
     "hash-mismatch": "근거 행 내용이 메모 작성 당시와 다름(행 해시 불일치)",
     "row-missing": "근거 행을 런 출력에서 찾지 못함",
     "unresolved": "재처리 뒤 근거 행을 다시 잇지 못함",
+    "audit-mismatch": "메모 내용·작성자·근거가 작성 당시 감사 기록과 다름(케이스 DB를 직접 고친 흔적)",
+    "state-unrecorded": "메모 상태가 기록된 변경 이력과 맞지 않음(케이스 DB를 직접 고친 흔적)",
+    "entry-missing": "감사 기록에 있는 메모가 케이스 DB에 없음(케이스 DB를 직접 고친 흔적)",
 }
 
 
@@ -1426,7 +1544,8 @@ def case_memory_markdown(report: Mapping[str, object]) -> str:
             detail = _WARNING_TEXT.get(str(warning.get("type")), str(warning.get("type")))
             if warning.get("type") == "verdict-changed":
                 detail += f": {warning['was']} → {warning['now']} ({warning['by']}, {warning['at']})"
-            lines.append(f"- {markdown_code(warning['citation_id'])} 근거 {markdown_code(warning['locator'])}: {markdown_text(detail)}")
+            located = f" 근거 {markdown_code(warning['locator'])}" if warning.get("locator") else ""
+            lines.append(f"- {markdown_code(warning['citation_id'])}{located}: {markdown_text(detail)}")
         lines.append("")
     if not entries:
         lines.extend(["실을 분석 메모가 없다.", ""])

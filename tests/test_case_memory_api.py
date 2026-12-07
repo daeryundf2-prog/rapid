@@ -250,6 +250,33 @@ class CaseMemoryApiTests(unittest.TestCase):
         self.assertEqual([(c["citation_id"], c["action"]) for c in changes["changes_since"]], [(added["citation_id"], "created")])
         self.assertIn("변경 알림", changes["text"])
         self.assertEqual(self.client.get(f"/api/runs/{run_id}/memory/brief?since=nope").status_code, 422)
+        # WHY: superscript, Arabic-Indic and over-long numbers pass str.isdigit(); they once crashed (500) or read as another watermark.
+        for since in ("mb-²-1-zz", "mb-٣-1-zz", "mb-99999999999999999999999-1-zz"):
+            with self.subTest(since=since):
+                response = self.client.get(f"/api/runs/{run_id}/memory/brief", params={"since": since})
+                self.assertEqual((response.status_code, response.json()["detail"]), (422, "since에는 이전 브리프의 brief_id를 보내세요."))
+
+    def test_text_rules_keep_windows_line_ends_and_refuse_hidden_or_reordering_text(self) -> None:
+        (entry,) = self.written({"kind": "decision", "text": "첫 줄\r\n둘째 줄"})
+        self.assertEqual(entry["text"], "첫 줄\n둘째 줄")
+        for body, detail in (
+            ({"text": "\u200b\u200d \u2060"}, "메모 본문(text)을 입력하세요."),
+            ({"text": "파일명 \u202excod.exe"}, "글자 방향 제어 문자"),
+            ({"text": "기간", "valid_from": "2026-12-01T00:00:00Z", "valid_to": "2020-01-01T00:00:00Z"},
+             "valid_from은 valid_to보다 늦을 수 없습니다."),
+            ({"text": "기간", "valid_from": "2026-12-01T09:00:00+09:00", "valid_to": "2026-11-30T23:00:00"},
+             "valid_from은 valid_to보다 늦을 수 없습니다."),
+        ):
+            with self.subTest(body=body):
+                response = self.write({"kind": "decision", **body})
+                self.assertEqual(response.status_code, 422, response.text)
+                self.assertIn(detail, response.json()["detail"])
+        same_instant = self.write({"kind": "decision", "text": "기간", "valid_from": "2026-12-01T09:00:00+09:00",
+                                   "valid_to": "2026-12-01T00:00:00Z"})
+        self.assertEqual(same_instant.status_code, 200, same_instant.text)
+        search = self.client.get(f"/api/runs/{self.run_id}/memory", params={"q": "\x00ab"})
+        self.assertEqual(search.status_code, 422, search.text)
+        self.assertIn("제어 문자", search.json()["detail"])
 
     def test_brief_flags_a_cited_row_re_marked_after_the_note(self) -> None:
         run_id = _start_run(self.client, self.base, "stale")
@@ -430,6 +457,17 @@ class CaseMemoryApiTests(unittest.TestCase):
                 self.assertEqual({entry["run_id"] for entry in body["entries"]}, set(runs))
                 self.assertEqual(sorted(entry["text"] for entry in body["entries"]), ["런 1 남은 일", "런 2 남은 일"])
                 self.assertEqual([run["entry_count"] for run in body["runs"]], [1, 1])
+                path, _ = canonical_run_case(store.get(runs[1]).summary, runs[1])
+                for leftover in (path.with_name(path.name + "-wal"), path.with_name(path.name + "-shm")):
+                    leftover.unlink(missing_ok=True)
+                path.write_bytes(b"not a database " * 256)
+                damaged = client.get(f"/api/cases/{case_id}/memory")
+                self.assertEqual(damaged.status_code, 200, damaged.text)
+                body = damaged.json()
+                self.assertEqual([entry["text"] for entry in body["entries"]], ["런 1 남은 일"])
+                errors = {run["run_id"]: run.get("error") for run in body["runs"]}
+                self.assertIsNone(errors[runs[0]])
+                self.assertIn("케이스 DB", errors[runs[1]])
                 self.assertEqual(client.get("/api/cases/nope/memory").status_code, 404)
 
 

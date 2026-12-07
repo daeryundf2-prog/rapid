@@ -39,6 +39,7 @@ from ...core.case_db.case_memory import (
     clean_session_ref,
     close_entry,
     get_entry,
+    integrity_warnings,
     list_entries,
     search_entries,
     validate_draft,
@@ -175,7 +176,10 @@ def build_memory_router(store: RunJobStore, case_db_router: APIRouter, workspace
         mode = "list"
         with _read_only(database_path) as connection:
             if connection is not None:
-                entries, mode = search_entries(connection, case_id, query=q, kinds=kinds, states=states, limit=limit)
+                try:
+                    entries, mode = search_entries(connection, case_id, query=q, kinds=kinds, states=states, limit=limit)
+                except CaseMemoryError as exc:
+                    raise memory_http_error(exc) from exc
         return {
             "command": "memory.search",
             "run_id": run_id,
@@ -195,12 +199,13 @@ def build_memory_router(store: RunJobStore, case_db_router: APIRouter, workspace
                 raise HTTPException(status_code=404, detail=f"메모 항목을 찾을 수 없습니다: {citation_id}")
             try:
                 entry = get_entry(connection, case_id, citation_id)
+                tampered = [item for item in integrity_warnings(connection, case_id) if item["citation_id"] == citation_id] if verify else []
             except CaseMemoryError as exc:
                 raise memory_http_error(exc) from exc
         payload: dict[str, object] = {"command": "memory.get", "run_id": run_id, "case_id": case_id, **entry}
         if verify:
             rows = RunRows(store, run_id, output_dir_of(summary))
-            warnings: list[dict[str, object]] = []
+            warnings: list[dict[str, object]] = [{"type": item["type"]} for item in tampered]
             for source in entry["sources"]:  # type: ignore[union-attr]
                 source["row_check"] = check_source(rows, source)
                 if source["row_check"]["status"] != "ok":
@@ -308,12 +313,17 @@ def build_memory_router(store: RunJobStore, case_db_router: APIRouter, workspace
                 continue
             database_path, run_case = canonical_run_case(job.summary, run_id)
             run["run_case_id"] = run_case
-            with _read_only(database_path) as connection:
-                found = (
-                    list_entries(connection, run_case, kinds=kinds, states=states)
-                    if connection is not None
-                    else []
-                )
+            try:
+                with _read_only(database_path) as connection:
+                    found = (
+                        list_entries(connection, run_case, kinds=kinds, states=states)
+                        if connection is not None
+                        else []
+                    )
+            except HTTPException as exc:
+                # WHY: one run's unreadable case DB is reported on that run, like a run that cannot be found; the other runs' notes still show.
+                run["error"] = str(exc.detail)
+                continue
             run["entry_count"] = len(found)
             entries.extend({**entry, "run_id": run_id, "run_case_id": run_case} for entry in found)
         entries.sort(key=lambda entry: (str(entry["created_at"]), str(entry["citation_id"])), reverse=True)

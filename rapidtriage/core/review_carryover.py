@@ -688,10 +688,12 @@ def _carry_case_db_marks(
     database_path = original.output_dir / CASE_DB_FILE_NAME
     if not database_path.is_file():
         return []
+    # WHY: like the notes, the marks are read from a folder the replay cannot write (_open_read_only), and
+    # a database that still cannot be read is reported, not taken for a run without marks.
     try:
-        source = sqlite3.connect(f"{database_path.resolve().as_uri()}?mode=ro", uri=True)
-    except sqlite3.Error:
-        return []
+        source = _open_read_only(database_path)
+    except sqlite3.Error as exc:
+        return [{"citation_id": "", "carried": False, "reason": f"case-db-marks-unreadable: {exc}"}]
     source.row_factory = sqlite3.Row
     translated = {name: str(original.local(str(raw))) for name, raw in original_outputs.items() if raw}
     entries: list[dict[str, object]] = []
@@ -702,8 +704,8 @@ def _carry_case_db_marks(
                 f"include_in_report, reviewer, assignee, priority, due_at, updated_at, {verdict_select_sql(source)} "
                 f"FROM review_mark WHERE {ACTIVE_MARK_SQL} ORDER BY id"
             ).fetchall()
-        except sqlite3.Error:
-            return []
+        except sqlite3.Error as exc:
+            return [{"citation_id": "", "carried": False, "reason": f"case-db-marks-unreadable: {exc}"}]
         if not rows:
             return []
         replay_db = replay_output / CASE_DB_FILE_NAME
