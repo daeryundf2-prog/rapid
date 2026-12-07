@@ -154,6 +154,7 @@ def clear_caches() -> None:
     fs_tree.clear_fs_index_cache()
     artifact_filter._KIND_MATCHES.clear()
     tree._KEY_CACHE.clear()
+    routes_runs._TIMELINE_HISTOGRAM_CACHE.clear()
     invalidate_output_json_cache()
 
 
@@ -471,6 +472,21 @@ class RevisionTests(unittest.TestCase):
         self.assertEqual(tree.read_output_key(path, "summary"), make_files(8)["summary"])
         replace_keeping_size_and_mtime(path, path.read_bytes().replace(b'"candidate_count": 8', b'"candidate_count": 9'))
         self.assertEqual(tree.read_output_key(path, "summary")["candidate_count"], 9)
+
+    def test_timeline_histogram_is_built_once_per_revision_and_query(self) -> None:
+        build_histogram = routes_runs.build_timeline_histogram
+        with mock.patch.object(routes_runs, "build_timeline_histogram", wraps=build_histogram) as build:
+            first = self.run.get("timeline-histogram")
+            self.assertEqual(first[0], 200)
+            self.assertEqual(self.run.get("timeline-histogram"), first)
+            self.assertEqual(build.call_count, 1)
+            self.run.get("timeline-histogram", "group=kind")
+            self.assertEqual(build.call_count, 2)
+            path = self.run.paths["timeline"]
+            replace_keeping_size_and_mtime(path, path.read_bytes().replace(b'"mft"', b'"usn"'))
+            changed = self.run.get("timeline-histogram")
+            self.assertEqual(build.call_count, 3)
+        self.assertNotEqual(changed, first)
 
 
 @unittest.skipUnless(HAS_FASTAPI, "fastapi is required for API tests")
