@@ -132,7 +132,7 @@ value: string
 count?: number
 }[]
 /**
- * Map of image artifact IDs to producer digests resolved from the run audit. Legacy checkpoints stored aggregate arrays.
+ * WHY: Resume and replay attribute each image artifact to its producer. Maps image artifact IDs to producer digests resolved from the run audit; legacy checkpoints stored aggregate arrays.
  */
 media_scan_builds?: ({
 [k: string]: string | undefined

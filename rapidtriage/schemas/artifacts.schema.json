@@ -515,7 +515,7 @@
     },
     "media_scan_builds": {
       "type": ["object", "array"],
-      "description": "Map of image artifact IDs to producer digests resolved from the run audit. Legacy checkpoints stored aggregate arrays.",
+      "description": "WHY: Resume and replay attribute each image artifact to its producer. Maps image artifact IDs to producer digests resolved from the run audit; legacy checkpoints stored aggregate arrays.",
       "additionalProperties": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
       "items": {
         "type": "object",
