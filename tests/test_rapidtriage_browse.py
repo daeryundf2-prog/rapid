@@ -28,6 +28,18 @@ class BrowseDirectoryTest(unittest.TestCase):
             self.assertFalse(by_name["notes.txt"]["evidence_candidate"])
             self.assertEqual(result["path"], str(root.resolve()))
 
+    def test_every_segment_of_a_split_ewf_set_is_flagged(self) -> None:
+        # A 12-segment set listed .E02-.E05 as evidence and .E06-.E12 as plain files.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            names = [f"disk.E{number:02d}" for number in range(1, 13)] + ["disk.Ex07", "disk.E01.txt"]
+            for name in names:
+                (root / name).write_bytes(b"x")
+            by_name = {entry["name"]: entry for entry in browse_directory(str(root))["entries"]}
+            for name in names[:-1]:
+                self.assertTrue(by_name[name]["evidence_candidate"], name)
+            self.assertFalse(by_name["disk.E01.txt"]["evidence_candidate"])
+
     def test_default_path_falls_back_to_home(self) -> None:
         result = browse_directory(None)
         self.assertEqual(result["path"], str(Path.home()))
