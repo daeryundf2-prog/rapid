@@ -57,11 +57,12 @@ for (const width of [320, 390]) {
     await page.setViewportSize({ width, height: 844 });
     await open(page, `#/case/${runId}/explore/files`);
     const run = page.getByTestId("status-run");
+    /* WHY: on phones main's status bar (F22) folds the run id away and 기록 이름 — the name every
+       verdict records — into its person button, so the facts that stay on screen are checked. */
     const facts = [
-      run.getByText(/^런 /),
       run.getByText("완료", { exact: true }),
       run.getByText("오류 0", { exact: true }),
-      page.getByTestId("status-actor"),
+      page.getByTestId("status-actor-trigger"),
       page.getByTestId("status-tz-menu").getByRole("button"),
       page.getByTestId("status-connection"),
     ];
