@@ -704,6 +704,11 @@
   reports a run whose case DB cannot be read on that run and still lists the other runs' notes.
   Replay reads review marks from a read-only original folder (they were silently skipped) and
   reports `case-db-marks-unreadable` when the database cannot be read.
+- The inventory list has one name, 후보 외 파일(인벤토리), in the tree, the folder explorer's
+  scope select and the 통합 보기 table (it was also 기타 파일(인벤토리) and 파일(인벤토리)). A run
+  without files whose output recorded an empty inventory says "이 런에 기록된 후보 외 파일이
+  없습니다" instead of "no inventory in this output": `/tree` keeps the `files` node whenever
+  `inventory_count` is recorded (#224 review).
 
 - The console status bar drew "기록 이름 …" (the server's recording name) and
   the status hint's divider over the run facts "완료 · 오류 n": at 390 px once

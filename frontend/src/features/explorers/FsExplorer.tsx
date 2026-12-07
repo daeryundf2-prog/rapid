@@ -240,12 +240,12 @@ export function FsExplorerPane() {
                 mode: undefined,
               });
               announce(
-                next === "inventory" ? "기타 파일(인벤토리) 폴더를 봅니다" : "후보 파일 폴더를 봅니다",
+                next === "inventory" ? "후보 외 파일(인벤토리) 폴더를 봅니다" : "후보 파일 폴더를 봅니다",
               );
             }}
           >
             <option value="candidates">후보 파일</option>
-            <option value="inventory">기타 파일(인벤토리)</option>
+            <option value="inventory">후보 외 파일(인벤토리)</option>
           </select>
         </label>
       </div>

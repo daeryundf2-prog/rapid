@@ -589,7 +589,9 @@ def build_run_tree(store: RunJobStore, run_id: str) -> dict[str, Any]:
                     inventory_only=True,
                 )
             )
-    if files_count or files_children:
+    # WHY: a run that recorded an empty inventory keeps the node, so the console can say "no files
+    # outside the candidates" instead of "this output has no inventory".
+    if files_count or files_children or isinstance(files_summary.get("inventory_count"), int):
         files_extra: dict[str, Any] = {}
         if isinstance(files_summary.get("inventory_count"), int):
             files_extra["inventory_count"] = int(files_summary["inventory_count"])
