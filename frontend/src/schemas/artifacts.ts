@@ -195,9 +195,53 @@ incremental_delta?: {
 [k: string]: unknown | undefined
 }
 /**
+ * Decoder observations made while collecting this output.
+ */
+decoder_history?: DecoderObservation[]
+/**
+ * Observations from collections that contributed retained rows to a delta merge.
+ */
+reused_decoder_history?: DecoderObservation1[]
+/**
  * Run stage reuse binding a --resume run must match: evidence identity digest, input fingerprint, stage options digest
  */
 stage_reuse?: {
 [k: string]: string | undefined
+}
+}
+export interface DecoderObservation {
+engine?: string
+collected_at?: string
+package_source_sha256?: string
+selected?: ("python" | "rust")
+sha256?: (string | null)
+executed: ("python" | "rust" | "mixed" | "unknown")
+executed_fallback_count?: number
+executed_fallback_reason?: string
+executed_fallback_reasons?: {
+[k: string]: number | undefined
+}
+operations?: {
+[k: string]: {
+[k: string]: unknown | undefined
+} | undefined
+}
+}
+export interface DecoderObservation1 {
+engine?: string
+collected_at?: string
+package_source_sha256?: string
+selected?: ("python" | "rust")
+sha256?: (string | null)
+executed: ("python" | "rust" | "mixed" | "unknown")
+executed_fallback_count?: number
+executed_fallback_reason?: string
+executed_fallback_reasons?: {
+[k: string]: number | undefined
+}
+operations?: {
+[k: string]: {
+[k: string]: unknown | undefined
+} | undefined
 }
 }
