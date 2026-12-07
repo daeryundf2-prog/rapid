@@ -132,10 +132,6 @@ def decode_phone_time(value: object) -> tuple[str, str]:
     return "", ""
 
 
-def _lower(row: Mapping[str, object]) -> dict[str, object]:
-    return {str(key).lower(): value for key, value in row.items()}
-
-
 def _pick(row: Mapping[str, object], aliases: Sequence[str]) -> tuple[str, object]:
     for alias in aliases:
         value = row.get(alias)

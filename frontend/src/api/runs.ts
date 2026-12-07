@@ -180,10 +180,6 @@ export async function listRuns(): Promise<RunListItem[]> {
   return payload.runs;
 }
 
-export function getRun(runId: string): Promise<RunJob> {
-  return api<RunJob>(`/api/runs/${encodeURIComponent(runId)}`);
-}
-
 export function getRunSummary(runId: string): Promise<RunSummary> {
   return api<RunSummary>(`/api/runs/${encodeURIComponent(runId)}/summary`);
 }
@@ -327,31 +323,6 @@ interface PaginatedRows {
   key: string;
   rows: ItemRow[];
   total: number;
-}
-
-async function paginated(runId: string, name: string, key: string, limit: number): Promise<PaginatedRows> {
-  const payload = await api<Record<string, unknown>>(
-    `/api/runs/${encodeURIComponent(runId)}/${name}?limit=${limit}`,
-  );
-  const rows = Array.isArray(payload[key]) ? (payload[key] as ItemRow[]) : [];
-  const total = typeof payload.total === "number" ? payload.total : rows.length;
-  return { key, rows, total };
-}
-
-export function getRunFiles(runId: string, limit = 500): Promise<PaginatedRows> {
-  return paginated(runId, "files", "candidates", limit);
-}
-
-export function getRunDocs(runId: string, limit = 500): Promise<PaginatedRows> {
-  return paginated(runId, "docs", "results", limit);
-}
-
-export function getRunTimeline(runId: string, limit = 500): Promise<PaginatedRows> {
-  return paginated(runId, "timeline", "events", limit);
-}
-
-export function getRunIndicators(runId: string, limit = 500): Promise<PaginatedRows> {
-  return paginated(runId, "indicators", "indicators", limit);
 }
 
 export async function getRunIssues(runId: string): Promise<PaginatedRows> {

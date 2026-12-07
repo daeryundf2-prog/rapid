@@ -31,6 +31,7 @@ import struct
 from collections.abc import Iterator
 from pathlib import Path
 
+from .._shared import read_prefix
 from ..media import (
     DECODABLE_IMAGE_FORMATS,
     decode_image_bytes,
@@ -127,14 +128,6 @@ def thumbcache_size_class(name: str) -> str:
         if stem.startswith(prefix):
             return stem[len(prefix) :]
     return ""
-
-
-def read_prefix(path: Path, limit: int) -> bytes:
-    try:
-        with path.open("rb") as handle:
-            return handle.read(limit)
-    except OSError:
-        return b""
 
 
 def parse_thumbcache_file(

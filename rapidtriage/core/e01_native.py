@@ -622,11 +622,6 @@ def _safe_component(name: str) -> str:
     return cleaned[:180]
 
 
-def _record_sequence(rec: Any) -> int:
-    index = rec.index() if callable(getattr(rec, "index", None)) else getattr(rec, "index", 0)
-    return int(index or 0)
-
-
 # Output tree names (``_OutputNames``). Each recovered file or directory is one (output directory,
 # MFT record) pair; when its name is taken (two records whose names _safe_component makes equal,
 # or that the output drive folds together: case, Unicode normalization, 8.3 aliases), the later

@@ -11,6 +11,7 @@ from pathlib import Path, PureWindowsPath
 
 from ...core.forensic_accuracy import build_accuracy_gate
 from ...core.models import ArtifactRecord
+from .._shared import file_hashes
 from .._walk import iter_evidence_paths
 from .common import build_forensic_review, isoformat_from_timestamp
 from .ese import build_ese_page_map, build_ese_string_pivots, probe_ese_database
@@ -2420,14 +2421,3 @@ def extension_from_name(value: str) -> str:
 def first_url(value: str) -> str:
     match = re.search(r"(?i)https?://[^\s\x00\"'<>]{4,300}", value)
     return match.group(0).rstrip(".,);]") if match else ""
-
-
-def file_hashes(path: Path) -> dict[str, str]:
-    digest = hashlib.sha256()
-    try:
-        with path.open("rb") as handle:
-            for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-                digest.update(chunk)
-    except OSError:
-        return {}
-    return {"sha256": digest.hexdigest()}

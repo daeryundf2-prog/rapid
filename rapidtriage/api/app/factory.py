@@ -413,27 +413,13 @@ def create_app(
         source = "token" if token_actor() else "env" if actor else None
         return {"actor": actor, "source": source, "per_user_tokens": user_tokens is not None}
 
-    if static_dir.is_dir():
-        api.mount("/assets", ConsoleStaticFiles(directory=static_dir), name="rapidtriage-assets")
-
-        v2_dir = static_dir / "v2"
-        if v2_dir.is_dir():
-            api.mount("/v2", ConsoleStaticFiles(directory=v2_dir, html=True), name="rapidtriage-v2")
-
-        # RAPIDTRIAGE_CONSOLE=v2 (default): v2 bundle at "/", v1 console kept at "/legacy" for one release.
-        # RAPIDTRIAGE_CONSOLE=v1: legacy v1 console at "/", v2 bundle at "/v2".
-        console_mode = (os.environ.get("RAPIDTRIAGE_CONSOLE") or "v2").strip().lower()
-        if console_mode not in {"v1", "v2"}:
-            raise RuntimeError(f"RAPIDTRIAGE_CONSOLE must be 'v1' or 'v2', got {console_mode!r}")
-        if console_mode == "v2" and v2_dir.is_dir():
-            api.mount("/legacy", ConsoleStaticFiles(directory=static_dir, html=True), name="rapidtriage-legacy")
-            root_index = v2_dir / "index.html"
-        else:
-            root_index = static_dir / "index.html"
+    v2_dir = static_dir / "v2"
+    if v2_dir.is_dir():
+        api.mount("/v2", ConsoleStaticFiles(directory=v2_dir, html=True), name="rapidtriage-v2")
 
         @api.get("/", include_in_schema=False)
         def index() -> FileResponse:
-            return FileResponse(root_index, headers={"Cache-Control": HTML_CACHE_CONTROL})
+            return FileResponse(v2_dir / "index.html", headers={"Cache-Control": HTML_CACHE_CONTROL})
 
         @api.get("/favicon.ico", include_in_schema=False)
         def favicon() -> FileResponse:

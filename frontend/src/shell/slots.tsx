@@ -86,9 +86,3 @@ export function Slot<N extends SlotName>(props: SlotElementProps<N>) {
   if (!Component) return <>{fallback}</>;
   return <Component {...(rest as Record<string, unknown>)} />;
 }
-
-/** Tests only. */
-export function resetSlots(): void {
-  stacks.clear();
-  emit();
-}

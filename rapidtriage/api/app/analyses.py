@@ -59,6 +59,7 @@ from ...core.local_paths import (
     configured_root_entries,
     local_path_problem,
 )
+from ...core.run.plan import boot_id, owner_record, pid_alive, utc_now
 from .helpers import allowed_source_roots, get_job
 
 LOGGER = logging.getLogger(__name__)
@@ -90,10 +91,6 @@ class AnalysisCancelled(Exception):
 
 class AnalysisFailure(Exception):
     """A kind runner's expected failure; ``str(exc)`` is the Korean error shown to the examiner."""
-
-
-def utc_now() -> str:
-    return dt.datetime.now(dt.timezone.utc).isoformat()
 
 
 def _state_text(payload: Mapping[str, object]) -> str:
@@ -150,43 +147,6 @@ def read_state_file(path: Path, *, attempts: int = REPLACE_ATTEMPTS) -> dict[str
 
 
 # --- process ownership ----------------------------------------------------------
-
-
-def boot_id() -> int:
-    """Approximate boot time (epoch seconds); changes across reboots."""
-    return int(time.time() - time.monotonic())
-
-
-def pid_alive(pid: int) -> bool:
-    if pid <= 0:
-        return False
-    if pid == os.getpid():
-        return True
-    if os.name == "nt":
-        import ctypes
-
-        kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
-        handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
-        if not handle:
-            return kernel32.GetLastError() == 5  # access denied: the process exists
-        try:
-            code = ctypes.c_ulong()
-            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
-                return True
-            return code.value == 259  # STILL_ACTIVE
-        finally:
-            kernel32.CloseHandle(handle)
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    return True
-
-
-def owner_record() -> dict[str, object]:
-    return {"pid": os.getpid(), "boot_id": boot_id(), "heartbeat_at": time.time()}
 
 
 def orphan_reason(owner: object, *, now: float | None = None) -> str | None:
