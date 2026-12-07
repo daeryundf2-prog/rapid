@@ -32,6 +32,29 @@ def capture_provider_decoders() -> Iterator[DecoderCounts]:
         provider_decoders.reset(token)
 
 
+# WHY: a pass the Rust engine abandoned is redone from the start on Python; the abandoned
+# attempt produced no rows, so its executions must not reach the run's decoder provenance.
+held_decoders: ContextVar[DecoderCounts | None] = ContextVar("held_decoders", default=None)
+
+
+@contextmanager
+def held_decoder_executions() -> Iterator[None]:
+    """Record the block's decoder executions when it completes; a block that raises records none.
+    A completed block nested in another hands its executions to the outer one."""
+    outer = held_decoders.get()
+    held = DecoderCounts()
+    token = held_decoders.set(held)
+    try:
+        yield
+    finally:
+        held_decoders.reset(token)
+    if outer is not None:
+        outer.update(held)
+        return
+    for event, count in held.items():
+        _count_decoder_execution(event, count)
+
+
 @dataclass(eq=False)
 class CollectionScope:
     root: Path | None
@@ -61,14 +84,22 @@ def current_scope() -> CollectionScope | None:
 
 def record_decoder_execution(role: str, engine: str, fallback_reason: str = "", *, operation: str = "") -> None:
     """Track the decoder used by a provider in this run, including runtime retries."""
+    event = (role, operation, engine, fallback_reason)
+    held = held_decoders.get()
+    if held is not None:
+        held[event] += 1
+    else:
+        _count_decoder_execution(event, 1)
+
+
+def _count_decoder_execution(event: tuple[str, str, str, str], count: int) -> None:
     scope = current_scope()
     if scope is not None:
         with scope.lock:
-            event = (role, operation, engine, fallback_reason)
-            scope.decoder_executions[event] += 1
+            scope.decoder_executions[event] += count
             provider = provider_decoders.get()
             if provider is not None:
-                provider[event] += 1
+                provider[event] += count
 
 
 def decoder_audit_fields(provider: DecoderCounts | None = None) -> dict[str, dict[str, object]]:
