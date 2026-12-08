@@ -68,7 +68,7 @@ export function UserActivityPane() {
         </nav>
       </div>
       {summary.isError ? (
-        <p className="derived-notice" role="alert">
+        <p className="derived-notice" role="note">
           {errorText(summary.error)}
         </p>
       ) : null}
@@ -106,7 +106,7 @@ export function UserActivityPane() {
         ))}
       </div>
       {rows.isError ? (
-        <p className="derived-notice" role="alert">
+        <p className="derived-notice" role="note">
           {errorText(rows.error)}
         </p>
       ) : null}

@@ -3644,6 +3644,17 @@
       "api": [],
       "context": "features/viewer/views/MetaView.tsx#BinaryPanel"
     },
+    "briefing.button.on-open": {
+      "label": "onOpen",
+      "kind": "action",
+      "selector": {
+        "testId": "briefing.button.on-open"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/dashboard/Overview.tsx#Briefing"
+    },
     "browse-panel.button.button": {
       "label": "button",
       "kind": "action",
@@ -6233,6 +6244,17 @@
       "api": [],
       "context": "features/dashboard/Overview.tsx#ActivityByDate"
     },
+    "dash-briefing": {
+      "label": "dash-briefing",
+      "kind": "panel",
+      "selector": {
+        "testId": "dash-briefing"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/dashboard/Overview.tsx#Briefing"
+    },
     "dash-families": {
       "label": "dash-families",
       "kind": "panel",
@@ -7856,6 +7878,17 @@
       "shortcut": null,
       "api": [],
       "context": "features/filters/ConditionSections.tsx#IncidentRange"
+    },
+    "installed-programs-system-toggle": {
+      "label": "installed-programs-system-toggle",
+      "kind": "action",
+      "selector": {
+        "testId": "installed-programs-system-toggle"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "features/grid/columns/InstalledProgramsSystemToggle.tsx#InstalledProgramsSystemToggle"
     },
     "intake-pane": {
       "label": "intake-pane",
@@ -11692,6 +11725,17 @@
       "shortcut": null,
       "api": [],
       "context": "features/tree/EvidenceTree.tsx#EvidenceTree"
+    },
+    "unanalyzed": {
+      "label": "분석 못 한 데이터 사유별",
+      "kind": "panel",
+      "selector": {
+        "testId": "unanalyzed"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/dashboard/caseCards.tsx#UnanalyzedCard"
     },
     "user-activity-grid": {
       "label": "사용자 행위 표",
