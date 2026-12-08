@@ -170,6 +170,15 @@
     "/api/runs/{run_id}/analyses/{analysis_id}/rows": {
       "get": "get_analysis_rows_api_runs__run_id__analyses__analysis_id__rows_get"
     },
+    "/api/runs/{run_id}/artifact-export": {
+      "post": "create_artifact_export_api_runs__run_id__artifact_export_post"
+    },
+    "/api/runs/{run_id}/artifact-export/file": {
+      "get": "download_artifact_export_api_runs__run_id__artifact_export_file_get"
+    },
+    "/api/runs/{run_id}/artifact-export/manifest": {
+      "get": "download_artifact_export_manifest_api_runs__run_id__artifact_export_manifest_get"
+    },
     "/api/runs/{run_id}/artifact-family-counts": {
       "get": "get_artifact_family_counts_api_runs__run_id__artifact_family_counts_get"
     },
@@ -178,6 +187,9 @@
     },
     "/api/runs/{run_id}/bookmarks": {
       "post": "create_run_bookmark_api_runs__run_id__bookmarks_post"
+    },
+    "/api/runs/{run_id}/briefing": {
+      "get": "get_run_briefing_api_runs__run_id__briefing_get"
     },
     "/api/runs/{run_id}/cancel": {
       "post": "cancel_run_api_runs__run_id__cancel_post"

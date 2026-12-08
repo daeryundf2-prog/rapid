@@ -81,6 +81,7 @@ from .case_workspace import (
     checked_run_summary_path,
 )
 from .dashboard import (
+    build_run_briefing,
     build_run_dashboard,
     notes_output_dir,
     read_case_notes,
@@ -891,6 +892,12 @@ def build_runs_router(
     def get_run_dashboard(run_id: str) -> dict[str, object]:
         """접수 dashboard: run profile keywords, evidence source + partitions, export history."""
         return build_run_dashboard(store, run_id, get_job(store, run_id))
+
+
+    @router.get("/api/runs/{run_id}/briefing")
+    def get_run_briefing(run_id: str) -> dict[str, object]:
+        """접수 브리핑: 특이사항·처리 문제 집계를 한국어 한 줄씩 요약(새 파싱 없음)."""
+        return build_run_briefing(store, run_id, get_job(store, run_id))
 
 
     @router.get("/api/runs/{run_id}/case-notes")

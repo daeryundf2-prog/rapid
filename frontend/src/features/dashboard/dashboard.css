@@ -64,6 +64,68 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* --- 브리핑 --------------------------------------------------------------------- */
+
+.dash-briefing {
+  margin-block-end: var(--space-5);
+  min-width: 0;
+}
+
+.dash-briefing-list {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dash-briefing-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+
+.dash-briefing-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex: none;
+  font-size: var(--fs-table-aux);
+  font-weight: 600;
+}
+
+.dash-briefing-chip[data-severity="경고"] {
+  color: var(--danger);
+}
+
+.dash-briefing-chip[data-severity="주의"] {
+  color: var(--warn);
+}
+
+.dash-briefing-chip[data-severity="정보"] {
+  color: var(--info);
+}
+
+.dash-briefing-chip[data-severity="정상"] {
+  color: var(--ok);
+}
+
+.dash-briefing-text {
+  flex: 1 1 16rem;
+  min-width: 0;
+  text-align: start;
+}
+
+button.dash-briefing-text {
+  background: none;
+  border: none;
+  padding: 0;
+  color: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
 /* --- overview: 먼저 할 일 · 사건 개요 · 날짜별 활동 (F6/F7) --------------------------- */
 
 .dash-todo,
@@ -72,6 +134,7 @@
   min-width: 0;
 }
 
+.dash-briefing h2,
 .dash-todo h2,
 .dash-overview h2,
 .dash-activity h2 {

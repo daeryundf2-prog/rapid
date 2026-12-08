@@ -47,7 +47,7 @@ import { disclosureItems, runWarnings } from "./disclosures";
 import { FamilyOverview } from "./FamilyOverview";
 import { emptyFamilies } from "./familyModel";
 import { categoryBars, keywordRows, reviewSummary, stageRows } from "./model";
-import { ActivityByDate, DashStatus, OverviewFigures, TodoList } from "./Overview";
+import { ActivityByDate, Briefing, DashStatus, OverviewFigures, TodoList } from "./Overview";
 import { type FigureId, isEmptyRun, overviewFigures, type TodoItem, todoItems } from "./overviewModel";
 import { useDashboardData } from "./useDashboardData";
 import "./dashboard.css";
@@ -114,7 +114,7 @@ export function CaseDashboard({ runId }: { runId: string }) {
   const applySaved = useSearchState((s) => s.applySaved);
   const data = useDashboardData(runId);
   const { layout, setCollapsed, setHidden, showAll } = useCardLayout(DEFAULT_COLLAPSED_CARDS);
-  const { detail, completed, summary, tree, review, saved, dashboard, notes, issues } = data;
+  const { detail, completed, summary, tree, review, saved, dashboard, notes, issues, briefing } = data;
   const snapshot = useRunCaseLink(runId);
   const runFinished = Boolean(detail.data) && !isRunActive(detail.data);
   const intake = useCaseIntakeData(runId, snapshot.data, runFinished);
@@ -267,6 +267,19 @@ export function CaseDashboard({ runId }: { runId: string }) {
           </button>
         ) : null}
       </div>
+
+      <Briefing
+        lines={briefing.data?.lines ?? []}
+        ready={runFinished && briefing.data !== undefined}
+        onOpen={(route) =>
+          navigate({
+            runId,
+            collection: route.collection as CollectionId,
+            kind: route.kind,
+            flags: route.flags,
+          })
+        }
+      />
 
       <TodoList
         items={todo}
