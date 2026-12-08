@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { SourceMetadata, SourcePreview } from "../../../api/viewer";
 import type { GridRow } from "../../../contracts/collection";
 import { EMPTY_CATALOG_FOR_TESTS, setCatalog } from "../../flags/catalog";
 import { useGridLocalStore } from "../../grid/adapter";
@@ -130,6 +131,56 @@ describe("MetaView output rows (review nit)", () => {
     const text = document.body.textContent ?? "";
     expect(text).toContain("종류");
     expect(text).not.toContain("아티팩트 유형");
+  });
+});
+
+describe("MetaView directory targets (로그온 세션 흰 화면)", () => {
+  // A 로그온 세션 row points at the evidence root, a directory. runops.build_directory_metadata and
+  // build_directory_preview both send size: null there, though the TS contracts say number.
+  function showDirectory(size: number | null) {
+    const common = {
+      path: "C:/e",
+      name: "e",
+      extension: "",
+      is_directory: true,
+      size,
+      mime_type: "inode/directory",
+    };
+    const metadata = {
+      ...common,
+      modified_at: "2026-01-01T00:00:00Z",
+      created_at: "2026-01-01T00:00:00Z",
+      hashes: {},
+      hash_status: "not-applicable-directory",
+    } as unknown as SourceMetadata;
+    const preview = {
+      ...common,
+      modified_at: 1767225600,
+      preview_type: "directory",
+    } as unknown as SourcePreview;
+    return render(
+      <MetaView
+        target={{ ref: row({}).ref, runId: "r1", sourcePath: "C:/e" }}
+        preview={preview}
+        metadata={metadata}
+        metadataError={null}
+        hashBusy={false}
+        row={row({})}
+        sessionMarks={[]}
+        onComputeHash={() => {}}
+      />,
+    );
+  }
+
+  it("renders a directory whose size is null and leaves the 크기 row out", () => {
+    showDirectory(null);
+    expect(screen.getByText("inode/directory")).toBeTruthy();
+    expect(screen.queryByText("크기")).toBeNull();
+  });
+
+  it("still shows a zero size", () => {
+    showDirectory(0);
+    expect(screen.getByText("0바이트")).toBeTruthy();
   });
 });
 
