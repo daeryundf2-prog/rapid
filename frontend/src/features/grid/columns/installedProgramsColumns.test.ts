@@ -22,6 +22,7 @@ describe("설치 프로그램 (installed-program-summary) grid columns", () => {
       "run_count",
       "publisher",
       "linked_trace_count",
+      "is_system_component",
     ]);
   });
 

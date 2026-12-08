@@ -389,6 +389,8 @@ export const TYPE_FAMILY_COLUMNS: Record<string, { types: readonly string[]; col
       { header: "실행 횟수", keys: ["run_count"], width: 90, number: true },
       { header: "게시자", keys: ["publisher"], width: 200 },
       { header: "연결된 흔적", keys: ["linked_trace_count"], width: 100, number: true },
+      // WHY: off by default; it exists so the default filter on system-component evidence rows can resolve.
+      { header: "시스템 구성요소", keys: ["is_system_component"], width: 90, presets: [] },
     ],
   },
   "browser-visit": {

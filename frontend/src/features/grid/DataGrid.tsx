@@ -64,6 +64,7 @@ import {
   writeStoredFieldColumns,
 } from "./columns/fieldColumns";
 import { ntfsJoinOf } from "./columns/files";
+import { InstalledProgramsSystemToggle } from "./columns/InstalledProgramsSystemToggle";
 import { GridEmpty, GridEmptyFilters, type GridEmptyState } from "./GridEmpty";
 import { ColumnMenu, DocsMatchedToggle, GridFooter, GridToolbar } from "./GridToolbar";
 import {
@@ -124,6 +125,8 @@ const SELECT_COL_WIDTH = 62;
 const HEAD_TOOLS_WIDTH = 0;
 /** The header row is 32px at every density (visual-polish U-V4); rows follow the density. */
 const HEADER_HEIGHT = 32;
+// WHY: the installed-program-summary family's hidden column (artifacts.ts), matching its kindColumn id "d:is_system_component".
+export const INSTALLED_PROGRAMS_SYSTEM_COLUMN = "d:is_system_component";
 const EMPTY_ROWS: GridRow[] = [];
 /** Skeleton rows while the first page loads (review #11). */
 const SKELETON_ROWS = [1, 2, 3, 4, 5, 6, 7, 8];
@@ -302,6 +305,8 @@ export function DataGrid(props: DataGridProps = {}) {
   // A 유형 filter of one artifact-type family (다운로드 · USB · SAM …) picks that family's columns.
   const filterTypes = useFilterStore((s) => s.filters.types);
   const typeFamily = ref.id === "artifacts" ? (artifactTypeFamily(filterTypes) ?? "") : "";
+  // WHY: the installed-program-summary source record's is_system_component field (rapidtriage/artifacts/windows/installed_programs.py) is hidden by default through this one column filter.
+  const installedProgramsFamily = typeFamily === "installed-program-summary";
   // The catalogue (bundled fallback, then the server's) picks family layouts: a new one rebuilds them.
   const catalog = useCatalog();
   // Shared with the tree (same query key): the run's artifact types (exact server values) for the
@@ -487,6 +492,11 @@ export function DataGrid(props: DataGridProps = {}) {
     setVisibility(visibilityFor(columns, preset));
     setPinnedColumns(new Set());
   }, [collectionKey, preset, typeFamily, familyId, catalog]);
+  // WHY: system-component evidence rows hide once per fresh view, never again while the analyst toggles the filter.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: fires once per fresh view of this collection, not on every filter change
+  useEffect(() => {
+    if (installedProgramsFamily) onColumnFilter(INSTALLED_PROGRAMS_SYSTEM_COLUMN, ":", "false");
+  }, [collectionKey, installedProgramsFamily]);
   // 파일 시스템 탐색기: another folder is another listing (focus / selection), same columns.
   const listingKey = `${collectionKey}:${ref.dir ?? ""}:${ref.recursive ? "r" : ""}:${ref.special ?? ""}`;
   // Reset only when the collection (or the explorer folder) changes.
@@ -1405,6 +1415,15 @@ export function DataGrid(props: DataGridProps = {}) {
   const ntfsJoin = ref.id === "files" ? ntfsJoinOf(cq.pageMeta) : null;
   const hintsActive = ref.id === "files" && !cq.isLoading && ntfsJoin === null;
   // X7 / F27: what the auto-hidden uniform / empty columns said, kept in one line above the table.
+  // WHY: the hidden count reads every loaded evidence row, whether or not the filter hides it now.
+  const installedProgramsHiddenCount = installedProgramsFamily
+    ? cq.unfilteredRows.filter(
+        (row) => isRecord(row.fields.details) && row.fields.details.is_system_component === true,
+      ).length
+    : 0;
+  const installedProgramsHidden = (columnFilters ?? []).some(
+    (f) => f.col === INSTALLED_PROGRAMS_SYSTEM_COLUMN && f.op === ":" && f.value === "false",
+  );
   const columnNotes: HiddenColumnNote[] = [];
   for (const [id, reason] of autoHidden) {
     const spec = specById.get(id);
@@ -1648,6 +1667,16 @@ export function DataGrid(props: DataGridProps = {}) {
             다시 시도
           </button>
         </div>
+      ) : null}
+
+      {installedProgramsFamily ? (
+        <InstalledProgramsSystemToggle
+          hiddenCount={installedProgramsHiddenCount}
+          isHidden={installedProgramsHidden}
+          onToggle={() =>
+            onColumnFilter(INSTALLED_PROGRAMS_SYSTEM_COLUMN, ":", installedProgramsHidden ? "" : "false")
+          }
+        />
       ) : null}
 
       <ColumnNote
