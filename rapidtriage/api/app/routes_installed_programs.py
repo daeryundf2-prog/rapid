@@ -4,8 +4,8 @@ traces, computed from a finished run's already-written artifact rows.
 WHY: Follows the routes_user_activity.py pattern -- a pure core join (core/installed_programs.py)
 read by a thin FastAPI route with its own run-output scan cache -- instead of the eager
 WindowsInstalledProgramsSummaryProvider this view used to be served by, which re-parsed the whole
-registry/execution trace a second time per run (evidence: it called collect_cached on both
-providers again at API-serving time, since a run streams provider rows with use_cache=False).
+registry/execution trace a second time per run (evidence: its collect() called collect_cached on
+both providers, and a run streams provider rows with use_cache=False, so nothing was memoized).
 """
 
 from __future__ import annotations
