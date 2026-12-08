@@ -33,6 +33,7 @@ from .windows.browser import WindowsBrowserArtifactsProvider
 from .windows.eventlog import WindowsEventLogProvider
 from .windows.execution import WindowsExecutionProvider
 from .windows.filesystem import WindowsFilesystemProvider
+from .windows.installed_programs import WindowsInstalledProgramsSummaryProvider
 from .windows.media_players import WindowsMediaPlayersProvider
 from .windows.messenger import WindowsMessengerProvider
 from .windows.os_account import WindowsOsAccountProvider
@@ -139,6 +140,9 @@ def _builtin_providers() -> list[object]:
         WindowsFilesystemProvider(),
         WindowsEventLogProvider(),
         WindowsRegistryProvider(),
+        # WHY: joins WindowsRegistryProvider/WindowsExecutionProvider ArtifactRecord output (registry.py:
+        # installed_program_records, execution.py Amcache/Prefetch/UserAssist/BAM rows); listed after both so collect_cached already has them.
+        WindowsInstalledProgramsSummaryProvider(),
         WindowsRemoteAccessProvider(),
         WindowsMessengerProvider(),
         # R5 L1 (communication and media apps)

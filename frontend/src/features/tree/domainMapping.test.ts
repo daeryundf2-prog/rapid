@@ -959,3 +959,15 @@ describe("0-row families fold into 결과 없는 계열 (F24)", () => {
 it("labels thumbcache diagnostic and decoded rows without asserting image recovery", () => {
   expect(artifactTypeLabel("thumbcache-entry")).toBe("썸네일 캐시 항목");
 });
+
+describe("설치 프로그램 (installed-programs view) tree node", () => {
+  it("lists the node under 운영체제·계정 (os), targeting its own provider kind/type", () => {
+    const node = DOMAINS.find((d) => d.id === "os")?.nodes.find((n) => n.id === "os-installed-summary");
+    expect(node?.label).toBe("설치 프로그램");
+    expect(node?.target).toEqual({
+      collection: "artifacts",
+      kind: "windows-installed-programs-summary",
+      types: ["installed-program-summary"],
+    });
+  });
+});

@@ -628,6 +628,12 @@ export const DOMAINS: readonly DomainDef[] = [
         target: a("macos-system", ["macos-launch-agent"]),
       },
       { id: "os-installed", label: "설치 프로그램(Windows)", target: a("windows-system", ["uwp-package"]) },
+      // WHY: registry Uninstall-key source records joined with Amcache/Prefetch/UserAssist/BAM execution traces (rapidtriage/artifacts/windows/installed_programs.py) -- status/risk tags/last run.
+      {
+        id: "os-installed-summary",
+        label: "설치 프로그램",
+        target: a("windows-installed-programs-summary", ["installed-program-summary"]),
+      },
       {
         id: "os-installed-linux",
         label: "설치 패키지·변경 이력(Linux)",
