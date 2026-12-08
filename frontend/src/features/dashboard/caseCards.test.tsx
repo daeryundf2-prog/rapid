@@ -210,7 +210,7 @@ describe("접수 case cards (Q-X1/Q-X3/Q-X4)", () => {
     expect(rows.map((row) => within(row).getAllByRole("rowheader")[0]?.textContent)).toEqual(["E-2", "E-10"]);
     // The hash state reads as shape + word from the integrity seal (F8), the server label as tooltip.
     expect(within(rows[1] as HTMLElement).getByText("불일치")).toBeTruthy();
-    expect(within(rows[0] as HTMLElement).getByText("대조 일치")).toBeTruthy();
+    expect(within(rows[0] as HTMLElement).getByText(/^대조 일치/)).toBeTruthy();
     expect(within(rows[0] as HTMLElement).getByRole("link", { name: "증거 E-2 런 r1 열기" })).toBeTruthy();
     fireEvent.click(within(evidence).getByRole("button", { name: "증거 E-10 런 추가" }));
     expect(useCaseDialogs.getState().open).toBe("run-add");

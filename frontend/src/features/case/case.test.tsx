@@ -320,6 +320,7 @@ describe("case / search commands", () => {
         "case.run.add",
         "case.sample",
         "case.switch",
+        "export.artifact-export",
         "export.case-report",
         "export.open",
         "export.reviewer-bundle",
