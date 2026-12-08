@@ -579,6 +579,10 @@ def default_reviewer_bundle_dir_path(store: RunJobStore, run_id: str) -> Path:
     return default_case_path(store, run_id).with_name("rapidtriage-reviewer-bundle")
 
 
+def default_artifact_export_path(store: RunJobStore, run_id: str) -> Path:
+    return default_case_path(store, run_id).with_name("rapidtriage-artifact-export.xlsx")
+
+
 def extract_tool_preflight(summary: Mapping[str, object]) -> list[object]:
     candidates: list[object] = []
     source = summary.get("source") if isinstance(summary.get("source"), Mapping) else {}

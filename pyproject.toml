@@ -35,6 +35,9 @@ dependencies = [
   # IANA time zone names of the row conditions (tz=Asia/Seoul): Windows ships no
   # zoneinfo database; without it the API answers a Korean 422 suggesting ±HH:MM.
   "tzdata; sys_platform == \"win32\"",
+  # WHY: core/artifact_export.py streams the run-wide artifact export workbook unconditionally
+  # from the always-loaded report routes (routes_reports.py), not a try/except-guarded import.
+  "openpyxl>=3.1",
 ]
 
 [project.optional-dependencies]
