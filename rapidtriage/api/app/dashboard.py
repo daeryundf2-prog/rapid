@@ -167,6 +167,14 @@ def _normalize_partitions(payload: Mapping[str, Any]) -> list[dict[str, Any]]:
     return partitions
 
 
+def _partition_gap_lines(payload: Mapping[str, Any]) -> list[str]:
+    # WHY: unpartitioned sectors can hold evidence bytes a partition-only view never reads.
+    report = payload.get("partition_gap_report")
+    if isinstance(report, Mapping) and isinstance(report.get("lines"), list):
+        return [str(line) for line in report["lines"] if str(line)]
+    return []
+
+
 def build_evidence_source(store: RunJobStore, run_id: str, job: RunJob) -> dict[str, Any]:
     request = job.request
     root = str(getattr(request, "root", "") or "")
@@ -178,6 +186,7 @@ def build_evidence_source(store: RunJobStore, run_id: str, job: RunJob) -> dict[
         "size_bytes": None,
         "partitions": [],
         "selected_partition": None,
+        "partition_gap_lines": [],
     }
     try:
         root_path = Path(root).expanduser()
@@ -211,6 +220,7 @@ def build_evidence_source(store: RunJobStore, run_id: str, job: RunJob) -> dict[
         source["selected_partition"] = next(
             (partition["number"] for partition in partitions if partition["selected"]), None
         )
+        source["partition_gap_lines"] = _partition_gap_lines(payload)
         break
     return source
 

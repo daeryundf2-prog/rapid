@@ -31,6 +31,8 @@ export interface EvidenceSource {
   size_bytes: number | null;
   partitions: EvidencePartition[];
   selected_partition: number | null;
+  /** WHY: Korean lines from the partition-gap check, naming the evidence sectors outside every partition and whether each holds data. */
+  partition_gap_lines: string[];
 }
 
 export interface ExportEntry {
@@ -75,6 +77,7 @@ export function normalizeDashboard(
       size_bytes: typeof source.size_bytes === "number" ? source.size_bytes : null,
       partitions: Array.isArray(source.partitions) ? source.partitions : [],
       selected_partition: source.selected_partition ?? null,
+      partition_gap_lines: Array.isArray(source.partition_gap_lines) ? source.partition_gap_lines : [],
     },
     exports: Array.isArray(raw?.exports) ? raw.exports : [],
   };

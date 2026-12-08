@@ -327,6 +327,7 @@ const evidence: EvidenceSource = {
   image_output: "e01",
   size_bytes: 1024 ** 3,
   selected_partition: 2,
+  partition_gap_lines: [],
   partitions: [
     {
       number: 1,
