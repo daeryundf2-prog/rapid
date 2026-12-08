@@ -37,6 +37,8 @@ export interface CaseEvidence {
   hash_message: string;
   /** WHY: The compared digest may use any of MD5, SHA-1 or SHA-256; null means no comparison was made. */
   hash_compared_algorithm?: "md5" | "sha1" | "sha256" | null;
+  /** WHY: what the match/mismatch compared against: the EWF's own acquisition hash or the examiner's entered value. */
+  hash_reference?: "ewf_embedded" | "user_expected" | null;
   hashes: Partial<Record<"md5" | "sha1" | "sha256", string>>;
   /** When the last hash finished (matched / computed / mismatched / failed), from the audit log. */
   hash_checked_at?: string | null;

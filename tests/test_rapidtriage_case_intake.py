@@ -197,11 +197,16 @@ class CaseIntakeApiTests(unittest.TestCase):
         export = self.temp / "export.zip"
         export.write_bytes(b"PK export bytes")
         md5 = hashlib.md5(export.read_bytes()).hexdigest()
-        # E01: container bytes are not the acquisition (media) hash -> no expected-hash comparison.
+        # WHY: an expected hash on E01 evidence is now accepted and compared with the EWF's decoded
+        # media digest (#9 rework); this synthetic .E01 has no real EWF structure, so the media
+        # stream cannot be decoded and the worker falls back to "computed" (no false comparison
+        # against container bytes).
         e01_expected = self.client.post(url, json={"evidence_number": "E-09", "source_type": "e01",
                                                    "path": str(self.image), "verify_hash": True, "expected_hash": "0" * 32})
-        self.assertEqual(e01_expected.status_code, 422)
-        self.assertIn("획득(매체) 해시", e01_expected.json()["detail"])
+        self.assertEqual(e01_expected.status_code, 201, e01_expected.text)
+        self.client.app.state.case_workspace.join_hash_jobs()
+        e01_rows = {item["evidence_number"]: item for item in self.client.get(url).json()["evidence"]}
+        self.assertEqual(e01_rows["E-09"]["hash_status"], "computed")
         match = self.client.post(url, json={"evidence_number": "E-01", "source_type": "export", "path": str(export),
                                             "verify_hash": True, "expected_hash": md5.upper()})
         self.assertEqual(match.status_code, 201, match.text)
@@ -231,6 +236,89 @@ class CaseIntakeApiTests(unittest.TestCase):
         no_verify = self.client.post(url, json={"evidence_number": "E-05", "source_type": "e01", "path": str(other),
                                                 "expected_hash": md5})
         self.assertEqual(no_verify.status_code, 422)
+
+    def _e01_canned_payload(self, *, embedded: dict, media_digests: dict, media_available: bool = True,
+                            reason: str = "") -> dict:
+        # WHY: a fake pyewf-decoded payload (synthetic digests) stands in for a real EWF handle.
+        return {
+            "digests": {"md5": "c" * 32, "sha1": "c" * 40, "sha256": "c" * 64},
+            "media": {
+                "available": media_available,
+                "reason": reason,
+                "embedded_hashes": embedded,
+                "digests": media_digests,
+                "media_size_bytes": 10,
+            },
+            "source": {"supported_e01_extension": True},
+        }
+
+    def test_evidence_hash_ewf_embedded_hash_matched(self) -> None:
+        # WHY: the EWF's own embedded media hash is compared when the examiner gives no expected value.
+        case = self.create_case()
+        workspace = self.client.app.state.case_workspace
+        url = f"/api/cases/{case['case_id']}/evidence"
+        media_md5 = "a" * 32
+        payload = self._e01_canned_payload(embedded={"md5": media_md5}, media_digests={"md5": media_md5})
+        with patch("rapidtriage.api.app.case_workspace.run_e01_streaming_hash", return_value=payload):
+            added = self.client.post(url, json={
+                "evidence_number": "E-20", "source_type": "e01", "path": str(self.image), "verify_hash": True})
+            self.assertEqual(added.status_code, 201, added.text)
+            workspace.join_hash_jobs()
+        rows = {item["evidence_number"]: item for item in self.client.get(url).json()["evidence"]}
+        row = rows["E-20"]
+        self.assertEqual(row["hash_status"], "matched")
+        self.assertEqual(row["hash_compared_algorithm"], "md5")
+        self.assertEqual(row["hash_reference"], "ewf_embedded")
+        self.assertEqual(row["hashes"]["md5"], media_md5)
+
+    def test_evidence_hash_ewf_embedded_hash_mismatched(self) -> None:
+        case = self.create_case()
+        workspace = self.client.app.state.case_workspace
+        url = f"/api/cases/{case['case_id']}/evidence"
+        payload = self._e01_canned_payload(embedded={"md5": "a" * 32}, media_digests={"md5": "b" * 32})
+        with patch("rapidtriage.api.app.case_workspace.run_e01_streaming_hash", return_value=payload):
+            added = self.client.post(url, json={
+                "evidence_number": "E-21", "source_type": "e01", "path": str(self.image), "verify_hash": True})
+            self.assertEqual(added.status_code, 201, added.text)
+            workspace.join_hash_jobs()
+        rows = {item["evidence_number"]: item for item in self.client.get(url).json()["evidence"]}
+        row = rows["E-21"]
+        self.assertEqual(row["hash_status"], "mismatched")
+        self.assertEqual(row["hash_reference"], "ewf_embedded")
+
+    def test_evidence_hash_ewf_no_embedded_hash_is_computed(self) -> None:
+        case = self.create_case()
+        workspace = self.client.app.state.case_workspace
+        url = f"/api/cases/{case['case_id']}/evidence"
+        payload = self._e01_canned_payload(embedded={}, media_digests={"md5": "b" * 32})
+        with patch("rapidtriage.api.app.case_workspace.run_e01_streaming_hash", return_value=payload):
+            added = self.client.post(url, json={
+                "evidence_number": "E-22", "source_type": "e01", "path": str(self.image), "verify_hash": True})
+            self.assertEqual(added.status_code, 201, added.text)
+            workspace.join_hash_jobs()
+        rows = {item["evidence_number"]: item for item in self.client.get(url).json()["evidence"]}
+        row = rows["E-22"]
+        self.assertEqual(row["hash_status"], "computed")
+        self.assertIsNone(row["hash_reference"])
+
+    def test_evidence_hash_ewf_user_expected_value_compares_media_hash(self) -> None:
+        # WHY: an examiner's expected value on E01 evidence is compared with the decoded media digest.
+        case = self.create_case()
+        workspace = self.client.app.state.case_workspace
+        url = f"/api/cases/{case['case_id']}/evidence"
+        media_sha256 = "d" * 64
+        payload = self._e01_canned_payload(embedded={"md5": "a" * 32}, media_digests={"sha256": media_sha256})
+        with patch("rapidtriage.api.app.case_workspace.run_e01_streaming_hash", return_value=payload):
+            added = self.client.post(url, json={
+                "evidence_number": "E-23", "source_type": "e01", "path": str(self.image), "verify_hash": True,
+                "expected_hash": media_sha256})
+            self.assertEqual(added.status_code, 201, added.text)
+            workspace.join_hash_jobs()
+        rows = {item["evidence_number"]: item for item in self.client.get(url).json()["evidence"]}
+        row = rows["E-23"]
+        self.assertEqual(row["hash_status"], "matched")
+        self.assertEqual(row["hash_reference"], "user_expected")
+        self.assertEqual(row["hash_compared_algorithm"], "sha256")
 
     def test_interrupted_hash_reads_as_interrupted(self) -> None:
         case = self.create_case()

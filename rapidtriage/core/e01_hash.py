@@ -3,7 +3,7 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import time
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from pathlib import Path
 
 from .docs import write_result
@@ -15,10 +15,73 @@ from .e01 import (
     stable_manifest_sha256,
 )
 
+try:
+    import pyewf  # type: ignore[import-not-found]
+except ImportError:  # pragma: no cover - environment dependent
+    pyewf = None
+
 E01_STREAMING_HASH_VERSION = "e01-streaming-full-hash-v1"
 E01_STREAMING_HASH_CHECKPOINT_VERSION = "e01-streaming-hash-checkpoint-v1"
 DEFAULT_E01_HASH_CHUNK_SIZE = 8 * 1024 * 1024
 DEFAULT_E01_HASH_ALGORITHMS = ("sha256", "sha1", "md5")
+# WHY: the EWF acquisition hash covers decoded media bytes, read in one sequential pyewf pass.
+EWF_MEDIA_HASH_CHUNK_SIZE = 8 * 1024 * 1024
+
+
+def compute_ewf_media_hash(
+    segment_paths: Sequence[Path], *, chunk_size: int = EWF_MEDIA_HASH_CHUNK_SIZE
+) -> dict[str, object]:
+    """Decode the EWF media (disk) stream and hash it, alongside the acquisition tool's own embedded hash.
+
+    WHY: an EWF file's embedded MD5/SHA1 covers the decoded evidence bytes, never the on-disk
+    container/segment bytes, so it can only be compared against a digest of this decoded stream.
+    """
+    if pyewf is None:
+        return {
+            "available": False,
+            "reason": "pyewf is not installed; cannot decode the EWF media stream",
+            "embedded_hashes": {},
+            "digests": {},
+            "media_size_bytes": 0,
+        }
+    try:
+        filenames = pyewf.glob(str(segment_paths[0]))
+        handle = pyewf.handle()
+        handle.open(filenames)
+    except Exception as exc:
+        return {
+            "available": False,
+            "reason": f"EWF 이미지를 열 수 없어 매체 해시를 계산하지 못했습니다: {exc}",
+            "embedded_hashes": {},
+            "digests": {},
+            "media_size_bytes": 0,
+        }
+    try:
+        raw_hash_values = dict(handle.get_hash_values() or {})
+        embedded_hashes = {
+            str(name).lower(): str(value).lower() for name, value in raw_hash_values.items() if value
+        }
+        media_size = int(handle.get_media_size())
+        hashers = {name: hashlib.new(name) for name in DEFAULT_E01_HASH_ALGORITHMS}
+        bytes_read = 0
+        while bytes_read < media_size:
+            chunk = handle.read(min(chunk_size, media_size - bytes_read))
+            if not chunk:
+                break
+            for hasher in hashers.values():
+                hasher.update(chunk)
+            bytes_read += len(chunk)
+        digests = {name: hasher.hexdigest() for name, hasher in hashers.items()}
+    finally:
+        handle.close()
+    return {
+        "available": True,
+        "reason": "",
+        "embedded_hashes": embedded_hashes,
+        "digests": digests,
+        "media_size_bytes": media_size,
+        "bytes_hashed": bytes_read,
+    }
 
 
 class E01StreamingHashError(ValueError):
@@ -119,6 +182,13 @@ def run_e01_streaming_hash(
     )
     duration = time.perf_counter() - started
     digest_rows = {name: hasher.hexdigest() for name, hasher in hashers.items()}
+    media = compute_ewf_media_hash(segment_paths) if is_e01 else {
+        "available": False,
+        "reason": "not an EWF image",
+        "embedded_hashes": {},
+        "digests": {},
+        "media_size_bytes": 0,
+    }
     payload_core: dict[str, object] = {
         "command": "e01-streaming-hash",
         "profile_version": E01_STREAMING_HASH_VERSION,
@@ -155,6 +225,7 @@ def run_e01_streaming_hash(
         },
         "algorithms": list(normalized_algorithms),
         "digests": digest_rows,
+        "media": media,
         "segment_digests": segment_rows,
         "segment_set_size_bytes": segment_set_size,
         "bytes_hashed": bytes_hashed,

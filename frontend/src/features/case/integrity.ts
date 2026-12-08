@@ -62,7 +62,13 @@ export function itemSeal(item: CaseEvidence): SealKind {
 
 export function itemSealWord(item: CaseEvidence): string {
   if (!isHashable(item)) return item.size_bytes === null ? "해당 없음 (폴더)" : "해당 없음";
-  return ITEM_WORD[item.hash_status] ?? item.hash_status_label ?? item.hash_status;
+  const word = ITEM_WORD[item.hash_status] ?? item.hash_status_label ?? item.hash_status;
+  // WHY: a match names the digest reference it was checked against; a mismatch stays plain.
+  if (item.hash_status === "matched") {
+    const reference = referenceLabel(item);
+    return reference ? `${word} · ${reference}` : word;
+  }
+  return word;
 }
 
 /**
@@ -99,6 +105,23 @@ export function comparedAlgorithm(item: CaseEvidence): "md5" | "sha1" | "sha256"
   if (item.hash_compared_algorithm) return item.hash_compared_algorithm;
   // Older or partial payloads may omit the expected value (or the digests).
   return EXPECTED_LENGTH[(item.hash_expected ?? "").length];
+}
+
+/** WHY: a match/mismatch names which digest reference it compared (the EWF's embedded hash or the examiner's entered value); undefined before a hash finishes, and older payloads default to "user_expected". */
+export function comparedReference(item: CaseEvidence): "ewf_embedded" | "user_expected" | undefined {
+  if (item.hash_status !== "matched" && item.hash_status !== "mismatched") return undefined;
+  return item.hash_reference ?? "user_expected";
+}
+
+/** WHY: plain Korean for the digest reference a match compared ("E01 내장 MD5" / "입력한 기대값"; "" when none). */
+export function referenceLabel(item: CaseEvidence): string {
+  const reference = comparedReference(item);
+  if (!reference) return "";
+  if (reference === "ewf_embedded") {
+    const algorithm = comparedAlgorithm(item);
+    return algorithm ? `E01 내장 ${digestLabel(algorithm)}` : "E01 내장 해시";
+  }
+  return "입력한 기대값";
 }
 
 /** First 8 hex characters of the digest the match compared (its computed value, else the expected one). */
