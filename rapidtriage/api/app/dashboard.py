@@ -35,8 +35,8 @@ from .helpers import (
     get_output_path,
     job_output_dir,
 )
-from .triage_flags import tree_flags_section
 from .tree import build_run_issues
+from .triage_flags import tree_flags_section
 
 CASE_NOTES_FILE_NAME = "rapidtriage-case-notes.json"
 CASE_NOTES_PROFILE = "rapidtriage-case-notes-v1"

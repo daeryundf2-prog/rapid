@@ -22,15 +22,15 @@ from .. import __version__
 from .hash_cache import compute_hashes_fresh
 
 __all__ = [
-    "ARTIFACT_EXPORT_VERSION",
     "ARTIFACT_EXPORT_MANIFEST_NAME",
+    "ARTIFACT_EXPORT_VERSION",
     "COVER_SHEET_NAME",
     "MAX_SHEET_DATA_ROWS",
     "ArtifactTypeSource",
     "artifact_type_label",
     "build_artifact_export_workbook",
-    "infer_header_pairs",
     "build_cover_fields",
+    "infer_header_pairs",
     "unique_sheet_title",
     "write_artifact_export_manifest",
 ]
@@ -110,7 +110,7 @@ class ArtifactTypeSource:
     total (used for the title's "N건" count and to size sheet continuations).
     """
 
-    __slots__ = ("type_id", "rows", "row_count", "header_pairs")
+    __slots__ = ("header_pairs", "row_count", "rows", "type_id")
 
     def __init__(
         self,
@@ -138,7 +138,7 @@ def build_cover_fields(
 ) -> dict[str, object]:
     """The 표지 sheet's labeled fields (document number, scope, time basis, tool version...)."""
     document_number = hashlib.sha256(
-        f"{case_id or run_id}|{run_id}|{generated_at}".encode("utf-8")
+        f"{case_id or run_id}|{run_id}|{generated_at}".encode()
     ).hexdigest()[:12].upper()
     return {
         "문서번호": document_number,

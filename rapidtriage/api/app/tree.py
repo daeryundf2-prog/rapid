@@ -41,8 +41,6 @@ from ...core.run.plan import plan_counts_brief
 from .analyses import ANALYSIS_RUNNER
 from .artifact_filter import record_field_value
 from .derived import tree_derived_node
-from .routes_installed_programs import tree_installed_programs_node
-from .routes_user_activity import tree_user_activity_node
 from .helpers import (
     default_case_path,
     enrich_summary_counts,
@@ -53,6 +51,8 @@ from .helpers import (
 )
 from .json_rows import JsonLayoutError, file_revision, large_output_index
 from .jsonl_records import iter_artifact_records, jsonl_records_path
+from .routes_installed_programs import tree_installed_programs_node
+from .routes_user_activity import tree_user_activity_node
 from .triage_flags import kind_flag_counts, tree_flags_section
 
 SUMMARY_SCAN_BYTES = 65536

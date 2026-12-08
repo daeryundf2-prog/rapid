@@ -19,7 +19,6 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from pathlib import Path
 
 # WHY: same remote-control product keys matched against file paths in
 # rapidtriage/artifacts/windows/system.py (REMOTE_CONTROL_PRODUCTS), reused instead of a new list.
@@ -203,8 +202,7 @@ def build_installed_program_rows(
         for index in indexes:
             count, stamp = _execution_run_count_and_last_run(execution_rows[index])
             run_count += count
-            if stamp > last_run:
-                last_run = stamp
+            last_run = max(last_run, stamp)
         return run_count, last_run
 
     programs: list[InstalledProgramRow] = []
