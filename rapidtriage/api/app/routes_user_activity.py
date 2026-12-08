@@ -9,6 +9,9 @@ columns rather than the derived tables' value/count schema.
 
 from __future__ import annotations
 
+import threading
+from pathlib import Path
+
 from fastapi import APIRouter, HTTPException, Query
 
 from ...core.jobs import RunJobStore
@@ -27,8 +30,40 @@ from .jsonl_records import iter_artifact_records
 ACCOUNT_KIND = "windows-os-account"
 
 
+# WHY: one scan of a large run's artifact evidence took tens of seconds, and /tree asks on every load.
+_ACTIVITY_CACHE: dict[str, tuple[tuple[tuple[str, int, int], ...], list[ActivityRow], dict[str, str]]] = {}
+_ACTIVITY_CACHE_LOCK = threading.Lock()
+_ACTIVITY_CACHE_MAX = 4
+
+
+def _output_signature(store: RunJobStore, run_id: str) -> tuple[tuple[str, int, int], ...]:
+    signature: list[tuple[str, int, int]] = []
+    for kind in (ACCOUNT_KIND, *ARTIFACT_ACTION_MAP):
+        try:
+            stat = Path(get_output_path(store, run_id, f"artifacts_{kind}")).stat()
+        except (HTTPException, OSError, TypeError):
+            continue
+        signature.append((kind, stat.st_mtime_ns, stat.st_size))
+    return tuple(signature)
+
+
 def _activity_rows(store: RunJobStore, run_id: str) -> tuple[list[ActivityRow], dict[str, str]]:
     """Every classifiable row of the run's known artifact kinds, plus the run's SID->name map."""
+    signature = _output_signature(store, run_id)
+    with _ACTIVITY_CACHE_LOCK:
+        cached = _ACTIVITY_CACHE.get(run_id)
+        if cached is not None and cached[0] == signature:
+            return cached[1], cached[2]
+    activity_rows, sid_name_map = _scan_activity_rows(store, run_id)
+    with _ACTIVITY_CACHE_LOCK:
+        _ACTIVITY_CACHE.pop(run_id, None)
+        while len(_ACTIVITY_CACHE) >= _ACTIVITY_CACHE_MAX:
+            _ACTIVITY_CACHE.pop(next(iter(_ACTIVITY_CACHE)))
+        _ACTIVITY_CACHE[run_id] = (signature, activity_rows, sid_name_map)
+    return activity_rows, sid_name_map
+
+
+def _scan_activity_rows(store: RunJobStore, run_id: str) -> tuple[list[ActivityRow], dict[str, str]]:
     account_rows: list[dict[str, object]] = []
     try:
         account_payload = get_named_output(store, run_id, f"artifacts_{ACCOUNT_KIND}")

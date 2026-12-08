@@ -12,6 +12,7 @@ import {
   userCellTooltip,
 } from "../grid/columns/userActivityColumns";
 import { fetchUserActivityRows, fetchUserActivitySummary, userActivitySummaryKey } from "./api";
+import "../derived/derived.css";
 
 function errorText(error: unknown): string {
   if (error instanceof ApiError) return error.message;
