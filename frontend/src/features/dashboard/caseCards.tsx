@@ -18,6 +18,7 @@ import {
   listCaseNotes,
   type ProcessingSnapshot,
   type RunProblems,
+  type UnanalyzedSummary,
 } from "../../api/cases";
 import { CommandButton } from "../../commands/CommandButton";
 import { StatusBadge } from "../../components/Badge";
@@ -352,6 +353,24 @@ export function ProblemsCard({ runId, problems }: { runId: string; problems: Run
           >
             전체 보기
           </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+// WHY: mirrors the run_problems.py unanalyzed schema (reason_id, label_ko, count, missing_ko) as-is.
+export function UnanalyzedCard({ unanalyzed }: { unanalyzed: UnanalyzedSummary }) {
+  if (unanalyzed.total === 0) {
+    return <CardEmpty title="분석 못 한 데이터 없음">읽지 못한 데이터가 기록되지 않았습니다.</CardEmpty>;
+  }
+  return (
+    <ul className="dash-unanalyzed" aria-label="분석 못 한 데이터 사유별" data-testid="unanalyzed">
+      {unanalyzed.groups.map((group) => (
+        <li key={group.reason_id} className="dash-unanalyzed-row">
+          <span className="dash-problem-label">{group.label_ko}</span>{" "}
+          <span className="badge muted">{n(group.count)}건</span>{" "}
+          <span className="dash-note">없는 것: {group.missing_ko}</span>
         </li>
       ))}
     </ul>

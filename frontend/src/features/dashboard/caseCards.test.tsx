@@ -7,7 +7,7 @@ import { resetAppStore } from "../../state/store";
 import { registerCaseCommands } from "../case/commands";
 import { useCaseDialogs } from "../case/dialogs";
 import { mockFetch, type RecordedCall, renderWithQuery } from "../case/testUtils";
-import { CaseDashboard } from "./CaseDashboard";
+import { CaseDashboard, DEFAULT_COLLAPSED_CARDS } from "./CaseDashboard";
 
 const run = {
   run_id: "r1",
@@ -109,6 +109,24 @@ const problems = {
       })),
     },
   ],
+  unanalyzed: {
+    total: 10,
+    groups: [
+      {
+        reason_id: "parser-partial",
+        label_ko: "일부만 해석한 파서",
+        count: 3,
+        missing_ko: "건너뛴 항목 해석",
+      },
+      {
+        reason_id: "parser-error-corrupt",
+        label_ko: "파서 오류 - 파일 손상·형식 불일치",
+        count: 6,
+        missing_ko: "손상 복구·전용 도구",
+      },
+      { reason_id: "doc-encrypted", label_ko: "암호 걸린 문서", count: 1, missing_ko: "문서 암호" },
+    ],
+  },
 };
 
 let notes = {
@@ -311,5 +329,23 @@ describe("접수 case cards (Q-X1/Q-X3/Q-X4)", () => {
     ).toBeTruthy();
     await waitFor(() => expect(within(cardOf("처리 문제")).getByText("수집된 행 없음")).toBeTruthy());
     expect(screen.queryByTestId("case-crumb")).toBeNull();
+  });
+
+  it("shows 분석 못 한 데이터 folded by default (unlike 처리 문제) and lists each reason with its missing piece", async () => {
+    expect(DEFAULT_COLLAPSED_CARDS).toContain("unanalyzed");
+    expect(DEFAULT_COLLAPSED_CARDS).not.toContain("problems");
+    const { calls } = mockFetch(routes(true));
+    renderWithQuery(<CaseDashboard runId="r1" />);
+    const card = await waitFor(() => cardOf("분석 못 한 데이터"));
+    expect(within(card).getByText("10건")).toBeTruthy();
+    await waitFor(() => expect(within(card).getByTestId("unanalyzed")).toBeTruthy());
+    const list = within(card).getByTestId("unanalyzed");
+    expect(within(list).getByText("일부만 해석한 파서")).toBeTruthy();
+    expect(within(list).getByText("없는 것: 건너뛴 항목 해석")).toBeTruthy();
+    expect(within(list).getByText("파서 오류 - 파일 손상·형식 불일치")).toBeTruthy();
+    expect(within(list).getByText("없는 것: 손상 복구·전용 도구")).toBeTruthy();
+    expect(within(list).getByText("암호 걸린 문서")).toBeTruthy();
+    expect(within(list).getByText("없는 것: 문서 암호")).toBeTruthy();
+    expect(calls.some((call) => call.url === "/api/runs/r1/problems?limit=20")).toBe(true);
   });
 });

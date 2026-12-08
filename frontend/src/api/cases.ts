@@ -148,12 +148,25 @@ export interface ProblemGroup {
   items: ProblemItem[];
 }
 
+export interface UnanalyzedGroup {
+  reason_id: string;
+  label_ko: string;
+  count: number;
+  missing_ko: string;
+}
+
+export interface UnanalyzedSummary {
+  total: number;
+  groups: UnanalyzedGroup[];
+}
+
 export interface RunProblems {
   run_id: string;
   total: number;
   by_level: Record<string, number>;
   limit: number;
   groups: ProblemGroup[];
+  unanalyzed?: UnanalyzedSummary;
 }
 
 export interface CaseNote {
@@ -320,6 +333,7 @@ export async function getRunProblems(
     by_level: raw?.by_level ?? {},
     limit: raw?.limit ?? options.limit ?? 20,
     groups,
+    unanalyzed: raw?.unanalyzed,
   };
 }
 
