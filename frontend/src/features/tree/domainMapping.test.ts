@@ -961,13 +961,10 @@ it("labels thumbcache diagnostic and decoded rows without asserting image recove
 });
 
 describe("설치 프로그램 (installed-programs view) tree node", () => {
-  it("lists the node under 운영체제·계정 (os), targeting its own provider kind/type", () => {
-    const node = DOMAINS.find((d) => d.id === "os")?.nodes.find((n) => n.id === "os-installed-summary");
+  it("lists its own domain, targeting the API-derived installed-programs collection", () => {
+    const domain = DOMAINS.find((d) => d.id === "installed-programs");
+    const node = domain?.nodes.find((n) => n.id === "installed-programs");
     expect(node?.label).toBe("설치 프로그램");
-    expect(node?.target).toEqual({
-      collection: "artifacts",
-      kind: "windows-installed-programs-summary",
-      types: ["installed-program-summary"],
-    });
+    expect(node?.target).toEqual({ collection: "installed-programs" });
   });
 });

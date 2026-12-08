@@ -475,6 +475,15 @@ export const DOMAINS: readonly DomainDef[] = [
     nodes: [...USER_ACTIVITY_CATEGORY_NODES],
   },
   {
+    // WHY: registry Uninstall-key artifact rows joined with execution traces (core/installed_programs.py), its own pane.
+    id: "installed-programs",
+    label: "설치 프로그램",
+    icon: "link",
+    nodes: [
+      { id: "installed-programs", label: "설치 프로그램", target: { collection: "installed-programs" } },
+    ],
+  },
+  {
     id: "os",
     label: "운영체제·계정",
     icon: "cpu",
@@ -628,12 +637,6 @@ export const DOMAINS: readonly DomainDef[] = [
         target: a("macos-system", ["macos-launch-agent"]),
       },
       { id: "os-installed", label: "설치 프로그램(Windows)", target: a("windows-system", ["uwp-package"]) },
-      // WHY: registry Uninstall-key source records joined with Amcache/Prefetch/UserAssist/BAM execution traces (rapidtriage/artifacts/windows/installed_programs.py) -- status/risk tags/last run.
-      {
-        id: "os-installed-summary",
-        label: "설치 프로그램",
-        target: a("windows-installed-programs-summary", ["installed-program-summary"]),
-      },
       {
         id: "os-installed-linux",
         label: "설치 패키지·변경 이력(Linux)",

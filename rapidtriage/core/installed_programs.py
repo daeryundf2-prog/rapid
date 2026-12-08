@@ -1,5 +1,10 @@
 """설치 프로그램 (installed-programs) reference view.
 
+WHY: the pure join/classification core, read by an API-time route (api/app/routes_installed_programs.py)
+the same way core/user_activity.py is read by routes_user_activity.py, instead of an eager artifact
+provider that re-parsed the whole registry/execution trace a second time per run (evidence: the removed
+WindowsInstalledProgramsSummaryProvider called collect_cached on both providers again at API-serving time).
+
 Joins registry Uninstall-key program rows (``windows-installed-program`` /
 ``registry-install-state`` ``ArtifactRecord.details``, see
 rapidtriage/artifacts/windows/registry.py:installed_program_records) with execution-trace
@@ -15,11 +20,6 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-
-from ...core.models import ArtifactRecord
-from ...core.triage_rules.antiforensics import INSTALL_TYPES, TRACE_TYPES
-
-PARSER_VERSION = "installed-programs-view-v1"
 
 # WHY: same remote-control product keys matched against file paths in
 # rapidtriage/artifacts/windows/system.py (REMOTE_CONTROL_PRODUCTS), reused instead of a new list.
@@ -283,60 +283,30 @@ def hidden_system_component_count(rows: Iterable[InstalledProgramRow]) -> int:
     return sum(1 for row in rows if row.is_system_component)
 
 
-def build_installed_program_summary_records(
-    registry_records: Iterable[object],
-    execution_records: Iterable[object],
-    *,
-    root: Path,
-) -> Iterable[ArtifactRecord]:
-    """``ArtifactRecord`` rows (``installed-program-summary``) from already-collected
-    ``windows-registry``/``windows-execution`` provider output, filtered to the row kinds
-    ``build_installed_program_rows`` understands (``INSTALL_TYPES``/``TRACE_TYPES``)."""
-    registry_rows = [record.details for record in registry_records if record.artifact_type in INSTALL_TYPES]
-    execution_rows = [
-        {**record.details, "artifact_type": record.artifact_type}
-        for record in execution_records
-        if record.artifact_type in TRACE_TYPES
-    ]
-    for row in build_installed_program_rows(registry_rows, execution_rows):
-        details = row.as_dict()
-        yield ArtifactRecord(
-            provider=WindowsInstalledProgramsSummaryProvider.name,
-            artifact_type="installed-program-summary",
-            path=str(root.resolve()),
-            supported=True,
-            details={
-                "parser": "windows-installed-programs-view",
-                "parser_version": PARSER_VERSION,
-                "coverage_status": "derived-aggregate",
-                "reportability": "triage",
-                "source_format": "registry-uninstall+execution-trace-join",
-                **details,
-                "risk_flags": details["risk_tags"],
-                "raw_preview": f"{details['name']} ({details['status']}, {details['match_basis']})",
-            },
-        )
+def build_installed_program_summary(
+    rows: Sequence[InstalledProgramRow], *, include_system: bool = False
+) -> dict[str, object]:
+    """{total, hidden_system_component_count, status_counts, risk_tag_counts} over ``rows``
+    (``include_system=False`` drops system-component rows from the counts, matching the view's
+    hidden-by-default default; ``hidden_system_component_count`` always counts every row)."""
+    visible = rows if include_system else [row for row in rows if not row.is_system_component]
+    status_counts: dict[str, int] = {}
+    for row in visible:
+        status_counts[row.status] = status_counts.get(row.status, 0) + 1
+    risk_tag_counts: dict[str, int] = {}
+    for row in visible:
+        for tag in row.risk_tags:
+            risk_tag_counts[tag] = risk_tag_counts.get(tag, 0) + 1
+    return {
+        "total": len(visible),
+        "hidden_system_component_count": hidden_system_component_count(rows),
+        "status_counts": [{"status": status, "count": count} for status, count in status_counts.items()],
+        "risk_tag_counts": [{"tag": tag, "count": count} for tag, count in risk_tag_counts.items()],
+    }
 
 
-class WindowsInstalledProgramsSummaryProvider:
-    """설치 프로그램 view: one row per program, joining registry Uninstall-key rows with
-    execution-trace rows collected by ``WindowsRegistryProvider``/``WindowsExecutionProvider``."""
-
-    name = "windows-installed-programs-summary"
-    collector_kind = "windows-installed-programs-summary"
-    description = "설치 프로그램 reference view: registry install state joined with execution traces"
-    target_platform = "windows"
-
-    def supported(self) -> bool:
-        return True
-
-    def collect(self, root: Path) -> Iterable[ArtifactRecord]:
-        # WHY: reuses the already-collected registry/execution ArtifactRecord rows (collect_cached
-        # memoizes by provider kind + root) instead of re-implementing hive/Amcache/Prefetch parsing here.
-        from .. import collect_cached
-        from .execution import WindowsExecutionProvider
-        from .registry import WindowsRegistryProvider
-
-        registry_records = collect_cached(WindowsRegistryProvider(), root)
-        execution_records = collect_cached(WindowsExecutionProvider(), root)
-        yield from build_installed_program_summary_records(registry_records, execution_records, root=root)
+def filter_installed_program_rows(
+    rows: Sequence[InstalledProgramRow], *, include_system: bool = False
+) -> list[InstalledProgramRow]:
+    """``rows`` with system-component rows left out unless ``include_system`` is set (grid paging)."""
+    return list(rows) if include_system else [row for row in rows if not row.is_system_component]

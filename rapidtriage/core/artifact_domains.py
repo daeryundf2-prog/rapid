@@ -61,8 +61,6 @@ ARTIFACT_DOMAIN_TABLE: tuple[tuple[str, str, tuple[str, ...] | None], ...] = (
     ("mobile", "mobile-export", None),
     ("mobile", "android-apk", None),
     ("devices", "windows-remote-access", None),
-    # WHY: new installed-programs join provider (artifacts/windows/installed_programs.py); same 'os' domain as windows-installed-program.
-    ("os", "windows-installed-programs-summary", None),
     ("memory", "memory-volatility", None),
     ("memory", "kakaotalk-memory", None),
     # --- type routing -----------------------------------------------------

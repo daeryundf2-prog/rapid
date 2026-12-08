@@ -1,11 +1,11 @@
 """Synthetic (no real case data) registry/execution rows for the 설치 프로그램 (installed-programs)
-reference view: rapidtriage/artifacts/windows/installed_programs.py."""
+reference view: rapidtriage/core/installed_programs.py."""
 
 from __future__ import annotations
 
 import unittest
 
-from rapidtriage.artifacts.windows.installed_programs import (
+from rapidtriage.core.installed_programs import (
     MATCH_EXACT_PATH,
     MATCH_NAME_ONLY,
     MATCH_NONE,

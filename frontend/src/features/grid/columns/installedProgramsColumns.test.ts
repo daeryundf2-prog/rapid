@@ -1,17 +1,10 @@
 import { describe, expect, it } from "vitest";
+import { INSTALLED_PROGRAMS_COLUMNS } from "./installedProgramsColumns";
 
-import { artifactTypeFamily, TYPE_FAMILY_COLUMNS } from "./artifacts";
-
-describe("설치 프로그램 (installed-program-summary) grid columns", () => {
-  it("resolves to its own type family", () => {
-    expect(artifactTypeFamily(["installed-program-summary"])).toBe("installed-program-summary");
-  });
-
-  it("matches rapidtriage/artifacts/windows/installed_programs.py InstalledProgramRow.as_dict() keys", () => {
-    const family = TYPE_FAMILY_COLUMNS["installed-program-summary"];
-    expect(family?.types).toEqual(["installed-program-summary"]);
-    const keys = family?.columns.map((c) => c.keys[0]);
-    expect(keys).toEqual([
+describe("설치 프로그램 (installed-programs) pane columns", () => {
+  it("matches core/installed_programs.py InstalledProgramRow.as_dict() keys", () => {
+    const ids = INSTALLED_PROGRAMS_COLUMNS.map((c) => c.id);
+    expect(ids).toEqual([
       "name",
       "risk_tags",
       "category",
@@ -22,15 +15,28 @@ describe("설치 프로그램 (installed-program-summary) grid columns", () => {
       "run_count",
       "publisher",
       "linked_trace_count",
-      "is_system_component",
     ]);
   });
 
-  it("risk_tags and linked_trace_count read as an unsortable list / a number", () => {
-    const columns = TYPE_FAMILY_COLUMNS["installed-program-summary"]?.columns ?? [];
-    const riskTags = columns.find((c) => c.keys[0] === "risk_tags");
-    const runCount = columns.find((c) => c.keys[0] === "run_count");
-    expect(riskTags?.list).toBe(true);
+  it("formats risk_tags as a joined list and run_count as a plain number", () => {
+    const riskTags = INSTALLED_PROGRAMS_COLUMNS.find((c) => c.id === "risk_tags");
+    const runCount = INSTALLED_PROGRAMS_COLUMNS.find((c) => c.id === "run_count");
+    const row = {
+      name: "AnyDesk",
+      publisher: "AnyDesk Software GmbH",
+      category: "기타",
+      status: "설치됨",
+      install_time: "",
+      uninstall_time: "",
+      last_run: "",
+      run_count: 3,
+      risk_tags: ["외부 접속·파일 전송 가능"],
+      is_system_component: false,
+      linked_trace_count: 1,
+      match_basis: "exact-path",
+    };
+    expect(riskTags?.text(row, "UTC")).toBe("외부 접속·파일 전송 가능");
+    expect(runCount?.text(row, "UTC")).toBe("3");
     expect(runCount?.number).toBe(true);
   });
 });

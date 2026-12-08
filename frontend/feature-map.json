@@ -7879,6 +7879,28 @@
       "api": [],
       "context": "features/filters/ConditionSections.tsx#IncidentRange"
     },
+    "installed-programs-grid": {
+      "label": "설치 프로그램 표",
+      "kind": "panel",
+      "selector": {
+        "testId": "installed-programs-grid"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "features/installed-programs/InstalledProgramsPane.tsx#InstalledProgramsPane"
+    },
+    "installed-programs-pane": {
+      "label": "installed-programs-pane",
+      "kind": "panel",
+      "selector": {
+        "testId": "installed-programs-pane"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "features/installed-programs/InstalledProgramsPane.tsx#InstalledProgramsPane"
+    },
     "installed-programs-system-toggle": {
       "label": "installed-programs-system-toggle",
       "kind": "action",

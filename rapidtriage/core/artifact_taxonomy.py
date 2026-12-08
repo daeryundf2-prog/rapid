@@ -97,8 +97,6 @@ KNOWN_DYNAMIC_ARTIFACT_TYPES = {
     "windows-os-version",
     "windows-profile-list-entry",
     "windows-installed-program",
-    # WHY: new artifact_type produced by WindowsInstalledProgramsSummaryProvider (artifacts/windows/installed_programs.py).
-    "installed-program-summary",
     "shellbag-entry",
     "shellbag-hive-summary",
     "windows-sam-account",

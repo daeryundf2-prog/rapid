@@ -25,6 +25,9 @@ const DerivedPane = lazyFeature(() => import("../features/derived/DerivedPane").
 const UserActivityPane = lazyFeature(() =>
   import("../features/user-activity/UserActivityPane").then((m) => m.UserActivityPane),
 );
+const InstalledProgramsPane = lazyFeature(() =>
+  import("../features/installed-programs/InstalledProgramsPane").then((m) => m.InstalledProgramsPane),
+);
 const RegistryExplorer = lazyFeature(() =>
   import("../features/explorers/RegistryExplorer").then((m) => m.RegistryExplorer),
 );
@@ -85,6 +88,8 @@ function GridSlot() {
   if (route.runId && route.collection === "derived") return <DerivedPane />;
   // WHY: 사용자 행위 rows span several artifact kinds (core/user_activity.py), its own pane.
   if (route.runId && route.collection === "user-activity") return <UserActivityPane />;
+  // WHY: 설치 프로그램 rows join registry/execution evidence (core/installed_programs.py), its own pane.
+  if (route.runId && route.collection === "installed-programs") return <InstalledProgramsPane />;
   // 레지스트리 탐색기 (r4 §2.2): hive → key tree + value table, its own pane.
   if (route.runId && route.collection === "registry") return <RegistryExplorer />;
   if (route.runId && route.collection === "process") return <ProcessPage />;

@@ -29,6 +29,8 @@ const BASE_COLLECTIONS: Record<CollectionId, CollectionDef> = {
   derived: { ...intakeCollection, id: "derived", label: "통합 보기" },
   // WHY: 사용자 행위 rows span several artifact kinds, so it is its own pane, not the DataGrid.
   "user-activity": { ...intakeCollection, id: "user-activity", label: "사용자 행위" },
+  // WHY: 설치 프로그램 artifact rows join two run outputs, so it is its own pane, not the DataGrid.
+  "installed-programs": { ...intakeCollection, id: "installed-programs", label: "설치 프로그램" },
   // 레지스트리 탐색기 is its own pane (features/explorers/RegistryExplorer), not the DataGrid.
   registry: { ...intakeCollection, id: "registry", label: "레지스트리 탐색기" },
 };

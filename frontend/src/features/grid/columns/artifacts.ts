@@ -375,24 +375,6 @@ const OS_ACCOUNT_COLUMNS: KindColumnDef[] = [
  * selects types of one family only (tree nodes such as 다운로드 · USB · SAM 계정 · 예약 작업).
  */
 export const TYPE_FAMILY_COLUMNS: Record<string, { types: readonly string[]; columns: KindColumnDef[] }> = {
-  // WHY: columns match rapidtriage/artifacts/windows/installed_programs.py InstalledProgramRow.as_dict() keys.
-  "installed-program-summary": {
-    types: ["installed-program-summary"],
-    columns: [
-      { header: "이름", keys: ["name"], width: 220 },
-      { header: "위험 태그", keys: ["risk_tags"], width: 240, list: true },
-      { header: "범주", keys: ["category"], width: 120 },
-      { header: "상태", keys: ["status"], width: 90 },
-      { header: "설치 시각", keys: ["install_time"], width: 170, time: true },
-      { header: "제거 시각", keys: ["uninstall_time"], width: 170, time: true },
-      { header: "마지막 실행", keys: ["last_run"], width: 170, time: true },
-      { header: "실행 횟수", keys: ["run_count"], width: 90, number: true },
-      { header: "게시자", keys: ["publisher"], width: 200 },
-      { header: "연결된 흔적", keys: ["linked_trace_count"], width: 100, number: true },
-      // WHY: off by default; it exists so the default filter on system-component evidence rows can resolve.
-      { header: "시스템 구성요소", keys: ["is_system_component"], width: 90, presets: [] },
-    ],
-  },
   "browser-visit": {
     types: ["browser-visit", "browser-history"],
     columns: [

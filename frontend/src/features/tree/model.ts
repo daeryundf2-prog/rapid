@@ -394,6 +394,7 @@ export const NO_DERIVED_REASON =
 
 /** WHY: reason shown when a category node has no matching artifact rows in this run. */
 export const NO_USER_ACTIVITY_REASON = "이 런에 해당 행위 범주의 아티팩트 행이 없습니다";
+export const NO_INSTALLED_PROGRAMS_REASON = "이 런에 설치 프로그램 증거 행이 없습니다";
 
 /** U-F7 reason of an analysis node that never ran. */
 export const NEVER_RAN_REASON = "분석 안 됨 — 처리 단계에서 실행하면 결과가 여기에 나타납니다";
@@ -621,6 +622,14 @@ export function domainNodeCount(target: DomainTarget, input: TreeModelInput): Do
     return node
       ? known(node.count, true, NO_USER_ACTIVITY_REASON)
       : { count: 0, disabledReason: NO_USER_ACTIVITY_REASON };
+  }
+  if (target.collection === "installed-programs") {
+    // WHY: a flat API-derived artifact grid (`/tree` node `installed-programs`), unlike user-activity's per-category nodes.
+    if (!tree) return { count: undefined };
+    const node = findServerNode(tree, "installed-programs");
+    return node
+      ? known(node.count, true, NO_INSTALLED_PROGRAMS_REASON)
+      : { count: 0, disabledReason: NO_INSTALLED_PROGRAMS_REASON };
   }
   if (target.collection === "files" && target.fileScope && !target.fileCategory) {
     if (!tree) return { count: undefined };

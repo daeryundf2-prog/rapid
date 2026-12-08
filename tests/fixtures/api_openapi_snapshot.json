@@ -270,6 +270,12 @@
     "/api/runs/{run_id}/indicators/ti-enrichment": {
       "get": "get_run_indicator_ti_enrichment_api_runs__run_id__indicators_ti_enrichment_get"
     },
+    "/api/runs/{run_id}/installed-programs": {
+      "get": "get_installed_programs_api_runs__run_id__installed_programs_get"
+    },
+    "/api/runs/{run_id}/installed-programs/rows": {
+      "get": "get_installed_programs_rows_api_runs__run_id__installed_programs_rows_get"
+    },
     "/api/runs/{run_id}/issues": {
       "get": "get_run_issues_api_runs__run_id__issues_get"
     },
@@ -444,6 +450,12 @@
     },
     "/api/runs/{run_id}/tree": {
       "get": "get_run_tree_api_runs__run_id__tree_get"
+    },
+    "/api/runs/{run_id}/user-activity": {
+      "get": "get_user_activity_api_runs__run_id__user_activity_get"
+    },
+    "/api/runs/{run_id}/user-activity/rows": {
+      "get": "get_user_activity_rows_api_runs__run_id__user_activity_rows_get"
     },
     "/api/runs/{run_id}/validation-package": {
       "get": "get_run_validation_package_api_runs__run_id__validation_package_get"
