@@ -392,6 +392,9 @@ export function liveKindState(kindNode: TreeNode): DomainCount | undefined {
 export const NO_DERIVED_REASON =
   "통합 보기 결과가 없습니다 — 명령 팔레트의 '통합 보기 다시 만들기'로 만드세요";
 
+/** WHY: reason shown when a category node has no matching artifact rows in this run. */
+export const NO_USER_ACTIVITY_REASON = "이 런에 해당 행위 범주의 아티팩트 행이 없습니다";
+
 /** U-F7 reason of an analysis node that never ran. */
 export const NEVER_RAN_REASON = "분석 안 됨 — 처리 단계에서 실행하면 결과가 여기에 나타납니다";
 
@@ -610,6 +613,14 @@ export function domainNodeCount(target: DomainTarget, input: TreeModelInput): Do
     if (!tree) return { count: undefined };
     const node = findServerNode(tree, `derived:${target.kind ?? ""}`);
     return node ? known(node.count, true) : { count: 0, disabledReason: NO_DERIVED_REASON };
+  }
+  if (target.collection === "user-activity") {
+    // WHY: one node per action category, 0-count artifact rows kept (`/tree` `user-activity:<category>`).
+    if (!tree) return { count: undefined };
+    const node = findServerNode(tree, `user-activity:${target.kind ?? ""}`);
+    return node
+      ? known(node.count, true, NO_USER_ACTIVITY_REASON)
+      : { count: 0, disabledReason: NO_USER_ACTIVITY_REASON };
   }
   if (target.collection === "files" && target.fileScope && !target.fileCategory) {
     if (!tree) return { count: undefined };

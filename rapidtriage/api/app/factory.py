@@ -48,6 +48,7 @@ from .routes_analyses import build_analyses_router, korean_body_errors
 from .routes_case_db import build_case_db_router
 from .routes_cases import CASE_FIELD_LABELS, build_cases_router
 from .routes_derived import build_derived_router
+from .routes_user_activity import build_user_activity_router
 from .routes_explorers import build_explorers_router
 from .routes_flags import build_flags_router
 from .routes_ioc import build_ioc_router
@@ -386,6 +387,7 @@ def create_app(
     api.include_router(build_cases_router(store, case_workspace, run_waits))
     api.include_router(build_flags_router(store))
     api.include_router(build_derived_router(store))
+    api.include_router(build_user_activity_router(store))
     api.include_router(build_explorers_router(store))
     api.include_router(build_analyses_router(store, owner=analysis_owner))
     api.include_router(build_ioc_router(store))

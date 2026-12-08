@@ -41,6 +41,7 @@ from ...core.run.plan import plan_counts_brief
 from .analyses import ANALYSIS_RUNNER
 from .artifact_filter import record_field_value
 from .derived import tree_derived_node
+from .routes_user_activity import tree_user_activity_node
 from .helpers import (
     default_case_path,
     enrich_summary_counts,
@@ -631,6 +632,9 @@ def build_run_tree(store: RunJobStore, run_id: str) -> dict[str, Any]:
         derived_node = None
     if derived_node is not None:
         nodes.append(derived_node)
+
+    # WHY: 0-count action categories are still artifact evidence, not an absent analysis set.
+    nodes.append(tree_user_activity_node(store, run_id))
 
     # --- 문서 / 타임라인 / 지표 / 리뷰 선별 / 검증 이슈 -----------------------
     docs_count = int(counts.get("docs") or 0)

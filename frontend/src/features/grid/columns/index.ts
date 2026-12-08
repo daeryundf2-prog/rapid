@@ -27,6 +27,8 @@ const BASE_COLLECTIONS: Record<CollectionId, CollectionDef> = {
   process: { ...intakeCollection, id: "process", label: "처리" },
   // 통합 보기 is its own pane (features/derived/DerivedPane), not the DataGrid: no rows here.
   derived: { ...intakeCollection, id: "derived", label: "통합 보기" },
+  // WHY: 사용자 행위 rows span several artifact kinds, so it is its own pane, not the DataGrid.
+  "user-activity": { ...intakeCollection, id: "user-activity", label: "사용자 행위" },
   // 레지스트리 탐색기 is its own pane (features/explorers/RegistryExplorer), not the DataGrid.
   registry: { ...intakeCollection, id: "registry", label: "레지스트리 탐색기" },
 };

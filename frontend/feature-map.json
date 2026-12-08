@@ -3058,6 +3058,18 @@
       "api": ["GET /api/runs/{runId}/source-file"],
       "context": "features/viewer/views/Unavailable.tsx#Unavailable"
     },
+    "UserActivityPane.navigation.사용자 행위 범주": {
+      "label": "사용자 행위 범주",
+      "kind": "panel",
+      "selector": {
+        "role": "navigation",
+        "name": "사용자 행위 범주"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "features/user-activity/UserActivityPane.tsx#UserActivityPane"
+    },
     "ViewSwitch.toolbar.보기 전환": {
       "label": "보기 전환",
       "kind": "panel",
@@ -4770,6 +4782,17 @@
       "label": "레지스트리 탐색기 열기",
       "selector": {
         "testId": "palette-explorer.registry"
+      },
+      "route": "/v2/#/case/{runId}/explore/files",
+      "prerequisite": "command-palette",
+      "shortcut": null,
+      "api": []
+    },
+    "command.export.artifact-export": {
+      "kind": "action",
+      "label": "전체 아티팩트 내보내기",
+      "selector": {
+        "testId": "palette-export.artifact-export"
       },
       "route": "/v2/#/case/{runId}/explore/files",
       "prerequisite": "command-palette",
@@ -11669,6 +11692,39 @@
       "shortcut": null,
       "api": [],
       "context": "features/tree/EvidenceTree.tsx#EvidenceTree"
+    },
+    "user-activity-grid": {
+      "label": "사용자 행위 표",
+      "kind": "panel",
+      "selector": {
+        "testId": "user-activity-grid"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "features/user-activity/UserActivityPane.tsx#UserActivityPane"
+    },
+    "user-activity-pane": {
+      "label": "user-activity-pane",
+      "kind": "panel",
+      "selector": {
+        "testId": "user-activity-pane"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "features/user-activity/UserActivityPane.tsx#UserActivityPane"
+    },
+    "user-activity-pane.button.navigate": {
+      "label": "navigate",
+      "kind": "action",
+      "selector": {
+        "testId": "user-activity-pane.button.navigate"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "features/user-activity/UserActivityPane.tsx#UserActivityPane"
     },
     "utf16-hidden": {
       "label": "utf16-hidden",

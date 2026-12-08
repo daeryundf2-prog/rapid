@@ -1,0 +1,82 @@
+/** WHY: the ActivityRow artifact schema does not fit the generic GridRow/ColumnSpec contract. */
+
+import { formatGridTime } from "../../../utils/time";
+
+export interface UserActivityRow {
+  time: string;
+  user: string;
+  user_sid: string | null;
+  action: string;
+  action_label: string;
+  target: string;
+  app: string;
+  direct: boolean;
+  basis: string;
+}
+
+export interface UserActivityColumn {
+  id: string;
+  header: string;
+  width: number;
+  mono?: boolean;
+  zoneInHeader?: boolean;
+  text: (row: UserActivityRow, timezone: string) => string;
+}
+
+export const USER_ACTIVITY_COLUMNS: readonly UserActivityColumn[] = [
+  {
+    id: "time",
+    header: "시각",
+    width: 180,
+    zoneInHeader: true,
+    text: (row, timezone) => (row.time ? formatGridTime(row.time, timezone) : ""),
+  },
+  {
+    id: "user",
+    header: "사용자",
+    width: 140,
+    text: (row) => row.user || "",
+  },
+  {
+    id: "action",
+    header: "행위",
+    width: 120,
+    text: (row) => row.action_label,
+  },
+  {
+    id: "target",
+    header: "대상",
+    width: 260,
+    mono: true,
+    text: (row) => row.target || "",
+  },
+  {
+    id: "app",
+    header: "앱",
+    width: 140,
+    text: (row) => row.app || "",
+  },
+  {
+    id: "direct",
+    header: "직접/추정",
+    width: 90,
+    text: (row) => (row.direct ? "직접" : "추정"),
+  },
+  {
+    id: "basis",
+    header: "근거",
+    width: 220,
+    mono: true,
+    text: (row) => row.basis || "",
+  },
+];
+
+/** WHY: shows the raw SID when the row's own artifact attribution did not resolve to a name. */
+export function userCellTooltip(row: UserActivityRow): string {
+  return row.user_sid ? `${row.user || row.user_sid} (${row.user_sid})` : row.user || "";
+}
+
+/** WHY: '직접 n / 추정 n' chip text matches the model's artifact attribution split (§3). */
+export function directInferredChipText(directCount: number, inferredCount: number): string {
+  return `직접 ${directCount.toLocaleString("ko-KR")} / 추정 ${inferredCount.toLocaleString("ko-KR")}`;
+}
