@@ -1091,7 +1091,6 @@ kbd {
 
 @media (max-width: 1023.98px) {
   .status-hint-keys,
-  .status-run .status-run-id,
   .status-run .status-elapsed,
   .status-run [data-testid="run-plan-open"] {
     display: none;

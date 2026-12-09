@@ -2096,16 +2096,16 @@
       "api": [],
       "context": "features/dashboard/Overview.tsx#OverviewFigures"
     },
-    "OverviewFigures.button.처리 문제 보기": {
-      "label": "처리 문제 보기",
+    "OverviewFigures.button.처리 화면 보기": {
+      "label": "처리 화면 보기",
       "kind": "action",
       "selector": {
         "role": "button",
-        "name": "처리 문제 보기"
+        "name": "처리 화면 보기"
       },
       "route": "/v2/#/case/{runId}/intake",
       "shortcut": null,
-      "api": ["GET /api/runs/{runId}/problems"],
+      "api": [],
       "context": "features/dashboard/Overview.tsx#OverviewFigures"
     },
     "PaletteDialog.combobox.명령 또는 검색어": {
@@ -9042,6 +9042,17 @@
       "api": [],
       "context": "features/stages/ProcessStage.tsx#ProcessPanel"
     },
+    "process-problems": {
+      "label": "process-problems",
+      "kind": "panel",
+      "selector": {
+        "testId": "process-problems"
+      },
+      "route": "/v2/#/case/{runId}/process",
+      "shortcut": null,
+      "api": [],
+      "context": "features/stages/ProcessStage.tsx#ProcessingRecord"
+    },
     "process-restart": {
       "label": "처음부터 다시",
       "kind": "action",
@@ -9075,6 +9086,17 @@
       "api": [],
       "context": "features/stages/ProcessStage.tsx#ProcessPage"
     },
+    "process-run-id": {
+      "label": "process-run-id",
+      "kind": "panel",
+      "selector": {
+        "testId": "process-run-id"
+      },
+      "route": "/v2/#/case/{runId}/process",
+      "shortcut": null,
+      "api": [],
+      "context": "features/stages/ProcessStage.tsx#ProcessPage"
+    },
     "process-run-list": {
       "label": "process-run-list",
       "kind": "panel",
@@ -9096,6 +9118,17 @@
       "shortcut": null,
       "api": [],
       "context": "features/stages/ProcessStage.tsx#ProcessPage"
+    },
+    "process-snapshot": {
+      "label": "process-snapshot",
+      "kind": "panel",
+      "selector": {
+        "testId": "process-snapshot"
+      },
+      "route": "/v2/#/case/{runId}/process",
+      "shortcut": null,
+      "api": [],
+      "context": "features/stages/ProcessStage.tsx#ProcessingRecord"
     },
     "processing-card.button.summary": {
       "label": "processing-card.button.summary",

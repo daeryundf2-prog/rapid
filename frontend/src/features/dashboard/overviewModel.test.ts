@@ -8,8 +8,9 @@ import type { TimelineHistogramPayload } from "../views/histogram";
 import {
   activityBars,
   activityList,
+  evidenceBriefing,
   isEmptyRun,
-  problemsNeedingAttention,
+  processingErrors,
   questionCards,
   relevantNotInReport,
   todoItems,
@@ -81,7 +82,7 @@ describe("먼저 할 일 (F7)", () => {
   it("lists only what applies, in order: hash, problems, indicators, report gap", () => {
     const items = todoItems({
       seal: sealState([evidence("not-requested")]),
-      problems: problems({ warning: 26, notice: 11 }),
+      problems: problems({ error: 5, warning: 26, notice: 11 }),
       indicators: 39,
       marks: [
         mark({ citation_id: "1", status: "relevant" }),
@@ -92,9 +93,24 @@ describe("먼저 할 일 (F7)", () => {
     expect(items.map((item) => item.id)).toEqual(["hash", "problems", "indicators", "report-gap"]);
     expect(items[0]?.text).toBe("증거 1건의 해시를 검증하지 않았습니다");
     expect(items[0]?.action).toBe("검증");
-    expect(items[1]?.text).toContain("처리 문제 26건");
+    expect(items[1]?.text).toBe("처리 오류 5건이 있습니다");
+    expect(items[1]?.action).toBe("처리 화면에서 보기");
     expect(items[2]?.text).toBe("판정하지 않은 지표 후보 38건");
     expect(items[3]?.text).toBe("관련 있음 1건이 보고서에 포함되지 않았습니다");
+  });
+
+  it("drops briefing lines routed to 처리 (the one 처리 오류 to-do says it) and keeps evidence lines", () => {
+    const lines = evidenceBriefing([
+      { severity: "경고", text: "처리 오류 3건", route: { collection: "process" } },
+      {
+        severity: "주의",
+        text: "인코딩·난독화 PowerShell 230건",
+        route: { collection: "artifacts", flags: ["x"] },
+      },
+      { severity: "주의", text: "처리 경고 41건", route: { collection: "process" } },
+      { severity: "정상", text: "눈에 띄는 항목 없음", route: null },
+    ]);
+    expect(lines.map((line) => line.text)).toEqual(["인코딩·난독화 PowerShell 230건", "눈에 띄는 항목 없음"]);
   });
 
   it("says a broken seal as an error and names mismatch / failure counts", () => {
@@ -171,12 +187,12 @@ describe("먼저 할 일 (F7)", () => {
     expect(cancelled).toContain("지표 후보와 보고서 포함은 세지 않았습니다");
   });
 
-  it("is empty when nothing applies (hashing, matched, computed, no seal, notices only, all reviewed)", () => {
+  it("is empty when nothing applies (hashing, matched, computed, no seal, warnings and notices only, all reviewed)", () => {
     for (const status of ["hashing", "matched", "computed"]) {
       expect(
         todoItems({
           seal: sealState([evidence(status)]),
-          problems: problems({ notice: 4 }),
+          problems: problems({ warning: 26, notice: 4 }),
           indicators: 1,
           marks: [mark({ collection: "indicators", status: "excluded" })],
         }),
@@ -187,9 +203,10 @@ describe("먼저 할 일 (F7)", () => {
     );
   });
 
-  it("counts problems needing attention (error + warning) and verdict marks only", () => {
-    expect(problemsNeedingAttention(problems({ error: 2, warning: 3, notice: 9 }))).toBe(5);
-    expect(problemsNeedingAttention(undefined)).toBe(0);
+  it("counts processing errors only (warnings and notices stay on the 처리 stage) and verdict marks only", () => {
+    expect(processingErrors(problems({ error: 2, warning: 3, notice: 9 }))).toBe(2);
+    expect(processingErrors(problems({ warning: 3, notice: 9, failed: 3 }))).toBe(0);
+    expect(processingErrors(undefined)).toBe(0);
     // Groups win over by_level: the count matches the 처리 문제 card the action opens.
     const group = (level: string, count: number) => ({
       reason_id: level,
@@ -200,11 +217,11 @@ describe("먼저 할 일 (F7)", () => {
       items: [],
     });
     expect(
-      problemsNeedingAttention({
-        ...problems({ notice: 33, warning: 4 }),
-        groups: [group("warning", 23), group("notice", 6)],
+      processingErrors({
+        ...problems({ notice: 33, error: 4 }),
+        groups: [group("error", 3), group("error", 2), group("warning", 23), group("notice", 6)],
       }),
-    ).toBe(23);
+    ).toBe(5);
     expect(
       unreviewedIndicators(5, [
         mark({ collection: "indicators", status: "unreviewed" }),

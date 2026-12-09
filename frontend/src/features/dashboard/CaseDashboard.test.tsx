@@ -346,8 +346,8 @@ const overviewRoutes = {
   },
   "GET /api/runs/r1/problems": {
     run_id: "r1",
-    total: 4,
-    by_level: { warning: 3, notice: 1 },
+    total: 6,
+    by_level: { error: 2, warning: 3, notice: 1 },
     limit: 20,
     groups: [],
   },
@@ -364,38 +364,46 @@ describe("CaseDashboard 사건 개요 (F6/F7/F9)", () => {
     const expanded = (title: string) =>
       within(card(title)).getByRole("button", { name: title }).getAttribute("aria-expanded");
     // 시작할 곳 answers "what now?" — it is open before the examiner arranges anything.
-    for (const title of [
-      "사건 정보",
-      "증거 목록",
-      "처리 문제",
-      "처리 설정 스냅샷",
-      "케이스 메모",
-      "시작할 곳",
-    ])
+    for (const title of ["사건 정보", "증거 목록", "케이스 메모", "시작할 곳"])
       expect(expanded(title), title).toBe("true");
+    // WHY: processing quality is not evidence; 처리 문제 and 처리 설정 스냅샷 live on the 처리 stage.
+    for (const title of ["처리 문제", "처리 설정 스냅샷"])
+      expect(screen.queryByRole("heading", { name: title }), title).toBeNull();
     for (const title of ["증거 소스", "아티팩트 범주", "태그 및 리뷰 상태"])
       expect(expanded(title), title).toBe("false");
     // Nothing is written until the examiner changes something.
     expect(window.localStorage.getItem("rt.dashboard.layout.v1")).toBeNull();
   });
 
-  it("says each status with its subject", async () => {
+  it("says nothing about a finished run without errors and names errors only when there are some", async () => {
     await renderDashboard(overviewRoutes);
+    expect(screen.queryByTestId("dash-status")).toBeNull();
+    cleanup();
+    await renderDashboard({
+      ...overviewRoutes,
+      "GET /api/runs/r1": {
+        run_id: "r1",
+        status: "completed",
+        request: { root: "D:/ev/case1.E01", mode: "fraud" },
+        progress: { status: "completed", error_count: 3 },
+      },
+    });
     const status = screen.getByTestId("dash-status");
     const terms = within(status)
       .getAllByRole("term")
       .map((node) => node.textContent);
-    expect(terms).toEqual(["처리", "처리 오류"]);
-    expect(status.textContent).toContain("완료");
-    expect(status.textContent).toContain("0");
+    expect(terms).toEqual(["처리 오류"]);
+    expect(status.textContent).toContain("3");
   });
 
   it("lists 먼저 할 일 that apply and routes each to its screen", async () => {
     await renderDashboard(overviewRoutes);
     const todo = screen.getByTestId("dash-todo");
     await within(todo).findByText("판정하지 않은 지표 후보 1건");
-    expect(within(todo).getByText("처리 문제 3건 (오류와 경고)을 확인하세요")).toBeTruthy();
+    expect(within(todo).getByText("처리 오류 2건이 있습니다")).toBeTruthy();
     expect(within(todo).getByText("관련 있음 1건이 보고서에 포함되지 않았습니다")).toBeTruthy();
+    fireEvent.click(within(todo).getByRole("button", { name: "처리 화면에서 보기" }));
+    expect(useAppStore.getState().route.collection).toBe("process");
     fireEvent.click(within(todo).getByRole("button", { name: "지표 후보 열기" }));
     expect(window.location.hash).toBe("#/case/r1/explore/indicators");
     fireEvent.click(within(todo).getByRole("button", { name: "검토 보드에서 보기" }));
@@ -412,7 +420,13 @@ describe("CaseDashboard 사건 개요 (F6/F7/F9)", () => {
       ...overviewRoutes,
       "GET /api/runs/r1/summary": { summary: { counts: { ...counts, indicators: 0 } } },
       "GET /api/runs/r1/review-map": { marks: [] },
-      "GET /api/runs/r1/problems": { run_id: "r1", total: 1, by_level: { notice: 1 }, limit: 20, groups: [] },
+      "GET /api/runs/r1/problems": {
+        run_id: "r1",
+        total: 4,
+        by_level: { warning: 3, notice: 1 },
+        limit: 20,
+        groups: [],
+      },
     });
     const todo = screen.getByTestId("dash-todo");
     await within(todo).findByText(/지금 먼저 할 일이 없습니다/);

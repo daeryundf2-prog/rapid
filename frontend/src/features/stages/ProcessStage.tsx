@@ -9,6 +9,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { announce, DisabledReason } from "../../a11y";
 import { type AnalysisState, isAnalysisActive } from "../../api/analyses";
+import { getRunProblems } from "../../api/cases";
 import { ApiError } from "../../api/client";
 import { useRunPlan } from "../../api/runPlan";
 import { getRunSummary, normalizeRunStatus, RETRYABLE_RUN_STATUSES } from "../../api/runs";
@@ -39,7 +40,10 @@ import {
   STATUS_LABEL,
 } from "../analysis/kinds";
 import { useAnalyses } from "../analysis/store";
+import { useRunCaseLink } from "../case/caseLink";
+import { CardError, CardLoading } from "../dashboard/Card";
 import { DisclosuresCard } from "../dashboard/cards";
+import { PROBLEM_PREVIEW, ProblemsCard, SnapshotCard } from "../dashboard/caseCards";
 import { disclosureDigest, disclosureItems, runWarnings } from "../dashboard/disclosures";
 import { formatCount } from "../grid/gridUtils";
 import { RunPlanTable } from "./RunPlanTable";
@@ -540,6 +544,54 @@ function AnalysisCard({
   );
 }
 
+// WHY: processing quality is not evidence; 처리 문제 and 처리 설정 스냅샷 moved here off the 접수 first screen.
+function ProcessingRecord({ runId, finished }: { runId: string; finished: boolean }) {
+  const snapshot = useRunCaseLink(runId);
+  const problems = useQuery({
+    queryKey: ["run-problems", runId],
+    queryFn: () => getRunProblems(runId, { limit: PROBLEM_PREVIEW }),
+    enabled: finished,
+    retry: false,
+  });
+  return (
+    <>
+      <section
+        className="stage-section"
+        aria-labelledby="process-problems-title"
+        data-testid="process-problems"
+      >
+        <h3 id="process-problems-title">
+          처리 문제
+          {problems.data ? <span className="badge muted">{formatCount(problems.data.total)}건</span> : null}
+        </h3>
+        {!finished ? (
+          <p className="analysis-desc">런이 완료되면 표시됩니다.</p>
+        ) : problems.isPending ? (
+          <CardLoading />
+        ) : problems.isError || !problems.data ? (
+          <CardError error={problems.error} />
+        ) : (
+          <ProblemsCard runId={runId} problems={problems.data} />
+        )}
+      </section>
+      <section
+        className="stage-section"
+        aria-labelledby="process-snapshot-title"
+        data-testid="process-snapshot"
+      >
+        <h3 id="process-snapshot-title">처리 설정 스냅샷</h3>
+        {snapshot.isPending ? (
+          <CardLoading />
+        ) : snapshot.isError || !snapshot.data ? (
+          <CardError error={snapshot.error} />
+        ) : (
+          <SnapshotCard snapshot={snapshot.data} />
+        )}
+      </section>
+    </>
+  );
+}
+
 /** Centre of the 처리 stage. */
 export function ProcessPage() {
   const { route } = useRoute();
@@ -561,6 +613,10 @@ export function ProcessPage() {
         <h3 id="process-run-title">런 {run ? runDisplayName(run) : runId.slice(0, 8)}</h3>
         {run ? (
           <dl className="stage-dl">
+            <dt>런 ID</dt>
+            <dd className="mono" data-testid="process-run-id">
+              {run.run_id}
+            </dd>
             <dt>상태</dt>
             <dd data-testid="process-run-status">
               <StatusBadge status={String(run.status)} />
@@ -616,6 +672,7 @@ export function ProcessPage() {
         </p>
       ) : null}
       <StepList runId={runId} planned={Boolean(plan.data)} />
+      <ProcessingRecord runId={runId} finished={Boolean(run) && !active} />
       <section aria-labelledby="process-analyses-heading">
         <h3 id="process-analyses-heading">추가 분석</h3>
         {unavailable ? <p className="analysis-desc">이 서버는 분석 작업을 지원하지 않습니다.</p> : null}

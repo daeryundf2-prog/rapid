@@ -37,18 +37,22 @@ const n = (value: number) => value.toLocaleString("ko-KR");
 
 // --- 상태 (F9) -------------------------------------------------------------------
 
-/** "처리 완료", "오류 0", "사건 진행 중": every status names what it is the status of. */
+// WHY: every status names its subject; a finished run without errors answers no evidence question, so only 처리 오류 n (n > 0), a running or failed state, and 사건 show.
 export function DashStatus({ run, caseDetail }: { run: RunDetail; caseDetail: CaseDetail | undefined }) {
-  const errors = run.progress?.error_count;
+  const errors = run.progress?.error_count ?? 0;
+  const showStatus = normalizeRunStatus(run.status) !== "completed";
+  if (!showStatus && errors <= 0 && !caseDetail) return null;
   return (
     <dl className="dash-status" data-testid="dash-status">
-      <div>
-        <dt>처리</dt>
-        <dd>
-          <StatusBadge status={String(run.status)} />
-        </dd>
-      </div>
-      {typeof errors === "number" ? (
+      {showStatus ? (
+        <div>
+          <dt>처리</dt>
+          <dd>
+            <StatusBadge status={String(run.status)} />
+          </dd>
+        </div>
+      ) : null}
+      {errors > 0 ? (
         <div>
           <dt>처리 오류</dt>
           <dd className="num">{n(errors)}</dd>
@@ -196,7 +200,7 @@ export function OverviewFigures({
   error,
   onOpenNode,
   onOpenReview,
-  onShowProblems,
+  onOpenProcess,
 }: {
   run: RunDetail;
   cards: QuestionCard[] | undefined;
@@ -207,7 +211,7 @@ export function OverviewFigures({
   error: string | null;
   onOpenNode: (node: TreeModelNode) => void;
   onOpenReview: (status?: ReviewStatus) => void;
-  onShowProblems: () => void;
+  onOpenProcess: () => void;
 }) {
   const headingId = useId();
   const { openCollection } = useRoute();
@@ -259,8 +263,8 @@ export function OverviewFigures({
           확인하세요.
         </p>
         <div className="dash-row">
-          <button type="button" className="button" onClick={onShowProblems}>
-            처리 문제 보기
+          <button type="button" className="button" onClick={onOpenProcess}>
+            처리 화면 보기
           </button>
           <CommandButton command="case.run.add" label="다른 설정으로 런 추가" showReason />
         </div>

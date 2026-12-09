@@ -6,6 +6,7 @@
 
 import type { ReviewCounts, ReviewMapMark } from "../../api/caseDb";
 import type { RunProblems } from "../../api/cases";
+import type { BriefingLine } from "../../api/dashboard";
 import type { CanonicalCounts } from "../../api/runs";
 import {
   formatTimestamp,
@@ -43,7 +44,6 @@ export interface TodoItem {
 
 export interface TodoInput {
   seal: Seal | null;
-  /** Run problems (warning + error levels count; notices do not need anyone). */
   problems: RunProblems | undefined;
   /** Indicator candidates of the run (`summary.counts.indicators`). */
   indicators: number | undefined;
@@ -53,17 +53,17 @@ export interface TodoInput {
   marksTruncated?: boolean;
 }
 
-/**
- * Problems an examiner has to look at: errors and warnings (notices are informational). Counted by
- * reason group, as the 처리 문제 card lists them (a group's level can differ from its items' levels);
- * `by_level` only when the server sent no groups.
- */
-export function problemsNeedingAttention(problems: RunProblems | undefined): number {
+// WHY: processing warnings and notices are not evidence questions; only error groups (as the 처리 문제 list labels them) reach the first screen.
+export function processingErrors(problems: RunProblems | undefined): number {
   if (!problems) return 0;
-  const serious = (level: string) => level === "error" || level === "warning";
   if (problems.groups.length)
-    return problems.groups.reduce((sum, group) => (serious(group.level) ? sum + group.count : sum), 0);
-  return (problems.by_level.error ?? 0) + (problems.by_level.warning ?? 0);
+    return problems.groups.reduce((sum, group) => (group.level === "error" ? sum + group.count : sum), 0);
+  return problems.by_level.error ?? 0;
+}
+
+// WHY: briefing lines routed to 처리 repeat the processing state that 먼저 할 일 already reports once; evidence lines stay.
+export function evidenceBriefing(lines: readonly BriefingLine[]): BriefingLine[] {
+  return lines.filter((line) => line.route?.collection !== "process");
 }
 
 /** A mark that states a verdict (an explicit "unreviewed" / empty status is a cleared mark). */
@@ -124,12 +124,12 @@ export function todoItems(input: TodoInput): TodoItem[] {
       severity: "warn",
     });
   }
-  const problems = problemsNeedingAttention(input.problems);
-  if (problems > 0) {
+  const errors = processingErrors(input.problems);
+  if (errors > 0) {
     items.push({
       id: "problems",
-      text: `처리 문제 ${n(problems)}건 (오류와 경고)을 확인하세요`,
-      action: "처리 문제 보기",
+      text: `처리 오류 ${n(errors)}건이 있습니다`,
+      action: "처리 화면에서 보기",
       severity: "warn",
     });
   }
