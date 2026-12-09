@@ -1414,7 +1414,12 @@ def extract_e01_native(
             collisions = plan_names.report
             materialization = {
                 **project_planned_tree(
-                    extract_dir, plan_names, segments=segments, byte_offset=byte_offset, partition_size=partition_size
+                    extract_dir,
+                    plan_names,
+                    segments=segments,
+                    byte_offset=byte_offset,
+                    partition_size=partition_size,
+                    media="raw" if isinstance(handle, RawMediaHandle) else "ewf",
                 ),
                 "reason": lazy_reason,
             }

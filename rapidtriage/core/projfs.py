@@ -168,6 +168,7 @@ class ProviderStats:
     files_read: int = 0
     bytes_read: int = 0
     read_errors: int = 0
+    short_reads: int = 0
 
 
 class ProjectedTree:
@@ -303,8 +304,12 @@ class ProjectedTree:
             while position < end:
                 want = min(_WRITE_CHUNK, end - position)
                 chunk = self.source.read(entry, position, want)
-                if len(chunk) != want:
-                    raise OSError(f"short read: {len(chunk)} of {want} bytes")
+                if len(chunk) < want:
+                    # WHY: a record's runs can end before its recorded size (past the volume); the unreadable evidence
+                    # tail reads as zeros and is counted, where a full copy stops short.
+                    chunk += bytes(want - len(chunk))
+                    with self._lock:
+                        self.stats.short_reads += 1
                 buffer = lib.PrjAllocateAlignedBuffer(data.NamespaceVirtualizationContext, want)
                 if not buffer:
                     raise MemoryError("PrjAllocateAlignedBuffer")

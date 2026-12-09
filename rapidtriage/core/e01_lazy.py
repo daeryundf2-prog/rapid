@@ -4,6 +4,8 @@ import json
 import logging
 import os
 import sqlite3
+import subprocess
+import sys
 import threading
 import time
 from collections import OrderedDict
@@ -21,6 +23,10 @@ from .projfs import (
 
 MATERIALIZE_ENV = "RAPIDTRIAGE_E01_MATERIALIZE"
 PLAN_FILE_NAME = "rapidtriage-lazy-tree.sqlite"
+STATS_FILE_NAME = "rapidtriage-lazy-tree-stats.json"
+SERVER_LOG_NAME = "rapidtriage-lazy-tree.log"
+_STATS_INTERVAL_SECONDS = 5
+_STOP_WAIT_SECONDS = 60
 PLAN_VERSION = "e01-lazy-tree-v1"
 _STREAM_CACHE = 64
 _ROW = tuple[int, int | None, str, str, int, int | None, int, int | None, int | None]
@@ -37,6 +43,8 @@ def lazy_materialization_choice(extract_dir: Path) -> tuple[bool, str]:
     mode = (os.environ.get(MATERIALIZE_ENV) or "auto").strip().lower()
     if mode == "full":
         return False, f"{MATERIALIZE_ENV}=full"
+    if getattr(sys, "frozen", False):
+        return False, "a frozen build cannot start the on-demand tree server"
     if not projfs_available():
         return False, "Windows Projected File System (Client-ProjFS) is not enabled"
     if extract_dir.exists() and any(extract_dir.iterdir()):
@@ -175,8 +183,9 @@ def read_plan_meta(path: Path) -> dict[str, Any]:
 class ImageRecordReader:
     """Reads one MFT record's data from the image; dissect is not thread-safe, so one read at a time."""
 
-    def __init__(self, segments: Sequence[Path], byte_offset: int, size: int) -> None:
+    def __init__(self, segments: Sequence[Path], byte_offset: int, size: int, *, media: str = "ewf") -> None:
         self._segments = [Path(item) for item in segments]
+        self._media = media
         self._byte_offset = int(byte_offset)
         self._size = int(size)
         self._lock = threading.Lock()
@@ -188,9 +197,9 @@ class ImageRecordReader:
         if self._fs is None:
             from dissect.ntfs import NTFS
 
-            from .e01_native import EwfSectorReader, open_ewf_segments
+            from .e01_native import EwfSectorReader, RawMediaHandle, open_ewf_segments
 
-            self._handle = open_ewf_segments(self._segments)
+            self._handle = RawMediaHandle(self._segments[0]) if self._media == "raw" else open_ewf_segments(self._segments)
             reader = EwfSectorReader(self._handle, base=self._byte_offset, size=self._size)
             self._fs = NTFS(reader)
         return self._fs
@@ -268,21 +277,31 @@ class PlanTree:
             self._con.close()
 
 
-_TREES: dict[str, tuple[ProjectedTree, PlanTree, ImageRecordReader]] = {}
-_TREES_LOCK = threading.Lock()
+_SERVERS: dict[str, subprocess.Popen[bytes]] = {}
+_SERVERS_LOCK = threading.Lock()
 
 
-def _start(extract_dir: Path, meta: Mapping[str, Any]) -> ProjectedTree:
-    reader = ImageRecordReader([Path(item) for item in meta["segments"]], int(meta["byte_offset"]), int(meta["partition_size"]))
-    tree = PlanTree(plan_path_for(extract_dir), reader)
-    provider = ProjectedTree(str(extract_dir), tree, created_ns=int(meta["created_ns"]))
-    result = provider.start()
-    if result != 0:
-        tree.close()
-        reader.close()
-        raise OSError(f"PrjStartVirtualizing failed (HRESULT 0x{result & 0xFFFFFFFF:08X}) for {extract_dir}")
-    _TREES[os.fspath(extract_dir)] = (provider, tree, reader)
-    return provider
+def _start(extract_dir: Path) -> None:
+    # WHY: the evidence provider runs in its own process; in the collector process a Win32 call made while
+    # holding the interpreter lock (os.listdir's FindClose) waits for a ProjFS callback that needs that lock.
+    package_root = os.fspath(Path(__file__).resolve().parents[2])
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join(filter(None, (package_root, os.environ.get("PYTHONPATH"))))}
+    with (extract_dir.parent / SERVER_LOG_NAME).open("ab") as log:
+        process = subprocess.Popen(
+            [sys.executable, "-m", "rapidtriage.core.e01_lazy", os.fspath(extract_dir)],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=log,
+            env=env,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    assert process.stdout is not None
+    answer = process.stdout.readline().decode("utf-8", "replace").strip()
+    if answer != "READY":
+        process.kill()
+        process.wait()
+        raise OSError(f"on-demand tree server for {extract_dir} did not start: {answer or 'no answer'}")
+    _SERVERS[os.fspath(extract_dir)] = process
 
 
 def project_planned_tree(
@@ -292,6 +311,7 @@ def project_planned_tree(
     segments: Sequence[Path],
     byte_offset: int,
     partition_size: int,
+    media: str = "ewf",
 ) -> dict[str, object]:
     created_ns = time.time_ns()
     instance_id = new_instance_id()
@@ -299,6 +319,7 @@ def project_planned_tree(
         "version": PLAN_VERSION,
         "extract_dir": os.fspath(extract_dir),
         "segments": [os.fspath(item) for item in segments],
+        "media": media,
         "byte_offset": int(byte_offset),
         "partition_size": int(partition_size),
         "created_ns": created_ns,
@@ -311,8 +332,8 @@ def project_planned_tree(
     marked = mark_root(os.fspath(extract_dir), instance_id)
     if marked != 0:
         raise OSError(f"PrjMarkDirectoryAsPlaceholder failed (HRESULT 0x{marked & 0xFFFFFFFF:08X}) for {extract_dir}")
-    with _TREES_LOCK:
-        _start(extract_dir, meta)
+    with _SERVERS_LOCK:
+        _start(extract_dir)
     return {"mode": "lazy", "plan": os.fspath(plan_path), "entries": len(names.rows), "version": PLAN_VERSION}
 
 
@@ -320,10 +341,11 @@ def ensure_lazy_tree(extract_dir: Path) -> bool:
     plan_path = plan_path_for(extract_dir)
     if not plan_path.is_file() or not projfs_available():
         return False
-    with _TREES_LOCK:
-        if os.fspath(extract_dir) in _TREES:
+    with _SERVERS_LOCK:
+        running = _SERVERS.get(os.fspath(extract_dir))
+        if running is not None and running.poll() is None:
             return True
-        _start(extract_dir, read_plan_meta(plan_path))
+        _start(extract_dir)
     return True
 
 
@@ -338,19 +360,65 @@ def ensure_lazy_trees_below(output_dir: Path) -> int:
 
 
 def lazy_tree_stats(extract_dir: Path) -> dict[str, int] | None:
-    with _TREES_LOCK:
-        found = _TREES.get(os.fspath(extract_dir))
-    if found is None:
+    path = extract_dir.parent / STATS_FILE_NAME
+    if not path.is_file():
         return None
-    stats = found[0].stats
-    return {"placeholders": stats.placeholders, "files_read": stats.files_read, "bytes_read": stats.bytes_read, "read_errors": stats.read_errors}
+    return json.loads(path.read_text(encoding="utf-8"))
 
 
 def stop_lazy_tree(extract_dir: Path) -> None:
-    with _TREES_LOCK:
-        found = _TREES.pop(os.fspath(extract_dir), None)
-    if found is not None:
-        provider, tree, reader = found
-        provider.stop()
-        tree.close()
-        reader.close()
+    with _SERVERS_LOCK:
+        process = _SERVERS.pop(os.fspath(extract_dir), None)
+    if process is None:
+        return
+    assert process.stdin is not None
+    process.stdin.close()
+    try:
+        process.wait(timeout=_STOP_WAIT_SECONDS)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait()
+    if process.stdout is not None:
+        process.stdout.close()
+
+
+def _write_stats(extract_dir: Path, provider: ProjectedTree) -> None:
+    stats = provider.stats
+    payload = {"placeholders": stats.placeholders, "files_read": stats.files_read, "bytes_read": stats.bytes_read, "read_errors": stats.read_errors, "short_reads": stats.short_reads}
+    target = extract_dir.parent / STATS_FILE_NAME
+    temporary = target.with_name(target.name + ".tmp")
+    temporary.write_text(json.dumps(payload), encoding="utf-8")
+    os.replace(temporary, target)
+
+
+def serve(extract_dir: Path) -> int:
+    """Serve one planned tree until standard input closes (the parent stopped it or exited)."""
+    meta = read_plan_meta(plan_path_for(extract_dir))
+    reader = ImageRecordReader(
+        [Path(item) for item in meta["segments"]], int(meta["byte_offset"]), int(meta["partition_size"]), media=str(meta.get("media") or "ewf")
+    )
+    tree = PlanTree(plan_path_for(extract_dir), reader)
+    provider = ProjectedTree(os.fspath(extract_dir), tree, created_ns=int(meta["created_ns"]))
+    result = provider.start()
+    if result != 0:
+        print(f"PrjStartVirtualizing failed (HRESULT 0x{result & 0xFFFFFFFF:08X})", flush=True)
+        return 1
+    print("READY", flush=True)
+    stopping = threading.Event()
+
+    def report() -> None:
+        while not stopping.wait(_STATS_INTERVAL_SECONDS):
+            _write_stats(extract_dir, provider)
+
+    threading.Thread(target=report, name="rapidtriage-lazy-tree-stats", daemon=True).start()
+    sys.stdin.buffer.read()
+    stopping.set()
+    provider.stop()
+    _write_stats(extract_dir, provider)
+    tree.close()
+    reader.close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(serve(Path(sys.argv[1])))

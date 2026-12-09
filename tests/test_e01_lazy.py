@@ -2,17 +2,20 @@ from __future__ import annotations
 
 import os
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from rapidtriage.core import e01_lazy
+from rapidtriage.core import e01_lazy, e01_native
 from rapidtriage.core.e01_lazy import (
     MATERIALIZE_ENV,
     PlanNames,
     PlanTree,
     lazy_materialization_choice,
+    lazy_tree_stats,
     plan_ntfs_record,
+    stop_lazy_tree,
     write_plan,
 )
 from rapidtriage.core.e01_native import (
@@ -27,6 +30,7 @@ from rapidtriage.core.projfs import (
     new_instance_id,
     projfs_available,
 )
+from tests.ntfs_volume_gen import build_disk_image
 from tests.test_rapidtriage_e01 import _FakeNtfsRecord
 
 
@@ -207,6 +211,60 @@ class ProjectedTreeTests(unittest.TestCase):
             finally:
                 provider.stop()
                 tree.close()
+
+
+def _listing_and_contents(root: Path) -> dict[str, tuple[int, int, str]]:
+    import hashlib
+
+    found: dict[str, tuple[int, int, str]] = {}
+    pending = [root]
+    while pending:
+        current = pending.pop()
+        for name in os.listdir(current):
+            path = current / name
+            if path.is_dir():
+                pending.append(path)
+            else:
+                status = path.stat()
+                found[path.relative_to(root).as_posix()] = (status.st_size, status.st_mtime_ns, hashlib.sha256(path.read_bytes()).hexdigest())
+    return found
+
+
+@unittest.skipUnless(projfs_available(), "Windows Projected File System (Client-ProjFS) is not enabled")
+class OnDemandExtractionTests(unittest.TestCase):
+    def test_on_demand_tree_matches_a_full_copy_and_lists_without_blocking_the_reader(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            image = Path(tmp) / "disk.raw"
+            build_disk_image(image, bulk_files=30, bulk_dirs=2, seed=4)
+            with mock.patch.object(e01_native, "open_ewf_segments", lambda segs: e01_native.RawMediaHandle(segs[0])):
+                with mock.patch.dict(os.environ, {MATERIALIZE_ENV: "full"}):
+                    full = e01_native.extract_e01_native(image, [image], Path(tmp) / "full" / "fs")
+                with mock.patch.dict(os.environ, {MATERIALIZE_ENV: "auto"}):
+                    lazy = e01_native.extract_e01_native(image, [image], Path(tmp) / "lazy" / "fs")
+            lazy_root = Path(tmp) / "lazy" / "fs"
+            try:
+                self.assertEqual(lazy["materialization"]["mode"], "lazy")
+                self.assertEqual(lazy["stats"]["files"], full["stats"]["files"])
+                results: dict[str, dict[str, tuple[int, int, str]]] = {}
+                # WHY: listing evidence folders with os.listdir ends in FindClose under the interpreter lock; an in-process provider deadlocked there.
+                worker = threading.Thread(target=lambda: results.update(tree=_listing_and_contents(lazy_root)), daemon=True)
+                worker.start()
+                worker.join(timeout=60)
+                self.assertFalse(worker.is_alive(), "listing the on-demand evidence tree blocked")
+                listed = dict(results["tree"])
+                copied = _listing_and_contents(Path(tmp) / "full" / "fs")
+                truncated = "Users/alice/Documents/truncated.bin"
+                self.assertEqual(copied[truncated][0], 0)
+                self.assertEqual(listed.pop(truncated)[0], 12288)
+                copied.pop(truncated)
+                self.assertEqual(listed, copied)
+            finally:
+                stop_lazy_tree(lazy_root)
+            stats = lazy_tree_stats(lazy_root)
+            assert stats is not None
+            self.assertEqual(stats["read_errors"], 0)
+            self.assertGreater(stats["files_read"], 0)
+            self.assertEqual(stats["short_reads"], 1)
 
 
 if __name__ == "__main__":
