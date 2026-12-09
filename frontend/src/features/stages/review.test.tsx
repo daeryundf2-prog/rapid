@@ -27,7 +27,7 @@ import {
   ocrLocatorOf,
 } from "../grid/gridCommands";
 import { EvidenceTree } from "../tree/EvidenceTree";
-import { buildTreeModel } from "../tree/model";
+import { buildTreeModel, findTreeNode } from "../tree/model";
 import { openStage, STAGE_HEADING_ID } from "./stages";
 
 const announceMock = vi.hoisted(() => vi.fn());
@@ -74,35 +74,31 @@ afterEach(() => {
 describe("domain tree review fixes", () => {
   it("parent totals count each kind once; typed subsets and other views do not add (6)", () => {
     const model = buildTreeModel({ tree, summary: { summary: { counts: { files: 30 } as never } } });
-    const incident = model.find((n) => n.id === "domain:incident");
+    const incident = findTreeNode(model, "domain:incident");
     // Parser-quality r1: a kind with only typed nodes in a domain counts its typed evidence nodes
     // (웹셸 0 + 웹 서버 로그 5 + BITS 0); a kind-wide node elsewhere does not leak in.
     expect(incident?.count).toBe(5);
-    const os = model.find((n) => n.id === "domain:os");
+    const os = findTreeNode(model, "domain:os");
     // windows-system (9) once, although WER (4) is a typed child of it.
     expect(os?.count).toBe(9);
-    expect(model.find((n) => n.id === "domain:eventlog")?.count).toBe(100);
+    expect(findTreeNode(model, "domain:eventlog")?.count).toBe(100);
   });
 
   it("침해사고 › 웹셸 exists, renders at 0건 dimmed with a reason, and carries kind + artifact_type (17)", () => {
     const model = buildTreeModel({ tree });
-    const webshell = model.find((n) => n.id === "domain:incident")?.children?.find((c) => c.label === "웹셸");
+    const webshell = findTreeNode(model, "domain:incident")?.children?.find((c) => c.label === "웹셸");
     expect(webshell).toMatchObject({
       count: 0,
       disabledReason: "이 런에는 해당 데이터가 없습니다",
       target: { collection: "artifacts", kind: "windows-system", types: ["webshell-source-candidate"] },
     });
-    const weblog = model
-      .find((n) => n.id === "domain:incident")
-      ?.children?.find((c) => c.label === "웹 서버 로그");
+    const weblog = findTreeNode(model, "domain:incident")?.children?.find((c) => c.label === "웹 서버 로그");
     expect(weblog).toMatchObject({ count: 5, disabledReason: undefined });
   });
 
   it("files type nodes count from /tree files:<category> and route with category= (5)", () => {
     const model = buildTreeModel({ tree });
-    const images = model
-      .find((n) => n.id === "domain:filesystem")
-      ?.children?.find((c) => c.label === "이미지");
+    const images = findTreeNode(model, "domain:filesystem")?.children?.find((c) => c.label === "이미지");
     expect(images).toMatchObject({ count: 7, target: { collection: "files", category: "images" } });
   });
 
@@ -113,6 +109,8 @@ describe("domain tree review fixes", () => {
       "GET /api/runs/r1/tree": tree,
     });
     renderWithQuery(<EvidenceTree runId="r1" />);
+    fireEvent.click(await screen.findByRole("treeitem", { name: /^출처별로 보기/ }));
+    expect(window.location.hash).toBe("");
     const domain = await screen.findByRole("treeitem", { name: /^침해사고/ });
     fireEvent.click(domain);
     expect(domain.getAttribute("aria-expanded")).toBe("true");
@@ -123,15 +121,14 @@ describe("domain tree review fixes", () => {
 
     const search = screen.getByRole("searchbox", { name: "왼쪽 패널에서 찾기" });
     fireEvent.change(search, { target: { value: "powershell" } });
-    const hit = await screen.findByRole("treeitem", { name: /^PowerShell 히스토리/ });
+    const [hit] = await screen.findAllByRole("treeitem", { name: /^PowerShell 히스토리/ });
     expect(screen.getByRole("treeitem", { name: /^실행 흔적/ }).getAttribute("aria-expanded")).toBe("true");
-    // Only matches and their ancestors are listed (이벤트 로그 stays: its R3
-    // "PowerShell" channel group matches; 파일 has no match).
-    expect(screen.queryByRole("treeitem", { name: /^파일(?!시스템)/ })).toBeNull();
+    // WHY: Search lists only matching artifact nodes and their ancestors (이벤트 로그 stays for its PowerShell channel group; 사진 has none).
+    expect(screen.queryByRole("treeitem", { name: /^사진/ })).toBeNull();
     fireEvent.keyDown(search, { key: "Enter" });
     expect(document.activeElement).toBe(hit);
     fireEvent.change(search, { target: { value: "" } });
-    await waitFor(() => expect(screen.getByRole("treeitem", { name: /^파일(?!시스템)/ })).toBeTruthy());
+    await waitFor(() => expect(screen.getByRole("treeitem", { name: /^사진/ })).toBeTruthy());
   });
 });
 

@@ -13,7 +13,7 @@ import { useTreeState } from "./useTreeModel";
 import "../flags/flags.css";
 import "./tree.css";
 
-const DEFAULT_EXPANDED = ["evidence", "views", "search"];
+const DEFAULT_EXPANDED = ["evidence", "search"];
 const TYPE_AHEAD_RESET_MS = 600;
 
 function treeItemLabel(node: TreeModelNode): string {
@@ -56,7 +56,7 @@ export function EvidenceTree({ runId }: { runId: string }) {
     return () => useTreePrefs.setState((s) => ({ mounted: Math.max(0, s.mounted - 1) }));
   }, []);
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set(DEFAULT_EXPANDED));
-  const [focusedId, setFocusedId] = useState<string>("views");
+  const [focusedId, setFocusedId] = useState<string>("question:exec");
   const [blockedReason, setBlockedReason] = useState("");
   const refs = useRef(new Map<string, HTMLLIElement>());
   const typeAhead = useRef({ buffer: "", timer: 0 });
