@@ -14,6 +14,8 @@ def build_synthetic_history_db(db_path: Path) -> None:
     connection = sqlite3.connect(str(db_path))
     try:
         connection.execute("PRAGMA page_size = 4096")
+        # WHY: Debian/Ubuntu builds SQLite with secure_delete on, which zeroes freed evidence bytes; browsers do not.
+        connection.execute("PRAGMA secure_delete = OFF")
         connection.execute("CREATE TABLE urls (id INTEGER PRIMARY KEY, url TEXT, title TEXT)")
         for index in range(200):
             connection.execute(
