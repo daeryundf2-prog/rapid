@@ -461,6 +461,7 @@ class WindowsBrowserArtifactsProvider:
             # Snapshot/SQLite failures are reported as browser-parse-error
             # rows by collect_chromium_profile_rows below.
             history_rows, download_rows = extract_chromium_history_and_downloads(history_path)
+            yield from collect_sqlite_deleted_record_rows(provider=self.name, source_path=history_path)
         if not history_rows and not download_rows:
             # An unreadable or empty History must not hide the rest of
             # the profile: keep the storage-only inventory.
@@ -7047,6 +7048,52 @@ def file_hashes(path: Path) -> dict[str, str]:
             for digest in digests.values():
                 digest.update(chunk)
     return {name: digest.hexdigest() for name, digest in digests.items()}
+
+
+def collect_sqlite_deleted_record_rows(*, provider: str, source_path: Path) -> Iterable[ArtifactRecord]:
+    """``sqlite-deleted-record`` rows carved from this database's own freelist pages.
+
+    WHY: a History-like SQLite file this provider already opened is read a second time (its own
+    bytes, not another provider's data) as evidence of rows a DELETE left behind without VACUUM.
+    """
+    # WHY: a module-level import here would cycle back through core.docs into this package.
+    from ...core.sqlite_wal import (
+        SQLITE_FREELIST_DELETED_RECORD_PROFILE_VERSION,
+        sqlite_freelist_deleted_table_rows,
+    )
+
+    try:
+        candidates = sqlite_freelist_deleted_table_rows(source_path)
+    except (OSError, ValueError):
+        return
+    for candidate in candidates:
+        yield ArtifactRecord(
+            provider=provider,
+            artifact_type="sqlite-deleted-record",
+            path=str(source_path.resolve()),
+            supported=True,
+            details={
+                "parser": "sqlite-freelist-deleted-record-recovery",
+                "parser_version": SQLITE_FREELIST_DELETED_RECORD_PROFILE_VERSION,
+                "source_path": str(source_path.resolve()),
+                "source_format": "sqlite",
+                "source_db": str(source_path.resolve()),
+                "table_guess": candidate.get("table_guess", "unknown"),
+                "table_guess_reason": candidate.get("table_guess_reason", ""),
+                "page_number": candidate.get("page_number", 0),
+                "byte_offset": candidate.get("byte_offset", 0),
+                "rowid": candidate.get("rowid"),
+                "recovered_values_preview": candidate.get("values_preview", []),
+                "schema_mapping": candidate.get("schema_mapping", {}),
+                "payload_sha256": candidate.get("payload_sha256", ""),
+                "evidence_strength": "carve-candidate",
+                "validation_required": True,
+                "validation_guidance": (
+                    "These rows are carved from freelist pages that still carry pre-DELETE bytes; "
+                    "confirm with a trusted SQLite recovery tool before reporting as recovered rows."
+                ),
+            },
+        )
 
 
 def extract_chromium_history_and_downloads(
