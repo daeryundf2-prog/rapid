@@ -43,7 +43,7 @@ from .memory import (
 )
 from .parser_isolation import parser_crash_isolation_assessment
 from .performance import performance_commercial_uplift_evidence
-from .planned_out import apply_plan_to_steps, plan_step_rows
+from .planned_out import apply_plan_to_steps, plan_step_rows, stage_timing_step_rows
 from .profiles import RunProfile
 from .scheduler import (
     parallel_parser_scheduler_assessment,
@@ -142,6 +142,8 @@ def build_run_summary(
     # step row (skipped providers, cancelled stages) get one.
     apply_plan_to_steps(step_rows, plan)
     step_rows.extend(plan_step_rows(plan, {str(step.get("name")) for step in step_rows}))
+    # WHY: evidence (N4) is these stage tasks otherwise never reach the summary/report with a duration.
+    step_rows.extend(stage_timing_step_rows(plan, {str(step.get("name")) for step in step_rows}))
     silent_failure = build_silent_failure_report(
         root=root,
         docs_payload=docs_payload,

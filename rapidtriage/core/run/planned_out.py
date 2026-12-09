@@ -35,6 +35,7 @@ __all__ = [
     "planned_out_indicators_payload",
     "planned_out_step",
     "planned_out_timeline_payload",
+    "stage_timing_step_rows",
 ]
 
 PLAN_STATUS_LABELS = {"skipped": "건너뜀", "cancelled": "취소", "partial": "일부 완료"}
@@ -173,6 +174,40 @@ def mark_inputs_partial(payload: dict[str, object], partial_kinds: Sequence[str]
     return payload
 
 
+def stage_timing_step_rows(plan: Mapping[str, object] | None, existing_names: set[str]) -> list[dict[str, object]]:
+    """Step rows for ``UNROWED_STAGE_TASKS``, carrying only the plan's recorded timing (N4).
+
+    ``image-extract``/``fingerprint``/``persist``/``report`` normally complete without
+    ever producing a summary step row; without one, their plan duration never reaches
+    the run summary/report and the analyst sees one undifferentiated run duration.
+    """
+    if not isinstance(plan, Mapping):
+        return []
+    tasks = {str(task.get("id")): task for task in iter_tasks(plan)}
+    rows: list[dict[str, object]] = []
+    for task_id in UNROWED_STAGE_TASKS:
+        if task_id in existing_names:
+            continue
+        task = tasks.get(task_id)
+        if task is None:
+            continue
+        rows.append(
+            annotate_step(
+                {
+                    "name": task_id,
+                    "status": str(task.get("status") or ""),
+                    "output": "",
+                    "started_at": task.get("started_at"),
+                    "finished_at": task.get("finished_at"),
+                    "duration_ms": task.get("duration_ms"),
+                },
+                warning_level="none",
+                warning_messages=[],
+            )
+        )
+    return rows
+
+
 def plan_step_rows(plan: Mapping[str, object] | None, existing_names: set[str]) -> list[dict[str, object]]:
     """Step rows for plan tasks absent from the summary steps (skipped/cancelled providers and stages)."""
     if not isinstance(plan, Mapping):
@@ -200,6 +235,7 @@ def plan_step_rows(plan: Mapping[str, object] | None, existing_names: set[str]) 
 OPTION_REASONS = frozenset({"옵션 꺼짐", "케이스 DB 꺼짐", "폴더 입력"})
 # Summary step row name -> plan task id (stage rows built by steps.build_step_rows).
 STEP_TASKS = {
+    "manifest": "manifest",
     "docs": "docs",
     "docs-index": "docs",
     "files": "files",
@@ -210,6 +246,8 @@ STEP_TASKS = {
     "triage-flags": "triage-flags",
     "derived": "derived",
 }
+# WHY: evidence (N4) is these four stage tasks never produce a summary step row of their own.
+UNROWED_STAGE_TASKS = ("image-extract", "fingerprint", "persist", "report")
 
 
 def apply_plan_to_steps(step_rows: list[dict[str, object]], plan: Mapping[str, object] | None) -> None:
@@ -223,6 +261,10 @@ def apply_plan_to_steps(step_rows: list[dict[str, object]], plan: Mapping[str, o
         task = tasks.get(task_id or "")
         if task is None:
             continue
+        # WHY: evidence (N4) is the plan task's own started_at/finished_at/duration_ms, reused as-is.
+        row["started_at"] = task.get("started_at")
+        row["finished_at"] = task.get("finished_at")
+        row["duration_ms"] = task.get("duration_ms")
         status = str(task.get("status") or "")
         if status not in {"skipped", "cancelled", "partial"} or task.get("reason") in OPTION_REASONS:
             continue
