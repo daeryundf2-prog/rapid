@@ -302,9 +302,12 @@ name = "rapid-extract"
 version = "0.1.0"
 dependencies = [
  "flate2",
+ "md-5",
  "pyo3",
  "pyo3-build-config",
  "rapid-ntfs",
+ "sha1",
+ "sha2",
 ]
 
 [[package]]

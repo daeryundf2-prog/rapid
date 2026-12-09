@@ -109,14 +109,14 @@ pub struct Options<'a> {
 
 /// A deferred file copy of the planning walk (`_dump_ntfs_record` past its checks), keyed by
 /// (target, record). The directories it needs are [`OutputNames::dirs`].
-struct Job {
-    key: JobKey,
-    stream: Stream,
-    size: i128,
-    times: Option<RecordTimes>,
+pub(crate) struct Job {
+    pub(crate) key: JobKey,
+    pub(crate) stream: Stream,
+    pub(crate) size: i128,
+    pub(crate) times: Option<RecordTimes>,
 }
 
-type JobKey = (PathBuf, u64);
+pub(crate) type JobKey = (PathBuf, u64);
 
 /// One step of a priority path: (name, MFT segment, sequence).
 type Link = (String, u64, u16);
@@ -1002,6 +1002,28 @@ fn walk_all<M: Media>(
     }
     // A read refused late in the walk (the last directory's listing, say) still fails the run.
     ntfs.check_refused()
+}
+
+/// The planning walk alone (no copies, no directories created): every file the full walk would
+/// write, as a [`Job`] (its output path, stream and size), in walk order. [`crate::catalog`]
+/// reuses this so its file list and paths are exactly `extract`'s, without writing anything.
+pub(crate) fn plan<'a, M: Media>(
+    ntfs: &'a Ntfs<M>,
+    options: &Options<'a>,
+) -> Result<(Vec<Job>, Stats, Vec<Collision>), String> {
+    let names = OutputNames::new(&options.extract_dir, options.include_deleted, true);
+    let mut walker = new_walker(
+        ntfs,
+        Box::new(|_| Ok(())),
+        true,
+        options.limit,
+        options.progress_every,
+        options.space.as_ref(),
+        names,
+    );
+    walk_all(&mut walker, ntfs, options)?;
+    let jobs = walker.plan.take().unwrap_or_default();
+    Ok((jobs, walker.stats, walker.names.report))
 }
 
 /// What one `extract` call did, besides the stats.

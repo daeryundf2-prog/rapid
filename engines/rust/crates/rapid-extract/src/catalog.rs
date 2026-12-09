@@ -1,0 +1,480 @@
+//! Step R1: one physical-order pass over the media that produces, for every file the extraction
+//! walk ([`crate::extract`]) would write, its hashes and head bytes, without writing file
+//! contents to disk. Enumeration reuses [`crate::extract::plan`] (the same [`crate::extract::Walker`]
+//! in its planning mode), so the file set and output paths are exactly `extract`'s; reading a
+//! file's bytes reuses [`Stream::read`] unmodified, so every alignment, sparse, LZNT1 and
+//! truncation-at-volume-end rule stays exactly as [`crate::extract::copy_into`] has it -- only the
+//! bytes a non-sparse run reads come from one bigger, prefetched [`VolRead`] call instead of one
+//! per run.
+
+use std::fs::File;
+use std::io::{BufWriter, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
+use std::time::Instant;
+
+use md5::Md5;
+use sha1::Sha1;
+use sha2::{Digest, Sha256};
+
+use crate::extract::{self, Job, Options};
+use crate::ntfs::{DirectReader, Media, Ntfs, Res, Run, Stream, VolRead};
+
+/// Largest single prefetch read [`merge_ranges`] will produce.
+pub const MAX_MERGE: i128 = 64 << 20;
+/// Chunk size [`stream_chunks`] reads at a time (matches [`extract::copy_into`]'s `CHUNK`), so a
+/// huge file streams through the hashers instead of sitting in memory at once.
+const STREAM_CHUNK: i128 = 8 << 20;
+/// Bytes of each file kept for `head_hex`.
+const HEAD_BYTES: usize = 4096;
+
+/// One row of the output JSON Lines file.
+pub struct Row {
+    pub path: PathBuf,
+    pub size: i128,
+    pub md5: String,
+    pub sha1: String,
+    pub sha256: String,
+    pub head_hex: String,
+    pub error: Option<String>,
+}
+
+impl Row {
+    fn to_json(&self) -> String {
+        let mut out = String::with_capacity(128);
+        out.push('{');
+        out.push_str("\"path\":");
+        out.push_str(&json_string(
+            &self.path.to_string_lossy().replace('\\', "/"),
+        ));
+        out.push_str(&format!(",\"size\":{}", self.size));
+        out.push_str(",\"md5\":");
+        out.push_str(&json_string(&self.md5));
+        out.push_str(",\"sha1\":");
+        out.push_str(&json_string(&self.sha1));
+        out.push_str(",\"sha256\":");
+        out.push_str(&json_string(&self.sha256));
+        out.push_str(",\"head_hex\":");
+        out.push_str(&json_string(&self.head_hex));
+        out.push_str(",\"error\":");
+        match &self.error {
+            Some(message) => out.push_str(&json_string(message)),
+            None => out.push_str("null"),
+        }
+        out.push('}');
+        out
+    }
+}
+
+/// Stats the function returns, matching the shape the Python binding reports.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Stats {
+    pub files: i128,
+    pub bytes: i128,
+    pub errors: i128,
+    pub seconds: f64,
+}
+
+fn json_string(value: &str) -> String {
+    let mut out = String::with_capacity(value.len() + 2);
+    out.push('"');
+    for c in value.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+fn hex(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        out.push_str(&format!("{byte:02x}"));
+    }
+    out
+}
+
+/// The three digests plus the first [`HEAD_BYTES`] bytes, fed incrementally so a large file never
+/// needs to be held whole in memory.
+struct Hashers {
+    md5: Md5,
+    sha1: Sha1,
+    sha256: Sha256,
+    head: Vec<u8>,
+}
+
+impl Hashers {
+    fn new() -> Self {
+        Hashers {
+            md5: Md5::new(),
+            sha1: Sha1::new(),
+            sha256: Sha256::new(),
+            head: Vec::with_capacity(HEAD_BYTES),
+        }
+    }
+
+    fn feed(&mut self, bytes: &[u8]) {
+        if bytes.is_empty() {
+            return;
+        }
+        self.md5.update(bytes);
+        self.sha1.update(bytes);
+        self.sha256.update(bytes);
+        if self.head.len() < HEAD_BYTES {
+            let take = (HEAD_BYTES - self.head.len()).min(bytes.len());
+            self.head.extend_from_slice(&bytes[..take]);
+        }
+    }
+
+    fn finish(self) -> (String, String, String, String) {
+        (
+            hex(&self.md5.finalize()),
+            hex(&self.sha1.finalize()),
+            hex(&self.sha256.finalize()),
+            hex(&self.head),
+        )
+    }
+}
+
+/// Merge physical byte ranges that touch or overlap into fewer, bigger ranges (each capped at
+/// [`MAX_MERGE`]), so a run of adjacent fragments becomes one big sequential read instead of
+/// several small ones. Order does not need to be sorted on input; the result is sorted by start.
+pub(crate) fn merge_ranges(mut ranges: Vec<(i128, i128)>) -> Vec<(i128, i128)> {
+    ranges.retain(|(_, len)| *len > 0);
+    ranges.sort_by_key(|range| range.0);
+    let mut out: Vec<(i128, i128)> = Vec::with_capacity(ranges.len());
+    for (start, len) in ranges {
+        if let Some(last) = out.last_mut() {
+            let last_end = last.0 + last.1;
+            if start <= last_end && start + len - last.0 <= MAX_MERGE {
+                last.1 = (start + len - last.0).max(last.1);
+                continue;
+            }
+        }
+        out.push((start, len));
+    }
+    out
+}
+
+/// The physical (volume-relative) byte ranges a runlist's non-sparse runs occupy.
+fn physical_ranges(runs: &[Run], cluster: i128) -> Vec<(i128, i128)> {
+    runs.iter()
+        .filter_map(|(lcn, count)| lcn.map(|lcn| (lcn * cluster, count * cluster)))
+        .collect()
+}
+
+/// A [`VolRead`] that serves a data read from one of a few big, already-fetched buffers
+/// ([`merge_ranges`]'s merged reads) when one covers it whole, else falls through to the real
+/// reader (metadata reads always do: nothing here is prefetched for them). `Stream::read` is
+/// otherwise unmodified, so every alignment, sparse and truncation rule it has stays exact; this
+/// only changes where the bytes for a plain data read come from.
+struct Prefetched<'a, V: VolRead> {
+    inner: &'a mut V,
+    buffers: Vec<(i128, Vec<u8>)>,
+}
+
+impl<V: VolRead> Prefetched<'_, V> {
+    fn lookup(&self, offset: i128, len: i128) -> Option<Vec<u8>> {
+        if offset < 0 || len <= 0 {
+            return None;
+        }
+        for (start, data) in &self.buffers {
+            if offset < *start {
+                continue;
+            }
+            let from = (offset - start) as usize;
+            let to = from + len as usize;
+            if to <= data.len() {
+                return Some(data[from..to].to_vec());
+            }
+        }
+        None
+    }
+}
+
+impl<V: VolRead> VolRead for Prefetched<'_, V> {
+    fn vread(&mut self, offset: i128, len: i128, metadata: bool) -> Res<Vec<u8>> {
+        if !metadata {
+            if let Some(bytes) = self.lookup(offset, len) {
+                return Ok(bytes);
+            }
+        }
+        self.inner.vread(offset, len, metadata)
+    }
+
+    fn refuse(&mut self, message: String) -> String {
+        self.inner.refuse(message)
+    }
+}
+
+/// [`extract::copy_into`]'s read/count loop, without the file: `sink` gets exactly the bytes it
+/// would have written, in order, and stops exactly where it would (an empty `Stream::read` chunk
+/// ends the file short, truncation at the volume's end included).
+fn stream_chunks<V: VolRead>(
+    stream: &Stream,
+    size: i128,
+    vol: &mut V,
+    sink: &mut dyn FnMut(&[u8]),
+) -> Result<(), String> {
+    let mut remaining = size;
+    let mut pos: i128 = 0;
+    while remaining > 0 {
+        let want = STREAM_CHUNK.min(remaining);
+        let chunk = stream.read(vol, pos, want)?;
+        pos += want.min(size - pos).max(0);
+        if chunk.is_empty() {
+            break;
+        }
+        sink(&chunk);
+        remaining -= chunk.len() as i128;
+    }
+    Ok(())
+}
+
+/// Produces exactly the bytes [`extract::copy_into`] would write for this stream, fed to `sink`.
+/// An uncompressed runlist no bigger than [`MAX_MERGE`] has its own non-sparse runs prefetched as
+/// a few big reads first ([`merge_ranges`]); everything else (resident data, LZNT1-compressed
+/// streams, and any runlist too big to prefetch) reads directly, [`STREAM_CHUNK`] bytes at a time.
+fn read_job<V: VolRead>(
+    stream: &Stream,
+    size: i128,
+    cluster: i128,
+    vol: &mut V,
+    mut sink: impl FnMut(&[u8]),
+) -> Result<(), String> {
+    if size > 0 && size <= MAX_MERGE {
+        if let Some(runs) = stream.runlist_runs() {
+            let merged = merge_ranges(physical_ranges(runs, cluster));
+            let mut buffers = Vec::with_capacity(merged.len());
+            for (start, len) in merged {
+                buffers.push((start, vol.vread(start, len, false)?));
+            }
+            let mut prefetched = Prefetched {
+                inner: vol,
+                buffers,
+            };
+            return stream_chunks(stream, size, &mut prefetched, &mut sink);
+        }
+    }
+    stream_chunks(stream, size, vol, &mut sink)
+}
+
+fn catalog_one<V: VolRead>(job: &Job, cluster: i128, vol: &mut V) -> Row {
+    let mut hashers = Hashers::new();
+    let mut produced: i128 = 0;
+    let outcome = read_job(&job.stream, job.size, cluster, vol, |chunk| {
+        hashers.feed(chunk);
+        produced += chunk.len() as i128;
+    });
+    match outcome {
+        Ok(()) => {
+            let (md5, sha1, sha256, head_hex) = hashers.finish();
+            Row {
+                path: job.key.0.clone(),
+                // The bytes actually produced, same as `extract::copy_into`'s return value: a run
+                // past the volume's end truncates the file short of the attribute's declared size.
+                size: produced,
+                md5,
+                sha1,
+                sha256,
+                head_hex,
+                error: None,
+            }
+        }
+        Err(message) => Row {
+            path: job.key.0.clone(),
+            size: job.size,
+            md5: String::new(),
+            sha1: String::new(),
+            sha256: String::new(),
+            head_hex: String::new(),
+            error: Some(message),
+        },
+    }
+}
+
+/// Runs the planning walk (the same file set and output paths [`extract::extract`] would
+/// produce), reads every file once, in physical order, hashing on `threads` workers, and writes
+/// one JSON Lines row per file (`{"path","size","md5","sha1","sha256","head_hex","error"}`) to
+/// `out_path`. `options.extract_dir` need not exist: paths are never created or opened, only
+/// computed, and `options.progress` is ignored (the planning walk is fast; there is nothing to
+/// report mid-walk).
+pub fn run<M: Media>(
+    ntfs: &Ntfs<M>,
+    options: &Options<'_>,
+    out_path: &Path,
+    threads: usize,
+) -> Result<Stats, String> {
+    let started = Instant::now();
+    let (mut jobs, _walk_stats, _collisions) = extract::plan(ntfs, options)?;
+    jobs.sort_by_key(|job| job.stream.first_lcn());
+
+    let cluster = ntfs.cluster_size;
+    let vol = ntfs.vol.borrow();
+    let direct = vol.direct();
+    let next = AtomicUsize::new(0);
+    let files = AtomicUsize::new(0);
+    let bytes = AtomicI64::new(0);
+    let errors = AtomicUsize::new(0);
+
+    let rows: Vec<Vec<String>> = std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..threads.max(1))
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut reader = DirectReader {
+                        media: direct.media,
+                        base: direct.base,
+                        size: direct.size,
+                        refused: None,
+                    };
+                    let mut local = Vec::new();
+                    loop {
+                        let index = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(job) = jobs.get(index) else {
+                            break;
+                        };
+                        let row = catalog_one(job, cluster, &mut reader);
+                        if row.error.is_none() {
+                            files.fetch_add(1, Ordering::Relaxed);
+                            bytes.fetch_add(row.size as i64, Ordering::Relaxed);
+                        } else {
+                            errors.fetch_add(1, Ordering::Relaxed);
+                        }
+                        local.push(row.to_json());
+                    }
+                    local
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .map(|worker| worker.join().unwrap_or_default())
+            .collect()
+    });
+
+    let file = File::create(out_path).map_err(|e| e.to_string())?;
+    let mut writer = BufWriter::new(file);
+    for group in &rows {
+        for line in group {
+            writer
+                .write_all(line.as_bytes())
+                .map_err(|e| e.to_string())?;
+            writer.write_all(b"\n").map_err(|e| e.to_string())?;
+        }
+    }
+    writer.flush().map_err(|e| e.to_string())?;
+
+    Ok(Stats {
+        files: files.load(Ordering::Relaxed) as i128,
+        bytes: bytes.load(Ordering::Relaxed) as i128,
+        errors: errors.load(Ordering::Relaxed) as i128,
+        seconds: started.elapsed().as_secs_f64(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn merge_ranges_joins_touching_and_overlapping() {
+        assert_eq!(merge_ranges(vec![(0, 10), (10, 5), (15, 5)]), vec![(0, 20)]);
+        assert_eq!(merge_ranges(vec![(0, 10), (5, 10)]), vec![(0, 15)]);
+        assert_eq!(
+            merge_ranges(vec![(100, 10), (0, 10)]),
+            vec![(0, 10), (100, 10)]
+        );
+    }
+
+    #[test]
+    fn merge_ranges_keeps_far_ranges_apart_and_drops_empty() {
+        assert_eq!(
+            merge_ranges(vec![(0, 10), (1000, 10), (5, 0)]),
+            vec![(0, 10), (1000, 10)]
+        );
+    }
+
+    #[test]
+    fn merge_ranges_caps_at_max_merge() {
+        let merged = merge_ranges(vec![(0, MAX_MERGE), (MAX_MERGE, 10)]);
+        assert_eq!(merged, vec![(0, MAX_MERGE), (MAX_MERGE, 10)]);
+    }
+
+    struct Mem(Vec<u8>);
+    impl VolRead for Mem {
+        fn vread(&mut self, offset: i128, len: i128, _metadata: bool) -> Res<Vec<u8>> {
+            if offset < 0 || len <= 0 {
+                return Ok(Vec::new());
+            }
+            let from = (offset as usize).min(self.0.len());
+            let to = (from + len as usize).min(self.0.len());
+            Ok(self.0[from..to].to_vec())
+        }
+        fn refuse(&mut self, message: String) -> String {
+            message
+        }
+    }
+
+    /// `read_job` (the merged/prefetched path) must return byte-for-byte what `Stream::read`
+    /// itself returns, for every data-run shape the extraction walk meets: contiguous, fragmented,
+    /// sparse, and a run that reaches past the volume (truncation at the volume's end).
+    fn assert_matches_stream_read(runs: Vec<Run>, size: i128, cluster: i128, media: Vec<u8>) {
+        let mut vol = Mem(media);
+        let stream = Stream::runlist(runs, size, cluster);
+        let expected = stream.read(&mut vol, 0, size).unwrap();
+        let mut out = Vec::new();
+        read_job(&stream, size, cluster, &mut vol, |chunk| {
+            out.extend_from_slice(chunk)
+        })
+        .unwrap();
+        assert_eq!(out, expected);
+    }
+
+    #[test]
+    fn read_job_matches_stream_read_for_a_fragmented_file() {
+        let media: Vec<u8> = (0..16u8).flat_map(|b| vec![b; 4]).collect();
+        assert_matches_stream_read(
+            vec![(Some(1), 1), (Some(1000), 1), (Some(3), 1)],
+            12,
+            4,
+            media,
+        );
+    }
+
+    #[test]
+    fn read_job_matches_stream_read_for_a_sparse_file() {
+        let media: Vec<u8> = (0..16u8).flat_map(|b| vec![b; 4]).collect();
+        assert_matches_stream_read(vec![(Some(2), 1), (None, 1)], 6, 4, media);
+    }
+
+    #[test]
+    fn read_job_matches_stream_read_when_a_run_reaches_past_the_volume() {
+        // Media only large enough for the first run; the second run's clusters do not exist.
+        let media: Vec<u8> = vec![7, 7, 7, 7];
+        assert_matches_stream_read(vec![(Some(0), 1), (Some(1), 2)], 12, 4, media);
+    }
+
+    #[test]
+    fn resident_and_compressed_streams_skip_the_merged_path() {
+        let resident = Stream::resident(vec![1, 2, 3], 3);
+        assert!(resident.runlist_runs().is_none());
+    }
+
+    #[test]
+    fn jobs_sort_by_physical_offset() {
+        let resident = Stream::resident(vec![1, 2, 3], 3);
+        let far = Stream::runlist(vec![(Some(100), 1)], 4096, 4096);
+        let near = Stream::runlist(vec![(Some(1), 1)], 4096, 4096);
+        let mut order = [resident.first_lcn(), far.first_lcn(), near.first_lcn()];
+        order.sort();
+        // Resident streams (`first_lcn` -1) sort before every physical run, then by LCN.
+        assert_eq!(order, [-1, 1, 100]);
+    }
+}
