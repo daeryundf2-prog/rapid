@@ -15,6 +15,9 @@ export const COLLECTION_NODES: ReadonlyArray<{ id: CollectionId; label: string; 
   { id: "process", label: "처리", icon: "cpu" },
   { id: "derived", label: "통합 보기", icon: "link" },
   { id: "registry", label: "레지스트리 탐색기", icon: "database" },
+  // WHY: the status bar's "지금 어디" line fell back to the raw collection id (N20 evidence: installed-programs/user-activity had no label here).
+  { id: "user-activity", label: "사용자 행위", icon: "link" },
+  { id: "installed-programs", label: "설치 프로그램", icon: "link" },
 ];
 
 export const COLLECTION_LABEL = Object.fromEntries(COLLECTION_NODES.map((n) => [n.id, n.label])) as Record<
