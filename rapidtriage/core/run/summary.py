@@ -1342,19 +1342,47 @@ def count_matched_keywords(results: object) -> Counter[str]:
     return counts
 
 
+# WHY: generic Windows/profile boilerplate matches the same evidence-free text in every run
+# (desktop.ini, thumbs.db, default-profile layout XML); demoting it keeps real hits visible
+# in the top-N highlight slice without deleting it from the full results list.
+GENERIC_DOCUMENT_NAME_MARKERS = (
+    "desktop.ini",
+    "thumbs.db",
+    "iconcache.db",
+    "layoutmodification.xml",
+    "startlayout.xml",
+)
+GENERIC_ONLY_KEYWORDS = frozenset({"desktop", "default", "profile", "windows", "user"})
+
+
+def _is_generic_document_hit(result: Mapping[str, object]) -> bool:
+    """A boilerplate system file, or a match whose keywords are only generic profile terms."""
+    path = str(result.get("path") or "").strip().lower()
+    name = path.replace("\\", "/").rsplit("/", 1)[-1]
+    if name in GENERIC_DOCUMENT_NAME_MARKERS:
+        return True
+    matched = {str(keyword).strip().lower() for keyword in result.get("matched_keywords", []) if str(keyword).strip()}
+    return bool(matched) and matched <= GENERIC_ONLY_KEYWORDS
+
+
 def summarize_document_hits(results: object, *, limit: int) -> list[dict[str, object]]:
     if not isinstance(results, list):
         return []
+    # WHY: a stable sort keeps scan order inside each group as evidence of first-seen order,
+    # while pushing generic hits below real ones so the top-N highlight isn't just desktop.ini.
+    ranked = sorted(
+        (result for result in results if isinstance(result, dict)),
+        key=_is_generic_document_hit,
+    )
     items: list[dict[str, object]] = []
-    for result in results[:limit]:
-        if not isinstance(result, dict):
-            continue
+    for result in ranked[:limit]:
         items.append(
             {
                 "path": result.get("path"),
                 "kind": result.get("kind"),
                 "matched_keywords": list(result.get("matched_keywords", [])),
                 "preview": result.get("preview"),
+                "generic_match": _is_generic_document_hit(result),
             }
         )
     return items
