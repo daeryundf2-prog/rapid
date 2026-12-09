@@ -44,7 +44,7 @@ from array import array
 from collections import Counter, OrderedDict
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -73,6 +73,7 @@ from .analyses import (
     ANALYSIS_ID_PATTERN,
     ANALYSIS_ROOTS_ENV,
     ANALYSIS_RUNNER,
+    COMPLETION_HOOKS,
     ROWS_FILE_NAME,
     AnalysisContext,
     AnalysisFailure,
@@ -2540,6 +2541,36 @@ def run_search_index(ctx: AnalysisContext) -> None:
     ctx.summary.update(summary)
 
 
+class ArtifactExportOptions(_Options):
+    pass
+
+
+def run_artifact_export_kind(ctx: AnalysisContext) -> None:
+    """Build the run's artifact-export workbook + hash manifest in the background (N18).
+
+    Previously this ran synchronously inside the POST handler, blocking the request for the
+    minutes a ~1M-row workbook takes to stream; it now runs here like ``search-index``, with
+    progress read from the same per-row callback ``core.artifact_export`` already calls.
+    """
+    from .runops import build_run_artifact_export
+
+    ctx.set_total(None, unit="행", message="내보내기 준비 중")
+
+    def progress(total_rows: int) -> None:
+        ctx.check_cancel()
+        done = ctx.progress_done()
+        if total_rows > done:
+            ctx.advance(total_rows - done)
+
+    result = build_run_artifact_export(
+        ctx.scope.store,
+        ctx.scope.run_id,
+        generated_by=ctx.state.get("requested_by") if isinstance(ctx.state.get("requested_by"), str) else None,
+        progress=progress,
+    )
+    ctx.summary.update(result)
+
+
 # --- triage-flags ---------------------------------------------------------------------------
 
 
@@ -2883,5 +2914,33 @@ KIND_RUNNERS: dict[str, AnalysisSpec] = {
         AnalysisSpec("triage-flags", "특이사항", "행 소스", TriageFlagsOptions, run_triage_flags_kind, None, _COMMON_LABELS),
         AnalysisSpec("derived", "통합 보기", "행 소스", DerivedOptions, run_derived_kind, None, _COMMON_LABELS),
         AnalysisSpec("url-carve", "URL 카빙", "파일", UrlCarveOptions, run_url_carve, prepare_url_carve, _COMMON_LABELS),
+        AnalysisSpec("artifact-export", "전체 아티팩트 내보내기", "행", ArtifactExportOptions, run_artifact_export_kind, None, _COMMON_LABELS),
     )
 }
+
+ARTIFACT_EXPORT_KIND = "artifact-export"
+
+
+def _write_artifact_export_audit_after_analysis(context: Any) -> None:
+    """Completion hook: write the artifact-export audit record once the background job finishes
+    (N18; mirrors search_index_service.auto_incremental_after_analysis's completion-hook shape).
+    """
+    if context.spec.kind != ARTIFACT_EXPORT_KIND:
+        return
+    from .runops import write_artifact_export_audit
+
+    output = context.summary.get("output")
+    manifest = context.summary.get("manifest")
+    if not output or not manifest:
+        return
+    write_artifact_export_audit(
+        context.scope.store,
+        context.scope.run_id,
+        Path(str(output)),
+        Path(str(manifest)),
+        generated_by=context.summary.get("generated_by") if isinstance(context.summary.get("generated_by"), str) else None,
+    )
+
+
+if _write_artifact_export_audit_after_analysis not in COMPLETION_HOOKS:
+    COMPLETION_HOOKS.append(_write_artifact_export_audit_after_analysis)

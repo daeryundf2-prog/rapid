@@ -179,6 +179,9 @@
     "/api/runs/{run_id}/artifact-export/manifest": {
       "get": "download_artifact_export_manifest_api_runs__run_id__artifact_export_manifest_get"
     },
+    "/api/runs/{run_id}/artifact-export/status": {
+      "get": "get_artifact_export_status_api_runs__run_id__artifact_export_status_get"
+    },
     "/api/runs/{run_id}/artifact-family-counts": {
       "get": "get_artifact_family_counts_api_runs__run_id__artifact_family_counts_get"
     },
