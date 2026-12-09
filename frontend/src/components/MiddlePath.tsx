@@ -9,15 +9,18 @@ import { pathDisplayParts } from "../utils/pathDisplay";
  */
 export function MiddlePath({
   path,
+  display,
   className,
   whole = false,
 }: {
   path: string | null | undefined;
+  /** WHY: the path inside the evidence is drawn; `path` (the full source path) stays the tooltip for chain of custody. */
+  display?: string;
   className?: string;
   /** Show the whole path (grid cells, an evidence root), not its parent folder (viewer header). */
   whole?: boolean;
 }) {
-  const parts = pathDisplayParts(path, !whole);
+  const parts = pathDisplayParts(display || path, !whole);
   if (!parts || !path) return null;
   return (
     <span className={`mid-path${className ? ` ${className}` : ""}`} title={path}>

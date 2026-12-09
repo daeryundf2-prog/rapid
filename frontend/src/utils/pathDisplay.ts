@@ -64,3 +64,19 @@ export function pathDisplayParts(path: string | null | undefined, parentOnly = f
   const shown = parentOnly ? parentDir(path) || path : path;
   return pathEndParts(shown);
 }
+
+// WHY: rows carry the analysis PC's absolute path ("/Users/me/cases/C/Users/alice/a.docx"); the examiner reads the path inside the evidence, so a path under the run's evidence root shows from the root folder down ("C:\Users\alice\a.docx" when the root is a drive-letter folder, as triage collections name it). Anything else is shown as written; the full path stays the tooltip, copy and filter value (chain of custody).
+export function evidencePath(path: string, root: string | null | undefined): string {
+  const base = (root ?? "").replace(/\\/g, "/").replace(/\/+$/, "");
+  if (!base) return path;
+  const slashed = path.replace(/\\/g, "/");
+  const windows = /^[A-Za-z]:/.test(base) || (root ?? "").includes("\\");
+  const under = windows
+    ? slashed.toLowerCase().startsWith(`${base.toLowerCase()}/`)
+    : slashed.startsWith(`${base}/`);
+  const rest = under ? slashed.slice(base.length + 1) : "";
+  if (!rest) return path;
+  const name = base.slice(base.lastIndexOf("/") + 1);
+  if (/^[A-Za-z]$/.test(name)) return `${name.toUpperCase()}:\\${rest.replace(/\//g, "\\")}`;
+  return `${name}/${rest}`;
+}
