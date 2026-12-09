@@ -31,6 +31,12 @@ from .e01_extract_engine import (
     e01_selective_enabled,
     run_rust_extraction,
 )
+from .e01_lazy import (
+    PlanNames,
+    lazy_materialization_choice,
+    plan_ntfs_record,
+    project_planned_tree,
+)
 
 try:  # optional native decoders
     import pyewf  # type: ignore[import-not-found]
@@ -1094,6 +1100,7 @@ def _walk_ntfs_dir(
     done: set[int] | None = None,
     guard: ExtractSpaceGuard | None = None,
     record_done: bool = False,
+    dump: Callable[..., None] | None = None,
 ) -> None:
     # ``done``: MFT segments the priority pass recovered; the full walk skips them. Only the
     # priority pass records into it (``record_done``): recording every file of the full walk
@@ -1131,7 +1138,7 @@ def _walk_ntfs_dir(
         target = out_dir.child(_safe_component(name), rec, name)
         try:
             if rec.is_dir():
-                _walk_ntfs_dir(rec, target, stats, depth + 1, limit, on_progress, done, guard, record_done)
+                _walk_ntfs_dir(rec, target, stats, depth + 1, limit, on_progress, done, guard, record_done, dump)
             elif rec.is_file():
                 if done is not None and segment is not None and segment in done:
                     continue  # already recovered by the priority pass
@@ -1139,7 +1146,7 @@ def _walk_ntfs_dir(
                     stats["truncated"] += 1
                     _notify_progress(on_progress, stats)  # the walk past the cap still takes minutes on a full volume
                     continue
-                _dump_ntfs_record(rec, target, stats, guard)
+                (dump or _dump_ntfs_record)(rec, target, stats, guard)
                 if record_done and done is not None and segment is not None:
                     done.add(segment)
                 _notify_progress(on_progress, stats)
@@ -1206,6 +1213,7 @@ def _recover_priority_paths(
     done: set[int],
     on_progress: ExtractProgress | None = None,
     guard: ExtractSpaceGuard | None = None,
+    dump: Callable[..., None] | None = None,
 ) -> None:
     """Recover PRIORITY_RECOVERY_PATHS first, at the same relative paths the full walk uses.
 
@@ -1221,13 +1229,21 @@ def _recover_priority_paths(
             try:
                 if rec.is_dir():
                     _walk_ntfs_dir(
-                        rec, target, stats, limit=sys.maxsize, on_progress=on_progress, done=done, guard=guard, record_done=True
+                        rec,
+                        target,
+                        stats,
+                        limit=sys.maxsize,
+                        on_progress=on_progress,
+                        done=done,
+                        guard=guard,
+                        record_done=True,
+                        dump=dump,
                     )
                 elif rec.is_file():
                     segment = getattr(rec, "segment", None)
                     if segment is not None and segment in done:
                         continue
-                    _dump_ntfs_record(rec, target, stats, guard)
+                    (dump or _dump_ntfs_record)(rec, target, stats, guard)
                     if segment is not None:
                         done.add(segment)
                     _notify_progress(on_progress, stats)
@@ -1259,6 +1275,7 @@ def _sweep_deleted_mft_records(
     limit: int | None = None,
     on_progress: ExtractProgress | None = None,
     guard: ExtractSpaceGuard | None = None,
+    dump: Callable[..., None] | None = None,
 ) -> None:
     """Best-effort recovery of MFT records whose in-use flag is cleared, into ``deleted_dir``
     (``_OutputNames.deleted_dir``) as ``<record>-<name>``."""
@@ -1289,7 +1306,7 @@ def _sweep_deleted_mft_records(
             continue
         target = deleted_dir.child(f"{index}-{_safe_component(filename)}", rec, filename)
         before_files, before_errors = stats["files"], stats["errors"]
-        _dump_ntfs_record(rec, target, stats, guard)
+        (dump or _dump_ntfs_record)(rec, target, stats, guard)
         if stats["files"] != before_files:
             stats["deleted_files"] += 1
         elif stats["errors"] != before_errors:
@@ -1378,7 +1395,30 @@ def extract_e01_native(
         }
         extract_engine = e01_extract_engine_status()
         collisions: list[dict[str, object]] = []
-        if not (
+        lazy, lazy_reason = lazy_materialization_choice(extract_dir)
+        materialization: dict[str, object] = {"mode": "full", "reason": lazy_reason}
+        if lazy:
+            # WHY: on-demand files keep the full walk's names and counters (evidence parity) but
+            # copy only what a collector opens, read from the image at that moment.
+            plan_names = PlanNames(stats, reserve_deleted_dir=include_deleted)
+            plan_root = fs.mft.get(5)
+            planned: set[int] = set()
+            _recover_priority_paths(plan_root, plan_names.root, stats, done=planned, on_progress=on_progress, dump=plan_ntfs_record)
+            _walk_ntfs_dir(
+                plan_root, plan_names.root, stats, limit=stats["file_limit"], on_progress=on_progress, done=planned, dump=plan_ntfs_record
+            )
+            if include_deleted:
+                _sweep_deleted_mft_records(
+                    fs, plan_names.deleted_dir, stats, limit=stats["file_limit"], on_progress=on_progress, dump=plan_ntfs_record
+                )
+            collisions = plan_names.report
+            materialization = {
+                **project_planned_tree(
+                    extract_dir, plan_names, segments=segments, byte_offset=byte_offset, partition_size=partition_size
+                ),
+                "reason": lazy_reason,
+            }
+        elif not (
             extract_engine["active"] == "rust"
             and run_rust_extraction(
                 extract_engine,
@@ -1426,7 +1466,7 @@ def extract_e01_native(
                 stats["errors"] += 1
         # Recorded when the Rust engine ran or a requested/attempted one could not (auto without a
         # build runs Python as requested and leaves the result unchanged).
-        engine_ran_or_fell_back = extract_engine["active"] == "rust" or bool(extract_engine.get("notice_ko"))
+        engine_ran_or_fell_back = not lazy and (extract_engine["active"] == "rust" or bool(extract_engine.get("notice_ko")))
         engine_fields = {"extract_engine": extract_engine} if engine_ran_or_fell_back else {}
         return {
             **engine_fields,
@@ -1440,6 +1480,7 @@ def extract_e01_native(
             # was taken: source path and MFT identity per entry (first 1,000; stats count all).
             "output_name_collisions": collisions,
             "system_artifacts": system_artifacts,
+            "materialization": materialization,
             "volume_name": getattr(fs, "volume_name", "") or "",
             "serial": getattr(fs, "serial", None),
         }

@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .audit import compute_sha256
+from .e01_lazy import ensure_lazy_tree
 from .e01_native import ExtractProgress, native_e01_available, partition_gap_facts
 from .extraction_failures import (
     E01_EXTRACT_DIR_NAME,
@@ -1676,6 +1677,8 @@ def extract_e01_to_directory(
         requested_start_sector=partition_start_sector,
         extract_dir=extract_dir,
     ):
+        # WHY: a resumed run reads the planned tree's files again, so the image-backed evidence provider must be serving.
+        ensure_lazy_tree(extract_dir)
         partition_selection = dict(checkpoint.get("partition_selection") or {})
         partition_table = list(checkpoint.get("partition_table") or [])
         selected_start_sector = int(partition_selection.get("selected_start_sector") or 0)
