@@ -14073,6 +14073,66 @@
       "artifacts": [
         {
           "provider": "windows-eventlog",
+          "artifact_type": "defender-mplog-event",
+          "path": "<ROOT>/ProgramData/Microsoft/Windows Defender/Support/MPLog-20260426.log",
+          "supported": true,
+          "details": {
+            "parser": "windows-defender-mplog",
+            "parser_version": "defender-mplog-v1",
+            "source_format": "defender-mplog",
+            "source_path": "<ROOT>/ProgramData/Microsoft/Windows Defender/Support/MPLog-20260426.log",
+            "source_hashes": {
+              "sha256": "122bb5f0a02d6904c5818a5d7f2da3553f01bdb37d85500fb4c69afe770ad731"
+            },
+            "time": "2026-04-26T01:02:03.000Z",
+            "event_kind": "detection",
+            "path": "",
+            "raw_preview": "2026-04-26T01:02:03.000Z Threat Name: Trojan:Win32/TestLoader",
+            "source_index": 1
+          }
+        },
+        {
+          "provider": "windows-eventlog",
+          "artifact_type": "defender-mplog-event",
+          "path": "<ROOT>/ProgramData/Microsoft/Windows Defender/Support/MPLog-20260426.log",
+          "supported": true,
+          "details": {
+            "parser": "windows-defender-mplog",
+            "parser_version": "defender-mplog-v1",
+            "source_format": "defender-mplog",
+            "source_path": "<ROOT>/ProgramData/Microsoft/Windows Defender/Support/MPLog-20260426.log",
+            "source_hashes": {
+              "sha256": "122bb5f0a02d6904c5818a5d7f2da3553f01bdb37d85500fb4c69afe770ad731"
+            },
+            "time": "2026-04-26T01:02:04.000Z",
+            "event_kind": "detection",
+            "path": "",
+            "raw_preview": "2026-04-26T01:02:04.000Z Remediation action: Quarantine",
+            "source_index": 2
+          }
+        },
+        {
+          "provider": "windows-eventlog",
+          "artifact_type": "defender-mplog-event",
+          "path": "<ROOT>/ProgramData/Microsoft/Windows Defender/Support/MPLog-20260426.log",
+          "supported": true,
+          "details": {
+            "parser": "windows-defender-mplog",
+            "parser_version": "defender-mplog-v1",
+            "source_format": "defender-mplog",
+            "source_path": "<ROOT>/ProgramData/Microsoft/Windows Defender/Support/MPLog-20260426.log",
+            "source_hashes": {
+              "sha256": "122bb5f0a02d6904c5818a5d7f2da3553f01bdb37d85500fb4c69afe770ad731"
+            },
+            "time": "2026-04-26T01:02:05.000Z",
+            "event_kind": "exclusion",
+            "path": "C:\\Users\\alice\\AppData\\Roaming",
+            "raw_preview": "2026-04-26T01:02:05.000Z Exclusion path observed: C:\\Users\\alice\\AppData\\Roaming",
+            "source_index": 3
+          }
+        },
+        {
+          "provider": "windows-eventlog",
           "artifact_type": "eventlog-detection",
           "path": "<ROOT>/Windows/System32/winevt/Logs/Security.xml",
           "supported": true,
