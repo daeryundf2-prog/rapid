@@ -3,7 +3,7 @@ import { clipValue, flatValue } from "../../../utils/flatValue";
 import { formatGridTime, preciseTimeOf } from "../../../utils/time";
 import { riskFlagsText } from "../../filters/riskFlagLabels";
 import { artifactTypeLabel } from "../../filters/typeLabels";
-import { type CatalogFamily, familyForKind, familyForTypes } from "../../flags/catalog";
+import { type CatalogFamily, familyById, familyForKind, familyForTypes, ruleById } from "../../flags/catalog";
 import { parseFlags } from "../../flags/flags";
 import { kindsForCategory } from "../../tree/categories";
 import { serverPathFilter } from "../gridUtils";
@@ -119,7 +119,8 @@ const quietDetailColumn: ColumnSpec = { ...detailColumn, presets: [] };
 /** Server-sorted on `timestamp` (first TIME_KEYS value, the same rule as the server). */
 const timeColumn: ColumnSpec = { ...col.timestamp(170), sortKey: "timestamp" };
 const tail = [
-  col.field("provider", "파서", 130, ["analysis", "source"], (r) => r.provider),
+  // WHY: the parser id ("windows-registry") names the collector, not evidence; it stays in the 원본 preset and the column menu.
+  col.field("provider", "파서", 130, ["source"], (r) => r.provider),
   col.field("rules", "탐지 규칙", 160, ["source"], (r) => fieldStr(r, "matchedRules")),
   col.field("supported", "지원", 70, ["source"], (r) => (r.fields.supported === false ? "미지원" : "")),
   col.path(420, ["source"]),
@@ -393,19 +394,27 @@ export const TYPE_FAMILY_COLUMNS: Record<string, { types: readonly string[]; col
       { header: "상태", keys: ["state_name", "state"], width: 100 },
     ],
   },
+  // WHY: the USB question opens USB devices together with MountedDevices (registry evidence of the same drives); one layout for both reads 제조사·제품·시리얼·연결 시각·드라이브 (usb_vendor·usb_product·usb_serial_number on MountedDevices rows, registry.py) instead of the generic key-path columns.
   usb: {
-    types: ["windows-usb-device", "registry-usb"],
+    types: ["windows-usb-device", "registry-usb", "windows-mounted-device"],
     columns: [
-      { header: "장치명", keys: ["friendly_name", "product"], width: 220 },
+      { header: "장치명", keys: ["friendly_name", "product", "usb_product"], width: 220 },
+      { header: "제조사", keys: ["vendor", "usb_vendor"], width: 120 },
+      { header: "제품", keys: ["product", "usb_product"], width: 160 },
       { header: "시리얼", keys: ["serial_number", "usb_serial_number"], width: 180, mono: true },
+      { header: "최초 설치", keys: ["first_install_at"], width: 190, time: true },
+      { header: "마지막 연결", keys: ["last_arrival_at"], width: 190, time: true },
+      { header: "마지막 분리", keys: ["last_removal_at"], width: 190, time: true },
+      { header: "드라이브", keys: ["drive_letters", "drive_letter"], width: 90, list: true },
       {
         header: "VID/PID",
         keys: ["vid", "pid"],
         width: 120,
         mono: true,
         get: (d) => [flatValue(d.vid), flatValue(d.pid)].filter(Boolean).join("/"),
+        presets: [],
       },
-      { header: "마지막 연결", keys: ["last_arrival_at"], width: 190, time: true },
+      { header: "키 경로", keys: ["usb_key_path", "key_path", "key"], width: 320, mono: true, presets: [] },
     ],
   },
   sam: {
@@ -448,6 +457,17 @@ export function resolveArtifactFamily(
   types?: readonly string[],
 ): CatalogFamily | undefined {
   return familyForTypes(types) ?? (types?.length ? undefined : familyForKind(kind));
+}
+
+// WHY: a one-rule 특이사항 list (no kind, no 유형) holds only rows of that rule's catalogue family, so the family's evidence columns (사진: GPS 위도·경도) replace the mixed summary cells; the rows, filters and counts stay exactly the server's.
+export function artifactColumnTypes(
+  kind: string | undefined,
+  types: readonly string[] | undefined,
+  flags: readonly string[] | undefined,
+): readonly string[] | undefined {
+  if (kind || types?.length || flags?.length !== 1) return types;
+  const family = familyById(ruleById(flags[0] as string)?.family ?? "");
+  return family?.types.length ? family.types : types;
 }
 
 /** The type family every selected type belongs to (one family only), else undefined. */
@@ -895,7 +915,8 @@ export function artifactColumnsForKind(kind: string | undefined, types?: readonl
     col.title("항목", 280),
     col.review(),
     ...defs.map(kindColumn),
-    timeColumn,
+    // WHY: a kind layout with its own evidence time columns (마지막 연결 …) keeps the generic 시각 off by default; it repeats one of them.
+    defs.some((def) => def.time) ? { ...timeColumn, presets: [] } : timeColumn,
     typeColumn,
     quietDetailColumn,
     ...tail,

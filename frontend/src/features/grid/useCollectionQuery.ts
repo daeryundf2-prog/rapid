@@ -21,6 +21,7 @@ import { categoryInfo, isArtifactCategoryId } from "../tree/categories";
 import { useRoute } from "./adapter";
 import { collectionQueryKey, serverSortOf } from "./collectionQueryKey";
 import { collectionDef } from "./columns";
+import { artifactColumnTypes } from "./columns/artifacts";
 import { promotedColumn } from "./columns/fieldColumns";
 import { overlayReview, useReviewMap } from "./reviewMap";
 import type { CollectionDef, ColumnSpec } from "./types";
@@ -332,13 +333,15 @@ export function useCollectionQuery(
   const clientFilters = useMemo(() => clientOnlyFilters(filters, plan), [filters, plan]);
   const resolveColumn = useMemo(
     // WHY: a family column picked through the 유형 filter must resolve too, or a filter on that evidence column is ignored.
-    () =>
-      columnResolver(
+    () => {
+      const types = rawQuery.artifactTypes?.length ? rawQuery.artifactTypes : filters.types;
+      return columnResolver(
         def,
         rawQuery.ref,
-        rawQuery.artifactTypes?.length ? rawQuery.artifactTypes : filters.types,
-      ),
-    [def, rawQuery.ref, rawQuery.artifactTypes, filters.types],
+        def.id === "artifacts" ? artifactColumnTypes(rawQuery.ref.kind, types, filters.flags) : types,
+      );
+    },
+    [def, rawQuery.ref, rawQuery.artifactTypes, filters.types, filters.flags],
   );
   const loadedRows = useMemo(() => {
     if (!clientFiltering) return unfilteredRows;
