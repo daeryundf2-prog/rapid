@@ -153,6 +153,8 @@ export interface UnanalyzedGroup {
   label_ko: string;
   count: number;
   missing_ko: string;
+  // WHY: evidence of each provider/app folder the group covers; absent when there is none.
+  detail_ko?: string[];
 }
 
 export interface UnanalyzedSummary {

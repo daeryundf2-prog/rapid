@@ -16,6 +16,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import re
+import threading
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -171,12 +172,43 @@ def _normalize_partitions(payload: Mapping[str, Any]) -> list[dict[str, Any]]:
     return partitions
 
 
-def _partition_gap_lines(payload: Mapping[str, Any]) -> list[str]:
+# WHY: a run analysed before the partition-gap feature landed has no stored report; the computed
+# lines are cached in-process per (run_id, output file mtime) so a repeat dashboard read never
+# re-reads the image (N21 evidence: the E3-era run summaries this backfills).
+_PARTITION_GAP_CACHE: dict[tuple[str, float], list[str]] = {}
+_PARTITION_GAP_CACHE_LOCK = threading.Lock()
+
+
+def _partition_gap_lines(payload: Mapping[str, Any], *, run_id: str, output_path: Path | None) -> list[str]:
     # WHY: unpartitioned sectors can hold evidence bytes a partition-only view never reads.
     report = payload.get("partition_gap_report")
     if isinstance(report, Mapping) and isinstance(report.get("lines"), list):
         return [str(line) for line in report["lines"] if str(line)]
-    return []
+    table = payload.get("partition_table")
+    source_path = payload.get("source_path")
+    if not isinstance(table, list) or not table or output_path is None or not isinstance(source_path, str) or not source_path:
+        return []
+    try:
+        mtime = output_path.stat().st_mtime
+    except OSError:
+        return []
+    cache_key = (run_id, mtime)
+    with _PARTITION_GAP_CACHE_LOCK:
+        cached = _PARTITION_GAP_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
+    image = Path(source_path).expanduser()
+    if not image.is_file():
+        # WHY: an image file unreachable from this server (N21 evidence) must never fail the dashboard read.
+        return []
+    from ...core.e01_native import partition_gap_facts
+
+    rows = [row for row in table if isinstance(row, Mapping)]
+    facts = partition_gap_facts(image, rows)
+    lines = [str(line) for line in facts.get("lines") or [] if str(line)]
+    with _PARTITION_GAP_CACHE_LOCK:
+        _PARTITION_GAP_CACHE[cache_key] = lines
+    return lines
 
 
 def build_evidence_source(store: RunJobStore, run_id: str, job: RunJob) -> dict[str, Any]:
@@ -206,7 +238,8 @@ def build_evidence_source(store: RunJobStore, run_id: str, job: RunJob) -> dict[
         if name not in outputs:
             continue
         try:
-            payload = read_output_json(get_output_path(store, run_id, name))
+            output_path = get_output_path(store, run_id, name)
+            payload = read_output_json(output_path)
         except (HTTPException, OSError, json.JSONDecodeError):
             continue
         if not isinstance(payload, Mapping):
@@ -224,7 +257,7 @@ def build_evidence_source(store: RunJobStore, run_id: str, job: RunJob) -> dict[
         source["selected_partition"] = next(
             (partition["number"] for partition in partitions if partition["selected"]), None
         )
-        source["partition_gap_lines"] = _partition_gap_lines(payload)
+        source["partition_gap_lines"] = _partition_gap_lines(payload, run_id=run_id, output_path=output_path)
         break
     return source
 

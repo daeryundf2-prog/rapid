@@ -288,6 +288,8 @@ def run_repo_script(repo: Path, script_name: str, *script_args: str) -> bool:
         [sys.executable, str(repo / "scripts" / script_name), *script_args],
         cwd=repo,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         capture_output=True,
         check=False,
     )
@@ -316,6 +318,8 @@ def write_dependency_inventory(output_dir: Path) -> None:
     result = subprocess.run(
         [sys.executable, "-m", "pip", "freeze"],
         text=True,
+        encoding="utf-8",
+        errors="replace",
         capture_output=True,
         check=False,
     )
@@ -4473,7 +4477,9 @@ def verify_sha256s(output_dir: Path) -> int:
 
 
 def git_value(repo: Path, args: list[str]) -> str | None:
-    result = subprocess.run(["git", *args], cwd=repo, text=True, capture_output=True, check=False)
+    result = subprocess.run(
+        ["git", *args], cwd=repo, text=True, encoding="utf-8", errors="replace", capture_output=True, check=False
+    )
     if result.returncode != 0:
         return None
     return result.stdout.strip()

@@ -83,9 +83,14 @@ class ReleasePropertyTests(unittest.TestCase):
                     text=True, capture_output=True, timeout=45,
                 )
 
-            campaign = run("scripts/fuzz_release.py", "--minutes", ".05", pythonpath=release)
+            # WHY: an isolated findings directory (N22 evidence: a shared .venv/fuzz-findings path let two
+            # campaigns' run-* folders collide) keeps this test's campaign from colliding with another one's.
+            findings_dir = root / "isolated-fuzz-findings"
+            campaign = run(
+                "scripts/fuzz_release.py", "--minutes", ".05", "--output-dir", str(findings_dir), pythonpath=release
+            )
             self.assertEqual(campaign.returncode, 1, campaign.stdout + campaign.stderr)
-            finding, = (root / ".venv/fuzz-findings").glob("run-*/test_release_lnk_*.py")
+            finding, = findings_dir.glob("run-*/test_release_lnk_*.py")
             issue = next(finding.parent.glob("lnk_*.md")).read_text(encoding="utf-8")
             command, = re.findall(r"`(\.venv/bin/python [^`]+)`", issue)
             # WHY: A promoted regression can be importable in the checkout while its receipt cites another installation.

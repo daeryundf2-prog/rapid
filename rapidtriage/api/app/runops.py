@@ -8,7 +8,7 @@ import json
 import mimetypes
 import re
 import sqlite3
-from collections.abc import Mapping, MutableMapping, Sequence
+from collections.abc import Callable, Mapping, MutableMapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import quote
@@ -2300,6 +2300,7 @@ def build_run_artifact_export(
     run_id: str,
     *,
     generated_by: str | None,
+    progress: Callable[[int], None] | None = None,
 ) -> dict[str, object]:
     """Export every artifact of the run into one workbook + hash manifest (core/artifact_export.py).
 
@@ -2361,7 +2362,8 @@ def build_run_artifact_export(
         evidence_integrity_state=evidence_integrity_state,
     )
     output_path = default_artifact_export_path(store, run_id)
-    stats = build_artifact_export_workbook(output_path, cover=cover, type_sources=type_sources)
+    # WHY: the background artifact-export job (analysis_kinds.py) reads this per-row callback to advance its progress.
+    stats = build_artifact_export_workbook(output_path, cover=cover, type_sources=type_sources, progress=progress)
     manifest_path = output_path.with_name(ARTIFACT_EXPORT_MANIFEST_NAME)
     write_artifact_export_manifest(manifest_path, [output_path, manifest_path])
     return {

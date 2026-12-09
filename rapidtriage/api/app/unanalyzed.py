@@ -11,7 +11,11 @@ instead of re-deriving reason codes (plan: extend the existing payload).
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from pathlib import Path
 from typing import Any
+
+from ...core.app_data_coverage import scan_unclaimed_app_data
+from ...core.run.plan import TASK_LABELS
 
 # WHY: keyed by the run_problems.py groups schema's reason_id; only "could not read" reasons appear.
 MISSING_KO: dict[str, str] = {
@@ -36,6 +40,11 @@ DOC_ENCRYPTED_REASON_ID = "doc-encrypted"
 DOC_ENCRYPTED_LABEL_KO = "암호 걸린 문서"
 DOC_ENCRYPTED_MISSING_KO = "문서 암호"
 
+APP_DATA_NO_PARSER_REASON_ID = "app-data-no-parser"
+APP_DATA_NO_PARSER_LABEL_KO = "해석기 없는 앱 데이터"
+APP_DATA_NO_PARSER_MISSING_KO = "앱별 파서"
+APP_DATA_DETAIL_LIMIT = 10
+
 
 def _documents_encrypted_count(summary: Mapping[str, object] | None) -> int:
     if not isinstance(summary, Mapping):
@@ -44,6 +53,21 @@ def _documents_encrypted_count(summary: Mapping[str, object] | None) -> int:
     documents = disclosures.get("documents") if isinstance(disclosures, Mapping) else None
     count = documents.get("encrypted_count") if isinstance(documents, Mapping) else None
     return int(count) if isinstance(count, int) and not isinstance(count, bool) and count > 0 else 0
+
+
+def _unclaimed_app_data_counts(summary: Mapping[str, object] | None) -> dict[str, int]:
+    """``{app folder: unclaimed store count}`` (N11); ``{}`` on a missing/unreadable root."""
+    if not isinstance(summary, Mapping):
+        return {}
+    # WHY: E01 runs narrow scan_scope_root to the evidence Users folder; AppData lives below the filesystem root.
+    root = summary.get("root") or summary.get("scan_scope_root")
+    if not root:
+        return {}
+    try:
+        return scan_unclaimed_app_data(Path(str(root)))
+    except OSError:
+        # WHY: a request-time scan must never fail the problems endpoint on evidence it cannot read.
+        return {}
 
 
 def build_unanalyzed_summary(
@@ -58,11 +82,18 @@ def build_unanalyzed_summary(
     """
     items: list[dict[str, Any]] = []
     partial_count = 0
+    # WHY: evidence of which limit and which provider hit it is each group's own label_ko and steps.
+    partial_limit_labels: set[str] = set()
+    partial_providers: set[str] = set()
     for group in groups:
         reason_id = str(group["reason_id"])
         count = int(group["count"])
         if reason_id in PARTIAL_PARSER_REASON_IDS:
             partial_count += count
+            partial_limit_labels.add(str(group["label_ko"]))
+            for step in group.get("steps") or []:
+                kind = str(step).removeprefix("artifacts-")
+                partial_providers.add(TASK_LABELS.get(kind, kind))
         elif reason_id in MISSING_KO:
             items.append(
                 {
@@ -78,7 +109,8 @@ def build_unanalyzed_summary(
                 "reason_id": PARTIAL_PARSER_REASON_ID,
                 "label_ko": PARTIAL_PARSER_LABEL_KO,
                 "count": partial_count,
-                "missing_ko": PARTIAL_PARSER_MISSING_KO,
+                "missing_ko": ", ".join(sorted(partial_limit_labels)) or PARTIAL_PARSER_MISSING_KO,
+                "detail_ko": sorted(partial_providers),
             }
         )
     encrypted = _documents_encrypted_count(run_summary)
@@ -89,6 +121,18 @@ def build_unanalyzed_summary(
                 "label_ko": DOC_ENCRYPTED_LABEL_KO,
                 "count": encrypted,
                 "missing_ko": DOC_ENCRYPTED_MISSING_KO,
+            }
+        )
+    app_data_counts = _unclaimed_app_data_counts(run_summary)
+    if app_data_counts:
+        top = sorted(app_data_counts.items(), key=lambda kv: (-kv[1], kv[0]))[:APP_DATA_DETAIL_LIMIT]
+        items.append(
+            {
+                "reason_id": APP_DATA_NO_PARSER_REASON_ID,
+                "label_ko": APP_DATA_NO_PARSER_LABEL_KO,
+                "count": sum(app_data_counts.values()),
+                "missing_ko": APP_DATA_NO_PARSER_MISSING_KO,
+                "detail_ko": [f"{folder} ({count}개)" for folder, count in top],
             }
         )
     items.sort(key=lambda item: (-int(item["count"]), str(item["reason_id"])))

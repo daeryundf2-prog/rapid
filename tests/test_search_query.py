@@ -209,6 +209,17 @@ class QueryEngineTests(unittest.TestCase):
             with self.subTest(q=q):
                 self.assertEqual(self.total(q), count)
 
+    def test_eventid_field_scopes_a_bare_number_to_eventlog_rows(self) -> None:
+        # WHY: N13 evidence -- a bare numeric keyword (e.g. "4624") matches any row whose text
+        # happens to contain it (paths, registry data, media metadata), while "eventid:4624"
+        # only matches eventlog rows carrying that event id (build.py's "eventid" search field).
+        bare = self.run_q("4624")
+        scoped = self.run_q("eventid:4624")
+        self.assertGreaterEqual(bare["page"]["total"], scoped["page"]["total"])
+        self.assertGreater(scoped["page"]["total"], 0)
+        self.assertTrue(all(row["domain"] == "eventlog" for row in scoped["rows"]))
+        self.assertEqual(scoped["query"]["parsed"]["clauses"][0]["field"], "eventid")
+
     def test_rows_shape_snippet_and_collapse(self) -> None:
         result = self.run_q("급여대장", limit=10)
         self.assertEqual(result["query"]["parsed"]["clauses"][0]["field"], "kw")

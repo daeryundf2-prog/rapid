@@ -5217,6 +5217,17 @@
       "shortcut": null,
       "api": []
     },
+    "command.navigate.installed-programs": {
+      "kind": "action",
+      "label": "이동: 설치 프로그램",
+      "selector": {
+        "testId": "palette-navigate.installed-programs"
+      },
+      "route": "/v2/#/case/{runId}/explore/files",
+      "prerequisite": "command-palette",
+      "shortcut": null,
+      "api": []
+    },
     "command.navigate.intake": {
       "kind": "action",
       "label": "이동: 접수",
@@ -5321,6 +5332,17 @@
       "label": "이동: 타임라인",
       "selector": {
         "testId": "palette-navigate.timeline"
+      },
+      "route": "/v2/#/case/{runId}/explore/files",
+      "prerequisite": "command-palette",
+      "shortcut": null,
+      "api": []
+    },
+    "command.navigate.user-activity": {
+      "kind": "action",
+      "label": "이동: 사용자 행위",
+      "selector": {
+        "testId": "palette-navigate.user-activity"
       },
       "route": "/v2/#/case/{runId}/explore/files",
       "prerequisite": "command-palette",

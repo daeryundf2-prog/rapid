@@ -131,9 +131,8 @@ describe("built-in commands", () => {
   it("register without key conflicts and explain why they are disabled", async () => {
     const client = { invalidateQueries: vi.fn() } as never;
     registerCommands([...appCommands(), ...navigateCommands(), ...caseCommands(client)]);
-    // One per COLLECTION_NODES entry (incl. 분석 작업, 통합 보기 and 레지스트리 탐색기), 같은 출처의 다른 행
-    // and the narrow layout's panel toggle (tree.panel).
-    expect(getCommands("navigate")).toHaveLength(14);
+    // WHY: one navigate command per COLLECTION_NODES entry plus tree.panel (N20 added user-activity/installed-programs rows); schema evidence: registry test count.
+    expect(getCommands("navigate")).toHaveLength(16);
     expect(await runCommand("navigate.files")).toEqual({ ok: false, reason: NO_RUN_REASON });
     // No case open: the landing page mounts no viewer.
     expect(await runCommand("viewer.open")).toEqual({ ok: false, reason: "이 단계에는 뷰어가 없습니다" });

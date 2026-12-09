@@ -1053,6 +1053,18 @@ function domainNodes(input: TreeModelInput): TreeModelNode[] {
         count = Math.max(count ?? 0, candidates + files.inventory_count);
       }
     }
+    const [onlyChild] = children;
+    // WHY: a domain with exactly one node (N19 evidence: the duplicate installed-programs label forced two clicks) opens its collection on one click.
+    if (domain.nodes.length === 1 && onlyChild) {
+      return {
+        ...onlyChild,
+        id: `domain:${domain.id}`,
+        label: domain.label,
+        icon: onlyChild.icon ?? domain.icon,
+        strongCount: true,
+        ...(domainFlagCounts ? { flagCounts: domainFlagCounts } : {}),
+      };
+    }
     return {
       id: `domain:${domain.id}`,
       label: domain.label,

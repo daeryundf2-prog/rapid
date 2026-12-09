@@ -1136,6 +1136,9 @@
               },
               "preview": {
                 "type": "string"
+              },
+              "generic_match": {
+                "type": "boolean"
               }
             }
           }
