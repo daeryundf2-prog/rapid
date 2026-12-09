@@ -53,12 +53,16 @@ def main(argv: list[str] | None = None) -> int:
     pip_list = subprocess.run(
         [sys.executable, "-m", "pip", "list", "--format=json"],
         text=True,
+        encoding="utf-8",
+        errors="replace",
         capture_output=True,
         check=False,
     )
     pip_audit = subprocess.run(
         [sys.executable, "-m", "pip_audit", "--format=json"],
         text=True,
+        encoding="utf-8",
+        errors="replace",
         capture_output=True,
         check=False,
     )

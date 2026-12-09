@@ -143,6 +143,8 @@ def run_command(argv: list[str], *, output_path: Path, timeout: int = 240) -> di
             argv,
             cwd=str(REPO_ROOT),
             text=True,
+            encoding="utf-8",
+            errors="replace",
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             timeout=timeout,
