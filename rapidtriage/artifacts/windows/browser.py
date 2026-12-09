@@ -7056,7 +7056,7 @@ def collect_sqlite_deleted_record_rows(*, provider: str, source_path: Path) -> I
     WHY: a History-like SQLite file this provider already opened is read a second time (its own
     bytes, not another provider's data) as evidence of rows a DELETE left behind without VACUUM.
     """
-    # WHY: a module-level import here would cycle back through core.docs into this package.
+    # WHY: a module-level import of the SQLite freelist reader would cycle back through core.docs into this package.
     from ...core.sqlite_wal import (
         SQLITE_FREELIST_DELETED_RECORD_PROFILE_VERSION,
         sqlite_freelist_deleted_table_rows,

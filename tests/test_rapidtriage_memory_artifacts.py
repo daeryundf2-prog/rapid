@@ -52,7 +52,7 @@ class MemoryResiduePivotScanTests(unittest.TestCase):
 
         email_pivots = [pivot for pivot in pivots if pivot["type"] == "email"]
         self.assertEqual(len(email_pivots), 1)
-        # Email addresses are redacted like other PII pivots (value_redacted/value_sha256), never stored raw.
+        # WHY: email evidence is redacted like other PII pivots and kept only as a sha256 digest, never raw.
         self.assertEqual(email_pivots[0]["value_sha256"], compute_text_sha256("analyst@example.test"))
         self.assertEqual(email_pivots[0]["offset"], len(filler))
 
