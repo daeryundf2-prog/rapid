@@ -6,6 +6,7 @@ import { sealState } from "../case/integrity";
 import type { TimelineHistogramPayload } from "../views/histogram";
 import {
   activityBars,
+  activityList,
   isEmptyRun,
   overviewFigures,
   problemsNeedingAttention,
@@ -407,5 +408,48 @@ describe("날짜별 활동 (F6)", () => {
     const activity = activityBars(payload([["2021-10-28T21:00:00Z", 1]]), "Asia/Amman");
     expect(activity.total).toBe(1);
     expect(activity.bars.reduce((sum, bar) => sum + bar.count, 0)).toBe(1);
+  });
+});
+
+describe("날짜별 활동 접기", () => {
+  // WHY: The audit's synthetic corpus histogram: 122 weekly UTC buckets, 9 with timestamps, 600 events 73 weeks in.
+  const busyWeeks: Record<string, number> = {
+    "2023-12-28": 3,
+    "2024-02-01": 2,
+    "2024-02-29": 12,
+    "2024-03-14": 1,
+    "2024-03-28": 15,
+    "2025-05-22": 600,
+    "2025-05-29": 2,
+    "2026-04-02": 5,
+    "2026-04-23": 1,
+  };
+  const weeks: Array<[string, number]> = Array.from({ length: 122 }, (_, index) => {
+    const start = new Date(Date.parse("2023-12-28T00:00:00Z") + index * 604_800_000).toISOString();
+    return [start, busyWeeks[start.slice(0, 10)] ?? 0];
+  });
+  const activity = activityBars(payload(weeks, 604_800), "Asia/Seoul");
+
+  it("shows no empty bar by default and puts the busiest bar first", () => {
+    expect(activity.bars).toHaveLength(122);
+    expect(activity.bars.findIndex((bar) => bar === activity.busiest)).toBe(73);
+    const folded = activityList(activity, false);
+    expect(folded.bars.filter((bar) => bar.count === 0)).toHaveLength(0);
+    expect(folded.bars.map((bar) => bar.count)).toEqual([600, 15, 12, 5, 3, 2, 2, 1, 1]);
+    expect(folded.bars[0]).toBe(activity.busiest);
+    expect(folded.bars[5]?.startMs).toBeLessThan(folded.bars[6]?.startMs ?? 0);
+    expect([folded.foldedEmpty, folded.emptyTotal]).toEqual([113, 113]);
+  });
+
+  it("unfolds to every bar in date order without changing a count", () => {
+    const unfolded = activityList(activity, true);
+    expect(unfolded.bars).toEqual(activity.bars);
+    expect([unfolded.foldedEmpty, unfolded.emptyTotal]).toEqual([0, 113]);
+    expect(unfolded.bars.reduce((sum, bar) => sum + bar.count, 0)).toBe(641);
+  });
+
+  it("has nothing to fold when every bar has events", () => {
+    const dense = activityBars(payload([["2026-10-20T04:00:00Z", 4]]), "utc");
+    expect(activityList(dense, false)).toEqual({ bars: dense.bars, foldedEmpty: 0, emptyTotal: 0 });
   });
 });

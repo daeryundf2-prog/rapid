@@ -5,7 +5,7 @@
  */
 
 import { useQuery } from "@tanstack/react-query";
-import { type ReactNode, useId } from "react";
+import { type ReactNode, useId, useState } from "react";
 import type { ReviewCounts } from "../../api/caseDb";
 import type { CaseDetail } from "../../api/cases";
 import type { BriefingLine, BriefingRoute, BriefingSeverity } from "../../api/dashboard";
@@ -22,6 +22,7 @@ import { ReasonButton } from "../case/ReasonButton";
 import { fetchTimelineHistogram } from "../views/HistogramView";
 import {
   activityBars,
+  activityList,
   type Figure,
   inclusiveTo,
   type TodoItem,
@@ -335,6 +336,7 @@ export function ActivityByDate({
   events: number | undefined;
 }) {
   const enabled = completed && Boolean(events);
+  const [unfolded, setUnfolded] = useState(false);
   const headingId = useId();
   const { route, navigate } = useRoute();
   const { timezone } = useTimezone();
@@ -369,6 +371,7 @@ export function ActivityByDate({
   else if (!activity.busiest) body = <p className="dash-note">시각이 있는 이벤트가 없습니다.</p>;
   else {
     const busiest = activity.busiest;
+    const list = activityList(activity, unfolded);
     const share = activity.total ? Math.round((busiest.count / activity.total) * 100) : 0;
     const unitWord = activity.unit === "day" ? "날" : activity.unit === "month" ? "달" : "구간";
     body = (
@@ -396,10 +399,10 @@ export function ActivityByDate({
           </button>
         </div>
         <ol
-          className={`dash-days${activity.bars.length > ACTIVITY_SCROLL_FROM ? " is-scroll" : ""}`}
-          aria-label={`${activity.unit === "day" ? "날짜별" : activity.unit === "month" ? "달별" : "집계 구간별"} 이벤트 수 (${zone})`}
+          className={`dash-days${list.bars.length > ACTIVITY_SCROLL_FROM ? " is-scroll" : ""}`}
+          aria-label={`${activity.unit === "day" ? "날짜별" : activity.unit === "month" ? "달별" : "집계 구간별"} 이벤트 수${unfolded ? "" : ", 많은 순"} (${zone})`}
         >
-          {activity.bars.map((bar) => (
+          {list.bars.map((bar) => (
             <li key={bar.startMs}>
               <button
                 data-testid="activity-by-date.button.open-range-2"
@@ -421,6 +424,22 @@ export function ActivityByDate({
             </li>
           ))}
         </ol>
+        {list.emptyTotal ? (
+          <p className="dash-note" data-testid="activity-fold">
+            {unfolded
+              ? `0건 구간 ${n(list.emptyTotal)}개를 포함해 날짜순으로 보는 중입니다. `
+              : `0건 구간 ${n(list.foldedEmpty)}개 접힘. `}
+            <button
+              data-testid="activity-by-date.button.fold"
+              type="button"
+              className="dash-link"
+              aria-expanded={unfolded}
+              onClick={() => setUnfolded((value) => !value)}
+            >
+              {unfolded ? "접기" : "펼치기"}
+            </button>
+          </p>
+        ) : null}
       </>
     );
   }

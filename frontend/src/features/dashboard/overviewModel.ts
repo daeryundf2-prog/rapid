@@ -395,3 +395,19 @@ export function activityBars(payload: TimelineHistogramPayload | undefined, tz: 
   }
   return { unit, bars, total: events.reduce((sum, event) => sum + event.count, 0), busiest, busiestHour };
 }
+
+export interface ActivityList {
+  bars: ActivityBar[];
+  foldedEmpty: number;
+  emptyTotal: number;
+}
+
+// WHY: Sparse timestamps drew 113 empty weeks of 124 with the busiest 74th; folded keeps busy bars busiest first, unfolded restores date order.
+export function activityList(activity: Activity, unfolded: boolean): ActivityList {
+  const emptyTotal = activity.bars.filter((bar) => bar.count === 0).length;
+  if (unfolded) return { bars: activity.bars, foldedEmpty: 0, emptyTotal };
+  const bars = activity.bars
+    .filter((bar) => bar.count > 0)
+    .sort((a, b) => b.count - a.count || a.startMs - b.startMs);
+  return { bars, foldedEmpty: emptyTotal, emptyTotal };
+}

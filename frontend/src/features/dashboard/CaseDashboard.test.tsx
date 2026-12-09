@@ -437,21 +437,25 @@ describe("CaseDashboard 사건 개요 (F6/F7/F9)", () => {
     expect(window.location.hash).toBe("#/case/r1/explore/files");
   });
 
-  it("draws activity by date with counts and opens the busiest day in the timeline", async () => {
+  it("draws activity by date busiest first, folds the empty days and opens the busiest day", async () => {
     await renderDashboard(overviewRoutes);
     const activity = screen.getByTestId("dash-activity");
-    const days = await within(activity).findByRole("list", { name: "날짜별 이벤트 수 (UTC)" });
-    expect(
-      within(days)
+    const days = await within(activity).findByRole("list", { name: "날짜별 이벤트 수, 많은 순 (UTC)" });
+    const labels = (list: HTMLElement) =>
+      within(list)
         .getAllByRole("button")
-        .map((b) => b.getAttribute("aria-label")),
-    ).toEqual([
+        .map((b) => b.getAttribute("aria-label"));
+    expect(labels(days)).toEqual(["10-12 (월) 7건, 타임라인 열기", "10-10 (토) 2건, 타임라인 열기"]);
+    expect(screen.getByTestId("activity-fold").textContent).toContain("0건 구간 1개 접힘");
+    // WHY: Folded evidence must stay reachable, so 펼치기 restores every day in date order, 0건 included.
+    fireEvent.click(within(activity).getByRole("button", { name: "펼치기" }));
+    expect(labels(within(activity).getByRole("list", { name: "날짜별 이벤트 수 (UTC)" }))).toEqual([
       "10-10 (토) 2건, 타임라인 열기",
       "10-11 (일) 0건, 타임라인 열기",
       "10-12 (월) 7건, 타임라인 열기",
     ]);
-    expect(activity.textContent).toContain("7건입니다 (전체 9건의 78%)");
-    expect(activity.textContent).toContain("01:00~01:59 (6건)");
+    fireEvent.click(within(activity).getByRole("button", { name: "접기" }));
+    expect(within(activity).getByRole("list", { name: "날짜별 이벤트 수, 많은 순 (UTC)" })).toBeTruthy();
     fireEvent.click(within(activity).getByRole("button", { name: "이 날 타임라인 열기" }));
     const route = useAppStore.getState().route;
     expect(route.collection).toBe("timeline");
