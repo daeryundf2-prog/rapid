@@ -135,8 +135,8 @@ describe("MetaView output rows (review nit)", () => {
 });
 
 describe("MetaView directory targets (로그온 세션 흰 화면)", () => {
-  // A 로그온 세션 row points at the evidence root, a directory. runops.build_directory_metadata and
-  // build_directory_preview both send size: null there, though the TS contracts say number.
+  /* WHY: A 로그온 세션 row points at the evidence root, a directory. runops.build_directory_metadata and
+     build_directory_preview both send size: null there, though the TS contracts say number. */
   function showDirectory(size: number | null) {
     const common = {
       path: "C:/e",
