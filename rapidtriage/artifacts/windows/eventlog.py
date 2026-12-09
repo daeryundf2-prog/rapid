@@ -61,6 +61,11 @@ BUILTIN_RULEPACK_VERSION = "eventlog-builtin-rules-v2"
 EVENT_EXPORT_SUFFIXES = {".xml", ".json", ".jsonl", ".ndjson", ".csv"}
 ETL_SUFFIXES = {".etl"}
 EVENTLOG_SUFFIXES = EVENT_EXPORT_SUFFIXES | ETL_SUFFIXES | {".evtx", ".evt"}
+# WHY: MPLog-*.log is evidence of Defender scan/detection/exclusion activity, UTF-16LE on a real host.
+MPLOG_FILENAME_RE = re.compile(r"^mplog-.*\.log$", re.IGNORECASE)
+MPLOG_LINE_RE = re.compile(r"^(?P<time>\d{4}-\d{2}-\d{2}T[0-9:.]+Z?)\s+(?P<body>.+)$")
+MPLOG_PATH_RE = re.compile(r"[A-Za-z]:\\[^\s]+")
+MPLOG_PARSER_VERSION = "defender-mplog-v1"
 MESSAGE_CATALOG_AUTO_SUFFIXES = {".man"}
 MESSAGE_CATALOG_AUTO_NAME_HINTS = (
     "message-catalog",
@@ -2080,6 +2085,13 @@ class WindowsEventLogProvider:
                         yield emit(record)
                 elif suffix in ETL_SUFFIXES:
                     yield emit(build_etl_trace_inventory_record(path))
+            for path in candidate_mplog_paths(root):
+                resolved = path.resolve()
+                if resolved in seen or not path.is_file():
+                    continue
+                seen.add(resolved)
+                for record in collect_mplog_events(path):
+                    yield emit(record)
             for record in build_logon_session_records(root, logon_inputs):
                 summary.add(record)
                 yield record
@@ -2111,6 +2123,91 @@ def candidate_eventlog_paths(root: Path) -> Iterable[Path]:
         lowered = str(path.relative_to(root)).lower()
         if path.suffix.lower() in ETL_SUFFIXES | {".evt"} or any(hint in lowered for hint in EVENT_EXPORT_HINTS):
             yield path
+
+
+def candidate_mplog_paths(root: Path) -> Iterable[Path]:
+    # WHY: Support/MPLog-*.log carries scan/detection/exclusion evidence even without winevt presence.
+    for path in sorted_evidence_files(root):
+        if path.suffix.lower() == ".log" and MPLOG_FILENAME_RE.match(path.name):
+            yield path
+
+
+def mplog_event_kind(body: str) -> str:
+    lowered = body.lower()
+    if "exclusion" in lowered:
+        return "exclusion"
+    if "process image" in lowered or "image path" in lowered:
+        return "process-image"
+    if "scan" in lowered:
+        return "scan"
+    if "threat name" in lowered or "remediation" in lowered or "detect" in lowered:
+        return "detection"
+    return "other"
+
+
+def mplog_path_from_body(body: str) -> str:
+    match = MPLOG_PATH_RE.search(body)
+    return match.group(0) if match else ""
+
+
+def decode_mplog_text(data: bytes) -> str:
+    # WHY: real MPLog files are UTF-16LE evidence; fall back for BOM-less synthetic fixtures.
+    looks_utf16le = data.startswith(b"\xff\xfe") or (
+        len(data) >= 4 and data[1:2] == b"\x00" and data[3:4] == b"\x00"
+    )
+    if looks_utf16le:
+        try:
+            return data.decode("utf-16-le")
+        except UnicodeDecodeError:
+            pass
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        return data.decode("latin-1")
+
+
+def collect_mplog_events(path: Path) -> Iterable[ArtifactRecord]:
+    common = {
+        "parser": "windows-defender-mplog",
+        "parser_version": MPLOG_PARSER_VERSION,
+        "source_format": "defender-mplog",
+        "source_path": resolved_path_text(path),
+        "source_hashes": file_hashes(path),
+    }
+    try:
+        data = path.read_bytes()
+    except OSError as exc:
+        yield ArtifactRecord(
+            provider=WindowsEventLogProvider.name,
+            artifact_type="defender-mplog-file",
+            path=resolved_path_text(path),
+            supported=False,
+            details={**common, "error": str(exc), "coverage_status": "unreadable"},
+        )
+        return
+    text = decode_mplog_text(data)
+    index = 0
+    for raw_line in text.splitlines():
+        line = raw_line.strip("\ufeff \t\r")
+        if not line:
+            continue
+        match = MPLOG_LINE_RE.match(line)
+        if not match:
+            continue
+        index += 1
+        body = match.group("body")
+        yield event_record(
+            path,
+            "defender-mplog-event",
+            {
+                **common,
+                "time": match.group("time"),
+                "event_kind": mplog_event_kind(body),
+                "path": mplog_path_from_body(body),
+                "raw_preview": line[:240],
+                "source_index": index,
+            },
+        )
 
 
 def collect_legacy_evt(path: Path) -> Iterable[ArtifactRecord]:
