@@ -7,10 +7,11 @@
 //! bytes a non-sparse run reads come from one bigger, prefetched [`VolRead`] call instead of one
 //! per run.
 
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
+use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
 use std::time::Instant;
 
 use md5::Md5;
@@ -266,13 +267,17 @@ fn read_job<V: VolRead>(
     stream_chunks(stream, size, vol, &mut sink)
 }
 
-fn catalog_one<V: VolRead>(job: &Job, cluster: i128, vol: &mut V) -> Row {
-    let mut hashers = Hashers::new();
-    let mut produced: i128 = 0;
-    let outcome = read_job(&job.stream, job.size, cluster, vol, |chunk| {
-        hashers.feed(chunk);
-        produced += chunk.len() as i128;
-    });
+/// What the single reader sends a hashing worker about one file, in file order.
+enum Piece {
+    Data(usize, Vec<u8>),
+    End(usize, Result<(), String>),
+}
+
+/// Queued pieces per hashing worker; with [`STREAM_CHUNK`]-sized pieces this bounds the memory the
+/// reader can run ahead by.
+const QUEUE_PER_WORKER: usize = 8;
+
+fn finish_row(job: &Job, hashers: Hashers, produced: i128, outcome: Result<(), String>) -> Row {
     match outcome {
         Ok(()) => {
             let (md5, sha1, sha256, head_hex) = hashers.finish();
@@ -300,8 +305,35 @@ fn catalog_one<V: VolRead>(job: &Job, cluster: i128, vol: &mut V) -> Row {
     }
 }
 
+/// A hashing worker: digests the pieces of the files routed to it and hands each finished row to
+/// the writer.
+fn hash_worker(jobs: &[Job], pieces: Receiver<Piece>, rows: SyncSender<Row>) {
+    let mut open: HashMap<usize, (Hashers, i128)> = HashMap::new();
+    for piece in pieces {
+        match piece {
+            Piece::Data(index, bytes) => {
+                let entry = open.entry(index).or_insert_with(|| (Hashers::new(), 0));
+                entry.0.feed(&bytes);
+                entry.1 += bytes.len() as i128;
+            }
+            Piece::End(index, outcome) => {
+                let (hashers, produced) =
+                    open.remove(&index).unwrap_or_else(|| (Hashers::new(), 0));
+                if rows
+                    .send(finish_row(&jobs[index], hashers, produced, outcome))
+                    .is_err()
+                {
+                    return;
+                }
+            }
+        }
+    }
+}
+
 /// Runs the planning walk (the same file set and output paths [`extract::extract`] would
-/// produce), reads every file once, in physical order, hashing on `threads` workers, and writes
+/// produce), reads every file once, in physical order on one reader thread (several readers
+/// interleave a hard disk's head and decode shared EWF chunks more than once), hashing on
+/// `threads` workers, and writes
 /// one JSON Lines row per file (`{"path","size","md5","sha1","sha256","head_hex","error"}`) to
 /// `out_path`. `options.extract_dir` need not exist: paths are never created or opened, only
 /// computed, and `options.progress` is ignored (the planning walk is fast; there is nothing to
@@ -319,64 +351,64 @@ pub fn run<M: Media>(
     let cluster = ntfs.cluster_size;
     let vol = ntfs.vol.borrow();
     let direct = vol.direct();
-    let next = AtomicUsize::new(0);
-    let files = AtomicUsize::new(0);
-    let bytes = AtomicI64::new(0);
-    let errors = AtomicUsize::new(0);
+    let workers = threads.max(1);
+    let file = File::create(out_path).map_err(|e| e.to_string())?;
 
-    let rows: Vec<Vec<String>> = std::thread::scope(|scope| {
-        let workers: Vec<_> = (0..threads.max(1))
+    let written: Result<Stats, String> = std::thread::scope(|scope| {
+        let (row_tx, row_rx) = sync_channel::<Row>(workers * QUEUE_PER_WORKER);
+        let writer = scope.spawn(move || -> Result<Stats, String> {
+            let mut out = BufWriter::new(file);
+            let mut stats = Stats::default();
+            for row in row_rx {
+                if row.error.is_none() {
+                    stats.files += 1;
+                    stats.bytes += row.size;
+                } else {
+                    stats.errors += 1;
+                }
+                out.write_all(row.to_json().as_bytes())
+                    .and_then(|()| out.write_all(b"\n"))
+                    .map_err(|e| e.to_string())?;
+            }
+            out.flush().map_err(|e| e.to_string())?;
+            Ok(stats)
+        });
+        let jobs = &jobs;
+        let senders: Vec<SyncSender<Piece>> = (0..workers)
             .map(|_| {
-                scope.spawn(|| {
-                    let mut reader = DirectReader {
-                        media: direct.media,
-                        base: direct.base,
-                        size: direct.size,
-                        refused: None,
-                    };
-                    let mut local = Vec::new();
-                    loop {
-                        let index = next.fetch_add(1, Ordering::Relaxed);
-                        let Some(job) = jobs.get(index) else {
-                            break;
-                        };
-                        let row = catalog_one(job, cluster, &mut reader);
-                        if row.error.is_none() {
-                            files.fetch_add(1, Ordering::Relaxed);
-                            bytes.fetch_add(row.size as i64, Ordering::Relaxed);
-                        } else {
-                            errors.fetch_add(1, Ordering::Relaxed);
-                        }
-                        local.push(row.to_json());
-                    }
-                    local
-                })
+                let (tx, rx) = sync_channel::<Piece>(QUEUE_PER_WORKER);
+                let rows = row_tx.clone();
+                scope.spawn(move || hash_worker(jobs, rx, rows));
+                tx
             })
             .collect();
-        workers
-            .into_iter()
-            .map(|worker| worker.join().unwrap_or_default())
-            .collect()
+        drop(row_tx);
+
+        let mut reader = DirectReader {
+            media: direct.media,
+            base: direct.base,
+            size: direct.size,
+            refused: None,
+        };
+        for (index, job) in jobs.iter().enumerate() {
+            let tx = &senders[index % workers];
+            let outcome = read_job(&job.stream, job.size, cluster, &mut reader, |chunk| {
+                // A closed worker only happens after the writer failed; its error is reported.
+                let _ = tx.send(Piece::Data(index, chunk.to_vec()));
+            });
+            if tx.send(Piece::End(index, outcome)).is_err() {
+                break;
+            }
+        }
+        drop(senders);
+        writer
+            .join()
+            .unwrap_or_else(|_| Err("catalog writer panicked".into()))
     });
 
-    let file = File::create(out_path).map_err(|e| e.to_string())?;
-    let mut writer = BufWriter::new(file);
-    for group in &rows {
-        for line in group {
-            writer
-                .write_all(line.as_bytes())
-                .map_err(|e| e.to_string())?;
-            writer.write_all(b"\n").map_err(|e| e.to_string())?;
-        }
-    }
-    writer.flush().map_err(|e| e.to_string())?;
-
-    Ok(Stats {
-        files: files.load(Ordering::Relaxed) as i128,
-        bytes: bytes.load(Ordering::Relaxed) as i128,
-        errors: errors.load(Ordering::Relaxed) as i128,
-        seconds: started.elapsed().as_secs_f64(),
-    })
+    let mut stats = written?;
+    stats.seconds = started.elapsed().as_secs_f64();
+    Ok(stats)
 }
 
 #[cfg(test)]

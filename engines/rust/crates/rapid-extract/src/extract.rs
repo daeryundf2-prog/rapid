@@ -191,6 +191,9 @@ pub struct Walker<'a, M: Media> {
     known: HashMap<JobKey, JobOutcome>,
     space: Option<SpaceState>,
     names: OutputNames,
+    /// Whether an output path Python could not write fails the walk; off for the catalog,
+    /// which never writes the paths it computes.
+    check_paths: bool,
 }
 
 impl<'a, M: Media> Walker<'a, M> {
@@ -266,7 +269,9 @@ impl<'a, M: Media> Walker<'a, M> {
             self.stats.errors += 1;
             return Ok(());
         };
-        check_output_path(&parent.join(self.names.base(entry))).map_err(Raised::Fatal)?;
+        if self.check_paths {
+            check_output_path(&parent.join(self.names.base(entry))).map_err(Raised::Fatal)?;
+        }
         let stream = match self.ntfs.data_stream(record) {
             Ok(stream) => stream,
             Err(_) => {
@@ -983,6 +988,7 @@ fn new_walker<'a, M: Media>(
                 bytes: 0,
             }),
         names,
+        check_paths: true,
     }
 }
 
@@ -1021,6 +1027,7 @@ pub(crate) fn plan<'a, M: Media>(
         options.space.as_ref(),
         names,
     );
+    walker.check_paths = false;
     walk_all(&mut walker, ntfs, options)?;
     let jobs = walker.plan.take().unwrap_or_default();
     Ok((jobs, walker.stats, walker.names.report))
