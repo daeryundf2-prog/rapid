@@ -16,6 +16,7 @@ from rapidtriage.core.case_db.case_memory import (
     MemorySource,
     build_brief,
     get_entry,
+    integrity_warnings,
     list_entries,
     memory_refs_for_target,
     write_entries,
@@ -147,6 +148,8 @@ class CaseMemoryCarryoverTests(unittest.TestCase):
             entry = get_entry(connection, replay_case, prior["citation_id"])
             (stale,) = build_brief(connection, replay_case)["stale"]
             refs = memory_refs_for_target(connection, replay_case, prior_source["target_type"], prior_source["target_id"])
+            # WHY: a carried note keeps its original verdicts; its replay audit row must record exactly those.
+            self.assertEqual(integrity_warnings(connection, replay_case), [])
         self.assertEqual((stale["citation_id"], stale["was"], stale["now"]), (prior["citation_id"], "relevant", "excluded"))
         local_version = entry["sources"][0]["verdict_now"]["version"]
         self.assertNotEqual(local_version, original_review["version"])
@@ -160,6 +163,20 @@ class CaseMemoryCarryoverTests(unittest.TestCase):
             (local,) = write_entries(connection, replay_case, [MemoryDraft("fact", "local", sources=[cited])], author="operator")
             self.assertEqual(memory_refs_for_target(connection, replay_case, cited.target_type, cited.target_id),
                              {local_version: [local["citation_id"]]})
+
+    def test_a_read_only_original_folder_still_carries_its_review_marks(self):
+        original = self.base / "original"
+        source, summary = self.make_run(original, [self.row])
+        with source.connect() as connection:
+            (cited,) = self.sources(connection, original, summary, [self.row])
+        source.mark_review(case_id=run_case_id(original), target_type=cited.target_type, target_id=cited.target_id,
+                           reviewer="operator", status="relevant")
+        original.chmod(0o555)
+        try:
+            result, _ = self.replay(original, original, [self.row])
+        finally:
+            original.chmod(0o755)
+        self.assertEqual(result["summary"]["case_db_marks"], {"found": 1, "carried": 1, "not_carried": 0})
 
 
 @unittest.skipUnless(HAS_FASTAPI, "fastapi is required for RapidTriage API tests")
@@ -339,3 +356,15 @@ class ReadOnlyOriginalTests(unittest.TestCase):
                 self.assertEqual(review_carryover._carry_case_memory(rows, replay_rows, {}, {}, replay), [])
             finally:
                 original.chmod(0o755)
+
+    def test_an_unreadable_original_case_db_is_reported_not_taken_for_no_marks(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            original, replay = Path(temporary) / "original", Path(temporary) / "replay"
+            original.mkdir()
+            replay.mkdir()
+            (original / CASE_DB_FILE_NAME).write_bytes(b"not a database " * 256)
+            rows = review_carryover._Rows(original, str(original), "/root")
+            replay_rows = review_carryover._Rows(replay, str(replay), "/root")
+            (entry,) = review_carryover._carry_case_db_marks(rows, replay_rows, {}, {}, replay)
+        self.assertFalse(entry["carried"])
+        self.assertTrue(str(entry["reason"]).startswith("case-db-marks-unreadable:"), entry)

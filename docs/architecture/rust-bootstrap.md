@@ -104,3 +104,17 @@ python scripts/evtx-engine-bench.py --records 500000
 ```
 
 `tests/test_evtx_engine_diff.py` compares every row field by field (full and triage detail, structure rows, provider-level rows) over a synthetic corpus (`tests/evtx_engine_corpus.py`: multi-chunk logs, slack and inactive chunks, truncated files, every BinXML value type and token, duplicate/invalid Data names, Korean and astral text, decoder errors) and seeded byte-level fuzzing. The benchmark reports decoder-only and full-row records/s per engine (process CPU time) and fails on any row difference. CI job "Rust EVTX engine" runs both on Linux, Windows and macOS.
+
+## Row encoding and profiles for other collectors
+
+The streaming writers for `windows-prefetch`, `windows-registry`, `recent-files` and `windows-shellbags` use rapidcore's JSON encoder and profile folding kernels. Select them with `RAPIDTRIAGE_ROW_ENGINE=auto|python|rust`. The default is `auto`. The `row-pipeline` entry in the run audit and doctor identifies the selected rapidcore build. Eventlog continues to select its row kernels through the EVTX engine. A value the encoder cannot reproduce exactly goes through the Python writer. If a kernel fails at run time, the rest of that collection uses the Python writer and its summary records `row_kernel_fallback_reason`. The run audit's `row-pipeline` entry reports `executed` as `rust`, `python` or `mixed` (Python handled declined values or the rest after a failure) with the fallback count by reason.
+
+Run `python -m unittest tests.test_artifact_row_kernels` with a staged rapidcore build to compare the two writers. In one paired synthetic collection per kind on macOS arm64, both JSONL and profile bytes matched. CPU times (Python to Rust) were 16.699 to 8.487 s for 8,736 prefetch rows, 0.754 to 0.479 s for 1,908 registry rows, 1.192 to 0.816 s for 260 recent-file rows and 0.315 to 0.261 s for 305 shellbags rows.
+
+## Prefetch decompression
+
+The Prefetch reader uses rapid-memscan's XPRESS Huffman decoder for bounded MAM payloads. Select the reference with `RAPIDTRIAGE_MEMSCAN_ENGINE=python`. With `auto` or `rust`, a compatible staged build handles decompression. The declared-size and run-budget checks precede the call. Corrupt streams retain the Python error classification. An unavailable build or a kernel execution failure uses the Python decoder.
+
+The run's `memscan` audit entry identifies the selected build. The existing Prefetch `method` value `pure-python-xpress-huffman` is a compatibility label on the artifact row. Use the audit for engine selection.
+
+On 16 synthetic MAM files totaling 1,230,312 decompressed bytes, both engines returned identical bytes and status fields. Best-of-three process CPU times were 0.358044 s for Python and 0.006618 s for Rust (54.1×) on macOS arm64. Run `python -m unittest tests.test_prefetch_engine tests.test_r3_prefetch_decoding` with a staged rapid-memscan build to check valid, corrupt and multiblock inputs.

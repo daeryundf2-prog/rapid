@@ -97,7 +97,7 @@ const KIND_LABELS: Record<string, string> = {
   "macos-knowledgec": "macOS 활동 기록(KnowledgeC)",
   "macos-unified-log": "macOS 통합 로그",
   "files:candidates": "파일(후보)",
-  "files:inventory": "파일(인벤토리)",
+  "files:inventory": "후보 외 파일(인벤토리)",
 };
 
 export function kindLabel(kind: string): string {

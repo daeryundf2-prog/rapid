@@ -34,6 +34,7 @@ from .artifact_profiles import (
 )
 from .artifact_store import (
     ARTIFACT_ID_ENGINE_PROVENANCE_PREFIXES,
+    evidence_details,
 )
 from .case import (
     CASE_SOURCE_EXTRA_ROWS,
@@ -234,7 +235,8 @@ class _Rows:
                 nested = value
             else:
                 if suffix == ["details"]:
-                    value = _without_engine_provenance({"details": value})["details"]
+                    artifact_type = row.get("artifact_type") if isinstance(row, Mapping) else None
+                    value = _without_engine_provenance({"artifact_type": artifact_type, "details": value})["details"]
                 nested = self._normalize(value, event_details=event_details and len(suffix) == 1)
             # WHY: Different events can contain identical EventData. A nested verdict belongs to its parent row.
             normalized = [normalized, nested]
@@ -439,7 +441,7 @@ def _without_engine_provenance(row: object) -> object:
     """``row`` without the keys of its ``details`` naming the engine that decoded it (another
     installation may run the other engine): provenance, not content, left out where artifact ids
     leave it out. Evidence values nested deeper (EventData names) keep counting."""
-    details = row.get("details") if isinstance(row, Mapping) else None
+    details = evidence_details(row) if isinstance(row, Mapping) and "details" in row else None
     if not isinstance(details, Mapping):
         return row
     kept = {key: value for key, value in details.items() if not str(key).startswith(ARTIFACT_ID_ENGINE_PROVENANCE_PREFIXES)}
@@ -686,10 +688,12 @@ def _carry_case_db_marks(
     database_path = original.output_dir / CASE_DB_FILE_NAME
     if not database_path.is_file():
         return []
+    # WHY: like the notes, the review verdicts are read from a folder the replay cannot write
+    # (_open_read_only), and a SQLite DB that still cannot be read is reported, not taken for a run without marks.
     try:
-        source = sqlite3.connect(f"{database_path.resolve().as_uri()}?mode=ro", uri=True)
-    except sqlite3.Error:
-        return []
+        source = _open_read_only(database_path)
+    except sqlite3.Error as exc:
+        return [{"citation_id": "", "carried": False, "reason": f"case-db-marks-unreadable: {exc}"}]
     source.row_factory = sqlite3.Row
     translated = {name: str(original.local(str(raw))) for name, raw in original_outputs.items() if raw}
     entries: list[dict[str, object]] = []
@@ -700,8 +704,8 @@ def _carry_case_db_marks(
                 f"include_in_report, reviewer, assignee, priority, due_at, updated_at, {verdict_select_sql(source)} "
                 f"FROM review_mark WHERE {ACTIVE_MARK_SQL} ORDER BY id"
             ).fetchall()
-        except sqlite3.Error:
-            return []
+        except sqlite3.Error as exc:
+            return [{"citation_id": "", "carried": False, "reason": f"case-db-marks-unreadable: {exc}"}]
         if not rows:
             return []
         replay_db = replay_output / CASE_DB_FILE_NAME
@@ -900,6 +904,11 @@ def _open_read_only(database_path: Path) -> sqlite3.Connection:
         if wal.exists() and wal.stat().st_size:
             raise
         return sqlite3.connect(f"{uri}?mode=ro&immutable=1", uri=True)
+    except BaseException:
+        # WHY: a file that is not a SQLite DB raises DatabaseError here; an open handle would keep the
+        # original evidence folder's case DB locked on Windows after it is reported unreadable.
+        connection.close()
+        raise
 
 
 def _carry_case_memory(

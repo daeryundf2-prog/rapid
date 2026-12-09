@@ -44,9 +44,8 @@ notarization, 대용량 실장비 스트레스 증거가 아직 필요합니다.
 | commercial-grade gate | 0/120, 의도적으로 차단 |
 | 상용급 claim | 금지, `commercial_claim_allowed=false` |
 
-최근 Mac-local 검증 산출물:
+관련 문서:
 
-- [Mac verification README](qc-runs/2026-05-19-macos-full/README.md)
 - [Commercial parity backlog](docs/rapidtriage-commercial-parity-backlog.md)
 - [Known limitations](docs/rapidtriage-known-limitations.md)
 
@@ -358,11 +357,11 @@ python -m rapidtriage taxonomy-audit --strict
 python -m rapidtriage commercial-readiness --json
 ```
 
-최근 Mac-local 전체 검증에서 사용한 핵심 명령:
+Mac-local 전체 검증 명령 (출력 폴더는 저장소 밖에 두십시오):
 
 ```bash
-sh scripts/smoke-test-rapidtriage.sh --output-dir qc-runs/2026-05-19-macos-full/smoke --venv-dir .venv --port 8879
-python -m rapidtriage macos-live-smoke --output-dir qc-runs/2026-05-19-macos-full/macos-live-smoke --benchmark-file-count 500 --fts-record-count 5000 --keyword password --overwrite --json
+sh scripts/smoke-test-rapidtriage.sh --output-dir ../rapid-qc/smoke --venv-dir .venv --port 8879
+python -m rapidtriage macos-live-smoke --output-dir ../rapid-qc/macos-live-smoke --benchmark-file-count 500 --fts-record-count 5000 --keyword password --overwrite --json
 python -m rapidtriage taxonomy-audit --strict --json
 python -m rapidtriage commercial-readiness --validation-package docs/validation/rapidtriage-core-forensics-001-120-known-answer.json --json
 ```

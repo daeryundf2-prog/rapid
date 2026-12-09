@@ -323,7 +323,7 @@ def files_output_key(run_id: str, files_path: Path | None) -> tuple[object, ...]
 def parse_scope(value: str | None) -> str:
     text = (value or "candidates").strip() or "candidates"
     if text not in SCOPES:
-        raise HTTPException(status_code=422, detail="scope는 candidates(후보) 또는 inventory(기타 파일)여야 합니다")
+        raise HTTPException(status_code=422, detail="scope는 candidates(후보) 또는 inventory(후보 외 파일)여야 합니다")
     return text
 
 

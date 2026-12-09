@@ -286,7 +286,10 @@ dependencies = [
 name = "rapid-collect"
 version = "0.1.0"
 dependencies = [
+ "aho-corasick",
+ "libc",
  "md-5",
+ "memchr",
  "pyo3",
  "pyo3-build-config",
  "rayon",

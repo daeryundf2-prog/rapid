@@ -34,7 +34,8 @@
   withdrawal needs a reason; nothing is deleted. Every write leaves a `memory.*` audit row in
   the report's hash chain. `GET /api/runs/{id}/memory/brief` gives a session-start summary
   (default 2,000, at most 4,000 estimated tokens). The same `brief_id` returns byte-identical
-  text, `since` lists only what changed, and a cited row re-marked after the note is flagged.
+  text, `since` lists only what changed, and a cited row whose verdict is no longer the one it
+  had when the note was written is flagged (a row re-marked back to that verdict is not).
   `memory/{id}?verify=true` re-reads the cited rows (digest and current verdict). Search uses
   trigram FTS, or a substring scan for 1-2 characters. An applied `actions/mark` can write
   its decision in the same transaction (`memory`). Review history lists the notes citing
@@ -45,6 +46,8 @@
   gives the reason). The case report and the case-DB report export add an opt-in
   "분석 메모(참고)" appendix that keeps facts apart from analyst interpretation. Local only:
   no LLM summaries or embeddings. See `docs/ai-action-api.md` (#211).
+- Prefetch uses the staged rapid-memscan XPRESS Huffman decoder for bounded MAM streams. The Python decoder remains available through `RAPIDTRIAGE_MEMSCAN_ENGINE=python`. The run audit's `memscan` entry reports `segment_scan` and `prefetch_xpress` separately; a residue pass the Rust engine fails partway is recorded only as its Python redo, with the failure as fallback reason, as its rows say.
+- The streaming Prefetch, registry, recent-files and shellbags collectors can use rapidcore for JSONL encoding and profile folding. Select the Python writer with `RAPIDTRIAGE_ROW_ENGINE=python`. A kernel that fails at run time hands the rest of the collection to the Python writer; the artifact summary (`row_kernel_fallback_reason`) and the run audit's `row-pipeline` entry (`executed`, fallback counts) record it. A value a kernel declines (outside the exact JSON shapes it reproduces) is written by the Python reference within the Rust writer and is not counted as a fallback.
 - The `herdr-sessions` collector reads terminal layouts, named sessions and recovery
   copies. Each pane identifies its workspace, tab, working directory, worktree and
   detected agent from `session.json`, its `session-snapshots/` and `session-backups/`
@@ -72,6 +75,12 @@
   service credential files. Worker arguments, environment and
   credential contents stay private. Both agent collectors include their text opt-ins
   in the collection cache key. See `docs/ai-agent-artifacts.md` (#88).
+- The media-image collector reads the steganography and authenticity windows once per
+  image. The optional Rust scanner in `rapid-collect` counts byte frequencies and
+  searches for embedded signatures and metadata hints. `RAPIDTRIAGE_MEDIASCAN_ENGINE`
+  accepts `auto` (default), `python` or `rust`. Doctor reports the build, and the run
+  receipt records which backend processed the images. See the
+  [media scan engine notes](docs/architecture/media-scan-rust-engine.md).
 - Collection can share one file index among a run's stages and providers. Set
   `RAPIDTRIAGE_COLLECTION_INDEX=1` to opt in. Its default scanner is Python,
   and `RAPIDTRIAGE_COLLECT_ENGINE=rust` selects the optional native scanner.
@@ -341,6 +350,14 @@
 
 ### Changed
 
+- The API refuses a request with no `Host` header (403), the same as a host outside
+  `RAPIDTRIAGE_ALLOWED_HOSTS`. A 500 response gives the `crash_id` only; the crash
+  report's local path is no longer sent to the client (read it through
+  `/api/crash-reports/{crash_id}`).
+- `qc-runs/` (May 2026 macOS QC records) and `SPEED-REPORT2.md` are removed; they held
+  local machine paths. `PROJECT_STATUS.md` now describes the current state only.
+- Image arrays read pixels through Pillow's `get_flattened_data` when it exists
+  (`getdata` is deprecated for removal in Pillow 14).
 - Several Python parsers avoid repeated work; output is byte-identical (old-vs-new
   parity tests `tests/test_perf_parity_*.py`). ESE string scans stop at their cap
   instead of decoding the whole 8 MiB window (1.19 s → 0.002 s per scan). MFTECmd
@@ -661,10 +678,43 @@
 
 ### Fixed
 
+- A run search (`GET /api/runs/{id}/search`, scan and case-DB FTS backends) gave a
+  document hit `pointer: ""` when the run's own keywords had not matched that
+  document (listed in `rapidtriage-docs.json` `candidates` but not `results`). The
+  console refused to mark it ("출처 위치를 알 수 없는 행은 표시할 수 없습니다") and the hit
+  carried the `source-pointer-required` blocker, though the case DB can locate it.
+  Such a hit now points at its docs candidate (`/candidates/<n>`); hits the run's
+  keywords matched keep `/results/<n>`. The console sends a document hit's
+  `/candidates/<n>` as a docs locator, never as the files row with the same
+  ordinal. In the sample case the fourth "powershell" hit is one of these documents
+  only where the file system lists `incident-notes.log` last (APFS), so the
+  keyboard-loop E2E (Q-A1) failed on macOS but not on Linux CI; it now also waits
+  for the search rows before pressing J, so J x3 always reaches the fourth hit.
 - Replay carries a whole-row bookmark across reordered source rows when the saved digest identifies one row. A nested bookmark follows only while its saved pointer still holds the digest, because the digest covers the sub-object and not its event. Ambiguous matches and unreadable outputs stay in the carryover report. Each output is indexed once per collection, so checking that exactly one replay row matches costs one pass over the rows rather than one pass per bookmark.
 - Rendered EVTX messages preserve literal pipes and leading field names in grid previews.
 - EVTX categories, summaries, message templates, catalog messages, identity fields and built-in detections match exact provider names (case-insensitive; an export's `-` placeholder counts as no provider). Known manifest GUIDs identify nameless records, and the channel stands in only when neither is recorded, so similarly named providers keep their own descriptions. Message catalog files must key each provider by its exact name: compact spellings and keys without letters or digits (such as `*`) no longer match.
 - Replay keeps review decisions on older JSON/CSV/XML export rows after the provider GUID is recorded, only when the retained source column (or, for full-detail XML rows, the serialized System/Provider element) holds the same GUID. Triage-mode XML rows cannot prove it and are reported as changed.
+- Case memory follow-ups (#211 review). `memory/brief?since=` answers 422 instead of 500 to an
+  id whose numbers are not ASCII digits or exceed 18 digits. Note text, reasons and
+  `session_ref` keep CRLF as LF instead of refusing it, refuse bidirectional override and
+  isolate characters, and count text of only zero-width characters as empty; `valid_from` after
+  `valid_to` and a control character in the search `q` are 422. `write_entries` validates its
+  drafts itself and audits the text it stores, so a replay no longer carries an older note that
+  breaks these rules (it is reported `replay-memory-failed` with the reason). `audit_event`
+  refuses a replacing insert. The case report and `memory/{id}?verify=true` warn when a note no
+  longer matches its `memory.created` audit row (`audit-mismatch`: text, author, creation time,
+  claimed range, superseded note or cited rows), its state has no event (`state-unrecorded`) or
+  an audited note is gone (`entry-missing`): an edit of the case DB file that leaves the audit row
+  alone shows; one that rewrites both does not. `/api/cases/{id}/memory` reports a run whose case
+  DB cannot be read on that run and still lists the other runs' notes. Replay reads review marks
+  from a read-only original folder (they were silently skipped) and reports
+  `case-db-marks-unreadable` when the database cannot be read.
+- The inventory list has one name, 후보 외 파일(인벤토리), in the tree, the folder explorer's
+  scope select and empty-list note, the `fs-tree` scope error and the 통합 보기 table (it was also
+  기타 파일(인벤토리), 기타 파일 and 파일(인벤토리)). A run
+  without files whose output recorded an empty inventory says "이 런에 기록된 후보 외 파일이
+  없습니다" instead of "no inventory in this output": `/tree` keeps the `files` node whenever
+  `inventory_count` is recorded (#224 review).
 
 - The console status bar drew "기록 이름 …" (the server's recording name) and
   the status hint's divider over the run facts "완료 · 오류 n": at 390 px once
