@@ -2085,12 +2085,12 @@ class WindowsEventLogProvider:
                         yield emit(record)
                 elif suffix in ETL_SUFFIXES:
                     yield emit(build_etl_trace_inventory_record(path))
-            for path in candidate_mplog_paths(root):
-                resolved = path.resolve()
-                if resolved in seen or not path.is_file():
+            for mplog_path in candidate_mplog_paths(root):
+                resolved = mplog_path.resolve()
+                if resolved in seen or not mplog_path.is_file():
                     continue
                 seen.add(resolved)
-                for record in collect_mplog_events(path):
+                for record in collect_mplog_events(mplog_path):
                     yield emit(record)
             for record in build_logon_session_records(root, logon_inputs):
                 summary.add(record)
@@ -2172,7 +2172,6 @@ def collect_mplog_events(path: Path) -> Iterable[ArtifactRecord]:
         "parser_version": MPLOG_PARSER_VERSION,
         "source_format": "defender-mplog",
         "source_path": resolved_path_text(path),
-        "source_hashes": file_hashes(path),
     }
     try:
         data = path.read_bytes()
@@ -2185,6 +2184,8 @@ def collect_mplog_events(path: Path) -> Iterable[ArtifactRecord]:
             details={**common, "error": str(exc), "coverage_status": "unreadable"},
         )
         return
+    # WHY: the evidence hash comes from the same bytes the rows are parsed from (one open of the source file).
+    common["source_hashes"] = {"sha256": hashlib.sha256(data).hexdigest()}
     text = decode_mplog_text(data)
     index = 0
     for raw_line in text.splitlines():

@@ -95,12 +95,12 @@ class BuildUnanalyzedSummaryTests(unittest.TestCase):
             root = Path(tmp)
             unclaimed = root / "Users" / "alice" / "AppData" / "Local" / "SyntheticApp" / "Storage"
             unclaimed.mkdir(parents=True)
-            (unclaimed / "data.sqlite").write_text("")
-            (unclaimed / "index.ldb").write_text("")
+            (unclaimed / "data.sqlite").write_text("", encoding="utf-8")
+            (unclaimed / "index.ldb").write_text("", encoding="utf-8")
             # WHY: evidence this path is already claimed is its match to a declared provider glob (not counted).
             claimed = root / "Users" / "alice" / "AppData" / "Local" / "Vendor" / "Chromium" / "User Data" / "Default"
             claimed.mkdir(parents=True)
-            (claimed / "History").write_text("")
+            (claimed / "History").write_text("", encoding="utf-8")
             result = build_unanalyzed_summary([], run_summary={"root": str(root)})
             self.assertEqual(result["total"], 2)
             self.assertEqual(len(result["groups"]), 1)
