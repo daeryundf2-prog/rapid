@@ -19,6 +19,9 @@ const DESCRIPTOR: u64 = 76;
 // Decoded chunks kept for small reads: 32 MiB whatever the chunk size (at least 8 chunks).
 const CACHE_BYTES: u64 = 32 << 20;
 const PARALLEL_MIN_CHUNKS: usize = 8;
+// Largest single read of adjacent stored chunks: big enough to stream a hard disk, small enough
+// that a 256 MiB request holds a few of them at once.
+const STORED_RUN_BYTES: u64 = 32 << 20;
 
 type ChunkCache = (HashMap<usize, Arc<Vec<u8>>>, VecDeque<usize>);
 type DecodedBatch = Res<Vec<(usize, Vec<u8>)>>;
@@ -286,11 +289,54 @@ impl EwfImage {
             &mut stored,
         )
         .map_err(|e| e.to_string())?;
+        self.inflate(index, &stored)
+    }
+
+    /// The stored bytes of `indices` (ascending), read as few large reads of adjacent chunks:
+    /// decoder threads each reading their own chunk turn a hard disk's stream into seeks.
+    fn read_stored(&self, indices: &[usize]) -> Res<Vec<Vec<u8>>> {
+        let mut out = Vec::with_capacity(indices.len());
+        let mut at = 0;
+        while at < indices.len() {
+            let first = self.chunks[indices[at]];
+            let mut end = at + 1;
+            let mut run_end = first.offset + first.stored as u64;
+            while end < indices.len() {
+                let next = self.chunks[indices[end]];
+                if next.segment != first.segment
+                    || next.offset != run_end
+                    || run_end + next.stored as u64 - first.offset > STORED_RUN_BYTES
+                {
+                    break;
+                }
+                run_end += next.stored as u64;
+                end += 1;
+            }
+            let mut run = vec![0u8; (run_end - first.offset) as usize];
+            read_exact_at(
+                &self.segments[first.segment as usize],
+                first.offset,
+                &mut run,
+            )
+            .map_err(|e| e.to_string())?;
+            let mut from = 0usize;
+            for &index in &indices[at..end] {
+                let len = self.chunks[index].stored as usize;
+                out.push(run[from..from + len].to_vec());
+                from += len;
+            }
+            at = end;
+        }
+        Ok(out)
+    }
+
+    fn inflate(&self, index: usize, stored: &[u8]) -> Res<Vec<u8>> {
+        let chunk = self.chunks[index];
         let want = self.chunk_size as usize;
         let data = if chunk.compressed {
             let mut out = Vec::with_capacity(want);
             let mut inflater = Decompress::new(true);
-            match inflater.decompress_vec(&stored, &mut out, FlushDecompress::Finish) {
+            match inflater.decompress_vec(stored, &mut out, FlushDecompress::Finish) {
                 Ok(Status::StreamEnd) => {}
                 _ => return Err(format!("chunk {index}: zlib stream does not end cleanly")),
             }
@@ -346,15 +392,17 @@ impl EwfImage {
             .collect();
         let keep = last - first < 8;
         if missing.len() >= PARALLEL_MIN_CHUNKS && self.threads > 1 {
-            let per = missing.len().div_ceil(self.threads);
+            let stored = self.read_stored(&missing)?;
+            let jobs: Vec<(usize, Vec<u8>)> = missing.iter().copied().zip(stored).collect();
+            let per = jobs.len().div_ceil(self.threads);
             let decoded: Vec<DecodedBatch> = std::thread::scope(|scope| {
-                let handles: Vec<_> = missing
+                let handles: Vec<_> = jobs
                     .chunks(per)
                     .map(|batch| {
                         scope.spawn(move || {
                             batch
                                 .iter()
-                                .map(|&i| self.decode(i).map(|d| (i, d)))
+                                .map(|(i, raw)| self.inflate(*i, raw).map(|d| (*i, d)))
                                 .collect::<Res<Vec<_>>>()
                         })
                     })
