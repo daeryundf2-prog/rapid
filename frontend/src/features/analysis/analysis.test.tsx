@@ -349,6 +349,7 @@ describe("analysis commands: run / cancel / openLast", () => {
       analyses: [
         job({ analysis_id: "c3", kind: "carve", status: "queued" }),
         job({ analysis_id: "c2", kind: "carve", status: "running" }),
+        job({ analysis_id: "s1", kind: "search-index" as never, status: "completed" }),
         job({ analysis_id: "d1", kind: "vsc-discover", status: "completed" }),
       ],
     });

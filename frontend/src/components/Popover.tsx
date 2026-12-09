@@ -9,10 +9,19 @@
  *    without moving focus (the trigger itself toggles).
  */
 
-import { type KeyboardEvent, type ReactNode, type RefObject, useEffect, useRef } from "react";
+import {
+  type KeyboardEvent,
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+} from "react";
 import { useEscape } from "../a11y/focus";
 import { getTabbables } from "../a11y/focusable";
 import "./popover.css";
+
+const POPOVER_EDGE_GAP = 8;
 
 export interface PopoverProps {
   id: string;
@@ -49,6 +58,22 @@ export function Popover({
     closeRef.current();
     triggerRef.current?.focus();
   }, open);
+
+  // WHY: on real evidence a narrow list pane cut this panel off at its right edge; pull it back inside.
+  useLayoutEffect(() => {
+    if (!open) return;
+    const root = ref.current;
+    if (!root) return;
+    root.style.marginInlineStart = "";
+    let limit = window.innerWidth;
+    for (let node = root.parentElement; node; node = node.parentElement) {
+      if (getComputedStyle(node).overflowX !== "visible")
+        limit = Math.min(limit, node.getBoundingClientRect().right);
+    }
+    const box = root.getBoundingClientRect();
+    const past = Math.min(box.right - (limit - POPOVER_EDGE_GAP), box.left - POPOVER_EDGE_GAP);
+    if (past > 0) root.style.marginInlineStart = `-${Math.ceil(past)}px`;
+  }, [open]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: focus once per opening
   useEffect(() => {

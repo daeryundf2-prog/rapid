@@ -447,7 +447,7 @@ export function CaseWizard({
               />
               <p id={`${baseId}-root-hint`} className={infoErrors.caseRoot ? "case-error" : "case-reason"}>
                 {infoErrors.caseRoot ??
-                  "지정하면 런 출력이 이 폴더 아래 증거 번호별로 만들어집니다. 비우면 폴더 증거는 그 폴더 안에, 파일 증거는 파일 옆에 만듭니다 (그 위치에 쓸 수 있어야 합니다)."}
+                  "지정하면 런 출력이 이 폴더 아래 증거 번호별로 만들어집니다. 비우면 증거가 있는 폴더(E01 파일의 폴더, 폴더 증거는 그 상위 폴더)에 rapidtriage-case-<사건 번호> 폴더를 만들고 그 안에 둡니다 (그 위치에 쓸 수 있어야 합니다)."}
               </p>
             </div>
           </section>

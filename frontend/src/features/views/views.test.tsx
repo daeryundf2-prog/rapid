@@ -712,6 +712,53 @@ describe("ThumbnailView", () => {
     expect(originals).toEqual(["C:/case/p.jpg"]);
   });
 
+  it("a picture whose original will not decode says 미리 보기 없음 instead of an empty tile", async () => {
+    installFetch({
+      "/files": () =>
+        jsonResponse({
+          candidates: [{ path: "C:/case/log.png", name: "log.png", extension: "png" }],
+          total: 1,
+        }),
+      "/source-thumbnail": () =>
+        jsonResponse({ detail: "source file could not be decoded as an image" }, 415),
+      "/source-file": () => new Response("[Tick:1] plain text", { status: 200 }),
+    });
+    vi.spyOn(URL, "createObjectURL").mockImplementation(() => "blob:original");
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
+    const { container } = renderQ(<ThumbnailView />);
+    await screen.findByRole("grid", { name: /이미지 1개/ });
+    const img = await waitFor(() => {
+      const found = container.querySelector("img.thumb-img");
+      expect(found).toBeTruthy();
+      return found as HTMLImageElement;
+    });
+    fireEvent.error(img);
+    expect(await screen.findByText("미리 보기 없음")).toBeTruthy();
+    expect(container.querySelector("img.thumb-img")).toBeNull();
+  });
+
+  it("says 불러오는 중 only while a page is on its way, not while more rows wait for a scroll", async () => {
+    installFetch({
+      "/files": (url) => {
+        const offset = Number(url.searchParams.get("offset") ?? 0);
+        const limit = Number(url.searchParams.get("limit") ?? 0);
+        return jsonResponse({
+          candidates: Array.from({ length: limit }, (_, i) => ({
+            path: `C:/case/p${offset + i}.jpg`,
+            name: `p${offset + i}.jpg`,
+            extension: "jpg",
+          })),
+          total: PAGE_SIZE * 4,
+        });
+      },
+      "/source-thumbnail": () => new Response("thumb", { status: 200 }),
+    });
+    renderQ(<ThumbnailView />);
+    const count = await screen.findByText(new RegExp(`이미지 ${PAGE_SIZE}건`));
+    await waitFor(() => expect(count.textContent).not.toContain("불러오는 중"));
+    expect(count.textContent).toContain(`(${PAGE_SIZE}행 검사)`);
+  });
+
   it("explains an empty node", async () => {
     installFetch({
       "/files": () => jsonResponse({ candidates: [{ path: "C:/a.txt", name: "a.txt" }], total: 1 }),

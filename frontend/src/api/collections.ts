@@ -143,8 +143,8 @@ async function jsonPaged(
 ): Promise<RawPage> {
   const started = now();
   const filter = `${scope ? `&scope=${enc(scope)}` : ""}${category ? `&category=${enc(category)}` : ""}${extra}`;
-  // Files / timeline pages: the lean list view (no report-grade page blocks the grid never reads).
-  const view = endpoint === "files" || endpoint === "timeline" ? "&view=list" : "";
+  // WHY: the grid reads only rows and paging; a default page also carries megabytes of evidence manifests it never shows.
+  const view = endpoint === "docs" ? "" : "&view=list";
   const sortQuery = sort ? `&sort=${enc(sort.key)}&order=${sort.order}` : "";
   const payload = await api<Record<string, unknown>>(
     `/api/runs/${enc(runId)}/${endpoint}?offset=${offset}&limit=${limit}${filter}${sortQuery}${view}`,

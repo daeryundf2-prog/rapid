@@ -247,6 +247,16 @@ class CaseIntakeApiTests(unittest.TestCase):
         self.assertEqual(listed[0]["citation_id"], evidence["citation_id"])
         self.assertEqual(listed[0]["hash_status"], "interrupted")
 
+    def test_split_e01_evidence_size_counts_every_segment(self) -> None:
+        # WHY: a 12-segment EWF set showed only the .E01 file's byte size (one twelfth) in 증거 목록.
+        (self.temp / "disk.E02").write_bytes(b"\x00" * 100)
+        (self.temp / "disk.E03").write_bytes(b"\x00" * 30)
+        case = self.create_case()
+        added = self.client.post(f"/api/cases/{case['case_id']}/evidence", json={
+            "evidence_number": "E-01", "source_type": "e01", "path": str(self.image)})
+        self.assertEqual(added.status_code, 201, added.text)
+        self.assertEqual(added.json()["evidence"]["size_bytes"], self.image.stat().st_size + 130)
+
     def test_case_run_saves_snapshot_to_db_and_output_dir(self) -> None:
         case = self.create_case(case_root=str(self.temp / "case-folder"))
         evidence = self.client.post(f"/api/cases/{case['case_id']}/evidence", json={
@@ -921,8 +931,12 @@ class CaseIntakeApiTests(unittest.TestCase):
         if not evidence["runnable"]:
             self.skipTest(f"E01 reader unavailable here: {evidence['run_blocked_reason']}")
         def execute_default(request, *, run_id=None, **_kwargs):
-            # Like the real run: no output folder given -> the default next to the evidence file.
-            output_dir = default_run_output_dir(Path(request.root), request.mode, run_id=run_id)
+            # WHY: like the real run: the request's output folder, else the default next to the evidence file.
+            output_dir = (
+                Path(request.output_dir)
+                if request.output_dir
+                else default_run_output_dir(Path(request.root), request.mode, run_id=run_id)
+            )
             output_dir.mkdir(parents=True, exist_ok=True)
             return json.loads(write_run(output_dir, Path(request.root)).read_text(encoding="utf-8"))
 
@@ -933,10 +947,18 @@ class CaseIntakeApiTests(unittest.TestCase):
         run = response.json()["run"]
         self.assertEqual(run["status"], "completed")
         self.assertEqual(run["request"]["root"], str(self.image))
-        # No case folder: a file's run output goes next to the file.
+        # WHY: no case folder: one case folder is made beside the evidence image and the run goes inside it.
         snapshot_file = Path(response.json()["snapshot_file"])
-        self.assertTrue(os.path.samefile(snapshot_file.parent.parent, self.image.parent))
-        self.assertTrue(snapshot_file.parent.name.startswith("disk-rapidtriage-run-fraud-"))
+        case_folder = snapshot_file.parent.parent
+        self.assertTrue(os.path.samefile(case_folder.parent, self.image.parent))
+        self.assertEqual(case_folder.name, "rapidtriage-case-2026-고단-1234")
+        self.assertTrue(snapshot_file.parent.name.startswith("E-01-rapidtriage-run-fraud-"))
+        # WHY: a second run of the same case and evidence lands in the same case folder.
+        with patch("rapidtriage.core.jobs.execute_run_request", side_effect=execute_default):
+            again = self.client.post(f"/api/cases/{case['case_id']}/runs", json={
+                "evidence_citation_id": evidence["citation_id"], "mode": "fraud", "wait": True})
+        self.assertEqual(again.status_code, 202, again.text)
+        self.assertTrue(os.path.samefile(Path(again.json()["snapshot_file"]).parent.parent, case_folder))
 
     def test_review13_recorded_zero_parser_errors_skip_opening_the_output(self) -> None:
         run_dir = self.temp / "run0"

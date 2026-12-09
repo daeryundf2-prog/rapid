@@ -15,11 +15,11 @@ export interface SummaryRow {
 const yesNo = (value: unknown) => (value ? "예" : "아니오");
 
 /**
- * Where an automatic run output goes (core/jobs.default_run_output_dir): under the case folder when
- * one is set, otherwise a folder evidence gets it INSIDE that folder and a file evidence next to it.
+ * WHY: where an automatic case-run output goes (api/app/routes_cases.queue_case_run): under the case
+ * folder, else under a rapidtriage-case-<number> folder made beside the evidence. Every caller
+ * summarizes a case run.
  */
-export const AUTO_OUTPUT_TEXT =
-  "자동 (케이스 폴더가 있으면 그 아래, 없으면 폴더 증거는 그 폴더 안에 · 파일 증거는 파일 옆에)";
+export const AUTO_OUTPUT_TEXT = "자동 (케이스 폴더 아래 · 없으면 증거 옆 rapidtriage-case-<사건 번호> 폴더)";
 const n = (value: number) => value.toLocaleString("ko-KR");
 
 /** Label + formatter for every RunCreateRequest / RunRequest key (rapidtriage/core/jobs.py). */

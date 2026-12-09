@@ -1510,10 +1510,11 @@ kbd {
   display: none;
 }
 
-/* Rows fit the drawer: left to its content the tree's grid grows to its longest row and the
-   counts fall off the right edge. */
-.tree-drawer .case-tree,
-.tree-drawer .case-tree ul {
+/* Rows fit the pane and the drawer: left to its content the tree's grid grows to its longest row
+   (a long label beside a 처리 중 marker), the pane scrolls sideways and the counts fall off the
+   right edge. */
+.case-tree,
+.case-tree ul {
   grid-template-columns: minmax(0, 1fr);
 }
 
@@ -1700,6 +1701,31 @@ kbd {
    table past its card: the cell's nowrap + ellipsis would otherwise beat .break-all. */
 .data-table td.break-all {
   white-space: normal;
+}
+
+/* Card and dialog tables wrap instead of clipping at the card edge (the shared .data-table is
+   one-line for the legacy panes): long settings values and hash words stay readable (F6).
+   Global, not in dashboard.css: the case wizard and run dialog use them before any dashboard
+   chunk has loaded, and their summary then ran past the dialog. */
+.dash-table {
+  inline-size: 100%;
+  table-layout: auto;
+}
+
+.dash-table .num {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+
+.data-table.dash-table th,
+.data-table.dash-table td {
+  block-size: auto;
+  min-block-size: var(--row-h);
+  padding-block: var(--space-1);
+  overflow: visible;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  vertical-align: top;
 }
 
 /* Search options (S4) open as a dropdown under their trigger (inside the search field, S7). */

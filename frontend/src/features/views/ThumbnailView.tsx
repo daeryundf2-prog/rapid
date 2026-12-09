@@ -162,7 +162,14 @@ function Thumb({ runId, path, size, video }: { runId: string; path: string; size
   const image = useBlobUrl(archive ? null : `thumb|${runId}|${size}|${path}`, (signal) =>
     video ? loadPosterBlob(runId, path, signal, size) : loadThumbBlob(runId, path, signal, size),
   );
-  if (image.url) return <img className="thumb-img" src={image.url} alt="" draggable={false} />;
+  // WHY: on real evidence a text log can be named .jpg; its original fails to decode and left an empty tile.
+  const [undecodable, setUndecodable] = useState<string | null>(null);
+  if (image.url && image.url !== undecodable) {
+    const url = image.url;
+    return (
+      <img className="thumb-img" src={url} alt="" draggable={false} onError={() => setUndecodable(url)} />
+    );
+  }
   if (video && image.status === "error") {
     return (
       <span className="thumb-placeholder" title={image.error ?? undefined}>
@@ -171,7 +178,7 @@ function Thumb({ runId, path, size, video }: { runId: string; path: string; size
       </span>
     );
   }
-  const failed = archive || image.status === "error";
+  const failed = archive || image.status === "error" || image.url !== null;
   return <span className="thumb-placeholder">{failed ? "미리 보기 없음" : "불러오는 중…"}</span>;
 }
 
@@ -353,6 +360,8 @@ export function ThumbnailView() {
   const mediaCapped = useAutoLoad(media, wantMore, scanCeiling);
   const capped = filesCapped || mediaCapped;
   const scanned = cq.loadedCount + (withArtifacts ? media.loadedCount : 0);
+  // WHY: on real evidence the scan waits for a scroll once the screen is full, and 불러오는 중 read as a stall.
+  const fetching = cq.isFetching || (withArtifacts && media.isFetching);
   const paging =
     cq.isFetching ||
     (withArtifacts && media.isFetching) ||
@@ -596,7 +605,7 @@ export function ThumbnailView() {
       <div className="view-toolbar">
         <span className="view-count">
           이미지 {sorted.length.toLocaleString("ko-KR")}건 ({scanned.toLocaleString("ko-KR")}행 검사)
-          {paging ? " · 불러오는 중…" : ""}
+          {fetching ? " · 불러오는 중…" : ""}
         </span>
         <label className="view-field">
           정렬 기준

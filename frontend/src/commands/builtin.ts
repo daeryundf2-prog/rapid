@@ -30,7 +30,7 @@ import {
 } from "../state/slices/prefs";
 import { anyRunActive, currentRun } from "../state/slices/runs";
 import { useAppStore } from "../state/store";
-import { CANCEL_ALL_CONFIRM, confirmAction, NO_RUN_REASON } from "./reasons";
+import { CANCEL_ALL_CONFIRM, CANCEL_RUN_CONFIRM, confirmAction, NO_RUN_REASON } from "./reasons";
 import { registerCommands } from "./registry";
 import { reviewCommands } from "./review";
 import { focusInViewer } from "./verdict";
@@ -511,6 +511,7 @@ export function caseCommands(queryClient: QueryClient): Command[] {
       disabledReason: (ctx) => needsRun(ctx) ?? (ctx.runIsActive ? undefined : NOT_RUNNING_REASON),
       run: async (ctx) => {
         if (!ctx.runId) return;
+        if (!confirmAction(CANCEL_RUN_CONFIRM)) return;
         await cancelRun(ctx.runId);
         announce("런 취소를 요청했습니다");
         await refresh();

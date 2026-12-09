@@ -1189,7 +1189,7 @@ export function MetaView({
               <dd className="mono viewer-break">{preview.container_path}</dd>
             </>
           ) : null}
-          {fileSize !== undefined ? (
+          {typeof fileSize === "number" ? (
             <>
               <dt>크기</dt>
               <dd>{`${fileSize.toLocaleString("ko-KR")}바이트`}</dd>

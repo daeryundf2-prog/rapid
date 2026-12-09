@@ -120,6 +120,7 @@ from .json_rows import (
     LazyRows,
     PrefetchedRows,
     StaleIndexError,
+    file_revision,
     large_output_index,
 )
 from .list_view import parse_view, project_artifact_row, project_page
@@ -294,6 +295,10 @@ def compact_run_progress(progress: Mapping[str, object] | None) -> dict[str, obj
 
 CAPABILITY_RESPONSE_CACHE_MAX_ENTRIES = 16
 _CAPABILITY_RESPONSE_CACHE: dict[tuple[object, ...], dict[str, object]] = {}
+# WHY: a timeline output of a full evidence image is larger than the parsed-output cache holds, so each
+# histogram request parsed the whole file again. The answer is small and follows the file revision.
+TIMELINE_HISTOGRAM_CACHE_MAX_ENTRIES = 32
+_TIMELINE_HISTOGRAM_CACHE: dict[tuple[object, ...], dict[str, object]] = {}
 
 
 def capability_response_cache_key(run_id: str, summary: Mapping[str, object]) -> tuple[object, ...]:
@@ -1194,8 +1199,19 @@ def build_runs_router(
             family=family,
             error_prefix="히스토그램 범위 시각 또는 행 조건 오류: ",
         )
+        try:
+            revision = file_revision(get_output_path(store, run_id, "timeline").stat())
+        except OSError:
+            revision = None
+        cache_key = (
+            run_id, revision, time_from, time_to, instants, group, tuple(weekday), hours, offhours, tz, partial,
+            tuple(content), tuple(family),
+        )
+        cached = _TIMELINE_HISTOGRAM_CACHE.get(cache_key) if revision is not None else None
+        if cached is not None:
+            return cached
         payload = get_named_output(store, run_id, "timeline")
-        return build_timeline_histogram(
+        histogram = build_timeline_histogram(
             payload,
             conditions=conditions,
             grid_scope=True,
@@ -1203,6 +1219,11 @@ def build_runs_router(
             group=group,
             max_source_rows=MAX_FAMILY_ROWS if group == "kind" else MAX_SOURCE_ROWS,
         )
+        if revision is not None:
+            if len(_TIMELINE_HISTOGRAM_CACHE) >= TIMELINE_HISTOGRAM_CACHE_MAX_ENTRIES:
+                _TIMELINE_HISTOGRAM_CACHE.pop(next(iter(_TIMELINE_HISTOGRAM_CACHE)), None)
+            _TIMELINE_HISTOGRAM_CACHE[cache_key] = histogram
+        return histogram
 
 
     @router.get("/api/runs/{run_id}/indicators")
@@ -1211,13 +1232,14 @@ def build_runs_router(
         offset: int = Query(0, ge=0),
         limit: int = Query(0, ge=0, le=1000),
         cursor: str | None = Query(default=None),
+        view: str | None = Query(default=None),
         applied_filters: dict[str, list[str]] = Depends(strict_query_filters),
     ) -> dict[str, object]:
         """Paged indicators; no row filters (an undeclared query parameter is a Korean 422)."""
+        list_view = parse_view(view)
         payload = get_named_output(store, run_id, "indicators")
-        return with_applied_filters(
-            paginate_payload(payload, "indicators", offset=offset, limit=limit, cursor=cursor), applied_filters
-        )
+        page = paginate_payload(payload, "indicators", offset=offset, limit=limit, cursor=cursor)
+        return with_applied_filters(project_page(page, "indicators") if list_view else page, applied_filters)
 
 
     @router.get("/api/runs/{run_id}/indicators/ti-enrichment")
