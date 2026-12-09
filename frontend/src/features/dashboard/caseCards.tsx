@@ -371,6 +371,13 @@ export function UnanalyzedCard({ unanalyzed }: { unanalyzed: UnanalyzedSummary }
           <span className="dash-problem-label">{group.label_ko}</span>{" "}
           <span className="badge muted">{n(group.count)}건</span>{" "}
           <span className="dash-note">없는 것: {group.missing_ko}</span>
+          {group.detail_ko?.length ? (
+            <ul className="dash-unanalyzed-detail" aria-label={`${group.label_ko} 세부`}>
+              {group.detail_ko.map((line) => (
+                <li key={line}>{line}</li>
+              ))}
+            </ul>
+          ) : null}
         </li>
       ))}
     </ul>
