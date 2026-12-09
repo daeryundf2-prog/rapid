@@ -101,14 +101,17 @@ class BuildUnanalyzedSummaryTests(unittest.TestCase):
             claimed = root / "Users" / "alice" / "AppData" / "Local" / "Vendor" / "Chromium" / "User Data" / "Default"
             claimed.mkdir(parents=True)
             (claimed / "History").write_text("", encoding="utf-8")
-            result = build_unanalyzed_summary([], run_summary={"root": str(root)})
-            self.assertEqual(result["total"], 2)
-            self.assertEqual(len(result["groups"]), 1)
-            app_group = result["groups"][0]
-            self.assertEqual(app_group["reason_id"], "app-data-no-parser")
-            self.assertEqual(app_group["label_ko"], "해석기 없는 앱 데이터")
-            self.assertEqual(app_group["count"], 2)
-            self.assertEqual(app_group["detail_ko"], ["SyntheticApp (2개)"])
+            # WHY: E01 run summaries also carry scan_scope_root narrowed to the evidence Users folder.
+            for summary in ({"root": str(root)}, {"root": str(root), "scan_scope_root": str(root / "Users")}):
+                with self.subTest(summary=sorted(summary)):
+                    result = build_unanalyzed_summary([], run_summary=summary)
+                    self.assertEqual(result["total"], 2)
+                    self.assertEqual(len(result["groups"]), 1)
+                    app_group = result["groups"][0]
+                    self.assertEqual(app_group["reason_id"], "app-data-no-parser")
+                    self.assertEqual(app_group["label_ko"], "해석기 없는 앱 데이터")
+                    self.assertEqual(app_group["count"], 2)
+                    self.assertEqual(app_group["detail_ko"], ["SyntheticApp (2개)"])
 
     def test_app_data_scan_skipped_when_root_missing(self) -> None:
         result = build_unanalyzed_summary([], run_summary={"root": ""})

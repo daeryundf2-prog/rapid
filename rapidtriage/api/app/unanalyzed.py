@@ -59,7 +59,8 @@ def _unclaimed_app_data_counts(summary: Mapping[str, object] | None) -> dict[str
     """``{app folder: unclaimed store count}`` (N11); ``{}`` on a missing/unreadable root."""
     if not isinstance(summary, Mapping):
         return {}
-    root = summary.get("scan_scope_root") or summary.get("root")
+    # WHY: E01 runs narrow scan_scope_root to the evidence Users folder; AppData lives below the filesystem root.
+    root = summary.get("root") or summary.get("scan_scope_root")
     if not root:
         return {}
     try:
