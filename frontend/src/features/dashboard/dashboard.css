@@ -239,8 +239,13 @@ button.dash-figure {
   transition: border-color var(--motion) var(--ease);
 }
 
-button.dash-figure:hover {
+button.dash-figure:hover:not(:disabled) {
   border-color: var(--line);
+}
+
+button.dash-figure:disabled {
+  color: var(--text-muted);
+  cursor: default;
 }
 
 .dash-figure.is-marks {
@@ -252,6 +257,10 @@ button.dash-figure:hover {
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   line-height: 1.2;
+}
+
+.dash-figure-value.is-time {
+  font-size: var(--fs-panel-title);
 }
 
 .dash-figure-label {

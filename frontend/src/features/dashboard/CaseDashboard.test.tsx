@@ -419,22 +419,62 @@ describe("CaseDashboard 사건 개요 (F6/F7/F9)", () => {
     expect(within(todo).queryByRole("listitem")).toBeNull();
   });
 
-  it("shows key numbers with their populations and opens each collection", async () => {
+  it("shows one card per question and opens that question's list", async () => {
     await renderDashboard(overviewRoutes);
     const overview = screen.getByTestId("dash-overview");
-    const files = await within(overview).findByRole("button", { name: /^파일 후보 30건/ });
-    expect(files.textContent).toContain("처리 모드의 파일 범주에 걸린 후보 (검사한 파일 수가 아님)");
-    expect(within(overview).getByRole("button", { name: /^타임라인 이벤트 9건/ })).toBeTruthy();
-    expect(within(overview).getByRole("button", { name: /^아티팩트 125건/ })).toBeTruthy();
-    expect(within(overview).getByRole("button", { name: /^지표 후보 2건/ })).toBeTruthy();
+    await within(overview).findByRole("list", { name: "질문별 첫 답" });
+    const cards = within(overview).getAllByTestId("overview-figures.button.question");
+    expect(cards.map((c) => c.querySelector(".dash-figure-label")?.textContent)).toEqual([
+      "실행 흔적",
+      "USB·장치",
+      "로그인·계정",
+      "삭제·은닉 흔적",
+      "사진",
+      "문서",
+      "다운로드",
+    ]);
+    // WHY: Parser artifact row totals and the indicator count (already in 먼저 할 일) answer no question.
+    for (const gone of [/^아티팩트 /, /^지표 후보 /, /^타임라인 이벤트 /, /^파일 후보 /]) {
+      expect(within(overview).queryByRole("button", { name: gone })).toBeNull();
+    }
+    expect(screen.getByTestId("overview-totals").textContent).toContain("‘전체 보기’와 ‘고급’");
+    // WHY: No execution evidence in this run, and absence is an answer: the card stays, disabled, with its reason.
+    expect((cards[0] as HTMLButtonElement).disabled).toBe(true);
+    expect(cards[0]?.textContent).toContain("이 런에는 해당 데이터가 없습니다");
+    fireEvent.click(within(overview).getByRole("button", { name: /^로그인·계정 / }));
+    expect(window.location.hash).toBe("#/case/r1/explore/artifacts/eventlog?types=eventlog-logon-session");
+    const busiest = within(overview).getByTestId("overview-figures.button.busiest");
+    await waitFor(() => expect(busiest.textContent).toContain("01:00~01:59"));
+    expect(busiest.textContent).toContain("10-12 (월) · 6건 (전체 9건의 67%)");
+    fireEvent.click(busiest);
+    const route = useAppStore.getState().route;
+    expect([route.collection, route.from]).toEqual(["timeline", "2026-10-12T01:00:00.000Z"]);
     // 판정 3 = 관련 있음 2 + 제외 1, with the breakdown linking to the review board.
     expect(within(overview).getByRole("list", { name: "판정 내역" }).closest("li")?.textContent).toContain(
       "3판정",
     );
     fireEvent.click(within(overview).getByRole("button", { name: "제외 1건 검토 보드에서 열기" }));
     expect(window.location.hash).toBe("#/case/r1/review/board/excluded");
-    fireEvent.click(files);
-    expect(window.location.hash).toBe("#/case/r1/explore/files");
+  });
+
+  it("leaves the verdict breakdown out until the first verdict", async () => {
+    await renderDashboard({
+      ...overviewRoutes,
+      "GET /api/runs/r1/review-counts": {
+        run_id: "r1",
+        database: "/o/case.db",
+        case_id: "run-r1",
+        exists: true,
+        by_status: { unreviewed: 3 },
+        include_in_report: 0,
+        case_json: { bookmarks: 0, include_in_report: 0 },
+        report_candidates: 0,
+      },
+    });
+    const overview = screen.getByTestId("dash-overview");
+    await within(overview).findByRole("list", { name: "질문별 첫 답" });
+    expect(within(overview).queryByRole("list", { name: "판정 내역" })).toBeNull();
+    expect(within(overview).queryByText("판정")).toBeNull();
   });
 
   it("draws activity by date busiest first, folds the empty days and opens the busiest day", async () => {

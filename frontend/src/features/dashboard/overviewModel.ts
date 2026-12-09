@@ -15,6 +15,7 @@ import {
   zoneName,
 } from "../../utils/time";
 import { associationSentence, canRehash, type Seal, unhashableSentence } from "../case/integrity";
+import { findTreeNode, type TreeModelNode } from "../tree/model";
 import type { TimelineHistogramPayload } from "../views/histogram";
 
 const n = (value: number) => value.toLocaleString("ko-KR");
@@ -179,46 +180,50 @@ export function todoNoneSentence(seal: Seal | null, completed: boolean): string 
 
 // --- 사건 숫자 ----------------------------------------------------------------
 
-export type FigureId = "timeline" | "files" | "artifacts" | "indicators" | "marks";
-
-export interface Figure {
-  id: FigureId;
-  label: string;
-  value: number;
-  /** The population the number counts (never a bare number). */
-  population: string;
+// WHY: A fresh case has no verdicts; five zeros answer no question, so the review breakdown waits for the first one.
+export function verdictCount(review: ReviewCounts | undefined): number {
+  return Object.entries(review?.by_status ?? {}).reduce(
+    (sum, [status, value]) => (status === "unreviewed" ? sum : sum + value),
+    0,
+  );
 }
 
-/** Key numbers of a completed run; `undefined` counts are left out instead of shown as 0. */
-export function overviewFigures(
-  counts: CanonicalCounts | undefined,
-  review: ReviewCounts | undefined,
-  scannedFiles?: number,
-): Figure[] {
-  const figures: Figure[] = [];
-  const push = (id: FigureId, label: string, value: number | undefined, population: string) => {
-    if (typeof value === "number") figures.push({ id, label, value, population });
-  };
-  push("timeline", "타임라인 이벤트", counts?.timeline_events, "시각이 있는 이벤트 전체");
-  // `counts.files` is the candidate count (category match, known-good hidden), not the scanned files.
-  push(
-    "files",
-    "파일 후보",
-    counts?.files,
-    typeof scannedFiles === "number"
-      ? `처리 모드의 파일 범주에 걸린 후보 (검사한 파일 ${n(scannedFiles)}개 중)`
-      : "처리 모드의 파일 범주에 걸린 후보 (검사한 파일 수가 아님)",
-  );
-  push("artifacts", "아티팩트", counts?.artifacts, "수집기가 해석한 기록 행");
-  push("indicators", "지표 후보", counts?.indicators, "자동 탐지된 IOC와 위험 후보");
-  if (review) {
-    const marks = Object.entries(review.by_status ?? {}).reduce(
-      (sum, [status, value]) => (status === "unreviewed" ? sum : sum + value),
-      0,
-    );
-    push("marks", "판정", marks, "이 런에서 판정한 항목");
-  }
-  return figures;
+export interface QuestionCard {
+  id: string;
+  label: string;
+  count: number | string | undefined;
+  population: string;
+  node: TreeModelNode;
+}
+
+// WHY: Each card counts the same evidence list its tree question node opens (first candidate found), so the card and the list never disagree.
+const QUESTION_CARDS: ReadonlyArray<{ id: string; nodes: ReadonlyArray<[id: string, label: string]> }> = [
+  { id: "exec", nodes: [["question:exec", "실행 흔적"]] },
+  { id: "usb", nodes: [["question:usb", "USB·장치"]] },
+  { id: "logon", nodes: [["question:logon", "로그인·계정"]] },
+  { id: "hidden", nodes: [["question:hidden", "삭제·은닉 흔적"]] },
+  {
+    id: "photo",
+    nodes: [
+      ["flags:rule:media.gps_present", "GPS 사진"],
+      ["question:photo", "사진"],
+    ],
+  },
+  { id: "docs", nodes: [["question:docs", "문서"]] },
+  { id: "download", nodes: [["domain:web:web-downloads", "다운로드"]] },
+];
+
+export function questionCards(model: readonly TreeModelNode[]): QuestionCard[] {
+  return QUESTION_CARDS.flatMap((card) => {
+    for (const [id, label] of card.nodes) {
+      const node = findTreeNode(model, id);
+      if (node)
+        return [
+          { id: card.id, label, count: node.count, population: `‘${node.opens ?? node.label}’ 목록`, node },
+        ];
+    }
+    return [];
+  });
 }
 
 /** True when a completed run collected nothing at all (the numbers would read 0 0 0 0). */

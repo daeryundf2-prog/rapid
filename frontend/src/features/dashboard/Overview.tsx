@@ -19,15 +19,17 @@ import { formatTimestamp, zoneShort } from "../../utils/time";
 import { useRehash } from "../case/IntegritySeal";
 import type { Seal } from "../case/integrity";
 import { ReasonButton } from "../case/ReasonButton";
+import { type TreeModelNode, UNKNOWN_COUNT } from "../tree/model";
 import { fetchTimelineHistogram } from "../views/HistogramView";
 import {
   activityBars,
   activityList,
-  type Figure,
   inclusiveTo,
+  type QuestionCard,
   type TodoItem,
   todoNoneSentence,
   todoRehashTargets,
+  verdictCount,
 } from "./overviewModel";
 import type { RunDetail } from "./useDashboardData";
 
@@ -187,20 +189,24 @@ const MARK_ROWS: ReadonlyArray<{ status: ReviewStatus; label: string }> = [
 
 export function OverviewFigures({
   run,
-  figures,
+  cards,
+  events,
   empty,
   review,
   error,
-  onOpen,
+  onOpenNode,
+  onOpenReview,
   onShowProblems,
 }: {
   run: RunDetail;
-  figures: Figure[];
+  cards: QuestionCard[] | undefined;
+  events: number | undefined;
   /** Completed but nothing collected. */
   empty: boolean;
   review: ReviewCounts | undefined;
   error: string | null;
-  onOpen: (figure: Figure["id"], status?: ReviewStatus) => void;
+  onOpenNode: (node: TreeModelNode) => void;
+  onOpenReview: (status?: ReviewStatus) => void;
   onShowProblems: () => void;
 }) {
   const headingId = useId();
@@ -208,6 +214,11 @@ export function OverviewFigures({
   const status = normalizeRunStatus(run.status);
   const failed = status === "failed" || status === "cancelled" || status === "interrupted";
   const active = status === "queued" || status === "running";
+  const { histogram, activity, openRange, clock } = useActivity(
+    run.run_id ?? "",
+    !failed && !active && Boolean(events),
+  );
+  const verdicts = verdictCount(review);
   let body: ReactNode;
   if (failed) {
     const reason = run.progress?.error?.message || run.error;
@@ -255,17 +266,74 @@ export function OverviewFigures({
         </div>
       </div>
     );
-  } else if (!figures.length) {
+  } else if (!cards) {
     body = <p className="dash-note">사건 숫자를 불러오는 중입니다…</p>;
   } else {
+    const busiest = activity.busiest;
+    const busiestText = !events
+      ? { value: "없음", pop: "시각이 있는 이벤트가 없습니다" }
+      : histogram.isError
+        ? { value: "—", pop: "날짜별 활동을 불러오지 못했습니다" }
+        : !busiest
+          ? { value: "…", pop: "날짜별 활동을 불러오는 중입니다" }
+          : {
+              value: activity.busiestHour
+                ? `${clock(activity.busiestHour.startMs)}~${clock(activity.busiestHour.endMs - 60_000)}`
+                : busiest.label,
+              pop: `${busiest.label} · ${n(activity.busiestHour?.count ?? busiest.count)}건 (전체 ${n(activity.total)}건의 ${activity.total ? Math.round(((activity.busiestHour?.count ?? busiest.count) / activity.total) * 100) : 0}%)`,
+            };
     body = (
-      <ul className="dash-figures">
-        {figures.map((figure) =>
-          figure.id === "marks" ? (
-            <li key={figure.id} className="dash-figure is-marks">
-              <span className="dash-figure-value">{n(figure.value)}</span>
-              <span className="dash-figure-label">{figure.label}</span>
-              <span className="dash-figure-pop">{figure.population}</span>
+      <>
+        <ul className="dash-figures" aria-label="질문별 첫 답">
+          {cards.map((card) => {
+            const count =
+              card.count === undefined
+                ? "…"
+                : card.count === UNKNOWN_COUNT
+                  ? "건수 미상"
+                  : typeof card.count === "number"
+                    ? n(card.count)
+                    : card.count;
+            const reason = card.node.disabledReason;
+            return (
+              <li key={card.id}>
+                <button
+                  data-testid="overview-figures.button.question"
+                  type="button"
+                  className="dash-figure"
+                  disabled={Boolean(reason)}
+                  onClick={() => onOpenNode(card.node)}
+                  aria-label={`${card.label} ${count}건 (${reason ?? card.population}) 열기`}
+                >
+                  <span className="dash-figure-value">{count}</span>
+                  <span className="dash-figure-label">{card.label}</span>
+                  <span className="dash-figure-pop">{reason ?? card.population}</span>
+                </button>
+              </li>
+            );
+          })}
+          <li>
+            <button
+              data-testid="overview-figures.button.busiest"
+              type="button"
+              className="dash-figure"
+              disabled={!busiest}
+              onClick={() => {
+                const range = activity.busiestHour ?? busiest;
+                if (range) openRange(range.startMs, range.endMs);
+              }}
+              aria-label={`가장 붐빈 시각 ${busiestText.value} (${busiestText.pop}) 타임라인 열기`}
+            >
+              <span className="dash-figure-value is-time">{busiestText.value}</span>
+              <span className="dash-figure-label">가장 붐빈 시각</span>
+              <span className="dash-figure-pop">{busiestText.pop}</span>
+            </button>
+          </li>
+          {verdicts > 0 ? (
+            <li className="dash-figure is-marks">
+              <span className="dash-figure-value">{n(verdicts)}</span>
+              <span className="dash-figure-label">판정</span>
+              <span className="dash-figure-pop">이 런에서 판정한 항목</span>
               <ul className="dash-figure-breakdown" aria-label="판정 내역">
                 {MARK_ROWS.map((row) => (
                   <li key={row.status}>
@@ -273,7 +341,7 @@ export function OverviewFigures({
                       data-testid="overview-figures.button.on-open"
                       type="button"
                       className="dash-link"
-                      onClick={() => onOpen("marks", row.status)}
+                      onClick={() => onOpenReview(row.status)}
                       aria-label={`${row.label} ${n(review?.by_status?.[row.status] ?? 0)}건 검토 보드에서 열기`}
                     >
                       {row.label} <span className="num">{n(review?.by_status?.[row.status] ?? 0)}</span>
@@ -285,7 +353,7 @@ export function OverviewFigures({
                     data-testid="overview-figures.button.on-open-2"
                     type="button"
                     className="dash-link"
-                    onClick={() => onOpen("marks", "include-in-report")}
+                    onClick={() => onOpenReview("include-in-report")}
                     aria-label={`보고서 포함 ${n(review?.report_candidates ?? 0)}건 검토 보드에서 열기`}
                   >
                     보고서 포함 <span className="num">{n(review?.report_candidates ?? 0)}</span>
@@ -293,23 +361,12 @@ export function OverviewFigures({
                 </li>
               </ul>
             </li>
-          ) : (
-            <li key={figure.id}>
-              <button
-                data-testid="overview-figures.button.on-open-3"
-                type="button"
-                className="dash-figure"
-                onClick={() => onOpen(figure.id)}
-                aria-label={`${figure.label} ${n(figure.value)}건 (${figure.population}) 열기`}
-              >
-                <span className="dash-figure-value">{n(figure.value)}</span>
-                <span className="dash-figure-label">{figure.label}</span>
-                <span className="dash-figure-pop">{figure.population}</span>
-              </button>
-            </li>
-          ),
-        )}
-      </ul>
+          ) : null}
+        </ul>
+        <p className="dash-note" data-testid="overview-totals">
+          전체 파일·아티팩트·타임라인·지표 후보의 전체 수는 왼쪽 트리의 ‘전체 보기’와 ‘고급’에 있습니다.
+        </p>
+      </>
     );
   }
   return (
@@ -325,19 +382,7 @@ export function OverviewFigures({
 /** Bars past this count scroll inside the section. */
 const ACTIVITY_SCROLL_FROM = 14;
 
-export function ActivityByDate({
-  runId,
-  completed,
-  events,
-}: {
-  runId: string;
-  completed: boolean;
-  /** The run's timeline event count (summary); 0 = nothing to draw, undefined = unknown yet. */
-  events: number | undefined;
-}) {
-  const enabled = completed && Boolean(events);
-  const [unfolded, setUnfolded] = useState(false);
-  const headingId = useId();
+function useActivity(runId: string, enabled: boolean) {
   const { route, navigate } = useRoute();
   const { timezone } = useTimezone();
   // WHY: The chart and pivot must count the same population of timestamps with known zones.
@@ -349,8 +394,6 @@ export function ActivityByDate({
     retry: false,
   });
   const activity = activityBars(histogram.data, timezone);
-  const undetermined = histogram.data?.zone_undetermined_events ?? 0;
-  const zone = zoneShort(timezone, new Date(activity.busiest?.startMs ?? Date.now()));
   const openRange = (fromMs: number, toMs: number) =>
     navigate({
       runId,
@@ -360,6 +403,27 @@ export function ActivityByDate({
       ...(route.tz ? { tz: route.tz } : {}),
     });
   const clock = (ms: number) => formatTimestamp(new Date(ms), timezone, { precision: "minute" }).slice(11);
+  return { histogram, activity, openRange, clock, timezone };
+}
+
+export function ActivityByDate({
+  runId,
+  completed,
+  events,
+}: {
+  runId: string;
+  completed: boolean;
+  /** The run's timeline event count (summary); 0 = nothing to draw, undefined = unknown yet. */
+  events: number | undefined;
+}) {
+  const [unfolded, setUnfolded] = useState(false);
+  const headingId = useId();
+  const { histogram, activity, openRange, clock, timezone } = useActivity(
+    runId,
+    completed && Boolean(events),
+  );
+  const undetermined = histogram.data?.zone_undetermined_events ?? 0;
+  const zone = zoneShort(timezone, new Date(activity.busiest?.startMs ?? Date.now()));
 
   let body: ReactNode;
   if (!completed) body = <p className="dash-note">처리가 끝나면 날짜별 이벤트 수를 보여 줍니다.</p>;

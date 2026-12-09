@@ -48,7 +48,7 @@ import { FamilyOverview } from "./FamilyOverview";
 import { emptyFamilies } from "./familyModel";
 import { categoryBars, keywordRows, reviewSummary, stageRows } from "./model";
 import { ActivityByDate, Briefing, DashStatus, OverviewFigures, TodoList } from "./Overview";
-import { type FigureId, isEmptyRun, overviewFigures, type TodoItem, todoItems } from "./overviewModel";
+import { isEmptyRun, questionCards, type TodoItem, todoItems } from "./overviewModel";
 import { useDashboardData } from "./useDashboardData";
 import "./dashboard.css";
 
@@ -102,13 +102,6 @@ const CARD_META: Record<CardId, { title: string; icon: IconName }> = {
 
 const WAIT_FOR_RUN = "런이 완료되면 표시됩니다.";
 
-const FIGURE_COLLECTION: Record<Exclude<FigureId, "marks">, CollectionId> = {
-  timeline: "timeline",
-  files: "files",
-  artifacts: "artifacts",
-  indicators: "indicators",
-};
-
 export function CaseDashboard({ runId }: { runId: string }) {
   const { openCollection, navigate } = useRoute();
   const applySaved = useSearchState((s) => s.applySaved);
@@ -161,10 +154,9 @@ export function CaseDashboard({ runId }: { runId: string }) {
       }),
     [seal, intake.problems.data, counts?.indicators, marks.data],
   );
-  const scanned = summary.data?.summary?.scanned_file_count;
-  const figures = useMemo(
-    () => overviewFigures(counts, review.data, typeof scanned === "number" ? scanned : undefined),
-    [counts, review.data, scanned],
+  const cards = useMemo(
+    () => (treeState.treeSettled ? questionCards(treeState.model) : undefined),
+    [treeState.treeSettled, treeState.model],
   );
 
   if (detail.isPending) {
@@ -268,19 +260,6 @@ export function CaseDashboard({ runId }: { runId: string }) {
         ) : null}
       </div>
 
-      <Briefing
-        lines={briefing.data?.lines ?? []}
-        ready={runFinished && briefing.data !== undefined}
-        onOpen={(route) =>
-          navigate({
-            runId,
-            collection: route.collection as CollectionId,
-            kind: route.kind,
-            flags: route.flags,
-          })
-        }
-      />
-
       <TodoList
         items={todo}
         ready={todoReady}
@@ -294,17 +273,30 @@ export function CaseDashboard({ runId }: { runId: string }) {
       <div className="dash-top">
         <OverviewFigures
           run={run}
-          figures={completed ? figures : []}
+          cards={completed ? cards : undefined}
+          events={counts?.timeline_events}
           empty={completed && isEmptyRun(counts)}
           review={review.data}
           error={summary.isError ? String(summary.error?.message ?? "") : null}
-          onOpen={(figure, status) =>
-            figure === "marks" ? go("review", status ? { status } : {}) : go(FIGURE_COLLECTION[figure])
-          }
+          onOpenNode={(node) => navigate({ runId, ...(node.target ?? node.route) })}
+          onOpenReview={(status) => go("review", status ? { status } : {})}
           onShowProblems={() => reveal("problems")}
         />
         <ActivityByDate runId={runId} completed={completed} events={counts?.timeline_events} />
       </div>
+
+      <Briefing
+        lines={briefing.data?.lines ?? []}
+        ready={runFinished && briefing.data !== undefined}
+        onOpen={(route) =>
+          navigate({
+            runId,
+            collection: route.collection as CollectionId,
+            kind: route.kind,
+            flags: route.flags,
+          })
+        }
+      />
 
       <FamilyOverview
         runId={runId}

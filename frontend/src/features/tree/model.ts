@@ -90,6 +90,8 @@ export interface TreeModelNode {
    * run). Groups and domains are hidden when every child is.
    */
   hiddenReason?: string;
+  /** WHY: Question nodes name the evidence list they open, so a count always says what it counts. */
+  opens?: string;
 }
 
 export interface TreeModelInput {
@@ -1450,6 +1452,7 @@ function questionNodes(pool: readonly TreeModelNode[]): TreeModelNode[] {
       ...(open?.dimmed ? { dimmed: true } : {}),
       ...(open?.flagCounts ? { flagCounts: open.flagCounts } : {}),
       note: open ? `누르면 ‘${open.label}’ 목록이 열립니다` : NO_DATA_REASON,
+      ...(open ? { opens: open.label } : {}),
       ...(members.length ? { children: members } : {}),
     };
   });

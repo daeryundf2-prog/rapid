@@ -1,20 +1,22 @@
 import { describe, expect, it } from "vitest";
 import type { ReviewMapMark } from "../../api/caseDb";
 import type { CaseEvidence, RunProblems } from "../../api/cases";
-import type { CanonicalCounts } from "../../api/runs";
+import type { CanonicalCounts, RunTree } from "../../api/runs";
 import { sealState } from "../case/integrity";
+import { buildTreeModel } from "../tree/model";
 import type { TimelineHistogramPayload } from "../views/histogram";
 import {
   activityBars,
   activityList,
   isEmptyRun,
-  overviewFigures,
   problemsNeedingAttention,
+  questionCards,
   relevantNotInReport,
   todoItems,
   todoNoneSentence,
   todoRehashTargets,
   unreviewedIndicators,
+  verdictCount,
 } from "./overviewModel";
 
 function mark(overrides: Partial<ReviewMapMark>): ReviewMapMark {
@@ -219,34 +221,21 @@ describe("먼저 할 일 (F7)", () => {
 });
 
 describe("사건 숫자 (F6)", () => {
-  it("names the population of every number and sums verdict marks", () => {
-    const figures = overviewFigures(counts(), {
-      run_id: "r1",
-      database: "/db",
-      case_id: "c",
-      exists: true,
-      by_status: { relevant: 7, "needs-review": 3, excluded: 3, unreviewed: 2 },
-      include_in_report: 0,
-      case_json: { bookmarks: 0, include_in_report: 0 },
-      report_candidates: 0,
-    });
-    expect(figures.map((f) => [f.id, f.value])).toEqual([
-      ["timeline", 720],
-      ["files", 9],
-      ["artifacts", 16],
-      ["indicators", 39],
-      ["marks", 13],
-    ]);
-    for (const figure of figures) expect(figure.population.length).toBeGreaterThan(4);
-    // review #101 P2-3: `counts.files` is the candidates, never the files scanned.
-    const files = (scanned?: number) =>
-      overviewFigures(counts(), undefined, scanned).find((f) => f.id === "files")?.population ?? "";
-    expect(files(10_000)).toBe("처리 모드의 파일 범주에 걸린 후보 (검사한 파일 10,000개 중)");
-    expect(files()).toBe("처리 모드의 파일 범주에 걸린 후보 (검사한 파일 수가 아님)");
+  const review = (byStatus: Record<string, number>) => ({
+    run_id: "r1",
+    database: "/db",
+    case_id: "c",
+    exists: true,
+    by_status: byStatus,
+    include_in_report: 0,
+    case_json: { bookmarks: 0, include_in_report: 0 },
+    report_candidates: 0,
   });
 
-  it("leaves unknown counts out instead of showing 0", () => {
-    expect(overviewFigures(undefined, undefined)).toEqual([]);
+  it("counts verdict marks only; a case without verdicts counts 0 (no breakdown shown)", () => {
+    expect(verdictCount(review({ relevant: 7, "needs-review": 3, excluded: 3, unreviewed: 2 }))).toBe(13);
+    expect(verdictCount(review({ unreviewed: 4 }))).toBe(0);
+    expect(verdictCount(undefined)).toBe(0);
   });
 
   it("detects a run that collected nothing", () => {
@@ -255,6 +244,67 @@ describe("사건 숫자 (F6)", () => {
     );
     expect(isEmptyRun(counts())).toBe(false);
     expect(isEmptyRun(undefined)).toBe(false);
+  });
+});
+
+describe("질문 카드", () => {
+  const kind = (name: string, count: number, types?: Record<string, number>) => ({
+    id: `artifacts:${name}`,
+    label: name,
+    count,
+    collection: "artifacts" as const,
+    kind: name,
+    ...(types ? { artifact_type_counts: types } : {}),
+  });
+  const tree = (withGps: boolean): RunTree => ({
+    run_id: "r1",
+    root: {},
+    nodes: [
+      kind("windows-execution", 7),
+      kind("browser", 9, { "browser-download": 2, "browser-history": 7 }),
+      kind("media-image", 3, { "media-image": 3 }),
+    ],
+    ...(withGps
+      ? {
+          flags: {
+            total: 1,
+            by_grade: { A: 0, B: 0, C: 1 },
+            by_rule: [{ id: "media.gps_present", label: "GPS 좌표 포함", grade: "C", count: 1 }],
+          },
+        }
+      : {}),
+  });
+  const cards = (withGps: boolean) =>
+    questionCards(buildTreeModel({ summary: { summary: { counts: counts() } }, tree: tree(withGps) }));
+
+  it("gives one card per question, in question order, counting the list the card opens", () => {
+    const all = cards(true);
+    expect(all.map((c) => [c.id, c.label])).toEqual([
+      ["exec", "실행 흔적"],
+      ["usb", "USB·장치"],
+      ["logon", "로그인·계정"],
+      ["hidden", "삭제·은닉 흔적"],
+      ["photo", "GPS 사진"],
+      ["docs", "문서"],
+      ["download", "다운로드"],
+    ]);
+    const card = (id: string) => all.find((c) => c.id === id);
+    expect(card("exec")).toMatchObject({ count: 7, population: "‘실행 흔적 전체’ 목록" });
+    expect(card("exec")?.node.target).toMatchObject({ collection: "artifacts", kind: "windows-execution" });
+    expect(card("photo")).toMatchObject({ count: 1, population: "‘GPS 좌표 포함’ 목록" });
+    expect(card("download")).toMatchObject({ count: 2, population: "‘다운로드’ 목록" });
+    expect(card("download")?.node.target).toMatchObject({ kind: "browser", types: ["browser-download"] });
+    // WHY: An empty question is still a card: the absence of evidence is an answer, with its reason.
+    expect(card("usb")).toMatchObject({ count: 0 });
+    expect(card("usb")?.node.disabledReason).toBeTruthy();
+  });
+
+  it("counts every photo when the GPS rule was not counted", () => {
+    expect(cards(false).find((c) => c.id === "photo")).toMatchObject({
+      label: "사진",
+      count: 3,
+      population: "‘이미지’ 목록",
+    });
   });
 });
 

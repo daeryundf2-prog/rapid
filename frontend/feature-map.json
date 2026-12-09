@@ -8657,6 +8657,17 @@
       "api": [],
       "context": "features/dashboard/Overview.tsx#OverviewFigures"
     },
+    "overview-figures.button.busiest": {
+      "label": "가장 붐빈 시각 {value} ({pop}) 타임라인 열기",
+      "kind": "action",
+      "selector": {
+        "testId": "overview-figures.button.busiest"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/dashboard/Overview.tsx#OverviewFigures"
+    },
     "overview-figures.button.case-retry": {
       "label": "다시 실행",
       "kind": "action",
@@ -8701,11 +8712,22 @@
       "api": [],
       "context": "features/dashboard/Overview.tsx#OverviewFigures"
     },
-    "overview-figures.button.on-open-3": {
-      "label": "{label} {value}건 ({population}) 열기",
+    "overview-figures.button.question": {
+      "label": "{label} {count}건 ({value}) 열기",
       "kind": "action",
       "selector": {
-        "testId": "overview-figures.button.on-open-3"
+        "testId": "overview-figures.button.question"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/dashboard/Overview.tsx#OverviewFigures"
+    },
+    "overview-totals": {
+      "label": "overview-totals",
+      "kind": "panel",
+      "selector": {
+        "testId": "overview-totals"
       },
       "route": "/v2/#/case/{runId}/intake",
       "shortcut": null,
