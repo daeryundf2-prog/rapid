@@ -29,6 +29,7 @@ from rapidtriage.core import (
     collect_engine,
     doctor,
     e01_extract_engine,
+    mediascan_engine,
     memscan,
     native_accel,
     native_engines,
@@ -246,12 +247,14 @@ class AutoSelectionTests(unittest.TestCase):
             {key: (s["requested"], s["active"], s["fallback_reason"]) for key, s in statuses.items()},
             {
                 "evtx": ("auto", "python", "evtx-missing"),
+                "row-pipeline": ("auto", "python", "row-pipeline-missing"),
                 "registry": ("auto", "rust", ""),
                 "ntfs": ("python", "python", "RAPIDTRIAGE_NTFS_ENGINE=python"),
                 "e01-extract": ("fortran", "python", "알 수 없는 값 RAPIDTRIAGE_E01_EXTRACT_ENGINE='fortran'"),
                 "memscan": ("auto", "python", "memscan-missing"),
                 "collect": ("auto", "python", "collect-missing"),
                 "textdup": ("auto", "python", "textdup-missing"),
+                "mediascan": ("auto", "python", "mediascan-missing"),
             },
         )
         self.assertEqual((statuses["registry"]["version"], statuses["registry"]["path"]), ("9.9.9", str(NATIVE_DIR / "x.so")))
@@ -287,10 +290,10 @@ class AutoSelectionTests(unittest.TestCase):
         self.assertEqual((ntfs["loaded"], ntfs["active"], ntfs["fallback_reason"], ntfs["note"]), (True, "python", "", native_engines.NTFS_RUN_NOTE))
         self.assertEqual(
             {key: s["active"] for key, s in statuses.items() if key != "ntfs"},
-            {"evtx": "rust", "registry": "rust", "e01-extract": "rust", "memscan": "rust", "collect": "rust", "textdup": "rust"},
+            {"evtx": "rust", "row-pipeline": "rust", "registry": "rust", "e01-extract": "rust", "memscan": "rust", "collect": "rust", "textdup": "rust", "mediascan": "rust"},
         )
         self.assertEqual(check.status, doctor.OK)
-        self.assertIn("Rust 엔진 6/7 사용 중", check.summary)
+        self.assertIn("Rust 엔진 8/9 사용 중", check.summary)
         self.assertIn(f"NTFS: {native_engines.NTFS_RUN_NOTE}", check.summary)
         text = doctor.format_doctor_text(
             {
@@ -369,6 +372,10 @@ class StaleBuildTests(unittest.TestCase):
                 setattr(module, name, object())
             module.evtx_decoder_version = lambda: EVTX_NATIVE_DECODER_VERSION
             patchers = [unittest.mock.patch.object(native_accel, "_EXTENSION", module)]
+        elif key == "row-pipeline":
+            for name in native_accel.ROW_KERNEL_FUNCTIONS:
+                setattr(module, name, unittest.mock.Mock())
+            patchers = [unittest.mock.patch.object(native_accel, "_EXTENSION", module)]
         elif key == "registry":
             module.ABI_VERSION = registry_engine.REGISTRY_NATIVE_ABI_VERSION
             patchers = [
@@ -387,9 +394,9 @@ class StaleBuildTests(unittest.TestCase):
                 unittest.mock.patch.dict(sys.modules, {memscan.MEMSCAN_NATIVE_MODULE: module}),
                 unittest.mock.patch.object(memscan, "_extension", None),
             ]
-        elif key == "collect":
+        elif key in ("collect", "mediascan"):
             module.ABI_VERSION = collect_engine.ABI_VERSION
-            module.list_entries = module.scan_files = unittest.mock.Mock()
+            module.list_entries = module.scan_files = module.MediaScanner = unittest.mock.Mock()
             collect_engine.load_collect_extension.cache_clear()
             self.addCleanup(collect_engine.load_collect_extension.cache_clear)
             patchers = [unittest.mock.patch.dict(sys.modules, {collect_engine.NATIVE_MODULE: module})]
@@ -521,6 +528,7 @@ class InstalledEnginesTests(unittest.TestCase):
 
     def test_auto_selection_hands_each_parser_its_rust_engine(self) -> None:
         self.assertIsNotNone(collect_engine.selected_module())
+        self.assertIsNotNone(mediascan_engine.selected_module())
         self.assertIsNotNone(evtx_engine.resolve_evtx_engine(None).native_module)
         self.assertEqual(registry_engine.registry_engine_status()["active"], "rust")
         self.assertEqual(ntfs_native.resolve_ntfs_engine().active, "rust")

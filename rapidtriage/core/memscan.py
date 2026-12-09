@@ -39,6 +39,7 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any, TypedDict
 
+from .collection_scope import record_decoder_execution
 from .native_engines import (
     AUTO,
     ENGINE_CHOICES,
@@ -371,7 +372,11 @@ SegmentHits = PythonSegmentHits | RustSegmentHits
 def segment_scanner(engine: MemscanEngine, plan: PatternPlan) -> Callable[[bytes], SegmentHits]:
     """``data -> SegmentHits`` of ``plan`` for every segment of a pass on ``engine``."""
     if engine.active != RUST:
-        return lambda data: PythonSegmentHits(data, plan)
+        def python_scan(data: bytes) -> SegmentHits:
+            record_decoder_execution("memscan", PYTHON, operation="segment_scan")
+            return PythonSegmentHits(data, plan)
+
+        return python_scan
     # Long patterns (an appstate blob) stay with the lazy Python search: an automaton costs memory
     # in proportion to its patterns' length, and one bytes.find per segment is cheap for them.
     found = [pattern for pattern in plan.caps if 0 < len(pattern) <= MAX_SCANNER_PATTERN_BYTES]
@@ -398,6 +403,7 @@ def segment_scanner(engine: MemscanEngine, plan: PatternPlan) -> Callable[[bytes
             if not is_engine_failure(exc):
                 raise
             raise NativeMemscanError(f"PatternScanner.scan: {exc!r}") from exc
+        record_decoder_execution("memscan", RUST, operation="segment_scan")
         return RustSegmentHits(
             {pattern: offsets[index] for index, pattern in enumerate(found)},
             {pattern: counts[index] for index, pattern in enumerate(patterns) if pattern in plan.counted},
