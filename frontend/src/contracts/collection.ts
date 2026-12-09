@@ -25,6 +25,10 @@ export type CollectionId =
   | "process"
   /** 통합 보기 (axiom-adoption §3.2): `#/case/{run}/explore/derived/{table}` (people, devices, paths …). */
   | "derived"
+  /** WHY: artifact rows grouped by user/action (`#/case/{run}/explore/user-activity/{category}`). */
+  | "user-activity"
+  /** WHY: registry install-state artifact rows joined with execution traces (`#/case/{run}/explore/installed-programs`). */
+  | "installed-programs"
   /** 레지스트리 탐색기 (r4 §2.2): `#/case/{run}/explore/registry/{hive}?key=` — its own pane, no grid. */
   | "registry";
 

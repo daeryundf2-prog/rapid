@@ -32,6 +32,7 @@ from .e01 import (
     stable_manifest_sha256,
     tsk_recover_tool_inputs_match,
 )
+from .e01_native import partition_gap_facts
 from .process_bounds import run_bounded_command
 from .vsc import build_vsc_image_workflow_handoff
 
@@ -100,6 +101,7 @@ class DiskImageExtractionResult:
             "source_integrity": list(self.source_integrity),
             "tool_preflight": list(self.tool_preflight),
             "partition_table": list(self.partition_table),
+            "partition_gap_report": partition_gap_facts(self.image_paths[0], self.partition_table) if self.image_paths else {},
             "split_part_warnings": list(self.split_part_warnings),
             "split_set_profile": self.split_set_profile,
             "raw_split_workflow_manifest": build_raw_split_integrated_workflow_manifest(

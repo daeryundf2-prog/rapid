@@ -339,6 +339,14 @@ export function EvidenceCard({
             : "폴더·파일 증거에는 파티션이 없습니다."}
         </p>
       )}
+      {source.partition_gap_lines.length ? (
+        // WHY: unpartitioned sectors can hold evidence bytes a partition-only view never reads.
+        <ul className="dash-note dash-partition-gaps" aria-label="파티션 밖 영역">
+          {source.partition_gap_lines.map((line) => (
+            <li key={line}>{line}</li>
+          ))}
+        </ul>
+      ) : null}
     </div>
   );
 }

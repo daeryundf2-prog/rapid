@@ -133,8 +133,8 @@ describe("tree model (탐색 domain tree, console-ia §4)", () => {
       "특이사항",
       ...DOMAINS.map((d) => d.label),
     ]);
-    // 통합 보기 (axiom-adoption §3.2) leads the 15 forensic domains.
-    expect(DOMAINS).toHaveLength(16);
+    // WHY: 통합 보기, 사용자 행위 and 설치 프로그램 (artifact rows by user/action or registry/execution join) lead the 15 forensic domains.
+    expect(DOMAINS).toHaveLength(18);
     expect(DOMAINS[0]?.label).toBe("통합 보기");
     // Workflow places are rail stages, not tree nodes.
     const ids = flattenVisible(model, new Set(model.map((n) => n.id))).map((f) => f.node.id);
@@ -267,7 +267,7 @@ describe("tree model (탐색 domain tree, console-ia §4)", () => {
 
   it("flattens only expanded branches", () => {
     const model = buildTreeModel({ summary: summary(), tree, review });
-    expect(flattenVisible(model, new Set())).toHaveLength(19);
+    expect(flattenVisible(model, new Set())).toHaveLength(21);
     const open = flattenVisible(model, new Set(["domain:eventlog"]));
     expect(open.filter((f) => f.level === 2).map((f) => f.node.label)).toEqual([
       "전체 이벤트 로그(EVTX·ETL)",
@@ -327,6 +327,7 @@ const evidence: EvidenceSource = {
   image_output: "e01",
   size_bytes: 1024 ** 3,
   selected_partition: 2,
+  partition_gap_lines: [],
   partitions: [
     {
       number: 1,

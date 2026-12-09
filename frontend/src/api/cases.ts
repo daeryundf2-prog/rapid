@@ -37,6 +37,8 @@ export interface CaseEvidence {
   hash_message: string;
   /** WHY: The compared digest may use any of MD5, SHA-1 or SHA-256; null means no comparison was made. */
   hash_compared_algorithm?: "md5" | "sha1" | "sha256" | null;
+  /** WHY: what the match/mismatch compared against: the EWF's own acquisition hash or the examiner's entered value. */
+  hash_reference?: "ewf_embedded" | "user_expected" | null;
   hashes: Partial<Record<"md5" | "sha1" | "sha256", string>>;
   /** When the last hash finished (matched / computed / mismatched / failed), from the audit log. */
   hash_checked_at?: string | null;
@@ -146,12 +148,25 @@ export interface ProblemGroup {
   items: ProblemItem[];
 }
 
+export interface UnanalyzedGroup {
+  reason_id: string;
+  label_ko: string;
+  count: number;
+  missing_ko: string;
+}
+
+export interface UnanalyzedSummary {
+  total: number;
+  groups: UnanalyzedGroup[];
+}
+
 export interface RunProblems {
   run_id: string;
   total: number;
   by_level: Record<string, number>;
   limit: number;
   groups: ProblemGroup[];
+  unanalyzed?: UnanalyzedSummary;
 }
 
 export interface CaseNote {
@@ -318,6 +333,7 @@ export async function getRunProblems(
     by_level: raw?.by_level ?? {},
     limit: raw?.limit ?? options.limit ?? 20,
     groups,
+    unanalyzed: raw?.unanalyzed,
   };
 }
 

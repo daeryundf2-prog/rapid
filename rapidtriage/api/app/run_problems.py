@@ -20,6 +20,7 @@ from ...core.collector_errors import PARSER_ERROR_REASONS, REASON_LABELS_KO
 from ...core.jobs import RunJob, RunJobStore
 from .helpers import get_job, get_output_path
 from .tree import read_output_key
+from .unanalyzed import build_unanalyzed_summary
 
 PROBLEM_PREVIEW_LIMIT = 20
 PROBLEM_MAX_LIMIT = 5000
@@ -191,4 +192,6 @@ def build_run_problems(store: RunJobStore, run_id: str, *, reason_id: str | None
         "by_level": by_level,
         "limit": limit,
         "groups": groups,
+        # WHY: reshapes this same groups schema instead of adding a parallel classification.
+        "unanalyzed": build_unanalyzed_summary(groups, run_summary=job.summary),
     }

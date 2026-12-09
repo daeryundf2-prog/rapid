@@ -229,11 +229,9 @@ def build_cases_router(store: RunJobStore, workspace: CaseWorkspace, run_waits: 
         path = Path(lexical)
         validate_evidence_kind(path, request.source_type)
         algorithm = expected_hash_algorithm(request.expected_hash) if request.verify_hash else None
-        if request.expected_hash.strip() and request.source_type == "e01":
-            raise HTTPException(
-                status_code=422,
-                detail="E01은 컨테이너 바이트만 해시하므로 획득(매체) 해시와 비교할 수 없습니다. 기대 해시 없이 계산만 하세요",
-            )
+        # WHY: an E01's expected hash is now compared against the decoded EWF media digest (#9
+        # rework), not the container bytes, so an expected value is accepted here; the hash worker
+        # falls back to "computed" when the media stream cannot be decoded for this evidence.
         if request.expected_hash.strip() and request.source_type == "raw" and raw_split_part_count(path) > 1:
             raise HTTPException(
                 status_code=422,

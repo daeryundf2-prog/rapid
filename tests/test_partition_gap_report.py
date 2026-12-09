@@ -1,0 +1,142 @@
+"""Partition-gap check: sectors outside every partition of a disk image (MBR/GPT), with/without data.
+
+Builds small synthetic raw images (no real evidence) directly with ``struct``, one MBR-partitioned
+and one GPT-partitioned, and exercises ``e01_native.compute_partition_gaps`` /
+``format_partition_gap_lines`` against them.
+"""
+
+from __future__ import annotations
+
+import struct
+import tempfile
+import unittest
+import uuid
+from pathlib import Path
+
+from rapidtriage.core import e01_native
+
+SECTOR = 512
+
+
+def _mbr_image(total_sectors: int, *, part_start: int, part_count: int, part_type: int = 0x07) -> bytearray:
+    data = bytearray(SECTOR * total_sectors)
+    struct.pack_into("<B", data, 0x1BE + 4, part_type)
+    struct.pack_into("<II", data, 0x1BE + 8, part_start, part_count)
+    struct.pack_into("<H", data, 510, 0xAA55)
+    return data
+
+
+def _gpt_image(total_sectors: int, *, part_start: int, part_count: int) -> bytearray:
+    data = bytearray(SECTOR * total_sectors)
+    # WHY: a protective MBR precedes the GPT header on real evidence images, so the sector-34 gap is realistic.
+    struct.pack_into("<B", data, 0x1BE + 4, 0xEE)
+    struct.pack_into("<II", data, 0x1BE + 8, 1, total_sectors - 1)
+    struct.pack_into("<H", data, 510, 0xAA55)
+
+    first_usable, last_usable = 34, total_sectors - 35
+    header = bytearray(SECTOR)
+    header[0:8] = e01_native.GPT_HEADER_SIGNATURE
+    struct.pack_into("<I", header, 8, 0x00010000)
+    struct.pack_into("<I", header, 12, 92)
+    struct.pack_into("<Q", header, 24, 1)
+    struct.pack_into("<Q", header, 32, total_sectors - 1)
+    struct.pack_into("<Q", header, 40, first_usable)
+    struct.pack_into("<Q", header, 48, last_usable)
+    struct.pack_into("<QII", header, 72, 2, 128, 128)
+    data[SECTOR : 2 * SECTOR] = header
+
+    entry = bytearray(128)
+    entry[0:16] = uuid.UUID("ebd0a0a2-b9e5-4433-87c0-68b6b72699c7").bytes_le
+    entry[16:32] = uuid.uuid4().bytes_le
+    struct.pack_into("<QQ", entry, 32, part_start, part_start + part_count - 1)
+    data[2 * SECTOR : 2 * SECTOR + 128] = entry
+    return data, first_usable, last_usable
+
+
+class MbrGapTests(unittest.TestCase):
+    def test_gap_with_data_and_gap_with_zeros(self) -> None:
+        total_sectors = 300
+        data = _mbr_image(total_sectors, part_start=100, part_count=50)
+        # WHY: a non-zero byte at sector 10 is the synthetic evidence the gap-data scan must find.
+        data[10 * SECTOR + 5] = 0xFF
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "synthetic.dd"
+            path.write_bytes(data)
+            handle = e01_native.RawMediaHandle(path)
+            try:
+                partitions, sector_size = e01_native.native_partition_table(handle)
+            finally:
+                handle.close()
+            self.assertEqual(sector_size, SECTOR)
+            self.assertEqual(len(partitions), 1)
+            gaps = e01_native.compute_partition_gaps(path, partitions, sector_size)
+
+        self.assertEqual(len(gaps), 2)
+        before, after = gaps
+        self.assertEqual((before["start_sector"], before["sector_count"]), (1, 99))
+        self.assertTrue(before["has_data"])
+        self.assertEqual(before["nonzero_sector_count"], 1)
+        self.assertEqual(before["first_nonzero_sector"], 10)
+        self.assertEqual(before["last_nonzero_sector"], 10)
+
+        self.assertEqual((after["start_sector"], after["sector_count"]), (150, 150))
+        self.assertFalse(after["has_data"])
+        self.assertEqual(after["nonzero_sector_count"], 0)
+        self.assertIsNone(after["first_nonzero_sector"])
+
+        lines = e01_native.format_partition_gap_lines(gaps)
+        self.assertEqual(len(lines), 2)
+        self.assertIn("데이터 있음", lines[0])
+        self.assertIn("0 아닌 섹터 1개", lines[0])
+        self.assertIn("데이터 없음", lines[1])
+
+    def test_no_partition_table_yields_no_gaps(self) -> None:
+        # WHY: a whole-media volume image has no MBR/GPT table, so no evidence sectors sit outside its one extent.
+        total_sectors = 20
+        data = bytearray(SECTOR * total_sectors)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "volume.dd"
+            path.write_bytes(data)
+            handle = e01_native.RawMediaHandle(path)
+            try:
+                partitions, sector_size = e01_native.native_partition_table(handle)
+            finally:
+                handle.close()
+            gaps = e01_native.compute_partition_gaps(path, partitions, sector_size)
+        self.assertEqual(gaps, [])
+        self.assertEqual(e01_native.format_partition_gap_lines(gaps), [])
+
+
+class GptGapTests(unittest.TestCase):
+    def test_reserved_head_gap_matches_reference_wording(self) -> None:
+        total_sectors = 4096
+        data, first_usable, last_usable = _gpt_image(total_sectors, part_start=2048, part_count=last_sector_count(total_sectors))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "synthetic.dd"
+            path.write_bytes(data)
+            handle = e01_native.RawMediaHandle(path)
+            try:
+                partitions, sector_size = e01_native.native_partition_table(handle)
+            finally:
+                handle.close()
+            self.assertEqual(len(partitions), 1)
+            gaps = e01_native.compute_partition_gaps(path, partitions, sector_size)
+
+        self.assertEqual(len(gaps), 1)
+        gap = gaps[0]
+        self.assertEqual(gap["start_sector"], 34)
+        self.assertEqual(gap["start_sector"] + gap["sector_count"] - 1, 2047)
+        self.assertFalse(gap["has_data"])
+        self.assertAlmostEqual(gap["size_bytes"] / 1024, 1007.0, places=1)
+
+        lines = e01_native.format_partition_gap_lines(gaps)
+        self.assertEqual(lines, ["파티션 밖 영역 섹터 34–2047 (1007.0 KB): 빈 영역 — 데이터 없음"])
+
+
+def last_sector_count(total_sectors: int) -> int:
+    last_usable = total_sectors - 35
+    return last_usable - 2048 + 1
+
+
+if __name__ == "__main__":
+    unittest.main()

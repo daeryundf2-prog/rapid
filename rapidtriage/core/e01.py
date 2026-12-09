@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .audit import compute_sha256
-from .e01_native import ExtractProgress, native_e01_available
+from .e01_native import ExtractProgress, native_e01_available, partition_gap_facts
 from .extraction_failures import (
     E01_EXTRACT_DIR_NAME,
     E01_LEGACY_EXTRACT_DIR_NAMES,
@@ -253,6 +253,7 @@ class E01ExtractionResult:
             "tool_preflight": list(self.tool_preflight),
             "preflight_summary": e01_preflight_summary(self.tool_preflight, missing_tools=[]),
             "partition_table": list(self.partition_table),
+            "partition_gap_report": partition_gap_facts(self.source_path, self.partition_table),
             "command_history": list(self.command_history),
             "warnings": list(self.warnings),
             "partition_selection": self.partition_selection,

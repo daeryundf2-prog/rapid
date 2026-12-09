@@ -50,6 +50,7 @@ from .routes_cases import CASE_FIELD_LABELS, build_cases_router
 from .routes_derived import build_derived_router
 from .routes_explorers import build_explorers_router
 from .routes_flags import build_flags_router
+from .routes_installed_programs import build_installed_programs_router
 from .routes_ioc import build_ioc_router
 from .routes_media import build_media_router
 from .routes_memory import build_memory_router
@@ -61,6 +62,7 @@ from .routes_runs import build_runs_router
 from .routes_search import build_search_router
 from .routes_search_index import build_search_index_router
 from .routes_telemetry import build_telemetry_router
+from .routes_user_activity import build_user_activity_router
 from .run_wait import RunWaits, chain_stop_signals
 from .search_index_service import (
     auto_build_on_completion,
@@ -385,6 +387,8 @@ def create_app(
     api.include_router(build_cases_router(store, case_workspace, run_waits))
     api.include_router(build_flags_router(store))
     api.include_router(build_derived_router(store))
+    api.include_router(build_user_activity_router(store))
+    api.include_router(build_installed_programs_router(store))
     api.include_router(build_explorers_router(store))
     api.include_router(build_analyses_router(store, owner=analysis_owner))
     api.include_router(build_ioc_router(store))

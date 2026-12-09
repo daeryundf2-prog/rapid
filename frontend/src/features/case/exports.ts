@@ -2,7 +2,12 @@ import { create } from "zustand";
 import { KEY_MAP } from "../../contracts/command";
 import { keyLabel } from "../../shortcuts";
 
-export type ExportKind = "case-report" | "reviewer-bundle" | "submission-manifest" | "validation-package";
+export type ExportKind =
+  | "case-report"
+  | "reviewer-bundle"
+  | "submission-manifest"
+  | "validation-package"
+  | "artifact-export";
 
 export interface ExportAction {
   kind: ExportKind;
@@ -43,6 +48,14 @@ export const EXPORT_ACTIONS: ExportAction[] = [
     label: "검증 패키지",
     needsCandidates: false,
     audience: "처리 검증용: 이 런의 처리 과정·도구·해시 기록 (JSON), 보고 항목이 없어도 만듭니다",
+  },
+  {
+    kind: "artifact-export",
+    commandId: "export.artifact-export",
+    label: "전체 아티팩트",
+    needsCandidates: false,
+    audience:
+      "제출·검토용: 이 런의 모든 아티팩트를 유형별 시트의 엑셀 하나로 (xlsx), 해시 매니페스트(CSV) 함께",
   },
 ];
 
@@ -100,7 +113,9 @@ async function runExport(
   options: { format?: ReportFormat; meta?: Partial<ReportMeta> },
 ): Promise<string> {
   const {
+    artifactExportFile,
     caseReportFile,
+    createArtifactExport,
     createCaseReport,
     createReviewerBundle,
     downloadFile,
@@ -133,5 +148,8 @@ async function runExport(
     case "validation-package":
       await getValidationPackage(runId);
       return downloadFile(validationPackageFile(runId), "validation-package.json");
+    case "artifact-export":
+      await createArtifactExport(runId);
+      return downloadFile(artifactExportFile(runId), "artifact-export.xlsx");
   }
 }

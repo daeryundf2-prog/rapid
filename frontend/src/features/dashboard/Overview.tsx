@@ -8,6 +8,7 @@ import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useId } from "react";
 import type { ReviewCounts } from "../../api/caseDb";
 import type { CaseDetail } from "../../api/cases";
+import type { BriefingLine, BriefingRoute, BriefingSeverity } from "../../api/dashboard";
 import { normalizeRunStatus } from "../../api/runs";
 import { CommandButton } from "../../commands/CommandButton";
 import { StatusBadge } from "../../components/Badge";
@@ -57,6 +58,59 @@ export function DashStatus({ run, caseDetail }: { run: RunDetail; caseDetail: Ca
         </div>
       ) : null}
     </dl>
+  );
+}
+
+const BRIEFING_ICON: Record<BriefingSeverity, IconName> = {
+  경고: "error",
+  주의: "alert",
+  정보: "info",
+  정상: "check",
+};
+
+// WHY: counts evidence rows the run already flagged (dashboard.py build_run_briefing), no new parsing.
+export function Briefing({
+  lines,
+  ready,
+  onOpen,
+}: {
+  lines: BriefingLine[];
+  // WHY: ready = the run finished and the briefing evidence query settled (empty is genuine).
+  ready: boolean;
+  onOpen: (route: BriefingRoute) => void;
+}) {
+  const headingId = useId();
+  return (
+    <section className="dash-briefing" aria-labelledby={headingId} data-testid="dash-briefing">
+      <h2 id={headingId}>브리핑</h2>
+      {!ready ? (
+        <p className="dash-note">처리가 끝나면 브리핑이 표시됩니다.</p>
+      ) : lines.length ? (
+        <ul className="dash-briefing-list">
+          {lines.map((line) => (
+            <li
+              key={`${line.severity}:${line.text}`}
+              className="dash-briefing-item"
+              data-severity={line.severity}
+            >
+              <span className="dash-briefing-chip" data-severity={line.severity}>
+                <Icon name={BRIEFING_ICON[line.severity]} size={14} />
+                {line.severity}
+              </span>
+              {line.route ? (
+                <button type="button" className="dash-briefing-text" onClick={() => onOpen(line.route!)}>
+                  {line.text}
+                </button>
+              ) : (
+                <span className="dash-briefing-text">{line.text}</span>
+              )}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="dash-note">눈에 띄는 항목이 없습니다</p>
+      )}
+    </section>
   );
 }
 

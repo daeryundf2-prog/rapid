@@ -40,13 +40,14 @@ import {
   NoCaseLink,
   ProblemsCard,
   SnapshotCard,
+  UnanalyzedCard,
   useCaseIntakeData,
 } from "./caseCards";
 import { disclosureItems, runWarnings } from "./disclosures";
 import { FamilyOverview } from "./FamilyOverview";
 import { emptyFamilies } from "./familyModel";
 import { categoryBars, keywordRows, reviewSummary, stageRows } from "./model";
-import { ActivityByDate, DashStatus, OverviewFigures, TodoList } from "./Overview";
+import { ActivityByDate, Briefing, DashStatus, OverviewFigures, TodoList } from "./Overview";
 import { type FigureId, isEmptyRun, overviewFigures, type TodoItem, todoItems } from "./overviewModel";
 import { useDashboardData } from "./useDashboardData";
 import "./dashboard.css";
@@ -59,6 +60,7 @@ export const CARD_IDS = [
   "snapshot",
   "problems",
   "case-memo",
+  "unanalyzed",
   "notes",
   "evidence",
   "categories",
@@ -85,6 +87,7 @@ const CARD_META: Record<CardId, { title: string; icon: IconName }> = {
   snapshot: { title: "처리 설정 스냅샷", icon: "settings" },
   problems: { title: "처리 문제", icon: "alert" },
   "case-memo": { title: "케이스 메모", icon: "message" },
+  unanalyzed: { title: "분석 못 한 데이터", icon: "alert" },
   notes: { title: "케이스 요약 노트", icon: "file-text" },
   evidence: { title: "증거 소스", icon: "hard-drive" },
   categories: { title: "아티팩트 범주", icon: "layers" },
@@ -111,7 +114,7 @@ export function CaseDashboard({ runId }: { runId: string }) {
   const applySaved = useSearchState((s) => s.applySaved);
   const data = useDashboardData(runId);
   const { layout, setCollapsed, setHidden, showAll } = useCardLayout(DEFAULT_COLLAPSED_CARDS);
-  const { detail, completed, summary, tree, review, saved, dashboard, notes, issues } = data;
+  const { detail, completed, summary, tree, review, saved, dashboard, notes, issues, briefing } = data;
   const snapshot = useRunCaseLink(runId);
   const runFinished = Boolean(detail.data) && !isRunActive(detail.data);
   const intake = useCaseIntakeData(runId, snapshot.data, runFinished);
@@ -265,6 +268,19 @@ export function CaseDashboard({ runId }: { runId: string }) {
         ) : null}
       </div>
 
+      <Briefing
+        lines={briefing.data?.lines ?? []}
+        ready={runFinished && briefing.data !== undefined}
+        onOpen={(route) =>
+          navigate({
+            runId,
+            collection: route.collection as CollectionId,
+            kind: route.kind,
+            flags: route.flags,
+          })
+        }
+      />
+
       <TodoList
         items={todo}
         ready={todoReady}
@@ -371,6 +387,27 @@ export function CaseDashboard({ runId }: { runId: string }) {
               <CardError error={intake.problems.error} />
             ) : (
               <ProblemsCard runId={runId} problems={intake.problems.data} />
+            )}
+          </Card>
+        ) : null}
+
+        {visible("unanalyzed") ? (
+          <Card
+            {...cardProps("unanalyzed", () => void intake.problems.refetch())}
+            meta={
+              intake.problems.data?.unanalyzed
+                ? `${intake.problems.data.unanalyzed.total.toLocaleString("ko-KR")}건`
+                : undefined
+            }
+          >
+            {!runFinished ? (
+              <CardEmpty title="분석 못 한 데이터">{WAIT_FOR_RUN}</CardEmpty>
+            ) : intake.problems.isPending ? (
+              <CardLoading />
+            ) : intake.problems.isError || !intake.problems.data ? (
+              <CardError error={intake.problems.error} />
+            ) : (
+              <UnanalyzedCard unanalyzed={intake.problems.data.unanalyzed ?? { total: 0, groups: [] }} />
             )}
           </Card>
         ) : null}

@@ -959,3 +959,12 @@ describe("0-row families fold into 결과 없는 계열 (F24)", () => {
 it("labels thumbcache diagnostic and decoded rows without asserting image recovery", () => {
   expect(artifactTypeLabel("thumbcache-entry")).toBe("썸네일 캐시 항목");
 });
+
+describe("설치 프로그램 (installed-programs view) tree node", () => {
+  it("lists its own domain, targeting the API-derived installed-programs collection", () => {
+    const domain = DOMAINS.find((d) => d.id === "installed-programs");
+    const node = domain?.nodes.find((n) => n.id === "installed-programs");
+    expect(node?.label).toBe("설치 프로그램");
+    expect(node?.target).toEqual({ collection: "installed-programs" });
+  });
+});

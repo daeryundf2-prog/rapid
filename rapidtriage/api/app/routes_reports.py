@@ -15,6 +15,7 @@ from fastapi.responses import (
 )
 
 from ...core import telemetry
+from ...core.artifact_export import ARTIFACT_EXPORT_MANIFEST_NAME
 from ...core.audit import audit_path_for, keep_previous_version, write_audit_record
 from ...core.bundle import BundleError, build_submission_bundle
 from ...core.case import (
@@ -30,6 +31,7 @@ from ...core.case_report import (
 from ...core.jobs import RunJobStore
 from .helpers import (
     allowed_source_roots,
+    default_artifact_export_path,
     default_case_path,
     default_case_report_path,
     default_reviewer_bundle_dir_path,
@@ -49,10 +51,12 @@ from .previews import (
     write_json_file,
 )
 from .runops import (
+    build_run_artifact_export,
     build_run_case_report,
     build_run_submission_manifest,
     build_run_validation_package,
     load_run_review_payload,
+    write_artifact_export_audit,
     write_case_report_audit,
     write_run_validation_package_audit,
     write_submission_audit,
@@ -74,6 +78,7 @@ _RUN_DELIVERABLE_LOCKS_GUARD = threading.Lock()
 #: Earlier deliverables are kept here (one ``<UTC time>/`` folder per replaced version).
 CASE_REPORT_HISTORY_DIR = "rapidtriage-case-report-history"
 REVIEWER_BUNDLE_HISTORY_DIR = "rapidtriage-reviewer-bundle-history"
+ARTIFACT_EXPORT_HISTORY_DIR = "rapidtriage-artifact-export-history"
 
 
 def recorded_actor() -> str:
@@ -309,6 +314,52 @@ def build_reports_router(
             media_type="application/zip",
             headers={"Content-Disposition": f'attachment; filename="{archive.name}"'},
         )
+
+
+    @router.post("/api/runs/{run_id}/artifact-export")
+    def create_artifact_export(run_id: str) -> dict[str, object]:
+        """전체 아티팩트 내보내기: 워크북 1부 + 해시 매니페스트 CSV (core/artifact_export.py)."""
+        get_job(store, run_id)
+        generated_by = recorded_actor()
+        with run_deliverable_lock(run_id):
+            output_path = default_artifact_export_path(store, run_id)
+            manifest_path = output_path.with_name(ARTIFACT_EXPORT_MANIFEST_NAME)
+            previous = keep_previous_version(
+                [output_path, manifest_path, audit_path_for(output_path)],
+                output_path.with_name(ARTIFACT_EXPORT_HISTORY_DIR),
+            )
+            result = build_run_artifact_export(store, run_id, generated_by=generated_by)
+            audit_output = write_artifact_export_audit(
+                store, run_id, output_path, manifest_path, generated_by=generated_by
+            )
+        return {
+            **result,
+            "audit": str(audit_output),
+            "previous_version": str(previous) if previous else None,
+        }
+
+
+    @router.get("/api/runs/{run_id}/artifact-export/file")
+    def download_artifact_export(run_id: str) -> FileResponse:
+        output_path = default_artifact_export_path(store, run_id)
+        with run_deliverable_lock(run_id):
+            if not output_path.is_file():
+                build_run_artifact_export(store, run_id, generated_by=recorded_actor())
+        return FileResponse(
+            output_path,
+            filename=output_path.name,
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+
+
+    @router.get("/api/runs/{run_id}/artifact-export/manifest")
+    def download_artifact_export_manifest(run_id: str) -> FileResponse:
+        output_path = default_artifact_export_path(store, run_id)
+        manifest_path = output_path.with_name(ARTIFACT_EXPORT_MANIFEST_NAME)
+        with run_deliverable_lock(run_id):
+            if not manifest_path.is_file():
+                build_run_artifact_export(store, run_id, generated_by=recorded_actor())
+        return FileResponse(manifest_path, filename=manifest_path.name, media_type="text/csv")
 
 
     @router.post("/api/runs/{run_id}/bookmarks")

@@ -51,6 +51,8 @@ from .helpers import (
 )
 from .json_rows import JsonLayoutError, file_revision, large_output_index
 from .jsonl_records import iter_artifact_records, jsonl_records_path
+from .routes_installed_programs import tree_installed_programs_node
+from .routes_user_activity import tree_user_activity_node
 from .triage_flags import kind_flag_counts, tree_flags_section
 
 SUMMARY_SCAN_BYTES = 65536
@@ -633,6 +635,11 @@ def build_run_tree(store: RunJobStore, run_id: str) -> dict[str, Any]:
         derived_node = None
     if derived_node is not None:
         nodes.append(derived_node)
+
+    # WHY: 0-count action categories are still artifact evidence, not an absent analysis set.
+    nodes.append(tree_user_activity_node(store, run_id))
+    # WHY: 설치 프로그램 is an API-time derived view too (same evidence-row basis as user-activity).
+    nodes.append(tree_installed_programs_node(store, run_id))
 
     # --- 문서 / 타임라인 / 지표 / 리뷰 선별 / 검증 이슈 -----------------------
     docs_count = int(counts.get("docs") or 0)

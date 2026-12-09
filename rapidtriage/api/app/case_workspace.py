@@ -370,17 +370,65 @@ class CaseWorkspace:
             payload = run_e01_streaming_hash(
                 source_path=path, output_dir=self.hash_dir(case_id, citation_id), overwrite=True
             )
-            digests = {str(k): str(v) for k, v in dict(payload.get("digests") or {}).items()}
-            algorithm = EVIDENCE_HASH_LENGTHS.get(len(expected), "") if expected else ""
-            if expected:
-                actual = digests.get(algorithm, "")
-                status = "matched" if actual and actual.lower() == expected else "mismatched"
-                message = f"파일 바이트 {algorithm.upper()} 기대값 {expected} / 계산값 {actual or '없음'}"
+            container_digests = {str(k): str(v) for k, v in dict(payload.get("digests") or {}).items()}
+            media = payload.get("media") if isinstance(payload.get("media"), dict) else {}
+            media_available = bool(media.get("available"))
+            media_digests = (
+                {str(k): str(v) for k, v in dict(media.get("digests") or {}).items()} if media_available else {}
+            )
+            embedded_hashes = (
+                {str(k): str(v) for k, v in dict(media.get("embedded_hashes") or {}).items()}
+                if media_available
+                else {}
+            )
+            # WHY: an EWF's embedded hash covers decoded media bytes, so a comparison -- the user's
+            # expected value or the EWF's own acquisition hash -- must use the media digest, never
+            # the container-byte digest (#9 rework): a split-segment container digest never stands
+            # in for the media digest when the media stream could not be decoded.
+            source_is_e01 = bool((payload.get("source") or {}).get("supported_e01_extension"))
+            if source_is_e01:
+                compared_digests = media_digests if media_available else {}
             else:
+                compared_digests = container_digests
+            reference = ""
+            if expected and source_is_e01 and not media_available:
+                algorithm = ""
+                status = "computed"
+                message = f"EWF 매체를 복호화할 수 없어 기대값과 비교하지 못했습니다: {media.get('reason') or '알 수 없는 오류'}"
+            elif expected:
+                algorithm = EVIDENCE_HASH_LENGTHS.get(len(expected), "")
+                actual = compared_digests.get(algorithm, "")
+                status = "matched" if actual and actual.lower() == expected else "mismatched"
+                reference = "user_expected"
+                scope_label = "EWF 매체(복호화) 바이트" if source_is_e01 else "파일 바이트"
+                message = f"{scope_label} {algorithm.upper()} 기대값 {expected} / 계산값 {actual or '없음'}"
+            elif media_available and embedded_hashes:
+                algorithm = next(
+                    (alg for alg in ("sha256", "sha1", "md5") if alg in embedded_hashes and alg in media_digests), ""
+                )
+                if algorithm:
+                    actual = media_digests[algorithm]
+                    embedded_value = embedded_hashes[algorithm]
+                    status = "matched" if actual.lower() == embedded_value.lower() else "mismatched"
+                    reference = "ewf_embedded"
+                    message = (
+                        f"EWF 내장 {algorithm.upper()} 매체 해시 {embedded_value} / 계산값 {actual}"
+                    )
+                else:
+                    algorithm = ""
+                    status, message = "computed", "EWF 내장 해시 알고리즘을 지원하지 않아 계산값만 기록했습니다"
+            else:
+                algorithm = ""
                 status, message = "computed", "기대 해시가 없어 계산값만 기록했습니다 (파일·컨테이너 바이트 기준)"
             # The compared algorithm is stored with the outcome: the seal names it (audit 2026-11-29 #9).
             self.intake.set_evidence_hash(
-                citation_id, status=status, message=message, digests=digests, algorithm=algorithm
+                citation_id,
+                status=status,
+                message=message,
+                digests=compared_digests,
+                algorithm=algorithm,
+                reference=reference,
+                container_digests=container_digests,
             )
         except Exception as exc:  # recorded on the evidence row, never raised into the server
             LOGGER.warning("evidence hash failed for %s: %s", citation_id, exc)

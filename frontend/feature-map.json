@@ -3058,6 +3058,18 @@
       "api": ["GET /api/runs/{runId}/source-file"],
       "context": "features/viewer/views/Unavailable.tsx#Unavailable"
     },
+    "UserActivityPane.navigation.사용자 행위 범주": {
+      "label": "사용자 행위 범주",
+      "kind": "panel",
+      "selector": {
+        "role": "navigation",
+        "name": "사용자 행위 범주"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "features/user-activity/UserActivityPane.tsx#UserActivityPane"
+    },
     "ViewSwitch.toolbar.보기 전환": {
       "label": "보기 전환",
       "kind": "panel",
@@ -3631,6 +3643,17 @@
       "shortcut": null,
       "api": [],
       "context": "features/viewer/views/MetaView.tsx#BinaryPanel"
+    },
+    "briefing.button.on-open": {
+      "label": "onOpen",
+      "kind": "action",
+      "selector": {
+        "testId": "briefing.button.on-open"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/dashboard/Overview.tsx#Briefing"
     },
     "browse-panel.button.button": {
       "label": "button",
@@ -4770,6 +4793,17 @@
       "label": "레지스트리 탐색기 열기",
       "selector": {
         "testId": "palette-explorer.registry"
+      },
+      "route": "/v2/#/case/{runId}/explore/files",
+      "prerequisite": "command-palette",
+      "shortcut": null,
+      "api": []
+    },
+    "command.export.artifact-export": {
+      "kind": "action",
+      "label": "전체 아티팩트 내보내기",
+      "selector": {
+        "testId": "palette-export.artifact-export"
       },
       "route": "/v2/#/case/{runId}/explore/files",
       "prerequisite": "command-palette",
@@ -6209,6 +6243,17 @@
       "shortcut": null,
       "api": [],
       "context": "features/dashboard/Overview.tsx#ActivityByDate"
+    },
+    "dash-briefing": {
+      "label": "dash-briefing",
+      "kind": "panel",
+      "selector": {
+        "testId": "dash-briefing"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/dashboard/Overview.tsx#Briefing"
     },
     "dash-families": {
       "label": "dash-families",
@@ -7833,6 +7878,39 @@
       "shortcut": null,
       "api": [],
       "context": "features/filters/ConditionSections.tsx#IncidentRange"
+    },
+    "installed-programs-grid": {
+      "label": "설치 프로그램 표",
+      "kind": "panel",
+      "selector": {
+        "testId": "installed-programs-grid"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "features/installed-programs/InstalledProgramsPane.tsx#InstalledProgramsPane"
+    },
+    "installed-programs-pane": {
+      "label": "installed-programs-pane",
+      "kind": "panel",
+      "selector": {
+        "testId": "installed-programs-pane"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "features/installed-programs/InstalledProgramsPane.tsx#InstalledProgramsPane"
+    },
+    "installed-programs-system-toggle": {
+      "label": "installed-programs-system-toggle",
+      "kind": "action",
+      "selector": {
+        "testId": "installed-programs-system-toggle"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "features/grid/columns/InstalledProgramsSystemToggle.tsx#InstalledProgramsSystemToggle"
     },
     "intake-pane": {
       "label": "intake-pane",
@@ -11669,6 +11747,50 @@
       "shortcut": null,
       "api": [],
       "context": "features/tree/EvidenceTree.tsx#EvidenceTree"
+    },
+    "unanalyzed": {
+      "label": "분석 못 한 데이터 사유별",
+      "kind": "panel",
+      "selector": {
+        "testId": "unanalyzed"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/dashboard/caseCards.tsx#UnanalyzedCard"
+    },
+    "user-activity-grid": {
+      "label": "사용자 행위 표",
+      "kind": "panel",
+      "selector": {
+        "testId": "user-activity-grid"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "features/user-activity/UserActivityPane.tsx#UserActivityPane"
+    },
+    "user-activity-pane": {
+      "label": "user-activity-pane",
+      "kind": "panel",
+      "selector": {
+        "testId": "user-activity-pane"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "features/user-activity/UserActivityPane.tsx#UserActivityPane"
+    },
+    "user-activity-pane.button.navigate": {
+      "label": "navigate",
+      "kind": "action",
+      "selector": {
+        "testId": "user-activity-pane.button.navigate"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "features/user-activity/UserActivityPane.tsx#UserActivityPane"
     },
     "utf16-hidden": {
       "label": "utf16-hidden",

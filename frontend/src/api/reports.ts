@@ -53,4 +53,11 @@ export function getValidationPackage(runId: string) {
 
 export const validationPackageFile = (runId: string) => `${run(runId)}/validation-package/file`;
 
+// WHY: mirrors the case-report/reviewer-bundle POST+file pair for the run's artifacts workbook (core/artifact_export.py).
+export function createArtifactExport(runId: string) {
+  return api<Record<string, unknown>>(`${run(runId)}/artifact-export`, { method: "POST" });
+}
+
+export const artifactExportFile = (runId: string) => `${run(runId)}/artifact-export/file`;
+
 export { downloadFile };
