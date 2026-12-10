@@ -1045,6 +1045,22 @@ def read_expectation(path: Path) -> tuple[Path, os.stat_result | None]:
         raise
 
 
+def indexed_stat(path: Path) -> os.stat_result:
+    """``path.stat()`` that also answers for a catalog-only file (``RAPIDTRIAGE_E01_SELECTIVE``):
+    it has no real NTFS path to stat, so ``validate_content``'s catalog-row stat is the only
+    answer a bare ``path.stat()`` cannot give. Falls through to a real stat for every other path,
+    indexed or not, so a collector can call this unconditionally instead of guarding every stat
+    with its own catalog-only check (the mistake that let a catalog-only file's unguarded
+    ``path.stat()`` abort ``collect_signature_mismatch_artifacts`` partway through a scan)."""
+    try:
+        expected = validate_content(path)
+    except ChangedDuringCollectionError:
+        expected = None
+    if expected is not None:
+        return expected
+    return os.stat(path)
+
+
 def validate_content(path: Path) -> os.stat_result | None:
     physical, expected = read_expectation(path)
     if expected is not None:
