@@ -299,6 +299,8 @@ export function OverviewFigures({
                     ? n(card.count)
                     : card.count;
             const reason = card.node.disabledReason;
+            // WHY: a disabled card tells assistive tech why through its visible line (no evidence of that kind in this run).
+            const reasonId = reason ? `${headingId}-${card.id}-reason` : undefined;
             return (
               <li key={card.id}>
                 <button
@@ -308,10 +310,13 @@ export function OverviewFigures({
                   disabled={Boolean(reason)}
                   onClick={() => onOpenNode(card.node)}
                   aria-label={`${card.label} ${count}건 (${reason ?? card.population}) 열기`}
+                  aria-describedby={reasonId}
                 >
                   <span className="dash-figure-value">{count}</span>
                   <span className="dash-figure-label">{card.label}</span>
-                  <span className="dash-figure-pop">{reason ?? card.population}</span>
+                  <span className="dash-figure-pop" id={reasonId}>
+                    {reason ?? card.population}
+                  </span>
                 </button>
               </li>
             );
@@ -327,10 +332,13 @@ export function OverviewFigures({
                 if (range) openRange(range.startMs, range.endMs);
               }}
               aria-label={`가장 붐빈 시각 ${busiestText.value} (${busiestText.pop}) 타임라인 열기`}
+              aria-describedby={busiest ? undefined : `${headingId}-busiest-reason`}
             >
               <span className="dash-figure-value is-time">{busiestText.value}</span>
               <span className="dash-figure-label">가장 붐빈 시각</span>
-              <span className="dash-figure-pop">{busiestText.pop}</span>
+              <span className="dash-figure-pop" id={busiest ? undefined : `${headingId}-busiest-reason`}>
+                {busiestText.pop}
+              </span>
             </button>
           </li>
           {verdicts > 0 ? (
