@@ -678,6 +678,15 @@
 
 ### Fixed
 
+- The Rust E01 extraction no longer hands the whole image back to the Python engine when one
+  output path is too long on Windows without the long-path opt-in: a directory from 248
+  characters or a file from 260 counts as a per-file error, exactly as the Python engine does,
+  and the walk goes on.
+- The Rust E01 extraction copies on one thread when the first segment sits on a drive Windows
+  reports as incurring a seek penalty (a hard disk); `RAPIDTRIAGE_E01_EXTRACT_THREADS` still
+  wins. On a split image on an HDD, parallel copies read about 2.6 MB/s while one thread
+  finished the extraction in 39 minutes.
+
 - A run search (`GET /api/runs/{id}/search`, scan and case-DB FTS backends) gave a
   document hit `pointer: ""` when the run's own keywords had not matched that
   document (listed in `rapidtriage-docs.json` `candidates` but not `results`). The
