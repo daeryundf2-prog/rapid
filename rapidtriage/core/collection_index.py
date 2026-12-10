@@ -23,16 +23,11 @@ from typing import BinaryIO, NamedTuple
 
 from .collect_engine import ENGINE_ENV, selected_module
 from .collection_scope import current_scope
+from .e01_extract_engine import E01_CATALOG_FILE_NAME, e01_catalog_enabled
 from .extraction_failures import E01_EXTRACT_DIR_NAME
 from .link_safe_walk import REPARSE_TAG_NAME_SURROGATE, info_is_link
 
 HEAD_BYTES = 4096
-# WHY: RAPIDTRIAGE_E01_CATALOG (or RAPIDTRIAGE_E01_SELECTIVE, which implies it) gates reading the
-# JSONL catalog e01_extract_engine writes; unset (the default) keeps every file read directly,
-# same as before either flag existed.
-E01_CATALOG_ENV = "RAPIDTRIAGE_E01_CATALOG"
-E01_SELECTIVE_ENV = "RAPIDTRIAGE_E01_SELECTIVE"
-E01_CATALOG_FILE_NAME = "catalog.jsonl"
 # WHY: FILETIME ticks (100 ns units since 1601-01-01) are the catalog row's modified/accessed
 # timestamp encoding; engines/rust/crates/rapid-extract/src/image.rs's list_metadata uses the
 # same epoch conversion.
@@ -714,12 +709,11 @@ class CollectionIndex:
 
     def _catalog_rows_for_run(self) -> dict[str, dict]:
         """``{absolute file path: catalog row}`` from every ``catalog.jsonl`` written next to an
-        extraction root (``E01_EXTRACT_DIR_NAME``) found under this index, when ``E01_CATALOG_ENV``
-        or ``E01_SELECTIVE_ENV`` (which implies it) is set. Empty by default: a build that never
-        looks for a catalog file behaves exactly as before either flag exists.
+        extraction root (``E01_EXTRACT_DIR_NAME``) found under this index, when
+        ``e01_catalog_enabled()`` (the catalog, selective or on-demand flag). Empty by default: a
+        build that never looks for a catalog file behaves exactly as before the flags existed.
         """
-        selective = (os.environ.get(E01_SELECTIVE_ENV) or "").strip() == "1"
-        if not selective and (os.environ.get(E01_CATALOG_ENV) or "").strip() != "1":
+        if not e01_catalog_enabled():
             return {}
         rows: dict[str, dict] = {}
         seen: set[str] = set()
