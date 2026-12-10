@@ -2138,8 +2138,10 @@ def _extract_e01_native_fallback(
 ) -> E01ExtractionResult:
     """Recover files with pyewf + dissect.ntfs (in-process, no external tools)."""
     from .e01_extract_engine import (
+        E01_CATALOG_FILE_NAME,
         E01_PYTHON_EXTRACT_ENGINE_LABEL,
         extract_engine_metadata,
+        run_e01_catalog,
     )
     from .e01_native import (
         MAX_NATIVE_EXTRACT_FILES,
@@ -2230,6 +2232,16 @@ def _extract_e01_native_fallback(
     # Present only when the Rust engine ran or a requested/attempted one fell back (e01_native).
     extract_engine = dict(result.get("extract_engine") or {})
     engine_label = "pyewf+rapid-extract(rust)" if extract_engine.get("active") == "rust" else E01_PYTHON_EXTRACT_ENGINE_LABEL
+    # WHY: the catalog JSONL pass runs over the same segments/partition extraction used, written
+    # next to `extract_dir` (never inside it, so collectors never walk it); run_e01_catalog's own
+    # flag check keeps it off by default, and a failure here is recorded, never failing the run.
+    selected_partition = dict(result.get("selected_partition") or {})
+    catalog_status = run_e01_catalog(
+        segments=segments,
+        byte_offset=int(selected_partition.get("byte_offset") or 0),
+        size=int(selected_partition.get("size_bytes") or 0),
+        out_path=extract_dir.parent / E01_CATALOG_FILE_NAME,
+    )
     recovered_manifest = build_recovered_root_manifest(extract_dir)
     recovered_manifest = {
         **recovered_manifest,
@@ -2242,6 +2254,9 @@ def _extract_e01_native_fallback(
         # Records whose output name another record already took: tagged name (or none), source
         # path and MFT segment/sequence of each (first 1,000; stats count all).
         "native_output_name_collisions": list(result.get("output_name_collisions") or []),
+        # WHY: e01_catalog records the catalog JSONL pass's stats (files/bytes/errors/seconds) when
+        # written, else {"written": False, "reason": ...}, for the recovered-root manifest's provenance.
+        "e01_catalog": catalog_status,
     }
     command_history.append(
         {
