@@ -749,8 +749,12 @@ class CollectionIndex:
     def _catalog_content(self, catalog_rows: dict[str, dict], path: Path, full: bool, info: os.stat_result,
                           scratch_dir: Path | None) -> Content | None:
         """The file's ``Content`` from its catalog row, or None to keep the read path: a missing
-        row, a reported error, a size mismatch (the row is stale), or an ``MZ`` head (the read path
-        extends a PE header's head past HEAD_BYTES; the catalog row never does) all fall through."""
+        row, a reported error, a size mismatch (the row is stale), or an ``MZ`` head without
+        ``pe_head: true`` all fall through. ``pe_head`` marks a row written by a catalog pass that
+        applies the same PE extended-head rule as the read path (`_scan_file`: an MZ head is
+        extended past HEAD_BYTES to `e_lfanew + 4` when that end is in (HEAD_BYTES, 65540]); a row
+        from an older catalog JSONL has no such field and its MZ head is never trusted, so it keeps
+        falling through to the read path instead of serving a truncated head."""
         row = catalog_rows.get(str(path))
         if row is None or row.get("error") is not None or int(row.get("size", -1)) != info.st_size:
             return None
@@ -758,7 +762,7 @@ class CollectionIndex:
             head = bytes.fromhex(row.get("head_hex") or "")
         except ValueError:
             return None
-        if head.startswith(b"MZ"):
+        if head.startswith(b"MZ") and row.get("pe_head") is not True:
             return None
         hashes = (row["md5"], row["sha1"], row["sha256"]) if full else None
         location = self._store_head(head, scratch_dir)
