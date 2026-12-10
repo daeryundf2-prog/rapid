@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 
 Event = Mapping[str, object]
@@ -44,6 +45,15 @@ def ratio(numerator: float, denominator: float) -> float | None:
 
 def latency_summary(values: Sequence[float]) -> dict[str, object]:
     return {"n": len(values), "p50_ms": quantile(values, 0.5), "p95_ms": quantile(values, 0.95)}
+
+
+def bucket_summary(buckets: Sequence[str]) -> dict[str, object]:
+    """``n``, a count per bucket and the share at or below ``<0.5s``/``0.5-2s`` (infra:latency-bucket):
+    once a latency is only a bucket, ``p50``/``p95`` no longer exist; the product targets
+    (metric:screen-p95, first-result "2 seconds") are share-of-fast-buckets questions anyway."""
+    counts = Counter(buckets)
+    fast = counts.get("<0.5s", 0) + counts.get("0.5-2s", 0)
+    return {"n": len(buckets), "by_bucket": dict(sorted(counts.items())), "share_under_2s": ratio(fast, len(buckets))}
 
 
 def by_name(events: Iterable[Event], *names: str) -> list[Event]:

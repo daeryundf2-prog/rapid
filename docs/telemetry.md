@@ -50,17 +50,23 @@ RapidTriage가 이 PC 안에만 남기는 제품 사용 기록입니다. 목적�
 | `review_tag_applied` | 검토 표시 적용(`applyReviewAction`) | action, row_count, source_surface, artifact_type, tag_hid, is_first_in_run |
 | `case_report_created` | `POST /api/runs/{id}/case-report` | format, tagged_row_count, duration_ms, status |
 | `search_submitted` | `POST /api/runs/{id}/search/query` 첫 페이지 | term_count, term_len_bucket, script, category, scope, from_keyword_pack |
-| `search_results_returned` | 같은 요청 | hit_count_bucket, latency_ms, zero_result, backend, truncated |
-| `timeline_entered` | `GET /api/runs/{id}/timeline` 첫 페이지 | event_count_bucket, latency_ms |
+| `search_results_returned` | 같은 요청 | hit_count_bucket, latency_bucket, zero_result, backend, truncated |
+| `timeline_entered` | `GET /api/runs/{id}/timeline` 첫 페이지 | event_count_bucket, latency_bucket |
 | `crash_reported` | `write_crash_report` | error_class, component, app_version |
+| `api_latency` | `/api/*` 요청마다(미들웨어, `/api/telemetry/*` 제외, 5건 중 1건 표본) | route_group, latency_bucket, status_class |
+| `run_resources` | `run_triage_mode` 시작(런당 한 번) | cpu_bucket, ram_bucket, source_disk, output_disk, av_realtime_on_output |
+| `e01_extract_finished` | E01 꺼내기 종료 | engine, fallback, fallback_reason, files_bucket, bytes_bucket, read_error_bucket, duration_bucket, disk_space_skip |
 
 `run_status`, `ms_since_run_finished`, `is_first_in_run`, `app_version`은 브라우저가 아니라 서버가 채웁니다. 건수는 `0`, `1-9`, `10-99`, … `1m+` 구간으로만, 증거 크기는 `<100MB` … `1TB+` 구간으로만 남깁니다.
+
+`api_latency`는 `/api/*` 요청 경로 문자열을 절대 남기지 않고 거칠게 묶은 `route_group`만 남김니다. `/api/telemetry/*`는 순환(자기 기록)을 막기 위해 아예 제외하고, 그리드 스크롤같이 요청이 많은 상황에서 로컬 로그가 비대하지 않도록 5건마다 1건만 표본으로 남깁니다.
 
 ## 기록하지 않는 것
 
 경로, 파일명, 검색어 원문, 증거 내용과 미리보기, 증거 해시값, 사용자명과 검토자명, 장치명, IP, 케이스명과 메모, 태그명 원문, 예외 메시지는 기록하지 않습니다. 이것은 코드로 막혀 있습니다.
 
-- 이벤트마다 허용 속성 목록(`rapidtriage/core/telemetry/schema.py`)이 있습니다. 목록에 없는 속성은 버립니다. 정해진 값 목록 밖의 문자열은 `other`로 바꿉니다. 종류 이름(`artifact_type`, `provider_kind`, `error_class`)은 코드 식별자 형태만 받습니다.
+- 이벤트마다 허용 속성 목록(`rapidtriage/core/telemetry/schema.py`)이 있습니다. 목록에 없는 속성은 버립니다. 정해진 값 목록 밖의 문자열은 `other`로 바꿉니다. 종류 이름(`artifact_type`, `provider_kind`, `error_class`)은 코드 식별자 형태만 받고, 사람 이름형 값(예: 영문 `이름.성`)은 그 형태라도 `other`로 바꿉니다.
+- 지연(latency)은 `latency_ms` 원시 정수가 아니라 `latency_bucket` 구간(`<0.5s`, `0.5-2s`, `2-10s`, `10-60s`, `60s+`)으로만 남습니다(`grid_loaded.latency_ms`는 예외로 그대로 둡니다).
 - 쓰기 직전에 검사기(`privacy_violations`)가 금지 단어가 들어간 속성 이름, 경로처럼 보이는 값, 해시되지 않은 ID를 찾습니다. 하나라도 있으면 그 줄을 쓰지 않고 로컬 경고만 남깁니다.
 - 검색은 질의의 모양만 남깁니다(용어 수, 가장 긴 용어의 길이 구간, 문자 종류, 범주). 예외는 클래스 이름만 남깁니다.
 - `tests/test_telemetry.py`가 이 규칙을 검사합니다. 모든 이벤트에 경로와 한글 원문을 넣어 기록해 보고, 로그에 하나라도 남으면 실패합니다.

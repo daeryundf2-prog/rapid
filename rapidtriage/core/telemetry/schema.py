@@ -26,6 +26,14 @@ _SIZE_EDGES = (100 * 10**6, 10**9, 10 * 10**9, 100 * 10**9, 10**12)
 
 IDENT = re.compile(r"[A-Za-z][A-Za-z0-9_.\-]{0,63}")
 VERSION = re.compile(r"\d{1,4}(?:\.\d{1,4}){0,3}(?:[.+\-]?[A-Za-z0-9]{1,16})?")
+# WHY: IDENT's own schema regex also matches a Title-cased "name.surname" shape (approved-p0.json
+# infra.ident_guard): two capitalized-first words joined by '.' or '-', unlike this codebase's real
+# ident values (lowercase dotted like "windows.prefetch", or a single CamelCase token like
+# "OSError"/"PanicException"). A matched value is treated as a person's name, never as data.
+NAME_LIKE = re.compile(r"[A-Z][a-z]+[.\-][A-Z][a-z]+")
+
+LATENCY_BUCKETS = ("<0.5s", "0.5-2s", "2-10s", "10-60s", "60s+")
+_LATENCY_EDGES_MS = (500, 2000, 10000, 60000)
 
 
 def count_bucket(value: int | None) -> str:
@@ -42,6 +50,18 @@ def size_bucket(size_bytes: int | None) -> str:
     if size_bytes is None or size_bytes < 0:
         return UNKNOWN
     return SIZE_BUCKETS[sum(1 for edge in _SIZE_EDGES if size_bytes >= edge)]
+
+
+def latency_bucket(latency_ms: float | None) -> str:
+    """Log-scale bucket of a latency in milliseconds (``unknown`` when not measured).
+
+    infra:latency-bucket: every latency a P0 event records goes through this one bucket rule,
+    instead of each event keeping its own raw millisecond count (a per-request number is finer
+    grained than the product metrics ever need and easier to fingerprint a session from).
+    """
+    if latency_ms is None or latency_ms < 0 or not math.isfinite(latency_ms):
+        return UNKNOWN
+    return LATENCY_BUCKETS[sum(1 for edge in _LATENCY_EDGES_MS if latency_ms >= edge)]
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,6 +86,7 @@ def enum(*values: str) -> Prop:
 
 COUNT = enum(*COUNT_BUCKETS, UNKNOWN)
 SIZE = enum(*SIZE_BUCKETS, UNKNOWN)
+LATENCY = enum(*LATENCY_BUCKETS, UNKNOWN)
 SURFACE = enum("tree", "timeline", "search", "review")
 RUN_STAGES = enum(
     "prepare", "fingerprint", "artifacts", "manifest", "docs", "files", "carve", "extract",
@@ -120,6 +141,32 @@ EVENTS: Mapping[str, Mapping[str, Prop]] = {
         "total_known": BOOL,
         "truncated": BOOL,
     },
+    # WHY: this event's schema (infra:latency-bucket, approved-p0.json) only covers
+    # timeline_entered/search_results_returned (routes_runs.py:362, routes_search_index.py:271);
+    # grid_loaded.latency_ms stays a raw millisecond count because first_result_time still needs a
+    # real p50/p95 off it, while api_latency is new in this slice and carries a bucket from the start.
+    "api_latency": {
+        "route_group": enum("runs", "search", "source", "reports", "cases", "review", "analyses", "telemetry"),
+        "latency_bucket": LATENCY,
+        "status_class": enum("2xx", "3xx", "4xx", "5xx"),
+    },
+    "run_resources": {
+        "cpu_bucket": enum("1-4", "5-8", "9-16", "17+"),
+        "ram_bucket": enum("<16G", "16-32G", "32-64G", "64G+"),
+        "source_disk": enum("ssd", "hdd", "network", UNKNOWN),
+        "output_disk": enum("ssd", "hdd", "network", UNKNOWN),
+        "av_realtime_on_output": enum("on", "off", "excluded", UNKNOWN),
+    },
+    "e01_extract_finished": {
+        "engine": enum("python", "rust"),
+        "fallback": BOOL,
+        "fallback_reason": enum("none", "panic", "engine_error", "unsupported"),
+        "files_bucket": COUNT,
+        "bytes_bucket": SIZE,
+        "read_error_bucket": COUNT,
+        "duration_bucket": enum("<10m", "10-30m", "30-60m", "60m+"),
+        "disk_space_skip": BOOL,
+    },
     "grid_sorted": {
         "surface": SURFACE,
         "column_kind": enum("time", "text", "number"),
@@ -159,14 +206,14 @@ EVENTS: Mapping[str, Mapping[str, Prop]] = {
     },
     "search_results_returned": {
         "hit_count_bucket": COUNT,
-        "latency_ms": INT,
+        "latency_bucket": LATENCY,
         "zero_result": BOOL,
         "backend": enum("fts", "scan"),
         "truncated": BOOL,
     },
     "timeline_entered": {
         "event_count_bucket": COUNT,
-        "latency_ms": INT,
+        "latency_bucket": LATENCY,
         "entry": enum("stage", "pivot", "palette"),
     },
     "crash_reported": {
@@ -198,7 +245,7 @@ def clean_value(spec: Prop, value: object) -> object | None:
         case "enum":
             return value if isinstance(value, str) and value in spec.values else OTHER
         case "ident":
-            return value if isinstance(value, str) and IDENT.fullmatch(value) else OTHER
+            return value if isinstance(value, str) and IDENT.fullmatch(value) and not NAME_LIKE.search(value) else OTHER
         case "version":
             return value if isinstance(value, str) and VERSION.fullmatch(value) else OTHER
         case "hid":

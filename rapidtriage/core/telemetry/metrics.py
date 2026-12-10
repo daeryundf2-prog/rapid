@@ -12,6 +12,7 @@ from collections.abc import Mapping, Sequence
 
 from .stats import (
     Event,
+    bucket_summary,
     by_name,
     case_key,
     int_prop,
@@ -89,11 +90,13 @@ def first_result_time(events: Sequence[Event]) -> dict[str, object]:
         if latency is not None:
             groups[f"{prop(event, 'surface')}|{prop(event, 'row_count_bucket')}"].append(latency)
     grid = [value for values in groups.values() for value in values]
-    timeline = [v for e in by_name(events, "timeline_entered") if (v := int_prop(e, "latency_ms")) is not None]
+    # WHY: infra:latency-bucket changed this event's schema from a raw latency_ms to
+    # latency_bucket, so this reads the bucket now, not a raw millisecond count.
+    timeline = [str(v) for e in by_name(events, "timeline_entered") if (v := prop(e, "latency_bucket")) is not None]
     return {
         "grid": latency_summary(grid),
         "grid_by_surface_rows": {key: latency_summary(values) for key, values in sorted(groups.items())},
-        "timeline": latency_summary(timeline),
+        "timeline": bucket_summary(timeline),
         "viewer": NOT_COLLECTED,
     }
 
@@ -111,9 +114,11 @@ def search_latency(events: Sequence[Event]) -> dict[str, object]:
             groups[f"{prop(event, 'backend')}|{script_of_last.get(key, 'unknown')}"].append(event)
 
     def summary(results: Sequence[Event]) -> dict[str, object]:
-        latencies = [value for event in results if (value := int_prop(event, "latency_ms")) is not None]
+        # WHY: infra:latency-bucket changed this event's schema from latency_ms to latency_bucket,
+        # so this reads the bucket, not a raw millisecond count.
+        buckets = [str(value) for event in results if (value := prop(event, "latency_bucket")) is not None]
         return {
-            **latency_summary(latencies),
+            **bucket_summary(buckets),
             "zero_result_rate": ratio(sum(1 for e in results if prop(e, "zero_result") is True), len(results)),
             "truncated_rate": ratio(sum(1 for e in results if prop(e, "truncated") is True), len(results)),
         }

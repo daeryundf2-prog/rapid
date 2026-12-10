@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest import mock
 
 from rapidtriage.core import telemetry
+from rapidtriage.core.e01_extract_engine import e01_extract_finished_props
 from rapidtriage.core.run.progress import RunProgress
 from rapidtriage.core.search_index.query import parse_query
 from rapidtriage.core.telemetry.derive import query_shape
@@ -21,7 +22,12 @@ from rapidtriage.core.telemetry.recorder import (
     hid,
     privacy_violations,
 )
-from rapidtriage.core.telemetry.schema import EVENTS, FORBIDDEN_NAME_WORDS
+from rapidtriage.core.telemetry.schema import (
+    EVENTS,
+    FORBIDDEN_NAME_WORDS,
+    clean_props,
+    latency_bucket,
+)
 
 PATH_VALUE = "C:\\Users\\analyst\\evidence\\secret-report.docx"
 
@@ -105,6 +111,20 @@ class PrivacyGuardTests(TelemetryCase):
         self.assertEqual(manifest["event_count"], 1)
         self.assertEqual(sorted(p.name for p in (self.dir.parent / "bundle").iterdir()), ["events.jsonl", "manifest.json"])
 
+    def test_name_like_ident_values_never_reach_the_log(self) -> None:
+        """infra:ident-guard: a Title-cased "name.surname" value passes IDENT's own regex but is
+        still code-identifier-shaped data, never a person's name (approved-p0.json why)."""
+        for name_like in ("Kim.Cheolsu", "John-Smith", "Jane.Doe"):
+            self.assertEqual(clean_props("provider_finished", {"provider_kind": name_like})["provider_kind"], "other")
+        for real_ident in ("windows.prefetch", "OSError", "evtx"):
+            self.assertEqual(clean_props("provider_finished", {"provider_kind": real_ident})["provider_kind"], real_ident)
+
+    def test_latency_bucket_matches_the_other_buckets_rule(self) -> None:
+        self.assertEqual(latency_bucket(None), "unknown")
+        self.assertEqual(latency_bucket(-1), "unknown")
+        self.assertEqual([latency_bucket(v) for v in (0, 499, 500, 1999, 2000, 59999, 60000)],
+                          ["<0.5s", "<0.5s", "0.5-2s", "0.5-2s", "2-10s", "10-60s", "60s+"])
+
     def test_query_shape_keeps_only_the_shape_of_a_search(self) -> None:
         self.assertEqual(
             query_shape(parse_query("홍길동 계약서")),
@@ -113,6 +133,39 @@ class PrivacyGuardTests(TelemetryCase):
         self.assertEqual(query_shape(parse_query("/ab+c/"))["category"], "regex")
         self.assertEqual(query_shape(parse_query("sha256:" + "a" * 64))["category"], "hash")
         self.assertEqual(query_shape(parse_query("kim@example.com"))["category"], "email")
+
+
+class E01ExtractFinishedPropsTests(unittest.TestCase):
+    def test_native_rust_run_without_fallback(self) -> None:
+        props = e01_extract_finished_props(
+            {
+                "engine": "pyewf+rapid-extract(rust)",
+                "native_extraction_stats": {"files": 12345, "bytes": 50 * 10**9, "errors": 3, "disk_space_skips": 0},
+            },
+            duration_ms=20 * 60_000,
+        )
+        self.assertEqual(props, {
+            "engine": "rust", "fallback": False, "fallback_reason": "none",
+            "files_bucket": "10k-99k", "bytes_bucket": "10-100GB", "read_error_bucket": "1-9",
+            "duration_bucket": "10-30m", "disk_space_skip": False,
+        })
+
+    def test_fallback_to_python_is_recorded_by_reason_class(self) -> None:
+        props = e01_extract_finished_props(
+            {
+                "engine": "pyewf+dissect.ntfs",
+                "native_e01_extract_engine_fallback_reason": "panic: pyo3_runtime.PanicException: boom",
+                "native_extraction_stats": {"files": 0, "bytes": 0, "errors": 0, "disk_space_skips": 1},
+            },
+            duration_ms=90 * 60_000,
+        )
+        self.assertEqual((props["engine"], props["fallback"], props["fallback_reason"]), ("python", True, "panic"))
+        self.assertEqual((props["duration_bucket"], props["disk_space_skip"]), ("60m+", True))
+
+    def test_no_stats_falls_back_to_unknown_buckets_not_a_crash(self) -> None:
+        props = e01_extract_finished_props({}, duration_ms=1000)
+        self.assertEqual((props["files_bucket"], props["bytes_bucket"], props["read_error_bucket"]), ("unknown", "unknown", "unknown"))
+        self.assertEqual(props["duration_bucket"], "<10m")
 
 
 class RunProgressTelemetryTests(TelemetryCase):

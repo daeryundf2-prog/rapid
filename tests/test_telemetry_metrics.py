@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import json
 import os
 import tempfile
 import unittest
@@ -46,9 +47,9 @@ LOG = [
     ev("run_failed", 11, {"stage": "artifacts", "error_class": "OSError"}, run_hid="r2", case_hid="c2"),
     ev("review_stage_entered", 12, {"ms_since_run_finished": 120000}, run_hid="r1"),
     ev("search_submitted", 13, {"script": "hangul"}, session_id="s1", run_hid="r1"),
-    ev("search_results_returned", 13, {"latency_ms": 900, "zero_result": False, "truncated": True, "backend": "fts"}, session_id="s1", run_hid="r1"),
+    ev("search_results_returned", 13, {"latency_bucket": "0.5-2s", "zero_result": False, "truncated": True, "backend": "fts"}, session_id="s1", run_hid="r1"),
     ev("search_submitted", 14, {"script": "latin"}, session_id="s1", run_hid="r1"),
-    ev("search_results_returned", 14, {"latency_ms": 100, "zero_result": True, "truncated": False, "backend": "fts"}, session_id="s1", run_hid="r1"),
+    ev("search_results_returned", 14, {"latency_bucket": "<0.5s", "zero_result": True, "truncated": False, "backend": "fts"}, session_id="s1", run_hid="r1"),
     ev("review_tag_applied", 15, {"is_first_in_run": True, "source_surface": "search"}, session_id="s1", run_hid="r1"),
     ev("grid_sorted", 16, {"scope": "loaded"}),
     ev("grid_sorted", 17, {"scope": "server"}),
@@ -67,7 +68,8 @@ class MetricsTests(unittest.TestCase):
         self.assertEqual(self.metrics["ttv"], {"n": 1, "median_ms": (60 * 24 - 1) * 60000.0})
         self.assertEqual(self.metrics["ttfr"]["median_ms"], 120000)
         self.assertEqual(self.metrics["ttft"]["median_ms"], 5 * 60000.0)
-        self.assertEqual(self.metrics["search_latency"]["by_backend_script"]["fts|latin"]["p50_ms"], 100)
+        self.assertEqual(self.metrics["search_latency"]["by_backend_script"]["fts|latin"]["by_bucket"], {"<0.5s": 1})
+        self.assertEqual(self.metrics["search_latency"]["by_backend_script"]["fts|hangul"]["share_under_2s"], 1.0)
 
     def test_completeness_and_guard_metrics(self) -> None:
         self.assertEqual(self.metrics["full_scope_share"]["sort_server_share"], 0.5)
@@ -126,6 +128,19 @@ class TelemetryApiTests(unittest.TestCase):
     def test_unknown_event_names_are_rejected(self) -> None:
         response = self.client.post("/api/telemetry/events", json={"event": "search_term_typed", "props": {}})
         self.assertEqual(response.status_code, 422)
+
+    def test_api_latency_records_only_route_group_bucket_and_status_never_the_path(self) -> None:
+        response = self.client.get("/api/whoami")
+        self.assertEqual(response.status_code, 200)
+        [line] = [e for e in telemetry.iter_events(self.dir) if e["event"] == "api_latency"]
+        self.assertEqual(set(line["props"]), {"route_group", "latency_bucket", "status_class"})
+        self.assertEqual(line["props"]["status_class"], "2xx")
+        self.assertIn(line["props"]["latency_bucket"], {"<0.5s", "0.5-2s", "2-10s", "10-60s", "60s+", "unknown"})
+        self.assertNotIn("whoami", json.dumps(line))
+
+    def test_telemetry_routes_are_excluded_from_api_latency(self) -> None:
+        self.client.get("/api/telemetry/metrics")
+        self.assertEqual([e for e in telemetry.iter_events(self.dir) if e["event"] == "api_latency"], [])
 
     def test_run_facts_measure_time_since_the_run_finished(self) -> None:
         finished = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=2)).isoformat()

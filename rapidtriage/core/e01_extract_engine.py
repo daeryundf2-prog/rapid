@@ -47,6 +47,7 @@ from .native_engines import (
     stale_build_problem,
     warn_auto_fallback,
 )
+from .telemetry.schema import count_bucket, size_bucket
 
 E01_EXTRACT_ENGINE_ENV = "RAPIDTRIAGE_E01_EXTRACT_ENGINE"
 E01_EXTRACT_THREADS_ENV = "RAPIDTRIAGE_E01_EXTRACT_THREADS"
@@ -152,6 +153,55 @@ def e01_extract_engine_status() -> dict[str, str]:
             f"extension-unavailable: {problem}",
         )
     return {"requested": requested, "active": "rust", "notice_ko": ""}
+
+
+def e01_extract_finished_props(recovered_root_manifest: Mapping[str, Any] | None, *, duration_ms: float) -> dict[str, object]:
+    """``e01_extract_finished`` props (approved-p0.json event:e01.extract_finished) from an
+    ``E01ExtractionResult.recovered_root_manifest``: engine/fallback facts the run already carries
+    through ``extract_engine_metadata``, plus stats bucketed the same way every other count/size is.
+    """
+    manifest = recovered_root_manifest or {}
+    # WHY: this event's schema only takes engine enum(python|rust); the extractor already names
+    # what ran in its own "engine" label ("pyewf+rapid-extract(rust)" vs.
+    # E01_PYTHON_EXTRACT_ENGINE_LABEL, set once where extraction finishes), so telemetry only
+    # relabels that outcome and never re-derives "which engine ran" from a requested/selected field.
+    engine_field = str(manifest.get("engine") or "")
+    fallback_reason_raw = str(manifest.get(f"{E01_EXTRACT_METADATA_PREFIX}_fallback_reason") or "")
+    fallback = bool(fallback_reason_raw)
+    if not fallback:
+        reason = "none"
+    elif fallback_reason_raw.startswith("panic"):
+        reason = "panic"
+    elif fallback_reason_raw.startswith(("engine-error", "free-space-reserve")):
+        reason = "engine_error"
+    elif fallback_reason_raw.startswith(("extension-unavailable", "unknown-engine")):
+        reason = "unsupported"
+    else:
+        reason = "other"
+    stats = manifest.get("native_extraction_stats")
+    stats = stats if isinstance(stats, Mapping) else {}
+    files = stats.get("files", manifest.get("visited_file_count"))
+    total_bytes = stats.get("bytes")
+    errors = stats.get("errors")
+    duration_minutes = duration_ms / 60000
+    if duration_minutes < 10:
+        duration_bucket = "<10m"
+    elif duration_minutes < 30:
+        duration_bucket = "10-30m"
+    elif duration_minutes < 60:
+        duration_bucket = "30-60m"
+    else:
+        duration_bucket = "60m+"
+    return {
+        "engine": "rust" if "rust" in engine_field else "python",
+        "fallback": fallback,
+        "fallback_reason": reason,
+        "files_bucket": count_bucket(files if isinstance(files, int) else None),
+        "bytes_bucket": size_bucket(total_bytes if isinstance(total_bytes, int) else None),
+        "read_error_bucket": count_bucket(errors if isinstance(errors, int) else None),
+        "duration_bucket": duration_bucket,
+        "disk_space_skip": bool(stats.get("disk_space_skips") or 0),
+    }
 
 
 def e01_extract_threads() -> int:
