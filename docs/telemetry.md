@@ -96,10 +96,15 @@ GET /api/telemetry/metrics             # 같은 내용(인증 토큰 필요)
 | `parser_error_rate` | 파서 오류율 | sum(parser_error_count) / count(provider_finished), provider_kind별 |
 | `crash_rate` | 크래시율 | crash_reported / app_session_started, app_version별 |
 | `active_installs` | 주간 활성 설치 | 주별 distinct install_hid, 설치당 신규 케이스 |
+| `ttr` | 결과까지 시간(TTR) | median(run_finished.ts - run_started.ts), 런 단위, source_disk·engine별 |
+| `confirm_rate` | 확인 완료율 | distinct run_hid 중 분석 못 한 데이터·처리 문제 카드를 첫 태그·보고서보다 먼저 연 비율 |
+| `report_taken` | 보고서를 가져간 케이스 | ok 보고서 대비 그 보고서 생성 이후 14일 안에 output_downloaded(source=report)가 있는 비율 |
+| `screen_p95` | 화면 응답 p95 | api_latency route_group별 95번째 백분위수가 속한 구간, 표본 수 |
 
-퍼널은 두 가지입니다.
+퍼널은 세 가지입니다.
 
 - F1: 케이스 생성 → 실행 시작 → 실행 완료 → 첫 검토 진입 → 첫 태그 → 보고서. 케이스 생성 뒤 14일 안에 각 단계에 도달한 케이스 수와 전환율을 냅니다.
+- F1b: F1을 접수 카드 확인·탐색 화면 열기·보고서 다운로드까지 넓힌 버전입니다 — 케이스 생성 → 실행 완료 → 접수 카드 확인(`intake_card_opened`) → 탐색 화면 열기(`review_stage_entered` stage=explore) → 첫 태그 → 보고서 생성(status=ok) → 보고서 다운로드(`output_downloaded` source=report), 모두 케이스 생성 뒤 14일 안. 제안서의 `explore_view_opened`는 승인되지 않아 같은 자리에 `review_stage_entered(stage=explore)`를 씁니다.
 - F2: 검색 → 결과 → 태그. 같은 세션에서 검색 뒤 10분 안에 검색 화면 태그(`source_surface=search`)가 있었던 비율과 0건 비율을 냅니다.
 
 실행 이벤트에 케이스가 없으면 같은 실행의 다른 이벤트에서 케이스를 찾아 연결합니다.
@@ -115,6 +120,10 @@ P1 이벤트로 재야 하는 부분은 `"not_collected"`로 표시합니다. �
 | H3 한글 검색이 많고 0건·절단 비율이 높다 | `search_latency.by_backend_script`(script별 건수 n, zero_result_rate, truncated_rate) |
 | H5 첫 결과가 10초를 넘으면 태그 전환이 낮다 | `first_result.grid_by_surface_rows`, F1 첫 태그 전환 |
 | H9 첫 화면 요약이 첫 검토와 첫 태그를 앞당긴다 | `ttfr`, `ttft`(배포 전후 비교) |
+| H-B1 처리 시간 대부분은 꺼내기와 HDD 임의 읽기다 | `ttr.by_source_disk`(hdd·ssd 중앙값), `hypotheses.H-B1.hdd_vs_ssd_ratio`(1.3 이상이면 지지) |
+| H-B2 분석 못 한 데이터·처리 문제 카드를 연 런은 보고서 도달이 빠르다 | `hypotheses.H-B2`(카드를 연 케이스·안 연 케이스의 case_created→보고서 중앙값) |
+| H-B4 보고서를 만든 뒤 내려받지 않는 경우가 많다 | `report_taken`/`hypotheses.H-B4`(70% 미만이면 지지, 90% 이상이면 반증) |
+| H-B6 화면 응답 p95가 2초를 넘으면 태그 전환이 낮다 | `screen_p95`, `hypotheses.H-B6`(슬로우 세션 vs 패스트 세션의 review_tag_applied 비율) |
 
 ## 내보내기
 

@@ -99,6 +99,122 @@ class MetricsTests(unittest.TestCase):
         self.assertEqual(build_report(late_tag)["funnels"]["F2"]["search_to_tag"], 0.0)
 
 
+# WHY: these events exercise the new P0 metrics/hypotheses/funnel schema (ttr, confirm_rate,
+# report_taken, screen_p95, H-B1/B2/B4/B6, F1b) against the proposal's own formulas: r3/c3 is the
+# full positive path (HDD source, python engine, card opened *before* the first tag, report
+# downloaded *after* it was created, inside the 14-day window); r4/c4 is every negative case at
+# once (card opened *after* the tag must not count as confirmed, report downloaded *before* it was
+# created must not count as taken); r6/c6 is an ok report with no confirm card at all (H-B2's
+# "without" group); c8 is a report downloaded 14 days + 1 minute after it was created (F1b's
+# window must exclude it).
+MIN_PER_DAY = 24 * 60
+SLICE3_LOG = [
+    ev("case_created", 0, case_hid="c3"),
+    ev("run_started", 1, run_hid="r3"),
+    ev("run_resources", 1, {"source_disk": "hdd"}, run_hid="r3"),
+    ev("e01_extract_finished", 5, {"engine": "python"}, run_hid="r3"),
+    ev("run_finished", 10, {"status": "completed"}, run_hid="r3", case_hid="c3"),
+    ev("intake_card_opened", 11, {"card": "unanalyzed", "action": "open"}, run_hid="r3"),
+    ev("review_stage_entered", 11.5, {"stage": "explore"}, run_hid="r3"),
+    ev("review_tag_applied", 12, {}, run_hid="r3"),
+    ev("case_report_created", 20, {"status": "ok"}, run_hid="r3", case_hid="c3"),
+    ev("output_downloaded", 21, {"source": "report"}, run_hid="r3", case_hid="c3"),
+    ev("case_created", 0, case_hid="c4"),
+    ev("run_started", 2, run_hid="r4"),
+    ev("run_resources", 2, {"source_disk": "ssd"}, run_hid="r4"),
+    ev("e01_extract_finished", 6, {"engine": "rust"}, run_hid="r4"),
+    ev("run_finished", 8, {"status": "completed"}, run_hid="r4", case_hid="c4"),
+    ev("review_tag_applied", 9, {}, run_hid="r4"),
+    ev("intake_card_opened", 10, {"card": "problems", "action": "open"}, run_hid="r4"),
+    ev("case_report_created", 15, {"status": "ok"}, run_hid="r4", case_hid="c4"),
+    ev("output_downloaded", 14, {"source": "report"}, run_hid="r4", case_hid="c4"),
+    ev("case_created", 0, case_hid="c6"),
+    ev("run_finished", 5, {"status": "completed"}, run_hid="r6", case_hid="c6"),
+    ev("case_report_created", 8, {"status": "ok"}, run_hid="r6", case_hid="c6"),
+    ev("case_created", 0, case_hid="c8"),
+    ev("output_downloaded", 14 * MIN_PER_DAY + 1, {"source": "report"}, case_hid="c8"),
+    ev("api_latency", 0, {"route_group": "search", "latency_bucket": "<0.5s", "status_class": "2xx"}, session_id="s-fast"),
+    *(
+        ev("api_latency", 0.1, {"route_group": "runs", "latency_bucket": "<0.5s", "status_class": "2xx"}, session_id="s-fast")
+        for _ in range(4)
+    ),
+    ev("api_latency", 0.2, {"route_group": "search", "latency_bucket": "60s+", "status_class": "2xx"}, session_id="s-slow"),
+    ev("review_tag_applied", 0.3, {}, session_id="s-slow"),
+]
+
+
+class Slice3MetricsTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.report = build_report(SLICE3_LOG)
+        self.metrics = self.report["metrics"]
+        self.hypotheses = self.report["hypotheses"]
+
+    def test_ttr_splits_by_source_disk_and_engine(self) -> None:
+        ttr = self.metrics["ttr"]
+        self.assertEqual((ttr["n"], ttr["median_ms"]), (2, 450000.0))
+        self.assertEqual(
+            ttr["by_source_disk"],
+            {"hdd": {"n": 1, "median_ms": 540000.0}, "ssd": {"n": 1, "median_ms": 360000.0}},
+        )
+        self.assertEqual(
+            ttr["by_engine"],
+            {"python": {"n": 1, "median_ms": 540000.0}, "rust": {"n": 1, "median_ms": 360000.0}},
+        )
+
+    def test_confirm_rate_requires_the_card_before_the_first_tag_or_report(self) -> None:
+        confirm = self.metrics["confirm_rate"]
+        # WHY: this event's schema takes an unordered card-open prop, so the formula below (not
+        # the schema) is what enforces r3's card before its tag counting, r4's card *after* its
+        # tag not counting, and r6's missing card not counting.
+        self.assertEqual(confirm, {"n": 3, "confirmed": 1, "share": 1 / 3})
+
+    def test_report_taken_requires_the_download_at_or_after_the_report(self) -> None:
+        taken = self.metrics["report_taken"]
+        # WHY: this event's schema takes format/source only, not an order, so the formula below is
+        # what makes c3's after-report download count, c4's before-report download not count, c6's
+        # missing download not count, and c8's report_created (which does not exist) not apply.
+        self.assertEqual(taken, {"n": 3, "taken": 1, "share": 1 / 3})
+
+    def test_screen_p95_buckets_by_route_group(self) -> None:
+        self.assertEqual(
+            self.metrics["screen_p95"],
+            {"runs": {"n": 4, "p95_bucket": "<0.5s"}, "search": {"n": 2, "p95_bucket": "60s+"}},
+        )
+
+    def test_hypothesis_b1_hdd_vs_ssd_ratio(self) -> None:
+        self.assertEqual(self.hypotheses["H-B1"]["hdd_vs_ssd_ratio"], 1.5)
+
+    def test_hypothesis_b2_time_to_report_with_and_without_confirm_card(self) -> None:
+        b2 = self.hypotheses["H-B2"]
+        self.assertEqual(b2["with_confirm_card"], {"n": 2, "median_ms": 1_050_000.0})
+        self.assertEqual(b2["without_confirm_card"], {"n": 1, "median_ms": 480000.0})
+
+    def test_hypothesis_b4_matches_the_report_taken_metric(self) -> None:
+        self.assertEqual(self.hypotheses["H-B4"], self.metrics["report_taken"])
+
+    def test_hypothesis_b6_slow_sessions_tag_rate_vs_fast(self) -> None:
+        b6 = self.hypotheses["H-B6"]
+        self.assertEqual(b6["slow_sessions"], {"n": 1, "tag_rate": 1.0})
+        self.assertEqual(b6["fast_sessions"], {"n": 1, "tag_rate": 0.0})
+
+    def test_f1b_counts_each_case_once_within_the_14_day_window(self) -> None:
+        steps = {step["event"]: (step["cases"], step["conversion"]) for step in self.report["funnels"]["F1b"]["steps"]}
+        self.assertEqual(
+            steps,
+            {
+                "case_created": (4, 1.0),
+                "run_finished": (3, 0.75),
+                "intake_card_opened": (2, 0.5),
+                "review_stage_entered": (1, 0.25),
+                "review_tag_applied": (2, 0.5),
+                "case_report_created": (3, 0.75),
+                # WHY: funnel:F1b's own 14-day window (its schema) excludes c8's download, which
+                # sits past its case_created by one minute.
+                "output_downloaded": (2, 0.5),
+            },
+        )
+
+
 class TelemetryApiTests(unittest.TestCase):
     def setUp(self) -> None:
         temp = tempfile.TemporaryDirectory()
