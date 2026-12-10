@@ -19,7 +19,7 @@ use sha1::Sha1;
 use sha2::{Digest, Sha256};
 
 use crate::extract::{self, Job, Options};
-use crate::ntfs::{DirectReader, Media, Ntfs, Res, Run, Stream, VolRead};
+use crate::ntfs::{DirectReader, Media, Ntfs, RecordTimes, Res, Run, Stream, VolRead};
 
 /// Largest single prefetch read [`merge_within`] will produce.
 pub const MAX_MERGE: i128 = 64 << 20;
@@ -38,6 +38,9 @@ pub struct Row {
     pub sha256: String,
     pub head_hex: String,
     pub error: Option<String>,
+    /// The times extraction would restore on the written file (`Job::times`): `None` where it
+    /// would leave the copy's own times.
+    pub times: Option<RecordTimes>,
 }
 
 impl Row {
@@ -61,6 +64,13 @@ impl Row {
         match &self.error {
             Some(message) => out.push_str(&json_string(message)),
             None => out.push_str("null"),
+        }
+        match self.times {
+            Some(times) => out.push_str(&format!(
+                ",\"modified_ticks\":{},\"accessed_ticks\":{}",
+                times.modified, times.accessed
+            )),
+            None => out.push_str(",\"modified_ticks\":null,\"accessed_ticks\":null"),
         }
         out.push('}');
         out
@@ -332,6 +342,7 @@ fn finish_row(job: &Job, hashers: Hashers, produced: i128, outcome: Result<(), S
                 sha256,
                 head_hex,
                 error: None,
+                times: job.times,
             }
         }
         Err(message) => Row {
@@ -342,6 +353,7 @@ fn finish_row(job: &Job, hashers: Hashers, produced: i128, outcome: Result<(), S
             sha256: String::new(),
             head_hex: String::new(),
             error: Some(message),
+            times: job.times,
         },
     }
 }

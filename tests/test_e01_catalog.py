@@ -25,6 +25,7 @@ from tests.ntfs_volume_gen import PARTITION_SECTOR, SECTOR, build_disk_image
 
 REQUIRE = os.environ.get("RAPIDTRIAGE_REQUIRE_RUST_E01_EXTRACT") == "1"
 HEAD_BYTES = 4096
+UNIX_EPOCH_TICKS = 116_444_736_000_000_000
 
 
 def _missing() -> str:
@@ -69,7 +70,9 @@ class CatalogParityTests(unittest.TestCase):
 
     def _extract_tree(self) -> dict[str, tuple[int, str, str, bytes]]:
         """The existing Rust extraction walk's output tree: relative path -> (size, md5, sha256, head)."""
-        out = Path(self.temp.name) / "tree"
+        # WHY: a short folder keeps the deepest extracted path under the Windows 248-character
+        # limit; the test name made the Rust engine fall back (evidence: windows-long-path).
+        out = Path(self.temp.name) / hashlib.md5(self._testMethodName.encode()).hexdigest()[:6]
         env = {e01_extract_engine.E01_EXTRACT_ENGINE_ENV: "rust"}
         with patch.dict(os.environ, env):
             with patch.object(
@@ -81,10 +84,13 @@ class CatalogParityTests(unittest.TestCase):
         engine = result["extract_engine"]
         self.assertEqual((engine["requested"], engine["active"]), ("rust", "rust"))
         tree: dict[str, tuple[int, str, str, bytes]] = {}
+        self.times: dict[str, tuple[int, int]] = {}
         for top, _dirnames, filenames in os.walk(out):
             for name in filenames:
                 path = Path(top) / name
                 rel = path.relative_to(out).as_posix()
+                info = path.stat()
+                self.times[rel] = (info.st_mtime_ns, info.st_atime_ns)
                 data = path.read_bytes()
                 tree[rel] = (
                     len(data),
@@ -97,7 +103,7 @@ class CatalogParityTests(unittest.TestCase):
     def _catalog(self) -> dict[str, dict]:
         """One JSON Lines row per file from ``catalog``, keyed by relative path."""
         module, _problem = e01_extract_engine.load_extract_extension()
-        out_path = Path(self.temp.name) / "catalog.jsonl"
+        out_path = Path(self.temp.name) / f"{self._testMethodName}.jsonl"
         stats = module.catalog(
             segments=[str(self.image)],
             partition_offset=self.partition_offset,
@@ -124,6 +130,18 @@ class CatalogParityTests(unittest.TestCase):
             self.assertEqual(row["md5"], md5, rel)
             self.assertEqual(row["sha256"], sha256, rel)
             self.assertEqual(row["head_hex"], head.hex(), rel)
+
+    def test_catalog_times_are_the_times_extraction_restores(self) -> None:
+        extracted = self._extract_tree()
+        cataloged = self._catalog()
+        timed = [rel for rel in extracted if cataloged[rel]["modified_ticks"] is not None]
+        self.assertTrue(timed)
+        for rel in timed:
+            row = cataloged[rel]
+            restored = tuple(
+                (row[key] - UNIX_EPOCH_TICKS) * 100 for key in ("modified_ticks", "accessed_ticks")
+            )
+            self.assertEqual(self.times[rel], restored, rel)
 
 
 if __name__ == "__main__":
