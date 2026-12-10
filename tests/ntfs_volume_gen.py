@@ -732,6 +732,20 @@ def add_name_collisions(b: VolumeBuilder) -> None:
     b.add_file(b.root, "_deleted_mft", b"allocated file named _deleted_mft")
 
 
+def add_pe_fixture(b: VolumeBuilder) -> None:
+    """A minimal PE/MZ file whose `e_lfanew` (offset 0x3C) makes the PE extended-head rule
+    (collection_index.py's `_scan_file` read path, mirrored by the Rust catalog pass in
+    catalog.rs) read past the plain 4096-byte head: `e_lfanew = 5000`, so `end = e_lfanew + 4
+    = 5004` -- strictly between 4096 and 65540, and the file is exactly that long, so nothing
+    is truncated short of it."""
+    data = bytearray(5004)
+    data[0:2] = b"MZ"
+    struct.pack_into("<I", data, 0x3C, 5000)
+    for index in range(64, len(data)):
+        data[index] = index % 251
+    b.add_file(b.makedirs("PeFixture"), "sample.exe", bytes(data))
+
+
 def add_case_twins(b: VolumeBuilder) -> None:
     """``Twins/``: entries whose names differ only in case (POSIX namespace, or a case-sensitive
     directory), each its own record, next to the controls: a genuine 8.3 alias of a Win32 name,
@@ -757,6 +771,7 @@ def build_disk_image(
     payload: str = "random",
     collisions: bool = False,
     case_twins: bool = False,
+    pe_fixture: bool = False,
     builder: VolumeBuilder | None = None,
 ) -> dict[str, int]:
     """Write an MBR disk (one 0x07 partition at sector 2048) holding the synthetic volume."""
@@ -766,6 +781,8 @@ def build_disk_image(
         add_name_collisions(builder)
     if case_twins:
         add_case_twins(builder)
+    if pe_fixture:
+        add_pe_fixture(builder)
     volume = builder.build_volume()
     sectors = len(volume) // SECTOR
     mbr = bytearray(PARTITION_SECTOR * SECTOR)

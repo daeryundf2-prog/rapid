@@ -26,8 +26,11 @@ pub const MAX_MERGE: i128 = 64 << 20;
 /// Chunk size [`stream_chunks`] reads at a time (matches [`extract::copy_into`]'s `CHUNK`), so a
 /// huge file streams through the hashers instead of sitting in memory at once.
 const STREAM_CHUNK: i128 = 8 << 20;
-/// Bytes of each file kept for `head_hex`.
+/// Bytes of each file kept for `head_hex`, before the PE extended-head rule may grow it.
 const HEAD_BYTES: usize = 4096;
+/// Largest `head_hex` the PE extended-head rule will grow to (`collection_index.py`'s
+/// `_scan_file` read path: `e_lfanew + 4` capped the same way).
+const MAX_PE_HEAD: usize = 65540;
 
 /// One row of the output JSON Lines file.
 pub struct Row {
@@ -60,6 +63,10 @@ impl Row {
         out.push_str(&json_string(&self.sha256));
         out.push_str(",\"head_hex\":");
         out.push_str(&json_string(&self.head_hex));
+        // A version marker: collection_index.py's `_catalog_content` trusts an MZ row's head only
+        // once it sees this field, so a stale catalog JSONL (written before this PE extended-head
+        // rule existed) keeps falling through to the read path for its MZ rows.
+        out.push_str(",\"pe_head\":true");
         out.push_str(",\"error\":");
         match &self.error {
             Some(message) => out.push_str(&json_string(message)),
@@ -112,13 +119,20 @@ fn hex(bytes: &[u8]) -> String {
     out
 }
 
-/// The three digests plus the first [`HEAD_BYTES`] bytes, fed incrementally so a large file never
-/// needs to be held whole in memory.
+/// The three digests plus a leading slice of the file's bytes, fed incrementally so a large
+/// file never needs to be held whole in memory: [`HEAD_BYTES`] by default, grown once (as soon
+/// as that many bytes are in hand) to the PE extended-head rule's `e_lfanew + 4` when the file
+/// starts with the MZ signature and that end lands in (HEAD_BYTES, [`MAX_PE_HEAD`]] -- exactly
+/// `collection_index.py`'s `_scan_file` read-path rule, so a catalog row's `head_hex` matches it
+/// byte for byte.
 struct Hashers {
     md5: Md5,
     sha1: Sha1,
     sha256: Sha256,
     head: Vec<u8>,
+    head_cap: usize,
+    /// Whether the PE extended-head check has run (once `head` first reaches [`HEAD_BYTES`]).
+    cap_decided: bool,
 }
 
 impl Hashers {
@@ -128,6 +142,8 @@ impl Hashers {
             sha1: Sha1::new(),
             sha256: Sha256::new(),
             head: Vec::with_capacity(HEAD_BYTES),
+            head_cap: HEAD_BYTES,
+            cap_decided: false,
         }
     }
 
@@ -138,9 +154,24 @@ impl Hashers {
         self.md5.update(bytes);
         self.sha1.update(bytes);
         self.sha256.update(bytes);
-        if self.head.len() < HEAD_BYTES {
-            let take = (HEAD_BYTES - self.head.len()).min(bytes.len());
-            self.head.extend_from_slice(&bytes[..take]);
+        let mut taken = 0;
+        if self.head.len() < self.head_cap {
+            taken = (self.head_cap - self.head.len()).min(bytes.len());
+            self.head.extend_from_slice(&bytes[..taken]);
+        }
+        if !self.cap_decided && self.head.len() >= HEAD_BYTES {
+            self.cap_decided = true;
+            if self.head.starts_with(b"MZ") {
+                let e_lfanew = u32::from_le_bytes(self.head[60..64].try_into().unwrap());
+                let end = e_lfanew as usize + 4;
+                if end > HEAD_BYTES && end <= MAX_PE_HEAD {
+                    self.head_cap = end;
+                }
+            }
+            if self.head.len() < self.head_cap {
+                let more = (self.head_cap - self.head.len()).min(bytes.len() - taken);
+                self.head.extend_from_slice(&bytes[taken..taken + more]);
+            }
         }
     }
 
@@ -600,6 +631,35 @@ mod tests {
     fn resident_and_compressed_streams_skip_the_merged_path() {
         let resident = Stream::resident(vec![1, 2, 3], 3);
         assert!(resident.runlist_runs().is_none());
+    }
+
+    #[test]
+    fn hashers_grow_the_head_for_an_mz_file_whose_e_lfanew_reaches_past_4096_bytes() {
+        let mut head = vec![0u8; 5004];
+        head[0..2].copy_from_slice(b"MZ");
+        head[60..64].copy_from_slice(&5000u32.to_le_bytes());
+        for (index, byte) in head.iter_mut().enumerate().skip(64) {
+            *byte = (index % 251) as u8;
+        }
+        let mut hashers = Hashers::new();
+        hashers.feed(&head);
+        let (.., head_hex) = hashers.finish();
+        assert_eq!(head_hex, hex(&head));
+    }
+
+    #[test]
+    fn hashers_keep_the_plain_4096_byte_head_for_a_short_mz_file() {
+        // MZ, but the file ends before the extended head's 4096-byte precondition is met.
+        let data = {
+            let mut data = vec![0u8; 100];
+            data[0..2].copy_from_slice(b"MZ");
+            data[60..64].copy_from_slice(&5000u32.to_le_bytes());
+            data
+        };
+        let mut hashers = Hashers::new();
+        hashers.feed(&data);
+        let (.., head_hex) = hashers.finish();
+        assert_eq!(head_hex, hex(&data));
     }
 
     #[test]

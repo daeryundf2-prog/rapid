@@ -345,10 +345,13 @@ impl Media for CatalogMedia {
 /// reader, or a raw file when the segments are not an EWF set), walks it exactly as
 /// [`extract_tree`] would, and for every file it would write, reads it once -- in physical image
 /// order, on `threads` worker threads -- to compute its MD5/SHA-1/SHA-256 and the first 4096
-/// bytes, without writing any file content to disk. Writes one JSON Lines row per file to
-/// `out_path` and returns `{"files": int, "bytes": int, "errors": int, "seconds": float}`.
+/// bytes, without writing any file content to disk. `include_deleted` adds the deleted-record
+/// sweep (`_deleted_mft/...` rows), named exactly as `extract_tree`'s own
+/// `include_deleted=True` names them (the same [`Options`]/`Walker` code both go through).
+/// Writes one JSON Lines row per file to `out_path` and returns
+/// `{"files": int, "bytes": int, "errors": int, "seconds": float}`.
 #[pyfunction]
-#[pyo3(signature = (segments, partition_offset, partition_size, out_path, threads=8))]
+#[pyo3(signature = (segments, partition_offset, partition_size, out_path, threads=8, include_deleted=false))]
 fn catalog(
     py: Python<'_>,
     segments: Vec<PathBuf>,
@@ -356,6 +359,7 @@ fn catalog(
     partition_size: u64,
     out_path: PathBuf,
     threads: usize,
+    include_deleted: bool,
 ) -> PyResult<Py<PyDict>> {
     let stats = py
         .allow_threads(move || {
@@ -365,7 +369,7 @@ fn catalog(
                 let options = Options {
                     extract_dir: PathBuf::new(),
                     limit: i128::MAX,
-                    include_deleted: false,
+                    include_deleted,
                     priority_paths: Vec::new(),
                     progress: Box::new(|_| Ok(())),
                     progress_every: u64::MAX,

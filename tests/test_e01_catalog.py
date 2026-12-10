@@ -20,6 +20,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from rapidtriage.core import collection_index as collect
 from rapidtriage.core import e01_extract_engine, e01_native
 from tests.ntfs_volume_gen import PARTITION_SECTOR, SECTOR, build_disk_image
 
@@ -131,6 +132,58 @@ class CatalogParityTests(unittest.TestCase):
             self.assertEqual(row["sha256"], sha256, rel)
             self.assertEqual(row["head_hex"], head.hex(), rel)
 
+    def _extract_tree_with_deleted(self) -> dict[str, tuple[int, str]]:
+        """Like ``_extract_tree`` but with `include_deleted=True`: relative path -> (size, sha256)."""
+        out = Path(self.temp.name) / (hashlib.md5((self._testMethodName + "-deleted").encode()).hexdigest()[:6])
+        env = {e01_extract_engine.E01_EXTRACT_ENGINE_ENV: "rust"}
+        with patch.dict(os.environ, env):
+            with patch.object(
+                e01_native, "open_ewf_segments", lambda segs: e01_native.RawMediaHandle(segs[0])
+            ):
+                result = e01_native.extract_e01_native(
+                    self.image, [self.image], out, include_deleted=True,
+                )
+        self.assertEqual(result["extract_engine"]["active"], "rust")
+        tree: dict[str, tuple[int, str]] = {}
+        for top, _dirnames, filenames in os.walk(out):
+            for name in filenames:
+                path = Path(top) / name
+                rel = path.relative_to(out).as_posix()
+                data = path.read_bytes()
+                tree[rel] = (len(data), hashlib.sha256(data).hexdigest())
+        return tree
+
+    def _catalog_with_deleted(self) -> dict[str, dict]:
+        module, _problem = e01_extract_engine.load_extract_extension()
+        out_path = Path(self.temp.name) / f"{self._testMethodName}-deleted.jsonl"
+        stats = module.catalog(
+            segments=[str(self.image)],
+            partition_offset=self.partition_offset,
+            partition_size=self.partition_size,
+            out_path=str(out_path),
+            threads=4,
+            include_deleted=True,
+        )
+        self.assertEqual(stats["errors"], 0)
+        rows: dict[str, dict] = {}
+        for line in out_path.read_text(encoding="utf-8").splitlines():
+            row = json.loads(line)
+            rows[row["path"]] = row
+        self.assertEqual(stats["files"], len(rows))
+        return rows
+
+    def test_include_deleted_matches_extract_e01_native_names_and_hashes(self) -> None:
+        extracted = self._extract_tree_with_deleted()
+        deleted_names = [rel for rel in extracted if rel.startswith("_deleted_mft/")]
+        self.assertTrue(deleted_names, "the synthetic volume's deleted-record sweep produced no rows")
+        cataloged = self._catalog_with_deleted()
+        self.assertEqual(set(cataloged), set(extracted))
+        for rel, (size, sha256) in extracted.items():
+            row = cataloged[rel]
+            self.assertIsNone(row["error"], rel)
+            self.assertEqual(row["size"], size, rel)
+            self.assertEqual(row["sha256"], sha256, rel)
+
     def test_catalog_times_are_the_times_extraction_restores(self) -> None:
         extracted = self._extract_tree()
         cataloged = self._catalog()
@@ -142,6 +195,104 @@ class CatalogParityTests(unittest.TestCase):
                 (row[key] - UNIX_EPOCH_TICKS) * 100 for key in ("modified_ticks", "accessed_ticks")
             )
             self.assertEqual(self.times[rel], restored, rel)
+
+
+class PeHeadCatalogTests(unittest.TestCase):
+    """The PE extended-head rule (``catalog.rs``'s ``Hashers``): a catalog row's ``head_hex``
+    for an MZ file whose `e_lfanew` reaches past HEAD_BYTES must match collection_index.py's own
+    read-path head exactly, and the row's ``pe_head`` flag must let ``_catalog_content`` serve it
+    (an MZ row without that flag is never trusted, by `_catalog_content`'s own docstring)."""
+
+    temp: tempfile.TemporaryDirectory
+    stage: Path
+    extract_dir: Path
+    catalog_path: Path
+    pe_relative = "PeFixture/sample.exe"
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        missing = _missing()
+        if missing and not REQUIRE:
+            raise unittest.SkipTest(missing)
+        cls.temp = tempfile.TemporaryDirectory(dir="C:/work")
+        image = Path(cls.temp.name) / "disk.raw"
+        build_disk_image(image, bulk_files=4, bulk_dirs=1, seed=23, pe_fixture=True)
+        partition_offset = PARTITION_SECTOR * SECTOR
+        partition_size = image.stat().st_size - partition_offset
+
+        cls.stage = Path(cls.temp.name) / "stage"
+        cls.extract_dir = cls.stage / "fs"
+        cls.extract_dir.mkdir(parents=True)
+        env = {e01_extract_engine.E01_EXTRACT_ENGINE_ENV: "rust"}
+        with patch.dict(os.environ, env), patch.object(
+            e01_native, "open_ewf_segments", lambda segs: e01_native.RawMediaHandle(segs[0])
+        ):
+            result = e01_native.extract_e01_native(image, [image], cls.extract_dir, include_deleted=False)
+        if result["extract_engine"]["active"] != "rust":
+            raise unittest.SkipTest("Rust E01 extraction engine did not run on this image")
+        cls.pe_path = cls.extract_dir / cls.pe_relative
+        if not cls.pe_path.is_file():
+            raise unittest.SkipTest("PE fixture was not extracted")
+
+        cls.catalog_path = cls.stage / e01_extract_engine.E01_CATALOG_FILE_NAME
+        with patch.dict(os.environ, {e01_extract_engine.E01_CATALOG_ENV: "1"}):
+            catalog_status = e01_extract_engine.run_e01_catalog(
+                segments=[image], byte_offset=partition_offset, size=partition_size, out_path=cls.catalog_path,
+            )
+        if not catalog_status["written"]:
+            raise unittest.SkipTest(f"catalog pass did not run: {catalog_status}")
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.temp.cleanup()
+
+    def setUp(self) -> None:
+        missing = _missing()
+        if missing:
+            if REQUIRE:
+                self.fail(missing)
+            self.skipTest(missing)
+
+    def _row(self) -> dict:
+        for line in self.catalog_path.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            row = json.loads(line)
+            if row.get("path") == self.pe_relative:
+                return row
+        self.fail(f"no catalog row for {self.pe_relative}")
+
+    def _reference_head(self) -> bytes:
+        """collection_index.py's ``_scan_file`` read-path head rule, reproduced byte for byte
+        against the same extracted file (NTFS, PE, MZ header's `e_lfanew` at offset 0x3C)."""
+        with self.pe_path.open("rb") as handle:
+            head = handle.read(HEAD_BYTES)
+            if head.startswith(b"MZ"):
+                end = int.from_bytes(head[60:64], "little") + 4
+                if len(head) == HEAD_BYTES and HEAD_BYTES < end <= 65540:
+                    head += handle.read(end - len(head))
+            return head
+
+    def test_catalog_head_matches_the_read_path_extended_head(self) -> None:
+        row = self._row()
+        self.assertIsNone(row["error"])
+        self.assertTrue(row.get("pe_head") is True)
+        reference = self._reference_head()
+        self.assertGreater(len(reference), HEAD_BYTES)
+        self.assertEqual(bytes.fromhex(row["head_hex"]), reference)
+
+    def test_catalog_content_serves_the_pe_head_row(self) -> None:
+        index = collect.CollectionIndex(self.stage)
+        self.addCleanup(index.close)
+        with patch.dict(os.environ, {e01_extract_engine.E01_CATALOG_ENV: "1", "RAPIDTRIAGE_COLLECT_ENGINE": "python"}):
+            index.build(
+                lambda _path: False, scan_root=self.stage, known_good_limit=-1, media_hashes=True,
+                files_enabled=True, scratch_dir=Path(self.temp.name),
+            )
+        record = index.content.get(str(self.pe_path))
+        self.assertIsNotNone(record, "no Content synthesized for the PE-head catalog row")
+        head = index.prefix(record, record.length)
+        self.assertEqual(head, self._reference_head())
 
 
 if __name__ == "__main__":
